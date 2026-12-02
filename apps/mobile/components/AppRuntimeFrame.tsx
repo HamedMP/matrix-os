@@ -4,7 +4,7 @@ import WebView, { type WebViewMessageEvent } from "react-native-webview";
 
 import { buildMobileAppBridgeScript, createMobileAppCapabilityBroker, type MobileAppBridgeRequest } from "@/lib/app-capability-bridge";
 import { appOsApprovals } from "@/lib/app-os-approvals";
-import { createMobileAppOsHost, type AppOsConnection } from "@/lib/app-os-host";
+import { createMobileAppOsHost, type AppOsLaunch } from "@/lib/app-os-host";
 import { appRuntimeNavigation } from "@/lib/app-runtime-navigation";
 import { colors, fonts, radius, spacing } from "@/lib/theme";
 
@@ -17,24 +17,27 @@ interface AppRuntimeFrameProps {
   runtimeSlug?: string;
   requestAppBridge?: MobileAppBridgeRequest;
   /** App OS connection of the verified app. Its name is what approval prompts show. */
-  appOs?: AppOsConnection;
+  appOs?: AppOsLaunch;
   /** Host-reviewed web destinations only; this does not grant payment permission. */
   canOpenExternalUrl?: (url: string) => boolean;
 }
 
 export default function AppRuntimeFrame(props: AppRuntimeFrameProps) {
   const hasBridge = Boolean(props.requestAppBridge);
+  const installation = props.appOs?.installation;
   // Recreating the WebView would replay its already redeemed launch URL.
-  const launchId = useMemo(() => Math.random().toString(36).slice(2) + Date.now().toString(36), [props.url, props.app, props.runtimeSlug, hasBridge]);
+  // One WebView names one installation, so code of a replaced app is gone
+  // before the host has a name for the new one.
+  const launchId = useMemo(() => Math.random().toString(36).slice(2) + Date.now().toString(36), [props.url, props.app, props.runtimeSlug, hasBridge, installation]);
   // Android does not consult onShouldStartLoadWithRequest for the first load.
   if (appRuntimeNavigation(props.url, props.url) !== "internal") {
     return <AppRuntimeUnavailable title={props.title} />;
   }
   // A new launch session starts with a fresh notice and native WebView state.
-  return <AppRuntimeFrameContent key={launchId} {...props} launchId={launchId} />;
+  return <AppRuntimeFrameContent key={launchId} {...props} launchId={launchId} installation={installation} />;
 }
 
-function AppRuntimeFrameContent({ url, title, headers, canOpenExternalUrl, app, runtimeSlug, requestAppBridge, appOs, launchId }: AppRuntimeFrameProps & { launchId: string }) {
+function AppRuntimeFrameContent({ url, title, headers, canOpenExternalUrl, app, runtimeSlug, requestAppBridge, appOs, launchId, installation }: AppRuntimeFrameProps & { launchId: string; installation: string | undefined }) {
   const [linkBlocked, setLinkBlocked] = useState(false);
   // react-native-webview 14 defaults the class's extra-props parameter to
   // `undefined`, which would leave every prop typed `never` through the ref.
@@ -59,14 +62,26 @@ function AppRuntimeFrameContent({ url, title, headers, canOpenExternalUrl, app, 
           return request(path, init);
         },
         reply: (script) => webViewRef.current?.injectJavaScript(script),
-        appOs: () => createMobileAppOsHost({ app, launch: launchId, connection: () => appOsRef.current, approvals: appOsApprovals }),
+        appOs: () => createMobileAppOsHost({ app, installation, launch: launchId, connection: () => appOsRef.current, approvals: appOsApprovals }),
       });
       brokerRef.current = broker;
       return () => { broker.dispose(); appOsApprovals.closeLaunch(launchId); brokerRef.current = null; };
     } catch (error) {
       console.warn("[mobile] app bridge unavailable", error instanceof Error ? error.name : "UnknownError");
     }
-  }, [app, runtimeSlug, hasBridge, url, launchId]);
+  }, [app, runtimeSlug, hasBridge, url, launchId, installation]);
+
+  const loadsRef = useRef(0);
+  const reloadRef = useRef<AbortController | null>(null);
+  useEffect(() => () => reloadRef.current?.abort(), []);
+  function documentStarted() {
+    brokerRef.current?.resetDocument();
+    reloadRef.current?.abort();
+    // The launch has just read the installation for the first document.
+    if (loadsRef.current++ === 0 || !app || !hasBridge) return;
+    const { signal } = reloadRef.current = new AbortController();
+    void appOsRef.current?.reloaded(app, signal);
+  }
 
   const shouldStartLoad = useCallback(
     (request: { url?: string; isTopFrame?: boolean }) => {
@@ -98,7 +113,7 @@ function AppRuntimeFrameContent({ url, title, headers, canOpenExternalUrl, app, 
         ref={webViewRef}
         injectedJavaScriptBeforeContentLoaded={bootstrap}
         injectedJavaScriptBeforeContentLoadedForMainFrameOnly
-        onLoadStart={() => brokerRef.current?.resetDocument()}
+        onLoadStart={documentStarted}
         onContentProcessDidTerminate={() => brokerRef.current?.resetDocument()}
         onRenderProcessGone={() => brokerRef.current?.resetDocument()}
         onMessage={(event: WebViewMessageEvent) => {
