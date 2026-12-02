@@ -205,6 +205,47 @@ describe("notification client at the authenticated shell root", () => {
   });
 
 
+
+  it("keeps an acknowledged reply card through same-owner socket replacement", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const shell = render(<ShellHome />);
+    await waitFor(() => expect(BrowserSocket.instances).toHaveLength(1));
+    const socket = BrowserSocket.instances[0]!;
+    const reply = {
+      id: "cf4f2e93-af30-4c08-9b1d-3e58dc5a413f", kind: "reply_finished", title: "Reply delivered",
+      target: { type: "chat", chatId: "chat_example" }, urgency: "normal",
+    };
+    act(() => {
+      socket.dispatchEvent(new Event("open"));
+      socket.receive({ type: "ready" });
+      socket.receive({ type: "show", notification: reply });
+    });
+    await screen.findByText(reply.title);
+    const ack = JSON.stringify({ type: "ack", id: reply.id, outcome: "displayed" });
+    expect(socket.send).toHaveBeenCalledWith(ack);
+    act(() => socket.dispatchEvent(new CloseEvent("close", { code: 1006 })));
+    expect(screen.getByText(reply.title)).toBeTruthy();
+    await waitFor(() => expect(BrowserSocket.instances).toHaveLength(2), { timeout: 2_500 });
+    const replacement = BrowserSocket.instances[1]!;
+    act(() => {
+      replacement.dispatchEvent(new Event("open"));
+      replacement.receive({ type: "ready" });
+      socket.receive({ type: "resolve", ids: [reply.id] });
+    });
+    expect(screen.getByText(reply.title)).toBeTruthy();
+    expect(replacement.send).not.toHaveBeenCalledWith(ack);
+    act(() => replacement.receive({ type: "resolve", ids: [reply.id] }));
+    expect(screen.queryByText(reply.title)).toBeNull();
+
+    act(() => replacement.receive({ type: "show", notification: { ...reply, id: "ef4f2e93-af30-4c08-9b1d-3e58dc5a413f" } }));
+    await screen.findByText(reply.title);
+    clerk.useAuth.mockImplementation(() => ({ userId: null, sessionId: null }));
+    shell.rerender(<ShellHome />);
+    expect(screen.queryByText(reply.title)).toBeNull();
+    expect(replacement.close).toHaveBeenCalledOnce();
+  });
+
   it.each(["socket loss", "page restore"])("preserves an acknowledged OS banner through %s until resolve or sign-out", async (interruption) => {
     const close = vi.fn();
     const showNotification = vi.fn(async (_title: string, _options: NotificationOptions) => {});
