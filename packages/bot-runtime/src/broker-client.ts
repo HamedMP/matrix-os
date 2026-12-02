@@ -9,6 +9,7 @@ import {
   BotBrokerResponseSchema,
   BotEventAcceptedSchema,
   BotImageChunkSchema,
+  BotReviewBatchAcceptedSchema,
   BotRunSpecSchema,
   BotSessionSaveResultSchema,
   BotSessionSnapshotSchema,
@@ -17,6 +18,7 @@ import {
   type BotEvent,
   type BotImageChunk,
   type BotImageChunkRequest,
+  type BotReviewBatchResult,
   type BotRunSpec,
   type BotSessionSaveRequest,
   type BotSessionSnapshot,
@@ -49,8 +51,9 @@ export interface BotBrokerClient {
 
 /** The worker loads its run and images before the agent loop starts; the loop never needs them. */
 export interface BotWorkerBrokerClient extends BotBrokerClient {
-  loadRun(): Promise<BotRunSpec>;
+  loadRun(reviewBatch?: number, signal?: AbortSignal): Promise<BotRunSpec>;
   readImageChunk(request: BotImageChunkRequest): Promise<BotImageChunk>;
+  saveReviewResult?(result: BotReviewBatchResult, signal?: AbortSignal): Promise<void>;
 }
 
 export interface BotBrokerClientOptions {
@@ -158,8 +161,13 @@ export function createBotBrokerClient(options: BotBrokerClientOptions): BotWorke
   }
 
   return {
-    loadRun: () => call({ action: "bot.run.load" }, BotRunSpecSchema),
+    loadRun: (reviewBatch, signal) => call({
+      action: "bot.run.load", ...(reviewBatch === undefined ? {} : { reviewBatch }),
+    }, BotRunSpecSchema, signal),
     readImageChunk: (image) => call({ action: "bot.input.image", image }, BotImageChunkSchema),
+    saveReviewResult: async (reviewResult, signal) => {
+      await call({ action: "bot.review.result", reviewResult }, BotReviewBatchAcceptedSchema, signal);
+    },
     loadSession: () => call({ action: "bot.session.load" }, BotSessionSnapshotSchema),
     saveSession: (session) => call({ action: "bot.session.save", session }, BotSessionSaveResultSchema),
     tool: (tool, signal) => call({ action: "bot.tool", tool }, BotToolResultSchema, signal),
