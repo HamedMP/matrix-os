@@ -18,6 +18,7 @@ export interface VmSampleCache {
   record(id: string, sample: VmMemorySample): void;
   /** Drops every VM not in `running`, so suspended or destroyed VMs never report stale samples. */
   retain(running: ReadonlySet<string>): void;
+  forget(id: string): void;
   get(id: string): VmMemorySample | null;
   readonly size: number;
 }
@@ -37,6 +38,9 @@ export function createVmSampleCache(maxEntries = MAX_METRICS_VMS): VmSampleCache
     retain(running) {
       for (const id of samples.keys()) if (!running.has(id)) samples.delete(id);
     },
+    forget(id) {
+      samples.delete(id);
+    },
     get(id) {
       return samples.get(id) ?? null;
     },
@@ -44,6 +48,14 @@ export function createVmSampleCache(maxEntries = MAX_METRICS_VMS): VmSampleCache
       return samples.size;
     },
   };
+}
+
+/** Matches the platform's HostdMetricsVmSchema bounds, so a cached sample is always accepted there. */
+const MAX_SAMPLE_MIB = 16 * 1024 * 1024;
+export function isValidVmSample(sample: VmMemorySample): boolean {
+  const mib = (v: number) => Number.isFinite(v) && v >= 0 && v <= MAX_SAMPLE_MIB;
+  return mib(sample.actualMiB) && mib(sample.availableMiB)
+    && Number.isFinite(sample.psiSome10) && sample.psiSome10 >= 0 && sample.psiSome10 <= 100;
 }
 
 export interface CpuTimes {

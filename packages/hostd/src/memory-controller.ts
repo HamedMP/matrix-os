@@ -4,7 +4,7 @@ import type { ChClient } from "./ch-client.js";
 import type { GuestClient } from "./guest-client.js";
 import type { VmRecord, VmStore, VmTier } from "./vm-store.js";
 import { LifecycleError, type AutomaticResize } from "./vm-lifecycle.js";
-import type { VmSampleCache } from "./metrics.js";
+import { isValidVmSample, type VmSampleCache } from "./metrics.js";
 
 // Memory controller: every interval, samples each running VM (guest agent
 // stats plus Cloud Hypervisor's actual memory size) and hotplugs or unplugs
@@ -134,9 +134,18 @@ export function createMemoryController(deps: MemoryControllerDeps): MemoryContro
       if (info.state !== "Running") return;
       const stats = await deps.guest(record.id).stats(opSignal());
       const actualMiB = Math.floor(info.memoryActualBytes / MIB);
-      deps.samples?.record(record.id, {
+      // The guest agent runs inside the VM, so its reply is untrusted: only a
+      // reading inside the metrics contract is kept. An out-of-range reading
+      // is dropped (and any older reading discarded) rather than reported,
+      // so one VM can never make the platform reject the whole host's metrics.
+      const sample = {
         actualMiB, availableMiB: stats.availableMiB, psiSome10: stats.psiSome10, sampledAt: new Date(now()).toISOString(),
-      });
+      };
+      if (isValidVmSample(sample)) deps.samples?.record(record.id, sample);
+      else {
+        deps.samples?.forget(record.id);
+        log("memory.sample_invalid", { id: record.id });
+      }
       const idleSeconds = await readIdle(record);
       const current = await deps.store.get(record.id);
       if (current?.state !== "running") return;
