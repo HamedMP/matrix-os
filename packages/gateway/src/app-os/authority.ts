@@ -31,10 +31,13 @@ export async function readAuthorityFile<T>(path: string, maxBytes: number, parse
   throw new GrantsUnavailableError();
 }
 
-/** Whether a home-relative path spells an authority file, whatever its case and separators. */
+/**
+ * Whether a home-relative path spells an authority file, whatever its case and
+ * separators, or something under one: a directory in its place would lock the owner out.
+ */
 export function namesApprovalsAuthority(relativePath: string): boolean {
-  const path = relativePath.split(/[\\/]+/).filter(segment => segment !== "" && segment !== ".").join("/");
-  return APPROVALS_AUTHORITY_FILES.includes(path.normalize("NFKC").toLowerCase());
+  const path = relativePath.split(/[\\/]+/).filter(segment => segment !== "" && segment !== ".").join("/").normalize("NFKC").toLowerCase();
+  return APPROVALS_AUTHORITY_FILES.some(file => path === file || path.startsWith(`${file}/`));
 }
 
 /** Null when nothing is there. */
@@ -49,9 +52,17 @@ async function orMissing<T>(read: Promise<T>): Promise<T | null> {
 /** Whether an absolute path reaches an authority file, also through a link or another name for its directory. */
 export async function isApprovalsAuthority(homePath: string, path: string): Promise<boolean> {
   if (namesApprovalsAuthority(relative(homePath, path))) return true;
-  const parent = await orMissing(realpath(dirname(path)));
-  if (parent === null) return false;
-  if (namesApprovalsAuthority(relative(await realpath(homePath), join(parent, basename(path))).split(sep).join("/"))) return true;
+  // The nearest parent that exists, and what would be created in it.
+  let parent = dirname(path);
+  let rest = basename(path);
+  let real = await orMissing(realpath(parent));
+  while (real === null && parent !== dirname(parent)) {
+    rest = join(basename(parent), rest);
+    parent = dirname(parent);
+    real = await orMissing(realpath(parent));
+  }
+  if (real === null) return false;
+  if (namesApprovalsAuthority(relative(await realpath(homePath), join(real, rest)).split(sep).join("/"))) return true;
   const target = await orMissing(stat(path, { bigint: true }));
   if (!target?.isFile()) return false;
   for (const file of APPROVALS_AUTHORITY_FILES) {
