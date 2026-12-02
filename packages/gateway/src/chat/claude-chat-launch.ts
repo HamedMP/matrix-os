@@ -43,6 +43,8 @@ export function buildClaudeChatLaunch(options: {
   permissionMode: ReturnType<typeof claudeChatPermissionMode>;
   matrixCustomMcp: boolean;
   matrixCustomMcpScope: "chat_call" | "chat_discovery" | "preview_drive_call";
+  /** The run's token carries its project board grant. */
+  matrixProjectBoard?: boolean;
 }): AgentLaunchSpec {
   const { input, permissionMode } = options;
   const cwd = input.executionRoot ?? options.homePath;
@@ -65,6 +67,7 @@ export function buildClaudeChatLaunch(options: {
     matrixCustomMcp: options.matrixCustomMcp,
     matrixDriveContext: Boolean(input.context?.drives?.length),
     matrixCustomMcpScope: options.matrixCustomMcpScope,
+    ...(options.matrixProjectBoard ? { matrixProjectBoard: true } : {}),
   });
 }
 
