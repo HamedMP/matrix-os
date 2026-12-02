@@ -974,18 +974,14 @@ describe("IPC contract", () => {
     }).success).toBe(false);
   });
 
-  it("bounds notify payloads", () => {
+  it("bounds legacy notification copy and fences it to the originating session", () => {
     const schema = INVOKE_CHANNELS.notify.request;
-    expect(
-      schema.safeParse({ threadId: "t1", title: "Done", body: "ok", kind: "done" }).success,
-    ).toBe(true);
-    expect(
-      schema.safeParse({ threadId: "t1", title: "x".repeat(81), body: "ok", kind: "done" }).success,
-    ).toBe(false);
-    expect(
-      schema.safeParse({ threadId: "t1", title: "t", body: "y".repeat(201), kind: "done" }).success,
-    ).toBe(false);
-    expect(schema.safeParse({ threadId: "t1", title: "t", body: "b", kind: "weird" }).success).toBe(false);
+    const input = { threadId: "t1", title: "Done", body: "ok", kind: "done", session: { runtimeSlot: "primary", authGeneration: 1 } };
+    expect(schema.safeParse(input).success).toBe(true);
+    expect(schema.safeParse({ ...input, title: "x".repeat(81) }).success).toBe(false);
+    expect(schema.safeParse({ ...input, body: "y".repeat(201) }).success).toBe(false);
+    expect(schema.safeParse({ ...input, kind: "weird" }).success).toBe(false);
+    expect(schema.safeParse({ ...input, session: undefined }).success).toBe(false);
   });
 
   it("bounds embed bounds rects", () => {

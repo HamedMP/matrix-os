@@ -4,7 +4,8 @@ import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
 import { createGatewayChatEventStream } from "../../packages/gateway/src/chat/gateway-event-stream.js";
 import { bootstrapNotificationDatabase, type NotificationDatabase } from "../../packages/gateway/src/notifications/schema.js";
 import { createNotificationRouter } from "../../packages/gateway/src/notifications/router.js";
-import { DEFAULT_NOTIFICATION_PREFERENCES } from "@matrix-os/contracts";
+import { NotificationPresenceRegistry } from "../../packages/gateway/src/notifications/presence-registry.js";
+import { DEFAULT_NOTIFICATION_PREFERENCES, NotificationClientFrameSchema, NotificationServerFrameSchema } from "@matrix-os/contracts";
 import { createCanonicalChatFixture } from "../contracts/fixtures/canonical-chat.js";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 import { createRealCollaborationTestDatabase } from "./collaboration-test-support.js";
@@ -91,6 +92,147 @@ describe("canonical attention delivery", () => {
     await router.flush();
     return ids;
   }
+
+  function attachElectron(onFrame: (frame: ReturnType<typeof NotificationServerFrameSchema.parse>, sendFrame: (input: unknown) => void) => void) {
+    const presence = new NotificationPresenceRegistry(owner.ownerId, () => now, vi.fn());
+    const connect = (deviceId: string, handler = onFrame) => {
+      const connection = presence.accept({ send(text) { handler(NotificationServerFrameSchema.parse(JSON.parse(text)), sendFrame); }, close() {} })!;
+      function sendFrame(input: unknown) {
+        const frame = NotificationClientFrameSchema.parse(input);
+        if (frame.type === "hello") {
+          presence.beginHello(connection, frame.deviceId);
+          presence.activate(connection, { deviceId: frame.deviceId, surface: frame.surface, permission: frame.permission,
+            enabled: true, label: "Desktop", appVersion: frame.appVersion, lastSeenAt: new Date(now).toISOString() });
+        } else presence.receive(connection, frame);
+      }
+      sendFrame({ type: "hello", surface: "electron", permission: "granted", appVersion: "1", deviceId });
+      report(sendFrame);
+      return sendFrame;
+    };
+    function report(sendFrame: (payload: unknown) => void, overrides = {}) {
+      sendFrame({ type: "presence", attended: true, idleMs: 2000, visible: true, focused: false,
+        viewingChatId: null, runActiveInView: false, ...overrides });
+    }
+    return { presence, report, connect };
+  }
+  async function withPresence(presence: NotificationPresenceRegistry) {
+    await router.close();
+    router = createNotificationRouter({ db, ownerId: owner.ownerId, preferences, transport: { send }, now: () => now,
+      presence });
+    stream.shutdown();
+    stream = createGatewayChatEventStream({ repository, capture: vi.fn(), onChatEvent: router.onChatEvent });
+  }
+
+  it("offers a committed reply to the attended computer before its phone deadline", async () => {
+    const show = vi.fn();
+    const { presence, connect } = attachElectron((frame, sendFrame) => {
+      if (frame.type !== "show") return;
+      show(frame.notification);
+      sendFrame({ type: "ack", id: frame.notification.id, outcome: "displayed" });
+    });
+    try {
+      await withPresence(presence);
+      const deviceId = "notification_desktop_test";
+      connect(deviceId);
+      const { chatId } = await completeReply();
+      await router.tick();
+      expect(show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target: { type: "chat", chatId }, body: "Your agent finished a reply" }));
+      expect(await db.selectFrom("notification_attempts").select(["channel", "device_id", "outcome"]).execute())
+        .toEqual([{ channel: "electron", device_id: deviceId, outcome: "displayed" }]);
+      now += 60_000;
+      await router.tick();
+      expect(send).not.toHaveBeenCalled();
+    } finally { presence.close(); }
+  });
+
+  it.each(["opens", "watches", "ignores"])("escalates an approval only when the owner %s the banner", async action => {
+    const frames: string[] = [];
+    let id: string | undefined;
+    const { presence, connect, report } = attachElectron((frame, sendFrame) => {
+      frames.push(frame.type);
+      if (frame.type === "show") {
+        id = frame.notification.id;
+        sendFrame({ type: "ack", id, outcome: "displayed" });
+      }
+    });
+    try {
+      await withPresence(presence);
+      const client = connect("notification_desktop_test");
+      const { chatId } = await request();
+      await router.flush();
+      await router.tick();
+      const event = await db.selectFrom("notification_events").selectAll().executeTakeFirstOrThrow();
+      expect(event.state).toBe("delivered");
+      expect(event.phone_send_after?.getTime()).toBe(now + 120_000);
+      now += 119_999;
+      await router.tick();
+      expect(send).not.toHaveBeenCalled();
+      if (action === "opens") client({ type: "clicked", id });
+      if (action === "watches") report(client, { focused: true, viewingChatId: chatId });
+      if (action !== "ignores") await vi.waitFor(() => expect(frames).toContain("resolve"));
+      now++;
+      await router.tick();
+      expect(send).toHaveBeenCalledTimes(action === "ignores" ? 1 : 0);
+      expect(frames.filter(type => type === "show")).toHaveLength(1);
+    } finally { presence.close(); }
+  });
+
+  it("routes a watched chat inline and skips the grace only when fresh presence says away", async () => {
+    const show = vi.fn();
+    const { presence, connect, report } = attachElectron(frame => { if (frame.type === "show") show(); });
+    try {
+      await withPresence(presence);
+      const client = connect("notification_desktop_test");
+      const { chatId } = await request("approval");
+      report(client, { focused: true, viewingChatId: chatId });
+      await router.flush();
+      await router.tick();
+      expect(await db.selectFrom("notification_events").select("state").execute()).toEqual([{ state: "inline" }]);
+      expect(show).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    } finally { presence.close(); }
+  });
+
+  it("pushes approval immediately when the only fresh desktop is away", async () => {
+    const { presence, connect, report } = attachElectron(() => undefined);
+    try {
+      await withPresence(presence);
+      const client = connect("notification_desktop_test");
+      report(client, { attended: false, locked: true });
+      await request("approval");
+      await router.flush();
+      await router.tick();
+      expect(send).toHaveBeenCalledOnce();
+    } finally { presence.close(); }
+  });
+
+  it("spends at most two durable device attempts and falls through on a missing ACK", async () => {
+    const shows: string[] = [];
+    const { presence, connect, report } = attachElectron(() => undefined);
+    try {
+      await withPresence(presence);
+      const silent = connect("notification_desktop_test1", frame => { if (frame.type === "show") shows.push("silent"); });
+      const unavailable = connect("notification_desktop_test2", (frame, sendFrame) => {
+        if (frame.type !== "show") return;
+        shows.push("unavailable");
+        sendFrame({ type: "ack", id: frame.notification.id, outcome: "unavailable" });
+      });
+      connect("notification_desktop_test3", frame => { if (frame.type === "show") shows.push("unexpected"); });
+      await request();
+      await router.flush();
+      now += 15_000;
+      report(silent, { idleMs: 0 });
+      report(unavailable, { idleMs: 1 });
+      await router.tick();
+      expect(shows).toEqual(["silent", "unavailable"]);
+      expect(await db.selectFrom("notification_attempts").select("outcome").orderBy("outcome").execute())
+        .toEqual([{ outcome: "sent" }, { outcome: "timeout" }, { outcome: "unavailable" }]);
+      await withPresence(presence);
+      await router.tick();
+      expect(shows).toEqual(["silent", "unavailable"]);
+      expect(send).toHaveBeenCalledOnce();
+    } finally { presence.close(); }
+  }, 15_000);
 
   it("sends one private reply after the durable wait, even with a restart and repeated committed event", async () => {
     const ids = await completeReply();

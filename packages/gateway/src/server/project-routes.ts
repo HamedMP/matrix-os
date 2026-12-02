@@ -24,11 +24,12 @@ type ProjectManager = ReturnType<typeof createProjectManager>;
 type CodingAgentOptions = Omit<CodingAgentRouteDeps, "projectMutations" | "resolveProjectId"> & {
   projects: Pick<ProjectManager, "createProject" | "getProject">;
   notificationDatabase?: Kysely<NotificationDatabase> | null;
+  onNotificationOpened?(id: string): void;
 };
 
 export function registerGatewayCodingAgentRoutes(app: Hono, options: CodingAgentOptions): void {
-  const { projects, projectOperationAdmission, notificationDatabase, ...deps } = options;
-  app.route("/api/notifications", createNotificationEventRoutes({ db: notificationDatabase ?? null, env: process.env }));
+  const { projects, projectOperationAdmission, notificationDatabase, onNotificationOpened, ...deps } = options;
+  app.route("/api/notifications", createNotificationEventRoutes({ db: notificationDatabase ?? null, env: process.env, onOpened: onNotificationOpened }));
   if (deps.notificationPreferences) {
     app.route("/api/notifications", createNotificationPreferenceRoutes({
       store: deps.notificationPreferences.preferences, getPrincipal: deps.getPrincipal,

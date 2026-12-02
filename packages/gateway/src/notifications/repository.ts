@@ -31,30 +31,63 @@ export function createNotificationRepository(db: Kysely<NotificationDatabase>, o
         .orderBy("created_at").orderBy("id").limit(500).execute();
     },
     async resolveThread(threadId: string, eventIds: string[], now: number) {
-      if (!eventIds.length) return;
-      await db.updateTable("notification_events").set({ state: "resolved", resolved_at: new Date(now), claim_token: null })
+      if (!eventIds.length) return [];
+      return db.updateTable("notification_events").set({ state: "resolved", resolved_at: new Date(now), claim_token: null })
         .where("owner_id", "=", ownerId).where("thread_id", "=", threadId).where("source", "=", "coding_agent")
         .where("id", "in", eventIds).where(unresolvedNotificationPredicate())
-        .where("expires_at", ">", new Date(now)).execute();
+        .where("expires_at", ">", new Date(now)).returning("id").execute();
     },
-    async claim(now: number): Promise<NotificationEvent[]> {
+    async expire(now: number) {
+      return db.updateTable("notification_events").set({ state: "expired", resolved_at: new Date(now), claim_token: null })
+        .where("owner_id", "=", ownerId).where(unresolvedNotificationPredicate())
+        .where("expires_at", "<=", new Date(now)).returning("id").execute();
+    },
+    async claim(now: number, computer?: { devices: readonly string[]; away: boolean }) {
       return db.transaction().execute(async trx => {
         await sql`SET LOCAL statement_timeout='5s'`.execute(trx);
-        await trx.updateTable("notification_events").set({ state: "expired", resolved_at: new Date(now), claim_token: null })
-          .where("owner_id", "=", ownerId).where(unresolvedNotificationPredicate())
-          .where("expires_at", "<=", new Date(now)).execute();
-        await trx.updateTable("notification_events").set({ state: "open", claim_token: null, claimed_at: null })
-          .where("owner_id", "=", ownerId).where("state", "=", "sending")
+        await trx.updateTable("notification_events").set({
+          state: sql`CASE WHEN EXISTS (SELECT 1 FROM notification_attempts attempt WHERE attempt.event_id=notification_events.id
+            AND attempt.channel='expo_push' AND attempt.outcome='sent') THEN 'pushed' ELSE 'open' END`,
+          claim_token: null, claimed_at: null,
+        }).where("owner_id", "=", ownerId).where("state", "=", "sending")
           .where("claimed_at", "<", new Date(now - 60_000)).execute();
-        const due = await trx.selectFrom("notification_events").select("id")
-          .where("owner_id", "=", ownerId).where("state", "=", "open").where("phone_send_after", "<=", new Date(now))
-          // Claim only work that starts immediately: queued batches must not outlive the 60s lease.
-          .orderBy("phone_send_after").orderBy("id").limit(4).forUpdate().skipLocked().execute();
+        let query = trx.selectFrom("notification_events").select(["id", "state", "evaluated_at"])
+          .where("owner_id", "=", ownerId).where("expires_at", ">", new Date(now));
+        if (computer) {
+          const devices = computer.devices;
+          const eligible = devices.length ? sql<boolean>`EXISTS (SELECT 1 FROM unnest(ARRAY[${sql.join(devices)}]::text[]) candidate(device_id)
+              WHERE NOT EXISTS (SELECT 1 FROM notification_attempts attempt WHERE attempt.event_id=notification_events.id
+                AND attempt.channel IN ('electron','web','mobile_live') AND attempt.device_id=candidate.device_id))
+            AND (SELECT count(*) FROM notification_attempts attempt WHERE attempt.event_id=notification_events.id
+              AND attempt.channel IN ('electron','web','mobile_live'))<2
+            AND NOT EXISTS (SELECT 1 FROM notification_attempts attempt WHERE attempt.event_id=notification_events.id
+              AND attempt.outcome IN ('displayed','inline'))` : sql<boolean>`false`;
+          query = query.where(sql<boolean>`(state IN ('open','delivered') AND phone_send_after<=${new Date(now)})
+            OR (state='open' AND evaluated_at IS NULL)
+            OR (state IN ('open','pushed') AND kind IN ('approval','question') AND (${eligible}))
+            OR (state='open' AND kind IN ('approval','question') AND phone_send_after>${new Date(now)}
+              AND NOT EXISTS (SELECT 1 FROM notification_attempts attempt WHERE attempt.event_id=notification_events.id
+                AND attempt.outcome IN ('displayed','inline','sent','failed')) AND ${computer.away})`);
+        } else {
+          query = query.where("state", "=", "open").where("phone_send_after", "<=", new Date(now));
+        }
+        // Claim only work that starts immediately. A bounded batch keeps waits and claims short.
+        const due = await query.orderBy("phone_send_after").orderBy("id").limit(4).forUpdate().skipLocked().execute();
         if (!due.length) return [];
-        return trx.updateTable("notification_events").set({ state: "sending", claimed_at: new Date(now),
+        const rows = await trx.updateTable("notification_events").set({ state: "sending", claimed_at: new Date(now),
           claim_token: randomUUID(), evaluated_at: new Date(now) })
-          .where("id", "in", due.map(row => row.id)).where("state", "=", "open").returningAll().execute();
+          .where("id", "in", due.map(row => row.id)).returningAll().execute();
+        return rows.map(row => {
+          const selected = due.find(item => item.id === row.id)!;
+          return { ...row, previouslyPushed: selected.state === "pushed", firstEvaluation: selected.evaluated_at === null };
+        });
       });
+    },
+    async finishComputer(event: NotificationEvent, state: "open" | "inline" | "delivered" | "pushed", dueAt: number | null, deviceId?: string) {
+      return db.updateTable("notification_events").set({ state, phone_send_after: dueAt === null ? null : new Date(dueAt),
+        claim_token: null, ...(deviceId ? { delivered_device: deviceId } : {}) })
+        .where("id", "=", event.id).where("owner_id", "=", ownerId).where("state", "=", "sending")
+        .where("claim_token", "=", event.claim_token).returning("id").executeTakeFirst();
     },
     async finish(event: NotificationEvent, state: "resolved" | "suppressed" | "pushed" | "failed", now: number) {
       await db.transaction().execute(async trx => {
