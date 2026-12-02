@@ -162,9 +162,68 @@ describe("notification client at the authenticated shell root", () => {
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     window.history.replaceState({}, "", "/");
+  });
+
+  it("recovers alert delivery after runtime verification returns a temporary error or invalid identity", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const runtimeInfo = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ runtime: { handle: null, runtimeSlot: "review" }, version: "1.0.0" }))
+      .mockResolvedValueOnce(Response.json({ runtime: { handle: "alice", runtimeSlot: "review" }, version: "1.0.0" }));
+    const fetchGateway = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) => typeof input === "string" && input.endsWith("/api/system/info")
+      ? runtimeInfo()
+      : fetchGateway(input, init));
+
+    render(<ShellHome />);
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await advance(999);
+    expect(runtimeInfo).toHaveBeenCalledOnce();
+    expect(BrowserSocket.instances).toHaveLength(0);
+    expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith("/api/auth/ws-token"))).toBe(false);
+    await advance(1_000);
+    expect(runtimeInfo).toHaveBeenCalledTimes(2);
+    expect(BrowserSocket.instances).toHaveLength(0);
+    await advance(1_001);
+    expect(runtimeInfo).toHaveBeenCalledTimes(3);
+    expect(BrowserSocket.instances).toHaveLength(1);
+    const socket = BrowserSocket.instances[0]!;
+    expect(socket.url).toContain("/vm/alice/~runtime/review/ws/notifications?token=scoped-token");
+    const notification = {
+      id: "cf4f2e93-af30-4c08-9b1d-3e58dc5a413f", kind: "approval", title: "Approval after recovery",
+      target: { type: "chat", chatId: "chat_example" }, urgency: "high",
+    };
+    act(() => {
+      socket.dispatchEvent(new Event("open"));
+      socket.receive({ type: "ready" });
+      socket.receive({ type: "show", notification });
+    });
+    expect(screen.getByText(notification.title)).toBeTruthy();
+    expect(socket.send).toHaveBeenCalledWith(JSON.stringify({ type: "ack", id: notification.id, outcome: "displayed" }));
+  });
+
+  it("cancels runtime discovery retries when the owner signs out", async () => {
+    vi.useFakeTimers();
+    const runtimeInfo = vi.fn(async () => new Response(null, { status: 503 }));
+    const fetchGateway = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) => typeof input === "string" && input.endsWith("/api/system/info")
+      ? runtimeInfo()
+      : fetchGateway(input, init));
+
+    const shell = render(<ShellHome />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(runtimeInfo).toHaveBeenCalledOnce();
+    clerk.useAuth.mockImplementation(() => ({ userId: null, sessionId: null }));
+    shell.rerender(<ShellHome />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(runtimeInfo).toHaveBeenCalledOnce();
+    expect(BrowserSocket.instances).toHaveLength(0);
   });
 
   it("uses the current computer's socket and answers only when a denied browser can display the card", async () => {
