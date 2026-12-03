@@ -532,7 +532,11 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
         const result = await machineCore.update(input.name, {
           coreId: current.coreId, ssh: sshLoginArgv(current.target, current.ssh, null),
         });
-        if (result.ok) herdrLayouts.machinesChanged();
+        if (result.ok) {
+          // It may have stayed connected throughout, and the newer core may know documents.
+          herdrLayouts.docChanged(input.name);
+          herdrLayouts.machinesChanged();
+        }
         return result;
       }).catch((error: unknown) => {
         if (error instanceof MachineQueueFullError) return { ok: false, reason: "busy" } as const;

@@ -367,6 +367,21 @@ describe("local terminal host against a scripted core", () => {
       await vi.waitFor(() => expect(t.layout.mock.calls.map(([layout]) => layout.machine)).toEqual(["new"]));
       t.host.dispose();
     });
+
+    it("are read again at once on a machine whose core was updated", async () => {
+      const t = mirrored();
+      await t.host.layouts();
+      const update = () => t.host.updateMachine({ name: "vps", target: "me@vps", coreId: "a".repeat(32) });
+      t.world.refused = ["cli"];
+      expect((await update()).ok).toBe(false);
+      await t.settle();
+      expect(t.count("doc.get")).toBe(1);
+      t.world.refused = [];
+      t.world.version = 2;
+      expect(await update()).toEqual({ ok: true });
+      await vi.waitFor(() => expect(t.layout.mock.calls).toEqual([[{ machine: "vps", state: "none", version: 2, spaces: [] }]]));
+      t.host.dispose();
+    });
   });
 
   it("marks seen with Herdr's turn label, or the finished label once a terminal ended", async () => {

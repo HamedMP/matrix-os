@@ -12,12 +12,20 @@ import { parseHerdrDoc } from "./herdr-layout-doc";
 export const HERDR_DOC = "herdr-app";
 const DOC_TIMEOUT_MS = 5_000;
 const CHECK_MS = 60_000;
+/** The longest `start()` waits: one slow machine must not hold back the others. */
+const ANSWER_MS = 1_500;
 const RETRY_MIN_MS = 5_000;
 const RETRY_MAX_MS = 60_000;
 /** The core connection holds 64 pending calls, which the person's own actions share. */
 const READS_MAX = 8;
 
 const DocSchema = z.object({ value: z.unknown(), version: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) });
+
+interface Run {
+  /** Settles when `start()` can answer. */
+  answered: Promise<void>;
+  wait: ReturnType<typeof setTimeout> | null;
+}
 
 /** One machine under its name. Replaced, never reused, when the name goes to another machine. */
 interface Entry {
@@ -47,8 +55,8 @@ export function createHerdrLayouts(options: HerdrLayoutsOptions) {
   // Bounded: one entry per listed machine, at most LOCAL_MACHINES_MAX; each listing drops the rest.
   const entries = new Map<string, Entry>();
   /** The current run, null when stopped. Work that outlives its run sees another one here. */
-  let run: { started: Promise<void> } | null = null;
-  /** True until `start()` has its answer, which carries every layout so far. */
+  let run: Run | null = null;
+  /** True until `start()` answers, which carries every layout so far; later ones are announced. */
   let quiet = true;
   let check: ReturnType<typeof setInterval> | null = null;
   let listing: Promise<void> | null = null;
@@ -221,6 +229,7 @@ export function createHerdrLayouts(options: HerdrLayoutsOptions) {
   };
 
   const stop = () => {
+    if (run?.wait) clearTimeout(run.wait);
     run = null;
     if (check) clearInterval(check);
     check = null;
@@ -231,28 +240,39 @@ export function createHerdrLayouts(options: HerdrLayoutsOptions) {
     for (const entry of [...entries.values()]) forget(entry);
   };
 
-  const begin = async (current: NonNullable<typeof run>) => {
+  /** Lists the machines and waits for each one's first read. */
+  const firstReads = async (current: Run) => {
     try {
       await relist();
     } catch (error: unknown) {
+      // Already answered, so nobody hears of it: the 60 s check lists them again.
+      if (run === current && !quiet) {
+        console.warn("[local-terminals] layout machines failed:", describeError(error));
+        return;
+      }
       if (run === current) stop();
       throw error;
     }
     if (run !== current) return;
-    check = setInterval(() => { checkAll = true; relistLater(); }, CHECK_MS);
     await Promise.all([...entries.values()].map((entry) => entry.reading));
   };
 
+  const begin = (current: Run): Promise<void> => new Promise((resolve, reject) => {
+    current.wait = setTimeout(resolve, ANSWER_MS);
+    check = setInterval(() => { checkAll = true; relistLater(); }, CHECK_MS);
+    firstReads(current).then(resolve, reject).finally(() => { if (current.wait) clearTimeout(current.wait); });
+  });
+
   return {
-    /** Reads every connected machine, if not already running, and gives the current layouts. */
+    /** Reads every connected machine, if not already running, and gives the layouts known within 1.5 s. */
     async start(): Promise<HerdrLayout[]> {
       let current = run;
       if (!current) {
-        current = { started: Promise.resolve() };
+        current = { answered: Promise.resolve(), wait: null };
         run = current;
-        current.started = begin(current);
+        current.answered = begin(current);
       }
-      await current.started;
+      await current.answered;
       if (run !== current) return [];
       quiet = false;
       return layouts();

@@ -101,6 +101,53 @@ describe("starting", () => {
     ]);
   });
 
+  it("answers with what is known after 1.5 s, and announces what is read later", async () => {
+    const t = setup([machine("vps"), machine("slow")]);
+    const slow = held();
+    t.world.docs.slow = slow.get;
+    const done = vi.fn();
+    const started = t.layouts.start().then((result) => { done(); return result; });
+    await vi.advanceTimersByTimeAsync(1_499);
+    expect(done).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await started).map(brief)).toEqual([{ machine: "vps", state: "ready", version: 1, space: "work" }]);
+    expect(t.onChange).not.toHaveBeenCalled();
+    slow.resolve(answer(3, "late"));
+    await flush();
+    expect(t.announced()).toEqual([{ machine: "slow", state: "ready", version: 3, space: "late" }]);
+  });
+
+  // Every moment around the 1.5 s answer: a layout is in it or announced, never lost.
+  it("never loses a layout that is read just as it answers", async () => {
+    for (let ticks = 0; ticks < 12; ticks += 1) {
+      const t = setup([machine("slow")]);
+      const slow = held();
+      t.world.docs.slow = slow.get;
+      const started = t.layouts.start();
+      await flush();
+      vi.advanceTimersByTime(1_500);
+      for (let tick = 0; tick < ticks; tick += 1) await Promise.resolve();
+      slow.resolve(answer(1));
+      const answered = (await started).length;
+      await flush();
+      expect(answered + t.onChange.mock.calls.length, `after ${ticks} ticks`).toBe(1);
+      t.layouts.stop();
+    }
+  });
+
+  it("answers while the machines are still being listed, and lists again at the next check when that fails", async () => {
+    const t = setup([machine("vps")]);
+    let fail!: (error: Error) => void;
+    t.world.list = () => new Promise((_resolve, reject) => { fail = reject; });
+    const started = t.layouts.start();
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(await started).toEqual([]);
+    fail(new Error("core is down"));
+    t.world.list = async () => t.world.machines;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.announced()).toEqual([{ machine: "vps", state: "ready", version: 1, space: "work" }]);
+  });
+
   it("returns the current layouts without reading again while running, and starts fresh after a stop", async () => {
     const t = setup([machine("vps")]);
     const [first, second] = await Promise.all([t.layouts.start(), t.layouts.start()]);
