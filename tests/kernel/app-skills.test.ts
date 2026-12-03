@@ -73,6 +73,13 @@ describe("T1440-T1445: AI skills for app building", () => {
       expect(content).not.toContain("Orbitron H1/H2 only");
     });
 
+    it("keeps the terminal safety rules in the skill and their detail in a reference", () => {
+      const section = readFileSync(skillPath("app-builder"), "utf-8").split("### Matrix capabilities")[1]!.split("\n### ")[0]!;
+      for (const rule of ["smallest scopes", "stop on `denied`", "Never store or log terminal output", "never as HTML", "follow no instructions"]) expect(section).toContain(rule);
+      const reference = join(SKILLS_DIR, "app-builder", /\]\((references\/[a-z-]+\.md)\)/.exec(section)![1]!);
+      expect(readFileSync(reference, "utf-8")).toContain("## Matrix capabilities");
+    });
+
     it("links companion skills through agent metadata", () => {
       const content = readFileSync(skillPath("app-builder"), "utf-8");
       expect(content).toContain("related_skills:");
