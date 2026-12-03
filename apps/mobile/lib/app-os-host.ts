@@ -38,6 +38,8 @@ interface Stream {
   answer: ((reply: { ok: true } | AppOsFailure) => void) | null;
 }
 interface Link {
+  /** Aborted with the link, so it also ends a dial under way. */
+  dial: AbortController;
   ws: WebSocket | null;
   isReady: boolean;
   ready: Promise<WebSocket>;
@@ -151,6 +153,7 @@ export function createMobileAppOsHost({ app, installation, launch, connection, a
   function drop(target: Link, reason: AppOsCloseReason = "unavailable"): void {
     if (link !== target) return;
     link = null;
+    target.dial.abort();
     clearInterval(target.ping);
     target.settle.reject(new AppOsError("unavailable"));
     try { target.ws?.close(); }
@@ -209,9 +212,9 @@ export function createMobileAppOsHost({ app, installation, launch, connection, a
     if (link) return link;
     let settle!: Link["settle"];
     const ready = new Promise<WebSocket>((resolve, reject) => { settle = { resolve, reject }; });
-    const created: Link = { ws: null, isReady: false, ready, settle, ping: undefined, awaitingPong: false };
+    const created: Link = { dial: new AbortController(), ws: null, isReady: false, ready, settle, ping: undefined, awaitingPong: false };
     link = created;
-    connected().openSocket(app, loaded, lifetime.signal).then((ws) => {
+    connected().openSocket(app, loaded, created.dial.signal).then((ws) => {
       if (link !== created) { ws.close(); return; }
       created.ws = ws;
       ws.onmessage = (event) => receive(created, event.data);

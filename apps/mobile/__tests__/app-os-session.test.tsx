@@ -20,6 +20,7 @@ jest.mock("react-native-webview", () => {
 });
 
 import AppRuntimeFrame from "../components/AppRuntimeFrame";
+import { openAppOsSocket } from "../lib/app-os-socket";
 import { useComputerAppSession } from "../lib/queries/use-computer-apps";
 
 const url = "https://app.matrix-os.com/vm/fixture/apps/notes/?session=fixture";
@@ -59,14 +60,45 @@ describe("the App OS connection of an open app", () => {
     expect(platform).toHaveBeenCalledTimes(1);
   });
 
-  it("opens one socket for the app with a short-lived token and a native credential", async () => {
-    jest.spyOn(global, "fetch").mockImplementation(async (input) => String(input).includes("/api/auth/ws-token")
-      ? new Response(JSON.stringify({ token: "socket-token" })) : new Response("{}"));
-    const socket = await session("/vm/fixture?runtime=live").appOs!.openSocket("tools/timer", installation, new AbortController().signal) as WebSocket & { options: unknown };
+  const tokens = () => jest.spyOn(global, "fetch").mockImplementation(async (input) => String(input).includes("/api/auth/ws-token")
+    ? new Response(JSON.stringify({ token: "socket-token" })) : new Response("{}"));
+  const query = { app: "tools/timer", installation, token: "socket-token" };
+
+  it.each([
+    // The computer is in the path: its slot alone could name another one of the same owner.
+    ["https://app.matrix-os.com/vm/fixture", "wss://app.matrix-os.com/vm/fixture/~runtime/primary/ws/app-os", "/vm/fixture/api/auth/ws-token", query],
+    ["https://app.matrix-os.com/vm/fixture?runtime=live", "wss://app.matrix-os.com/vm/fixture/~runtime/live/ws/app-os", "/vm/fixture/api/auth/ws-token?runtime=live", query],
+    ["https://matrix.example.com/base/", "wss://matrix.example.com/base/ws/app-os", "/base/api/auth/ws-token", query],
+    ["http://localhost:4000?runtime=dev", "ws://localhost:4000/ws/app-os", "/api/auth/ws-token?runtime=dev", { ...query, runtime: "dev" }],
+  ])("connects an app of %s to %s, with a token from there and a native credential", async (gateway, address, tokenPath, parameters) => {
+    const requests = tokens();
+    const socket = await openAppOsSocket(gateway, mockGetToken, "tools/timer", installation, new AbortController().signal) as WebSocket & { options: unknown };
     const target = new URL(socket.url);
-    expect(`${target.origin}${target.pathname}`).toBe(`wss://app.matrix-os.com${APP_OS_SOCKET_PATH}`);
-    expect(Object.fromEntries(target.searchParams)).toEqual({ runtime: "live", app: "tools/timer", installation, token: "socket-token" });
+    expect(`${target.protocol}//${target.host}${target.pathname}`).toBe(address);
+    expect(Object.fromEntries(target.searchParams)).toEqual(parameters);
     expect(socket.options).toEqual({ headers: { Authorization: "Bearer owner-token" } });
+    expect(String(requests.mock.calls.at(-1)![0])).toBe(new URL(tokenPath, gateway).toString());
+  });
+
+  it("opens the socket of the app's computer", async () => {
+    tokens();
+    const socket = await session("/vm/fixture?runtime=live").appOs!.openSocket("tools/timer", installation, new AbortController().signal);
+    expect(new URL(socket.url).pathname).toBe(`/vm/fixture/~runtime/live${APP_OS_SOCKET_PATH}`);
+  });
+
+  it.each(["/health", "/api/auth/ws-token"])("ends the dial at once when it is dropped during %s", async (stage) => {
+    const dial = new AbortController();
+    const requests = jest.spyOn(global, "fetch").mockImplementation((input) => String(input).includes(stage) ? new Promise(() => {}) : Promise.resolve(new Response("{}")));
+    let outcome: unknown = "still dialing";
+    session().appOs!.openSocket("notes", installation, dial.signal).catch((error: Error) => { outcome = error.message; });
+    await settle();
+    const sent = requests.mock.calls.length;
+    expect(String(requests.mock.calls.at(-1)![0])).toContain(stage);
+    dial.abort();
+    await settle();
+    expect(outcome).toBe("App connection unavailable");
+    expect(requests.mock.calls.at(-1)![1]!.signal!.aborted).toBe(true);
+    expect(requests).toHaveBeenCalledTimes(sent);
   });
 
   it("opens no socket without a token", async () => {
