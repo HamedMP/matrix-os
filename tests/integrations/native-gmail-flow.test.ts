@@ -108,6 +108,30 @@ describe('native Gmail consent through real integration actions', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it('reports an app as missing Gmail until its owner reconnects after retirement', async () => {
+    let retired = false;
+    app = mount(legacy, async uid => uid === owner && retired);
+    await db.connectService({ userId: owner, service: 'gmail', pipedreamAccountId: 'apn_old',
+      accountLabel: 'Old Gmail', scopes: [] });
+    const appBody = { name: 'Inbox review', slug: 'inbox-review', integrations: { required: ['gmail'] } };
+    const ready = { connected: ['gmail'], missing: [], ready: true };
+    const missing = { connected: [], missing: ['gmail'], ready: false };
+    const created = await post(app, '/api/integrations/apps', owner, appBody);
+    expect(created.status).toBe(201);
+    const body = await created.json();
+    expect(body.integration_status).toEqual(ready);
+    const readApp = () => app.request(`/api/integrations/apps/${body.id}`, { headers: { 'x-owner': owner } });
+
+    retired = true;
+    expect(await (await readApp()).json()).toMatchObject({ integration_status: missing });
+    const second = await post(app, '/api/integrations/apps', owner, { ...appBody, slug: 'inbox-review-two' });
+    expect(second.status).toBe(201);
+    expect(await second.json()).toMatchObject({ integration_status: missing });
+
+    await connect();
+    expect(await (await readApp()).json()).toMatchObject({ integration_status: ready });
+  });
+
   it('retires only the selected owner’s legacy Gmail execution and keeps explicit revocation', async () => {
     const retired = async (uid: string) => uid === owner;
     const revokeAccount = vi.fn(async () => undefined);

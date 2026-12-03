@@ -1,4 +1,4 @@
-import { nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
+import { INTEGRATION_RECONNECT_REQUIRED, nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
 import type { GoogleManagedRouteResolver } from '../google-data/runtime/profile-resolution.js';
 import { createPipedreamGmailAttemptRoutes, type PipedreamGmailAttemptConfig } from "./pipedream-attempts/routes.js";
 import { registerGoogleDataOwnerRoutes } from "../google-data/register-owner-routes.js";
@@ -421,11 +421,20 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   // GET / -- list user's connected services
   // -----------------------------------------------------------------------
 
-  async function connectedAccounts(userId: string) {
-    const [saved, managed] = await Promise.all([db.listConnectedServices(userId), mcpPresetBroker?.listConnections(userId) ?? []]);
+  async function savedAccounts(userId: string) {
+    const saved = await db.listConnectedServices(userId);
     const retired = saved.some(isLegacyGmailConnection) && !await legacyAvailable(userId);
-    return [...saved.map(account => projectConnectedAccount({ ...account, status: integrationStatusAfterGmailRetirement(account, retired) })),
-      ...managed.map(projectConnectedAccount)];
+    return retired ? saved.map(account => ({ ...account, status: integrationStatusAfterGmailRetirement(account, true) })) : saved;
+  }
+
+  async function connectedAccounts(userId: string) {
+    const [saved, managed] = await Promise.all([savedAccounts(userId), mcpPresetBroker?.listConnections(userId) ?? []]);
+    return [...saved, ...managed].map(projectConnectedAccount);
+  }
+
+  async function connectedAppServiceIds(userId: string) {
+    const accounts = await savedAccounts(userId);
+    return new Set(accounts.filter(account => account.status !== INTEGRATION_RECONNECT_REQUIRED).map(account => account.service));
   }
 
   app.get("/", async (c) => {
@@ -775,8 +784,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     if (userApp.user_id !== uid) return c.json({ error: "Forbidden" }, 403);
 
     // Enrich with integration status
-    const connections = await db.listConnectedServices(uid);
-    const connectedIds = new Set(connections.map((c) => c.service));
+    const connectedIds = await connectedAppServiceIds(uid);
     const required = userApp.services_used;
     const missing = required.filter((s) => !connectedIds.has(s));
 
@@ -840,8 +848,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     });
 
     // Check which required services are already connected
-    const connections = await db.listConnectedServices(uid);
-    const connectedIds = new Set(connections.map((c) => c.service));
+    const connectedIds = await connectedAppServiceIds(uid);
     const missing = servicesUsed.filter((s) => !connectedIds.has(s));
 
     return c.json({
