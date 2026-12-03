@@ -29,6 +29,8 @@ describe("OAuth marketplace expansion", () => {
         .toBe("https://www.gstatic.com/images/branding/product/2x/gmail_96dp.png");
       else if (service.id === "google_docs") expect(service.logoUrl)
         .toBe("https://www.gstatic.com/images/branding/product/2x/docs_2020q4_48dp.png");
+      else if (service.id === "google_sheets") expect(service.logoUrl)
+        .toBe("https://www.gstatic.com/images/branding/product/2x/sheets_2020q4_48dp.png");
       else expect(service.logoUrl).toMatch(/^https:\/\/pipedream\.com\/s\.v0\/app_[A-Za-z0-9]+\/logo\/96$/);
     }
   });
