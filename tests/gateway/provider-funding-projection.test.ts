@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { AiProviderReadiness } from "@matrix-os/contracts";
+import type { AiProviderReadiness, AiProviderSnapshotV3 } from "@matrix-os/contracts";
 import { AiProviderService } from "../../packages/gateway/src/ai-providers/service.js";
 import { initialProviderSettingsConfiguration } from "../../packages/gateway/src/ai-providers/provider-settings-persistence.js";
 import { projectProviderSettings } from "../../packages/gateway/src/ai-providers/provider-settings-projector.js";
@@ -51,8 +51,9 @@ describe("owner-funded discovery projection", () => {
     } finally { service.close(); await rm(homePath, { recursive: true, force: true }); }
   });
 
-  it("exposes the qualified Nova Pro route in Settings and on the managed Matrix Chat picker", async () => {
+  it("shows a developer Nova Pro in Settings and enables it in Chat only after qualification", async () => {
     const modelId = "bedrock/amazon.nova-pro-v1:0";
+    const cloudflareModelId = "@cf/openai/gpt-oss-120b";
     const homePath = await mkdtemp(join(tmpdir(), "provider-bedrock-nova-"));
     const checkedAt = now.toISOString();
     const staleAfter = "2026-10-02T08:00:30.000Z";
@@ -63,7 +64,8 @@ describe("owner-funded discovery projection", () => {
         getCredential: vi.fn(), invalidate: () => {}, close: () => {} },
       driverInventory: async () => [],
       fundedReadinessReader: { read: async () => ({ readiness,
-        allowedModelIds: [modelId], discoverableModelIds: [modelId],
+        allowedModelIds: effective ? [modelId] : [cloudflareModelId],
+        discoverableModelIds: [modelId, cloudflareModelId],
         upstreamPreference: {
           selectedUpstream: "aws_bedrock", effectiveUpstream: effective ? "aws_bedrock" : "cloudflare",
           effectiveBedrockModelIds: effective ? [modelId] : [], revision: 2, updatedAt: checkedAt,
@@ -72,16 +74,23 @@ describe("owner-funded discovery projection", () => {
       }) },
     });
     try {
-      expect((await service.getSnapshot()).models.some(model => model.id === modelId)).toBe(false);
+      const label = { id: modelId, displayName: "Nova Pro · Bedrock" };
+      const settingsFor = (canonical: AiProviderSnapshotV3) =>
+        projectProviderSettings({ canonical, config: initialProviderSettingsConfiguration(canonical),
+          now, supportedActions: [], fundedPolicyAuthoritative: true,
+          fundedPolicy: { enabled: true, globalRevision: 1, runtimeRevision: 1, allowedModelIds: [modelId, cloudflareModelId],
+            monthlyBudgetMicrousd: 5_000_000, checkedAt, staleAfter } });
+      const fallback = await service.getSnapshot();
+      expect((await settingsFor(fallback)).matrixModelInventory).toContainEqual(expect.objectContaining(label));
+      expect(managedPiChatInstances(fallback, now.getTime())[0]?.models).toContainEqual(expect.objectContaining({
+        ...label, availability: "unavailable",
+      }));
+
       effective = true;
       const canonical = await service.getSnapshot({ refresh: true });
-      const settings = await projectProviderSettings({ canonical, config: initialProviderSettingsConfiguration(canonical),
-        now, supportedActions: [], fundedPolicyAuthoritative: true,
-        fundedPolicy: { enabled: true, globalRevision: 1, runtimeRevision: 1, allowedModelIds: [modelId],
-          monthlyBudgetMicrousd: 5_000_000, checkedAt, staleAfter } });
-      expect(settings.matrixModelInventory).toContainEqual(expect.objectContaining({ id: modelId, displayName: "Nova Pro" }));
+      expect((await settingsFor(canonical)).matrixModelInventory).toContainEqual(expect.objectContaining(label));
       expect(managedPiChatInstances(canonical, now.getTime())[0]?.models).toContainEqual(expect.objectContaining({
-        id: modelId, availability: "available", supportsVision: false,
+        ...label, availability: "available", supportsVision: false,
       }));
       expect(canonical.instances.some(instance => instance.driverId === "kernel" && instance.modelIds.includes(modelId))).toBe(false);
     } finally { service.close(); await rm(homePath, { recursive: true, force: true }); }
