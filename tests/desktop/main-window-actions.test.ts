@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MAIN_WINDOW_ACTIONS_READY_TIMEOUT_MS,
@@ -47,6 +48,18 @@ describe("main window action gate", () => {
     await pending;
     expect(delivered).toBe(true);
     expect(reopen).not.toHaveBeenCalled();
+  });
+
+  it("stays ready through iframe loads and blocked links, and resets when a new main page commits", () => {
+    const { gate } = setup({ open: true });
+    const contents = new EventEmitter();
+    gate.followRenderer(contents);
+    gate.rendererReady();
+    contents.emit("did-start-loading");
+    contents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+    expect(gate.isReady()).toBe(true);
+    contents.emit("did-navigate");
+    expect(gate.isReady()).toBe(false);
   });
 
   describe("keeps an action bound to the session and app that asked for it", () => {

@@ -1007,7 +1007,8 @@ if (!gotLock) {
           mainWindowActions.rendererReset();
           chatElectronPreview.clearFullAccessSelection();
         };
-        mainWindow.webContents.on("did-start-loading", () => { sharedAppDeepLinks.rendererReset(); mainWindowActions.rendererReset(); });
+        mainWindow.webContents.on("did-start-loading", () => sharedAppDeepLinks.rendererReset());
+        mainWindowActions.followRenderer(mainWindow.webContents);
         mainWindow.webContents.on("did-start-navigation", (details) => {
           if (details.isMainFrame && !details.isSameDocument) chatElectronPreview.clearFullAccessSelection();
         });

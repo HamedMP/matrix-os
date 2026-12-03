@@ -105,7 +105,12 @@ export function createMainWindowActionGate(options: {
 
     isReady: (): boolean => ready,
 
-    /** The main renderer reloaded, crashed or closed. */
+    /** Resets once a new main page commits; iframe loads and blocked links start loading but keep the page. */
+    followRenderer(contents: { on(event: "did-navigate", listener: () => void): unknown }): void {
+      contents.on("did-navigate", () => { ready = false; });
+    },
+
+    /** The main renderer crashed or closed. */
     rendererReset(): void {
       ready = false;
     },
