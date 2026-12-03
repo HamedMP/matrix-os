@@ -119,7 +119,7 @@ function TerminalChoices({ request, requestedTarget, computerName, deviceId, rem
     gatewayFailed: boolean;
     retryGateway(): void;
   }) {
-  const [inventory, setInventory] = useState<{ request: HerdrSessionsRequest; sessions: HerdrSession[] } | null>(null);
+  const [inventory, setInventory] = useState<{ request: HerdrSessionsRequest; sessions: HerdrSession[] | null } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
