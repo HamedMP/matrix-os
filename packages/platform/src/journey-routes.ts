@@ -8,6 +8,7 @@ import {
   type PlatformDB,
 } from './db.js';
 import { loadJourney, type JourneyReadinessAnnotation } from './journey.js';
+import { recordGuardianMilestone } from './database/onboarding-guardian.js';
 import { getActivePrebillingIntent } from './prebilling-provisioning-store.js';
 import { CustomerVpsError } from './customer-vps-errors.js';
 import { AccountDeletionAdmissionError } from './account-deletion/admission.js';
@@ -68,6 +69,7 @@ export function createJourneyUserResolver(opts: {
 const SAFE_SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const INTERNAL_BODY_LIMIT = 16 * 1024;
 const RETRY_BODY_LIMIT = 1024;
+const MILESTONE_BODY_LIMIT = 4096;
 
 const RetryBodySchema = z.object({
   runtimeSlot: RuntimeSlotSchema.optional(),
@@ -84,6 +86,13 @@ const FirstRunBodySchema = z.object({
   goal: z.enum(['coding', 'company_brain', 'assistant']).optional(),
   steps: z.record(z.string().max(64), z.unknown()).optional(),
   source: z.enum(['gateway_ws', 'shell_manual']),
+});
+
+const GuardianMilestoneBodySchema = z.object({
+  handle: z.string().regex(SAFE_SLUG),
+  clerkUserId: z.string().min(1).max(256),
+  milestone: z.enum(['first_chat_ok']),
+  at: z.iso.datetime(),
 });
 
 export interface JourneyRetryResult {
@@ -327,6 +336,48 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
     } catch (err: unknown) {
       console.error('[journey] first-run upsert failed:', err instanceof Error ? err.message : String(err));
       return c.json({ error: 'first_run_unavailable' }, 503);
+    }
+  });
+
+  app.post('/internal/guardian/milestone', bodyLimit({ maxSize: MILESTONE_BODY_LIMIT }), async (c) => {
+    applyNoStore(c);
+    // Same per-handle internal auth as /internal/first-run.
+    const handle = c.req.header('x-matrix-handle');
+    const authHeader = c.req.header('authorization');
+    const token = authHeader?.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : undefined;
+    if (!handle || !options.verifyInternalToken || !options.verifyInternalToken(handle, token)) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch (err: unknown) {
+      if (err instanceof SyntaxError) return c.json({ error: 'Invalid request' }, 422);
+      throw err;
+    }
+    const parsed = GuardianMilestoneBodySchema.safeParse(body);
+    if (!parsed.success || parsed.data.handle !== handle) return c.json({ error: 'Invalid request' }, 422);
+
+    // A gateway may only report milestones for its own owner.
+    if (options.resolveHandleOwner) {
+      const owner = await options.resolveHandleOwner(handle);
+      if (!owner || owner !== parsed.data.clerkUserId) {
+        return c.json({ error: 'Invalid request' }, 403);
+      }
+    }
+
+    try {
+      // No guardian row (signed up before the Guardian shipped) is a no-op.
+      await recordGuardianMilestone(options.db, {
+        clerkUserId: parsed.data.clerkUserId,
+        milestone: parsed.data.milestone,
+        at: new Date(parsed.data.at),
+      });
+      return c.body(null, 204);
+    } catch (err: unknown) {
+      console.error('[journey] guardian milestone failed:', err instanceof Error ? err.name : 'UnknownError');
+      return c.json({ error: 'milestone_unavailable' }, 503);
     }
   });
 

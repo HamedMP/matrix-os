@@ -13,6 +13,7 @@ const DeletedEvent = z.object({type:z.literal('user.deleted'),data:z.object({id:
 const UpdatedEvent = z.object({type:z.literal('user.updated'),data:z.object({
   id:Owner,banned:z.boolean().optional(),locked:z.boolean().optional(),deprovisioned:z.boolean().optional(),
 })});
+const CreatedEvent = z.object({type:z.literal('user.created'),data:z.object({id:Owner})});
 const SessionEvent = z.object({ type:z.enum(['session.ended','session.revoked']),
   data:z.object({id:z.string().regex(/^sess_[A-Za-z0-9_-]{1,200}$/),user_id:Owner}) });
 export interface AccountDeletionExport {
@@ -31,6 +32,7 @@ export function createAccountDeletionRoutes(options: {
   registerAppleAuthorization?(owner:string,code:string):Promise<void>;
   recordRecipientLifecycle?(event:{userId:string;state:'active'|'inactive'|'deleted';eventId:string;eventAt:Date}):Promise<void>;
   recordSessionTermination?(sessionId:string):Promise<void>;
+  onUserCreated?(owner:string,now:Date):Promise<void>;
   newRequestsEnabled:boolean;
 }): Hono {
   const app = new Hono();
@@ -116,6 +118,13 @@ export function createAccountDeletionRoutes(options: {
       if (!session.success) return c.json({error:'Invalid webhook'},422);
       try { await options.recordSessionTermination?.(session.data.data.id); return c.json({received:true}); }
       catch(error:unknown) { console.error('[account-deletion] session webhook failed',
+        error instanceof Error ? error.name:'UnknownError'); return c.json(unavailable(),503); }
+    }
+    if (kind.data.type==='user.created') {
+      const created=CreatedEvent.safeParse(payload);
+      if (!created.success) return c.json({error:'Invalid webhook'},422);
+      try { await options.onUserCreated?.(created.data.data.id,new Date()); return c.json({received:true}); }
+      catch(error:unknown) { console.error('[account-deletion] user.created webhook failed',
         error instanceof Error ? error.name:'UnknownError'); return c.json(unavailable(),503); }
     }
     if (kind.data.type!=='user.deleted' && kind.data.type!=='user.updated') return c.json({received:true});
