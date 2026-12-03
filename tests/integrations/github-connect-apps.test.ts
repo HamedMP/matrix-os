@@ -73,6 +73,15 @@ describe("GitHub Connect Apps provider", () => {
     expect(fetcher.mock.calls[2]![0]).toBe("https://api.github.com/applications/matrix-fixture/grant");
     expect(JSON.parse(String(fetcher.mock.calls[2]![1]!.body))).toEqual({ access_token: nextToken });
   });
+
+  it("rejects refreshable credentials without a GitHub refresh expiry before contacting GitHub", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(reply(token));
+    const oauth = createGitHubConnectOAuth({ ...config, fetcher, now });
+    const stored = { ...credential, refreshToken: "fixture_refresh_token", expiresAt: now() };
+
+    await expect(oauth.refresh(stored)).rejects.toMatchObject({ code: "consent_required" });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
 });
 
 const cases = [
