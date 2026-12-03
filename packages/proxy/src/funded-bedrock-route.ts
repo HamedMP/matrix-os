@@ -17,7 +17,10 @@ const SAFE_ROUTE_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 const SAFE_REGION = /^[a-z0-9]+(?:-[a-z0-9]+){2,5}$/;
 const SAFE_MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,2047}$/;
 const SAFE_PRICING_VERSION = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/;
-const TokenRateSchema = z.number().int().nonnegative().max(100_000_000);
+const TokenCountSchema = z.number().int().nonnegative().max(100_000_000);
+// One fractional digit in the existing rate fields represents a thousandth of a microdollar.
+const TokenRateSchema = z.number().nonnegative().max(100_000_000)
+  .refine(rate => Number(rate.toFixed(1)) === rate, "Token rate must be exact to a thousandth");
 const IsoTimestampSchema = z.iso.datetime({ offset: true });
 
 const BedrockPricingSchema = z.object({
@@ -121,13 +124,21 @@ export function isBedrockPricingCurrent(route: BedrockRouteConfig, now: Date): b
     && time <= Date.parse(route.pricing.validThrough);
 }
 
+function tokenCostInThousandths(tokens: number, rateHundredths: number): bigint {
+  return BigInt(tokens) * BigInt(Math.round(rateHundredths * 10));
+}
+
+function roundUpCost(numerator: bigint, denominator: bigint): number {
+  return Number((numerator + denominator - 1n) / denominator);
+}
+
 export function estimateBedrockWorstCaseMicrousd(input: {
   route: BedrockRouteConfig;
   inputTokens: number;
   maxOutputTokens: number;
   now: Date;
 }): { amountMicrousd: number; pricingVersion: string; pricingValidThrough: string } {
-  const inputTokens = TokenRateSchema.parse(input.inputTokens);
+  const inputTokens = TokenCountSchema.parse(input.inputTokens);
   const maxOutputTokens = z.number().int().positive().max(128_000).parse(input.maxOutputTokens);
   if (!isBedrockPricingCurrent(input.route, input.now)) {
     throw new Error("Bedrock pricing has expired or its review is not current");
@@ -139,9 +150,9 @@ export function estimateBedrockWorstCaseMicrousd(input: {
     pricing.cacheWrite5mRateHundredths,
     pricing.cacheWrite1hRateHundredths,
   );
-  const baseHundredths = inputTokens * maximumInputRate
-    + maxOutputTokens * pricing.outputRateHundredths;
-  const amountMicrousd = Math.ceil(baseHundredths * 120 / 100 / 100);
+  const baseThousandths = tokenCostInThousandths(inputTokens, maximumInputRate)
+    + tokenCostInThousandths(maxOutputTokens, pricing.outputRateHundredths);
+  const amountMicrousd = roundUpCost(baseThousandths * 120n, 100_000n);
   if (!Number.isSafeInteger(amountMicrousd) || amountMicrousd <= 0) {
     throw new Error("Bedrock cost estimate exceeds supported bounds");
   }
@@ -156,16 +167,17 @@ export function priceBedrockUsageMicrousd(input: {
   if (input.pricingVersion !== input.route.pricing.version) {
     throw new Error("Bedrock pricing version is unavailable");
   }
-  const values = [input.usage.inputTokens, input.usage.outputTokens, input.usage.cacheReadTokens,
-    input.usage.cacheWrite5mTokens, input.usage.cacheWrite1hTokens].map((value) => TokenRateSchema.parse(value));
-  const [inputTokens, outputTokens, cacheReadTokens, cacheWrite5mTokens, cacheWrite1hTokens] = values;
+  const [inputTokens, outputTokens, cacheReadTokens, cacheWrite5mTokens, cacheWrite1hTokens] = [
+    input.usage.inputTokens, input.usage.outputTokens, input.usage.cacheReadTokens,
+    input.usage.cacheWrite5mTokens, input.usage.cacheWrite1hTokens,
+  ].map((value) => TokenCountSchema.parse(value));
   const pricing = input.route.pricing;
-  const numerator = inputTokens! * pricing.inputRateHundredths
-    + outputTokens! * pricing.outputRateHundredths
-    + cacheReadTokens! * pricing.cacheReadRateHundredths
-    + cacheWrite5mTokens! * pricing.cacheWrite5mRateHundredths
-    + cacheWrite1hTokens! * pricing.cacheWrite1hRateHundredths;
-  const amountMicrousd = Math.ceil(numerator / 100);
+  const thousandths = tokenCostInThousandths(inputTokens!, pricing.inputRateHundredths)
+    + tokenCostInThousandths(outputTokens!, pricing.outputRateHundredths)
+    + tokenCostInThousandths(cacheReadTokens!, pricing.cacheReadRateHundredths)
+    + tokenCostInThousandths(cacheWrite5mTokens!, pricing.cacheWrite5mRateHundredths)
+    + tokenCostInThousandths(cacheWrite1hTokens!, pricing.cacheWrite1hRateHundredths);
+  const amountMicrousd = roundUpCost(thousandths, 1_000n);
   if (!Number.isSafeInteger(amountMicrousd) || amountMicrousd < 0) {
     throw new Error("Bedrock actual cost exceeds supported bounds");
   }
