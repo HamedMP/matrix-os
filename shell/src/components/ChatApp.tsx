@@ -453,12 +453,16 @@ function ChatAppContent({
   const attachmentPolicy = shellChatAttachmentPolicy(providerState.catalog, directBotId ? botExecution.agent?.selection : providerState.selected ? { instanceId: providerState.selected.instanceId, model: providerState.selected.modelId, options: providerState.selected.selectedOptions } : undefined, botPresentation?.kind === "recipe");
   const botIdentityUnknown = botBinding.status === "loading" || botBinding.status === "error" || botExecution.loading || Boolean(botExecution.error);
   const slashInstance = !botIdentityUnknown && !directBotId ? providerState.activeInstance ?? undefined : undefined;
-  const managedTerminalScope = sessionId && activeFileProjectId && terminalControlWorktreeId && !collaborationView
+  const terminalDiscoveryChat = sessionId && !collaborationView
     && botBinding.status === "ordinary" && !botIdentityUnknown && routineOriginChat?.id === sessionId
     && routineOriginChat.ownerScope.type === "personal" && routineOriginChat.lifecycle === "active"
     && providerState.selectionAvailable && providerState.selected?.driverKind === "codex"
-    && providerState.selected.interactionMode === "default" && providerState.selected.permissionMode === "full_access"
+    && providerState.selected.interactionMode === "default";
+  const managedTerminalScope = terminalDiscoveryChat && activeFileProjectId && terminalControlWorktreeId
+    && providerState.selected?.permissionMode === "full_access"
     ? { chatId: sessionId, projectId: activeFileProjectId, worktreeId: terminalControlWorktreeId } : undefined;
+  const terminalDiscovery = terminalDiscoveryChat
+    ? messages.findLast(message => message.role !== "system")?.terminalDiscovery : undefined;
   const slashCatalogLoading = botBinding.loading || providerState.loading;
   const projectSlash: ProjectChatSlashScope | undefined = !mobile && chatProjectId ? {
     projectId: chatProjectId,
@@ -1012,6 +1016,7 @@ function ChatAppContent({
               ) : null}
               <ManagedTerminalChatInput
                 managedTerminalScope={managedTerminalScope}
+                terminalDiscovery={terminalDiscovery}
                 leadingControls={projectControl}
                 toolbarControls={composerToolbar}
                 queue={queuePanel}
