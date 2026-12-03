@@ -8,7 +8,8 @@ import {
   type PlatformDB,
 } from './db.js';
 import { loadJourney, type JourneyReadinessAnnotation } from './journey.js';
-import { recordGuardianMilestone } from './database/onboarding-guardian.js';
+import { getGuardianState, recordGuardianMilestone } from './database/onboarding-guardian.js';
+import { AccountOwnerIdSchema } from './account-deletion/owner-id.js';
 import { getActivePrebillingIntent } from './prebilling-provisioning-store.js';
 import { CustomerVpsError } from './customer-vps-errors.js';
 import { AccountDeletionAdmissionError } from './account-deletion/admission.js';
@@ -70,6 +71,7 @@ const SAFE_SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const INTERNAL_BODY_LIMIT = 16 * 1024;
 const RETRY_BODY_LIMIT = 1024;
 const MILESTONE_BODY_LIMIT = 4096;
+const MILESTONE_MAX_FUTURE_SKEW_MS = 5 * 60_000;
 
 const RetryBodySchema = z.object({
   runtimeSlot: RuntimeSlotSchema.optional(),
@@ -90,7 +92,7 @@ const FirstRunBodySchema = z.object({
 
 const GuardianMilestoneBodySchema = z.object({
   handle: z.string().regex(SAFE_SLUG),
-  clerkUserId: z.string().min(1).max(256),
+  clerkUserId: AccountOwnerIdSchema,
   milestone: z.enum(['first_chat_ok']),
   at: z.iso.datetime(),
 });
@@ -369,10 +371,18 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
 
     try {
       // No guardian row (signed up before the Guardian shipped) is a no-op.
+      const state = await getGuardianState(options.db, parsed.data.clerkUserId);
+      if (!state) return c.body(null, 204);
+      // The gateway clock is not trusted: a time far in the future or before
+      // the window started is replaced by server time.
+      const serverNow = now().getTime();
+      const reported = Date.parse(parsed.data.at);
+      const at = reported > serverNow + MILESTONE_MAX_FUTURE_SKEW_MS || reported < Date.parse(state.windowStartedAt)
+        ? serverNow : reported;
       await recordGuardianMilestone(options.db, {
         clerkUserId: parsed.data.clerkUserId,
         milestone: parsed.data.milestone,
-        at: new Date(parsed.data.at),
+        at: new Date(at),
       });
       return c.body(null, 204);
     } catch (err: unknown) {

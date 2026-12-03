@@ -262,8 +262,9 @@ describe('Clerk user.created starts the onboarding guardian window', () => {
     });
   }
 
-  function deliver(target: ReturnType<typeof app>, eventId: string, signature?: string) {
-    const body = JSON.stringify({ type: 'user.created', data: { id: owner, object: 'user' } });
+  function deliver(target: ReturnType<typeof app>, eventId: string, signature?: string,
+    payload: unknown = { type: 'user.created', data: { id: owner, object: 'user' } }) {
+    const body = JSON.stringify(payload);
     const timestamp = String(Math.floor(Date.now() / 1000));
     const sig = signature ?? createHmac('sha256', secret).update(`${eventId}.${timestamp}.${body}`).digest('base64');
     return target.request('/webhooks/clerk/users', {
@@ -285,6 +286,35 @@ describe('Clerk user.created starts the onboarding guardian window', () => {
 
     expect((await deliver(target, 'evt_created_1')).status).toBe(200);
     expect((await getGuardianState(db, owner))?.windowEndsAt).toBe(created?.windowEndsAt);
+  });
+
+  it('starts the window at Clerk created_at when a replay arrives late', async () => {
+    const createdAt = Date.now() - 3 * 86_400_000;
+    const target = app((id, now) => ensureGuardianState(db, { clerkUserId: id, now }));
+    const res = await deliver(target, 'evt_created_late', undefined,
+      { type: 'user.created', data: { id: owner, object: 'user', created_at: createdAt } });
+    expect(res.status).toBe(200);
+    expect((await getGuardianState(db, owner))?.windowEndsAt).toBe(new Date(createdAt + 14 * 86_400_000).toISOString());
+  });
+
+  it('falls back to receipt time for a future or invalid created_at', async () => {
+    const seen: Date[] = [];
+    const target = app(async (_id, now) => { seen.push(now); });
+    const before = Date.now();
+    await deliver(target, 'evt_created_future', undefined,
+      { type: 'user.created', data: { id: owner, created_at: Date.now() + 86_400_000 } });
+    await deliver(target, 'evt_created_bad', undefined,
+      { type: 'user.created', data: { id: owner, created_at: 'yesterday' } });
+    expect(seen).toHaveLength(2);
+    for (const now of seen) expect(Math.abs(now.getTime() - before)).toBeLessThan(5_000);
+  });
+
+  it('rejects a malformed user.created payload without creating state', async () => {
+    const target = app((id, now) => ensureGuardianState(db, { clerkUserId: id, now }));
+    const res = await deliver(target, 'evt_created_bad_id', undefined,
+      { type: 'user.created', data: { id: 'not-a-clerk-id' } });
+    expect(res.status).toBe(422);
+    expect(await db.executor.selectFrom('onboarding_guardian_state').selectAll().execute()).toEqual([]);
   });
 
   it('rejects a bad signature without creating state', async () => {
