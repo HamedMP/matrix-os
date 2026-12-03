@@ -421,6 +421,7 @@ export default function TerminalWindowApp() {
           onMachineOrder={view.sidebar.setMachineOrder}
           spaceStyles={prefs.spaceStyles}
           spaceOrder={prefs.spaceOrder}
+          herdrSpaceOrder={view.herdrSpaceOrder}
           onSpaceStyle={view.sidebar.setSpaceStyle}
           onSpaceOrder={view.sidebar.setSpaceOrder}
           pinned={prefs.pinned}

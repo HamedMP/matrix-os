@@ -23,6 +23,7 @@ vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({
 }));
 
 import TerminalWindowApp from "@desktop/renderer/src/features/terminal-window/TerminalWindowApp";
+import { spacesInOrder } from "@desktop/renderer/src/features/terminal-window/TerminalWindowSidebar";
 import { HerdrLayoutSchema, type HerdrLayout, type HerdrNode, type HerdrSpace, type HerdrTab } from "@desktop/shared/herdr-layouts";
 
 // Spec 2720, Behaviour: an ssh machine's terminals in the spaces, tabs and panes Herdr keeps there. Reading only.
@@ -193,6 +194,33 @@ describe("Herdr spaces", () => {
     expect(screen.getByRole("status", { name: "Space work on vps" })).toBeTruthy();
     operator.command({ command: "space", index: 4 });
     expect(listed()).toBe(1);
+  });
+
+  // Controller ruling: Herdr's order, not the number of terminals, unless the person dragged them.
+  it.each([
+    ["Herdr's order", undefined, ["small", "big", "Space 3"]],
+    ["the person's own order", ["Space 3", "big", "small"], ["Space 3", "big", "small"]],
+    ["the person's own order, then Herdr's for the rest", ["Space 3"], ["Space 3", "small", "big"]],
+  ])("are in %s, also for Ctrl+1…9", async (_name, dragged, expected) => {
+    if (dragged) window.localStorage.setItem("matrix.terminal-window.sidebar.v1", JSON.stringify({ spaceOrder: { "ssh:vps": dragged } }));
+    const operator = installOperator({
+      layouts: [layout([space(1, "small", [tab(1, [pane(1)])]), space(2, "big", [tab(2, [pane(2), pane(3)])]), space(3, "", [tab(3, [pane(4)])])])],
+    });
+    await open("shell t1");
+    fireEvent.click(await screen.findByRole("button", { name: "Show vps projects" }));
+    expect(within(screen.getByRole("list", { name: "vps spaces" })).getAllByRole("listitem").map((item) => item.getAttribute("data-space")))
+      .toEqual(expected.map((name) => `ssh:vps|${name}`));
+    for (const [index, name] of expected.entries()) {
+      operator.command({ command: "space", index: index + 3 });
+      expect(screen.getByRole("status", { name: `Space ${name} on vps` })).toBeTruthy();
+    }
+  });
+
+  it("leave the order of a machine without a Herdr layout by terminal count", () => {
+    const row = (key: string, machineId: string, name: string) => ({ key, name: key, machine: { id: machineId, name: machineId, remote: true }, space: name });
+    const rows = [row("1", "computer:a", "small"), row("2", "computer:a", "big"), row("3", "computer:a", "big"), row("4", "ssh:vps", "small"), row("5", "ssh:vps", "big"), row("6", "ssh:vps", "big")];
+    expect(spacesInOrder(["computer:a", "ssh:vps"], rows, {}, { "ssh:vps": ["small", "big"] }).map((each) => each.space))
+      .toEqual([undefined, "big", "small", undefined, "small", "big"]);
   });
 
   it.each([

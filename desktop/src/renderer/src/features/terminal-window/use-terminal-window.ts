@@ -17,7 +17,7 @@ import { closeComputerTab, createComputerTab, renameComputerTab } from "./comput
 import { useTerminalPanes } from "./use-terminal-panes";
 import { useHerdrLayouts } from "./use-herdr-layouts";
 import { useHerdrPanes } from "./use-herdr-panes";
-import { herdrRows } from "./herdr-pane-tabs";
+import { herdrRows, herdrSpaceOrder } from "./herdr-pane-tabs";
 import { useOpenTabs } from "./use-open-tabs";
 import { leaves } from "@matrix-os/ui/terminal-pane-tree";
 import type { PaneButton } from "./TerminalPaneTree";
@@ -210,7 +210,8 @@ export function useTerminalWindow() {
     ...(sshMachines ?? []).map((machine) => sshMachineId(machine.name)),
     ...computers.filter((computer) => computer.availability === "available").map((computer) => computerMachineId(computer.runtimeSlot)),
   ], (id) => id, sidebar.prefs.machineOrder), [computers, here.id, sidebar.prefs.machineOrder, sshMachines]);
-  const spaces = useMemo(() => spacesInOrder(spaceMachines, status.rows, sidebar.prefs.spaceOrder), [sidebar.prefs.spaceOrder, spaceMachines, status.rows]);
+  const spaceOrder = useMemo(() => herdrSpaceOrder(layouts), [layouts]);
+  const spaces = useMemo(() => spacesInOrder(spaceMachines, status.rows, sidebar.prefs.spaceOrder, spaceOrder), [sidebar.prefs.spaceOrder, spaceMachines, spaceOrder, status.rows]);
 
   /** A terminal's ↗: show it, as a tab of its own space (its project, or its machine), and make that space active. */
   const openInTab = useCallback((key: string) => {
@@ -460,7 +461,7 @@ export function useTerminalWindow() {
 
   return {
     reservedKeys,
-    machines, ready, cloud, local, here, sidebar, status, now, computerNotice, panes, layouts, ssh, openSshLogin, openMachineLogin, sshLoginFailed,
+    machines, ready, cloud, local, here, sidebar, status, now, computerNotice, panes, layouts, herdrSpaceOrder: spaceOrder, ssh, openSshLogin, openMachineLogin, sshLoginFailed,
     localTerminal, endedLocal, selectedKey, selectedRow, order: order as TerminalSidebarEntry[],
     /** The find request for this terminal: only the one it was made on sees it. */
     findRequestFor: (key: string | null) => (key && find.key === key ? find.request : 0),

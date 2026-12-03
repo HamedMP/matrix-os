@@ -75,6 +75,8 @@ export interface TerminalWindowSidebarProps {
   /** How the person dressed each space, and the order they dragged each machine's spaces into. */
   spaceStyles: Readonly<Record<string, SpaceStyle>>;
   spaceOrder: Readonly<Record<string, readonly string[]>>;
+  /** Herdr's own order of an ssh machine's spaces, for those the person did not drag. */
+  herdrSpaceOrder: Readonly<Record<string, readonly string[]>>;
   onSpaceStyle(id: string, style: SpaceStyle | null): void;
   onSpaceOrder(machineId: string, order: readonly string[]): void;
   /** Terminals pinned to the top of the agents list. */
@@ -86,18 +88,22 @@ export interface TerminalWindowSidebarProps {
   onAddMachine?(): void;
 }
 
-/** A machine's projects (spaces under it) with how many terminals each has, the most used first. */
-export function machineSpaces(rows: readonly TerminalSidebarRow[], machineId: string): Array<{ space: string; count: number }> {
+/** A machine's projects (spaces under it) with how many terminals each has: in Herdr's order if it has one, else the most used first. */
+export function machineSpaces(rows: readonly TerminalSidebarRow[], machineId: string, herdrOrder: readonly string[] | undefined): Array<{ space: string; count: number }> {
   const counts = new Map<string, number>();
   for (const row of rows) if (row.machine.id === machineId && row.space) counts.set(row.space, (counts.get(row.space) ?? 0) + 1);
-  return [...counts].map(([space, count]) => ({ space, count })).sort((left, right) => right.count - left.count || left.space.localeCompare(right.space));
+  const mostUsed = [...counts].map(([space, count]) => ({ space, count })).sort((left, right) => right.count - left.count || left.space.localeCompare(right.space));
+  return inOrder(mostUsed, (item) => item.space, herdrOrder);
 }
 
 /** Every space in the sidebar's order, for Ctrl+1…9: each machine, then its projects. */
-export function spacesInOrder(machineIds: readonly string[], rows: readonly TerminalSidebarRow[], order: Readonly<Record<string, readonly string[]>>): SidebarFilter[] {
+export function spacesInOrder(
+  machineIds: readonly string[], rows: readonly TerminalSidebarRow[],
+  order: Readonly<Record<string, readonly string[]>>, herdrOrder: Readonly<Record<string, readonly string[]>>,
+): SidebarFilter[] {
   return machineIds.flatMap((machineId) => [
     { machineId },
-    ...orderedSpaces(machineSpaces(rows, machineId), machineId, order[machineId]).map((item) => ({ machineId, space: item.space })),
+    ...orderedSpaces(machineSpaces(rows, machineId, herdrOrder[machineId]), machineId, order[machineId]).map((item) => ({ machineId, space: item.space })),
   ]);
 }
 
@@ -109,7 +115,7 @@ export function filterRows(rows: readonly TerminalSidebarRow[], filter: SidebarF
 /** A machine as a space: its row, and its projects (if it has any) behind its chevron. */
 function machineEntry(machine: SidebarMachine, props: TerminalWindowSidebarProps, local?: ReactNode): SpaceEntry {
   const { filter, onFilter } = props;
-  const projects = machine.available ? orderedSpaces(machineSpaces(props.rows, machine.id), machine.id, props.spaceOrder[machine.id]) : [];
+  const projects = machine.available ? orderedSpaces(machineSpaces(props.rows, machine.id, props.herdrSpaceOrder[machine.id]), machine.id, props.spaceOrder[machine.id]) : [];
   const remove = machine.onRemove ? (
     <button type="button" aria-label={`Remove ${machine.name}`} title="Remove machine" onClick={machine.onRemove}
       className="no-drag flex size-5 shrink-0 items-center justify-center rounded opacity-0 outline-none hover:bg-black/10 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-current group-hover:opacity-100"

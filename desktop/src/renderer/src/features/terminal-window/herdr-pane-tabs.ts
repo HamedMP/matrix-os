@@ -4,7 +4,7 @@
 import type { PaneNode, PaneTab } from "@matrix-os/ui/terminal-pane-tree";
 import type { TerminalSidebarRow } from "@matrix-os/ui/terminal-status-sidebar";
 import type { HerdrLayout, HerdrNode, HerdrSpace, HerdrTab } from "../../../../shared/herdr-layouts";
-import { localRowKey } from "./use-terminal-status";
+import { localRowKey, sshMachineId } from "./use-terminal-status";
 
 /**
  * Children fold right: `[A, B, C]` is `A | (B | C)`. A split's id is `<container id>:<index of the child before the gap>`.
@@ -84,6 +84,12 @@ export function herdrRows(rows: readonly TerminalSidebarRow[], layouts: readonly
     return space === undefined || space === row.space ? row : { ...row, space };
   });
   return labelled.every((row, index) => row === rows[index]) ? rows : labelled;
+}
+
+/** Each machine's space labels in Herdr's order, by the machine's id in the sidebar. */
+export function herdrSpaceOrder(layouts: readonly HerdrLayout[]): Record<string, readonly string[]> {
+  return Object.fromEntries(layouts.filter(hasHerdrLayout)
+    .map((layout) => [sshMachineId(layout.machine), [...herdrSpaceLabels(layout.spaces).values()]]));
 }
 
 /** Where Herdr shows a row's terminal, or null. */
