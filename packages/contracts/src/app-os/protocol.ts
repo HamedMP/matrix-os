@@ -150,6 +150,8 @@ export const AppOsDescriptionSchema = z.strictObject({
   operations: z.array(z.strictObject({ name: OperationName, state: AppOsOperationStateSchema })).max(APP_OS_DESCRIBED_OPERATIONS),
   /** For the host only; the app-facing client drops it. Absent for an app that cannot use the API. */
   installation: AppOsInstallationSchema.optional(),
+  /** The name of that installation, from the same read of its manifest. It is the only name an approval prompt shows. */
+  name: z.string().min(1).refine((name) => appOsDisplayName(name, "") === name).optional(),
 });
 export type AppOsDescription = z.infer<typeof AppOsDescriptionSchema>;
 
