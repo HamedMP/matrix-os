@@ -2,17 +2,32 @@
 // Linux ships as an AppImage: `process.execPath` lies inside its temporary
 // mount, which is gone once Matrix quits, and the AppImage file named by
 // `APPIMAGE` is versioned, so an update deletes it and starts the new one
-// under a new name. Launchers therefore run a stable link that every start
-// points at the current AppImage. Without a usable AppImage or link, Linux
+// under a new name. Launchers therefore run a stable link that every start,
+// and the updater's rename, points at the current AppImage. Without a usable AppImage or link, Linux
 // installs are unavailable rather than writing a launcher that cannot start.
 import { randomBytes } from "node:crypto";
-import { mkdir, rename, rm, stat, symlink } from "node:fs/promises";
-import { dirname, isAbsolute } from "node:path";
+import { mkdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { stat } from "node:fs/promises";
+import { dirname, isAbsolute, join } from "node:path";
 
 export interface LauncherCommand {
   exePath: string;
   /** The app path for an unpackaged run; empty when packaged. */
   baseArgs: string[];
+}
+
+/** One link per deep-link scheme, so channels sharing a data folder never run each other. */
+export function launcherLinkPath(userData: string, scheme: string): string {
+  return join(userData, "installed-app-launcher", `${scheme}.AppImage`);
+}
+
+/** The updater moved the AppImage. The relaunch may lose the single-instance lock before its own setup, so repoint now. */
+export function retargetLauncherLink(link: string, appImage: string): void {
+  try {
+    pointLink(link, appImage);
+  } catch (error: unknown) {
+    console.warn("[installed-apps] launcher link not updated:", error instanceof Error ? error.name : "UnknownError");
+  }
 }
 
 export async function resolveLauncherCommand(options: {
@@ -37,7 +52,7 @@ export async function resolveLauncherCommand(options: {
   }
   if (!isAbsolute(options.stableLinkPath)) return null;
   try {
-    await pointLink(options.stableLinkPath, appImage);
+    pointLink(options.stableLinkPath, appImage);
     return { exePath: options.stableLinkPath, baseArgs: [] };
   } catch (error: unknown) {
     console.warn("[installed-apps] AppImage launcher link unavailable:", error instanceof Error ? error.name : "UnknownError");
@@ -45,17 +60,15 @@ export async function resolveLauncherCommand(options: {
   }
 }
 
-/** Atomically (re)points `link` at `target`: a fresh link renamed over the old one. */
-async function pointLink(link: string, target: string): Promise<void> {
-  await mkdir(dirname(link), { recursive: true });
+/** Atomically (re)points `link` at `target`. Synchronous: the updater starts the new AppImage as soon as its event returns. */
+function pointLink(link: string, target: string): void {
+  mkdirSync(dirname(link), { recursive: true });
   const temp = `${link}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
   try {
-    await symlink(target, temp);
-    await rename(temp, link);
-  } catch (error: unknown) {
-    await rm(temp, { force: true }).catch((cleanupError: unknown) => {
-      console.warn("[installed-apps] launcher link cleanup failed:", cleanupError instanceof Error ? cleanupError.name : "UnknownError");
-    });
-    throw error;
+    symlinkSync(target, temp);
+    renameSync(temp, link);
+  } finally {
+    // Already gone after a successful rename.
+    rmSync(temp, { force: true });
   }
 }

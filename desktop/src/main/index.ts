@@ -105,6 +105,7 @@ import { configureDesktopIdentity } from "./desktop-identity";
 import { resolveDesktopChannelIdentity } from "../shared/channel-identity";
 import { registerSharedAppDeepLinkIpc } from "./shared-app-deep-link";
 import { createDesktopDeepLinkRouter } from "./deep-links/router";
+import { launcherLinkPath, retargetLauncherLink } from "./installed-apps/launcher-command";
 import { installInstalledApps } from "./installed-apps/wiring";
 import { createMainWindowActionGate } from "./installed-apps/main-window-actions";
 import { registerInstalledAppsIpc } from "./installed-apps/install-ipc";
@@ -597,6 +598,7 @@ if (!gotLock) {
           ...release,
           shown: false,
         }),
+        onAppImageRenamed: (path) => retargetLauncherLink(launcherLinkPath(userData, channelIdentity.deepLinkSchemes[0] ?? "matrixos"), path),
         onReady: (version) => {
           showDesktopNotification(Notification, {
             title: "Matrix OS update ready",
