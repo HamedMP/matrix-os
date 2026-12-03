@@ -70,6 +70,7 @@ capability is on, then ask the switch.
 | Google Docs | `google-docs-matrix-oauth` | `google-docs-pipedream-retired` |
 | Google Sheets | `google-sheets-matrix-oauth` | `google-sheets-pipedream-retired` |
 | Google Contacts | `google-contacts-matrix-oauth` | `google-contacts-pipedream-retired` |
+| Google Slides | `google-slides-matrix-oauth` | `google-slides-pipedream-retired` |
 
 Each consent flag applies to owners after the connector's dedicated Google
 credentials are installed. After owners reconnect, its retirement flag stops

@@ -40,6 +40,10 @@ export const PLATFORM_FEATURE_FLAGS = {
   googleContactsOAuth: 'google-contacts-matrix-oauth',
   /** Stops legacy Contacts routing for owners already eligible for Matrix consent. */
   googleContactsPipedreamRetired: 'google-contacts-pipedream-retired',
+  /** Exposes Matrix-owned Slides consent and dispatch where its provider client is installed. */
+  googleSlidesOAuth: 'google-slides-matrix-oauth',
+  /** Stops legacy Slides routing for owners already eligible for Matrix consent. */
+  googleSlidesPipedreamRetired: 'google-slides-pipedream-retired',
   /** Gates Bedrock preferences and routing for the installed owner cohort. */
   fundedAiBedrockUpstream: 'funded-ai-bedrock-upstream',
   /** Gates new free signups/admission and the Free offer on the signup journey (ENG-520). */
