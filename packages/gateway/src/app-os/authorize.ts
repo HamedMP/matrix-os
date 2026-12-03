@@ -99,7 +99,7 @@ export async function appsWriteAllowed(deps: AppOsReadDeps, app: string, install
 export async function describeAppOs(
   deps: AppOsReadDeps, app: string, served: (operation: AppOsOperationName) => Promise<boolean>,
 ): Promise<AppOsDescription> {
-  const resolved = await resolveEligibleApp(deps.homePath, app);
+  const found = await resolveEligibleApp(deps.homePath, app);
   const readable = async <T>(read: Promise<T>): Promise<T | null> => {
     try { return await read; }
     catch (error: unknown) {
@@ -107,8 +107,11 @@ export async function describeAppOs(
       throw error;
     }
   };
+  const id = found && await readable(deps.grants.installation(found));
+  // Read after its ID: an ID that was renewed meanwhile never comes with the name of the app before it.
+  const resolved = found && await resolveEligibleApp(deps.homePath, app);
   // Without an ID the app can call nothing.
-  const installation = resolved && await readable(deps.grants.installation(resolved));
+  const installation = resolved?.binding === found?.binding ? id : null;
   const held = resolved && await readable(deps.grants.scopes(resolved));
   const state = async (name: AppOsOperationName): Promise<AppOsOperationState> => {
     if (!resolved) return "denied";
