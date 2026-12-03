@@ -32,7 +32,7 @@ it("lines up every top row of the Web Chat sidebar", async () => {
     await page.setContent(`<html><style>${css}body{margin:0;font-family:Arial}</style><div id="root"></div></html>`);
     await page.addScriptTag({ content: script });
     await page.getByRole("button", { name: "Agents", exact: true }).waitFor();
-    const rows = await page.locator("button").evaluateAll(buttons => buttons.map(button => {
+    const rows = await page.locator('[data-rail="desktop"] button[aria-label]:not([aria-label^="Expand"]):not([aria-label^="Add"]), [data-rail="desktop"] button[title="New chat"], [data-rail="desktop"] button:has-text("Shared with me")').evaluateAll(buttons => buttons.map(button => {
       const label = [...button.childNodes].find(node => node.textContent?.trim() && !(node instanceof SVGElement))!;
       const range = document.createRange(); range.selectNodeContents(label);
       return { name: button.getAttribute("aria-label") ?? button.textContent!.trim(), icon: button.querySelector("svg")!.getBoundingClientRect().left, label: range.getBoundingClientRect().left };
@@ -42,5 +42,11 @@ it("lines up every top row of the Web Chat sidebar", async () => {
       expect(Math.abs(row.icon - rows[0]!.icon), `${row.name} icon`).toBeLessThanOrEqual(0.5);
       expect(Math.abs(row.label - rows[0]!.label), `${row.name} label`).toBeLessThanOrEqual(0.5);
     }
+    // On a phone the row shares its line with the close button and must not pass the drawer's edge.
+    const drawer = (await page.locator('[data-rail="mobile"]').boundingBox())!;
+    const buttons = await page.locator('[data-rail="mobile"] button').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON() as { left: number; right: number }));
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0]!.right).toBeLessThanOrEqual(buttons[1]!.left);
+    expect(buttons[1]!.right).toBeLessThanOrEqual(drawer.x + drawer.width);
   } finally { await page.close(); }
 }, 30_000);
