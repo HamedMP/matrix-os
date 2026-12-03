@@ -70,7 +70,11 @@ export function TerminalPane({ terminal, terminalRef, name, state, onState, onLe
     };
     const current = createSession({
       terminal, ref: { workspaceId, tabId }, size, onState,
-      screen: { write: (data) => { xterm.write(data); }, resize: ({ cols, rows }) => { xterm.resize(cols, rows); } },
+      screen: {
+        write: (data) => { xterm.write(data); },
+        // xterm parses writes later, but resizes at once. The callback of an empty write keeps them in order.
+        resize: ({ cols, rows }) => { xterm.write("", () => { if (emulator.current === xterm) xterm.resize(cols, rows); }); },
+      },
     });
     emulator.current = xterm;
     session.current = current;
