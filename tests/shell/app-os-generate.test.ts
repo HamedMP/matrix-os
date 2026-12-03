@@ -411,6 +411,22 @@ describe("MatrixOS.os in an app window", () => {
     expect(sent()).toEqual([]);
   });
 
+  it("confirms what it reads, so a long stream stays open", async () => {
+    gateway.held.add("terminal.control");
+    open();
+    const { app } = await load();
+    const got = { events: 0, closed: [] as string[] };
+    const ref = { workspaceId: `tws_${"a".repeat(32)}` as const, tabId: `tt_${"b".repeat(32)}` as const };
+    await app.os.subscribe("terminal.tab.attach", { ref, mode: "observe", cols: 80, rows: 24 },
+      { onEvent: () => { got.events++; }, onClose: (reason) => { got.closed.push(reason); } });
+    const [socket] = gateway.sockets;
+    for (let seq = 1; seq <= 40; seq++) {
+      socket!.push({ type: "event", id: socket!.open[0]!, event: { type: "output", seq, data: "x".repeat(60_000) } });
+      await waitFor(() => expect(got.events).toBe(seq), { interval: 1 });
+    }
+    expect(got.closed).toEqual([]);
+  });
+
   it("works on a plain HTTP origin, where the browser has no randomUUID", async () => {
     vi.stubGlobal("crypto", { getRandomValues: (bytes: Uint8Array) => webcrypto.getRandomValues(bytes) });
     open();
