@@ -26,6 +26,7 @@ export const INTEGRATION_VENDOR_LOGOS: Readonly<Record<string, string>> = {
   linear: "https://linear.app/static/apple-touch-icon.png?v=2",
   notion: "https://www.notion.com/front-static/favicon.ico",
   slack: "https://a.slack-edge.com/9cc0056/img/icons/favicon-32.png",
+  zendesk: "https://developer.zendesk.com/icons/icon-96x96.png",
 };
 
 export interface AvailableIntegration {
@@ -86,6 +87,8 @@ export const JIRA_CONNECT_AUTHORIZE_PATH = "/api/integrations/jira/oauth/authori
 export const JIRA_CONNECT_CALLBACK_PATH = "/api/integrations/jira/oauth/callback";
 export const DROPBOX_CONNECT_AUTHORIZE_PATH = "/api/integrations/dropbox/oauth/authorize";
 export const DROPBOX_CONNECT_CALLBACK_PATH = "/api/integrations/dropbox/oauth/callback";
+export const ZENDESK_CONNECT_AUTHORIZE_PATH = "/api/integrations/zendesk/oauth/authorize";
+export const ZENDESK_CONNECT_CALLBACK_PATH = "/api/integrations/zendesk/oauth/callback";
 export const BOX_CONNECT_AUTHORIZE_PATH = "/api/integrations/box/oauth/authorize";
 export const BOX_CONNECT_CALLBACK_PATH = "/api/integrations/box/oauth/callback";
 export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets", "google_slides", "google_contacts"] as const;
@@ -95,7 +98,7 @@ export function isGoogleWorkspaceService(service: string): service is GoogleWork
   return GOOGLE_WORKSPACE_SERVICES.some(id => id === service);
 }
 
-export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box"] as const;
+export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk"] as const;
 export type WorkspaceOAuthService = (typeof WORKSPACE_OAUTH_SERVICES)[number];
 
 export function isWorkspaceOAuthService(service: string): service is WorkspaceOAuthService {
@@ -106,7 +109,7 @@ export function isWorkspaceOAuthService(service: string): service is WorkspaceOA
 export function isMatrixOAuthAuthorizePath(path: string): boolean {
   return path === GOOGLE_WORKSPACE_AUTHORIZE_PATH || path === LINEAR_AUTHORIZE_PATH || path === SLACK_CONNECT_AUTHORIZE_PATH
     || path === DISCORD_CONNECT_AUTHORIZE_PATH || path === GITHUB_CONNECT_AUTHORIZE_PATH || path === NOTION_AUTHORIZE_PATH || path === JIRA_CONNECT_AUTHORIZE_PATH || path === DROPBOX_CONNECT_AUTHORIZE_PATH
-    || path === BOX_CONNECT_AUTHORIZE_PATH;
+    || path === BOX_CONNECT_AUTHORIZE_PATH || path === ZENDESK_CONNECT_AUTHORIZE_PATH;
 }
 
 export function isMatrixOAuthAuthorizeUrl(value: string, service: string, platformOrigin: string): boolean {
@@ -118,6 +121,7 @@ export function isMatrixOAuthAuthorizeUrl(value: string, service: string, platfo
     : service === "jira" ? JIRA_CONNECT_AUTHORIZE_PATH
     : service === "dropbox" ? DROPBOX_CONNECT_AUTHORIZE_PATH
     : service === "box" ? BOX_CONNECT_AUTHORIZE_PATH
+    : service === "zendesk" ? ZENDESK_CONNECT_AUTHORIZE_PATH
     : GOOGLE_WORKSPACE_SERVICES.some(id => id === service) ? GOOGLE_WORKSPACE_AUTHORIZE_PATH : null;
   if (!authorizePath) return false;
   let origin: URL;

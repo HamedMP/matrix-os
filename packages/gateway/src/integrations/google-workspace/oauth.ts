@@ -48,7 +48,7 @@ export const WorkspaceCredentialsSchema = z.union([RefreshableWorkspaceCredentia
 export type WorkspaceCredentials = z.infer<typeof WorkspaceCredentialsSchema>;
 
 export class GoogleWorkspaceOAuthError extends Error {
-  constructor(readonly code: "consent_required" | "invalid_grant" | "unavailable" = "unavailable") {
+  constructor(readonly code: "consent_required" | "invalid_grant" | "access_rejected" | "unavailable" = "unavailable") {
     super("Integration connection unavailable");
     this.name = "GoogleWorkspaceOAuthError";
   }

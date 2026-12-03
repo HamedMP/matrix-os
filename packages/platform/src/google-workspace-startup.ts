@@ -1,12 +1,12 @@
 import { z } from 'zod/v4';
-import { BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, GITHUB_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, LINEAR_CALLBACK_PATH, NOTION_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH, type NativeMobileTarget, type WorkspaceOAuthService } from '@matrix-os/contracts';
+import { BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, GITHUB_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, LINEAR_CALLBACK_PATH, NOTION_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH, ZENDESK_CONNECT_CALLBACK_PATH, type NativeMobileTarget, type WorkspaceOAuthService } from '@matrix-os/contracts';
 import type { PlatformDB } from './db.js';
 import { withAccountDeletionOwnerLock } from './account-deletion/admission.js';
 import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type PlatformFeatureFlag, type ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { appOrigin } from './origins.js';
 
 export const isWorkspaceProviderAccount = (accountId: string) => accountId.startsWith('matrix_google_workspace_') || accountId.startsWith('matrix_linear_') || accountId.startsWith('matrix_slack_')
-  || accountId.startsWith('matrix_discord_') || accountId.startsWith('matrix_github_') || accountId.startsWith('matrix_notion_') || accountId.startsWith('matrix_jira_') || accountId.startsWith('matrix_dropbox_') || accountId.startsWith('matrix_box_');
+  || accountId.startsWith('matrix_discord_') || accountId.startsWith('matrix_github_') || accountId.startsWith('matrix_notion_') || accountId.startsWith('matrix_jira_') || accountId.startsWith('matrix_dropbox_') || accountId.startsWith('matrix_box_') || accountId.startsWith('matrix_zendesk_');
 
 const clientId = z.string().max(512).regex(/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/).optional();
 const clientSecret = z.string().min(1).max(4096).regex(/^[^\s\x00-\x1f\x7f]+$/).optional();
@@ -203,6 +203,23 @@ export function loadBoxConnectConfig(env: NodeJS.ProcessEnv) {
   return value.data;
 }
 
+export function loadZendeskConnectConfig(env: NodeJS.ProcessEnv) {
+  const { ZENDESK_CONNECT_OAUTH_CLIENT_ID, ZENDESK_CONNECT_OAUTH_CLIENT_SECRET,
+    ZENDESK_CONNECT_OAUTH_CALLBACK_URL, ZENDESK_CONNECT_CREDENTIAL_ENCRYPTION_KEY } = env;
+  if (![ZENDESK_CONNECT_OAUTH_CLIENT_ID, ZENDESK_CONNECT_OAUTH_CLIENT_SECRET].some(Boolean)) return undefined;
+  const value = opaqueClientConfig.safeParse({ clientId: ZENDESK_CONNECT_OAUTH_CLIENT_ID, clientSecret: ZENDESK_CONNECT_OAUTH_CLIENT_SECRET,
+    redirectUri: ZENDESK_CONNECT_OAUTH_CALLBACK_URL, encryptionKey: ZENDESK_CONNECT_CREDENTIAL_ENCRYPTION_KEY });
+  if (!value.success || value.data.redirectUri !== `${appOrigin(env)}${ZENDESK_CONNECT_CALLBACK_PATH}`
+    || [env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY, env.GMAIL_CREDENTIAL_ENCRYPTION_KEY, env.LINEAR_CREDENTIAL_ENCRYPTION_KEY,
+      env.SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.DISCORD_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY,
+      env.DROPBOX_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.MCP_CREDENTIAL_ENCRYPTION_KEY, env.PIPEDREAM_CLIENT_SECRET,
+      env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET, ZENDESK_CONNECT_OAUTH_CLIENT_SECRET]
+      .some(secret => secret && secret === ZENDESK_CONNECT_CREDENTIAL_ENCRYPTION_KEY)) {
+    throw new Error('Zendesk integration configuration unavailable');
+  }
+  return value.data;
+}
+
 type WorkspaceProviderConfigs = {
   googleDrive?: ReturnType<typeof loadGoogleWorkspaceConfig>;
   linear?: ReturnType<typeof loadLinearConfig>;
@@ -213,6 +230,7 @@ type WorkspaceProviderConfigs = {
   jira?: ReturnType<typeof loadJiraConnectConfig>;
   dropbox?: ReturnType<typeof loadDropboxConnectConfig>;
   box?: ReturnType<typeof loadBoxConnectConfig>;
+  zendesk?: ReturnType<typeof loadZendeskConnectConfig>;
 };
 export interface PlatformGoogleWorkspace {
   execute(owner: string, connection: { id: string; user_id: string; service: string; pipedream_account_id: string }, input: {
@@ -280,6 +298,10 @@ export async function createPlatformGoogleWorkspace(options: {
     box: config.box ? {
       consent: PLATFORM_FEATURE_FLAGS.boxConnectOAuth,
       retirePipedream: PLATFORM_FEATURE_FLAGS.boxConnectPipedreamRetired,
+    } : undefined,
+    zendesk: config.zendesk ? {
+      consent: PLATFORM_FEATURE_FLAGS.zendeskConnectOAuth,
+      retirePipedream: PLATFORM_FEATURE_FLAGS.zendeskConnectPipedreamRetired,
     } : undefined,
     dropbox: config.dropbox ? {
       consent: PLATFORM_FEATURE_FLAGS.dropboxConnectOAuth,

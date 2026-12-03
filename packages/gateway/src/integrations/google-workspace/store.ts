@@ -89,6 +89,11 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
         WHERE state_hash=${hash} AND user_id=${owner} AND expires_at>${now}`.execute(db);
       return rows.rows[0] ?? null;
     },
+    async bindConsentTenant(hash: string, owner: string, now: Date, prior: string, encrypted: string) {
+      const result = await sql`UPDATE matrix_google_workspace_consent SET encrypted=${encrypted}
+        WHERE state_hash=${hash} AND user_id=${owner} AND expires_at>${now} AND encrypted=${prior} RETURNING state_hash`.execute(db);
+      return result.rows.length === 1;
+    },
     async consumeConsent(hash: string, now: Date) {
       const rows = await sql<PendingConsent>`DELETE FROM matrix_google_workspace_consent
         WHERE state_hash=${hash} AND expires_at>${now} RETURNING user_id AS owner, encrypted`.execute(db);
