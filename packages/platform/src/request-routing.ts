@@ -1,3 +1,4 @@
+import { postHogRestSignInReturn } from "./integration-public-path.js";
 import { BotInteractionIdSchema, CanonicalChatIdSchema, RoutineActionIdSchema } from "@matrix-os/contracts";
 import { slackLinkReturnTarget } from "./slack/link-return.js";
 import { RuntimeSlotSchema } from './customer-vps-schema.js';
@@ -177,6 +178,8 @@ export function buildPostAuthRedirectPath(rawUrl: string): string {
   try {
     const url = new URL(rawUrl, 'https://app.matrix-os.com');
     const normalizedPath = url.pathname.replace(/^\/{2,}/, '/');
+    const postHogConsent = postHogRestSignInReturn('GET', rawUrl);
+    if (postHogConsent) return postHogConsent;
     const routineChat = routineChatAuthReturnPath(rawUrl);
     if (routineChat) return routineChat;
     if (ROUTINE_CONFIRMATION_PATH.test(url.pathname)) return '/';
@@ -187,6 +190,10 @@ export function buildPostAuthRedirectPath(rawUrl: string): string {
       const target = url.searchParams.get("redirect_url");
       const linked = slackLinkReturnTarget(target);
       if (linked) return linked;
+      if (target?.startsWith('/') && !target.startsWith('//')) {
+        const postHogReturn = postHogRestSignInReturn('GET', target);
+        if (postHogReturn) return postHogReturn;
+      }
     }
     const path = authPage ? '/' : normalizedPath;
     const params = new URLSearchParams();

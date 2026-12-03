@@ -1,3 +1,5 @@
+import { POSTHOG_REST_PRESETS, POSTHOG_REST_REGION, postHogRestAction, postHogRestRegionForPreset,
+  type PostHogRestRegion } from "@matrix-os/contracts/posthog-rest-integration";
 import { FIGMA_ACTIONS, FIGMA_REST_PRESET } from "@matrix-os/contracts/figma-integration";
 import { POSTHOG_OAUTH_SERVICE_ID } from "@matrix-os/contracts/integration-marketplace";
 import { postHogCoreAction, postHogCoreTools, type PostHogCorePlanner } from "./posthog-core.js";
@@ -137,6 +139,9 @@ function authorizationFor(
     : { authorization: `X-API-Key ${credential}` };
 }
 
+type ManagedRestCall = (input: { userId: string; connectionId: string; actionId: string;
+  params?: Record<string, unknown>; signal?: AbortSignal }, revision: number) => Promise<unknown>;
+
 export class CustomMcpBroker {
   private readonly client: RemoteMcpClient;
 
@@ -151,10 +156,8 @@ export class CustomMcpBroker {
     postHogCore?: PostHogCorePlanner;
     /** Provider-specific REST presets must revoke their own grant before deletion. */
     removeManagedPreset?: (userId: string, row: NonNullable<Awaited<ReturnType<PlatformDb["getCustomMcpServerForBroker"]>>>, runtimeDestroyed: boolean) => Promise<boolean>;
-    figmaRest?: {
-      configured: boolean;
-      call(input: { userId: string; connectionId: string; actionId: string; params?: Record<string, unknown>; signal?: AbortSignal }, revision: number): Promise<unknown>;
-    };
+    figmaRest?: { configured: boolean; call: ManagedRestCall };
+    postHogRest?: { configured(region: PostHogRestRegion): boolean; call: ManagedRestCall };
     resolveOAuthAuthorization?: (
       userId: string,
       row: NonNullable<Awaited<ReturnType<PlatformDb["getCustomMcpServerForBroker"]>>>,
@@ -172,15 +175,22 @@ export class CustomMcpBroker {
   }
 
   async listCoreServers(userId: string): Promise<CustomMcpServer[]> {
-    const [servers, figma, postHog] = await Promise.all([
+    const [servers, figma, postHog, regionalPostHog] = await Promise.all([
       this.list(userId),
       this.options.figmaRest?.configured ? this.getPreset(userId, FIGMA_REST_PRESET.id) : null,
       this.options.postHogCore ? this.getPreset(userId, POSTHOG_OAUTH_SERVICE_ID) : null,
+      Promise.all(POSTHOG_REST_REGION.options.map(async region => {
+        if (!this.options.postHogRest?.configured(region)) return null;
+        const preset = POSTHOG_REST_PRESETS[region];
+        const row = await this.getPreset(userId, preset.id);
+        return row?.user_id === userId && row.preset_id === preset.id && row.enabled && row.status === "ready" && row.url === preset.origin
+          ? this.publicServer(row) : null;
+      })),
     ]);
     const managed: CustomMcpServer[] = [];
     if (figma?.enabled && figma.status === "ready" && figma.url === FIGMA_REST_PRESET.url) managed.push(this.publicServer(figma));
     if (postHog?.enabled && postHog.status === "ready") managed.push(this.publicServer(postHog));
-    return [...servers, ...managed];
+    return [...servers, ...managed, ...regionalPostHog.filter(row => row !== null)];
   }
 
   async sweepPending(): Promise<number> {
@@ -366,7 +376,7 @@ export class CustomMcpBroker {
 
   async discover(userId: string, serverId: string): Promise<CustomMcpServer> {
     const row = await this.requirePrivate(userId, serverId);
-    if (row.preset_id === FIGMA_REST_PRESET.id) throw new CustomMcpBrokerError("forbidden");
+    if (row.preset_id === FIGMA_REST_PRESET.id || postHogRestRegionForPreset(row.preset_id)) throw new CustomMcpBrokerError("forbidden");
     if (hasManagedSettingsClaim(row, this.options.encryptionKey)) throw new CustomMcpBrokerError("action_required");
     if (row.tools.length > MAX_CUSTOM_MCP_TOOLS) throw new CustomMcpBrokerError("invalid");
     const discovered = await this.client.discover({
@@ -401,7 +411,7 @@ export class CustomMcpBroker {
     const row = await this.requirePrivate(userId, serverId);
     if (row.revision !== input.revision) throw new CustomMcpBrokerError("conflict");
     if (hasManagedSettingsClaim(row, this.options.encryptionKey)) throw new CustomMcpBrokerError("action_required");
-    if (row.preset_id === FIGMA_REST_PRESET.id) throw new CustomMcpBrokerError("forbidden");
+    if (row.preset_id === FIGMA_REST_PRESET.id || postHogRestRegionForPreset(row.preset_id)) throw new CustomMcpBrokerError("forbidden");
     if (row.preset_id === "bokio") {
       // Bokio is a fixed REST integration, not an MCP server. Its OAuth state
       // owns readiness; the false MCP-enabled flag deliberately exposes no tools.
@@ -490,6 +500,25 @@ export class CustomMcpBroker {
     }
   }
 
+  private planManagedRest(row: NonNullable<Awaited<ReturnType<PlatformDb["getCustomMcpServerForBroker"]>>>,
+    toolName: string, args: Record<string, unknown> | undefined): ManagedRestCall | undefined {
+    const region = postHogRestRegionForPreset(row.preset_id);
+    if (region) {
+      const adapter = this.options.postHogRest;
+      if (!adapter?.configured(region) || row.url !== POSTHOG_REST_PRESETS[region].origin) throw new CustomMcpBrokerError("forbidden");
+      if (args?.region !== region || !postHogRestAction(toolName)?.schema.safeParse(args).success) throw new CustomMcpBrokerError("invalid");
+      return adapter.call;
+    }
+    if (row.preset_id === FIGMA_REST_PRESET.id) {
+      const adapter = this.options.figmaRest;
+      if (!adapter?.configured || row.url !== FIGMA_REST_PRESET.url) throw new CustomMcpBrokerError("forbidden");
+      const action = Object.hasOwn(FIGMA_ACTIONS, toolName) ? FIGMA_ACTIONS[toolName as keyof typeof FIGMA_ACTIONS] : undefined;
+      if (!action?.schema.safeParse(args ?? {}).success) throw new CustomMcpBrokerError("invalid");
+      return adapter.call;
+    }
+    return undefined;
+  }
+
   private async executeTool(input: {
     onProgress?: McpProgressListener; signal?: AbortSignal;
     userId: string; serverId: string; toolName: string;
@@ -498,10 +527,8 @@ export class CustomMcpBroker {
   }, managedPresetId?: string, projectId?: number): Promise<unknown> {
     if (input.approvalGranted === true) throw new CustomMcpBrokerError("forbidden");
     const row = await this.requirePrivate(input.userId, input.serverId);
-    const figma = row.preset_id === FIGMA_REST_PRESET.id ? this.options.figmaRest : undefined;
-    if (figma && (!figma.configured || row.url !== FIGMA_REST_PRESET.url || managedPresetId !== undefined)) {
-      throw new CustomMcpBrokerError("forbidden");
-    }
+    const rest = this.planManagedRest(row, input.toolName, input.arguments);
+    if (rest && managedPresetId !== undefined) throw new CustomMcpBrokerError("forbidden");
     // Core reaches managed PostHog through the same bounded action planner as Connect Apps.
     const planned = managedPresetId === undefined && row.preset_id === POSTHOG_OAUTH_SERVICE_ID && this.options.postHogCore
       ? this.planPostHogCore(row, input.toolName, input.arguments) : undefined;
@@ -510,7 +537,7 @@ export class CustomMcpBroker {
     const args = planned?.arguments ?? input.arguments;
     const pinnedProject = planned?.projectId ?? projectId;
     // Managed meta-tools may reach write APIs. Raw provider calls cannot bypass the planner.
-    if (!figma && (row.preset_id ? row.preset_id !== presetId : presetId !== undefined)) {
+    if (!rest && (row.preset_id ? row.preset_id !== presetId : presetId !== undefined)) {
       throw new CustomMcpBrokerError("forbidden");
     }
     if (!row.enabled || row.status !== "ready") throw new CustomMcpBrokerError("forbidden");
@@ -524,16 +551,12 @@ export class CustomMcpBroker {
     };
     enforceGrant(row);
     const tool = row.enforcement_projection.find((candidate) => candidate.name === toolName);
-    const projection = figma ? toProjection(this.publicServer(row)) : input.localProjection;
+    const projection = rest ? toProjection(this.publicServer(row)) : input.localProjection;
     const localTool = projection?.tools.find((candidate) => candidate.name === toolName);
     if (!tool?.enabled
       || !localTool?.enabled
       || projection?.revision !== row.revision) {
       throw new CustomMcpBrokerError("forbidden");
-    }
-    if (figma) {
-      const action = FIGMA_ACTIONS[input.toolName as keyof typeof FIGMA_ACTIONS];
-      if (!action || !action.schema.safeParse(input.arguments ?? {}).success) throw new CustomMcpBrokerError("invalid");
     }
     if (planned?.requiresApproval || tool.approval === "always_ask" || localTool.approval === "always_ask") {
       if (!input.actorId || !input.runId || (!input.approvalReceipt && !input.externalApprovalId)
@@ -553,9 +576,9 @@ export class CustomMcpBroker {
         : await this.options.db.consumeCustomMcpToolApproval({ ...binding, receipt: input.approvalReceipt! });
       if (!consumed) throw new CustomMcpBrokerError("forbidden", "Tool approval is required");
     }
-    if (figma) {
+    if (rest) {
       input.signal?.throwIfAborted();
-      return figma.call({ userId: input.userId, connectionId: row.id, actionId: input.toolName, params: input.arguments, signal: input.signal }, row.revision);
+      return rest({ userId: input.userId, connectionId: row.id, actionId: input.toolName, params: input.arguments, signal: input.signal }, row.revision);
     }
     const authorization = await this.readAuthorization(input.userId, row);
     // Authorization may rotate a token and await remote I/O. Owner policy is
@@ -630,9 +653,10 @@ export class CustomMcpBroker {
     arguments?: Record<string, unknown>;
   }): Promise<{ kind: "allow" } | { kind: "pending"; approvalId: string; expiresAt: string }> {
     const row = await this.requirePrivate(input.userId, input.serverId);
-    const isFigma = row.preset_id === FIGMA_REST_PRESET.id;
-    if (isFigma && (!this.options.figmaRest?.configured || row.url !== FIGMA_REST_PRESET.url)) throw new CustomMcpBrokerError("forbidden");
-    const local = isFigma ? toProjection(this.publicServer(row)) : await this.options.projection.read?.(input.userId, input.serverId);
+    const postHogRest = postHogRestRegionForPreset(row.preset_id);
+    const usesRest = postHogRest ? this.planManagedRest(row, input.toolName, input.arguments) : row.preset_id === FIGMA_REST_PRESET.id;
+    if (usesRest && !postHogRest && (!this.options.figmaRest?.configured || row.url !== FIGMA_REST_PRESET.url)) throw new CustomMcpBrokerError("forbidden");
+    const local = usesRest ? toProjection(this.publicServer(row)) : await this.options.projection.read?.(input.userId, input.serverId);
     const planned = row.preset_id === POSTHOG_OAUTH_SERVICE_ID && this.options.postHogCore
       ? this.planPostHogCore(row, input.toolName, input.arguments) : undefined;
     const toolName = planned?.toolName ?? input.toolName;
@@ -672,6 +696,7 @@ export class CustomMcpBroker {
     const row = await this.requirePrivate(userId, serverId);
     if (row.user_id !== userId) throw new CustomMcpBrokerError("forbidden");
     if (row.preset_id && await this.options.removeManagedPreset?.(userId, row, runtimeDestroyed)) return;
+    if (postHogRestRegionForPreset(row.preset_id)) throw new CustomMcpBrokerError("action_required");
     const credential = this.readCredential(userId, row);
     if (row.auth_mode === "oauth" && !credential.oauth?.removing
       && isCustomMcpRefreshClaimActive(credential.oauth, this.options.now?.() ?? new Date())) throw new CustomMcpRefreshPendingError();

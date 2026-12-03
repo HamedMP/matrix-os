@@ -1,3 +1,4 @@
+import { postHogRestRegionForPreset } from "@matrix-os/contracts/posthog-rest-integration";
 import { MANAGED_INTEGRATIONS } from "@matrix-os/contracts/managed-integrations";
 
 interface SelectedPreset { id: string; user_id: string; preset_id: string | null }
@@ -14,6 +15,8 @@ export function createManagedPresetLifecycle(options: {
   bokioBroker: { disconnect(userId: string, connectionId: string): Promise<boolean> };
   figmaOAuth?: Pick<OAuthFlow, "complete">;
   figmaBroker?: { disconnect(userId: string, connectionId: string): Promise<boolean> };
+  postHogRestOAuth?: Pick<OAuthFlow, "complete">;
+  postHogRestBroker?: { disconnect(userId: string, connectionId: string): Promise<boolean> };
   activatePreset(input: { userId: string; presetId: string; allowedTools: readonly string[]; requiredTools: readonly string[]; expectedRevision: number }): Promise<unknown>;
   decodeState(state: string): { kind?: unknown; userId?: unknown };
 }) {
@@ -23,7 +26,7 @@ export function createManagedPresetLifecycle(options: {
         const row = await options.db.getCustomMcpServerForBroker(serverId, userId);
         if (!row || row.user_id !== userId || row.id !== serverId) throw new Error("Integration account unavailable");
         if (row.preset_id === "bokio") return options.bokioOAuth.start(userId, serverId);
-        if (row.preset_id === "figma_rest") throw new Error("Integration account unavailable");
+        if (row.preset_id === "figma_rest" || postHogRestRegionForPreset(row.preset_id)) throw new Error("Integration account unavailable");
         const preset = row.preset_id && Object.hasOwn(MANAGED_INTEGRATIONS, row.preset_id)
           ? MANAGED_INTEGRATIONS[row.preset_id] : undefined;
         return preset?.scopes
@@ -37,6 +40,10 @@ export function createManagedPresetLifecycle(options: {
           return options.figmaOAuth.complete(state, code);
         }
         if (decoded.kind === "bokio") return options.bokioOAuth.complete(state, code);
+        if (decoded.kind === "posthog_rest") {
+          if (!options.postHogRestOAuth) throw new Error("Integration account unavailable");
+          return options.postHogRestOAuth.complete(state, code);
+        }
         const result = await options.oauth.complete(state, code);
         if (typeof decoded.userId !== "string") throw new Error("Integration account unavailable");
         const row = await options.db.getCustomMcpServerForBroker(result.serverId, decoded.userId);
@@ -52,6 +59,10 @@ export function createManagedPresetLifecycle(options: {
       if (row.user_id !== userId) throw new Error("Integration account unavailable");
       if (row.preset_id === "figma_rest") {
         if (!await options.figmaBroker?.disconnect(userId, row.id)) throw new Error("Integration account unavailable");
+        return true;
+      }
+      if (postHogRestRegionForPreset(row.preset_id)) {
+        if (!await options.postHogRestBroker?.disconnect(userId, row.id)) throw new Error("Integration account unavailable");
         return true;
       }
       if (row.preset_id !== "bokio") return false;

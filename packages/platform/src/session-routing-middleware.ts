@@ -1,5 +1,5 @@
 import { isSharedAppOpenPath } from "@matrix-os/contracts";
-import { isGmailOAuthCallback, isGmailPipedreamCallback } from './integration-public-path.js';
+import { isGmailOAuthCallback, isGmailPipedreamCallback, postHogRestSignInReturn } from './integration-public-path.js';
 import { loadPilotCohortPolicy, isPilotCohortMember } from '@matrix-os/contracts';
 import { isPilotAppCapabilityRequest } from './pilot-cohort-access.js';
 import { readAuthShellRequestBody, resolveAuthShellBrowserHost } from "./auth-shell-request.js";
@@ -713,7 +713,8 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       console.log(`[${isCodeDomain ? 'code' : 'app'}] no token path=${path}`);
       const routineChatTarget = isAppDomain && (c.req.method === 'GET' || c.req.method === 'HEAD')
         ? routineChatAuthReturnPath(c.req.url) : null;
-      if (isAppDomain && allowAuthShellUnroutedIdentity && !routineChatTarget) {
+      const postHogConsent = isAppDomain ? postHogRestSignInReturn(c.req.method, c.req.url) : null;
+      if (isAppDomain && allowAuthShellUnroutedIdentity && !routineChatTarget && !postHogConsent) {
         return proxyAuthShell(c, host, { redirectToBillingOnFailure: false });
       }
       if (isCodeDomain && isCodeDomainStaticAssetPath(path)) {
@@ -728,11 +729,11 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         applyNoStoreHeaders(c);
         return c.text('Unauthorized', 401);
       }
-      if (isGatewayPath && requestedRouteHandle) {
+      if (isGatewayPath && requestedRouteHandle && !postHogConsent) {
         applyNoStoreHeaders(c);
         return c.json({ error: 'Matrix computer unavailable', code: 'machine_unavailable' }, 410);
       }
-      if (isGatewayPath) {
+      if (isGatewayPath && !postHogConsent) {
         return c.json({ error: 'Unauthorized' }, 401);
       }
       if (!publishableKey || !clerkAuth) {
@@ -740,7 +741,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       }
       const scriptNonce = randomBytes(16).toString('base64');
       applyAuthPageHeaders(c, scriptNonce, applyNoStoreHeaders);
-      return c.html(getAuthPage(publishableKey, authMode, scriptNonce, routineChatTarget ?? buildPostAuthRedirectPath(c.req.url), appOrigin(appEnv), { freePlanAvailable, freeSignupOffer }));
+      return c.html(getAuthPage(publishableKey, authMode, scriptNonce, postHogConsent ?? routineChatTarget ?? buildPostAuthRedirectPath(c.req.url), appOrigin(appEnv), { freePlanAvailable, freeSignupOffer }));
     }
 
     if (isAppDomain) {

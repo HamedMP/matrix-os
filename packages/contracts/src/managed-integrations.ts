@@ -27,11 +27,11 @@ const none = z.strictObject({});
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => { const parsed = new Date(value); return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value; });
 // Select a constrained trends query rather than accepting executable arbitrary
 // query trees. This remains read-only even though the query endpoint uses POST.
-const postHogTrends = z.strictObject({ kind: z.literal("TrendsQuery"), dateRange: z.strictObject({ date_from: day, date_to: day }),
+export const postHogTrends = z.strictObject({ kind: z.literal("TrendsQuery"), dateRange: z.strictObject({ date_from: day, date_to: day }),
   interval: z.enum(["day", "week", "month"]).optional(),
   series: z.array(z.strictObject({ kind: z.literal("EventsNode"), event: z.string().min(1).max(200), math: z.enum(["total", "dau"]).optional() })).min(1).max(5),
 }).refine(value => { const elapsed = Date.parse(value.dateRange.date_to) - Date.parse(value.dateRange.date_from); return elapsed >= 0 && elapsed <= 93 * 86_400_000; });
-const postHogInsightQuery = z.strictObject({ kind: z.literal("InsightVizNode"), source: postHogTrends });
+export const postHogInsightQuery = z.strictObject({ kind: z.literal("InsightVizNode"), source: postHogTrends });
 
 const postHogProject = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const postHogInsightName = z.string().min(1).max(255).refine(value => value.trim().length > 0);

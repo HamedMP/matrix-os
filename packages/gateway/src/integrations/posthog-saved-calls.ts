@@ -1,3 +1,4 @@
+import { POSTHOG_REST_REGION, postHogRestAction, type PostHogRestRegion } from "@matrix-os/contracts/posthog-rest-integration";
 import { POSTHOG_OAUTH_SERVICE_ID } from "@matrix-os/contracts/integration-marketplace";
 
 const actions = {
@@ -36,4 +37,14 @@ export function savedPostHogParams(action: string, params: Record<string, unknow
     return { ...params, insightId: String(insightId) };
   }
   return params;
+}
+
+export function selectedPostHogRestAction(service: string, action: string, params: Record<string, unknown> | undefined,
+  broker: { isPostHogRestAvailable?(region: PostHogRestRegion): boolean } | undefined) {
+  if (service !== POSTHOG_OAUTH_SERVICE_ID) return undefined;
+  const region = POSTHOG_REST_REGION.safeParse(params?.region);
+  if (!region.success || !broker?.isPostHogRestAvailable?.(region.data)) return undefined;
+  const id = action === "update_insight_metadata" ? "update_insight" : action;
+  const definition = postHogRestAction(id);
+  return definition ? { id, definition } : undefined;
 }

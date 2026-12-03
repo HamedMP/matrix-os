@@ -6,7 +6,7 @@ import { integrationActionFailure, integrationActionSuccess } from "./call-outco
 import { formatActionParamValidationError, validateActionParams } from "./parameter-validation.js";
 import { AMBIGUOUS_CONNECTION_ERROR, resolveIntegrationConnection, resolveManagedIntegrationCall } from "./connection-selection.js";
 import { getAction, getService, getServiceByPipedreamApp } from "./registry.js";
-import { postHogRebindRequired, savedPostHogAction, savedPostHogParams } from "./posthog-saved-calls.js";
+import { postHogRebindRequired, savedPostHogAction, savedPostHogParams, selectedPostHogRestAction } from "./posthog-saved-calls.js";
 import type { IntegrationBroadcast, IntegrationRoutesOpts } from "./routes.js";
 import type { PipedreamConnectClient } from "./pipedream.js";
 
@@ -50,8 +50,10 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     const savedPostHog = savedPostHogAction(requestedService, requestedAction);
     const service = savedPostHog?.service ?? requestedService;
     const action = savedPostHog?.action ?? requestedAction;
-    const params = savedPostHog ? savedPostHogParams(action, requestedParams) : requestedParams;
-    if (savedPostHog) {
+    const rest = selectedPostHogRestAction(service, action, requestedParams, mcpPresetBroker);
+    const params = savedPostHog && !rest ? savedPostHogParams(action, requestedParams) : requestedParams;
+    if (rest && !connectionId) return c.json(postHogRebindRequired(action, false), 409);
+    if (savedPostHog && !rest) {
       // A caller-supplied REST region cannot select or attest to the OAuth grant's region.
       const hasRegion = Object.hasOwn(params ?? {}, "region");
       if (!connectionId || hasRegion) return c.json(postHogRebindRequired(action, hasRegion), 409);
@@ -65,13 +67,14 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
       return c.json({ error: `Unknown service: ${service}` }, 400);
     }
 
-    const actionDef = getAction(service, action);
+    const actionDef = getAction(service, rest?.id === "update_insight" ? "update_insight_metadata" : action);
     if (!actionDef) {
       return c.json({ error: `Unknown action: ${action} for service ${service}` }, 400);
     }
 
     // Validate action params against the registry definition
-    const paramValidation = validateActionParams(actionDef, params);
+    if (rest && !rest.definition.schema.safeParse(params).success) return c.json({ error: "Invalid action parameters" }, 400);
+    const paramValidation = rest ? { valid: true as const } : validateActionParams(actionDef, params);
     if (!paramValidation.valid) {
       return c.json({
         error: formatActionParamValidationError(paramValidation),
@@ -85,7 +88,10 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
       if (!mcpPresetBroker) return c.json({ error: "Integration service unavailable" }, 503);
       try {
         const selected = await resolveManagedIntegrationCall({ service, label, connectionId,
-          listConnections: () => mcpPresetBroker.listConnections(uid) });
+          listConnections: async () => {
+            const rows = await mcpPresetBroker.listConnections(uid);
+            return rest ? rows.filter(row => row.id === connectionId) : rows;
+          } });
         if (selected.kind === "ambiguous") return c.json({ error: AMBIGUOUS_CONNECTION_ERROR }, 409);
         if (selected.kind === "denied") {
           return c.json(savedPostHog ? postHogRebindRequired(action, false) : { error: "Action not permitted" }, 403);
@@ -93,7 +99,7 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
         const data = await mcpPresetBroker.call({
           userId: uid,
           service: def,
-          actionId: action,
+          actionId: rest?.id ?? action,
           params,
           ...(selected.kind === "found" ? { connectionId: selected.connectionId } : {}),
         });
@@ -110,7 +116,7 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
             parameter,
           }, 400);
         }
-        if (err && typeof err === "object" && "code" in err && err.code === "org_policy_denied") {
+        if (err && typeof err === "object" && "code" in err && (err.code === "org_policy_denied" || (rest && err.code === "forbidden"))) {
           return c.json({ error: "Action not permitted" }, 403);
         }
         console.error("[integrations] MCP preset call failed:", err instanceof Error ? err.message : String(err));

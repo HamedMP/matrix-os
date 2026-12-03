@@ -70,6 +70,7 @@ export default defineConfig({
       "@matrix-os/contracts/remote-mcp-catalog": path.resolve(__dirname, "packages/contracts/src/remote-mcp-catalog.ts"),
       "@matrix-os/contracts/bokio-integration": path.resolve(__dirname, "packages/contracts/src/bokio-integration.ts"),
       "@matrix-os/contracts/figma-integration": path.resolve(__dirname, "packages/contracts/src/figma-integration.ts"),
+      "@matrix-os/contracts/posthog-rest-integration": path.resolve(__dirname, "packages/contracts/src/posthog-rest-integration.ts"),
       "@matrix-os/contracts/data-imports": path.resolve(__dirname, "packages/contracts/src/data-imports.ts"),
       "@matrix-os/contracts/http-request-deadlines": path.resolve(__dirname, "packages/contracts/src/http-request-deadlines.ts"),
       "@matrix-os/contracts/chat-subagent": path.resolve(__dirname, "packages/contracts/src/chat-subagent.ts"),
