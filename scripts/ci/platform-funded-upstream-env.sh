@@ -31,10 +31,6 @@ if [[ "$target" == "production" ]]; then
     "bedrock/moonshotai.kimi-k2.5",
     "bedrock/deepseek.v3.2"
   ]'
-  if [[ "${MATRIX_FUNDED_AI_RUNTIME_ENABLED:-false}" != "true" ]]; then
-    echo "Production Bedrock requires the funded AI runtime." >&2
-    exit 1
-  fi
 fi
 case "$enabled" in
   true|false) ;;
@@ -110,6 +106,7 @@ if [[ "$mode" == "verify-revision" ]]; then
   selection_secret="ai-funded-upstream-selection-secret${suffix}"
   if ! jq -e \
     --arg target "$target" \
+    --arg runtime_enabled "${MATRIX_FUNDED_AI_RUNTIME_ENABLED:-false}" \
     --arg models "$canonical_bedrock_models" \
     --arg valid_through "$valid_through" \
     --arg owner_secret "$owner_secret" \
@@ -120,7 +117,7 @@ if [[ "$mode" == "verify-revision" ]]; then
       | ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED") | .value] == ["true"])
       and ($target != "production" or (
         ([$env[] | select(.name == "MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED") | .value] == ["true"])
-        and ([$env[] | select(.name == "MATRIX_FUNDED_AI_RUNTIME_ENABLED") | .value] == ["true"])
+        and ([$env[] | select(.name == "MATRIX_FUNDED_AI_RUNTIME_ENABLED") | .value] == [$runtime_enabled])
       ))
       and ([$env[] | select(.name == "AI_FUNDED_BEDROCK_MODEL_IDS") | .value] == [$models])
       and ([$env[] | select(.name == "AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH") | .value] == (if $valid_through == "" then [] else [$valid_through] end))

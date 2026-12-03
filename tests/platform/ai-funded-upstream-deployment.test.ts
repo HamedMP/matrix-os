@@ -100,7 +100,7 @@ describe("funded upstream preference deployment", () => {
     expect(run("secret-bindings").stdout)
       .toBe(",AI_FUNDED_UPSTREAM_SELECTION_SECRET=ai-funded-upstream-selection-secret:latest");
     expect(run("env-bindings", { POSTHOG_SERVER_FLAGS_ENABLED: "false" }).status).not.toBe(0);
-    expect(run("env-bindings", { MATRIX_FUNDED_AI_RUNTIME_ENABLED: "false" }).status).not.toBe(0);
+    expect(run("env-bindings", { MATRIX_FUNDED_AI_RUNTIME_ENABLED: "false" }).stdout).toBe(expected);
 
     const secret = (name: string, binding: string) => ({
       name, valueFrom: { secretKeyRef: { name: binding, key: "latest" } },
@@ -118,6 +118,9 @@ describe("funded upstream preference deployment", () => {
     expect(run("verify-revision", {}, candidate("false", models)).status).not.toBe(0);
     expect(run("verify-revision", {}, candidate("true", '["stale-model"]')).status).not.toBe(0);
     expect(run("verify-revision", {}, candidate("true", models, "false")).status).not.toBe(0);
+    expect(run("verify-revision", {
+      MATRIX_FUNDED_AI_RUNTIME_ENABLED: "false",
+    }, candidate("true", models, "false")).status).toBe(0);
   });
 
   it("emits only bounded canonical configuration and separate Preview secret names", () => {
