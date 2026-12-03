@@ -41,9 +41,15 @@ export function refreshPagination(binding: RefreshBinding, data: unknown, curren
     if (!body["@odata.nextLink"]) return { cursor: null, checkpoint: null };
     const next = new URL(token.parse(body["@odata.nextLink"]));
     const expected = binding.action === "list_events" ? `/v1.0/me/calendars/${encodeURIComponent(String(binding.params.calendarId))}/calendarView` : "/v1.0/me/calendars";
-    const skip = next.searchParams.get("$skip");
-    if (next.origin !== "https://graph.microsoft.com" || next.pathname !== expected || next.username || next.password || next.hash || !skip || !/^\d{1,6}$/.test(skip) || Number(skip) > 100000) throw new IntegrationRefreshError("invalid");
-    return { cursor: { skip: Number(skip) }, checkpoint: null };
+    // Graph can qualify the route with a user. The next request always uses the bound /me route.
+    const path = next.pathname.replace(/^\/v1\.0\/users\/[^/]+\//, "/v1.0/me/");
+    const [skip, duplicate] = next.searchParams.getAll("$skip");
+    const offset = Number(skip);
+    if (next.origin !== "https://graph.microsoft.com" || path !== expected || next.username || next.password || next.hash
+      || duplicate !== undefined || !skip || !/^\d{1,6}$/.test(skip) || offset > 100000 || offset <= Number(current.skip ?? 0)) {
+      throw new IntegrationRefreshError("invalid");
+    }
+    return { cursor: { skip: offset }, checkpoint: null };
   }
   if (binding.service === "github" && ["list_repos", "list_issues", "get_notifications", "list_prs", "list_pr_reviews", "list_pr_review_comments", "list_pr_files", "list_pr_commits"].includes(binding.action)) {
     if (!Array.isArray(data)) {

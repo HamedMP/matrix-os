@@ -64,9 +64,15 @@ describe("reviewed source pagination", () => {
     const source = binding("microsoft_outlook_calendar", "list_events", { calendarId: "calendar_a" });
     const next = "https://graph.microsoft.com/v1.0/me/calendars/calendar_a/calendarView?$skip=25";
     expect(refreshPagination(source, { value: [], "@odata.nextLink": next }, {})).toEqual({ cursor: { skip: 25 }, checkpoint: null });
-    for (const link of [next.replace("graph.microsoft.com", "evil.com"), next.replace("calendar_a", "calendar_b"), `${next}#fragment`, next.replace("25", "200000")]) {
+    for (const link of [next.replace("graph.microsoft.com", "evil.com"), next.replace("calendar_a", "calendar_b"), `${next}#fragment`, next.replace("25", "200000"), `${next}&$skip=50`]) {
       expect(() => refreshPagination(source, { value: [], "@odata.nextLink": link }, {})).toThrow();
     }
+    expect(() => refreshPagination(source, { value: [], "@odata.nextLink": next }, { skip: 25 })).toThrow();
+  });
+  it("resumes an Outlook calendar list with a Graph user-qualified continuation", () => {
+    const source = binding("microsoft_outlook_calendar", "list_calendars");
+    const next = "https://graph.microsoft.com/v1.0/users/person@example.com/calendars?$skip=25";
+    expect(refreshPagination(source, { value: [], "@odata.nextLink": next }, {})).toEqual({ cursor: { skip: 25 }, checkpoint: null });
   });
   it.each([["granola", "get_note"], ["posthog", "get_insight"], ["lemlist", "get_campaign"]])("rejects failed MCP envelopes for %s/%s", (service, action) => {
     const success = { isError: false, content: [{ type: "text", text: "saved record" }] };
