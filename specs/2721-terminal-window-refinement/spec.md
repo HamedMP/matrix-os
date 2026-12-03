@@ -127,7 +127,7 @@ Hamed approved the rest of this design, including "My calls".
 ## Piece 5: desktop and Chat
 
 - **Icons:** dropping an icon puts it in the nearest free slot of the grid the desktop
-  already uses for new icons. **Tidy up** orders all of them by column, then row, saves
+  already uses for new icons. **Tidy up** orders all of them by column, then row, closes empty columns, saves
   once and offers Undo. It is in Electron's desktop right-click menu, and in Web's icon
   right-click menu, because Web has no desktop menu. Nothing moves until then.
 - **Chat sidebar:** Schedules and Agents use the same padding, gap and icon size as

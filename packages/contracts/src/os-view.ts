@@ -313,8 +313,8 @@ export function snapOsViewDesktopIcon(
 const MAX_TIDY_OVERFLOW_COLUMNS = 100;
 
 /**
- * Every icon lined up on the grid. An icon keeps its nearest column and packs
- * to its top; a full column spills to the first free slot, then to columns
+ * Every icon lined up on the grid from the left. Icons stay in the order of
+ * their nearest columns, empty columns close up, and each packs to its top; a full column spills to the first free slot, then to columns
  * past the right edge, so none is lost on a small screen.
  */
 export function tidyOsViewDesktopIcons(
@@ -328,6 +328,7 @@ export function tidyOsViewDesktopIcons(
   const ordered = [...icons].sort((left, right) => columnOf(left) - columnOf(right)
     || left.y - right.y || left.x - right.x || (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
   // Bounded by the icons passed in (at most OS_VIEW_DESKTOP_GRID.maxIcons).
+  const usedColumns = [...new Set(ordered.map(columnOf))];
   const taken = new Set<string>();
   const firstFree = (from: number, to: number, height: number): string | null => {
     for (let column = from; column < to; column += 1) {
@@ -339,7 +340,8 @@ export function tidyOsViewDesktopIcons(
     return null;
   };
   return ordered.map((icon) => {
-    const column = columnOf(icon);
+    // Empty columns close up, so the columns line up from the left in their order.
+    const column = usedColumns.indexOf(columnOf(icon));
     const key = (column < columns ? firstFree(column, column + 1, rows) : null)
       ?? firstFree(0, columns, rows)
       ?? firstFree(columns, columns + icons.length, overflowRows)!;

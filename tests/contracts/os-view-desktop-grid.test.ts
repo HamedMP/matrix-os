@@ -61,6 +61,18 @@ describe("tidying desktop icons", () => {
     expect(Math.max(...tidied.map(({ x }) => x))).toBeLessThanOrEqual(16_384);
   });
 
+  it("closes empty columns, keeping the columns' order", () => {
+    const at = (path: string, x: number, y: number) => ({ path, x, y });
+    const tidied = tidyOsViewDesktopIcons([
+      at("chat", 20, 20), at("code", 20, 204), at("editor", 108, 112),
+      at("notes", 372, 664), at("files", 460, 388), at("terminal", 724, 296),
+    ], { width: 1800, height: 1040 });
+    expect(tidied.map(({ path, x, y }) => [path, x, y])).toEqual([
+      ["chat", 20, 20], ["code", 20, 112], ["editor", 108, 20],
+      ["notes", 196, 20], ["files", 284, 20], ["terminal", 372, 20],
+    ]);
+  });
+
   it("changes nothing when run again", () => {
     for (const [icons, bounds] of [
       [messy, BOUNDS],
