@@ -1,6 +1,6 @@
 "use client";
 import { randomUUID } from "@matrix-os/ui/random-uuid";
-import { MAX_AGENT_ATTACHMENT_BYTES, mergeTrySuggestion, type CanonicalProviderInstanceDescriptor, type TrySuggestionDraft } from "@matrix-os/contracts";
+import { MAX_AGENT_ATTACHMENT_BYTES, mergeTrySuggestion, type CanonicalProviderInstanceDescriptor, type ChatFollowUpDraft, type TrySuggestionDraft } from "@matrix-os/contracts";
 import { createComposerSendHandoff, matchChatSlashToken, ProjectSkillDraftChips, useProjectSkillDraft, type ProjectChatSlashScope } from "@matrix-os/ui";
 import { ChatSlashPicker } from "./ChatSlashPicker";
 import { MatrixAttachmentPicker } from "./MatrixAttachmentPicker";
@@ -11,6 +11,8 @@ import {CompanyDriveContextControl} from "./CompanyDriveContextControl";
 import {
   BOT_ATTACHMENT_HANDOFF_REASON,
   ChatComposerAttachButton,
+  ChatFollowUpEditor,
+  useChatFollowUpDraft,
   ChatPromptInput,
   ChatSpeechInputButton,
   ChatSpeechQuotaStatus,
@@ -60,6 +62,7 @@ export function ChatInput({
   placeholder = "Reply to chat…",
   setupAnswer = false,
   leadingControls,
+  followUp,
   toolbarControls,
   queue,
 }: {
@@ -93,6 +96,7 @@ export function ChatInput({
   speechCaptureAdapter?: PlatformSpeechCaptureAdapter;
   placeholder?: string;
   setupAnswer?: boolean;
+  followUp?: ChatFollowUpDraft;
   /** Controls after attach (+), such as the project picker, like Electron Desktop. */
   leadingControls?: React.ReactNode;
   /** Model, effort and access pickers, rendered before Send/Stop like Electron Desktop. */
@@ -325,6 +329,20 @@ export function ChatInput({
   };
 
   const editorPlaceholder = connected || setupAnswer ? placeholder : chatInputPlaceholder({ transcribing: false, recording: false, connected, unavailable: unavailablePlaceholder });
+  const suggestion = useChatFollowUpDraft(followUp, scope,
+    connected && !setupAnswer && !busy && !sending && !failedSend && !speechBusy
+      && !input && !attachments.length && !referenceCount && !matrixAttachment.pending && !matrixPickerOpen,
+    text => {
+      const field = textareaRef.current;
+      if (!field || field.value || inputRef.current || !(isCurrentAuthority?.() ?? true)) return false;
+      inputRef.current = text;
+      pendingCursor.current = text.length;
+      setCursor(text.length);
+      setInput(text);
+      field.focus();
+      return true;
+    });
+
 
   function addFilesFromInput(list: FileList, validateSize = true) {
     if (list.length + attachments.length > ATTACHMENT_COUNT_LIMIT) {
@@ -446,30 +464,32 @@ export function ChatInput({
             </div>
           ) : null}
           editor={(
-            <div data-slot="prompt-input-content" className="px-4">
-              <textarea
-                aria-label="Message chat"
-                ref={textareaRef}
-                value={input}
-                onChange={(e) => {inputRef.current=e.target.value;setInput(e.target.value);setCursor(e.target.selectionStart);}}
-                onSelect={e=>setCursor(e.currentTarget.selectionStart)}
-                onKeyDown={(event) => {
-                  if (slashQuery !== null && !event.nativeEvent.isComposing) {
-                    if (event.key === "Escape") {event.preventDefault();setSlashDismissal(slashKey);return;}
-                    if (event.key === "ArrowDown" || event.key === "Enter" && !event.shiftKey) {
-                      event.preventDefault();
-                      const first=slashListRef.current?.querySelector<HTMLButtonElement>('button[role="option"]');
-                      if (event.key === "Enter") first?.click(); else first?.focus();
-                      return;
+            <ChatFollowUpEditor suggestion={suggestion}>
+              <div data-slot="prompt-input-content" className="px-4">
+                <textarea
+                  aria-label="Message chat"
+                  ref={textareaRef}
+                  value={input}
+                  onChange={(e) => {inputRef.current=e.target.value;setInput(e.target.value);setCursor(e.target.selectionStart);}}
+                  onSelect={e=>setCursor(e.currentTarget.selectionStart)}
+                  onKeyDown={(event) => {
+                    if (slashQuery !== null && !event.nativeEvent.isComposing) {
+                      if (event.key === "Escape") {event.preventDefault();setSlashDismissal(slashKey);return;}
+                      if (event.key === "ArrowDown" || event.key === "Enter" && !event.shiftKey) {
+                        event.preventDefault();
+                        const first=slashListRef.current?.querySelector<HTMLButtonElement>('button[role="option"]');
+                        if (event.key === "Enter") first?.click(); else first?.focus();
+                        return;
+                      }
                     }
-                  }
-                  handleChatInputKey(event, { query, mentionListRef, onDismiss: () => setDismissedQuery(input), onSubmit: () => void handleSubmit() });
-                }}
-                placeholder={editorPlaceholder}
-                rows={setupAnswer ? 1 : 2}
-                className="block max-h-[220px] min-h-10 w-full resize-none border-0 bg-transparent p-0 text-[14px] leading-[20px] text-[var(--text-primary)] shadow-none outline-none placeholder:text-[var(--text-tertiary)] focus-visible:outline-none focus-visible:ring-0"
-              />
-            </div>
+                    handleChatInputKey(event, { query, mentionListRef, onDismiss: () => setDismissedQuery(input), onSubmit: () => void handleSubmit() });
+                  }}
+                  placeholder={suggestion ? "" : editorPlaceholder}
+                  rows={setupAnswer ? 1 : 2}
+                  className="block max-h-[220px] min-h-10 w-full resize-none border-0 bg-transparent p-0 text-[14px] leading-[20px] text-[var(--text-primary)] shadow-none outline-none placeholder:text-[var(--text-tertiary)] focus-visible:outline-none focus-visible:ring-0"
+                />
+              </div>
+            </ChatFollowUpEditor>
           )}
           controls={(
             <>

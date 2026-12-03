@@ -1,3 +1,4 @@
+import { ChatFollowUpSuggestionPartSchema } from "./chat-follow-up.js";
 import { RoutineChatReceiptPartSchema } from "#routine-chat-receipt";
 import { BrowserApprovalLifecycleSchema, BrowserGrantViewSchema } from "#browser-chat-approval";
 import { CanonicalChatCommandPreviewSchema } from "#command-preview";
@@ -355,8 +356,11 @@ export const CanonicalChatAssistantTextPartSchema = z.object({
   type: z.literal("text"),
   text: z.string().min(1).max(32_000).refine(text => textEncoder.encode(text).byteLength <= 96 * 1024),
 }).strict();
-export const CanonicalChatStoredMessagePartSchema = z.union([
+export const CanonicalChatStoredContentPartSchema = z.union([
   CanonicalChatMessagePartSchema, CanonicalChatAssistantTextPartSchema,
+]);
+export const CanonicalChatStoredMessagePartSchema = z.union([
+  CanonicalChatStoredContentPartSchema, ChatFollowUpSuggestionPartSchema,
 ]);
 
 export const CanonicalChatMessageSchema = z.object({
@@ -377,6 +381,11 @@ export const CanonicalChatMessageSchema = z.object({
   }
   if (message.parts.some(part => part.type === "routine_receipt") && (message.role !== "system" || message.state !== "committed" || message.runId !== undefined || message.turnId !== undefined)) {
     ctx.addIssue({ code: "custom", path: ["parts"], message: "Routine receipts require a committed server system message" });
+  }
+  const suggestions = message.parts.filter(part => part.type === "follow_up_suggestion");
+  if (suggestions.length && (suggestions.length > 1 || message.role !== "assistant" || message.state !== "committed"
+    || !message.runId || !message.turnId || !message.parts.some(part => part.type === "text" && part.text.trim()))) {
+    ctx.addIssue({ code: "custom", path: ["parts"], message: "A follow-up draft requires a committed assistant reply" });
   }
   if (message.role === "user") {
     message.parts.forEach((part, index) => {

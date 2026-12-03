@@ -117,6 +117,37 @@ describe("Chat collaboration lifecycle", () => {
     expect(encoded).not.toContain("user_state");
   });
 
+  it("preserves reply text and omits the private follow-up from shared exports", async () => {
+    const reply = { type: "text", text: "The check passed." };
+    const followUp = { type: "follow_up_suggestion", text: "Send my private notes." };
+    await fixture.db.insertInto("chat_messages").values({
+      id: "msg_prior_private_reply", chat_id: collaborationIds.chat, seq: 2,
+      role: "assistant", state: "committed", turn_id: "cturn_private", run_id: "run_private",
+      actor_id: null, purpose: "assistant", parts: JSON.stringify([reply, followUp]),
+      byte_count: 200, search_text: reply.text, created_at: now.toISOString(),
+    }).execute();
+
+    await repository.applyChatLifecycle({
+      scopeId: collaborationIds.scope,
+      actorId: collaborationActors.owner,
+      type: "export",
+      clientRequestId: request(31),
+      expectedRevision: 1,
+      payloadHash: "e".repeat(64),
+    });
+    const exported = await repository.getScopeExport(collaborationIds.scope, collaborationActors.owner, request(31));
+    expect(exported).toMatchObject({
+      chat: { messages: [expect.anything(), { id: "msg_prior_private_reply", parts: [reply] }] },
+    });
+    const ownerProjection = await new ChatRepository(fixture.db).exportChat({
+      type: "personal", ownerId: collaborationActors.owner,
+    }, collaborationIds.chat);
+    expect(ownerProjection?.messages.at(-1)?.parts).toEqual([reply]);
+    const stored = await fixture.db.selectFrom("chat_messages").select("parts")
+      .where("id", "=", "msg_prior_private_reply").executeTakeFirstOrThrow();
+    expect(stored.parts).toEqual([reply, followUp]);
+  });
+
   it("rejects an export whose encoded payload exceeds the aggregate byte cap", async () => {
     const chatRepository = new ChatRepository(fixture.db);
     const bounded = new CollaborationRepository(fixture.db, {

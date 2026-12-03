@@ -1586,6 +1586,7 @@ export class ChatRepository {
     completedAt: string;
     diagnostic?: ChatRunFailureDiagnostic;
     output?: CanonicalChatMessage;
+    followUpSuggestion?: { messageId: string; text: string };
   }, signal?: AbortSignal): Promise<{ run: CanonicalChatRun; transitioned: boolean }> {
     return this.runLifecycle.finishRun(ownerInput, input, signal);
   }

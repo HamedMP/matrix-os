@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import type { CanonicalChatRun } from "@matrix-os/contracts";
+import { splitChatFollowUp, type CanonicalChatRun } from "@matrix-os/contracts";
 import type { ChatOwner } from "./records.js";
 import type { ChatRepository } from "./repository.js";
 import { RecoveredControlActivitySchema, type RecoveredControlActivity, type CanonicalChatProviderAdapter } from "./provider-adapter.js";
@@ -67,14 +67,17 @@ export async function recoverOrphanedRun(input: {
     return false;
   }
   for (const message of recovered.messages) {
-    if (!message.text) continue;
+    // Native recovery reads the provider's raw transcript. Keep its reserved
+    // suggestion trailer out of the canonical user-visible reply.
+    const { text } = splitChatFollowUp(message.text);
+    if (!text) continue;
     // Prefix merge is checked under the durable Run lock, so another restart
     // after a partial repair cannot append the same output twice.
     try {
       await repository.appendAssistantDelta(owner, {
         chatId: run.chatId, runId: run.id,
         messageId: input.messageId(run.id, message.messageId),
-        delta: message.text, snapshot: true, createdAt: completedAt,
+        delta: text, snapshot: true, createdAt: completedAt,
       });
     } catch (error: unknown) {
       if (!(error instanceof ChatConflictError)) throw error;

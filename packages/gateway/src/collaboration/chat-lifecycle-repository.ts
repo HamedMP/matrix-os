@@ -2,6 +2,7 @@ import {
   CanonicalChatStoredMessagePartSchema,
   CollaborationOperationSchema,
   CollaborationScopeExportSchema,
+  chatMessageContentParts,
   type CollaborationOperation,
   type CollaborationScopeExport,
 } from "@matrix-os/contracts";
@@ -400,7 +401,7 @@ function sanitizeExportParts(value: unknown) {
   const parsed = CanonicalChatStoredMessagePartSchema.array().max(64).parse(
     typeof value === "string" ? JSON.parse(value) as unknown : value,
   );
-  return parsed.map((part) => part.type === "attachment_reference"
+  return chatMessageContentParts(parsed).map((part) => part.type === "attachment_reference"
     ? {
         type: part.type,
         attachmentId: part.attachmentId,

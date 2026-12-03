@@ -141,3 +141,39 @@ it.each(["0", "1"])("negotiates chat title and activity metadata in HTTP and SSE
     expect(detail.record.chat.titleVersion).toBe(3);
   } finally { await reader.cancel(); }
 });
+
+it.each([
+  { query: "", source: "jwt", expected: false },
+  { query: "&followUpSuggestions=1", source: "jwt", expected: true },
+  { query: "&followUpSuggestions=1", source: "configured-container", expected: false },
+] as const)("negotiates completed follow-up metadata for an interactive owner ($query, $source)", async ({ query, source, expected }) => {
+  const app = new Hono();
+  const reply = { type: "text", text: "The preview is ready." } as const;
+  const suggestion = { type: "follow_up_suggestion", text: "Check the preview." } as const;
+  const message = CanonicalChatMessageSchema.parse({
+    ...detail.messages[0], role: "assistant", turnId: "cturn_test", runId: "run_test",
+    parts: [reply, suggestion],
+  });
+  const content = { record: detail.record, messages: [message] };
+  registerCanonicalChatEventHttpRoute({
+    app, getPrincipal: () => ({ userId: "owner", source }),
+    stream: { open: async ({ sink }) => {
+      sink.send({ type: "chat.content", event: {
+        chatId: "chat_test", cursor: 1, revision: 1, eventType: "run.completed", createdAt: timestamp,
+      }, content });
+      return { onClose() {}, touch() {} };
+    } },
+    setIntervalFn: () => 1, clearIntervalFn: vi.fn(),
+  });
+  const response = await app.request(`/api/chats/events?messageVersion=2&assistantTextVersion=1${query}`, {
+    headers: { accept: "text/event-stream", "x-matrix-chat-protocol": "2" },
+  });
+  expect(response.status).toBe(200);
+  const reader = response.body!.getReader();
+  try {
+    const body = new TextDecoder().decode((await reader.read()).value);
+    const frame = JSON.parse(body.split("data: ")[1]!.trim());
+    expect(frame.content.messages[0]?.parts).toEqual(expected ? [reply, suggestion] : [reply]);
+    expect(message.parts).toEqual([reply, suggestion]);
+  } finally { await reader.cancel(); }
+});

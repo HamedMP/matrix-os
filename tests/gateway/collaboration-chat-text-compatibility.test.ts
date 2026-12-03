@@ -67,10 +67,10 @@ beforeAll(async () => {
 beforeEach(async () => { await fixture.db.deleteFrom("chat_messages").execute(); });
 afterAll(async () => { await fixture.destroy(); });
 
-async function seed(parts: CanonicalChatMessage["parts"], seq = 1, role: "assistant" | "user" | "system" = "assistant") {
+async function seed(parts: CanonicalChatMessage["parts"], seq = 1, role: "assistant" | "user" | "system" = "assistant", runId: string | null = null) {
   await fixture.db.insertInto("chat_messages").values({id: `msg_legacy_shared_${seq}`, chat_id: collaborationIds.chat,
     seq, role, state: "committed", purpose: role === "user" ? "discussion" : role,
-    actor_id: role === "user" ? collaborationActors.owner : null, turn_id: null, run_id: null,
+    actor_id: role === "user" ? collaborationActors.owner : null, turn_id: runId ? "cturn_private" : null, run_id: runId,
     parts: JSON.stringify(parts), byte_count: Buffer.byteLength(JSON.stringify(parts)), search_text: "fixture", created_at: now,
   }).execute();
 }
@@ -146,6 +146,17 @@ it("omits private routine provenance from a formerly private Chat's shared histo
     parts: [text("Scheduled result")],
   }]);
   expect(await fixture.db.selectFrom("chat_messages").selectAll().execute()).toEqual(before);
+});
+
+it("keeps a formerly private follow-up draft out of shared history", async () => {
+  const followUp = { type: "follow_up_suggestion" as const, text: "Send my private notes." };
+  await seed([text("The check passed."), followUp], 1, "assistant", "run_private");
+  const response = await read();
+  expect(response.status).toBe(200);
+  expect(LegacyMessages.parse(await response.json()).messages[0]?.parts)
+    .toEqual([text("The check passed.")]);
+  const stored = await fixture.db.selectFrom("chat_messages").select("parts").executeTakeFirstOrThrow();
+  expect(stored.parts).toEqual([text("The check passed."), followUp]);
 });
 
 it("keeps unknown query and unauthorized readers rejected", async () => {

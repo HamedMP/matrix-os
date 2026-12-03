@@ -188,6 +188,7 @@ function Harness({
   mentionActions,
   setupAnswer = false,
   providerCatalogLoading = false,
+  followUp,
 }: {
   locked?: boolean;
   onSubmit?: (submission: SharedChatComposerSubmission) => void;
@@ -206,6 +207,7 @@ function Harness({
   mentionActions?: readonly ComposerMentionAction[];
   setupAnswer?: boolean;
   providerCatalogLoading?: boolean;
+  followUp?: { messageId: string; text: string };
 }) {
   const catalog = catalogFixture();
   const [value, setValue] = useState(initialValue);
@@ -218,6 +220,7 @@ function Harness({
       value={controlledValue ?? value}
       onChange={setValue}
       draftScopeKey={draftScopeKey}
+      followUp={followUp}
       permissionModeRequest={permissionModeRequest}
       referenceTokens={referenceTokens}
       onReferenceTokensChange={setReferenceTokens}
@@ -244,6 +247,23 @@ function Harness({
     />
   );
 }
+
+
+
+it("inserts a suggestion into the Electron editor and submits only after Enter", async () => {
+  const followUp = { messageId: "msg_done", text: "复查这个版本。\n把测试结果发给我。" };
+  const submit = vi.fn();
+  render(<Harness followUp={followUp} onSubmit={submit} />);
+  const editor = screen.getByRole("textbox");
+  expect(screen.getByRole("button", { name: "Use suggested reply" })).toBeDefined();
+  expect(editor.textContent).toBe("");
+  expect(fireEvent.keyDown(editor, { key: "Tab", ctrlKey: true })).toBe(true);
+  await act(async () => { expect(fireEvent.keyDown(editor, { key: "Tab" })).toBe(false); });
+  expect(editor.textContent).toBe(followUp.text);
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.keyDown(editor, { key: "Enter" });
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ text: followUp.text }));
+});
 
 describe("SharedChatComposer", () => {
   let restorePopoverLayout: () => void;

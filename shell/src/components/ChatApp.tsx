@@ -607,6 +607,9 @@ function ChatAppContent({
     read: onUpdateReadState ? conv => { void onUpdateReadState(conv.id, conv.readState?.unread ? {type:"mark_read",throughSeq:conv.readState.latestIncomingSeq,baseVersion:conv.readState.version} : {type:"mark_unread"}); } : undefined,
   });
   const suggestions = getMessageSuggestions(messages);
+  const latestReply = messages.findLast(message => !message.tool && (message.role === "user" || message.role === "assistant"));
+  const followUp = latestReply?.role === "assistant" && latestReply.suggestedFollowUp
+    ? { messageId: latestReply.id, text: latestReply.suggestedFollowUp } : undefined;
 
   const setupAnswer = Boolean(projectSetup.introduction || projectSetup.active);
   const setupView = setupAnswer || Boolean(projectSetup.draft);
@@ -1020,6 +1023,7 @@ function ChatAppContent({
                 />
               ) : null}
               <ChatInput
+                followUp={visible && sessionId && !directBotId && !waitingTool ? followUp : undefined}
                 leadingControls={projectControl}
                 toolbarControls={composerToolbar}
                 queue={queuePanel}

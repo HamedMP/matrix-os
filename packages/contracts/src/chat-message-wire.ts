@@ -45,6 +45,11 @@ function commandPreviewActivities(activities: CanonicalChatRunActivity[], versio
   });
 }
 
+function withoutFollowUpSuggestion(message: CanonicalChatMessage): CanonicalChatMessage {
+  if (!message.parts.some(part => part.type === "follow_up_suggestion")) return message;
+  return { ...message, parts: message.parts.filter(part => part.type !== "follow_up_suggestion") };
+}
+
 function legacyMessage<T extends CanonicalChatMessage>(message: T) {
   const { actorId: _actorId, purpose: _purpose, ...legacy } = message;
   return legacy;
@@ -101,10 +106,13 @@ export function projectChatMessageResponse<T extends {
   assistantTextVersion: ChatAssistantTextWireVersion = "0",
   questionDescriptionVersion: ChatQuestionDescriptionWireVersion = "0",
   routineReceiptVersion: ChatRoutineReceiptWireVersion = "0",
+  followUpSuggestions?: "1",
 ): T {
-  if (version === "2" && !response.activities && assistantTextVersion === "1" && routineReceiptVersion === "1") return response;
+  if (version === "2" && !response.activities && assistantTextVersion === "1"
+    && routineReceiptVersion === "1" && followUpSuggestions === "1") return response;
   const message = (value: CanonicalChatMessage): CanonicalChatMessage => {
-    const projected = version === "1" ? legacyMessage(value) : value;
+    const visible = followUpSuggestions === "1" ? value : withoutFollowUpSuggestion(value);
+    const projected = version === "1" ? legacyMessage(visible) : visible;
     const compatible = assistantTextVersion === "1" ? projected : projectLegacyAssistantMessage(projected);
     return routineReceiptVersion === "1" ? compatible : projectLegacyRoutineReceiptMessage(compatible);
   };
@@ -124,12 +132,16 @@ export function projectChatMessageFrame(
   assistantTextVersion: ChatAssistantTextWireVersion = "0",
   questionDescriptionVersion: ChatQuestionDescriptionWireVersion = "0",
   routineReceiptVersion: ChatRoutineReceiptWireVersion = "0",
+  followUpSuggestions?: "1",
 ): CanonicalChatTransportFrame {
   if (frame.type !== "chat.content") return frame;
   // Legacy snapshots may regroup parts: raw delta indices would no longer match.
   if (assistantTextVersion === "0") return { type: "chat.event", event: frame.event };
+  const chat = frame.content.record.chat;
+  const includeFollowUp = chat.ownerScope.type === "personal" && chat.collaboration?.mode !== "shared"
+    ? followUpSuggestions : undefined;
   return { ...frame, content: {
-    ...projectChatMessageResponse(frame.content, version, inputVersion, commandPreviewVersion, assistantTextVersion, questionDescriptionVersion, routineReceiptVersion),
+    ...projectChatMessageResponse(frame.content, version, inputVersion, commandPreviewVersion, assistantTextVersion, questionDescriptionVersion, routineReceiptVersion, includeFollowUp),
     ...(version === "1" && frame.content.messageDelta ? { messageDelta: {
       ...frame.content.messageDelta,
       message: legacyMessage(frame.content.messageDelta.message),

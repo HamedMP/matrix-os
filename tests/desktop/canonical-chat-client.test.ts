@@ -39,6 +39,22 @@ function api(overrides: Partial<ApiClient> = {}): ApiClient {
 }
 
 describe("canonical Chat client", () => {
+  it.each([true, false])("negotiates follow-up drafts only for a capable Chat client (%s)", async followUpSuggestions => {
+    const input = {
+      clientRequestId: "req_follow_up", baseRevision: 0, selection: { instanceId: "codex_default", model: "gpt-5.6-sol" },
+      parts: [{ type: "text" as const, text: "Check my draft" }], permissionMode: "supervised", interactionMode: "default",
+    };
+    const post = vi.fn(async (_path: string, _input: unknown) => admissionResponse(input));
+    const client = createCanonicalChatClient(api({ post }), { followUpSuggestions });
+    await client.admitTurn(record.chat.id, input);
+    const [path, body] = post.mock.calls[0]!;
+    const url = new URL(path, "https://matrix.test");
+    expect(url.pathname).toBe("/api/chats/chat_client_test/turns");
+    expect(url.searchParams.get("followUpSuggestions")).toBe(followUpSuggestions ? "1" : null);
+    expect(url.searchParams.get("messageVersion")).toBe("2");
+    expect(body).toEqual(input);
+  });
+
   it.each(["same", "account", "runtime"])("keeps a Side chat follow-up on its original session while %s changes during creation", async change => {
     const original = { authGeneration: 3, runtimeSlot: "computer-a" };
     let current = { ...original };

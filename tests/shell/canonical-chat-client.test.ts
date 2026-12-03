@@ -21,6 +21,21 @@ const record = {
 };
 
 describe("canonical shell Chat client", () => {
+  it.each([true, false])("negotiates follow-up drafts only for a capable Chat client (%s)", async followUpSuggestions => {
+    const fetchFn = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({}, { status: 403 }));
+    const client = createCanonicalShellChatClient({ gatewayUrl: "https://matrix.test", fetchFn, followUpSuggestions });
+    const input = {
+      clientRequestId: "req_follow_up", baseRevision: 0, selection: { instanceId: "codex_default", model: "gpt-5.6-sol" },
+      parts: [{ type: "text" as const, text: "Check my draft" }], permissionMode: "supervised", interactionMode: "default",
+    };
+    await expect(client.admitTurn(record.chat.id, input)).rejects.toMatchObject({ status: 403 });
+    const [url, request] = fetchFn.mock.calls[0]!;
+    expect(new URL(url).pathname).toBe("/api/chats/chat_shell_test/turns");
+    expect(new URL(url).searchParams.get("followUpSuggestions")).toBe(followUpSuggestions ? "1" : null);
+    expect(new URL(url).searchParams.get("messageVersion")).toBe("2");
+    expect(JSON.parse(String(request?.body))).toEqual(input);
+  });
+
   it("negotiates Schedule origin metadata without changing the legacy URL or retrying errors", async () => {
     const fetchFn = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ items: [], pending: [], nextCursor: null }))
       .mockResolvedValueOnce(Response.json({ code: "invalid_request" }, { status: 400 }));

@@ -1,5 +1,6 @@
 import { isProjectSetupInterview } from "./project-setup-interview-context.js";
 import { assertPrivateRoutineRun } from "./private-routine-authority.js";
+import { ownerSharedProjection } from "./owner-shared-projection.js";
 import { CanonicalChatIdSchema, AgentAttachmentSchema, CanonicalChatMessagePartSchema, CanonicalChatMessageSchema, CanonicalOwnerScopeSchema, type CanonicalChatMessage, type CanonicalChatRun, type AgentAttachment } from "@matrix-os/contracts";
 import { sql } from "kysely";
 import { z } from "zod/v4";
@@ -20,11 +21,13 @@ export async function finishRun(deps: AssistantDeltaDependencies, ownerInput: Ch
     completedAt: string;
     diagnostic?: ChatRunFailureDiagnostic;
     output?: CanonicalChatMessage;
+    followUpSuggestion?: { messageId: string; text: string };
   }, signal?: AbortSignal): Promise<{ run: CanonicalChatRun; transitioned: boolean }> {
     const owner = validateOwner(ownerInput);
     const completedAt = new Date(input.completedAt).toISOString();
     const output = input.output === undefined ? undefined : CanonicalChatMessageSchema.parse(input.output);
-    input = Object.freeze({ ...input, output, ...(deps.hook && input.diagnostic ? { diagnostic: ChatRunFailureDiagnosticSchema.parse(input.diagnostic) } : {}) });
+    const followUpSuggestion = input.followUpSuggestion && Object.freeze({ ...input.followUpSuggestion });
+    input = Object.freeze({ ...input, output, followUpSuggestion, ...(deps.hook && input.diagnostic ? { diagnostic: ChatRunFailureDiagnosticSchema.parse(input.diagnostic) } : {}) });
     const content = async (trx: AssistantDeltaExecutor) => {
       const chat = await deps.selectOwnedChat(trx, owner, CanonicalChatIdSchema.parse(input.chatId), true, input.runId);
       if (!chat) throw new ChatNotFoundError(input.chatId);
@@ -56,11 +59,19 @@ export async function finishRun(deps: AssistantDeltaDependencies, ownerInput: Ch
         ))) {
           throw new ChatConflictError(input.chatId, Number(chat.revision));
         }
+        // Save the optional part only on the final message in this Run. The
+        // existing lock also fences a Chat published while the provider ran.
+        const canStoreDraft = followUpSuggestion && expectedState === "committed" && owner.type === "personal"
+          && !interview && pendingMessages.at(-1)?.id === followUpSuggestion.messageId
+          && chat.collaboration === null && !await ownerSharedProjection(trx, owner, undefined, input.chatId, chat.project_id);
         for (const pending of pendingMessages) {
-          const finalized = CanonicalChatMessageSchema.parse({
-            ...(output?.id === pending.id ? output : pending),
-            state: expectedState,
-          });
+          const message = { ...(output?.id === pending.id ? output : pending), state: expectedState };
+          const withDraft = canStoreDraft && followUpSuggestion.messageId === pending.id
+            ? CanonicalChatMessageSchema.safeParse({
+              ...message, parts: [...message.parts, { type: "follow_up_suggestion", text: followUpSuggestion.text }],
+            }) : undefined;
+          // The primary reply keeps its full existing storage budget.
+          const finalized = withDraft?.success ? withDraft.data : CanonicalChatMessageSchema.parse(message);
           await trx.updateTable("chat_messages").set({
             state: expectedState,
             parts: jsonb(finalized.parts),
