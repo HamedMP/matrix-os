@@ -21,10 +21,12 @@ export function registerTerminalSockets(options: Omit<TerminalTabSocketOptions, 
   env?: NodeJS.ProcessEnv;
 }) {
   const { app, upgradeWebSocket, getPrincipal, terminalRuntimeOwnerIds, terminalLiveOwnership, terminalAgents } = options;
+  const env = options.env ?? process.env;
   registerTerminalWebSocketRoutes({ ...options, terminalInputActivity: terminalAgents.inputActivity });
   registerTerminalEventWebSocket({ app, upgradeWebSocket, hub: terminalAgents.events, getPrincipal, terminalOwnerIds: terminalRuntimeOwnerIds });
   const desktopLinks = registerDesktopLinkRoutes({
-    app, upgradeWebSocket, ownerDatabase: options.ownerDatabase ?? null, config: readDesktopLinkConfig(options.env ?? process.env),
+    app, upgradeWebSocket, ownerDatabase: options.ownerDatabase ?? null, config: readDesktopLinkConfig(env),
+    admissionKey: env.MATRIX_AUTH_TOKEN,
   });
   const herdrViewers = registerHerdrSessionRoutes({
     app, upgradeWebSocket, adapter: options.herdrSessions, getPrincipal, terminalOwnerIds: terminalRuntimeOwnerIds,

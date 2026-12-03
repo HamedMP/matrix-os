@@ -58,6 +58,9 @@ import { isCollaborationWebSocketCandidate, parseRelaySocketPath } from './colla
 import type { SubstrateRegistry } from './substrates/registry.js';
 import { takesOnDemandPath } from './substrates/substrate-wake.js';
 import { proxyOnDemandWebSocket } from './substrates/on-demand-websocket.js';
+import { DESKTOP_LINK_PATH } from '@matrix-os/contracts/desktop-link';
+import { buildDesktopLinkAdmissionProof, createDesktopLinkAdmission } from './desktop-link-admission.js';
+import type { ServerFeatureFlags } from './feature-flags/server-flags.js';
 
 interface PlatformWebSocketTelemetry {
   capturePlatformEvent(event: MatrixTelemetryEvent, properties: Record<string, unknown>): void;
@@ -82,6 +85,7 @@ export interface RegisterPlatformWebSocketUpgradeHandlerOpts {
   platformJwtSecret: string;
   legacyContainerRoutingEnabled: boolean;
   codeServerPort: number;
+  serverFlags?: ServerFeatureFlags;
   getRuntimeEntitlementDecision(env?: NodeJS.ProcessEnv): EntitlementAccessDecision;
   getRuntimeEntitlementDecisionForUser(
     db: PlatformDB,
@@ -101,7 +105,7 @@ export interface RegisterPlatformWebSocketUpgradeHandlerOpts {
 
 export function registerPlatformWebSocketUpgradeHandler(
   opts: RegisterPlatformWebSocketUpgradeHandlerOpts,
-): void {
+): () => void {
   const pilotCohortPolicy = loadPilotCohortPolicy(opts.env);
   const {
     server,
@@ -123,6 +127,8 @@ export function registerPlatformWebSocketUpgradeHandler(
     mode: resolveCustomerVpsTlsMode(),
     resolvePins: createCustomerVpsPinResolver({ load: (address) => loadCustomerVpsPins(db, address) }),
   };
+  const desktopLinkAdmission = createDesktopLinkAdmission(opts.serverFlags);
+  server.once('close', desktopLinkAdmission.shutdown);
 
   server.on('upgrade', async (req: IncomingMessage, socket, head) => {
     // Once the upstream has written its handshake response to the client, the client socket
@@ -191,6 +197,7 @@ export function registerPlatformWebSocketUpgradeHandler(
       ? buildExplicitVmWebSocketUpstreamPath(path)
       : path;
     const pathClass = classifyWebSocketPath(webSocketProxyPath);
+    const isDesktopLink = webSocketProxyPath.split('?', 1)[0] === DESKTOP_LINK_PATH;
     if (isAppDomain && path.startsWith('/vm/') && !explicitVmRoute) {
       refuse(404);
       return;
@@ -345,6 +352,20 @@ export function registerPlatformWebSocketUpgradeHandler(
       ? await getContainer(db, identity.handle)
       : undefined;
     if (!runningMachine && !record) { refuse(404); return; }
+    let desktopLinkProof: string | undefined;
+    if (isDesktopLink) {
+      const expiresAt = (identity.sessionExpiresAt ?? 0) * 1000;
+      if (!platformSecret || !runningMachine || runningMachine.runtimeSlot !== 'primary'
+        || identity.source !== 'auth' || runningMachine.clerkUserId !== identity.userId
+        || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()
+        || !await desktopLinkAdmission.allow(socket as Socket, identity.userId)) {
+        refuse(403);
+        return;
+      }
+      desktopLinkProof = buildDesktopLinkAdmissionProof({
+        ownerId: identity.userId, machineId: runningMachine.machineId, handle: runningMachine.handle, expiresAt, platformSecret,
+      });
+    }
     if (pilotCohortPolicy.status === 'enabled' && !identity.userId
       && !isPilotCohortMember(pilotCohortPolicy, runningMachine?.clerkUserId ?? record?.clerkUserId)) {
       refuse(403);
@@ -407,6 +428,7 @@ export function registerPlatformWebSocketUpgradeHandler(
         platformSecret,
         includePlatformProof: includePlatformProof && identity.source !== 'static-route',
         isCodeDomain,
+        desktopLinkAdmission: desktopLinkProof,
         previewTerminalAccess: runningMachine && identity.source !== 'static-route'
           ? buildPreviewTerminalAccess({ machine: runningMachine, actorId: identity.userId,
               path: new URL(webSocketProxyPath, 'https://app.matrix-os.com').pathname, platformSecret })
@@ -587,6 +609,7 @@ export function registerPlatformWebSocketUpgradeHandler(
       refuse(502);
     });
   });
+  return desktopLinkAdmission.shutdown;
 }
 
 function parseCollaborationRuntimeId(runtimeId: string): string | null {

@@ -6,6 +6,7 @@ import { createHash, createHmac, generateKeyPairSync, sign, type KeyObject } fro
 import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
 import { Hono } from "hono";
+import { SignJWT } from "jose";
 import { Kysely, sql } from "kysely";
 import { KyselyPGlite } from "kysely-pglite";
 import { WebSocket } from "ws";
@@ -25,6 +26,7 @@ import { createFakeHerdrCore } from "./fixtures/fake-herdr-core-server.js";
 const OWNER = "owner_mac";
 const MACHINE = "6f1c2b8e-3a4d-4e5f-8a9b-0c1d2e3f4a5b";
 const SECRET = "isolated-runtime-auth-for-desktop-link-tests";
+const ADMISSION_HEADER = "x-matrix-desktop-link-admission";
 
 function ownerHeaders(userId = OWNER): Record<string, string> {
   return {
@@ -32,6 +34,13 @@ function ownerHeaders(userId = OWNER): Record<string, string> {
     "x-platform-user-id": userId,
     "x-platform-verified": createHmac("sha256", SECRET).update(userId).digest("hex"),
   };
+}
+
+function linkHeaders(expiresAt = Date.now() + 300_000, userId = OWNER, machineId = MACHINE): Record<string, string> {
+  const signature = createHmac("sha256", SECRET)
+    .update(JSON.stringify(["desktop-link-admission", userId, machineId, expiresAt]))
+    .digest("hex");
+  return { ...ownerHeaders(userId), [ADMISSION_HEADER]: `${expiresAt}.${signature}` };
 }
 
 function testMac() {
@@ -86,7 +95,7 @@ async function gateway(options: {
     ownerDatabase, env, ...(options.now ? { now: options.now } : {}), onPairingChanged: (state) => linked?.pairingChanged(state),
   }));
   const registry = registerDesktopLinkRoutes({
-    app, upgradeWebSocket: ws.upgradeWebSocket, config, ownerDatabase,
+    app, upgradeWebSocket: ws.upgradeWebSocket, config, ownerDatabase, admissionKey: SECRET,
     ...(options.registry ? { registry: options.registry } : {}),
     ...(options.now ? { now: options.now } : {}),
     log: () => {},
@@ -133,7 +142,7 @@ function dialMac(base: string, mac: ReturnType<typeof testMac>, options: {
   revision: number; headers?: Record<string, string>; core?: ReturnType<typeof createFakeHerdrCore>; proof?: (nonce: string) => unknown;
   staleBytes?: boolean;
 }) {
-  const socket = new WebSocket(`ws://${base}/ws/desktop-link`, { headers: options.headers ?? ownerHeaders() });
+  const socket = new WebSocket(`ws://${base}/ws/desktop-link`, { headers: options.headers ?? linkHeaders() });
   const control: Array<Record<string, unknown>> = [];
   let closeCode: number | null = null;
   let upgradeStatus: number | null = null;
@@ -321,6 +330,57 @@ describe("Desktop link auth matrix", () => {
 });
 
 describe("Desktop link admission", () => {
+  it("requires a scoped, current Platform admission proof in addition to verified identity", async () => {
+    const { http, base } = await gateway();
+    const mac = testMac();
+    await pair(http, mac);
+    for (const headers of [
+      ownerHeaders(),
+      linkHeaders(Date.now() - 1),
+      linkHeaders(undefined, OWNER, "00000000-0000-4000-8000-000000000000"),
+    ]) {
+      const link = dialMac(base, mac, { revision: 1, headers });
+      await link.until(() => link.upgradeStatus() !== null || link.control.some((frame) => frame.t === "ready"));
+      expect(link.upgradeStatus()).toBe(403);
+    }
+  });
+
+  it("ends the link at verified session expiry even though pairing is still valid", async () => {
+    const { http, base, registry } = await gateway();
+    const mac = testMac();
+    await pair(http, mac);
+    const link = dialMac(base, mac, { revision: 1, headers: linkHeaders(Date.now() + 700) });
+    await link.ready();
+    await link.closed();
+    expect(link.closeCode()).toBe(DESKTOP_LINK_CLOSE.auth);
+    expect(registry?.online(mac.deviceId)).toBe(false);
+    expect((await listed(http))[0]?.deviceId).toBe(mac.deviceId);
+  });
+
+  it("closes at authenticated JWT expiry when the Platform assertion lasts longer", async () => {
+    const jwtKey = "isolated-runtime-jwt-signing-key-for-desktop-link-tests";
+    vi.stubEnv("PLATFORM_JWT_SECRET", jwtKey);
+    const { http, base, registry } = await gateway();
+    const mac = testMac();
+    await pair(http, mac);
+    const now = Math.floor(Date.now() / 1000);
+    const token = await new SignJWT({ handle: "owner-mac", gateway_url: "http://localhost", runtime_slot: "primary" })
+      .setProtectedHeader({ alg: "HS256" })
+      .setIssuer("matrix-os-platform")
+      .setAudience("matrix-os-sync")
+      .setSubject(OWNER)
+      .setIssuedAt(now)
+      .setExpirationTime(now + 2)
+      .sign(new TextEncoder().encode(jwtKey));
+    const link = dialMac(base, mac, { revision: 1, headers: {
+      ...linkHeaders(), authorization: `Bearer ${token}`,
+    } });
+    await link.ready();
+    await link.closed();
+    expect(link.closeCode()).toBe(DESKTOP_LINK_CLOSE.auth);
+    expect(registry?.online(mac.deviceId)).toBe(false);
+  });
+
   it("admits the paired desktop with a fresh proof and shows it online", async () => {
     const { http, base, registry } = await gateway();
     const mac = testMac();
@@ -368,7 +428,7 @@ describe("Desktop link admission", () => {
     const { http, base } = await gateway();
     const mac = testMac();
     await pair(http, mac);
-    const socket = new WebSocket(`ws://${base}/ws/desktop-link`, { headers: ownerHeaders() });
+    const socket = new WebSocket(`ws://${base}/ws/desktop-link`, { headers: linkHeaders() });
     cleanup.push(() => socket.terminate());
     await once(socket, "open");
     socket.send(Buffer.from([1, 2, 3]));
