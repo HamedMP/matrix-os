@@ -136,10 +136,11 @@ export async function getLatestJourneyEvent(
 export async function appendJourneyEvent(
   db: PlatformDB,
   record: { id: string; clerkUserId: string; fromPhase: string | null; toPhase: string; detail: string | null; at: string },
-): Promise<void> {
+): Promise<boolean> {
   await db.ready;
-  await withAccountDeletionOwnerLock(db,record.clerkUserId,async(trx,admission)=>{
-    if(!admission.newWorkAllowed)return;
+  // Returns whether the event was written; account deletion blocks new work.
+  return withAccountDeletionOwnerLock(db,record.clerkUserId,async(trx,admission)=>{
+    if(!admission.newWorkAllowed)return false;
   await trx.executor
     .insertInto('onboarding_journey_events')
     .values({
@@ -151,5 +152,6 @@ export async function appendJourneyEvent(
       at: record.at,
     })
     .execute();
+    return true;
   });
 }

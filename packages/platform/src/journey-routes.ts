@@ -18,7 +18,7 @@ import { RuntimeSlotSchema } from './customer-vps-schema.js';
 import { verifySyncJwt } from './sync-jwt.js';
 import { neverRegistered } from './substrates/metal-registration-window.js';
 import { FREE_CAPACITY_RETRY_AFTER_SECONDS } from './free-tier/provision-free-route.js';
-import { errorMessageOf, errorNameOf, logEvent } from './structured-log.js';
+import { errorCodeOf, errorNameOf, logEvent, logOperatorDetail } from './structured-log.js';
 
 export interface JourneyClerkAuth {
   extractToken: (authorization?: string, cookie?: string) => string | null;
@@ -203,8 +203,9 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
       await reconcileStale(clerkUserId, parsedQuery.data.runtimeSlot ?? 'primary');
       return c.json(await buildJourney(clerkUserId, parsedQuery.data.runtimeSlot), 200);
     } catch (err: unknown) {
+      logOperatorDetail('[journey] state derivation failed', err);
       logEvent('ERROR', 'journey.state_derivation_failed', {
-        clerkUserId, errorName: errorNameOf(err), errorMessage: errorMessageOf(err),
+        clerkUserId, errorName: errorNameOf(err), errorCode: errorCodeOf(err),
       });
       return c.json({ error: 'journey_unavailable' }, 503);
     }
@@ -281,8 +282,9 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
           return c.json({ error: FREE_CAPACITY_FULL_CODE }, 503);
         }
       }
+      logOperatorDetail('[journey] retry-provision failed', err);
       logEvent('ERROR', 'journey.retry_provision_failed', {
-        clerkUserId, runtimeSlot, errorName: errorNameOf(err), errorMessage: errorMessageOf(err),
+        clerkUserId, runtimeSlot, errorName: errorNameOf(err), errorCode: errorCodeOf(err),
       });
       return c.json({ error: 'provisioning_unavailable' }, 503);
     }
@@ -334,8 +336,9 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
       });
       return c.body(null, 204);
     } catch (err: unknown) {
+      logOperatorDetail('[journey] first-run upsert failed', err);
       logEvent('ERROR', 'journey.first_run_upsert_failed', {
-        clerkUserId: parsed.data.clerkUserId, errorName: errorNameOf(err), errorMessage: errorMessageOf(err),
+        clerkUserId: parsed.data.clerkUserId, errorName: errorNameOf(err), errorCode: errorCodeOf(err),
       });
       return c.json({ error: 'first_run_unavailable' }, 503);
     }

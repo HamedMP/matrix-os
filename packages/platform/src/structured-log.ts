@@ -42,12 +42,26 @@ export function errorNameOf(err: unknown): string {
   return err instanceof Error ? truncate(err.name) : typeof err;
 }
 
+const SAFE_ERROR_CODE = /^[A-Za-z0-9_.-]{1,64}$/;
+
 /**
- * Formats a caught value's message for legacy logs that already printed it.
- * logEvent truncates it; new logs should prefer errorNameOf.
+ * Returns an error's enumerated `code` (CustomerVpsError, Postgres SQLSTATE,
+ * Stripe codes) when it is a short token; never free text.
  */
-export function errorMessageOf(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+export function errorCodeOf(err: unknown): string | undefined {
+  if (typeof err !== 'object' || err === null || !('code' in err)) return undefined;
+  const code = (err as { code: unknown }).code;
+  return typeof code === 'string' && SAFE_ERROR_CODE.test(code) ? code : undefined;
+}
+
+/**
+ * Writes a raw error message for operators as a plain, unattributed line. It
+ * carries no clerkUserId, so the Guardian log sink (which requires one) never
+ * forwards provider or database text to Slack or an LLM.
+ */
+export function logOperatorDetail(prefix: string, err: unknown): void {
+  const message = err instanceof Error ? err.message : String(err);
+  console.error(`${prefix}: ${truncate(message)}`);
 }
 
 /** Writes one JSON log line to stdout. Never throws. */
