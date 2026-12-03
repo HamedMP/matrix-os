@@ -16,7 +16,7 @@ app.whenReady().then(async () => {
   const appOs: unknown[] = [];
   const dialogs: string[] = [];
   let granted = false;
-  const description: AppOsDescription = { version: 1, operations: [], installation: "a".repeat(64) };
+  const description: AppOsDescription = { version: 1, operations: [], installation: "a".repeat(64), name: "Brain" };
   const server = createServer((req, res) => {
     if (req.url === "/shell.js") { res.setHeader("content-type", "text/javascript"); res.end(readFileSync(join(__dirname, "shell.js"))); }
     else if (req.url === "/shell") { res.setHeader("content-type", "text/html"); res.end('<script src="/shell.js"></script>'); }
@@ -65,7 +65,7 @@ app.whenReady().then(async () => {
     gatewayOrigin: () => origin,
     getSenderLifecycle: (id) => webContents.fromId(id) ?? undefined,
     appOs: createNativeAppOs({
-      getGatewayOrigin: () => origin, getToken: () => "synthetic", resolveApp: async () => ({ slug: "brain", name: "Brain", appIdentity: "owner/brain" }),
+      getGatewayOrigin: () => origin, getToken: () => "synthetic",
       ask: createNativeAppPermissionDialog({ getWindow: () => shell, showMessageBox: async (_window, options) => { dialogs.push(options.message); return { response: 1 }; } }),
     }),
     generate: (app, context) => shell.webContents.send("app:generate", { app, context, runtimeSlot: "primary", authGeneration: 1 }),

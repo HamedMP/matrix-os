@@ -547,7 +547,7 @@ if (!gotLock) {
         getSenderLifecycle: (senderId) => webContents.fromId(senderId) ?? undefined,
         resolveApp: resolveNativeApp,
         appOs: createNativeAppOs({
-          getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(), resolveApp: resolveNativeApp,
+          getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(),
           onGranted: () => sendEvent("app:permission-granted", {}),
           ask: createNativeAppPermissionDialog({
             getWindow: () => mainWindow, showMessageBox: (window, options) => dialog.showMessageBox(window, options),

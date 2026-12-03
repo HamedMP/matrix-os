@@ -8,7 +8,6 @@ import {
 } from "@matrix-os/ui/app-os-host";
 import { randomUUID } from "node:crypto";
 import type { BaseWindow, IpcMain, IpcMainEvent, MessageBoxOptions, MessagePortMain } from "electron";
-import type { NativeAppOpenRequest, NativeAppOpenTarget } from "../../shared/native-app-open";
 import { NATIVE_APP_OS_CHANNEL, NATIVE_APP_OS_MAX_PENDING, NativeAppOsRequestSchema, type NativeAppOsMessage, type NativeAppOsRequest } from "../../shared/native-app-os";
 import { NativeAppHttpError, requestNativeAppJson, type CapabilitySender, type NativeAppRequesterOptions } from "./native-app-capabilities";
 
@@ -16,8 +15,6 @@ const MAX_GRANT_REPLY_BYTES = 256 * 1024;
 const GRANT_TIMEOUT_MS = 10_000;
 
 export interface NativeAppOsOptions extends NativeAppRequesterOptions {
-  /** The installed app's entry in the catalog. Its name is shown to the owner. */
-  resolveApp(request: NativeAppOpenRequest): Promise<NativeAppOpenTarget>;
   ask(request: AppPermissionAsk): Promise<boolean>;
   /** After each approval is saved, so an open permissions list can load again. */
   onGranted?(): void;
@@ -93,14 +90,6 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
   const connections = new WeakMap<AbortController, () => void>();
   const taskHosts = new WeakMap<AbortController, AppOsHost>();
 
-  async function appName({ routeSlug }: NativeAppOsIdentity): Promise<string> {
-    try { return (await options.resolveApp({ name: routeSlug, path: `matrix-app:${routeSlug}` })).name; }
-    catch (error: unknown) {
-      console.warn("[native-app-os] app name unavailable", errorName(error));
-      return routeSlug;
-    }
-  }
-
   const post: AppOsHostOptions["post"] = async (body, signal) => {
     try {
       return { status: 200, reply: await requestNativeAppJson(options, APP_OS_CALL_PATH, { method: "POST", body }, MAX_APP_OS_CALL_REPLY_BYTES, signal, APP_OS_HOST_TIMEOUT_MS) };
@@ -113,7 +102,7 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
   function createHost({ identity, viewerId, isCurrent }: NativeAppOsDocument): AppOsHost {
     const requireCurrent = () => { if (!isCurrent()) throw new AppOsError("unavailable"); };
     return createAppOsHost({
-      app: identity.routeSlug, binding: identity.binding, viewerId, documentId: randomUUID(), approvals, appName: () => appName(identity),
+      app: identity.routeSlug, binding: identity.binding, viewerId, documentId: randomUUID(), approvals,
       async post(body, signal) {
         requireCurrent();
         return post(body, signal);
