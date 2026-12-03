@@ -17,8 +17,7 @@ import {
   resolveRuntimeBrowserNavigation,
 } from "../../shared/runtime-browser-url";
 import { EmbedManager, type Bounds } from "./embed-manager";
-import type { LaunchToken } from "./launch-token-cache";
-import { fetchAppLaunchToken, resolveAppLaunchUrl } from "./app-launch";
+import { fetchAppLaunchToken, resolveAppLaunchUrl, type LaunchToken } from "./app-launch";
 import {
   HOSTED_SHELL_SESSION_REFRESH_RETRY_MS,
   computeHostedShellSessionRefreshDelay,
