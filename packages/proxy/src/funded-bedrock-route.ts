@@ -1,5 +1,7 @@
 import {
+  MATRIX_PI_BEDROCK_DEEPSEEK_V32_ID,
   MATRIX_PI_BEDROCK_GPT_OSS_120B_ID,
+  MATRIX_PI_BEDROCK_GPT_OSS_20B_ID,
   MATRIX_PI_BEDROCK_GPT_OSS_120B_INPUT_TOKENS,
   MATRIX_PI_BEDROCK_MIN_INPUT_TOKENS,
   MATRIX_PI_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -47,10 +49,16 @@ const BedrockRouteConfigSchema = z.object({
   maxOutputTokens: z.number().int().min(MATRIX_PI_DEFAULT_MAX_OUTPUT_TOKENS).max(128_000),
   pricing: BedrockPricingSchema,
 }).strict().superRefine((route, ctx) => {
-  if (route.canonicalModelId === MATRIX_PI_BEDROCK_GPT_OSS_120B_ID) {
+  if (route.canonicalModelId === MATRIX_PI_BEDROCK_GPT_OSS_120B_ID
+    || route.canonicalModelId === MATRIX_PI_BEDROCK_GPT_OSS_20B_ID) {
     if (route.maxInputTokens !== MATRIX_PI_BEDROCK_GPT_OSS_120B_INPUT_TOKENS
       || route.maxInputTokens + route.maxOutputTokens > 128_000) {
       ctx.addIssue({ code: "custom", path: ["maxInputTokens"], message: "GPT-OSS route exceeds its reviewed context window" });
+    }
+  } else if (route.canonicalModelId === MATRIX_PI_BEDROCK_DEEPSEEK_V32_ID) {
+    // Bedrock's DeepSeek V3.2 has a 164K context window and an 8K output ceiling.
+    if (route.maxInputTokens !== 150_000 || route.maxOutputTokens !== MATRIX_PI_DEFAULT_MAX_OUTPUT_TOKENS) {
+      ctx.addIssue({ code: "custom", path: ["maxInputTokens"], message: "DeepSeek route exceeds its reviewed token limits" });
     }
   } else if (route.maxInputTokens < MATRIX_PI_BEDROCK_MIN_INPUT_TOKENS) {
     ctx.addIssue({ code: "custom", path: ["maxInputTokens"], message: "Bedrock route is below the Matrix Pi input budget" });
