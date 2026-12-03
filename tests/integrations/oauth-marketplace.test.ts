@@ -27,6 +27,7 @@ describe("OAuth marketplace expansion", () => {
       else if (service.id === "bokio") expect(service.logoUrl).toBe("https://www.bokio.se/assets/images/icons/favicon.ico");
       else if (service.id === "gmail") expect(service.logoUrl)
         .toBe("https://www.gstatic.com/images/branding/product/2x/gmail_96dp.png");
+      else if (service.id === "github") expect(service.logoUrl).toBe("https://github.githubassets.com/favicons/favicon.png");
       else if (service.id === "google_docs") expect(service.logoUrl)
         .toBe("https://www.gstatic.com/images/branding/product/2x/docs_2020q4_48dp.png");
       else if (service.id === "google_sheets") expect(service.logoUrl)
