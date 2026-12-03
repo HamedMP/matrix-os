@@ -62,12 +62,19 @@ export function HerdrChatControlAction({ control, children }: {
   const discoveryAddress = !readOnly && !control?.requestedTarget
     ? requestedTerminalChoice(control?.draftText ?? "", discovery) : undefined;
   const numberedChoice = discovery?.choices.find(choice => choice.address === discoveryAddress);
-  const recommendation = !readOnly && !control?.requestedTarget && !numberedChoice ? discovery?.recommendation : undefined;
+  const recommendationId = discovery?.recommendation ? discovery.id : undefined;
+  const recommendationIdentity = useMemo(() => request && scope && !readOnly && recommendationId
+    ? { request, scope, discoveryId: recommendationId } : null, [request, scope, readOnly, recommendationId]);
+  const [ignoredRecommendation, setIgnoredRecommendation] = useState<typeof recommendationIdentity>(null);
+  const recommendation = recommendationIdentity && recommendationIdentity !== ignoredRecommendation && !control?.requestedTarget && !numberedChoice
+    ? discovery?.recommendation : undefined;
   const discoveryChoice = numberedChoice ?? recommendation;
-  const discoveryId = discoveryChoice ? discovery?.id : undefined;
-  const identity = useMemo(() => request && scope && !readOnly ? { request, scope, discoveryId } : null,
-    [request, scope, readOnly, discoveryId]);
-  const requestedTarget = control?.requestedTarget ?? discoveryChoice?.address.replace(/^gateway\//, "");
+  const numberedId = numberedChoice ? discovery?.id : undefined;
+  const manualIdentity = useMemo(() => request && scope && !readOnly ? { request, scope, discoveryId: numberedId } : null,
+    [request, scope, readOnly, numberedId]);
+  const identity = recommendation ? recommendationIdentity : manualIdentity;
+  const manualTarget = control?.requestedTarget ?? numberedChoice?.address.replace(/^gateway\//, "");
+  const requestedTarget = recommendation?.address.replace(/^gateway\//, "") ?? manualTarget;
   const [choice, setChoice] = useState<{
     identity: NonNullable<typeof identity>;
     target: CanonicalChatResourceReference | null;
@@ -87,13 +94,17 @@ export function HerdrChatControlAction({ control, children }: {
     kind: "herdr", label: "Terminal Control", keywords: "control terminal computer",
     slashCommand: TERMINAL_CONTROL_COMMAND.descriptorId, consumeTrigger: true,
     legacySlashCommand: LEGACY_TERMINAL_CONTROL_COMMAND.descriptorId,
-    select: () => { if (identity) setChoice({ identity, target: null, requestedTarget }); },
+    select: () => {
+      if (!manualIdentity) return;
+      setIgnoredRecommendation(recommendationIdentity);
+      setChoice({ identity: manualIdentity, target: null, requestedTarget: manualTarget });
+    },
   };
   const choosing = Boolean(identity && (currentChoice || requestedTarget) && !target && !currentChoice?.dismissed);
   const dismiss = () => setChoice(identity && requestedTarget ? { identity, requestedTarget, target: null, dismissed: true } : null);
   return <>
     {discovery && (discovery.choices.length > 0 || !identity) && <TerminalDiscoveryResults page={discovery} canChoose={Boolean(identity)} />}
-    {identity && choosing && <HerdrControlPicker key={JSON.stringify([identity.scope, discoveryId, requestedTarget])}
+    {identity && choosing && <HerdrControlPicker key={JSON.stringify([identity.scope, identity.discoveryId, requestedTarget])}
       request={identity.request} requestedTarget={requestedTarget} computerName={control?.computerName}
       discoveryChoice={discoveryChoice} recommended={Boolean(recommendation)} onCancel={dismiss}
       onSelect={(value, address) => {

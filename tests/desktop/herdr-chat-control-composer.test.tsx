@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CanonicalChatWorkspace } from "@desktop/renderer/src/features/chat/CanonicalChatWorkspace";
 import type { CanonicalChatDetailResponse } from "@matrix-os/contracts";
@@ -280,6 +280,18 @@ it("asks once about the agent's recommended terminal, then binds an editable fol
       { type: "resource_reference", resource: { kind: "terminal_session", id: HERDR_TERMINAL_WORKSPACE_ID + ":" + tabId, label: "Build", revision } },
     ],
   }), { chatScope: "project" }));
+});
+
+it("opens the ordinary Desktop picker after canceling a recommendation", async () => {
+  const { client } = workspace("full_access", "private", undefined, "recommend");
+  const confirmation = await screen.findByRole("region", { name: "Confirm terminal" });
+  fireEvent.click(within(confirmation).getByRole("button", { name: "Cancel" }));
+  const editor = await screen.findByRole("textbox", { name: "Reply to chat" });
+  await setSharedComposerText(editor, "/terminal-control");
+  fireEvent.click(await screen.findByRole("option", { name: "Terminal Control" }));
+  await screen.findByRole("region", { name: "Choose a terminal" });
+  expect(await screen.findByRole("button", { name: "Build (t7)" })).toBeTruthy();
+  expect(client.admitTurn).not.toHaveBeenCalled();
 });
 
 it("keeps terminal discovery readable in a supervised Chat without resolving a control target", async () => {

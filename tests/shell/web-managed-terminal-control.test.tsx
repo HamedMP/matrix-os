@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { webcrypto } from "node:crypto";
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useCanonicalChatState } from "../../shell/src/hooks/useCanonicalChatState";
 import { stubLegacyChatFetch } from "./legacy-navigation-fetch-fixture";
@@ -434,5 +434,28 @@ it("binds only the recommended live managed revision after explicit confirmation
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(submit).toHaveBeenCalledWith("Continue my previous request in this terminal.", undefined, expect.objectContaining({
     managedTerminalControl: { ...source, target: { kind: "terminal_session", id: workspaceId + ":tt_" + "2".repeat(32), revision, label: "Build" } },
+  }));
+});
+
+
+it("can browse to a different Web terminal after dismissing the agent recommendation", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 })));
+  const submit = vi.fn(() => true);
+  render(<Harness submit={submit} terminalDiscovery={{
+    id: "recommendation_override", choices: [], recommendation: { address: "matrix:dest/t2", title: "Build", revision },
+  }} />);
+  const confirmation = await screen.findByRole("region", { name: "Confirm terminal" });
+  fireEvent.click(within(confirmation).getByRole("button", { name: "Cancel" }));
+  const editor = screen.getByRole("textbox", { name: "Message chat" });
+  fireEvent.change(editor, { target: { value: "/terminal-control" } });
+  fireEvent.click(await screen.findByRole("option", { name: /\/terminal-control/ }));
+  await screen.findByRole("region", { name: "Choose a terminal" });
+  fireEvent.click(await screen.findByRole("button", { name: "Build Preview" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Tests (t1)" }));
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.change(editor, { target: { value: "Check the alternate terminal" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(submit).toHaveBeenCalledWith("Check the alternate terminal", undefined, expect.objectContaining({
+    managedTerminalControl: { ...source, target: { kind: "terminal_session", id: workspaceId + ":" + tabId, revision, label: "Tests" } },
   }));
 });

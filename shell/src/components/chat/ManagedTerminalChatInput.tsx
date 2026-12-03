@@ -36,11 +36,17 @@ export function ManagedTerminalChatInput({ managedTerminalScope, terminalDiscove
   const explicitTarget = requestedManagedTerminalAddress(props.composer.text);
   const discoveryAddress = scope && !explicitTarget ? requestedTerminalChoice(props.composer.text, discovery) : undefined;
   const numberedChoice = discovery?.choices.find(choice => choice.address === discoveryAddress && choice.address.startsWith("matrix:"));
-  const recommendation = scope && !explicitTarget && !numberedChoice ? discovery?.recommendation : undefined;
+  const keyFor = (target?: string, page?: string) => scope
+    ? JSON.stringify([props.scope, gatewayUrl, scope, props.composer.permissionIdentity, target, page]) : null;
+  const recommendationKey = discovery?.recommendation ? keyFor(discovery.recommendation.address, discovery.id) : null;
+  const [ignoredRecommendation, setIgnoredRecommendation] = useState<string | null>(null);
+  const recommendation = recommendationKey && recommendationKey !== ignoredRecommendation && !explicitTarget && !numberedChoice
+    ? discovery?.recommendation : undefined;
   const discoveryChoice = numberedChoice ?? recommendation;
+  const manualTarget = explicitTarget ?? numberedChoice?.address;
+  const manualKey = keyFor(manualTarget, numberedChoice ? discovery?.id : undefined);
   const requestedTarget = explicitTarget ?? discoveryChoice?.address;
-  const discoveryId = discoveryChoice ? discovery?.id : undefined;
-  const key = scope ? JSON.stringify([props.scope, gatewayUrl, scope, props.composer.permissionIdentity, requestedTarget, discoveryId]) : null;
+  const key = recommendation ? recommendationKey : manualKey;
   const [choice, setChoice] = useState<Choice | null>(null);
   const selected = choice?.key === key ? choice : null;
   if (choice && !selected) setChoice(null);
@@ -90,6 +96,9 @@ export function ManagedTerminalChatInput({ managedTerminalScope, terminalDiscove
     <ChatInput {...props} matrixGatewayUrl={gatewayUrl} onSubmit={onSubmit}
       terminalControlPending={selectionPending || needsSelection}
       canRestoreTerminalDraft={matchingScope(managedTerminalScope, props.composer.failedSend?.submission?.managedTerminalControl)}
-      onChooseManagedTerminal={key ? () => setChoice({ key }) : undefined} />
+      onChooseManagedTerminal={manualKey ? () => {
+        setIgnoredRecommendation(recommendationKey);
+        setChoice({ key: manualKey });
+      } : undefined} />
   </>;
 }
