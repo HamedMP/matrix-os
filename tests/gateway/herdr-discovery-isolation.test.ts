@@ -22,6 +22,27 @@ it("continues discovering gateway terminals when desktop pairing storage is unav
   expect(found).toMatchObject({ partial: true, total: 1, terminals: [{ address: "gateway/t7" }] });
 });
 
+it("returns healthy inventory before the caller expires when a linked desktop never answers", async () => {
+  const { computer, desktop } = await linked();
+  const stalled = vi.spyOn(computer.registry!.adapter(desktop.deviceId)!, "list")
+    .mockImplementation(() => new Promise(() => {}));
+  vi.useFakeTimers();
+  try {
+    const finished = vi.fn();
+    const discovery = discoverChatTerminals({ discoverTerminals: async () => ({ machines: [local] }) },
+      { action: "discover", query: "build" }, computer.registry);
+    void discovery.then(finished);
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(stalled).toHaveBeenCalledOnce();
+    expect(finished).toHaveBeenCalledWith(expect.objectContaining({
+      partial: true, total: 1, terminals: [expect.objectContaining({ address: "gateway/t7" })],
+    }));
+  } finally {
+    vi.useRealTimers();
+    stalled.mockRestore();
+  }
+});
+
 it("withholds a desktop revoked while a different computer's inventory was loading", async () => {
   const { computer, desktop } = await linked();
   const found = await discoverChatTerminals({

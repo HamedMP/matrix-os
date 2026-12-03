@@ -9,10 +9,22 @@ export const HerdrDiscoveryActionSchema = HerdrDiscoveryQuerySchema.extend({ act
 
 // Short answers by default; each follow-up queries current presence.
 const PAGE_SIZE = 5;
+// The MCP request times out after 15 seconds. Retain time to return healthy
+// sources even when a linked core's own call deadline is much longer.
+const INVENTORY_SOURCE_DEADLINE_MS = 10_000;
 const addressOrder = new Intl.Collator("en", { numeric: true });
 function page<T>(rows: T[], offset: number) {
   const items = rows.slice(offset, offset + PAGE_SIZE);
   return { items, total: rows.length, nextOffset: offset + items.length < rows.length ? offset + items.length : null };
+}
+
+function withinInventoryDeadline<T>(inventory: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Inventory source timed out")), INVENTORY_SOURCE_DEADLINE_MS);
+    timer.unref?.();
+  });
+  return Promise.race([inventory, deadline]).finally(() => clearTimeout(timer));
 }
 
 export async function discoverChatTerminals(
@@ -43,7 +55,7 @@ export async function discoverChatTerminals(
       })());
     }
   }
-  const results = await Promise.allSettled(inventories);
+  const results = await Promise.allSettled(inventories.map(withinInventoryDeadline));
   const machines: DiscoveredMachine[] = [];
   for (const result of results) {
     if (result.status === "fulfilled") machines.push(...result.value());
@@ -75,8 +87,8 @@ export async function discoverChatTerminals(
     };
   }
   const selected = input.machine ? machines.find(m => m.id === input.machine) : undefined;
-  if (input.machine && !selected) return { machine: input.machine, status: "not_listed" };
-  if (selected && !selected.online) return { machine: selected.id, status: "offline" };
+  if (input.machine && !selected) return { ...completeness, machine: input.machine, status: "not_listed" };
+  if (selected && !selected.online) return { ...completeness, machine: selected.id, status: "offline" };
   const query = input.query?.toLowerCase() ?? "";
   const matching = (selected ? [selected] : machines).filter(m => m.online).flatMap(m =>
     m.terminals.filter(t => t.title.toLowerCase().includes(query) || (m.id + "/" + t.id).includes(query))
