@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod/v4";
 import { withinIntegrationDeadline } from "../bounded-proxy-transport.js";
-import { GoogleWorkspaceOAuthError, type GoogleWorkspaceCredentials } from "../google-workspace/oauth.js";
+import { GoogleWorkspaceOAuthError, type GoogleWorkspaceCredentials, type WorkspaceCredentials } from "../google-workspace/oauth.js";
 import { discardGoogleWorkspaceBody, readGoogleWorkspaceJson } from "../google-workspace/provider-response.js";
 import { LINEAR_CALLBACK_PATH } from "@matrix-os/contracts";
 import { linearDeadline, requestLinearGraphql } from "./transport.js";
@@ -73,12 +73,12 @@ export function createLinearOAuth(options: {
       return { subject: `${account.data.organization.id}:${account.data.viewer.id}`,
         email: account.data.viewer.email.toLowerCase(), credentials };
     },
-    refresh(previous: GoogleWorkspaceCredentials, caller?: AbortSignal) {
-      if (previous.clientId !== clientId) throw new GoogleWorkspaceOAuthError("consent_required");
+    refresh(previous: WorkspaceCredentials, caller?: AbortSignal) {
+      if (!("refreshToken" in previous) || previous.clientId !== clientId) throw new GoogleWorkspaceOAuthError("consent_required");
       return getToken({ grant_type: "refresh_token", refresh_token: previous.refreshToken }, linearDeadline(caller), previous);
     },
-    async revoke(credentials: GoogleWorkspaceCredentials, caller?: AbortSignal) {
-      if (credentials.clientId !== clientId) throw new GoogleWorkspaceOAuthError("consent_required");
+    async revoke(credentials: WorkspaceCredentials, caller?: AbortSignal) {
+      if (!("refreshToken" in credentials) || credentials.clientId !== clientId) throw new GoogleWorkspaceOAuthError("consent_required");
       const signal = linearDeadline(caller);
       const response = await post(revokeEndpoint, { token: credentials.refreshToken, token_type_hint: "refresh_token" }, signal);
       if (response.status === 200) {

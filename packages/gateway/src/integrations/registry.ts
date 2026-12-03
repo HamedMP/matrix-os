@@ -535,18 +535,9 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
     pipedreamApp: "slack",
     icon: "message-square",
     logoUrl: `${LOGO_BASE}/slack/logo/48`,
-    // Slack-specific note: Slack's Web API accepts both
-    // application/x-www-form-urlencoded (the historical default) and
-    // application/json bodies. Pipedream's proxy forwards JSON cleanly, so
-    // we use POST + JSON body for all write actions. Read actions use GET
-    // with query params, which is the standard idiom Slack uses for
-    // conversations.list etc. Channel param accepts either a channel ID (C...)
-    // or a `#channelname` string -- Slack resolves both.
+    // Connect Apps uses Slack Web API, with query parameters for reads and a JSON body for writes.
     actions: {
-      // Slack Web API: chat.postMessage. JSON body works as long as the
-      // token is passed via Authorization header (Pipedream's proxy handles
-      // that). Channel can be either a channel ID (C012AB34) or a public
-      // channel name like "#general" -- Slack resolves both.
+      // chat.postMessage accepts a channel ID or public channel name.
       send_message: {
         description: "Send a message to a channel",
         risk: "write",
@@ -601,10 +592,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
           }),
         },
       },
-      // search.messages requires a Slack user token (not a bot token). When
-      // connected via Pipedream's Slack OAuth, the token type is determined
-      // by the connect flow's scope set. If the user gets `not_allowed_token_type`,
-      // they need to reconnect with `search:read` user-scope.
+      // search.messages requires the Slack user grant's search:read scope.
       search: {
         description: "Search messages",
         risk: "read",
