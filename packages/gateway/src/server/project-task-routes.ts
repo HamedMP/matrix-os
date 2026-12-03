@@ -17,6 +17,7 @@ import type { CanonicalChatOrchestrator } from "../chat/orchestrator.js";
 import type { ChatProviderCatalogService } from "../chat/provider-catalog.js";
 import type { ChatRepository } from "../chat/repository.js";
 import { createCanonicalChatService } from "../chat/service.js";
+import { createLegacySessionResolver } from "../project-tasks/legacy-sessions.js";
 import { ProjectTaskSessionRepository } from "../project-tasks/sessions.js";
 import { createProjectChatHook } from "../project-tasks/task-chats.js";
 import { ProjectTaskWork } from "../project-tasks/work.js";
@@ -46,6 +47,8 @@ export function registerProjectTaskRoutes(options: {
   /** The provider catalog chat admission validates against; null leaves first turns to the composer. */
   chatCatalog: Pick<ChatProviderCatalogService, "getCatalog"> | null;
   terminalRuntime: TaskSessionPortOptions["terminalRuntime"];
+  /** Session records of the previous task list, for their terminals. */
+  legacySessions: Parameters<typeof createLegacySessionResolver>[0];
 }): ProjectTaskService | null {
   const admitProjectTaskWrite = createProjectTaskAdmission(options.collaboration?.projectOperationAdmission);
   const ports = createTaskSessionPorts({
@@ -78,6 +81,7 @@ export function registerProjectTaskRoutes(options: {
     projects: options.projectManager,
     // Read-only: the legacy files are imported once per project and left in place.
     legacyTasks: createTaskManager({ homePath: options.homePath, maxDiscoveryIds: TASK_LIMITS.tasksPerProject }),
+    legacySessions: createLegacySessionResolver(options.legacySessions),
     // Board preparation (first open, legacy import) is a write behind the same fence as task writes.
     admit: (caller, project, write) => admitProjectTaskWrite(caller, project.id, write),
     publish: (event) => options.eventPublisher.publish({
@@ -103,6 +107,11 @@ export function registerProjectTaskRoutes(options: {
     });
   }
   const work = service && sessions ? new ProjectTaskWork({ tasks: service, sessions, ports }) : null;
+  if (work && options.chatRepository) {
+    options.chatRepository.setFirstTurnPreparer(async (owner, chatId) => {
+      if (owner.type === "personal") await work.prepareFirstTurn({ type: "user", id: owner.ownerId }, chatId, admitProjectTaskWrite);
+    });
+  }
   options.app.route("/", createProjectTaskRoutes({
     service,
     work,

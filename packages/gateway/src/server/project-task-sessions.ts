@@ -173,6 +173,31 @@ export function createTaskSessionPorts(options: TaskSessionPortOptions): TaskSes
     },
   };
 
+  /** `main` or `master` when the repository has one, else the branch its main checkout is on; null when none has a commit. */
+  async function localDefaultBranch(cwd: string): Promise<string | null> {
+    const exists = async (ref: string) => {
+      try {
+        await run("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { cwd, timeout: TASK_COMMAND_TIMEOUTS.git, env });
+        return true;
+      } catch (error: unknown) {
+        console.info("[project-tasks] base branch not present", error instanceof Error ? error.name : typeof error);
+        return false;
+      }
+    };
+    for (const branch of ["main", "master"]) {
+      if (await exists(`refs/heads/${branch}`) || await exists(`refs/remotes/origin/${branch}`)) return branch;
+    }
+    try {
+      // The first entry is the main checkout, so a task's own worktree never answers with the task's branch.
+      const list = await run("git", ["worktree", "list", "--porcelain"], { cwd, timeout: TASK_COMMAND_TIMEOUTS.git, env });
+      const branch = /^branch refs\/heads\/(.+)$/m.exec(list.stdout.split("\n\n")[0] ?? "")?.[1];
+      return branch && await exists(`refs/heads/${branch}`) ? branch : null;
+    } catch (error: unknown) {
+      console.info("[project-tasks] local default branch unavailable", error instanceof Error ? error.name : typeof error);
+      return null;
+    }
+  }
+
   const git: GitPort = {
     async summary({ cwd, defaultBranch }) {
       const status = await run("git", ["status", "--porcelain=v1", "--untracked-files=normal"], { cwd, timeout: TASK_COMMAND_TIMEOUTS.git, env });
@@ -199,9 +224,9 @@ export function createTaskSessionPorts(options: TaskSessionPortOptions): TaskSes
         const ref = (await run("git", ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], { cwd, timeout: TASK_COMMAND_TIMEOUTS.git, env })).stdout.trim();
         return ref.startsWith("origin/") && ref.length > "origin/".length ? ref.slice("origin/".length) : null;
       } catch (error: unknown) {
-        // No remote, or a clone that never recorded origin/HEAD: the caller keeps its fallback.
+        // No remote, or a clone that never recorded origin/HEAD.
         console.info("[project-tasks] remote default branch unavailable", error instanceof Error ? error.name : typeof error);
-        return null;
+        return localDefaultBranch(cwd);
       }
     },
   };

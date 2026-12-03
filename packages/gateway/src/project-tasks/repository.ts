@@ -11,6 +11,7 @@ import {
 } from "@matrix-os/contracts/project-tasks";
 import type { BoardAutomationColumn, ProjectTaskDatabase, ProjectTaskDb, ProjectTaskTrx } from "./database.js";
 import { ProjectTaskError } from "./errors.js";
+import type { LegacySessionLink } from "./legacy-sessions.js";
 
 export type TaskRow = Selectable<ProjectTaskDatabase["project_tasks"]>;
 export type BoardRow = Selectable<ProjectTaskDatabase["project_board_settings"]>;
@@ -81,6 +82,8 @@ export interface ImportedTask {
   dueAt: string | null;
   worktreeId: string | null;
   legacySessionId: string | null;
+  /** The legacy session's live terminal, linked to the task in the import transaction. */
+  session?: LegacySessionLink | null;
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
@@ -652,6 +655,12 @@ export class ProjectTaskRepository {
         }).onConflict((conflict) => conflict.columns(["owner_id", "id"]).doNothing()).returning("id").executeTakeFirst();
         if (!inserted) continue;
         imported += 1;
+        if (task.session) {
+          await trx.insertInto("project_task_sessions").values({
+            owner_id: scope.ownerId, task_id: task.id, session_ref: task.session.ref, kind: "terminal", title: clip(task.session.title, 200),
+            role: "main", harness: task.session.harness, start_request_id: null, created_by: "system:import", created_at: this.now(),
+          }).onConflict((conflict) => conflict.columns(["owner_id", "session_ref"]).doNothing()).execute();
+        }
         await this.log(trx, scope, task.id, "system:import", "imported", "Imported from the previous task list", this.now());
       }
       await trx.updateTable("project_board_settings").set({ legacy_import_at: this.now(), updated_at: this.now() })

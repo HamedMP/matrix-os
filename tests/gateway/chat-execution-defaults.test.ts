@@ -4,6 +4,7 @@ import { adapter, catalog, owner, principal } from "./chat-orchestrator-test-sup
 import { ChatExecutionRootError, type ChatExecutionRootResolver } from "../../packages/gateway/src/chat/execution-root.js";
 import { CanonicalChatOrchestrator } from "../../packages/gateway/src/chat/orchestrator.js";
 import { CanonicalChatProviderRegistry } from "../../packages/gateway/src/chat/provider-adapter.js";
+import { writeChatExecutionDefault } from "../../packages/gateway/src/chat/execution-defaults.js";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
 import { createCanonicalChatService } from "../../packages/gateway/src/chat/service.js";
 
@@ -128,5 +129,30 @@ describe("chat default execution root", () => {
       await expect(turn(run, chat.id, "req_locked_turn")).rejects.toMatchObject({ status: 503 });
       expect(resolve.mock.calls.map(([, ref]) => ref.kind)).toEqual(["worktree"]);
     } finally { await run.close(); }
+  });
+
+  // Fault detected: a fresh board task's first message ran in the project folder, so the task had no branch.
+  it("prepares a chat's root once, before its first turn, and only when the turn may use a worktree", async () => {
+    const service = createCanonicalChatService(repository);
+    const fresh = (await service.create(owner, { clientRequestId: "req_fresh", title: "BD-6", projectId: "proj_demo" })).chat;
+    const other = (await service.create(owner, { clientRequestId: "req_fresh_none", title: "BD-7", projectId: "proj_demo" })).chat;
+    const prepared: string[] = [];
+    repository.setFirstTurnPreparer(async (chatOwner, chatId) => {
+      prepared.push(chatId);
+      await writeChatExecutionDefault(repository.kysely, chatOwner, chatId, { projectId: "proj_demo", worktreeId: WORKTREE });
+    });
+    const optional = orchestrator();
+    const none = orchestrator("none");
+    try {
+      await turn(optional.run, fresh.id, "req_fresh_one");
+      expect(optional.resolve).toHaveBeenLastCalledWith(owner, { kind: "worktree", projectId: "proj_demo", worktreeId: WORKTREE });
+      await turn(optional.run, fresh.id, "req_fresh_two");
+      await turn(none.run, other.id, "req_fresh_three");
+      expect(none.resolve).toHaveBeenLastCalledWith(owner, { kind: "project", projectId: "proj_demo" });
+      expect(prepared).toEqual([fresh.id]);
+    } finally {
+      await optional.run.close();
+      await none.run.close();
+    }
   });
 });

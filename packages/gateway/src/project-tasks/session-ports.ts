@@ -40,7 +40,7 @@ export interface GitSummary {
 export interface GitPort {
   /** Working-tree state and divergence from `defaultBranch`, with command timeouts. */
   summary(input: { cwd: string; defaultBranch: string }): Promise<GitSummary>;
-  /** The remote's default branch (`origin/HEAD`) seen from `cwd`; null when the repository does not record one. */
+  /** The default branch seen from `cwd`: the remote's (`origin/HEAD`), else one that exists locally; null when there is none. */
   defaultBranch(cwd: string): Promise<string | null>;
 }
 

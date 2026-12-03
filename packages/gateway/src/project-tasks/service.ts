@@ -17,6 +17,7 @@ import { ProjectTaskCommentRepository, toTaskComment } from "./comments.js";
 import { ProjectTaskError } from "./errors.js";
 import { assignmentNotification, commentNotifications, type TaskNotification } from "./notifications.js";
 import { mapLegacyTasks, readLegacyTasks } from "./legacy-import.js";
+import type { LegacySessionResolver } from "./legacy-sessions.js";
 import {
   ProjectTaskRepository, RevisionConflict, toProjectTask, toTaskActivity, type BoardRow, type TaskRow, type TaskScope,
   DEFAULT_AUTOMATION,
@@ -54,6 +55,8 @@ export interface ProjectTaskServiceOptions {
   notify?(notification: TaskNotification, ownerScope: OwnerScope): Promise<void>;
   projects: ProjectLookup;
   legacyTasks: LegacyTasks;
+  /** Finds the terminal of a legacy task's session; without it imported tasks carry no terminal. */
+  legacySessions?: LegacySessionResolver;
   publish: TaskEventPublisher;
   /**
    * Runs a board write behind the shared-project fence. Preparing a board
@@ -144,7 +147,13 @@ export class ProjectTaskService {
         const legacy = await readLegacyTasks(this.options.legacyTasks, slug, caller.ownerScope);
         // A failed read leaves the marker unset, so the next open retries the import.
         if (!legacy) throw new ProjectTaskError("board_unavailable");
-        await this.options.repository.importLegacy(scope, mapLegacyTasks(legacy));
+        const imported = mapLegacyTasks(legacy);
+        for (const task of imported) {
+          if (task.legacySessionId) {
+            task.session = await this.options.legacySessions?.({ ownerId: scope.ownerId, projectSlug: slug, sessionId: task.legacySessionId }) ?? null;
+          }
+        }
+        await this.options.repository.importLegacy(scope, imported);
       }
       if (board.chats_linked_at === null && this.linksChats(caller)) await this.linkChats(caller, scope);
       board = await this.options.repository.ensureBoard(scope, defaultTaskKey(slug));
@@ -381,6 +390,35 @@ export class ProjectTaskService {
     if (before && before.assignee !== task.assignee) {
       await this.deliver(caller, assignmentNotification({ ...this.about(context, task), actor: caller.actor, assignee: task.assignee }));
     }
+    return task;
+  }
+
+  /** The live task of an owner's chat, with its project; null for a chat without one. */
+  async forChat(ownerScope: OwnerScope, chatId: string): Promise<{ row: TaskRow; scope: TaskScope; slug: string } | null> {
+    if (ownerScope.type !== "user" || !this.options.projects.getProjectById) return null;
+    const row = await this.options.repository.findByChatAny(ownerScope.id, chatId);
+    if (!row || row.deleted_at !== null) return null;
+    const lookup = await this.options.projects.getProjectById(ownerScope, row.project_id);
+    if (!lookup.ok) return null;
+    return { row, scope: { ownerId: ownerScope.id, projectId: row.project_id }, slug: lookup.project.slug };
+  }
+
+  /** An installed Electron app linking the session it started (see legacy-client.ts). */
+  async linkLegacySession(caller: TaskCaller, slug: string, taskId: string, sessionId: string, started: boolean): Promise<ProjectTask> {
+    // Attaching terminals is the owner's alone, on this path too.
+    if (caller.actor.startsWith("agent:")) throw new ProjectTaskError("task_forbidden");
+    const { sessions, legacySessions } = this.options;
+    if (!sessions || !legacySessions) throw new ProjectTaskError("board_unavailable");
+    const context = await this.open(caller, slug);
+    await this.requireRow(context, taskId);
+    const link = await legacySessions({ ownerId: context.scope.ownerId, projectSlug: slug, sessionId });
+    if (!link) throw new ProjectTaskError("task_session_not_found");
+    await sessions.link(context.scope, taskId, {
+      ref: link.ref, kind: "terminal", title: link.title, ...(link.harness ? { harness: link.harness } : {}),
+    }, caller.actor, "session_attached");
+    if (started) await sessions.advance(context.scope, taskId, ["backlog", "todo"], "in_progress");
+    const task = await this.task(context, await this.requireRow(context, taskId));
+    await this.signal("task.updated", context, task);
     return task;
   }
 
