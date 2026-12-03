@@ -137,6 +137,15 @@ eligible owners when the dedicated Box OAuth app is configured.
 webhook import for those owners. They can still disconnect legacy accounts.
 Both switches default off. See the [Box rollout spec](../../specs/2751-matrix-box-connect/spec.md).
 
+### Asana Connect Apps into Matrix OAuth
+
+`asana-connect-matrix-oauth` controls owner consent and direct Asana actions
+when the dedicated REST OAuth app is configured. `asana-connect-pipedream-retired`
+blocks legacy actions, refresh, and imports for the enabled owner. Explicit
+legacy disconnect remains available. Both flags default off.
+
+See the [Asana rollout spec](../../specs/2745-matrix-asana-connect/spec.md).
+
 ### Matrix AI Bedrock rollout (ENG-297)
 
 `funded-ai-bedrock-upstream` controls which owners are in the rollout. PostgreSQL

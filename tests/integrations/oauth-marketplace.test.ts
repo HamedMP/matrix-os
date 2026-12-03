@@ -23,6 +23,7 @@ describe("OAuth marketplace expansion", () => {
   });
   it("provides genuine catalog or vendor logos before remote catalog enrichment", () => {
     const vendorLogos: Readonly<Record<string, string>> = {
+      asana: "https://asana.com/favicon.ico",
       box: "https://developer.box.com/mintlify-assets/_mintlify/favicons/box/ZCmC4_xrCUAVE-ZZ/_generated/favicon/apple-touch-icon.png",
       discord: "https://discord.com/assets/favicon.ico",
       google_contacts: "https://www.gstatic.com/images/branding/product/2x/contacts_2022_48dp.png",
