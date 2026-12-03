@@ -41,7 +41,9 @@ export async function advanceMachineTlsPin(
       .where((eb) => eb.or([eb('tls_spki_sha256', 'is', null), eb('tls_spki_sha256', '=', spkiSha256)])).returning('machine_id').executeTakeFirst()
     : phase === 'stage'
       ? await query.set({ ...touched, tls_spki_next_sha256: spkiSha256 })
-        .where('tls_spki_sha256', 'is not', null).where('tls_spki_sha256', '!=', spkiSha256).returning('machine_id').executeTakeFirst()
+        .where('tls_spki_sha256', 'is not', null).where('tls_spki_sha256', '!=', spkiSha256)
+        // The machine may already serve an acknowledged staged key, so another rotation cannot replace it.
+        .where((eb) => eb.or([eb('tls_spki_next_sha256', 'is', null), eb('tls_spki_next_sha256', '=', spkiSha256)])).returning('machine_id').executeTakeFirst()
       : await query.set({ ...touched, tls_spki_sha256: spkiSha256, tls_spki_next_sha256: null })
         .where((eb) => eb.or([
           eb('tls_spki_next_sha256', '=', spkiSha256),

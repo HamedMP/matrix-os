@@ -51,6 +51,14 @@ describe('customer VPS TLS pin enrollment', () => {
     expect([await put('enroll', 'A'.repeat(64)), await put('reset', A), await put('enroll', A, undefined, 'nope')]).toEqual([400, 400, 400]);
   });
 
+  it('keeps an acknowledged staged key when a second rotation starts', async () => {
+    await insert(); await put('enroll', A);
+    expect([await put('stage', B), await put('stage', B), await put('stage', C)]).toEqual([200, 200, 409]);
+    expect(await loadCustomerVpsPins(db, ip)).toEqual([A, B]);
+    expect(await put('promote', B)).toBe(200);
+    expect(await put('stage', C)).toBe(200);
+  });
+
   it('answers 413 when a body without a declared length is too large', async () => {
     await insert();
     const body = new Blob(['{"phase":"', 'x'.repeat(5_000), '"}']).stream();
