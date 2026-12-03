@@ -11,6 +11,7 @@ import {
   DefinitiveProviderRejectionError,
   PreviewSnapshotUnavailableError,
   genericProviderError,
+  customerVpsLogOwner,
   logCustomerVpsError,
 } from './customer-vps-errors.js';
 import { renderCloudInitTemplate } from './customer-vps-cloud-init.js';
@@ -70,7 +71,7 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
       try {
         action = await deps.hetzner.getAction(actionId);
       } catch (err: unknown) {
-        logCustomerVpsError(`provision create action refresh failed actionId=${actionId}`, err);
+        logCustomerVpsError(`provision create action refresh failed actionId=${actionId}`, err, {}, 'INFO');
         return 'pending';
       }
       if (action?.status === 'success') return 'success';
@@ -142,7 +143,7 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
       }
       return 'failed';
     }
-    const rowOwner = { clerkUserId: row.clerkUserId, handle: row.handle, machineId: row.machineId };
+    const rowOwner = customerVpsLogOwner(row);
 
     if (!await isProvisioningJobAuthorized(deps.db, job, row, now().toISOString())) {
         const failedAt = now().toISOString();
@@ -208,7 +209,7 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
           });
         }
       } catch (cleanupErr: unknown) {
-        logCustomerVpsError('prebilling cleanup race provider deletion failed', cleanupErr, rowOwner);
+        logCustomerVpsError('prebilling cleanup race provider deletion failed', cleanupErr, rowOwner, 'INFO');
         await queueProviderDeletion({
           providerServerId: server.id,
           reason: 'prebilling_cleanup_race',
@@ -302,7 +303,7 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
             await deps.hetzner.deleteServer(stale.id);
             if (await deps.hetzner.getServer(stale.id)) return 'pending';
           } catch (cleanupErr: unknown) {
-            logCustomerVpsError('snapshot fallback server cleanup failed', cleanupErr, rowOwner);
+            logCustomerVpsError('snapshot fallback server cleanup failed', cleanupErr, rowOwner, 'INFO');
             await queueProviderDeletion({
               providerServerId: stale.id, reason: 'snapshot_fallback_server',
               machineId: row.machineId, handle: row.handle, err: cleanupErr,
@@ -424,7 +425,7 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
           if (admissionCommitFailedWithKnownResult) throw createErr;
           if (pair && createErr instanceof DefinitiveProviderRejectionError) throw createErr;
           if (isAmbiguousProviderCreateError(createErr)) {
-            logCustomerVpsError('provision create outcome is ambiguous; awaiting exact-label reconciliation', createErr, rowOwner);
+            logCustomerVpsError('provision create outcome is ambiguous; awaiting exact-label reconciliation', createErr, rowOwner, 'INFO');
             return 'pending';
           }
           if (!(createErr instanceof CustomerVpsError)
@@ -475,6 +476,7 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
                 'clean fallback create outcome is ambiguous; awaiting exact-label reconciliation',
                 fallbackCreateErr,
                 rowOwner,
+                'INFO',
               );
               return 'pending';
             }
@@ -488,7 +490,7 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
         try {
           await deps.hetzner.deleteServer(duplicate.id);
         } catch (cleanupErr: unknown) {
-          logCustomerVpsError('duplicate provisioning server cleanup failed', cleanupErr, rowOwner);
+          logCustomerVpsError('duplicate provisioning server cleanup failed', cleanupErr, rowOwner, 'INFO');
           await queueProviderDeletion({
             providerServerId: duplicate.id,
             reason: 'duplicate_provisioning_server',
@@ -557,7 +559,7 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
               }
               serverIdForCompensation = null;
             } catch (cleanupErr: unknown) {
-              logCustomerVpsError('rejected preview-test snapshot clone cleanup failed', cleanupErr, rowOwner);
+              logCustomerVpsError('rejected preview-test snapshot clone cleanup failed', cleanupErr, rowOwner, 'INFO');
               await enqueueProviderDeletionTx(deps.db, {
                 providerServerId: server.id,
                 reason: 'rejected_snapshot_clone',
@@ -576,7 +578,7 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
             await deps.hetzner.deleteServer(server.id);
             if (await deps.hetzner.getServer(server.id)) return 'pending';
           } catch (cleanupErr: unknown) {
-            logCustomerVpsError('rejected snapshot clone cleanup failed', cleanupErr, rowOwner);
+            logCustomerVpsError('rejected snapshot clone cleanup failed', cleanupErr, rowOwner, 'INFO');
             await queueProviderDeletion({
               providerServerId: server.id, reason: 'rejected_snapshot_clone',
               machineId: row.machineId, handle: row.handle, err: cleanupErr,
@@ -611,7 +613,7 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
       return 'completed';
     } catch (err: unknown) {
       if (pair?.signal.aborted && !(err instanceof DefinitiveProviderRejectionError)) {
-        logCustomerVpsError('pair provisioning pass interrupted; retaining durable progress', err, rowOwner);
+        logCustomerVpsError('pair provisioning pass interrupted; retaining durable progress', err, rowOwner, 'INFO');
         return 'pending';
       }
       const mapped = genericProviderError(err);
@@ -619,7 +621,7 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
         try {
           await deps.hetzner.deleteServer(serverIdForCompensation);
         } catch (cleanupErr: unknown) {
-          logCustomerVpsError('provision compensation delete failed', cleanupErr, rowOwner);
+          logCustomerVpsError('provision compensation delete failed', cleanupErr, rowOwner, 'INFO');
           await queueProviderDeletion({
             providerServerId: serverIdForCompensation,
             reason: 'provision_compensation',
