@@ -195,6 +195,8 @@ describe('platform/guardian internal routes', () => {
         clerkUserId: USER, handle: 'alice', muted: false, messagesToday: 0, stalledSince: null,
         journey: expect.objectContaining({ phase: 'plan_required' }),
         phaseEnteredAt: NOW.toISOString(),
+        firstChatOkAt: null,
+        windowEndsAt: expect.any(String),
       })]);
     });
 

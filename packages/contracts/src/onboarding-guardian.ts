@@ -78,6 +78,9 @@ export const GuardianUserSummarySchema = z.object({
   stalledSince: IsoSchema.nullable(),
   muted: z.boolean(),
   messagesToday: z.number().int().min(0),
+  /** Null until the first chat succeeds; absent from platforms that predate it. */
+  firstChatOkAt: IsoSchema.nullable().optional(),
+  windowEndsAt: IsoSchema.optional(),
 });
 
 export const GuardianUsersResponseSchema = z.object({
