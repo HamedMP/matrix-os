@@ -932,6 +932,10 @@ export interface PlatformDatabase {
   billing_trial_accounts: BillingTrialAccountsTable;
   onboarding_first_run: OnboardingFirstRunTable;
   onboarding_journey_events: OnboardingJourneyEventsTable;
+  onboarding_guardian_state: import('./database/migrations/onboarding-guardian.js').OnboardingGuardianStateTable;
+  onboarding_stall_rules: import('./database/migrations/onboarding-guardian.js').OnboardingStallRulesTable;
+  onboarding_guardian_incidents: import('./database/migrations/onboarding-guardian.js').OnboardingGuardianIncidentsTable;
+  onboarding_guardian_messages: import('./database/migrations/onboarding-guardian.js').OnboardingGuardianMessagesTable;
   host_bundle_releases: HostBundleReleasesTable;
   host_bundle_channels: HostBundleChannelsTable;
   host_bundle_release_channels: HostBundleReleaseChannelsTable;
@@ -1755,6 +1759,15 @@ export async function listActivePlatformUsersByNormalizedHandle(
 }
 
 export { getOnboardingFirstRun, upsertOnboardingFirstRun, insertOnboardingFirstRunIfAbsent, listRunningMachinesMissingFirstRun, getLatestJourneyEvent, appendJourneyEvent } from './database/onboarding.js';
+export {
+  ensureGuardianState, getGuardianState, recordGuardianMilestone, setGuardianMuted, reserveGuardianMessage,
+  insertGuardianIncident, listGuardianIncidentsAfter, listActiveGuardianUsers, getActivePreVpsMessage,
+  dismissGuardianMessage, purgeExpiredGuardianRows,
+} from './database/onboarding-guardian.js';
+export type {
+  GuardianStateRecord, GuardianReserveResult, GuardianIncidentRecord, NewGuardianIncident, GuardianMessageRecord,
+  GuardianPage, GuardianSurface, GuardianMilestone,
+} from './database/onboarding-guardian.js';
 
 export async function allocatePort(db: PlatformDB, basePort: number, handle: string): Promise<number> {
   await db.ready;
