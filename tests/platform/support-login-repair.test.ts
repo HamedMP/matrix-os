@@ -40,6 +40,7 @@ describe('support login repair during a host bundle update', () => {
     ['platform-unreachable', 'installs nothing until the platform confirms the key'],
     ['pending-stale-key', 'revokes a rotated-out key left by an unfinished attempt'],
     ['pending-stale-key-empty-bundle', 'revokes a rotated-out key even when the release has no key'],
+    ['pending-staged-rotation', 'leaves a login alone once an operator staged a rotation'],
   ] as const;
   it('runs every scenario in the required CI job', () => {
     const runner = readFileSync(join(repoRoot, 'scripts/ci/run-support-login-repair-tests.sh'), 'utf8');

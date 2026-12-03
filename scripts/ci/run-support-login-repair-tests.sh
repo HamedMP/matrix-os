@@ -13,7 +13,7 @@ for name in active other; do ssh-keygen -q -t ed25519 -N '' -C matrix-support -f
 scenarios=(managed-missing self-hosted legacy-self-hosted no-host-env no-bundled-key
   existing-login removed-after-install retry-after-failure symlinked-key
   platform-rotated platform-no-key platform-unreachable pending-stale-key
-  pending-stale-key-empty-bundle)
+  pending-stale-key-empty-bundle pending-staged-rotation)
 for scenario in "${scenarios[@]}"; do
   "$@" bash "$repo/tests/fixtures/support-login-repair-isolated.sh" "$repo/distro/customer-vps/host-bin" \
     "$keys/active.pub" "$keys/other.pub" "$scenario"

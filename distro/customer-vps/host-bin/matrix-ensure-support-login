@@ -14,6 +14,7 @@ readonly BUNDLED_HELPER="$BIN_DIR/matrix-support-access"
 readonly HELPER=/usr/local/libexec/matrix-support-access
 readonly SUPPORT_DIR=/etc/matrix/support
 readonly KEY_SOURCE="$SUPPORT_DIR/public-key"
+readonly CANDIDATE_SOURCE="$SUPPORT_DIR/candidate-public-key"
 readonly STATE_FILE="$SUPPORT_DIR/login-repair-state"
 readonly AUTHORIZED_KEYS=/var/lib/matrix-support/.ssh/authorized_keys
 readonly SUDOERS_FILE=/etc/sudoers.d/matrix-support
@@ -125,6 +126,13 @@ case "$state" in
   ''|pending) ;;
   *) fail 'repair state is invalid' ;;
 esac
+
+# Only an operator stages a rotation, and from then on the login is theirs:
+# finalize-rotation retires the old key, not an update.
+if [ "$state" = pending ] && { [ -e "$CANDIDATE_SOURCE" ] || [ -L "$CANDIDATE_SOURCE" ]; }; then
+  write_state done
+  exit 0
+fi
 
 # Releases built without a configured key carry an empty file. They install
 # nothing, but must still take back a key an unfinished attempt left behind

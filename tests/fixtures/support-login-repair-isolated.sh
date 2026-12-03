@@ -188,6 +188,25 @@ case "$scenario" in
       || die 'a rotated-out key stayed authorized under a release without a key'
     [ "$(cat /etc/matrix/support/login-repair-state)" = pending ] || die 'the repair stopped being pending'
     ;;
+  pending-staged-rotation)
+    # An operator who staged a rotation owns the login from then on: an update
+    # must not take it back, even when the bundle carries the retired key.
+    install -d -m 0700 /etc/matrix/support
+    printf 'pending\n' >/etc/matrix/support/login-repair-state
+    install -m 0644 "$fixture_dir/other.pub" /etc/matrix/support/public-key
+    install -m 0644 "$fixture_dir/active.pub" /etc/matrix/support/candidate-public-key
+    useradd
+    install -d -m 0755 /var/lib/matrix-support /var/lib/matrix-support/.ssh
+    cat "$fixture_dir/other.pub" "$fixture_dir/active.pub" >"$keys"
+    printf 'matrix-support ALL=(ALL:ALL) NOPASSWD:ALL\n' >/etc/sudoers.d/matrix-support
+    cp -- "$fixture_dir/other.pub" /opt/matrix/bin/matrix-support-public-key
+    cp -- "$keys" "$fixture_dir/keys-before"
+    platform_authorizes "$fixture_dir/active.pub"
+    repair
+    cmp -s "$fixture_dir/keys-before" "$keys" && [ -e /etc/sudoers.d/matrix-support ] \
+      && [ -e /etc/matrix/support/candidate-public-key ] || die 'a staged rotation was taken back'
+    [ "$(cat /etc/matrix/support/login-repair-state)" = done ] || die 'the repair did not hand over to the operator'
+    ;;
   symlinked-key)
     mv /opt/matrix/bin/matrix-support-public-key /opt/matrix/real-key
     ln -s /opt/matrix/real-key /opt/matrix/bin/matrix-support-public-key
