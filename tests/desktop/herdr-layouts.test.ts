@@ -289,6 +289,79 @@ describe("stopping", () => {
   });
 });
 
+describe("stopping from a listener", () => {
+  it.each([
+    ["went offline", { state: "unreachable" as const }], ["is another machine now", { coreId: CORE_B }],
+  ])("leaves nothing behind when the first machine %s, and the next start reads every machine", async (_name, change) => {
+    const before = [machine("vps", { coreId: CORE_A }), machine("other")];
+    const t = setup(before);
+    await t.layouts.start();
+    t.onChange.mockImplementationOnce(() => t.layouts.stop());
+    t.world.machines = [machine("vps", { coreId: CORE_A, ...change }), machine("other")];
+    t.layouts.machinesChanged();
+    await flush();
+    expect(t.onChange).toHaveBeenCalledOnce();
+    expect([t.reads(), t.reads("other")]).toEqual([1, 1]);
+    expect(vi.getTimerCount()).toBe(0);
+    t.world.machines = before;
+    expect((await t.layouts.start()).map((layout) => layout.state)).toEqual(["ready", "ready"]);
+    expect([t.reads(), t.reads("other")]).toEqual([2, 2]);
+  });
+});
+
+describe("reads in flight", () => {
+  const names = Array.from({ length: 12 }, (_, n) => `m${n}`);
+  /** Twelve machines that answer when told. */
+  function busy() {
+    const t = setup(names.map((name) => machine(name)));
+    const answers = names.map(() => held());
+    names.forEach((name, n) => { t.world.docs[name] = answers[n]!.get; });
+    return { ...t, answers, asked: () => t.call.mock.calls.map(([, params]) => params.on) };
+  }
+
+  it("are at most 8 across all machines; the others follow in turn, also after a failure", async () => {
+    const t = busy();
+    const started = t.layouts.start();
+    await flush();
+    expect(t.asked()).toEqual(names.slice(0, 8));
+    t.answers[3]!.resolve(answer(1));
+    await flush();
+    expect(t.asked()).toEqual(names.slice(0, 9));
+    t.answers[0]!.reject(new HcCallError("unavailable"));
+    await flush();
+    expect(t.asked()).toEqual(names.slice(0, 10));
+    for (const each of t.answers) each.resolve(answer(1));
+    expect((await started).map((layout) => layout.state)).toEqual(["offline", ...Array(11).fill("ready")]);
+    expect(t.call).toHaveBeenCalledTimes(12);
+  });
+
+  it("skip a waiting machine that was removed or is no longer connected", async () => {
+    const t = busy();
+    const started = t.layouts.start();
+    await flush();
+    t.world.machines = names.filter((name) => name !== "m8").map((name) => machine(name, name === "m9" ? { state: "unreachable" } : {}));
+    t.layouts.machinesChanged();
+    await flush();
+    for (const each of t.answers) each.resolve(answer(1));
+    await started;
+    expect(t.asked()).toEqual([...names.slice(0, 8), "m10", "m11"]);
+  });
+
+  it("still count after a stop, whose waiting reads never start", async () => {
+    const t = busy();
+    const first = t.layouts.start();
+    await flush();
+    t.layouts.stop();
+    const second = t.layouts.start();
+    await flush();
+    expect(t.call).toHaveBeenCalledTimes(8);
+    for (const each of t.answers) each.resolve(answer(1));
+    expect(await first).toEqual([]);
+    expect(await second).toHaveLength(12);
+    expect(t.call).toHaveBeenCalledTimes(20);
+  });
+});
+
 describe("failing reads", () => {
   it("keeps the last spaces as offline and retries after 5 s, doubling to 60 s", async () => {
     const t = setup([machine("vps")]);
@@ -407,6 +480,27 @@ describe("machines", () => {
     await flush();
     expect(t.list).toHaveBeenCalledTimes(3);
     expect(t.reads("new")).toBe(1);
+  });
+
+  // Every moment around the end of a listing: none may lose the change.
+  it.each(["succeeds", "fails"])("lists again for a change that arrives while or just as a listing %s", async (outcome) => {
+    for (let ticks = 0; ticks < 12; ticks += 1) {
+      const t = setup([machine("vps")]);
+      await t.layouts.start();
+      let settle!: () => void;
+      t.world.list = () => new Promise((resolve, reject) => {
+        settle = () => (outcome === "fails" ? reject(new Error("core is down")) : resolve([machine("vps")]));
+      });
+      t.layouts.machinesChanged();
+      await flush();
+      settle();
+      for (let tick = 0; tick < ticks; tick += 1) await Promise.resolve();
+      t.world.list = async () => [machine("vps"), machine("new")];
+      t.layouts.machinesChanged();
+      await flush();
+      expect(t.reads("new"), `after ${ticks} ticks`).toBe(1);
+      t.layouts.stop();
+    }
   });
 
   it("drops a removed machine with its retry and its read in flight, and announces nothing", async () => {

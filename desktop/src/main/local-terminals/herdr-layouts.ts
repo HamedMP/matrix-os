@@ -14,6 +14,8 @@ const DOC_TIMEOUT_MS = 5_000;
 const CHECK_MS = 60_000;
 const RETRY_MIN_MS = 5_000;
 const RETRY_MAX_MS = 60_000;
+/** The core connection holds 64 pending calls, which the person's own actions share. */
+const READS_MAX = 8;
 
 const DocSchema = z.object({ value: z.unknown(), version: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) });
 
@@ -53,6 +55,10 @@ export function createHerdrLayouts(options: HerdrLayoutsOptions) {
   let listAgain = false;
   /** The next listing also reads the machines it finds unchanged. */
   let checkAll = false;
+  /** `doc.get` reads in flight, also those of an earlier run: at most READS_MAX. */
+  let reads = 0;
+  // Reads waiting for one of those to end. Bounded: one per entry, and a forgotten entry leaves at once.
+  const waiting = new Map<Entry, (turn: boolean) => void>();
 
   const isCurrent = (entry: Entry) => entries.get(entry.machine.name) === entry;
   const layouts = () => [...entries.values()].flatMap((entry) => entry.layout ?? []);
@@ -77,10 +83,27 @@ export function createHerdrLayouts(options: HerdrLayoutsOptions) {
   const publishOffline = (entry: Entry) =>
     publish(entry, { state: "offline", version: entry.layout?.version ?? 0, spaces: entry.layout?.spaces ?? [] });
 
-  /** The layout stored there now, or null if the read failed. */
+  /** False when the machine was forgotten while it waited. */
+  const takeTurn = async (entry: Entry): Promise<boolean> => {
+    if (reads >= READS_MAX) return new Promise((resolve) => { waiting.set(entry, resolve); });
+    reads += 1;
+    return true;
+  };
+
+  /** Hands the turn to the read that has waited longest. */
+  const endTurn = () => {
+    const [next] = waiting;
+    if (!next) { reads -= 1; return; }
+    waiting.delete(next[0]);
+    next[1](true);
+  };
+
+  /** The layout stored there now, or null if it was not read. */
   const fetchLayout = async (entry: Entry): Promise<Omit<HerdrLayout, "machine"> | null> => {
     const { name } = entry.machine;
+    if (!(await takeTurn(entry))) return null;
     try {
+      if (!isCurrent(entry) || entry.machine.state !== "connected") return null;
       const core = await options.ensure();
       if (!isCurrent(entry)) return null;
       const doc = DocSchema.safeParse(await core.call("doc.get", { name: HERDR_DOC, on: name }, DOC_TIMEOUT_MS));
@@ -92,13 +115,15 @@ export function createHerdrLayouts(options: HerdrLayoutsOptions) {
       if (error instanceof HcCallError && error.kind === "needs_update") return { state: "none", version: 0, spaces: [] };
       if (isCurrent(entry)) console.warn("[local-terminals] layout read failed:", describeError(error));
       return null;
+    } finally {
+      endTurn();
     }
   };
 
   const readOnce = async (entry: Entry) => {
     const next = await fetchLayout(entry);
     // A listing on its way may say the name is another machine's now. Its own caller handles a failure.
-    if (listing) await Promise.allSettled([listing]);
+    while (listing && isCurrent(entry)) await Promise.allSettled([listing]);
     if (!isCurrent(entry) || entry.machine.state !== "connected") return;
     if (next) {
       entry.retryDelay = RETRY_MIN_MS;
@@ -124,9 +149,12 @@ export function createHerdrLayouts(options: HerdrLayoutsOptions) {
   const forget = (entry: Entry) => {
     clearRetry(entry);
     entries.delete(entry.machine.name);
+    waiting.get(entry)?.(false);
+    waiting.delete(entry);
   };
 
-  const adopt = (machines: LocalMachine[], all: boolean) => {
+  /** Announcing can run a listener that calls `stop()`; nothing is adopted after that. */
+  const adopt = (current: typeof run, machines: LocalMachine[], all: boolean) => {
     const listed = new Map(machines.slice(0, LOCAL_MACHINES_MAX).map((machine) => [machine.name, machine]));
     for (const entry of [...entries.values()]) if (!listed.has(entry.machine.name)) forget(entry);
     for (const machine of listed.values()) {
@@ -143,33 +171,48 @@ export function createHerdrLayouts(options: HerdrLayoutsOptions) {
         entry.retryDelay = RETRY_MIN_MS;
         entry.again = false;
         publishOffline(entry);
+        if (run !== current) return;
         continue;
       }
       // The window must not keep showing the other machine's panes during the read.
       if (known && !same) publishOffline(entry);
+      if (run !== current) return;
       if (!wasConnected || (all && !entry.reading && !entry.retry)) read(entry);
     }
   };
 
+  const listOnce = async (current: typeof run) => {
+    await options.ensure();
+    if (run !== current) return;
+    const machines = await options.machines();
+    if (run !== current) return;
+    const all = checkAll;
+    checkAll = false;
+    adopt(current, machines, all);
+  };
+
   const list = async (current: typeof run) => {
-    do {
-      listAgain = false;
-      await options.ensure();
-      if (run !== current) return;
-      const machines = await options.machines();
-      if (run !== current) return;
-      const all = checkAll;
-      checkAll = false;
-      adopt(machines, all);
-    } while (listAgain);
+    try {
+      do {
+        listAgain = false;
+        try {
+          await listOnce(current);
+        } catch (error: unknown) {
+          if (run !== current || !listAgain) throw error;
+          console.warn("[local-terminals] layout machines failed:", describeError(error));
+        }
+      } while (run === current && listAgain);
+    } finally {
+      // In the same step as the last look at `listAgain`, so a change is never noted on a listing that has ended.
+      if (run === current) listing = null;
+    }
   };
 
   /** Lists the machines, or once more after the listing in flight. */
   const refresh = (): Promise<void> => {
     if (listing) { listAgain = true; return listing; }
-    const work = list(run).finally(() => { if (listing === work) listing = null; });
-    listing = work;
-    return work;
+    listing = list(run);
+    return listing;
   };
 
   const refreshLater = () => {
