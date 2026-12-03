@@ -201,7 +201,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
       try {
         payload = openProvisioningPayload(row.recoveryEncryptedPayload, deps.config.platformSecret);
       } catch (err: unknown) {
-        logCustomerVpsError(`recovery intent decode failed machineId=${row.machineId}`, err, customerVpsLogOwner(row), 'INFO');
+        logCustomerVpsError(`recovery intent decode failed machineId=${row.machineId}`, err, customerVpsLogOwner(row));
         return 'pending';
       }
       if (!payload.recovery) return 'pending';
@@ -238,7 +238,6 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
             `recovery create provenance ambiguous machineId=${row.machineId}`,
             new Error('Multiple exact-labeled replacement servers'),
             customerVpsLogOwner(row),
-            'INFO',
           );
         }
         return 'pending';
