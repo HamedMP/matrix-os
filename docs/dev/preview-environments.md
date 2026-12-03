@@ -13,7 +13,7 @@ the central Loki on the ops VPS, queryable through one script.
 | Feature type | Surface | Latency per change | Cost |
 |---|---|---|---|
 | Shell/gateway UI iteration | Staging slot (HMR) | seconds | none (ops VPS) |
-| Shell/gateway/kernel verification | Preview VPS | ~20 min (bundle build + deploy) | 1 Hetzner `cx23` VPS until PR close |
+| Shell/gateway/kernel verification | Preview VPS | ~20 min (bundle build + deploy) | metal VM (no extra cost); Hetzner `cx23` fallback until PR close |
 | Onboarding flows | Preview VPS (virgin by construction) | ~20 min | same |
 | Platform changes | Cloud Run preview revision | ~10 min | Cloud Run free-tier-ish |
 | Personal Integrations / Custom MCP against a PR | Private Preview | ~20 min | 1 Hetzner `cx23` VPS for at most 72h |
@@ -109,6 +109,38 @@ Add the **`preview-vps`** label to a same-repo PR. The `Preview VPS` workflow:
    Chat and dictation, verifies both host configurations, and fails the deploy
    if either capability is unavailable.
 5. Comments the URL on the PR: `https://app.matrix-os.com/vm/pr-<N>`.
+
+### Where a preview runs: metal first, Hetzner fallback
+
+Since [spec 2712](../../specs/2712-metal-previews/spec.md) a new `pr-<N>` preview is a
+VM on a Matrix-operated metal host, not a new Hetzner server. Nothing changes for
+the author: same handle, same `/vm/pr-<N>` URL, same exact-bundle deploys, same
+teardown. The PR comment says where it runs.
+
+- **Size**: 4 GiB memory at boot, growing under pressure to 12 GiB, and a 60 GiB
+  thin disk (two releases fit, so a second push no longer runs out of disk).
+- **Fallback**: if metal answers `metal_capacity` or `metal_unavailable` for a
+  preview that does not exist yet, the workflow retries once on Hetzner. Other
+  errors fail the run.
+- **Sticky**: a preview stays on the substrate it was created on until
+  `teardown_preview` (or PR close) deletes it.
+- **Forcing Hetzner**: add the `preview-hetzner` label before the first deploy.
+  Collaboration previews (`preview-collaboration`) and anything that needs
+  `connect_share_preview` (it uses a public-IPv4 route artifact) stay on Hetzner.
+  Repo variable `PREVIEW_VPS_SUBSTRATE=hetzner` sends every new preview to
+  Hetzner (kill switch); `METAL_PREVIEW_MAX_ACTIVE=0` on the platform does the same.
+- **Capacity**: at most 8 metal previews platform-wide (`METAL_PREVIEW_MAX_ACTIVE`),
+  and a host keeps 128 GiB for free users (`METAL_PREVIEW_HEADROOM_RESERVE_MIB`).
+  Previews never sleep and never count toward the free tier.
+- **Host checks**: a metal VM has no public IPv4, so the workflow runs its bounded
+  checks through the operator-only `POST /vps/preview/runtime/terminal-run`
+  relay. The legacy registration repair is Hetzner-only.
+- **No hand-built VMs on production metal hosts**: capacity accounting only
+  sees VMs the platform created. Delete or reconcile any VM made directly
+  through hostd before the next preview is placed.
+
+Private Previews (`matrix preview start`) and collaboration preview pairs still
+run on Hetzner.
 
 Teardown is automatic on PR close. A daily reaper deletes any `pr-*` VPS whose
 PR is closed or that is older than 72h — orphaned previews cannot accumulate

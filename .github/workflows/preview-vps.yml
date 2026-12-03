@@ -191,6 +191,7 @@ jobs:
       collaboration: ${{ steps.decide.outputs.collaboration }}
       author: ${{ steps.decide.outputs.author }}
       teardown_private: ${{ steps.decide.outputs.teardown_private }}
+      substrate: ${{ steps.decide.outputs.substrate }}
     steps:
       - name: Decide action
         id: decide
@@ -204,6 +205,9 @@ jobs:
           HAS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'preview-vps') }}
           HAS_COLLABORATION_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'preview-collaboration') }}
           HAS_BUNDLE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'preview-bundle') }}
+          HAS_HETZNER_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'preview-hetzner') }}
+          # Spec 2712: where new previews run (metal by default); `hetzner` is the kill switch.
+          PREVIEW_VPS_SUBSTRATE: ${{ vars.PREVIEW_VPS_SUBSTRATE }}
           EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           EVENT_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           EVENT_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
@@ -234,6 +238,7 @@ jobs:
           head_repo="$EVENT_HEAD_REPO"
           has_preview_label="$HAS_LABEL"
           has_collaboration_label="$HAS_COLLABORATION_LABEL"
+          has_hetzner_label="${HAS_HETZNER_LABEL:-false}"
           author="$EVENT_AUTHOR"
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             pr_json="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}")"
@@ -242,6 +247,7 @@ jobs:
             head_repo="$(jq -r .head.repo.full_name <<< "$pr_json")"
             has_preview_label="$(jq -r 'any(.labels[]?; .name == "preview-vps")' <<< "$pr_json")"
             has_collaboration_label="$(jq -r 'any(.labels[]?; .name == "preview-collaboration")' <<< "$pr_json")"
+            has_hetzner_label="$(jq -r 'any(.labels[]?; .name == "preview-hetzner")' <<< "$pr_json")"
             author="$(jq -r '.user.login // ""' <<< "$pr_json")"
           fi
           # Registered as bundle provenance; the platform accepts plain GitHub logins only.
@@ -252,6 +258,16 @@ jobs:
           collaboration=false
           if [ "$has_preview_label" = "true" ] && [ "$has_collaboration_label" = "true" ]; then
             collaboration=true
+          fi
+          # Spec 2712: new previews run on a metal VM unless something needs a Hetzner server.
+          # Collaboration previews rewrite host.env through a public-IPv4 route, so they stay on Hetzner.
+          substrate="${PREVIEW_VPS_SUBSTRATE:-metal}"
+          case "$substrate" in
+            metal|hetzner) ;;
+            *) echo "PREVIEW_VPS_SUBSTRATE must be metal or hetzner." >&2; exit 1 ;;
+          esac
+          if [ "$collaboration" = "true" ] || [ "$has_hetzner_label" = "true" ]; then
+            substrate="hetzner"
           fi
           if [ "$head_repo" != "$GITHUB_REPOSITORY" ]; then
             echo "Fork PRs never get preview VPSes (secrets are not exposed to them anyway)."
@@ -325,8 +341,9 @@ jobs:
             echo "collaboration=$collaboration"
             echo "author=$author"
             echo "teardown_private=$teardown_private"
+            echo "substrate=$substrate"
           } >> "$GITHUB_OUTPUT"
-          echo "action=$action pr=$PR_NUMBER collaboration=$collaboration"
+          echo "action=$action pr=$PR_NUMBER collaboration=$collaboration substrate=$substrate"
 
   build:
     name: Build preview bundle
@@ -436,6 +453,7 @@ jobs:
       PREVIEW_INSTALL_TIMEOUT_SECONDS: 600
       HANDLE: ${{ needs.gate.outputs.handle }}
       VERSION: ${{ needs.gate.outputs.action == 'deploy_existing' && needs.gate.outputs.requested_version || needs.build.outputs.version }}
+      PREVIEW_SUBSTRATE: ${{ needs.gate.outputs.substrate }}
     steps:
       - name: Checkout preview source
         if: needs.gate.outputs.action == 'deploy'
@@ -571,12 +589,38 @@ jobs:
             --arg handle "$HANDLE" \
             --arg bundle_version "$VERSION" \
             --argjson access "$access_user_ids" \
-            '{clerkUserId: $owner, handle: $handle, runtimeSlot: $handle, accessClerkUserIds: $access, bundleVersion: $bundle_version}')"
-          code="$(curl -sS --max-time 60 -o /tmp/provision.json -w '%{http_code}' \
-            -X POST "${PLATFORM_PUBLIC_URL}/vps/preview/provision" \
-            -H "authorization: Bearer ${PLATFORM_SECRET}" \
-            -H "content-type: application/json" \
-            --data-binary "$provision_body")"
+            --arg substrate "${PREVIEW_SUBSTRATE:-hetzner}" \
+            '{clerkUserId: $owner, handle: $handle, runtimeSlot: $handle, accessClerkUserIds: $access, bundleVersion: $bundle_version, substrate: $substrate}')"
+          provision() {
+            # A metal provision answers after hostd creates the VM (hostd allows 120 s).
+            curl -sS --max-time 180 -o /tmp/provision.json -w '%{http_code}' \
+              -X POST "${PLATFORM_PUBLIC_URL}/vps/preview/provision" \
+              -H "authorization: Bearer ${PLATFORM_SECRET}" \
+              -H "content-type: application/json" \
+              --data-binary "$provision_body"
+          }
+          code="$(provision)"
+          substrate_note=""
+          # Spec 2712: only a new preview that metal has no room for falls back, once, to Hetzner.
+          if [ "$code" = "503" ] && [ "$status" = "absent" ] &&
+            jq -e '.code == "metal_capacity" or .code == "metal_unavailable"' /tmp/provision.json >/dev/null 2>&1 &&
+            [ "$(jq -r '.substrate' <<< "$provision_body")" = "metal" ]; then
+            # A metal build that failed during creation leaves a failed metal row, and the platform keeps
+            # a preview on its substrate; only a refusal that wrote nothing may move to Hetzner.
+            if fleet_after="$(curl -fsS --max-time 30 --retry 3 --retry-delay 5 --retry-all-errors \
+                -H "authorization: Bearer ${PLATFORM_SECRET}" "${PLATFORM_PUBLIC_URL}/vps/fleet")" &&
+              jq -e --arg h "$HANDLE" '[.machines[] | select(.handle == $h and .deletedAt == null)] | length == 0' \
+                <<< "$fleet_after" >/dev/null; then
+              :
+            else
+              echo "Metal could not create ${HANDLE}, and it left a metal record. Run the workflow with teardown_preview=true, add the preview-hetzner label, and re-run to use Hetzner." >&2
+              exit 1
+            fi
+            echo "Metal has no room for ${HANDLE} ($(jq -r .code /tmp/provision.json)); falling back to Hetzner." >&2
+            provision_body="$(jq -c '.substrate = "hetzner"' <<< "$provision_body")"
+            substrate_note="metal full, fell back to Hetzner"
+            code="$(provision)"
+          fi
           if [ "$code" != "202" ]; then
             echo "Preview provision failed with HTTP ${code}." >&2
             exit 1
@@ -592,6 +636,13 @@ jobs:
             echo "Preview provision returned an invalid response." >&2
             exit 1
           fi
+          provisioned_substrate="$(jq -r '.substrate // "hetzner"' /tmp/provision.json)"
+          case "$provisioned_substrate" in metal|hetzner) ;; *) provisioned_substrate="hetzner" ;; esac
+          echo "Preview ${HANDLE} runs on ${provisioned_substrate}"
+          {
+            echo "PREVIEW_PROVISIONED_SUBSTRATE=$provisioned_substrate"
+            echo "PREVIEW_SUBSTRATE_NOTE=$substrate_note"
+          } >> "${GITHUB_ENV:-/dev/null}"
 
           status="$(curl -fsS --max-time 30 --retry 3 --retry-delay 5 --retry-all-errors \
             -H "authorization: Bearer ${PLATFORM_SECRET}" \
@@ -624,8 +675,22 @@ jobs:
             process.stdout.write(createHmac("sha256", process.env.PLATFORM_SIGNING_SECRET).update(process.argv[1]).digest("hex"));
           ' "$HANDLE")"
           echo "::add-mask::$runtime_token"
+          runtime_substrate="${PREVIEW_PROVISIONED_SUBSTRATE:-hetzner}"
+          runtime_machine_id=""
           send_runtime_command() {
-            local body="$1" response="$2"
+            local body="$1" response="$2" relay_body
+            # Spec 2712: a metal VM has no public IPv4; the platform relays the same bounded
+            # command to it through the host ingress (metal preview rows only).
+            if [ "$runtime_substrate" = "metal" ]; then
+              relay_body="$(jq -c --arg h "$HANDLE" --arg m "$runtime_machine_id" '{handle:$h,machineId:$m} + .' <<< "$body")"
+              curl --fail --silent --show-error --max-time 90 \
+                -o "$response" -X POST "${PLATFORM_PUBLIC_URL}/vps/preview/runtime/terminal-run" \
+                -H "authorization: Bearer ${PLATFORM_SECRET}" \
+                -H 'content-type: application/json' --data-binary "$relay_body" &&
+                jq -e 'select(.exitCode==0 and .timedOut==false and .truncated==false and .signal==null)' \
+                  "$response" >/dev/null
+              return
+            fi
             curl --fail --silent --show-error --max-time 45 --insecure \
               --resolve "app.matrix-os.com:443:${address}" \
               -o "$response" -X POST 'https://app.matrix-os.com/api/terminal/run' \
@@ -636,7 +701,7 @@ jobs:
           }
           collect_preview_diagnostics() {
             local body response=/tmp/preview-update-diagnostics.json state_script
-            if ! printf '%s' "$address" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+            if [ "$runtime_substrate" != "metal" ] && ! printf '%s' "$address" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
               echo "Preview diagnostics unavailable because the runtime address is invalid." >&2
               return 1
             fi
@@ -730,6 +795,11 @@ jobs:
           }
           reconcile_preview_registration() {
             local body response=/tmp/preview-registration-recovery.json
+            if [ "$runtime_substrate" = "metal" ]; then
+              # Repairs a legacy Hetzner updater state; a metal clone of a current golden cannot have it.
+              echo "Preview registration repair is Hetzner-only; metal registration is checked by the platform."
+              return 0
+            fi
             jq -e --arg h "$HANDLE" --arg v "$VERSION" \
               '.status == "running" and .healthy == true and .handle == $h and .runtimeSlot == $h and .runtimeVersion == $v and (.machineId | type == "string") and (.publicIPv4 | type == "string")' \
               <<< "$runtime" >/dev/null
@@ -779,11 +849,13 @@ jobs:
             healthy="$(jq -r '.healthy == true' <<< "$runtime")"
             runtime_version="$(jq -r '.runtimeVersion // "pending"' <<< "$runtime")"
             address="$(jq -r '.publicIPv4 // ""' <<< "$runtime")"
-            echo "Runtime for ${HANDLE}: status=${status} healthy=${healthy} version=${runtime_version}"
+            runtime_machine_id="$(jq -r '.machineId // ""' <<< "$runtime")"
+            if [ "$(jq -r '.substrate // "vps"' <<< "$runtime")" = "metal" ]; then runtime_substrate="metal"; fi
+            echo "Runtime for ${HANDLE}: status=${status} healthy=${healthy} version=${runtime_version} substrate=${runtime_substrate}"
 
             if jq -e --arg v "$VERSION" \
               '.healthy == true and .runtimeVersion == $v' <<< "$runtime" > /dev/null; then
-              if ! printf '%s' "$address" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+              if [ "$runtime_substrate" != "metal" ] && ! printf '%s' "$address" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
                 echo "Preview runtime address is invalid." >&2
                 exit 1
               fi
@@ -797,7 +869,8 @@ jobs:
                   break
                 fi
                 if [ "$active_bundle_version" != "$VERSION" ]; then
-                  if ! [[ "$HANDLE" =~ ^pr-[1-9][0-9]{0,9}$ ]] || [ "$transition_repair_attempted" != false ]; then
+                  if ! [[ "$HANDLE" =~ ^pr-[1-9][0-9]{0,9}$ ]] || [ "$transition_repair_attempted" != false ] ||
+                    [ "$runtime_substrate" = "metal" ]; then
                     echo "Preview release metadata diverged from its active app after bounded repair." >&2
                     exit 1
                   fi
@@ -830,9 +903,13 @@ jobs:
             sleep 15
           done
 
-          jq -cn --arg handle "$HANDLE" --arg address "$address" \
-            '{handle:$handle,address:$address}' > preview-runtime-route.json
-          chmod 600 preview-runtime-route.json
+          echo "PREVIEW_RUNTIME_SUBSTRATE=$runtime_substrate" >> "${GITHUB_ENV:-/dev/null}"
+          # The route artifact feeds the Hetzner-only share connection (preview-platform.yml).
+          if [ "$runtime_substrate" != "metal" ]; then
+            jq -cn --arg handle "$HANDLE" --arg address "$address" \
+              '{handle:$handle,address:$address}' > preview-runtime-route.json
+            chmod 600 preview-runtime-route.json
+          fi
 
       - name: Activate bounded Preview AI and speech
         run: |
@@ -893,6 +970,7 @@ jobs:
           jq '{status,expiresAt:.allocation.expiresAt,aiRequestsRemaining:.allocation.ai.requestsRemaining,speechRequestsRemaining:.allocation.speech.requestsRemaining}' "$access_file"
 
       - name: Publish exact-head preview runtime route
+        if: env.PREVIEW_RUNTIME_SUBSTRATE != 'metal'
         uses: actions/upload-artifact@v4
         with:
           name: preview-runtime-access-${{ needs.gate.outputs.pr }}
@@ -911,6 +989,7 @@ jobs:
 
           - Shell: https://app.matrix-os.com/vm/${HANDLE}
           - Bundle: \`${VERSION}\`
+          - Runs on: ${PREVIEW_RUNTIME_SUBSTRATE:-hetzner}${PREVIEW_SUBSTRATE_NOTE:+ (${PREVIEW_SUBSTRATE_NOTE})}. Add the \`preview-hetzner\` label before the first deploy to get a Hetzner server (needed for \`connect_share_preview\`).
           - Funded access: bounded Preview-only Chat and dictation (remaining quota is shown in Matrix OS)
           - Logs (from the ops box): \`./scripts/preview-logs.sh --handle ${HANDLE}\` (enroll first with \`./scripts/enable-vps-logship.sh ${HANDLE} preview\`)"
           if [ "${PREVIEW_COLLABORATION:-false}" = "true" ]; then
