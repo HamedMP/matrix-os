@@ -251,6 +251,23 @@ it("uses only clean exact tracked source and public metadata, exporting only nam
   expect(log.at(-1)).toEqual(["rm", "--force", args[args.indexOf("--name") + 1]]);
 });
 
+// ssh-keygen writes a .pub file with a final newline; that file must not block a release.
+it.each(["\n", "\r\n"])("forwards a support key read from a .pub file ending in %j without the line ending", ending => {
+  const f = dockerFixture();
+  const key = "ssh-ed25519 AAAAfixture matrix-support";
+  const result = f.helper({ MATRIX_SUPPORT_SSH_PUBLIC_KEY: key + ending });
+  expect(result.status, result.stderr).toBe(0);
+  const args = JSON.parse(readFileSync(join(f.root, "create-args"), "utf8"));
+  expect(args).toContain(`MATRIX_SUPPORT_SSH_PUBLIC_KEY=${key}`);
+});
+
+it.each(["ssh-ed25519 AAAAone a\nssh-ed25519 AAAAtwo b", "ssh-ed25519 AAAAone a\rinjected"])("still rejects a support key with an embedded line break: %j", value => {
+  const f = dockerFixture();
+  const result = f.helper({ MATRIX_SUPPORT_SSH_PUBLIC_KEY: value });
+  expect(result.status, result.stderr).toBe(1);
+  expect(existsSync(join(f.root, "docker-log"))).toBe(false);
+});
+
 it.each(["wrong-sha", "dirty", "channel", "escape", "skip-shell", "toolchain-override"])("rejects %s before Docker or any output mutation", kind => {
   const f = dockerFixture();
   const extra: Record<string, string> = {};

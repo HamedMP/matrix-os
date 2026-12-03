@@ -84,8 +84,14 @@ describe('support login repair during a host bundle update', () => {
     };
     const key = readFileSync(join(directory, 'active.pub'), 'utf8');
     expect(run(key.trim())).toEqual({ status: 0, staged: key });
+    // The raw .pub file from ssh-keygen, with its final newline, or a CRLF copy.
+    expect(run(key)).toEqual({ status: 0, staged: key });
+    expect(run(`${key.trim()}\r\n`)).toEqual({ status: 0, staged: key });
     expect(run('')).toEqual({ status: 0, staged: '' });
     expect(run('command="id" ssh-ed25519 AAAA').status).not.toBe(0);
+    const other = readFileSync(join(directory, 'other.pub'), 'utf8');
+    expect(run(key + other).status).not.toBe(0);
+    expect(run(`${key.trim()}\n\n${other}`).status).not.toBe(0);
   });
 
   it('installs the key validator in the isolated bundle builder', () => {

@@ -121,8 +121,10 @@ export async function buildInBaseline({ root = rootDefault, env = process.env, d
   }
   const forwarded = {};
   for (const key of publicEnv) if (env[key] !== undefined) {
-    if (env[key].length > 4096 || /[\0\r\n]/.test(env[key])) throw new Error("Invalid public build metadata");
-    forwarded[key] = env[key];
+    // A support key read from a .pub file ends in a line break; any other break is rejected.
+    const value = key === "MATRIX_SUPPORT_SSH_PUBLIC_KEY" ? env[key].replace(/[\r\n]+$/, "") : env[key];
+    if (value.length > 4096 || /[\0\r\n]/.test(value)) throw new Error("Invalid public build metadata");
+    forwarded[key] = value;
   }
   if (forwarded.HOST_BUNDLE_SEVERITY && !["normal", "security"].includes(forwarded.HOST_BUNDLE_SEVERITY)) throw new Error("Invalid build severity");
   if (forwarded.HOST_BUNDLE_UPDATE_TYPE && !["manual", "auto"].includes(forwarded.HOST_BUNDLE_UPDATE_TYPE)) throw new Error("Invalid build update type");
