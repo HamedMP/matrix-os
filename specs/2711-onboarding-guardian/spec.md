@@ -168,8 +168,8 @@ Every person who signs up for Matrix should finish onboarding without getting st
 | Gateway → platform | `POST /internal/guardian/milestone` | Same per-handle auth as `/internal/first-run`; `bodyLimit` 4 KB; Zod enum |
 | Central → platform | `/internal/guardian/*` | New Guardian service credential (**credentials change: Hamed approves**); `bodyLimit` 16 KB; Zod on every route |
 | VPS → platform (central pulls) | `POST /internal/guardian/incidents` | Existing per-handle `verifyInternalToken` + owner binding; `bodyLimit` 4 KB; fixed Zod summary schema |
-| PostHog → central | `POST /guardian/posthog` | HMAC webhook secret; `bodyLimit` 64 KB |
-| Pub/Sub → central | push endpoint | Google OIDC token, audience pinned to the endpoint |
+| PostHog → central | `POST /ingest/posthog` | HMAC webhook secret; `bodyLimit` 64 KB |
+| Pub/Sub → central | `POST /ingest/pubsub` | Google OIDC token, audience pinned to the endpoint |
 | Central → platform → VPS gateway | `POST /api/guardian/message` | Platform forwards with the existing `x-platform-verified` proof; no new VPS key; `bodyLimit` 4 KB |
 | User → platform | `POST /api/journey/guardian-message/:id/dismiss` | Clerk session; the message must belong to the caller; `bodyLimit` |
 
