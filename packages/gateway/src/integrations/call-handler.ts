@@ -163,7 +163,9 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
           );
           // Re-read after the upserts and retry the lookup.
           const refreshed = await db.listConnectedServices(uid);
-          selection = resolveIntegrationConnection(refreshed, service, label);
+          const current = await filterRetiredWorkspaceConnections(deps.googleWorkspace, uid, service, refreshed, label);
+          if (current.reconnect) return c.json(WORKSPACE_RECONNECT, 409);
+          selection = resolveIntegrationConnection(current.rows, service, label);
           if (selection.kind === "ambiguous") return c.json({ error: AMBIGUOUS_CONNECTION_ERROR }, 409);
           connection = selection.kind === "found" ? selection.connection : undefined;
         }

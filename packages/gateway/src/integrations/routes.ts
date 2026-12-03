@@ -7,7 +7,7 @@ import { createGoogleWorkspaceOAuthRoutes } from "./google-workspace/routes.js";
 import { GoogleWorkspaceOAuthError } from "./google-workspace/oauth.js";
 import type { GoogleWorkspaceRuntime } from "./google-workspace/runtime.js";
 import { retiredWorkspaceServices, WORKSPACE_RECONNECT } from "./google-workspace/legacy.js";
-import { isGoogleWorkspaceService, isWorkspaceAccountId } from "./google-workspace/types.js";
+import { isWorkspaceOAuthService, isWorkspaceAccountId } from "./google-workspace/types.js";
 import { createNativeGmailConnectionRoutes } from "./native-gmail/connection-routes.js";
 import { createNativeGmailDisconnectRoutes } from "./native-gmail/disconnect-routes.js";
 import { createNativeGmailRoutes, type NativeGmailLifecycle } from "./native-gmail/routes.js";
@@ -574,7 +574,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       return c.json({ error: `Unknown service: ${service}` }, 400);
     }
 
-    if (googleWorkspace && isGoogleWorkspaceService(service) && await googleWorkspace.eligible(uid, service)) {
+    if (googleWorkspace && isWorkspaceOAuthService(service) && await googleWorkspace.eligible(uid, service)) {
       try {
         return c.json({ url: await googleWorkspace.start(uid, service, label, redirectUri), service });
       } catch (error: unknown) {
@@ -696,7 +696,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
 
     if (isWorkspaceAccountId(result.pipedream_account_id)) {
       try {
-        if (!googleWorkspace || !isGoogleWorkspaceService(result.service) || !await googleWorkspace.revoke(uid, result.service, id)) {
+        if (!googleWorkspace || !isWorkspaceOAuthService(result.service) || !await googleWorkspace.revoke(uid, result.service, id)) {
           return c.json({ error: "Integration unavailable" }, 503);
         }
         emit({ type: "integration:disconnected", service: result.service, id });
@@ -790,7 +790,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
 
     // Enabled native refresh is handled above; rollback must not report a fake refresh.
     if (isWorkspaceAccountId(result.pipedream_account_id)) {
-      if (!googleWorkspace || !isGoogleWorkspaceService(result.service)) return c.json({ error: "Connection unavailable" }, 503);
+      if (!googleWorkspace || !isWorkspaceOAuthService(result.service)) return c.json({ error: "Connection unavailable" }, 503);
       try {
         await googleWorkspace.refresh(uid, result.service, id, c.req.raw.signal);
         return c.json({ id, status: "active", service: result.service });

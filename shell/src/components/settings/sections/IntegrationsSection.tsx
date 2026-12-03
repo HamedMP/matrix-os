@@ -1,6 +1,6 @@
 "use client";
 
-import { GOOGLE_WORKSPACE_AUTHORIZE_PATH, parseIntegrationConnectResponse, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt, isGoogleWorkspaceAuthorizeUrl } from "@matrix-os/contracts";
+import { isMatrixOAuthAuthorizePath, parseIntegrationConnectResponse, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt, isMatrixOAuthAuthorizeUrl } from "@matrix-os/contracts";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { getGatewayUrl, getGatewayWs } from "@/lib/gateway";
 import { buildAuthenticatedWebSocketUrl } from "@/lib/websocket-auth";
@@ -246,8 +246,8 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
       const { url, attemptId } = started;
       const consentUrl = new URL(url);
       if (consentUrl.protocol !== "https:") throw new Error("Invalid consent URL");
-      const workspace = isGoogleWorkspaceAuthorizeUrl(url, serviceId, MATRIX_APP_ORIGIN);
-      if (consentUrl.pathname === GOOGLE_WORKSPACE_AUTHORIZE_PATH && !workspace) {
+      const workspace = isMatrixOAuthAuthorizeUrl(url, serviceId, MATRIX_APP_ORIGIN);
+      if (isMatrixOAuthAuthorizePath(consentUrl.pathname) && !workspace) {
         popup.close();
         settleConnect("Could not open sign-in. Allow popups and try again.");
         return;

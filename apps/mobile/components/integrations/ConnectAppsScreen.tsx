@@ -11,7 +11,7 @@ import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
 import { useFocusEffect, useRouter } from "expo-router";
 
-import { hasCompletedIntegrationConnection, isCompletedIntegrationAttempt, isGoogleWorkspaceAuthorizeUrl, type IntegrationConnectionSnapshot } from "@matrix-os/contracts";
+import { hasCompletedIntegrationConnection, isCompletedIntegrationAttempt, isMatrixOAuthAuthorizeUrl, type IntegrationConnectionSnapshot } from "@matrix-os/contracts";
 import { buildIntegrationSections, integrationDescription, integrationAuthType, type GmailConnectionMethod } from "@matrix-os/contracts/integration-marketplace";
 import GithubIcon from "@hugeicons/core-free-icons/GithubIcon";
 import { SettingsRow } from "@/components/settings/SettingsSurface";
@@ -108,7 +108,7 @@ export function ConnectAppsScreen({ openedFrom }: ConnectAppsScreenProps) {
         onAttempt: id => { if (gmailAttempt.current === attempt) receiptId.current = id; },
       }) : startConnection(service.id));
       if (gmailAttempt.current !== attempt) return;
-      workspaceConsent.current = isGoogleWorkspaceAuthorizeUrl(url, service.id, HOSTED_GATEWAY_URL);
+      workspaceConsent.current = isMatrixOAuthAuthorizeUrl(url, service.id, HOSTED_GATEWAY_URL);
       setConnectingServiceId(service.id);
       noteConnectAppsSignIn(openedFrom);
       await Linking.openURL(url);

@@ -1,19 +1,19 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
+import { LINEAR_AUTHORIZE_PATH, nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import type { ConnectedServicesTable } from "../../platform-db.js";
 import { decryptCustomMcpCredential, encryptCustomMcpCredential } from "../custom-mcp/crypto.js";
 import { GOOGLE_WORKSPACE_AUTHORIZE, GoogleWorkspaceOAuthError, WorkspaceCredentialsSchema, type GoogleWorkspaceOAuth } from "./oauth.js";
 import type { GoogleWorkspaceStore } from "./store.js";
-import { GOOGLE_WORKSPACE_SERVICES, googleWorkspaceAccountId, isGoogleWorkspaceService,
-  type GoogleWorkspaceAction, type GoogleWorkspaceActionInput, type GoogleWorkspaceService } from "./types.js";
+import { WORKSPACE_OAUTH_SERVICES, workspaceAccountId, isWorkspaceOAuthService, workspaceOAuthFamily,
+  type GoogleWorkspaceAction, type GoogleWorkspaceActionInput, type WorkspaceOAuthFamily, type WorkspaceOAuthService } from "./types.js";
 
 export const WorkspaceState = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const label = z.string().trim().min(1).max(100);
-const statePayload = z.strictObject({ service: z.enum(GOOGLE_WORKSPACE_SERVICES), verifier: WorkspaceState,
+const statePayload = z.strictObject({ service: z.enum(WORKSPACE_OAUTH_SERVICES), verifier: WorkspaceState,
   label: label.optional(), redirectUri: z.string().max(512).optional() });
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
-const binding = (owner: string, key: string) => ({ userId: `google-workspace:${owner}`, serverId: key });
+const binding = (family: WorkspaceOAuthFamily, owner: string, key: string) => ({ userId: `${family}:${owner}`, serverId: key });
 
 export interface GoogleWorkspaceProvider {
   oauth: GoogleWorkspaceOAuth;
@@ -21,98 +21,130 @@ export interface GoogleWorkspaceProvider {
 }
 
 export function createGoogleWorkspaceRuntime(options: {
-  store: GoogleWorkspaceStore; encryptionKey: Buffer; browserOrigin: string;
-  providers: Partial<Record<GoogleWorkspaceService, GoogleWorkspaceProvider>>;
-  isEnabled(owner: string, service: GoogleWorkspaceService): Promise<boolean>;
-  isLegacyRetired?(owner: string, service: GoogleWorkspaceService): Promise<boolean>;
+  store: GoogleWorkspaceStore; encryptionKey?: Buffer; linearEncryptionKey?: Buffer; browserOrigin: string;
+  providers: Partial<Record<WorkspaceOAuthService, GoogleWorkspaceProvider>>;
+  isEnabled(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
+  isLegacyRetired?(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   nativeMobileTarget?: NativeMobileTarget; now?: () => number;
   admit?<T>(owner: string, work: () => Promise<T>): Promise<T>;
 }) {
   const { store, providers, encryptionKey, isEnabled, admit, now = Date.now } = options;
   const origin = new URL(options.browserOrigin);
-  if (encryptionKey.length !== 32 || origin.origin !== options.browserOrigin || origin.protocol !== "https:") {
+  if ((encryptionKey && encryptionKey.length !== 32)
+    || (options.linearEncryptionKey && options.linearEncryptionKey.length !== 32)
+    || (providers.linear && !options.linearEncryptionKey)
+    || ((providers.google_drive || providers.google_calendar) && !encryptionKey)
+    || (encryptionKey && options.linearEncryptionKey?.equals(encryptionKey))
+    || origin.origin !== options.browserOrigin || origin.protocol !== "https:") {
     throw new GoogleWorkspaceOAuthError();
   }
   const nativeReturn = nativeMobileTargetPolicy(options.nativeMobileTarget).integrationRedirectUri;
-  const proofFor = (state: string) => createHmac("sha256", encryptionKey).update(`matrix-google-workspace:v1:${state}`).digest("hex");
-  const encrypt = (payload: unknown, owner: string, key: string) => encryptCustomMcpCredential(payload, encryptionKey, binding(owner, key));
-  const decrypt = (encrypted: string, owner: string, key: string) => decryptCustomMcpCredential(encrypted, encryptionKey, binding(owner, key));
-  function verifyProof(state: string, proof: string) {
+  function credentialKey(family: WorkspaceOAuthFamily) {
+    const key = family === "linear" ? options.linearEncryptionKey : encryptionKey;
+    if (!key) throw new GoogleWorkspaceOAuthError("unavailable");
+    return key;
+  }
+  const proofFor = (family: WorkspaceOAuthFamily, state: string) =>
+    createHmac("sha256", credentialKey(family)).update(`matrix-${family}:v1:${state}`).digest("hex");
+  const encrypt = (family: WorkspaceOAuthFamily, payload: unknown, owner: string, key: string) =>
+    encryptCustomMcpCredential(payload, credentialKey(family), binding(family, owner, key));
+  const decrypt = (family: WorkspaceOAuthFamily, encrypted: string, owner: string, key: string) =>
+    decryptCustomMcpCredential(encrypted, credentialKey(family), binding(family, owner, key));
+  function verifyProof(family: WorkspaceOAuthFamily, state: string, proof: string) {
     WorkspaceState.parse(state);
-    if (!/^[0-9a-f]{64}$/.test(proof) || !timingSafeEqual(Buffer.from(proof, "hex"), Buffer.from(proofFor(state), "hex"))) {
+    if (!/^[0-9a-f]{64}$/.test(proof) || !timingSafeEqual(Buffer.from(proof, "hex"), Buffer.from(proofFor(family, state), "hex"))) {
       throw new GoogleWorkspaceOAuthError("consent_required");
     }
   }
-  async function requireEnabled(owner: string, service: GoogleWorkspaceService) {
+  async function requireEnabled(owner: string, service: WorkspaceOAuthService) {
     const provider = providers[service];
     if (!provider || !await isEnabled(owner, service)) throw new GoogleWorkspaceOAuthError("unavailable");
     return provider;
   }
-  async function activeGrant(owner: string, service: GoogleWorkspaceService, id: string) {
+  async function activeGrant(owner: string, service: WorkspaceOAuthService, id: string) {
     const row = await store.getGrant(owner, service, id);
     if (!row || row.status !== "active" || row.revoking) throw new GoogleWorkspaceOAuthError("consent_required");
+    if (row.refreshing) throw new GoogleWorkspaceOAuthError("unavailable");
     return row;
   }
-  async function readGrant(owner: string, service: GoogleWorkspaceService, id: string, refresh = false, signal?: AbortSignal) {
+  async function readGrant(owner: string, service: WorkspaceOAuthService, id: string, refresh = false, signal?: AbortSignal) {
     const provider = await requireEnabled(owner, service);
     const row = await activeGrant(owner, service, id);
     const key = `grant:${id}`;
-    const credential = WorkspaceCredentialsSchema.parse(decrypt(row.encrypted, owner, key));
+    const family = workspaceOAuthFamily(service);
+    const credential = WorkspaceCredentialsSchema.parse(decrypt(family, row.encrypted, owner, key));
     if (!refresh && credential.expiresAt > now() + 30_000) return { credential, revision: row.revision, provider };
-    const updated = await provider.oauth.refresh(credential, signal).catch(async (error: unknown) => {
+    signal?.throwIfAborted();
+    const rotating = service === "linear";
+    const revision = rotating ? await store.beginRefresh(owner, service, id, row.revision) : row.revision;
+    if (!revision) throw new GoogleWorkspaceOAuthError("unavailable");
+    let saved = false;
+    try {
+      // A caller disconnect must not interrupt a refresh that rotates the stored token.
+      const updated = await provider.oauth.refresh(credential, rotating ? undefined : signal);
+      saved = await store.refresh(owner, service, id, revision, encrypt(family, updated, owner, key), updated.scopes);
+      if (!saved && family !== "google-workspace") {
+        throw new GoogleWorkspaceOAuthError("unavailable");
+      }
+    } catch (error: unknown) {
       if (error instanceof GoogleWorkspaceOAuthError && error.code === "invalid_grant") {
-        await store.markExpired(owner, id, row.revision);
+        await store.markExpired(owner, service, id, revision);
         throw new GoogleWorkspaceOAuthError("consent_required");
       }
       throw error;
-    });
-    const saved = await store.refresh(owner, id, row.revision, encrypt(updated, owner, key));
+    } finally {
+      if (rotating) await store.releaseRefresh(owner, service, id, revision);
+    }
     const current = await activeGrant(owner, service, id);
-    const currentCredential = WorkspaceCredentialsSchema.parse(decrypt(current.encrypted, owner, key));
+    const currentCredential = WorkspaceCredentialsSchema.parse(decrypt(family, current.encrypted, owner, key));
     // A competing refresh can advance the revision of the same provider grant.
     if (!saved && (current.revision === row.revision || current.subject !== row.subject
+      || !("refreshToken" in credential) || !("refreshToken" in currentCredential)
       || currentCredential.clientId !== credential.clientId || currentCredential.refreshToken !== credential.refreshToken
-      || currentCredential.expiresAt <= now())) {
+      || !("expiresAt" in currentCredential) || currentCredential.expiresAt <= now())) {
       throw new GoogleWorkspaceOAuthError("unavailable");
     }
     return { credential: currentCredential, revision: current.revision, provider };
   }
 
   return {
-    supports: (service: string): service is GoogleWorkspaceService => isGoogleWorkspaceService(service) && !!providers[service],
-    eligible: async (owner: string, service: string) => isGoogleWorkspaceService(service) && !!providers[service] && await isEnabled(owner, service),
+    supports: (service: string): service is WorkspaceOAuthService => isWorkspaceOAuthService(service) && !!providers[service],
+    eligible: async (owner: string, service: string) => isWorkspaceOAuthService(service) && !!providers[service] && await isEnabled(owner, service),
     async legacyRetired(owner: string, service: string) {
-      return isGoogleWorkspaceService(service) && !!providers[service]
+      return isWorkspaceOAuthService(service) && !!providers[service]
         && !!options.isLegacyRetired && await options.isLegacyRetired(owner, service) && await isEnabled(owner, service);
     },
-    async start(owner: string, service: GoogleWorkspaceService, accountLabel?: string, redirectUri?: string) {
+    async start(owner: string, service: WorkspaceOAuthService, accountLabel?: string, redirectUri?: string) {
       await requireEnabled(owner, service);
       if (redirectUri !== undefined && redirectUri !== nativeReturn) throw new GoogleWorkspaceOAuthError("consent_required");
       const state = randomBytes(32).toString("base64url");
       const stateHash = hash(state);
       const verifier = randomBytes(32).toString("base64url");
       const timestamp = now();
+      const family = workspaceOAuthFamily(service);
       const payload = statePayload.parse({ service, verifier, label: accountLabel, redirectUri });
-      await store.saveConsent({ owner, hash: stateHash, encrypted: encrypt(payload, owner, `state:${stateHash}`),
+      await store.saveConsent({ owner, hash: stateHash, encrypted: encrypt(family, payload, owner, `state:${stateHash}`),
         now: new Date(timestamp), expiresAt: new Date(timestamp + 600_000) });
-      const url = new URL(GOOGLE_WORKSPACE_AUTHORIZE, origin);
+      const url = new URL(family === "linear" ? LINEAR_AUTHORIZE_PATH : GOOGLE_WORKSPACE_AUTHORIZE, origin);
       url.searchParams.set("state", state);
       return url.href;
     },
-    async authorize(owner: string, state: string) {
+    async authorize(owner: string, state: string, family: WorkspaceOAuthFamily = "google-workspace") {
       const stateHash = hash(WorkspaceState.parse(state));
       const row = await store.inspectConsent(stateHash, owner, new Date(now()));
       if (!row || row.owner !== owner) throw new GoogleWorkspaceOAuthError("consent_required");
-      const attempt = statePayload.parse(decrypt(row.encrypted, row.owner, `state:${stateHash}`));
+      const attempt = statePayload.parse(decrypt(family, row.encrypted, row.owner, `state:${stateHash}`));
+      if (workspaceOAuthFamily(attempt.service) !== family) throw new GoogleWorkspaceOAuthError("consent_required");
       const provider = await requireEnabled(owner, attempt.service);
-      return { url: provider.oauth.authorize(state, attempt.verifier), proof: proofFor(state) };
+      return { url: provider.oauth.authorize(state, attempt.verifier), proof: proofFor(family, state) };
     },
-    async complete(state: string, proof: string, code?: string, signal?: AbortSignal) {
-      verifyProof(state, proof);
+    async complete(state: string, proof: string, code?: string, signal?: AbortSignal, family: WorkspaceOAuthFamily = "google-workspace") {
+      verifyProof(family, state, proof);
       const stateHash = hash(state);
       const row = await store.consumeConsent(stateHash, new Date(now()));
       if (!row || !code) return null;
-      const attempt = statePayload.parse(decrypt(row.encrypted, row.owner, `state:${stateHash}`));
+      const attempt = statePayload.parse(decrypt(family, row.encrypted, row.owner, `state:${stateHash}`));
+      if (workspaceOAuthFamily(attempt.service) !== family) throw new GoogleWorkspaceOAuthError("consent_required");
       if (attempt.redirectUri !== undefined && attempt.redirectUri !== nativeReturn) throw new GoogleWorkspaceOAuthError("consent_required");
       const provider = await requireEnabled(row.owner, attempt.service);
       const result = await provider.oauth.exchange(code, attempt.verifier, signal);
@@ -120,15 +152,15 @@ export function createGoogleWorkspaceRuntime(options: {
         await requireEnabled(row.owner, attempt.service);
         return store.connect({ owner: row.owner, service: attempt.service, subject: result.subject, email: result.email,
           label: attempt.label, scopes: result.credentials.scopes,
-          encrypt: id => encrypt(result.credentials, row.owner, `grant:${id}`) });
+          encrypt: id => encrypt(family, result.credentials, row.owner, `grant:${id}`) });
       };
       const connection = admit ? await admit(row.owner, persist) : await persist();
       return { connection, redirectUri: attempt.redirectUri };
     },
     async execute(owner: string, connection: Pick<ConnectedServicesTable, "id" | "user_id" | "service" | "pipedream_account_id">,
       input: GoogleWorkspaceActionInput) {
-      if (owner !== connection.user_id || !isGoogleWorkspaceService(connection.service)
-        || connection.pipedream_account_id !== googleWorkspaceAccountId(connection.id)) throw new GoogleWorkspaceOAuthError("consent_required");
+      if (owner !== connection.user_id || !isWorkspaceOAuthService(connection.service)
+        || connection.pipedream_account_id !== workspaceAccountId(connection.id, connection.service)) throw new GoogleWorkspaceOAuthError("consent_required");
       const service = connection.service;
       const current = await readGrant(owner, service, connection.id, false, input.signal);
       return current.provider.action(current.credential, { ...input, beforeSend: async () => {
@@ -137,18 +169,18 @@ export function createGoogleWorkspaceRuntime(options: {
         if ((await activeGrant(owner, service, connection.id)).revision !== current.revision) throw new GoogleWorkspaceOAuthError("consent_required");
       } });
     },
-    async refresh(owner: string, service: GoogleWorkspaceService, id: string, signal?: AbortSignal) {
+    async refresh(owner: string, service: WorkspaceOAuthService, id: string, signal?: AbortSignal) {
       await readGrant(owner, service, id, true, signal);
     },
-    async revoke(owner: string, service: GoogleWorkspaceService, id: string) {
+    async revoke(owner: string, service: WorkspaceOAuthService, id: string) {
       const signal = AbortSignal.timeout(10_000);
       const provider = providers[service];
       const row = await store.getGrant(owner, service, id);
       if (!provider || !row) return false;
-      const revision = await store.beginRevoke(owner, id, row.revision);
+      const revision = await store.beginRevoke(owner, service, id, row.revision);
       if (!revision) return false;
-      await provider.oauth.revoke(WorkspaceCredentialsSchema.parse(decrypt(row.encrypted, owner, `grant:${id}`)), signal);
-      return store.remove(owner, id, revision);
+      await provider.oauth.revoke(WorkspaceCredentialsSchema.parse(decrypt(workspaceOAuthFamily(service), row.encrypted, owner, `grant:${id}`)), signal);
+      return store.remove(owner, service, id, revision);
     },
   };
 }
