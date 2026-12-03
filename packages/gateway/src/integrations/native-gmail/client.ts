@@ -1,6 +1,7 @@
 import { createNativeUnusedLabelDelete } from './unused-label.js';
 import type { BeforeGmailSend } from "../gmail-send-admission.js";
 import type { PipedreamConnectClient } from '../pipedream.js';
+import type { IntegrationActionTransport } from '../action-transport.js';
 import { BoundedGmailReadSchema } from '../pipedream-bounded-get.js';
 import { BoundedGmailLabelsSchema } from '../pipedream-bounded-labels.js';
 import { createReadCoalescer, proxyReadKey } from '../read-coalescer.js';
@@ -8,9 +9,17 @@ import { createNativeGmailRequest, isNativeGmailAccount, NativeGmailRequestError
 import { assertMessageTextUnchanged, messageTextPreflightFields, messageTextShape, projectMessageText } from './message-text.js';
 const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
-/** Select by persisted native account identity, never service name or caller-controlled URL. */
 export function createNativeGmailClient(options: { legacy: PipedreamConnectClient; oauth: GmailTokenSource; fetcher?: typeof fetch }): PipedreamConnectClient {
+  return { ...options.legacy, ...createNativeGmailActionTransport(options) };
+}
+
+/** Select by persisted native account identity, never service name or caller-controlled URL. */
+export function createNativeGmailActionTransport(options: { legacy?: PipedreamConnectClient; oauth: GmailTokenSource; fetcher?: typeof fetch }): IntegrationActionTransport {
   const { legacy } = options;
+  const requireLegacy = () => {
+    if (!legacy) throw new NativeGmailRequestError(503);
+    return legacy;
+  };
   const request = createNativeGmailRequest(options);
   const coalesce = createReadCoalescer(128, 10_000);
   const get = (input: NativeGmailRequest, limit?: number, signal?: AbortSignal, beforeSend?: BeforeGmailSend) => signal || beforeSend ? request(input, 'GET', limit, signal, beforeSend)
@@ -18,29 +27,30 @@ export function createNativeGmailClient(options: { legacy: PipedreamConnectClien
   const control = (beforeSend?: BeforeGmailSend, signal?: AbortSignal): [BeforeGmailSend?, AbortSignal?] =>
     signal ? [beforeSend, signal] : beforeSend ? [beforeSend] : [];
   return {
-    ...legacy,
+    // Components are owned by the legacy transport, never native Gmail.
+    runAction: async input => requireLegacy().runAction(input),
     deleteUnusedGmailLabel: createNativeUnusedLabelDelete(request),
     boundedFinanceAction: async (input, signal) => {
       rejectNativeLegacyInput(input);
-      if (!legacy.boundedFinanceAction) throw new Error('Integration unavailable');
+      if (!legacy?.boundedFinanceAction) throw new Error('Integration unavailable');
       return legacy.boundedFinanceAction(input, signal);
     },
     boundedManagedAction: async (input, signal) => {
       rejectNativeLegacyInput(input);
-      if (!legacy.boundedManagedAction) throw new Error('Integration unavailable');
+      if (!legacy?.boundedManagedAction) throw new Error('Integration unavailable');
       return legacy.boundedManagedAction(input, signal);
     },
     readDriveFile: async input => {
       rejectNativeLegacyInput(input);
-      if (!legacy.readDriveFile) throw new Error('Integration unavailable');
+      if (!legacy?.readDriveFile) throw new Error('Integration unavailable');
       return legacy.readDriveFile(input);
     },
-    proxyGet: (input, beforeSend, signal) => isNativeGmailAccount(input.accountId) ? get(input, undefined, signal, beforeSend) : legacy.proxyGet(input, ...control(beforeSend, signal)),
-    proxyPost: (input, beforeSend, signal) => isNativeGmailAccount(input.accountId) ? request(input, 'POST', undefined, signal, beforeSend) : legacy.proxyPost(input, ...control(beforeSend, signal)),
-    proxyPut: (input, beforeSend, signal) => isNativeGmailAccount(input.accountId) ? request(input, 'PUT', undefined, signal, beforeSend) : legacy.proxyPut(input, ...control(beforeSend, signal)),
-    proxyPatch: (input, beforeSend, signal) => isNativeGmailAccount(input.accountId) ? request(input, 'PATCH', undefined, signal, beforeSend) : legacy.proxyPatch(input, ...control(beforeSend, signal)),
-    proxyDelete: (input, beforeSend, signal) => isNativeGmailAccount(input.accountId) ? Promise.reject(new NativeGmailRequestError()) : legacy.proxyDelete(input, ...control(beforeSend, signal)),
-    callAction: (input, beforeSend, signal) => isNativeGmailAccount(input.accountId) ? request(input, 'POST', undefined, signal, beforeSend) : legacy.callAction(input, ...control(beforeSend, signal)),
+    proxyGet: async (input, beforeSend, signal) => isNativeGmailAccount(input.accountId) ? get(input, undefined, signal, beforeSend) : requireLegacy().proxyGet(input, ...control(beforeSend, signal)),
+    proxyPost: async (input, beforeSend, signal) => isNativeGmailAccount(input.accountId) ? request(input, 'POST', undefined, signal, beforeSend) : requireLegacy().proxyPost(input, ...control(beforeSend, signal)),
+    proxyPut: async (input, beforeSend, signal) => isNativeGmailAccount(input.accountId) ? request(input, 'PUT', undefined, signal, beforeSend) : requireLegacy().proxyPut(input, ...control(beforeSend, signal)),
+    proxyPatch: async (input, beforeSend, signal) => isNativeGmailAccount(input.accountId) ? request(input, 'PATCH', undefined, signal, beforeSend) : requireLegacy().proxyPatch(input, ...control(beforeSend, signal)),
+    proxyDelete: async (input, beforeSend, signal) => isNativeGmailAccount(input.accountId) ? Promise.reject(new NativeGmailRequestError()) : requireLegacy().proxyDelete(input, ...control(beforeSend, signal)),
+    callAction: async (input, beforeSend, signal) => isNativeGmailAccount(input.accountId) ? request(input, 'POST', undefined, signal, beforeSend) : requireLegacy().callAction(input, ...control(beforeSend, signal)),
     boundedGmailGet: async (raw, signal, beforeSend) => {
       const input = BoundedGmailReadSchema.parse(raw);
       if (input.kind === 'message-text') {
@@ -57,7 +67,7 @@ export function createNativeGmailClient(options: { legacy: PipedreamConnectClien
         return projectMessageText(content);
       }
       if (!isNativeGmailAccount(input.accountId)) {
-        if (!legacy.boundedGmailGet) throw new Error('Integration read unavailable');
+        if (!legacy?.boundedGmailGet) throw new Error('Integration read unavailable');
         return legacy.boundedGmailGet(input, signal, ...(beforeSend ? [beforeSend] : []));
       }
       const target = new URL(`${BASE}/profile`); let limit = 32 * 1024;
@@ -81,7 +91,7 @@ export function createNativeGmailClient(options: { legacy: PipedreamConnectClien
     boundedGmailLabels: async (raw, signal, beforeSend) => {
       const input = BoundedGmailLabelsSchema.parse(raw);
       if (!isNativeGmailAccount(input.accountId)) {
-        if (!legacy.boundedGmailLabels) throw new Error('Mailbox labeling could not be confirmed');
+        if (!legacy?.boundedGmailLabels) throw new Error('Mailbox labeling could not be confirmed');
         return legacy.boundedGmailLabels(input, signal, ...(beforeSend ? [beforeSend] : []));
       }
       const target = new URL(`${BASE}/labels`); let body: Record<string, unknown> | undefined;

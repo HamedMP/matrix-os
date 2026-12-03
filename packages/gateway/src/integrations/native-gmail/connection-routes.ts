@@ -16,6 +16,7 @@ export function createNativeGmailConnectionRoutes(options: {
   db: Pick<PlatformDb, 'getUserById' | 'updatePipedreamExternalId'>;
   oauth?: NativeGmailLifecycle;
   isEligible(userId: string): Promise<boolean>;
+  legacyAvailable?: (userId: string) => Promise<boolean>;
   resolveUserId(c: Context): Promise<string | null>;
 }): Hono {
   const Connect = connectSchema(options.nativeMobileTarget);
@@ -26,8 +27,10 @@ export function createNativeGmailConnectionRoutes(options: {
     c.header('Cache-Control', 'no-store');
     try {
       const eligible = Boolean(options.oauth) && await options.isEligible(userId);
+      const legacy = await options.legacyAvailable?.(userId) ?? true;
+      if (!legacy && !eligible) return c.json({ error: 'Connection unavailable' }, 403);
       return c.json(GmailConnectionOptionsSchema.parse(eligible
-        ? { methods: ['matrix', 'pipedream'], defaultMethod: 'matrix' }
+        ? { methods: legacy ? ['matrix', 'pipedream'] : ['matrix'], defaultMethod: 'matrix' }
         : { methods: ['pipedream'], defaultMethod: 'pipedream' }));
     } catch (error) { logNativeGmailFailure('connection_options', error); return c.json({ error: 'Connection unavailable' }, 503); }
   });

@@ -7,7 +7,8 @@ import { executeIntegrationAction } from "./action-execution.js";
 import { integrationActionFailure, integrationActionSuccess } from "./call-outcome.js";
 import { AMBIGUOUS_CONNECTION_ERROR, resolveIntegrationConnection } from "./connection-selection.js";
 import { validateActionParams } from "./parameter-validation.js";
-import type { PipedreamConnectClient } from "./pipedream.js";
+import { selectIntegrationActionTransport, type IntegrationActionTransports } from "./action-transport.js";
+import { isLegacyGmailConnection, isNativeGmailConnection, LEGACY_GMAIL_RECONNECT, type LegacyGmailRetirement } from "./legacy-gmail-retirement.js";
 import { getAction, getService } from "./registry.js";
 import { postHogRebindRequired, savedPostHogAction, savedPostHogParams, selectedPostHogRestAction, selectPostHogAgentRead, type PostHogRestAccountLookup } from "./posthog-saved-calls.js";
 import { executeJevBoundRead, validateJevBoundRead, JevBoundReadError, JevReadBindingSchema } from "./jev-bound-read.js";
@@ -37,7 +38,6 @@ const ReadCallBodySchema = z.strictObject({
 export function createIntegrationReadCallRoutes(options: {
   db: PlatformDb;
   googleCollection?: GoogleCollectionAdmission;
-  pipedream?: PipedreamConnectClient;
   resolveUserId: (c: Context) => Promise<string | null>;
   presetBroker?: PostHogRestAccountLookup & {
     listConnections(userId: string): Promise<Array<{
@@ -45,7 +45,7 @@ export function createIntegrationReadCallRoutes(options: {
     }>>;
     call(input: { userId: string; service: ServiceDefinition; actionId: string; params?: Record<string, unknown>; connectionId?: string }): Promise<unknown>;
   };
-}): Hono {
+} & IntegrationActionTransports & LegacyGmailRetirement): Hono {
   const app = new Hono();
   app.post("/read-call", bodyLimit({ maxSize: 65536 }), async (c) => {
     const uid = await options.resolveUserId(c);
@@ -134,8 +134,6 @@ export function createIntegrationReadCallRoutes(options: {
       }
     }
 
-    const pipedream = options.pipedream;
-    if (!pipedream) return c.json({ error: "Integration unavailable" }, 503);
     const selected = resolveIntegrationConnection(await options.db.listConnectedServices(uid), service, label);
     if (selected.kind === "ambiguous") return c.json({ error: "Integration account label is ambiguous" }, 409);
     if (selected.kind === "missing") return c.json({ error: "Integration account unavailable" }, 400);
@@ -145,22 +143,26 @@ export function createIntegrationReadCallRoutes(options: {
       selected.connection.account_email !== accountBinding.expectedEmail
     )) return c.json({ error: "Integration account changed. Select the account again." }, 403);
     if (connectionId && selected.connection.id !== connectionId) return c.json({ error: "Action not permitted" }, 403);
+    if (isLegacyGmailConnection(selected.connection) && await options.isLegacyGmailRetired?.(uid)) return c.json(LEGACY_GMAIL_RECONNECT, 409);
+    const transport = selectIntegrationActionTransport(options, selected.connection);
+    if (!transport) return c.json({ error: "Integration unavailable" }, 503);
     const user = await options.db.getUserById(uid);
-    if (!user?.pipedream_external_id) return c.json({ error: "Integration unavailable" }, 503);
+    const externalUserId = user && (user.pipedream_external_id ?? (isNativeGmailConnection(selected.connection) ? uid : null));
+    if (!externalUserId) return c.json({ error: "Integration unavailable" }, 503);
     let lease: Awaited<ReturnType<typeof admitGoogleCollection>>;
     try {
       // This request gate does not qualify Jev onward processing.
-      if (binding) validateJevBoundRead({ ownerId: uid, externalUserId: user.pipedream_external_id,
-        connection: selected.connection, binding, action, params, pipedream, signal: c.req.raw.signal });
+      if (binding) validateJevBoundRead({ ownerId: uid, externalUserId,
+        connection: selected.connection, binding, action, params, pipedream: transport, signal: c.req.raw.signal });
       lease = await admitGoogleCollection(options.googleCollection, c, uid, selected.connection, "/read-call");
       if (binding) {
-        const data = await executeJevBoundRead({ ownerId: uid, externalUserId: user.pipedream_external_id,
-          connection: selected.connection, binding, action, params, pipedream, signal: c.req.raw.signal, beforeSend: lease?.beforeSend });
+        const data = await executeJevBoundRead({ ownerId: uid, externalUserId,
+          connection: selected.connection, binding, action, params, pipedream: transport, signal: c.req.raw.signal, beforeSend: lease?.beforeSend });
         return await integrationActionSuccess(c, { db: options.db, connectionId: selected.connection.id, service, action, data, risk: actionDef.risk, beforeRelease: lease?.release });
       }
       const { data, summary } = await executeIntegrationAction({
-        pipedream,
-        externalUserId: user.pipedream_external_id,
+        pipedream: transport,
+        externalUserId,
         connection: selected.connection,
         def,
         actionDef,

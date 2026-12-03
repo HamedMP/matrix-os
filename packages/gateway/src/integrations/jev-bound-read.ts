@@ -23,7 +23,7 @@ export interface JevBoundReadInput {
   binding: z.infer<typeof JevReadBindingSchema>;
   action: string;
   params?: Record<string, unknown>;
-  pipedream: PipedreamConnectClient;
+  pipedream: Pick<PipedreamConnectClient, "boundedGmailGet">;
   signal: AbortSignal;
   beforeSend?: BeforeGmailSend;
 }
