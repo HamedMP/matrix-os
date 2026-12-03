@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DiagnoseInput, DiagnoseResult } from "../../packages/guardian/src/agent/diagnose.js";
+import type { GuardianToolUser } from "../../packages/guardian/src/agent/tools.js";
 import { createCaseStore } from "../../packages/guardian/src/case-store.js";
 import { handleTriage, retryUndeliveredMessages, type CaseDeps } from "../../packages/guardian/src/cases.js";
 import { createGuardianStore, type GuardianStore } from "../../packages/guardian/src/db.js";
@@ -30,6 +31,13 @@ function signal(overrides: Partial<GuardianSignal> = {}): GuardianSignal {
 function item(overrides: Partial<GuardianSignal> = {}, extra: GuardianSignal[] = []): TriageItem {
   const s = signal(overrides);
   return { key: triageKey(s), clerkUserId: s.clerkUserId, signal: s, signals: [s, ...extra] };
+}
+
+function snapshot(overrides: Partial<GuardianToolUser> = {}): GuardianToolUser {
+  return {
+    clerkUserId: "user_A1", handle: "alice", journey: { phase: "provisioning" }, phaseEnteredAt: "2026-12-03T09:00:00.000Z",
+    stalledSince: null, muted: false, messagesToday: 0, firstChatOkAt: null, ...overrides,
+  };
 }
 
 function result(overrides: Partial<DiagnoseResult> = {}): DiagnoseResult {
@@ -268,7 +276,60 @@ describe("handleTriage", () => {
     expect(logged).not.toContain("secret detail");
   });
 
+  it("never sends for an unknown or unparseable phase", async () => {
+    await handleTriage(item({ phase: "weird_phase" }), deps);
+    await handleTriage(item({ clerkUserId: "user_B2", phase: undefined }), deps);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(slackPost).toHaveBeenCalledTimes(2);
+  });
+
+  it("skips the send for a muted user but still posts the Slack case", async () => {
+    deps.lookupUser = () => snapshot({ muted: true });
+    await handleTriage(item(), deps);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(slackPost).toHaveBeenCalledTimes(1);
+    expect((await caseRow()).message_status).toBe("muted");
+  });
+
+  describe("store failures after the reservation", () => {
+    beforeEach(() => { vi.spyOn(console, "error").mockImplementation(() => {}); });
+
+    it("proceeds with empty memory when getMemory fails", async () => {
+      vi.spyOn(store, "getMemory").mockRejectedValueOnce(Object.assign(new Error("x"), { name: "DbDown" }));
+      await handleTriage(item(), deps);
+      expect(diagnose.mock.calls[0]![0].memory).toEqual({ notes: "", sessionId: null, resumeCount: 0 });
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      expect(slackPost).toHaveBeenCalledTimes(1);
+    });
+
+    it("still sends and posts when settleSpend fails", async () => {
+      vi.spyOn(store, "settleSpend").mockRejectedValueOnce(Object.assign(new Error("x"), { name: "DbDown" }));
+      await handleTriage(item(), deps);
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      expect(slackPost).toHaveBeenCalledTimes(1);
+      expect(await store.getMemory("user_A1")).toMatchObject({ notes: "boot timeout seen" });
+    });
+
+    it("still sends and posts when saveMemory fails", async () => {
+      vi.spyOn(store, "saveMemory").mockRejectedValueOnce(Object.assign(new Error("x"), { name: "DbDown" }));
+      await handleTriage(item(), deps);
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      expect(slackPost).toHaveBeenCalledTimes(1);
+      expect(await spend()).toBeCloseTo(0.04);
+    });
+
+    it("still posts the Slack case when the case update fails", async () => {
+      const cases = deps.cases;
+      deps.cases = { ...cases, update: vi.fn(async () => { throw Object.assign(new Error("x"), { name: "DbDown" }); }) };
+      await handleTriage(item(), deps);
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      expect(slackPost).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("sleeping or unreachable VPS", () => {
+    beforeEach(() => { deps.lookupUser = () => snapshot(); });
+
     it("records the status and retries the same message once after 10 minutes", async () => {
       sendMessage.mockResolvedValueOnce("vps_asleep");
       await handleTriage(item(), deps);
@@ -318,10 +379,41 @@ describe("handleTriage", () => {
       expect(row.retry_after).toBeNull();
     });
 
-    it("treats other platform statuses as final", async () => {
-      sendMessage.mockResolvedValueOnce("daily_limit");
+    it("treats other platform statuses, including vps_delivery_failed, as final", async () => {
+      sendMessage.mockResolvedValueOnce("vps_delivery_failed");
       await handleTriage(item(), deps);
       expect((await caseRow()).retry_after).toBeNull();
+      sendMessage.mockResolvedValueOnce("daily_limit");
+      await handleTriage(item({ clerkUserId: "user_B2" }), deps);
+      expect(await fixture.db.selectFrom("guardian_cases").select("retry_after").where("retry_after", "is not", null).execute()).toEqual([]);
+    });
+
+    async function retryAfterChange(change: () => void): Promise<void> {
+      sendMessage.mockResolvedValueOnce("vps_asleep");
+      await handleTriage(item(), deps);
+      change();
+      now = new Date(NOW.getTime() + 11 * 60_000);
+      await retryUndeliveredMessages(deps);
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      const row = await caseRow();
+      expect(row.message_status).toBe("retry_abandoned");
+      expect(row.retry_after).toBeNull();
+    }
+
+    it("abandons the retry when the surface's autosend flag is off at retry time", async () => {
+      await retryAfterChange(() => { deps.config = { ...deps.config, autosendPreVps: false }; });
+    });
+
+    it("abandons the retry when the user is now muted", async () => {
+      await retryAfterChange(() => { deps.lookupUser = () => snapshot({ muted: true }); });
+    });
+
+    it("abandons the retry when the user moved to another surface", async () => {
+      await retryAfterChange(() => { deps.lookupUser = () => snapshot({ journey: { phase: "ready" } }); });
+    });
+
+    it("abandons the retry when the phase is unknown", async () => {
+      await retryAfterChange(() => { deps.lookupUser = () => undefined; });
     });
   });
 });

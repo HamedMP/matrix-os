@@ -20,7 +20,7 @@ const RETRY_GIVE_UP_MS = 24 * 3_600_000;
 const RETRY_BATCH = 20;
 /** Phases where the user has a Matrix computer; every other known phase is pre-VPS. */
 const VPS_PHASES = new Set(["ready", "first_run"]);
-/** The platform burned no daily slot for these; one later retry is allowed. */
+/** Answered before the platform reserved a slot; one later retry is allowed. `vps_delivery_failed` (slot spent) is final. */
 const RETRYABLE = new Set(["vps_unreachable", "vps_asleep"]);
 const UNAVAILABLE = "unavailable";
 
@@ -73,10 +73,26 @@ function resolveUser(item: TriageItem, signals: readonly GuardianSignal[], deps:
   };
 }
 
-/** Whether the auto-send flag for the user's surface is on; an unknown phase never sends. */
-function autosendEnabled(phase: string, config: CaseDeps["config"]): boolean {
-  if (!GuardianJourneyPhaseSchema.safeParse(phase).success) return false;
-  return VPS_PHASES.has(phase) ? config.autosendVps : config.autosendPreVps;
+export type Surface = "vps" | "pre_vps";
+
+/** The user's surface for a phase; null for an unknown or unparseable phase, which never sends. */
+function surfaceOf(phase: string): Surface | null {
+  if (!GuardianJourneyPhaseSchema.safeParse(phase).success) return null;
+  return VPS_PHASES.has(phase) ? "vps" : "pre_vps";
+}
+
+function autosendOn(surface: Surface, config: CaseDeps["config"]): boolean {
+  return surface === "vps" ? config.autosendVps : config.autosendPreVps;
+}
+
+/** Runs a best-effort store step; a failure is logged by name and does not stop the case. */
+async function attempt<T>(label: string, step: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await step();
+  } catch (err: unknown) {
+    console.error(`[guardian] ${label} failed:`, errorName(err));
+    return undefined;
+  }
 }
 
 async function recordFleet(deps: CaseDeps, signal: GuardianSignal, now: Date): Promise<FleetResult> {
@@ -100,7 +116,7 @@ async function postSlack(slack: SlackPoster, text: string, threadTs?: string): P
 async function postCase(deps: CaseDeps, row: GuardianCase, report: CaseReport, suppressed: boolean): Promise<void> {
   if (suppressed) return;
   const ts = await postSlack(deps.slack, formatCaseReport(report));
-  if (ts !== null) await deps.cases.update(row.id, { slack_ts: ts });
+  if (ts !== null) await attempt("case slack_ts update", () => deps.cases.update(row.id, { slack_ts: ts }));
 }
 
 interface SendOutcome {
@@ -162,36 +178,42 @@ async function handleCase(item: TriageItem, deps: CaseDeps): Promise<void> {
   const day = now.toISOString().slice(0, 10);
 
   if (!await deps.store.reserveSpend(day, reserved, deps.config.dailyBudgetUsd)) {
-    await deps.cases.update(row.id, { message_status: "budget_exhausted" });
+    await attempt("case update", () => deps.cases.update(row.id, { message_status: "budget_exhausted" }));
     await postCase(deps, row, {
       ...baseReport, diagnosis: "diagnosis unavailable (budget)", confidence: null, sentText: null, messageStatus: "budget_exhausted",
     }, fleet.suppressed);
     return;
   }
 
-  const memory = await deps.store.getMemory(item.clerkUserId);
+  // From here on a diagnosis result always reaches the send decision and
+  // Slack: R18 blocks any later attempt at this case, so a store blip must not
+  // abort it. Store steps are logged and skipped instead.
+  const memory = await attempt("memory read", () => deps.store.getMemory(item.clerkUserId))
+    ?? { notes: "", sessionId: null, resumeCount: 0 };
   const result = await deps.diagnose({ user, signals, memory, knownClass }, { maxRunUsd: deps.config.maxRunUsd });
   const unavailable = result.diagnosis === UNAVAILABLE;
-  // A timed-out run reports no cost though it may have spent: keep the whole reservation.
-  if (!(unavailable && result.costUsd === 0)) await deps.store.settleSpend(day, result.costUsd - reserved);
-  await deps.store.saveMemory(item.clerkUserId, result.memoryUpdate, result.sessionId, result.resumeCount);
 
   const text = result.userMessage;
-  const shouldSend = !unavailable
+  const surface = surfaceOf(phase);
+  const eligible = !unavailable
     && text !== null
     && result.confidence >= SEND_CONFIDENCE_THRESHOLD
     && hasServerSignal(signals)
-    && autosendEnabled(phase, deps.config);
+    && surface !== null
+    && autosendOn(surface, deps.config);
+  // The platform also enforces mute; skipping here keeps a muted user's daily slot untouched.
+  const shouldSend = eligible && !user.muted;
   const outcome: SendOutcome = shouldSend
     ? await send(deps, row, text, now)
-    : { status: unavailable ? "diagnosis_unavailable" : "not_sent" };
-  await deps.cases.update(row.id, {
+    : { status: unavailable ? "diagnosis_unavailable" : eligible ? "muted" : "not_sent" };
+  await attempt("case update", () => deps.cases.update(row.id, {
     diagnosis: result.diagnosis,
     confidence: result.confidence,
     message_status: outcome.status,
     user_message: shouldSend ? text : null,
+    surface: shouldSend ? surface : null,
     ...outcome.retry,
-  });
+  }));
   await postCase(deps, row, {
     ...baseReport,
     diagnosis: unavailable ? "diagnosis unavailable" : result.diagnosis,
@@ -199,10 +221,33 @@ async function handleCase(item: TriageItem, deps: CaseDeps): Promise<void> {
     sentText: shouldSend ? text : null,
     messageStatus: outcome.status,
   }, fleet.suppressed);
+
+  // A timed-out run reports no cost though it may have spent: keep the whole reservation.
+  if (!(unavailable && result.costUsd === 0)) {
+    await attempt("spend settlement", () => deps.store.settleSpend(day, result.costUsd - reserved));
+  }
+  await attempt("memory save", () => deps.store.saveMemory(item.clerkUserId, result.memoryUpdate, result.sessionId, result.resumeCount));
 }
 
-/** One sweep of due message retries; each case is retried at most once. Never throws. */
-export async function retryUndeliveredMessages(deps: Pick<CaseDeps, "cases" | "platform" | "slack" | "now">): Promise<void> {
+/** Why a due retry must not be sent now, or null when every send gate still holds. */
+function retryBlocked(row: GuardianCase, deps: Pick<CaseDeps, "config" | "lookupUser">): string | null {
+  const snapshot = deps.lookupUser?.(row.clerk_user_id);
+  if (!snapshot) return "phase_unknown";
+  if (snapshot.muted) return "muted";
+  const surface = surfaceOf(snapshot.journey.phase);
+  if (surface === null || surface !== row.surface) return "surface_changed";
+  if (!autosendOn(surface, deps.config)) return "autosend_off";
+  return null;
+}
+
+/**
+ * One sweep of due message retries; each case is retried at most once. The
+ * send gates are checked again against the current snapshot and flags (the
+ * original case already met R17). Never throws.
+ */
+export async function retryUndeliveredMessages(
+  deps: Pick<CaseDeps, "cases" | "platform" | "slack" | "config" | "lookupUser" | "now">,
+): Promise<void> {
   const now = deps.now?.() ?? new Date();
   let due: GuardianCase[];
   try {
@@ -214,7 +259,13 @@ export async function retryUndeliveredMessages(deps: Pick<CaseDeps, "cases" | "p
   }
   for (const row of due) {
     try {
-      if (row.user_message === null) continue;
+      const blocked = row.user_message === null ? "no_message" : retryBlocked(row, deps);
+      if (blocked !== null || row.user_message === null) {
+        console.warn("[guardian] message retry abandoned:", blocked);
+        await deps.cases.update(row.id, { message_status: "retry_abandoned" });
+        if (row.slack_ts) await postSlack(deps.slack, `Retry of the user message abandoned: ${blocked}`, row.slack_ts);
+        continue;
+      }
       let status: string;
       try {
         status = await deps.platform.sendMessage({ clerkUserId: row.clerk_user_id, incidentId: row.id, text: row.user_message });

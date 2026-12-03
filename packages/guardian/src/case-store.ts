@@ -10,6 +10,7 @@ export interface CasePatch {
   message_status?: string;
   slack_ts?: string | null;
   user_message?: string | null;
+  surface?: "vps" | "pre_vps" | null;
   retry_after?: Date | null;
   give_up_at?: Date | null;
 }

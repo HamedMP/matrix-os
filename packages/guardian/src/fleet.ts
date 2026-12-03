@@ -7,14 +7,16 @@ import type { GuardianDatabase } from "./db.js";
 
 // Fleet patterns: distinct users per error class per UTC hour. The third
 // distinct user in a window posts one fleet alert; per-user Slack cases for
-// that class stay paused until the alert is acknowledged. User messages are
-// never paused here.
+// that class stay paused until the alert is acknowledged, or for 24 h at most.
+// User messages are never paused here.
 
 export const FLEET_ALERT_THRESHOLD = 3;
 /** Distinct users tracked per window; past it the count stops growing (it is long past the threshold). */
 const MAX_USERS_PER_WINDOW = 1000;
 const USER_RETENTION_MS = 2 * 24 * 3_600_000;
 const ACK_BODY_LIMIT = 1024;
+/** An unacknowledged alert stops suppressing per-user cases after this long. */
+const SUPPRESSION_MS = 24 * 3_600_000;
 /** Same alphabet as sanitizeErrorClass. */
 export const FleetErrorClassSchema = z.string().regex(/^[a-z0-9][a-z0-9_.:-]{0,79}$/);
 
@@ -72,25 +74,28 @@ export function createFleetTracker(db: Kysely<GuardianDatabase>): FleetTracker {
             .executeTakeFirst();
           distinctUsers = row?.count ?? 0;
         }
-        // An alert still open for the class (any window) already covers this signal.
-        const open = await trx.selectFrom("guardian_fleet_alerts").select("error_class")
+        // An unacknowledged alert for the class (any window) from the last 24 h
+        // already covers this signal. Older alerts no longer suppress (R25).
+        const open = await trx.selectFrom("guardian_fleet_alerts")
+          .select(eb => eb.fn.max("alerted_at").as("alerted_at"))
           .where("error_class", "=", errorClass)
-          .where("alerted_at", "is not", null)
+          .where("alerted_at", ">", new Date(now.getTime() - SUPPRESSION_MS))
           .where("acked_at", "is", null)
           .executeTakeFirst();
+        const coveredAt = open?.alerted_at ?? null;
         // A window past the threshold is marked alerted exactly once (the row
-        // lock serializes racing callers). When an open alert already covers
-        // the class the window is marked silently, so acknowledging that alert
-        // does not trigger a second alert for the same window.
+        // lock serializes racing callers). A window covered by an open alert is
+        // marked silently with that alert's time, so acknowledging it does not
+        // re-alert the window, and the silent mark expires with the alert.
         const claimed = await trx.updateTable("guardian_fleet_alerts")
-          .set({ alerted_at: now })
+          .set({ alerted_at: coveredAt ?? now })
           .where("error_class", "=", errorClass)
           .where("window_start", "=", window)
           .where("count", ">=", FLEET_ALERT_THRESHOLD)
           .where("alerted_at", "is", null)
           .returning("error_class")
           .execute();
-        const suppressed = open !== undefined;
+        const suppressed = coveredAt !== null;
         return { alert: claimed.length === 1 && !suppressed, suppressed, distinctUsers };
       });
     },
