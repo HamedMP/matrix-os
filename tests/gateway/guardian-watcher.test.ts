@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtemp, readFile, rename, rm, stat, truncate, appendFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, truncate, appendFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -16,6 +16,7 @@ import { createJsonlTailer } from "../../packages/gateway/src/guardian/watcher/f
 import { createGuardianReporter } from "../../packages/gateway/src/guardian/watcher/reporter.js";
 import {
   WINDOW_CAP_MS,
+  cleanStaleWindowTemps,
   createWindowController,
   readWindowFile,
   writeWindowFile,
@@ -130,6 +131,27 @@ describe("jsonl tailing", () => {
     expect(lines).not.toContain("ignored");
   });
 
+  it("skips to the end when the unread backlog exceeds 1 MiB, warning once without content", async () => {
+    const file = join(dir, "2026-12-04.jsonl");
+    await writeFile(file, "");
+    const lines: string[] = [];
+    const log = vi.fn();
+    const tailer = createJsonlTailer({ dir, onLine: (line) => lines.push(line.message), now: () => T0, log });
+    await tailer.poll();
+    const secretLine = `${JSON.stringify({ secret: "x".repeat(200) })}\n`;
+    await appendFile(file, secretLine.repeat(Math.ceil((1024 * 1024 + 1) / secretLine.length)));
+    await tailer.poll();
+    expect(lines).toEqual([]);
+    await appendFile(file, secretLine.repeat(Math.ceil((1024 * 1024 + 1) / secretLine.length)));
+    await tailer.poll();
+    expect(lines).toEqual([]);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(String(log.mock.calls[0]![0])).not.toContain("secret");
+    await appendFile(file, '{"after":1}\n');
+    await tailer.poll();
+    expect(lines).toEqual(['{"after":1}']);
+  });
+
   it("tolerates a missing log directory", async () => {
     const tailer = createJsonlTailer({ dir: join(dir, "missing"), onLine: () => {}, now: () => T0, log: () => {} });
     await expect(tailer.poll()).resolves.toBeUndefined();
@@ -214,6 +236,37 @@ describe("guardian window", () => {
     await expect(readWindowFile(join(dir, "missing.json"))).resolves.toBeNull();
     await writeFile(file, "garbage");
     await expect(readWindowFile(file)).resolves.toBeNull();
+  });
+
+  it("refuses to write window.json through a symlinked file or directory", async () => {
+    const target = join(dir, "target.json");
+    await writeFile(target, "owner data");
+    const file = join(dir, "window.json");
+    await symlink(target, file);
+    await expect(writeWindowFile(file, "2026-12-18T00:00:00.000Z")).rejects.toThrow();
+    expect(await readFile(target, "utf8")).toBe("owner data");
+    await expect(readWindowFile(file)).resolves.toBeNull();
+
+    const realDir = join(dir, "elsewhere");
+    await mkdir(realDir);
+    const linkedDir = join(dir, "guardian");
+    await symlink(realDir, linkedDir);
+    await expect(writeWindowFile(join(linkedDir, "window.json"), "2026-12-18T00:00:00.000Z")).rejects.toThrow();
+    expect(await readdir(realDir)).toEqual([]);
+  });
+
+  it("removes only its own stale temp files, without following symlinks", async () => {
+    const outside = join(dir, "outside.txt");
+    await writeFile(outside, "keep");
+    const guardian = join(dir, "guardian");
+    await mkdir(guardian);
+    await writeFile(join(guardian, "window.json.123.tmp"), "stale");
+    await symlink(outside, join(guardian, "window.json.456.tmp"));
+    await writeFile(join(guardian, "window.json"), '{"endsAt":"2026-12-18T00:00:00.000Z"}');
+    await writeFile(join(guardian, "notes.tmp"), "other");
+    await cleanStaleWindowTemps(guardian);
+    expect((await readdir(guardian)).sort()).toEqual(["notes.tmp", "window.json"]);
+    expect(await readFile(outside, "utf8")).toBe("keep");
   });
 
   function controller(now: number) {

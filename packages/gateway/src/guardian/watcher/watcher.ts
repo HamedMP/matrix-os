@@ -4,7 +4,7 @@ import { createJsonlTailer } from "./file-tail.js";
 import { startJournalFollower, type JournalFollowerOptions, type WatcherLine } from "./journal.js";
 import { createGuardianReporter } from "./reporter.js";
 import { createRuleState, evaluateLine } from "./rules.js";
-import { createWindowController, readWindowFile, writeWindowFile } from "./window.js";
+import { cleanStaleWindowTemps, createWindowController, readWindowFile, writeWindowFile } from "./window.js";
 
 /**
  * Composition of the VPS guardian watcher: window lookup, journald and jsonl
@@ -84,6 +84,12 @@ export async function runWatcher(deps: WatcherDeps): Promise<{ stop(): void } | 
     exit: finish,
     log: deps.log,
   });
+
+  try {
+    await cleanStaleWindowTemps(join(config.home, "system", "guardian"));
+  } catch (err: unknown) {
+    deps.log(`guardian directory unusable: ${err instanceof Error ? err.name : "UnknownError"}`);
+  }
 
   let known: number | null = null;
   try {

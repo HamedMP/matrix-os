@@ -51,7 +51,7 @@ interface Entry {
   action: string;
 }
 
-/** Fixed-size ring of classified lines; holds signals, never text. */
+/** Fixed-size ring of the last signal-bearing lines; holds signals, never text. */
 class LineRing {
   private readonly entries: Entry[] = [];
   private next = 0;
@@ -148,9 +148,10 @@ export function evaluateLine(
   const service = normalizeUnit(line.unit);
   if (!service || !Number.isFinite(line.at)) return null;
   const signals = classifyLine(line.message);
+  // Only signal lines enter the ring, so a chatty unit cannot evict the signals a rule counts.
+  if (signals.kinds === 0) return null;
   const ring = state.rings[service];
   ring.push({ at: line.at, kinds: signals.kinds, action: signals.action });
-  if (signals.kinds === 0) return null;
 
   for (const rule of RULES) {
     if ((signals.kinds & rule.signal) === 0) continue;

@@ -45,6 +45,21 @@ describe("guardian rules: thresholds", () => {
     expect(evaluateLine(state, { unit: "matrix-shell.service", message: "matrix-shell.service: Main process exited, code=killed", at: T0 + 2 * SEC })).toBeNull();
   });
 
+  it("crash_loop still fires when 1,000 non-signal lines separate each crash cycle", () => {
+    const state = createRuleState(identity);
+    let at = T0;
+    let summary = null;
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      for (let i = 0; i < 1_000; i += 1) {
+        expect(evaluateLine(state, { unit: "matrix-gateway", message: `[gateway] booting step ${i}`, at: (at += 50) })).toBeNull();
+      }
+      summary = evaluateLine(state, { unit: "matrix-gateway", message: EXIT, at: (at += 50) });
+    }
+    expect(at - T0).toBeLessThanOrEqual(5 * MIN);
+    expect(summary).toMatchObject({ ruleId: "crash_loop", count: 3 });
+    expect(Math.max(...unitBufferSizes(state))).toBe(3);
+  });
+
   it("http_5xx_burst fires on the 10th 5xx inside 1 minute, not the 9th", () => {
     const state = createRuleState(identity);
     const nine = Array.from({ length: 9 }, (_, i) => ({ message: HTTP_500, at: T0 + i * SEC }));

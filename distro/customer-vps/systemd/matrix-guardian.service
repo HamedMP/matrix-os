@@ -5,6 +5,9 @@ Wants=network-online.target
 ConditionPathExists=/opt/matrix/bin/matrix-guardian
 ConditionPathExists=/opt/matrix/app/packages/gateway/dist/guardian/watcher/main.js
 ConditionPathIsDirectory=/home/matrix/home/system
+# Stop restarting after a persistent startup failure.
+StartLimitIntervalSec=600
+StartLimitBurst=5
 
 [Service]
 User=matrix
@@ -14,8 +17,9 @@ EnvironmentFile=/opt/matrix/env/host.env
 Environment=MATRIX_HOME=/home/matrix/home
 # Reads journald for the watched units without root.
 SupplementaryGroups=systemd-journal
-# window.json is the only file the watcher writes; create its directory first.
-ExecStartPre=+/usr/bin/install -d -o matrix -g matrix -m 0750 /home/matrix/home/system/guardian
+# window.json is the only file the watcher writes. Its directory is created as
+# matrix, never as root, so a planted symlink cannot redirect a root chown/chmod.
+ExecStartPre=+/usr/bin/setpriv --reuid=matrix --regid=matrix --init-groups /usr/bin/install -d -m 0750 /home/matrix/home/system/guardian
 ExecStart=/opt/matrix/bin/matrix-guardian
 # Exit 0 means the onboarding window is over; it is not restarted.
 Restart=on-failure
@@ -25,7 +29,7 @@ MemoryMax=96M
 CPUQuota=5%
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/home/matrix/home/system/guardian
+ReadWritePaths=-/home/matrix/home/system/guardian
 PrivateTmp=yes
 
 [Install]
