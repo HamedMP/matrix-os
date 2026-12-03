@@ -119,9 +119,11 @@ import {
 import {
   probeCustomerVpsRelease,
   probeCustomerVpsRuntime,
+  createFleetRuntimeProbe,
   releaseVersionFromProbe,
 } from './runtime-probes.js';
 import { createPlatformMetricsRoutes } from './platform-metrics-routes.js';
+import { createPreviewTerminalRunRelay } from './customer-vps-preview-relay.js';
 import { createAtsRoutes } from './ats-routes.js';
 import { ATS_OPEN_ROLE_SLUGS } from './ats-roles.js';
 import type { AtsDB } from './ats-db.js';
@@ -806,9 +808,10 @@ export function createApp(deps: {
     });
   });
   if (deps.customerVpsService) {
-    async function probeMachineRuntime(machine: { machineId: string; handle: string; publicIPv4: string | null }) {
-      return probeCustomerVpsRuntime(machine, platformSecret, customerVpsProxyDispatcher);
-    }
+    // VPS runtimes on their public IPv4; metal previews through the ingress (spec 2712).
+    const probeMachineRuntime = createFleetRuntimeProbe({
+      db, platformSecret, substrates, dispatcher: customerVpsProxyDispatcher,
+    });
 
     async function probeMachineHealth(machine: { machineId: string; handle: string; publicIPv4: string | null }): Promise<boolean> {
       if (!machine.publicIPv4) return false;
@@ -835,6 +838,7 @@ export function createApp(deps: {
       goldenSnapshotOperatorSecret,
       probeMachineHealth,
       probeMachineRuntime,
+      relayPreviewTerminalRun: createPreviewTerminalRunRelay({ db, platformSecret, substrates }),
       recordRuntimeMetrics: platformMetricsRoutes.recordRuntimeMetrics,
       captureEvent: captureFunnelEvent,
       assertPrimaryStorageReady: deps.assertPrimaryStorageReady,

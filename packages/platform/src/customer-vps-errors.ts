@@ -19,6 +19,10 @@ export type CustomerVpsFailureCode =
   | 'support_required'
   /** Journey only: the free plan has no room for another computer. */
   | 'free_capacity_full'
+  /** Spec 2712: no metal host has room for a preview (the workflow falls back to Hetzner). */
+  | 'metal_capacity'
+  /** Spec 2712: metal is not configured or not reachable for a preview. */
+  | 'metal_unavailable'
   | 'unknown';
 
 export class CustomerVpsError extends Error {

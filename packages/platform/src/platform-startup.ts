@@ -1075,6 +1075,8 @@ async function startPlatformServerWithCleanup(
         speechPlatformOrigin: new URL(customerVpsConfig.platformRegisterUrl).origin,
         relayOrigin: customerVpsConfig.fundedAiRelayUrl,
         fetchDispatcher: customerVpsProxyDispatcher,
+        // Metal previews have no public IPv4; reach them through the host ingress (spec 2712).
+        substrates: substrateRegistry,
       });
     }
     customerVpsDependencies = createCustomerVpsStartupDependencies({
@@ -1321,6 +1323,8 @@ async function startPlatformServerWithCleanup(
       : undefined,
   });
   registerCustomMcpStartupCleanup(async () => { await metalRuntime?.shutdown(); });
+  // `preview-vps` previews on metal (spec 2712); without metal they answer metal_unavailable.
+  customerVpsService?.setMetalPreviewProvisioner?.(metalRuntime?.provisioner);
   // ENG-520 launch guard: expire free owners' open paid Checkout sessions; cancel and refund late subscriptions.
   const freeOwnerBilling = createFreeOwnerBillingRuntime({ db, env: appEnv, backgroundWorkersEnabled });
   registerCustomMcpStartupCleanup(freeOwnerBilling.stop);
