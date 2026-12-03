@@ -37,6 +37,21 @@ function fixture() {
   return { broker, calls, fetch };
 }
 
+function chatTerminalApp(broker: ReturnType<typeof createManagedTerminalBroker>, workspaceId: string, signal: AbortSignal, actorId: () => string = () => ownerId) {
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    c.set(MATRIX_MCP_RUN_CONTEXT_KEY as never, {
+      actorId: actorId(), runId: "run_a", scope: "chat_herdr", herdr: {
+        chatId: "chat_a", worktreeId: "wt_a", executionRoot: "/source/checkout",
+        ref: { workspaceId, tabId }, revision, authority, signal,
+      },
+    } as never);
+    await next();
+  });
+  app.route("/", createHerdrChatTerminalRoute(null, { lastInputAt: () => undefined } as never, null, broker));
+  return app;
+}
+
 describe("managed terminal control source", () => {
   it("lists target terminals for the exact runtime owner, without opening a run", async () => {
     const { broker, calls } = fixture();
@@ -56,17 +71,7 @@ describe("managed terminal control source", () => {
     const [peer] = (await broker.computers()).computers;
     const stopped = new AbortController();
     let actorId = ownerId;
-    const app = new Hono();
-    app.use("*", async (c, next) => {
-      c.set(MATRIX_MCP_RUN_CONTEXT_KEY as never, {
-        actorId, runId: "run_a", scope: "chat_herdr", herdr: {
-          chatId: "chat_a", worktreeId: "wt_a", executionRoot: "/source/checkout",
-          ref: { workspaceId: peer!.workspaceId, tabId }, revision, authority, signal: stopped.signal,
-        },
-      } as never);
-      await next();
-    });
-    app.route("/", createHerdrChatTerminalRoute(null, { lastInputAt: () => undefined } as never, null, broker));
+    const app = chatTerminalApp(broker, peer!.workspaceId, stopped.signal, () => actorId);
     const read = () => app.request("/", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ action: "read", lines: 30 }),
@@ -84,5 +89,47 @@ describe("managed terminal control source", () => {
     stopped.abort();
     expect((await read()).status).toBe(403);
     expect(calls.filter(call => (call as { kind: string }).kind === "action")).toHaveLength(1);
+  });
+
+  it("does not dispatch input when the tool request is canceled during computer lookup", async () => {
+    const { broker, calls, fetch } = fixture();
+    const [peer] = (await broker.computers()).computers;
+    const app = chatTerminalApp(broker, peer!.workspaceId, new AbortController().signal);
+    const lookupStarted = Promise.withResolvers<void>();
+    const lookupResponse = Promise.withResolvers<Response>();
+    fetch.mockImplementationOnce(() => {
+      lookupStarted.resolve();
+      return lookupResponse.promise;
+    });
+
+    const request = new AbortController();
+    const turn = app.request("/", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "send", text: "cancelled input" }),
+      signal: request.signal,
+    });
+    await lookupStarted.promise;
+    request.abort();
+    lookupResponse.resolve(Response.json({
+      computers: [{ machineId: peer!.machineId, name: peer!.name, runtimeSlot: peer!.runtimeSlot }],
+      partial: false,
+    }));
+
+    expect((await turn).status).toBe(409);
+    expect(calls.filter(call => (call as { kind: string }).kind === "action")).toEqual([]);
+  });
+
+  it("shares one operation deadline between peer lookup and terminal input", async () => {
+    const { broker, fetch } = fixture();
+    const [peer] = (await broker.computers()).computers;
+    const app = chatTerminalApp(broker, peer!.workspaceId, new AbortController().signal);
+    const result = await app.request("/", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "send", text: "scoped input" }),
+    });
+    expect(result.status).toBe(200);
+    const [, lookup, dispatch] = fetch.mock.calls;
+    expect(lookup?.[1]?.signal).toBeDefined();
+    expect(dispatch?.[1]?.signal).toBe(lookup?.[1]?.signal);
   });
 });

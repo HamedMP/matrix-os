@@ -49,8 +49,9 @@ export function createHerdrChatTerminalRoute(
       const action = parsed.data;
       if (isManagedTerminalRef(target.ref)) {
         if (!managed || managed.ownerId !== run.actorId) return c.json({ error: "forbidden" }, 403);
-        const result = await managed.run(target, run.runId, action, target.signal);
-        if (target.signal.aborted) return c.json({ error: "forbidden" }, 403);
+        const signal = AbortSignal.any([target.signal, c.req.raw.signal]);
+        const result = await managed.run(target, run.runId, action, signal);
+        signal.throwIfAborted();
         return c.json({ runId: run.runId, ref: target.ref, result });
       }
       let binding = bindings.get(target.signal);
@@ -83,6 +84,7 @@ export function createHerdrChatTerminalRoute(
       return c.json({ runId: run.runId, ref: target.ref, result });
     } catch (error: unknown) {
       if (target?.signal.aborted || run?.herdrDiscoverySignal?.aborted) return c.json({ error: "forbidden" }, 403);
+      if (c.req.raw.signal.aborted) return c.json({ error: "terminal_unavailable" }, 409);
       if (error instanceof SyntaxError || error instanceof z.ZodError) return c.json({ error: "invalid_request" }, 400);
       if (error instanceof TerminalAgentVerbError && error.code === "blocked") return c.json({ error: "user_input_required" }, 409);
       console.warn("[chat-herdr] Terminal operation unavailable", error instanceof Error ? error.name : "unknown_error");

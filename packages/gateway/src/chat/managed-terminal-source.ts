@@ -24,13 +24,16 @@ export function createManagedTerminalBroker(options: {
   const { identity } = options;
   const url = new URL(MANAGED_TERMINAL_BROKER_PATH, options.origin);
   const fetcher = options.fetch ?? globalThis.fetch;
-  async function request(action: ManagedTerminalBrokerRequest["request"], signal?: AbortSignal) {
-    const body = JSON.stringify(ManagedTerminalBrokerRequestSchema.parse({ source: identity, request: action }));
-    signal?.throwIfAborted();
+  function requestDeadline(signal?: AbortSignal) {
     const deadline = AbortSignal.timeout(TIMEOUT_MS);
+    return signal ? AbortSignal.any([deadline, signal]) : deadline;
+  }
+  async function request(action: ManagedTerminalBrokerRequest["request"], signal: AbortSignal) {
+    signal.throwIfAborted();
+    const body = JSON.stringify(ManagedTerminalBrokerRequestSchema.parse({ source: identity, request: action }));
     const response = await fetcher(url, {
       method: "POST", body, headers: createManagedTerminalHeaders(options.token, "source", body),
-      signal: signal ? AbortSignal.any([deadline, signal]) : deadline, redirect: "error",
+      signal, redirect: "error",
     });
     if (!response.ok) {
       if (response.status === 409) {
@@ -44,10 +47,10 @@ export function createManagedTerminalBroker(options: {
       throw new Error("Managed terminal unavailable");
     }
     const result = await readManagedTerminalResponse(response, MAX_MANAGED_TERMINAL_RESPONSE_BYTES);
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     return result;
   }
-  async function computers(signal?: AbortSignal) {
+  async function computers(signal: AbortSignal) {
     const list = ManagedTerminalComputerListSchema.parse(await request({ kind: "computers" }, signal));
     const workspaces = new Set<string>();
     const rows = list.computers.filter(row => row.machineId !== identity.machineId).map(row => {
@@ -61,21 +64,22 @@ export function createManagedTerminalBroker(options: {
   return {
     ownerId: identity.ownerId,
     runtimeSlot: identity.runtimeSlot,
-    computers,
+    computers: (signal?: AbortSignal) => computers(requestDeadline(signal)),
     async terminals(targetMachineId: string, signal?: AbortSignal) {
-      const list = HerdrSessionListSchema.parse(await request({ kind: "terminals", targetMachineId }, signal));
+      const list = HerdrSessionListSchema.parse(await request({ kind: "terminals", targetMachineId }, requestDeadline(signal)));
       return { ...list, sessions: list.sessions.filter(row => row.revision && !row.machine) };
     },
     async run(target: HerdrChatTarget, runId: string, action: ManagedTerminalAction, signal: AbortSignal) {
       if (!target.authority) throw new Error("Managed terminal selection unavailable");
-      const { computers: rows } = await computers(signal);
+      const operationSignal = requestDeadline(signal);
+      const { computers: rows } = await computers(operationSignal);
       const peer = rows.find(row => row.workspaceId === target.ref.workspaceId);
       if (!peer) throw new Error("Managed terminal unavailable");
       const { result } = ManagedTerminalActionResponseSchema.parse(await request({
         kind: "action", targetMachineId: peer.machineId, chatId: target.chatId, runId,
         worktreeId: target.worktreeId, ref: { workspaceId: HERDR_TERMINAL_WORKSPACE_ID, tabId: target.ref.tabId },
         revision: target.revision, action, authority: target.authority,
-      }, signal));
+      }, operationSignal));
       return action.action === "list" ? { terminals: [target.ref] } : result;
     },
   };
