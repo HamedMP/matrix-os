@@ -14,7 +14,8 @@ afterEach(cleanup);
 const tokenTarget='/slack/link?token='+'a'.repeat(43);
 const params=(redirect_url:string|string[]|undefined)=>({searchParams:Promise.resolve({redirect_url})});
 describe('Slack return through shared account pages',()=>{
- for(const target of ['/slack/install',tokenTarget])it('retains '+target.split('?')[0]+' through sign-in/sign-up and back',async()=>{
+ it('retains the public installer through sign-in/sign-up and back',async()=>{
+  const target = '/slack/install';
   const first=render(await SignInPage(params(target)));
   const signIn=screen.getByTestId('signin');
   expect(signIn.getAttribute('data-force')).toBe(target);expect(signIn.getAttribute('data-fallback')).toBe(target);
@@ -27,6 +28,20 @@ describe('Slack return through shared account pages',()=>{
   expect(signInUrl.pathname).toBe('/sign-in');expect(signInUrl.searchParams.get('redirect_url')).toBe(target);second.unmount();
   render(await SignInPage(params(signInUrl.searchParams.get('redirect_url')!)));
   expect(screen.getByTestId('signin').getAttribute('data-force')).toBe(target);
+ });
+ it('keeps the private Slack link in sign-in without passing it to sign-up', async () => {
+  const first = render(await SignInPage(params(tokenTarget)));
+  const signIn = screen.getByTestId('signin');
+  expect(signIn.getAttribute('data-force')).toBe(tokenTarget);
+  expect(signIn.getAttribute('data-fallback')).toBe(tokenTarget);
+  expect(signIn.getAttribute('href')).toBe('/sign-up');
+  first.unmount();
+
+  render(await SignUpPage(params(tokenTarget)));
+  const signUp = screen.getByTestId('signup');
+  expect(signUp.getAttribute('data-force')).toBe('/');
+  expect(signUp.getAttribute('data-fallback')).toBe('/');
+  expect(signUp.getAttribute('href')).toBe('/sign-in');
  });
  for(const target of [undefined,['/slack/install','/slack/install'],'https://evil.test/slack/install','//evil.test/slack/install','/slack/install?extra=x',tokenTarget+'&extra=x'])it('keeps ordinary and unsafe sign-up redirects at app home: '+String(target),async()=>{
   render(await SignUpPage(params(target)));

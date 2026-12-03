@@ -1,4 +1,3 @@
-import { slackLinkReturnTarget } from "../../../../../packages/platform/src/slack/link-return";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { SignUp } from "@clerk/nextjs";
@@ -18,8 +17,10 @@ export default async function SignUpPage({ searchParams }: { searchParams: Promi
   // ClerkProvider, so there is no Matrix account to sign in to.
   if (process.env.MATRIX_SELF_HOSTED === "1") redirect("/");
   const params = await searchParams;
-  // Preserve verified Slack continuations and Clerk satellite destinations.
-  const returnTarget = slackLinkReturnTarget(params.redirect_url) ?? clerkSatelliteReturnTarget(params.redirect_url) ?? "/";
+  // New accounts may return to the public installer or an allowlisted Clerk satellite.
+  const returnTarget = params.redirect_url === "/slack/install"
+    ? params.redirect_url
+    : clerkSatelliteReturnTarget(params.redirect_url) ?? "/";
   return (
     <ShellAuthLayout
       eyebrow="Matrix OS"
