@@ -5,15 +5,16 @@ import { z } from 'zod/v4';
 import { verifyClerkWebhookSignature } from '../organizations/webhook-signature.js';
 import { getAccountDeletionPage } from './page.js';
 import { AccountDeletionConflictError } from './repository.js';
+import { AccountOwnerIdSchema as Owner } from './owner-id.js';
 import { AccountDeletionOwnershipError, type AccountDeletionService } from './types.js';
 
-const Owner = z.string().regex(/^user_[A-Za-z0-9_-]{1,150}$/);
 const Confirm = z.object({ confirm: z.literal(true) }).strict();
 const DeletedEvent = z.object({type:z.literal('user.deleted'),data:z.object({id:Owner,deleted:z.literal(true)})});
 const UpdatedEvent = z.object({type:z.literal('user.updated'),data:z.object({
   id:Owner,banned:z.boolean().optional(),locked:z.boolean().optional(),deprovisioned:z.boolean().optional(),
 })});
-const CreatedEvent = z.object({type:z.literal('user.created'),data:z.object({id:Owner})});
+const CreatedEvent = z.object({type:z.literal('user.created'),data:z.object({id:Owner,
+  created_at:z.number().int().positive().max(8.64e15).optional().catch(undefined)})});
 const SessionEvent = z.object({ type:z.enum(['session.ended','session.revoked']),
   data:z.object({id:z.string().regex(/^sess_[A-Za-z0-9_-]{1,200}$/),user_id:Owner}) });
 export interface AccountDeletionExport {
@@ -123,7 +124,9 @@ export function createAccountDeletionRoutes(options: {
     if (kind.data.type==='user.created') {
       const created=CreatedEvent.safeParse(payload);
       if (!created.success) return c.json({error:'Invalid webhook'},422);
-      try { await options.onUserCreated?.(created.data.data.id,new Date()); return c.json({received:true}); }
+      // Svix retries can arrive days late; the window starts at Clerk's signup time when it is earlier.
+      const now=Date.now(),signedUpAt=Math.min(now,created.data.data.created_at??now);
+      try { await options.onUserCreated?.(created.data.data.id,new Date(signedUpAt)); return c.json({received:true}); }
       catch(error:unknown) { console.error('[account-deletion] user.created webhook failed',
         error instanceof Error ? error.name:'UnknownError'); return c.json(unavailable(),503); }
     }

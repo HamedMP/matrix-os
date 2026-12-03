@@ -305,6 +305,24 @@ describe('platform/journey-routes', () => {
       expect((await getGuardianState(db, 'user_123'))?.firstChatOkAt).toBe('2026-06-11T11:30:00.000Z');
     });
 
+    it('stores server time for a reported time far in the future', async () => {
+      await ensureGuardianState(db, { clerkUserId: 'user_123', now: new Date('2026-06-11T10:00:00.000Z') });
+      expect((await send(routes(), { ...validBody, at: '2026-06-11T12:05:01.000Z' })).status).toBe(204);
+      expect((await getGuardianState(db, 'user_123'))?.firstChatOkAt).toBe('2026-06-11T12:00:00.000Z');
+    });
+
+    it('stores server time for a reported time before the window started', async () => {
+      await ensureGuardianState(db, { clerkUserId: 'user_123', now: new Date('2026-06-11T10:00:00.000Z') });
+      expect((await send(routes(), { ...validBody, at: '2026-06-11T09:59:59.000Z' })).status).toBe(204);
+      expect((await getGuardianState(db, 'user_123'))?.firstChatOkAt).toBe('2026-06-11T12:00:00.000Z');
+    });
+
+    it('accepts a reported time within the 5 minute skew', async () => {
+      await ensureGuardianState(db, { clerkUserId: 'user_123', now: new Date('2026-06-11T10:00:00.000Z') });
+      expect((await send(routes(), { ...validBody, at: '2026-06-11T12:04:00.000Z' })).status).toBe(204);
+      expect((await getGuardianState(db, 'user_123'))?.firstChatOkAt).toBe('2026-06-11T12:04:00.000Z');
+    });
+
     it('204 no-op for an owner the guardian does not track', async () => {
       const res = await send(routes(), validBody);
       expect(res.status).toBe(204);
@@ -325,9 +343,10 @@ describe('platform/journey-routes', () => {
       expect((await getGuardianState(db, 'user_victim'))?.firstChatOkAt).toBeNull();
     });
 
-    it('422 on an unknown milestone or a handle mismatch', async () => {
+    it('422 on an unknown milestone, a handle mismatch or a non-Clerk user id', async () => {
       expect((await send(routes(), { ...validBody, milestone: 'paid' })).status).toBe(422);
       expect((await send(routes(), { ...validBody, handle: 'someone-else' })).status).toBe(422);
+      expect((await send(routes({ resolveHandleOwner: async () => 'not-a-clerk-id' }), { ...validBody, clerkUserId: 'not-a-clerk-id' })).status).toBe(422);
     });
 
     it('413 for a body over 4 KB', async () => {
