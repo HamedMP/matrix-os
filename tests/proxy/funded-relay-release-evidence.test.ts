@@ -496,6 +496,26 @@ with tempfile.TemporaryDirectory() as temp:
   except ValueError: pass
   entries[:], service['status']['traffic'] = clean_entries, clean_traffic
  assert output.read_text() == initial
+ # After the first rollout the serving relay has both pinned Bedrock bindings.
+ entries.extend([
+   {'name': 'MATRIX_BEDROCK_AWS_ROLE_ARN', 'valueFrom': {'secretKeyRef': {
+      'name': 'matrix-bedrock-relay-aws-role-production', 'key': '4'}}},
+   {'name': 'MATRIX_FUNDED_BEDROCK_ROUTES', 'valueFrom': {'secretKeyRef': {
+      'name': 'matrix-funded-bedrock-routes-production', 'key': '6'}}},
+ ])
+ gate.production_bedrock_candidate_bindings()
+ candidate = output.read_text()[len(initial):]
+ assert 'MATRIX_FUNDED_BEDROCK_ROUTES=matrix-funded-bedrock-routes-production:7' in candidate
+ assert 'MATRIX_FUNDED_BEDROCK_ROUTES=matrix-funded-bedrock-routes-production:6' not in candidate
+ for change in ['partial-bedrock', 'unpinned-bedrock', 'wrong-bedrock-secret']:
+  clean_entries = copy.deepcopy(entries)
+  if change == 'partial-bedrock': entries.pop()
+  if change == 'unpinned-bedrock': entries[-1]['valueFrom']['secretKeyRef']['key'] = 'latest'
+  if change == 'wrong-bedrock-secret': entries[-1]['valueFrom']['secretKeyRef']['name'] = 'unreviewed-routes'
+  try: gate.production_bedrock_candidate_bindings(); raise AssertionError('unsafe Bedrock baseline accepted: ' + change)
+  except ValueError: pass
+  entries[:] = clean_entries
+ assert output.read_text() == initial + candidate
 `], { cwd: root, encoding: "utf8", timeout: 10_000, env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } });
     expect(result.status, result.stderr).toBe(0);
   });
