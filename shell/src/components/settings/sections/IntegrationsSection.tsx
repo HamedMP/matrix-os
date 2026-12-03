@@ -1,6 +1,6 @@
 "use client";
 
-import { parseIntegrationConnectResponse, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt } from "@matrix-os/contracts";
+import { GOOGLE_WORKSPACE_AUTHORIZE_PATH, parseIntegrationConnectResponse, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt, isGoogleWorkspaceAuthorizeUrl } from "@matrix-os/contracts";
 import { FIGMA_DISCONNECT_MESSAGE, FIGMA_DISCONNECT_REQUIRED, FIGMA_SERVICE_ID } from "@matrix-os/contracts/figma-integration";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { getGatewayUrl, getGatewayWs } from "@/lib/gateway";
@@ -22,6 +22,7 @@ import { CustomMcpServersPanel } from "./CustomMcpServersPanel";
 import { ShellExternalMcpApprovalsSection } from "@/components/ShellExternalMcpApprovalsPill";
 
 const GATEWAY = getGatewayUrl();
+const MATRIX_APP_ORIGIN = process.env.NEXT_PUBLIC_MATRIX_APP_URL ?? "https://app.matrix-os.com";
 
 // react-doctor-disable-next-line react-doctor/prefer-useReducer -- the available/connected lists, load/error flags, and the many independent per-action progress flags (connecting, disconnecting, checkingStatus, renaming, etc.) are distinct UI concerns, not a single cohesive state machine; a reducer would not simplify them.
 export function IntegrationsSection({ active = true, onOpenGithubDisconnectTerminal }: {
@@ -258,6 +259,12 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
       const { url, attemptId } = started;
       const consentUrl = new URL(url);
       if (consentUrl.protocol !== "https:") throw new Error("Invalid consent URL");
+      const workspace = isGoogleWorkspaceAuthorizeUrl(url, serviceId, MATRIX_APP_ORIGIN);
+      if (consentUrl.pathname === GOOGLE_WORKSPACE_AUTHORIZE_PATH && !workspace) {
+        popup.close();
+        settleConnect("Could not open sign-in. Allow popups and try again.");
+        return;
+      }
       if (!popup) throw new Error("Consent window blocked");
       popup.opener = null;
       popup.location.href = consentUrl.href;
@@ -295,14 +302,14 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
             settleConnect(undefined, list);
             return;
           }
-          const syncRes = await fetch(`${GATEWAY}${syncPath}`, {
-            method: "POST",
+          const syncRes = await fetch(`${GATEWAY}${workspace ? "/api/integrations" : syncPath}`, {
+            method: workspace ? "GET" : "POST",
             signal: AbortSignal.timeout(10_000),
           });
           if (syncRes.ok) {
             const data = await syncRes.json();
             if (!isCurrent()) return;
-            const list: ConnectedService[] = data.services ?? [];
+            const list: ConnectedService[] = workspace ? data.connections ?? data : data.services ?? [];
             const completed = hasCompletedConnectionForService(previousConnections, serviceId, list);
             if (completed) settleConnect(undefined, list);
           }
