@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 
 const root = new URL("..", import.meta.url).pathname;
 const distDir = process.env.HOST_BUNDLE_DIST_DIR || join(root, "dist/host-bundle");
@@ -39,6 +39,22 @@ function releaseMetadata() {
   };
 }
 
+// From the staged binary itself, so the record cannot drift from what ships.
+async function nginxVersions() {
+  const binary = join(stageDir, "bin/matrix-nginx");
+  try {
+    await stat(binary);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return {};
+  }
+  const { stderr } = spawnSync(binary, ["-V"], { encoding: "utf8", timeout: 10_000 });
+  const version = /^nginx version: nginx\/(\S+)$/m.exec(stderr ?? "")?.[1];
+  const openssl = /^built with OpenSSL (\S+) /m.exec(stderr ?? "")?.[1];
+  if (!version || !openssl) throw new Error("The staged nginx does not report its versions");
+  return { nginx: { version, openssl } };
+}
+
 function releasePolicy() {
   const severity = process.env.HOST_BUNDLE_SEVERITY || "normal";
   const updateType = process.env.HOST_BUNDLE_UPDATE_TYPE || (severity === "security" ? "auto" : "manual");
@@ -63,7 +79,7 @@ async function writeJson(path, value) {
 }
 
 async function writeRelease() {
-  const release = releaseMetadata();
+  const release = { ...releaseMetadata(), ...await nginxVersions() };
   await writeJson(join(stageDir, "release.json"), release);
   await writeJson(join(distDir, "release.json"), release);
 }

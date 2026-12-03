@@ -1,0 +1,12 @@
+{
+  "nginx": {
+    "version": "1.30.8",
+    "url": "https://nginx.org/download/nginx-1.30.8.tar.gz",
+    "sha256": "f867314ada32e717b949930859656c48a72dc6657aec598db58af2f98a40e1c1"
+  },
+  "openssl": {
+    "version": "3.5.10",
+    "url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz",
+    "sha256": "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
+  }
+}

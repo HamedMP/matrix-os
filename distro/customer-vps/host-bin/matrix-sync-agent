@@ -771,6 +771,11 @@ restore_update_transaction() {
   fi
 
   sudo systemctl daemon-reload || return 1
+  # Follow the restored bundle's nginx, or apt's when that bundle ships none.
+  if [ -f /usr/local/libexec/matrix-nginx-switch ]; then
+    sudo /usr/bin/timeout --kill-after=5 180 /usr/bin/python3 -I /usr/local/libexec/matrix-nginx-switch update \
+      || log "WARN: nginx was not switched to the restored bundle"
+  fi
   reload_terminal_user_manager || return 1
   while IFS=: read -r name state; do
     [ -n "$name" ] || continue
