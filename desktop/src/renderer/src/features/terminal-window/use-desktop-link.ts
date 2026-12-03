@@ -75,7 +75,8 @@ export function useDesktopLink() {
     setPairing(true);
     setFailure(null);
     try {
-      await invoke("desktop-link:pair", {});
+      const result = await invoke("desktop-link:pair", {});
+      if (!result.ok) setFailure("unavailable");
     } catch (error: unknown) {
       console.warn("[desktop-link] pairing failed", error instanceof Error ? error.name : "unknown_error");
       setFailure("unavailable");

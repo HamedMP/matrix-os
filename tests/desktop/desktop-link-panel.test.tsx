@@ -43,6 +43,20 @@ describe("Desktop link panel", () => {
     expect(window.operator.invoke).not.toHaveBeenCalledWith("desktop-link:enable", expect.anything());
   });
 
+  it("reports when main cannot open pairing and lets the owner retry", async () => {
+    replies["desktop-link:pair"] = { ok: false };
+    render(<Harness />);
+    const pairButton = screen.getByRole("button", { name: "Pair this device with your computer…" });
+    fireEvent.click(pairButton);
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Couldn't reach your computer. Try again.");
+    expect(pairButton).toHaveProperty("disabled", false);
+
+    replies["desktop-link:pair"] = { ok: true };
+    fireEvent.click(pairButton);
+    await waitFor(() => expect(pairButton).toHaveProperty("disabled", false));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("shows what main reports, turns the link off at once, and back on after Stop", async () => {
     render(<Harness />);
     emit("desktop-link:changed", { slot: "primary", computerName: "matrix-demo", state: "on" });
