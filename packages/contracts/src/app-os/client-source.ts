@@ -203,7 +203,7 @@ export const MATRIX_APP_OS_SOURCE = `function createMatrixAppOs(transport) {
         send: function(frame) {
           if (closed || ended !== null) throw appOsError("unavailable");
           var payload = jsonCopy(frame, ${MAX_APP_OS_SEND_BYTES});
-          var failed = function(error) { warn("send failed", error); finish("unavailable", closeStream); };
+          var failed = function(error) { warn("send failed", error); if (ended === null) finish("unavailable", closeStream); };
           try { Promise.resolve(stream.send(payload)).then(null, failed); } catch (error) { failed(error); }
         },
         close: function() {

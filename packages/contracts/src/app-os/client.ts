@@ -266,10 +266,10 @@ export function createMatrixAppOs(transport: AppOsTransport): MatrixAppOs {
       send(frame: unknown) {
         if (closed || ended !== null) throw new AppOsError("unavailable");
         const payload = jsonCopy(frame, MAX_APP_OS_SEND_BYTES);
-        // A host may send over asynchronous IPC. Any failure, now or later, ends the stream.
+        // A host may send over asynchronous IPC. Any failure, now or later, ends a stream that has not ended already.
         const failed = (error: unknown) => {
           console.warn("[app-os] send failed", errorKind(error));
-          finish("unavailable", closeStream);
+          if (ended === null) finish("unavailable", closeStream);
         };
         try { Promise.resolve(stream.send(payload) as unknown).catch(failed); }
         catch (error: unknown) { failed(error); }

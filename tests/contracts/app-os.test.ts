@@ -756,6 +756,30 @@ describe.each([
     warn.mockRestore();
   });
 
+  it("keeps a queued host close and the events before it when a send fails after that", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    for (const fails of ["at once", "later"]) {
+      for (const reason of ["ended", "denied", "conflict"]) {
+        const { matrix, state } = await setup();
+        const order: unknown[] = [];
+        const tab = await matrix.terminal.tab.attach(attach, {
+          onEvent: (frame) => { order.push(frame.type); }, onClose: (closed) => { order.push(closed); },
+        });
+        state.handlers!.onEvent({ type: "output", seq: 1, data: "last words" });
+        state.send.mockImplementation((() => {
+          state.handlers!.onClose(reason);
+          if (fails === "at once") throw new Error("gone");
+          return Promise.reject(new Error("gone"));
+        }) as never);
+        tab.send({ type: "input", data: "x" });
+        await caughtUp();
+        expect(order, `${fails} ${reason}`).toEqual(["output", reason]);
+        expect(state.close).not.toHaveBeenCalled();
+      }
+    }
+    warn.mockRestore();
+  });
+
   it("bounds what it holds while opening by bytes, beside one snapshot", async () => {
     const output = (bytes: number) => ({ type: "output", seq: 1, data: "\u20ac".repeat(bytes / 3) });
     const snapshot = (ansi: string) => ({ type: "snapshot", seq: 1, ansi });
