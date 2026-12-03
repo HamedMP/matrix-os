@@ -10,6 +10,7 @@ import type { IntegrationBroadcast, IntegrationRoutesOpts } from "./routes.js";
 import type { PipedreamConnectClient } from "./pipedream.js";
 import { selectIntegrationActionTransport, type IntegrationActionTransports } from "./action-transport.js";
 import { isLegacyGmailConnection, isNativeGmailConnection, LEGACY_GMAIL_RECONNECT, type LegacyGmailRetirement } from "./legacy-gmail-retirement.js";
+import { isWorkspaceAccountId } from "./google-workspace/types.js";
 
 const CallBodySchema = z.object({
   service: z.string().min(1),
@@ -18,7 +19,7 @@ const CallBodySchema = z.object({
   connectionId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/).optional(),
   params: z.record(z.string(), z.unknown()).optional(),
 });
-export interface IntegrationCallHandlerDependencies extends Pick<IntegrationRoutesOpts, "db" | "mcpPresetBroker">, IntegrationActionTransports, LegacyGmailRetirement {
+export interface IntegrationCallHandlerDependencies extends Pick<IntegrationRoutesOpts, "db" | "mcpPresetBroker" | "googleWorkspace">, IntegrationActionTransports, LegacyGmailRetirement {
   googleCollection?: GoogleCollectionAdmission;
   requireUser(c: Context): Promise<string | null>;
   getOrCreateExternalId(uid: string): Promise<string>;
@@ -192,6 +193,13 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     }
 
     if (retiredGmail && isLegacyGmailConnection(connection)) return c.json(LEGACY_GMAIL_RECONNECT, 409);
+    if (isWorkspaceAccountId(connection.pipedream_account_id)) {
+      if (!deps.googleWorkspace) return c.json({ error: "Integration service unavailable" }, 503);
+      try {
+        const { data, summary } = await deps.googleWorkspace.execute(uid, connection, { actionId: action, params, signal: c.req.raw.signal });
+        return await integrationActionSuccess(c, { db, connectionId: connection.id, service, action, data, summary, risk: actionDef.risk });
+      } catch (error: unknown) { return integrationActionFailure(c, error, service, action); }
+    }
     const transport = selectIntegrationActionTransport(deps, connection);
     if (!transport) return c.json({ error: "Integration service unavailable" }, 503);
     const externalId = isNativeGmailConnection(connection)
