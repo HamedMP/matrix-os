@@ -1,7 +1,10 @@
-import type { LaunchToken, LaunchTokenCache } from "./launch-token-cache";
-import { nativeBrowserProduct } from "../../shared/browser-products";
 import { browserProductLaunchUrl } from "./browser-product-launch";
 import { resolveLaunchUrl } from "./origin-policy";
+
+export interface LaunchToken {
+  launchUrl: string;
+  expiresAt: number;
+}
 
 export class AppLaunchError extends Error {
   constructor(readonly state: "auth-required" | "failed") {
@@ -49,32 +52,27 @@ export function fetchAppLaunchToken(request: GatewayRequest, gatewayOrigin: stri
 /**
  * Turns a session-token launch into the URL a bridged app view may load: the
  * token's launch URL must be rooted and resolve to the gateway origin. Native
- * browser products are never cached and get their surface parameter.
+ * browser products get their surface parameter. A launch URL works once, so
+ * every load fetches its own.
  */
 export async function resolveAppLaunchUrl(options: {
   gatewayOrigin: string;
   slug: string;
   appIdentity: string;
   fetchToken: () => Promise<LaunchToken>;
-  cache?: LaunchTokenCache;
 }): Promise<AppLaunchResult> {
   const { gatewayOrigin, slug, appIdentity } = options;
-  const cache = nativeBrowserProduct(appIdentity, slug) ? undefined : options.cache;
-  let token = cache?.get(slug) ?? null;
-  if (!token) {
-    try {
-      token = await options.fetchToken();
-    } catch (error: unknown) {
-      console.warn("[embed-service] app launch failed:", error instanceof Error ? error.name : "UnknownError");
-      return { ok: false, state: error instanceof AppLaunchError ? error.state : "failed" };
-    }
-    cache?.set(slug, token);
+  let token: LaunchToken;
+  try {
+    token = await options.fetchToken();
+  } catch (error: unknown) {
+    console.warn("[embed-service] app launch failed:", error instanceof Error ? error.name : "UnknownError");
+    return { ok: false, state: error instanceof AppLaunchError ? error.state : "failed" };
   }
   const initial = resolveLaunchUrl(token.launchUrl, gatewayOrigin);
   const resolved = initial ? browserProductLaunchUrl(initial, slug, appIdentity) : null;
   if (!resolved) {
     console.warn("[embed-service] app launch url failed origin check");
-    cache?.delete(slug);
     return { ok: false, state: "failed" };
   }
   return { ok: true, url: resolved };
