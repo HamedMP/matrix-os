@@ -280,3 +280,10 @@ Rules, as check 0 recorded them:
 - [ ] **Step 2:** Run it the way the existing integration file runs. Expected: PASS.
 - [ ] **Step 3:** Ask Hamed before adding a throwaway session to Herdr on the Mac again. Then check by hand in both directions: split, resize, move, swap, hide, close, last pane, new tab. Record what Herdr writes for a resize and for a tab's last pane. If either differs from task 6, fix the rule and its test first.
 - [ ] **Step 4:** Run typecheck, patterns, `bun run test` and react-doctor. Update the spec with the results, commit `test(desktop): check Herdr layout sync against a real core`, and open PR 2 on top of PR 1 with `gh stack`, with screenshots and a recording.
+
+### Task 11: Public docs
+
+**Files:** A separate PR in the private `FinnaAI/matrix-os-site` repository, under `content/docs/`. The constitution requires it for every feature.
+
+- [ ] **Step 1:** From a fresh worktree of that repository, describe on the Terminal window's page: Herdr spaces, tabs and panes from ssh machines, what syncs both ways, what stays in Herdr (creating, renaming and deleting spaces; renaming and reordering tabs), and what read-only means.
+- [ ] **Step 2:** Run that repository's checks and open a draft PR that links ENG-650. Its `main` deploys to production, so it merges only after the feature is released, and Hamed decides when.

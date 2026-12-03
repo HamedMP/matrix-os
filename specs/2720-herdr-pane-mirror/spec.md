@@ -219,6 +219,9 @@ Never test writes on a real `herdr-app` document before 1 to 6 pass.
 
 3 and 4 are one native stack sharing one ticket.
 
+**Public docs:** a separate `FinnaAI/matrix-os-site` PR under `content/docs/` (plan task 11). It merges
+after the feature is released, because that site deploys from `main`.
+
 ## Risks
 
 - **Herdr's format can change:** strict parsing plus read-only fallback.
