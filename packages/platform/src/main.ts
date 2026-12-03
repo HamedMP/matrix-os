@@ -125,7 +125,8 @@ import { createPlatformMetricsRoutes } from './platform-metrics-routes.js';
 import { createAtsRoutes } from './ats-routes.js';
 import { ATS_OPEN_ROLE_SLUGS } from './ats-roles.js';
 import type { AtsDB } from './ats-db.js';
-import { shouldVerifyCustomerVpsTls } from './customer-vps-tls.js';
+import { createCustomerVpsTlsPolicy, resolveCustomerVpsTlsMode } from './customer-vps-tls.js';
+import { createCustomerVpsTlsRoutes } from './customer-vps-tls-routes.js';
 import {
   APP_SESSION_COOKIE,
   readCookie,
@@ -197,7 +198,8 @@ const containerProxyDispatcher = new Agent({
 
 // Customer VPS origins are stable per machine, so this pool keeps warm TLS
 // connections; see customer-vps-dispatcher.ts for the stale-socket policy.
-const customerVpsProxyDispatcher = createCustomerVpsProxyDispatcher({ verifyTls: shouldVerifyCustomerVpsTls() });
+const customerVpsTls = createCustomerVpsTlsPolicy(resolveCustomerVpsTlsMode());
+const customerVpsProxyDispatcher = createCustomerVpsProxyDispatcher({ tls: customerVpsTls });
 const WS_TOKEN_EXPIRES_IN_SEC = 5 * 60;
 
 const SocialSendBodySchema = z.object({
@@ -826,6 +828,7 @@ export function createApp(deps: {
       }
     }
 
+    app.route('/vps', createCustomerVpsTlsRoutes({ db, platformSecret }));
     app.route('/vps', createCustomerVpsRoutes({
       service: deps.customerVpsService,
       activateManagedFeatures: deps.activateManagedFeatures,
@@ -1041,6 +1044,7 @@ if (process.argv[1]?.endsWith('main.ts') || process.argv[1]?.endsWith('main.js')
     codeServerPort: CODE_SERVER_PORT,
     containerProxyDispatcher,
     customerVpsProxyDispatcher,
+    customerVpsTls,
     createApp,
     checkUnsafeDefaultSecrets,
     checkCustomerVpsPrimaryStorageEnv,

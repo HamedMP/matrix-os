@@ -48,7 +48,8 @@ import {
 import { resolveContainerEndpoint } from './container-endpoint.js';
 import { describeError } from './platform-route-utils.js';
 import { isRejectingWebSocketUpgrade, rejectWebSocketUpgrade, type WebSocketUpgradeRejectionStatus } from './websocket-upgrade-rejection.js';
-import { shouldVerifyCustomerVpsTls } from './customer-vps-tls.js';
+import { createCustomerVpsPinResolver, resolveCustomerVpsTlsMode, verifyCustomerVpsPeer, type CustomerVpsTlsPolicy } from './customer-vps-tls.js';
+import { loadCustomerVpsPins } from './database/user-machine-tls.js';
 import { handleInternalGeminiLiveProxyUpgrade } from './gemini-live-proxy.js';
 import { isCollaborationWebSocketCandidate, parseRelaySocketPath } from './collaboration/relay.js';
 import type { SubstrateRegistry } from './substrates/registry.js';
@@ -69,6 +70,8 @@ export interface RegisterPlatformWebSocketUpgradeHandlerOpts {
   server: Server;
   app: PlatformWebSocketTelemetry;
   db: PlatformDB;
+  /** The policy shared with the HTTP pool; absent, one is built from the same environment and database. */
+  customerVpsTls?: CustomerVpsTlsPolicy;
   docker?: Dockerode;
   clerkAuth?: ClerkAuth;
   env: PlatformWebSocketEnv;
@@ -113,6 +116,10 @@ export function registerPlatformWebSocketUpgradeHandler(
     collaborationDirect,
     substrates,
   } = opts;
+  const customerVpsTls = opts.customerVpsTls ?? {
+    mode: resolveCustomerVpsTlsMode(),
+    resolvePins: createCustomerVpsPinResolver({ load: (address) => loadCustomerVpsPins(db, address) }),
+  };
 
   server.on('upgrade', async (req: IncomingMessage, socket, head) => {
     // Once the upstream has written its handshake response to the client, the client socket
@@ -455,17 +462,25 @@ export function registerPlatformWebSocketUpgradeHandler(
         refuse(503);
         return;
       }
+      const vpsAddress = runningMachine.publicIPv4;
       const upstreamHostHeader = isCodeDomain ? host : 'app.matrix-os.com';
       const headers = buildUpgradeHeaders(runningMachine.handle, true);
       const upstreamServerName = upstreamHostHeader.split(':')[0] ?? upstreamHostHeader;
       const upstream = createTlsConnection({
-        host: runningMachine.publicIPv4,
+        host: vpsAddress,
         port: 443,
         servername: upstreamServerName,
-        rejectUnauthorized: shouldVerifyCustomerVpsTls(),
+        rejectUnauthorized: customerVpsTls.mode === 'ca',
       }, () => {
-        if (!adoptUpstream(upstream)) return;
-        writeUpgradeRequest(upstream, upstreamHostHeader, headers);
+        const proceed = (): void => {
+          if (!adoptUpstream(upstream)) return;
+          writeUpgradeRequest(upstream, upstreamHostHeader, headers);
+        };
+        const verified = verifyCustomerVpsPeer(upstream, vpsAddress, customerVpsTls);
+        if (customerVpsTls.mode !== 'enforce') { proceed(); return; }
+        // Nothing, including the session headers, is written before the peer is verified.
+        verified.then(() => { if (!upstream.destroyed) proceed(); })
+          .catch((error: unknown) => upstream.destroy(error instanceof Error ? error : new Error('identity check failed')));
       });
       upstream.on('error', (err) => {
         upstream.destroy();
