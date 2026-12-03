@@ -8,7 +8,7 @@ import { bootstrapConnectApps } from "../../packages/platform/src/connect-apps-s
 import type { PlatformDB } from "../../packages/platform/src/db.js";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 
-it("boots Google Calendar, Jira, and Dropbox without Pipedream and closes each installed runtime before their owned database", async () => {
+it("boots Google Calendar, Jira, Dropbox, and Box without Pipedream and closes each installed runtime before their owned database", async () => {
   const { dialect } = await createTestPGlite();
   const gatewayDb = createPlatformDb({ dialect });
   await gatewayDb.migrate();
@@ -58,6 +58,10 @@ it("boots Google Calendar, Jira, and Dropbox without Pipedream and closes each i
         DROPBOX_CONNECT_OAUTH_CLIENT_SECRET: "dropbox-fixture-secret",
         DROPBOX_CONNECT_OAUTH_CALLBACK_URL: "https://app.matrix-os.com/api/integrations/dropbox/oauth/callback",
         DROPBOX_CONNECT_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 17).toString("base64url"),
+        BOX_CONNECT_OAUTH_CLIENT_ID: "box-fixture",
+        BOX_CONNECT_OAUTH_CLIENT_SECRET: "box-fixture-secret",
+        BOX_CONNECT_OAUTH_CALLBACK_URL: "https://app.matrix-os.com/api/integrations/box/oauth/callback",
+        BOX_CONNECT_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 16).toString("base64url"),
       },
       platformDatabaseUrl: "postgres://fixture/platform",
       backgroundWorkersEnabled: false,
@@ -71,7 +75,7 @@ it("boots Google Calendar, Jira, and Dropbox without Pipedream and closes each i
     const app = new Hono<{ Variables: { platformUserId: string } }>();
     app.use("*", async (c, next) => { c.set("platformUserId", owner.clerk_id); await next(); });
     app.route("/", connectors.integrationRoutes!);
-    for (const [service, family] of [["google_calendar", "google-workspace"], ["jira", "jira"], ["dropbox", "dropbox"]]) {
+    for (const [service, family] of [["google_calendar", "google-workspace"], ["jira", "jira"], ["dropbox", "dropbox"], ["box", "box"]]) {
       const response = await app.request("/connect", {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ service }),
       });

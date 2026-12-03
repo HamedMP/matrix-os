@@ -26,6 +26,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   linearPipedreamRetired: 'linear-pipedream-retired',
   discordConnectOAuth: 'discord-connect-matrix-oauth',
   discordConnectPipedreamRetired: 'discord-connect-pipedream-retired',
+  boxConnectOAuth: 'box-connect-matrix-oauth',
+  boxConnectPipedreamRetired: 'box-connect-pipedream-retired',
   dropboxConnectOAuth: 'dropbox-connect-matrix-oauth',
   dropboxConnectPipedreamRetired: 'dropbox-connect-pipedream-retired',
   jiraConnectOAuth: 'jira-connect-matrix-oauth',
