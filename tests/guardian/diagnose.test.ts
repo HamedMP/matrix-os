@@ -23,7 +23,7 @@ function input(overrides: Partial<DiagnoseInput> = {}): DiagnoseInput {
       firstChatOkAt: null,
     },
     signals: [],
-    memory: { notes: "previous notes", sessionId: "sess-1" },
+    memory: { notes: "previous notes", sessionId: "sess-1", resumeCount: 2 },
     knownClass: true,
     ...overrides,
   };
@@ -67,7 +67,7 @@ describe("diagnose", () => {
     expect(result).toEqual({
       diagnosis: "VPS boot timed out", confidence: 0.8,
       userMessage: "Your Matrix computer is taking longer than usual to start. We are looking into it.",
-      memoryUpdate: "boot timeout seen once", costUsd: 0.0123, sessionId: "sess-2",
+      memoryUpdate: "boot timeout seen once", costUsd: 0.0123, sessionId: "sess-2", resumeCount: 3,
     });
   });
 
@@ -78,9 +78,40 @@ describe("diagnose", () => {
     expect(known.calls[0]!.options.resume).toBe("sess-1");
 
     const unknown = mockQuery(success({ diagnosis: "d", confidence: 0.5, userMessage: null, memoryUpdate: "" }));
-    await diagnose(input({ knownClass: false, memory: { notes: "", sessionId: null } }), deps(unknown.queryFn));
+    await diagnose(input({ knownClass: false, memory: { notes: "", sessionId: null, resumeCount: 0 } }), deps(unknown.queryFn));
     expect(unknown.calls[0]!.options.model).toBe("claude-opus-5-5");
     expect(unknown.calls[0]!.options.resume).toBeUndefined();
+  });
+
+  it("caps each run's spend: the configured cap for opus, at most $0.10 for haiku", async () => {
+    const output = { diagnosis: "d", confidence: 0.5, userMessage: null, memoryUpdate: "" };
+    const opus = mockQuery(success(output));
+    await diagnose(input({ knownClass: false }), deps(opus.queryFn));
+    expect(opus.calls[0]!.options.maxBudgetUsd).toBe(0.5);
+    const opusCustom = mockQuery(success(output));
+    await diagnose(input({ knownClass: false }), deps(opusCustom.queryFn, { maxRunUsd: 0.3 }));
+    expect(opusCustom.calls[0]!.options.maxBudgetUsd).toBe(0.3);
+    const haiku = mockQuery(success(output));
+    await diagnose(input({ knownClass: true }), deps(haiku.queryFn, { maxRunUsd: 0.3 }));
+    expect(haiku.calls[0]!.options.maxBudgetUsd).toBe(0.1);
+    const haikuLow = mockQuery(success(output));
+    await diagnose(input({ knownClass: true }), deps(haikuLow.queryFn, { maxRunUsd: 0.05 }));
+    expect(haikuLow.calls[0]!.options.maxBudgetUsd).toBe(0.05);
+  });
+
+  it("starts a fresh session after five resumes so the replayed transcript stays bounded", async () => {
+    const output = { diagnosis: "d", confidence: 0.5, userMessage: null, memoryUpdate: "" };
+    const fourth = mockQuery(success(output));
+    const resumed = await diagnose(input({ memory: { notes: "n", sessionId: "sess-1", resumeCount: 4 } }), deps(fourth.queryFn));
+    expect(fourth.calls[0]!.options.resume).toBe("sess-1");
+    expect(resumed.resumeCount).toBe(5);
+
+    const fifth = mockQuery(success(output));
+    const fresh = await diagnose(input({ memory: { notes: "n", sessionId: "sess-1", resumeCount: 5 } }), deps(fifth.queryFn));
+    expect(fifth.calls[0]!.options.resume).toBeUndefined();
+    expect(fresh).toMatchObject({ sessionId: "sess-2", resumeCount: 0 });
+    // The notes still carry what earlier sessions learned.
+    expect(fifth.calls[0]!.prompt).toContain("n");
   });
 
   it("restricts the run to the four read-only guardian tools", async () => {
@@ -159,7 +190,7 @@ describe("diagnose", () => {
     for (const output of ["not json", JSON.stringify({ diagnosis: "d", confidence: 7, userMessage: null, memoryUpdate: "" })]) {
       const { queryFn } = mockQuery([{ type: "result", subtype: "success", is_error: false, session_id: "s", result: output, total_cost_usd: 0.02 }]);
       const result = await diagnose(input(), deps(queryFn));
-      expect(result).toEqual({ diagnosis: "unavailable", confidence: 0, userMessage: null, memoryUpdate: "previous notes", costUsd: 0.02, sessionId: null });
+      expect(result).toEqual({ diagnosis: "unavailable", confidence: 0, userMessage: null, memoryUpdate: "previous notes", costUsd: 0.02, sessionId: null, resumeCount: 0 });
     }
     expect(warn).toHaveBeenCalled();
   });
@@ -186,7 +217,7 @@ describe("diagnose", () => {
     });
     const result = await diagnose(input(), deps(queryFn, { timeoutMs: 20 }));
     expect(aborted).toBe(true);
-    expect(result).toEqual({ diagnosis: "unavailable", confidence: 0, userMessage: null, memoryUpdate: "previous notes", costUsd: 0, sessionId: null });
+    expect(result).toEqual({ diagnosis: "unavailable", confidence: 0, userMessage: null, memoryUpdate: "previous notes", costUsd: 0, sessionId: null, resumeCount: 0 });
   });
 
   it("returns unavailable when the run ends without a result", async () => {

@@ -106,8 +106,10 @@ export function createGuardianToolHandlers(user: GuardianToolUser, sources: Guar
         const body = {
           query: {
             kind: "HogQLQuery",
-            query: "SELECT timestamp, event, properties.$exception_type, properties.errorCode, properties.phase FROM events WHERE distinct_id = {distinctId} AND timestamp > now() - INTERVAL 7 DAY ORDER BY timestamp DESC LIMIT {limit}",
-            values: { distinctId: clerkUserId, limit: clampInt(limit, 1, POSTHOG_MAX_LIMIT) },
+            // The user id stays a bound placeholder; the limit is a clamped
+            // integer 1..50, inlined because LIMIT placeholders are not documented.
+            query: `SELECT timestamp, event, properties.$exception_type, properties.errorCode, properties.phase FROM events WHERE distinct_id = {distinctId} AND timestamp > now() - INTERVAL 7 DAY ORDER BY timestamp DESC LIMIT ${clampInt(limit, 1, POSTHOG_MAX_LIMIT)}`,
+            values: { distinctId: clerkUserId },
           },
         };
         const json = record(await fetchJson(`https://${config.host}/api/projects/${config.projectId}/query/`, {

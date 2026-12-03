@@ -16,6 +16,10 @@ export const KNOWN_CLASS_MODEL = "claude-haiku-5-5";
 export const UNKNOWN_CLASS_MODEL = "claude-opus-5-5";
 export const DIAGNOSIS_TIMEOUT_MS = 60_000;
 const DIAGNOSIS_MAX_CHARS = 2000;
+export const DEFAULT_MAX_RUN_USD = 0.5;
+export const KNOWN_CLASS_MAX_RUN_USD = 0.1;
+/** Resumes of one session before a fresh one starts; each resume replays the whole transcript. */
+export const MAX_SESSION_RESUMES = 5;
 const MAX_TURNS = 12;
 
 export const GUARDIAN_TOOL_NAMES = ["journey_snapshot", "posthog_events", "cloud_logs", "loki_logs"]
@@ -28,7 +32,7 @@ const DISALLOWED_TOOLS = [
 export interface DiagnoseInput {
   user: GuardianToolUser;
   signals: GuardianSignal[];
-  memory: { notes: string; sessionId: string | null };
+  memory: { notes: string; sessionId: string | null; resumeCount: number };
   knownClass: boolean;
 }
 
@@ -42,6 +46,8 @@ export interface DiagnoseResult {
   costUsd: number;
   /** Session to resume next time; null when unavailable, so a broken session is not resumed again. */
   sessionId: string | null;
+  /** Times sessionId has been resumed; 0 for a fresh or dropped session. Persist with the notes. */
+  resumeCount: number;
 }
 
 export interface DiagnoseDeps {
@@ -51,6 +57,8 @@ export interface DiagnoseDeps {
   /** Defaults to process.env.ANTHROPIC_API_KEY. */
   apiKey?: string;
   cwd?: string;
+  /** Per-run spend cap in USD (GUARDIAN_MAX_RUN_USD); haiku runs use at most $0.10. */
+  maxRunUsd?: number;
 }
 
 const DiagnosisOutputSchema = z.object({
@@ -128,9 +136,13 @@ export async function diagnose(input: DiagnoseInput, deps: DiagnoseDeps): Promis
   let costUsd = 0;
   const unavailable = (reason: string): DiagnoseResult => {
     console.warn("[guardian] diagnosis unavailable:", reason);
-    return { diagnosis: "unavailable", confidence: 0, userMessage: null, memoryUpdate: input.memory.notes, costUsd, sessionId: null };
+    return { diagnosis: "unavailable", confidence: 0, userMessage: null, memoryUpdate: input.memory.notes, costUsd, sessionId: null, resumeCount: 0 };
   };
 
+  const resume = input.memory.sessionId !== null && input.memory.resumeCount < MAX_SESSION_RESUMES
+    ? input.memory.sessionId
+    : undefined;
+  const maxRunUsd = deps.maxRunUsd ?? DEFAULT_MAX_RUN_USD;
   let response: ReturnType<QueryFn> | undefined;
   try {
     response = queryFn({
@@ -142,7 +154,8 @@ export async function diagnose(input: DiagnoseInput, deps: DiagnoseDeps): Promis
       }),
       options: {
         model: input.knownClass ? KNOWN_CLASS_MODEL : UNKNOWN_CLASS_MODEL,
-        resume: input.memory.sessionId ?? undefined,
+        resume,
+        maxBudgetUsd: input.knownClass ? Math.min(maxRunUsd, KNOWN_CLASS_MAX_RUN_USD) : maxRunUsd,
         abortController: controller,
         cwd: deps.cwd,
         env: subprocessEnv(deps.apiKey),
@@ -174,6 +187,7 @@ export async function diagnose(input: DiagnoseInput, deps: DiagnoseDeps): Promis
         memoryUpdate: truncateUtf8(output.memoryUpdate, GUARDIAN_MEMORY_NOTES_MAX_BYTES),
         costUsd,
         sessionId: typeof message.session_id === "string" ? message.session_id : null,
+        resumeCount: resume === undefined ? 0 : input.memory.resumeCount + 1,
       };
     }
     return unavailable(controller.signal.aborted ? "TimeoutError" : "NoResult");

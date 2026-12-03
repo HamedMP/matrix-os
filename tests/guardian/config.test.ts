@@ -104,6 +104,14 @@ describe("loadGuardianConfig", () => {
     expect(configErrorOf({ ...validEnv, LOKI_URL: "https://loki.example", LOKI_USER: "only-user" }).keys).toEqual(["LOKI_PASSWORD"]);
   });
 
+  it("defaults the per-run diagnosis cap to $0.50 and validates it", () => {
+    expect(loadGuardianConfig(validEnv).maxRunUsd).toBe(0.5);
+    expect(loadGuardianConfig({ ...validEnv, GUARDIAN_MAX_RUN_USD: "0.25" }).maxRunUsd).toBe(0.25);
+    expect(configErrorOf({ ...validEnv, GUARDIAN_MAX_RUN_USD: "0" }).keys).toEqual(["GUARDIAN_MAX_RUN_USD"]);
+    expect(configErrorOf({ ...validEnv, GUARDIAN_MAX_RUN_USD: "" }).keys).toEqual(["GUARDIAN_MAX_RUN_USD"]);
+    expect(configErrorOf({ ...validEnv, GUARDIAN_MAX_RUN_USD: "50" }).keys).toEqual(["GUARDIAN_MAX_RUN_USD"]);
+  });
+
   it("rejects a non-URL platform address", () => {
     expect(configErrorOf({ ...validEnv, PLATFORM_INTERNAL_URL: "not a url" }).keys).toEqual(["PLATFORM_INTERNAL_URL"]);
   });
