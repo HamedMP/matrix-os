@@ -72,6 +72,7 @@ import { createRedditConversionsClient } from './reddit-conversions.js';
 import { createPrebillingProvisioningCoordinator } from './prebilling-provisioning.js';
 import { loadPrebillingProvisioningConfig } from './prebilling-provisioning-config.js';
 import { createJourneyRoutes, createJourneyUserResolver } from './journey-routes.js';
+import { createGuardianInternalRoutes } from './guardian/internal-routes.js';
 import { createJourneyProvisioner } from './journey-provisioning.js';
 import {
   sanitizeProxyResponseHeaders,
@@ -656,6 +657,17 @@ export function createApp(deps: {
     env: appEnv,
     maxProvisionAttempts: Number(appEnv.CUSTOMER_VPS_MAX_PROVISION_ATTEMPTS) || 3,
     settlingWindowMs: Number(appEnv.BILLING_SETTLING_WINDOW_MS) || undefined,
+  }));
+  // Central routes answer 503 until GUARDIAN_SERVICE_TOKEN is set; VPS routes use per-handle auth.
+  app.route('/', createGuardianInternalRoutes({
+    db, serviceToken: appEnv.GUARDIAN_SERVICE_TOKEN, platformSecret, vpsDispatcher: customerVpsProxyDispatcher,
+    verifyInternalToken: platformSecret
+      ? (handle, token) => timingSafeTokenEquals(token, buildPlatformVerificationToken(handle, platformSecret))
+      : undefined,
+    resolveHandleOwner: async (handle) => (await getActiveUserMachineByHandle(db, handle))?.clerkUserId ?? null,
+    journey: { appOrigin: journeyAppOrigin, env: appEnv,
+      maxProvisionAttempts: Number(appEnv.CUSTOMER_VPS_MAX_PROVISION_ATTEMPTS) || 3,
+      settlingWindowMs: Number(appEnv.BILLING_SETTLING_WINDOW_MS) || undefined },
   }));
 
   if (deps.atsDb) {
