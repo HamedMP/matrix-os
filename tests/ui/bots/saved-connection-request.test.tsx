@@ -3,6 +3,8 @@ import React from "react";
 
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { ChatAgentsContent } from "../../../packages/ui/src/chat-agents/ChatAgentsContent.js";
+import { ChatAgentsWorkspace } from "../../../packages/ui/src/chat-agents/ChatAgentsNavigation.js";
 import { BotChatPanel } from "../../../packages/ui/src/chat-agents/bots/BotChatPanel.js";
 import { BotRunMessageBody } from "../../../packages/ui/src/chat-agents/bots/BotMessageBody.js";
 import type { ChatAgentClient } from "../../../packages/ui/src/chat-agents/client.js";
@@ -46,6 +48,39 @@ it("opens Settings only after an owner click, then reads live account state in t
   f.integrations.mockResolvedValue([{ service: "gmail", account_label: "Work", account_email: null, status: "active" }]);
   fireEvent.focus(window);
   await actionable.findByText(/connected/i);
+  expect(f.update).not.toHaveBeenCalled();
+});
+
+it("lets the owner choose an approved Slack route from the saved Agent's connection action", async () => {
+  const f = fixture({ resource: { kind: "integration", service: "slack" } });
+  const agent = { ...saved, recipeRef: { recipeId: "custom", version: "1" } };
+  f.list.mockResolvedValue({ enabled: true, agents: [agent] });
+  const catalog = await f.recipeCatalog();
+  f.recipeCatalog.mockResolvedValue({ ...catalog, services: [{ id: "slack", name: "Slack" }] });
+  f.integrations.mockResolvedValue([{ service: "slack", account_label: "QA", account_email: null, status: "active" }]);
+  const candidate = { id: `source_${"a".repeat(48)}`, kind: "slack_channel" as const, routeKind: "summary" as const, label: "#approved · Summarize new messages" };
+  const savedGrant = { ...candidate, id: `rgr_${"a".repeat(32)}`, revision: 1 };
+  const resourceGrants = {
+    list: vi.fn().mockResolvedValueOnce({ candidates: [candidate], grants: [] }).mockResolvedValue({ candidates: [], grants: [savedGrant] }),
+    grant: vi.fn().mockResolvedValue({ grant: savedGrant }),
+    revoke: vi.fn(),
+  };
+  const client = { ...f.props.client, bots: { ...f.props.client.bots!, resourceGrants,
+    authority: vi.fn(async () => ({ grants: [], connections: [], memory: { items: [] }, routines: [], pendingInteractions: [] })),
+    interactions: vi.fn(async () => []), tasks: vi.fn(async () => []), recipes: vi.fn(async () => []),
+  } } satisfies ChatAgentClient;
+  render(<ChatAgentsWorkspace><ChatAgentsContent client={client} scopeKey="dev" hostedChrome>
+    <BotChatPanel {...f.props} client={client}><BotRunMessageBody runIds={[f.runId]} /></BotChatPanel>
+  </ChatAgentsContent></ChatAgentsWorkspace>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Choose for this Agent" }));
+  const editor = within(await screen.findByRole("region", { name: "Edit Agent" }));
+  const assign = await editor.findByRole("button", { name: "Assign #approved · Summarize new messages to this Agent" });
+  expect(resourceGrants.grant).not.toHaveBeenCalled();
+  fireEvent.click(assign);
+  await editor.findByText("#approved · Summarize new messages · Results in this Agent’s private Chat");
+  expect(resourceGrants.grant).toHaveBeenCalledExactlyOnceWith(agent.id, candidate.id);
+  expect(f.open).not.toHaveBeenCalled();
   expect(f.update).not.toHaveBeenCalled();
 });
 

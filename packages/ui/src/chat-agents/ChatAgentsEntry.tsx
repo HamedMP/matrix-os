@@ -6,6 +6,7 @@ import { agentEditorValidation } from "./agent-editor-validation.js";
 import { agentDraftMatchesSaved, recoverSavedFundedBot, savedAgentRecoveryBaseRevision } from "./saved-agent-recovery.js";
 import { useAgentProviderCatalog, type AgentProviderCatalogSource } from "./use-agent-provider-catalog.js";
 import { BotEditorApps } from "./bots/BotEditorApps.js";
+import { BotResourceGrantsPanel } from "./bots/BotResourceGrantsPanel.js";
 import { matrixBotModelChoices, matrixBotSelectableModelChoices, matrixBotModelSelection } from "./bots/MatrixBotModelField.js";
 import { isChatAgentDriver, MATRIX_CHATGPT_PLAN_INSTANCE_ID } from "@matrix-os/contracts";
 import type { StartAgentChat } from "./client.js";
@@ -75,10 +76,16 @@ function AgentLibraryBody({ onOpenResourceSettings, state, client, models, retai
   if (state.draft && state.editing) {
     const setupChat = state.editing === "new" ? client.setupChat : undefined;
     const managing = state.editing !== "new";
+    const managedBot = state.editing !== "new" && state.editing.recipeRef ? state.editing : undefined;
+    const scopedApps = client.bots?.resourceGrants;
+    const apps = managedBot ? <>
+      <BotEditorApps key={managedBot.id} agentId={managedBot.id} client={client} />
+      {scopedApps && !managedBot.archived ? <BotResourceGrantsPanel key={`scoped:${managedBot.id}`} agentId={managedBot.id} client={scopedApps} /> : null}
+    </> : undefined;
     const editor = <AgentEditor review={Boolean(setupChat)} unfinishedRecovery={unfinishedRecovery} botClient={client.bots} retainedManaged={retainedCreation?.managed} retainedSelection={retainedCreation?.input.selection} draft={state.draft} editing={state.editing} pending={state.pending} models={models} catalog={state.catalog} catalogLoading={state.catalogLoading}
         recipeCatalog={state.recipeCatalog} connections={state.connections} recipeLoading={state.recipeLoading} recipeError={state.recipeError}
         connectionError={state.connectionError} change={change} onSave={save} onArchive={archive} allowArchive={!managing} onBack={back} onSetup={setup} onRefreshCatalog={refreshModels} onRetryRecipe={retryRecipes} cancelLabel="Cancel" onRecover={state.editing !== "new" && savedAgentRecoveryBaseRevision(state.editing, state.managedCustomRecoveries) !== undefined && client.bots?.recoverManagedCustom ? recover : undefined}
-        recoveryDisabled={state.editing !== "new" && !agentDraftMatchesSaved(state.draft, state.editing)} apps={state.editing !== "new" && state.editing.recipeRef ? <BotEditorApps key={state.editing.id} agentId={state.editing.id} client={client}/> : undefined} />;
+        recoveryDisabled={state.editing !== "new" && !agentDraftMatchesSaved(state.draft, state.editing)} apps={apps} />;
     return <section hidden={setupPaused} aria-label={state.editing === "new" ? "New Agent" : "Edit Agent"}
       className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-3 py-4"
       onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented && !state.pending) back(); }}>
