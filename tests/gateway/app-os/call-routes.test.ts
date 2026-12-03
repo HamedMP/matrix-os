@@ -355,20 +355,30 @@ describe("os.describe", () => {
     });
   });
 
-  it("names the installed app's installation, and none for an app that cannot use the API", async () => {
+  it("names an installation and its app together, also right after a replacement, and nothing for an app that cannot use the API", async () => {
     const gateway = createGateway(home);
-    const installation = async (app: string) => {
+    const described = async (app: string) => {
       const answer = await reply(gateway.call("os.describe", {}, app));
       if (!answer.ok) throw new Error(answer.error.code);
-      return AppOsDescriptionSchema.parse(answer.result).installation;
+      const { installation, name } = AppOsDescriptionSchema.parse(answer.result);
+      return { installation, name };
     };
-    expect(await installation("term")).toBeUndefined();
+    const nothing = { installation: undefined, name: undefined };
+    expect(await described("term")).toEqual(nothing);
     await installApp(home, "term", { manifest: { installed_from: { slug: "term", installedAt: "2026-12-01T00:00:00.000Z" } } });
-    expect(await installation("term")).toBeUndefined();
-    await installApp(home, "term");
-    expect(await installation("term")).toBe(await installationOf(home, "term"));
+    expect(await described("term")).toEqual(nothing);
+    const next = await installApp(home, "term", { dir: "../next", name: "New\n\u202eTerm" });
+    const dir = await installApp(home, "term", { name: "Old Term" });
+    const old = await described("term");
+    expect(old).toEqual({ installation: await installationOf(home, "term"), name: "Old Term" });
+    // The app index is still warm from the old app.
+    await rename(dir, join(home, "old"));
+    await rename(next, dir);
+    const current = await described("term");
+    expect(current).toEqual({ installation: await installationOf(home, "term"), name: "New Term" });
+    expect(current.installation).not.toBe(old.installation);
     await installApp(home, "lite", { dir: "tools/lite" });
-    expect(await installation("lite")).toBe(await installationOf(home, "tools/lite"));
+    expect((await described("lite")).installation).toBe(await installationOf(home, "tools/lite"));
   });
 
   it("takes no input", async () => {
