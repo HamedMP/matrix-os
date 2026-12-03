@@ -2,11 +2,11 @@ import { WORKSPACE_ACCOUNT_PREFIXES, isGoogleWorkspaceService, type WorkspaceOAu
 export { isWorkspaceAccountId, GOOGLE_WORKSPACE_SERVICES, WORKSPACE_OAUTH_SERVICES, isGoogleWorkspaceService, isWorkspaceOAuthService,
   type GoogleWorkspaceService, type WorkspaceOAuthService } from "@matrix-os/contracts";
 
-export const WORKSPACE_OAUTH_FAMILIES = ["google-workspace", "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom", "airtable", "clickup", "todoist", "hubspot", "stripe"] as const;
+export const WORKSPACE_OAUTH_FAMILIES = ["google-workspace", "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom", "airtable", "clickup", "todoist", "hubspot", "stripe", "xero"] as const;
 export type WorkspaceOAuthFamily = (typeof WORKSPACE_OAUTH_FAMILIES)[number];
 
 export const workspaceOAuthFamily = (service: WorkspaceOAuthService): WorkspaceOAuthFamily =>
-  isGoogleWorkspaceService(service) ? "google-workspace" : service;
+  isGoogleWorkspaceService(service) ? "google-workspace" : service === "xero_accounting_api" ? "xero" : service;
 export const googleWorkspaceAccountId = (id: string) => WORKSPACE_ACCOUNT_PREFIXES["google-workspace"] + id;
 export const workspaceAccountId = (id: string, service: WorkspaceOAuthService) =>
   WORKSPACE_ACCOUNT_PREFIXES[workspaceOAuthFamily(service)] + id;
