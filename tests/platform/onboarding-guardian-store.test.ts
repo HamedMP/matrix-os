@@ -22,13 +22,13 @@ const T0 = new Date('2026-12-01T10:00:00.000Z');
 const USER = 'user_guardian_a';
 const at = (ms: number) => new Date(T0.getTime() + ms);
 
-function reserve(db: PlatformDB, incidentId: string, now = T0, surface: 'pre_vps' | 'vps' = 'pre_vps') {
-  return reserveGuardianMessage(db, { clerkUserId: USER, incidentId, surface, text: 'Payment is still settling.', now });
+function reserve(db: PlatformDB, incidentId: string, now = T0, surface: 'pre_vps' | 'vps' = 'pre_vps', clerkUserId = USER) {
+  return reserveGuardianMessage(db, { clerkUserId, incidentId, surface, text: 'Payment is still settling.', now });
 }
 
-function incident(dedupKey: string, receivedAt = T0) {
+function incident(dedupKey: string, receivedAt = T0, clerkUserId = USER) {
   return {
-    clerkUserId: USER, handle: 'guardian-a', source: 'vps', ruleId: 'gateway-crash-loop', errorClass: 'crash_loop',
+    clerkUserId, handle: 'guardian-a', source: 'vps', ruleId: 'gateway-crash-loop', errorClass: 'crash_loop',
     phase: 'first_run', payload: { count: 3, service: 'matrix-gateway' }, dedupKey, receivedAt,
   };
 }
@@ -83,9 +83,25 @@ describe('onboarding guardian store', () => {
     expect(state?.lastMessageAt).toBe(T0.toISOString());
   });
 
+  it('never resets the count for a late reserve from an earlier UTC day', async () => {
+    await ensureGuardianState(db, { clerkUserId: USER, now: T0 });
+    const nextDay = new Date('2026-12-02T00:00:05.000Z');
+    const lateSameDay = new Date('2026-12-01T23:59:59.000Z');
+    expect((await reserve(db, 'ginc_d1', nextDay)).ok).toBe(true);
+    // A reserve stamped with the earlier day counts against the stored, later day.
+    expect((await reserve(db, 'ginc_late_d0', lateSameDay)).ok).toBe(true);
+    let state = await getGuardianState(db, USER);
+    expect(state).toMatchObject({ messagesDay: '2026-12-02', messagesToday: 2, lastMessageAt: nextDay.toISOString() });
+    expect((await reserve(db, 'ginc_d1_b', nextDay)).ok).toBe(true);
+    expect(await reserve(db, 'ginc_late_d0_b', lateSameDay)).toEqual({ ok: false, reason: 'daily_limit' });
+    state = await getGuardianState(db, USER);
+    expect(state).toMatchObject({ messagesDay: '2026-12-02', messagesToday: 3 });
+  });
+
   it('refuses a muted user', async () => {
     await ensureGuardianState(db, { clerkUserId: USER, now: T0 });
-    await setGuardianMuted(db, USER, true);
+    expect(await setGuardianMuted(db, 'user_untracked', true)).toBe(false);
+    expect(await setGuardianMuted(db, USER, true)).toBe(true);
     expect(await reserve(db, 'ginc_muted')).toEqual({ ok: false, reason: 'muted' });
     await setGuardianMuted(db, USER, false);
     expect((await reserve(db, 'ginc_muted')).ok).toBe(true);
@@ -171,6 +187,18 @@ describe('onboarding guardian store', () => {
     expect(await getGuardianState(db, USER)).toBeUndefined();
     expect(await db.executor.selectFrom('onboarding_guardian_messages').selectAll().execute()).toEqual([]);
   });
+
+  it('deletes incidents older than 30 days unless their owner still has guardian state', async () => {
+    const now = at(40 * DAY_MS);
+    await ensureGuardianState(db, { clerkUserId: 'user_live', now: at(35 * DAY_MS) });
+    await insertGuardianIncident(db, incident('old_orphan', T0, 'user_gone'));
+    await insertGuardianIncident(db, incident('old_live', T0, 'user_live'));
+    await insertGuardianIncident(db, incident('recent_orphan', at(39 * DAY_MS), 'user_gone'));
+    const purged = await purgeExpiredGuardianRows(db, now);
+    expect(purged.incidents).toBe(1);
+    const left = await db.executor.selectFrom('onboarding_guardian_incidents').select('dedup_key').orderBy('dedup_key').execute();
+    expect(left.map(row => row.dedup_key)).toEqual(['old_live', 'recent_orphan']);
+  });
 });
 
 const postgresUrl = process.env.MATRIX_TEST_POSTGRES_URL;
@@ -247,11 +275,38 @@ describePostgres('onboarding guardian reserve on PostgreSQL', () => {
   });
 
   it('lets exactly one of two parallel reserves for the same incident succeed', async () => {
-    await dbA.executor.updateTable('onboarding_guardian_state')
-      .set({ messages_day: '2026-11-30', messages_today: 3 }).where('clerk_user_id', '=', USER).execute();
-    const results = await Promise.all([reserve(dbA, 'ginc_same_race'), reserve(dbB, 'ginc_same_race')]);
+    const user = 'user_guardian_same_incident';
+    await ensureGuardianState(dbA, { clerkUserId: user, now: T0 });
+    const results = await Promise.all([
+      reserve(dbA, 'ginc_same_race', T0, 'pre_vps', user), reserve(dbB, 'ginc_same_race', T0, 'pre_vps', user),
+    ]);
     expect(results.filter(result => result.ok)).toHaveLength(1);
     expect(results.filter(result => !result.ok)).toEqual([{ ok: false, reason: 'duplicate' }]);
-    expect((await getGuardianState(dbA, USER))?.messagesToday).toBe(1);
+    expect((await getGuardianState(dbA, user))?.messagesToday).toBe(1);
+  });
+
+  it('never lets the cursor skip an incident that commits after a later one', async () => {
+    const seen: string[] = [];
+    let cursor: string | null = (await listGuardianIncidentsAfter(dbA, null, 200)).nextCursor;
+    const poll = async () => {
+      const page = await listGuardianIncidentsAfter(dbA, cursor, 200);
+      seen.push(...page.items.map(item => item.dedupKey));
+      cursor = page.nextCursor;
+    };
+    const slow = await admin.connect();
+    try {
+      // The slow writer allocates its row (and sequence value) first but commits last.
+      await slow.query('BEGIN');
+      await slow.query(`INSERT INTO "${schema}".onboarding_guardian_incidents
+        (id, clerk_user_id, source, rule_id, error_class, dedup_key, received_at)
+        VALUES ('ginc_${'a'.repeat(32)}', $1, 'vps', 'rule', 'slow', 'cursor_slow', $2)`, [USER, T0.toISOString()]);
+      expect(await insertGuardianIncident(dbB, incident('cursor_fast'))).toBe('inserted');
+      await poll();
+      await slow.query('COMMIT');
+    } finally {
+      slow.release();
+    }
+    await poll();
+    expect(seen.sort()).toEqual(['cursor_fast', 'cursor_slow']);
   });
 });
