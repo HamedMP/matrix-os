@@ -23,6 +23,8 @@ const GrantsFileSchema = z.strictObject({
     app: AppIdentitySchema,
     binding: z.string().regex(/^\d{1,32}:\d{1,32}$/),
     scopes: z.array(AppOsScopeSchema).min(1).max(APP_OS_SCOPE_NAMES.length),
+    /** The last ending in the directory when this was approved. A later one ends it, also when this file could not be rewritten then. */
+    generation: z.number().int().positive().optional(),
   })).max(MAX_APP_GRANTS_APPS).refine(apps => new Set(apps.map(entry => entry.app)).size === apps.length),
 });
 /** The owner's decision behind a write. Without one, the write ends approvals of removed apps. */
@@ -106,6 +108,8 @@ export function createAppOsGrantStore(options: { homePath: string }): AppOsGrant
     approvedBindings = new Set(apps.map(entry => entry.binding));
     return apps;
   }
+
+  const counts = async (entry: GrantEntry) => !ended.has(entry.binding) && (entry.generation ?? 0) >= await ids.endedAt(entry.binding);
 
   function fits(apps: GrantEntry[]): boolean {
     const value = { version: 1, apps };
@@ -271,16 +275,17 @@ export function createAppOsGrantStore(options: { homePath: string }): AppOsGrant
         apps = await read();
       } while (seen !== commits || ids.isHeld(app.binding));
       const entry = apps.find(candidate => candidate.app === app.identity);
-      return entry && entry.binding === app.binding && !ended.has(entry.binding) ? entry.scopes : [];
+      return entry && entry.binding === app.binding && await counts(entry) ? entry.scopes : [];
     },
     installation: ids.idOf,
     grant(admit, scope, owner) {
       return update(async apps => {
         const app = await admit();
         const current = apps.find(entry => entry.app === app.identity);
-        const held = current?.binding === app.binding ? current.scopes : [];
+        const held = current?.binding === app.binding && await counts(current) ? current.scopes : [];
         if (held.includes(scope)) return apps;
-        const next = { app: app.identity, binding: app.binding, scopes: [...held, scope] };
+        const generation = await ids.endedAt(app.binding);
+        const next = { app: app.identity, binding: app.binding, scopes: [...held, scope], ...(generation > 0 ? { generation } : {}) };
         return current ? apps.map(entry => entry === current ? next : entry) : [...apps, next];
       }, { kind: "grant", owner });
     },
@@ -292,7 +297,11 @@ export function createAppOsGrantStore(options: { homePath: string }): AppOsGrant
       }), { kind: "revoke", owner });
     },
     async list() {
-      return (await read()).filter(entry => !ended.has(entry.binding)).map(({ app, ...entry }) => ({ identity: app, ...entry }));
+      const found = [];
+      for (const entry of await read()) {
+        if (await counts(entry)) found.push({ identity: entry.app, binding: entry.binding, scopes: entry.scopes });
+      }
+      return found;
     },
     async removing(target, remove, removed, source = "removed") {
       const bindings = await bindingsAt(target, bindingsRemovedWith);
