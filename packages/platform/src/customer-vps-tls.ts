@@ -95,24 +95,39 @@ export async function verifyCustomerVpsPeer(socket: TLSSocket, host: string, pol
   if (policy.mode === 'enforce') await checked;
 }
 
-/** Bounded TTL + LRU cache in front of the machine table. */
+/**
+ * Bounded TTL + LRU cache in front of the machine table. Connections that open
+ * together share one read, and a forced refresh runs at most once per
+ * `refreshMs` per address, so machines without a key cannot flood the database.
+ */
 export function createCustomerVpsPinResolver(options: {
-  load: (host: string) => Promise<readonly string[]>; now?: () => number; maxEntries?: number; ttlMs?: number;
+  load: (host: string) => Promise<readonly string[]>; now?: () => number; maxEntries?: number; ttlMs?: number; refreshMs?: number;
 }): CustomerVpsPinLookup {
-  const { load, now = Date.now, maxEntries = 2_000, ttlMs = 60_000 } = options;
-  const cache = new Map<string, { pins: readonly string[]; expiresAt: number }>();
-  return async (host, fresh) => {
+  const { load, now = Date.now, maxEntries = 2_000, ttlMs = 60_000, refreshMs = 2_000 } = options;
+  const cache = new Map<string, { pins: readonly string[]; loadedAt: number }>();
+  const pending = new Map<string, { read: Promise<readonly string[]>; startedAt: number }>();
+  return (host, fresh) => {
     const cached = cache.get(host);
-    if (!fresh && cached && cached.expiresAt > now()) {
+    if (cached && now() - cached.loadedAt < (fresh ? refreshMs : ttlMs)) {
       cache.delete(host);
       cache.set(host, cached);
-      return cached.pins;
+      return Promise.resolve(cached.pins);
     }
-    const pins = await load(host);
-    cache.delete(host);
-    cache.set(host, { pins, expiresAt: now() + ttlMs });
-    while (cache.size > maxEntries) cache.delete(cache.keys().next().value as string);
-    return pins;
+    const current = pending.get(host);
+    // A read that outlived the lookup timeout is not worth joining.
+    if (current && now() - current.startedAt < PIN_LOOKUP_TIMEOUT_MS) return current.read;
+    const startedAt = now();
+    const read = load(host).then((pins) => {
+      if ((cache.get(host)?.loadedAt ?? -Infinity) <= startedAt) {
+        cache.delete(host);
+        cache.set(host, { pins, loadedAt: startedAt });
+        while (cache.size > maxEntries) cache.delete(cache.keys().next().value as string);
+      }
+      return pins;
+    }).finally(() => { if (pending.get(host)?.read === read) pending.delete(host); });
+    pending.set(host, { read, startedAt });
+    while (pending.size > maxEntries) pending.delete(pending.keys().next().value as string);
+    return read;
   };
 }
 

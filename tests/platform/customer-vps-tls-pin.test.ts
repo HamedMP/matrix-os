@@ -151,7 +151,7 @@ describe('pin resolver', () => {
   it('caches for a bounded time, refreshes on demand and stays within its size cap', async () => {
     let now = 0;
     const load = vi.fn(async (host: string) => [host]);
-    const resolve = createCustomerVpsPinResolver({ load, now: () => now, maxEntries: 2, ttlMs: 100 });
+    const resolve = createCustomerVpsPinResolver({ load, now: () => now, maxEntries: 2, ttlMs: 100, refreshMs: 0 });
     await resolve('a', false); await resolve('a', false);
     expect(load).toHaveBeenCalledTimes(1);
     await resolve('a', true);
@@ -160,6 +160,36 @@ describe('pin resolver', () => {
     expect(load).toHaveBeenCalledTimes(3);
     await resolve('b', false); await resolve('c', false); await resolve('a', false);
     expect(load).toHaveBeenCalledTimes(6);
+  });
+});
+
+describe('pin resolver under load', () => {
+  it('shares one database read between connections that open together', async () => {
+    let finish: (pins: string[]) => void = () => undefined;
+    const load = vi.fn(() => new Promise<string[]>((done) => { finish = done; }));
+    const resolve = createCustomerVpsPinResolver({ load });
+    const all = Promise.all([resolve('a', false), resolve('a', true), resolve('a', false)]);
+    finish(['x']);
+    expect(await all).toEqual([['x'], ['x'], ['x']]);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('limits forced refreshes for a machine that has no key yet', async () => {
+    let now = 0;
+    const load = vi.fn(async () => [] as string[]);
+    const resolve = createCustomerVpsPinResolver({ load, now: () => now, refreshMs: 5_000 });
+    for (let i = 0; i < 20; i++) { await resolve('a', false); await resolve('a', true); }
+    expect(load).toHaveBeenCalledTimes(1);
+    now = 5_000;
+    await resolve('a', true);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries after a failed read instead of remembering it', async () => {
+    const load = vi.fn<(host: string) => Promise<string[]>>().mockRejectedValueOnce(new Error('db down')).mockResolvedValueOnce(['x']);
+    const resolve = createCustomerVpsPinResolver({ load });
+    await expect(resolve('a', false)).rejects.toThrow('db down');
+    expect(await resolve('a', false)).toEqual(['x']);
   });
 });
 
