@@ -27,6 +27,8 @@ const STATEMENTS = [
     session_id TEXT,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
+  // Resumes of session_id so far; diagnosis starts a fresh session after five.
+  sql`ALTER TABLE guardian_memory ADD COLUMN IF NOT EXISTS resume_count INTEGER NOT NULL DEFAULT 0 CHECK (resume_count >= 0)`,
   sql`CREATE TABLE IF NOT EXISTS guardian_fleet_alerts (
     error_class TEXT NOT NULL,
     window_start TIMESTAMPTZ NOT NULL,

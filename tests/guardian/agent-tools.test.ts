@@ -113,7 +113,8 @@ describe("guardian agent tools", () => {
     const body = JSON.parse(String(init?.body));
     expect(body.query.kind).toBe("HogQLQuery");
     expect(body.query.query).not.toContain("user_A1");
-    expect(body.query.values).toEqual({ distinctId: "user_A1", limit: 50 });
+    expect(body.query.query).toMatch(/ LIMIT 50$/);
+    expect(body.query.values).toEqual({ distinctId: "user_A1" });
     expect(text).toContain("TypeError");
   });
 
