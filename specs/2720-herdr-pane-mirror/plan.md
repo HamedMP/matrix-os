@@ -147,7 +147,7 @@ function herdrRows(rows: readonly TerminalSidebarRow[], layouts: readonly HerdrL
 function herdrTabOf(layouts: readonly HerdrLayout[], rowKey: string): { machine: string; space: HerdrSpace; tab: HerdrTab } | null;
 ```
 
-Children fold right: `[A, B, C]` becomes `A | (B | C)`. Leaf id is the pane id and `terminal` is the row key (`localRowKey`). Split id is `<container id>:<gap index>`; ratio is the first child's weight over the sum of it and all later ones, clamped to 0.1-0.9. Single-child containers are skipped.
+Children fold right: `[A, B, C]` becomes `A | (B | C)`. Leaf id is the pane id and `terminal` is the row key (`localRowKey`). Split id is `<container id>:<gap index>`; ratio is the first child's weight over the sum of it and all later ones, not clamped, so panes are drawn at the sizes Herdr stores. Single-child containers are skipped.
 
 - [ ] **Step 1: Failing tests:**
   - `r(c(t1,t3):0.5, t2:0.25, t4:0.25)` gives ratios 0.5 (root gap 0), 0.5 (root gap 1) and 0.5 (column).
@@ -268,7 +268,7 @@ Rules, as check 0 recorded them:
   - Three arrow keys within 300 ms send one `resize`. A failed edit restores the stored layout.
   - A local tab still saves on every move.
 - [ ] **Step 2:** Run them. Expected: FAIL.
-- [ ] **Step 3:** Implement. Share is clamped to 0.1-0.9. A layout announced during a drag is applied when it ends.
+- [ ] **Step 3:** Implement. The dragged gap's share of its two neighbours is clamped to 0.1-0.9; the folded ratio is not (`resizeSplit` clamps it today, so Herdr tabs need their own path). The divider's `aria-valuenow` describes that share. A layout announced during a drag is applied when it ends.
 - [ ] **Step 4:** Run them. Expected: PASS.
 - [ ] **Step 5:** Commit `feat(desktop): resize Herdr panes once per drag`.
 
