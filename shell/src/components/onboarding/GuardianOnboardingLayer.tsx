@@ -2,12 +2,9 @@
 
 import { useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { ShellNotificationStack } from "@/components/ShellNotificationStack";
-import {
-  getShellNotificationHostServerSnapshot,
-  getShellNotificationHostSnapshot,
-  subscribeShellNotificationHost,
-} from "@/components/shell-notification-host";
+import { ShellNotificationPortal } from "@/components/ShellNotificationPortal";
+import { useDocumentBody } from "@/components/shell-notification-host";
+import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import type { JourneyPhase, JourneyState } from "@/hooks/useJourney";
 import { GuardianHelpCard } from "./GuardianHelpCard";
 import { GuardianNotice } from "./GuardianNotice";
@@ -21,23 +18,34 @@ const NOTICE_PHASES = new Set<JourneyPhase>([
   "provisioning",
 ]);
 
-function subscribeNothing(): () => void {
-  return () => {};
+/** Below Tailwind's `sm` breakpoint the layer moves to the bottom edge. */
+const NARROW_VIEWPORT_QUERY = "(max-width: 639px)";
+
+function narrowViewportMedia(): MediaQueryList | null {
+  return typeof window.matchMedia === "function" ? window.matchMedia(NARROW_VIEWPORT_QUERY) : null;
 }
 
-function getBody(): HTMLElement {
-  return document.body;
+function subscribeNarrowViewport(onChange: () => void): () => void {
+  const media = narrowViewportMedia();
+  media?.addEventListener("change", onChange);
+  return () => media?.removeEventListener("change", onChange);
 }
 
-function getNoBody(): null {
-  return null;
+function getNarrowViewportSnapshot(): boolean {
+  return narrowViewportMedia()?.matches ?? false;
+}
+
+function getNarrowViewportServerSnapshot(): boolean {
+  return false;
 }
 
 /**
- * Guardian tip card and notice for the onboarding screens. They render in the
- * shared notification stack, which is fixed to the viewport, so they never
- * shift the page. Onboarding may sit behind a blurred, inert billing layer, so
- * without a registered stack host this portals its own stack to <body>.
+ * Guardian tip card and notice for the onboarding screens. Both sit in a slot
+ * fixed to the viewport, so they never shift the page. Wide viewports use the
+ * shared top-right notification stack. Narrow viewports anchor to the bottom
+ * edge so the screen's top navigation and back controls stay reachable. Both
+ * paths portal to <body> when needed, because onboarding may sit behind a
+ * blurred, inert billing layer.
  */
 export function GuardianOnboardingLayer({
   state,
@@ -48,12 +56,12 @@ export function GuardianOnboardingLayer({
   onResolved: () => void;
   showNotice?: boolean;
 }) {
-  const host = useSyncExternalStore(
-    subscribeShellNotificationHost,
-    getShellNotificationHostSnapshot,
-    getShellNotificationHostServerSnapshot,
+  const narrow = useSyncExternalStore(
+    subscribeNarrowViewport,
+    getNarrowViewportSnapshot,
+    getNarrowViewportServerSnapshot,
   );
-  const body = useSyncExternalStore(subscribeNothing, getBody, getNoBody);
+  const body = useDocumentBody();
   const message = state.guardianMessage;
   const notice = showNotice && NOTICE_PHASES.has(state.phase);
   if (!message && !notice) return null;
@@ -64,7 +72,17 @@ export function GuardianOnboardingLayer({
       {notice ? <GuardianNotice /> : null}
     </>
   );
-  if (host) return createPortal(content, host);
+  if (!narrow) return <ShellNotificationPortal>{content}</ShellNotificationPortal>;
   if (!body) return null;
-  return createPortal(<ShellNotificationStack registerHost={false}>{content}</ShellNotificationStack>, body);
+  return createPortal(
+    <div
+      data-testid="guardian-bottom-slot"
+      data-placement="bottom"
+      className="pointer-events-none fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] flex flex-col items-center gap-2"
+      style={{ zIndex: SHELL_Z_INDEX.notifications }}
+    >
+      {content}
+    </div>,
+    body,
+  );
 }

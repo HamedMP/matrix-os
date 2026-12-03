@@ -35,8 +35,10 @@ async function postGuardian(
 
 /**
  * The Onboarding Guardian's pre-VPS tip. The text is shown as plain text only.
- * The card stays until the platform confirms the dismiss; then `onResolved`
- * refreshes the journey, which no longer carries the message.
+ * The card hides only after the platform confirms the dismiss. Every outcome
+ * calls `onResolved`, which refreshes the journey: on failure the card stays
+ * with an error, and a message the server no longer has (a 404) drops out of
+ * the refreshed journey instead of sticking until reload.
  */
 export function GuardianHelpCard({
   message,
@@ -65,11 +67,8 @@ export function GuardianHelpCard({
       console.warn("[guardian] help card request failed", err instanceof Error ? err.name : typeof err);
     }
     setPending(null);
-    if (!confirmed) {
-      setFailed(true);
-      return;
-    }
-    setResolved(true);
+    if (confirmed) setResolved(true);
+    else setFailed(true);
     onResolved();
   }
 
