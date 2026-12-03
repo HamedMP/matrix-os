@@ -20,7 +20,7 @@ describe("Google Contacts OAuth installation", () => {
     const createConfiguredGoogleWorkspace = vi.fn<GatewayGoogleWorkspaceModule["createConfiguredGoogleWorkspace"]>()
       .mockResolvedValue({ runtime: { execute: vi.fn(), revoke: vi.fn(), legacyRetired: vi.fn() }, close: vi.fn() });
     const evaluate = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValue(true);
-    await createPlatformGoogleWorkspace({ config, env, db: {} as PlatformDB, maintenance: false,
+    await createPlatformGoogleWorkspace({ config: { googleDrive: config }, env, db: {} as PlatformDB, maintenance: false,
       module: { createConfiguredGoogleWorkspace }, users: { getUserById: async () => ({ clerk_id: "user_contacts" }) },
       flags: { configured: true, evaluate, onFlagChange: vi.fn(), shutdown: vi.fn() } });
     const { isEnabled, isLegacyRetired } = createConfiguredGoogleWorkspace.mock.calls[0]![0];
