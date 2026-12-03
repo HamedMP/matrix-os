@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { OsViewDesktopBounds } from "@matrix-os/contracts";
+import { getGatewayUrl } from "@/lib/gateway";
 import { Button } from "@/components/ui/button";
 import { useDesktopConfigStore, type DesktopIconPlacement } from "@/stores/desktop-config";
 import { ShellNotificationCard } from "../ShellNotificationCard";
@@ -10,7 +11,7 @@ import { ShellNotificationPortal } from "../ShellNotificationPortal";
 const NOTICE_MS = 8_000;
 
 type Notice =
-  | { kind: "tidied"; previous: DesktopIconPlacement[]; tidied: DesktopIconPlacement[] }
+  | { kind: "tidied"; gatewayUrl: string; previous: DesktopIconPlacement[]; tidied: DesktopIconPlacement[] }
   | { kind: "failed"; message: string };
 
 /** Tidying the desktop's icons, and the notice that offers Undo or says it failed. */
@@ -26,14 +27,18 @@ export function useWebDesktopTidy(bounds: OsViewDesktopBounds, shown: readonly D
   }, [notice]);
 
   const tidy = useCallback(async () => {
+    // Undo belongs to this computer's icons only.
+    const gatewayUrl = getGatewayUrl();
     const result = await tidyDesktopIcons(bounds, new Set(shown.map((icon) => icon.path)));
+    if (getGatewayUrl() !== gatewayUrl) return;
     setNotice(result
-      ? { kind: "tidied", ...result }
+      ? { kind: "tidied", gatewayUrl, ...result }
       : { kind: "failed", message: "Could not tidy icons. Try again." });
   }, [bounds, shown, tidyDesktopIcons]);
 
   const undo = async (from: Extract<Notice, { kind: "tidied" }>) => {
     setNotice(null);
+    if (getGatewayUrl() !== from.gatewayUrl) return;
     if (!await restoreDesktopIcons(from.previous, from.tidied)) {
       setNotice({ kind: "failed", message: "Could not undo. Try again." });
     }

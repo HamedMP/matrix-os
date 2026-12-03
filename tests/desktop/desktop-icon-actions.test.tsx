@@ -9,6 +9,7 @@ vi.mock("sonner", () => sonner);
 import { useDesktopIconActions } from "@desktop/renderer/src/features/desktop-shell/use-desktop-icon-actions";
 import DesktopBackgroundMenu from "@desktop/renderer/src/features/desktop-shell/DesktopBackgroundMenu";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
+import { advanceRuntimeGeneration } from "@desktop/renderer/src/stores/runtime-generation";
 import { resetDesktopIconsRuntime, useDesktopIcons } from "@desktop/renderer/src/stores/desktop-icons";
 
 const VIEWPORT = { width: 1280, height: 640 };
@@ -96,4 +97,30 @@ it("has Tidy up in the desktop's right-click menu", async () => {
   fireEvent.contextMenu(screen.getByText("Desktop"));
   fireEvent.click(await screen.findByRole("menuitem", { name: "Tidy up" }));
   expect(onTidy).toHaveBeenCalledOnce();
+});
+
+it("never undoes onto another computer after a switch", async () => {
+  const messy = [{ ...CHAT, x: 33 }, { ...FILES, x: 9, y: 150 }];
+  const { result, patch } = await setup(messy);
+  await act(async () => { await result.current.tidyIcons(); });
+  // The next computer happens to have the same icons at the same tidied places.
+  advanceRuntimeGeneration();
+  resetDesktopIconsRuntime();
+  useDesktopIcons.setState({ icons: [CHAT, FILES], loaded: true });
+  patch.mockClear();
+  await act(async () => { sonner.toast.mock.calls[0]![1].action.onClick(); await new Promise((resolve) => setTimeout(resolve, 5)); });
+  expect(useDesktopIcons.getState().icons).toEqual([CHAT, FILES]);
+  expect(patch).not.toHaveBeenCalled();
+});
+
+it("says nothing about a tidy whose computer was switched away while it saved", async () => {
+  let saved!: () => void;
+  const first = new Promise<{ ok: boolean }>((resolve) => { saved = () => resolve({ ok: true }); });
+  const { result } = await setup([{ ...CHAT, x: 33 }], vi.fn(() => first));
+  let tidying!: Promise<void>;
+  act(() => { tidying = result.current.tidyIcons(); });
+  advanceRuntimeGeneration();
+  await act(async () => { saved(); await tidying; });
+  expect(sonner.toast).not.toHaveBeenCalled();
+  expect(sonner.toast.error).not.toHaveBeenCalled();
 });

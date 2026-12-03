@@ -102,3 +102,17 @@ it("ignores icons whose app is missing when dropping and tidying", async () => {
   await tidy();
   expect([at(CHAT.path), at(FILES.path), at(gone.path)]).toEqual([CHAT, FILES, gone]);
 });
+
+it("never undoes onto another computer", async () => {
+  const before = window.location.href;
+  useDesktopConfigStore.getState().setDesktopIcons([{ ...CHAT, x: 33 }]);
+  render(<Surface />);
+  await tidy();
+  client.patch.mockClear();
+  try {
+    window.history.replaceState({}, "", "/vm/other-computer");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Undo" })); });
+    expect(client.patch).not.toHaveBeenCalled();
+    expect(useDesktopConfigStore.getState().desktopIcons).toEqual([CHAT]);
+  } finally { window.history.replaceState({}, "", before); }
+});

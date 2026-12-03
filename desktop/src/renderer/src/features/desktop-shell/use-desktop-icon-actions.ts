@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { snapOsViewDesktopIcon, type OsViewDesktopBounds } from "@matrix-os/contracts";
 import { trackDesktopEvent } from "../../lib/desktop-analytics";
 import type { ApiClient } from "../../lib/api";
+import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
 import { useDesktopIcons, type DesktopIconPlacement } from "../../stores/desktop-icons";
 
 /** Dropping an icon on the grid, and tidying all of them with Undo. */
@@ -28,9 +29,13 @@ export function useDesktopIconActions({ api, viewport, shown }: {
 
   const tidyIcons = useCallback(async () => {
     if (!api) return;
+    // The toast outlives a computer switch; its Undo belongs to this computer's icons only.
+    const generation = captureRuntimeGeneration();
     const result = await tidy(api, viewport, new Set(shown.map((icon) => icon.path)));
+    if (!isCurrentRuntimeGeneration(generation)) return;
     if (!result) { toast.error("Could not tidy icons. Try again."); return; }
     toast("Icons tidied", { action: { label: "Undo", onClick: () => {
+      if (!isCurrentRuntimeGeneration(generation)) return;
       void restore(result.previous, result.tidied, api).then((restored) => {
         if (!restored) toast.error("Could not undo. Try again.");
       });
