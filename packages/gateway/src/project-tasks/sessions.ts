@@ -4,6 +4,7 @@
  * the change and its activity row, and bumps the revision in one transaction.
  * A session belongs to one task: `UNIQUE (owner_id, session_ref)`.
  */
+import { createHash } from "node:crypto";
 import { sql, type Selectable } from "kysely";
 import {
   TASK_LIMITS,
@@ -33,6 +34,10 @@ export interface SessionLinkInput {
 /** Statuses a PR transition may move a task out of; automation only moves forward. */
 const OPENED_FROM: readonly TaskStatus[] = ["in_progress"];
 const MERGED_FROM: readonly TaskStatus[] = ["backlog", "todo", "in_progress", "in_review"];
+
+function rootKey(scope: TaskScope, taskId: string): string {
+  return createHash("sha256").update(`${scope.ownerId}\u0000${taskId}`).digest("hex");
+}
 
 function clip(value: string, max: number): string {
   return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
@@ -145,6 +150,21 @@ export class ProjectTaskSessionRepository {
         .where("owner_id", "=", scope.ownerId).where("id", "=", taskId).where("deleted_at", "is", null)
         .returningAll().executeTakeFirstOrThrow();
     });
+  }
+
+  /** Remember that a start chose where the task's chat runs (worktree or project folder). */
+  async decideRoot(scope: TaskScope, taskId: string): Promise<void> {
+    const key = rootKey(scope, taskId);
+    await this.db.insertInto("project_task_operations").values({
+      owner_id: scope.ownerId, client_request_id: `req_root_${key}`, project_id: scope.projectId,
+      payload_hash: key, task_id: taskId, created_at: this.now(),
+    }).onConflict((conflict) => conflict.columns(["owner_id", "client_request_id"]).doNothing()).execute();
+  }
+
+  async rootDecided(scope: TaskScope, taskId: string): Promise<boolean> {
+    const row = await this.db.selectFrom("project_task_operations").select("task_id")
+      .where("owner_id", "=", scope.ownerId).where("client_request_id", "=", `req_root_${rootKey(scope, taskId)}`).executeTakeFirst();
+    return row !== undefined;
   }
 
   /**

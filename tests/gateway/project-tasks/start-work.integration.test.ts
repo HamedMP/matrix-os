@@ -124,4 +124,26 @@ describe("start work against a real git repository and the real worktree manager
     // No remote and no signed-in gh in this home: PR state is unavailable, not an error.
     expect(summary.prStatus).toBe("unavailable");
   }, 30_000);
+
+  // Fault detected: a folder project with only `master` and no remote could not start a task
+  // (`fatal: invalid reference: main`).
+  it("starts from a local branch when the project has no remote default and no main", async () => {
+    await git(repo, "branch", "-m", "main", "master");
+    await atomicWriteJson(createProjectRegistry({ homePath: home }).configPath(SLUG), {
+      id: "proj_demo", slug: SLUG, name: "Board demo", kind: "folder", localPath: repo,
+      addedAt: "2026-11-01T00:00:00.000Z", updatedAt: "2026-11-01T00:00:00.000Z", ownerScope: OWNER,
+    });
+    const created = TaskResponseSchema.parse(await (await call("POST", "/tasks", { title: "Local only", clientRequestId: "req_local" })).json()).task;
+    const response = await call("POST", `/tasks/${created.id}/start`, { kind: "terminal", clientRequestId: "req_start_local" });
+    expect(response.status).toBe(201);
+    const { task } = StartTaskResponseSchema.parse(await response.json());
+    const checkout = join(home, "worktrees", SLUG, task.worktreeId!);
+    expect((await git(checkout, "rev-parse", "HEAD")).trim()).toBe((await git(repo, "rev-parse", "master")).trim());
+    // Seen from the task's own checkout the base is still master, so the task's commits count as ahead.
+    await writeFile(join(checkout, "page.ts"), "export {};\n");
+    await git(checkout, "add", "page.ts");
+    await git(checkout, "commit", "-q", "-m", "work");
+    const summary = TaskGitResponseSchema.parse(await (await call("GET", `/tasks/${created.id}/git`)).json()).git;
+    expect(summary).toMatchObject({ branch: "task/bd-1-local-only", ahead: 1, behind: 0 });
+  }, 30_000);
 });

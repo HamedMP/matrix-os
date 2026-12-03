@@ -450,6 +450,16 @@ export class ChatRepository {
   private readonly steering: ChatSteeringRepository;
   private readonly outboxDelivery: ChatOutboxDelivery;
   private projectChatHook: ProjectChatHook | null = null;
+  private firstTurnPreparer: ((owner: ChatOwner, chatId: string) => Promise<void>) | null = null;
+
+  /** Installed by the project board: gives a task chat its worktree before its first turn picks a root. */
+  setFirstTurnPreparer(prepare: ((owner: ChatOwner, chatId: string) => Promise<void>) | null): void {
+    this.firstTurnPreparer = prepare;
+  }
+
+  async prepareFirstTurn(owner: ChatOwner, chatId: string): Promise<void> {
+    await this.firstTurnPreparer?.(owner, chatId);
+  }
 
   /** Installed by the project board at startup; runs inside every project chat write (spec 2699). */
   setProjectChatHook(hook: ProjectChatHook | null): void {

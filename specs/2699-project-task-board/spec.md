@@ -188,6 +188,11 @@ change signals. Clients refetch what changed.
 > model is selected); `kind: "terminal"` attaches a terminal as below. Attach
 > and detach accept terminal tabs only. The rest of this section describes the
 > terminal path.
+>
+> Amended 2026-12-03: in a git project, a task created on the board, by an agent
+> or by the CLI gets its worktree and branch just before its chat's first
+> message runs, unless a start already chose where the chat runs. Chats started
+> directly in Chat keep running in the project folder.
 
 **Start work** (`POST …/start` with `{kind: "chat" | "terminal", harness?,
 template?, worktree: "new" | "existing" | "none", message?}`):

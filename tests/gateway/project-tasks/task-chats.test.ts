@@ -640,6 +640,7 @@ describe("task chat wiring beside the chat event stream", () => {
       const { registerProjectTaskRoutes } = await import("../../../packages/gateway/src/server/project-task-routes.js");
       const { Hono } = await import("hono");
       expect(() => registerProjectTaskRoutes({
+        legacySessions: { getSession: async () => ({ ok: false, status: 404, error: { code: "not_found" } }) },
         app: new Hono(), homePath: "/home/owner", repository: new ProjectTaskRepository(db),
         projectManager: { getProject: async () => ({ ok: true, project: PROJECTS.proj_demo }), getProjectById: async (_scope: unknown, id: string) => (PROJECTS[id] ? { ok: true, project: PROJECTS[id] } : { ok: false, status: 404, error: { code: "not_found", message: "" } }) } as never,
         eventPublisher: { publish: async (event: { type: string }) => { published.push(event.type); } } as never,

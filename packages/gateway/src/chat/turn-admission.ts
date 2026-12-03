@@ -29,7 +29,7 @@ import type { GoogleModelHistoryReader } from "../google-data/runtime/model-hist
 
 export interface TurnAdmissionOptions {
   repository: Pick<ChatRepository, "get" | "getDetailPage" | "findTurnAdmission" | "getLatestAdapterStateForChat" | "admitTurn" | "finishRun">
-    & Partial<Pick<ChatRepository, "getExecutionDefault">>;
+    & Partial<Pick<ChatRepository, "getExecutionDefault" | "prepareFirstTurn">>;
   catalog: Pick<ChatProviderCatalogService, "getCatalog">;
   adapters: CanonicalChatProviderRegistry;
   executionRoots?: ChatExecutionRootResolver;
@@ -177,6 +177,10 @@ async function admitTimedTurn(
         safeError("project_unavailable", "The selected workspace does not belong to this Chat's Project."),
         400,
       );
+    }
+    // A board task's chat gets its worktree here, before its first turn picks a root.
+    if (!input.executionRoot && !setup && record.projectId && record.chat.messageCount === 0 && validated.instance.supports.worktrees !== "none") {
+      await deps.repository.prepareFirstTurn?.(owner, chatId);
     }
     // A turn that names no root runs where the Chat was set up to run: its default worktree, else its Project.
     const rootRef = input.executionRoot ?? chatDefaultExecutionRoot(
