@@ -41,6 +41,9 @@ type Webhook = z.infer<typeof WebhookSchema>;
 const FAILURE_EVENTS = new Set(["$exception", "onboarding_failed", "matrix_vps_provision_failed"]);
 const SAFE_CODE = /^[A-Za-z0-9_.-]{1,64}$/;
 const SIGNATURE = /^[a-f0-9]{64}$/i;
+const LINK_MAX = 256;
+/** PostHog person and replay pages; nothing else, so no free text reaches a prompt. */
+const LINK_PATH = /^\/project\/\d{1,12}\/(person|replay)\/[A-Za-z0-9_-]{1,128}$/;
 
 export function isWatchedPosthogEvent(event: string): boolean {
   return FAILURE_EVENTS.has(event) || /^journey\.[a-z0-9_.-]{1,100}$/.test(event);
@@ -58,9 +61,12 @@ function exceptionType(properties: Record<string, unknown>): string | undefined 
     ?? (Array.isArray(list) && typeof list[0] === "object" && list[0] !== null ? code((list[0] as { type?: unknown }).type) : undefined);
 }
 
-/** An https link on the configured PostHog host, or undefined. */
+/**
+ * A link of at most 256 characters: https on the configured PostHog host, with
+ * path `/project/<id>/(person|replay)/<id>` and no query or fragment. Otherwise undefined.
+ */
 export function posthogLink(value: string | null | undefined, appHost: string): string | undefined {
-  if (!value) return undefined;
+  if (!value || value.length > LINK_MAX) return undefined;
   let url: URL;
   try {
     url = new URL(value);
@@ -68,8 +74,10 @@ export function posthogLink(value: string | null | undefined, appHost: string): 
     if (err instanceof TypeError) return undefined;
     throw err;
   }
-  const ok = url.protocol === "https:" && url.hostname === appHost.toLowerCase() && !url.port && !url.username && !url.password;
-  return ok ? url.toString() : undefined;
+  const ok = url.protocol === "https:" && url.hostname === appHost.toLowerCase() && !url.port
+    && !url.username && !url.password && !url.search && !url.hash && !value.includes("?") && !value.includes("#")
+    && LINK_PATH.test(url.pathname);
+  return ok && url.toString().length <= LINK_MAX ? url.toString() : undefined;
 }
 
 export function posthogEventToSignal(body: Webhook, appHost: string, now: Date): GuardianSignal | null {
@@ -86,6 +94,7 @@ export function posthogEventToSignal(body: Webhook, appHost: string, now: Date):
   if (replay) evidence.push({ kind: "posthog_replay", ref: replay });
   const signal: GuardianSignal = {
     source: "posthog",
+    trust: "client",
     clerkUserId: owner.data,
     errorClass: errorClassOf(event.event, detail),
     at: safeTimestamp(event.timestamp, now),
