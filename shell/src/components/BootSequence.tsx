@@ -23,6 +23,7 @@ import {
 } from "@/lib/provisioning-handoff";
 import type { DeveloperToolId } from "@/components/onboarding/developer-tools";
 import { Settings } from "@/components/Settings";
+import { GuardianOnboardingLayer } from "@/components/onboarding/GuardianOnboardingLayer";
 import { navigateForOnboarding } from "@/lib/onboarding-navigation";
 
 // Phases where the shell (Desktop) takes over — first-run UI is owned by Desktop,
@@ -509,139 +510,149 @@ function BootSequenceInner({
     return <>{children}</>;
   }
 
-  switch (state.phase) {
-    case "plan_required":
-      return <MatrixLoadingScreen />;
-    case "payment_settling":
-      return (
-        <BootShell activeStep="billing">
-          {state.settling?.delayed ? (
-            <AlertCircleIcon className="size-6 text-ember" aria-hidden="true" />
-          ) : (
-            <Spinner />
-          )}
-          <h1 className="text-lg font-medium text-forest">
-            {state.settling?.delayed ? "Taking longer than expected" : "Activating your subscription"}
-          </h1>
-          <p className="max-w-sm text-sm">{state.detail}</p>
-          {state.settling?.delayed ? (
-            <a href="mailto:support@matrix-os.com" className="text-sm underline">Contact support</a>
-          ) : null}
-        </BootShell>
-      );
-    case "install_choices_required":
-      // The free plan takes no install choices (its preinstalls are fixed): the
-      // journey asks for a direct start, which a device sign-in (passive path)
-      // must still be able to make.
-      if (pendingBuild) {
+  // The phase screen plus the Guardian tip and notice, which float above it.
+  const renderPhase = (): ReactNode => {
+    switch (state.phase) {
+      case "plan_required":
+        return <MatrixLoadingScreen />;
+      case "payment_settling":
         return (
-          <BuildRequested
-            stalled={buildStalled}
-            working={working}
-            onRetry={() => void startProvision(pendingBuild.developerTools)}
-          />
-        );
-      }
-      if (passivePostCheckout && state.nextAction.kind === "start_provision") {
-        return (
-          <BootShell activeStep="computer">
-            <h1 className="text-lg font-medium text-forest">Set up your Matrix computer</h1>
+          <BootShell activeStep="billing">
+            {state.settling?.delayed ? (
+              <AlertCircleIcon className="size-6 text-ember" aria-hidden="true" />
+            ) : (
+              <Spinner />
+            )}
+            <h1 className="text-lg font-medium text-forest">
+              {state.settling?.delayed ? "Taking longer than expected" : "Activating your subscription"}
+            </h1>
             <p className="max-w-sm text-sm">{state.detail}</p>
-            {installError ? <p className="max-w-sm text-sm text-ember">{installError}</p> : null}
-            <button
-              type="button"
-              disabled={working}
-              onClick={() => void startProvision()}
-              className="inline-flex items-center gap-2 rounded-md text-sm font-medium hover:opacity-90 disabled:opacity-60"
-              style={{ backgroundColor: c.deep, color: lightFg, padding: "0.5rem 1rem" }}
-            >
-              {working ? <Spinner /> : null} Set up
-            </button>
+            {state.settling?.delayed ? (
+              <a href="mailto:support@matrix-os.com" className="text-sm underline">Contact support</a>
+            ) : null}
           </BootShell>
         );
-      }
-      if (passivePostCheckout) {
+      case "install_choices_required":
+        // The free plan takes no install choices (its preinstalls are fixed): the
+        // journey asks for a direct start, which a device sign-in (passive path)
+        // must still be able to make.
+        if (pendingBuild) {
+          return (
+            <BuildRequested
+              stalled={buildStalled}
+              working={working}
+              onRetry={() => void startProvision(pendingBuild.developerTools)}
+            />
+          );
+        }
+        if (passivePostCheckout && state.nextAction.kind === "start_provision") {
+          return (
+            <BootShell activeStep="computer">
+              <h1 className="text-lg font-medium text-forest">Set up your Matrix computer</h1>
+              <p className="max-w-sm text-sm">{state.detail}</p>
+              {installError ? <p className="max-w-sm text-sm text-ember">{installError}</p> : null}
+              <button
+                type="button"
+                disabled={working}
+                onClick={() => void startProvision()}
+                className="inline-flex items-center gap-2 rounded-md text-sm font-medium hover:opacity-90 disabled:opacity-60"
+                style={{ backgroundColor: c.deep, color: lightFg, padding: "0.5rem 1rem" }}
+              >
+                {working ? <Spinner /> : null} Set up
+              </button>
+            </BootShell>
+          );
+        }
+        if (passivePostCheckout) {
+          return (
+            <BootShell activeStep="computer">
+              <Spinner />
+              <h1 className="text-lg font-medium text-forest">Finishing your Matrix computer</h1>
+              <p className="max-w-sm text-sm">
+                Your setup is already in progress. Matrix will continue automatically when it is ready.
+              </p>
+            </BootShell>
+          );
+        }
+        return (
+          <Settings
+            open
+            onOpenChange={() => {}}
+            closeDisabled
+            billingActiveOverride
+            onboardingDefaultInstalls={{
+              loading: working,
+              error: installError,
+              collectAcquisitionSource: !acquisitionAnswered,
+              onAcquisitionSourceAnswered: () => setAcquisitionAnswered(true),
+              freePlan: state.nextAction.kind === "start_provision",
+              // The free plan's preinstalls are fixed server-side, so its request names no tools.
+              onBuild: (tools) => {
+                void startProvision(state.nextAction.kind === "start_provision" ? undefined : tools);
+              },
+            }}
+          />
+        );
+      case "provisioning":
         return (
           <BootShell activeStep="computer">
             <Spinner />
-            <h1 className="text-lg font-medium text-forest">Finishing your Matrix computer</h1>
+            <h1 className="text-lg font-medium text-forest">Building your Matrix computer</h1>
             <p className="max-w-sm text-sm">
-              Your setup is already in progress. Matrix will continue automatically when it is ready.
+              {state.progress ? (STAGE_LABEL[state.progress.stage] ?? state.detail) : state.detail}
             </p>
           </BootShell>
         );
-      }
-      return (
-        <Settings
-          open
-          onOpenChange={() => {}}
-          closeDisabled
-          billingActiveOverride
-          onboardingDefaultInstalls={{
-            loading: working,
-            error: installError,
-            collectAcquisitionSource: !acquisitionAnswered,
-            onAcquisitionSourceAnswered: () => setAcquisitionAnswered(true),
-            freePlan: state.nextAction.kind === "start_provision",
-            // The free plan's preinstalls are fixed server-side, so its request names no tools.
-            onBuild: (tools) => {
-              void startProvision(state.nextAction.kind === "start_provision" ? undefined : tools);
-            },
-          }}
-        />
-      );
-    case "provisioning":
-      return (
-        <BootShell activeStep="computer">
-          <Spinner />
-          <h1 className="text-lg font-medium text-forest">Building your Matrix computer</h1>
-          <p className="max-w-sm text-sm">
-            {state.progress ? (STAGE_LABEL[state.progress.stage] ?? state.detail) : state.detail}
-          </p>
-        </BootShell>
-      );
-    case "provisioning_failed":
-      return (
-        <BootShell activeStep="computer">
-          <AlertCircleIcon className="size-6 text-ember" aria-hidden="true" />
-          <h1 className="text-lg font-medium text-forest" style={{ fontFamily: fonts.display }}>Setup needs attention</h1>
-          <p className="max-w-sm text-sm">{state.detail}</p>
-          {state.failure?.retryable ? (
-            <button
-              type="button"
-              disabled={working}
-              onClick={() => void retryProvision()}
-              className="inline-flex items-center gap-2 rounded-md text-sm font-medium hover:opacity-90 disabled:opacity-60"
-              style={{ backgroundColor: c.deep, color: lightFg, padding: "0.5rem 1rem" }}
-            >
-              {working ? <Spinner /> : <RefreshCwIcon className="size-4" aria-hidden="true" />} Retry setup
-            </button>
-          ) : (
-            <a href="mailto:support@matrix-os.com" className="text-sm underline">Contact support</a>
-          )}
-        </BootShell>
-      );
-    case "account_required":
-      return (
-        <BootShell activeStep="account">
-          <AlertCircleIcon className="size-6 text-ember" aria-hidden="true" />
-          <h1 className="text-lg font-medium text-forest">Finishing account setup</h1>
-          <p className="max-w-sm text-sm">{state.detail || "We are finishing your Matrix account setup."}</p>
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            <button type="button" onClick={refreshJourney} className="inline-flex items-center gap-2 rounded-md border border-forest/20 px-3 py-1.5 text-sm hover:bg-forest/5">
-              <RefreshCwIcon className="size-4" aria-hidden="true" /> Try again
-            </button>
-            <a href="mailto:support@matrix-os.com" className="text-sm underline">Contact support</a>
-          </div>
-        </BootShell>
-      );
-    default:
-      // Unknown phase: do NOT fall through to the shell. Show a safe wait state.
-      return (
-        <BootShell activeStep="account">
-          <Spinner />
-          <p className="text-sm">Checking setup status…</p>
-        </BootShell>
-      );
-  }
+      case "provisioning_failed":
+        return (
+          <BootShell activeStep="computer">
+            <AlertCircleIcon className="size-6 text-ember" aria-hidden="true" />
+            <h1 className="text-lg font-medium text-forest" style={{ fontFamily: fonts.display }}>Setup needs attention</h1>
+            <p className="max-w-sm text-sm">{state.detail}</p>
+            {state.failure?.retryable ? (
+              <button
+                type="button"
+                disabled={working}
+                onClick={() => void retryProvision()}
+                className="inline-flex items-center gap-2 rounded-md text-sm font-medium hover:opacity-90 disabled:opacity-60"
+                style={{ backgroundColor: c.deep, color: lightFg, padding: "0.5rem 1rem" }}
+              >
+                {working ? <Spinner /> : <RefreshCwIcon className="size-4" aria-hidden="true" />} Retry setup
+              </button>
+            ) : (
+              <a href="mailto:support@matrix-os.com" className="text-sm underline">Contact support</a>
+            )}
+          </BootShell>
+        );
+      case "account_required":
+        return (
+          <BootShell activeStep="account">
+            <AlertCircleIcon className="size-6 text-ember" aria-hidden="true" />
+            <h1 className="text-lg font-medium text-forest">Finishing account setup</h1>
+            <p className="max-w-sm text-sm">{state.detail || "We are finishing your Matrix account setup."}</p>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button type="button" onClick={refreshJourney} className="inline-flex items-center gap-2 rounded-md border border-forest/20 px-3 py-1.5 text-sm hover:bg-forest/5">
+                <RefreshCwIcon className="size-4" aria-hidden="true" /> Try again
+              </button>
+              <a href="mailto:support@matrix-os.com" className="text-sm underline">Contact support</a>
+            </div>
+          </BootShell>
+        );
+      default:
+        // Unknown phase: do NOT fall through to the shell. Show a safe wait state.
+        return (
+          <BootShell activeStep="account">
+            <Spinner />
+            <p className="text-sm">Checking setup status…</p>
+          </BootShell>
+        );
+    }
+  };
+
+  return (
+    <>
+      {renderPhase()}
+      <GuardianOnboardingLayer state={state} onResolved={refreshJourney} />
+    </>
+  );
 }
