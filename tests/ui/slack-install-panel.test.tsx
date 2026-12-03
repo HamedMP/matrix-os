@@ -35,13 +35,19 @@ it.each(['link', 'button'] as const)('connects the actual %s install control to 
  expect(control.style.background).toBe('');
  expect(control.style.backgroundColor).toBe('');
  if (kind === 'link') expect(control.getAttribute('href')).toBe('https://app.matrix-os.com/slack/install');
- else { fireEvent.click(control); expect(click).toHaveBeenCalledOnce(); }
+ else {
+  expect(control.classList.contains('matrix-btn')).toBe(true);
+  expect(control.getAttribute('type')).toBe('button');
+  fireEvent.click(control);
+  expect(click).toHaveBeenCalledOnce();
+ }
 });
 it.each(['link', 'button'] as const)('keeps the actual %s install control keyboard focusable with a visible focus ring', (kind) => {
  render(<AddToSlack {...(kind === 'button' ? { onClick: vi.fn() } : {})} />);
  const control = screen.getByRole(kind, { name: 'Add to Slack' });
  control.focus();
  expect(document.activeElement).toBe(control);
+ expect(control.style.outline).toBe('');
  const rules = interactionRules(control, 'focus-visible');
  expect(rules.length).toBeGreaterThan(0);
  expect(rules.some((rule) => /[1-9][0-9]*px solid var\(--matrix-/.test(rule.style.getPropertyValue('outline')))).toBe(true);
@@ -52,6 +58,8 @@ it.each(['disabled', 'busy', 'invalid origin'] as const)('keeps %s install contr
   {...(state === 'invalid origin' ? { platformOrigin: 'https://stage.example.com/path' } : {})} />);
  const control = screen.getByRole('button', { name: state === 'busy' ? 'Opening Slack…' : 'Add to Slack' });
  expect(control.hasAttribute('disabled')).toBe(true);
+ expect(control.classList.contains('matrix-btn')).toBe(true);
+ if (state === 'busy') expect(control.getAttribute('aria-busy')).toBe('true');
  expect(interactionRules(control, 'hover')).toHaveLength(0);
  expect(interactionRules(control, 'focus-visible')).toHaveLength(0);
  fireEvent.click(control);
