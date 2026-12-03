@@ -1222,6 +1222,8 @@ jobs:
             --env MATRIX_FUNDED_REPAIR_EXPECT_ARCH=x64 \
             --mount "type=bind,src=$PWD,dst=/work,readonly" \
             "$image" node /work/tests/deploy/customer-vps/funded-config-linux.mjs
+      - name: Execute support login repair scenarios without skipped cases
+        run: timeout --kill-after=10s 120s scripts/ci/run-support-login-repair-tests.sh sudo -n unshare -m
 
   native-stdout-linux:
     name: Native Stdout Linux
