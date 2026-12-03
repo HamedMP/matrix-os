@@ -26,6 +26,7 @@ export const INTEGRATION_VENDOR_LOGOS: Readonly<Record<string, string>> = {
   linear: "https://linear.app/static/apple-touch-icon.png?v=2",
   notion: "https://www.notion.com/front-static/favicon.ico",
   slack: "https://a.slack-edge.com/9cc0056/img/icons/favicon-32.png",
+  zendesk: "https://developer.zendesk.com/icons/icon-96x96.png",
 };
 
 export interface AvailableIntegration {
@@ -87,6 +88,8 @@ export const JIRA_CONNECT_AUTHORIZE_PATH = "/api/integrations/jira/oauth/authori
 export const JIRA_CONNECT_CALLBACK_PATH = "/api/integrations/jira/oauth/callback";
 export const DROPBOX_CONNECT_AUTHORIZE_PATH = "/api/integrations/dropbox/oauth/authorize";
 export const DROPBOX_CONNECT_CALLBACK_PATH = "/api/integrations/dropbox/oauth/callback";
+export const ZENDESK_CONNECT_AUTHORIZE_PATH = "/api/integrations/zendesk/oauth/authorize";
+export const ZENDESK_CONNECT_CALLBACK_PATH = "/api/integrations/zendesk/oauth/callback";
 export const BOX_CONNECT_AUTHORIZE_PATH = "/api/integrations/box/oauth/authorize";
 export const BOX_CONNECT_CALLBACK_PATH = "/api/integrations/box/oauth/callback";
 export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets", "google_slides", "google_contacts"] as const;
@@ -103,6 +106,7 @@ export const WORKSPACE_ACCOUNT_PREFIXES = {
   notion: "matrix_notion_",
   dropbox: "matrix_dropbox_",
   box: "matrix_box_",
+  zendesk: "matrix_zendesk_",
 } as const;
 const workspacePrefixes = Object.values(WORKSPACE_ACCOUNT_PREFIXES);
 export function isWorkspaceAccountId(id: string): boolean {
@@ -113,7 +117,7 @@ export function isGoogleWorkspaceService(service: string): service is GoogleWork
   return GOOGLE_WORKSPACE_SERVICES.some(id => id === service);
 }
 
-export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box"] as const;
+export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk"] as const;
 export type WorkspaceOAuthService = (typeof WORKSPACE_OAUTH_SERVICES)[number];
 
 export function isWorkspaceOAuthService(service: string): service is WorkspaceOAuthService {
@@ -131,6 +135,7 @@ const directAuthorizationPaths = {
   notion: NOTION_AUTHORIZE_PATH,
   dropbox: DROPBOX_CONNECT_AUTHORIZE_PATH,
   box: BOX_CONNECT_AUTHORIZE_PATH,
+  zendesk: ZENDESK_CONNECT_AUTHORIZE_PATH,
 } as const;
 
 export function matrixOAuthAuthorizePath(service: string): string | null {

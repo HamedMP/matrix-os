@@ -13,7 +13,7 @@ export const INTEGRATION_LOGOS: Readonly<Record<string, string>> = {
   "microsoft_outlook_calendar": "https://pipedream.com/s.v0/app_XbPhEP/logo/96",
   "quickbooks": "https://pipedream.com/s.v0/app_m02hWG/logo/96",
   "xero_accounting_api": "https://pipedream.com/s.v0/app_1dBh9j/logo/96",
-  "zendesk": "https://pipedream.com/s.v0/app_1pbhGX/logo/96",
+  "zendesk": "https://developer.zendesk.com/icons/icon-96x96.png",
   "intercom": "https://pipedream.com/s.v0/app_1pbh0B/logo/96",
   "loops": "https://pipedream.com/s.v0/app_WnhP8N/logo/96",
   "lemlist": "https://pipedream.com/s.v0/app_1gKhnN/logo/96",
