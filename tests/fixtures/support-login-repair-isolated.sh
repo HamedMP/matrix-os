@@ -33,6 +33,19 @@ printf 'matrix-support:x:123:123::/var/lib/matrix-support:/bin/bash\n' >>/etc/pa
 printf 'matrix-support:x:123:\n' >>/etc/group
 EOF
 printf '#!/bin/sh\nexit 0\n' >"$fixture_dir/bin/usermod"
+# The platform: answers only the machine's own credential, sent on stdin, at its own URL.
+token=5d41402abc4b2a76b9719d911017c5925d41402abc4b2a76b9719d911017c592
+machine_id=3f0c1f5e-6f2b-4c36-9d1c-0a7c5a0f9b11
+cat >"$fixture_dir/bin/curl" <<CURL
+#!/bin/bash
+config="\$(cat)"
+for arg in "\$@"; do [[ "\$arg" != *$token* ]] || exit 98; done
+[[ " \$* " == *' --max-time '* ]] || exit 97
+[[ "\$config" == *'authorization: Bearer $token'* ]] || exit 22
+[ "\${*: -1}" = https://platform.example/vps/$machine_id/support-key ] || exit 22
+[ -f "$fixture_dir/platform-response" ] || exit 7
+cat "$fixture_dir/platform-response"
+CURL
 printf '#!/bin/sh\n[ ! -e "%s/sshd-broken" ]\n' "$fixture_dir" >"$fixture_dir/bin/sshd"
 chmod 0755 "$fixture_dir/bin/"*
 # After the chmod, which would follow the link to the real visudo.
@@ -42,10 +55,20 @@ export PATH="$fixture_dir/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 install -m 0755 "$fixture_dir/src/matrix-ensure-support-login" "$fixture_dir/src/matrix-support-access" /opt/matrix/bin/
 cp -- "$fixture_dir/active.pub" /opt/matrix/bin/matrix-support-public-key
 managed_env() {
-  printf '%s\n' 'MATRIX_MACHINE_ID=3f0c1f5e-6f2b-4c36-9d1c-0a7c5a0f9b11' \
+  printf '%s\n' "MATRIX_MACHINE_ID=$machine_id" "UPGRADE_TOKEN=$token" \
     'MATRIX_PLATFORM_REGISTER_URL=https://platform.example/vps/register' >/opt/matrix/env/host.env
 }
 managed_env
+# platform_authorizes <public key file>|none|down|garbage
+platform_authorizes() {
+  case "$1" in
+    none) printf '{"publicKey":null}' >"$fixture_dir/platform-response" ;;
+    down) rm -f "$fixture_dir/platform-response" ;;
+    garbage) printf '<html>maintenance</html>' >"$fixture_dir/platform-response" ;;
+    *) printf '{"publicKey":"%s"}' "$(cat "$1")" >"$fixture_dir/platform-response" ;;
+  esac
+}
+platform_authorizes "$fixture_dir/active.pub"
 keys=/var/lib/matrix-support/.ssh/authorized_keys
 repair() { bash /opt/matrix/bin/matrix-ensure-support-login; }
 die() { echo "$scenario: $*" >&2; exit 1; }
@@ -101,6 +124,49 @@ case "$scenario" in
     [ ! -e "$keys" ] || die 'a failed install authorized a key'
     rm "$fixture_dir/sshd-broken"
     repair; assert_installed
+    ;;
+  platform-rotated)
+    # An older release still carries a key the platform has since rotated out.
+    platform_authorizes "$fixture_dir/other.pub"
+    repair; assert_untouched
+    [ ! -e /etc/matrix/support/login-repair-state ] || die 'a refused key recorded repair state'
+    platform_authorizes "$fixture_dir/active.pub"
+    repair; assert_installed
+    ;;
+  platform-no-key)
+    platform_authorizes none
+    repair; assert_untouched
+    ;;
+  platform-unreachable)
+    for answer in down garbage; do
+      platform_authorizes "$answer"
+      if repair 2>/dev/null; then die "an unconfirmed key ($answer) reported success"; fi
+      assert_untouched
+    done
+    platform_authorizes "$fixture_dir/active.pub"
+    repair; assert_installed
+    ;;
+  pending-stale-key)
+    # An earlier attempt authorized a key that was rotated out before it finished.
+    install -d -m 0700 /etc/matrix/support
+    printf 'pending\n' >/etc/matrix/support/login-repair-state
+    install -m 0644 "$fixture_dir/other.pub" /etc/matrix/support/public-key
+    useradd
+    install -d -m 0755 /var/lib/matrix-support /var/lib/matrix-support/.ssh
+    install -m 0644 "$fixture_dir/other.pub" "$keys"
+    printf 'matrix-support ALL=(ALL:ALL) NOPASSWD:ALL\n' >/etc/sudoers.d/matrix-support
+    cp -- "$fixture_dir/other.pub" /opt/matrix/bin/matrix-support-public-key
+    platform_authorizes down
+    if repair 2>/dev/null; then die 'an unconfirmed resume reported success'; fi
+    cmp -s "$fixture_dir/other.pub" "$keys" || die 'an unconfirmed answer changed the login'
+    platform_authorizes "$fixture_dir/active.pub"
+    repair
+    [ ! -e "$keys" ] && [ ! -e /etc/matrix/support/public-key ] && [ ! -e /etc/sudoers.d/matrix-support ] \
+      || die 'a rotated-out key stayed authorized'
+    [ "$(cat /etc/matrix/support/login-repair-state)" = pending ] || die 'the repair stopped being pending'
+    cp -- "$fixture_dir/active.pub" /opt/matrix/bin/matrix-support-public-key
+    repair; assert_installed
+    cmp -s "$fixture_dir/active.pub" /etc/matrix/support/public-key || die 'the key source was not replaced'
     ;;
   symlinked-key)
     mv /opt/matrix/bin/matrix-support-public-key /opt/matrix/real-key

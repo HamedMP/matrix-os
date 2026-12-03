@@ -35,6 +35,10 @@ describe('support login repair during a host bundle update', () => {
     ['removed-after-install', 'does not restore a login that was removed later'],
     ['retry-after-failure', 'finishes on a later update after a failed attempt'],
     ['symlinked-key', 'refuses a symlinked key'],
+    ['platform-rotated', 'never installs a key the platform has rotated out'],
+    ['platform-no-key', 'installs nothing when the platform authorizes no key'],
+    ['platform-unreachable', 'installs nothing until the platform confirms the key'],
+    ['pending-stale-key', 'revokes a rotated-out key left by an unfinished attempt'],
   ] as const;
   it('runs every scenario in the required CI job', () => {
     const runner = readFileSync(join(repoRoot, 'scripts/ci/run-support-login-repair-tests.sh'), 'utf8');
