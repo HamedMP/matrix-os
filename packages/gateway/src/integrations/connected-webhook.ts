@@ -6,6 +6,7 @@ import type { PlatformDb } from '../platform-db.js';
 import type { PipedreamConnectClient } from './pipedream.js';
 import { getServiceByPipedreamApp } from './registry.js';
 import type { IntegrationBroadcast } from './routes.js';
+import type { LegacyGmailRetirement } from './legacy-gmail-retirement.js';
 
 export interface VerifiedConnectedWebhook {
   externalUserId:string;
@@ -24,7 +25,7 @@ export function registerConnectedIntegrationWebhook(app:Hono,options:{
   consumePendingLabel(key:string):string|undefined;
   resolveAccountEmail(externalUserId:string,accountId:string,service:string):Promise<string|undefined>;
   applyExplicitReconnectLabel(row:Awaited<ReturnType<PlatformDb['connectService']>>,label:string|undefined):Promise<void>;
-}):void {
+} & LegacyGmailRetirement):void {
   app.post('/webhook/connected',bodyLimit({maxSize:65536}),async c=>{
     const raw=await c.req.text();
     const signature=c.req.header('x-pd-signature');
@@ -47,6 +48,7 @@ export function registerConnectedIntegrationWebhook(app:Hono,options:{
       if(!user && !options.verifiedConnectedWebhook)return c.json({error:'Unknown user'},400);
       const persist=async()=>{
         if(!user)throw Error('Integration owner unavailable');
+        if(service.id==='gmail' && await options.isLegacyGmailRetired?.(user.id))return;
         const explicitLabel=options.consumePendingLabel(`${external_user_id}:${appName}`);
         const resolvedLabel=explicitLabel??label??service.id;
         const resolvedEmail=email??await options.resolveAccountEmail(external_user_id,account_id,service.id);

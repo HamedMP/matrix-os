@@ -17,7 +17,7 @@ import { ConfirmDialog, Icon, ListItemMotion, SettleIn } from "@/components/ui";
 import { useComputerIntegrations } from "@/lib/queries/use-computer-integrations";
 import type { ConnectedIntegration, IntegrationService } from "@/lib/requests";
 import { showToast } from "@/lib/toast";
-import { integrationConnectionMethodLabel } from "@matrix-os/contracts";
+import { INTEGRATION_RECONNECT_REQUIRED, integrationConnectionMethodLabel, integrationConnectionStatusLabel } from "@matrix-os/contracts";
 
 export default function InstalledIntegrationsScreen() {
   const [pendingDelete, setPendingDelete] = useState<ConnectedIntegration | null>(null);
@@ -73,7 +73,7 @@ export default function InstalledIntegrationsScreen() {
   };
 
   return (
-    <Page title="Connected" subtitle="Accounts Matrix can currently access">
+    <Page title="Connected" subtitle="Accounts linked to Matrix">
       {isPending ? <ListRowSkeletonStack testID="connected-integration-skeleton" /> : null}
       {isError ? <Text style={styles.statusText}>Integrations unavailable. Try again.</Text> : null}
       {actionError ? <Text style={styles.errorText}>{actionError}</Text> : null}
@@ -138,6 +138,8 @@ function SwipeableConnectionRow({
 }) {
   const swipeableRef = useRef<SwipeableMethods>(null);
   const { theme } = useUnistyles();
+  const reconnectRequired = connection.status === INTEGRATION_RECONNECT_REQUIRED;
+  const method = integrationConnectionMethodLabel(connection.service, connection.connectionMethod);
   const refreshAndClose = async () => {
     const succeeded = await onRefresh();
     if (succeeded) swipeableRef.current?.close();
@@ -151,7 +153,7 @@ function SwipeableConnectionRow({
       overshootRight={false}
       renderRightActions={() => (
         <View style={styles.swipeActions}>
-          <Pressable
+          {!reconnectRequired && <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Refresh ${connection.accountLabel} ${service.name} connection`}
             accessibilityState={{ disabled }}
@@ -178,7 +180,7 @@ function SwipeableConnectionRow({
                 testID={`integration-refresh-icon-${connection.id}`}
               />
             )}
-          </Pressable>
+          </Pressable>}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Delete ${connection.accountLabel} ${service.name} connection`}
@@ -214,12 +216,12 @@ function SwipeableConnectionRow({
         title={service.name}
         detail={connection.accountEmail?.trim() || connection.accountLabel}
         detailLeading={connection.service === "gmail" ? (
-          <Text accessibilityLabel={`Connection method: ${integrationConnectionMethodLabel(connection.service, connection.connectionMethod)}`} style={styles.statusText}>
-            {integrationConnectionMethodLabel(connection.service, connection.connectionMethod)}
+          <Text accessibilityLabel={`Connection method: ${method}${reconnectRequired ? ". Reconnect required" : ""}`} style={styles.statusText}>
+            {method}{reconnectRequired ? ` · ${integrationConnectionStatusLabel(connection.status)}` : ""}
           </Text>
         ) : undefined}
         leading={<IntegrationLogo service={service} />}
-        actionIcon={CheckmarkCircle02Icon}
+        actionIcon={reconnectRequired ? undefined : CheckmarkCircle02Icon}
       />
     </Swipeable>
   );

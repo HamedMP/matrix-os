@@ -4,7 +4,7 @@
 // compact visual treatment of the card.
 import { integrationAuthType, integrationDescription } from "@matrix-os/contracts/integration-marketplace";
 import type { IntegrationRowPresentation } from "@matrix-os/ui";
-import { integrationConnectionMethodLabel } from "@matrix-os/contracts";
+import { INTEGRATION_RECONNECT_REQUIRED, integrationConnectionMethodLabel, integrationConnectionStatusLabel } from "@matrix-os/contracts";
 import { Button } from "../../design/primitives";
 import { Check, Plus } from "@renderer/lib/hugeicons";
 import { IntegrationIcon } from "./IntegrationIcon";
@@ -87,7 +87,8 @@ export function AvailableServiceCard({
                   </span>
                 ) : null}
                 {account.accountEmail ? <span className="truncate">{account.accountEmail}</span> : null}
-                <span className="capitalize" style={{ color: "var(--surface-success-emphasis, #288A5B)" }}>{account.status}</span>
+                <span className="capitalize" style={{ color: account.status === INTEGRATION_RECONNECT_REQUIRED
+                  ? "var(--text-secondary)" : "var(--surface-success-emphasis, #288A5B)" }}>{integrationConnectionStatusLabel(account.status)}</span>
                 {onDisconnect ? (
                   <AccountDisconnectButton
                     testId={`integration-disconnect-${account.id}`}

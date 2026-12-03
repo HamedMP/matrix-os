@@ -9,6 +9,7 @@ import { createNativeGmailRoutes, type NativeGmailLifecycle } from "./native-gma
 import type { GoogleCollectionAdmission } from "./collection-hook.js";
 import { createIntegrationCallHandler } from "./call-handler.js";
 import type { IntegrationActionTransports } from "./action-transport.js";
+import { integrationStatusAfterGmailRetirement, isLegacyGmailConnection, LEGACY_GMAIL_RECONNECT, type LegacyGmailRetirement } from "./legacy-gmail-retirement.js";
 import { getErrorStatusCode } from "./call-outcome.js";
 import { Hono, type Context } from "hono";
 import type { ServiceDefinition } from "./types.js";
@@ -131,7 +132,7 @@ export interface IntegrationBroadcast {
   (msg: { type: "integration:expired"; service: string; id: string; accountLabel: string }): void;
 }
 
-export interface IntegrationRoutesOpts extends IntegrationActionTransports {
+export interface IntegrationRoutesOpts extends IntegrationActionTransports, LegacyGmailRetirement {
   nativeMobileTarget?: NativeMobileTarget;
   resolveManagedRoute?: GoogleManagedRouteResolver;
   googleCollection?: GoogleCollectionAdmission;
@@ -249,19 +250,21 @@ function createPendingLabelQueue() {
 
 export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   const ConnectBodySchema = connectBodySchema(opts.nativeMobileTarget);
-  const { db, pipedream, nativeGmailTransport, webhookSecret, resolveUserId, broadcast, mcpPresetBroker } = opts;
-  const legacyAvailable = async () => Boolean(pipedream);
+  const { db, pipedream, nativeGmailTransport, webhookSecret, resolveUserId, broadcast, mcpPresetBroker, isLegacyGmailRetired } = opts;
+  const legacyAvailable = async (userId: string) => Boolean(pipedream) && !await isLegacyGmailRetired?.(userId);
   const emit = broadcast ?? (() => {});
   const app = new Hono();
   registerGoogleDataOwnerRoutes(app, db, resolveUserId, { resolveManagedRoute: opts.resolveManagedRoute });
-  if (opts.nativeGmail) app.route("/", createNativeGmailRoutes({ db, oauth: opts.nativeGmail, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, broadcast, isEligible: opts.nativeGmailEligible, legacyAvailable }));
-  if (!opts.nativeGmail) app.route("/", createNativeGmailConnectionRoutes({ db, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, isEligible: opts.nativeGmailEligible ?? (async () => false), legacyAvailable }));
+  const gmailConnectionOptions = { db, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId,
+    isEligible: opts.nativeGmailEligible ?? (async () => false), legacyAvailable, isLegacyGmailRetired };
+  if (opts.nativeGmail) app.route("/", createNativeGmailRoutes({ ...gmailConnectionOptions, oauth: opts.nativeGmail, broadcast }));
+  else app.route("/", createNativeGmailConnectionRoutes(gmailConnectionOptions));
   if (!opts.nativeGmail && opts.nativeGmailCleanup) app.route("/", createNativeGmailDisconnectRoutes({ db, cleanup: opts.nativeGmailCleanup, resolveUserId, broadcast }));
   if (pipedream && opts.pipedreamGmailAttempts) app.route("/", createPipedreamGmailAttemptRoutes({ db, pipedream,
     isEligible: opts.nativeGmailEligible ?? (async () => false),
-    config: opts.pipedreamGmailAttempts, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, admit: opts.verifiedConnectedWebhook, emit }));
-  app.route("/", createIntegrationReadCallRoutes({ db, pipedream, nativeGmailTransport, resolveUserId, presetBroker: mcpPresetBroker, googleCollection: opts.googleCollection }));
-  app.route("/", createJevLabelCallRoutes({ db, pipedream, nativeGmailTransport, resolveUserId, authorizeInternal: opts.authorizeJevLabelCall }));
+    config: opts.pipedreamGmailAttempts, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, admit: opts.verifiedConnectedWebhook, emit, isLegacyGmailRetired }));
+  app.route("/", createIntegrationReadCallRoutes({ db, pipedream, nativeGmailTransport, resolveUserId, isLegacyGmailRetired, presetBroker: mcpPresetBroker, googleCollection: opts.googleCollection }));
+  app.route("/", createJevLabelCallRoutes({ db, pipedream, nativeGmailTransport, resolveUserId, isLegacyGmailRetired, authorizeInternal: opts.authorizeJevLabelCall }));
 
   const { enqueuePendingLabel, consumePendingLabel } = createPendingLabelQueue();
 
@@ -420,7 +423,9 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
 
   async function connectedAccounts(userId: string) {
     const [saved, managed] = await Promise.all([db.listConnectedServices(userId), mcpPresetBroker?.listConnections(userId) ?? []]);
-    return [...saved, ...managed].map(projectConnectedAccount);
+    const retired = saved.some(isLegacyGmailConnection) && !await legacyAvailable(userId);
+    return [...saved.map(account => projectConnectedAccount({ ...account, status: integrationStatusAfterGmailRetirement(account, retired) })),
+      ...managed.map(projectConnectedAccount)];
   }
 
   app.get("/", async (c) => {
@@ -440,6 +445,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
 
     try {
       if (!pipedream) return c.json({ synced: 0, services: await connectedAccounts(uid) });
+      const skipLegacyGmail = await isLegacyGmailRetired?.(uid);
       const externalId = await getOrCreateExternalId(uid);
       const pdAccounts = await pipedream.listAccounts(externalId);
       const existing = await db.listConnectedServices(uid);
@@ -447,7 +453,8 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
 
       const newAccounts = pdAccounts.flatMap(acc => {
         const service = getServiceByPipedreamApp(acc.app);
-        return !existingPdIds.has(acc.id) && service ? [{ ...acc, serviceId: service.id }] : [];
+        return !existingPdIds.has(acc.id) && service && !(skipLegacyGmail && service.id === "gmail")
+          ? [{ ...acc, serviceId: service.id }] : [];
       });
 
       // Resolve emails for new accounts missing them
@@ -492,7 +499,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
 
       // Consent polling must stay credit-free for existing accounts. Backfill
       // only actual emails from the management inventory, never paid profiles.
-      const missingEmail = existing.filter((s) => !s.account_email);
+      const missingEmail = existing.filter((s) => !s.account_email && !(skipLegacyGmail && isLegacyGmailConnection(s)));
       await Promise.all(
         missingEmail.map(async (s) => {
           const conn = pdAccounts.find((a) => a.id === s.pipedream_account_id);
@@ -577,7 +584,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   // -----------------------------------------------------------------------
 
   if (pipedream) registerConnectedIntegrationWebhook(app, { db, pipedream, webhookSecret, emit,
-    verifiedConnectedWebhook: opts.verifiedConnectedWebhook, consumePendingLabel, applyExplicitReconnectLabel,
+    verifiedConnectedWebhook: opts.verifiedConnectedWebhook, consumePendingLabel, applyExplicitReconnectLabel, isLegacyGmailRetired,
     resolveAccountEmail: (externalUserId,accountId,service) => resolveAccountEmail(pipedream,externalUserId,accountId,service),
   });
 
@@ -587,7 +594,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
 
   app.post("/call", bodyLimit({ maxSize: 65536 }), createIntegrationCallHandler({
     db, pipedream, nativeGmailTransport, requireUser, mcpPresetBroker, getOrCreateExternalId, consumePendingLabel,
-    applyExplicitReconnectLabel, resolveAccountEmail, emit, googleCollection: opts.googleCollection,
+    applyExplicitReconnectLabel, resolveAccountEmail, emit, isLegacyGmailRetired, googleCollection: opts.googleCollection,
   }));
 
   // -----------------------------------------------------------------------
@@ -605,10 +612,11 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     if (result === "forbidden") return c.json({ error: "Forbidden" }, 403);
 
     const connectionMethod = connectedAccountMethod(result);
+    const retired = isLegacyGmailConnection(result) && !await legacyAvailable(uid);
     return c.json({
       id: result.id,
       service: result.service,
-      status: result.status,
+      status: integrationStatusAfterGmailRetirement(result, retired),
       account_label: result.account_label,
       connected_at: result.connected_at,
       last_used_at: result.last_used_at,
@@ -719,6 +727,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     if (result === null) return c.json({ error: "Not found" }, 404);
     if (result === "forbidden") return c.json({ error: "Forbidden" }, 403);
     if (result.status === "revoked") return c.json({ error: "Not found" }, 404);
+    if (isLegacyGmailConnection(result) && await isLegacyGmailRetired?.(uid)) return c.json(LEGACY_GMAIL_RECONNECT, 409);
 
     // Enabled native refresh is handled above; rollback must not report a fake refresh.
     if (!pipedream || isNativeGmailAccount(result.pipedream_account_id)) return c.json({ error: "Connection unavailable" }, 503);

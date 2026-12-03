@@ -8,6 +8,7 @@ import { integrationActionFailure, integrationActionSuccess } from "./call-outco
 import { resolveIntegrationConnection } from "./connection-selection.js";
 import { validateActionParams } from "./parameter-validation.js";
 import { selectIntegrationActionTransport, type IntegrationActionTransports } from "./action-transport.js";
+import { isLegacyGmailConnection, LEGACY_GMAIL_RECONNECT, type LegacyGmailRetirement } from "./legacy-gmail-retirement.js";
 import { getAction, getService } from "./registry.js";
 import { executeJevBoundRead, validateJevBoundRead, JevBoundReadError, JevReadBindingSchema } from "./jev-bound-read.js";
 import type { ServiceDefinition } from "./types.js";
@@ -41,7 +42,7 @@ export function createIntegrationReadCallRoutes(options: {
     listConnections(userId: string): Promise<Array<{ id: string; service: string; account_label: string; status: string }>>;
     call(input: { userId: string; service: ServiceDefinition; actionId: string; params?: Record<string, unknown>; connectionId?: string }): Promise<unknown>;
   };
-} & IntegrationActionTransports): Hono {
+} & IntegrationActionTransports & LegacyGmailRetirement): Hono {
   const app = new Hono();
   app.post("/read-call", bodyLimit({ maxSize: 65536 }), async (c) => {
     const uid = await options.resolveUserId(c);
@@ -99,6 +100,7 @@ export function createIntegrationReadCallRoutes(options: {
       selected.connection.account_email !== accountBinding.expectedEmail
     )) return c.json({ error: "Integration account changed. Select the account again." }, 403);
     if (connectionId && selected.connection.id !== connectionId) return c.json({ error: "Action not permitted" }, 403);
+    if (isLegacyGmailConnection(selected.connection) && await options.isLegacyGmailRetired?.(uid)) return c.json(LEGACY_GMAIL_RECONNECT, 409);
     const transport = selectIntegrationActionTransport(options, selected.connection);
     if (!transport) return c.json({ error: "Integration unavailable" }, 503);
     const user = await options.db.getUserById(uid);

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createConfiguredPlatformGmail } from '../../packages/platform/src/native-gmail-startup.js';
+import { createConfiguredPlatformGmail, createLegacyGmailRetirement } from '../../packages/platform/src/native-gmail-startup.js';
 import { createConfiguredLegacyIntegration, resolvePlatformIntegrationConfig } from '../../packages/platform/src/integration-config.js';
 import { isGmailOAuthCallback } from '../../packages/platform/src/integration-public-path.js';
 import type { PlatformDB } from '../../packages/platform/src/db.js';
@@ -10,7 +10,25 @@ import { createAccountDeletionAdapters } from '../../packages/platform/src/accou
 import type { PipedreamConnectClient } from '../../packages/gateway/src/integrations/pipedream.js';
 import { GMAIL_SCOPE } from '../../packages/gateway/src/integrations/native-gmail/types.js';
 import { AccountDeletionRepository } from '../../packages/platform/src/account-deletion/repository.js';
+import type { ServerFeatureFlags } from '../../packages/platform/src/feature-flags/server-flags.js';
 describe('platform native Gmail startup', () => {
+  it('only stages legacy retirement for the enabled Gmail pilot with a verified owner flag', async () => {
+    const evaluate = vi.fn<ServerFeatureFlags['evaluate']>(async () => undefined);
+    const flags: ServerFeatureFlags = { configured: true, evaluate, onFlagChange: () => () => undefined, shutdown: async () => undefined };
+    const users = { getUserById: vi.fn(async () => ({ clerk_id: 'user_pilot' })) };
+    const gmail = { oauth: { revoke: vi.fn() }, isEligible: async (uid: string) => uid === 'owner' };
+    const retired = createLegacyGmailRetirement({ flags, users, gmail });
+    expect(await retired('outsider')).toBe(false);
+    expect(users.getUserById).not.toHaveBeenCalled();
+    expect(await retired('owner')).toBe(false);
+    evaluate.mockResolvedValueOnce(true);
+    expect(await retired('owner')).toBe(true);
+    expect(evaluate).toHaveBeenLastCalledWith('gmail-legacy-connector-retired', { distinctId: 'user_pilot' });
+    expect(await createLegacyGmailRetirement({ flags, users, gmail: { ...gmail, oauth: undefined } })('owner')).toBe(false);
+    expect(await createLegacyGmailRetirement({ users, gmail })('owner')).toBe(false);
+    expect(evaluate).toHaveBeenCalledTimes(2);
+  });
+
   it('loads the legacy SDK factory only when it has its own integration configuration', async () => {
     const legacy = { source: 'legacy' };
     const createPipedreamClient = vi.fn(async () => legacy);

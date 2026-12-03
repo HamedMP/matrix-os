@@ -303,6 +303,21 @@ describe("drawer integrations screen", () => {
     expect(screen.getByLabelText("Connection method: Pipedream")).toBeTruthy();
   });
 
+  it("keeps explicit deletion available when a legacy Gmail account requires reconnecting", () => {
+    const state = mockUseComputerIntegrations();
+    mockUseComputerIntegrations.mockReturnValue({ ...state, connected: [
+      { id: "legacy-gmail", service: "gmail", accountLabel: "Work", status: "reconnect_required", connectedAt: "2026-10-25T00:00:00Z", connectionMethod: "pipedream" },
+    ] });
+    render(<InstalledIntegrationsScreen />);
+
+    expect(screen.getByLabelText("Connection method: Pipedream. Reconnect required")).toBeTruthy();
+    expect(screen.queryByLabelText("Refresh Work Gmail connection")).toBeNull();
+    fireEvent.press(screen.getByLabelText("Delete Work Gmail connection"));
+    expect(mockDeleteConnection).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByLabelText("Confirm delete connection"));
+    expect(mockDeleteConnection).toHaveBeenCalledWith("legacy-gmail");
+  });
+
   it.each(["", "   "])("keeps Gmail methods and account labels visible for blank email %j", email => {
     const state = mockUseComputerIntegrations();
     mockUseComputerIntegrations.mockReturnValue({ ...state, connected: [

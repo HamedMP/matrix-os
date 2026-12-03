@@ -10,6 +10,7 @@ import type { IntegrationBroadcast } from '../routes.js';
 import { isNativeGmailAccount } from './request.js';
 import { logNativeGmailFailure } from './failure-log.js';
 import { nativeMobileTargetPolicy, type NativeMobileTarget } from '@matrix-os/contracts';
+import type { LegacyGmailRetirement } from '../legacy-gmail-retirement.js';
 
 export interface NativeGmailLifecycle {
   start(input: { userId: string; externalUserId: string; label?: string; redirectUri?: string }): Promise<{ url: string }>;
@@ -34,7 +35,7 @@ export function createNativeGmailRoutes(options: {
   legacyAvailable?: (userId: string) => Promise<boolean>;
   resolveUserId(c: Context): Promise<string | null>;
   broadcast?: IntegrationBroadcast;
-}): Hono {
+} & LegacyGmailRetirement): Hono {
   const returnUri = nativeMobileTargetPolicy(options.nativeMobileTarget).integrationRedirectUri;
   const app = new Hono().route('/', createNativeGmailConnectionRoutes({ ...options, isEligible: options.isEligible ?? (async () => false) })).route('/', createNativeGmailDisconnectRoutes({ db: options.db, cleanup: options.oauth, resolveUserId: options.resolveUserId, broadcast: options.broadcast }));
   const notify = (event: { type: 'integration:connected'; service: string; accountLabel: string } | { type: 'integration:disconnected'; service: string; id: string }) => {

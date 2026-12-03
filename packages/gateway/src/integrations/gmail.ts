@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { GMAIL_LOGO_URL } from "@matrix-os/contracts";
 import type { ServiceDefinition } from "./types.js";
 
 const BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
@@ -45,7 +46,7 @@ function encodeMessage(p: Record<string, unknown>): string {
 export const GMAIL_SERVICE: ServiceDefinition = {
   connectorKind: "pipedream",
   id: "gmail", name: "Gmail", category: "google", pipedreamApp: "gmail", icon: "mail",
-  logoUrl: "https://pipedream.com/s.v0/gmail/logo/48",
+  logoUrl: GMAIL_LOGO_URL,
   actions: {
     get_profile: {
       risk: "read",

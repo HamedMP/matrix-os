@@ -9,6 +9,7 @@ import { getAction, getService, getServiceByPipedreamApp } from "./registry.js";
 import type { IntegrationBroadcast, IntegrationRoutesOpts } from "./routes.js";
 import type { PipedreamConnectClient } from "./pipedream.js";
 import { selectIntegrationActionTransport, type IntegrationActionTransports } from "./action-transport.js";
+import { isLegacyGmailConnection, LEGACY_GMAIL_RECONNECT, type LegacyGmailRetirement } from "./legacy-gmail-retirement.js";
 
 const CallBodySchema = z.object({
   service: z.string().min(1),
@@ -17,7 +18,7 @@ const CallBodySchema = z.object({
   connectionId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/).optional(),
   params: z.record(z.string(), z.unknown()).optional(),
 });
-export interface IntegrationCallHandlerDependencies extends Pick<IntegrationRoutesOpts, "db" | "mcpPresetBroker">, IntegrationActionTransports {
+export interface IntegrationCallHandlerDependencies extends Pick<IntegrationRoutesOpts, "db" | "mcpPresetBroker">, IntegrationActionTransports, LegacyGmailRetirement {
   googleCollection?: GoogleCollectionAdmission;
   requireUser(c: Context): Promise<string | null>;
   getOrCreateExternalId(uid: string): Promise<string>;
@@ -119,14 +120,17 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     // row, because the same label may now belong to a different account.
     if (connectionId && connection?.id !== connectionId) return c.json({ error: "Action not permitted" }, 403);
 
-    if (!connection && pipedream) {
+    const retiredGmail = service === "gmail" && (!connection || isLegacyGmailConnection(connection)) && await deps.isLegacyGmailRetired?.(uid);
+    if (!connection && pipedream && !retiredGmail) {
       try {
+        const skipLegacyGmail = service === "gmail" ? retiredGmail : await deps.isLegacyGmailRetired?.(uid);
         const extId = await getOrCreateExternalId(uid);
         const pdAccounts = await pipedream.listAccounts(extId);
         const existingPdIds = new Set(connections.map((s) => s.pipedream_account_id));
         const newAccounts = pdAccounts.flatMap(acc => {
           const matchedService = getServiceByPipedreamApp(acc.app);
-          return !existingPdIds.has(acc.id) && matchedService ? [{ ...acc, serviceId: matchedService.id }] : [];
+          return !existingPdIds.has(acc.id) && matchedService && !(skipLegacyGmail && matchedService.id === "gmail")
+            ? [{ ...acc, serviceId: matchedService.id }] : [];
         });
         if (newAccounts.length > 0) {
           await Promise.all(
@@ -187,6 +191,7 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
       }, 404);
     }
 
+    if (retiredGmail && isLegacyGmailConnection(connection)) return c.json(LEGACY_GMAIL_RECONNECT, 409);
     const transport = selectIntegrationActionTransport(deps, connection);
     if (!transport) return c.json({ error: "Integration service unavailable" }, 503);
     const externalId = await getOrCreateExternalId(uid);
