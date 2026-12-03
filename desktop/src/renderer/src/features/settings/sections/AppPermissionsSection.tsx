@@ -9,13 +9,18 @@ export default function AppPermissionsSection() {
   const platformHost = useConnection((s) => s.platformHost);
   const runtimeSlot = useConnection((s) => s.runtimeSlot);
   const authGeneration = useConnection((s) => s.authGeneration);
-  const client = useMemo(() => api && {
-    ...createAppGrantsClient({
-      request: (method, path, body) => method === "GET" ? api.get(path) : method === "POST" ? api.post(path, body) : api.delete(path),
-    }),
-    // The main process asks the owner and saves the answer.
-    onGranted: (listener: () => void) => onEvent("app:permission-granted", listener),
-  }, [api]);
+  const client = useMemo(() => {
+    if (!api) return null;
+    // A request made for one computer must never reach the next one.
+    const session = api.forSession({ authGeneration, runtimeSlot });
+    return {
+      ...createAppGrantsClient({
+        request: (method, path, body) => method === "GET" ? session.get(path) : method === "POST" ? session.post(path, body) : session.delete(path),
+      }),
+      // The main process asks the owner and saves the answer.
+      onGranted: (listener: () => void) => onEvent("app:permission-granted", listener),
+    };
+  }, [api, authGeneration, runtimeSlot]);
 
   return (
     <>
