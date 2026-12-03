@@ -440,6 +440,31 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
     });
   }
 
+  async function renewCodeSession(
+    headers: Headers,
+    identity: AppDomainIdentity & { userId: string },
+    target: { handle: string; runtimeSlot?: string },
+  ): Promise<void> {
+    if (!platformJwtSecret) return;
+    const now = Math.floor(Date.now() / 1000);
+    const expiresInSec = renewedUserSessionLifetime(identity, CODE_SESSION_EXPIRES_IN_SEC, now);
+    // Within the clock tolerance an ended sign-in still verifies, but it must not get a new token.
+    if (expiresInSec <= 0) return;
+    const issued = await issueSyncJwt({
+      secret: platformJwtSecret,
+      clerkUserId: identity.userId,
+      handle: target.handle,
+      gatewayUrl: 'https://code.matrix-os.com',
+      sessionProvenance: identity.sessionProvenance,
+      verifiedHumanBrowser: identity.source === 'auth' && identity.sessionProvenance === 'clerk-browser' && identity.verifiedHumanBrowserExpiresAt !== undefined
+        && identity.verifiedHumanBrowserExpiresAt > now ? true : undefined,
+      runtimeSlot: target.runtimeSlot,
+      expiresInSec,
+      now,
+    });
+    headers.append('set-cookie', buildCodeSessionCookie(issued.token));
+  }
+
   return async (c, next) => {
     const host = getTrustedSessionRouteHost(
       c.req.header('host'),
@@ -1124,22 +1149,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
           responseHeaders.append('set-cookie', buildShellRouteCookie(runningMachine.handle));
           responseHeaders.append('set-cookie', buildShellRuntimeSlotCookie(runningMachine.runtimeSlot));
         }
-        if (isCodeDomain && platformJwtSecret) {
-          const issuedAt = Math.floor(Date.now() / 1000);
-          const issued = await issueSyncJwt({
-            secret: platformJwtSecret,
-            clerkUserId: identity.userId,
-            handle: runningMachine.handle,
-            gatewayUrl: 'https://code.matrix-os.com',
-            sessionProvenance: identity.sessionProvenance,
-            verifiedHumanBrowser: identity.source === 'auth' && identity.sessionProvenance === 'clerk-browser' && identity.verifiedHumanBrowserExpiresAt !== undefined
-              && identity.verifiedHumanBrowserExpiresAt > issuedAt ? true : undefined,
-            runtimeSlot,
-            expiresInSec: renewedUserSessionLifetime(identity, CODE_SESSION_EXPIRES_IN_SEC, issuedAt),
-            now: issuedAt,
-          });
-          responseHeaders.append('set-cookie', buildCodeSessionCookie(issued.token));
-        }
+        if (isCodeDomain) await renewCodeSession(responseHeaders, identity, { handle: runningMachine.handle, runtimeSlot });
 
         if (isAppDomain) {
           return await buildAppDomainProxyResponse({
@@ -1360,21 +1370,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
           responseHeaders.append('set-cookie', buildShellRouteCookie(record.handle));
           responseHeaders.append('set-cookie', buildShellRuntimeSlotCookie('primary'));
         }
-        if (isCodeDomain && platformJwtSecret) {
-          const issuedAt = Math.floor(Date.now() / 1000);
-          const issued = await issueSyncJwt({
-            secret: platformJwtSecret,
-            clerkUserId: identity.userId,
-            handle: record.handle,
-            gatewayUrl: 'https://code.matrix-os.com',
-            sessionProvenance: identity.sessionProvenance,
-            verifiedHumanBrowser: identity.source === 'auth' && identity.sessionProvenance === 'clerk-browser' && identity.verifiedHumanBrowserExpiresAt !== undefined
-              && identity.verifiedHumanBrowserExpiresAt > issuedAt ? true : undefined,
-            expiresInSec: renewedUserSessionLifetime(identity, CODE_SESSION_EXPIRES_IN_SEC, issuedAt),
-            now: issuedAt,
-          });
-          responseHeaders.append('set-cookie', buildCodeSessionCookie(issued.token));
-        }
+        if (isCodeDomain) await renewCodeSession(responseHeaders, identity, { handle: record.handle });
 
         if (isAppDomain) {
           return await buildAppDomainProxyResponse({

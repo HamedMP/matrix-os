@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { insertUserMachine, type PlatformDB } from "../../packages/platform/src/db.js";
+import { insertContainer, insertUserMachine, type PlatformDB } from "../../packages/platform/src/db.js";
 import { createApp } from "../../packages/platform/src/main.js";
 import { createClerkAuth } from "../../packages/platform/src/clerk-auth.js";
 import { issueSyncJwt, verifySyncJwt, type UserSessionProvenance } from "../../packages/platform/src/sync-jwt.js";
@@ -81,6 +81,17 @@ describe("tokens issued from another token", () => {
       expect(left).toBeGreaterThan(290);
       expect(left).toBeLessThanOrEqual(300);
     }
+  });
+
+  it.each([["a VPS", false], ["a container", true]] as const)("never renews an ended sign-in on the code domain (%s)", async (_name, container) => {
+    if (container) {
+      process.env.MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED = "true";
+      await insertContainer(db, { handle: "alice", clerkUserId: "user_alice", port: 5001, shellPort: 6001, status: "running" });
+    }
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("editor", { status: 200 }));
+    const ended = await signIn(60, "clerk-device", seconds() - 70);
+    const response = await app.request("/", { headers: { host: "code.matrix-os.com", cookie: `matrix_code_session=${ended.token}` } });
+    expect(response.headers.get("set-cookie") ?? "").not.toMatch(/matrix_code_session=[^;]/);
   });
 
   it.each(["clerk-device", undefined] as const)("ends a code session with the token it came from (%s)", async (provenance) => {
