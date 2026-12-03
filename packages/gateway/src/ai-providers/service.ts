@@ -469,13 +469,14 @@ export class AiProviderService implements AiProviderSnapshotReader {
     ])];
     const effectiveBedrockModelIds = new Set((funded?.effectiveBedrockModelIds ?? funded?.upstreamPreference?.effectiveBedrockModelIds ?? [])
       .map((modelId) => modelId.replace(/^anthropic\//, "")));
+    const canInspectUpstreams = funded?.upstreamPreference !== undefined;
     const catalog = buildBundledModelCatalog(observedMatrixIncludedModelIds,
-      new Set(observedMatrixIncludedModelIds.filter(modelId => effectiveBedrockModelIds.has(modelId))))
+      new Set(observedMatrixIncludedModelIds.filter(modelId => effectiveBedrockModelIds.has(modelId))), canInspectUpstreams)
       .filter(model => !isFundedCloudflarePreviewModel(model.id)
         || isFundedCloudflarePreviewCohortModel(model.id) && observedMatrixIncludedModelIds.includes(model.id));
-    // Platform returns only ready Bedrock models for an active customer Bedrock catalog.
-    // The global allowlist still contains Cloudflare routes for other customers and fallback.
-    if (funded?.readiness.state === "ready" && funded.effectiveBedrockModelIds?.length
+    // A Bedrock-only readiness receipt limits customer discovery. An entitled developer may
+    // inspect other configured routes, with eligibility still limited to ready models.
+    if (funded?.readiness.state === "ready" && !canInspectUpstreams && funded.effectiveBedrockModelIds?.length
       && funded.allowedModelIds.length > 0 && funded.allowedModelIds.every(id => effectiveBedrockModelIds.has(id))) {
       for (const model of catalog) {
         if (effectiveBedrockModelIds.has(model.id)) continue;

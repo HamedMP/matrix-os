@@ -246,16 +246,24 @@ describe("AiProviderService", () => {
     const discoverable = [bedrock, cloudflare, sonnet];
 
     it.each([
-      { route: "Bedrock only", ready: [bedrock], bedrockReady: [bedrock], visible: [bedrock] },
-      { route: "mixed", ready: [bedrock, cloudflare], bedrockReady: [bedrock], visible: discoverable },
-      { route: "Cloudflare fallback", ready: [cloudflare], bedrockReady: [], visible: [cloudflare, sonnet] },
-    ])("shows the $route catalog in Chat and Settings", async ({ ready, bedrockReady, visible }) => {
+      { catalog: "customer Bedrock only", ready: [bedrock], bedrockReady: [bedrock], visible: [bedrock] },
+      { catalog: "customer mixed", ready: [bedrock, cloudflare], bedrockReady: [bedrock], visible: discoverable },
+      { catalog: "customer Cloudflare fallback", ready: [cloudflare], bedrockReady: [], visible: [cloudflare, sonnet] },
+      { catalog: "developer Bedrock only", developer: "aws_bedrock" as const,
+        ready: [bedrock], bedrockReady: [bedrock], visible: discoverable },
+      { catalog: "developer Cloudflare", developer: "cloudflare" as const,
+        ready: [cloudflare, sonnet], bedrockReady: [], visible: discoverable },
+      { catalog: "developer Bedrock Sonnet", developer: "aws_bedrock" as const,
+        ready: [bedrock, sonnet], bedrockReady: [bedrock, `anthropic/${sonnet}`], visible: discoverable },
+    ])("shows the $catalog models in Chat and Settings", async ({ developer, ready, bedrockReady, visible }) => {
       const checkedAt = NOW.toISOString();
       const staleAfter = new Date(NOW.getTime() + 30_000).toISOString();
       const service = new AiProviderService({ homePath, fundedCredentialProvider: fundedProvider(), now: () => NOW,
         fundedReadinessReader: { read: async () => ({
           readiness: { state: "ready", checkedAt, staleAfter, action: "none", safeReason: null },
           allowedModelIds: ready, discoverableModelIds: discoverable, effectiveBedrockModelIds: bedrockReady,
+          ...(developer ? { upstreamPreference: { selectedUpstream: developer, effectiveUpstream: developer,
+            effectiveBedrockModelIds: bedrockReady, revision: 1, updatedAt: checkedAt, validThrough: staleAfter } } : {}),
         }) },
       });
       try {
@@ -265,10 +273,25 @@ describe("AiProviderService", () => {
           enabled: true, globalRevision: 1, runtimeRevision: 1, allowedModelIds: discoverable,
           monthlyBudgetMicrousd: 500_000, checkedAt, staleAfter,
         });
-        expect(picker.models.map(model => model.id).sort()).toEqual([...visible].sort());
-        expect(inventory.map(model => model.id).sort()).toEqual([...visible].sort());
-        expect(snapshot.models.find(model => model.id === sonnet)?.eligibleAccessSourceIds)
-          .toEqual(expect.arrayContaining(["owner_anthropic_key", "owner_anthropic_profile"]));
+        const labels = {
+          [bedrock]: developer ? "GPT-OSS 120B · Bedrock" : "GPT-OSS 120B",
+          [cloudflare]: developer ? "GPT-OSS 120B · Cloudflare" : "GPT-OSS 120B",
+          [sonnet]: developer
+            ? `Claude Sonnet 5 · ${bedrockReady.includes(`anthropic/${sonnet}`) ? "Bedrock" : "Cloudflare"}`
+            : "Claude Sonnet 5",
+        };
+        expect(picker.models).toHaveLength(visible.length);
+        expect(picker.models).toEqual(expect.arrayContaining(visible.map(id => expect.objectContaining({
+          id, displayName: labels[id], availability: ready.includes(id) ? "available" : "unavailable",
+        }))));
+        expect(inventory).toHaveLength(visible.length);
+        expect(inventory).toEqual(expect.arrayContaining(visible.map(id => expect.objectContaining({
+          id, displayName: labels[id],
+        }))));
+        expect(snapshot.models.find(model => model.id === sonnet)).toMatchObject({
+          displayName: "Claude Sonnet 5",
+          eligibleAccessSourceIds: expect.arrayContaining(["owner_anthropic_key", "owner_anthropic_profile"]),
+        });
       } finally { service.close(); }
     });
   });
