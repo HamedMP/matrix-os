@@ -107,3 +107,10 @@ export function herdrTabOf(layouts: readonly HerdrLayout[], rowKey: string): { m
   }
   return null;
 }
+
+/** The label of the Herdr space a row's terminal is in, as its row has it when listed. */
+export function herdrSpaceLabelOf(layouts: readonly HerdrLayout[], rowKey: string): string | undefined {
+  const found = herdrTabOf(layouts, rowKey);
+  const layout = layouts.find(({ machine }) => machine === found?.machine);
+  return found && layout ? herdrSpaceLabels(layout.spaces).get(found.space.id) : undefined;
+}

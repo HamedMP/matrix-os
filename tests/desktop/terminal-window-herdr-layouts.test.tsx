@@ -507,6 +507,56 @@ describe("a machine that goes out of reach", () => {
     expect(tabNames()).toEqual([]);
   });
 
+  // Fault detected (re-review of task 5): the filter only knew listed terminals, so the offline machine's tabs were hidden.
+  it.each([
+    ["the machine", 2, ["alpha2", "beta", "gamma"]],
+    ["one Herdr space", 3, ["alpha2", "beta"]],
+  ])("keeps its tabs with %s chosen, and Ctrl+Tab and Cmd+1…9 reach them", async (_name, index, expected) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const spaces = [space(1, "work", [tab(1, [pane(1), pane(2)], "alpha"), tab(2, [pane(3)], "beta")]), space(2, "play", [tab(3, [pane(4)], "gamma")])];
+    const operator = installOperator({ facts: [...facts(1, 2, 3, 4), fact("t1", "here")], layouts: [layout(spaces)] });
+    await open("here");
+    for (const name of ["shell t1", "shell t3", "shell t4", "shell t1"]) await choose(name);
+    await waitFor(() => expect(tabNames()).toEqual(["here", "alpha2", "beta", "gamma"]));
+    operator.command({ command: "space", index });
+    expect(tabNames()).toEqual(expected);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
+    operator.layout(layout(spaces, { state: "offline" }));
+    operator.facts([fact("t1", "here")]);
+    expect(tabNames()).toEqual(expected);
+    expect(panes()).toHaveLength(2);
+    const onScreen = () => panes().map((each) => each.getAttribute("data-terminal"));
+    operator.command({ command: "next-tab" });
+    expect(onScreen()).toEqual(["ssh:vps|vps/t3"]);
+    operator.command({ command: "select", index: 1 });
+    expect(onScreen()).toEqual(["ssh:vps|vps/t1", "ssh:vps|vps/t2"]);
+    expect(tabNames()).toEqual(expected);
+  });
+
+  it("keeps its tabs with the machine chosen when the ssh list says so before its layout does", async () => {
+    const operator = installOperator({ layouts: [layout([space(1, "work", [tab(1, [pane(1), pane(2)], "alpha")])])] });
+    await open("shell t1");
+    await waitFor(() => expect(tabNames()).toEqual(["alpha2"]));
+    operator.command({ command: "space", index: 2 });
+    operator.world.machines = [machine("vps", "unreachable")];
+    await operator.focusWindow();
+    operator.facts([]);
+    expect(tabNames()).toEqual(["alpha2"]);
+  });
+
+  it("without a Herdr layout there still has its tabs hidden by a filter while its terminals are not listed", async () => {
+    window.localStorage.setItem(PANES_KEY, SAVED);
+    const operator = installOperator({ machines: [machine("vps", "unreachable")], layouts: [layout([], { state: "offline" })] });
+    await open("shell t1");
+    await waitFor(() => expect(tabNames()).toEqual(["shell t12"]));
+    operator.command({ command: "space", index: 2 });
+    expect(tabNames()).toEqual(["shell t12"]);
+    operator.facts([]);
+    expect(tabNames()).toEqual([]);
+    operator.command({ command: "space", index: 0 });
+    expect(tabNames()).toEqual(["Terminal2"]);
+  });
+
   it("without a Herdr layout there loses missing terminals as before", async () => {
     window.localStorage.setItem(PANES_KEY, SAVED);
     const operator = installOperator({ layouts: [layout([], { state: "none" })] });

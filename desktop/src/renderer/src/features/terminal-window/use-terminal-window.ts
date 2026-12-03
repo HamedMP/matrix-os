@@ -19,6 +19,7 @@ import { useHerdrLayouts } from "./use-herdr-layouts";
 import { useHerdrPanes } from "./use-herdr-panes";
 import { herdrOffline, herdrRows, herdrSpaceOrder } from "./herdr-pane-tabs";
 import { useOpenTabs } from "./use-open-tabs";
+import { useTabBarFilter } from "./use-tab-bar-filter";
 import { leaves } from "@matrix-os/ui/terminal-pane-tree";
 import type { PaneButton } from "./TerminalPaneTree";
 import { useSshMachines } from "./use-ssh-machines";
@@ -260,19 +261,11 @@ export function useTerminalWindow() {
   const panes = useTerminalPanes({ selectedKey, rows, select, createBeside, listed, herdr });
   const { dropTerminal } = panes;
 
-  const rowKeys = useMemo(() => new Set(status.rows.map((row) => row.key)), [status.rows]);
-  const exists = useCallback((key: string) => {
-    if (rowKeys.has(key)) return true;
-    return listed(key.slice(0, Math.max(0, key.indexOf("|")))) ? false : null;
-  }, [listed, rowKeys]);
+  const { exists, shownTabs: inFilter } = useTabBarFilter({ rows, visibleRows, filter: sidebar.prefs.filter, layouts, listed });
   const openTabs = useOpenTabs({ selectedKey, groupOf: panes.groupOf, exists });
   const { forget: forgetTab } = openTabs;
   // With a space (or machine) chosen, the tab bar shows only its tabs, as the agents list does.
-  const shownTabs = useMemo(() => {
-    if (!sidebar.prefs.filter) return openTabs.tabs;
-    const shown = new Set(visibleRows.map((row) => row.key));
-    return openTabs.tabs.filter((tab) => tab.terminals.some((key) => shown.has(key)));
-  }, [openTabs.tabs, sidebar.prefs.filter, visibleRows]);
+  const shownTabs = useMemo(() => inFilter(openTabs.tabs), [inFilter, openTabs.tabs]);
 
   /** A new terminal beside one of the active space's (same machine, workspace and folder), then shown. */
   const createInSpace = useCallback((neighbour: string) => {
