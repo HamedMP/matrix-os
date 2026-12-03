@@ -42,7 +42,7 @@ Every person who signs up for Matrix should finish onboarding without getting st
 | Who pays for AI runs | Matrix, on the central box only. No platform keys on VPSes | Hamed |
 | Pre-VPS message surface | Help card on the existing onboarding/journey screen | Hamed |
 | Stage model | Extend the existing `JourneyPhase` / `onboarding_journey_events`. No new table of stages | Agent's call |
-| Central ↔ platform | Internal platform API. The support box has no direct access to the platform database | Agent's call |
+| Central ↔ platform | Internal platform API. The support box has no direct access to the platform database. VPS traffic in both directions routes through platform, so the only new credential is `GUARDIAN_SERVICE_TOKEN` | Agent's call |
 | VPS limits while central is down | The VPS keeps a mirror of the mute flag and rate limits and obeys it | Agent's call |
 | Enrolling existing VPSes | Host-bundle migration enables the unit | Agent's call |
 | Opt-out toggle + notice | Ship in this stack, before the first user message | Agent's call |
@@ -167,10 +167,10 @@ Every person who signs up for Matrix should finish onboarding without getting st
 | Clerk → platform | `/webhooks/clerk/users` (`user.created`) | Existing Svix signature verification |
 | Gateway → platform | `POST /internal/guardian/milestone` | Same per-handle auth as `/internal/first-run`; `bodyLimit` 4 KB; Zod enum |
 | Central → platform | `/internal/guardian/*` | New Guardian service credential (**credentials change: Hamed approves**); `bodyLimit` 16 KB; Zod on every route |
-| VPS → central | `POST /guardian/incidents` | Per-VPS token checked through the platform; `bodyLimit` 4 KB; fixed Zod summary schema |
+| VPS → platform (central pulls) | `POST /internal/guardian/incidents` | Existing per-handle `verifyInternalToken` + owner binding; `bodyLimit` 4 KB; fixed Zod summary schema |
 | PostHog → central | `POST /guardian/posthog` | HMAC webhook secret; `bodyLimit` 64 KB |
 | Pub/Sub → central | push endpoint | Google OIDC token, audience pinned to the endpoint |
-| Central → VPS gateway | `POST /api/guardian/message` | New Guardian signing key; the gateway verifies it with a public key shipped in the bundle (**credentials change: Hamed approves**); `bodyLimit` 4 KB |
+| Central → platform → VPS gateway | `POST /api/guardian/message` | Platform forwards with the existing `x-platform-verified` proof; no new VPS key; `bodyLimit` 4 KB |
 | User → platform | `POST /api/journey/guardian-message/:id/dismiss` | Clerk session; the message must belong to the caller; `bodyLimit` |
 
 - Clerk IDs and handles are validated (Clerk ID format / `SAFE_SLUG`) at every boundary. Loki selectors are built only from validated handles.
