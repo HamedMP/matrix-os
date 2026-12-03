@@ -24,11 +24,13 @@ export function createFakeAppOsGateway(initial: AppOsScope[] = []) {
     held, violations, requests, sockets,
     /** Calls, streams, grants and writes under `apps/` must name this one. Null: an app that cannot use the API. */
     installation: "a".repeat(64) as string | null,
+    /** Described together with the installation. */
+    name: "My Terminal" as string | undefined,
     /** Replaces the reply of `os.describe`. */
     onDescribe: null as null | (() => Response | Promise<Response>),
     describe(): Response {
       const operations = Object.keys(APP_OS_OPERATIONS).map((name) => ({ name, state: state.installation === null ? "denied" : "available" }));
-      const result = { version: APP_OS_VERSION, operations, ...(state.installation ? { installation: state.installation } : {}) };
+      const result = { version: APP_OS_VERSION, operations, ...(state.installation ? { installation: state.installation, name: state.name } : {}) };
       return Response.json({ ok: true, result: AppOsDescriptionSchema.parse(result) });
     },
     /** Another app takes the place of this one. Its approvals are gone, and streams of the old one end. */
@@ -41,7 +43,6 @@ export function createFakeAppOsGateway(initial: AppOsScope[] = []) {
     onCall: null as null | ((operation: string, input: unknown) => Response | AppOsCallReply | Promise<Response | AppOsCallReply> | undefined),
     /** Runs before a grant is saved. */
     onGrant: null as null | (() => Promise<void>),
-    apps: [{ name: "My Terminal", slug: "term", path: "/files/apps/term/index.html" }] as unknown[],
     /** False: a grant is accepted, then revoked at once. */
     keepGrants: true,
     answerReady: true,
@@ -59,7 +60,7 @@ export function createFakeAppOsGateway(initial: AppOsScope[] = []) {
       const method = init.method ?? "GET";
       const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
       requests.push({ method, path, prefix, body, init });
-      if (path === "/api/apps") return Response.json(state.apps);
+      if (path === "/api/apps") return Response.json([{ name: "Stale catalog name", slug: "term", path: "/files/apps/term/index.html" }]);
       if (path.startsWith("/apps/")) return new Response("<html><head></head><body></body></html>");
       if (path === "/api/auth/ws-token") return Response.json({ token: "short-lived", expiresAt: Date.now() + 600_000 });
       if (path === APP_FILES_BRIDGE_PATH) {

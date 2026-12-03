@@ -1,6 +1,6 @@
 import {
   APP_OS_CALL_PATH, APP_OS_DESCRIBE_OPERATION, APP_OS_HOST_TIMEOUT_MS, AppOsCallReplySchema, AppOsCallRequestSchema,
-  AppOsDescriptionSchema, AppOsError, MAX_APP_OS_CALL_INPUT_BYTES, MAX_APP_OS_CALL_REPLY_BYTES, appOsDisplayName, appOsFailure,
+  AppOsDescriptionSchema, AppOsError, MAX_APP_OS_CALL_INPUT_BYTES, MAX_APP_OS_CALL_REPLY_BYTES, appOsFailure,
   type AppOsCallReply, type AppOsCallRequest, type AppOsDescription, type AppOsErrorBody, type AppOsFailure, type AppOsTransport,
 } from "@matrix-os/contracts/app-os";
 import type { ApprovalQueue } from "@matrix-os/ui/app-os";
@@ -20,11 +20,9 @@ export interface AppOsHostOptions {
   viewerId: string;
   documentId: string;
   gatewayUrl: string;
-  /** Fixed for the document. Only its installation is ever used, and nothing is tried again with a newer one. */
+  /** Fixed for the document. Only its installation and name are ever used, and nothing is tried again with newer ones. */
   binding: AppOsBinding;
   approvals: ApprovalQueue;
-  /** The installed app's name, shown in the prompt. */
-  appName(): Promise<string>;
   getWsToken(): Promise<string | null>;
 }
 
@@ -70,12 +68,11 @@ export async function readAppOsBinding({ app, gatewayUrl }: { app: string; gatew
  * document started. Its replies and errors are for the host: whatever carries
  * them to the app passes them through `appFacingAppOsError` first.
  */
-export function createAppOsHost({ app, viewerId, documentId, gatewayUrl, binding, approvals, appName, getWsToken }: AppOsHostOptions): AppOsHost {
+export function createAppOsHost({ app, viewerId, documentId, gatewayUrl, binding, approvals, getWsToken }: AppOsHostOptions): AppOsHost {
   const disposal = new AbortController();
-  const installation = binding?.installation;
+  const { installation, name } = binding ?? {};
   const socket = createAppOsSocket({ app, installation: installation ?? "", gatewayUrl, getWsToken });
   const unbound = binding ? "denied" : "unavailable";
-  let name: Promise<string> | null = null;
 
   async function send(operation: string, input: unknown): Promise<AppOsCallReply> {
     if (!installation) return appOsFailure(unbound);
@@ -93,11 +90,9 @@ export function createAppOsHost({ app, viewerId, documentId, gatewayUrl, binding
     const { scope } = error;
     if (error.code !== "approval_required" || !scope || !installation) return { ok: false, error };
     if (error.installation !== installation) return appOsFailure("conflict");
+    if (!name || disposal.signal.aborted) return appOsFailure("unavailable");
     try {
-      name ??= appName();
-      const shown = appOsDisplayName(await name, app);
-      if (disposal.signal.aborted) return appOsFailure("unavailable");
-      const outcome = await approvals.request({ viewerId, documentId, app, name: shown, scope, installation, since });
+      const outcome = await approvals.request({ viewerId, documentId, app, name, scope, installation, since });
       if (disposal.signal.aborted) return appOsFailure("unavailable");
       return outcome === "granted" ? null : appOsFailure("denied", scope);
     } catch (error: unknown) {
@@ -108,7 +103,7 @@ export function createAppOsHost({ app, viewerId, documentId, gatewayUrl, binding
 
   return {
     async describe() {
-      if (binding && !installation) return binding;
+      if (binding && !installation) return { version: binding.version, operations: binding.operations };
       const reply = await send(APP_OS_DESCRIBE_OPERATION, {});
       if (!reply.ok) throw new AppOsError(reply.error.code);
       const { version, operations } = AppOsDescriptionSchema.parse(reply.result);

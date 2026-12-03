@@ -489,13 +489,20 @@ describe("MatrixOS.os in an app window", () => {
     expect(gateway.paths("/api/app-grants")).toHaveLength(1);
   });
 
-  it("uses the installed name, and the app id when the catalog has no single match", async () => {
-    gateway.apps = [{ name: "Other", slug: "other", path: "/files/apps/other/index.html" }];
+  it("shows the name the gateway describes, and no prompt without one", async () => {
+    gateway.name = "Notes";
     open();
     (await load()).app.generate("go");
-    expect(await screen.findByRole("dialog", { name: "Allow term?" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Allow Notes?" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Don't allow" }));
     await settle();
+    cleanup();
+    gateway.name = undefined;
+    open();
+    (await load()).app.generate("go");
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sent()).toEqual([]);
   });
 
   it("is never given to a shared app viewer", () => {
