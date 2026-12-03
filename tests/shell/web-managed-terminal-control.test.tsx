@@ -7,8 +7,10 @@ import { useCanonicalChatState } from "../../shell/src/hooks/useCanonicalChatSta
 import { stubLegacyChatFetch } from "./legacy-navigation-fetch-fixture";
 import { ManagedTerminalChatInput } from "../../shell/src/components/chat/ManagedTerminalChatInput";
 import { useChatComposerDraft } from "../../shell/src/components/chat/useChatComposerDraft";
+import { projectCanonicalTranscript } from "../../shell/src/lib/canonical-chat-terminal-notices";
 import { managedTerminalChatTurn } from "../../shell/src/hooks/managed-terminal-chat-turn";
 import type { CanonicalChatDetailResponse, CanonicalCreateChatTurnRequest } from "@matrix-os/contracts";
+import { wrapExternalContent } from "@matrix-os/kernel/security/external-content";
 import { createCanonicalChatFixture } from "../contracts/fixtures/canonical-chat";
 
 vi.mock("@/hooks/useSocket", () => ({ useSocket: () => ({ connected: true }) }));
@@ -19,9 +21,12 @@ const tabId = "tt_" + "1".repeat(32);
 const revision = "a".repeat(64);
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-function Harness({ submit, attachments = false }: { submit: ReturnType<typeof vi.fn>; attachments?: boolean }) {
+function Harness({ submit, attachments = false, ...props }: {
+  submit: ReturnType<typeof vi.fn>; attachments?: boolean;
+  terminalDiscovery?: Parameters<typeof ManagedTerminalChatInput>[0]["terminalDiscovery"];
+}) {
   const composer = useChatComposerDraft(source.chatId, "owner");
-  return <ManagedTerminalChatInput composer={composer} scope={source.chatId} managedTerminalScope={source}
+  return <ManagedTerminalChatInput {...props} composer={composer} scope={source.chatId} managedTerminalScope={source}
     isCurrentAuthority={() => true} matrixGatewayUrl="/vm/source" permissionMode="full_access" connected busy={false}
     attachmentsEnabled={attachments} onSubmit={submit} />;
 }
@@ -324,4 +329,83 @@ it.each([false, true])("keeps the worktree from discovery through the Web Chat t
   expect(requestRoots).toEqual([expectedRoot, expectedRoot]);
   expect(detail.messages.at(-1)?.parts).toContainEqual({ type: "resource_reference", resource: target });
   expect(result.current.sessionId).toBe(chatId);
+});
+
+
+it("projects discovery choices from the completed Web Chat and sends only the confirmed destination", async () => {
+  const { snapshot } = createCanonicalChatFixture("completed");
+  const run = { ...snapshot.runs[0]!, executionRoot: { kind: "worktree" as const, projectId: source.projectId, worktreeId: source.worktreeId } };
+  const envelope = { chatId: snapshot.chat.id, runId: run.id, occurredAt: run.updatedAt };
+  const progress = { type: "tool.progress" as const, label: "Use matrix-terminal.terminal_discover", toolCallId: "tool_discover" };
+  const detail: CanonicalChatDetailResponse = {
+    record: { chat: snapshot.chat, projectId: source.projectId },
+    messages: [...snapshot.messages, {
+      ...snapshot.messages[0]!, id: "msg_discovered_terminals", runId: run.id, turnId: run.turnId,
+      seq: snapshot.chat.messageCount + 1, role: "assistant", state: "committed",
+      parts: [{ type: "text", text: "I found two terminals." }],
+    }],
+    runs: [run], turns: snapshot.turns,
+    activities: [
+      { ...envelope, id: "activity_started", sequence: 1, type: "run.status", status: "running" },
+      { ...envelope, ...progress, id: "activity_discovery", sequence: 2, status: "running" },
+      { ...envelope, id: "activity_results", sequence: 3, type: "tool.output", toolCallId: progress.toolCallId,
+        truncated: false, text: wrapExternalContent(JSON.stringify({
+          machine: "matrix:dest", name: "Build Preview", status: "online", total: 2, nextOffset: null,
+          terminals: [
+            { address: "matrix:dest/t1", title: "Tests", status: "idle" },
+            { address: "matrix:dest/t2", title: "Build", status: "idle" },
+          ],
+        }), { source: "terminal" }) },
+      { ...envelope, ...progress, id: "activity_found", sequence: 4, status: "completed" },
+      { ...envelope, id: "activity_completed", sequence: 5, type: "run.status", status: "completed" },
+    ],
+  };
+  const terminalDiscovery = projectCanonicalTranscript(detail).findLast(message => message.role === "assistant")?.terminalDiscovery;
+  expect(terminalDiscovery?.choices.map(choice => choice.address)).toEqual(["matrix:dest/t1", "matrix:dest/t2"]);
+  const fetchFn = vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 }));
+  vi.stubGlobal("fetch", fetchFn);
+  const submit = vi.fn(() => true);
+  render(<Harness submit={submit} terminalDiscovery={terminalDiscovery} />);
+  const results = screen.getByRole("region", { name: "Terminal results" });
+  expect(results.textContent).toContain("matrix:dest/t2");
+  expect(fetchFn).not.toHaveBeenCalled();
+  const text = "用第2个跑测试";
+  const editor = screen.getByRole("textbox", { name: "Message chat" });
+  fireEvent.change(editor, { target: { value: text } });
+  const approve = await screen.findByRole("button", { name: "Use Build (Build Preview/t2)" });
+  expect(screen.queryByRole("textbox", { name: "Find terminal" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.click(approve);
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(submit).toHaveBeenCalledWith(text, undefined, expect.objectContaining({
+    managedTerminalControl: { ...source, target: { kind: "terminal_session", id: workspaceId + ":tt_" + "2".repeat(32), revision, label: "Build" } },
+  }));
+});
+
+
+it("clears a numbered selection when the discovery page changes, even for the same address", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 })));
+  const submit = vi.fn(() => true);
+  const terminalDiscovery = { id: "page_a", choices: [{ address: "matrix:dest/t1", title: "Tests" }] };
+  const view = render(<Harness submit={submit} terminalDiscovery={terminalDiscovery} />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Message chat" }), { target: { value: "Use #1" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Use Tests (Build Preview/t1)" }));
+  expect(screen.getByText(/Terminal control for this message/)).toBeTruthy();
+  view.rerender(<Harness submit={submit} terminalDiscovery={{ ...terminalDiscovery, id: "page_b" }} />);
+  expect(screen.queryByText(/Terminal control for this message/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it("declines a numbered terminal when live inventory reports a different title at its address", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 })));
+  const submit = vi.fn(() => true);
+  render(<Harness submit={submit} terminalDiscovery={{ id: "page_a", choices: [{ address: "matrix:dest/t1", title: "Previous terminal" }] }} />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Message chat" }), { target: { value: "1" } });
+  await screen.findByText("Build Preview/t1 is unavailable. Ask Chat to list terminals again.");
+  expect(screen.queryByRole("button", { name: "Use Tests (Build Preview/t1)" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  expect(submit).not.toHaveBeenCalled();
 });
