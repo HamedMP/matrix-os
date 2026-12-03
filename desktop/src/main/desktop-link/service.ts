@@ -306,6 +306,15 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
       if (DesktopLinkServerFrameSchema.safeParse(raw).data?.t === "ready") {
         link.admitted = true;
         link.failures = 0;
+        const saved = prefs.computers[link.slot];
+        if (saved?.enabled && saved.deviceId !== identity.deviceId) {
+          // Upgrade choices saved before device IDs, before the status event refreshes the views.
+          void savePrefs({ computers: { ...prefs.computers, [link.slot]: {
+            ...saved, machineId: identity.machineId, revision: identity.revision, deviceId: identity.deviceId,
+          } } }).catch((error: unknown) => {
+            log(`pairing choice not saved: ${error instanceof Error ? error.name : "UnknownError"}`);
+          });
+        }
         setState(link, "on");
         return;
       }
@@ -543,6 +552,8 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
 
     /** The app-menu kill switch: every computer is switched off at once. */
     async disableAll(): Promise<void> {
+      // The first enable may still be reading its identity before it adds a link.
+      stops += 1;
       await Promise.all([...links.keys()].map((slot) => this.disable(slot)));
     },
 
