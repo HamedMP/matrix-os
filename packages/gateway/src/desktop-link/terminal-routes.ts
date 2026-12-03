@@ -162,7 +162,7 @@ export function addDesktopLinkTerminalRoutes(api: Hono, registry: DesktopLinkReg
       return c.json({ deviceId: target.deviceId, id, workspaceId: desktopLinkWorkspaceId(target.deviceId), tabId: herdrTabId(id) }, 201);
     } catch (error: unknown) {
       // The desktop refused the folder or the program (its guard), or its core is gone.
-      if (error instanceof HcCallError) return c.json({ error: "denied" }, 403);
+      if (error instanceof HcCallError && error.kind !== "deadline_exceeded") return c.json({ error: "denied" }, 403);
       return failed(c, error, "starting a terminal");
     }
   });

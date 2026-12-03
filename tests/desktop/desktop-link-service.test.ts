@@ -66,12 +66,12 @@ function openFixtureSocket(url: string, headers: Record<string, string>): Deskto
   return new WebSocket(url, { headers: { ...headers, ...assertion } }) as unknown as DesktopLinkSocket;
 }
 
-async function computer() {
+async function computer(callTimeoutMs?: number) {
   const app = new Hono();
   app.use("*", authMiddleware(SECRET));
   const ws = createNodeWebSocket({ app });
   const registry: DesktopLinkRegistry = createDesktopLinkRegistry({
-    createAdapter: (open) => createHerdrAdapter({ open, captureQuietMs: 5, captureMaxMs: 100 }),
+    createAdapter: (open) => createHerdrAdapter({ open, callTimeoutMs, captureQuietMs: 5, captureMaxMs: 100 }),
   });
   const env = {
     MATRIX_DESKTOP_PAIRING_ENABLED: "1", MATRIX_DESKTOP_LINK_ENABLED: "1", MATRIX_USER_ID: OWNER, MATRIX_MACHINE_ID: MACHINE,
@@ -430,12 +430,15 @@ describe("Desktop link service after pairing and account changes", () => {
 });
 
 describe("Desktop link service consent (D2)", () => {
-  function owner(origin: string, consent: { ask: (computer: string, request: unknown) => Promise<boolean>; fullAccess: () => Promise<boolean> }, core = createFakeHerdrCore()) {
+  function owner(origin: string, consent: {
+    ask: (computer: string, request: unknown, signal: AbortSignal) => Promise<boolean>;
+    fullAccess: () => Promise<boolean>;
+  }, core = createFakeHerdrCore()) {
     const pairing = testPairing(origin);
     const userData = mkdtempSync(join(tmpdir(), "desktop-link-"));
     cleanup.push(() => rmSync(userData, { recursive: true, force: true }));
     const service = createDesktopLinkService({
-      pairing, credential: async () => ownerJwt(), consent: { ask: (computer, request) => consent.ask(computer, request), fullAccess: consent.fullAccess },
+      pairing, credential: async () => ownerJwt(), consent,
       openCore: async () => core.connect(), preferences: createDesktopLinkPreferenceStore(userData, () => {}),
       home: tmpdir(), deviceName: "desktop", app: { version: "0.9.0", os: "macOS" },
       createSocket: openFixtureSocket, log: () => {},
@@ -455,7 +458,40 @@ describe("Desktop link service consent (D2)", () => {
     const adapter = registry.adapter(pairing.key.deviceId)!;
     await expect(adapter.create({ cols: 80, rows: 24 }, { argv: ["uname", "-a"] })).rejects.toThrow();
     expect(core.calls.some((call) => call.method === "terminal.run")).toBe(false);
-    expect(ask).toHaveBeenCalledWith("matrix-demo", { kind: "run", command: "uname -a", cwd: realpathSync(tmpdir()) });
+    expect(ask).toHaveBeenCalledWith("matrix-demo", { kind: "run", command: "uname -a", cwd: realpathSync(tmpdir()) }, expect.any(AbortSignal));
+  });
+
+  it("does not start a terminal after the computer times out waiting for approval", async () => {
+    const { origin, registry } = await computer(750);
+    const shown = Promise.withResolvers<AbortSignal>();
+    const approval = Promise.withResolvers<boolean>();
+    const { pairing, service, core } = owner(origin, {
+      ask: (_computer, _request, signal) => {
+        shown.resolve(signal);
+        return approval.promise;
+      },
+      fullAccess: async () => false,
+    });
+    await pairing.pair();
+    await service.start();
+    await service.enable("primary", "matrix-demo");
+    await until(() => registry.online(pairing.key.deviceId));
+    const adapter = registry.adapter(pairing.key.deviceId)!;
+    expect(await adapter.refresh()).toMatchObject({ available: true, sessions: [] });
+    expect(core.sockets).toHaveLength(1);
+
+    const failedStart = expect(adapter.create({ cols: 80, rows: 24 }, { argv: ["uname"] })).rejects.toThrow();
+    const signal = await shown.promise;
+    await failedStart;
+    approval.resolve(true);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    // A fresh round trip proves this same link still works. Core would expose
+    // the late terminal here if the timed-out request were dispatched.
+    expect(await adapter.refresh()).toMatchObject({ available: true, sessions: [] });
+    expect(core.sockets).toHaveLength(1);
+    expect(core.calls.filter((call) => call.method === "terminal.run")).toEqual([]);
+    await until(() => signal.aborted);
   });
 
   it("runs without asking while Full Access is allowed for this pairing", async () => {
@@ -467,7 +503,9 @@ describe("Desktop link service consent (D2)", () => {
     await service.enable("primary", "matrix-demo");
     await until(() => registry.online(pairing.key.deviceId));
     await registry.adapter(pairing.key.deviceId)!.create({ cols: 80, rows: 24 }, { argv: ["uname"] });
-    expect(core.calls.some((call) => call.method === "terminal.run")).toBe(true);
+    const run = core.calls.find((call) => call.method === "terminal.run");
+    expect(run?.params.argv).toEqual(["uname"]);
+    expect(run?.params).not.toHaveProperty("start_deadline_ms");
     expect(ask).not.toHaveBeenCalled();
   });
 });
