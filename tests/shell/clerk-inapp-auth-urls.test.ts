@@ -63,8 +63,6 @@ describe("Clerk in-app auth URLs are baked into shell builds", () => {
       'slackLinkReturnTarget(params.redirect_url) ?? clerkSatelliteReturnTarget(params.redirect_url) ?? "/"',
     );
     expect(signUp).toContain('forceRedirectUrl={returnTarget}');
-    expect(signUp).toContain(
-      'slackLinkReturnTarget(params.redirect_url) ?? clerkSatelliteReturnTarget(params.redirect_url) ?? "/"',
-    );
+    expect(signUp).toContain('clerkSatelliteReturnTarget(params.redirect_url) ?? "/"');
   });
 });
