@@ -34,9 +34,9 @@ afterEach(() => {
 });
 
 /** What `os.describe` said before this document loaded. */
-const loaded = (installation = gateway.installation): AppOsDescription => ({ version: 1, operations: [], ...(installation ? { installation } : {}) });
+const loaded = (installation = gateway.installation): AppOsDescription => ({ version: 1, operations: [], ...(installation ? { installation, name: gateway.name } : {}) });
 
-function host(documentId = "doc", getWsToken = async (): Promise<string | null> => "short-lived", binding: AppOsDescription | null = loaded(), name = "My Terminal") {
+function host(documentId = "doc", getWsToken = async (): Promise<string | null> => "short-lived", binding: AppOsDescription | null = loaded()) {
   const approvals = createApprovalQueue({
     ask: (request) => {
       prompts.push(request);
@@ -48,7 +48,7 @@ function host(documentId = "doc", getWsToken = async (): Promise<string | null> 
     }).grant,
     timeoutMs: 300_000,
   });
-  return createAppOsHost({ app: "term", viewerId: `viewer-${documentId}`, documentId, gatewayUrl: GATEWAY, binding, approvals, appName: async () => name, getWsToken });
+  return createAppOsHost({ app: "term", viewerId: `viewer-${documentId}`, documentId, gatewayUrl: GATEWAY, binding, approvals, getWsToken });
 }
 function recorder() {
   const events: unknown[] = [];
@@ -68,9 +68,6 @@ describe("calls", () => {
     expect(gateway.requests.map(({ method, prefix, path }) => `${method} ${prefix}${path}`)).toEqual([
       "POST /vm/dev/api/app-os/call", "POST /vm/dev/api/app-grants", "POST /vm/dev/api/app-os/call"]);
     expect(prompts).toEqual([expect.objectContaining({ app: "term", name: "My Terminal", scope: "agents.run" })]);
-    answers = [false];
-    await host("named", undefined, loaded(), "Notes\n\u202eevil").call("permissions.request", { scope: "apps.write" });
-    expect(prompts[1]).toMatchObject({ name: "Notes evil" });
     expect(gateway.requests[0]!.body).toEqual({ app: "term", operation: "kernel.submit", input: { context: "go" }, installation: gateway.installation });
   });
 
@@ -195,16 +192,28 @@ describe("installation", () => {
 
   it.each<[string, () => AppOsDescription | null, string]>([
     ["describe failed", () => null, "unavailable"],
-    ["describe named none", () => ({ version: 1, operations: [{ name: "terminal.events", state: "denied" }] }), "denied"],
+    ["describe named none", () => ({ version: 1, name: "Term", operations: [{ name: "terminal.events", state: "denied" }] }), "denied"],
   ])("answers without asking the gateway when %s before the load", async (_name, binding, expected) => {
     gateway.held.add("terminal.control");
     const app = host("doc", undefined, binding());
     expect(await app.call("terminal.tabs.list", {})).toEqual(appOsFailure(expected as "denied"));
     expect(await code(app.open("terminal.events", {}, recorder()))).toBe(expected);
-    if (expected === "denied") expect(await app.describe()).toEqual(binding());
+    if (expected === "denied") expect(await app.describe()).toEqual({ version: 1, operations: binding()!.operations });
     else expect(await code(app.describe())).toBe("unavailable");
     expect(gateway.requests).toEqual([]);
     expect(gateway.sockets).toEqual([]);
+  });
+
+  it("asks only by the name that came with the loaded installation, and never without one", async () => {
+    const before = host("before");
+    gateway.name = "Another app";
+    answers = [false, false];
+    expect(await before.call("kernel.submit", { context: "go" })).toEqual(appOsFailure("denied", "agents.run"));
+    expect(await host("after").call("kernel.submit", { context: "go" })).toEqual(appOsFailure("denied", "agents.run"));
+    gateway.name = undefined;
+    expect(await host("unnamed").call("kernel.submit", { context: "go" })).toEqual(appOsFailure("unavailable"));
+    expect(prompts).toMatchObject([{ name: "My Terminal" }, { name: "Another app" }]);
+    expect(gateway.paths("/api/apps")).toEqual([]);
   });
 
   it("never asks the owner about another installation than the loaded one", async () => {

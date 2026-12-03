@@ -3,7 +3,7 @@ import { AppOsError, appOsScopeSatisfied, isAppOsRiskyScope, type AppOsGrantRequ
 export type ApprovalOutcome = "granted" | "denied";
 export interface AppPermissionAsk {
   app: string;
-  /** From the host's app catalog, never from the app. */
+  /** Described by the gateway together with the installation, never taken from the app. */
   name: string;
   scope: AppOsScope;
   /** Aborts when the answer no longer matters. The host then closes the prompt. */
