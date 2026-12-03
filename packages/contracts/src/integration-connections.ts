@@ -62,11 +62,16 @@ const SERVICE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const CONNECTION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const GOOGLE_WORKSPACE_AUTHORIZE_PATH = "/api/integrations/google-workspace/oauth/authorize";
-export const GOOGLE_WORKSPACE_SERVICES = ["google_calendar", "google_drive"] as const;
+export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs"] as const;
+export type GoogleWorkspaceService = (typeof GOOGLE_WORKSPACE_SERVICES)[number];
+
+export function isGoogleWorkspaceService(service: string): service is GoogleWorkspaceService {
+  return GOOGLE_WORKSPACE_SERVICES.some(id => id === service);
+}
 
 /** Match only the configured Matrix launcher with one canonical opaque state. */
 export function isGoogleWorkspaceAuthorizeUrl(value: string, service: string, platformOrigin: string): boolean {
-  if (!GOOGLE_WORKSPACE_SERVICES.some(id => id === service)) return false;
+  if (!isGoogleWorkspaceService(service)) return false;
   let origin: URL;
   try {
     origin = new URL(platformOrigin);
