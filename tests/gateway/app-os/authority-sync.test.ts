@@ -1,7 +1,9 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, link, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { access, copyFile, link, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { APPROVALS_AUTHORITY_FILES } from "../../../packages/gateway/src/app-os/authority";
 import { createHomeMirror, type HomeMirror } from "../../../packages/gateway/src/sync/home-mirror";
 import { HomeMirrorState } from "../../../packages/gateway/src/sync/home-mirror-state";
 import { readManifest, writeManifest } from "../../../packages/gateway/src/sync/manifest";
@@ -117,4 +119,19 @@ describe("home sync of the approvals authority", () => {
     await mirror.start();
     expect(Object.keys(await synced()).sort()).toEqual(["docs/app-os-grants.json", "docs/system/app-os-grants.json"]);
   });
+});
+
+it("the home template keeps it out of `git add -A`, and upgrades bring that to untouched homes", async () => {
+  const template = new URL("../../../home/", import.meta.url);
+  await copyFile(new URL(".gitignore", template), join(home, ".gitignore"));
+  for (const file of [...APPROVALS_AUTHORITY_FILES, "system/theme.json", "docs.json"]) await writeFile(join(home, file), LOCAL);
+  const git = (...args: string[]) => execFileSync("git", args, {
+    cwd: home, encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+  });
+  git("init", "-q");
+  git("add", "-A");
+  expect(git("ls-files").trim().split("\n")).toEqual([".gitignore", "docs.json", "system/theme.json"]);
+  // An upgrade replaces an untouched file only when its hash in the manifest changed.
+  const manifest = JSON.parse(await readFile(new URL(".template-manifest.json", template), "utf8")) as Record<string, string>;
+  expect(manifest[".gitignore"]).toBe(createHash("sha256").update(await readFile(join(home, ".gitignore"))).digest("hex"));
 });
