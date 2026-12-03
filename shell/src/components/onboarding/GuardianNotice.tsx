@@ -10,8 +10,11 @@ export const GUARDIAN_NOTICE_COPY =
 
 /**
  * One-line notice that the Onboarding Guardian may send setup tips. Closing it
- * is remembered per browser. It renders only on the client (the layer mounts
- * after hydration), so reading storage in the initializer is safe.
+ * is remembered per browser. Reading localStorage in the state initializer is
+ * safe only because GuardianOnboardingLayer never renders this during SSR or
+ * hydration: both of its portal paths wait for `useDocumentBody` / the
+ * notification host, which are null until after hydration. Keep that gate if
+ * this notice is ever rendered elsewhere.
  */
 export function GuardianNotice() {
   const [dismissed, setDismissed] = useState(readNoticeDismissed);

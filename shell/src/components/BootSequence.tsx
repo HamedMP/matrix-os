@@ -24,6 +24,7 @@ import {
 import type { DeveloperToolId } from "@/components/onboarding/developer-tools";
 import { Settings } from "@/components/Settings";
 import { GuardianOnboardingLayer } from "@/components/onboarding/GuardianOnboardingLayer";
+import { guardianBottomInsetPadding } from "@/components/onboarding/guardian-bottom-inset";
 import { navigateForOnboarding } from "@/lib/onboarding-navigation";
 
 // Phases where the shell (Desktop) takes over — first-run UI is owned by Desktop,
@@ -96,6 +97,7 @@ function BootShell({
     <main
       data-matrix-boot-sequence="true"
       className="flex min-h-screen flex-col items-center justify-center bg-page-bg px-6 py-10 text-center text-forest/80"
+      style={{ paddingBottom: guardianBottomInsetPadding("2.5rem") }}
     >
       <section
         className="flex w-full max-w-5xl flex-col items-center gap-6 rounded-lg border border-forest/15 bg-white/85 p-6 shadow-[0_24px_80px_rgba(50,53,46,0.16)]"

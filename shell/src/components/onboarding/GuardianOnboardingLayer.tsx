@@ -8,6 +8,7 @@ import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import type { JourneyPhase, JourneyState } from "@/hooks/useJourney";
 import { GuardianHelpCard } from "./GuardianHelpCard";
 import { GuardianNotice } from "./GuardianNotice";
+import { GUARDIAN_BOTTOM_INSET_VAR } from "./guardian-bottom-inset";
 
 /** The journey screens before a computer is built, where the notice is shown. */
 const NOTICE_PHASES = new Set<JourneyPhase>([
@@ -39,13 +40,42 @@ function getNarrowViewportServerSnapshot(): boolean {
   return false;
 }
 
+function publishBottomInset(heightPx: number): void {
+  document.documentElement.style.setProperty(
+    GUARDIAN_BOTTOM_INSET_VAR,
+    `calc(${Math.ceil(heightPx)}px + 0.75rem + env(safe-area-inset-bottom))`,
+  );
+}
+
+/** Ref callback for the bottom slot: tracks its height until it unmounts. */
+function trackBottomSlot(slot: HTMLDivElement | null): (() => void) | undefined {
+  if (!slot) return undefined;
+  publishBottomInset(slot.getBoundingClientRect().height);
+  const observer = typeof ResizeObserver === "function"
+    ? new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (entry) publishBottomInset(entry.contentRect.height);
+    })
+    : null;
+  observer?.observe(slot);
+  return () => {
+    observer?.disconnect();
+    document.documentElement.style.removeProperty(GUARDIAN_BOTTOM_INSET_VAR);
+  };
+}
+
 /**
  * Guardian tip card and notice for the onboarding screens. Both sit in a slot
  * fixed to the viewport, so they never shift the page. Wide viewports use the
  * shared top-right notification stack. Narrow viewports anchor to the bottom
  * edge so the screen's top navigation and back controls stay reachable. Both
  * paths portal to <body> when needed, because onboarding may sit behind a
- * blurred, inert billing layer.
+ * blurred, inert billing layer. The bottom slot publishes its height as
+ * `--guardian-bottom-inset` so onboarding screens can pad past it.
+ *
+ * Neither path renders during SSR or hydration (`useDocumentBody` and the
+ * notification host are null then), which is what lets GuardianNotice read
+ * localStorage in its state initializer without a hydration mismatch.
  */
 export function GuardianOnboardingLayer({
   state,
@@ -76,6 +106,7 @@ export function GuardianOnboardingLayer({
   if (!body) return null;
   return createPortal(
     <div
+      ref={trackBottomSlot}
       data-testid="guardian-bottom-slot"
       data-placement="bottom"
       className="pointer-events-none fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] flex flex-col items-center gap-2"

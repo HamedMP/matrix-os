@@ -623,6 +623,9 @@ describe("BillingGate", () => {
     expect(inertLayer).toBeTruthy();
     expect(inertLayer?.contains(region)).toBe(false);
     expect(region.closest("[data-testid='shell-notification-stack']")).toBeTruthy();
+    // BillingRequired's scroll area pads by the inset so its actions can scroll above a bottom tip.
+    const billingScroll = document.querySelector("main.overscroll-contain");
+    expect(billingScroll?.getAttribute("style")).toContain("var(--guardian-bottom-inset, 0px)");
     fireEvent.click(screen.getByRole("button", { name: "Got it" }));
     await waitFor(() => {
       expect(fetchSpy.mock.calls.some(([input, init]) => String(input) === dismissUrl && init?.method === "POST")).toBe(true);
