@@ -45,15 +45,21 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
         )`.execute(tx);
         const existing = await sql<{ definition: string }>`SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
           WHERE conrelid = 'matrix_google_workspace_credentials'::regclass
-            AND conname = 'matrix_google_workspace_credentials_service_check_v2'`.execute(tx);
-        const definition = existing.rows[0]?.definition;
-        if (!definition || GOOGLE_WORKSPACE_SERVICES.some(service => !definition.includes(`'${service}'`))) {
-          // Keep the name recognized by older releases and leave a newer constraint in place on rollback.
+            AND conname = 'matrix_google_workspace_credentials_service_check_v2' AND contype = 'c'
+            AND conkey = ARRAY[(SELECT attnum FROM pg_attribute
+              WHERE attrelid = 'matrix_google_workspace_credentials'::regclass AND attname = 'service' AND NOT attisdropped)]`.execute(tx);
+        const definition = existing.rows[0]?.definition ?? "";
+        // Preserve the service literals installed by other versions of this migration.
+        const existingServices = Array.from(definition.matchAll(/'([a-z0-9][a-z0-9_-]{0,62})'/g), match => match[1]!);
+        const additions = GOOGLE_WORKSPACE_SERVICES.filter(service => !existingServices.includes(service));
+        if (additions.length > 0) {
+          const widenedServices = sql.join([...existingServices, ...additions].map(service => sql.lit(service)));
+          // Keep the name known to older releases so rollback leaves the wider constraint in place.
           await sql`ALTER TABLE matrix_google_workspace_credentials
             DROP CONSTRAINT IF EXISTS matrix_google_workspace_credentials_service_check_v2,
             DROP CONSTRAINT IF EXISTS matrix_google_workspace_credentials_service_check,
             ADD CONSTRAINT matrix_google_workspace_credentials_service_check_v2
-              CHECK (service IN (${workspaceServices}))`.execute(tx);
+              CHECK (service IN (${widenedServices}))`.execute(tx);
         }
         await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS revoke_lease_until TIMESTAMPTZ`.execute(tx);
         // Google revokes a subject's entire project grant. Different owners must never share it.
