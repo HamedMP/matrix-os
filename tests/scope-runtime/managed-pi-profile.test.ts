@@ -23,7 +23,7 @@ const REQUEST = "018f0ce5-7b4a-7f95-a7c8-acae0dc5c5d1";
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
 
-async function setup() {
+async function setup(gatewayUser = "matrix") {
   const root = await createUnixSocketTempDir();
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -45,6 +45,9 @@ async function setup() {
   await new Promise<void>((resolve) => server.listen(paths.brokerSocket, resolve));
   cleanup.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
   const runCommand = vi.fn(async (command: string, args: readonly string[]) => {
+    if (command === "/usr/bin/systemctl" && args.includes("--property=User") && args.at(-1) === "matrix-gateway.service") {
+      return { stdout: `${gatewayUser}\n` };
+    }
     if (command === "/usr/bin/systemd-run" && args.includes("--service-type=exec")) {
       const validator = "packages/scope-runtime/src/registered-project-validator.ts";
       return promisify(execFile)(process.execPath, ["--import", "tsx", validator, ...args.slice(-2)]);
@@ -130,8 +133,8 @@ describe("managed Pi supervisor and actual launcher boundary", () => {
       executionGeneration: "7", command: { version: 1, kind: "bot.cancel", runId: "run_one" } })).resolves.toMatchObject({ ok: true });
   });
 
-  it("mounts exactly the registered owner folder in a managed Project Chat", async () => {
-    const { launcher, home, runCommand } = await setup();
+  it.each(["matrix", "alice"])("validates the folder Project as gateway user %s and binds only that folder", async (gatewayUser) => {
+    const { launcher, home, runCommand } = await setup(gatewayUser);
     const folder = join(home, "workspaces", "linked project");
     await mkdir(folder, { recursive: true });
     const sibling = join(home, "workspaces", "unregistered");
@@ -162,8 +165,9 @@ describe("managed Pi supervisor and actual launcher boundary", () => {
     await manager.setProjectLifecycleState({ slug: result.project.slug, ownerScope, archivedAt: null });
     await expect(controller.handle({ ...request, sandbox })).resolves.toMatchObject({ ok: true });
     const preflight = runCommand.mock.calls.find(([command, args]) => command === "/usr/bin/systemd-run" && args.includes("--service-type=exec"))![1];
-    expect(preflight).toEqual(expect.arrayContaining(["--property=User=matrix", "--property=PrivateNetwork=yes",
+    expect(preflight).toEqual(expect.arrayContaining([`--property=User=${gatewayUser}`, "--property=PrivateNetwork=yes",
       `--property=BindReadOnlyPaths=${home}`]));
+    expect(preflight).not.toContain("--property=Group=matrix");
     const args = runCommand.mock.calls.find(([command, args]) => command === "/usr/bin/systemd-run" && !args.includes("--service-type=exec"))![1];
     expect(args.filter((arg) => arg.startsWith("--property=Bind") && arg.includes(":/workspace/project")))
       .toEqual([`--property=BindPaths="${folder}":/workspace/project:norbind`]);

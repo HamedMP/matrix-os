@@ -16,11 +16,19 @@ export async function resolveManagedPiMountSources(
     return validateSandboxMountSources(manifest, { allowedRoots });
   }
 
-  // The supervisor cannot see owner folders outside the fixed mounts. Use a
-  // short-lived owner-UID validator without expanding the supervisor or worker mounts.
+  // The installed Gateway unit defines the owner account, including on standalone hosts.
+  const { stdout } = await runCommand("/usr/bin/systemctl", [
+    "show", "--property=User", "--value", "matrix-gateway.service",
+  ]);
+  const owner = stdout.trim();
+  if (owner === "root" || !/^[a-z_][a-z0-9_-]{0,31}$/.test(owner)) {
+    throw new Error("Registered Project validator requires a non-root Gateway owner");
+  }
+
+  // Give the short-lived validator owner access without expanding the supervisor or worker mounts.
   const result = await runCommand("/usr/bin/systemd-run", [
     "--quiet", "--collect", "--wait", "--pipe", "--service-type=exec", "--expand-environment=no",
-    "--property=User=matrix", "--property=Group=matrix", "--property=ProtectHome=tmpfs",
+    `--property=User=${owner}`, "--property=ProtectHome=tmpfs",
     `--property=BindReadOnlyPaths=${encodeSandboxBindSource(home)}`, "--property=ProtectSystem=strict",
     "--property=InaccessiblePaths=-/opt/matrix/env -/etc/matrix -/root",
     "--property=PrivateNetwork=yes", "--property=PrivateDevices=yes",
