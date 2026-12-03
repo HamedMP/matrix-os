@@ -1,15 +1,12 @@
-import { AppIdentitySchema, appRuntimeSlugFromIdentity } from "@matrix-os/contracts";
 import { APP_OS_PROMPT_TIMEOUT_MS } from "@matrix-os/contracts/app-os";
 import { createAppGrantsClient, createApprovalQueue, type AppPermissionAsk } from "@matrix-os/ui/app-os";
 import { readBoundedJson } from "@/components/app-capability-request";
-import { appIdentityFromPath } from "@/components/app-viewer-helpers";
 import { createAppOsFrameBridge } from "./app-os-frame";
 import { createAppOsHost, readAppOsBinding } from "./app-os-host";
 import { getGatewayUrl } from "./gateway";
 import { getWebSocketQueryToken } from "./websocket-auth";
 
 const REQUEST_TIMEOUT_MS = 10_000;
-const MAX_APPS_REPLY_BYTES = 4 * 1024 * 1024;
 const MAX_GRANTS_REPLY_BYTES = 256 * 1024;
 
 export const appGrantsClient = createAppGrantsClient({
@@ -58,24 +55,6 @@ const approvals = createApprovalQueue({
 
 // ------------------------------------------------ hosts
 
-/** The installed name. Window titles are not used, because an app can choose the title it opens with. */
-export async function installedAppName(app: string): Promise<string> {
-  try {
-    const response = await fetch(`${getGatewayUrl()}/api/apps`, { redirect: "error", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-    const rows: unknown = response.ok ? await readBoundedJson(response, MAX_APPS_REPLY_BYTES) : null;
-    const slug = appRuntimeSlugFromIdentity(AppIdentitySchema.parse(app));
-    const names = Array.isArray(rows) ? rows.flatMap((row: { name?: unknown; slug?: unknown; path?: unknown } | null) => {
-      if (typeof row?.name !== "string") return [];
-      const path = typeof row.path === "string" ? appIdentityFromPath(row.path.replace(/^\/files\//, "")) : null;
-      return row.slug === slug || path === app ? [row.name] : [];
-    }) : [];
-    if (names.length === 1) return names[0]!;
-  } catch (error: unknown) {
-    console.warn("[app-os] app name unavailable", error instanceof Error ? error.name : "UnknownError");
-  }
-  return app;
-}
-
 /** The App OS side of one app viewer on Web Canvas, Web Desktop and Web Mobile. */
 export function createShellAppOsBridge(onReplaced: () => void) {
   return createAppOsFrameBridge({
@@ -83,7 +62,7 @@ export function createShellAppOsBridge(onReplaced: () => void) {
     readBinding: (app) => readAppOsBinding({ app, gatewayUrl: getGatewayUrl() }),
     forgetViewer: (id) => approvals.forgetViewer(id),
     createHost: ({ app, viewerId, documentId, binding }) => createAppOsHost({
-      app, viewerId, documentId, binding, approvals, gatewayUrl: getGatewayUrl(), appName: () => installedAppName(app), getWsToken: getWebSocketQueryToken,
+      app, viewerId, documentId, binding, approvals, gatewayUrl: getGatewayUrl(), getWsToken: getWebSocketQueryToken,
     }),
   });
 }
