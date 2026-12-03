@@ -1083,3 +1083,93 @@ describe('review fixes (Greptile, layer 5, round 1)', () => {
     ]);
   });
 });
+
+describe('review fixes (Greptile, layer 5, round 2)', () => {
+  const LATER = new Date(NOW.getTime() + 1000);
+  const RETRY = new Date(NOW.getTime() + 60 * 60_000);
+  async function owner(status: string) {
+    await sql`INSERT INTO billing_entitlements (clerk_user_id, source, plan_slug, status, max_runtime_slots, included_runtime_slots,
+      addon_runtime_slots, default_server_type, allowed_server_types, effective_from, updated_at)
+      VALUES (${OWNER}, 'stripe', 'builder', 'canceled', 1, 1, 0, 'cpx22', '["cpx22"]', ${NOW.toISOString()}, ${NOW.toISOString()})`.execute(db.executor);
+    await db.executor.insertInto('user_machines').values({
+      machine_id: 'mach-1', clerk_user_id: OWNER, handle: 'alice', provisioned_at: NOW.toISOString(), status, substrate: 'vps',
+    } as never).execute();
+  }
+  const setMachine = (status: string) => db.executor.updateTable('user_machines').set({ status } as never).where('machine_id', '=', 'mach-1').execute();
+  const subscription = (status: 'active' | 'canceled') => sql`INSERT INTO billing_subscriptions (stripe_subscription_id, stripe_customer_id, clerk_user_id, runtime_slot,
+    plan_slug, stripe_price_id, status, latest_event_created_at, latest_event_id, updated_at)
+    VALUES ('sub_back', ${CUSTOMER}, ${OWNER}, 'primary', 'builder', 'price_1', ${status}, ${NOW.toISOString()}, 'evt_b', ${NOW.toISOString()})
+    ON CONFLICT (stripe_subscription_id) DO UPDATE SET status = EXCLUDED.status`.execute(db.executor);
+  const queue = (reason: string, action: 'suspend' | 'resume', status = 'queued') => db.executor.insertInto('billing_runtime_actions').values({
+    id: `bra-${reason}-${action}`, machine_id: 'mach-1', stripe_subscription_id: 'sub_old', action, reason, status,
+    execute_after: NOW.toISOString(), attempts: 0, created_at: NOW.toISOString(), updated_at: NOW.toISOString(),
+    completed_at: status === 'completed' ? NOW.toISOString() : null,
+  } as never).execute();
+  const row = (id: string) => db.executor.selectFrom('billing_runtime_actions').select(['status', 'cancel_requested_at']).where('id', '=', id).executeTakeFirstOrThrow();
+  const count = (action: string, reason: string) => db.executor.selectFrom('billing_runtime_actions').select('id')
+    .where('action', '=', action).where('reason', '=', reason).execute().then((r) => r.length);
+  // Injects a failure on the replacement write, between the cancellation and its compensation.
+  const failInsertsOf = async (reason: string) => {
+    await sql.raw(`CREATE OR REPLACE FUNCTION fail_comp_insert() RETURNS trigger AS $$
+      BEGIN IF NEW.reason = '${reason}' THEN RAISE EXCEPTION 'injected'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`).execute(db.executor);
+    await sql.raw('CREATE TRIGGER fail_comp_insert BEFORE INSERT ON billing_runtime_actions FOR EACH ROW EXECUTE FUNCTION fail_comp_insert()').execute(db.executor);
+  };
+  const stopFailing = () => sql.raw('DROP TRIGGER fail_comp_insert ON billing_runtime_actions').execute(db.executor);
+
+  it('cancels a started repaid resume and queues its suspension together, or neither', async () => {
+    await owner('suspended');
+    await queue('comp_expired', 'suspend', 'completed');
+    await subscription('active');
+    expect(await resumeRepaidCompOwners(db, NOW)).toBe(1);
+    const resumeId = (await db.executor.selectFrom('billing_runtime_actions').select('id').where('reason', '=', 'comp_repaid').executeTakeFirstOrThrow()).id;
+    const calls: string[] = [];
+    const service = {
+      async suspendForBilling(id: string) { calls.push(`suspend:${id}`); await setMachine('suspended'); },
+      async resumeForBilling(id: string, shouldContinue: () => Promise<boolean>) {
+        calls.push(`resume:${id}`);
+        await setMachine('resuming');
+        await subscription('canceled');
+        if (!(await shouldContinue())) return;
+      },
+    };
+    await failInsertsOf('comp_expired');
+    await dispatchBillingRuntimeActions({ db, customerVpsService: service as never, now: () => LATER });
+    // Neither write landed: the resume is not cancelled and no suspension is queued.
+    expect((await row(resumeId)).status).not.toBe('canceled');
+    expect((await row(resumeId)).cancel_requested_at).toBeNull();
+    expect(await count('suspend', 'comp_expired')).toBe(1);
+
+    await stopFailing();
+    calls.length = 0;
+    await dispatchBillingRuntimeActions({ db, customerVpsService: service as never, now: () => RETRY });
+    expect((await row(resumeId)).status).toBe('canceled');
+    expect(await count('suspend', 'comp_expired')).toBe(2);
+    expect(calls).toEqual(['suspend:mach-1']);
+  });
+
+  it('cancels a started comp suspension and queues its resume together, or neither', async () => {
+    await owner('running');
+    await queue('comp_expired', 'suspend');
+    const calls: string[] = [];
+    const service = {
+      async suspendForBilling(id: string, shouldContinue: () => Promise<boolean>) {
+        calls.push(`suspend:${id}`);
+        await setMachine('suspending');
+        await subscription('active');
+        if (!(await shouldContinue())) return;
+      },
+      async resumeForBilling(id: string) { calls.push(`resume:${id}`); await setMachine('running'); },
+    };
+    await failInsertsOf('comp_repaid');
+    await dispatchBillingRuntimeActions({ db, customerVpsService: service as never, now: () => LATER });
+    expect((await row('bra-comp_expired-suspend')).status).not.toBe('canceled');
+    expect((await row('bra-comp_expired-suspend')).cancel_requested_at).toBeNull();
+    expect(await count('resume', 'comp_repaid')).toBe(0);
+
+    await stopFailing();
+    calls.length = 0;
+    await dispatchBillingRuntimeActions({ db, customerVpsService: service as never, now: () => RETRY });
+    expect((await row('bra-comp_expired-suspend')).status).toBe('canceled');
+    expect(calls).toEqual(['resume:mach-1']);
+  });
+});
