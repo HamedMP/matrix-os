@@ -1,5 +1,9 @@
 import { sql } from 'kysely';
-import { enqueueBillingRuntimeAction } from '../billing-runtime-action-store.js';
+import {
+  enqueueBillingRuntimeAction,
+  finalizeBillingRuntimeAction,
+  type BillingRuntimeActionFinalStatus,
+} from '../billing-runtime-action-store.js';
 import type { PlatformDB } from '../db.js';
 
 /**
@@ -146,12 +150,34 @@ export async function compRepaidResumeStillDue(db: PlatformDB, machineId: string
   return hasPaidAccess(db, machine.clerk_user_id, now.toISOString());
 }
 
-/** Marks a running comp suspension or resume as cancelled, so finalizing it records `canceled`. */
-export async function requestCompExpiryCancel(db: PlatformDB, actionId: string, now: Date): Promise<void> {
-  await db.executor.updateTable('billing_runtime_actions')
-    .set({ cancel_requested_at: now.toISOString(), updated_at: now.toISOString() })
-    .where('id', '=', actionId).where('reason', 'in', ['comp_expired', 'comp_repaid']).where('status', '=', 'running')
-    .execute();
+type CompRuntimeAction = { id: string; machineId: string; action: 'suspend' | 'resume'; stripeSubscriptionId: string };
+
+/**
+ * Finishes a claimed comp suspension or resume in one transaction: records a
+ * cancellation the dispatcher decided on (`cancel`), finalizes the action,
+ * and, when it ends cancelled after it had started changing the computer,
+ * queues the opposite action. Either all of it lands or none of it does; on
+ * failure the action keeps no cancellation mark, so it stays claimable and
+ * the next pass decides again.
+ */
+export async function finishCompRuntimeAction(
+  db: PlatformDB,
+  action: CompRuntimeAction,
+  now: Date,
+  cancel: boolean,
+): Promise<BillingRuntimeActionFinalStatus | undefined> {
+  const nowIso = now.toISOString();
+  return db.transaction(async (trx) => {
+    if (cancel) {
+      await trx.executor.updateTable('billing_runtime_actions')
+        .set({ cancel_requested_at: nowIso, updated_at: nowIso })
+        .where('id', '=', action.id).where('status', '=', 'running')
+        .execute();
+    }
+    const status = await finalizeBillingRuntimeAction(trx, action.id, nowIso);
+    if (status === 'canceled') await compensateCancelledCompAction(trx, action, now);
+    return status;
+  });
 }
 
 /**
@@ -162,9 +188,9 @@ export async function requestCompExpiryCancel(db: PlatformDB, actionId: string, 
  * again for an owner without paid access. The active-action index keeps it
  * to one queued action per machine and direction.
  */
-export async function compensateCancelledCompAction(
+async function compensateCancelledCompAction(
   db: PlatformDB,
-  action: { machineId: string; action: 'suspend' | 'resume'; stripeSubscriptionId: string },
+  action: CompRuntimeAction,
   now: Date,
 ): Promise<boolean> {
   const nowIso = now.toISOString();
