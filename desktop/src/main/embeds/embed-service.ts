@@ -17,7 +17,7 @@ import {
   resolveRuntimeBrowserNavigation,
 } from "../../shared/runtime-browser-url";
 import { EmbedManager, type Bounds } from "./embed-manager";
-import { LaunchTokenCache, type LaunchToken } from "./launch-token-cache";
+import type { LaunchToken } from "./launch-token-cache";
 import { fetchAppLaunchToken, resolveAppLaunchUrl } from "./app-launch";
 import {
   HOSTED_SHELL_SESSION_REFRESH_RETRY_MS,
@@ -80,7 +80,6 @@ interface PendingAppEmbed {
 
 export class EmbedService {
   private readonly manager: EmbedManager;
-  private readonly tokenCache = new LaunchTokenCache();
   private readonly deps: EmbedServiceDeps;
   private readonly viewerAdmission?: ReturnType<typeof createBrowserLabViewerAdmission>;
   private readonly pendingHostedShells = new Map<string, Bounds>();
@@ -344,7 +343,6 @@ export class EmbedService {
     this.hostedShellIds.clear();
     this.codeEditorIds.clear();
     this.clearHostedShellRefreshTimer();
-    this.tokenCache.clear();
     this.manager.closeAll();
     for (const [embedId, forward] of this.browserForwards) {
       this.disposeBrowserForward(embedId, forward);
@@ -982,8 +980,9 @@ export class EmbedService {
     shouldAttach: () => boolean = () => true,
   ): Promise<"loading" | "auth-required" | "failed"> {
     const readBinding = this.deps.appBridge?.readAppOsBinding(slug);
+    // A launch URL works once, so each view gets its own.
     const launch = await resolveAppLaunchUrl({
-      gatewayOrigin, slug, appIdentity, cache: this.tokenCache,
+      gatewayOrigin, slug, appIdentity,
       fetchToken: () => this.fetchLaunchToken(gatewayOrigin, slug),
     });
     if (!launch.ok) return launch.state;
@@ -995,8 +994,6 @@ export class EmbedService {
     }) ?? null;
     const appOsBinding = await readBinding ?? null;
     if (!shouldAttach()) return "failed";
-    // This view uses the launch URL up.
-    this.tokenCache.delete(slug);
     this.manager.open("app", appIdentity, bounds, resolved, {
       id: embedId,
       active,
