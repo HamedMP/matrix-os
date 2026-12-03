@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
-import { isWorkspaceProviderAccount, loadClickUpConnectConfig, loadAsanaConnectConfig, loadBoxConnectConfig, loadDiscordConnectConfig, loadDropboxConnectConfig, loadGitHubConnectConfig, loadIntercomConnectConfig, loadJiraConnectConfig, loadPlatformWorkspaceConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
+import { isWorkspaceProviderAccount, loadClickUpConnectConfig, loadTodoistConnectConfig, loadAsanaConnectConfig, loadBoxConnectConfig, loadDiscordConnectConfig, loadDropboxConnectConfig, loadGitHubConnectConfig, loadIntercomConnectConfig, loadJiraConnectConfig, loadPlatformWorkspaceConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
 import { workspaceAccountId, WORKSPACE_OAUTH_SERVICES } from '../../packages/gateway/src/integrations/google-workspace/types.js';
 import { createApp } from '../../packages/platform/src/main.js';
 import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
@@ -15,7 +15,7 @@ it.each(WORKSPACE_OAUTH_SERVICES)('keeps the %s gateway account in the direct cl
   expect(isWorkspaceProviderAccount('apn_' + id)).toBe(false);
 });
 
-describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox', 'box', 'zendesk', 'asana', 'intercom', 'airtable', 'clickup'])('Matrix %s launcher routing', family => {
+describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox', 'box', 'zendesk', 'asana', 'intercom', 'airtable', 'clickup', 'todoist'])('Matrix %s launcher routing', family => {
   const launch = `/api/integrations/${family}/oauth/authorize`;
   const callback = `/api/integrations/${family}/oauth/callback`;
   const target = `${launch}?state=${'a'.repeat(43)}`;
@@ -177,4 +177,15 @@ it('requires dedicated ClickUp credentials and the exact callback', () => {
   expect(() => loadClickUpConnectConfig({ ...clickup, CLICKUP_CONNECT_OAUTH_CLIENT_SECRET: undefined })).toThrow();
   expect(() => loadClickUpConnectConfig({ ...clickup, CLICKUP_CONNECT_OAUTH_CALLBACK_URL: clickup.CLICKUP_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
   expect(() => loadClickUpConnectConfig({ ...clickup, JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY: clickup.CLICKUP_CONNECT_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
+});
+
+it('requires dedicated Todoist credential configuration and an exact callback', () => {
+  const todoist = { TODOIST_CONNECT_OAUTH_CLIENT_ID: 'matrix-todoist-id', TODOIST_CONNECT_OAUTH_CLIENT_SECRET: 'test-secret',
+    TODOIST_CONNECT_CREDENTIAL_ENCRYPTION_KEY: 't'.repeat(43),
+    TODOIST_CONNECT_OAUTH_CALLBACK_URL: 'https://app.matrix-os.com/api/integrations/todoist/oauth/callback' };
+  expect(loadTodoistConnectConfig({})).toBeUndefined();
+  expect(loadTodoistConnectConfig(todoist)).toMatchObject({ clientId: todoist.TODOIST_CONNECT_OAUTH_CLIENT_ID });
+  expect(() => loadTodoistConnectConfig({ ...todoist, TODOIST_CONNECT_OAUTH_CLIENT_SECRET: undefined })).toThrow();
+  expect(() => loadTodoistConnectConfig({ ...todoist, TODOIST_CONNECT_OAUTH_CALLBACK_URL: todoist.TODOIST_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
+  expect(() => loadTodoistConnectConfig({ ...todoist, JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY: todoist.TODOIST_CONNECT_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
 });

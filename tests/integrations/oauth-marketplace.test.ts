@@ -24,6 +24,7 @@ describe("OAuth marketplace expansion", () => {
   it("provides genuine catalog or vendor logos before remote catalog enrichment", () => {
     const vendorLogos: Readonly<Record<string, string>> = {
       clickup: "https://clickup.com/favicons/apple-touch-icon.png",
+      todoist: "https://www.todoist.com/static/favicon-32x32.png",
       airtable: "https://static.airtable.com/images/favicon/favicon-32x32.png",
       asana: "https://asana.com/favicon.ico",
       box: "https://developer.box.com/mintlify-assets/_mintlify/favicons/box/ZCmC4_xrCUAVE-ZZ/_generated/favicon/apple-touch-icon.png",
