@@ -103,16 +103,34 @@ export interface CustomerVpsLogOwner {
 }
 
 /**
- * Logs a customer VPS failure twice: a structured ERROR line attributed to the
+ * Logs a customer VPS failure twice: a structured line attributed to the
  * owner (name, enumerated code and bounded reason only), and the raw provider
  * text as a plain unattributed line that the Guardian sink never forwards.
  */
-export function logCustomerVpsError(context: string, err: unknown, owner: CustomerVpsLogOwner = {}): void {
+/** Projects a machine row to the owner fields used for log attribution. */
+export function customerVpsLogOwner(row: { clerkUserId: string; handle: string; machineId: string }): CustomerVpsLogOwner {
+  return { clerkUserId: row.clerkUserId, handle: row.handle, machineId: row.machineId };
+}
+
+/**
+ * ERROR for terminal failures. INFO for expected, self-healing outcomes
+ * (ambiguous creates awaiting reconciliation, interrupted passes, cleanups
+ * queued for retry): the Guardian sink forwards WARNING and above, so those
+ * must not page anyone.
+ */
+export type CustomerVpsLogSeverity = 'INFO' | 'ERROR';
+
+export function logCustomerVpsError(
+  context: string,
+  err: unknown,
+  owner: CustomerVpsLogOwner = {},
+  severity: CustomerVpsLogSeverity = 'ERROR',
+): void {
   const message = err instanceof Error ? err.message : String(err);
   const internalReason = err instanceof PreviewSnapshotUnavailableError
     ? ` internalReason=${err.internalReason}`
     : '';
-  logEvent('ERROR', 'customer_vps.error', {
+  logEvent(severity, 'customer_vps.error', {
     context,
     clerkUserId: owner.clerkUserId,
     handle: owner.handle,
