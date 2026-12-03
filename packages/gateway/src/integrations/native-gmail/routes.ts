@@ -31,6 +31,7 @@ export function createNativeGmailRoutes(options: {
   db: Pick<PlatformDb, 'getUserById' | 'updatePipedreamExternalId' | 'getConnectedService'>;
   oauth: NativeGmailLifecycle;
   isEligible?: (userId: string) => Promise<boolean>;
+  legacyAvailable?: (userId: string) => Promise<boolean>;
   resolveUserId(c: Context): Promise<string | null>;
   broadcast?: IntegrationBroadcast;
 }): Hono {

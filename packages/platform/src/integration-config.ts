@@ -7,6 +7,16 @@ export interface PlatformIntegrationConfig {
   pipedreamWebhookSecret: string;
 }
 
+export async function createConfiguredLegacyIntegration<T>(config: PlatformIntegrationConfig | null,
+  load: () => Promise<{ createPipedreamClient(options: {
+    clientId: string; clientSecret: string; projectId: string; environment?: string;
+  }): Promise<T> }>): Promise<T | undefined> {
+  if (!config) return undefined;
+  const { createPipedreamClient } = await load();
+  return createPipedreamClient({ clientId: config.pipedreamClientId, clientSecret: config.pipedreamClientSecret,
+    projectId: config.pipedreamProjectId, environment: config.pipedreamEnvironment });
+}
+
 export function resolvePlatformIntegrationConfig(
   env: NodeJS.ProcessEnv,
   platformDatabaseUrl: string,

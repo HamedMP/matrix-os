@@ -8,6 +8,7 @@ import { createNativeGmailDisconnectRoutes } from "./native-gmail/disconnect-rou
 import { createNativeGmailRoutes, type NativeGmailLifecycle } from "./native-gmail/routes.js";
 import type { GoogleCollectionAdmission } from "./collection-hook.js";
 import { createIntegrationCallHandler } from "./call-handler.js";
+import type { IntegrationActionTransports } from "./action-transport.js";
 import { getErrorStatusCode } from "./call-outcome.js";
 import { Hono, type Context } from "hono";
 import type { ServiceDefinition } from "./types.js";
@@ -130,7 +131,7 @@ export interface IntegrationBroadcast {
   (msg: { type: "integration:expired"; service: string; id: string; accountLabel: string }): void;
 }
 
-export interface IntegrationRoutesOpts {
+export interface IntegrationRoutesOpts extends IntegrationActionTransports {
   nativeMobileTarget?: NativeMobileTarget;
   resolveManagedRoute?: GoogleManagedRouteResolver;
   googleCollection?: GoogleCollectionAdmission;
@@ -139,7 +140,6 @@ export interface IntegrationRoutesOpts {
   nativeGmail?: NativeGmailLifecycle;
   nativeGmailCleanup?: Pick<NativeGmailLifecycle, "revoke">;
   nativeGmailEligible?: (userId: string) => Promise<boolean>;
-  pipedream: PipedreamConnectClient;
   webhookSecret: string;
   resolveUserId: (c: Context) => Promise<string | null>;
   authorizeJevLabelCall?: (c: Context) => Promise<boolean>;
@@ -249,18 +249,19 @@ function createPendingLabelQueue() {
 
 export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   const ConnectBodySchema = connectBodySchema(opts.nativeMobileTarget);
-  const { db, pipedream, webhookSecret, resolveUserId, broadcast, mcpPresetBroker } = opts;
+  const { db, pipedream, nativeGmailTransport, webhookSecret, resolveUserId, broadcast, mcpPresetBroker } = opts;
+  const legacyAvailable = async () => Boolean(pipedream);
   const emit = broadcast ?? (() => {});
   const app = new Hono();
   registerGoogleDataOwnerRoutes(app, db, resolveUserId, { resolveManagedRoute: opts.resolveManagedRoute });
-  if (opts.nativeGmail) app.route("/", createNativeGmailRoutes({ db, oauth: opts.nativeGmail, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, broadcast, isEligible: opts.nativeGmailEligible }));
-  if (!opts.nativeGmail) app.route("/", createNativeGmailConnectionRoutes({ db, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, isEligible: opts.nativeGmailEligible ?? (async () => false) }));
+  if (opts.nativeGmail) app.route("/", createNativeGmailRoutes({ db, oauth: opts.nativeGmail, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, broadcast, isEligible: opts.nativeGmailEligible, legacyAvailable }));
+  if (!opts.nativeGmail) app.route("/", createNativeGmailConnectionRoutes({ db, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, isEligible: opts.nativeGmailEligible ?? (async () => false), legacyAvailable }));
   if (!opts.nativeGmail && opts.nativeGmailCleanup) app.route("/", createNativeGmailDisconnectRoutes({ db, cleanup: opts.nativeGmailCleanup, resolveUserId, broadcast }));
-  if (opts.pipedreamGmailAttempts) app.route("/", createPipedreamGmailAttemptRoutes({ db, pipedream,
+  if (pipedream && opts.pipedreamGmailAttempts) app.route("/", createPipedreamGmailAttemptRoutes({ db, pipedream,
     isEligible: opts.nativeGmailEligible ?? (async () => false),
     config: opts.pipedreamGmailAttempts, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, admit: opts.verifiedConnectedWebhook, emit }));
-  app.route("/", createIntegrationReadCallRoutes({ db, pipedream, resolveUserId, presetBroker: mcpPresetBroker, googleCollection: opts.googleCollection }));
-  app.route("/", createJevLabelCallRoutes({ db, pipedream, resolveUserId, authorizeInternal: opts.authorizeJevLabelCall }));
+  app.route("/", createIntegrationReadCallRoutes({ db, pipedream, nativeGmailTransport, resolveUserId, presetBroker: mcpPresetBroker, googleCollection: opts.googleCollection }));
+  app.route("/", createJevLabelCallRoutes({ db, pipedream, nativeGmailTransport, resolveUserId, authorizeInternal: opts.authorizeJevLabelCall }));
 
   const { enqueuePendingLabel, consumePendingLabel } = createPendingLabelQueue();
 
@@ -316,6 +317,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   let logosPromise: Promise<void> | null = null;
 
   function loadLogos(): Promise<void> {
+    if (!pipedream) return Promise.resolve();
     if (logosPromise) return logosPromise;
     // The IIFE flips this to true when *every* fetch fails, signaling the
     // outer scope to drop the memoized promise so a later call can retry.
@@ -367,8 +369,10 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     authoritative = false,
     readOnly = false,
   ) {
+    const showNativeGmail = !pipedream && Boolean(opts.nativeGmail && nativeGmailTransport)
+      && (!authoritative || Boolean(uid && await opts.nativeGmailEligible?.(uid)));
     const services = await projectIntegrationCatalog({
-      services: listServices(),
+      services: listServices().filter(service => pipedream || service.connectorKind !== "pipedream" || (service.id === "gmail" && showNativeGmail)),
       uid,
       capabilityIdentityFailed,
       authoritative,
@@ -414,14 +418,15 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   // GET / -- list user's connected services
   // -----------------------------------------------------------------------
 
+  async function connectedAccounts(userId: string) {
+    const [saved, managed] = await Promise.all([db.listConnectedServices(userId), mcpPresetBroker?.listConnections(userId) ?? []]);
+    return [...saved, ...managed].map(projectConnectedAccount);
+  }
+
   app.get("/", async (c) => {
     const uid = await requireUser(c);
     if (!uid) return c.json({ error: "Unauthorized" }, 401);
-    const services = [
-      ...await db.listConnectedServices(uid),
-      ...(mcpPresetBroker ? await mcpPresetBroker.listConnections(uid) : []),
-    ];
-    return c.json(services.map(projectConnectedAccount));
+    return c.json(await connectedAccounts(uid));
   });
 
   // -----------------------------------------------------------------------
@@ -433,9 +438,9 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     const uid = await requireUser(c);
     if (!uid) return c.json({ error: "Unauthorized" }, 401);
 
-    const externalId = await getOrCreateExternalId(uid);
-
     try {
+      if (!pipedream) return c.json({ synced: 0, services: await connectedAccounts(uid) });
+      const externalId = await getOrCreateExternalId(uid);
       const pdAccounts = await pipedream.listAccounts(externalId);
       const existing = await db.listConnectedServices(uid);
       const existingPdIds = new Set(existing.map((s) => s.pipedream_account_id));
@@ -497,11 +502,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
         }),
       );
 
-      const services = [
-        ...await db.listConnectedServices(uid),
-        ...(mcpPresetBroker ? await mcpPresetBroker.listConnections(uid) : []),
-      ];
-      return c.json({ synced, services: services.map(projectConnectedAccount) });
+      return c.json({ synced, services: await connectedAccounts(uid) });
     } catch (err) {
       console.error("[integrations] Sync failed:", err instanceof Error ? err.message : err);
       return c.json({ error: "Failed to sync accounts" }, 502);
@@ -546,7 +547,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
         return c.json({ error: "Failed to initiate connection. Please try again." }, 502);
       }
     }
-    if (!def.pipedreamApp) return c.json({ error: "Service connection unavailable" }, 503);
+    if (!pipedream || !def.pipedreamApp) return c.json({ error: "Service connection unavailable" }, 503);
 
     const externalId = await getOrCreateExternalId(uid);
 
@@ -575,7 +576,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   // POST /webhook/connected -- Pipedream webhook (HMAC verified)
   // -----------------------------------------------------------------------
 
-  registerConnectedIntegrationWebhook(app, { db, pipedream, webhookSecret, emit,
+  if (pipedream) registerConnectedIntegrationWebhook(app, { db, pipedream, webhookSecret, emit,
     verifiedConnectedWebhook: opts.verifiedConnectedWebhook, consumePendingLabel, applyExplicitReconnectLabel,
     resolveAccountEmail: (externalUserId,accountId,service) => resolveAccountEmail(pipedream,externalUserId,accountId,service),
   });
@@ -585,7 +586,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   // -----------------------------------------------------------------------
 
   app.post("/call", bodyLimit({ maxSize: 65536 }), createIntegrationCallHandler({
-    db, pipedream, requireUser, mcpPresetBroker, getOrCreateExternalId, consumePendingLabel,
+    db, pipedream, nativeGmailTransport, requireUser, mcpPresetBroker, getOrCreateExternalId, consumePendingLabel,
     applyExplicitReconnectLabel, resolveAccountEmail, emit, googleCollection: opts.googleCollection,
   }));
 
@@ -643,6 +644,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       return c.json({ error: "Not found" }, 404);
     }
 
+    if (!pipedream || isNativeGmailAccount(result.pipedream_account_id)) return c.json({ error: "Integration unavailable" }, 503);
     try {
       await pipedream.revokeAccount(result.pipedream_account_id);
     } catch (err: unknown) {
@@ -707,7 +709,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   // POST /:id/refresh -- force token refresh
   // -----------------------------------------------------------------------
 
-  app.post("/:id/refresh", async (c) => {
+  app.post("/:id/refresh", bodyLimit({ maxSize: 1024 }), async (c) => {
     const uid = await requireUser(c);
     if (!uid) return c.json({ error: "Unauthorized" }, 401);
 
@@ -719,7 +721,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     if (result.status === "revoked") return c.json({ error: "Not found" }, 404);
 
     // Enabled native refresh is handled above; rollback must not report a fake refresh.
-    if (isNativeGmailAccount(result.pipedream_account_id)) return c.json({ error: "Connection unavailable" }, 503);
+    if (!pipedream || isNativeGmailAccount(result.pipedream_account_id)) return c.json({ error: "Connection unavailable" }, 503);
 
     // Pipedream handles token refresh automatically.
     // We update status to active in case it was marked expired.

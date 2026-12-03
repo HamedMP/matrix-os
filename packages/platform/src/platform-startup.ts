@@ -72,7 +72,7 @@ import {
   PlatformStartupConfigError,
   loadPlatformRuntimeConfig,
 } from './runtime-mode.js';
-import { resolvePlatformIntegrationConfig } from './integration-config.js';
+import { createConfiguredLegacyIntegration, resolvePlatformIntegrationConfig } from './integration-config.js';
 import { createInternalCustomMcpApprovalRouteOptions } from './custom-mcp-approval-route-options.js';
 import { createPreviewDriveIntegration } from './preview-drive-integration.js';
 import { createPreviewDriveStore } from './preview-drive-store.js';
@@ -248,7 +248,8 @@ interface GatewayIntegrationRoutesModule {
   createIntegrationRoutes(opts: {
     nativeMobileTarget?: NativeMobileTarget;
     db: GatewayPlatformDb;
-    pipedream: unknown;
+    pipedream?: unknown;
+    nativeGmailTransport?: unknown;
     nativeGmail?: unknown;
     pipedreamGmailAttempts?: ReturnType<typeof loadGmailPipedreamAttemptConfig>;
     nativeGmailCleanup?: unknown;
@@ -687,41 +688,35 @@ async function startPlatformServerWithCleanup(
   };
   const pipedreamGmailAttempts = loadGmailPipedreamAttemptConfig(process.env);
   const integrationConfig = resolvePlatformIntegrationConfig(process.env, runtimeConfig.platformDatabaseUrl);
-  if ((requiresPlatformGmailRuntime(process.env) || pipedreamGmailAttempts) && !integrationConfig) throw new Error('Gmail integration runtime unavailable');
-  if (integrationConfig) {
+  if (pipedreamGmailAttempts && !integrationConfig) throw new Error('Gmail integration receipts unavailable');
+  if (integrationConfig || requiresPlatformGmailRuntime(process.env)) {
     const [
       { createIntegrationRoutes, executeIntegrationAction, authorizeInternalJevLabels, createGoogleCollectionAdmissionForPlatform },
-      { createPipedreamClient },
+      legacyPipedream,
       { createPlatformDb: createGatewayPlatformDb },
       { getService, getAction },
     ] = await Promise.all([
       importRuntimeModule<GatewayIntegrationRoutesModule>('../../gateway/dist/integrations/routes.js'),
-      importRuntimeModule<GatewayPipedreamModule>('../../gateway/dist/integrations/pipedream.js'),
+      createConfiguredLegacyIntegration(integrationConfig,
+        () => importRuntimeModule<GatewayPipedreamModule>('../../gateway/dist/integrations/pipedream.js')),
       importRuntimeModule<GatewayPlatformDbModule>('../../gateway/dist/platform-db.js'),
       importRuntimeModule<GatewayIntegrationRegistryModule>('../../gateway/dist/integrations/registry.js'),
     ]);
 
     const trustedPlatformDb = await initializeOwnedIntegrationDb({
-      create: () => createGatewayPlatformDb(integrationConfig.platformDatabaseUrl),
+      create: () => createGatewayPlatformDb(runtimeConfig.platformDatabaseUrl),
       registerClose: close => { integrationShutdown = close; registerCustomMcpStartupCleanup(close); },
-    });
-    const legacyPipedream = await createPipedreamClient({
-      clientId: integrationConfig.pipedreamClientId,
-      clientSecret: integrationConfig.pipedreamClientSecret,
-      projectId: integrationConfig.pipedreamProjectId,
-      environment: integrationConfig.pipedreamEnvironment,
     });
     const gmail = await createConfiguredPlatformGmail({ db, integrationDb: trustedPlatformDb, legacy: legacyPipedream,
       env: { ...process.env, MATRIX_NATIVE_MOBILE_TARGET: nativeMobileTarget },
       resolveUserId: async c => resolveIntegrationUserId(c.get('platformUserId') as string | undefined, c.get('platformHandle') as string | undefined) });
     gmailLaunchRoutes = gmail.launchRoutes;
-    const pipedream = gmail.client;
     deletionPipedream = legacyPipedream;
     deletionNativeGmail = gmail.cleanup;
-    coreConnectedAppDeps = { db: trustedPlatformDb, pipedream: legacyPipedream };
-    const verifiedConnectedWebhook=process.env.ACCOUNT_DELETION_SECRET===undefined?undefined:
-      createAccountDeletionIntegrationWebhookAdmission({db,pipedream,env:process.env});
-    const webhookSecret = integrationConfig.pipedreamWebhookSecret;
+    if (legacyPipedream) coreConnectedAppDeps = { db: trustedPlatformDb, pipedream: legacyPipedream };
+    const verifiedConnectedWebhook = legacyPipedream && process.env.ACCOUNT_DELETION_SECRET !== undefined
+      ? createAccountDeletionIntegrationWebhookAdmission({ db, pipedream: legacyPipedream, env: process.env }) : undefined;
+    const webhookSecret = integrationConfig?.pipedreamWebhookSecret ?? '';
     const resolveIntegrationUserId = async (clerkUserId: string | undefined, handle: string | undefined) => {
       if (!clerkUserId) return null;
       const existing = await trustedPlatformDb!.getUserByClerkId(clerkUserId);
@@ -748,7 +743,8 @@ async function startPlatformServerWithCleanup(
     integrationRoutes = createIntegrationRoutes({
       nativeMobileTarget,
       db: trustedPlatformDb,
-      pipedream,
+      pipedream: legacyPipedream,
+      nativeGmailTransport: gmail.nativeGmailTransport,
       nativeGmail: gmail.oauth,
       pipedreamGmailAttempts,
       nativeGmailCleanup: gmail.cleanup,
@@ -768,7 +764,8 @@ async function startPlatformServerWithCleanup(
       db: trustedPlatformDb,
       googleCollection: createPlatformGoogleCollectionAdmission({ integrationDb: trustedPlatformDb, platformSecret,
         createAdmission: createGoogleCollectionAdmissionForPlatform }),
-      pipedream,
+      pipedream: legacyPipedream,
+      nativeGmailTransport: gmail.nativeGmailTransport,
       nativeGmail: gmail.oauth,
       pipedreamGmailAttempts,
       nativeGmailCleanup: gmail.cleanup,
@@ -783,8 +780,8 @@ async function startPlatformServerWithCleanup(
       },
       ...(process.env.CUSTOM_MCP_ENABLED === 'true' ? { mcpPresetBroker: managedMcpPresetProxy } : {}),
     });
-    previewDriveIntegration = createPreviewDriveIntegration({
-      db: trustedPlatformDb, pipedream,
+    if (legacyPipedream) previewDriveIntegration = createPreviewDriveIntegration({
+      db: trustedPlatformDb, pipedream: legacyPipedream,
       resolveUserId: actorId => resolveIntegrationUserId(actorId, undefined),
       getService, getAction, executeAction: executeIntegrationAction,
     });

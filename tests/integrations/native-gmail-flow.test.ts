@@ -3,7 +3,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { createPlatformDb, type PlatformDb } from '../../packages/gateway/src/platform-db.js';
 import { NativeGmailOAuthManager } from '../../packages/gateway/src/integrations/native-gmail/oauth.js';
-import { createNativeGmailClient } from '../../packages/gateway/src/integrations/native-gmail/client.js';
+import { createNativeGmailActionTransport } from '../../packages/gateway/src/integrations/native-gmail/client.js';
 import { createNativeGmailLaunchRoutes } from '../../packages/gateway/src/integrations/native-gmail/routes.js';
 import { createIntegrationRoutes } from '../../packages/gateway/src/integrations/routes.js';
 import type { PipedreamConnectClient } from '../../packages/gateway/src/integrations/pipedream.js';
@@ -22,12 +22,22 @@ import { BOT, OWNER, createBotStateDatabase, insertChat } from '../gateway/bots/
 
 describe('native Gmail consent through real integration actions', () => {
   let db: PlatformDb; let owner: string; let other: string; let app: Hono; let fetcher: ReturnType<typeof vi.fn>; let legacy: PipedreamConnectClient;
+  function mount(legacyClient?: PipedreamConnectClient) {
+    const oauth = new NativeGmailOAuthManager({ store: db.nativeGmailStore!, clientId: 'matrix-client', clientSecret: 'matrix-secret',
+      redirectUri: 'https://app.matrix-os.com/api/integrations/gmail/oauth/callback', encryptionKey: Buffer.alloc(32, 8), fetcher });
+    const client = createNativeGmailActionTransport({ oauth, fetcher });
+    const resolveUserId = async (c: any) => c.req.header('x-owner') ?? null;
+    return new Hono().route('/api/integrations', createIntegrationRoutes({ db, nativeGmail: oauth,
+      nativeGmailEligible: async uid => uid === owner, pipedream: legacyClient, nativeGmailTransport: client,
+      webhookSecret: '', resolveUserId })).route('/auth', createNativeGmailLaunchRoutes({ oauth, resolveUserId }));
+  }
   beforeEach(async () => {
     const instance = await KyselyPGlite.create(); db = createPlatformDb({ dialect: instance.dialect }); await db.migrate();
     owner = (await db.createUser({ clerkId: 'user_owner', handle: 'owner', displayName: 'Owner', email: 'owner@example.test', containerId: 'owner-container', pipedreamExternalId: 'ext-owner' })).id;
     other = (await db.createUser({ clerkId: 'user_other', handle: 'other', displayName: 'Other', email: 'other@example.test', containerId: 'other-container', pipedreamExternalId: 'ext-other' })).id;
     fetcher = vi.fn(async (url: string) => {
       if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'private-access', refresh_token: 'private-refresh', token_type: 'Bearer', scope: GMAIL_SCOPE, expires_in: 3600 });
+      if (url === 'https://oauth2.googleapis.com/revoke') return new Response(null, { status: 200 });
       if (url.endsWith('/profile')) return Response.json({ emailAddress: 'owner@gmail.test', historyId: '9007199254740993' });
       if (url.includes('/history')) return new Response(null, { status: 404 });
       if (url.includes('/attachments/')) return Response.json({ size: 3, data: Buffer.from([0, 255, 42]).toString('base64url') });
@@ -36,12 +46,7 @@ describe('native Gmail consent through real integration actions', () => {
     const paid = vi.fn(async () => { throw new Error('Paid execution must never run'); });
     legacy = { proxyGet: paid, proxyPost: paid, boundedGmailGet: paid, boundedGmailLabels: paid,
       getAppInfo: async () => null, listAccounts: async () => [], runAction: paid } as unknown as PipedreamConnectClient;
-    const oauth = new NativeGmailOAuthManager({ store: db.nativeGmailStore!, clientId: 'matrix-client', clientSecret: 'matrix-secret',
-      redirectUri: 'https://app.matrix-os.com/api/integrations/gmail/oauth/callback', encryptionKey: Buffer.alloc(32, 8), fetcher });
-    const client = createNativeGmailClient({ legacy, oauth, fetcher });
-    const resolveUserId = async (c: any) => c.req.header('x-owner') ?? null;
-    app = new Hono().route('/api/integrations', createIntegrationRoutes({ db, nativeGmail: oauth, nativeGmailEligible: async () => true, pipedream: client, webhookSecret: '', resolveUserId }));
-    app.route('/auth', createNativeGmailLaunchRoutes({ oauth, resolveUserId }));
+    app = mount(legacy);
   });
   afterEach(async () => db.destroy());
   const post = (app: Hono, path: string, owner: string, body: unknown) => app.request(path, { method: 'POST', headers: { 'x-owner': owner, 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -56,6 +61,30 @@ describe('native Gmail consent through real integration actions', () => {
     expect(complete.status).toBe(200); expect(await complete.text()).not.toContain('private-access');
     return { state, cookie };
   };
+  it('connects, reads, writes, refreshes and revokes an eligible Gmail account without a Pipedream client', async () => {
+    app = mount();
+    const options = (uid: string) => app.request('/api/integrations/gmail/connection-options', { headers: { 'x-owner': uid } });
+    expect(await (await options(owner)).json()).toEqual({ methods: ['matrix'], defaultMethod: 'matrix' });
+    expect((await options(other)).status).toBe(403);
+    const legacyRequested = await post(app, '/api/integrations/connect', owner, { service: 'gmail', connectionMethod: 'pipedream' });
+    expect(legacyRequested.status).toBe(503);
+    await connect();
+    const row = (await db.listConnectedServices(owner))[0]!;
+    const sync = await post(app, '/api/integrations/sync', owner, {});
+    expect(await sync.json()).toMatchObject({ synced: 0, services: [{ id: row.id, connection_method: 'matrix' }] });
+
+    const action = { service: 'gmail', label: 'Work Gmail', connectionId: row.id };
+    const read = await post(app, '/api/integrations/read-call', owner, { ...action, action: 'get_profile' });
+    expect(await read.json()).toMatchObject({ data: { emailAddress: 'owner@gmail.test' } });
+    const drafted = await post(app, '/api/integrations/call', owner, { ...action, action: 'create_draft', params: { subject: 'Test', body: 'Synthetic message' } });
+    expect(drafted.status).toBe(200);
+    expect(fetcher.mock.calls.some(([url]) => String(url).endsWith('/drafts'))).toBe(true);
+    expect((await post(app, `/api/integrations/${row.id}/refresh`, owner, {})).status).toBe(200);
+    const revoke = await app.request(`/api/integrations/${row.id}`, { method: 'DELETE', headers: { 'x-owner': owner } });
+    expect(revoke.status).toBe(200);
+    expect(await db.listConnectedServices(owner)).toEqual([]);
+    expect(fetcher.mock.lastCall?.[0]).toBe('https://oauth2.googleapis.com/revoke');
+  });
   it('connects, lists safe account metadata, reads and sends directly, retaining scoped permissions', async () => {
     await connect();
     const listed = await app.request('/api/integrations', { headers: { 'x-owner': owner } });

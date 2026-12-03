@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import type { PlatformDb } from "../platform-db.js";
-import type { PipedreamConnectClient } from "./pipedream.js";
+import { selectIntegrationActionTransport, type IntegrationActionTransports } from "./action-transport.js";
 import { JevReadBindingSchema } from "./jev-bound-read.js";
 import { JevLabelOperation, JevMessageLabels } from "./jev-bound-labels.js";
 import { resolveIntegrationConnection } from "./connection-selection.js";
@@ -17,7 +17,7 @@ export async function authorizeInternalJevLabels(c: Context): Promise<boolean> {
 }
 
 const Body = z.strictObject({ binding: JevReadBindingSchema, operation: JevLabelOperation });
-export function createJevLabelCallRoutes(options: { db: PlatformDb; pipedream: PipedreamConnectClient;
+export function createJevLabelCallRoutes(options: IntegrationActionTransports & { db: PlatformDb;
   resolveUserId: (c: Context) => Promise<string | null>; authorizeInternal?: (c: Context) => Promise<boolean> }) {
   const app = new Hono();
   app.post("/jev-label-call", bodyLimit({ maxSize: 16 * 1024 }), async c => {
@@ -42,15 +42,16 @@ export function createJevLabelCallRoutes(options: { db: PlatformDb; pipedream: P
       const data = await boundedOperation(async signal => {
         const selected = resolveIntegrationConnection(await options.db.listConnectedServices(ownerId), "gmail", parsed.data.binding.accountLabel);
         if (selected.kind !== "found") throw new Error("Bound account unavailable");
+        const transport = selectIntegrationActionTransport(options, selected.connection);
+        if (!transport?.boundedGmailLabels) throw new Error("Labeling unavailable");
         const user = await options.db.getUserById(ownerId);
         if (!user?.pipedream_external_id) throw new Error("Owner unavailable");
         const externalUserId = user.pipedream_external_id;
         signal.throwIfAborted();
         const verify = async () => { await executeJevBoundRead({ ownerId, externalUserId,
-          connection: selected.connection, binding: parsed.data.binding, action: "get_profile", pipedream: options.pipedream, signal }); };
+          connection: selected.connection, binding: parsed.data.binding, action: "get_profile", pipedream: transport, signal }); };
         await verify();
-        const call = options.pipedream.boundedGmailLabels;
-        if (!call) throw new Error("Labeling unavailable");
+        const call = transport.boundedGmailLabels;
         const identity = { externalUserId, accountId: selected.connection.pipedream_account_id };
         const operation = parsed.data.operation;
         if (operation.kind === "add-labels") {
