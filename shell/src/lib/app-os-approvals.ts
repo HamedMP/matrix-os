@@ -27,15 +27,16 @@ export const appGrantsClient = createAppGrantsClient({
 
 export interface AppPermissionPromptState { request: Pick<AppPermissionAsk, "name" | "scope">; decide(allowed: boolean): void }
 let prompt: AppPermissionPromptState | null = null;
-const listeners = new Set<() => void>();
+/** The page has one prompt host. A newer one takes over. */
+let listener: (() => void) | null = null;
 function show(next: AppPermissionPromptState | null): void {
   prompt = next;
-  for (const listener of listeners) listener();
+  listener?.();
 }
 export function readAppPermissionPrompt(): AppPermissionPromptState | null { return prompt; }
-export function subscribeAppPermissionPrompt(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
+export function subscribeAppPermissionPrompt(next: () => void): () => void {
+  listener = next;
+  return () => { if (listener === next) listener = null; };
 }
 
 /** One queue for the page, so two windows of one app share a prompt. The queue asks one question at a time. */
