@@ -89,8 +89,9 @@ function hasCampaign(url: URL): boolean {
 }
 
 // A signed-out visitor is sent to /sign-in with the page they asked for in
-// `redirect_url`; its campaign tags belong to this visit. Only a same-origin
-// return address counts, so another site cannot plant a source.
+// `redirect_url`; that page and its campaign tags are where this visit really
+// landed. Only a same-origin return address counts, so another site cannot
+// plant a source.
 function landingUrl(): URL {
   const current = new URL(window.location.href);
   if (hasCampaign(current)) return current;
@@ -98,7 +99,7 @@ function landingUrl(): URL {
   if (!returnAddress) return current;
   try {
     const target = new URL(returnAddress, current.origin);
-    return target.origin === current.origin && hasCampaign(target) ? target : current;
+    return target.origin === current.origin ? target : current;
   } catch (err: unknown) {
     if (err instanceof TypeError) return current;
     throw err;

@@ -87,6 +87,15 @@ describe("first-touch attribution", () => {
     });
   });
 
+  it("records the page a signed-out visitor opened, not the sign-in redirect", () => {
+    visit(`/sign-in?redirect_url=${encodeURIComponent(`${window.location.origin}/shared/app/abc`)}`, "https://www.google.com/");
+
+    expect(captureFirstTouch()).toEqual({
+      referring_domain: "www.google.com",
+      landing_path: "/shared/app/abc",
+    });
+  });
+
   it("ignores campaign tags in a return address on another origin", () => {
     const foreign = "https://evil.example/?utm_source=spoof&mx_ref=spoof.example";
     visit(`/sign-in?redirect_url=${encodeURIComponent(foreign)}`);
