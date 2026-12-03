@@ -22,6 +22,7 @@ import { readDesktopLinkConfig, registerDesktopLinkRoutes } from "../../packages
 import type { DesktopPairingDatabase } from "../../packages/gateway/src/desktop-pairing/database.js";
 import { createRuntimeDesktopPairingRoutes } from "../../packages/gateway/src/desktop-pairing/routes.js";
 import { createFakeHerdrCore } from "../gateway/fixtures/fake-herdr-core-server.js";
+import { testDesktopLinkAdmissionHeaders } from "../helpers/desktop-link-admission.js";
 import { createDesktopLinkPreferenceStore } from "../../desktop/src/main/desktop-link/preferences";
 import { createDesktopLinkService, type DesktopLinkService, type DesktopLinkSocket } from "../../desktop/src/main/desktop-link/service";
 
@@ -74,7 +75,10 @@ async function computer() {
   app.route("/api/desktop-pairing", await createRuntimeDesktopPairingRoutes({
     ownerDatabase: db, env, onPairingChanged: (state) => registry.pairingChanged(state),
   }));
-  registerDesktopLinkRoutes({ app, upgradeWebSocket: ws.upgradeWebSocket, ownerDatabase: db, registry, log: () => {}, config: readDesktopLinkConfig(env) });
+  registerDesktopLinkRoutes({
+    app, upgradeWebSocket: ws.upgradeWebSocket, ownerDatabase: db, registry,
+    admissionKey: SECRET, log: () => {}, config: readDesktopLinkConfig(env),
+  });
   const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
   ws.injectWebSocket(server);
   if (!server.listening) await once(server, "listening");
@@ -154,7 +158,8 @@ function mac(origin: string, options: { core?: ReturnType<typeof createFakeHerdr
     deviceName: "Hamed's MacBook Pro",
     app: { version: "0.9.0", os: "macOS 26.1" },
     createSocket: (url, headers) => {
-      const socket = new WebSocket(url, { headers } as never) as unknown as DesktopLinkSocket;
+      const assertion = testDesktopLinkAdmissionHeaders(SECRET, OWNER, MACHINE);
+      const socket = new WebSocket(url, { headers: { ...headers, ...assertion } } as never) as unknown as DesktopLinkSocket;
       sockets.push(socket);
       return socket;
     },

@@ -20,6 +20,7 @@ import type { DesktopPairingDatabase } from "../../../packages/gateway/src/deskt
 import { createRuntimeDesktopPairingRoutes } from "../../../packages/gateway/src/desktop-pairing/routes.js";
 import { createDesktopLinkGuard } from "../../../desktop/src/main/desktop-link/guard";
 import type { createFakeHerdrCore } from "./fake-herdr-core-server.js";
+import { testDesktopLinkAdmissionHeaders } from "../../helpers/desktop-link-admission.js";
 
 export const OWNER = "owner_mac";
 export const MACHINE = "6f1c2b8e-3a4d-4e5f-8a9b-0c1d2e3f4a5b";
@@ -72,7 +73,7 @@ afterAll(async () => db.destroy());
 export async function gateway(options: {
   /** Registers more routes on the same app before it serves (the desktop terminal socket). */
   extend?: (app: Hono, upgradeWebSocket: ReturnType<typeof createNodeWebSocket>["upgradeWebSocket"], registry: DesktopLinkRegistry) => void;
-  registry?: DesktopLinkRegistry; enabled?: boolean; ownerDatabase?: Kysely<DesktopLinkDatabase> | null; now?: () => number;
+  registry?: DesktopLinkRegistry; enabled?: boolean; ownerDatabase?: Kysely<DesktopPairingDatabase> | null; now?: () => number;
 } = {}) {
   const app = new Hono();
   app.use("*", authMiddleware(SECRET, { localTerminalAgentToken: () => LOCAL_TOKEN }));
@@ -90,7 +91,7 @@ export async function gateway(options: {
   }));
   const registry = registerDesktopLinkRoutes({
     app, upgradeWebSocket: ws.upgradeWebSocket, config,
-    ownerDatabase,
+    ownerDatabase, admissionKey: SECRET,
     ...(options.registry ? { registry: options.registry } : {}),
     ...(options.now ? { now: options.now } : {}),
     log: () => {},
@@ -143,7 +144,8 @@ export function dialMac(base: string, mac: ReturnType<typeof testMac>, options: 
   consent?: import("../../../desktop/src/main/desktop-link/consent").DesktopLinkConsent;
   staleBytes?: boolean;
 }) {
-  const socket = new WebSocket(`ws://${base}/ws/desktop-link`, { headers: options.headers ?? ownerHeaders() });
+  const headers = options.headers ?? { ...ownerHeaders(), ...testDesktopLinkAdmissionHeaders(SECRET, OWNER, MACHINE) };
+  const socket = new WebSocket(`ws://${base}/ws/desktop-link`, { headers });
   const control: Array<Record<string, unknown>> = [];
   let closeCode: number | null = null;
   let upgradeStatus: number | null = null;
