@@ -1,5 +1,5 @@
 import { isSharedAppOpenPath } from "@matrix-os/contracts";
-import { isGmailOAuthCallback, isGmailPipedreamCallback } from './integration-public-path.js';
+import { googleWorkspaceOAuthSignInReturn, isGmailOAuthCallback, isGmailPipedreamCallback, isGoogleWorkspaceOAuthCallback } from './integration-public-path.js';
 import { loadPilotCohortPolicy, isPilotCohortMember } from '@matrix-os/contracts';
 import { isPilotAppCapabilityRequest } from './pilot-cohort-access.js';
 import { readAuthShellRequestBody, resolveAuthShellBrowserHost } from "./auth-shell-request.js";
@@ -513,6 +513,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
     }
     const isPublicIntegrationPath =
       isGmailOAuthCallback(c.req.method, reqPath) || isGmailPipedreamCallback(c.req.method, reqPath) ||
+      isGoogleWorkspaceOAuthCallback(c.req.method, reqPath) ||
       reqPath === '/api/integrations/available' ||
       reqPath.startsWith('/api/integrations/webhook/');
     const isIntegrationPath =
@@ -716,7 +717,8 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       console.log(`[${isCodeDomain ? 'code' : 'app'}] no token path=${path}`);
       const routineChatTarget = isAppDomain && (c.req.method === 'GET' || c.req.method === 'HEAD')
         ? routineChatAuthReturnPath(c.req.url) : null;
-      if (isAppDomain && allowAuthShellUnroutedIdentity && !routineChatTarget) {
+      const workspaceAuthTarget = isAppDomain ? googleWorkspaceOAuthSignInReturn(c.req.method, c.req.url) : null;
+      if (isAppDomain && allowAuthShellUnroutedIdentity && !routineChatTarget && !workspaceAuthTarget) {
         return proxyAuthShell(c, host, { redirectToBillingOnFailure: false });
       }
       if (isCodeDomain && isCodeDomainStaticAssetPath(path)) {
@@ -731,11 +733,11 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         applyNoStoreHeaders(c);
         return c.text('Unauthorized', 401);
       }
-      if (isGatewayPath && requestedRouteHandle) {
+      if (isGatewayPath && requestedRouteHandle && !workspaceAuthTarget) {
         applyNoStoreHeaders(c);
         return c.json({ error: 'Matrix computer unavailable', code: 'machine_unavailable' }, 410);
       }
-      if (isGatewayPath) {
+      if (isGatewayPath && !workspaceAuthTarget) {
         return c.json({ error: 'Unauthorized' }, 401);
       }
       if (!publishableKey || !clerkAuth) {
@@ -743,7 +745,8 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       }
       const scriptNonce = randomBytes(16).toString('base64');
       applyAuthPageHeaders(c, scriptNonce, applyNoStoreHeaders);
-      return c.html(getAuthPage(publishableKey, authMode, scriptNonce, routineChatTarget ?? buildPostAuthRedirectPath(c.req.url), appOrigin(appEnv), { freePlanAvailable, freeSignupOffer }));
+      return c.html(getAuthPage(publishableKey, authMode, scriptNonce,
+        workspaceAuthTarget ?? routineChatTarget ?? buildPostAuthRedirectPath(c.req.url), appOrigin(appEnv), { freePlanAvailable, freeSignupOffer }));
     }
 
     if (isAppDomain) {

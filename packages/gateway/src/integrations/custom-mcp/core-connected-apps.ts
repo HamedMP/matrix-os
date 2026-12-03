@@ -11,6 +11,8 @@
 import { executeIntegrationAction } from "../action-execution.js";
 import { isNativeGmailAccount } from "../native-gmail/request.js";
 import { isLegacyGmailConnection, type LegacyGmailRetirement } from "../legacy-gmail-retirement.js";
+import type { GoogleWorkspaceRuntime } from "../google-workspace/runtime.js";
+import { isWorkspaceAccountId } from "../google-workspace/types.js";
 import { validateActionParams } from "../parameter-validation.js";
 import type { PipedreamConnectClient } from "../pipedream.js";
 import { getService } from "../registry.js";
@@ -126,7 +128,8 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 
 export function createCoreConnectedApps(options: {
   db: ConnectionStore;
-  pipedream: PipedreamConnectClient;
+  pipedream?: PipedreamConnectClient;
+  googleWorkspace?: GoogleWorkspaceRuntime;
   execute?: typeof executeIntegrationAction;
 } & LegacyGmailRetirement): CoreConnectedAppSource {
   const execute = options.execute ?? executeIntegrationAction;
@@ -139,6 +142,9 @@ export function createCoreConnectedApps(options: {
         if (retireGmail && isLegacyGmailConnection(row)) continue;
         const def = row.status === "active" && row.user_id === userId ? pipedreamService(row) : undefined;
         if (!def) continue;
+        if (isWorkspaceAccountId(row.pipedream_account_id)) {
+          if (!await options.googleWorkspace?.eligible(userId, row.service)) continue;
+        } else if (!options.pipedream) continue;
         if (apps.length >= CORE_MAX_CONNECTED_APPS) {
           console.warn("[core-mcp] connected app inventory above cap; extra connections omitted");
           break;
@@ -162,13 +168,17 @@ export function createCoreConnectedApps(options: {
       if (!connection || !def || !actionDef) throw new CoreConnectedAppError("forbidden");
       if (isLegacyGmailConnection(connection) && await options.isLegacyGmailRetired?.(input.userId)) throw new CoreConnectedAppError("forbidden");
       if (!validateActionParams(actionDef, input.arguments).valid) throw new CoreConnectedAppError("invalid");
-      const user = await options.db.getUserById(input.userId);
-      if (!user?.pipedream_external_id) throw new CoreConnectedAppError("unavailable");
       input.signal.throwIfAborted();
-      const running = execute({
-        pipedream: options.pipedream, externalUserId: user.pipedream_external_id, connection, def, actionDef,
-        serviceId: def.id, actionId: input.action, params: input.arguments ?? {},
-      });
+      const running = isWorkspaceAccountId(connection.pipedream_account_id) ? (() => {
+        if (!options.googleWorkspace) throw new CoreConnectedAppError("unavailable");
+        return options.googleWorkspace.execute(input.userId, connection, { actionId: input.action, params: input.arguments, signal: input.signal });
+      })() : (async () => {
+        const user = await options.db.getUserById(input.userId);
+        if (!options.pipedream || !user?.pipedream_external_id) throw new CoreConnectedAppError("unavailable");
+        input.signal.throwIfAborted();
+        return execute({ pipedream: options.pipedream, externalUserId: user.pipedream_external_id, connection, def, actionDef,
+          serviceId: def.id, actionId: input.action, params: input.arguments ?? {} });
+      })();
       // A dispatched write is never abandoned: the provider helpers take no signal, so a
       // cancelled caller would otherwise be told "cancelled" while the write still lands.
       // It runs to its own provider timeouts and reports the real outcome. Reads may be abandoned.
