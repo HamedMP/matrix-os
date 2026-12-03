@@ -61,6 +61,18 @@ const enabled = await resolveRuntimeSwitch(flags, {
 Keep the env capability gate in front: compose the feature only when its env
 capability is on, then ask the switch.
 
+### Google Workspace rollout
+
+| Connector | Matrix consent and execution | Legacy retirement |
+| --- | --- | --- |
+| Google Calendar | `google-calendar-matrix-oauth` | `google-calendar-pipedream-retired` |
+| Google Drive | `google-drive-matrix-oauth` | `google-drive-pipedream-retired` |
+
+Each consent flag applies to owners after the connector's dedicated Google
+credentials are installed. After owners reconnect, its retirement flag stops
+legacy routing for the selected owners. Owners can still disconnect legacy
+grants. Each flag defaults to off, including with no server flag configuration.
+
 ### Matrix AI Bedrock rollout (ENG-297)
 
 `funded-ai-bedrock-upstream` controls which owners are in the rollout. PostgreSQL
@@ -110,6 +122,11 @@ deploy, then target internal Clerk user ids before widening.
 | `owned-machines-enrollment` | Kill switch for new owned-computer connections: `enroll/start` and owner approval, both evaluated for the subject `platform:owned-machines-enrollment` (never per owner: anyone may connect a server, D11). Connected computers keep heartbeats, routing, credential pickup and removal. | flag | open | open (`MATRIX_OWNED_MACHINES_ENABLED` already installed the feature) |
 
 The flag is optional: without it new connections stay open. Create it and turn it off for `platform:owned-machines-enrollment` only to pause new connections.
+
+
+## Gmail retirement flag
+
+`gmail-legacy-connector-retired` targets reviewed owners in the existing Matrix Gmail pilot. It blocks legacy Gmail execution and consent only when native Gmail is installed and the owner is already eligible. An unknown or disabled flag preserves mixed-mode behavior. Existing grants remain revocable, and the flag does not extend Google data or pilot access. See the [Gmail retirement spec](../../specs/551-direct-gmail/native-only-retirement.md).
 
 ## Client-side flags
 
