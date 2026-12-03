@@ -18,6 +18,8 @@ export const SEND_CONFIDENCE_THRESHOLD = 0.7;
 const RETRY_DELAY_MS = 10 * 60_000;
 const RETRY_GIVE_UP_MS = 24 * 3_600_000;
 const RETRY_BATCH = 20;
+/** Re-arm delay for a due retry whose user has no detector snapshot yet. */
+const SNAPSHOT_WAIT_MS = 60_000;
 /** Phases where the user has a Matrix computer; every other known phase is pre-VPS. */
 const VPS_PHASES = new Set(["ready", "first_run"]);
 /** Answered before the platform reserved a slot; one later retry is allowed. `vps_delivery_failed` (slot spent) is final. */
@@ -229,21 +231,22 @@ async function handleCase(item: TriageItem, deps: CaseDeps): Promise<void> {
   await attempt("memory save", () => deps.store.saveMemory(item.clerkUserId, result.memoryUpdate, result.sessionId, result.resumeCount));
 }
 
-/** Why a due retry must not be sent now, or null when every send gate still holds. */
-function retryBlocked(row: GuardianCase, deps: Pick<CaseDeps, "config" | "lookupUser">): string | null {
-  const snapshot = deps.lookupUser?.(row.clerk_user_id);
-  if (!snapshot) return "phase_unknown";
+/** Why a due retry must not be sent to this snapshot, or null when every send gate still holds. */
+function retryBlocked(row: GuardianCase, snapshot: GuardianToolUser, config: CaseDeps["config"]): string | null {
   if (snapshot.muted) return "muted";
   const surface = surfaceOf(snapshot.journey.phase);
-  if (surface === null || surface !== row.surface) return "surface_changed";
-  if (!autosendOn(surface, deps.config)) return "autosend_off";
+  if (surface === null) return "phase_unknown";
+  // A case without a recorded surface takes the one its current phase implies.
+  if (row.surface !== null && surface !== row.surface) return "surface_changed";
+  if (!autosendOn(surface, config)) return "autosend_off";
   return null;
 }
 
 /**
- * One sweep of due message retries; each case is retried at most once. The
+ * One sweep of due message retries; each case is sent at most one retry. The
  * send gates are checked again against the current snapshot and flags (the
- * original case already met R17). Never throws.
+ * original case already met R17); a missing snapshot re-arms the retry
+ * instead of failing a gate. Never throws.
  */
 export async function retryUndeliveredMessages(
   deps: Pick<CaseDeps, "cases" | "platform" | "slack" | "config" | "lookupUser" | "now">,
@@ -259,7 +262,20 @@ export async function retryUndeliveredMessages(
   }
   for (const row of due) {
     try {
-      const blocked = row.user_message === null ? "no_message" : retryBlocked(row, deps);
+      const snapshot = deps.lookupUser?.(row.clerk_user_id);
+      if (row.user_message !== null && !snapshot) {
+        // No snapshot yet (e.g. just after a restart): not a gate failure and
+        // not the retry. Re-arm shortly, unless that passes give_up_at.
+        const rearm = new Date(now.getTime() + SNAPSHOT_WAIT_MS);
+        const giveUp = row.give_up_at === null ? null : new Date(row.give_up_at);
+        if (giveUp !== null && rearm.getTime() > giveUp.getTime()) {
+          await deps.cases.update(row.id, { message_status: "retry_expired" });
+        } else {
+          await deps.cases.update(row.id, { retry_after: rearm });
+        }
+        continue;
+      }
+      const blocked = row.user_message === null || !snapshot ? "no_message" : retryBlocked(row, snapshot, deps.config);
       if (blocked !== null || row.user_message === null) {
         console.warn("[guardian] message retry abandoned:", blocked);
         await deps.cases.update(row.id, { message_status: "retry_abandoned" });
