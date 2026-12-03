@@ -69,8 +69,12 @@ export interface GuardianStore {
   reserveSpend(day: string, usd: number, capUsd: number): Promise<boolean>;
   /** Adjusts the day's spend by deltaUsd (actual minus reserved), never below 0; returns the new total. */
   settleSpend(day: string, deltaUsd: number): Promise<number>;
-  /** Writes a user's memory notes; notes are capped at 8192 UTF-8 bytes. */
-  saveMemory(clerkUserId: string, notes: string, sessionId: string | null, resumeCount?: number): Promise<void>;
+  /**
+   * Writes a user's memory notes (capped at 8192 UTF-8 bytes), session and
+   * resume count. The count is required: defaulting it would reset the
+   * resume cap and let one session grow forever.
+   */
+  saveMemory(clerkUserId: string, notes: string, sessionId: string | null, resumeCount: number): Promise<void>;
   /** A user's memory; empty notes, no session and zero resumes when none is stored. */
   getMemory(clerkUserId: string): Promise<GuardianMemory>;
 }
@@ -152,7 +156,7 @@ export function createGuardianStore(db: Kysely<GuardianDatabase>): GuardianStore
       return Number(result.rows[0]?.usd ?? 0);
     },
 
-    async saveMemory(clerkUserId, notes, sessionId, resumeCount = 0) {
+    async saveMemory(clerkUserId, notes, sessionId, resumeCount) {
       if (Buffer.byteLength(notes, "utf8") > GUARDIAN_MEMORY_NOTES_MAX_BYTES) {
         throw new RangeError(`guardian memory notes exceed ${GUARDIAN_MEMORY_NOTES_MAX_BYTES} bytes`);
       }
