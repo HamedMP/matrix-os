@@ -172,7 +172,10 @@ class Host:
         return values
 
     def nginx(self, *arguments):
-        return command([self.path("/usr/sbin/nginx"), *arguments, "-p", self.root or "/",
+        # Present only while matrix-nginx-switch has nginx.service run it.
+        bundled = self.path("/usr/local/libexec/matrix-nginx/nginx")
+        binary = bundled if os.path.exists(bundled) else self.path("/usr/sbin/nginx")
+        return command([binary, *arguments, "-p", self.root or "/",
                         "-c", self.path("/etc/nginx/nginx.conf")])
 
     def systemctl(self, *arguments, accepted=(0,)):

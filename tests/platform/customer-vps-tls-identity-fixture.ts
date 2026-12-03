@@ -1,6 +1,7 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash, X509Certificate } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
@@ -108,7 +109,10 @@ export async function createTlsHost(options: {
   }
 
   const pair = async () => ({ key: await readFile(join(tls, 'key.pem')), cert: await readFile(join(tls, 'cert.pem')) });
-  const nginx = { state: 'inactive', enablement: 'enabled', configurationInvalid: false, commands: [] as string[] };
+  // `cannotStart` names a binary that passes its configuration test and then fails.
+  const nginx = { state: 'inactive', enablement: 'enabled', configurationInvalid: false, cannotStart: '', commands: [] as string[] };
+  const selected = () => (existsSync(join(root, 'etc/systemd/system/nginx.service.d/matrix-nginx.conf'))
+    ? 'usr/local/libexec/matrix-nginx/nginx' : 'usr/sbin/nginx');
   let front: ReturnType<typeof createHttpsServer> | undefined;
   let port = 0;
   const load = async () => { front!.setSecureContext(await pair()); };
@@ -117,6 +121,10 @@ export async function createTlsHost(options: {
     if (front) await closeServer(front);
     front = undefined;
     try {
+      if (selected() === nginx.cannotStart) throw new Error('crashed');
+      await mkdir(join(root, 'proc/42'), { recursive: true });
+      await rm(join(root, 'proc/42/exe'), { force: true });
+      await symlink(join(root, selected()), join(root, 'proc/42/exe'));
       const next = createHttpsServer(await pair(), (_request, response) => response.end('ok'));
       await new Promise<void>((done) => { next.listen(port, '127.0.0.1', done); });
       port = (next.address() as AddressInfo).port;
@@ -138,7 +146,12 @@ export async function createTlsHost(options: {
       } catch (error: unknown) { failed = error instanceof Error; }
     } else if (command === 'systemctl reload nginx') await load();
     else if (command === 'systemctl start nginx') await restart();
-    const answers: Record<string, string> = { 'systemctl is-active nginx': nginx.state, 'systemctl is-enabled nginx': nginx.enablement };
+    else if (command === 'systemctl restart nginx') {
+      await restart();
+      failed = nginx.state !== 'active';
+    }
+    const answers: Record<string, string> = { 'systemctl is-active nginx': nginx.state, 'systemctl is-enabled nginx': nginx.enablement,
+      'systemctl show --property=MainPID --value nginx': nginx.state === 'active' ? '42' : '0' };
     response.writeHead(failed ? 500 : 200).end(answers[command] ?? '');
   });
   const controlPort = await listen(control);
@@ -151,6 +164,7 @@ export async function createTlsHost(options: {
 
   return {
     root, tls, nginx, restart,
+    script: (file: string, action: string) => run('/usr/bin/python3', ['-I', file, action, '--root', root, '--https-port', String(port || 1)]),
     helper: (action: string) => run('/usr/bin/python3', ['-I', TLS_IDENTITY_HELPER, action, '--root', root, '--https-port', String(port || 1)]),
     python: (source: string, args: string[]) => run('/usr/bin/python3', ['-I', '-c', source, TLS_IDENTITY_HELPER, ...args, '--root', root, '--https-port', String(port || 1)]),
     read: (name: string) => readFile(join(tls, name)),

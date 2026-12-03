@@ -84,6 +84,28 @@ that is not serving HTTPS.
 - `the platform expects a different TLS key` means a rotation is unfinished or the
   key changed outside the helper. Investigate before resetting the platform pin.
 
+#### Bundled nginx
+
+Managed VPSes run an nginx built with a static OpenSSL 3.5, which negotiates
+`X25519MLKEM768`. Ubuntu 24.04's own nginx cannot. The apt package stays installed
+and owns the unit and configuration. Self-hosted installs keep the apt binary.
+
+- `scripts/host-nginx-pins.json` pins the sources and `scripts/build-host-nginx.sh`
+  builds them and tests both handshakes. `release.json` records both versions.
+- apt does not update this binary. When the daily `Host nginx Pins` workflow fails,
+  verify the upstream signatures, update the pins and release a host bundle
+  (`severity=security` for a security fix).
+- Host updates run `matrix-nginx-switch update`. It tests the configuration, switches
+  with a systemd drop-in and checks local HTTPS. Any failure, then or later, returns to
+  the apt binary until the next host update.
+- Return to apt by hand: `sudo /usr/local/libexec/matrix-nginx-switch apt`
+- Validate the configuration with `/usr/local/libexec/matrix-nginx/nginx -t` when that
+  file exists. It exists only while nginx runs it.
+- The binary has only the modules the managed site needs. A configuration that needs
+  another module stays on, or returns to, the apt binary.
+- A rollback by an updater that predates this feature leaves the bundled nginx running.
+  It keeps working, but gets no updates until the next newer bundle.
+
 ### Archived Legacy Shared-Container Mode
 
 This section is historical context for old deployments only. Do not use it for new production work.
