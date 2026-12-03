@@ -259,6 +259,16 @@ describe("gateway WebSocket Origin", () => {
     expect(fire(`${GATEWAY}/api/apps/notes/session-token/extra`, {}, "POST").Origin).toBe(GATEWAY);
   });
 
+  // The gateway answers the approvals list only to Matrix's own shell.
+  it("names the gateway as the Origin of the app approvals list, on any computer", () => {
+    const { session, fire } = headerSession();
+    installHeaderInjection(session, () => "matrix-token", () => GATEWAY, "null");
+    for (const path of ["/api/app-grants", "/vm/review/api/app-grants"]) {
+      expect(fire(`${GATEWAY}${path}`, { Origin: "null" }, "GET").Origin, path).toBe(GATEWAY);
+    }
+    expect(fire("https://evil.example/api/app-grants", { Origin: "null" }, "GET").Origin).toBe("null");
+  });
+
   it("leaves reads and other hosts' requests with the renderer's own Origin", () => {
     const { session, fire } = headerSession();
     installHeaderInjection(session, () => null, () => GATEWAY, "null");
