@@ -21,6 +21,11 @@ export interface GuardianConfig {
   autosendPreVps: boolean;
   autosendVps: boolean;
   port: number;
+  /** Diagnosis data sources; each agent tool reports "unavailable" when its source is unset. */
+  posthogPersonalApiKey?: string;
+  posthogProjectId?: string;
+  gcpProjectId?: string;
+  loki?: { url: string; user?: string; password?: string };
 }
 
 export class GuardianConfigError extends Error {
@@ -50,6 +55,20 @@ const Env = z.object({
   GUARDIAN_AUTOSEND_PRE_VPS: flag,
   GUARDIAN_AUTOSEND_VPS: flag,
   PORT: z.coerce.number().int().min(1).max(65_535).default(8790),
+  POSTHOG_PERSONAL_API_KEY: secret.optional(),
+  POSTHOG_PROJECT_ID: z.string().regex(/^\d{1,20}$/).optional(),
+  GCP_PROJECT_ID: z.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/).optional(),
+  LOKI_URL: httpUrl.optional(),
+  LOKI_USER: z.string().min(1).max(256).optional(),
+  LOKI_PASSWORD: secret.optional(),
+}).superRefine((value, ctx) => {
+  // Basic auth needs both halves; a lone user would silently send no credentials.
+  if (value.LOKI_USER !== undefined && value.LOKI_PASSWORD === undefined) {
+    ctx.addIssue({ code: "custom", path: ["LOKI_PASSWORD"], message: "required with LOKI_USER" });
+  }
+  if (value.LOKI_PASSWORD !== undefined && value.LOKI_USER === undefined) {
+    ctx.addIssue({ code: "custom", path: ["LOKI_USER"], message: "required with LOKI_PASSWORD" });
+  }
 });
 
 export function loadGuardianConfig(env: Record<string, string | undefined>): GuardianConfig {
@@ -74,5 +93,11 @@ export function loadGuardianConfig(env: Record<string, string | undefined>): Gua
     autosendPreVps: value.GUARDIAN_AUTOSEND_PRE_VPS,
     autosendVps: value.GUARDIAN_AUTOSEND_VPS,
     port: value.PORT,
+    posthogPersonalApiKey: value.POSTHOG_PERSONAL_API_KEY,
+    posthogProjectId: value.POSTHOG_PROJECT_ID,
+    gcpProjectId: value.GCP_PROJECT_ID,
+    loki: value.LOKI_URL === undefined
+      ? undefined
+      : { url: value.LOKI_URL, user: value.LOKI_USER, password: value.LOKI_PASSWORD },
   };
 }
