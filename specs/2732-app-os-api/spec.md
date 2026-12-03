@@ -375,6 +375,9 @@ required scope).
   timed check.
 - At most two checks of one stream run at a time. Grant changes after that share
   one more, which starts once one of them answered and has the same 5 s.
+  One that could only start after that asks nothing.
+- Input is forwarded, and the lease claimed, only while the last check still
+  counts in that same turn. The lease also needs the attach deadline to be ahead.
 - `opened` means live: the runtime's `attached` frame, or the first snapshot of
   `terminal.events`. Without it the open answers `unavailable` after 30 s. The
   same 30 s go on for an attached terminal until its role is settled.
