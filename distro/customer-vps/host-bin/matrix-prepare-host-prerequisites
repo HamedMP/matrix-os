@@ -260,7 +260,10 @@ verify_postgres_client() {
 }
 
 # pg_wrapper runs the newest installed client, so a version 18 client left by an
-# older bundle would still win over version 16. Removes client packages only.
+# older bundle would still win over version 16. dpkg removes the client packages
+# only: unlike apt-get it never removes dependents, such as an owner-installed
+# postgresql-18 server. If anything depends on them, nothing is removed and the
+# host stays uncertified until the owner resolves it.
 remove_newer_postgres_clients() {
   [ "$(host_os_version)" = 26.04 ] || return 0
   local status package newer=()
@@ -271,7 +274,11 @@ remove_newer_postgres_clients() {
     esac
   done < <(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'postgresql-client*' 2>/dev/null || true)
   [ "${#newer[@]}" -eq 0 ] && return 0
-  timeout --kill-after=30 600 env DEBIAN_FRONTEND=noninteractive apt-get remove -y "${newer[@]}"
+  if ! timeout --kill-after=30 120 dpkg --no-act --remove "${newer[@]}"; then
+    echo "matrix host prerequisite conflict: installed packages depend on ${newer[*]}; nothing was removed" >&2
+    return 1
+  fi
+  timeout --kill-after=30 600 dpkg --remove "${newer[@]}"
 }
 
 # Ubuntu 26.04 keeps its own restricted "bwrap" profile; Matrix uses a separate

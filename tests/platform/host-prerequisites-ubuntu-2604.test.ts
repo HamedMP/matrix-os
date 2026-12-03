@@ -100,22 +100,51 @@ describe('host prerequisites on Ubuntu 24.04 and 26.04', () => {
   });
 
   // pg_wrapper runs the newest installed client, so version 16 only takes
-  // effect once Ubuntu's newer client packages are gone. Server data is untouched.
-  it.each([['26.04', 'remove -y postgresql-client postgresql-client-18'], ['24.04', '']])(
-    'on %s removes only newer distribution client packages',
-    (os, expected) => {
-      const bin = join(root, 'bin');
-      mkdirSync(bin);
-      const calls = join(root, 'apt-calls');
-      const stub = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
-      stub('dpkg-query', "printf '%s\\n' 'ii  postgresql-client' 'ii  postgresql-client-16' 'ii  postgresql-client-18' 'ii  postgresql-client-common' 'rc  postgresql-client-17'");
-      stub('apt-get', `echo "$*" >>'${calls}'`);
-      stub('timeout', 'while [[ "$1" == --* ]]; do shift; done; shift; exec "$@"');
-      const result = run('remove_newer_postgres_clients', os, `${bin}:${process.env.PATH}`);
-      expect(result.status, result.stderr).toBe(0);
-      expect(existsSync(calls) ? readFileSync(calls, 'utf8').trim() : '').toBe(expected);
-    },
-  );
+  // effect once Ubuntu's newer client packages are gone. dpkg, unlike apt-get,
+  // never removes dependents such as an owner-installed postgresql-18 server.
+  function removeClients(os: string, dependent: boolean) {
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    const calls = join(root, 'calls');
+    const stub = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    stub('dpkg-query', "printf '%s\\n' 'ii  postgresql-client' 'ii  postgresql-client-16' 'ii  postgresql-client-18' 'ii  postgresql-client-common' 'rc  postgresql-client-17'");
+    stub('apt-get', `echo "apt-get $*" >>'${calls}'`);
+    stub('dpkg', `echo "dpkg $*" >>'${calls}'\n${dependent ? 'echo "dpkg: dependency problems prevent removal of postgresql-client-18:\n postgresql-18 depends on postgresql-client-18." >&2; exit 1' : ''}`);
+    stub('timeout', 'while [[ "$1" == --* ]]; do shift; done; shift; exec "$@"');
+    const result = run('remove_newer_postgres_clients', os, `${bin}:${process.env.PATH}`);
+    return { result, calls: existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : [] };
+  }
+
+  it('on 26.04 removes exactly the newer client packages with dpkg, never apt-get', () => {
+    const { result, calls } = removeClients('26.04', false);
+    expect(result.status, result.stderr).toBe(0);
+    expect(calls).toEqual([
+      'dpkg --no-act --remove postgresql-client postgresql-client-18',
+      'dpkg --remove postgresql-client postgresql-client-18',
+    ]);
+  });
+
+  it('on 24.04 removes nothing', () => {
+    const { result, calls } = removeClients('24.04', false);
+    expect(result.status, result.stderr).toBe(0);
+    expect(calls).toEqual([]);
+  });
+
+  it('removes nothing and fails when another package depends on a newer client', () => {
+    const { result, calls } = removeClients('26.04', true);
+    expect(result.status).not.toBe(0);
+    expect(calls).toEqual(['dpkg --no-act --remove postgresql-client postgresql-client-18']);
+    expect(result.stderr).toContain('matrix host prerequisite conflict: installed packages depend on postgresql-client postgresql-client-18');
+  });
+
+  // set -e: a failed removal stops the script before certify writes the marker.
+  it('stops before certification when newer clients cannot be removed', () => {
+    const install = source.slice(source.indexOf('remove_newer_postgres_clients\nverify_postgres_client'));
+    expect(install.indexOf('certify_prerequisites')).toBeGreaterThan(0);
+    expect(source).not.toMatch(/remove_newer_postgres_clients \|\||remove_newer_postgres_clients;? *\|\|/);
+    expect(source.split('\n').slice(0, 3).join('\n')).toContain('set -euo pipefail');
+    expect(shellFunction('remove_newer_postgres_clients')).not.toMatch(/--force|apt-get/);
+  });
 
   it('removes newer clients after installing version 16 and before verifying it', () => {
     const install = source.slice(source.indexOf('postgres_client="$(select_postgres_client)"'));
