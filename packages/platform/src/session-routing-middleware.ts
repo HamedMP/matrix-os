@@ -415,19 +415,24 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
 
   async function issueWebSocketTokenResponse(
     c: Context,
+    identity: AppDomainIdentity,
     target: { clerkUserId: string; handle: string; runtimeSlot?: string },
   ): Promise<Response> {
     applyNoStoreHeaders(c);
     if (!platformJwtSecret) {
       return c.json({ error: 'WebSocket auth unavailable' }, 503);
     }
+    const now = Math.floor(Date.now() / 1000);
+    const expiresInSec = renewedUserSessionLifetime(identity, wsTokenExpiresInSec, now);
+    if (expiresInSec <= 0) return c.json({ error: 'Unauthorized' }, 401);
     const issued = await issueSyncJwt({
       secret: platformJwtSecret,
       clerkUserId: target.clerkUserId,
       handle: target.handle,
       gatewayUrl: getGatewayUrlForHandle(target.handle),
       runtimeSlot: target.runtimeSlot,
-      expiresInSec: wsTokenExpiresInSec,
+      expiresInSec,
+      now,
     });
     return c.json({
       token: issued.token,
@@ -830,7 +835,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         return c.html(getVpsBootPage({ status: machine.status }), 503);
       }
       if (explicitVmRoute.upstreamPath === '/api/auth/ws-token') {
-        return issueWebSocketTokenResponse(c, {
+        return issueWebSocketTokenResponse(c, identity, {
           clerkUserId: identity.userId,
           handle: machine.handle,
           runtimeSlot: machine.runtimeSlot,
@@ -927,7 +932,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
     }
 
     if (isAppDomain && path === '/api/auth/ws-token') {
-      return issueWebSocketTokenResponse(c, {
+      return issueWebSocketTokenResponse(c, identity, {
         clerkUserId: identity.userId,
         handle: identity.handle,
         runtimeSlot: identity.runtimeSlot ?? requestRuntimeSlot,
