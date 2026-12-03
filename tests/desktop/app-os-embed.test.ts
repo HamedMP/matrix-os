@@ -28,8 +28,7 @@ function desktop() {
   const auth = { getGatewayOrigin: () => ORIGIN, getToken: () => "synthetic" };
   const bridge = new NativeAppBridge({
     authGeneration: () => 0, gatewayOrigin: () => ORIGIN, generate: vi.fn(), aiRequest: vi.fn(), request: vi.fn(), gatewayRequest: vi.fn(),
-    appOs: createNativeAppOs({ ...auth, fetchFn: ((url: string, init: RequestInit) => { log.push("describe"); return gateway.fetch(url, init); }) as typeof fetch,
-      resolveApp: async () => { throw new Error("not used"); }, ask: async () => false }),
+    appOs: createNativeAppOs({ ...auth, fetchFn: ((url: string, init: RequestInit) => { log.push("describe"); return gateway.fetch(url, init); }) as typeof fetch, ask: async () => false }),
   });
   const register = vi.spyOn(bridge, "register");
   vi.spyOn(viewAdapter, "createWebContentsView").mockImplementation((options) => {
