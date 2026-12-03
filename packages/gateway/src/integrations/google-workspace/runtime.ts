@@ -1,3 +1,4 @@
+import type { Hono } from "hono";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { matrixOAuthAuthorizePath, nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
@@ -46,8 +47,9 @@ export interface GoogleWorkspaceProvider {
 
 export function createGoogleWorkspaceRuntime(options: {
   store: GoogleWorkspaceStore; encryptionKey?: Buffer; linearEncryptionKey?: Buffer; slackEncryptionKey?: Buffer;
-  discordEncryptionKey?: Buffer; githubEncryptionKey?: Buffer; notionEncryptionKey?: Buffer; jiraEncryptionKey?: Buffer; dropboxEncryptionKey?: Buffer; boxEncryptionKey?: Buffer; zendeskEncryptionKey?: Buffer; asanaEncryptionKey?: Buffer; intercomEncryptionKey?: Buffer; airtableEncryptionKey?: Buffer; clickupEncryptionKey?: Buffer; todoistEncryptionKey?: Buffer; hubspotEncryptionKey?: Buffer; stripeEncryptionKey?: Buffer; xeroEncryptionKey?: Buffer; quickbooksEncryptionKey?: Buffer; browserOrigin: string;
+  discordEncryptionKey?: Buffer; githubEncryptionKey?: Buffer; notionEncryptionKey?: Buffer; jiraEncryptionKey?: Buffer; dropboxEncryptionKey?: Buffer; boxEncryptionKey?: Buffer; zendeskEncryptionKey?: Buffer; asanaEncryptionKey?: Buffer; intercomEncryptionKey?: Buffer; airtableEncryptionKey?: Buffer; clickupEncryptionKey?: Buffer; todoistEncryptionKey?: Buffer; hubspotEncryptionKey?: Buffer; stripeEncryptionKey?: Buffer; xeroEncryptionKey?: Buffer; quickbooksEncryptionKey?: Buffer; zoomEncryptionKey?: Buffer; browserOrigin: string;
   providers: Partial<Record<WorkspaceOAuthService, GoogleWorkspaceProvider>>;
+  zoomDeauthorizationRoutes?: Hono;
   isEnabled(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   isLegacyRetired?(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   nativeMobileTarget?: NativeMobileTarget; now?: () => number;
@@ -56,7 +58,7 @@ export function createGoogleWorkspaceRuntime(options: {
   const { store, providers, encryptionKey, isEnabled, admit, now = Date.now } = options;
   const origin = new URL(options.browserOrigin);
   const keys = { "google-workspace": encryptionKey, linear: options.linearEncryptionKey, slack: options.slackEncryptionKey,
-    discord: options.discordEncryptionKey, github: options.githubEncryptionKey, notion: options.notionEncryptionKey, jira: options.jiraEncryptionKey, dropbox: options.dropboxEncryptionKey, box: options.boxEncryptionKey, zendesk: options.zendeskEncryptionKey, asana: options.asanaEncryptionKey, intercom: options.intercomEncryptionKey, airtable: options.airtableEncryptionKey, clickup: options.clickupEncryptionKey, todoist: options.todoistEncryptionKey, hubspot: options.hubspotEncryptionKey, stripe: options.stripeEncryptionKey, xero: options.xeroEncryptionKey, quickbooks: options.quickbooksEncryptionKey };
+    discord: options.discordEncryptionKey, github: options.githubEncryptionKey, notion: options.notionEncryptionKey, jira: options.jiraEncryptionKey, dropbox: options.dropboxEncryptionKey, box: options.boxEncryptionKey, zendesk: options.zendeskEncryptionKey, asana: options.asanaEncryptionKey, intercom: options.intercomEncryptionKey, airtable: options.airtableEncryptionKey, clickup: options.clickupEncryptionKey, todoist: options.todoistEncryptionKey, hubspot: options.hubspotEncryptionKey, stripe: options.stripeEncryptionKey, xero: options.xeroEncryptionKey, quickbooks: options.quickbooksEncryptionKey, zoom: options.zoomEncryptionKey };
   const configuredKeys = Object.values(keys).filter((key): key is Buffer => !!key);
   if (configuredKeys.some((key, index) => key.length !== 32 || configuredKeys.slice(0, index).some(other => timingSafeEqual(key, other)))
     || WORKSPACE_OAUTH_SERVICES.some(service => providers[service] && !keys[workspaceOAuthFamily(service)])
@@ -159,7 +161,7 @@ export function createGoogleWorkspaceRuntime(options: {
     const key = `grant:${id}`;
     const family = workspaceOAuthFamily(service);
     const credential = WorkspaceCredentialsSchema.parse(decrypt(family, row.encrypted, owner, key));
-    if ((service === "slack" || service === "discord" || service === "github" || service === "notion" || service === "jira" || service === "dropbox" || service === "box" || service === "zendesk" || service === "asana" || service === "intercom" || service === "airtable" || service === "clickup" || service === "todoist" || service === "hubspot" || service === "stripe" || service === "xero_accounting_api" || service === "quickbooks")
+    if ((service === "slack" || service === "discord" || service === "github" || service === "notion" || service === "jira" || service === "dropbox" || service === "box" || service === "zendesk" || service === "asana" || service === "intercom" || service === "airtable" || service === "clickup" || service === "todoist" || service === "hubspot" || service === "stripe" || service === "xero_accounting_api" || service === "quickbooks" || service === "zoom")
       && (!("subject" in credential) || credential.subject !== row.subject)) {
       throw new GoogleWorkspaceOAuthError("consent_required");
     }
@@ -168,7 +170,7 @@ export function createGoogleWorkspaceRuntime(options: {
     const fresh = !("expiresAt" in credential) || credential.expiresAt > now() + 30_000;
     if (!row.identityPending && !refresh && fresh) return { credential, revision: row.revision, subject: row.subject, provider };
     signal?.throwIfAborted();
-    const exclusiveRefresh = service === "linear" || service === "discord" || service === "notion" || service === "jira" || service === "dropbox" || service === "box" || service === "zendesk" || service === "asana" || service === "airtable" || service === "todoist" || service === "hubspot" || service === "stripe" || service === "xero_accounting_api" || service === "quickbooks" || (service === "github" && "refreshToken" in credential);
+    const exclusiveRefresh = service === "linear" || service === "discord" || service === "notion" || service === "jira" || service === "dropbox" || service === "box" || service === "zendesk" || service === "asana" || service === "airtable" || service === "todoist" || service === "hubspot" || service === "stripe" || service === "xero_accounting_api" || service === "quickbooks" || service === "zoom" || (service === "github" && "refreshToken" in credential);
     const refreshLinear = service === "linear" ? provider.oauth.refreshLinear : undefined;
     if (service === "linear" && !refreshLinear) throw new GoogleWorkspaceOAuthError("unavailable");
     if (service === "linear") await recoverIssue(owner, provider);
@@ -243,6 +245,7 @@ export function createGoogleWorkspaceRuntime(options: {
   }
 
   return {
+    zoomDeauthorizationRoutes: options.zoomDeauthorizationRoutes,
     supports: (service: string): service is WorkspaceOAuthService => isWorkspaceOAuthService(service) && !!providers[service],
     eligible: async (owner: string, service: string) => isWorkspaceOAuthService(service) && !!providers[service] && await isEnabled(owner, service),
     listExpiredDiscord: async (owner: string) => providers.discord ? store.listExpiredDiscord(owner) : [],
@@ -327,6 +330,7 @@ export function createGoogleWorkspaceRuntime(options: {
           await requireEnabled(row.owner, attempt.service);
           return store.connect({ owner: row.owner, service: attempt.service, subject: result.subject, email: result.email,
             label: attempt.label, displayName: result.displayName, scopes: result.credentials.scopes, linearExchange: lease,
+            ...(attempt.service === "zoom" ? { consentStartedAt: row.createdAt } : {}),
             linearRefs: lease ? linearRefs(result.credentials) : undefined,
             encrypt: id => encrypt(family, result.credentials, row.owner, `grant:${id}`) });
         });
@@ -416,7 +420,7 @@ export function createGoogleWorkspaceRuntime(options: {
       const family = workspaceOAuthFamily(service);
       const key = `grant:${id}`;
       const stored = WorkspaceCredentialsSchema.parse(decrypt(family, row.encrypted, owner, key));
-      if ((service === "github" || service === "dropbox" || service === "box" || service === "zendesk" || service === "intercom" || service === "hubspot" || service === "xero_accounting_api" || service === "quickbooks") && (!("subject" in stored) || stored.subject !== row.subject)) throw new GoogleWorkspaceOAuthError();
+      if ((service === "github" || service === "dropbox" || service === "box" || service === "zendesk" || service === "intercom" || service === "hubspot" || service === "xero_accounting_api" || service === "quickbooks" || service === "zoom") && (!("subject" in stored) || stored.subject !== row.subject)) throw new GoogleWorkspaceOAuthError();
       const credential = provider.oauth.prepareRevocation ? await provider.oauth.prepareRevocation(stored, signal) : stored;
       if (credential && credential.accessToken !== stored.accessToken) {
         try {
