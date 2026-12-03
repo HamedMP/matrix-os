@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createGoldenHostTestCommands } from '../helpers/golden-host-test-commands.js';
 
 const repoRoot = resolve(import.meta.dirname, '../..');
 const hostBin = join(repoRoot, 'distro/customer-vps/host-bin');
@@ -48,8 +49,15 @@ describe('support login repair during a host bundle update', () => {
     expect(result.status, result.stderr).toBe(0);
   });
 
-  it.each([0, 1])('keeps the update going when the repair exits %i', (status) => {
-    const step = readFileSync(prerequisites, 'utf8').match(/^ensure_support_login\(\) \{[\s\S]*?^\}/m)?.[0];
+  it.each([0, 1])('keeps the update going when the repair exits %i', async (status) => {
+    const commands = await createGoldenHostTestCommands(process.env.PATH ?? '');
+    const script = join(directory, 'prerequisites');
+    try {
+      await commands.copyPrerequisiteFixture(prerequisites, script);
+    } finally {
+      await commands.cleanup();
+    }
+    const step = readFileSync(script, 'utf8').match(/^ensure_support_login\(\) \{[\s\S]*?^\}/m)?.[0];
     expect(step).toBeDefined();
     const run = () => spawnSync('bash', ['-c', `set -euo pipefail\n${step}\nroot=/\nmatrix_dir="$1"\nensure_support_login\necho continued`,
       'bash', join(directory, 'matrix')], { encoding: 'utf8' });
@@ -78,5 +86,12 @@ describe('support login repair during a host bundle update', () => {
     expect(run(key.trim())).toEqual({ status: 0, staged: key });
     expect(run('')).toEqual({ status: 0, staged: '' });
     expect(run('command="id" ssh-ed25519 AAAA').status).not.toBe(0);
+  });
+
+  it('installs the key validator in the isolated bundle builder', () => {
+    // --no-install-recommends leaves out the SSH client that git only recommends.
+    const packages = readFileSync(join(repoRoot, 'scripts/host-bundle-builder.Dockerfile'), 'utf8')
+      .match(/apt-get install -y --no-install-recommends([\s\S]*?)&&/)?.[1];
+    expect(packages?.split(/[\s\\]+/)).toContain('openssh-client');
   });
 });
