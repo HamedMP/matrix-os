@@ -1,5 +1,5 @@
 import { lstat, opendir, realpath } from "node:fs/promises";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { AppIdentitySchema } from "@matrix-os/contracts";
 import { APP_INDEX_SKIP_DIRS } from "../app-runtime/app-index.js";
 import { resolveWithinHome } from "../path-security.js";
@@ -43,7 +43,7 @@ function isMissing(error: unknown): boolean {
   return error instanceof Error && ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 }
 
-async function isInstalled(appDir: string): Promise<boolean> {
+export async function isInstalled(appDir: string): Promise<boolean> {
   try { await lstat(join(appDir, MANIFEST)); return true; }
   catch (error: unknown) {
     if (isMissing(error)) return false;
@@ -103,11 +103,19 @@ export function createInstallationLocator(homePath: string, maxEntries = MAX_SCA
   };
 }
 
+/** Whether the app index looks for a manifest in this directory. Both paths are real ones. */
+function holdsApps(appsDir: string, directory: string): boolean {
+  const path = relative(appsDir, directory);
+  return path !== "" && path.split(sep).every(segment => segment !== ".." && !APP_INDEX_SKIP_DIRS.has(segment));
+}
+
 /** The bindings that stop being installed when `path`, a manifest or a directory, is removed. */
 export async function bindingsRemovedWith(homePath: string, path: string, entries: () => Promise<InstallationRef[]>): Promise<string[]> {
   if (!resolveWithinHome(homePath, path)) return [];
+  const appsDir = await realpath(join(homePath, "apps"));
   if (await isInstalledManifest(path)) {
-    const binding = await directoryBinding(await realpath(dirname(path)));
+    const directory = await realpath(dirname(path));
+    const binding = holdsApps(appsDir, directory) ? await directoryBinding(directory) : null;
     return binding ? [binding] : [];
   }
   const target = join(await realpath(dirname(path)), basename(path));
@@ -120,8 +128,8 @@ export async function bindingsRemovedWith(homePath: string, path: string, entrie
     if ("appDir" in location && (location.appDir === target || location.appDir.startsWith(`${target}${sep}`))) bindings.add(entry.binding);
   }
   // Apps nobody asked for since the start: an ID from before it may still be in use.
-  if (target.startsWith(join(home, "apps", sep))) {
-    const own = await directoryBinding(target);
+  if (target === appsDir || holdsApps(appsDir, target)) {
+    const own = target === appsDir ? null : await directoryBinding(target);
     for (const [binding, directory] of [...(own ? [[own, ""] as const] : []), ...(await scan(target, MAX_SCAN_ENTRIES)).found]) {
       try { if (await isInstalled(join(target, directory))) bindings.add(binding); }
       catch (error: unknown) {
@@ -137,6 +145,7 @@ export async function bindingsRemovedWith(homePath: string, path: string, entrie
 export async function bindingCreatedWith(homePath: string, path: string): Promise<string[]> {
   if (!resolveWithinHome(homePath, path) || !isAppManifestPath(path)) return [];
   const directory = await realpath(dirname(path));
+  if (!holdsApps(await realpath(join(homePath, "apps")), directory)) return [];
   const binding = await isInstalled(directory) ? null : await directoryBinding(directory);
   return binding ? [binding] : [];
 }
