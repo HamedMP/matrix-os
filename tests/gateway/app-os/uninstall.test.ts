@@ -390,6 +390,54 @@ describe("an ending whose approvals could not be written", () => {
     expect(await scopes("aaa")).toEqual([]);
     expect(await scopes("other")).toEqual(["terminal.control"]);
   });
+
+  /** Every app under `apps/tools` is removed. This one is back afterwards, in the directory it had. */
+  async function removeTools(app: string): Promise<void> {
+    const manifest = join(home, `apps/tools/${app}/matrix.json`);
+    const content = await readFile(manifest, "utf8");
+    await store.removing(join(home, "apps/tools"), () => rm(manifest), () => true);
+    await writeFile(manifest, content);
+  }
+
+  it("still holds after a restart when as many approved apps as fit were removed with others", async () => {
+    await approved("first", "tools/first");
+    const grants = join(home, "system/app-os-grants.json");
+    const file = JSON.parse(await readFile(grants, "utf8")) as { apps: { app: string; binding: string; scopes: string[] }[] };
+    for (let index = 1; index < 256; index++) {
+      await installApp(home, `app-${index}`, { dir: `tools/app-${index}` });
+      file.apps.push({ app: `tools/app-${index}`, binding: await bindingOf(home, `tools/app-${index}`), scopes: ["agents.run"] });
+    }
+    await writeFile(grants, JSON.stringify(file));
+    for (let index = 0; index < 40; index++) await installApp(home, `zzz-${index}`, { dir: `tools/zzz-${index}` });
+    await restarted();
+    expect(await stored()).toHaveLength(256);
+    disk.failGrants = true;
+    try { await removeTools("first"); }
+    finally { disk.failGrants = false; }
+    await restarted();
+    expect(await scopes("first")).toEqual([]);
+    expect(await stored()).toEqual([]);
+  });
+
+  it("ends every earlier approval when it is unknown which ones the removed apps had, and a new one counts", async () => {
+    await approved("aaa", "tools/aaa");
+    await approved("other");
+    for (let index = 0; index < 300; index++) await installApp(home, `app-${index}`, { dir: `tools/app-${index}` });
+    const grants = join(home, "system/app-os-grants.json");
+    const content = await readFile(grants, "utf8");
+    await restarted();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await writeFile(grants, "{ broken");
+    await removeTools("aaa");
+    warn.mockRestore();
+    await restarted();
+    await writeFile(grants, content);
+    expect(await scopes("aaa")).toEqual([]);
+    expect(await stored()).toEqual([]);
+    await store.grant(async () => (await resolveEligibleApp(home, "other"))!, "agents.run");
+    await restarted();
+    expect(await scopes("other")).toEqual(["agents.run"]);
+  });
 });
 
 describe("a file that only looks like the manifest", () => {
