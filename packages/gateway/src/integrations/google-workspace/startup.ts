@@ -7,63 +7,88 @@ import { createGoogleDocsAction, GOOGLE_DOCS_SCOPE } from "./docs.js";
 import { createGoogleDriveAction, GOOGLE_DRIVE_SCOPE } from "./drive.js";
 import { createGoogleWorkspaceOAuth } from "./oauth.js";
 import { createGoogleWorkspaceRuntime } from "./runtime.js";
-import { createGoogleSheetsAction, GOOGLE_SHEETS_SCOPE } from "./sheets.js";
 import { createGoogleSlidesAction, GOOGLE_SLIDES_SCOPE } from "./slides.js";
+import { createGoogleSheetsAction, GOOGLE_SHEETS_SCOPE } from "./sheets.js";
 import type { WorkspaceOAuthService } from "./types.js";
 import { createLinearOAuth } from "../linear/oauth.js";
 import { createLinearAction } from "../linear/transport.js";
 import { createSlackConnectOAuth } from "../slack-connect-apps/oauth.js";
 import { createSlackConnectAction } from "../slack-connect-apps/transport.js";
-import { createGitHubConnectOAuth } from "../github-connect-apps/oauth.js";
-import { createGitHubConnectAction } from "../github-connect-apps/transport.js";
 import { createDiscordConnectOAuth } from "../discord-connect-apps/oauth.js";
 import { createDiscordConnectAction } from "../discord-connect-apps/transport.js";
+import { createGitHubConnectOAuth } from "../github-connect-apps/oauth.js";
+import { createGitHubConnectAction } from "../github-connect-apps/transport.js";
 import { createNotionOAuth } from "../notion/oauth.js";
 import { createNotionAction } from "../notion/transport.js";
-
 import { createJiraConnectOAuth } from "../jira-connect-apps/oauth.js";
 import { createJiraConnectAction } from "../jira-connect-apps/transport.js";
+import { createDropboxConnectOAuth } from "../dropbox-connect-apps/oauth.js";
+import { createDropboxConnectAction } from "../dropbox-connect-apps/transport.js";
 
 interface ProviderConfig { clientId: string; clientSecret: string; redirectUri: string; encryptionKey: string }
 
 interface GoogleProviderConfig {
-  clientId?: string; clientSecret?: string; calendarClientId?: string; calendarClientSecret?: string;
-  docsClientId?: string; docsClientSecret?: string; sheetsClientId?: string; sheetsClientSecret?: string;
-  contactsClientId?: string; contactsClientSecret?: string; slidesClientId?: string; slidesClientSecret?: string;
-  redirectUri: string; encryptionKey: string;
+  clientId?: string;
+  clientSecret?: string;
+  calendarClientId?: string;
+  calendarClientSecret?: string;
+  docsClientId?: string;
+  docsClientSecret?: string;
+  sheetsClientId?: string;
+  sheetsClientSecret?: string;
+  slidesClientId?: string;
+  slidesClientSecret?: string;
+  contactsClientId?: string;
+  contactsClientSecret?: string;
+  redirectUri: string;
+  encryptionKey: string;
 }
 
 export async function createConfiguredGoogleWorkspace(options: {
-  db: PlatformDb; googleDrive?: GoogleProviderConfig; linear?: ProviderConfig; slack?: ProviderConfig; github?: ProviderConfig;
-  discord?: ProviderConfig & { botToken: string }; jira?: ProviderConfig; notion?: ProviderConfig;
+  db: PlatformDb; googleDrive?: GoogleProviderConfig; linear?: ProviderConfig; slack?: ProviderConfig;
+  discord?: ProviderConfig & { botToken: string };
+  github?: ProviderConfig;
+  notion?: ProviderConfig;
+  jira?: ProviderConfig;
+  dropbox?: ProviderConfig;
   nativeMobileTarget?: NativeMobileTarget; maintenance?: boolean;
   isEnabled(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   isLegacyRetired?(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   admit<T>(owner: string, work: () => Promise<T>): Promise<T>;
 }) {
-  const { db, googleDrive, linear, slack, github, discord, jira, notion, isEnabled, isLegacyRetired, admit } = options;
+  const { db, googleDrive, linear, slack, discord, github, notion, jira, dropbox, isEnabled, isLegacyRetired, admit } = options;
   const store = db.googleWorkspaceStore;
-  const first = googleDrive ?? linear ?? slack ?? github ?? discord ?? jira ?? notion;
+  const first = googleDrive ?? linear ?? slack ?? discord ?? github ?? notion ?? jira ?? dropbox;
   if (!store || !first) throw new Error("Workspace integration storage unavailable");
   const browserOrigin = new URL(first.redirectUri).origin;
-  if ([linear, slack, github, discord, jira, notion].some(config => config && new URL(config.redirectUri).origin !== browserOrigin)) throw new Error("Integration origin mismatch");
+  if ([linear, slack, discord, github, notion, jira, dropbox].some(config => config && new URL(config.redirectUri).origin !== browserOrigin)) throw new Error("Integration origin mismatch");
   const runtime = createGoogleWorkspaceRuntime({ store,
     encryptionKey: googleDrive && parseCustomMcpEncryptionKey(googleDrive.encryptionKey),
     linearEncryptionKey: linear && parseCustomMcpEncryptionKey(linear.encryptionKey),
     slackEncryptionKey: slack && parseCustomMcpEncryptionKey(slack.encryptionKey),
-    githubEncryptionKey: github && parseCustomMcpEncryptionKey(github.encryptionKey),
     discordEncryptionKey: discord && parseCustomMcpEncryptionKey(discord.encryptionKey),
-    jiraEncryptionKey: jira && parseCustomMcpEncryptionKey(jira.encryptionKey),
+    githubEncryptionKey: github && parseCustomMcpEncryptionKey(github.encryptionKey),
     notionEncryptionKey: notion && parseCustomMcpEncryptionKey(notion.encryptionKey),
+    jiraEncryptionKey: jira && parseCustomMcpEncryptionKey(jira.encryptionKey),
+    dropboxEncryptionKey: dropbox && parseCustomMcpEncryptionKey(dropbox.encryptionKey),
     browserOrigin, nativeMobileTarget: options.nativeMobileTarget, isEnabled, isLegacyRetired, admit,
     providers: {
       google_drive: googleDrive?.clientId && googleDrive.clientSecret ? {
-        oauth: createGoogleWorkspaceOAuth({ clientId: googleDrive.clientId, clientSecret: googleDrive.clientSecret, redirectUri: googleDrive.redirectUri, scopes: [GOOGLE_DRIVE_SCOPE] }),
+        oauth: createGoogleWorkspaceOAuth({
+          clientId: googleDrive.clientId,
+          clientSecret: googleDrive.clientSecret,
+          redirectUri: googleDrive.redirectUri,
+          scopes: [GOOGLE_DRIVE_SCOPE],
+        }),
         action: createGoogleDriveAction(),
       } : undefined,
       google_calendar: googleDrive?.calendarClientId && googleDrive.calendarClientSecret ? {
-        oauth: createGoogleWorkspaceOAuth({ clientId: googleDrive.calendarClientId, clientSecret: googleDrive.calendarClientSecret,
-          redirectUri: googleDrive.redirectUri, scopes: GOOGLE_CALENDAR_SCOPES }),
+        oauth: createGoogleWorkspaceOAuth({
+          clientId: googleDrive.calendarClientId,
+          clientSecret: googleDrive.calendarClientSecret,
+          redirectUri: googleDrive.redirectUri,
+          scopes: GOOGLE_CALENDAR_SCOPES,
+        }),
         action: createGoogleCalendarAction(),
       } : undefined,
       google_docs: googleDrive?.docsClientId && googleDrive.docsClientSecret ? {
@@ -76,23 +101,24 @@ export async function createConfiguredGoogleWorkspace(options: {
           redirectUri: googleDrive.redirectUri, scopes: [GOOGLE_CONTACTS_SCOPE] }),
         action: createGoogleContactsAction(),
       } : undefined,
-      google_sheets: googleDrive?.sheetsClientId && googleDrive.sheetsClientSecret ? {
-        oauth: createGoogleWorkspaceOAuth({ clientId: googleDrive.sheetsClientId, clientSecret: googleDrive.sheetsClientSecret,
-          redirectUri: googleDrive.redirectUri, scopes: [GOOGLE_SHEETS_SCOPE] }),
-        action: createGoogleSheetsAction(),
-      } : undefined,
       google_slides: googleDrive?.slidesClientId && googleDrive.slidesClientSecret ? {
         oauth: createGoogleWorkspaceOAuth({ clientId: googleDrive.slidesClientId, clientSecret: googleDrive.slidesClientSecret,
           redirectUri: googleDrive.redirectUri, scopes: [GOOGLE_SLIDES_SCOPE] }),
         action: createGoogleSlidesAction(),
       } : undefined,
+      google_sheets: googleDrive?.sheetsClientId && googleDrive.sheetsClientSecret ? {
+        oauth: createGoogleWorkspaceOAuth({ clientId: googleDrive.sheetsClientId, clientSecret: googleDrive.sheetsClientSecret,
+          redirectUri: googleDrive.redirectUri, scopes: [GOOGLE_SHEETS_SCOPE] }),
+        action: createGoogleSheetsAction(),
+      } : undefined,
       ...(linear ? { linear: { oauth: createLinearOAuth(linear), action: createLinearAction() } } : {}),
       ...(slack ? { slack: { oauth: createSlackConnectOAuth(slack), action: createSlackConnectAction() } } : {}),
-      ...(github ? { github: { oauth: createGitHubConnectOAuth(github), action: createGitHubConnectAction() } } : {}),
       ...(discord ? { discord: { oauth: createDiscordConnectOAuth(discord),
         action: createDiscordConnectAction(discord) } } : {}),
-      ...(jira ? { jira: { oauth: createJiraConnectOAuth(jira), action: createJiraConnectAction() } } : {}),
+      ...(github ? { github: { oauth: createGitHubConnectOAuth(github), action: createGitHubConnectAction() } } : {}),
       ...(notion ? { notion: { oauth: createNotionOAuth(notion), action: createNotionAction() } } : {}),
+      ...(jira ? { jira: { oauth: createJiraConnectOAuth(jira), action: createJiraConnectAction() } } : {}),
+      ...(dropbox ? { dropbox: { oauth: createDropboxConnectOAuth(dropbox), action: createDropboxConnectAction() } } : {}),
     },
   });
   await store.migrate();
