@@ -36,6 +36,17 @@ const RequestSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("os.open"), input: OperationInput.extend({ stream: StreamId }) }),
 ]);
 
+/**
+ * Every field of a stream message. JSON has no `undefined`, so a payload is
+ * missing exactly when it is undefined; `null` is one.
+ */
+const envelope = { type: z.literal("matrix:app-stream"), launchId: z.string(), documentId: z.string(), key: z.string() };
+const StreamMessageSchema = z.union([
+  z.strictObject({ ...envelope, confirm: StreamId }),
+  z.strictObject({ ...envelope, stream: StreamId, close: z.literal(true) }),
+  z.strictObject({ ...envelope, stream: StreamId, frame: z.unknown().refine((frame) => frame !== undefined) }),
+]);
+
 export function isAppOsKind(kind: unknown): kind is string {
   return typeof kind === "string" && kind.startsWith("os.");
 }
@@ -267,15 +278,17 @@ export function createAppOsPage(createHost: () => MobileAppOsHost, inject: (batc
       }
       if (active && stalls === before) queue.reply(id, body);
     },
-    /** `{ confirm }`, `{ stream, frame }` or `{ stream, close: true }`. */
-    receive(message: Record<string, unknown>): void {
-      if (message.confirm !== undefined) { queue.confirm(message.confirm); return; }
-      const stream = Number(message.stream);
+    /** `{ confirm }`, `{ stream, frame }` or `{ stream, close: true }` with the envelope. Anything else is dropped. */
+    receive(untrusted: unknown): void {
+      const { data: message } = StreamMessageSchema.safeParse(untrusted);
+      if (!message) { console.warn("[app-os] malformed stream message"); return; }
+      if ("confirm" in message) { queue.confirm(message.confirm); return; }
+      const { stream } = message;
       // What waits may outlive the stream itself.
-      if (message.close === true) queue.drop(stream);
+      if ("close" in message) queue.drop(stream);
       const handle = streams.get(stream);
       if (!handle) return;
-      if (message.close === true) { streams.delete(stream); handle.close(); return; }
+      if ("close" in message) { streams.delete(stream); handle.close(); return; }
       try { handle.send(message.frame); }
       catch (error: unknown) {
         console.warn("[app-os] stream send refused", error instanceof Error ? error.name : "UnknownError");
