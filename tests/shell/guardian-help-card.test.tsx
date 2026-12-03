@@ -1,0 +1,254 @@
+// @vitest-environment jsdom
+
+import React from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const clerkState = vi.hoisted(() => ({
+  getToken: vi.fn(async () => "clerk-token"),
+}));
+
+vi.mock("@clerk/nextjs", () => ({
+  useAuth: () => ({ isLoaded: true, isSignedIn: true, getToken: clerkState.getToken }),
+  RedirectToSignIn: () => <div data-testid="redirect-to-sign-in">redirecting to sign in</div>,
+}));
+
+vi.mock("@/lib/onboarding-navigation", () => ({
+  navigateForOnboarding: vi.fn(),
+}));
+
+vi.mock("@/components/UserButton", () => ({
+  UserButton: () => <button type="button">Account menu</button>,
+}));
+
+import { GuardianHelpCard } from "../../shell/src/components/onboarding/GuardianHelpCard";
+import { GuardianNotice } from "../../shell/src/components/onboarding/GuardianNotice";
+import { GuardianOnboardingLayer } from "../../shell/src/components/onboarding/GuardianOnboardingLayer";
+import { BootSequence } from "../../shell/src/components/BootSequence";
+import type { JourneyState } from "../../shell/src/hooks/useJourney";
+
+const MESSAGE_ID = "gmsg_0123456789abcdef0123456789abcdef";
+const DISMISS_URL = `/api/journey/guardian-message/${MESSAGE_ID}/dismiss`;
+const MUTE_URL = "/api/journey/guardian-mute";
+const NOTICE_COPY = "Matrix watches for setup problems and may send you tips. You can turn this off in Settings.";
+
+const message = {
+  id: MESSAGE_ID,
+  text: "Your payment is still settling. **Hold on** <b>a minute</b> https://example.com",
+  createdAt: "2026-12-03T10:00:00.000Z",
+  dismissible: true as const,
+};
+
+type Responder = (url: string, init?: RequestInit) => Response | Promise<Response>;
+
+function stubFetch(responder: Responder) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.toString();
+    return responder(url, init);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function postedUrls(fetchMock: ReturnType<typeof stubFetch>): string[] {
+  return fetchMock.mock.calls
+    .filter(([, init]) => init?.method === "POST")
+    .map(([input]) => (typeof input === "string" ? input : input.toString()));
+}
+
+const noContent = () => new Response(null, { status: 204 });
+const unavailable = () => new Response(JSON.stringify({ error: "guardian_unavailable" }), { status: 503 });
+
+function renderCard(onResolved = vi.fn()) {
+  render(<GuardianHelpCard message={message} onResolved={onResolved} />);
+  return onResolved;
+}
+
+describe("GuardianHelpCard", () => {
+  beforeEach(() => {
+    clerkState.getToken.mockClear();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("shows the tip as plain text in a named region", () => {
+    stubFetch(noContent);
+    renderCard();
+    const region = screen.getByRole("region", { name: "Setup tip from Matrix" });
+    expect(within(region).getByText(message.text)).toBeTruthy();
+    expect(region.querySelector("b")).toBeNull();
+    expect(region.querySelector("a")).toBeNull();
+    expect(region.querySelector("strong")).toBeNull();
+  });
+
+  it("dismisses through the platform and hides only after the server confirms", async () => {
+    const fetchMock = stubFetch(noContent);
+    const onResolved = renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "Got it" }));
+    await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
+    expect(postedUrls(fetchMock)).toEqual([DISMISS_URL]);
+    const init = fetchMock.mock.calls[0]?.[1];
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer clerk-token");
+    expect(init?.credentials).toBe("include");
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+    expect(screen.queryByRole("region", { name: "Setup tip from Matrix" })).toBeNull();
+  });
+
+  it("keeps the card and shows a generic error when dismiss fails", async () => {
+    stubFetch(unavailable);
+    const onResolved = renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "Got it" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("We couldn't update this tip. Try again.");
+    expect(alert.textContent).not.toContain("guardian_unavailable");
+    expect(screen.getByRole("region", { name: "Setup tip from Matrix" })).toBeTruthy();
+    expect(screen.getByText(message.text)).toBeTruthy();
+    expect(onResolved).not.toHaveBeenCalled();
+    expect((screen.getByRole("button", { name: "Got it" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("keeps the card when the dismiss request throws", async () => {
+    stubFetch(() => {
+      throw new TypeError("network down");
+    });
+    const onResolved = renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "Got it" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("We couldn't update this tip. Try again.");
+    expect(screen.getByText(message.text)).toBeTruthy();
+    expect(onResolved).not.toHaveBeenCalled();
+  });
+
+  it("disables both actions while a request is in flight", async () => {
+    let release: (response: Response) => void = () => {};
+    stubFetch(() => new Promise<Response>((resolve) => { release = resolve; }));
+    const onResolved = renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "Got it" }));
+    await waitFor(() => {
+      expect((screen.getByRole("button", { name: "Got it" }) as HTMLButtonElement).disabled).toBe(true);
+    });
+    expect((screen.getByRole("button", { name: "Stop these tips" }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { release(noContent()); });
+    await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
+  });
+
+  it("mutes tips and then dismisses the message", async () => {
+    const fetchMock = stubFetch(noContent);
+    const onResolved = renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "Stop these tips" }));
+    await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
+    expect(postedUrls(fetchMock)).toEqual([MUTE_URL, DISMISS_URL]);
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ muted: true });
+  });
+
+  it("does not dismiss when mute fails, and keeps the card", async () => {
+    const fetchMock = stubFetch((url) => (url === MUTE_URL ? unavailable() : noContent()));
+    const onResolved = renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "Stop these tips" }));
+    await screen.findByRole("alert");
+    expect(postedUrls(fetchMock)).toEqual([MUTE_URL]);
+    expect(screen.getByText(message.text)).toBeTruthy();
+    expect(onResolved).not.toHaveBeenCalled();
+  });
+
+  it("keeps the card when mute succeeds but dismiss fails", async () => {
+    const fetchMock = stubFetch((url) => (url === MUTE_URL ? noContent() : unavailable()));
+    const onResolved = renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "Stop these tips" }));
+    await screen.findByRole("alert");
+    expect(postedUrls(fetchMock)).toEqual([MUTE_URL, DISMISS_URL]);
+    expect(screen.getByText(message.text)).toBeTruthy();
+    expect(onResolved).not.toHaveBeenCalled();
+  });
+});
+
+describe("GuardianNotice", () => {
+  afterEach(cleanup);
+
+  it("uses the exact notice copy", () => {
+    render(<GuardianNotice />);
+    expect(screen.getByRole("note").textContent).toBe(NOTICE_COPY);
+  });
+});
+
+describe("GuardianOnboardingLayer", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  const base: JourneyState = {
+    phase: "provisioning",
+    detail: "Building",
+    nextAction: { kind: "wait" },
+  };
+
+  it.each(["account_required", "plan_required", "payment_settling", "install_choices_required", "provisioning"] as const)(
+    "shows the notice on the %s screen",
+    (phase) => {
+      render(<GuardianOnboardingLayer state={{ ...base, phase }} onResolved={vi.fn()} />);
+      expect(screen.getByText(NOTICE_COPY)).toBeTruthy();
+    },
+  );
+
+  it.each(["provisioning_failed", "first_run", "ready"] as const)("hides the notice on the %s screen", (phase) => {
+    render(<GuardianOnboardingLayer state={{ ...base, phase }} onResolved={vi.fn()} />);
+    expect(screen.queryByText(NOTICE_COPY)).toBeNull();
+  });
+
+  it("renders the card outside the page flow so it causes no layout shift", () => {
+    stubFetch(noContent);
+    const { container } = render(
+      <div data-testid="page">
+        <GuardianOnboardingLayer state={{ ...base, guardianMessage: message }} onResolved={vi.fn()} />
+      </div>,
+    );
+    const region = screen.getByRole("region", { name: "Setup tip from Matrix" });
+    expect(container.contains(region)).toBe(false);
+    expect(region.closest("[data-testid='shell-notification-stack']")).toBeTruthy();
+  });
+
+  it("renders no card without a guardian message", () => {
+    render(<GuardianOnboardingLayer state={base} onResolved={vi.fn()} />);
+    expect(screen.queryByRole("region", { name: "Setup tip from Matrix" })).toBeNull();
+  });
+});
+
+describe("BootSequence guardian help", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("shows the journey's tip and notice, and refreshes the journey after dismiss", async () => {
+    let journey: JourneyState = {
+      phase: "provisioning",
+      detail: "Building your Matrix computer",
+      nextAction: { kind: "wait" },
+      guardianMessage: message,
+    };
+    const fetchMock = stubFetch((url) => {
+      if (url === DISMISS_URL) {
+        journey = { ...journey, guardianMessage: undefined };
+        return noContent();
+      }
+      return new Response(JSON.stringify(journey), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    render(<BootSequence><div data-testid="shell">SHELL</div></BootSequence>);
+    const region = await screen.findByRole("region", { name: "Setup tip from Matrix" });
+    expect(within(region).getByText(message.text)).toBeTruthy();
+    expect(screen.getByText(NOTICE_COPY)).toBeTruthy();
+    const journeyCallsBefore = fetchMock.mock.calls.filter(([input]) => String(input).startsWith("/api/journey?") || String(input) === "/api/journey").length;
+    fireEvent.click(within(region).getByRole("button", { name: "Got it" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "Setup tip from Matrix" })).toBeNull();
+    });
+    await waitFor(() => {
+      const journeyCalls = fetchMock.mock.calls.filter(([input]) => String(input) === "/api/journey").length;
+      expect(journeyCalls).toBeGreaterThan(journeyCallsBefore);
+    });
+  });
+});

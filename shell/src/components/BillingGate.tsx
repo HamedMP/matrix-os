@@ -9,6 +9,7 @@ import {
   getMatrixBillingSuccessRedirectUrl,
 } from "@/lib/billing";
 import { useJourney } from "@/hooks/useJourney";
+import { GuardianOnboardingLayer } from "@/components/onboarding/GuardianOnboardingLayer";
 import { useMatrixBillingAccess } from "@/hooks/useMatrixBillingAccess";
 import { capturePostHogEvent, capturePostHogLog } from "@/lib/posthog-client";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
@@ -328,7 +329,7 @@ function useOtherComputers(enabled: boolean): OtherComputers {
  */
 function AddComputerHandoff() {
   const { isLoaded, isSignedIn } = useAuth();
-  const { state, status } = useJourney();
+  const { state, status, refreshJourney } = useJourney();
   const [savedFlow] = useState(hasSavedAddComputerDraft);
   const failedFirstBuild = status === "ready" && state?.phase === "provisioning_failed" && !savedFlow;
   const otherComputers = useOtherComputers(Boolean(isLoaded && isSignedIn && failedFirstBuild));
@@ -336,7 +337,13 @@ function AddComputerHandoff() {
   if (isLoaded && !isSignedIn) return <AddComputerOnboarding />;
   if (failedFirstBuild && otherComputers === "none") redirect("/", RedirectType.replace);
   if (!isLoaded || status === "loading" || (failedFirstBuild && otherComputers === "loading")) return <BillingStatusLoading />;
-  return <AddComputerOnboarding />;
+  return (
+    <>
+      <AddComputerOnboarding />
+      {/* This flow is not the first onboarding screen, so it shows the tip without the notice. */}
+      {state ? <GuardianOnboardingLayer state={state} onResolved={refreshJourney} showNotice={false} /> : null}
+    </>
+  );
 }
 
 function BillingGateInner({
