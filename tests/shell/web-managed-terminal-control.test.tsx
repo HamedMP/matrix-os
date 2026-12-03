@@ -257,6 +257,9 @@ it("allows Terminal Control from a worktree after a legacy discovery run used th
   const expectedRoot = { kind: "worktree", projectId: source.projectId, worktreeId: source.worktreeId };
   expect(managedTerminalChatTurn(options, detail, chatId)?.executionRoot).toEqual(expectedRoot);
   expect(managedTerminalChatTurn(options, { ...detail, activities: [] }, chatId)).toBeNull();
+  const inspected = detail.activities.map(activity => activity.type === "tool.progress"
+    ? { ...activity, label: "Use matrix-terminal.terminal_inspect" } : activity);
+  expect(managedTerminalChatTurn(options, { ...detail, activities: inspected }, chatId)?.executionRoot).toEqual(expectedRoot);
   const discoveryTool = detail.activities.find(activity => activity.type === "tool.progress")!;
   const addBeforeCompletion = (extra: typeof discoveryTool) => [
     ...detail.activities.slice(0, -1), { ...extra, sequence: detail.activities.length },
@@ -408,4 +411,28 @@ it("declines a numbered terminal when live inventory reports a different title a
   expect(screen.queryByRole("button", { name: "Use Tests (Build Preview/t1)" })).toBeNull();
   expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
   expect(submit).not.toHaveBeenCalled();
+});
+
+
+it("binds only the recommended live managed revision after explicit confirmation", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 })));
+  const submit = vi.fn(() => true);
+  const recommendation = { address: "matrix:dest/t2", title: "Build", revision };
+  const view = render(<Harness submit={submit} terminalDiscovery={{
+    id: "stale_recommendation", choices: [], recommendation: { ...recommendation, revision: "e".repeat(64) },
+  }} />);
+  await screen.findByText(/is unavailable/);
+  expect(screen.queryByRole("button", { name: "Use Build (Build Preview/t2)" })).toBeNull();
+  view.rerender(<Harness submit={submit} terminalDiscovery={{
+    id: "live_recommendation", choices: [], recommendation,
+  }} />);
+  const approve = await screen.findByRole("button", { name: "Use Build (Build Preview/t2)" });
+  expect(screen.queryByText(/Reply with a number/)).toBeNull();
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.click(approve);
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(submit).toHaveBeenCalledWith("Continue my previous request in this terminal.", undefined, expect.objectContaining({
+    managedTerminalControl: { ...source, target: { kind: "terminal_session", id: workspaceId + ":tt_" + "2".repeat(32), revision, label: "Build" } },
+  }));
 });

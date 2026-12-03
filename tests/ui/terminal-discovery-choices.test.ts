@@ -12,9 +12,10 @@ import {
 } from "../../packages/ui/src/herdr-sessions/terminal-discovery-choices";
 
 const LABEL = "Use matrix-terminal.terminal_discover";
+const RECOMMEND = "Use matrix-terminal.terminal_recommend";
 const DEVICE = "a".repeat(64);
 
-function inventoryDetail(result: unknown): CanonicalChatDetailResponse {
+function inventoryDetail(result: unknown, label = LABEL): CanonicalChatDetailResponse {
   const { snapshot } = createCanonicalChatFixture("completed");
   const run = snapshot.runs[0]!;
   const { project, providerBinding, activeRun: _activeRun, ...chat } = snapshot.chat;
@@ -30,10 +31,10 @@ function inventoryDetail(result: unknown): CanonicalChatDetailResponse {
     runs: snapshot.runs,
     activities: [
       { ...base, id: "activity_start", sequence: 1, type: "run.status", status: "running" },
-      { ...base, id: "activity_discover", sequence: 2, type: "tool.progress", label: LABEL, toolCallId: "tool_discover", status: "running" },
+      { ...base, id: "activity_discover", sequence: 2, type: "tool.progress", label, toolCallId: "tool_discover", status: "running" },
       { ...base, id: "activity_output", sequence: 3, type: "tool.output", toolCallId: "tool_discover",
         text: wrapExternalContent(JSON.stringify(result), { source: "terminal" }), truncated: false },
-      { ...base, id: "activity_done", sequence: 4, type: "tool.progress", label: LABEL, toolCallId: "tool_discover", status: "completed" },
+      { ...base, id: "activity_done", sequence: 4, type: "tool.progress", label, toolCallId: "tool_discover", status: "completed" },
       { ...base, id: "activity_finish", sequence: 5, type: "run.status", status: "completed" },
     ],
   });
@@ -48,6 +49,35 @@ const studio = {
 };
 
 describe("current owner-authorized terminal discovery", () => {
+  it("projects an exact agent recommendation only from the current recommendation tool, separately from numbered choices", () => {
+    const recommended = { address: "matrix:Build_DEV/t2", title: "Review", revision: "b".repeat(64) };
+    const detail = inventoryDetail({ recommendation: recommended }, RECOMMEND);
+    expect(terminalDiscoveryChoices(detail, "web")).toMatchObject({ choices: [], recommendation: recommended });
+    expect(terminalDiscoveryChoices(detail, "desktop")).toBeUndefined();
+    expect(terminalDiscoveryChoices(inventoryDetail({ recommendation: recommended }), "web")).toBeUndefined();
+    expect(terminalDiscoveryChoices(inventoryDetail({
+      recommendation: { address: recommended.address, title: recommended.title },
+    }, RECOMMEND), "web")).toBeUndefined();
+    expect(terminalDiscoveryChoices(inventoryDetail({
+      recommendation: { ...recommended, revision: "invalid" },
+    }, RECOMMEND), "web")).toBeUndefined();
+  });
+
+  it("discards a prior recommendation when the newest recommendation fails or is withheld", () => {
+    const result = { recommendation: { address: "gateway/t2", title: "Existing tests", revision: "b".repeat(64) } };
+    const detail = inventoryDetail(result, RECOMMEND);
+    expect(terminalDiscoveryChoices(detail, "desktop")?.recommendation).toMatchObject(result.recommendation);
+    const final = detail.activities.pop()!;
+    const later = { chatId: final.chatId, runId: final.runId, occurredAt: final.occurredAt, toolCallId: "tool_later" };
+    detail.activities.push(
+      { ...later, id: "activity_rec_start", sequence: 5, type: "tool.progress", label: RECOMMEND, status: "running" },
+      { ...later, id: "activity_rec_withheld", sequence: 6, type: "tool.output", text: "Output withheld", truncated: true },
+      { ...later, id: "activity_rec_finish", sequence: 7, type: "tool.progress", label: RECOMMEND, status: "completed" },
+      { ...final, sequence: 8 },
+    );
+    expect(terminalDiscoveryChoices(detail, "desktop")).toBeUndefined();
+  });
+
   it("uses matching tool output to number each option rather than numbered assistant prose", () => {
     const page = terminalDiscoveryChoices(inventoryDetail(studio), "web");
     expect(page?.choices).toEqual([

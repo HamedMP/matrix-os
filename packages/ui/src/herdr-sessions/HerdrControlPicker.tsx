@@ -15,14 +15,17 @@ type DiscoveryChoice = TerminalDiscoveryPage["choices"][number];
 
 export function TerminalDiscoveryResults({ page, canChoose }: { page: TerminalDiscoveryPage; canChoose: boolean }) {
   return <section aria-label="Terminal results" className="mb-2 rounded-lg border px-3 py-2 text-sm">
-    <ol className="list-decimal space-y-1.5 pl-5">
+    {page.recommendation && !canChoose && <p className="break-words">Agent recommendation · {page.recommendation.title}
+      <span className="ml-2 break-all font-mono text-xs text-muted-foreground">{page.recommendation.address}</span>
+    </p>}
+    {page.choices.length > 0 && <ol className="list-decimal space-y-1.5 pl-5">
       {page.choices.map(choice => <li key={choice.address}>
         {choice.computer ? <span className="font-medium">{choice.computer} · </span> : null}
         <span>{choice.title}</span>
         <span className="ml-2 break-all font-mono text-xs text-muted-foreground">{choice.address}</span>
       </li>)}
-    </ol>
-    {canChoose && <p className="mt-2 text-xs text-muted-foreground">Reply with a number to choose a terminal.</p>}
+    </ol>}
+    {canChoose && page.choices.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Reply with a number to choose a terminal.</p>}
   </section>;
 }
 
@@ -51,12 +54,13 @@ type PickerProps = {
   computerName?: string;
   managedOnly?: boolean;
   discoveryChoice?: DiscoveryChoice;
+  recommended?: boolean;
   onSelect(target: CanonicalChatResourceReference, address: string): void;
   onCancel(): void;
 };
 
 /** Only an explicit choice produces a terminal grant. A name or address in the prompt is a filter. */
-export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarget, computerName, managedOnly, discoveryChoice }: PickerProps) {
+export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarget, computerName, managedOnly, discoveryChoice, recommended }: PickerProps) {
   const [catalog, setCatalog] = useState<{ request: HerdrSessionsRequest; machines: DesktopLinkMachine[] | null } | null>(null);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [selected, setSelected] = useState<{ request: HerdrSessionsRequest; deviceId?: string; machine?: string; managedId?: string } | null>(null);
@@ -126,7 +130,9 @@ export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarge
   }, [request, requestedTarget, requestedDeviceId, requestedManagedId, managedOnly, gatewayRefresh]);
   return <section aria-label={discoveryChoice ? "Confirm terminal" : "Choose a terminal"} className="space-y-2 rounded-lg border p-3 text-sm">
     {discoveryChoice
-      ? <p>Confirm terminal <span className="break-all font-mono text-xs">{discoveryChoice.address}</span> for this message.</p>
+      ? <p>{recommended ? "Agent recommendation" : "Confirm terminal"} · {discoveryChoice.title}
+        <span className="ml-2 break-all font-mono text-xs">{discoveryChoice.address}</span>
+      </p>
       : <p>Choose the terminal this message can read, type into, and interrupt.</p>}
     {!requestedTarget && (machines.length > 0 || directMachines.length > 0 || managedComputers.length > 0) && <div role="group" aria-label="Computers" className="flex flex-wrap gap-1">
       {!managedOnly && <Button type="button" size="sm" variant="secondary" aria-pressed={!deviceId && !remoteMachine && !managedId}
@@ -267,7 +273,8 @@ function TerminalChoices({ request, requestedTarget, computerName, discoveryChoi
   const byId = requestedTarget && HerdrSessionIdSchema.safeParse(requestedTarget).success;
   const search = (requestedTarget ?? query).trim().toLowerCase();
   const matches = sessions.filter(row => {
-    if (discoveryChoice && row.title !== discoveryChoice.title) return false;
+    if (discoveryChoice && (row.title !== discoveryChoice.title
+      || (discoveryChoice.revision !== undefined && row.revision !== discoveryChoice.revision))) return false;
     return requestedTarget
       ? (byId ? row.id === requestedTarget : row.title.toLowerCase() === search)
       : row.title.toLowerCase().includes(search) || row.id.includes(search);
