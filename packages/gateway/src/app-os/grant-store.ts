@@ -92,15 +92,20 @@ export function createAppOsGrantStore(options: { homePath: string }): AppOsGrant
   /** Counts completed writes, each of which moves entries of `ended` out of the file. */
   let commits = 0;
   let closed = false;
-  const ids = createInstallationIds(options.homePath);
+  const ids = createInstallationIds(options.homePath, () => tail);
+  /** The bindings with an approval in the file, as last read or written. Null before that. */
+  let approvedBindings: ReadonlySet<string> | null = null;
   /** Bindings of removed apps, with what removed them, until the file no longer has them. `scopes` refuses them at once. */
   const ended = new Map<string, AppRemovalSource>();
   const stopped = new AbortController();
   let rechecking: Promise<void> | null = null;
   let recheckAgain = false;
 
-  const read = async (): Promise<GrantEntry[]> =>
-    (await readAuthorityFile(path, MAX_APP_GRANTS_FILE_BYTES, value => GrantsFileSchema.safeParse(value).data))?.apps ?? [];
+  async function read(): Promise<GrantEntry[]> {
+    const apps = (await readAuthorityFile(path, MAX_APP_GRANTS_FILE_BYTES, value => GrantsFileSchema.safeParse(value).data))?.apps ?? [];
+    approvedBindings = new Set(apps.map(entry => entry.binding));
+    return apps;
+  }
 
   function fits(apps: GrantEntry[]): boolean {
     const value = { version: 1, apps };
@@ -135,13 +140,16 @@ export function createAppOsGrantStore(options: { homePath: string }): AppOsGrant
     ].filter(event => event.scopes.length > 0);
   }
 
-  /** Runs one read-change-write at a time. `change` returns its argument when nothing changes. */
+  /**
+   * Runs one read-change-write at a time. `change` returns its argument when
+   * nothing changes. `removed` ends in this write, also when it is too much to remember.
+   */
   async function update(
-    change: (apps: GrantEntry[]) => GrantEntry[] | Promise<GrantEntry[]>, decided?: Decision, afterClose = false,
+    change: (apps: GrantEntry[]) => GrantEntry[] | Promise<GrantEntry[]>, decided?: Decision, removed?: ReadonlyMap<string, AppRemovalSource>,
   ): Promise<void> {
-    if (closed && !afterClose) throw new GrantsUnavailableError();
+    if (closed && !removed) throw new GrantsUnavailableError();
     const run = tail.then(async () => {
-      const ending = new Map(ended);
+      const ending = new Map([...ended, ...removed ?? []]);
       const stored = await read();
       const live = stored.filter(entry => !ending.has(entry.binding));
       const next = await change(live);
@@ -149,6 +157,7 @@ export function createAppOsGrantStore(options: { homePath: string }): AppOsGrant
         const apps = fits(next) ? next : await withoutUninstalled(next, stored);
         if (!fits(apps)) throw new GrantsFullError();
         await atomicWriteJson(path, { version: 1, apps });
+        approvedBindings = new Set(apps.map(entry => entry.binding));
         const changed = [...stored.filter(entry => !apps.includes(entry)), ...apps.filter(entry => !stored.includes(entry))];
         for (const identity of new Set(changed.map(entry => entry.app))) {
           for (const listener of [...listeners]) {
@@ -168,16 +177,26 @@ export function createAppOsGrantStore(options: { homePath: string }): AppOsGrant
     return run;
   }
 
-  /** The removal has happened, so a failed write is logged and the approval stays refused through `ended`. */
-  async function end(bindings: string[], source: AppRemovalSource): Promise<void> {
-    if (bindings.length === 0) return;
-    for (const binding of bindings) {
-      if (ended.size >= MAX_APP_GRANTS_APPS) ended.delete(ended.keys().next().value!);
+  /** Remembers at most as many bindings as the file can hold, those with an approval first. Only the others are left out. */
+  function refuse(bindings: string[], source: AppRemovalSource): void {
+    const approved = (binding: string) => approvedBindings?.has(binding) ?? true;
+    for (const binding of bindings.filter(approved)) {
+      const spare = ended.size < MAX_APP_GRANTS_APPS ? undefined : [...ended.keys()].find(other => !approved(other));
+      if (spare !== undefined) ended.delete(spare);
       ended.set(binding, source);
     }
-    // Both hold in memory from here on, so the order of the two files does not matter.
+    for (const binding of bindings) if (ended.size < MAX_APP_GRANTS_APPS && !ended.has(binding)) ended.set(binding, source);
+  }
+
+  /**
+   * The removal has happened, so a failed write is logged and the approval stays
+   * refused through `ended`. It is refused before the ID is renewed, and so on disk.
+   */
+  async function end(bindings: string[], source: AppRemovalSource): Promise<void> {
+    if (bindings.length === 0) return;
+    refuse(bindings, source);
     const renewed = ids.end(bindings);
-    try { await update(apps => apps, undefined, true); }
+    try { await update(apps => apps, undefined, new Map(bindings.map(binding => [binding, source]))); }
     catch (error: unknown) {
       console.warn("[app-os] approvals of a removed app not ended on disk", error instanceof Error ? error.name : "UnknownError");
     }
@@ -222,8 +241,8 @@ export function createAppOsGrantStore(options: { homePath: string }): AppOsGrant
       const still = await missing(first);
       if (still.length === 0 || closed) return;
       // A directory that was moved is another app by now, which keeps its ID and its approvals.
-      const inUse = await ids.known();
-      await ids.end(still.filter(ref => !inUse.some(entry => entry.binding === ref.binding && entry.app !== ref.app)).map(ref => ref.binding));
+      const inUse = (await installations()).filter(entry => !still.some(ref => same(ref, entry)));
+      await end(still.map(ref => ref.binding).filter(binding => !inUse.some(entry => entry.binding === binding)), "missing");
       await update(apps => apps.some(entry => still.some(ref => same(ref, entry))) ? apps.filter(entry => !still.some(ref => same(ref, entry))) : apps);
     } catch (error: unknown) {
       // The next start checks again.
