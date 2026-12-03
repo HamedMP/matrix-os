@@ -1,13 +1,13 @@
 import { GOOGLE_WORKSPACE_SERVICES, WORKSPACE_ACCOUNT_PREFIXES } from "@matrix-os/contracts";
 export { GOOGLE_WORKSPACE_SERVICES, isGoogleWorkspaceService, isWorkspaceAccountId, type GoogleWorkspaceService } from "@matrix-os/contracts";
 
-export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "github", "discord"] as const;
+export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "github", "discord", "jira"] as const;
 export type WorkspaceOAuthService = (typeof WORKSPACE_OAUTH_SERVICES)[number];
-export const WORKSPACE_OAUTH_FAMILIES = ["google-workspace", "linear", "slack", "github", "discord"] as const;
+export const WORKSPACE_OAUTH_FAMILIES = ["google-workspace", "linear", "slack", "github", "discord", "jira"] as const;
 export type WorkspaceOAuthFamily = (typeof WORKSPACE_OAUTH_FAMILIES)[number];
 
 export const workspaceOAuthFamily = (service: WorkspaceOAuthService): WorkspaceOAuthFamily =>
-  service === "linear" || service === "slack" || service === "github" || service === "discord" ? service : "google-workspace";
+  service === "linear" || service === "slack" || service === "github" || service === "discord" || service === "jira" ? service : "google-workspace";
 export const googleWorkspaceAccountId = (id: string) => WORKSPACE_ACCOUNT_PREFIXES["google-workspace"] + id;
 export const workspaceAccountId = (id: string, service: WorkspaceOAuthService) =>
   WORKSPACE_ACCOUNT_PREFIXES[workspaceOAuthFamily(service)] + id;
