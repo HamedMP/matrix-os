@@ -707,6 +707,8 @@ describe("canonical attention delivery", () => {
     else await repository.appendRunActivities(owner, ids.chatId, ids.runId, [{ ...ids, id: "activity_terminal_resolution", type: "input.resolved",
       requestId: "input_attention", reason: outcome, occurredAt: new Date(now).toISOString() }]);
     now += 2000; await router.tick(); await router.reconcile(); await router.tick();
+    // Both scheduler claims can skip the row while the committed outbox resolves it.
+    await router.flush();
     expect(send).not.toHaveBeenCalled();
     expect(await db.selectFrom("notification_events").select("state").execute()).toEqual([{ state: "resolved" }]);
     expect(await db.selectFrom("notification_attempts").selectAll().execute()).toEqual([]);
