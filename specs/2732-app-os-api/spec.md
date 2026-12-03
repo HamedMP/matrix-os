@@ -278,7 +278,9 @@ When the app directories cannot be read completely, nothing is ended.
 
 Only manifests in the installed apps tree count, where the app index looks. The
 old approvals are refused before a renewed ID can be seen, and are off the disk
-before it is written there. No ending of a stored approval is dropped, however
+before it is written there. If they could not be removed, they still do not count
+after a restart: an approval names the last ending in its directory, and a later
+one outranks it. No ending of a stored approval is dropped, however
 many apps are removed at once. A new generation is always above the stored ones.
 
 ## Project 1: foundation
