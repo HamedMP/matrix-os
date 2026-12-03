@@ -193,6 +193,13 @@ blocks legacy actions, refresh, and account import for those owners after reconn
 Owners can still explicitly disconnect existing legacy grants. Both switches default off.
 See the [QuickBooks rollout spec](../../specs/2755-matrix-quickbooks-connect/spec.md).
 
+### X Connect Apps into Matrix OAuth
+
+`x-connect-matrix-oauth` enables owner consent and execution through an installed
+X OAuth app. `x-connect-pipedream-retired` blocks the owner's legacy X actions,
+refresh and account imports after reconnect. Both flags default off. Explicit
+legacy disconnect remains available. See the [X rollout spec](../../specs/2758-matrix-x-connect/spec.md).
+
 ### Matrix AI Bedrock rollout (ENG-297)
 
 `funded-ai-bedrock-upstream` controls which owners are in the rollout. PostgreSQL

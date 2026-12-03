@@ -122,6 +122,8 @@ export const QUICKBOOKS_CONNECT_CALLBACK_PATH = "/api/integrations/quickbooks/oa
 export const ZOOM_CONNECT_AUTHORIZE_PATH = "/api/integrations/zoom/oauth/authorize";
 export const ZOOM_CONNECT_CALLBACK_PATH = "/api/integrations/zoom/oauth/callback";
 export const ZOOM_DEAUTHORIZATION_PATH = "/api/integrations/webhook/zoom/deauthorized";
+export const X_CONNECT_AUTHORIZE_PATH = "/api/integrations/twitter/oauth/authorize";
+export const X_CONNECT_CALLBACK_PATH = "/api/integrations/twitter/oauth/callback";
 export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets", "google_slides", "google_contacts"] as const;
 export type GoogleWorkspaceService = (typeof GOOGLE_WORKSPACE_SERVICES)[number];
 
@@ -129,12 +131,89 @@ export function isGoogleWorkspaceService(service: string): service is GoogleWork
   return GOOGLE_WORKSPACE_SERVICES.some(id => id === service);
 }
 
-export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom", "airtable", "clickup", "todoist", "hubspot", "stripe", "xero_accounting_api", "quickbooks", "zoom"] as const;
+export const WORKSPACE_OAUTH_SERVICES = [
+  ...GOOGLE_WORKSPACE_SERVICES,
+  "linear",
+  "slack",
+  "discord",
+  "github",
+  "notion",
+  "jira",
+  "dropbox",
+  "box",
+  "zendesk",
+  "asana",
+  "intercom",
+  "airtable",
+  "clickup",
+  "todoist",
+  "hubspot",
+  "stripe",
+  "xero_accounting_api",
+  "quickbooks",
+  "zoom",
+  "twitter",
+] as const;
 export type WorkspaceOAuthService = (typeof WORKSPACE_OAUTH_SERVICES)[number];
 
 export function isWorkspaceOAuthService(service: string): service is WorkspaceOAuthService {
   return WORKSPACE_OAUTH_SERVICES.some(id => id === service);
 }
+
+export const WORKSPACE_OAUTH_FAMILIES = [
+  "google-workspace",
+  "linear",
+  "slack",
+  "discord",
+  "github",
+  "notion",
+  "jira",
+  "dropbox",
+  "box",
+  "zendesk",
+  "asana",
+  "intercom",
+  "airtable",
+  "clickup",
+  "todoist",
+  "hubspot",
+  "stripe",
+  "xero",
+  "quickbooks",
+  "zoom",
+  "twitter",
+] as const;
+export type WorkspaceOAuthFamily = (typeof WORKSPACE_OAUTH_FAMILIES)[number];
+
+const accountPrefixes: Record<WorkspaceOAuthFamily, string> = {
+  "google-workspace": "matrix_google_workspace_",
+  linear: "matrix_linear_",
+  slack: "matrix_slack_",
+  discord: "matrix_discord_",
+  github: "matrix_github_",
+  notion: "matrix_notion_",
+  jira: "matrix_jira_",
+  dropbox: "matrix_dropbox_",
+  box: "matrix_box_",
+  zendesk: "matrix_zendesk_",
+  asana: "matrix_asana_",
+  intercom: "matrix_intercom_",
+  airtable: "matrix_airtable_",
+  twitter: "matrix_twitter_",
+  zoom: "matrix_zoom_",
+  quickbooks: "matrix_quickbooks_",
+  xero: "matrix_xero_",
+  stripe: "matrix_stripe_",
+  hubspot: "matrix_hubspot_",
+  todoist: "matrix_todoist_",
+  clickup: "matrix_clickup_",
+};
+
+export const workspaceOAuthFamily = (service: WorkspaceOAuthService): WorkspaceOAuthFamily =>
+  isGoogleWorkspaceService(service) ? "google-workspace" : service === "xero_accounting_api" ? "xero" : service;
+export const workspaceAccountId = (id: string, service: WorkspaceOAuthService) =>
+  `${accountPrefixes[workspaceOAuthFamily(service)]}${id}`;
+export const isWorkspaceAccountId = (id: string) => Object.values(accountPrefixes).some(prefix => id.startsWith(prefix));
 
 /** Match only the configured Matrix launcher with one canonical opaque state. */
 export function isMatrixOAuthAuthorizePath(path: string): boolean {
@@ -147,7 +226,8 @@ export function isMatrixOAuthAuthorizePath(path: string): boolean {
     || path === STRIPE_CONNECT_AUTHORIZE_PATH
     || path === XERO_CONNECT_AUTHORIZE_PATH
     || path === QUICKBOOKS_CONNECT_AUTHORIZE_PATH
-    || path === ZOOM_CONNECT_AUTHORIZE_PATH;
+    || path === ZOOM_CONNECT_AUTHORIZE_PATH
+    || path === X_CONNECT_AUTHORIZE_PATH;
 }
 
 export function isMatrixOAuthAuthorizeUrl(value: string, service: string, platformOrigin: string): boolean {
@@ -170,6 +250,7 @@ export function isMatrixOAuthAuthorizeUrl(value: string, service: string, platfo
     : service === "xero_accounting_api" ? XERO_CONNECT_AUTHORIZE_PATH
     : service === "quickbooks" ? QUICKBOOKS_CONNECT_AUTHORIZE_PATH
     : service === "zoom" ? ZOOM_CONNECT_AUTHORIZE_PATH
+    : service === "twitter" ? X_CONNECT_AUTHORIZE_PATH
     : GOOGLE_WORKSPACE_SERVICES.some(id => id === service) ? GOOGLE_WORKSPACE_AUTHORIZE_PATH : null;
   if (!authorizePath) return false;
   let origin: URL;
