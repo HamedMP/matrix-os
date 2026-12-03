@@ -166,7 +166,7 @@ describe("managed Pi supervisor and actual launcher boundary", () => {
       `--property=BindReadOnlyPaths=${home}`]));
     const args = runCommand.mock.calls.find(([command, args]) => command === "/usr/bin/systemd-run" && !args.includes("--service-type=exec"))![1];
     expect(args.filter((arg) => arg.startsWith("--property=Bind") && arg.includes(":/workspace/project")))
-      .toEqual([`--property=BindPaths="${folder}":/workspace/project`]);
+      .toEqual([`--property=BindPaths="${folder}":/workspace/project:norbind`]);
     const identity = args.at(-1)!;
     await expect(verifyBotWorkspaceMountIdentity(identity, folder)).resolves.toBeUndefined();
     await expect(verifyBotWorkspaceMountIdentity(identity, sibling)).rejects.toThrow("mount changed");

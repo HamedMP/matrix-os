@@ -146,6 +146,7 @@ export function buildSandboxSystemdProperties(
   if (manifest.worktree.mode === "ro") {
     properties[0] = `BindReadOnlyPaths=${worktree}:${SANDBOX_WORKSPACE_MOUNT}`;
   }
+  if (sources.workspaceIdentity) properties[0] += ":norbind";
   if (manifest.limits) {
     properties.push(
       `MemoryMax=${manifest.limits.memoryMaxBytes}`,
