@@ -1,4 +1,4 @@
-import { getRandomValues } from "expo-crypto";
+import { randomFillSync } from "node:crypto";
 import { createContext, runInContext, type Context } from "node:vm";
 import { TextDecoder } from "node:util";
 import {
@@ -10,7 +10,7 @@ import { buildMobileAppBridgeScript, createMobileAppCapabilityBroker } from "../
 import { createAppOsApprovals } from "../lib/app-os-approvals";
 import { createMobileAppOsHost } from "../lib/app-os-host";
 
-jest.mock("expo-crypto", () => ({ getRandomValues: jest.fn((bytes: Uint8Array) => jest.requireActual("node:crypto").randomFillSync(bytes)) }));
+const randomValues = jest.fn((bytes: Uint8Array) => randomFillSync(bytes));
 
 const runtimeUrl = "https://app.matrix-os.com/vm/fixture/apps/notes/?session=fixture";
 const installation = "c".repeat(64);
@@ -64,7 +64,10 @@ function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: s
   const broker = createMobileAppCapabilityBroker({
     app: "notes", runtimeUrl, launchId: "launch", platform, request: bridgeRequest,
     reply: (script) => { scripts.push(script); if (delivering) runInContext(script, context); else undelivered.push(script); },
-    appOs: () => createMobileAppOsHost({ app: "notes", installation: loaded ?? undefined, launch: "launch", connection: () => connection, approvals }),
+    appOs: {
+      randomValues,
+      createHost: () => createMobileAppOsHost({ app: "notes", installation: loaded ?? undefined, launch: "launch", connection: () => connection, approvals }),
+    },
   });
   const posted: string[] = [];
   const listeners: Record<string, () => void> = {};
@@ -551,7 +554,7 @@ describe("page boundary", () => {
   });
 
   it("refuses App OS when the phone has no secure random source", async () => {
-    jest.mocked(getRandomValues).mockImplementationOnce(() => { throw new Error("no source"); });
+    randomValues.mockImplementationOnce(() => { throw new Error("no source"); });
     const app = launch();
     await settle();
     expect(keyScripts(app.scripts)).toHaveLength(0);
