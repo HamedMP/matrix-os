@@ -151,8 +151,9 @@ suite("Electron Desktop installs an app on Linux", () => {
       expect(await until(() => runningApp(`com.matrix-os.app.${installId}`), (name) => name !== null, 30_000)).toBe("Team Tracker");
     }
     // Installing opens the app in its own window.
+    // One window, showing the app itself rather than an error page.
     const windows = await until(appWindows, (found) => found.some((urls) => urls.some((url) => url.includes("/apps/team-tracker/"))));
-    expect(windows).toHaveLength(1);
+    expect(windows).toEqual([expect.arrayContaining([expect.stringContaining("/apps/team-tracker/")])]);
   }, 60_000);
 
   it.skipIf(!linux)("opens the installed app through its desktop entry", async () => {
@@ -169,8 +170,9 @@ suite("Electron Desktop installs an app on Linux", () => {
       child.once("exit", (code) => settle(code));
     });
     expect(exited).toBe(0);
+    // One window, showing the app itself rather than an error page.
     const windows = await until(appWindows, (found) => found.some((urls) => urls.some((url) => url.includes("/apps/team-tracker/"))));
-    expect(windows).toHaveLength(1);
+    expect(windows).toEqual([expect.arrayContaining([expect.stringContaining("/apps/team-tracker/")])]);
   }, 60_000);
 
   it("uninstalls it, removing the entry and the record but not the app", async () => {
