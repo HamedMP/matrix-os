@@ -94,9 +94,10 @@ export function createAppOsGrantStore(options: { homePath: string }): AppOsGrant
   /** Counts completed writes, each of which moves entries of `ended` out of the file. */
   let commits = 0;
   let closed = false;
-  const ids = createInstallationIds(options.homePath, () => tail);
   /** The bindings with an approval in the file, as last read or written. Null before that. */
   let approvedBindings: ReadonlySet<string> | null = null;
+  const approved = (binding: string) => approvedBindings?.has(binding) ?? true;
+  const ids = createInstallationIds(options.homePath, () => tail, approved);
   /** Bindings of removed apps, with what removed them, until the file no longer has them. `scopes` refuses them at once. */
   const ended = new Map<string, AppRemovalSource>();
   const stopped = new AbortController();
@@ -183,7 +184,6 @@ export function createAppOsGrantStore(options: { homePath: string }): AppOsGrant
 
   /** Remembers at most as many bindings as the file can hold, those with an approval first. Only the others are left out. */
   function refuse(bindings: string[], source: AppRemovalSource): void {
-    const approved = (binding: string) => approvedBindings?.has(binding) ?? true;
     for (const binding of bindings.filter(approved)) {
       const spare = ended.size < MAX_APP_GRANTS_APPS ? undefined : [...ended.keys()].find(other => !approved(other));
       if (spare !== undefined) ended.delete(spare);

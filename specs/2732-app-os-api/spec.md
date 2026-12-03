@@ -264,7 +264,8 @@ a synced manifest is being put in place, questions about that directory wait for
 the outcome, so an ID is never taken back. Generations live in
 `system/app-os-installations.json`, at most 256 of them. An older one that has
 to go raises the floor for every directory without an entry. That renews the
-IDs of those apps, which keep their grants, and never revives an ID.
+IDs of those apps, which keep their grants, and never revives an ID. Directories
+that the grants file still names go last, so that an ended grant stays ended.
 
 An installation is an app directory with its manifest. A grant ends when that
 directory or manifest is deleted, trashed, renamed or moved through Matrix, when
