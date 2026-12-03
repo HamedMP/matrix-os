@@ -23,6 +23,10 @@ vi.mock("@/components/UserButton", () => ({
 
 import { GuardianHelpCard } from "../../shell/src/components/onboarding/GuardianHelpCard";
 import { GuardianNotice } from "../../shell/src/components/onboarding/GuardianNotice";
+import {
+  GUARDIAN_NOTICE_DISMISSED_KEY,
+  resetGuardianNoticeMemoryForTests,
+} from "../../shell/src/components/onboarding/guardian-notice-preference";
 import { GuardianOnboardingLayer } from "../../shell/src/components/onboarding/GuardianOnboardingLayer";
 import { BootSequence } from "../../shell/src/components/BootSequence";
 import type { JourneyState } from "../../shell/src/hooks/useJourney";
@@ -106,7 +110,7 @@ describe("GuardianHelpCard", () => {
     expect(alert.textContent).not.toContain("guardian_unavailable");
     expect(screen.getByRole("region", { name: "Setup tip from Matrix" })).toBeTruthy();
     expect(screen.getByText(message.text)).toBeTruthy();
-    expect(onResolved).not.toHaveBeenCalled();
+    expect(onResolved).toHaveBeenCalledTimes(1);
     expect((screen.getByRole("button", { name: "Got it" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -118,7 +122,16 @@ describe("GuardianHelpCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Got it" }));
     expect((await screen.findByRole("alert")).textContent).toBe("We couldn't update this tip. Try again.");
     expect(screen.getByText(message.text)).toBeTruthy();
-    expect(onResolved).not.toHaveBeenCalled();
+    expect(onResolved).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes the journey on a 404 and keeps the card meanwhile", async () => {
+    stubFetch(() => new Response(JSON.stringify({ error: "Not found" }), { status: 404 }));
+    const onResolved = renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "Got it" }));
+    await screen.findByRole("alert");
+    expect(onResolved).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("region", { name: "Setup tip from Matrix" })).toBeTruthy();
   });
 
   it("disables both actions while a request is in flight", async () => {
@@ -150,7 +163,7 @@ describe("GuardianHelpCard", () => {
     await screen.findByRole("alert");
     expect(postedUrls(fetchMock)).toEqual([MUTE_URL]);
     expect(screen.getByText(message.text)).toBeTruthy();
-    expect(onResolved).not.toHaveBeenCalled();
+    expect(onResolved).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the card when mute succeeds but dismiss fails", async () => {
@@ -160,20 +173,65 @@ describe("GuardianHelpCard", () => {
     await screen.findByRole("alert");
     expect(postedUrls(fetchMock)).toEqual([MUTE_URL, DISMISS_URL]);
     expect(screen.getByText(message.text)).toBeTruthy();
-    expect(onResolved).not.toHaveBeenCalled();
+    expect(onResolved).toHaveBeenCalledTimes(1);
   });
 });
 
+function resetNotice(): void {
+  window.localStorage.clear();
+  resetGuardianNoticeMemoryForTests();
+}
+
 describe("GuardianNotice", () => {
-  afterEach(cleanup);
+  beforeEach(resetNotice);
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
 
   it("uses the exact notice copy", () => {
     render(<GuardianNotice />);
-    expect(screen.getByRole("note").textContent).toBe(NOTICE_COPY);
+    expect(within(screen.getByRole("note")).getByText(NOTICE_COPY)).toBeTruthy();
+  });
+
+  it("closes and stays closed for this browser", () => {
+    render(<GuardianNotice />);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss setup tips notice" }));
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(window.localStorage.getItem(GUARDIAN_NOTICE_DISMISSED_KEY)).toBe("1");
+    cleanup();
+    render(<GuardianNotice />);
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
+  it("remembers the close in memory when localStorage throws", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    render(<GuardianNotice />);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss setup tips notice" }));
+    expect(screen.queryByRole("note")).toBeNull();
+    cleanup();
+    render(<GuardianNotice />);
+    expect(screen.queryByRole("note")).toBeNull();
   });
 });
 
+function stubViewport(narrow: boolean): void {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: narrow && query === "(max-width: 639px)",
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+}
+
 describe("GuardianOnboardingLayer", () => {
+  beforeEach(resetNotice);
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
@@ -210,6 +268,25 @@ describe("GuardianOnboardingLayer", () => {
     expect(region.closest("[data-testid='shell-notification-stack']")).toBeTruthy();
   });
 
+  it("anchors to the top-right stack on wide viewports", () => {
+    stubViewport(false);
+    render(<GuardianOnboardingLayer state={{ ...base, guardianMessage: message }} onResolved={vi.fn()} />);
+    const region = screen.getByRole("region", { name: "Setup tip from Matrix" });
+    expect(region.closest("[data-testid='shell-notification-stack']")).toBeTruthy();
+    expect(screen.queryByTestId("guardian-bottom-slot")).toBeNull();
+  });
+
+  it("anchors to the bottom edge on narrow viewports so top controls stay reachable", () => {
+    stubViewport(true);
+    render(<GuardianOnboardingLayer state={{ ...base, guardianMessage: message }} onResolved={vi.fn()} />);
+    const slot = screen.getByTestId("guardian-bottom-slot");
+    expect(slot.className).toContain("bottom-[calc(env(safe-area-inset-bottom)+0.75rem)]");
+    expect(slot.className).toContain("fixed");
+    expect(slot.contains(screen.getByRole("region", { name: "Setup tip from Matrix" }))).toBe(true);
+    expect(slot.contains(screen.getByText(NOTICE_COPY))).toBe(true);
+    expect(screen.queryByTestId("shell-notification-stack")).toBeNull();
+  });
+
   it("renders no card without a guardian message", () => {
     render(<GuardianOnboardingLayer state={base} onResolved={vi.fn()} />);
     expect(screen.queryByRole("region", { name: "Setup tip from Matrix" })).toBeNull();
@@ -217,6 +294,7 @@ describe("GuardianOnboardingLayer", () => {
 });
 
 describe("BootSequence guardian help", () => {
+  beforeEach(resetNotice);
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
@@ -250,5 +328,50 @@ describe("BootSequence guardian help", () => {
       const journeyCalls = fetchMock.mock.calls.filter(([input]) => String(input) === "/api/journey").length;
       expect(journeyCalls).toBeGreaterThan(journeyCallsBefore);
     });
+  });
+
+  it("drops a card whose dismiss 404s once the refreshed journey omits it, in a phase that does not poll", async () => {
+    let journey: JourneyState = {
+      phase: "provisioning_failed",
+      detail: "Setup needs attention",
+      nextAction: { kind: "contact_support" },
+      failure: { retryable: false, attempt: 1 },
+      guardianMessage: message,
+    };
+    stubFetch((url) => {
+      if (url === DISMISS_URL) {
+        // Already dismissed elsewhere: the server no longer has it.
+        journey = { ...journey, guardianMessage: undefined };
+        return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+      }
+      return new Response(JSON.stringify(journey), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    render(<BootSequence><div data-testid="shell">SHELL</div></BootSequence>);
+    const region = await screen.findByRole("region", { name: "Setup tip from Matrix" });
+    fireEvent.click(within(region).getByRole("button", { name: "Got it" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "Setup tip from Matrix" })).toBeNull();
+    });
+  });
+
+  it("keeps a card whose dismiss fails while the refreshed journey still carries it", async () => {
+    const journey: JourneyState = {
+      phase: "provisioning_failed",
+      detail: "Setup needs attention",
+      nextAction: { kind: "contact_support" },
+      failure: { retryable: false, attempt: 1 },
+      guardianMessage: message,
+    };
+    const fetchMock = stubFetch((url) => (url === DISMISS_URL
+      ? unavailable()
+      : new Response(JSON.stringify(journey), { status: 200, headers: { "content-type": "application/json" } })));
+    render(<BootSequence><div data-testid="shell">SHELL</div></BootSequence>);
+    const region = await screen.findByRole("region", { name: "Setup tip from Matrix" });
+    fireEvent.click(within(region).getByRole("button", { name: "Got it" }));
+    await screen.findByRole("alert");
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.filter(([input]) => String(input) === "/api/journey").length).toBe(2);
+    });
+    expect(screen.getByRole("region", { name: "Setup tip from Matrix" })).toBeTruthy();
   });
 });
