@@ -211,6 +211,8 @@ plain words.
 1. A risky call without a grant returns `approval_required` to the host.
 2. The host shows a Matrix prompt outside the app frame. Its text comes from the
    registry and the installed manifest name, never from the app's request.
+   `os.describe` returns that name together with the installation it belongs to,
+   and a host without a name shows no prompt.
 3. **Allow** writes the grant and retries the call once. **Don't allow** returns
    `denied` and is not asked again until the app is reopened **(call)**.
 4. One prompt at a time per app. Parallel calls for the same scope share it.
