@@ -9,6 +9,7 @@ const root = new URL("..", import.meta.url).pathname;
 const distDir = process.env.HOST_BUNDLE_DIST_DIR || join(root, "dist/host-bundle");
 const stageDir = join(distDir, "stage");
 const bundleName = "matrix-host-bundle.tar.gz";
+const SUPPORTED_IMAGES = ["ubuntu-24.04", "ubuntu-26.04"];
 
 function git(args, fallback) {
   try {
@@ -32,6 +33,9 @@ function releaseMetadata() {
     gitCommit,
     gitRef,
     buildTime,
+    // ENG-695: clean base images this tree supports. The platform refuses to
+    // pair a base image with a bundle that does not declare it.
+    supportedImages: SUPPORTED_IMAGES,
   };
 }
 

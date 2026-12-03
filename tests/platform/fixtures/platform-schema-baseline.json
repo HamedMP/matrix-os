@@ -544,6 +544,7 @@
     {"table_name":"host_bundle_releases","column_name":"created_at","data_type":"text","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"host_bundle_releases","column_name":"source_pr","data_type":"integer","is_nullable":"YES","column_default":null,"character_maximum_length":null,"numeric_precision":32,"numeric_scale":0},
     {"table_name":"host_bundle_releases","column_name":"source_author","data_type":"text","is_nullable":"YES","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
+    {"table_name":"host_bundle_releases","column_name":"supported_images","data_type":"ARRAY","is_nullable":"NO","column_default":"ARRAY['ubuntu-24.04'::text]","character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"matrix_users","column_name":"handle","data_type":"text","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"matrix_users","column_name":"human_matrix_id","data_type":"text","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"matrix_users","column_name":"ai_matrix_id","data_type":"text","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},

@@ -423,6 +423,8 @@ export interface HostBundleReleasesTable {
   created_at: string;
   source_pr: number | null;
   source_author: string | null;
+  /** Base images this bundle supports; legacy releases default to Ubuntu 24.04 only. */
+  supported_images: Generated<string[]>;
 }
 
 export interface HostBundleChannelsTable {
@@ -1167,6 +1169,8 @@ export interface HostBundleReleaseRecord {
   /** Same-repository PR that produced this bundle (spec 537); null for other releases. */
   sourcePr: number | null;
   sourceAuthor: string | null;
+  /** Clean base images this bundle supports, sorted. */
+  supportedImages: string[];
 }
 
 export interface NewHostBundleRelease {
@@ -1188,6 +1192,8 @@ export interface NewHostBundleRelease {
   createdAt?: string;
   sourcePr?: number | null;
   sourceAuthor?: string | null;
+  /** Omitted: keep the recorded images, or Ubuntu 24.04 only for a new release. */
+  supportedImages?: readonly string[];
 }
 
 export interface HostBundleChannelRecord {
