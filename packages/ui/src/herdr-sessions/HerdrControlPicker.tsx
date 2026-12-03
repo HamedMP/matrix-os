@@ -31,12 +31,9 @@ export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarge
   const [catalog, setCatalog] = useState<{ request: HerdrSessionsRequest; machines: DesktopLinkMachine[] | null } | null>(null);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [selected, setSelected] = useState<{ request: HerdrSessionsRequest; deviceId?: string; machine?: string } | null>(null);
-  const [gateway, setGateway] = useState<{ request: HerdrSessionsRequest; sessions: HerdrSession[] | null } | null>(null);
-  const [gatewayAttempt, setGatewayAttempt] = useState(0);
-  const retryGateway = () => {
-    setGateway(null);
-    setGatewayAttempt(value => value + 1);
-  };
+  const [gateway, setGateway] = useState<{ request: HerdrSessionsRequest; refresh: number; sessions: HerdrSession[] | null } | null>(null);
+  const [gatewayRefresh, setGatewayRefresh] = useState(0);
+  const retryGateway = () => setGatewayRefresh(value => value + 1);
   const currentCatalog = catalog?.request === request ? catalog : null;
   const machines = currentCatalog?.machines ?? [];
   const catalogFailed = currentCatalog?.machines === null;
@@ -46,8 +43,9 @@ export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarge
   const currentSelection = selected?.request === request ? selected : null;
   const deviceId = requestedDeviceId ?? currentSelection?.deviceId ?? null;
   const remoteMachine = requestedMachine?.[1] ?? currentSelection?.machine;
-  const gatewaySessions = gateway?.request === request ? gateway.sessions : null;
-  const directMachines = [...new Set(gatewaySessions?.flatMap(session => session.machine ? [session.machine] : []))];
+  const gatewayCatalog = gateway?.request === request ? gateway : null;
+  const gatewaySessions = gatewayCatalog?.refresh === gatewayRefresh ? gatewayCatalog.sessions : null;
+  const directMachines = [...new Set(gatewayCatalog?.sessions?.flatMap(session => session.machine ? [session.machine] : []))];
   const machine = machines.find(entry => entry.deviceId === deviceId);
   const gatewayName = computerName || "This computer";
   const selectedName = machine ? desktopDisplayName(machine, machines, gatewayName, directMachines) : computerName;
@@ -70,20 +68,23 @@ export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarge
       if (response.status >= 500) throw new Error("Terminal inventory service unavailable");
       return response;
     }).then(list => {
-      if (current) setGateway({ request, sessions: list.available ? list.sessions.filter(row => row.revision) : [] });
+      if (current) setGateway({ request, refresh: gatewayRefresh, sessions: list.available ? list.sessions.filter(row => row.revision) : [] });
     }).catch((error: unknown) => {
       console.warn("[terminal-control] Gateway list unavailable", error instanceof Error ? error.name : "UnknownError");
-      if (current) setGateway({ request, sessions: null });
+      if (current) setGateway({ request, refresh: gatewayRefresh, sessions: null });
     });
     const timer = requestedTarget ? setTimeout(load, 180) : undefined;
     if (!requestedTarget) load();
     return () => { current = false; clearTimeout(timer); };
-  }, [request, requestedTarget, requestedDeviceId, gatewayAttempt]);
+  }, [request, requestedTarget, requestedDeviceId, gatewayRefresh]);
   return <section aria-label="Choose a terminal" className="space-y-2 rounded-lg border p-3 text-sm">
     <p>Choose the terminal this message can read, type into, and interrupt.</p>
     {!requestedTarget && (machines.length > 0 || directMachines.length > 0) && <div role="group" aria-label="Computers" className="flex flex-wrap gap-1">
       <Button type="button" size="sm" variant="secondary" aria-pressed={!deviceId && !remoteMachine}
-        onClick={() => setSelected(null)}>{gatewayName}</Button>
+        onClick={() => {
+          if (deviceId || remoteMachine) setGatewayRefresh(value => value + 1);
+          setSelected(null);
+        }}>{gatewayName}</Button>
       {directMachines.map(name => <Button key={name} type="button" size="sm" variant="secondary"
         aria-pressed={remoteMachine === name} onClick={() => setSelected({ request, machine: name })}>{
           name === gatewayName || machines.some(entry => entry.name === name) ? `${name} · Direct connection` : name
@@ -104,7 +105,7 @@ export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarge
         requestedTarget={requestedDesktop?.[3] ?? requestedMachine?.[2] ?? requestedTarget}
         requestedEnrolledMachine={requestedDesktop?.[2]}
         computerName={selectedName} deviceId={deviceId} remoteMachine={remoteMachine} gatewaySessions={gatewaySessions}
-        gatewayFailed={gateway?.request === request && gateway.sessions === null} retryGateway={retryGateway} onSelect={onSelect} />}
+        gatewayFailed={gatewayCatalog?.refresh === gatewayRefresh && gatewayCatalog.sessions === null} retryGateway={retryGateway} onSelect={onSelect} />}
     <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
   </section>;
 }
