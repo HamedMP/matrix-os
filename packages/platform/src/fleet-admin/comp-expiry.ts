@@ -1,7 +1,9 @@
 import { sql } from 'kysely';
 import {
+  BILLING_RUNTIME_ACTION_MAX_ATTEMPTS,
   enqueueBillingRuntimeAction,
   finalizeBillingRuntimeAction,
+  settleStaleBillingRuntimeActions,
   type BillingRuntimeActionFinalStatus,
 } from '../billing-runtime-action-store.js';
 import type { PlatformDB } from '../db.js';
@@ -211,45 +213,109 @@ async function compensateCancelledCompAction(
   return Boolean(queued);
 }
 
-const RESUME_SCAN_LIMIT = 100;
-const RESUME_LOOKBACK_MS = 90 * 24 * 60 * 60_000;
+const RECONCILE_SCAN_LIMIT = 100;
+const RECONCILE_LOOKBACK_MS = 90 * 24 * 60 * 60_000;
 
 /**
- * Undoes a completed `comp_expired` suspension once the owner has paid
- * access again: queues a billing resume for a runtime that is still
- * suspended and has no resume already queued or running. Bounded to recent
- * suspensions; returns how many resumes were queued.
+ * The repair rule for comp suspend/resume work, as SQL over one machine's
+ * latest billing runtime action `l` (spec 2731 layer 5, state table in the
+ * PR). It applies only when that latest action is a comp action that has
+ * ended (or can never run again), no other action for the machine is still
+ * live, and the machine is not in the state paid access calls for:
+ * - paid, machine suspending/suspended or still resuming: queue a resume;
+ * - unpaid, machine running/resuming or still suspending: queue a suspend.
+ * A comp action that failed after its provider retries ran out is left for
+ * an operator, as other billing actions are, except where undoing it moves
+ * the machine toward what the owner pays for.
  */
-export async function resumeRepaidCompOwners(db: PlatformDB, now: Date): Promise<number> {
+function reconcileCandidates(executor: PlatformDB['executor'], nowIso: string, maxAttempts: number, machineId?: string) {
+  const lookback = new Date(Date.parse(nowIso) - RECONCILE_LOOKBACK_MS).toISOString();
+  const dead = sql`(l.status = 'running' AND l.lease_expires_at <= ${nowIso}
+    AND (l.attempts >= ${maxAttempts} OR l.cancel_requested_at IS NOT NULL))`;
+  const interrupted = sql`(l.status = 'canceled' OR (l.status = 'failed' AND l.last_error_code = 'lease_expired') OR ${dead})`;
+  return sql<{ machine_id: string; clerk_user_id: string; runtime_slot: string; stripe_subscription_id: string; direction: 'suspend' | 'resume' }>`
+    WITH recent AS (
+      SELECT DISTINCT machine_id FROM billing_runtime_actions
+      WHERE reason IN ('comp_expired', 'comp_repaid') AND updated_at >= ${lookback}
+        ${machineId === undefined ? sql`` : sql`AND machine_id = ${machineId}`}
+    ), latest AS (
+      SELECT DISTINCT ON (a.machine_id) a.*
+      FROM billing_runtime_actions a JOIN recent r ON r.machine_id = a.machine_id
+      ORDER BY a.machine_id, a.created_at DESC, a.id DESC
+    ), decided AS (
+      SELECT m.machine_id, m.clerk_user_id, m.runtime_slot, l.stripe_subscription_id,
+        CASE
+          WHEN ${paidAccessSql('m.clerk_user_id', nowIso)} THEN
+            CASE WHEN m.status IN ('suspending', 'suspended')
+                   AND (l.action = 'suspend' AND (l.status IN ('completed', 'canceled', 'failed') OR ${dead})
+                     OR l.action = 'resume' AND ${interrupted}) THEN 'resume'
+                 WHEN m.status = 'resuming' AND l.action = 'resume' AND ${interrupted} THEN 'resume'
+            END
+          ELSE
+            CASE WHEN m.status IN ('running', 'resuming')
+                   AND (l.action = 'resume' AND (l.status IN ('canceled', 'failed') OR ${dead})
+                     OR l.action = 'suspend' AND ${interrupted}) THEN 'suspend'
+                 WHEN m.status = 'suspending' AND l.action = 'suspend' AND ${interrupted} THEN 'suspend'
+            END
+        END AS direction
+      FROM latest l
+      JOIN user_machines m ON m.machine_id = l.machine_id
+      WHERE l.reason IN ('comp_expired', 'comp_repaid')
+        AND m.deleted_at IS NULL AND m.provisioning_class = 'customer' AND m.substrate <> 'metal'
+        AND NOT EXISTS (
+          SELECT 1 FROM billing_runtime_actions live
+          WHERE live.machine_id = l.machine_id
+            AND (live.status = 'queued' OR (live.status = 'running' AND NOT (live.lease_expires_at <= ${nowIso}
+              AND (live.attempts >= ${maxAttempts} OR live.cancel_requested_at IS NOT NULL))))
+        )
+    )
+    SELECT * FROM decided WHERE direction IS NOT NULL
+    ORDER BY machine_id
+    LIMIT ${RECONCILE_SCAN_LIMIT}
+  `.execute(executor);
+}
+
+/**
+ * Level-triggered repair of comp suspend/resume work, run on every worker
+ * pass. For each machine the rule above selects, one transaction under the
+ * owner lock ends its stale `running` rows, decides again, and queues the
+ * resume or suspend the owner's paid access calls for. A failure anywhere
+ * writes nothing, and the next pass tries again. This catches every
+ * interruption the dispatcher cannot finish itself: a worker that died on
+ * its last attempt, a cancellation whose undo never ran, and an owner who
+ * paid again (or stopped paying) after the comp work ended. Returns how many
+ * actions were queued.
+ */
+export async function reconcileCompRuntimeActions(db: PlatformDB, now: Date): Promise<number> {
   const nowIso = now.toISOString();
-  const candidates = await db.executor.selectFrom('billing_runtime_actions as a')
-    .innerJoin('user_machines as m', 'm.machine_id', 'a.machine_id')
-    .select(['m.clerk_user_id', 'm.runtime_slot', 'a.stripe_subscription_id', 'a.machine_id'])
-    // A cancelled suspension counts too: its shutdown may have begun before
-    // the owner paid, leaving the machine `suspending`.
-    .where('a.reason', '=', 'comp_expired').where('a.action', '=', 'suspend').where('a.status', 'in', ['completed', 'canceled'])
-    .where('a.updated_at', '>=', new Date(now.getTime() - RESUME_LOOKBACK_MS).toISOString())
-    .where('m.status', 'in', ['suspended', 'suspending']).where('m.deleted_at', 'is', null)
-    .where((eb) => eb.not(eb.exists(eb.selectFrom('billing_runtime_actions as r').select(sql<number>`1`.as('one'))
-      .whereRef('r.machine_id', '=', 'a.machine_id').where('r.status', 'in', ['queued', 'running']))))
-    // Paid access is filtered before the limit, so owners who have not paid
-    // can never fill the page and starve owners who have.
-    .where(paidAccessSql('m.clerk_user_id', nowIso))
-    .limit(RESUME_SCAN_LIMIT).execute();
+  const candidates = await reconcileCandidates(db.executor, nowIso, BILLING_RUNTIME_ACTION_MAX_ATTEMPTS);
   let queued = 0;
-  for (const c of candidates) {
-    if (!(await hasPaidAccess(db, c.clerk_user_id, nowIso))) continue;
-    const subscription = await db.executor.selectFrom('billing_subscriptions').select('stripe_subscription_id')
-      .where('clerk_user_id', '=', c.clerk_user_id).where('runtime_slot', '=', c.runtime_slot)
-      .where('status', 'in', ['active', 'trialing', 'past_due'])
-      .orderBy('latest_event_created_at', 'desc').executeTakeFirst();
-    const action = await enqueueBillingRuntimeAction(db, {
-      clerkUserId: c.clerk_user_id, runtimeSlot: c.runtime_slot,
-      stripeSubscriptionId: subscription?.stripe_subscription_id ?? c.stripe_subscription_id,
-      // `comp_repaid` makes the dispatcher recheck paid access before and during the resume.
-      action: 'resume', reason: 'comp_repaid', executeAfter: nowIso, createdAt: nowIso,
-    });
-    if (action) queued += 1;
+  for (const candidate of candidates.rows) {
+    try {
+      const done = await db.transaction(async (trx) => {
+        await lockAddMonthScope(trx, candidate.clerk_user_id);
+        await settleStaleBillingRuntimeActions(trx, nowIso, candidate.machine_id);
+        const again = (await reconcileCandidates(trx.executor, nowIso, BILLING_RUNTIME_ACTION_MAX_ATTEMPTS, candidate.machine_id)).rows[0];
+        if (!again) return false;
+        const subscription = await trx.executor.selectFrom('billing_subscriptions').select('stripe_subscription_id')
+          .where('clerk_user_id', '=', again.clerk_user_id).where('runtime_slot', '=', again.runtime_slot)
+          .where('status', 'in', ['active', 'trialing', 'past_due'])
+          .orderBy('latest_event_created_at', 'desc').executeTakeFirst();
+        const action = await enqueueBillingRuntimeAction(trx, {
+          clerkUserId: again.clerk_user_id, runtimeSlot: again.runtime_slot,
+          stripeSubscriptionId: subscription?.stripe_subscription_id ?? again.stripe_subscription_id,
+          action: again.direction,
+          // The comp reasons make the dispatcher recheck paid access before and during the work.
+          reason: again.direction === 'resume' ? 'comp_repaid' : 'comp_expired',
+          executeAfter: nowIso, createdAt: nowIso,
+        });
+        return Boolean(action);
+      });
+      if (done) queued += 1;
+    } catch (err: unknown) {
+      // Nothing was written; the next pass decides again.
+      console.error('[fleet-admin] comp runtime reconcile failed', { machineId: candidate.machine_id, error: err instanceof Error ? err.name : 'unknown' });
+    }
   }
   return queued;
 }
