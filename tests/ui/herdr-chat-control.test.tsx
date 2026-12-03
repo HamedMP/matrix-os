@@ -104,3 +104,21 @@ it.each(["workspace", "device"])("refuses a qualified desktop selection with a m
   expect(request.mock.calls.map(([path]) => path)).toEqual(["/api/desktop-link/machines", `/api/desktop-link/machines/${device}/terminals?view=chat-control`]);
   expect(pick).not.toHaveBeenCalled();
 });
+
+it("offers a retry without treating a failed inventory request as an empty list", async () => {
+  const pick = vi.fn();
+  let calls = 0;
+  const request = vi.fn(async (path: string) => {
+    if (path === "/api/desktop-link/machines") return new Response(null, { status: 404 });
+    calls += 1;
+    if (calls === 1) return new Response(null, { status: 503 });
+    return Response.json({ available: true, status: "ready", sessions: [
+      { id: "t1", tabId, revision, title: "Local tests", status: "idle" },
+    ] });
+  });
+  render(<HerdrControlPicker request={request} onSelect={pick} onCancel={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  expect(screen.queryByText("No matching terminals.")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Local tests (t1)" }));
+  expect(pick).toHaveBeenCalledWith(expect.objectContaining({ revision }), "gateway/t1");
+});
