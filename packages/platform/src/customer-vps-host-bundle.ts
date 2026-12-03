@@ -56,16 +56,42 @@ export async function resolveHostBundleRef(
   const { ref, release } = await resolveHostBundleRelease(
     db, config, previewTestSnapshotId, previewBundleVersion,
   );
-  if (!hostBundleSupportsImage(release, config.image)) {
-    logCustomerVpsError(
-      `host bundle does not support base image image=${config.image} bundle=${ref.imageVersion}`,
-      new Error(release
-        ? `release supports ${release.supportedImages.join(',')}`
-        : 'no release row records the bundle\'s supported images'),
-    );
-    throw new CustomerVpsError(409, 'invalid_state', 'Provisioning unavailable');
-  }
+  assertReleaseSupportsImage(release, config.image, ref.imageVersion);
   return ref;
+}
+
+/** The host bundle a provider create installs and the base image it boots. */
+export interface ServerCreateImage {
+  bundleVersion: string;
+  baseImage: string;
+}
+
+/**
+ * Checks the exact pair going into one provider create. Durable jobs keep the
+ * bundle they resolved, but the server boots the image configured when the job
+ * runs, so a resolve-time check alone can pair an old bundle with a new image.
+ */
+export async function assertHostBundleSupportsServerImage(
+  db: PlatformDB,
+  target: ServerCreateImage,
+): Promise<void> {
+  const release = await getHostBundleRelease(db, target.bundleVersion);
+  assertReleaseSupportsImage(release, target.baseImage, target.bundleVersion);
+}
+
+function assertReleaseSupportsImage(
+  release: HostBundleReleaseRecord | undefined,
+  image: string,
+  bundleVersion: string,
+): void {
+  if (hostBundleSupportsImage(release, image)) return;
+  logCustomerVpsError(
+    `host bundle does not support base image image=${image} bundle=${bundleVersion}`,
+    new Error(release
+      ? `release supports ${release.supportedImages.join(',')}`
+      : 'no release row records the bundle\'s supported images'),
+  );
+  throw new CustomerVpsError(409, 'invalid_state', 'Provisioning unavailable');
 }
 
 async function resolveHostBundleRelease(

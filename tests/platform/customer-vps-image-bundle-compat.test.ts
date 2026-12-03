@@ -5,7 +5,9 @@ import {
   upsertHostBundleRelease,
   type NewHostBundleRelease,
   type PlatformDB,
+  getUserMachine,
 } from '../../packages/platform/src/db.js';
+import { getProvisioningJob } from '../../packages/platform/src/customer-vps-provisioning-jobs.js';
 import { HostBundleReleaseConflictError } from '../../packages/platform/src/database/host-bundles.js';
 import { createMockCustomerVpsSystemStore, createMockHetznerClient } from './customer-vps-fixtures.js';
 import { createTestConfig, useCustomerVpsFixture } from './customer-vps-service-test-helper.js';
@@ -132,6 +134,41 @@ describe('customer VPS base image and host bundle compatibility', () => {
       const pinned = createService({ machineIdFactory: () => 'f973bb98-2538-4f9f-a10d-1be5920a7bf7' });
       await pinned.service.provision({ clerkUserId: 'user_456', handle: 'bob' });
       expect(pinned.hetzner.createServer).toHaveBeenCalledTimes(1);
+    });
+
+    // A queued job keeps the bundle it resolved, but the server takes the
+    // image configured when the job runs. Check that pair at create time.
+    it('fails a queued job whose bundle lacks support for the image configured at dispatch', async () => {
+      await upsertHostBundleRelease(db, release('v2026.11.30-5'));
+      await promoteHostBundleChannel(db, 'stable', 'v2026.11.30-5');
+      const queued = createService({ scheduleProvisioningDispatch: () => undefined });
+      const provisioned = await queued.service.provision(
+        { clerkUserId: 'user_123', handle: 'alice' }, { dispatch: 'detached' },
+      );
+      expect(queued.hetzner.createServer).not.toHaveBeenCalled();
+
+      const restarted = createService({ config: ubuntu2604() });
+      const result = await restarted.service.dispatchProvisioningJobs();
+      expect(result).toMatchObject({ checked: 1, failed: 1 });
+      expect(restarted.hetzner.createServer).not.toHaveBeenCalled();
+      await expect(getUserMachine(db, provisioned.machineId)).resolves.toMatchObject({
+        status: 'failed', failureCode: 'invalid_state',
+      });
+      const job = await db.executor.selectFrom('provisioning_jobs').select('job_id')
+        .where('machine_id', '=', provisioned.machineId).executeTakeFirstOrThrow();
+      await expect(getProvisioningJob(db, job.job_id)).resolves.toMatchObject({ status: 'failed' });
+      await expect(restarted.service.dispatchProvisioningJobs()).resolves.toMatchObject({ checked: 0 });
+    });
+
+    it('still dispatches a queued legacy-bundle job on Ubuntu 24.04', async () => {
+      await upsertHostBundleRelease(db, release('v2026.11.30-6'));
+      await promoteHostBundleChannel(db, 'stable', 'v2026.11.30-6');
+      const queued = createService({ scheduleProvisioningDispatch: () => undefined });
+      await queued.service.provision({ clerkUserId: 'user_123', handle: 'alice' }, { dispatch: 'detached' });
+
+      const restarted = createService();
+      await expect(restarted.service.dispatchProvisioningJobs()).resolves.toMatchObject({ checked: 1, completed: 1 });
+      expect(restarted.hetzner.createServer).toHaveBeenCalledTimes(1);
     });
 
     it('rejects an Ubuntu 26.04 recovery whose replacement bundle lacks 26.04 support', async () => {
