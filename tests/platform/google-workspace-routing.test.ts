@@ -8,7 +8,7 @@ import { cleanupProxyRoutingTest, JWT_SECRET, setupProxyRoutingTest, stubOrchest
 
 const headers = { host: 'app.matrix-os.com' };
 
-describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox', 'box', 'zendesk', 'asana', 'intercom'])('Matrix %s launcher routing', family => {
+describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox', 'box', 'zendesk', 'asana', 'intercom', 'airtable'])('Matrix %s launcher routing', family => {
   const launch = `/api/integrations/${family}/oauth/authorize`;
   const callback = `/api/integrations/${family}/oauth/callback`;
   const target = `${launch}?state=${'a'.repeat(43)}`;

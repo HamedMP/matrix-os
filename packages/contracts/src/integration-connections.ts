@@ -11,6 +11,7 @@ export const MAX_CONNECTED_INTEGRATIONS = 200;
 export const INTEGRATION_RECONNECT_REQUIRED = "reconnect_required";
 export const GMAIL_LOGO_URL = "https://www.gstatic.com/images/branding/product/2x/gmail_96dp.png";
 export const INTEGRATION_VENDOR_LOGOS: Readonly<Record<string, string>> = {
+  airtable: "https://static.airtable.com/images/favicon/favicon-32x32.png",
   asana: "https://asana.com/favicon.ico",
   box: "https://developer.box.com/mintlify-assets/_mintlify/favicons/box/ZCmC4_xrCUAVE-ZZ/_generated/favicon/apple-touch-icon.png",
   discord: "https://discord.com/assets/favicon.ico",
@@ -97,6 +98,8 @@ export const INTERCOM_CONNECT_AUTHORIZE_PATH = "/api/integrations/intercom/oauth
 export const INTERCOM_CONNECT_CALLBACK_PATH = "/api/integrations/intercom/oauth/callback";
 export const BOX_CONNECT_AUTHORIZE_PATH = "/api/integrations/box/oauth/authorize";
 export const BOX_CONNECT_CALLBACK_PATH = "/api/integrations/box/oauth/callback";
+export const AIRTABLE_AUTHORIZE_PATH = "/api/integrations/airtable/oauth/authorize";
+export const AIRTABLE_CALLBACK_PATH = "/api/integrations/airtable/oauth/callback";
 export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets", "google_slides", "google_contacts"] as const;
 export type GoogleWorkspaceService = (typeof GOOGLE_WORKSPACE_SERVICES)[number];
 
@@ -104,7 +107,7 @@ export function isGoogleWorkspaceService(service: string): service is GoogleWork
   return GOOGLE_WORKSPACE_SERVICES.some(id => id === service);
 }
 
-export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom"] as const;
+export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom", "airtable"] as const;
 export type WorkspaceOAuthService = (typeof WORKSPACE_OAUTH_SERVICES)[number];
 
 export function isWorkspaceOAuthService(service: string): service is WorkspaceOAuthService {
@@ -115,7 +118,7 @@ export function isWorkspaceOAuthService(service: string): service is WorkspaceOA
 export function isMatrixOAuthAuthorizePath(path: string): boolean {
   return path === GOOGLE_WORKSPACE_AUTHORIZE_PATH || path === LINEAR_AUTHORIZE_PATH || path === SLACK_CONNECT_AUTHORIZE_PATH
     || path === DISCORD_CONNECT_AUTHORIZE_PATH || path === GITHUB_CONNECT_AUTHORIZE_PATH || path === NOTION_AUTHORIZE_PATH || path === JIRA_CONNECT_AUTHORIZE_PATH || path === DROPBOX_CONNECT_AUTHORIZE_PATH
-    || path === BOX_CONNECT_AUTHORIZE_PATH || path === ZENDESK_CONNECT_AUTHORIZE_PATH || path === ASANA_CONNECT_AUTHORIZE_PATH || path === INTERCOM_CONNECT_AUTHORIZE_PATH;
+    || path === BOX_CONNECT_AUTHORIZE_PATH || path === ZENDESK_CONNECT_AUTHORIZE_PATH || path === ASANA_CONNECT_AUTHORIZE_PATH || path === INTERCOM_CONNECT_AUTHORIZE_PATH || path === AIRTABLE_AUTHORIZE_PATH;
 }
 
 export function isMatrixOAuthAuthorizeUrl(value: string, service: string, platformOrigin: string): boolean {
@@ -130,6 +133,7 @@ export function isMatrixOAuthAuthorizeUrl(value: string, service: string, platfo
     : service === "zendesk" ? ZENDESK_CONNECT_AUTHORIZE_PATH
     : service === "asana" ? ASANA_CONNECT_AUTHORIZE_PATH
     : service === "intercom" ? INTERCOM_CONNECT_AUTHORIZE_PATH
+    : service === "airtable" ? AIRTABLE_AUTHORIZE_PATH
     : GOOGLE_WORKSPACE_SERVICES.some(id => id === service) ? GOOGLE_WORKSPACE_AUTHORIZE_PATH : null;
   if (!authorizePath) return false;
   let origin: URL;

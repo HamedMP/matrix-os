@@ -15,7 +15,8 @@ const intercomAccountPrefix = "matrix_intercom_";
 const githubAccountPrefix = "matrix_github_";
 const notionAccountPrefix = "matrix_notion_";
 const boxAccountPrefix = "matrix_box_";
-export const WORKSPACE_OAUTH_FAMILIES = ["google-workspace", "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom"] as const;
+const airtableAccountPrefix = "matrix_airtable_";
+export const WORKSPACE_OAUTH_FAMILIES = ["google-workspace", "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom", "airtable"] as const;
 export type WorkspaceOAuthFamily = (typeof WORKSPACE_OAUTH_FAMILIES)[number];
 
 export const googleWorkspaceAccountId = (id: string) => `${accountPrefix}${id}`;
@@ -32,6 +33,7 @@ const accountPrefixes: Record<WorkspaceOAuthFamily, string> = {
   zendesk: zendeskAccountPrefix,
   asana: asanaAccountPrefix,
   intercom: intercomAccountPrefix,
+  airtable: airtableAccountPrefix,
 };
 export const workspaceOAuthFamily = (service: WorkspaceOAuthService): WorkspaceOAuthFamily =>
   isGoogleWorkspaceService(service) ? "google-workspace" : service;
