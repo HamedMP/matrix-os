@@ -28,8 +28,8 @@ export interface TriageQueueOptions {
 
 export interface TriageQueue {
   enqueue(signal: GuardianSignal): EnqueueResult;
-  /** Starts nothing new; resolves when in-flight handlers finish or after 30 s. */
-  stop(): Promise<void>;
+  /** Starts nothing new; resolves when in-flight handlers finish or after `timeoutMs` (default 30 s). */
+  stop(timeoutMs?: number): Promise<void>;
   stats(): { running: number; queued: number };
 }
 
@@ -102,7 +102,7 @@ export function createTriageQueue(options: TriageQueueOptions): TriageQueue {
       pump();
       return "queued";
     },
-    stop() {
+    stop(timeoutMs = STOP_TIMEOUT_MS) {
       stopped = true;
       pending.length = 0;
       if (running === 0) return Promise.resolve();
@@ -111,7 +111,7 @@ export function createTriageQueue(options: TriageQueueOptions): TriageQueue {
           console.error("[guardian] triage stop timed out with handlers in flight");
           idle = null;
           resolve();
-        }, STOP_TIMEOUT_MS);
+        }, timeoutMs);
         idle = () => {
           clearTimeout(timer);
           idle = null;

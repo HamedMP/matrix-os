@@ -70,10 +70,16 @@ export const GuardianMuteRequestSchema = z.strictObject({
 
 export const GuardianWindowResponseSchema = z.object({ windowEndsAt: IsoSchema.nullable() });
 
+/**
+ * A phase as the users page reports it. Readers accept phases they do not know
+ * yet, so one new platform phase cannot reject a whole page; they skip such users.
+ */
+export const GuardianReportedPhaseSchema = z.union([GuardianJourneyPhaseSchema, z.string().regex(/^[a-z0-9_]{1,64}$/)]);
+
 export const GuardianUserSummarySchema = z.object({
   clerkUserId: GuardianOwnerIdSchema,
   handle: GuardianHandleSchema.nullable(),
-  journey: z.object({ phase: GuardianJourneyPhaseSchema }).passthrough(),
+  journey: z.object({ phase: GuardianReportedPhaseSchema }).passthrough(),
   phaseEnteredAt: IsoSchema,
   stalledSince: IsoSchema.nullable(),
   muted: z.boolean(),
