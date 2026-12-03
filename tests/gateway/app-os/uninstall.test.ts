@@ -16,6 +16,15 @@ import { createFakeManifestDb, createFakeR2 } from "../sync/fixtures/home-mirror
 import { resolveEligibleApp } from "../../../packages/gateway/src/app-os/trust";
 import { bindingOf, createHome, installApp, removeHome } from "./helpers";
 
+const disk = vi.hoisted(() => ({ failGrants: false }));
+vi.mock("../../../packages/gateway/src/state-ops", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../packages/gateway/src/state-ops")>();
+  return { ...actual, atomicWriteJson: async (path: string, value: unknown) => {
+    if (disk.failGrants && path.endsWith("app-os-grants.json")) throw new Error("disk full");
+    return actual.atomicWriteJson(path, value);
+  } };
+});
+
 // Fault detected: an approval outlives its app, or ends although the app was only edited.
 let home: string;
 let store: AppOsGrantStore;
@@ -313,6 +322,27 @@ describe("home mirror", () => {
     }, () => false)).rejects.toThrow("disk full");
     await rename(join(dir, "aside"), path);
     expect(await asked).toEqual([["terminal.control"], id]);
+  });
+});
+
+describe("an ending whose approvals could not be written", () => {
+  it("still holds after a restart, and a new approval counts", async () => {
+    const dir = await approved("term");
+    const manifest = join(dir, "matrix.json");
+    const content = await readFile(manifest, "utf8");
+    disk.failGrants = true;
+    try { await store.removing(manifest, () => rm(manifest), () => true); }
+    finally { disk.failGrants = false; }
+    await writeFile(manifest, content);
+    await store.close();
+    store = createAppOsGrantStore({ homePath: home });
+    invalidateAppIndexCache();
+    expect(await scopes("term")).toEqual([]);
+    expect(await stored()).toEqual([]);
+    await store.grant(async () => (await resolveEligibleApp(home, "term"))!, "agents.run");
+    await store.close();
+    store = createAppOsGrantStore({ homePath: home });
+    expect(await scopes("term")).toEqual(["agents.run"]);
   });
 });
 
