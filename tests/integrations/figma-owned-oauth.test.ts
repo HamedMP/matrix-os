@@ -140,6 +140,30 @@ describe("Matrix-owned Figma", () => {
     expect(fetcher).toHaveBeenCalledTimes(5);
   });
 
+  it("keeps the original Figma grant when the reconnect token exchange fails", async () => {
+    const { oauth, routes, connect } = fixture();
+    const consent = async () => new URL((await (await connect()).json()).url).searchParams.get("state")!;
+    const initial = await consent();
+    fetcher.mockResolvedValueOnce(json({ user_id_string: figmaUserId, access_token: "original-token",
+      refresh_token: "original-refresh", expires_in: 3600, token_type: "bearer" }));
+    const { serverId } = await oauth.complete(initial, "original-code");
+    const inventory = async () => parseConnectedIntegrations(await (await routes.request("/")).json());
+    const before = await inventory();
+    const reconnect = await consent();
+
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await expect(oauth.complete(reconnect, "reconnect-code")).rejects.toMatchObject({ code: "provider" });
+    expect(await inventory()).toEqual(before);
+    await expect(oauth.complete(reconnect, "reconnect-code")).rejects.toMatchObject({ code: "invalid" });
+
+    fetcher.mockResolvedValueOnce(json({ name: "File after failed reconnect" }));
+    const result = await routes.request("/read-call", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ service: "figma", action: "get_file", label: "Figma", connectionId: serverId, params: { fileKey: "design_1" } }) });
+    expect(await result.json()).toMatchObject({ data: { name: "File after failed reconnect" } });
+    expect(new Headers(fetcher.mock.calls.at(-1)?.[1]?.headers).get("authorization")).toBe("Bearer original-token");
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
   it.each([false, true])("preserves the account binding across a switched-provider reconnect (prior rejection: %s)", async (rejected) => {
     const { oauth, broker, connect, routes } = fixture();
     const authorize = async (providerId: string, accessToken: string) => {

@@ -147,7 +147,7 @@ export function createFigmaOAuthManager(options: {
     });
   }
   async function recover(row: FigmaRow, credential: Credential, error: unknown): Promise<never> {
-    await persist(row, credential, "action_required")
+    await persist(row, credential, credential.grant ? "ready" : "action_required")
       .catch((failure: unknown) => console.warn("[figma] connection recovery failed", failure instanceof Error ? failure.name : "unknown"));
     throw error instanceof FigmaConnectionError ? error : new FigmaConnectionError("provider");
   }
@@ -198,26 +198,26 @@ export function createFigmaOAuthManager(options: {
       if (!pending || pending.expiresAt <= now() || pending.state.length !== state.length
         || !timingSafeEqual(Buffer.from(pending.state), Buffer.from(state))) throw new FigmaConnectionError("invalid");
       if ((lockedUntil ?? 0) > now()) throw new FigmaConnectionError("conflict");
-      const identity = { kind: "figma_rest" as const, providerUserId };
-      const claimed = await persist(row, { ...identity, lockedUntil: now() + LOCK_TTL_MS }, "auth_required");
+      const previous = { kind: "figma_rest" as const, providerUserId, grant: previousGrant };
+      const claimed = await persist(row, { ...previous, lockedUntil: now() + LOCK_TTL_MS }, previousGrant ? "ready" : "auth_required");
       try {
         const value = await exchange("token", { code, redirect_uri: redirect.href,
           grant_type: "authorization_code", code_verifier: pending.verifier });
         const authorizedUserId = figmaUserId.parse(value.user_id_string);
         if (providerUserId && providerUserId !== authorizedUserId) {
-          await persist(claimed, { ...identity, grant: previousGrant }, previousGrant ? "ready" : "action_required");
+          await persist(claimed, previous, previousGrant ? "ready" : "action_required");
           throw new FigmaConnectionError("account_mismatch");
         }
         // Consent publishes the authorized tool catalog. Token refresh never advances this timestamp.
-        const previous = new Date(row.discovered_at ?? row.created_at).getTime();
-        const completedAt = new Date(Math.max(now(), previous + 1));
+        const previousAuthorization = new Date(row.discovered_at ?? row.created_at).getTime();
+        const completedAt = new Date(Math.max(now(), previousAuthorization + 1));
         await persist(claimed, { kind: "figma_rest", providerUserId: authorizedUserId, grant: grantFromProvider(value) }, "ready", {
           label: pending.label, completedAt,
         });
         return { serverId: row.id };
       } catch (error: unknown) {
         if (error instanceof FigmaConnectionError && error.code === "account_mismatch") throw error;
-        return recover(claimed, identity, error);
+        return recover(claimed, previous, error);
       }
     },
     async resolveGrant(userId: string, serverId: string, forceRefresh = false, expectedRevision?: number) {
