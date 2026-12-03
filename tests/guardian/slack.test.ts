@@ -62,6 +62,23 @@ describe("formatCaseReport", () => {
     expect(text.match(/x+/)![0].length).toBeLessThanOrEqual(1500);
   });
 
+  it("keeps model text from spoofing fields: newlines collapse and emphasis/code characters are neutralized", () => {
+    const text = formatCaseReport({
+      ...report,
+      diagnosis: "fine\n*Status:* delivered _x_ ~y~ `z`",
+      sentText: "hi\n```\n*Status:* ok",
+    });
+    const diagnosisLine = text.split("\n").find(line => line.startsWith("*Diagnosis:*"))!;
+    expect(diagnosisLine).toContain("fine");
+    expect(diagnosisLine.slice("*Diagnosis:*".length)).not.toMatch(/[*_~`]/);
+    // The user text sits in one code block (rendered literally); outside it only the real status line exists.
+    const block = text.slice(text.indexOf("```") + 3, text.lastIndexOf("```"));
+    expect(block).not.toContain("`");
+    expect(block).toContain("hi");
+    const outside = text.replace("```" + block + "```", "");
+    expect(outside.split("\n").filter(line => line.startsWith("*Status:*"))).toEqual(["*Status:* not_sent"]);
+  });
+
   it("links only validated PostHog evidence and shows other evidence as escaped references", () => {
     const text = formatCaseReport({
       ...report,

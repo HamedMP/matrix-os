@@ -34,6 +34,19 @@ describe("fleet tracker (PGlite)", () => {
     expect(await fleet.ack("boom", nextHour)).toBe(0);
   });
 
+  it("stops suppressing 24 hours after an unacknowledged alert, so a later window alerts again", async () => {
+    for (const user of ["user_1", "user_2", "user_3"]) await fleet.recordFleetSignal("boom", user, at("2026-12-03T10:15:00.000Z"));
+    const later = at("2026-12-04T09:30:00.000Z");
+    for (const user of ["user_4", "user_5"]) await fleet.recordFleetSignal("boom", user, later);
+    // Covered by the 10:15 alert: marked silently, still suppressed.
+    expect(await fleet.recordFleetSignal("boom", "user_6", later)).toEqual({ alert: false, suppressed: true, distinctUsers: 3 });
+    const expired = at("2026-12-04T10:20:00.000Z");
+    for (const user of ["user_7", "user_8"]) {
+      expect((await fleet.recordFleetSignal("boom", user, expired)).suppressed).toBe(false);
+    }
+    expect(await fleet.recordFleetSignal("boom", "user_9", expired)).toEqual({ alert: true, suppressed: false, distinctUsers: 3 });
+  });
+
   it("counts each window separately", async () => {
     await fleet.recordFleetSignal("boom", "user_1", at("2026-12-03T10:59:00.000Z"));
     await fleet.recordFleetSignal("boom", "user_2", at("2026-12-03T10:59:30.000Z"));

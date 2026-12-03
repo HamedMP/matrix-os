@@ -39,6 +39,7 @@ const STATEMENTS = [
   // Case handling: the exact text sent to the user, and one deferred retry for
   // a sleeping or unreachable VPS, abandoned at give_up_at.
   sql`ALTER TABLE guardian_cases ADD COLUMN IF NOT EXISTS user_message TEXT`,
+  sql`ALTER TABLE guardian_cases ADD COLUMN IF NOT EXISTS surface TEXT CHECK (surface IS NULL OR surface IN ('vps', 'pre_vps'))`,
   sql`ALTER TABLE guardian_cases ADD COLUMN IF NOT EXISTS retry_after TIMESTAMPTZ`,
   sql`ALTER TABLE guardian_cases ADD COLUMN IF NOT EXISTS give_up_at TIMESTAMPTZ`,
   sql`CREATE INDEX IF NOT EXISTS guardian_cases_retry_idx ON guardian_cases (retry_after) WHERE retry_after IS NOT NULL`,

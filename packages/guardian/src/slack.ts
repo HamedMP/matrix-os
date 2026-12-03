@@ -1,7 +1,8 @@
 // Slack output for the central Guardian: one case per triaged incident and one
 // alert per fleet pattern, posted with chat.postMessage. Every model- or
 // signal-derived string is escaped for mrkdwn, so it cannot form links,
-// mentions or broadcasts. Raw logs never reach this module.
+// mentions or broadcasts, and model text cannot add lines or emphasis that
+// would look like case fields. Raw logs never reach this module.
 
 export const SLACK_POST_URL = "https://slack.com/api/chat.postMessage";
 const POST_TIMEOUT_MS = 10_000;
@@ -33,6 +34,18 @@ export function escapeSlack(text: string): string {
     .replace(/@(channel|here|everyone)\b/gi, "@​$1");
 }
 
+const LOOKALIKES: Record<string, string> = { "*": "\u2217", "_": "\uff3f", "~": "\u223c", "`": "\u02cb" };
+
+/** Escaped model text on one line, with mrkdwn emphasis and code characters replaced by lookalikes. */
+function inlineModelText(text: string): string {
+  return escapeSlack(text.replace(/\s+/g, " ").trim()).replace(/[*_~`]/g, char => LOOKALIKES[char]!);
+}
+
+/** Escaped model text inside a code block, which mrkdwn does not format; backticks cannot close it. */
+function blockModelText(text: string): string {
+  return `\`\`\`${escapeSlack(text).replace(/`/g, LOOKALIKES["`"]!)}\`\`\``;
+}
+
 export interface CaseReport {
   handle: string | null;
   phase: string | null;
@@ -58,14 +71,14 @@ export function formatCaseReport(report: CaseReport): string {
     `*Guardian case* \`${escapeSlack(report.errorClass)}\``,
     `*Handle:* ${report.handle === null ? "(none)" : escapeSlack(report.handle)}`,
     `*Phase:* ${report.phase === null ? "(unknown)" : escapeSlack(report.phase)}`,
-    `*Diagnosis:* ${escapeSlack(report.diagnosis.slice(0, DIAGNOSIS_MAX_CHARS))}`,
+    `*Diagnosis:* ${inlineModelText(report.diagnosis.slice(0, DIAGNOSIS_MAX_CHARS))}`,
     `*Confidence:* ${report.confidence === null ? "n/a" : report.confidence.toFixed(2)}`,
   ];
   const evidence = report.evidence.slice(0, MAX_EVIDENCE).map(evidenceLine);
   if (evidence.length > 0) lines.push(`*Evidence:* ${evidence.join(" · ")}`);
   lines.push(report.sentText === null
     ? "*Message to user:* none"
-    : `*Message to user:*\n> ${escapeSlack(report.sentText).replace(/\n/g, "\n> ")}`);
+    : `*Message to user:*\n${blockModelText(report.sentText)}`);
   lines.push(`*Status:* ${escapeSlack(report.messageStatus)}`);
   return lines.join("\n");
 }

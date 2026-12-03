@@ -20,6 +20,8 @@ export interface GuardianCasesTable {
   slack_ts: string | null;
   created_at: Timestamp;
   user_message: string | null;
+  /** Surface the user message was sent to; a retry is abandoned if the user has moved. */
+  surface: string | null;
   retry_after: Date | string | null;
   give_up_at: Date | string | null;
 }
@@ -134,6 +136,7 @@ export function createGuardianStore(db: Kysely<GuardianDatabase>): GuardianStore
           confidence: null,
           slack_ts: null,
           user_message: null,
+          surface: null,
           retry_after: null,
           give_up_at: null,
         })
