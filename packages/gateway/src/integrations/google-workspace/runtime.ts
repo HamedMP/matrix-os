@@ -59,7 +59,13 @@ export function createGoogleWorkspaceRuntime(options: {
     const key = `grant:${id}`;
     const credential = WorkspaceCredentialsSchema.parse(decrypt(row.encrypted, owner, key));
     if (!refresh && credential.expiresAt > now() + 30_000) return { credential, revision: row.revision, provider };
-    const updated = await provider.oauth.refresh(credential, signal);
+    const updated = await provider.oauth.refresh(credential, signal).catch(async (error: unknown) => {
+      if (error instanceof GoogleWorkspaceOAuthError && error.code === "invalid_grant") {
+        await store.markExpired(owner, id, row.revision);
+        throw new GoogleWorkspaceOAuthError("consent_required");
+      }
+      throw error;
+    });
     if (!await store.refresh(owner, id, row.revision, encrypt(updated, owner, key))) {
       throw new GoogleWorkspaceOAuthError("unavailable");
     }

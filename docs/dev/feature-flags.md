@@ -61,6 +61,14 @@ const enabled = await resolveRuntimeSwitch(flags, {
 Keep the env capability gate in front: compose the feature only when its env
 capability is on, then ask the switch.
 
+### Google Drive into Matrix OAuth
+
+`google-drive-matrix-oauth` admits owner consent and direct Drive actions only
+when the dedicated Google client is installed. `google-drive-pipedream-retired`
+blocks existing Pipedream Drive use and import for those same owners after
+reconnection has been verified. Owners can still disconnect the old grant.
+Both switches default off. See the [Workspace rollout spec](../../specs/2734-matrix-google-workspace/spec.md).
+
 ### Matrix AI Bedrock rollout (ENG-297)
 
 `funded-ai-bedrock-upstream` controls which owners are in the rollout. PostgreSQL
