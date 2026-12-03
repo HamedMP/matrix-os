@@ -14,6 +14,8 @@ import { createLinearOAuth } from "../linear/oauth.js";
 import { createLinearAction } from "../linear/transport.js";
 import { createSlackConnectOAuth } from "../slack-connect-apps/oauth.js";
 import { createSlackConnectAction } from "../slack-connect-apps/transport.js";
+import { createAirtableOAuth } from "../airtable/oauth.js";
+import { createAirtableAction } from "../airtable/transport.js";
 import { createAsanaConnectOAuth } from "../asana-connect-apps/oauth.js";
 import { createAsanaConnectAction } from "../asana-connect-apps/transport.js";
 import { createDiscordConnectOAuth } from "../discord-connect-apps/oauth.js";
@@ -64,17 +66,18 @@ export async function createConfiguredGoogleWorkspace(options: {
   zendesk?: ProviderConfig;
   asana?: ProviderConfig;
   intercom?: ProviderConfig;
+  airtable?: ProviderConfig;
   nativeMobileTarget?: NativeMobileTarget; maintenance?: boolean;
   isEnabled(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   isLegacyRetired?(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   admit<T>(owner: string, work: () => Promise<T>): Promise<T>;
 }) {
-  const { db, googleDrive, linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, isEnabled, isLegacyRetired, admit } = options;
+  const { db, googleDrive, linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, airtable, isEnabled, isLegacyRetired, admit } = options;
   const store = db.googleWorkspaceStore;
-  const first = googleDrive ?? linear ?? slack ?? discord ?? github ?? notion ?? jira ?? dropbox ?? box ?? zendesk ?? asana ?? intercom;
+  const first = googleDrive ?? linear ?? slack ?? discord ?? github ?? notion ?? jira ?? dropbox ?? box ?? zendesk ?? asana ?? intercom ?? airtable;
   if (!store || !first) throw new Error("Workspace integration storage unavailable");
   const browserOrigin = new URL(first.redirectUri).origin;
-  if ([linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom].some(config => config && new URL(config.redirectUri).origin !== browserOrigin)) throw new Error("Integration origin mismatch");
+  if ([linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, airtable].some(config => config && new URL(config.redirectUri).origin !== browserOrigin)) throw new Error("Integration origin mismatch");
   const runtime = createGoogleWorkspaceRuntime({ store,
     encryptionKey: googleDrive && parseCustomMcpEncryptionKey(googleDrive.encryptionKey),
     linearEncryptionKey: linear && parseCustomMcpEncryptionKey(linear.encryptionKey),
@@ -86,6 +89,7 @@ export async function createConfiguredGoogleWorkspace(options: {
     dropboxEncryptionKey: dropbox && parseCustomMcpEncryptionKey(dropbox.encryptionKey),
     boxEncryptionKey: box && parseCustomMcpEncryptionKey(box.encryptionKey),
     intercomEncryptionKey: intercom && parseCustomMcpEncryptionKey(intercom.encryptionKey),
+    airtableEncryptionKey: airtable && parseCustomMcpEncryptionKey(airtable.encryptionKey),
     zendeskEncryptionKey: zendesk && parseCustomMcpEncryptionKey(zendesk.encryptionKey),
     asanaEncryptionKey: asana && parseCustomMcpEncryptionKey(asana.encryptionKey),
     browserOrigin, nativeMobileTarget: options.nativeMobileTarget, isEnabled, isLegacyRetired, admit,
@@ -138,6 +142,7 @@ export async function createConfiguredGoogleWorkspace(options: {
       ...(dropbox ? { dropbox: { oauth: createDropboxConnectOAuth(dropbox), action: createDropboxConnectAction() } } : {}),
       ...(box ? { box: { oauth: createBoxConnectOAuth(box), action: createBoxConnectAction() } } : {}),
       ...(asana ? { asana: { oauth: createAsanaConnectOAuth(asana), action: createAsanaConnectAction() } } : {}),
+      ...(airtable ? { airtable: { oauth: createAirtableOAuth(airtable), action: createAirtableAction() } } : {}),
       ...(intercom ? { intercom: { oauth: createIntercomConnectOAuth(intercom), action: createIntercomConnectAction() } } : {}),
       ...(zendesk ? { zendesk: { oauth: createZendeskConnectOAuth(zendesk), action: zendeskConnectAction } } : {}),
     },
