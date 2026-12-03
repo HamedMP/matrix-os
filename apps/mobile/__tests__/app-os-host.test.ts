@@ -467,6 +467,22 @@ describe("page boundary", () => {
     expect(socket.closed).toBe(false);
   });
 
+  it.each([
+    { stream: "1", frame: { type: "input", data: "x" } }, { stream: [1], close: true }, { stream: true, close: true }, { stream: "1", close: true },
+    { stream: 1 }, { stream: 1, close: "yes" }, { stream: 1, close: true, frame: {} }, { stream: 1, frame: {}, confirm: 1 }, { stream: 1, frame: {}, more: 1 },
+    { stream: 0, frame: {} }, { confirm: "1" }, { close: true },
+  ])("forwards nothing of the malformed stream message %j", async (message) => {
+    const app = launch();
+    const { socket } = await app.open();
+    await settle();
+    const before = socket.sent.length;
+    await app.broker.receive(JSON.stringify({ type: "matrix:app-stream", launchId: "launch", ...app.identity(), ...message }), runtimeUrl);
+    expect(socket.sent).toHaveLength(before);
+    // The stream goes on, and `null` is a payload.
+    await app.broker.receive(JSON.stringify({ type: "matrix:app-stream", launchId: "launch", ...app.identity(), stream: 1, frame: null }), runtimeUrl);
+    expect(socket.sent.slice(before)).toEqual([{ type: "data", id: "s1", frame: null }]);
+  });
+
   it("gives page code no way to the grant route", async () => {
     const app = launch();
     await settle();
