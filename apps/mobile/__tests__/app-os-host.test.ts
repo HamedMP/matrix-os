@@ -39,7 +39,7 @@ const keyFrom = (script: string | undefined) => /"key":"([a-f0-9]{32})"/.exec(sc
 
 let cleanup: Array<() => void> = [];
 type Reply = (body: Record<string, unknown>, path: string) => Response | Promise<Response>;
-function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: string | null = installation, platform?: string) {
+function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: string | null = installation, platform?: string, name: string | undefined = "Verified Notes") {
   const sockets: FakeSocket[] = [];
   const scripts: string[] = [];
   const answers: Array<(allowed: boolean) => void> = [];
@@ -50,7 +50,7 @@ function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: s
     (path === APP_GRANTS_PATH ? AppOsGrantRequestSchema : AppOsCallRequestSchema).parse(JSON.parse(init.body as string)), path,
   ));
   const connection = {
-    computer: "https://app.matrix-os.com/vm/fixture", name: "Verified Notes", request,
+    computer: "https://app.matrix-os.com/vm/fixture", name: name || undefined, request,
     openSocket: jest.fn(async (_app: string, _installation: string, _signal: AbortSignal) => {
       const socket = new FakeSocket();
       sockets.push(socket);
@@ -193,6 +193,14 @@ describe("approval", () => {
     expect(app.calls(APP_GRANTS_PATH)).toEqual([{ app: "notes", scope: "terminal.control", installation }]);
     expect(app.calls(APP_OS_CALL_PATH)).toHaveLength(2);
     expect(app.scripts.join("")).not.toContain(installation);
+  });
+
+  it("asks nothing without a name", async () => {
+    const app = launch(untilGranted(), installation, undefined, "");
+    const pending = app.run("MatrixOS.terminal.tabs.list()").catch((error: unknown) => error);
+    await settle();
+    expect(app.ask).not.toHaveBeenCalled();
+    await expect(pending).resolves.toMatchObject({ code: "unavailable" });
   });
 
   it("keeps the installation out of the page when the retry is challenged again", async () => {

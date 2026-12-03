@@ -6,7 +6,7 @@ export interface AppOsApprovalRequest {
   launch: string;
   computer: string;
   app: string;
-  /** From the verified app catalog, never from the page. */
+  /** From the gateway's description of the app, never from the page. */
   name: string;
   scope: AppOsScope;
   installation: string;
