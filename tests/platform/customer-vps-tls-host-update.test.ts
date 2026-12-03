@@ -185,4 +185,13 @@ describe('first boot', () => {
     expect((await run('bash', ['-ec', fallback])).status).toBe(0);
     expect([await readFile(join(root, 'key.pem')), await readFile(join(root, 'cert.pem'))]).toEqual([key, cert]);
   });
+  it('waits after an update instead of enrolling while nginx restarts', async () => {
+    // OnBootSec has already passed on a machine that has been up for a while, so
+    // restarting a timer that has it fires at once (seen on a real updated VM).
+    for (const path of ['distro/customer-vps/systemd/matrix-tls-identity.timer', 'distro/customer-vps/host-bin/matrix-tls-identity']) {
+      const text = await readFile(path, 'utf8');
+      expect(text, path).toContain('OnActiveSec=5min');
+      expect(text, path).not.toMatch(/^OnBootSec=/m);
+    }
+  });
 });

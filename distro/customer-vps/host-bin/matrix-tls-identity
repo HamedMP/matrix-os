@@ -54,7 +54,6 @@ Description=Check the Matrix OS customer VPS TLS identity daily
 
 [Timer]
 OnActiveSec=5min
-OnBootSec=5min
 OnUnitActiveSec=1d
 RandomizedDelaySec=2min
 
@@ -457,7 +456,8 @@ def install_timer(host):
         write_system_file(host, "/etc/systemd/system", name, text.encode(), 0o644)
     host.systemctl("daemon-reload")
     host.systemctl("enable", "matrix-tls-identity.timer", "matrix-tls-repair.service")
-    # A restart re-arms OnActiveSec, so enrollment follows every update without extending its downtime.
+    # A restart re-arms OnActiveSec: enrollment runs 5 minutes after every update and boot, not during
+    # the update. OnBootSec would fire at once here on a machine that has been up longer than that.
     host.systemctl("restart", "matrix-tls-identity.timer")
 
 
