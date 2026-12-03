@@ -126,6 +126,7 @@ Branch `hamed-eng-700-guardian-1-platform`. Tests live in `tests/platform/`.
 - **VPS-facing**, using the existing `verifyInternalToken(handle, token)` and owner binding:
   - `POST /internal/guardian/incidents`: `IncidentSummarySchema` with `{ handle, clerkUserId, ruleId: SAFE_SLUG, errorClass: SAFE_SLUG, phase, service: enum of 4 units, action: string ≤ 80, count: int ≤ 10000, fingerprint: /^[a-f0-9]{16}$/, at }`. It is strict and rejects unknown keys. The dedup key is `${clerkUserId}:${ruleId}:${errorClass}:${hourBucket(at)}`.
   - `POST /internal/guardian/mute`: `{ handle, clerkUserId, muted }`.
+  - `GET /internal/guardian/window`: `{ windowEndsAt }`. The incidents route also returns `{ status, windowEndsAt }`.
 - **Central-facing**, with `Authorization: Bearer GUARDIAN_SERVICE_TOKEN` checked by `timingSafeTokenEquals`:
   - `GET /internal/guardian/users?cursor=`: active users with `{ clerkUserId, handle, journey: JourneyState, phaseEnteredAt, stalledSince, muted, messagesToday }`. `JourneyState` comes from `loadJourney`, and `phaseEnteredAt` from the latest `onboarding_journey_events` row.
   - `GET /internal/guardian/stall-rules`
@@ -367,7 +368,8 @@ Branch `hamed-eng-700-guardian-4-vps`.
 - Create: `distro/customer-vps/host-bin/matrix-guardian`, a Node script (`#!/usr/bin/env node`, ESM, bundled from `packages/gateway/src/guardian/watcher/*.ts` by the host-bundle build)
 - Create: `packages/gateway/src/guardian/watcher/rules.ts`, `watcher/main.ts`
 - Create: `distro/customer-vps/systemd/matrix-guardian.service`: `User=matrix`, `MemoryMax=96M`, `CPUQuota=5%`, `Restart=on-failure`, `RestartSec=30`, `Nice=10`; `ExecStart=/opt/matrix/app/bin/matrix-guardian`
-- Modify: `distro/customer-vps/host-bin/matrix-sync-agent` (after the developer-tools block, ~line 1594): when the unit exists and `/home/matrix/home/system/guardian/window.json` says the window is still open, enable and start it; otherwise disable it.
+- Modify: `distro/customer-vps/host-bin/matrix-sync-agent` (after the developer-tools block, ~line 1594): when the unit exists, enable and start it unless `/home/matrix/home/system/guardian/window.json` exists with `endsAt` in the past, in which case disable it.
+- Window source: on startup, and with every incident POST response, the watcher learns `windowEndsAt` from platform. Task 1.3's incidents route returns `{ status, windowEndsAt }`, and a new `GET /internal/guardian/window` uses per-handle auth. The watcher writes `window.json` (`{ endsAt }`, mode 0640). Once it is past, the watcher exits 0 and the next sync-agent run disables it. A user with no guardian row (signed up before this shipped) gets `windowEndsAt = now`, so the watcher exits.
 - Modify: `scripts/build-host-bundle.sh`: include the bin and the unit.
 - Test: `tests/gateway/guardian-rules.test.ts`, `tests/distro/matrix-guardian-unit.test.ts`
 
