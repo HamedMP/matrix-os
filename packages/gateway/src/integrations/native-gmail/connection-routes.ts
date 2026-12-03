@@ -6,6 +6,7 @@ import type { PlatformDb } from '../../platform-db.js';
 import type { NativeGmailLifecycle } from './routes.js';
 import { logNativeGmailFailure } from './failure-log.js';
 import { nativeMobileTargetPolicy, type NativeMobileTarget } from '@matrix-os/contracts';
+import { LEGACY_GMAIL_RECONNECT, type LegacyGmailRetirement } from '../legacy-gmail-retirement.js';
 const connectSchema = (target?: NativeMobileTarget) => z.object({ service: z.string().min(1).max(100), label: z.string().trim().min(1).max(100).optional(),
   redirectUri: z.literal(nativeMobileTargetPolicy(target).integrationRedirectUri).optional(), connectionMethod: GmailConnectionMethodSchema.optional() })
   .refine(value => value.connectionMethod === undefined || value.service === 'gmail');
@@ -18,7 +19,7 @@ export function createNativeGmailConnectionRoutes(options: {
   isEligible(userId: string): Promise<boolean>;
   legacyAvailable?: (userId: string) => Promise<boolean>;
   resolveUserId(c: Context): Promise<string | null>;
-}): Hono {
+} & LegacyGmailRetirement): Hono {
   const Connect = connectSchema(options.nativeMobileTarget);
   const app = new Hono();
   app.get('/gmail/connection-options', async c => {
@@ -42,8 +43,12 @@ export function createNativeGmailConnectionRoutes(options: {
     catch (error) { if (error instanceof Error && error.name === 'BodyLimitError') return c.json({ error: 'Request too large' }, 413); if (!(error instanceof SyntaxError)) console.warn('[native-gmail] Connect body unavailable'); return c.json({ error: 'Invalid request' }, 400); }
     const parsed = Connect.safeParse(body);
     if (!parsed.success) return c.json({ error: 'Invalid request' }, 400);
-    if (parsed.data.service !== 'gmail' || parsed.data.connectionMethod === 'pipedream') return next();
+    if (parsed.data.service !== 'gmail') return next();
     try {
+      if (parsed.data.connectionMethod === 'pipedream') {
+        if (await options.isLegacyGmailRetired?.(userId)) return c.json(LEGACY_GMAIL_RECONNECT, 409);
+        return next();
+      }
       const eligible = Boolean(options.oauth) && await options.isEligible(userId);
       if (parsed.data.connectionMethod === undefined && !eligible) return next();
       if (!options.oauth) return c.json({ error: 'Connection unavailable' }, 503);

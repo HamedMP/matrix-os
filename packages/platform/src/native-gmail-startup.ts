@@ -3,6 +3,7 @@ import type { PlatformDB } from './db.js';
 import type { AccountDeletionAdapterOptions } from './account-deletion/adapters.js';
 import { withAccountDeletionOwnerLock } from './account-deletion/admission.js';
 import { loadNativeMobileTarget } from '@matrix-os/contracts';
+import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type ServerFeatureFlags } from './feature-flags/server-flags.js';
 type LegacyClient = NonNullable<AccountDeletionAdapterOptions['pipedream']>;
 /** The factory transfers ownership; injected transaction/store wrappers never call this helper. */
 export async function initializeOwnedIntegrationDb<T extends { migrate(): Promise<void>; destroy(): Promise<void> }>(options: {
@@ -25,6 +26,22 @@ export interface PlatformGmailRuntime {
   launchRoutes?: Hono;
   cleanup?: { revoke(input: { userId: string; connectionId: string }): Promise<boolean> };
   oauth?: { revoke(input: { userId: string; connectionId: string }): Promise<boolean> };
+}
+
+/** Limit staged retirement to the existing native OAuth pilot and a reviewed per-owner flag. */
+export function createLegacyGmailRetirement(options: {
+  flags?: ServerFeatureFlags;
+  gmail: Pick<PlatformGmailRuntime, 'oauth' | 'isEligible'>;
+  users: { getUserById(userId: string): Promise<{ clerk_id: string } | null> };
+}) {
+  return async (userId: string): Promise<boolean> => {
+    if (!options.flags?.configured || !options.gmail.oauth || !await options.gmail.isEligible?.(userId)) return false;
+    const owner = await options.users.getUserById(userId);
+    if (!owner) return false;
+    return resolveRuntimeSwitch(options.flags, {
+      flag: PLATFORM_FEATURE_FLAGS.gmailLegacyConnectorRetired, whenUnknown: false, whenUnconfigured: false,
+    }, { distinctId: owner.clerk_id });
+  };
 }
 interface RuntimeModule {
   createNativeGmailRuntime(options: { env: NodeJS.ProcessEnv; db: unknown; legacy?: LegacyClient;
