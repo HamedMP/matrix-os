@@ -475,6 +475,7 @@ describe("MatrixOS.os in an app window", () => {
 
   it("does not ask again after the app reloads itself, only after it is reopened", async () => {
     const view = open();
+    const submitted = async (count: number) => { await waitFor(() => expect(gateway.operations()).toHaveLength(count)); await settle(); };
     const first = await load();
     first.app.generate("one");
     fireEvent.click(await screen.findByRole("button", { name: "Don't allow" }));
@@ -482,12 +483,14 @@ describe("MatrixOS.os in an app window", () => {
     first.unload();
     const second = await load();
     second.app.generate("two");
-    await settle();
+    await submitted(2);
     // An app can also ask the viewer for a fresh frame.
     second.post({ type: "matrix-os:session-expired", slug: "term" });
     await waitFor(() => expect(frameOf("matrix-app:term")).not.toBe(second.frame));
+    // The new frame shows the previous HTML until its own is there.
+    await waitFor(() => expect(frameOf("matrix-app:term").srcdoc).not.toBe(second.frame.srcdoc));
     (await load()).app.generate("three");
-    await settle();
+    await submitted(3);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(gateway.operations()).toEqual(["kernel.submit", "kernel.submit", "kernel.submit"]);
     const refuse = async () => { fireEvent.click(await screen.findByRole("button", { name: "Don't allow" })); await settle(); };
