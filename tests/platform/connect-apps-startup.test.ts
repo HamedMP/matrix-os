@@ -8,7 +8,7 @@ import { bootstrapConnectApps } from "../../packages/platform/src/connect-apps-s
 import type { PlatformDB } from "../../packages/platform/src/db.js";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 
-it("boots Matrix-owned Calendar without Pipedream and closes its runtime before the owned database", async () => {
+it("boots Google Calendar, Jira, and Dropbox without Pipedream and closes each installed runtime before their owned database", async () => {
   const { dialect } = await createTestPGlite();
   const gatewayDb = createPlatformDb({ dialect });
   await gatewayDb.migrate();
@@ -50,6 +50,14 @@ it("boots Matrix-owned Calendar without Pipedream and closes its runtime before 
         GOOGLE_CALENDAR_OAUTH_CLIENT_SECRET: "calendar-fixture-secret",
         GOOGLE_WORKSPACE_OAUTH_CALLBACK_URL: "https://app.matrix-os.com/api/integrations/google-workspace/oauth/callback",
         GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 24).toString("base64url"),
+        JIRA_CONNECT_OAUTH_CLIENT_ID: "jira-fixture",
+        JIRA_CONNECT_OAUTH_CLIENT_SECRET: "jira-fixture-secret",
+        JIRA_CONNECT_OAUTH_CALLBACK_URL: "https://app.matrix-os.com/api/integrations/jira/oauth/callback",
+        JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 18).toString("base64url"),
+        DROPBOX_CONNECT_OAUTH_CLIENT_ID: "dropbox-fixture",
+        DROPBOX_CONNECT_OAUTH_CLIENT_SECRET: "dropbox-fixture-secret",
+        DROPBOX_CONNECT_OAUTH_CALLBACK_URL: "https://app.matrix-os.com/api/integrations/dropbox/oauth/callback",
+        DROPBOX_CONNECT_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 17).toString("base64url"),
       },
       platformDatabaseUrl: "postgres://fixture/platform",
       backgroundWorkersEnabled: false,
@@ -63,11 +71,11 @@ it("boots Matrix-owned Calendar without Pipedream and closes its runtime before 
     const app = new Hono<{ Variables: { platformUserId: string } }>();
     app.use("*", async (c, next) => { c.set("platformUserId", owner.clerk_id); await next(); });
     app.route("/", connectors.integrationRoutes!);
-    for (const [service, family] of [["google_calendar", "google-workspace"]]) {
+    for (const [service, family] of [["google_calendar", "google-workspace"], ["jira", "jira"], ["dropbox", "dropbox"]]) {
       const response = await app.request("/connect", {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ service }),
       });
-      expect(response.status).toBe(200);
+      expect(response.status, `OAuth start for ${service}`).toBe(200);
       const { url } = await response.json();
       expect(new URL(url).pathname).toBe(`/api/integrations/${family}/oauth/authorize`);
     }

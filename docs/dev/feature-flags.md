@@ -121,6 +121,14 @@ credentials. The Atlassian grant is managed in [Connected Apps](https://id.atlas
 
 See the [Jira rollout spec](../../specs/2744-matrix-jira-connect/spec.md).
 
+### Dropbox Connect Apps into Matrix OAuth
+
+`dropbox-connect-matrix-oauth` enables first-party Dropbox consent and actions for
+eligible owners when the dedicated Dropbox OAuth app is configured.
+`dropbox-connect-pipedream-retired` blocks legacy Dropbox actions, refresh, sync,
+and webhook import for those owners. They can still disconnect legacy accounts.
+Both switches default off. See the [Dropbox rollout spec](../../specs/2749-matrix-dropbox-connect/spec.md).
+
 ### Matrix AI Bedrock rollout (ENG-297)
 
 `funded-ai-bedrock-upstream` controls which owners are in the rollout. PostgreSQL

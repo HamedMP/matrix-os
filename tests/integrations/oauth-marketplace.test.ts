@@ -1,3 +1,4 @@
+import { parseAvailableIntegrations } from "@matrix-os/contracts";
 import { describe, it, expect, vi } from "vitest";
 import { getService, getServiceByPipedreamApp, listServices } from "../../packages/gateway/src/integrations/registry.js";
 import { executeIntegrationAction } from "../../packages/gateway/src/integrations/action-execution.js";
@@ -21,28 +22,31 @@ describe("OAuth marketplace expansion", () => {
     }
   });
   it("provides genuine catalog or vendor logos before remote catalog enrichment", () => {
+    const vendorLogos: Readonly<Record<string, string>> = {
+      discord: "https://discord.com/assets/favicon.ico",
+      google_contacts: "https://www.gstatic.com/images/branding/product/2x/contacts_2022_48dp.png",
+      dropbox: "https://cfl.dropboxstatic.com/static/images/favicon.ico",
+      github: "https://github.githubassets.com/favicons/favicon.png",
+      gmail: "https://www.gstatic.com/images/branding/product/2x/gmail_96dp.png",
+      google_calendar: "https://www.gstatic.com/images/branding/product/2x/calendar_2020q4_48dp.png",
+      google_docs: "https://www.gstatic.com/images/branding/product/2x/docs_2020q4_48dp.png",
+      google_drive: "https://www.gstatic.com/images/branding/product/2x/drive_2020q4_48dp.png",
+      google_sheets: "https://www.gstatic.com/images/branding/product/2x/sheets_2020q4_48dp.png",
+      google_slides: "https://www.gstatic.com/images/branding/product/2x/slides_2020q4_48dp.png",
+      jira: "https://dac-static.atlassian.com/_static/JiraV2.svg",
+      linear: "https://linear.app/static/apple-touch-icon.png?v=2",
+      notion: "https://www.notion.com/front-static/favicon.ico",
+      slack: "https://a.slack-edge.com/9cc0056/img/icons/favicon-32.png",
+    };
     for (const service of listServices()) {
-      if (service.id === "twitter") expect(service.logoUrl).toBe("/integration-logos/x.svg");
+      if (vendorLogos[service.id]) {
+        expect(service.logoUrl).toBe(vendorLogos[service.id]);
+        const [parsed] = parseAvailableIntegrations([{ id: service.id }]);
+        expect(parsed?.logoUrl).toBe(vendorLogos[service.id]);
+      } else if (service.id === "twitter") expect(service.logoUrl).toBe("/integration-logos/x.svg");
       else if (service.id === "granola") expect(service.logoUrl).toBe("https://www.granola.ai/favicon/favicon-96x96.png");
-      else if (service.id === "discord") expect(service.logoUrl).toBe("https://discord.com/assets/favicon.ico");
-      else if (service.id === "jira") expect(service.logoUrl).toBe("https://dac-static.atlassian.com/_static/JiraV2.svg");
+      else if (service.id === "linear") expect(service.logoUrl).toBe("https://linear.app/static/apple-touch-icon.png?v=2");
       else if (service.id === "bokio") expect(service.logoUrl).toBe("https://www.bokio.se/assets/images/icons/favicon.ico");
-      else if (service.id === "gmail") expect(service.logoUrl)
-        .toBe("https://www.gstatic.com/images/branding/product/2x/gmail_96dp.png");
-      else if (service.id === "github") expect(service.logoUrl).toBe("https://github.githubassets.com/favicons/favicon.png");
-      else if (service.id === "google_docs") expect(service.logoUrl)
-        .toBe("https://www.gstatic.com/images/branding/product/2x/docs_2020q4_48dp.png");
-      else if (service.id === "google_sheets") expect(service.logoUrl)
-        .toBe("https://www.gstatic.com/images/branding/product/2x/sheets_2020q4_48dp.png");
-      else if (service.id === "google_contacts") expect(service.logoUrl)
-        .toBe("https://www.gstatic.com/images/branding/product/2x/contacts_2022_48dp.png");
-      else if (service.id === "google_slides") expect(service.logoUrl)
-        .toBe("https://www.gstatic.com/images/branding/product/2x/slides_2020q4_48dp.png");
-      else if (service.id === "linear") expect(service.logoUrl)
-        .toBe("https://linear.app/static/apple-touch-icon.png?v=2");
-      else if (service.id === "slack") expect(service.logoUrl)
-        .toBe("https://a.slack-edge.com/9cc0056/img/icons/favicon-32.png");
-      else if (service.id === "notion") expect(service.logoUrl).toBe("https://www.notion.com/front-static/favicon.ico");
       else expect(service.logoUrl).toMatch(/^https:\/\/pipedream\.com\/s\.v0\/app_[A-Za-z0-9]+\/logo\/96$/);
     }
   });

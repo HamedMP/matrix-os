@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { DISCORD_CONNECT_AUTHORIZE_PATH, GITHUB_CONNECT_AUTHORIZE_PATH, JIRA_CONNECT_AUTHORIZE_PATH, LINEAR_AUTHORIZE_PATH, NOTION_AUTHORIZE_PATH, SLACK_CONNECT_AUTHORIZE_PATH, nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
+import { DISCORD_CONNECT_AUTHORIZE_PATH, DROPBOX_CONNECT_AUTHORIZE_PATH, GITHUB_CONNECT_AUTHORIZE_PATH, JIRA_CONNECT_AUTHORIZE_PATH, LINEAR_AUTHORIZE_PATH, NOTION_AUTHORIZE_PATH, SLACK_CONNECT_AUTHORIZE_PATH, nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import type { ConnectedServicesTable } from "../../platform-db.js";
 import { decryptCustomMcpCredential, encryptCustomMcpCredential } from "../custom-mcp/crypto.js";
@@ -32,7 +32,7 @@ export interface GoogleWorkspaceProvider {
 
 export function createGoogleWorkspaceRuntime(options: {
   store: GoogleWorkspaceStore; encryptionKey?: Buffer; linearEncryptionKey?: Buffer; slackEncryptionKey?: Buffer;
-  discordEncryptionKey?: Buffer; githubEncryptionKey?: Buffer; jiraEncryptionKey?: Buffer; notionEncryptionKey?: Buffer; browserOrigin: string;
+  discordEncryptionKey?: Buffer; githubEncryptionKey?: Buffer; notionEncryptionKey?: Buffer; jiraEncryptionKey?: Buffer; dropboxEncryptionKey?: Buffer; browserOrigin: string;
   providers: Partial<Record<WorkspaceOAuthService, GoogleWorkspaceProvider>>;
   isEnabled(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   isLegacyRetired?(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
@@ -42,7 +42,7 @@ export function createGoogleWorkspaceRuntime(options: {
   const { store, providers, encryptionKey, isEnabled, admit, now = Date.now } = options;
   const origin = new URL(options.browserOrigin);
   const keys = { "google-workspace": encryptionKey, linear: options.linearEncryptionKey, slack: options.slackEncryptionKey,
-    discord: options.discordEncryptionKey, github: options.githubEncryptionKey, jira: options.jiraEncryptionKey, notion: options.notionEncryptionKey };
+    discord: options.discordEncryptionKey, github: options.githubEncryptionKey, notion: options.notionEncryptionKey, jira: options.jiraEncryptionKey, dropbox: options.dropboxEncryptionKey };
   const configuredKeys = Object.values(keys).filter((key): key is Buffer => !!key);
   if (configuredKeys.some((key, index) => key.length !== 32 || configuredKeys.slice(0, index).some(other => key.equals(other)))
     || WORKSPACE_OAUTH_SERVICES.some(service => providers[service] && !keys[workspaceOAuthFamily(service)])
@@ -86,24 +86,24 @@ export function createGoogleWorkspaceRuntime(options: {
     const key = `grant:${id}`;
     const family = workspaceOAuthFamily(service);
     const credential = WorkspaceCredentialsSchema.parse(decrypt(family, row.encrypted, owner, key));
-    if ((service === "slack" || service === "discord" || service === "github" || service === "jira" || service === "notion") && (!("subject" in credential) || credential.subject !== row.subject)) {
+    if ((service === "slack" || service === "discord" || service === "github" || service === "notion" || service === "jira" || service === "dropbox") && (!("subject" in credential) || credential.subject !== row.subject)) {
       throw new GoogleWorkspaceOAuthError("consent_required");
     }
     if (row.identityPending && !provider.oauth.validateRefreshed) throw new GoogleWorkspaceOAuthError("consent_required");
     const fresh = !("expiresAt" in credential) || credential.expiresAt > now() + 30_000;
     if (!row.identityPending && !refresh && fresh) return { credential, revision: row.revision, provider };
     signal?.throwIfAborted();
-    const rotating = service === "linear" || service === "discord" || service === "jira" || service === "notion" || (service === "github" && "refreshToken" in credential);
-    const revision = rotating ? await store.beginRefresh(owner, service, id, row.revision) : row.revision;
+    const exclusiveRefresh = service === "linear" || service === "discord" || service === "notion" || service === "jira" || service === "dropbox" || (service === "github" && "refreshToken" in credential);
+    const revision = exclusiveRefresh ? await store.beginRefresh(owner, service, id, row.revision) : row.revision;
     if (!revision) throw new GoogleWorkspaceOAuthError("unavailable");
-    if (provider.oauth.validateRefreshed && !rotating) throw new GoogleWorkspaceOAuthError("unavailable");
+    if (provider.oauth.validateRefreshed && !exclusiveRefresh) throw new GoogleWorkspaceOAuthError("unavailable");
     let saved = false;
     let updated: WorkspaceCredentials | undefined;
     const resumeIdentityCheck = row.identityPending && fresh;
     let pendingSaved = resumeIdentityCheck;
     try {
-      // A caller disconnect must not interrupt a refresh that rotates the stored token.
-      const caller = rotating ? undefined : signal;
+      // A caller disconnect must not interrupt a refresh while other operations wait for the lease.
+      const caller = exclusiveRefresh ? undefined : signal;
       updated = resumeIdentityCheck ? credential : await provider.oauth.refresh(credential, caller);
       if (provider.oauth.validateRefreshed) {
         if (!pendingSaved) {
@@ -126,7 +126,7 @@ export function createGoogleWorkspaceRuntime(options: {
       if (!pendingSaved && updated && updated.accessToken !== credential.accessToken) await provider.oauth.discardRotated?.(updated);
       throw error;
     } finally {
-      if (rotating) await store.releaseRefresh(owner, service, id, revision);
+      if (exclusiveRefresh) await store.releaseRefresh(owner, service, id, revision);
     }
     const current = await activeGrant(owner, service, id);
     const currentCredential = WorkspaceCredentialsSchema.parse(decrypt(family, current.encrypted, owner, key));
@@ -159,7 +159,7 @@ export function createGoogleWorkspaceRuntime(options: {
       await store.saveConsent({ owner, hash: stateHash, encrypted: encrypt(family, payload, owner, `state:${stateHash}`),
         now: new Date(timestamp), expiresAt: new Date(timestamp + 600_000) });
       const authorizePaths = { "google-workspace": GOOGLE_WORKSPACE_AUTHORIZE, linear: LINEAR_AUTHORIZE_PATH, slack: SLACK_CONNECT_AUTHORIZE_PATH,
-        discord: DISCORD_CONNECT_AUTHORIZE_PATH, github: GITHUB_CONNECT_AUTHORIZE_PATH, jira: JIRA_CONNECT_AUTHORIZE_PATH, notion: NOTION_AUTHORIZE_PATH };
+        discord: DISCORD_CONNECT_AUTHORIZE_PATH, github: GITHUB_CONNECT_AUTHORIZE_PATH, notion: NOTION_AUTHORIZE_PATH, jira: JIRA_CONNECT_AUTHORIZE_PATH, dropbox: DROPBOX_CONNECT_AUTHORIZE_PATH };
       const url = new URL(authorizePaths[family], origin);
       url.searchParams.set("state", state);
       return url.href;
@@ -222,24 +222,22 @@ export function createGoogleWorkspaceRuntime(options: {
       if (!provider || !row) return false;
       const revision = await store.beginRevoke(owner, service, id, row.revision);
       if (!revision) return false;
-      if (provider.oauth.revoke) {
-        const family = workspaceOAuthFamily(service);
-        const key = `grant:${id}`;
-        const stored = WorkspaceCredentialsSchema.parse(decrypt(family, row.encrypted, owner, key));
-        if (service === "github" && (!("subject" in stored) || stored.subject !== row.subject)) throw new GoogleWorkspaceOAuthError();
-        const credential = provider.oauth.prepareRevocation ? await provider.oauth.prepareRevocation(stored, signal) : stored;
-        if (credential && credential.accessToken !== stored.accessToken) {
-          try {
-            if (!await store.saveRotatedRevocation(owner, service, id, revision, encrypt(family, credential, owner, key))) {
-              throw new GoogleWorkspaceOAuthError();
-            }
-          } catch (error: unknown) {
-            await provider.oauth.discardRotated?.(credential);
-            throw error;
+      const family = workspaceOAuthFamily(service);
+      const key = `grant:${id}`;
+      const stored = WorkspaceCredentialsSchema.parse(decrypt(family, row.encrypted, owner, key));
+      if ((service === "github" || service === "dropbox") && (!("subject" in stored) || stored.subject !== row.subject)) throw new GoogleWorkspaceOAuthError();
+      const credential = provider.oauth.prepareRevocation ? await provider.oauth.prepareRevocation(stored, signal) : stored;
+      if (credential && credential.accessToken !== stored.accessToken) {
+        try {
+          if (!await store.saveRotatedRevocation(owner, service, id, revision, encrypt(family, credential, owner, key))) {
+            throw new GoogleWorkspaceOAuthError();
           }
+        } catch (error: unknown) {
+          await provider.oauth.discardRotated?.(credential);
+          throw error;
         }
-        if (credential) await provider.oauth.revoke(credential, signal);
       }
+      if (credential) await provider.oauth.revoke?.(credential, signal);
       return store.remove(owner, service, id, revision);
     },
   };
