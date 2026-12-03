@@ -7,7 +7,8 @@ import {
   upsertOnboardingFirstRun,
   type PlatformDB,
 } from './db.js';
-import { loadJourney, type JourneyReadinessAnnotation } from './journey.js';
+import { type JourneyReadinessAnnotation } from './journey.js';
+import { createJourneyLoader } from './journey-loader.js';
 import { getGuardianState, recordGuardianMilestone } from './database/onboarding-guardian.js';
 import { AccountOwnerIdSchema } from './account-deletion/owner-id.js';
 import { getActivePrebillingIntent } from './prebilling-provisioning-store.js';
@@ -184,20 +185,12 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
     }
   }
 
-  async function buildJourney(clerkUserId: string, runtimeSlot?: string) {
-    const readiness = options.resolveReadiness ? await options.resolveReadiness(clerkUserId) : undefined;
-    return loadJourney(clerkUserId, {
-      db: options.db,
-      now,
-      settlingWindowMs: options.settlingWindowMs,
-      maxProvisionAttempts: options.maxProvisionAttempts,
-      appOrigin: options.appOrigin,
-      env: options.env,
-      runtimeSlot,
-      readiness,
-      ...(options.resolveFreePlanEligibility ? { resolveFreePlanEligibility: options.resolveFreePlanEligibility } : {}),
-    });
-  }
+  // Shared with the internal Guardian API so both derive the same phase.
+  const buildJourney = createJourneyLoader({
+    db: options.db, now, settlingWindowMs: options.settlingWindowMs, maxProvisionAttempts: options.maxProvisionAttempts,
+    appOrigin: options.appOrigin, env: options.env, resolveReadiness: options.resolveReadiness,
+    resolveFreePlanEligibility: options.resolveFreePlanEligibility,
+  });
 
   app.get('/api/journey', async (c) => {
     applyNoStore(c);

@@ -16,8 +16,8 @@ import {
   setGuardianMuted,
 } from '../database/onboarding-guardian.js';
 import { AccountDeletionAdmissionError } from '../account-deletion/admission.js';
-import { loadJourney, type JourneyState } from '../journey.js';
-import { buildCustomerVpsProxyUrl } from '../profile-routing.js';
+import type { JourneyLoader } from '../journey-loader.js';
+import type { SubstrateRegistry } from '../substrates/registry.js';
 import { timingSafeTokenEquals } from '../platform-token.js';
 import {
   GuardianEmptyQuerySchema,
@@ -28,7 +28,7 @@ import {
   IncidentSummarySchema,
   type GuardianMessageStatus,
 } from './schemas.js';
-import { deliverGuardianMessageToVps, GUARDIAN_VPS_MESSAGE_PATH } from './vps-delivery.js';
+import { deliverGuardianMessageToVps, resolveGuardianRuntimeRoute } from './vps-delivery.js';
 
 const INCIDENT_BODY_LIMIT = 4 * 1024;
 const MUTE_BODY_LIMIT = 1024;
@@ -49,9 +49,10 @@ export interface GuardianInternalRoutesOptions {
   verifyInternalToken?: (handle: string, token: string | undefined) => boolean;
   /** Owner of a handle, so a gateway can only report for its own owner. VPS routes answer 503 when absent. */
   resolveHandleOwner?: (handle: string) => Promise<string | null>;
-  journey: { appOrigin: string; maxProvisionAttempts: number; settlingWindowMs?: number; env?: NodeJS.ProcessEnv };
-  /** Defaults to loadJourney with the options above. */
-  loadJourneyState?: (clerkUserId: string) => Promise<JourneyState>;
+  /** The same journey reader `/api/journey` uses (createJourneyLoader), so both derive one phase. */
+  loadJourneyState: JourneyLoader;
+  /** Reaches VPS and metal runtimes; the same registry the session proxy uses. */
+  substrates: Pick<SubstrateRegistry, 'resolveUpstream'>;
   fetchImpl?: typeof fetch;
   vpsDispatcher?: Dispatcher;
   now?: () => Date;
@@ -109,10 +110,7 @@ export function createGuardianInternalRoutes(options: GuardianInternalRoutesOpti
   const now = options.now ?? (() => new Date());
   const serviceToken = options.serviceToken && options.serviceToken.length >= MIN_SERVICE_TOKEN_LENGTH
     ? options.serviceToken : undefined;
-  const loadJourneyState = options.loadJourneyState ?? ((clerkUserId: string) => loadJourney(clerkUserId, {
-    db, now, appOrigin: options.journey.appOrigin, env: options.journey.env,
-    maxProvisionAttempts: options.journey.maxProvisionAttempts, settlingWindowMs: options.journey.settlingWindowMs,
-  }));
+  const loadJourneyState = options.loadJourneyState;
 
   app.use('/internal/guardian/*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
@@ -286,26 +284,29 @@ export function createGuardianInternalRoutes(options: GuardianInternalRoutesOpti
   });
 
   /**
-   * Reserves first, then delivers. A reservation stays counted when the VPS
-   * refuses or cannot be reached, so a flaky VPS cannot raise the daily limit.
+   * Routes first, then reserves, then delivers. An owner whose runtime cannot
+   * be reached or is asleep is answered without spending a daily slot. Once
+   * reserved, a refusal or failed delivery still counts, so a flaky runtime
+   * cannot raise the daily limit.
    */
   async function sendGuardianMessage(input: z.infer<typeof GuardianMessageRequestSchema>): Promise<GuardianMessageStatus> {
     const machine = await getActiveUserMachineByClerkId(db, input.clerkUserId);
-    const running = machine?.status === 'running' ? machine : undefined;
+    const route = resolveGuardianRuntimeRoute(machine, options.substrates);
+    if (route.kind === 'asleep') return 'vps_asleep';
+    if (route.kind === 'unreachable') return 'vps_unreachable';
     const reserved = await reserveGuardianMessage(db, {
-      clerkUserId: input.clerkUserId, incidentId: input.incidentId, surface: running ? 'vps' : 'pre_vps',
+      clerkUserId: input.clerkUserId, incidentId: input.incidentId, surface: route.kind === 'upstream' ? 'vps' : 'pre_vps',
       text: input.text, now: now(),
     });
     if (!reserved.ok) return reserved.reason;
-    if (!running) return 'stored';
-    const url = buildCustomerVpsProxyUrl(running, GUARDIAN_VPS_MESSAGE_PATH);
-    if (!url) return 'vps_unreachable';
+    if (route.kind === 'none' || !machine) return 'stored';
     const result = await deliverGuardianMessageToVps({
-      handle: running.handle, url, platformSecret: options.platformSecret,
+      handle: machine.handle, upstream: route.upstream, platformSecret: options.platformSecret,
       message: { id: reserved.id, incidentId: input.incidentId, text: input.text },
       fetchImpl: options.fetchImpl, dispatcher: options.vpsDispatcher,
     });
     if (result === 'refused') return 'vps_refused';
+    if (result === 'asleep') return 'vps_asleep';
     if (result === 'unreachable') return 'vps_unreachable';
     await markGuardianMessageDelivered(db, reserved.id, now());
     return 'delivered';
