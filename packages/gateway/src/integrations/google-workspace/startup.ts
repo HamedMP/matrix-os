@@ -12,6 +12,8 @@ import { createGoogleSlidesAction, GOOGLE_SLIDES_SCOPE } from "./slides.js";
 import type { WorkspaceOAuthService } from "./types.js";
 import { createLinearOAuth } from "../linear/oauth.js";
 import { createLinearAction } from "../linear/transport.js";
+import { createSlackConnectOAuth } from "../slack-connect-apps/oauth.js";
+import { createSlackConnectAction } from "../slack-connect-apps/transport.js";
 
 interface ProviderConfig { clientId: string; clientSecret: string; redirectUri: string; encryptionKey: string }
 
@@ -23,21 +25,22 @@ interface GoogleProviderConfig {
 }
 
 export async function createConfiguredGoogleWorkspace(options: {
-  db: PlatformDb; googleDrive?: GoogleProviderConfig; linear?: ProviderConfig;
+  db: PlatformDb; googleDrive?: GoogleProviderConfig; linear?: ProviderConfig; slack?: ProviderConfig;
   nativeMobileTarget?: NativeMobileTarget; maintenance?: boolean;
   isEnabled(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   isLegacyRetired?(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   admit<T>(owner: string, work: () => Promise<T>): Promise<T>;
 }) {
-  const { db, googleDrive, linear, isEnabled, isLegacyRetired, admit } = options;
+  const { db, googleDrive, linear, slack, isEnabled, isLegacyRetired, admit } = options;
   const store = db.googleWorkspaceStore;
-  const first = googleDrive ?? linear;
+  const first = googleDrive ?? linear ?? slack;
   if (!store || !first) throw new Error("Workspace integration storage unavailable");
   const browserOrigin = new URL(first.redirectUri).origin;
-  if (linear && new URL(linear.redirectUri).origin !== browserOrigin) throw new Error("Integration origin mismatch");
+  if ([linear, slack].some(config => config && new URL(config.redirectUri).origin !== browserOrigin)) throw new Error("Integration origin mismatch");
   const runtime = createGoogleWorkspaceRuntime({ store,
     encryptionKey: googleDrive && parseCustomMcpEncryptionKey(googleDrive.encryptionKey),
     linearEncryptionKey: linear && parseCustomMcpEncryptionKey(linear.encryptionKey),
+    slackEncryptionKey: slack && parseCustomMcpEncryptionKey(slack.encryptionKey),
     browserOrigin, nativeMobileTarget: options.nativeMobileTarget, isEnabled, isLegacyRetired, admit,
     providers: {
       google_drive: googleDrive?.clientId && googleDrive.clientSecret ? {
@@ -70,6 +73,7 @@ export async function createConfiguredGoogleWorkspace(options: {
         action: createGoogleSlidesAction(),
       } : undefined,
       ...(linear ? { linear: { oauth: createLinearOAuth(linear), action: createLinearAction() } } : {}),
+      ...(slack ? { slack: { oauth: createSlackConnectOAuth(slack), action: createSlackConnectAction() } } : {}),
     },
   });
   await store.migrate();

@@ -3,6 +3,7 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod/v4";
 import type { IntegrationBroadcast } from "../routes.js";
+import { WORKSPACE_OAUTH_FAMILIES } from "./types.js";
 import { WorkspaceState, type GoogleWorkspaceRuntime } from "./runtime.js";
 
 const code = z.string().min(1).max(4096).regex(/^[^\s\x00-\x1f\x7f]+$/);
@@ -22,7 +23,7 @@ export function createGoogleWorkspaceOAuthRoutes(options: {
   broadcast?: IntegrationBroadcast;
 }): Hono {
   const app = new Hono();
-  for (const family of ["google-workspace", "linear"] as const) {
+  for (const family of WORKSPACE_OAUTH_FAMILIES) {
     app.get(`/${family}/oauth/authorize`, async c => {
       prepareResponse(c);
       const owner = await options.resolveUserId(c);
