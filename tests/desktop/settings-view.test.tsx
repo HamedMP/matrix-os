@@ -4,6 +4,7 @@ import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsView from "../../desktop/src/renderer/src/features/settings/SettingsView";
+import { createApiClient } from "../../desktop/src/renderer/src/lib/api";
 import { useConnection } from "../../desktop/src/renderer/src/stores/connection";
 import { useUi } from "../../desktop/src/renderer/src/stores/ui";
 import { useProjectLifecycle } from "../../desktop/src/renderer/src/stores/project-lifecycle";
@@ -102,6 +103,7 @@ describe("SettingsView", () => {
 
   it("lists and revokes app permissions of the selected computer, and loads again after a switch", async () => {
     const computer = (name: string) => ({
+      forSession() { return this; },
       get: vi.fn(async () => ({ ok: true, result: { apps: [{ app: "tools/term", name, scopes: ["terminal.control"] }] } })),
       delete: vi.fn(async () => ({ ok: true, result: null })),
     });
@@ -123,6 +125,22 @@ describe("SettingsView", () => {
     const granted = vi.mocked(window.operator.on).mock.calls.filter(([channel]) => channel === "app:permission-granted").at(-1);
     act(() => granted![1]({}));
     expect(await screen.findByRole("button", { name: "Revoke Control your terminals for Work Terminal" })).not.toBeNull();
+  });
+
+  it("sends each permission request for the computer its list came from", async () => {
+    const sent: { method: string; url: string; session: string | null }[] = [];
+    const api = createApiClient({ baseUrl: "https://x.test", getRuntimeSlot: () => useConnection.getState().runtimeSlot, fetchFn: async (url, init) => {
+      const session = new Headers(init?.headers).get("X-Matrix-Session");
+      sent.push({ method: init!.method!, url: String(url), session });
+      return Response.json({ ok: true, result: { apps: [{ app: "term", name: "My Terminal", scopes: ["terminal.control"] }] } });
+    } });
+    useConnection.setState({ api, authGeneration: 4, runtimeSlot: "work" });
+    render(<SettingsView section="app-permissions" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke Control your terminals for My Terminal" }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    // The main process cancels a request whose session is no longer the current one.
+    expect(sent.map(({ method, session }) => [method, session])).toEqual([["GET", '[4,"work"]'], ["DELETE", '[4,"work"]']]);
+    expect(sent.every(({ url }) => url.includes("work"))).toBe(true);
   });
 
   it("keeps the selected navigation highlight in sync with the visible section", () => {
