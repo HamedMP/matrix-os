@@ -40,7 +40,7 @@ describe('host prerequisites on Ubuntu 24.04 and 26.04', () => {
   // A Postgres 17+ pg_restore sends transaction_timeout, which the postgres:16
   // server rejects, so every restore would fail with the 26.04 default client.
   it('selects the matching Postgres 16 client on 26.04 and nothing else from that archive', () => {
-    const result = run('select_postgres_client', '26.04');
+    const result = run('select_postgres_client', '26.04', process.env.PATH, ['write_apt_file']);
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe('postgresql-client-16\n');
     const list = readFileSync(join(root, 'etc/apt/sources.list.d/matrix-postgresql.sources'), 'utf8');
@@ -52,6 +52,26 @@ describe('host prerequisites on Ubuntu 24.04 and 26.04', () => {
       'Package: *', 'Pin: release o=apt.postgresql.org', 'Pin-Priority: -1', '',
       'Package: postgresql-client-16', 'Pin: release o=apt.postgresql.org', 'Pin-Priority: 500', '',
     ].join('\n'));
+  });
+
+  // apt reads these files on every run, so an interrupted write must never
+  // leave a truncated source, pin or key behind.
+  it('replaces the archive files whole or not at all', () => {
+    const apt = join(root, 'etc/apt');
+    const files = ['sources.list.d/matrix-postgresql.sources', 'preferences.d/matrix-postgresql', 'keyrings/matrix-postgresql.asc'];
+    for (const file of files) {
+      mkdirSync(join(apt, file, '..'), { recursive: true });
+      writeFileSync(join(apt, file), 'previous\n');
+    }
+    const bin = join(root, 'failing-bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'mv'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const result = run('select_postgres_client', '26.04', `${bin}:${process.env.PATH}`, ['write_apt_file']);
+    expect(result.status).not.toBe(0);
+    for (const file of files) {
+      expect(readFileSync(join(apt, file), 'utf8')).toBe('previous\n');
+      expect(readdirSync(join(apt, file, '..')).filter((name) => name.startsWith('.'))).toEqual([]);
+    }
   });
 
   it('ships the PostgreSQL archive key with its published fingerprint', () => {

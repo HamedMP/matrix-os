@@ -210,6 +210,19 @@ host_os_version() {
   (ID='' VERSION_ID=''; . "${root%/}/etc/os-release"; [ "$ID" != ubuntu ] || printf '%s\n' "$VERSION_ID")
 }
 
+# write_apt_file <destination>: stdin becomes the file in one rename, so apt
+# never reads a partial source, pin or key. The dot-prefixed temporary name
+# has no extension apt loads.
+write_apt_file() {
+  local destination="$1" incoming
+  [ ! -L "$destination" ] || return 1
+  incoming="$(mktemp "${destination%/*}/.matrix-postgresql.XXXXXX")" || return 1
+  if ! cat >"$incoming" || ! chmod 0644 "$incoming" || ! mv -Tf -- "$incoming" "$destination"; then
+    rm -f -- "$incoming"
+    return 1
+  fi
+}
+
 # Print the client package that matches the postgres:16 server. Ubuntu 26.04
 # only carries version 18, whose pg_restore fails against that server.
 select_postgres_client() {
@@ -219,8 +232,8 @@ select_postgres_client() {
   fi
   local apt_dir="${root%/}/etc/apt"
   install -d -o root -g root -m 0755 "$apt_dir" "$apt_dir/keyrings" "$apt_dir/sources.list.d" "$apt_dir/preferences.d" || return 1
-  install -o root -g root -m 0644 "$matrix_dir/bin/matrix-postgresql-apt-key.asc" "$apt_dir/keyrings/matrix-postgresql.asc" || return 1
-  cat >"$apt_dir/sources.list.d/matrix-postgresql.sources" <<'EOF' || return 1
+  write_apt_file "$apt_dir/keyrings/matrix-postgresql.asc" <"$matrix_dir/bin/matrix-postgresql-apt-key.asc" || return 1
+  write_apt_file "$apt_dir/sources.list.d/matrix-postgresql.sources" <<'EOF' || return 1
 Types: deb
 URIs: https://apt.postgresql.org/pub/repos/apt
 Suites: resolute-pgdg
@@ -228,7 +241,7 @@ Components: main
 Architectures: amd64
 Signed-By: /etc/apt/keyrings/matrix-postgresql.asc
 EOF
-  cat >"$apt_dir/preferences.d/matrix-postgresql" <<'EOF' || return 1
+  write_apt_file "$apt_dir/preferences.d/matrix-postgresql" <<'EOF' || return 1
 Package: *
 Pin: release o=apt.postgresql.org
 Pin-Priority: -1
