@@ -247,7 +247,11 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
       const consentUrl = new URL(url);
       if (consentUrl.protocol !== "https:") throw new Error("Invalid consent URL");
       const workspace = isGoogleWorkspaceAuthorizeUrl(url, serviceId, MATRIX_APP_ORIGIN);
-      if (consentUrl.pathname === GOOGLE_WORKSPACE_AUTHORIZE_PATH && !workspace) throw new Error("Invalid Workspace consent URL");
+      if (consentUrl.pathname === GOOGLE_WORKSPACE_AUTHORIZE_PATH && !workspace) {
+        popup.close();
+        settleConnect("Could not open sign-in. Allow popups and try again.");
+        return;
+      }
       if (!popup) throw new Error("Consent window blocked");
       popup.opener = null;
       popup.location.href = consentUrl.href;
