@@ -264,7 +264,7 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
           }
           const workspace = services.rows.filter(row => isWorkspaceProviderAccount(row.pipedream_account_id));
           for (const row of workspace) {
-            if (!options.googleWorkspace || (!isGoogleWorkspaceService(row.service) && row.service !== 'linear' && row.service !== 'slack' && row.service !== 'github')
+            if (!options.googleWorkspace || (!isGoogleWorkspaceService(row.service) && row.service !== 'linear' && row.service !== 'slack' && row.service !== 'github' && row.service !== 'discord')
               || !await options.googleWorkspace.revoke(user.id, row.service, row.id)) throw new Error('Workspace cleanup unavailable');
           }
           if ((services.rows.length !== native.length + workspace.length || user.pipedream_external_id) && !options.pipedream) {

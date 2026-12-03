@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { GITHUB_CONNECT_AUTHORIZE_PATH, LINEAR_AUTHORIZE_PATH, SLACK_CONNECT_AUTHORIZE_PATH, nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
+import { DISCORD_CONNECT_AUTHORIZE_PATH, GITHUB_CONNECT_AUTHORIZE_PATH, LINEAR_AUTHORIZE_PATH, SLACK_CONNECT_AUTHORIZE_PATH, nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import type { ConnectedServicesTable } from "../../platform-db.js";
 import { decryptCustomMcpCredential, encryptCustomMcpCredential } from "../custom-mcp/crypto.js";
@@ -30,7 +30,8 @@ export interface GoogleWorkspaceProvider {
 }
 
 export function createGoogleWorkspaceRuntime(options: {
-  store: GoogleWorkspaceStore; encryptionKey?: Buffer; linearEncryptionKey?: Buffer; slackEncryptionKey?: Buffer; githubEncryptionKey?: Buffer; browserOrigin: string;
+  store: GoogleWorkspaceStore; encryptionKey?: Buffer; linearEncryptionKey?: Buffer; slackEncryptionKey?: Buffer;
+  discordEncryptionKey?: Buffer; githubEncryptionKey?: Buffer; browserOrigin: string;
   providers: Partial<Record<WorkspaceOAuthService, GoogleWorkspaceProvider>>;
   isEnabled(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   isLegacyRetired?(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
@@ -40,7 +41,7 @@ export function createGoogleWorkspaceRuntime(options: {
   const { store, providers, encryptionKey, isEnabled, admit, now = Date.now } = options;
   const origin = new URL(options.browserOrigin);
   const keys = { "google-workspace": encryptionKey, linear: options.linearEncryptionKey, slack: options.slackEncryptionKey,
-    github: options.githubEncryptionKey };
+    discord: options.discordEncryptionKey, github: options.githubEncryptionKey };
   const configuredKeys = Object.values(keys).filter((key): key is Buffer => !!key);
   if (configuredKeys.some((key, index) => key.length !== 32 || configuredKeys.slice(0, index).some(other => key.equals(other)))
     || WORKSPACE_OAUTH_SERVICES.some(service => providers[service] && !keys[workspaceOAuthFamily(service)])
@@ -82,12 +83,12 @@ export function createGoogleWorkspaceRuntime(options: {
     const key = `grant:${id}`;
     const family = workspaceOAuthFamily(service);
     const credential = WorkspaceCredentialsSchema.parse(decrypt(family, row.encrypted, owner, key));
-    if ((service === "slack" || service === "github") && (!("subject" in credential) || credential.subject !== row.subject)) {
+    if ((service === "slack" || service === "discord" || service === "github") && (!("subject" in credential) || credential.subject !== row.subject)) {
       throw new GoogleWorkspaceOAuthError("consent_required");
     }
     if (!refresh && (!("expiresAt" in credential) || credential.expiresAt > now() + 30_000)) return { credential, revision: row.revision, provider };
     signal?.throwIfAborted();
-    const rotating = service === "linear" || (service === "github" && "refreshToken" in credential);
+    const rotating = service === "linear" || service === "discord" || (service === "github" && "refreshToken" in credential);
     const revision = rotating ? await store.beginRefresh(owner, service, id, row.revision) : row.revision;
     if (!revision) throw new GoogleWorkspaceOAuthError("unavailable");
     let saved = false;
@@ -139,8 +140,8 @@ export function createGoogleWorkspaceRuntime(options: {
       const payload = statePayload.parse({ service, verifier, label: accountLabel, redirectUri });
       await store.saveConsent({ owner, hash: stateHash, encrypted: encrypt(family, payload, owner, `state:${stateHash}`),
         now: new Date(timestamp), expiresAt: new Date(timestamp + 600_000) });
-      const authorizePaths = { "google-workspace": GOOGLE_WORKSPACE_AUTHORIZE, linear: LINEAR_AUTHORIZE_PATH,
-        slack: SLACK_CONNECT_AUTHORIZE_PATH, github: GITHUB_CONNECT_AUTHORIZE_PATH };
+      const authorizePaths = { "google-workspace": GOOGLE_WORKSPACE_AUTHORIZE, linear: LINEAR_AUTHORIZE_PATH, slack: SLACK_CONNECT_AUTHORIZE_PATH,
+        discord: DISCORD_CONNECT_AUTHORIZE_PATH, github: GITHUB_CONNECT_AUTHORIZE_PATH };
       const url = new URL(authorizePaths[family], origin);
       url.searchParams.set("state", state);
       return url.href;

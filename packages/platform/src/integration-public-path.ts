@@ -1,4 +1,4 @@
-import { GITHUB_CONNECT_CALLBACK_PATH, GOOGLE_WORKSPACE_CALLBACK_PATH, LINEAR_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH, isMatrixOAuthAuthorizePath } from '@matrix-os/contracts';
+import { DISCORD_CONNECT_CALLBACK_PATH, GITHUB_CONNECT_CALLBACK_PATH, GOOGLE_WORKSPACE_CALLBACK_PATH, LINEAR_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH, isMatrixOAuthAuthorizePath } from '@matrix-os/contracts';
 
 /** Public only because authorization is an expiring, one-use stored consent state. */
 export function isGmailOAuthCallback(method: string, path: string): boolean {
@@ -6,7 +6,8 @@ export function isGmailOAuthCallback(method: string, path: string): boolean {
 }
 
 export function isMatrixOAuthCallback(method: string, path: string): boolean {
-  return method === 'GET' && (path === GOOGLE_WORKSPACE_CALLBACK_PATH || path === LINEAR_CALLBACK_PATH || path === SLACK_CONNECT_CALLBACK_PATH || path === GITHUB_CONNECT_CALLBACK_PATH);
+  return method === 'GET' && (path === GOOGLE_WORKSPACE_CALLBACK_PATH || path === LINEAR_CALLBACK_PATH || path === SLACK_CONNECT_CALLBACK_PATH
+    || path === DISCORD_CONNECT_CALLBACK_PATH || path === GITHUB_CONNECT_CALLBACK_PATH);
 }
 
 export function matrixOAuthSignInReturn(method: string, requestUrl: string): string | null {

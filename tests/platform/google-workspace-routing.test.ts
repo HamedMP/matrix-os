@@ -1,14 +1,14 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
-import { loadGitHubConnectConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
+import { loadDiscordConnectConfig, loadGitHubConnectConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
 import { createApp } from '../../packages/platform/src/main.js';
 import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { cleanupProxyRoutingTest, JWT_SECRET, setupProxyRoutingTest, stubOrchestrator } from './proxy-routing-test-utils.js';
 
 const headers = { host: 'app.matrix-os.com' };
 
-describe.each(['google-workspace', 'linear', 'slack', 'github'])('Matrix %s launcher routing', family => {
+describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github'])('Matrix %s launcher routing', family => {
   const launch = `/api/integrations/${family}/oauth/authorize`;
   const callback = `/api/integrations/${family}/oauth/callback`;
   const target = `${launch}?state=${'a'.repeat(43)}`;
@@ -77,6 +77,18 @@ it('loads only a separately configured Slack Connect Apps OAuth client', () => {
   expect(() => loadSlackConnectConfig({ ...direct, SLACK_CONNECT_OAUTH_CALLBACK_URL: direct.SLACK_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
 });
 
+it('requires dedicated Discord credentials with the exact browser callback', () => {
+  const discord = { DISCORD_CONNECT_OAUTH_CLIENT_ID: '123456789012345678',
+    DISCORD_CONNECT_OAUTH_CLIENT_SECRET: 'test-secret', DISCORD_CONNECT_BOT_TOKEN: 'test-bot',
+    DISCORD_CONNECT_CREDENTIAL_ENCRYPTION_KEY: 'c'.repeat(43),
+    DISCORD_CONNECT_OAUTH_CALLBACK_URL: 'https://app.matrix-os.com/api/integrations/discord/oauth/callback' };
+  expect(loadDiscordConnectConfig({})).toBeUndefined();
+  expect(loadDiscordConnectConfig(discord)).toMatchObject({ clientId: discord.DISCORD_CONNECT_OAUTH_CLIENT_ID,
+    botToken: discord.DISCORD_CONNECT_BOT_TOKEN });
+  expect(() => loadDiscordConnectConfig({ ...discord, DISCORD_CONNECT_BOT_TOKEN: undefined })).toThrow();
+  expect(() => loadDiscordConnectConfig({ ...discord, DISCORD_CONNECT_BOT_TOKEN: discord.DISCORD_CONNECT_OAUTH_CLIENT_SECRET })).toThrow();
+  expect(() => loadDiscordConnectConfig({ ...discord, DISCORD_CONNECT_OAUTH_CALLBACK_URL: 'https://wrong.test/api/integrations/discord/oauth/callback' })).toThrow();
+});
 
 it('loads only a separately configured GitHub Connect Apps OAuth client', () => {
   const mcp = { MCP_OAUTH_GITHUB_CLIENT_ID: 'Ov23existing', MCP_OAUTH_GITHUB_CLIENT_SECRET: 'mcp-secret',
