@@ -25,7 +25,7 @@ export const INTEGRATION_LOGOS: Readonly<Record<string, string>> = {
   "microsoft_onedrive": "https://pipedream.com/s.v0/app_mjEhWP/logo/96",
   "microsoft_outlook": "https://pipedream.com/s.v0/app_XbPhEP/logo/96",
   "microsoft_teams": "https://pipedream.com/s.v0/app_1M0hlk/logo/96",
-  "stripe": "https://pipedream.com/s.v0/app_OD5hrX/logo/96",
+  "stripe": "https://stripe.com/favicon.ico",
   "todoist": "https://www.todoist.com/static/favicon-32x32.png",
   "zoom": "https://pipedream.com/s.v0/app_m5ghAd/logo/96",
 };
