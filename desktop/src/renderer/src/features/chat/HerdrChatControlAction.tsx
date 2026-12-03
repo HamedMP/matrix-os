@@ -54,9 +54,9 @@ export function HerdrChatControlAction({ control, children }: {
   const scope = control?.scope;
   const generation = control?.authGeneration;
   const slot = control?.runtimeSlot;
-  const request = useMemo(() => api && generation !== undefined && slot
-    ? herdrSessionsRequest(api.forSession({ authGeneration: generation, runtimeSlot: slot })) : null, [api, generation, slot]);
   const readOnly = control?.readOnly;
+  const request = useMemo(() => api && generation !== undefined && slot && !readOnly
+    ? herdrSessionsRequest(api.forSession({ authGeneration: generation, runtimeSlot: slot })) : null, [api, generation, slot, readOnly]);
   const discovery = control?.terminalDiscovery;
   const discoveryAddress = !readOnly && !control?.requestedTarget
     ? requestedTerminalChoice(control?.draftText ?? "", discovery) : undefined;

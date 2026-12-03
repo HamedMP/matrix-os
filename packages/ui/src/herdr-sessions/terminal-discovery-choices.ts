@@ -93,7 +93,7 @@ export function terminalDiscoveryChoices(
   detail: CanonicalChatDetailResponse | null | undefined,
   surface: TerminalDiscoverySurface,
 ): TerminalDiscoveryPage | undefined {
-  if (!detail) return;
+  if (!detail?.record) return;
   const { chat, activeRun, latestSuccessfulCompletion } = detail.record;
   if (activeRun || detail.queuedTurns?.length || chat.ownerScope.type !== "personal" || chat.lifecycle !== "active"
     || (chat.collaboration && chat.collaboration.mode !== "private")) return;
