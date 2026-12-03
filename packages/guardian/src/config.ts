@@ -1,0 +1,69 @@
+import { z } from "zod/v4";
+
+// Central Guardian configuration from the environment. Fails closed: a
+// missing or invalid variable stops startup. Errors name the offending
+// variables only, never their values.
+
+export interface GuardianConfig {
+  platformInternalUrl: string;
+  serviceToken: string;
+  databaseUrl: string;
+  anthropicApiKey: string;
+  slackBotToken: string;
+  slackChannelId: string;
+  posthogWebhookSecret: string;
+  pubsubAudience: string;
+  dailyBudgetUsd: number;
+  autosendPreVps: boolean;
+  autosendVps: boolean;
+  port: number;
+}
+
+export class GuardianConfigError extends Error {
+  constructor(readonly keys: string[]) {
+    super(`invalid guardian configuration: ${keys.join(", ")}`);
+    this.name = "GuardianConfigError";
+  }
+}
+
+const secret = z.string().min(1).max(4096);
+const httpUrl = z.url({ protocol: /^https?$/ }).max(2048);
+const flag = z.enum(["0", "1"]).default("0").transform(value => value === "1");
+
+const Env = z.object({
+  PLATFORM_INTERNAL_URL: httpUrl,
+  GUARDIAN_SERVICE_TOKEN: z.string().min(32).max(512),
+  GUARDIAN_DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//).max(4096),
+  ANTHROPIC_API_KEY: secret,
+  SLACK_BOT_TOKEN: secret,
+  SLACK_CHANNEL_ID: z.string().regex(/^[A-Z0-9]{1,64}$/),
+  POSTHOG_WEBHOOK_SECRET: secret,
+  PUBSUB_AUDIENCE: z.string().min(1).max(2048),
+  GUARDIAN_DAILY_BUDGET_USD: z.coerce.number().min(0).max(10_000).default(20),
+  GUARDIAN_AUTOSEND_PRE_VPS: flag,
+  GUARDIAN_AUTOSEND_VPS: flag,
+  PORT: z.coerce.number().int().min(1).max(65_535).default(8790),
+});
+
+export function loadGuardianConfig(env: Record<string, string | undefined>): GuardianConfig {
+  const parsed = Env.safeParse(env);
+  if (!parsed.success) {
+    const keys = [...new Set(parsed.error.issues.map(issue => String(issue.path[0] ?? "environment")))];
+    throw new GuardianConfigError(keys);
+  }
+  const value = parsed.data;
+  return {
+    platformInternalUrl: value.PLATFORM_INTERNAL_URL,
+    serviceToken: value.GUARDIAN_SERVICE_TOKEN,
+    databaseUrl: value.GUARDIAN_DATABASE_URL,
+    anthropicApiKey: value.ANTHROPIC_API_KEY,
+    slackBotToken: value.SLACK_BOT_TOKEN,
+    slackChannelId: value.SLACK_CHANNEL_ID,
+    posthogWebhookSecret: value.POSTHOG_WEBHOOK_SECRET,
+    pubsubAudience: value.PUBSUB_AUDIENCE,
+    dailyBudgetUsd: value.GUARDIAN_DAILY_BUDGET_USD,
+    autosendPreVps: value.GUARDIAN_AUTOSEND_PRE_VPS,
+    autosendVps: value.GUARDIAN_AUTOSEND_VPS,
+    port: value.PORT,
+  };
+}
