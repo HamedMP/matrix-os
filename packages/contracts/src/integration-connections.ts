@@ -15,6 +15,7 @@ export const INTEGRATION_VENDOR_LOGOS: Readonly<Record<string, string>> = {
   todoist: "https://www.todoist.com/static/favicon-32x32.png",
   hubspot: "https://www.hubspot.com/hubfs/HubSpot_Logos/HubSpot-Inversed-Favicon.png",
   stripe: "https://stripe.com/favicon.ico",
+  xero_accounting_api: "https://www.xero.com/content/dam/xero/pilot-images/admin/icons/favicon/apple-touch-icon.png",
   airtable: "https://static.airtable.com/images/favicon/favicon-32x32.png",
   asana: "https://asana.com/favicon.ico",
   box: "https://developer.box.com/mintlify-assets/_mintlify/favicons/box/ZCmC4_xrCUAVE-ZZ/_generated/favicon/apple-touch-icon.png",
@@ -113,6 +114,8 @@ export const HUBSPOT_CONNECT_AUTHORIZE_PATH = "/api/integrations/hubspot/oauth/a
 export const HUBSPOT_CONNECT_CALLBACK_PATH = "/api/integrations/hubspot/oauth/callback";
 export const STRIPE_CONNECT_AUTHORIZE_PATH = "/api/integrations/stripe/oauth/authorize";
 export const STRIPE_CONNECT_CALLBACK_PATH = "/api/integrations/stripe/oauth/callback";
+export const XERO_CONNECT_AUTHORIZE_PATH = "/api/integrations/xero/oauth/authorize";
+export const XERO_CONNECT_CALLBACK_PATH = "/api/integrations/xero/oauth/callback";
 export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets", "google_slides", "google_contacts"] as const;
 export type GoogleWorkspaceService = (typeof GOOGLE_WORKSPACE_SERVICES)[number];
 
@@ -135,6 +138,7 @@ export const WORKSPACE_ACCOUNT_PREFIXES = {
   todoist: "matrix_todoist_",
   hubspot: "matrix_hubspot_",
   stripe: "matrix_stripe_",
+  xero: "matrix_xero_",
 } as const;
 const workspacePrefixes = Object.values(WORKSPACE_ACCOUNT_PREFIXES);
 export function isWorkspaceAccountId(id: string): boolean {
@@ -145,7 +149,7 @@ export function isGoogleWorkspaceService(service: string): service is GoogleWork
   return GOOGLE_WORKSPACE_SERVICES.some(id => id === service);
 }
 
-export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom", "airtable", "clickup", "todoist", "hubspot", "stripe"] as const;
+export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom", "airtable", "clickup", "todoist", "hubspot", "stripe", "xero_accounting_api"] as const;
 export type WorkspaceOAuthService = (typeof WORKSPACE_OAUTH_SERVICES)[number];
 
 export function isWorkspaceOAuthService(service: string): service is WorkspaceOAuthService {
@@ -171,6 +175,7 @@ const directAuthorizationPaths = {
   todoist: TODOIST_CONNECT_AUTHORIZE_PATH,
   hubspot: HUBSPOT_CONNECT_AUTHORIZE_PATH,
   stripe: STRIPE_CONNECT_AUTHORIZE_PATH,
+  xero_accounting_api: XERO_CONNECT_AUTHORIZE_PATH,
 } as const;
 
 export function matrixOAuthAuthorizePath(service: string): string | null {
