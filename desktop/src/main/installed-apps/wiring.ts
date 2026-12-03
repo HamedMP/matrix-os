@@ -115,7 +115,9 @@ export function installInstalledApps(options: InstalledAppsWiringOptions) {
 
   const started = (async () => {
     await mac?.start().catch((error: unknown) => logFailure("app shims unavailable", error));
-    options.deepLinks.ready((installId) => { void launch(installId); });
+    options.deepLinks.ready((installId) => {
+      void launch(installId).catch((error: unknown) => logFailure("could not open an app link", error));
+    });
     await reopenEach(await reopen.take(), (installId) => launch(installId, { background: true }));
   })();
 

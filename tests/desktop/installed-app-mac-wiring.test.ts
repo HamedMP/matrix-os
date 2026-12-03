@@ -90,6 +90,13 @@ describe("macOS installed-app wiring", () => {
     opened();
   });
 
+  it("falls back to a plain window when the install records cannot be read", async () => {
+    const mac = await started();
+    mocks.launchablePath.mockRejectedValueOnce(new Error("unreadable installed-apps.json"));
+    expect(await mac.launch(ID)).toBe(false);
+    expect(mocks.runTool).not.toHaveBeenCalled();
+  });
+
   it("does not open a shim whose verification finishes after Matrix starts quitting", async () => {
     const mac = await started();
     let verified!: (path: string) => void;

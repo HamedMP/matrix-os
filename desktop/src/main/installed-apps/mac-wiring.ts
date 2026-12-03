@@ -112,12 +112,12 @@ export function createMacInstalledApps(options: MacInstalledAppsOptions) {
 
   async function launchShim(installId: string, launchOptions: { background?: boolean }): Promise<boolean> {
     if (stopped || !shims?.running() || !installer) return false;
-    // Verify the bundle before macOS launches it; a stale install is forgotten here.
-    const bundlePath = await installer.launchablePath(installId);
-    // Matrix may have started quitting during verification: a shim opened now
-    // would find no server and start Matrix again.
-    if (!bundlePath || stopped || !shims?.running()) return false;
     try {
+      // Verify the bundle before macOS launches it; a stale install is forgotten here.
+      const bundlePath = await installer.launchablePath(installId);
+      // Matrix may have started quitting during verification: a shim opened now
+      // would find no server and start Matrix again.
+      if (!bundlePath || stopped || !shims?.running()) return false;
       await runTool("/usr/bin/open", [...(launchOptions.background ? ["-g"] : []), bundlePath], { signal: AbortSignal.timeout(10_000) });
       return true;
     } catch (error: unknown) {
