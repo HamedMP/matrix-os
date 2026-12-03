@@ -1,3 +1,5 @@
+import { errorCodeOf, errorNameOf, logEvent } from './structured-log.js';
+
 export type CustomerVpsFailureCode =
   | 'quota_exceeded'
   | 'snapshot_quota_exceeded'
@@ -90,10 +92,30 @@ export function genericProviderError(err: unknown): CustomerVpsError {
   return new CustomerVpsError(500, 'provider_unavailable', 'Provisioning provider unavailable');
 }
 
-export function logCustomerVpsError(context: string, err: unknown): void {
+export interface CustomerVpsLogOwner {
+  clerkUserId?: string;
+  handle?: string;
+  machineId?: string;
+}
+
+/**
+ * Logs a customer VPS failure twice: a structured ERROR line attributed to the
+ * owner (name, enumerated code and bounded reason only), and the raw provider
+ * text as a plain unattributed line that the Guardian sink never forwards.
+ */
+export function logCustomerVpsError(context: string, err: unknown, owner: CustomerVpsLogOwner = {}): void {
   const message = err instanceof Error ? err.message : String(err);
   const internalReason = err instanceof PreviewSnapshotUnavailableError
     ? ` internalReason=${err.internalReason}`
     : '';
+  logEvent('ERROR', 'customer_vps.error', {
+    context,
+    clerkUserId: owner.clerkUserId,
+    handle: owner.handle,
+    machineId: owner.machineId,
+    errorName: errorNameOf(err),
+    errorCode: errorCodeOf(err),
+    internalReason: err instanceof PreviewSnapshotUnavailableError ? err.internalReason : undefined,
+  });
   console.error(`[customer-vps] ${context}: ${message}${internalReason}`);
 }

@@ -381,7 +381,7 @@ export async function recordJourneyTransition(
   const last = await getLatestJourneyEvent(db, clerkUserId);
   if (last && last.toPhase === state.phase) return;
   const detail = state.settling?.delayed ? 'confirmation_delayed' : state.failure ? `attempt_${state.failure.attempt}` : null;
-  await appendJourneyEvent(db, {
+  const appended = await appendJourneyEvent(db, {
     id: randomUUID(),
     clerkUserId,
     fromPhase: last?.toPhase ?? null,
@@ -389,6 +389,7 @@ export async function recordJourneyTransition(
     detail,
     at: now.toISOString(),
   });
+  if (!appended) return;
   logEvent('INFO', 'journey.phase', {
     clerkUserId,
     from: last?.toPhase ?? undefined,

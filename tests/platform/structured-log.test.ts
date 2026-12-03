@@ -3,6 +3,7 @@ import { logEvent } from '../../packages/platform/src/structured-log.js';
 import { loadJourney } from '../../packages/platform/src/journey.js';
 import type { PlatformDB } from '../../packages/platform/src/db.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './native-platform-db-test-helper.js';
+import { AccountDeletionRepository } from '../../packages/platform/src/account-deletion/repository.js';
 
 const NOW = new Date('2026-06-11T12:00:00.000Z');
 const APP_ORIGIN = 'https://app.matrix-os.com';
@@ -94,5 +95,18 @@ describe('platform/structured-log journey.phase', () => {
       phase: 'plan_required',
     });
     expect(phaseLines[0]).not.toHaveProperty('from');
+  });
+
+  it('does not emit journey.phase when account deletion blocks the event write', async () => {
+    vi.stubEnv('ACCOUNT_DELETION_SECRET', 's'.repeat(32));
+    try {
+      const repo = new AccountDeletionRepository(db.kysely, { secret: 's'.repeat(32) });
+      await repo.accept({ clerkUserId: 'user_leaving', appleTokens: [] }, true);
+      await db.executor.updateTable('account_deletion_jobs').set({ status: 'processing', next_step: 6 }).execute();
+      await loadJourney('user_leaving', { db, now: () => NOW, maxProvisionAttempts: 3, appOrigin: APP_ORIGIN });
+      expect(captured().filter((l) => l.event === 'journey.phase')).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

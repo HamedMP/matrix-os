@@ -6,7 +6,7 @@ import { getActiveUserMachineByClerkId, type PlatformDB } from './db.js';
 import { FREE_RUNTIME_SLOT } from './free-tier/free-entitlement.js';
 import type { FreeTierRuntime } from './free-tier/provision-free-runtime.js';
 import type { MatrixProvisioner } from './matrix-provisioning.js';
-import { errorMessageOf, errorNameOf, logEvent } from './structured-log.js';
+import { errorCodeOf, errorNameOf, logEvent, logOperatorDetail } from './structured-log.js';
 
 /**
  * The onboarding journey's provisioning trigger (spec 092), moved out of
@@ -51,8 +51,9 @@ export function createJourneyProvisioner(
     try {
       await deps.matrixProvisioner.provisionUser(handle);
     } catch (matrixErr: unknown) {
+      logOperatorDetail('[matrix] Failed to provision Matrix accounts', matrixErr);
       logEvent('ERROR', 'provisioning.matrix_accounts_failed', {
-        clerkUserId, handle, errorName: errorNameOf(matrixErr), errorMessage: errorMessageOf(matrixErr),
+        clerkUserId, handle, errorName: errorNameOf(matrixErr), errorCode: errorCodeOf(matrixErr),
       });
     }
   }

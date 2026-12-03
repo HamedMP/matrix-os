@@ -39,6 +39,7 @@ import {
   isSubscriptionEvent,
   projectSubscription,
   readClerkUserIdFromCheckoutSession,
+  readClerkUserIdFromStripeEventObject,
   readClerkUserIdFromStripeMetadata,
   readInvoiceProjection,
   readPrebillingIntentIdFromStripeMetadata,
@@ -62,7 +63,7 @@ import {
   rearmCompensationsForSubscription,
   freeEntitlementToRestoreAfterCompensation,
 } from '../free-tier/free-owner-compensation.js';
-import { errorNameOf, logEvent } from '../structured-log.js';
+import { errorCodeOf, errorNameOf, logEvent } from '../structured-log.js';
 const BILLING_CHECKOUT_COMPLETED_EVENT =
   MATRIX_TELEMETRY_EVENTS.BILLING_CHECKOUT_COMPLETED ?? 'matrix_billing_checkout_completed';
 const BILLING_CHECKOUT_EXPIRED_EVENT =
@@ -114,7 +115,7 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
   ): Promise<void> {
     const machine = await getActiveUserMachineByClerkId(trx, action.clerkUserId, action.runtimeSlot);
     if (machine && await isFreeMetalRuntime(trx.executor, machine.machineId)) {
-      logEvent('WARNING', 'billing.free_runtime_action_skipped', { clerkUserId: action.clerkUserId, runtimeSlot: action.runtimeSlot });
+      logEvent('INFO', 'billing.free_runtime_action_skipped', { clerkUserId: action.clerkUserId, runtimeSlot: action.runtimeSlot });
       return;
     }
     await enqueueBillingRuntimeAction(trx, action);
@@ -551,7 +552,10 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
       );
       return c.json(result, 200);
     } catch (err: unknown) {
-      logEvent('ERROR', 'billing.stripe_webhook_processing_failed', { stripeEventType: event.type, errorName: errorNameOf(err) });
+      logEvent('ERROR', 'billing.stripe_webhook_processing_failed', {
+        clerkUserId: readClerkUserIdFromStripeEventObject(event.data.object) ?? undefined,
+        stripeEventType: event.type, errorName: errorNameOf(err), errorCode: errorCodeOf(err),
+      });
       emitTelemetry(MATRIX_TELEMETRY_EVENTS.BILLING_WEBHOOK_FAILED, {
         properties: { reason: 'processing_error', event_type: event.type },
       });

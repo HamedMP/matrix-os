@@ -4,6 +4,7 @@ import type { CustomerVpsService } from './customer-vps-types.js';
 import { sweepStaleCheckoutAttempts, type PlatformDB } from './db.js';
 import { buildPlatformVerificationToken } from './platform-token.js';
 import { logPlatformRouteError } from './platform-route-utils.js';
+import { errorNameOf, logEvent } from './structured-log.js';
 import type { PrivatePreviewSweepResult } from './private-preview-sweep.js';
 
 export interface CustomerVpsReconciliationWorker {
@@ -113,10 +114,10 @@ export async function runCustomerVpsReconciliationPass(deps: {
         try {
           body = (await res.json()) as { complete?: unknown };
         } catch (parseErr: unknown) {
-          console.warn(
-            `[platform] backfill onboarding-status parse failed machine=${machine.machineId}`,
-            parseErr instanceof Error ? parseErr.name : typeof parseErr,
-          );
+          logEvent('WARNING', 'journey.first_run_backfill_parse_failed', {
+            clerkUserId: machine.clerkUserId, handle: machine.handle, machineId: machine.machineId,
+            errorName: errorNameOf(parseErr),
+          });
           return null;
         }
         return body?.complete === true ? { completedAt: new Date().toISOString() } : null;
