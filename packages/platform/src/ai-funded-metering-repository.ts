@@ -25,7 +25,7 @@ import {
   recordUsageFunding,
   usageReservationLimit,
 } from "./ai-funded-metering-helpers.js";
-import { createFundedAuthorize } from "./ai-funded-authorization.js";
+import { createFundedAuthorize, type FundedAuthorizeDependencies } from "./ai-funded-authorization.js";
 import { FREE_MANAGED_MODEL_ID, grantFreeDailyAllowance, isFreeAllowanceEntryId, raiseEarlierFreeBudgetDefault, replaceRetiredFreeModelDefault, type FreeFundingConfig } from "./free-tier/funded-policy.js";
 import { isFreePrepaidHold } from "./free-tier/prepaid-unknown-usage.js";
 import { isFreeMetalRuntime } from "./free-tier/free-runtime.js";
@@ -113,6 +113,7 @@ export interface AiFundedMeteringRepositoryOptions {
   inFlightTtlMs: number;
   reservationIdFactory?: () => string;
   freeFunding?: FreeFundingConfig;
+  onFreeAllowanceRefused?: FundedAuthorizeDependencies["onFreeAllowanceRefused"];
   verifyUpstream?: (input: { ownerId: string; modelId: string; selection: FundedAiUpstreamSelection }) => Promise<boolean>;
 }
 
@@ -552,6 +553,7 @@ export function createAiFundedMeteringRepository(options: AiFundedMeteringReposi
     reservationTtlMs: options.reservationTtlMs,
     policyFreshnessMs: options.policyFreshnessMs,
     freeFunding: { ...options.freeFunding, grantCreditInTransaction },
+    ...(options.onFreeAllowanceRefused ? { onFreeAllowanceRefused: options.onFreeAllowanceRefused } : {}),
     verifyUpstream: options.verifyUpstream,
   });
 
