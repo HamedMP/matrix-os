@@ -18,26 +18,30 @@ async function main(): Promise<void> {
   console.log(`[guardian] listening on :${config.port}`);
 
   let stopping = false;
+  const destroyDb = () => db.destroy().then(
+    () => true,
+    (error: unknown) => {
+      console.error("[guardian] database close failed:", error instanceof Error ? error.message : "unknown");
+      return false;
+    },
+  );
   const shutdown = (signal: string) => {
     if (stopping) return;
     stopping = true;
     console.log(`[guardian] ${signal} received, shutting down`);
     for (const timer of timers) clearInterval(timer);
     timers.clear();
+    // Past the drain window, drop open connections; the pool is destroyed on every path.
     const force = setTimeout(() => {
-      console.error("[guardian] shutdown timed out");
-      process.exit(1);
+      console.error("[guardian] http drain timed out, closing connections");
+      if ("closeAllConnections" in server) server.closeAllConnections();
+      void destroyDb().then(() => process.exit(1));
     }, SHUTDOWN_TIMEOUT_MS);
     force.unref();
     server.close(closeError => {
+      clearTimeout(force);
       if (closeError) console.error("[guardian] http close failed:", closeError.message);
-      db.destroy().then(
-        () => process.exit(closeError ? 1 : 0),
-        (error: unknown) => {
-          console.error("[guardian] database close failed:", error instanceof Error ? error.message : "unknown");
-          process.exit(1);
-        },
-      );
+      void destroyDb().then(ok => process.exit(closeError || !ok ? 1 : 0));
     });
   };
   process.on("SIGTERM", () => shutdown("SIGTERM"));

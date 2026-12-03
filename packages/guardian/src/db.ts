@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Kysely, PostgresDialect, sql, type ColumnType, type Generated, type Selectable } from "kysely";
 import pg from "pg";
+import { GUARDIAN_MEMORY_NOTES_MAX_BYTES } from "./migrations.js";
 
 // The Guardian's own Postgres store (GUARDIAN_DATABASE_URL). Platform data is
 // reached only through the internal Guardian API, never this database.
@@ -59,16 +60,28 @@ export interface NewGuardianCase {
 export interface GuardianStore {
   /** Inserts a case, or returns the existing case for the same dedup key. */
   upsertCase(input: NewGuardianCase): Promise<{ case: GuardianCase; created: boolean }>;
-  /** Atomically adds usd to the day's spend and returns the new total. */
-  addSpend(day: string, usd: number): Promise<number>;
-  /** True while the day's recorded spend is below cap. */
-  canSpend(day: string, cap: number): Promise<boolean>;
+  /**
+   * Atomically reserves usd against the day's cap. One statement inserts or
+   * increments only while the new total stays within capUsd, so concurrent
+   * reservations can never overshoot. False when the reservation would.
+   */
+  reserveSpend(day: string, usd: number, capUsd: number): Promise<boolean>;
+  /** Adjusts the day's spend by deltaUsd (actual minus reserved), never below 0; returns the new total. */
+  settleSpend(day: string, deltaUsd: number): Promise<number>;
+  /** Writes a user's memory notes; notes are capped at 8192 UTF-8 bytes. */
+  saveMemory(clerkUserId: string, notes: string, sessionId: string | null): Promise<void>;
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 function assertDay(day: string): void {
   if (!DAY.test(day)) throw new RangeError("guardian spend day must be YYYY-MM-DD");
+}
+
+function assertAmount(name: string, value: number, allowNegative = false): void {
+  if (!Number.isFinite(value) || (!allowNegative && value < 0)) {
+    throw new RangeError(`guardian spend ${name} must be a finite${allowNegative ? "" : " non-negative"} number`);
+  }
 }
 
 export function createGuardianDb(databaseUrl: string): Kysely<GuardianDatabase> {
@@ -107,21 +120,37 @@ export function createGuardianStore(db: Kysely<GuardianDatabase>): GuardianStore
       return { case: existing, created: false };
     },
 
-    async addSpend(day, usd) {
+    async reserveSpend(day, usd, capUsd) {
       assertDay(day);
-      if (!Number.isFinite(usd) || usd < 0) throw new RangeError("guardian spend usd must be a finite non-negative number");
-      const row = await db.insertInto("guardian_spend")
-        .values({ day, usd })
-        .onConflict(oc => oc.column("day").doUpdateSet({ usd: sql`guardian_spend.usd + excluded.usd` }))
-        .returning("usd")
-        .executeTakeFirstOrThrow();
-      return Number(row.usd);
+      assertAmount("usd", usd);
+      assertAmount("cap", capUsd);
+      const result = await sql<{ day: string }>`
+        INSERT INTO guardian_spend (day, usd)
+        SELECT ${day}, ${usd}::numeric WHERE ${usd}::numeric <= ${capUsd}::numeric
+        ON CONFLICT (day) DO UPDATE SET usd = guardian_spend.usd + EXCLUDED.usd
+          WHERE guardian_spend.usd + EXCLUDED.usd <= ${capUsd}::numeric
+        RETURNING day`.execute(db);
+      return result.rows.length === 1;
     },
 
-    async canSpend(day, cap) {
+    async settleSpend(day, deltaUsd) {
       assertDay(day);
-      const row = await db.selectFrom("guardian_spend").select("usd").where("day", "=", day).executeTakeFirst();
-      return Number(row?.usd ?? 0) < cap;
+      assertAmount("delta", deltaUsd, true);
+      const result = await sql<{ usd: string }>`
+        INSERT INTO guardian_spend (day, usd) VALUES (${day}, GREATEST(${deltaUsd}::numeric, 0))
+        ON CONFLICT (day) DO UPDATE SET usd = GREATEST(guardian_spend.usd + ${deltaUsd}::numeric, 0)
+        RETURNING usd`.execute(db);
+      return Number(result.rows[0]?.usd ?? 0);
+    },
+
+    async saveMemory(clerkUserId, notes, sessionId) {
+      if (Buffer.byteLength(notes, "utf8") > GUARDIAN_MEMORY_NOTES_MAX_BYTES) {
+        throw new RangeError(`guardian memory notes exceed ${GUARDIAN_MEMORY_NOTES_MAX_BYTES} bytes`);
+      }
+      await db.insertInto("guardian_memory")
+        .values({ clerk_user_id: clerkUserId, notes, session_id: sessionId })
+        .onConflict(oc => oc.column("clerk_user_id").doUpdateSet({ notes, session_id: sessionId, updated_at: sql`now()` }))
+        .execute();
     },
   };
 }
