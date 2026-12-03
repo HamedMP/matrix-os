@@ -36,6 +36,7 @@ import {
   listUserMachines,
   listAllUserMachines,
   updateLastActive,
+  ensureGuardianState,
   type UserMachineRecord,
 } from './db.js';
 import type { Orchestrator } from './orchestrator.js';
@@ -439,6 +440,7 @@ export function createApp(deps: {
     recordSessionTermination: appEnv.ACCOUNT_DELETION_SECRET
       ? sessionId => terminateEmailClerkSessionForMatrixSignOut(db, sessionId,
         appEnv.ACCOUNT_DELETION_SECRET!) : undefined,
+    onUserCreated:(id,now)=>ensureGuardianState(db,{clerkUserId:id,now}),
     newRequestsEnabled:appEnv.ACCOUNT_DELETION_ENABLED==='true'}));
 
   // Health check (unauthenticated)

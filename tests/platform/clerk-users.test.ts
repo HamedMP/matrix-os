@@ -1,4 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { createHmac } from 'node:crypto';
+import { createAccountDeletionRoutes } from '../../packages/platform/src/account-deletion/routes.js';
+import { ensureGuardianState, getGuardianState } from '../../packages/platform/src/database/onboarding-guardian.js';
 import {
   backfillClerkUsersToPlatformDb,
   buildPlatformUserFromClerkUser,
@@ -232,5 +235,67 @@ describe('clerk user sync', () => {
       displayName: 'Renamed Neo',
       email: 'new-neo@example.com',
     });
+  });
+});
+
+describe('Clerk user.created starts the onboarding guardian window', () => {
+  let db: PlatformDB;
+  const secret = Buffer.from('s'.repeat(32));
+  const owner = 'user_guardianNew';
+
+  beforeEach(async () => {
+    ({ db } = await createTestPlatformDb());
+  });
+
+  afterEach(async () => {
+    await destroyTestPlatformDb(db);
+  });
+
+  function app(onUserCreated: (id: string, now: Date) => Promise<void>) {
+    const service = { schedule: vi.fn(), get: vi.fn(), cancel: vi.fn(), reconcile: vi.fn(), isBlocked: vi.fn() };
+    return createAccountDeletionRoutes({
+      service: service as never,
+      verify: async () => null,
+      webhookSecret: 'whsec_' + secret.toString('base64'),
+      newRequestsEnabled: true,
+      onUserCreated,
+    });
+  }
+
+  function deliver(target: ReturnType<typeof app>, eventId: string, signature?: string) {
+    const body = JSON.stringify({ type: 'user.created', data: { id: owner, object: 'user' } });
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const sig = signature ?? createHmac('sha256', secret).update(`${eventId}.${timestamp}.${body}`).digest('base64');
+    return target.request('/webhooks/clerk/users', {
+      method: 'POST',
+      headers: { 'svix-id': eventId, 'svix-timestamp': timestamp, 'svix-signature': 'v1,' + sig },
+      body,
+    });
+  }
+
+  it('creates the guardian row and keeps the window on redelivery', async () => {
+    const clock = [new Date('2026-12-01T10:00:00.000Z'), new Date('2026-12-02T10:00:00.000Z')];
+    const target = app((id) => ensureGuardianState(db, { clerkUserId: id, now: clock.shift()! }));
+
+    const first = await deliver(target, 'evt_created_1');
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ received: true });
+    const created = await getGuardianState(db, owner);
+    expect(created?.windowStartedAt).toBe('2026-12-01T10:00:00.000Z');
+
+    expect((await deliver(target, 'evt_created_1')).status).toBe(200);
+    expect((await getGuardianState(db, owner))?.windowEndsAt).toBe(created?.windowEndsAt);
+  });
+
+  it('rejects a bad signature without creating state', async () => {
+    const onUserCreated = vi.fn(async () => {});
+    const res = await deliver(app(onUserCreated), 'evt_created_2', Buffer.from('forged').toString('base64'));
+    expect(res.status).toBe(401);
+    expect(onUserCreated).not.toHaveBeenCalled();
+  });
+
+  it('returns 503 so Clerk retries when the guardian store fails', async () => {
+    const res = await deliver(app(async () => { throw new Error('db down'); }), 'evt_created_3');
+    expect(res.status).toBe(503);
   });
 });
