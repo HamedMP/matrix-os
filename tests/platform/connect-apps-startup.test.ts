@@ -8,7 +8,7 @@ import { bootstrapConnectApps } from "../../packages/platform/src/connect-apps-s
 import type { PlatformDB } from "../../packages/platform/src/db.js";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 
-it("boots Google Calendar, Jira, Dropbox, Box, Zendesk, and Asana without Pipedream and closes each installed runtime before their owned database", async () => {
+it("boots the configured provider consent routes without Pipedream and closes each installed runtime before their owned database", async () => {
   const { dialect } = await createTestPGlite();
   const gatewayDb = createPlatformDb({ dialect });
   await gatewayDb.migrate();
@@ -70,6 +70,10 @@ it("boots Google Calendar, Jira, Dropbox, Box, Zendesk, and Asana without Pipedr
         ASANA_CONNECT_OAUTH_CLIENT_SECRET: "asana-fixture-secret",
         ASANA_CONNECT_OAUTH_CALLBACK_URL: "https://app.matrix-os.com/api/integrations/asana/oauth/callback",
         ASANA_CONNECT_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 14).toString("base64url"),
+        INTERCOM_CONNECT_OAUTH_CLIENT_ID: "intercom-fixture",
+        INTERCOM_CONNECT_OAUTH_CLIENT_SECRET: "intercom-fixture-secret",
+        INTERCOM_CONNECT_OAUTH_CALLBACK_URL: "https://app.matrix-os.com/api/integrations/intercom/oauth/callback",
+        INTERCOM_CONNECT_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 13).toString("base64url"),
       },
       platformDatabaseUrl: "postgres://fixture/platform",
       backgroundWorkersEnabled: false,
@@ -83,7 +87,7 @@ it("boots Google Calendar, Jira, Dropbox, Box, Zendesk, and Asana without Pipedr
     const app = new Hono<{ Variables: { platformUserId: string } }>();
     app.use("*", async (c, next) => { c.set("platformUserId", owner.clerk_id); await next(); });
     app.route("/", connectors.integrationRoutes!);
-    for (const [service, family] of [["google_calendar", "google-workspace"], ["jira", "jira"], ["dropbox", "dropbox"], ["box", "box"], ["zendesk", "zendesk"], ["asana", "asana"]]) {
+    for (const [service, family] of [["google_calendar", "google-workspace"], ["jira", "jira"], ["dropbox", "dropbox"], ["box", "box"], ["zendesk", "zendesk"], ["asana", "asana"], ["intercom", "intercom"]]) {
       const response = await app.request("/connect", {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ service }),
       });
