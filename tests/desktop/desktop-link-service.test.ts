@@ -61,6 +61,11 @@ function ownerJwt(subject = OWNER): Promise<string> {
     .setAudience("matrix-os-sync").setIssuedAt().setExpirationTime("5m").sign(new TextEncoder().encode(JWT_SECRET));
 }
 
+function openFixtureSocket(url: string, headers: Record<string, string>): DesktopLinkSocket {
+  const assertion = testDesktopLinkAdmissionHeaders(SECRET, OWNER, MACHINE);
+  return new WebSocket(url, { headers: { ...headers, ...assertion } }) as unknown as DesktopLinkSocket;
+}
+
 async function computer() {
   const app = new Hono();
   app.use("*", authMiddleware(SECRET));
@@ -158,8 +163,7 @@ function mac(origin: string, options: { core?: ReturnType<typeof createFakeHerdr
     deviceName: "Hamed's MacBook Pro",
     app: { version: "0.9.0", os: "macOS 26.1" },
     createSocket: (url, headers) => {
-      const assertion = testDesktopLinkAdmissionHeaders(SECRET, OWNER, MACHINE);
-      const socket = new WebSocket(url, { headers: { ...headers, ...assertion } } as never) as unknown as DesktopLinkSocket;
+      const socket = openFixtureSocket(url, headers);
       sockets.push(socket);
       return socket;
     },
@@ -228,7 +232,7 @@ describe("Desktop link service", () => {
       pairing: first.pairing, credential: async () => ownerJwt(), consent: ALLOW_ALL,
       openCore: async () => createFakeHerdrCore().connect(), preferences: createDesktopLinkPreferenceStore(first.userData, () => {}),
       home: tmpdir(), deviceName: "desktop", app: { version: "0.9.0", os: "macOS" },
-      createSocket: (url, headers) => new WebSocket(url, { headers } as never) as unknown as DesktopLinkSocket, log: () => {},
+      createSocket: openFixtureSocket, log: () => {},
     });
     cleanup.push(() => again.dispose());
     await again.start();
@@ -385,7 +389,7 @@ describe("Desktop link service", () => {
       pairing, credential: async () => ownerJwt("org_member"), consent: ALLOW_ALL,
       openCore: async () => createFakeHerdrCore().connect(), preferences: createDesktopLinkPreferenceStore(userData, () => {}),
       home: tmpdir(), deviceName: "desktop", app: { version: "0.9.0", os: "macOS" },
-      createSocket: (url, headers) => new WebSocket(url, { headers } as never) as unknown as DesktopLinkSocket, log: () => {},
+      createSocket: openFixtureSocket, log: () => {},
     });
     cleanup.push(() => service.dispose());
     await service.start();
@@ -434,7 +438,7 @@ describe("Desktop link service consent (D2)", () => {
       pairing, credential: async () => ownerJwt(), consent: { ask: (computer, request) => consent.ask(computer, request), fullAccess: consent.fullAccess },
       openCore: async () => core.connect(), preferences: createDesktopLinkPreferenceStore(userData, () => {}),
       home: tmpdir(), deviceName: "desktop", app: { version: "0.9.0", os: "macOS" },
-      createSocket: (url, headers) => new WebSocket(url, { headers } as never) as unknown as DesktopLinkSocket, log: () => {},
+      createSocket: openFixtureSocket, log: () => {},
     });
     cleanup.push(() => service.dispose());
     return { pairing, service, core };

@@ -2,6 +2,7 @@
 // auth matrix, link proofs, revocation by pairing revision, last seen (D3), and a
 // real herdr-core conversation carried over the link to a desktop stand-in.
 import { once } from "node:events";
+import { createHmac } from "node:crypto";
 import { SignJWT } from "jose";
 import { sql } from "kysely";
 import { WebSocket } from "ws";
