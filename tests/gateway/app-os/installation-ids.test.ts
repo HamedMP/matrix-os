@@ -41,12 +41,14 @@ function open() {
   registerFileRoutes(app, { homePath: home, appRemoval: store.removing });
   const post = async (path: string, body: object): Promise<AppOsCallReply> => await (await send("POST", path, body)).json() as AppOsCallReply;
   const code = (answer: AppOsCallReply) => answer.ok ? "ok" : answer.error.code;
+  const description = async (app = "term") => {
+    const answer = await post("/api/app-os/call", { app, operation: "os.describe", input: {} });
+    const { installation, name } = (answer.ok ? answer.result : {}) as { installation?: string; name?: string };
+    return { installation, name };
+  };
   return {
-    handle,
-    describe: async (app = "term") => {
-      const answer = await post("/api/app-os/call", { app, operation: "os.describe", input: {} });
-      return answer.ok ? (answer.result as { installation?: string }).installation : undefined;
-    },
+    handle, description,
+    describe: async (app = "term") => (await description(app)).installation,
     list: async (installation: string, app = "term") =>
       code(await post("/api/app-os/call", { app, operation: "terminal.tabs.list", input: {}, installation })),
     approve: async (installation: string, app = "term") => code(await post("/api/app-grants", { app, scope: "terminal.control", installation })),
@@ -83,6 +85,22 @@ describe("the installation ID of a directory that gets another app", () => {
     expect(await restarted.files("/api/files/delete", { path: "apps/term/matrix.json" })).toBe(200);
     await installAnother();
     expect(new Set([first, second, await restarted.describe()]).size).toBe(3);
+  });
+
+  it("never comes with the name of the app before it, even when that app is replaced during the description", async () => {
+    await installApp(home, "term", { name: "Old", permissions });
+    const gateway = open();
+    expect(await gateway.files("/api/files/delete", { path: "apps/term/matrix.json" })).toBe(200);
+    await installApp(home, "term", { name: "Old", permissions });
+    disk.read = async (path) => {
+      if (path !== idsFile()) return;
+      disk.read = null;
+      expect(await gateway.files("/api/files/delete", { path: "apps/term/matrix.json" })).toBe(200);
+      await installAnother();
+    };
+    const description = await gateway.description();
+    expect(disk.read).toBeNull();
+    expect(description).toEqual({ installation: await gateway.describe(), name: "Another" });
   });
 
   it("changes when the directory is moved away and back, also for an app inside it", async () => {
