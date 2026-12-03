@@ -80,6 +80,15 @@ describe("guardian store (PGlite)", () => {
     await expect(fixture.db.insertInto("guardian_memory").values({ clerk_user_id: "user_c", notes: cjk }).execute()).rejects.toThrow();
   });
 
+  it("reads back memory with its resume count, and an empty memory for an unknown user", async () => {
+    await expect(store.getMemory("user_none")).resolves.toEqual({ notes: "", sessionId: null, resumeCount: 0 });
+    await store.saveMemory("user_r", "notes", "sess-9", 3);
+    await expect(store.getMemory("user_r")).resolves.toEqual({ notes: "notes", sessionId: "sess-9", resumeCount: 3 });
+    await store.saveMemory("user_r", "fresh", "sess-10");
+    await expect(store.getMemory("user_r")).resolves.toEqual({ notes: "fresh", sessionId: "sess-10", resumeCount: 0 });
+    await expect(store.saveMemory("user_r", "x", null, -1)).rejects.toThrow(/resume/);
+  });
+
   async function spendOn(day: string): Promise<number> {
     const row = await fixture.db.selectFrom("guardian_spend").select("usd").where("day", "=", day).executeTakeFirstOrThrow();
     return Number(row.usd);

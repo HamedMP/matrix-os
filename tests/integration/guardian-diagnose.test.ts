@@ -44,7 +44,7 @@ const tools: GuardianToolHandlers = {
 describe.skipIf(!apiKey)("guardian diagnose (haiku, live)", () => {
   it("diagnoses a stalled provisioning fixture", async () => {
     const result = await diagnose(
-      { user, signals, memory: { notes: "", sessionId: null }, knownClass: true },
+      { user, signals, memory: { notes: "", sessionId: null, resumeCount: 0 }, knownClass: true },
       { tools, apiKey, cwd: process.cwd() },
     );
     expect(result.diagnosis).not.toBe("unavailable");

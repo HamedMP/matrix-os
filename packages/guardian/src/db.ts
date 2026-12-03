@@ -25,6 +25,7 @@ export interface GuardianMemoryTable {
   clerk_user_id: string;
   notes: Generated<string>;
   session_id: string | null;
+  resume_count: Generated<number>;
   updated_at: Timestamp;
 }
 
@@ -69,7 +70,15 @@ export interface GuardianStore {
   /** Adjusts the day's spend by deltaUsd (actual minus reserved), never below 0; returns the new total. */
   settleSpend(day: string, deltaUsd: number): Promise<number>;
   /** Writes a user's memory notes; notes are capped at 8192 UTF-8 bytes. */
-  saveMemory(clerkUserId: string, notes: string, sessionId: string | null): Promise<void>;
+  saveMemory(clerkUserId: string, notes: string, sessionId: string | null, resumeCount?: number): Promise<void>;
+  /** A user's memory; empty notes, no session and zero resumes when none is stored. */
+  getMemory(clerkUserId: string): Promise<GuardianMemory>;
+}
+
+export interface GuardianMemory {
+  notes: string;
+  sessionId: string | null;
+  resumeCount: number;
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -143,14 +152,28 @@ export function createGuardianStore(db: Kysely<GuardianDatabase>): GuardianStore
       return Number(result.rows[0]?.usd ?? 0);
     },
 
-    async saveMemory(clerkUserId, notes, sessionId) {
+    async saveMemory(clerkUserId, notes, sessionId, resumeCount = 0) {
       if (Buffer.byteLength(notes, "utf8") > GUARDIAN_MEMORY_NOTES_MAX_BYTES) {
         throw new RangeError(`guardian memory notes exceed ${GUARDIAN_MEMORY_NOTES_MAX_BYTES} bytes`);
       }
+      if (!Number.isInteger(resumeCount) || resumeCount < 0) {
+        throw new RangeError("guardian memory resume count must be a non-negative integer");
+      }
       await db.insertInto("guardian_memory")
-        .values({ clerk_user_id: clerkUserId, notes, session_id: sessionId })
-        .onConflict(oc => oc.column("clerk_user_id").doUpdateSet({ notes, session_id: sessionId, updated_at: sql`now()` }))
+        .values({ clerk_user_id: clerkUserId, notes, session_id: sessionId, resume_count: resumeCount })
+        .onConflict(oc => oc.column("clerk_user_id").doUpdateSet({
+          notes, session_id: sessionId, resume_count: resumeCount, updated_at: sql`now()`,
+        }))
         .execute();
+    },
+
+    async getMemory(clerkUserId) {
+      const row = await db.selectFrom("guardian_memory").select(["notes", "session_id", "resume_count"])
+        .where("clerk_user_id", "=", clerkUserId)
+        .executeTakeFirst();
+      return row
+        ? { notes: row.notes, sessionId: row.session_id, resumeCount: row.resume_count }
+        : { notes: "", sessionId: null, resumeCount: 0 };
     },
   };
 }

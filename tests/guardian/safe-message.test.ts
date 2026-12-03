@@ -53,9 +53,47 @@ describe("assertSafeUserMessage", () => {
     expect(assertSafeUserMessage("<script>alert(1)</script>")).toBeNull();
   });
 
+  it("rejects scheme-less domains, IP addresses and look-alike hosts", () => {
+    expect(assertSafeUserMessage("Visit matrix-os-help.com to fix it.")).toBeNull();
+    expect(assertSafeUserMessage("Go to app.matrix-os.com.evil.io/login now.")).toBeNull();
+    expect(assertSafeUserMessage("Open evil.com/x please.")).toBeNull();
+    expect(assertSafeUserMessage("Open app.matrix-os.com/runtime please.")).toBeNull();
+    expect(assertSafeUserMessage("Connect to 203.0.113.7 now.")).toBeNull();
+    expect(assertSafeUserMessage("Go to https://app.matrix-os.com.evil.io now.")).toBeNull();
+    expect(assertSafeUserMessage("Connect to 2001:db8::1 now.")).toBeNull();
+    // Abbreviations, decimals and clock times are not hosts.
+    expect(assertSafeUserMessage("It started at 10:30:00 today.")).not.toBeNull();
+    expect(assertSafeUserMessage("This can take 1.5 minutes, e.g. while it boots.")).not.toBeNull();
+  });
+
+  it("forbids query strings and fragments on the allowed link", () => {
+    expect(assertSafeUserMessage("Open https://app.matrix-os.com/runtime?next=https://evil.io")).toBeNull();
+    expect(assertSafeUserMessage("Open https://app.matrix-os.com/runtime?x=1")).toBeNull();
+    expect(assertSafeUserMessage("Open https://app.matrix-os.com/runtime#evil")).toBeNull();
+    expect(assertSafeUserMessage("Open https://app.matrix-os.com.")).toBe("Open https://app.matrix-os.com.");
+  });
+
+  it.each([
+    "sk-ant-api03-abcdefghijklmnop", "pk_live_abcdefghijklmnop", "ghp_abcdefghijklmnopqrstuvwxyz0123",
+    "xoxb-1234567890-abcdefgh", "xoxp-1234567890-abcdefgh", "AKIAIOSFODNN7EXAMPLE",
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.c2lnbmF0dXJlLXZhbHVl",
+    "0123456789abcdef0123456789abcdef", "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0MTIzNDU2",
+  ])("rejects the secret-shaped token %s", token => {
+    expect(assertSafeUserMessage(`Your code is ${token} thanks`)).toBeNull();
+  });
+
+  it.each(["Google", "GCP", "PostHog", "loki", "Grafana", "Vercel", "hcloud", "Neon"])(
+    "rejects the vendor name %s",
+    name => {
+      expect(assertSafeUserMessage(`We saw a problem in ${name} today.`)).toBeNull();
+    },
+  );
+
   it("rejects text over 600 characters and empty text", () => {
-    expect(assertSafeUserMessage("a".repeat(600))).toBe("a".repeat(600));
-    expect(assertSafeUserMessage("a".repeat(601))).toBeNull();
+    const exactly600 = `${Array.from({ length: 120 }, () => "abcd").join(" ")}!`;
+    expect(exactly600).toHaveLength(600);
+    expect(assertSafeUserMessage(exactly600)).toBe(exactly600);
+    expect(assertSafeUserMessage(`${exactly600}!`)).toBeNull();
     expect(assertSafeUserMessage("   ")).toBeNull();
   });
 });

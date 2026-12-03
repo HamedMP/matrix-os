@@ -18,6 +18,8 @@ export interface GuardianConfig {
   /** Host PostHog person and replay links must use. */
   posthogAppHost: string;
   dailyBudgetUsd: number;
+  /** Per-run Agent SDK spend cap for opus diagnoses; haiku runs use at most $0.10. */
+  maxRunUsd: number;
   autosendPreVps: boolean;
   autosendVps: boolean;
   port: number;
@@ -52,6 +54,7 @@ const Env = z.object({
   POSTHOG_APP_HOST: z.string().regex(/^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$/).max(253).default("eu.posthog.com"),
   // An empty string must fail rather than coerce to a zero budget.
   GUARDIAN_DAILY_BUDGET_USD: z.string().regex(/^\d+(\.\d+)?$/).default("20").transform(Number).pipe(z.number().min(0).max(10_000)),
+  GUARDIAN_MAX_RUN_USD: z.string().regex(/^\d+(\.\d+)?$/).default("0.50").transform(Number).pipe(z.number().gt(0).max(10)),
   GUARDIAN_AUTOSEND_PRE_VPS: flag,
   GUARDIAN_AUTOSEND_VPS: flag,
   PORT: z.coerce.number().int().min(1).max(65_535).default(8790),
@@ -90,6 +93,7 @@ export function loadGuardianConfig(env: Record<string, string | undefined>): Gua
     pubsubServiceAccountEmail: value.PUBSUB_SERVICE_ACCOUNT_EMAIL,
     posthogAppHost: value.POSTHOG_APP_HOST,
     dailyBudgetUsd: value.GUARDIAN_DAILY_BUDGET_USD,
+    maxRunUsd: value.GUARDIAN_MAX_RUN_USD,
     autosendPreVps: value.GUARDIAN_AUTOSEND_PRE_VPS,
     autosendVps: value.GUARDIAN_AUTOSEND_VPS,
     port: value.PORT,
