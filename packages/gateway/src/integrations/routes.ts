@@ -393,7 +393,8 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       authoritative,
       readOnly,
       presetBroker: mcpPresetBroker,
-      logoUrl: (service) => googleWorkspace?.supports(service.id) ? "" : logoCache.get(service.id) || service.logoUrl,
+      logoUrl: (service) => googleWorkspace?.supports(service.id) && service.logoUrl.startsWith("https://pipedream.com/")
+        ? "" : logoCache.get(service.id) || service.logoUrl,
     });
     return c.json(services);
   }
