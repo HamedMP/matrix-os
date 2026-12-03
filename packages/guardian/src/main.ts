@@ -8,12 +8,11 @@ import { createGoogleOidcVerifier } from "./ingest/pubsub-route.js";
 import { runGuardianMigrations } from "./migrations.js";
 import { createPlatformClient } from "./platform-client.js";
 import { createTriageQueue } from "./queue.js";
+import { runShutdown } from "./shutdown.js";
 import { createSignalBuffer, type GuardianSignal } from "./signals.js";
 
 // Composes the central Guardian: config, its own store, migrations, then HTTP.
 // Later tasks register loops through `timers` so shutdown clears them.
-
-const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 async function main(): Promise<void> {
   const config = loadGuardianConfig(process.env);
@@ -63,22 +62,20 @@ async function main(): Promise<void> {
     if (stopping) return;
     stopping = true;
     console.log(`[guardian] ${signal} received, shutting down`);
-    incidentPoller.stop();
-    detector?.stop();
-    for (const timer of timers) clearInterval(timer);
-    timers.clear();
-    const triageDrained = triage.stop();
-    // Past the drain window, drop open connections; the pool is destroyed on every path.
-    const force = setTimeout(() => {
-      console.error("[guardian] http drain timed out, closing connections");
-      if ("closeAllConnections" in server) server.closeAllConnections();
-      void triageDrained.then(destroyDb).then(() => process.exit(1));
-    }, SHUTDOWN_TIMEOUT_MS);
-    force.unref();
-    server.close(closeError => {
-      clearTimeout(force);
-      if (closeError) console.error("[guardian] http close failed:", closeError.message);
-      void triageDrained.then(destroyDb).then(ok => process.exit(closeError || !ok ? 1 : 0));
+    runShutdown({
+      stopLoops: () => {
+        incidentPoller.stop();
+        detector?.stop();
+        for (const timer of timers) clearInterval(timer);
+        timers.clear();
+      },
+      drainTriage: timeoutMs => triage.stop(timeoutMs),
+      closeServer: callback => server.close(callback),
+      closeAllConnections: () => {
+        if ("closeAllConnections" in server) server.closeAllConnections();
+      },
+      destroyDb,
+      exit: code => process.exit(code),
     });
   };
   process.on("SIGTERM", () => shutdown("SIGTERM"));

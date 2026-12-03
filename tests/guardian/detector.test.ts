@@ -8,7 +8,7 @@ import {
   type StallRule,
 } from "../../packages/guardian/src/detector.js";
 import { createTriageQueue, type TriageItem } from "../../packages/guardian/src/queue.js";
-import { PlatformClientError, type GuardianUsersPage } from "../../packages/guardian/src/platform-client.js";
+import { createPlatformClient, PlatformClientError, type GuardianUsersPage } from "../../packages/guardian/src/platform-client.js";
 import type { GuardianSignal } from "../../packages/guardian/src/signals.js";
 
 const NOW = new Date("2026-12-03T12:00:00.000Z");
@@ -92,6 +92,15 @@ describe("evaluateStalls", () => {
     expect(evaluateStalls(users, RULES, NOW)).toEqual([]);
   });
 
+  it("skips a user whose window end cannot be parsed (fails closed)", () => {
+    expect(evaluateStalls([user({ windowEndsAt: "garbage", enteredSecondsAgo: 5000 })], RULES, NOW)).toEqual([]);
+  });
+
+  it("skips an unknown phase even when a rule row carries its name", () => {
+    const rules = [...RULES, { phase: "future_phase", maxDurationSeconds: 1, severity: "warning" }];
+    expect(evaluateStalls([user({ phase: "future_phase", enteredSecondsAgo: 5000 })], rules, NOW)).toEqual([]);
+  });
+
   it("omits the handle for users without a computer", () => {
     const [fired] = evaluateStalls([user({ handle: null, phase: "payment_settling", enteredSecondsAgo: 700 })], RULES, NOW);
     expect(fired).not.toHaveProperty("handle");
@@ -99,6 +108,21 @@ describe("evaluateStalls", () => {
 });
 
 describe("contract", () => {
+  it("parses a users page with an unknown phase and still yields stalls for the other users", async () => {
+    const body = {
+      users: [
+        user({ clerkUserId: "user_new", phase: "brand_new_phase", enteredSecondsAgo: 99_999 }),
+        user({ clerkUserId: "user_stuck", enteredSecondsAgo: 901 }),
+      ],
+      nextCursor: null,
+    };
+    const fetchImpl = async () => new Response(JSON.stringify(body), { status: 200 });
+    const client = createPlatformClient({ url: "https://platform.internal", token: "t".repeat(40), fetchImpl });
+    const page = await client.listUsers(null);
+    expect(page.users).toHaveLength(2);
+    expect(evaluateStalls(page.users, RULES, NOW).map(s => s.clerkUserId)).toEqual(["user_stuck"]);
+  });
+
   it("carries first chat and window end through the users response", () => {
     const parsed = GuardianUsersResponseSchema.parse({ users: [user()], nextCursor: null });
     expect(parsed.users[0]).toMatchObject({ firstChatOkAt: null, windowEndsAt: "2026-12-10T00:00:00.000Z" });
@@ -342,6 +366,24 @@ describe("runDetectorLoop", () => {
     loop.stop();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(calls).toBe(2);
+  });
+
+  it("rebuilds the snapshot cache on each completed scan so departed users are not evaluated", async () => {
+    let clock = NOW;
+    let users = [user({ clerkUserId: "user_a", enteredSecondsAgo: 800 })];
+    const source: DetectorPlatform = {
+      async listUsers() { return page(users, null); },
+      async stallRules() { return RULES; },
+    };
+    const emitted: GuardianSignal[] = [];
+    const loop = runDetectorLoop({ platform: source, sink: s => emitted.push(s), now: () => clock, autoStart: false });
+    await loop.tick();
+    users = [];
+    await loop.tick();
+    clock = new Date(NOW.getTime() + 200_000);
+    loop.onSignal(signal({ clerkUserId: "user_a" }));
+    expect(emitted).toEqual([]);
+    loop.stop();
   });
 
   it("onSignal re-evaluates only that user from the last scan, without a platform call", async () => {

@@ -1,3 +1,4 @@
+import { GuardianJourneyPhaseSchema } from "@matrix-os/contracts/onboarding-guardian";
 import type { GuardianStallRules, GuardianUsersPage } from "./platform-client.js";
 import { PlatformClientError } from "./platform-client.js";
 import type { GuardianSignal, SignalSink } from "./signals.js";
@@ -18,7 +19,9 @@ const MAX_PAGES_PER_TICK = 2000;
 const MAX_TRACKED = 10_000;
 
 function ruleNameFor(user: GuardianUser): string | null {
-  const phase = user.journey.phase;
+  const known = GuardianJourneyPhaseSchema.safeParse(user.journey.phase);
+  if (!known.success) return null;
+  const phase = known.data;
   if (phase !== "ready") return phase;
   // Only an explicit null means "no first chat yet"; an older platform omits the field.
   return user.firstChatOkAt === null ? READY_WITHOUT_CHAT : null;
@@ -26,7 +29,8 @@ function ruleNameFor(user: GuardianUser): string | null {
 
 /**
  * One server-trust stall signal per user whose current phase has lasted longer
- * than its rule. Muted users, ended windows and phases without a rule are skipped.
+ * than its rule. Muted users, ended or unparseable windows, unknown phases and
+ * phases without a rule are skipped.
  * The signal's `at` is when the threshold was crossed, so it is stable across scans.
  */
 export function evaluateStalls(users: readonly GuardianUser[], rules: readonly StallRule[], now: Date): GuardianSignal[] {
@@ -35,7 +39,10 @@ export function evaluateStalls(users: readonly GuardianUser[], rules: readonly S
   const signals: GuardianSignal[] = [];
   for (const user of users) {
     if (user.muted) continue;
-    if (user.windowEndsAt !== undefined && Date.parse(user.windowEndsAt) <= nowMs) continue;
+    if (user.windowEndsAt !== undefined) {
+      const endsMs = Date.parse(user.windowEndsAt);
+      if (Number.isNaN(endsMs) || endsMs <= nowMs) continue;
+    }
     const ruleName = ruleNameFor(user);
     if (ruleName === null) continue;
     const maxSeconds = limits.get(ruleName);
@@ -99,7 +106,8 @@ function setCapped<K, V>(map: Map<K, V>, key: K, value: V, cap: number): void {
 
 export function runDetectorLoop(options: DetectorLoopOptions): DetectorLoop {
   const now = options.now ?? (() => new Date());
-  const snapshots = new Map<string, GuardianUser>();
+  // Users from the last scan; replaced on each completed scan so departed users drop out.
+  let snapshots = new Map<string, GuardianUser>();
   // Stalls already emitted, keyed by user, class and crossing time, so a stall is signalled once.
   const emitted = new Map<string, true>();
   let rules: StallRule[] = [];
@@ -122,12 +130,20 @@ export function runDetectorLoop(options: DetectorLoopOptions): DetectorLoop {
 
   async function scan(): Promise<void> {
     rules = await options.platform.stallRules();
+    const seen = new Map<string, GuardianUser>();
     let cursor: string | null = null;
     for (let page = 0; page < MAX_PAGES_PER_TICK && !stopped; page += 1) {
       const result = await options.platform.listUsers(cursor);
-      for (const user of result.users) setCapped(snapshots, user.clerkUserId, user, MAX_TRACKED);
+      for (const user of result.users) {
+        setCapped(snapshots, user.clerkUserId, user, MAX_TRACKED);
+        setCapped(seen, user.clerkUserId, user, MAX_TRACKED);
+      }
       emit(result.users);
-      if (result.nextCursor === null || result.nextCursor === cursor) return;
+      if (result.nextCursor === null) {
+        snapshots = seen;
+        return;
+      }
+      if (result.nextCursor === cursor) return;
       cursor = result.nextCursor;
     }
   }
