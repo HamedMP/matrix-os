@@ -194,13 +194,12 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
 }
 
 /**
- * Native side of `MatrixOS.os` for one document. `createHost` gives null when
- * the app has no App OS connection. A page that stalls loses its host, and gets
+ * Native side of `MatrixOS.os` for one document. A page that stalls loses its host, and gets
  * a new one once it runs again.
  */
-export function createAppOsPage(createHost: () => MobileAppOsHost | null, inject: (batch: object) => void) {
+export function createAppOsPage(createHost: () => MobileAppOsHost, inject: (batch: object) => void) {
   const streams = new Map<number, { send(frame: unknown): void; close(): void } | null>();
-  let host = createHost();
+  let host: MobileAppOsHost | null = createHost();
   let active = true;
   let stalled = false;
   let stalls = 0;

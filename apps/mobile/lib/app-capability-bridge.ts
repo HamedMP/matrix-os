@@ -1,5 +1,4 @@
 import { AppAiInputSchema, AppCapabilityInputSchema, AppIdentitySchema, MAX_APP_CAPABILITY_BYTES, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, appRuntimeSlugFromIdentity, appCapabilityReplyBytes } from "@matrix-os/contracts";
-import { getRandomValues } from "expo-crypto";
 import type { MobileAppOsHost } from "./app-os-host";
 import { APP_OS_PAGE_SOURCE, APP_OS_PAGE_TIMEOUT_MS, createAppOsPage, isAppOsKind, maxAppOsMessageBytes } from "./app-os-page";
 import { appRuntimeNavigation } from "./app-runtime-navigation";
@@ -31,9 +30,9 @@ function requestFor(app: string, kind: unknown, input: unknown): { path: string;
 }
 
 /** Gives a new key to `deliver`. Null, so no App OS, when either half fails. */
-function issueAppOsKey(deliver: (key: string) => void): string | null {
+function issueAppOsKey(randomValues: (bytes: Uint8Array) => Uint8Array, deliver: (key: string) => void): string | null {
   try {
-    const key = Array.from(getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const key = Array.from(randomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
     deliver(key);
     return key;
   } catch (error) {
@@ -66,8 +65,12 @@ export function createMobileAppCapabilityBroker(options: {
   app: string; runtimeUrl: string; runtimeSlug?: string; launchId: string; request: MobileAppBridgeRequest; reply: (script: string) => void;
   /** `Platform.OS`. Only Android may name a document by origin. */
   platform?: string;
-  /** Makes the App OS host of one document. The broker disposes it with that document. */
-  appOs?: () => MobileAppOsHost;
+  appOs?: {
+    /** Makes the App OS host of one document. The broker disposes it with that document. */
+    createHost(): MobileAppOsHost;
+    /** Fills the bytes of a document's key from a secure source. Injected, so this file loads without Expo. */
+    randomValues(bytes: Uint8Array): Uint8Array;
+  };
 }) {
   AppIdentitySchema.parse(options.app);
   const routeApp = new URL(options.runtimeUrl).pathname.match(/\/apps\/([a-z0-9][a-z0-9_-]{0,63})(?:\/|$)/)?.[1];
@@ -148,12 +151,13 @@ export function createMobileAppCapabilityBroker(options: {
       endDocument();
       reported = false;
       const currentDocument = documentId = frame.documentId;
-      if (!options.appOs) return;
-      appOsKey = issueAppOsKey((key) => {
+      const { appOs } = options;
+      if (!appOs) return;
+      appOsKey = issueAppOsKey(appOs.randomValues, (key) => {
         options.reply(`window.__matrixAppOsKey&&window.__matrixAppOsKey(${scriptJson({ launchId: options.launchId, documentId: currentDocument, key })});true;`);
       });
       if (!appOsKey) return;
-      appOsPage = createAppOsPage(() => options.appOs?.() ?? null, (batch) => {
+      appOsPage = createAppOsPage(appOs.createHost, (batch) => {
         options.reply(`window.__matrixAppStream&&window.__matrixAppStream(${scriptJson({ ...batch, launchId: options.launchId, documentId: currentDocument })});true;`);
       });
       return;
