@@ -15,7 +15,7 @@ it.each(WORKSPACE_OAUTH_SERVICES)('keeps the %s gateway account in the direct cl
   expect(isWorkspaceProviderAccount('apn_' + id)).toBe(false);
 });
 
-describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'jira'])('Matrix %s launcher routing', family => {
+describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'jira', 'notion'])('Matrix %s launcher routing', family => {
   const launch = `/api/integrations/${family}/oauth/authorize`;
   const callback = `/api/integrations/${family}/oauth/callback`;
   const target = `${launch}?state=${'a'.repeat(43)}`;

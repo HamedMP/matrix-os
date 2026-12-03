@@ -10,15 +10,20 @@ export const MAX_AVAILABLE_INTEGRATIONS = 200;
 export const MAX_CONNECTED_INTEGRATIONS = 200;
 export const INTEGRATION_RECONNECT_REQUIRED = "reconnect_required";
 export const GMAIL_LOGO_URL = "https://www.gstatic.com/images/branding/product/2x/gmail_96dp.png";
-// Older gateways can omit catalog artwork. Keep direct connections off the legacy logo host.
-const DIRECT_LOGOS: ReadonlyMap<string, string> = new Map([
-  ["gmail", GMAIL_LOGO_URL],
-  ["slack", "https://a.slack-edge.com/9cc0056/img/icons/favicon-32.png"],
-  ["linear", "https://linear.app/static/apple-touch-icon.png?v=2"],
-  ["github", "https://github.githubassets.com/favicons/favicon.png"],
-  ["discord", "https://discord.com/assets/favicon.ico"],
-]);
-const PIPEDREAM_LOGO_SERVICES = new Set(["google_calendar", "google_drive"]);
+export const INTEGRATION_VENDOR_LOGOS: Readonly<Record<string, string>> = {
+  discord: "https://discord.com/assets/favicon.ico",
+  github: "https://github.githubassets.com/favicons/favicon.png",
+  gmail: GMAIL_LOGO_URL,
+  google_contacts: "https://www.gstatic.com/images/branding/product/2x/contacts_2022_48dp.png",
+  google_calendar: "https://www.gstatic.com/images/branding/product/2x/calendar_2020q4_48dp.png",
+  google_docs: "https://www.gstatic.com/images/branding/product/2x/docs_2020q4_48dp.png",
+  google_drive: "https://www.gstatic.com/images/branding/product/2x/drive_2020q4_48dp.png",
+  google_sheets: "https://www.gstatic.com/images/branding/product/2x/sheets_2020q4_48dp.png",
+  google_slides: "https://www.gstatic.com/images/branding/product/2x/slides_2020q4_48dp.png",
+  linear: "https://linear.app/static/apple-touch-icon.png?v=2",
+  notion: "https://www.notion.com/front-static/favicon.ico",
+  slack: "https://a.slack-edge.com/9cc0056/img/icons/favicon-32.png",
+};
 
 export interface AvailableIntegration {
   id: string;
@@ -69,6 +74,8 @@ export const LINEAR_AUTHORIZE_PATH = "/api/integrations/linear/oauth/authorize";
 export const LINEAR_CALLBACK_PATH = "/api/integrations/linear/oauth/callback";
 export const SLACK_CONNECT_AUTHORIZE_PATH = "/api/integrations/slack/oauth/authorize";
 export const SLACK_CONNECT_CALLBACK_PATH = "/api/integrations/slack/oauth/callback";
+export const NOTION_AUTHORIZE_PATH = "/api/integrations/notion/oauth/authorize";
+export const NOTION_CALLBACK_PATH = "/api/integrations/notion/oauth/callback";
 export const DISCORD_CONNECT_AUTHORIZE_PATH = "/api/integrations/discord/oauth/authorize";
 export const DISCORD_CONNECT_CALLBACK_PATH = "/api/integrations/discord/oauth/callback";
 export const GITHUB_CONNECT_AUTHORIZE_PATH = "/api/integrations/github/oauth/authorize";
@@ -86,6 +93,7 @@ export const WORKSPACE_ACCOUNT_PREFIXES = {
   github: "matrix_github_",
   discord: "matrix_discord_",
   jira: "matrix_jira_",
+  notion: "matrix_notion_",
 } as const;
 const workspacePrefixes = Object.values(WORKSPACE_ACCOUNT_PREFIXES);
 export function isWorkspaceAccountId(id: string): boolean {
@@ -96,6 +104,13 @@ export function isGoogleWorkspaceService(service: string): service is GoogleWork
   return GOOGLE_WORKSPACE_SERVICES.some(id => id === service);
 }
 
+export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "jira", "notion"] as const;
+export type WorkspaceOAuthService = (typeof WORKSPACE_OAUTH_SERVICES)[number];
+
+export function isWorkspaceOAuthService(service: string): service is WorkspaceOAuthService {
+  return WORKSPACE_OAUTH_SERVICES.some(id => id === service);
+}
+
 export const GMAIL_AUTHORIZE_PATH = "/auth/gmail";
 const directAuthorizationPaths = {
   gmail: GMAIL_AUTHORIZE_PATH,
@@ -104,6 +119,7 @@ const directAuthorizationPaths = {
   github: GITHUB_CONNECT_AUTHORIZE_PATH,
   discord: DISCORD_CONNECT_AUTHORIZE_PATH,
   jira: JIRA_CONNECT_AUTHORIZE_PATH,
+  notion: NOTION_AUTHORIZE_PATH,
 } as const;
 
 export function matrixOAuthAuthorizePath(service: string): string | null {
@@ -200,8 +216,8 @@ export function parseAvailableIntegrations(value: unknown): AvailableIntegration
     const description = asTrimmedString(record.description, 180);
     const logoUrl = asHttpsUrl(record.logoUrl)
       ?? asHttpsUrl(record.logo_url)
-      ?? DIRECT_LOGOS.get(id)
-      ?? (PIPEDREAM_LOGO_SERVICES.has(id) ? `https://pipedream.com/s.v0/${id}/logo/48` : undefined);
+      ?? (id === "gmail" ? GMAIL_LOGO_URL : undefined)
+      ?? asHttpsUrl(INTEGRATION_VENDOR_LOGOS[id]);
     out.push({
       id,
       name,
