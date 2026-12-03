@@ -86,6 +86,7 @@ async function openTerminalTab(
     readyBy: sink.deadline,
     confirmLease: () => sink.confirm(),
     confirmInput: () => sink.confirmCurrent(),
+    isConfirmed: () => sink.isCurrent(),
   }, {
     send(raw) {
       const frame = raw as ServerFrame;
