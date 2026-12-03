@@ -159,6 +159,7 @@ export function installInstalledApps(options: InstalledAppsWiringOptions) {
 
   return {
     open: (installId: string) => service.open(installId),
+    focusedWindow: () => service.focusedWindow(),
     /** Resolves once records, shims, the held link and reopening are handled. */
     started,
     authChanged: (status: InstalledAppAuthSnapshot) => service.authChanged(status),

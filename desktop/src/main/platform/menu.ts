@@ -5,7 +5,7 @@ import { app, Menu, shell, type BrowserWindow } from "electron";
 import type { EffectiveShortcuts, ShortcutActionId } from "@matrix-os/contracts/keyboard-shortcuts";
 import { isShortcutActionAvailable } from "../shortcuts/shortcut-availability";
 import type { ShortcutService } from "../shortcuts/shortcut-service";
-import { createMenuRouter } from "./menu-routing";
+import { createMenuRouter, type FocusedAppWindow } from "./menu-routing";
 import { createAppMenuTemplate, RECENT_MAC_ACTIVITY_MENU_ID, STOP_BACKGROUND_MAC_CHECKS_MENU_ID } from "./menu-template";
 import type { TerminalWindowCommand } from "../../shared/terminal-window";
 
@@ -29,6 +29,7 @@ export function runShortcut(id: ShortcutActionId): void {
 export function installAppMenu(options: {
   mainWindow(): BrowserWindow | null;
   terminalWindow(): BrowserWindow | null;
+  appWindow?(): FocusedAppWindow | null;
   focusMain(): void;
   restoreMain(): void;
   checkForUpdates(): void;

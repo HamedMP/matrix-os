@@ -1034,7 +1034,7 @@ if (!gotLock) {
       terminalMenu = installAppMenu({
         sendTerminalCommand: (command) => sendTerminalWindowEvent("terminal-window:command", command),
         mainWindow: () => mainWindow,
-        terminalWindow: () => terminalWindowController.current(),
+        terminalWindow: () => terminalWindowController.current(), appWindow: () => installedApps?.focusedWindow() ?? null,
         thirdPartyNoticesPath: localRuntime.noticesPath, shortcuts: shortcuts.service,
         focusMain: focusMainWindow,
         restoreMain: () => {

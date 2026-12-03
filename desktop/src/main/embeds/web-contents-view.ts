@@ -113,7 +113,7 @@ export function createWebContentsView(options: {
     register: (senderId: number, appIdentity: string, routeSlug: string) => void;
     unregister: (senderId: number) => void;
   };
-}): EmbedViewLike {
+}): EmbedViewLike & { getScale(): number } {
   const view = new WebContentsView({
     webPreferences: {
       partition: options.partition,
@@ -334,6 +334,7 @@ export function createWebContentsView(options: {
       // their rectangle because even rounded cutouts still capture clicks.
       view.setBorderRadius(cornerRadius);
     },
+    getScale: () => contents.getZoomFactor(),
     setScale(factor: number) {
       contents.setZoomFactor(factor);
     },

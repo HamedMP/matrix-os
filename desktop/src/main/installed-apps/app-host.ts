@@ -28,6 +28,8 @@ export interface InstalledAppView {
   setBounds(bounds: { x: number; y: number; width: number; height: number }): void;
   attach(): void;
   loadUrl(url: string): Promise<void>;
+  getScale(): number;
+  setScale(factor: number): void;
   destroy(): void;
 }
 
@@ -165,6 +167,8 @@ export function createInstalledAppHost(options: InstalledAppHostOptions) {
     resize(): void {
       view?.setBounds(contentBounds());
     },
+
+    zoom: { getZoomFactor: () => view?.getScale() ?? 1, setZoomFactor: (factor: number) => view?.setScale(factor) },
 
     dispose(): void {
       disposed = true;

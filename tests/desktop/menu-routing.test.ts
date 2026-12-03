@@ -68,6 +68,22 @@ describe("application menu routing", () => {
     expect(main.webContents.reload).not.toHaveBeenCalled();
   });
 
+  it("closes, minimizes, zooms and reloads the focused installed app; only other actions reach the main window", () => {
+    const { main, focusMain, restoreMain } = setup(false);
+    const app = fakeWindow();
+    const router = createMenuRouter({ mainWindow: () => main, terminalWindow: () => null, appWindow: () => app, focusMain, restoreMain });
+    for (const id of ["app.close", "tabs.close", "app.minimize", "nav.palette"]) router.send("shortcut:action", { id });
+    router.adjustZoom("in");
+    router.reload();
+    expect(app.close).toHaveBeenCalledTimes(2);
+    expect(app.minimize).toHaveBeenCalledOnce();
+    expect(app.webContents.setZoomFactor).toHaveBeenCalledWith(1.1);
+    expect(app.webContents.reload).toHaveBeenCalledOnce();
+    expect(focusMain).toHaveBeenCalledOnce();
+    expect(main.webContents.send).toHaveBeenCalledExactlyOnceWith("shortcut:action", { id: "nav.palette" });
+    expect(main.webContents.reload).not.toHaveBeenCalled();
+  });
+
   it("reopens a closed main window for a main-window action instead of silently dropping it", () => {
     const terminal = fakeWindow();
     terminal.isFocused.mockReturnValue(true);
