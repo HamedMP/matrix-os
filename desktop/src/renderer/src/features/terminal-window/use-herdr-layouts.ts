@@ -53,13 +53,17 @@ export function useHerdrLayouts(options: {
   }, [attempt.failed, ready]);
 
   // A layout goes when its machine leaves the list. One pushed before its machine is listed stays.
-  const listed = useRef<readonly string[]>([]);
+  // One that joins the list is asked for: main announces nothing for a machine it never saw leave.
+  const listed = useRef<readonly string[] | null>(null);
   useEffect(() => {
     if (!machines) return;
     const names = new Set(machines.map((machine) => machine.name));
-    const left = new Set(listed.current.filter((name) => !names.has(name)));
+    const before = listed.current;
     listed.current = [...names];
+    if (!before) return;
+    const left = new Set(before.filter((name) => !names.has(name)));
     if (left.size > 0) setLayouts((known) => known.filter((layout) => !left.has(layout.machine)));
+    if (listed.current.some((name) => !before.includes(name))) setAttempt((last) => ({ count: last.count + 1, failed: false }));
   }, [machines]);
 
   return { layouts };

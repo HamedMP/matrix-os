@@ -56,7 +56,7 @@ const SAVED = JSON.stringify({ "ssh:vps": [{
 
 function installOperator(options: { facts?: Fact[]; layouts?: HerdrLayout[]; machines?: unknown[]; answer?: () => Promise<unknown>; watch?: () => unknown; hold?: () => Promise<void> } = {}) {
   const listeners = new Map<string, Array<(payload: unknown) => void>>();
-  const world = { facts: options.facts ?? facts(1, 2, 3, 4), machines: options.machines ?? [machine()] };
+  const world = { facts: options.facts ?? facts(1, 2, 3, 4), machines: options.machines ?? [machine()], layouts: options.layouts ?? [] };
   let next = 10;
   const emit = (channel: string, payload: unknown) => { for (const listener of listeners.get(channel) ?? []) listener(payload); };
   const invoke = vi.fn(async (channel: string, payload?: unknown): Promise<unknown> => {
@@ -66,7 +66,7 @@ function installOperator(options: { facts?: Fact[]; layouts?: HerdrLayout[]; mac
       case "app:get-zoom": return { factor: 1 };
       case "local-terminal:watch": return options.watch?.() ?? { status: "ready", terminals: world.facts };
       case "local-terminal:machines": return { status: "ready", machines: world.machines };
-      case "local-terminal:layouts": return options.answer?.() ?? { status: "ready", layouts: options.layouts ?? [] };
+      case "local-terminal:layouts": return options.answer?.() ?? { status: "ready", layouts: world.layouts };
       case "local-terminal:create": {
         await options.hold?.();
         const on = (payload as { machine?: string }).machine;
@@ -94,7 +94,11 @@ function installOperator(options: { facts?: Fact[]; layouts?: HerdrLayout[]; mac
     created: () => invoke.mock.calls.filter(([channel]) => channel === "local-terminal:create").map(([, payload]) => payload),
     command: (command: Record<string, unknown>) => act(() => emit("terminal-window:command", command)),
     facts: (terminals: Fact[]) => { world.facts = terminals; act(() => emit("local-terminal:facts", { terminals })); },
-    layout: (changed: HerdrLayout) => act(() => emit("local-terminal:layouts-changed", { layout: changed })),
+    /** A changed layout, as main keeps it (for the next answer) and announces it. */
+    layout: (changed: HerdrLayout) => {
+      world.layouts = [...world.layouts.filter((known) => known.machine !== changed.machine), changed];
+      act(() => emit("local-terminal:layouts-changed", { layout: changed }));
+    },
     focusWindow: () => act(async () => emit("window:focus-changed", { focused: true })),
   };
 }
@@ -342,6 +346,21 @@ describe("a machine's Herdr layout", () => {
   });
 });
 
+describe("a machine that comes back to the list", () => {
+  // Fault detected (review of task 5): main saw no change, so it announced nothing and the panes stayed away.
+  it("has its layout again, though nothing is announced", async () => {
+    const operator = installOperator({ layouts: [layout([space(1, "work", [tab(1, [pane(1), pane(2)])])])] });
+    await open("shell t1");
+    await waitFor(() => expect(paneNames()).toHaveLength(2));
+    operator.world.machines = [];
+    await operator.focusWindow();
+    await waitFor(() => expect(paneNames()).toEqual(["shell t1"]));
+    operator.world.machines = [machine()];
+    await operator.focusWindow();
+    await waitFor(() => expect(paneNames()).toEqual(["shell t1", "shell t2"]));
+  });
+});
+
 describe("a change made in Herdr", () => {
   it("moves panes without mounting a kept terminal again", async () => {
     const operator = installOperator({ layouts: [layout([space(1, "work", [tab(1, FOUR)])])] });
@@ -427,6 +446,27 @@ describe("a pane whose terminal is not listed yet", () => {
     await waitFor(() => expect(paneNames()).toHaveLength(2));
     await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     expect(paneNames()).toHaveLength(2);
+  });
+});
+
+describe("a machine that goes out of reach", () => {
+  // Fault detected (review of task 5): the polled ssh list still said connected, so every unlisted pane was dropped.
+  it("keeps every pane of its tabs while the ssh list still says connected", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const spaces = [space(1, "work", [tab(1, FOUR)])];
+    const operator = installOperator({ layouts: [layout(spaces)] });
+    await open("shell t2");
+    await waitFor(() => expect(mounts.size).toBe(4));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
+    operator.layout(layout(spaces, { state: "offline" }));
+    operator.facts([]);
+    await act(async () => {});
+    const shown = () => panes().map((each) => each.getAttribute("data-terminal"));
+    expect(shown()).toEqual([1, 2, 3, 4].map((n) => `ssh:vps|vps/t${n}`));
+    operator.facts(facts(1, 2, 3, 4));
+    operator.layout(layout(spaces));
+    expect(focusedPane()).toBe("shell t2");
+    expect([...mounts.values()]).toEqual([1, 1, 1, 1]);
   });
 });
 
