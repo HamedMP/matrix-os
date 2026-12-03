@@ -344,6 +344,52 @@ describe("an ending whose approvals could not be written", () => {
     store = createAppOsGrantStore({ homePath: home });
     expect(await scopes("term")).toEqual(["agents.run"]);
   });
+
+  async function restarted(): Promise<void> {
+    await store.close();
+    store = createAppOsGrantStore({ homePath: home });
+    invalidateAppIndexCache();
+  }
+
+  it("still holds when later removals shorten the record, and other approvals stay", async () => {
+    const dir = await approved("term");
+    await approved("other");
+    const manifest = join(dir, "matrix.json");
+    const content = await readFile(manifest, "utf8");
+    disk.failGrants = true;
+    try { await store.removing(manifest, () => rm(manifest), () => true); }
+    finally { disk.failGrants = false; }
+    await writeFile(manifest, content);
+    const file = join(home, "system/app-os-installations.json");
+    const record = JSON.parse(await readFile(file, "utf8")) as { ended: { binding: string; generation: number }[] };
+    const [first] = record.ended;
+    // As many later endings as the record holds.
+    for (let index = 1; record.ended.length < 256; index++) record.ended.push({ binding: `9:${index}`, generation: first!.generation + index });
+    await writeFile(file, JSON.stringify(record));
+    await restarted();
+    const last = await installApp(home, "last");
+    await store.removing(last, () => rm(last, { recursive: true }), () => true);
+    const after = JSON.parse(await readFile(file, "utf8")) as typeof record;
+    expect(after.ended.length).toBeLessThan(256);
+    await restarted();
+    expect(await scopes("term")).toEqual([]);
+    expect(await scopes("other")).toEqual(["terminal.control"]);
+  });
+
+  it("still holds after a restart when more apps were removed at once than the record holds", async () => {
+    const dir = await approved("aaa", "tools/aaa");
+    await approved("other");
+    for (let index = 0; index < 300; index++) await installApp(home, `app-${index}`, { dir: `tools/app-${index}` });
+    const manifest = join(dir, "matrix.json");
+    const content = await readFile(manifest, "utf8");
+    disk.failGrants = true;
+    try { await store.removing(join(home, "apps/tools"), () => rm(manifest), () => true); }
+    finally { disk.failGrants = false; }
+    await writeFile(manifest, content);
+    await restarted();
+    expect(await scopes("aaa")).toEqual([]);
+    expect(await scopes("other")).toEqual(["terminal.control"]);
+  });
 });
 
 describe("a file that only looks like the manifest", () => {
