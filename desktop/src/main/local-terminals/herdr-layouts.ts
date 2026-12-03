@@ -1,0 +1,232 @@
+// Reads the layout Herdr keeps on each ssh machine (spec 2720): the core
+// document `herdr-app` there. A `doc` event or a machine change triggers a
+// read, and a 60 s check is the safety net. One validated layout is kept per
+// machine, and only a new version or state is announced. Nothing is written.
+import { z } from "zod/v4";
+import type { HerdrLayout } from "../../shared/herdr-layouts";
+import { LOCAL_MACHINES_MAX, type LocalMachine } from "../../shared/local-terminals";
+import { describeError } from "./describe-error";
+import { HcCallError, HcProtocolError, type HcConnection } from "./hc-client";
+import { parseHerdrDoc } from "./herdr-layout-doc";
+
+const HERDR_DOC = "herdr-app";
+const DOC_TIMEOUT_MS = 5_000;
+const CHECK_MS = 60_000;
+const RETRY_MIN_MS = 5_000;
+const RETRY_MAX_MS = 60_000;
+
+const DocSchema = z.object({ value: z.unknown(), version: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) });
+
+/** One machine under its name. Replaced, never reused, when the name goes to another machine. */
+interface Entry {
+  machine: LocalMachine;
+  /** Null until its first read settles. */
+  layout: HerdrLayout | null;
+  /** The read in flight, if any; `again` when something changed during it. */
+  reading: Promise<void> | null;
+  again: boolean;
+  retry: ReturnType<typeof setTimeout> | null;
+  retryDelay: number;
+}
+
+/** A name can be removed and given to another machine; its core's id tells, else its target. */
+function sameMachine(left: LocalMachine, right: LocalMachine): boolean {
+  if (left.name !== right.name) return false;
+  return left.coreId && right.coreId ? left.coreId === right.coreId : left.target === right.target;
+}
+
+export interface HerdrLayoutsOptions {
+  ensure(): Promise<HcConnection>;
+  machines(): Promise<LocalMachine[]>;
+  onChange(layout: HerdrLayout): void;
+}
+
+export function createHerdrLayouts(options: HerdrLayoutsOptions) {
+  // Bounded: one entry per listed machine, at most LOCAL_MACHINES_MAX; each listing drops the rest.
+  const entries = new Map<string, Entry>();
+  /** The current run, null when stopped. Work that outlives its run sees another one here. */
+  let run: { started: Promise<void> } | null = null;
+  /** True until `start()` has its answer, which carries every layout so far. */
+  let quiet = true;
+  let check: ReturnType<typeof setInterval> | null = null;
+  let listing: Promise<void> | null = null;
+  let listAgain = false;
+  /** The next listing also reads the machines it finds unchanged. */
+  let checkAll = false;
+
+  const isCurrent = (entry: Entry) => entries.get(entry.machine.name) === entry;
+  const layouts = () => [...entries.values()].flatMap((entry) => entry.layout ?? []);
+
+  const clearRetry = (entry: Entry) => {
+    if (entry.retry) clearTimeout(entry.retry);
+    entry.retry = null;
+  };
+
+  const publish = (entry: Entry, next: Omit<HerdrLayout, "machine">) => {
+    if (entry.layout?.state === next.state && entry.layout.version === next.version) return;
+    entry.layout = { machine: entry.machine.name, ...next };
+    if (quiet) return;
+    try {
+      options.onChange(entry.layout);
+    } catch (error: unknown) {
+      console.warn("[local-terminals] layout listener failed:", describeError(error));
+    }
+  };
+
+  /** Its last layout stays visible; one never read has no spaces. */
+  const publishOffline = (entry: Entry) =>
+    publish(entry, { state: "offline", version: entry.layout?.version ?? 0, spaces: entry.layout?.spaces ?? [] });
+
+  /** The layout stored there now, or null if the read failed. */
+  const fetchLayout = async (entry: Entry): Promise<Omit<HerdrLayout, "machine"> | null> => {
+    const { name } = entry.machine;
+    try {
+      const core = await options.ensure();
+      if (!isCurrent(entry)) return null;
+      const doc = DocSchema.safeParse(await core.call("doc.get", { name: HERDR_DOC, on: name }, DOC_TIMEOUT_MS));
+      // Not the Zod error: nothing the machine sent belongs in the log.
+      if (!doc.success) throw new HcProtocolError();
+      return { ...parseHerdrDoc(name, doc.data.value), version: doc.data.version };
+    } catch (error: unknown) {
+      // A core too old for `doc.*` has no layout to mirror; the 60 s check sees its update.
+      if (error instanceof HcCallError && error.kind === "needs_update") return { state: "none", version: 0, spaces: [] };
+      if (isCurrent(entry)) console.warn("[local-terminals] layout read failed:", describeError(error));
+      return null;
+    }
+  };
+
+  const readOnce = async (entry: Entry) => {
+    const next = await fetchLayout(entry);
+    // A listing on its way may say the name is another machine's now. Its own caller handles a failure.
+    if (listing) await Promise.allSettled([listing]);
+    if (!isCurrent(entry) || entry.machine.state !== "connected") return;
+    if (next) {
+      entry.retryDelay = RETRY_MIN_MS;
+      publish(entry, next);
+      return;
+    }
+    entry.retry = setTimeout(() => { entry.retry = null; read(entry); }, entry.retryDelay);
+    entry.retryDelay = Math.min(entry.retryDelay * 2, RETRY_MAX_MS);
+    publishOffline(entry);
+  };
+
+  /** Reads now, or once more after the read in flight. */
+  function read(entry: Entry): void {
+    if (entry.reading) { entry.again = true; return; }
+    clearRetry(entry);
+    entry.again = false;
+    entry.reading = readOnce(entry).then(() => {
+      entry.reading = null;
+      if (entry.again && isCurrent(entry)) read(entry);
+    });
+  }
+
+  const forget = (entry: Entry) => {
+    clearRetry(entry);
+    entries.delete(entry.machine.name);
+  };
+
+  const adopt = (machines: LocalMachine[], all: boolean) => {
+    const listed = new Map(machines.slice(0, LOCAL_MACHINES_MAX).map((machine) => [machine.name, machine]));
+    for (const entry of [...entries.values()]) if (!listed.has(entry.machine.name)) forget(entry);
+    for (const machine of listed.values()) {
+      const known = entries.get(machine.name);
+      const same = known !== undefined && sameMachine(known.machine, machine);
+      if (known && !same) forget(known);
+      const entry: Entry = same ? known : { machine, layout: null, reading: null, again: false, retry: null, retryDelay: RETRY_MIN_MS };
+      const wasConnected = same && known.machine.state === "connected";
+      // An unreachable machine may be listed without its core's id; keep the one it had.
+      entry.machine = { ...machine, coreId: machine.coreId ?? entry.machine.coreId };
+      entries.set(machine.name, entry);
+      if (machine.state !== "connected") {
+        clearRetry(entry);
+        entry.retryDelay = RETRY_MIN_MS;
+        entry.again = false;
+        publishOffline(entry);
+        continue;
+      }
+      // The window must not keep showing the other machine's panes during the read.
+      if (known && !same) publishOffline(entry);
+      if (!wasConnected || (all && !entry.reading && !entry.retry)) read(entry);
+    }
+  };
+
+  const list = async (current: typeof run) => {
+    do {
+      listAgain = false;
+      await options.ensure();
+      if (run !== current) return;
+      const machines = await options.machines();
+      if (run !== current) return;
+      const all = checkAll;
+      checkAll = false;
+      adopt(machines, all);
+    } while (listAgain);
+  };
+
+  /** Lists the machines, or once more after the listing in flight. */
+  const refresh = (): Promise<void> => {
+    if (listing) { listAgain = true; return listing; }
+    const work = list(run).finally(() => { if (listing === work) listing = null; });
+    listing = work;
+    return work;
+  };
+
+  const refreshLater = () => {
+    if (!run) return;
+    refresh().catch((error: unknown) => console.warn("[local-terminals] layout machines failed:", describeError(error)));
+  };
+
+  const stop = () => {
+    run = null;
+    if (check) clearInterval(check);
+    check = null;
+    listing = null;
+    listAgain = false;
+    checkAll = false;
+    quiet = true;
+    for (const entry of [...entries.values()]) forget(entry);
+  };
+
+  const begin = async (current: NonNullable<typeof run>) => {
+    try {
+      await refresh();
+    } catch (error: unknown) {
+      if (run === current) stop();
+      throw error;
+    }
+    if (run !== current) return;
+    check = setInterval(() => { checkAll = true; refreshLater(); }, CHECK_MS);
+    await Promise.all([...entries.values()].map((entry) => entry.reading));
+  };
+
+  return {
+    /** Reads every connected machine, if not already running, and gives the current layouts. */
+    async start(): Promise<HerdrLayout[]> {
+      let current = run;
+      if (!current) {
+        current = { started: Promise.resolve() };
+        run = current;
+        current.started = begin(current);
+      }
+      await current.started;
+      if (run !== current) return [];
+      quiet = false;
+      return layouts();
+    },
+    /** Forgets every layout; results still on their way are ignored. */
+    stop,
+    /** The machine's Herdr document changed. */
+    docChanged(name: string): void {
+      const entry = entries.get(name);
+      if (!entry) return;
+      if (entry.machine.state === "connected") read(entry);
+      // It can report a change, so it is back: list it again.
+      else refreshLater();
+    },
+    /** Machines were added, removed or connected: reads the new and reconnected ones. */
+    machinesChanged: refreshLater,
+  };
+}
+
+export type HerdrLayouts = ReturnType<typeof createHerdrLayouts>;
