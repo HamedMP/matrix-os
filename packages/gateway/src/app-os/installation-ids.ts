@@ -47,8 +47,15 @@ export interface InstallationIds {
   end(bindings: string[]): Promise<void>;
 }
 
-/** `approvalsWritten` settles once the changes to approvals that are queued now are on disk, or failed. */
-export function createInstallationIds(homePath: string, approvalsWritten: () => Promise<void> = async () => {}): InstallationIds {
+/**
+ * `approvalsWritten` settles once the changes to approvals that are queued now are on disk, or failed.
+ * `approved` tells whether the approvals file may name a directory. Those endings go last when there are too
+ * many, since only its own ending refuses an approval that is still in the file. All of them fit: the file
+ * names at most `MAX_APP_GRANTS_APPS` directories.
+ */
+export function createInstallationIds(
+  homePath: string, approvalsWritten: () => Promise<void> = async () => {}, approved: (binding: string) => boolean = () => false,
+): InstallationIds {
   const path = join(homePath, APP_OS_INSTALLATIONS_FILE);
   /** By binding, least recently used first. */
   const known = new Map<string, InstallationRef>();
@@ -104,9 +111,11 @@ export function createInstallationIds(homePath: string, approvalsWritten: () => 
     if (entries.length === 0 && floor <= file.floor) return;
     const all = [...file.ended.filter(entry => !entries.some(({ binding }) => binding === entry.binding)), ...entries];
     // An entry that has to go raises the floor. That renews the IDs of apps without an entry, and revives none.
-    const dropped = all.length > MAX_ENDED ? all.splice(0, all.length - MAX_ENDED / 2) : [];
+    const dropped = all.length > MAX_ENDED ? all.filter(entry => !approved(entry.binding)).slice(0, all.length - MAX_ENDED / 2) : [];
+    // Only when the approvals file cannot be read, so that no approval counts now.
+    if (all.length - dropped.length > MAX_ENDED) dropped.push(...all.filter(entry => !dropped.includes(entry)).slice(0, all.length - dropped.length - MAX_ENDED));
     await atomicWriteJson(path, {
-      version: 1, floor: Math.max(file.floor, floor, ...dropped.map(entry => entry.generation)), ended: all,
+      version: 1, floor: Math.max(file.floor, floor, ...dropped.map(entry => entry.generation)), ended: all.filter(entry => !dropped.includes(entry)),
     } satisfies InstallationsFile);
     flushes++;
     for (const { binding, generation } of entries) if (pending.get(binding) === generation) pending.delete(binding);
@@ -157,7 +166,11 @@ export function createInstallationIds(homePath: string, approvalsWritten: () => 
       for (const binding of bindings) {
         // Also one this process never named: an ID from before its start may still be in use.
         known.delete(binding);
-        if (pending.size >= MAX_ENDED) { pendingFloor = null; pending.clear(); }
+        if (pending.size >= MAX_ENDED) {
+          pendingFloor = null;
+          const spare = [...pending.keys()].filter(other => !approved(other));
+          for (const other of spare.length > 0 ? spare : [...pending.keys()]) pending.delete(other);
+        }
         pending.set(binding, null);
       }
       tail = tail.then(flush).catch((error: unknown) => {
