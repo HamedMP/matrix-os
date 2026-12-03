@@ -5,7 +5,6 @@ import { MessagePort as NodePort } from "node:worker_threads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_OS_ERROR_MESSAGES, APP_OS_HOST_TIMEOUT_MS, MATRIX_APP_OS_SOURCE, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure, createMatrixAppOs, type AppOsChunk, type MatrixAppOs } from "@matrix-os/contracts/app-os";
 import { NativeAppBridge } from "../../desktop/src/main/embeds/native-app-bridge";
-import { createNativeAppOpenResolver } from "../../desktop/src/main/embeds/native-app-open";
 import { createNativeAppFilesRequester } from "../../desktop/src/main/embeds/native-app-files";
 import { createNativeAppOs, createNativeAppPermissionDialog, type NativeAppOsLoad } from "../../desktop/src/main/embeds/native-app-os";
 import { NATIVE_APP_OS_CHANNEL, createNativeAppOsBridge, createNativeAppOsTransport, type NativeAppOsMessage, type NativeAppOsRequest } from "../../desktop/src/shared/native-app-os";
@@ -41,7 +40,7 @@ const attach = { ref, mode: "control", cols: 80, rows: 24 } as const;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 25));
 type Page = MatrixAppOs & { files: { mkdir(path: string): Promise<unknown> }; generate(context: string): unknown; navigate?: unknown; gatewayFetch?: unknown };
 /** What `os.describe` said before a view was made. */
-const loaded = (installation: string | null) => ({ version: 1, operations: [], ...(installation ? { installation } : {}) });
+const loaded = (installation: string | null, name: string | undefined = "My Terminal") => ({ version: 1, operations: [], ...(installation ? { installation, name } : {}) });
 type Dialog = { options: Electron.MessageBoxOptions; answer(response: number): void };
 
 /** A worker_threads port with the API Electron gives the main process. */
@@ -63,7 +62,6 @@ function desktop() {
   const onGranted = vi.fn();
   const window = { isDestroyed: () => false } as Electron.BaseWindow;
   const requester = { getGatewayOrigin: () => state.origin, getToken: () => state.token, fetchFn: gateway.fetch as typeof fetch };
-  const resolveApp = createNativeAppOpenResolver(requester);
   const contents = new Map<number, EventEmitter & { isDestroyed(): boolean }>();
   const bridge = new NativeAppBridge({
     authGeneration: () => state.generation, gatewayOrigin: () => state.origin,
@@ -71,7 +69,7 @@ function desktop() {
     aiRequest: vi.fn(), request: vi.fn(), gatewayRequest: vi.fn(), filesRequest: createNativeAppFilesRequester(requester),
     getSenderLifecycle: (id) => contents.get(id) as never,
     appOs: createNativeAppOs({
-      ...requester, resolveApp, onGranted,
+      ...requester, onGranted,
       createSocket: (url, headers) => new gateway.WebSocket(url, { headers }) as never,
       ask: createNativeAppPermissionDialog({
         getWindow: () => window,
@@ -88,7 +86,7 @@ function desktop() {
   bridge.registerIpc({ handle: register, on: register } as never);
 
   /** One embedded view. `load` runs the real preload for a new document in it. */
-  function view(id = 7, app = "term", identity = app, binding: NativeAppOsLoad["binding"] = loaded(gateway.installation), beginRead?: NativeAppOsLoad["beginRead"]) {
+  function view(id = 7, app = "term", identity = app, binding: NativeAppOsLoad["binding"] = loaded(gateway.installation, gateway.name), beginRead?: NativeAppOsLoad["beginRead"]) {
     const replacements: NativeAppOsLoad["binding"][] = [];
     const frame = {};
     const lifecycle = Object.assign(new EventEmitter(), { isDestroyed: () => false });
@@ -603,14 +601,22 @@ describe("owner approval", () => {
     expect(app.onGranted).toHaveBeenCalledTimes(1);
   });
 
-  it("names the app by its slug when the catalog has no match", async () => {
-    app.gateway.apps = [{ name: "Trusted Notes", slug: "notes", path: "/files/apps/notes/index.html" }];
-    (await app.view().load()).generate("go");
-    await vi.waitFor(() => expect(app.dialogs[0]?.options.message).toBe("Allow term?"));
+  it("asks by the name described with the loaded installation, and never without one", async () => {
+    const view = app.view(8);
+    app.gateway.name = "Another app";
+    (await view.load()).generate("go");
+    await vi.waitFor(() => expect(app.dialogs[0]?.options.message).toBe("Allow My Terminal?"));
+    const unnamed = await app.view(9, "term", "term", { version: 1, operations: [], installation: app.gateway.installation! }).load();
+    const refused = fieldsOf(unnamed.os.call("permissions.request", { scope: "apps.write" }));
+    app.dialogs[0]!.answer(0);
+    await settle();
+    expect(app.dialogs).toHaveLength(1);
+    expect(await refused).toEqual({ name: "AppOsError", code: "unavailable" });
+    expect(app.gateway.paths("/api/apps")).toEqual([]);
   });
 
   it("asks for, saves and uses the approvals of the app whose slug picked the page, whatever directory the view was opened for", async () => {
-    app.gateway.apps = [{ name: "Trusted Terminal", slug: "term", path: "/files/apps/term/index.html" }];
+    app.gateway.name = "Trusted Terminal";
     const page = await app.view(7, "term", "owner/term").load();
     const call = page.os.call("permissions.request", { scope: "apps.write" });
     await vi.waitFor(() => expect(app.dialogs[0]?.options.message).toBe("Allow Trusted Terminal?"));

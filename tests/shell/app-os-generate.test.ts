@@ -274,7 +274,7 @@ describe("an app window and its installation", () => {
       await installApp(home, "old-chess", { dir: "games/chess" });
       await installApp(home, "chess", { dir: "tools/board" });
       const path = "apps/games/chess/index.html";
-      gateway.apps = [{ name: "Old Chess", slug: "old-chess", path: "/files/apps/games/chess/index.html" }, { name: "Board", slug: "chess", path: "/files/apps/tools/board/index.html" }];
+      gateway.name = "Board";
       render(createElement(Fragment, null, createElement(AppViewer, { path, sessionId: "session-1" }), createElement(AppPermissionPromptHost)));
       const { app } = await load(path);
       const call = app.os.call("permissions.request", { scope: "apps.write" });
