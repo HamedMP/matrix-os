@@ -46,7 +46,7 @@ export const HUBSPOT_DEPTH_ACTIONS: Record<string, ServiceAction> = {
   list_activities: {
     description: "Read one page of a selected CRM activity type; choose body properties explicitly", risk: "read",
     params: { activityType: { type: "string", required: true }, properties: { type: "array" }, limit: { type: "number" }, cursor: { type: "string" } },
-    paramsSchema: z.strictObject({ activityType: activity, properties, limit: z.number().int().min(1).max(100).optional(), cursor: z.string().min(1).max(256).regex(/^[A-Za-z0-9_-]+$/).optional() }),
+    paramsSchema: z.strictObject({ activityType: activity, properties, limit: z.number().int().min(1).max(100).optional(), cursor: z.string().min(1).max(256).regex(/^(?:[A-Za-z0-9_+\/=-]|%(?:2B|2F|3D))+$/i).optional() }),
     directApi: { method: "GET", url: (p) => `${hubspot}/${activity.parse(p.activityType)}`, mapParams: (p) => ({ limit: String(p.limit ?? 25), ...(p.cursor ? { after: String(p.cursor) } : {}), ...(Array.isArray(p.properties) ? { properties: p.properties.join(",") } : {}) }) },
   },
 };
