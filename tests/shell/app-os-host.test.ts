@@ -207,7 +207,7 @@ describe("installation", () => {
   it("asks only by the name that came with the loaded installation, and never without one", async () => {
     const before = host("before");
     gateway.name = "Another app";
-    answers = [false, false];
+    answers = [false, false, false];
     expect(await before.call("kernel.submit", { context: "go" })).toEqual(appOsFailure("denied", "agents.run"));
     expect(await host("after").call("kernel.submit", { context: "go" })).toEqual(appOsFailure("denied", "agents.run"));
     gateway.name = undefined;
