@@ -1,4 +1,7 @@
-import type { LaunchToken } from "./launch-token-cache";
+export interface LaunchToken {
+  launchUrl: string;
+  expiresAt: number;
+}
 
 export class AppLaunchError extends Error {
   constructor(readonly state: "auth-required" | "failed") {
