@@ -109,7 +109,8 @@ export function createGoogleWorkspaceRuntime(options: {
       const connection = admit ? await admit(row.owner, persist) : await persist();
       return { connection, redirectUri: attempt.redirectUri };
     },
-    async execute(owner: string, connection: ConnectedServicesTable, input: GoogleWorkspaceActionInput) {
+    async execute(owner: string, connection: Pick<ConnectedServicesTable, "id" | "user_id" | "service" | "pipedream_account_id">,
+      input: GoogleWorkspaceActionInput) {
       if (owner !== connection.user_id || !isGoogleWorkspaceService(connection.service)
         || connection.pipedream_account_id !== googleWorkspaceAccountId(connection.id)) throw new GoogleWorkspaceOAuthError("consent_required");
       const service = connection.service;
