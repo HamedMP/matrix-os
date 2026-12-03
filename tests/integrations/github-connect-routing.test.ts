@@ -71,6 +71,13 @@ describe("GitHub Connect Apps routing", () => {
     return (await db.listConnectedServices(owner)).find(row => row.pipedream_account_id.startsWith("matrix_github_"))!;
   }
 
+  it("shows the GitHub icon in the native catalog without Pipedream", async () => {
+    const response = await fixture().request("/available", "GET");
+    expect(response.status).toBe(200);
+    const catalog: { id: string; logoUrl: string }[] = await response.json();
+    expect(catalog.find(service => service.id === "github")?.logoUrl).toBe("https://github.githubassets.com/favicons/favicon.png");
+  });
+
   it("keeps the existing scoped read and owner cleanup on a GitHub grant without Pipedream", async () => {
     const platform = fixture();
     const row = await connect(platform);
