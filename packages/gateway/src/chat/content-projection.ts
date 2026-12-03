@@ -47,7 +47,7 @@ export async function captureChatContent(
   if (run) activityQuery = activityQuery.where("run_id", "=", run.id);
   if (activityIds?.length) activityQuery = activityQuery.where("id", "in", activityIds);
   const activities = run ? toActivities(await activityQuery.orderBy("occurred_at", "desc")
-    .orderBy("run_seq", "desc").limit(500).execute()) : [];
+    .orderBy("run_seq", "desc").limit(500).execute(), record) : [];
   const queues = !hot ? await db.selectFrom("chat_queued_turns").selectAll()
     .where("chat_id", "=", chatId).where("status", "=", "queued").orderBy("position").limit(20).execute() : undefined;
   const terminals = !hot || activities.some((a) => a.type === "terminal.bound")
