@@ -93,6 +93,14 @@ blocks the owner's legacy Slack action and import paths after reconnection.
 Owners can still disconnect the legacy grant. Both switches default off.
 See the [Slack rollout spec](../../specs/2739-matrix-slack/spec.md).
 
+### Discord Connect Apps into Matrix OAuth
+
+`discord-connect-matrix-oauth` controls owner consent and direct Discord actions
+when the dedicated client and bot are installed. `discord-connect-pipedream-retired`
+blocks the owner's legacy Discord actions and imports after reconnection.
+
+See the [Discord rollout spec](../../specs/2742-matrix-discord/spec.md).
+
 ### GitHub Connect Apps into Matrix OAuth
 
 `github-connect-matrix-oauth` controls owner consent and direct GitHub actions
