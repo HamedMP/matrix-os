@@ -40,6 +40,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   clickupConnectPipedreamRetired: 'clickup-connect-pipedream-retired',
   todoistConnectOAuth: 'todoist-connect-matrix-oauth',
   todoistConnectPipedreamRetired: 'todoist-connect-pipedream-retired',
+  hubspotConnectOAuth: 'hubspot-connect-matrix-oauth',
+  hubspotConnectPipedreamRetired: 'hubspot-connect-pipedream-retired',
   airtableOAuth: 'airtable-matrix-oauth',
   airtablePipedreamRetired: 'airtable-pipedream-retired',
   asanaConnectOAuth: 'asana-connect-matrix-oauth',
