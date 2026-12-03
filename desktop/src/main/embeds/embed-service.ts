@@ -16,7 +16,6 @@ import {
   resolveRuntimeBrowserNavigation,
 } from "../../shared/runtime-browser-url";
 import { EmbedManager, type Bounds } from "./embed-manager";
-import { LaunchTokenCache } from "./launch-token-cache";
 import { AppLaunchError, requestAppLaunchToken } from "./app-launch";
 import {
   HOSTED_SHELL_SESSION_REFRESH_RETRY_MS,
@@ -80,7 +79,6 @@ interface PendingAppEmbed {
 
 export class EmbedService {
   private readonly manager: EmbedManager;
-  private readonly tokenCache = new LaunchTokenCache();
   private readonly deps: EmbedServiceDeps;
   private readonly viewerAdmission?: ReturnType<typeof createBrowserLabViewerAdmission>;
   private readonly pendingHostedShells = new Map<string, Bounds>();
@@ -335,7 +333,6 @@ export class EmbedService {
     this.hostedShellIds.clear();
     this.codeEditorIds.clear();
     this.clearHostedShellRefreshTimer();
-    this.tokenCache.clear();
     this.manager.closeAll();
     for (const [embedId, forward] of this.browserForwards) {
       this.disposeBrowserForward(embedId, forward);
@@ -956,29 +953,21 @@ export class EmbedService {
     active = true,
     shouldAttach: () => boolean = () => true,
   ): Promise<"loading" | "auth-required" | "failed"> {
-    const product = nativeBrowserProduct(appIdentity, slug);
     const readBinding = this.deps.appBridge?.readAppOsBinding(slug);
-    let cached = product ? null : this.tokenCache.get(slug);
-    if (!cached) {
-      let token;
-      try {
-        token = await this.fetchLaunchToken(gatewayOrigin, slug);
-      } catch (err: unknown) {
-        console.warn("[embed-service] app launch failed:", err instanceof Error ? err.name : "UnknownError");
-        return err instanceof AppLaunchError ? err.state : "failed";
-      }
-      if (token) {
-        if (!product) this.tokenCache.set(slug, token);
-        cached = token;
-      }
+    // A launch URL works once, so each view gets its own.
+    let token;
+    try {
+      token = await this.fetchLaunchToken(gatewayOrigin, slug);
+    } catch (err: unknown) {
+      console.warn("[embed-service] app launch failed:", err instanceof Error ? err.name : "UnknownError");
+      return err instanceof AppLaunchError ? err.state : "failed";
     }
-    if (!cached) return "failed";
+    if (!token) return "failed";
     if (!shouldAttach()) return "failed";
-    const initial = resolveLaunchUrl(cached.launchUrl, gatewayOrigin);
+    const initial = resolveLaunchUrl(token.launchUrl, gatewayOrigin);
     const resolved = initial ? browserProductLaunchUrl(initial, slug, appIdentity) : null;
     if (!resolved) {
       console.warn("[embed-service] app launch url failed origin check");
-      this.tokenCache.delete(slug);
       return "failed";
     }
     const ownerAppParticipant = await this.deps.appBridge?.initialParticipant(slug).catch((error: unknown) => {
@@ -987,8 +976,6 @@ export class EmbedService {
     }) ?? null;
     const appOsBinding = await readBinding ?? null;
     if (!shouldAttach()) return "failed";
-    // This view uses the launch URL up.
-    this.tokenCache.delete(slug);
     this.manager.open("app", appIdentity, bounds, resolved, {
       id: embedId,
       active,

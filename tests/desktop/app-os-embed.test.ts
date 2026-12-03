@@ -213,6 +213,20 @@ describe("an embedded app and its installation", () => {
     expect(app.log.filter((step) => /^(load|expired)/.test(step))).toEqual(["load 1", "load 2"]);
   });
 
+  it("gives two windows opened together a launch URL each", async () => {
+    const fetchFn = app.gateway.fetch.bind(app.gateway);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    vi.spyOn(app.gateway, "fetch").mockImplementation(async (...args: Parameters<typeof fetchFn>) => { await held; return fetchFn(...args); });
+    const first = app.open();
+    await settle();
+    const second = app.open();
+    await settle();
+    release();
+    await Promise.all([first, second]);
+    expect(app.log.filter((step) => /^(load|expired)/.test(step))).toEqual(["load 1", "load 2"]);
+  });
+
   it("replaces the view of a page that reloaded itself once, keeps a hidden one hidden and ignores the old view", async () => {
     const { embedId } = await app.open();
     app.service.setActive(embedId, false);
