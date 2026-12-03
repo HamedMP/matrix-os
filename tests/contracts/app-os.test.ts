@@ -307,6 +307,12 @@ describe("App OS approvals", () => {
     }
   });
 
+  it("describes an app by a name that is safe to show, and by no other", () => {
+    const named = (name: unknown) => AppOsDescriptionSchema.safeParse({ version: 1, operations: [], installation, name }).success;
+    for (const name of ["My App", appOsDisplayName("😀".repeat(400), "my-app")]) expect(named(name)).toBe(true);
+    for (const name of ["", " ", "x".repeat(257), "Pay\u202eroll", "Two\nlines", "\u0000", 1]) expect(named(name), JSON.stringify(name)).toBe(false);
+  });
+
   it("asks only about risky scopes", () => {
     const error = { code: "approval_required", message: "x", scope: "terminal.list", installation };
     expect(AppOsCallReplySchema.safeParse({ ok: false, error }).success).toBe(false);
@@ -773,7 +779,7 @@ describe.each([
   });
 
   it("describes operations of a newer gateway, but never the host's own", async () => {
-    const { matrix } = await setup({ describe: async () => ({ version: 1, installation: "a".repeat(64), operations: [
+    const { matrix } = await setup({ describe: async () => ({ version: 1, installation: "a".repeat(64), name: "My App", operations: [
       { name: "notes.list", state: "available" }, { name: "kernel.submit", state: "available" }, { name: "os.describe", state: "available" },
       { name: "terminal.tabs.list", state: "needs_approval" }, { name: "Bad Name", state: "available" }, { name: "notes.add", state: "odd" },
     ] }) as never });
