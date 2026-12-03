@@ -62,6 +62,9 @@ const SERVICE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const CONNECTION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const GOOGLE_WORKSPACE_AUTHORIZE_PATH = "/api/integrations/google-workspace/oauth/authorize";
+export const GOOGLE_WORKSPACE_CALLBACK_PATH = "/api/integrations/google-workspace/oauth/callback";
+export const LINEAR_AUTHORIZE_PATH = "/api/integrations/linear/oauth/authorize";
+export const LINEAR_CALLBACK_PATH = "/api/integrations/linear/oauth/callback";
 export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets", "google_contacts", "google_slides"] as const;
 export type GoogleWorkspaceService = (typeof GOOGLE_WORKSPACE_SERVICES)[number];
 
@@ -70,8 +73,14 @@ export function isGoogleWorkspaceService(service: string): service is GoogleWork
 }
 
 /** Match only the configured Matrix launcher with one canonical opaque state. */
-export function isGoogleWorkspaceAuthorizeUrl(value: string, service: string, platformOrigin: string): boolean {
-  if (!isGoogleWorkspaceService(service)) return false;
+export function isMatrixOAuthAuthorizePath(path: string): boolean {
+  return path === GOOGLE_WORKSPACE_AUTHORIZE_PATH || path === LINEAR_AUTHORIZE_PATH;
+}
+
+export function isMatrixOAuthAuthorizeUrl(value: string, service: string, platformOrigin: string): boolean {
+  const authorizePath = service === "linear" ? LINEAR_AUTHORIZE_PATH
+    : isGoogleWorkspaceService(service) ? GOOGLE_WORKSPACE_AUTHORIZE_PATH : null;
+  if (!authorizePath) return false;
   let origin: URL;
   try {
     origin = new URL(platformOrigin);
@@ -79,8 +88,12 @@ export function isGoogleWorkspaceAuthorizeUrl(value: string, service: string, pl
     if (error instanceof TypeError) return false;
     throw error;
   }
-  const prefix = `${origin.origin}${GOOGLE_WORKSPACE_AUTHORIZE_PATH}?state=`;
+  const prefix = `${origin.origin}${authorizePath}?state=`;
   return origin.protocol === "https:" && value.startsWith(prefix) && /^[A-Za-z0-9_-]{43}$/.test(value.slice(prefix.length));
+}
+
+export function isGoogleWorkspaceAuthorizeUrl(value: string, service: string, platformOrigin: string): boolean {
+  return isGoogleWorkspaceService(service) && isMatrixOAuthAuthorizeUrl(value, service, platformOrigin);
 }
 
 export function isValidServiceId(value: unknown): value is string {

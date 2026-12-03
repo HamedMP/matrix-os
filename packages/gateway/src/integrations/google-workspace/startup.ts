@@ -9,54 +9,67 @@ import { createGoogleWorkspaceOAuth } from "./oauth.js";
 import { createGoogleWorkspaceRuntime } from "./runtime.js";
 import { createGoogleSheetsAction, GOOGLE_SHEETS_SCOPE } from "./sheets.js";
 import { createGoogleSlidesAction, GOOGLE_SLIDES_SCOPE } from "./slides.js";
-import type { GoogleWorkspaceService } from "./types.js";
+import type { WorkspaceOAuthService } from "./types.js";
+import { createLinearOAuth } from "../linear/oauth.js";
+import { createLinearAction } from "../linear/transport.js";
 
-export async function createConfiguredGoogleWorkspace(options: {
-  db: PlatformDb; clientId?: string; clientSecret?: string; calendarClientId?: string; calendarClientSecret?: string;
+interface ProviderConfig { clientId: string; clientSecret: string; redirectUri: string; encryptionKey: string }
+
+interface GoogleProviderConfig {
+  clientId?: string; clientSecret?: string; calendarClientId?: string; calendarClientSecret?: string;
   docsClientId?: string; docsClientSecret?: string; sheetsClientId?: string; sheetsClientSecret?: string;
   contactsClientId?: string; contactsClientSecret?: string; slidesClientId?: string; slidesClientSecret?: string;
   redirectUri: string; encryptionKey: string;
+}
+
+export async function createConfiguredGoogleWorkspace(options: {
+  db: PlatformDb; googleDrive?: GoogleProviderConfig; linear?: ProviderConfig;
   nativeMobileTarget?: NativeMobileTarget; maintenance?: boolean;
-  isEnabled(owner: string, service: GoogleWorkspaceService): Promise<boolean>;
-  isLegacyRetired?(owner: string, service: GoogleWorkspaceService): Promise<boolean>;
+  isEnabled(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
+  isLegacyRetired?(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   admit<T>(owner: string, work: () => Promise<T>): Promise<T>;
 }) {
-  const { db, redirectUri, isEnabled, isLegacyRetired, admit, clientId, clientSecret, calendarClientId, calendarClientSecret,
-    docsClientId, docsClientSecret, sheetsClientId, sheetsClientSecret, contactsClientId, contactsClientSecret, slidesClientId, slidesClientSecret } = options;
+  const { db, googleDrive, linear, isEnabled, isLegacyRetired, admit } = options;
   const store = db.googleWorkspaceStore;
-  if (!store) throw new Error("Workspace integration storage unavailable");
-  const runtime = createGoogleWorkspaceRuntime({ store, encryptionKey: parseCustomMcpEncryptionKey(options.encryptionKey),
-    browserOrigin: new URL(redirectUri).origin, nativeMobileTarget: options.nativeMobileTarget, isEnabled, isLegacyRetired, admit,
+  const first = googleDrive ?? linear;
+  if (!store || !first) throw new Error("Workspace integration storage unavailable");
+  const browserOrigin = new URL(first.redirectUri).origin;
+  if (linear && new URL(linear.redirectUri).origin !== browserOrigin) throw new Error("Integration origin mismatch");
+  const runtime = createGoogleWorkspaceRuntime({ store,
+    encryptionKey: googleDrive && parseCustomMcpEncryptionKey(googleDrive.encryptionKey),
+    linearEncryptionKey: linear && parseCustomMcpEncryptionKey(linear.encryptionKey),
+    browserOrigin, nativeMobileTarget: options.nativeMobileTarget, isEnabled, isLegacyRetired, admit,
     providers: {
-      google_drive: clientId && clientSecret ? {
-        oauth: createGoogleWorkspaceOAuth({ clientId, clientSecret, redirectUri, scopes: [GOOGLE_DRIVE_SCOPE] }),
+      google_drive: googleDrive?.clientId && googleDrive.clientSecret ? {
+        oauth: createGoogleWorkspaceOAuth({ clientId: googleDrive.clientId, clientSecret: googleDrive.clientSecret, redirectUri: googleDrive.redirectUri, scopes: [GOOGLE_DRIVE_SCOPE] }),
         action: createGoogleDriveAction(),
       } : undefined,
-      google_calendar: calendarClientId && calendarClientSecret ? {
-        oauth: createGoogleWorkspaceOAuth({ clientId: calendarClientId, clientSecret: calendarClientSecret,
-          redirectUri, scopes: GOOGLE_CALENDAR_SCOPES }),
+      google_calendar: googleDrive?.calendarClientId && googleDrive.calendarClientSecret ? {
+        oauth: createGoogleWorkspaceOAuth({ clientId: googleDrive.calendarClientId, clientSecret: googleDrive.calendarClientSecret,
+          redirectUri: googleDrive.redirectUri, scopes: GOOGLE_CALENDAR_SCOPES }),
         action: createGoogleCalendarAction(),
       } : undefined,
-      google_docs: docsClientId && docsClientSecret ? {
-        oauth: createGoogleWorkspaceOAuth({ clientId: docsClientId, clientSecret: docsClientSecret,
-          redirectUri, scopes: [GOOGLE_DOCS_SCOPE] }),
+      google_docs: googleDrive?.docsClientId && googleDrive.docsClientSecret ? {
+        oauth: createGoogleWorkspaceOAuth({ clientId: googleDrive.docsClientId, clientSecret: googleDrive.docsClientSecret,
+          redirectUri: googleDrive.redirectUri, scopes: [GOOGLE_DOCS_SCOPE] }),
         action: createGoogleDocsAction(),
       } : undefined,
-      google_contacts: contactsClientId && contactsClientSecret ? {
-        oauth: createGoogleWorkspaceOAuth({ clientId: contactsClientId, clientSecret: contactsClientSecret,
-          redirectUri, scopes: [GOOGLE_CONTACTS_SCOPE] }),
+      google_contacts: googleDrive?.contactsClientId && googleDrive.contactsClientSecret ? {
+        oauth: createGoogleWorkspaceOAuth({ clientId: googleDrive.contactsClientId, clientSecret: googleDrive.contactsClientSecret,
+          redirectUri: googleDrive.redirectUri, scopes: [GOOGLE_CONTACTS_SCOPE] }),
         action: createGoogleContactsAction(),
       } : undefined,
-      google_sheets: sheetsClientId && sheetsClientSecret ? {
-        oauth: createGoogleWorkspaceOAuth({ clientId: sheetsClientId, clientSecret: sheetsClientSecret,
-          redirectUri, scopes: [GOOGLE_SHEETS_SCOPE] }),
+      google_sheets: googleDrive?.sheetsClientId && googleDrive.sheetsClientSecret ? {
+        oauth: createGoogleWorkspaceOAuth({ clientId: googleDrive.sheetsClientId, clientSecret: googleDrive.sheetsClientSecret,
+          redirectUri: googleDrive.redirectUri, scopes: [GOOGLE_SHEETS_SCOPE] }),
         action: createGoogleSheetsAction(),
       } : undefined,
-      google_slides: slidesClientId && slidesClientSecret ? {
-        oauth: createGoogleWorkspaceOAuth({ clientId: slidesClientId, clientSecret: slidesClientSecret,
-          redirectUri, scopes: [GOOGLE_SLIDES_SCOPE] }),
+      google_slides: googleDrive?.slidesClientId && googleDrive.slidesClientSecret ? {
+        oauth: createGoogleWorkspaceOAuth({ clientId: googleDrive.slidesClientId, clientSecret: googleDrive.slidesClientSecret,
+          redirectUri: googleDrive.redirectUri, scopes: [GOOGLE_SLIDES_SCOPE] }),
         action: createGoogleSlidesAction(),
       } : undefined,
+      ...(linear ? { linear: { oauth: createLinearOAuth(linear), action: createLinearAction() } } : {}),
     },
   });
   await store.migrate();
