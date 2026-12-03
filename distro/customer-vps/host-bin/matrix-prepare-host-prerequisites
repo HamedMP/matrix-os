@@ -244,22 +244,40 @@ verify_postgres_client() {
   esac
 }
 
-# Ubuntu 26.04 ships bwrap-userns-restrict, which also defines a profile named
-# "bwrap" and strips capabilities inside it. Keep the 24.04 sandbox behavior.
-disable_conflicting_bwrap_profile() {
-  local profiles="${root%/}/etc/apparmor.d"
-  [ -f "$profiles/bwrap-userns-restrict" ] || return 0
-  install -d -o root -g root -m 0755 "$profiles/disable" || return 1
-  ln -sfn /etc/apparmor.d/bwrap-userns-restrict "$profiles/disable/bwrap-userns-restrict"
+# Ubuntu 26.04 keeps its own restricted "bwrap" profile; Matrix uses a separate
+# copy there. Rerun it on ready hosts too, so it matches the installed package.
+refresh_sandbox_bwrap() {
+  dpkg --compare-versions "$(host_os_version)" ge 26.04 || return 0
+  "$matrix_dir/bin/matrix-configure-bwrap"
+}
+
+configure_bwrap_apparmor() {
+  if dpkg --compare-versions "$(host_os_version)" ge 26.04; then
+    refresh_sandbox_bwrap
+    return
+  fi
+  install -d -o root -g root -m 0755 /etc/apparmor.d
+  cat >/etc/apparmor.d/bwrap <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/bwrap>
+}
+EOF
+  apparmor_parser -r /etc/apparmor.d/bwrap
 }
 
 if [ "$mode" = --certify-only ]; then
+  refresh_sandbox_bwrap
   certify_prerequisites
   prepare_sites_nginx
   exit 0
 fi
 
 if prerequisites_ready; then
+  refresh_sandbox_bwrap
   prepare_claude_native_recovery_helper
   prepare_sites_nginx
   exit 0
@@ -292,18 +310,7 @@ timeout --kill-after=30 600 env DEBIAN_FRONTEND=noninteractive apt-get install -
 
 verify_postgres_client
 
-install -d -o root -g root -m 0755 /etc/apparmor.d
-disable_conflicting_bwrap_profile
-cat >/etc/apparmor.d/bwrap <<'EOF'
-abi <abi/4.0>,
-include <tunables/global>
-
-profile bwrap /usr/bin/bwrap flags=(unconfined) {
-  userns,
-  include if exists <local/bwrap>
-}
-EOF
-apparmor_parser -r /etc/apparmor.d/bwrap
+configure_bwrap_apparmor
 
 if ! command -v aws >/dev/null 2>&1; then
   aws_tmp_dir="$(mktemp -d /tmp/matrix-aws-cli.XXXXXX)"

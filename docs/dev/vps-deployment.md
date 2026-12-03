@@ -139,6 +139,16 @@ Legacy shared-container capacity math is no longer used for production planning.
 6. SSH Keys: add your public key
 7. Name: `matrixos-cp-1` (control plane 1)
 
+### Ubuntu 26.04 sandboxing
+
+Ubuntu 26.04 confines `/usr/bin/bwrap` and removes capabilities from the programs inside it, so Claude's sandbox and nested sandboxes fail. Matrix leaves that profile loaded and runs `matrix-configure-bwrap`, which:
+
+- installs a `root:matrix` `0750` copy at `/usr/local/libexec/matrix-sandbox/bwrap` with its own `matrix-bwrap` AppArmor profile;
+- links `/usr/local/bin/bwrap` to it, because Claude and Codex find `bwrap` through `PATH`. Accounts outside the `matrix` group cannot execute the copy. An existing `/usr/local/bin/bwrap` is kept, and a warning is printed;
+- adds `/etc/apt/apt.conf.d/99matrix-bwrap`, which refreshes the copy after each apt package change, including unattended upgrades. Host prerequisites and every Gateway start also refresh it, which covers a direct `dpkg -i`.
+
+Programs that call `/usr/bin/bwrap` by absolute path stay restricted. Ubuntu 24.04 keeps its existing `bwrap` profile. Do not install host bundles older than this change on 26.04: they replace Ubuntu's profile.
+
 ### Firewall
 
 Create in Hetzner Cloud Console > Firewalls > Create Firewall:
