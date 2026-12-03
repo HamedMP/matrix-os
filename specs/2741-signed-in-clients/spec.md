@@ -1,6 +1,6 @@
 # 2741 · Stay signed in on desktop and CLI
 
-Status: draft, waiting for Hamed's approval. Linear: [ENG-696](https://linear.app/matrix-os/issue/ENG-696).
+Status: approved by Hamed, 2026-12-03. Linear: [ENG-696](https://linear.app/matrix-os/issue/ENG-696).
 Depends on [ENG-697](https://linear.app/matrix-os/issue/ENG-697).
 
 ## Goal
