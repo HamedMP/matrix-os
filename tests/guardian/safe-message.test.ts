@@ -66,26 +66,47 @@ describe("assertSafeUserMessage", () => {
     expect(assertSafeUserMessage("This can take 1.5 minutes, e.g. while it boots.")).not.toBeNull();
   });
 
-  it("normalizes text first, so look-alike dots, invisible characters and IDN hosts cannot hide a domain", () => {
-    expect(assertSafeUserMessage("Visit evil\uFF0Ecom now.")).toBeNull();
-    expect(assertSafeUserMessage("Visit evil\u3002com now.")).toBeNull();
-    expect(assertSafeUserMessage("Visit evil\uFF61com now.")).toBeNull();
-    expect(assertSafeUserMessage("Visit evil\u2024com now.")).toBeNull();
-    expect(assertSafeUserMessage("Visit evil\u200B.com now.")).toBeNull();
-    expect(assertSafeUserMessage("Visit \u0435\u0432\u0438\u043B.\u0441\u043E\u043C now.")).toBeNull();
-    expect(assertSafeUserMessage("Visit пример.рф now.")).toBeNull();
+  // Ruling R22: user messages are English-only, so after NFKC only
+  // printable ASCII, newline and a few typographic characters may appear.
+  it.each([
+    ["fullwidth dot", "Visit evil\uFF0Ecom now."],
+    ["ideographic full stop", "Visit evil\u3002com now."],
+    ["halfwidth ideographic full stop", "Visit evil\uFF61com now."],
+    ["one dot leader", "Visit evil\u2024com now."],
+    ["zero-width space", "Visit evil\u200B.com now."],
+    ["zero-width joiner alone", "Hello\u200Dthere"],
+    ["right-to-left override", "Hello \u202Eereht"],
+    ["bidi isolate", "Hello \u2066there\u2069"],
+    ["byte order mark", "Hello\uFEFF there"],
+    ["all-Cyrillic host", "Visit \u0435\u0432\u0438\u043B.\u0441\u043E\u043C now."],
+    ["IDN host", "Visit \u043F\u0440\u0438\u043C\u0435\u0440.\u0440\u0444 now."],
+    ["combining mark after a dot", "Visit evil.\u0323com now."],
+    ["dot operator", "Visit evil\u22C5com now."],
+    ["bullet operator", "Visit evil\u2219com now."],
+    ["word separator middle dot", "Visit evil\u2E31com now."],
+    ["raised dot", "Visit evil\u2E33com now."],
+    ["Armenian full stop", "Visit evil\u0589com now."],
+    ["Devanagari danda", "Visit evil\u0964com now."],
+    ["Cyrillic dot", "Visit evil\uA60Ecom now."],
+    ["CJK sentence", "\u4F60\u7684\u7535\u8111\u6B63\u5728\u542F\u52A8\u3002"],
+  ])("rejects a character outside the allowlist: %s", (_label, text) => {
+    expect(assertSafeUserMessage(text)).toBeNull();
   });
 
-  it("rejects format and bidi control characters anywhere", () => {
-    expect(assertSafeUserMessage("Hello\u200Bthere")).toBeNull();
-    expect(assertSafeUserMessage("Hello \u202Eereht")).toBeNull();
-    expect(assertSafeUserMessage("Hello \u2066there\u2069")).toBeNull();
-    expect(assertSafeUserMessage("Hello\uFEFF there")).toBeNull();
+  it("accepts plain English with curly quotes, dashes and an ellipsis, and version-like numbers", () => {
+    const text = "\u201CAlmost there\u201D \u2014 your computer\u2019s setup is 90% done\u2026 check back in 1.5 minutes (v0.1.32, 10:30) \u2013 thanks.";
+    // NFKC folds the ellipsis to "..."; the result is what gets sent.
+    expect(assertSafeUserMessage(text)).toBe(text.normalize("NFKC"));
+    expect(assertSafeUserMessage("Line one.\nLine two.")).toBe("Line one.\nLine two.");
   });
 
-  it("returns the normalized text and still accepts ordinary non-English messages", () => {
-    expect(assertSafeUserMessage("Ｈｅｌｌｏ, your computer is starting.")).toBe("Hello, your computer is starting.");
-    expect(assertSafeUserMessage("Ваш компьютер запускается. Это займёт пару минут.")).not.toBeNull();
+  it("returns the NFKC-normalized text", () => {
+    expect(assertSafeUserMessage("\uFF28\uFF45\uFF4C\uFF4C\uFF4F, your computer is starting.")).toBe("Hello, your computer is starting.");
+  });
+
+  it("rejects tabs and other control characters", () => {
+    expect(assertSafeUserMessage("Hello\tthere")).toBeNull();
+    expect(assertSafeUserMessage("Hello\u0007there")).toBeNull();
   });
 
   it("forbids query strings and fragments on the allowed link", () => {
