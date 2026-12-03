@@ -104,7 +104,7 @@ async function remoteSetup() {
   core.machines.set("unconfigured", { id: "d".repeat(32), state: "connected" });
   const remoteRoot = "/checkout/isolated";
   const identity = { pid: 12, created_ms: 113, cwd: remoteRoot };
-  core.add("devbox/t2", { identity, screen: "HEL1 output" });
+  core.add("devbox/t2", { identity, screen: "HEL1 output", status: { state: "working", msg: "Building test workspace" } });
   core.add("devbox/t3", { identity: { ...identity, pid: 13, cwd: "/home/operator" } });
   core.add("unconfigured/t4", { identity, title: "An unrelated open terminal" });
   core.add("t2", { screen: "Main output" });
@@ -130,7 +130,7 @@ describe("direct remote terminal selection from Chat", () => {
     const lookup = { action: "inspect", address: "machine:devbox/t2" } as const;
     const caller = new AbortController().signal;
     expect(await inspect(lookup, new AbortController().signal, caller)).toMatchObject({
-      inspection: { state: "unavailable" },
+      candidate: { context: "Building test workspace" }, inspection: { state: "unavailable" },
     });
     expect(await inspect(lookup, new AbortController().signal, caller, { worktreeId: "wt_abcdef012345", executionRoot: tmpdir() }))
       .toMatchObject({ inspection: { state: "unavailable" } });
