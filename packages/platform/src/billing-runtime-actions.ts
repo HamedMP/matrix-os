@@ -7,7 +7,12 @@ import {
   retryBillingRuntimeAction,
   type PlatformDB,
 } from './db.js';
-import { compExpirySuspensionStillDue, requestCompExpiryCancel } from './fleet-admin/comp-expiry.js';
+import {
+  compensateCancelledCompAction,
+  compExpirySuspensionStillDue,
+  compRepaidResumeStillDue,
+  requestCompExpiryCancel,
+} from './fleet-admin/comp-expiry.js';
 
 const BILLING_RUNTIME_ACTION_LEASE_MS = 5 * 60 * 1000;
 const BILLING_RUNTIME_ACTION_MAX_ATTEMPTS = 5;
@@ -90,23 +95,34 @@ export async function dispatchBillingRuntimeActions(input: {
     );
     if (!claimed) continue;
     // Spec 2731: a suspension queued because a fleet comp expired is wanted
-    // only while the owner still has no paid access; it is re-checked here and
-    // between steps, and cancelled once paid access is back.
-    const compExpiry = claimed.action === 'suspend' && claimed.reason === 'comp_expired';
-    const stillDue = compExpiry
+    // only while the owner still has no paid access, and a resume queued
+    // because they paid again only while they still have it. Both are
+    // re-checked here and between steps and cancelled once that changes; a
+    // cancelled one that had already started is undone below.
+    const compSuspend = claimed.action === 'suspend' && claimed.reason === 'comp_expired';
+    const compResume = claimed.action === 'resume' && claimed.reason === 'comp_repaid';
+    const compAction = compSuspend || compResume;
+    const stillDue = compAction
       ? async () => {
-        if (await compExpirySuspensionStillDue(input.db, claimed.machineId, now())) return true;
+        const due = compSuspend
+          ? await compExpirySuspensionStillDue(input.db, claimed.machineId, now())
+          : await compRepaidResumeStillDue(input.db, claimed.machineId, now());
+        if (due) return true;
         await requestCompExpiryCancel(input.db, claimed.id, now());
         return false;
       }
       : async () => true;
+    const afterCancel = async () => {
+      if (compAction) await compensateCancelledCompAction(input.db, claimed, now());
+      await appendDueCompensation(claimed.machineId);
+    };
     if (!(await isBillingRuntimeActionRunnable(input.db, claimed.id)) || !(await stillDue())) {
       const finalStatus = await finalizeBillingRuntimeAction(
         input.db,
         claimed.id,
         now().toISOString(),
       );
-      if (finalStatus === 'canceled') await appendDueCompensation(claimed.machineId);
+      if (finalStatus === 'canceled') await afterCancel();
       continue;
     }
 
@@ -134,7 +150,7 @@ export async function dispatchBillingRuntimeActions(input: {
           );
         }
       } else if (finalStatus === 'canceled') {
-        await appendDueCompensation(claimed.machineId);
+        await afterCancel();
       }
     } catch (err: unknown) {
       console.error(

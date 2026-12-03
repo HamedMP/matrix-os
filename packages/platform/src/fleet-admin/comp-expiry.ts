@@ -29,6 +29,12 @@ export async function lockAddMonthScope(trx: PlatformDB, clerkUserId: string): P
   await sql`SELECT pg_advisory_xact_lock(hashtextextended(${addMonthLockScope(clerkUserId)}, 0))`.execute(trx.executor);
 }
 const EXPIRY_BATCH = 100;
+/**
+ * Machine states that are still changing: a resize, provisioning or
+ * recovery ends by writing `running` without a paid-access check, so an
+ * expiry decided while a machine is in one of them is kept pending.
+ */
+const CHANGING_STATES = ['provisioning', 'recovering', 'resizing'] as const;
 
 export interface CompExpiryOptions {
   /** Test seam: runs after the paid-access check, before anything is queued. */
@@ -49,12 +55,19 @@ export async function suspendExpiredComps(
   let suspended = 0;
   for (const comp of expired) {
     const queued = await db.transaction(async (trx) => {
+      await lockAddMonthScope(trx, comp.clerk_user_id);
+      // A computer that is still changing state would come back `running`
+      // after this pass and be missed: keep the comp pending until it settles.
+      const changing = await trx.executor.selectFrom('user_machines').select('machine_id')
+        .where('clerk_user_id', '=', comp.clerk_user_id).where('provisioning_class', '=', 'customer')
+        .where('substrate', '!=', 'metal').where('status', 'in', [...CHANGING_STATES]).where('deleted_at', 'is', null)
+        .executeTakeFirst();
+      if (changing && !(await hasPaidAccess(trx, comp.clerk_user_id, nowIso))) return null;
       // Claim the expired comp; a concurrent pass that already did is skipped.
       const claimed = await trx.executor.updateTable('billing_entitlement_overrides')
         .set({ revoked_at: nowIso }).where('id', '=', comp.id).where('revoked_at', 'is', null)
         .returning('id').executeTakeFirst();
       if (!claimed) return null;
-      await lockAddMonthScope(trx, comp.clerk_user_id);
       if (await hasPaidAccess(trx, comp.clerk_user_id, nowIso)) return 0;
       await options.afterAccessCheck?.(comp.clerk_user_id);
       const machines = await trx.executor.selectFrom('user_machines').select(['runtime_slot'])
@@ -122,12 +135,54 @@ export async function compExpirySuspensionStillDue(db: PlatformDB, machineId: st
   return !(await hasPaidAccess(db, machine.clerk_user_id, now.toISOString()));
 }
 
-/** Marks a running `comp_expired` suspension as cancelled, so finalizing it records `canceled`. */
+/**
+ * For the billing dispatcher: is a `comp_repaid` resume still wanted? Paid
+ * access may have ended again while it was queued or retrying.
+ */
+export async function compRepaidResumeStillDue(db: PlatformDB, machineId: string, now: Date): Promise<boolean> {
+  const machine = await db.executor.selectFrom('user_machines').select('clerk_user_id')
+    .where('machine_id', '=', machineId).executeTakeFirst();
+  if (!machine) return false;
+  return hasPaidAccess(db, machine.clerk_user_id, now.toISOString());
+}
+
+/** Marks a running comp suspension or resume as cancelled, so finalizing it records `canceled`. */
 export async function requestCompExpiryCancel(db: PlatformDB, actionId: string, now: Date): Promise<void> {
   await db.executor.updateTable('billing_runtime_actions')
     .set({ cancel_requested_at: now.toISOString(), updated_at: now.toISOString() })
-    .where('id', '=', actionId).where('reason', '=', 'comp_expired').where('status', '=', 'running')
+    .where('id', '=', actionId).where('reason', 'in', ['comp_expired', 'comp_repaid']).where('status', '=', 'running')
     .execute();
+}
+
+/**
+ * After a comp suspension or resume was cancelled: if it had already started
+ * changing the computer, queue the opposite action so the computer matches
+ * paid access again. A cancelled suspension whose shutdown began is resumed
+ * for an owner who paid; a cancelled resume whose start began is suspended
+ * again for an owner without paid access. The active-action index keeps it
+ * to one queued action per machine and direction.
+ */
+export async function compensateCancelledCompAction(
+  db: PlatformDB,
+  action: { machineId: string; action: 'suspend' | 'resume'; stripeSubscriptionId: string },
+  now: Date,
+): Promise<boolean> {
+  const nowIso = now.toISOString();
+  const machine = await db.executor.selectFrom('user_machines').select(['clerk_user_id', 'runtime_slot', 'status'])
+    .where('machine_id', '=', action.machineId).where('deleted_at', 'is', null).executeTakeFirst();
+  if (!machine) return false;
+  const paid = await hasPaidAccess(db, machine.clerk_user_id, nowIso);
+  const undoSuspend = action.action === 'suspend' && paid && (machine.status === 'suspending' || machine.status === 'suspended');
+  const undoResume = action.action === 'resume' && !paid && (machine.status === 'resuming' || machine.status === 'running');
+  if (!undoSuspend && !undoResume) return false;
+  const queued = await enqueueBillingRuntimeAction(db, {
+    clerkUserId: machine.clerk_user_id, runtimeSlot: machine.runtime_slot,
+    stripeSubscriptionId: action.stripeSubscriptionId,
+    action: undoSuspend ? 'resume' : 'suspend',
+    reason: undoSuspend ? 'comp_repaid' : 'comp_expired',
+    executeAfter: nowIso, createdAt: nowIso,
+  });
+  return Boolean(queued);
 }
 
 const RESUME_SCAN_LIMIT = 100;
@@ -144,11 +199,13 @@ export async function resumeRepaidCompOwners(db: PlatformDB, now: Date): Promise
   const candidates = await db.executor.selectFrom('billing_runtime_actions as a')
     .innerJoin('user_machines as m', 'm.machine_id', 'a.machine_id')
     .select(['m.clerk_user_id', 'm.runtime_slot', 'a.stripe_subscription_id', 'a.machine_id'])
-    .where('a.reason', '=', 'comp_expired').where('a.action', '=', 'suspend').where('a.status', '=', 'completed')
-    .where('a.completed_at', '>=', new Date(now.getTime() - RESUME_LOOKBACK_MS).toISOString())
-    .where('m.status', '=', 'suspended').where('m.deleted_at', 'is', null)
+    // A cancelled suspension counts too: its shutdown may have begun before
+    // the owner paid, leaving the machine `suspending`.
+    .where('a.reason', '=', 'comp_expired').where('a.action', '=', 'suspend').where('a.status', 'in', ['completed', 'canceled'])
+    .where('a.updated_at', '>=', new Date(now.getTime() - RESUME_LOOKBACK_MS).toISOString())
+    .where('m.status', 'in', ['suspended', 'suspending']).where('m.deleted_at', 'is', null)
     .where((eb) => eb.not(eb.exists(eb.selectFrom('billing_runtime_actions as r').select(sql<number>`1`.as('one'))
-      .whereRef('r.machine_id', '=', 'a.machine_id').where('r.action', '=', 'resume').where('r.status', 'in', ['queued', 'running']))))
+      .whereRef('r.machine_id', '=', 'a.machine_id').where('r.status', 'in', ['queued', 'running']))))
     // Paid access is filtered before the limit, so owners who have not paid
     // can never fill the page and starve owners who have.
     .where(paidAccessSql('m.clerk_user_id', nowIso))
@@ -163,7 +220,8 @@ export async function resumeRepaidCompOwners(db: PlatformDB, now: Date): Promise
     const action = await enqueueBillingRuntimeAction(db, {
       clerkUserId: c.clerk_user_id, runtimeSlot: c.runtime_slot,
       stripeSubscriptionId: subscription?.stripe_subscription_id ?? c.stripe_subscription_id,
-      action: 'resume', reason: 'billing_recovered', executeAfter: nowIso, createdAt: nowIso,
+      // `comp_repaid` makes the dispatcher recheck paid access before and during the resume.
+      action: 'resume', reason: 'comp_repaid', executeAfter: nowIso, createdAt: nowIso,
     });
     if (action) queued += 1;
   }
