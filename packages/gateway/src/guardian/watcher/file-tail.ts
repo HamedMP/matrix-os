@@ -13,6 +13,8 @@ const LOG_UNIT = "matrix-gateway";
 const MAX_TRACKED_FILES = 64;
 /** Bytes read per file per poll, so a burst cannot balloon memory. */
 const MAX_READ_BYTES = 256 * 1024;
+/** A larger unread backlog is skipped: catching up would cost more than the stale lines are worth. */
+const MAX_BACKLOG_BYTES = 1024 * 1024;
 const FILE_NAME = /^[A-Za-z0-9._-]{1,128}\.jsonl$/;
 
 interface Tracked {
@@ -33,10 +35,20 @@ export function createJsonlTailer(options: JsonlTailerOptions): { poll(): Promis
   /** Capped at MAX_TRACKED_FILES; entries for vanished files are removed each poll. */
   const files = new Map<string, Tracked>();
   let first = true;
+  let warnedBacklog = false;
 
   const emit = (message: string) => options.onLine({ unit: LOG_UNIT, message, at: options.now() });
 
   async function readFrom(path: string, tracked: Tracked, size: number): Promise<void> {
+    if (size - tracked.offset > MAX_BACKLOG_BYTES) {
+      tracked.offset = size;
+      tracked.splitter = createLineSplitter(emit, MAX_LINE_BYTES);
+      if (!warnedBacklog) {
+        warnedBacklog = true;
+        options.log("WARNING: log backlog over 1 MiB skipped");
+      }
+      return;
+    }
     const length = Math.min(size - tracked.offset, MAX_READ_BYTES);
     if (length <= 0) return;
     const handle = await open(path, "r");

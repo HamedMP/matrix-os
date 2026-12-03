@@ -34,12 +34,20 @@ describe("matrix-guardian systemd unit", () => {
     expect(unit.get("PrivateTmp")).toEqual(["yes"]);
     expect(unit.get("SupplementaryGroups")).toEqual(["systemd-journal"]);
     // The guardian directory is the only writable owner path.
-    expect(unit.get("ReadWritePaths")).toEqual(["/home/matrix/home/system/guardian"]);
+    // "-": a missing directory must not fail namespace setup.
+    expect(unit.get("ReadWritePaths")).toEqual(["-/home/matrix/home/system/guardian"]);
+    // A persistent startup failure stops restarting.
+    expect(unit.get("StartLimitIntervalSec")).toEqual(["600"]);
+    expect(unit.get("StartLimitBurst")).toEqual(["5"]);
     expect(unit.get("ExecStart")).toEqual(["/opt/matrix/bin/matrix-guardian"]);
     expect(unit.get("EnvironmentFile")).toEqual(["/opt/matrix/env/host.env"]);
+    // The directory is created as matrix, never as root, so a planted symlink cannot redirect a root chown/chmod.
     expect(unit.get("ExecStartPre")).toEqual([
-      "+/usr/bin/install -d -o matrix -g matrix -m 0750 /home/matrix/home/system/guardian",
+      "+/usr/bin/setpriv --reuid=matrix --regid=matrix --init-groups /usr/bin/install -d -m 0750 /home/matrix/home/system/guardian",
     ]);
+    const text = await readFile(UNIT, "utf8");
+    expect(text).not.toMatch(/install -d[^\n]*-o matrix/);
+    expect(text.indexOf("StartLimitBurst")).toBeLessThan(text.indexOf("[Service]"));
     expect(unit.get("ConditionPathIsDirectory")).toEqual(["/home/matrix/home/system"]);
     expect(unit.get("WantedBy")).toEqual(["multi-user.target"]);
   });
