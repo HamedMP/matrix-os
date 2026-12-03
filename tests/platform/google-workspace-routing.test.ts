@@ -1,14 +1,14 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
-import { loadAsanaConnectConfig, loadBoxConnectConfig, loadDiscordConnectConfig, loadDropboxConnectConfig, loadGitHubConnectConfig, loadIntercomConnectConfig, loadJiraConnectConfig, loadPlatformWorkspaceConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
+import { loadClickUpConnectConfig, loadAsanaConnectConfig, loadBoxConnectConfig, loadDiscordConnectConfig, loadDropboxConnectConfig, loadGitHubConnectConfig, loadIntercomConnectConfig, loadJiraConnectConfig, loadPlatformWorkspaceConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
 import { createApp } from '../../packages/platform/src/main.js';
 import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { cleanupProxyRoutingTest, JWT_SECRET, setupProxyRoutingTest, stubOrchestrator } from './proxy-routing-test-utils.js';
 
 const headers = { host: 'app.matrix-os.com' };
 
-describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox', 'box', 'zendesk', 'asana', 'intercom', 'airtable'])('Matrix %s launcher routing', family => {
+describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox', 'box', 'zendesk', 'asana', 'intercom', 'airtable', 'clickup'])('Matrix %s launcher routing', family => {
   const launch = `/api/integrations/${family}/oauth/authorize`;
   const callback = `/api/integrations/${family}/oauth/callback`;
   const target = `${launch}?state=${'a'.repeat(43)}`;
@@ -159,4 +159,15 @@ it('loads the installed Intercom OAuth capability only with its exact callback a
   expect(() => loadIntercomConnectConfig({ ...intercom, INTERCOM_CONNECT_OAUTH_CLIENT_SECRET: undefined })).toThrow();
   expect(() => loadIntercomConnectConfig({ ...intercom, INTERCOM_CONNECT_OAUTH_CALLBACK_URL: intercom.INTERCOM_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
   expect(() => loadIntercomConnectConfig({ ...intercom, ZENDESK_CONNECT_CREDENTIAL_ENCRYPTION_KEY: intercom.INTERCOM_CONNECT_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
+});
+
+it('requires dedicated ClickUp credentials and the exact callback', () => {
+  const clickup = { CLICKUP_CONNECT_OAUTH_CLIENT_ID: 'matrix-clickup-id', CLICKUP_CONNECT_OAUTH_CLIENT_SECRET: 'clickup-secret',
+    CLICKUP_CONNECT_CREDENTIAL_ENCRYPTION_KEY: 'c'.repeat(43),
+    CLICKUP_CONNECT_OAUTH_CALLBACK_URL: 'https://app.matrix-os.com/api/integrations/clickup/oauth/callback' };
+  expect(loadClickUpConnectConfig({})).toBeUndefined();
+  expect(loadClickUpConnectConfig(clickup)).toMatchObject({ clientId: clickup.CLICKUP_CONNECT_OAUTH_CLIENT_ID });
+  expect(() => loadClickUpConnectConfig({ ...clickup, CLICKUP_CONNECT_OAUTH_CLIENT_SECRET: undefined })).toThrow();
+  expect(() => loadClickUpConnectConfig({ ...clickup, CLICKUP_CONNECT_OAUTH_CALLBACK_URL: clickup.CLICKUP_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
+  expect(() => loadClickUpConnectConfig({ ...clickup, JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY: clickup.CLICKUP_CONNECT_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
 });
