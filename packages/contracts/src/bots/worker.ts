@@ -14,6 +14,8 @@ export const MATRIX_PI_BEDROCK_CONTEXT_WINDOW = 32_768;
 export const MATRIX_PI_BEDROCK_MIN_INPUT_TOKENS = 200_000;
 // GPT-OSS has a 128K Bedrock window. Preserve provider output headroom.
 export const MATRIX_PI_BEDROCK_GPT_OSS_120B_ID = "bedrock/openai.gpt-oss-120b-1:0";
+export const MATRIX_PI_BEDROCK_GPT_OSS_20B_ID = "bedrock/openai.gpt-oss-20b-1:0";
+export const MATRIX_PI_BEDROCK_DEEPSEEK_V32_ID = "bedrock/deepseek.v3.2";
 export const MATRIX_PI_BEDROCK_GPT_OSS_120B_INPUT_TOKENS = 118_000;
 
 /** Model route resolved by the gateway from Provider V3; the worker never chooses one. */

@@ -2,7 +2,7 @@ import {
   ALIBABA_QWEN_37_PLUS_MODEL_ID, ALIBABA_QWEN_37_PLUS_PREVIEW_MAX_OUTPUT_TOKENS,
   GOOGLE_GEMINI_38_FLASH_MODEL_ID, GOOGLE_GEMINI_38_FLASH_PREVIEW_MAX_OUTPUT_TOKENS,
   MANAGED_WORKERS_AI_MODELS, MANAGED_WORKERS_AI_MODEL_IDS, MATRIX_BEDROCK_DISCLOSURE_KEY, MATRIX_BEDROCK_SOURCE_ID,
-  MATRIX_PI_BEDROCK_GPT_OSS_120B_ID,
+  MATRIX_PI_BEDROCK_DEEPSEEK_V32_ID, MATRIX_PI_BEDROCK_GPT_OSS_120B_ID, MATRIX_PI_BEDROCK_GPT_OSS_20B_ID,
   MOONSHOT_KIMI_K31_PRO_MODEL_ID, MOONSHOT_KIMI_K31_PRO_PREVIEW_MAX_OUTPUT_TOKENS, retiredManagedWorkersAiModel,
   type AiModelDescriptorView,
 } from "@matrix-os/contracts";
@@ -136,14 +136,19 @@ export function buildBundledModelCatalog(
 const BEDROCK_MODELS = [
   { id: "bedrock/amazon.nova-pro-v1:0", displayName: "Nova Pro" },
   { id: MATRIX_PI_BEDROCK_GPT_OSS_120B_ID, displayName: "GPT-OSS 120B" },
+  { id: MATRIX_PI_BEDROCK_GPT_OSS_20B_ID, displayName: "GPT-OSS 20B" },
+  { id: "bedrock/moonshotai.kimi-k2.5", displayName: "Kimi K2.5" },
+  { id: MATRIX_PI_BEDROCK_DEEPSEEK_V32_ID, displayName: "DeepSeek V3.2" },
   { id: "bedrock/nvidia.nemotron-super-3-120b", displayName: "Nemotron 3 Super 120B" },
   { id: "bedrock/qwen.qwen3-next-80b-a3b", displayName: "Qwen3 Next 80B" },
+  { id: "bedrock/moonshotai.kimi-k3.1", displayName: "Kimi K3.1 Pro (Global)" },
 ] as const;
 
 function bedrockModels(effectiveBedrockModelIds: ReadonlySet<string>): AiModelDescriptorView[] {
   return BEDROCK_MODELS.filter(model => effectiveBedrockModelIds.has(model.id)).map(model => ({
     ...model, vendor: "amazon", status: "preview",
-    capabilities: model.id === MATRIX_PI_BEDROCK_GPT_OSS_120B_ID ? ["tools"] : ["tools", "long_context"], effortControls: [],
+    capabilities: model.id === MATRIX_PI_BEDROCK_GPT_OSS_120B_ID || model.id === MATRIX_PI_BEDROCK_GPT_OSS_20B_ID
+      ? ["tools"] : ["tools", "long_context"], effortControls: [],
     eligibleAccessSourceIds: [MATRIX_BEDROCK_SOURCE_ID],
     dataPolicies: [{ accessSourceId: MATRIX_BEDROCK_SOURCE_ID, route: "matrix_relay", disclosureKey: MATRIX_BEDROCK_DISCLOSURE_KEY }],
     aliases: [], catalogVersion: AI_PROVIDER_CATALOG_VERSION,

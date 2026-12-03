@@ -23,22 +23,23 @@ function source(harness: "pi" | "opencode", eligibleModelIds: string[]) {
 
 describe("bounded provider Settings model inventory", () => {
   it("exposes open-weight Bedrock models only from exact effective platform evidence", () => {
-    const nemotron = "bedrock/nvidia.nemotron-super-3-120b";
-    const qwen = "bedrock/qwen.qwen3-next-80b-a3b";
-    const gptOss = "bedrock/openai.gpt-oss-120b-1:0";
-    const observed = [nemotron, qwen, gptOss];
-    expect(buildBundledModelCatalog(observed).map(model => model.id)).not.toContain(nemotron);
-    const catalog = buildBundledModelCatalog(observed, new Set([nemotron]));
-    expect(catalog.find(model => model.id === nemotron)).toMatchObject({
-      displayName: "Nemotron 3 Super 120B",
-      eligibleAccessSourceIds: ["matrix_bedrock"],
-    });
-    expect(catalog.map(model => model.id)).not.toContain(qwen);
-    expect(catalog.map(model => model.id)).not.toContain(gptOss);
-    expect(buildBundledModelCatalog(observed, new Set(observed)).filter(model => observed.includes(model.id))
-      .map(model => [model.id, model.displayName])).toEqual(expect.arrayContaining([
-        [nemotron, "Nemotron 3 Super 120B"], [qwen, "Qwen3 Next 80B"], [gptOss, "GPT-OSS 120B"],
-      ]));
+    const approved = [
+      ["bedrock/nvidia.nemotron-super-3-120b", "Nemotron 3 Super 120B"],
+      ["bedrock/qwen.qwen3-next-80b-a3b", "Qwen3 Next 80B"],
+      ["bedrock/openai.gpt-oss-120b-1:0", "GPT-OSS 120B"],
+      ["bedrock/openai.gpt-oss-20b-1:0", "GPT-OSS 20B"],
+      ["bedrock/moonshotai.kimi-k2.5", "Kimi K2.5"],
+      ["bedrock/moonshotai.kimi-k3.1", "Kimi K3.1 Pro (Global)"],
+      ["bedrock/deepseek.v3.2", "DeepSeek V3.2"],
+    ];
+    const observed = approved.map(([id]) => id!);
+    const bedrockOnly = (catalog: ReturnType<typeof buildBundledModelCatalog>) =>
+      catalog.filter(model => model.eligibleAccessSourceIds.includes("matrix_bedrock"))
+        .map(model => [model.id, model.displayName]);
+    expect(bedrockOnly(buildBundledModelCatalog(observed))).toEqual([]);
+    expect(bedrockOnly(buildBundledModelCatalog(observed, new Set([observed[0]!])))).toEqual([approved[0]]);
+    expect(bedrockOnly(buildBundledModelCatalog(observed, new Set(observed))))
+      .toEqual(expect.arrayContaining(approved));
   });
 
   it.each([0, 255, 256])("leaves an inventory of %i models unchanged", count => {

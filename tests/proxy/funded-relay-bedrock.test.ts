@@ -226,6 +226,22 @@ describe("funded Bedrock relay", () => {
     expect(() => load({ ...gpt, canonicalModelId: "bedrock/unreviewed" })).toThrow(/configuration/i);
   });
 
+  it.each([
+    ["openai.gpt-oss-20b-1:0", "eu-west-1", 118_000],
+    ["deepseek.v3.2", "eu-north-1", 150_000],
+  ])("fits %s inside its reviewed Bedrock context window", (modelId, region, maxInputTokens) => {
+    const route = { ...ROUTE, region, clientModelId: modelId,
+      canonicalModelId: `bedrock/${modelId}`, resolvedModel: modelId, inferenceProfile: modelId,
+      maxInputTokens };
+    const load = (bounds: { maxInputTokens: number; maxOutputTokens: number }) => config({
+      MATRIX_FUNDED_BEDROCK_ROUTE: "",
+      MATRIX_FUNDED_BEDROCK_ROUTES: JSON.stringify([{ ...route, ...bounds }]),
+    });
+    expect(load(route).bedrockRoutes).toContainEqual(route);
+    expect(() => load({ ...route, maxInputTokens: 200_000 })).toThrow(/configuration/i);
+    expect(() => load({ ...route, maxOutputTokens: 32_768 })).toThrow(/configuration/i);
+  });
+
   it("rejects a model alias that can match two configured Bedrock routes", () => {
     const collision = { ...ROUTE, routeId: "different", canonicalModelId: "bedrock/other" };
     expect(() => config({

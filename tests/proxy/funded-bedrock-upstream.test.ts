@@ -151,6 +151,18 @@ describe("AWS Bedrock funded upstream", () => {
         cacheWrite5mTokens: 0, cacheWrite1hTokens: 0 } })).toThrow(/pricing/i);
   });
 
+  it("settles Qwen's fractional regional input rate before rounding the total", () => {
+    const priced = route();
+    priced.pricing = { ...priced.pricing, inputRateHundredths: 16.8, outputRateHundredths: 144,
+      cacheReadRateHundredths: 0, cacheWrite5mRateHundredths: 0, cacheWrite1hRateHundredths: 0 };
+    const exact = resolveBedrockRouteConfig({ MATRIX_FUNDED_BEDROCK_ROUTE: JSON.stringify(priced) })!;
+    expect(priceBedrockUsageMicrousd({ route: exact, pricingVersion: exact.pricing.version,
+      usage: { inputTokens: 1_000, outputTokens: 100, cacheReadTokens: 0,
+        cacheWrite5mTokens: 0, cacheWrite1hTokens: 0 } })).toBe(312);
+    expect(estimateBedrockWorstCaseMicrousd({ route: exact, inputTokens: 1_000, maxOutputTokens: 100,
+      now: NOW }).amountMicrousd).toBe(375);
+  });
+
   it("settles streamed cache usage with the route-bound Bedrock price", () => {
     const tracker = createFundedOpenAiUsageTracker({
       contentType: "text/event-stream",
