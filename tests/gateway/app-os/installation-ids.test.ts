@@ -113,6 +113,22 @@ describe("the installation ID of a directory that gets another app", () => {
     expect(await gateway.list(first, "lite")).toBe("conflict");
   });
 
+  it("changes when the whole apps directory is moved away and back, for an app from before the start", async () => {
+    await installApp(home, "term", { permissions });
+    const first = (await open().describe())!;
+    await store.close();
+    store = createAppOsGrantStore({ homePath: home });
+    const [apps, kept] = [join(home, "apps"), join(home, "kept")];
+    await rename(join(apps, "term/matrix.json"), join(apps, "term/aside"));
+    invalidateAppIndexCache();
+    await store.recheck();
+    await rename(join(apps, "term/aside"), join(apps, "term/matrix.json"));
+    await store.removing(apps, () => rename(apps, kept), () => true);
+    await rename(kept, apps);
+    invalidateAppIndexCache();
+    expect(await open().list(first)).toBe("conflict");
+  });
+
   it("changes when the manifest is found missing for longer than the grace time, for an app from before the start", async () => {
     const dir = await installApp(home, "term", { permissions });
     const first = (await open().describe())!;
@@ -189,7 +205,79 @@ describe("the installation ID of a directory that gets another app", () => {
   });
 });
 
+describe("the old approvals of a renewed ID", () => {
+  async function approvedTerm() {
+    await installApp(home, "term", { permissions });
+    const gateway = open();
+    expect(await gateway.approve((await gateway.describe())!)).toBe("ok");
+    return { identity: "term", binding: await bindingOf(home, "term") } as Parameters<typeof store.scopes>[0];
+  }
+
+  it("have ended before the check that found the app missing shows that ID", async () => {
+    const term = await approvedTerm();
+    const before = await store.installation(term);
+    await writeFile(idsFile(), JSON.stringify({ version: 1, floor: 0, ended: [] }));
+    await rm(join(home, "apps/term/matrix.json"));
+    let seen: [string, string[]] | undefined;
+    disk.read = async (path) => {
+      if (path !== idsFile()) return;
+      disk.read = null;
+      seen = [await store.installation(term), await store.scopes(term)];
+    };
+    await store.recheck();
+    expect(seen![0]).not.toBe(before);
+    expect(seen![1]).toEqual([]);
+  });
+
+  it("have ended on disk before that ID is there, which is what a restart reads", async () => {
+    await approvedTerm();
+    const manifest = join(home, "apps/term/matrix.json");
+    let resume = () => {};
+    const paused = new Promise<void>(entered => {
+      disk.read = (path) => new Promise<void>(resolve => {
+        if (path !== join(home, "system/app-os-grants.json")) { resolve(); return; }
+        disk.read = null;
+        resume = resolve;
+        entered();
+      });
+    });
+    const removing = store.removing(manifest, () => rm(manifest), () => true);
+    await paused;
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const renewed = await lstat(idsFile()).then(() => true, () => false);
+    resume();
+    await removing;
+    expect(renewed).toBe(false);
+    expect((JSON.parse(await readFile(idsFile(), "utf8")) as { ended: unknown[] }).ended).toHaveLength(1);
+  });
+});
+
 describe("the record of ended installations", () => {
+  it.each([
+    ["generation", (generation: number) => ({ floor: 0, ended: [{ binding: "1:1", generation }] })],
+    ["floor", (generation: number) => ({ floor: generation, ended: [] })],
+  ])("is read before an ID ends, so that its %s counts also after the clock went back", async (_name, record) => {
+    const app = { identity: "term", binding: "1:1" };
+    for (const bulk of [0, 300]) {
+      await writeFile(idsFile(), JSON.stringify({ version: 1, ...record(Date.now() + 86_400_000) }));
+      const before = await createInstallationIds(home).idOf(app);
+      const restarted = createInstallationIds(home);
+      await restarted.end([app.binding, ...Array.from({ length: bulk }, (_, index) => `2:${index}`)]);
+      expect(await restarted.idOf(app)).not.toBe(before);
+      expect(await createInstallationIds(home).idOf(app)).toBe(await restarted.idOf(app));
+    }
+  });
+
+  it("holds endings of installed apps only", async () => {
+    for (const path of ["projects/site", "apps/term/node_modules/lib", "apps"]) {
+      await mkdir(join(home, path), { recursive: true });
+      const manifest = join(home, path, "matrix.json");
+      await store.creating(manifest, async confirm => { await confirm(); await writeFile(manifest, "{}"); }, () => true);
+      await store.removing(manifest, () => rm(manifest), () => true);
+    }
+    await expect(lstat(idsFile())).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("never names an ended ID while the record is being written", async () => {
     const ids = createInstallationIds(home);
     const app = { identity: "term", binding: "1:1" };
