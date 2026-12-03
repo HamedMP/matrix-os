@@ -1,6 +1,9 @@
+import { INTEGRATION_VENDOR_LOGOS } from "@matrix-os/contracts";
+
 // Genuine catalog/vendor assets verified on 2026-10-07.
 // Keep these available even when authenticated catalog enrichment is unavailable.
 export const INTEGRATION_LOGOS: Readonly<Record<string, string>> = {
+  ...INTEGRATION_VENDOR_LOGOS,
   "airtable": "https://pipedream.com/s.v0/app_XBxhAl/logo/96",
   "asana": "https://pipedream.com/s.v0/app_OVWhPX/logo/96",
   "box": "https://pipedream.com/s.v0/app_1RphyX/logo/96",
@@ -30,7 +33,6 @@ export const INTEGRATION_LOGOS: Readonly<Record<string, string>> = {
   "microsoft_onedrive": "https://pipedream.com/s.v0/app_mjEhWP/logo/96",
   "microsoft_outlook": "https://pipedream.com/s.v0/app_XbPhEP/logo/96",
   "microsoft_teams": "https://pipedream.com/s.v0/app_1M0hlk/logo/96",
-  "notion": "https://pipedream.com/s.v0/app_X7Lhxr/logo/96",
   "posthog": "https://pipedream.com/s.v0/app_mo7h7A/logo/96",
   "slack": "https://a.slack-edge.com/9cc0056/img/icons/favicon-32.png",
   "stripe": "https://pipedream.com/s.v0/app_OD5hrX/logo/96",

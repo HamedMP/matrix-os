@@ -1,12 +1,12 @@
 import { z } from 'zod/v4';
-import { DISCORD_CONNECT_CALLBACK_PATH, GITHUB_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, LINEAR_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH, type GoogleWorkspaceService, type NativeMobileTarget } from '@matrix-os/contracts';
+import { DISCORD_CONNECT_CALLBACK_PATH, GITHUB_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, LINEAR_CALLBACK_PATH, NOTION_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH, type NativeMobileTarget, type WorkspaceOAuthService } from '@matrix-os/contracts';
 import type { PlatformDB } from './db.js';
 import { withAccountDeletionOwnerLock } from './account-deletion/admission.js';
 import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type PlatformFeatureFlag, type ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { appOrigin } from './origins.js';
 
-export const isWorkspaceProviderAccount = (accountId: string) => accountId.startsWith('matrix_google_workspace_') || accountId.startsWith('matrix_linear_') || accountId.startsWith('matrix_slack_') || accountId.startsWith('matrix_github_')
-  || accountId.startsWith('matrix_discord_') || accountId.startsWith('matrix_jira_');
+export const isWorkspaceProviderAccount = (accountId: string) => accountId.startsWith('matrix_google_workspace_') || accountId.startsWith('matrix_linear_') || accountId.startsWith('matrix_slack_')
+  || accountId.startsWith('matrix_discord_') || accountId.startsWith('matrix_github_') || accountId.startsWith('matrix_jira_') || accountId.startsWith('matrix_notion_');
 
 const clientId = z.string().max(512).regex(/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/).optional();
 const clientSecret = z.string().min(1).max(4096).regex(/^[^\s\x00-\x1f\x7f]+$/).optional();
@@ -146,7 +146,23 @@ export function loadJiraConnectConfig(env: NodeJS.ProcessEnv) {
   return value.data;
 }
 
-type WorkspaceService = GoogleWorkspaceService | 'linear' | 'slack' | 'github' | 'discord' | 'jira';
+const notionConfig = linearConfig.extend({ clientId: z.uuid() });
+
+export function loadNotionConfig(env: NodeJS.ProcessEnv) {
+  const { NOTION_OAUTH_CLIENT_ID, NOTION_OAUTH_CLIENT_SECRET, NOTION_OAUTH_CALLBACK_URL, NOTION_CREDENTIAL_ENCRYPTION_KEY } = env;
+  if (![NOTION_OAUTH_CLIENT_ID, NOTION_OAUTH_CLIENT_SECRET, NOTION_OAUTH_CALLBACK_URL, NOTION_CREDENTIAL_ENCRYPTION_KEY].some(Boolean)) return undefined;
+  const value = notionConfig.safeParse({ clientId: NOTION_OAUTH_CLIENT_ID, clientSecret: NOTION_OAUTH_CLIENT_SECRET,
+    redirectUri: NOTION_OAUTH_CALLBACK_URL, encryptionKey: NOTION_CREDENTIAL_ENCRYPTION_KEY });
+  if (!value.success || value.data.redirectUri !== `${appOrigin(env)}${NOTION_CALLBACK_PATH}`
+    || [env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY, env.GMAIL_CREDENTIAL_ENCRYPTION_KEY, env.LINEAR_CREDENTIAL_ENCRYPTION_KEY,
+      env.SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.MCP_CREDENTIAL_ENCRYPTION_KEY, env.PIPEDREAM_CLIENT_SECRET,
+      env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET, NOTION_OAUTH_CLIENT_SECRET]
+      .some(secret => secret && secret === NOTION_CREDENTIAL_ENCRYPTION_KEY)) {
+    throw new Error('Integration configuration unavailable');
+  }
+  return value.data;
+}
+
 type WorkspaceProviderConfigs = {
   googleDrive?: ReturnType<typeof loadGoogleWorkspaceConfig>;
   linear?: ReturnType<typeof loadLinearConfig>;
@@ -154,19 +170,20 @@ type WorkspaceProviderConfigs = {
   github?: ReturnType<typeof loadGitHubConnectConfig>;
   discord?: ReturnType<typeof loadDiscordConnectConfig>;
   jira?: ReturnType<typeof loadJiraConnectConfig>;
+  notion?: ReturnType<typeof loadNotionConfig>;
 };
 export interface PlatformGoogleWorkspace {
   execute(owner: string, connection: { id: string; user_id: string; service: string; pipedream_account_id: string }, input: {
     actionId: string; params?: Record<string, unknown>;
   }): Promise<{ data: unknown }>;
   legacyRetired(owner: string, service: string): Promise<boolean>;
-  revoke(owner: string, service: WorkspaceService, id: string): Promise<boolean>;
+  revoke(owner: string, service: WorkspaceOAuthService, id: string): Promise<boolean>;
 }
 export interface GatewayGoogleWorkspaceModule {
   createConfiguredGoogleWorkspace(options: WorkspaceProviderConfigs & {
     db: unknown; nativeMobileTarget?: NativeMobileTarget; maintenance: boolean;
-    isEnabled(owner: string, service: WorkspaceService): Promise<boolean>;
-    isLegacyRetired(owner: string, service: WorkspaceService): Promise<boolean>;
+    isEnabled(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
+    isLegacyRetired(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
     admit<T>(owner: string, work: () => Promise<T>): Promise<T>;
   }): Promise<{ runtime: PlatformGoogleWorkspace; close(): Promise<void> }>;
 }
@@ -221,6 +238,10 @@ export async function createPlatformGoogleWorkspace(options: {
     jira: config.jira ? {
       consent: PLATFORM_FEATURE_FLAGS.jiraConnectOAuth,
       retirePipedream: PLATFORM_FEATURE_FLAGS.jiraConnectPipedreamRetired,
+    } : undefined,
+    notion: config.notion ? {
+      consent: PLATFORM_FEATURE_FLAGS.notionOAuth,
+      retirePipedream: PLATFORM_FEATURE_FLAGS.notionPipedreamRetired,
     } : undefined,
   };
   const flagForOwner = async (id: string, flag: PlatformFeatureFlag | undefined) => {
