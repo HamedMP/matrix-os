@@ -47,6 +47,14 @@ function canTransitionAgentActivity(
   if (current.activityId !== next.activityId || current.kind !== next.kind || current.label !== next.label) return false;
   if (current.status === "running") return true;
   if (current.status === "partial") {
+    if (next.status === "running") {
+      // A delegated child can report its status again after temporarily losing it.
+      const previousChild = current.subagent;
+      const nextChild = next.subagent;
+      return current.kind === "delegation" && previousChild?.status === "unknown"
+        && (nextChild?.status === "running" || nextChild?.status === "waiting")
+        && nextChild.agentId === previousChild.agentId && nextChild.parentAgentId === previousChild.parentAgentId;
+    }
     return ["partial", "completed", "failed", "cancelled"].includes(next.status);
   }
   return current.status === next.status;
