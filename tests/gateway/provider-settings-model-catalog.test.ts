@@ -29,6 +29,7 @@ describe("bounded provider Settings model inventory", () => {
       ["bedrock/openai.gpt-oss-120b-1:0", "GPT-OSS 120B"],
       ["bedrock/openai.gpt-oss-20b-1:0", "GPT-OSS 20B"],
       ["bedrock/moonshotai.kimi-k2.5", "Kimi K2.5"],
+      ["bedrock/moonshotai.kimi-k3.1", "Kimi K3.1 Pro (Global)"],
       ["bedrock/deepseek.v3.2", "DeepSeek V3.2"],
     ];
     const observed = approved.map(([id]) => id!);

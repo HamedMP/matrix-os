@@ -141,6 +141,7 @@ const BEDROCK_MODELS = [
   { id: MATRIX_PI_BEDROCK_DEEPSEEK_V32_ID, displayName: "DeepSeek V3.2" },
   { id: "bedrock/nvidia.nemotron-super-3-120b", displayName: "Nemotron 3 Super 120B" },
   { id: "bedrock/qwen.qwen3-next-80b-a3b", displayName: "Qwen3 Next 80B" },
+  { id: "bedrock/moonshotai.kimi-k3.1", displayName: "Kimi K3.1 Pro (Global)" },
 ] as const;
 
 function bedrockModels(effectiveBedrockModelIds: ReadonlySet<string>): AiModelDescriptorView[] {
