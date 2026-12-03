@@ -6,7 +6,7 @@
 // for confirmation first. The renderer only displays name/category/label/
 // email/status and public app logos — never tokens or upstream error text.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { INTEGRATION_RECONNECT_REQUIRED, hasCompletedIntegrationConnection, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt, type IntegrationAttemptStatus, type AvailableIntegration, type ConnectedIntegration } from "@matrix-os/contracts";
+import { GOOGLE_WORKSPACE_AUTHORIZE_PATH, INTEGRATION_RECONNECT_REQUIRED, hasCompletedIntegrationConnection, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt, isGoogleWorkspaceAuthorizeUrl, type IntegrationAttemptStatus, type AvailableIntegration, type ConnectedIntegration } from "@matrix-os/contracts";
 import type { GmailConnectionMethod } from "@matrix-os/contracts/integration-marketplace";
 import { fetchGmailConnectionOptions } from "./gmail-connection-request";
 import { diagnosticErrorKind } from "../../lib/errors";
@@ -61,6 +61,7 @@ export interface IntegrationsSettingsSectionProps {
 
 export function IntegrationsSettingsSection({ pollIntervals, active = true }: IntegrationsSettingsSectionProps = {}) {
   const api = useConnection((s) => s.api);
+  const platformHost = useConnection((s) => s.platformHost);
   const loadGmailOptions = useCallback(() => fetchGmailConnectionOptions(api), [api]);
   const gmailChoice = useGmailConnectionChoice(loadGmailOptions);
   const connectInFlight = useRef(false);
@@ -78,6 +79,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
   const previousConnectionsRef = useRef<ConnectedIntegration[] | null>(null);
   const connectAttemptRef = useRef(0);
   const receiptRef = useRef<string | null>(null);
+  const workspaceConsent = useRef(false);
   const disconnectAttemptRef = useRef(0);
 
   useEffect(() => {
@@ -89,6 +91,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
     cancelPollRef.current = null;
     previousConnectionsRef.current = null;
     receiptRef.current = null;
+    workspaceConsent.current = false;
     connectInFlight.current = false;
     setConnectingService(null);
     setManualBusy(false);
@@ -102,8 +105,9 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
   useEffect(() => {
     return () => {
       connectAttemptRef.current += 1;
-      if (receiptRef.current) useIntegrations.getState().cancelPendingRefresh();
+      if (receiptRef.current || workspaceConsent.current) useIntegrations.getState().cancelPendingRefresh();
       receiptRef.current = null;
+      workspaceConsent.current = false;
       connectInFlight.current = false;
       cancelPollRef.current?.();
       cancelPollRef.current = null;
@@ -119,6 +123,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
     connectAttemptRef.current += 1;
     useIntegrations.getState().cancelPendingRefresh();
     receiptRef.current = null;
+    workspaceConsent.current = false;
     previousConnectionsRef.current = null;
     connectInFlight.current = false;
     cancelConnectPoll();
@@ -144,6 +149,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
     previousConnectionsRef.current = previousConnections;
 
     receiptRef.current = null;
+    workspaceConsent.current = false;
     let receiptId: string | undefined;
     const url = await useIntegrations.getState().startConnect(serviceId, api, connectionMethod, response => { receiptId = response.attemptId; });
     if (isCurrentAttempt()) receiptRef.current = receiptId ?? null;
@@ -153,6 +159,13 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
       settleConnect();
       return;
     }
+    const workspace = isGoogleWorkspaceAuthorizeUrl(url, serviceId, platformHost);
+    if (new URL(url).pathname === GOOGLE_WORKSPACE_AUTHORIZE_PATH && !workspace) {
+      useIntegrations.getState().showError(GENERIC_ERROR);
+      settleConnect();
+      return;
+    }
+    workspaceConsent.current = workspace;
     try {
       await invoke("shell:open-external", { url });
     } catch (err: unknown) {
@@ -188,7 +201,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
           }
           return;
         }
-        const result = await useIntegrations.getState().syncNow(api);
+        const result = await useIntegrations.getState().syncNow(api, workspace ? "inventory" : undefined);
         // A superseded tick means the user changed account/computer; stop
         // polling rather than keep asking on behalf of the previous one.
         if (result === "superseded") cancelConnectPoll();
@@ -229,7 +242,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
         } else setManualNote("Not connected yet — finish the sign-in in your browser, then try again.");
         return;
       }
-      const result = await useIntegrations.getState().syncNow(api);
+      const result = await useIntegrations.getState().syncNow(api, workspaceConsent.current ? "inventory" : undefined);
       if (!isCurrentAttempt()) return;
       const landed = previousConnectionsRef.current !== null && hasCompletedIntegrationConnection(
         previousConnectionsRef.current, connectingService, useIntegrations.getState().connections,

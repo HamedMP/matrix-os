@@ -1,4 +1,4 @@
-import { parseIntegrationAttemptStatus, parseIntegrationConnectionMethod, type IntegrationAttemptStatus } from "@matrix-os/contracts";
+import { isGoogleWorkspaceAuthorizeUrl, parseIntegrationAttemptStatus, parseIntegrationConnectionMethod, type IntegrationAttemptStatus } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import { HOSTED_GATEWAY_URL } from "@/lib/hosted-origin";
 import { assertNativeCallbackTarget, MOBILE_INTEGRATIONS_REDIRECT_URI } from "@/lib/native-callback-target";
@@ -69,17 +69,18 @@ const RefreshConnectionResponseSchema = z.object({
 
 const DeleteConnectionResponseSchema = z.object({ ok: z.literal(true) });
 const ConnectIntegrationResponseSchema = z.object({
-  url: z.string().max(4096).url().refine(isTrustedConnectUrl),
+  url: z.string().max(4096).url(),
   service: z.string().regex(SERVICE_ID),
   attemptId: z.uuid().optional(),
-});
+}).refine(({ url, service }) => isTrustedConnectUrl(url, service));
 
-function isTrustedConnectUrl(value: string): boolean {
+function isTrustedConnectUrl(value: string, service: string): boolean {
   try {
     const url = new URL(value);
     if (url.protocol !== "https:" || url.username || url.password || url.hash) return false;
     if (url.hostname === "pipedream.com" || url.hostname.endsWith(".pipedream.com")) return true;
-    return url.origin === HOSTED_GATEWAY_URL && url.pathname === "/auth/gmail"
+    if (isGoogleWorkspaceAuthorizeUrl(value, service, HOSTED_GATEWAY_URL)) return true;
+    return service === "gmail" && url.origin === HOSTED_GATEWAY_URL && url.pathname === "/auth/gmail"
       && [...url.searchParams.keys()].length === 1
       && /^[A-Za-z0-9_-]{43}$/.test(url.searchParams.get("state") ?? "");
   } catch {
@@ -192,6 +193,7 @@ export async function createIntegrationConnectUrl(
       ...(label ? { label } : {}),
     }),
   });
+  if (response.service !== serviceId) throw new Error(INTEGRATION_CONNECT_ERROR);
   if (response.attemptId) options.onAttempt?.(response.attemptId);
   return response.url;
 }

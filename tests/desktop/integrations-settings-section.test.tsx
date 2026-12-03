@@ -117,6 +117,29 @@ describe("desktop integrations settings section", () => {
     vi.restoreAllMocks();
   });
 
+  it("completes Matrix Calendar consent using the owner inventory", async () => {
+    const platformHost = "https://preview-123.matrix-os.com";
+    const url = `${platformHost}/api/integrations/google-workspace/oauth/authorize?state=${"a".repeat(43)}`;
+    const available = [{ id: "google_calendar", name: "Google Calendar", category: "google", authType: "oauth" }];
+    const api = makeApi({ available, connectUrl: url });
+    let authorized = false;
+    vi.mocked(api.get).mockImplementation((async (path: string) => {
+      if (path === "/api/integrations/available") return available;
+      if (path === "/api/integrations") return authorized
+        ? [{ ...NEW_GMAIL_CONNECTION, service: "google_calendar", account_email: "calendar@example.test" }]
+        : [GMAIL_CONNECTION];
+      throw new AppError("notFound");
+    }) as typeof api.get);
+    useConnection.setState({ api, platformHost });
+    render(<IntegrationsSettingsSection pollIntervals={[20, 50, 100]} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Google Calendar" }));
+    await waitFor(() => expect(window.operator!.invoke).toHaveBeenCalledWith("shell:open-external", { url }));
+    authorized = true;
+    expect(await screen.findByText("calendar@example.test")).toBeTruthy();
+    expect(api.post).not.toHaveBeenCalledWith("/api/integrations/sync", {});
+  });
+
   it("keeps the catalog entry usable when legacy GitHub is unavailable and scopes setup to the selected computer", async () => {
     HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
     HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };

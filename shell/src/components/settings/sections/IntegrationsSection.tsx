@@ -1,6 +1,6 @@
 "use client";
 
-import { parseIntegrationConnectResponse, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt } from "@matrix-os/contracts";
+import { GOOGLE_WORKSPACE_AUTHORIZE_PATH, parseIntegrationConnectResponse, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt, isGoogleWorkspaceAuthorizeUrl } from "@matrix-os/contracts";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { getGatewayUrl, getGatewayWs } from "@/lib/gateway";
 import { buildAuthenticatedWebSocketUrl } from "@/lib/websocket-auth";
@@ -21,6 +21,7 @@ import { CustomMcpServersPanel } from "./CustomMcpServersPanel";
 import { ShellExternalMcpApprovalsSection } from "@/components/ShellExternalMcpApprovalsPill";
 
 const GATEWAY = getGatewayUrl();
+const MATRIX_APP_ORIGIN = process.env.NEXT_PUBLIC_MATRIX_APP_URL ?? "https://app.matrix-os.com";
 
 // react-doctor-disable-next-line react-doctor/prefer-useReducer -- the available/connected lists, load/error flags, and the many independent per-action progress flags (connecting, disconnecting, checkingStatus, renaming, etc.) are distinct UI concerns, not a single cohesive state machine; a reducer would not simplify them.
 export function IntegrationsSection({ active = true, onOpenGithubDisconnectTerminal }: {
@@ -245,6 +246,8 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
       const { url, attemptId } = started;
       const consentUrl = new URL(url);
       if (consentUrl.protocol !== "https:") throw new Error("Invalid consent URL");
+      const workspace = isGoogleWorkspaceAuthorizeUrl(url, serviceId, MATRIX_APP_ORIGIN);
+      if (consentUrl.pathname === GOOGLE_WORKSPACE_AUTHORIZE_PATH && !workspace) throw new Error("Invalid Workspace consent URL");
       if (!popup) throw new Error("Consent window blocked");
       popup.opener = null;
       popup.location.href = consentUrl.href;
@@ -258,7 +261,7 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
         clearTimeout(pollTimeoutRef.current);
         pollTimeoutRef.current = null;
       }
-      // Poll by syncing from Pipedream every 2s
+      // Poll the selected connection method every 2s.
       pollRef.current = setInterval(async () => {
         if (!isCurrent()) return;
         try {
@@ -280,14 +283,14 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
             settleConnect(undefined, list);
             return;
           }
-          const syncRes = await fetch(`${GATEWAY}/api/integrations/sync`, {
-            method: "POST",
+          const syncRes = await fetch(`${GATEWAY}/api/integrations${workspace ? "" : "/sync"}`, {
+            method: workspace ? "GET" : "POST",
             signal: AbortSignal.timeout(10_000),
           });
           if (syncRes.ok) {
             const data = await syncRes.json();
             if (!isCurrent()) return;
-            const list: ConnectedService[] = data.services ?? [];
+            const list: ConnectedService[] = workspace ? data.connections ?? data : data.services ?? [];
             const completed = hasCompletedConnectionForService(previousConnections, serviceId, list);
             if (completed) settleConnect(undefined, list);
           }
