@@ -8,7 +8,8 @@ describe("guardian http app", () => {
     expect(await response.json()).toEqual({ ok: true });
   });
 
-  it("serves nothing else yet", async () => {
+  it("serves no ingestion routes unless configured", async () => {
     expect((await createGuardianApp().request("/cases")).status).toBe(404);
+    expect((await createGuardianApp().request("/ingest/pubsub", { method: "POST" })).status).toBe(404);
   });
 });
