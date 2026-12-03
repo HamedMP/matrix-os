@@ -350,6 +350,14 @@ describe("AppPermissionsPanel", () => {
     expect(await screen.findByText("No apps have permissions yet")).toBeTruthy();
   });
 
+  it("keeps the newest listeners when too many are added", async () => {
+    const client = createAppGrantsClient({ request: async () => ({ ok: true, result: {} }) });
+    const called: number[] = [];
+    for (let index = 0; index < 20; index++) client.onGranted(() => { called.push(index); });
+    await client.grant({ app: "term", scope: "terminal.control", installation: "a".repeat(64) });
+    expect(called).toEqual(Array.from({ length: 16 }, (_, index) => index + 4));
+  });
+
   it("offers a retry when loading fails, and never shows an empty list for a failure", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const replies: unknown[] = [{ ok: true, result: { apps: [{ app: "x" }] } }, appOsFailure("unavailable"), { ok: true, result: list }];
