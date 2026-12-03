@@ -20,7 +20,7 @@ export const INTEGRATION_LOGOS: Readonly<Record<string, string>> = {
   "bokio": "https://www.bokio.se/assets/images/icons/favicon.ico",
   "posthog_oauth": "https://pipedream.com/s.v0/app_mo7h7A/logo/96",
   "granola": "https://www.granola.ai/favicon/favicon-96x96.png",
-  "hubspot": "https://pipedream.com/s.v0/app_OkrhlP/logo/96",
+  "hubspot": "https://www.hubspot.com/hubfs/HubSpot_Logos/HubSpot-Inversed-Favicon.png",
   "jira": "https://dac-static.atlassian.com/_static/JiraV2.svg",
   "microsoft_onedrive": "https://pipedream.com/s.v0/app_mjEhWP/logo/96",
   "microsoft_outlook": "https://pipedream.com/s.v0/app_XbPhEP/logo/96",

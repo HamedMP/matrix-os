@@ -175,6 +175,16 @@ disconnect legacy grants during rollout.
 
 See the [Todoist rollout spec](../../specs/2748-matrix-todoist-connect/spec.md).
 
+### HubSpot Connect Apps into Matrix OAuth
+
+`hubspot-connect-matrix-oauth` enables consent and CRM actions for owners when
+the dedicated user-level HubSpot app is installed. After an owner reconnects
+and selects the new portal connection, `hubspot-connect-pipedream-retired`
+blocks legacy HubSpot actions, refresh, sync and webhook imports. Explicit
+legacy disconnect remains available. Both flags default off.
+[HubSpot rollout spec](../../specs/2752-matrix-hubspot-connect/spec.md)
+
+
 ### Matrix AI Bedrock rollout (ENG-297)
 
 `funded-ai-bedrock-upstream` controls which owners are in the rollout. PostgreSQL
