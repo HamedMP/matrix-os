@@ -319,6 +319,16 @@ EOF
   apparmor_parser -r /etc/apparmor.d/bwrap
 }
 
+ensure_support_login() {
+  # Machines provisioned before the support login have no operator SSH access.
+  # A failure is retried by the next update and must not roll this one back.
+  local helper="$matrix_dir/bin/matrix-ensure-support-login"
+  [ "$root" = / ] && [ -f "$helper" ] && [ ! -L "$helper" ] || return 0
+  if ! /usr/bin/timeout --kill-after=5 60 /bin/bash "$helper"; then
+    echo "matrix host prerequisites: support login repair failed; continuing" >&2
+  fi
+}
+
 if [ "$mode" = --certify-only ]; then
   refresh_sandbox_bwrap
   certify_prerequisites
@@ -330,6 +340,7 @@ if prerequisites_ready; then
   refresh_sandbox_bwrap
   prepare_claude_native_recovery_helper
   prepare_sites_nginx
+  ensure_support_login
   exit 0
 fi
 
@@ -386,3 +397,4 @@ fi
 certify_prerequisites
 prepare_claude_native_recovery_helper
 prepare_sites_nginx
+ensure_support_login

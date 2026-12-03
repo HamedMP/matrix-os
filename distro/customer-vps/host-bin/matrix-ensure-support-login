@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Give a platform-managed VPS the matrix-support login if it was provisioned
+# before that login existed. Runs as root from a host bundle update, at most
+# once per machine: an existing login, or one removed later, is left alone.
+# Self-hosted computers never get operator access from here.
+readonly BIN_DIR=/opt/matrix/bin
+readonly HOST_ENV=/opt/matrix/env/host.env
+readonly BUNDLED_KEY="$BIN_DIR/matrix-support-public-key"
+readonly BUNDLED_HELPER="$BIN_DIR/matrix-support-access"
+readonly HELPER=/usr/local/libexec/matrix-support-access
+readonly SUPPORT_DIR=/etc/matrix/support
+readonly KEY_SOURCE="$SUPPORT_DIR/public-key"
+readonly STATE_FILE="$SUPPORT_DIR/login-repair-state"
+readonly AUTHORIZED_KEYS=/var/lib/matrix-support/.ssh/authorized_keys
+
+fail() {
+  echo "matrix-ensure-support-login: $*" >&2
+  exit 1
+}
+
+platform_managed() {
+  [ -f "$HOST_ENV" ] && [ ! -L "$HOST_ENV" ] || return 1
+  if grep -q '^MATRIX_SELF_HOSTED=' "$HOST_ENV"; then return 1; fi
+  # Self-hosted machine ids are "self-host-<handle>"; the platform issues UUIDs.
+  grep -Eq '^MATRIX_MACHINE_ID=[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' "$HOST_ENV" || return 1
+  grep -Eq '^MATRIX_PLATFORM_REGISTER_URL=https://[^[:space:]]+/vps/register$' "$HOST_ENV"
+}
+
+# atomic_install <mode> <source> <destination>
+atomic_install() {
+  local temp
+  temp="$(mktemp "$(dirname "$3")/.matrix-support.XXXXXX")" || return 1
+  if ! install -o root -g root -m "$1" -- "$2" "$temp" || ! mv -Tf -- "$temp" "$3"; then
+    rm -f -- "$temp"
+    return 1
+  fi
+}
+
+write_state() {
+  atomic_install 0600 <(printf '%s\n' "$1") "$STATE_FILE" || fail 'cannot record repair state'
+}
+
+[ "$(id -u)" -eq 0 ] || fail 'root is required'
+platform_managed || exit 0
+[ ! -L "$BUNDLED_KEY" ] || fail 'bundled support key must not be a symlink'
+# Releases built without a configured key carry an empty file.
+[ -s "$BUNDLED_KEY" ] || exit 0
+
+for dir in /etc/matrix "$SUPPORT_DIR"; do
+  [ ! -L "$dir" ] || fail "protected directory must not be a symlink: $dir"
+done
+state=""
+if [ -e "$STATE_FILE" ] || [ -L "$STATE_FILE" ]; then
+  [ -f "$STATE_FILE" ] && [ ! -L "$STATE_FILE" ] || fail 'repair state is invalid'
+  state="$(head -c 16 -- "$STATE_FILE")"
+fi
+case "$state" in
+  done) exit 0 ;;
+  ''|pending) ;;
+  *) fail 'repair state is invalid' ;;
+esac
+
+[ -d /etc/matrix ] || install -d -o root -g root -m 0755 /etc/matrix
+install -d -o root -g root -m 0700 "$SUPPORT_DIR"
+
+# Without a pending attempt of ours, any trace of the login belongs to
+# provisioning or to the owner. Remember it so a later removal is respected.
+if [ -z "$state" ] && { getent passwd matrix-support >/dev/null \
+  || [ -e "$KEY_SOURCE" ] || [ -L "$KEY_SOURCE" ]; }; then
+  write_state done
+  exit 0
+fi
+
+[ -f "$BUNDLED_HELPER" ] && [ ! -L "$BUNDLED_HELPER" ] || fail 'bundled support helper is missing'
+bash "$BUNDLED_HELPER" --validate-key "$BUNDLED_KEY" >/dev/null || fail 'bundled support key is invalid'
+
+write_state pending
+[ ! -L "$HELPER" ] || fail 'protected support helper must not be a symlink'
+install -d -o root -g root -m 0755 /usr/local/libexec
+atomic_install 0755 "$BUNDLED_HELPER" "$HELPER" || fail 'cannot install the support helper'
+# A retry may carry a newer key, but never replaces one that can already log in.
+[ -e "$AUTHORIZED_KEYS" ] || atomic_install 0644 "$BUNDLED_KEY" "$KEY_SOURCE" || fail 'cannot install the support key'
+"$HELPER" install
+write_state done

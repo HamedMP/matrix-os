@@ -174,6 +174,16 @@ chmod 0755 "$STAGE_DIR/bin/matrix-status"
 chmod 0755 "$STAGE_DIR/bin/matrix"
 
 chmod 0755 "$STAGE_DIR/bin/matrix-support-access"
+chmod 0755 "$STAGE_DIR/bin/matrix-ensure-support-login"
+# BEGIN support public key
+# Always staged: an empty file also clears a key that an earlier release left behind.
+if [ -n "${MATRIX_SUPPORT_SSH_PUBLIC_KEY:-}" ]; then
+  printf '%s\n' "$MATRIX_SUPPORT_SSH_PUBLIC_KEY" >"$STAGE_DIR/bin/matrix-support-public-key"
+  bash "$STAGE_DIR/bin/matrix-support-access" --validate-key "$STAGE_DIR/bin/matrix-support-public-key"
+else
+  : >"$STAGE_DIR/bin/matrix-support-public-key"
+fi
+# END support public key
 
 cp -a "$ROOT_DIR/node_modules" "$STAGE_DIR/app/node_modules"
 bash "$ROOT_DIR/scripts/stage-host-pnpm.sh" "$STAGE_DIR"
