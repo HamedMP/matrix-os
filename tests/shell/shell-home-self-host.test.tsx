@@ -322,23 +322,28 @@ describe("notification client at the authenticated shell root", () => {
     expect(parsedFrames()).toContainEqual(expect.objectContaining({ type: "hello", surface: "web", permission: "denied" }));
     expect(parsedFrames()).toContainEqual(expect.objectContaining({ type: "presence", focused: true, visible: true }));
     const first = {
-      id: "cf4f2e93-af30-4c08-9b1d-3e58dc5a413f", kind: "approval", title: "Approval needed",
-      body: "An agent needs your approval.", target: { type: "chat", chatId: "chat_example" }, urgency: "high",
+      id: "cf4f2e93-af30-4c08-9b1d-3e58dc5a413f", kind: "reply_finished", title: "Private notification title",
+      body: "Private opted-in reply preview.", target: { type: "chat", chatId: "chat_example" }, urgency: "normal",
     };
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     act(() => socket.receive({ type: "show", notification: first }));
-    await screen.findByText("Approval needed");
+    const title = await screen.findByText(first.title);
+    const card = title.closest('[role="status"]');
+    expect(card).not.toBeNull();
+    expect(title.closest(".ph-no-capture")).toBe(card);
+    expect(screen.getByText(first.body).closest(".ph-no-capture")).toBe(card);
+    expect(card?.contains(screen.getByRole("button", { name: "Open", exact: true }))).toBe(true);
     expect(parsedFrames()).toContainEqual({ type: "ack", id: first.id, outcome: "displayed" });
     act(() => socket.receive({ type: "badge", count: 2 }));
     expect(document.title).toBe("(2) Matrix OS");
     act(() => socket.receive({ type: "resolve", ids: [first.id] }));
-    expect(screen.queryByText("Approval needed")).toBeNull();
+    expect(screen.queryByText(first.title)).toBeNull();
 
     focus.mockReturnValue(false);
     const hidden = { ...first, id: "ef4f2e93-af30-4c08-9b1d-3e58dc5a413f" };
     act(() => socket.receive({ type: "show", notification: hidden }));
     await waitFor(() => expect(parsedFrames()).toContainEqual({ type: "ack", id: hidden.id, outcome: "unavailable" }));
-    expect(screen.queryByText("Approval needed")).toBeNull();
+    expect(screen.queryByText(first.title)).toBeNull();
     shell.unmount();
     expect(socket.close).toHaveBeenCalledOnce();
     expect(document.title).toBe("Matrix OS");
