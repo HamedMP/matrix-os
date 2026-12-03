@@ -66,10 +66,11 @@ export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarge
 }
 
 function TerminalChoices({ request, requestedTarget, computerName, deviceId, onSelect }: Omit<PickerProps, "onCancel"> & { deviceId: string | null }) {
-  const [inventory, setInventory] = useState<{ request: HerdrSessionsRequest; sessions: HerdrSession[] } | null>(null);
+  const [inventory, setInventory] = useState<{ request: HerdrSessionsRequest; sessions: HerdrSession[] | null } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
-  const sessions = inventory?.request === request ? inventory.sessions : null;
+  const currentInventory = inventory?.request === request ? inventory : null;
   const workspaceId = deviceId ? desktopLinkWorkspaceId(deviceId) : HERDR_TERMINAL_WORKSPACE_ID;
   useEffect(() => {
     let current = true;
@@ -78,27 +79,41 @@ function TerminalChoices({ request, requestedTarget, computerName, deviceId, onS
         const list = await loadDesktopTerminals(request, deviceId, "chat-control");
         return list.sessions;
       }
-      const list = await loadHerdrSessions((path, init) => request(`${path}?view=chat-control`, init));
+      const list = await loadHerdrSessions(async (path, init) => {
+        const response = await request(`${path}?view=chat-control`, init);
+        if (response.status >= 500) throw new Error("Terminal inventory service unavailable");
+        return response;
+      });
       return list.available ? list.sessions : [];
     };
     const refresh = () => void load().then(rows => {
       if (current) setInventory({ request, sessions: rows.filter(row => row.revision) });
     }).catch((error: unknown) => {
       console.warn("[herdr] Chat terminal list unavailable", error instanceof Error ? error.name : "UnknownError");
-      if (current) setInventory({ request, sessions: [] });
+      if (current) setInventory({ request, sessions: null });
     });
     const timer = requestedTarget ? setTimeout(refresh, 180) : undefined;
     if (!requestedTarget) refresh();
     return () => { current = false; clearTimeout(timer); };
-  }, [request, requestedTarget, workspaceId, deviceId]);
-  if (!sessions) return <p role="status">Loading terminals…</p>;
+  }, [request, requestedTarget, workspaceId, deviceId, attempt]);
+  if (!currentInventory) return <p role="status">Loading terminals…</p>;
+  const { sessions } = currentInventory;
+  const addressLabel = deviceId ? computerName : "gateway";
+  if (!sessions) return <div className="flex items-center gap-2">
+    <p role="status">{requestedTarget
+      ? `${addressLabel}/${requestedTarget} is unavailable. Ask Chat to list terminals again.`
+      : "Unable to load terminals."}</p>
+    <Button type="button" size="sm" variant="secondary" onClick={() => {
+      setInventory(null);
+      setAttempt(value => value + 1);
+    }}>Retry</Button>
+  </div>;
   const byId = requestedTarget && HerdrSessionIdSchema.safeParse(requestedTarget).success;
   const search = (requestedTarget ?? query).trim().toLowerCase();
   const matches = sessions.filter(row => requestedTarget
     ? (byId ? row.id === requestedTarget : row.title.toLowerCase() === search)
     : row.title.toLowerCase().includes(search) || row.id.includes(search));
   const start = page * PAGE_SIZE;
-  const addressLabel = deviceId ? computerName : "gateway";
   return <>
     {!requestedTarget && <Input aria-label="Find terminal" placeholder="Find a terminal by name or ID" value={query} onChange={event => {
       setQuery(event.target.value); setPage(0);
