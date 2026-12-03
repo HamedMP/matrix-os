@@ -276,6 +276,11 @@ the same kept directory while the gateway is down, within the two seconds (or
 between two file-watcher polls), or by a device that syncs both as one update.
 When the app directories cannot be read completely, nothing is ended.
 
+Only manifests in the installed apps tree count, where the app index looks. The
+old approvals are refused before a renewed ID can be seen, and are off the disk
+before it is written there. No ending of a stored approval is dropped, however
+many apps are removed at once. A new generation is always above the stored ones.
+
 ## Project 1: foundation
 
 ### Delivery
@@ -320,6 +325,14 @@ required scope).
   If it is not, that fix comes first.
 - Delegated run, Hermes, MCP and collaboration principals are refused on all of
   these routes.
+- All of these routes also refuse a request that a page other than Matrix's shell
+  started, whoever added the credentials. An Origin must be a configured one
+  (`SHELL_ORIGIN` or the managed app's URL, and the tailnet name in a private
+  access mode), or the host the platform names on a request it verified. Nothing
+  a caller can set names the shell. "null" never counts. A request without an
+  Origin is a native client's or the shell's own read, unless `Sec-Fetch-Site`
+  says otherwise. A native client that sends an Origin sends the gateway's own.
+- The POST routes take `application/json` only.
 
 ### Streams
 
@@ -355,6 +368,7 @@ required scope).
 | Call request / reply | 256 KiB / 8 MiB |
 | Call deadline | 30 s gateway, 35 s host |
 | Calls | 600 per minute and 16 in flight per app; 64 in flight overall |
+| Lookups of names that prove to be no app | 600 per minute. Calls are charged before their app is looked up |
 | Streams | 8 per app document; 32 overall |
 | Sockets, with or without streams | 8 per app installation; 64 overall, refused before they register |
 | Client stream frame | 64 KiB, of which an app may use 63 KiB (255 KiB of a call) |

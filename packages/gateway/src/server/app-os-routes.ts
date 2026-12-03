@@ -1,4 +1,5 @@
 /** Composes the App OS API: calls, owner approvals and the checks the stream socket shares. */
+import { join } from "node:path";
 import type { Hono } from "hono";
 import { APP_GRANTS_PATH, APP_OS_CALL_PATH, APP_OS_OPERATIONS, appOsFailure, type AppOsFailure } from "@matrix-os/contracts/app-os";
 import type { AppFileApprovals } from "../app-files/apps-write.js";
@@ -6,6 +7,7 @@ import { appsWriteAllowed, authorizeAppOs, isAppInstallation, type AppOsAuthoriz
 import { createAppOsDispatch, type AppOsDispatchDeps } from "../app-os/dispatch.js";
 import { createAppOsGrantRoutes } from "../app-os/grant-routes.js";
 import { createAppOsGrantStore, type AppOsGrantStore } from "../app-os/grant-store.js";
+import { isInstalled } from "../app-os/installations.js";
 import { createAppOsOwnerResolver, type AppOsOwnerResolver } from "../app-os/owner.js";
 import { createAppOsAdmission, createAppOsCallRoutes } from "../app-os/routes.js";
 import { createTerminalReadiness } from "../app-os/terminal-ready.js";
@@ -53,6 +55,7 @@ export function registerAppOs(app: Hono, deps: AppOsDeps): AppOsHandle {
 
   app.route(APP_OS_CALL_PATH, createAppOsCallRoutes({
     identify: async name => (await describeInstalledApp(homePath, name))?.app.identity ?? null,
+    isInstalled: name => isInstalled(join(homePath, "apps", name)),
     deps: checks, authorize, resolveOwner, admission,
     dispatch: createAppOsDispatch(deps),
     served: async operation => (APP_OS_OPERATIONS[operation].kind === "call" || deps.streams === true)
