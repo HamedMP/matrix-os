@@ -113,6 +113,7 @@ export const GUARDIAN_MESSAGE_STATUSES = [
   "inactive",
   "vps_refused",
   "vps_unreachable",
+  "vps_asleep",
 ] as const;
 export type GuardianMessageStatus = (typeof GUARDIAN_MESSAGE_STATUSES)[number];
 export const GuardianMessageResponseSchema = z.object({ status: z.enum(GUARDIAN_MESSAGE_STATUSES) });
