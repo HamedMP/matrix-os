@@ -103,7 +103,7 @@ describe("terminal agent verbs: read", () => {
       history: "older 2",
       lines: 1,
     });
-    expect(runtime.captureScreen).toHaveBeenCalledWith(ref, 1);
+    expect(runtime.captureScreen).toHaveBeenCalledWith(ref, 1, incarnation);
     expect(runtime.getSnapshot).not.toHaveBeenCalled();
   });
 

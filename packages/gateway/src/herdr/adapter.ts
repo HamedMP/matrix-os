@@ -12,7 +12,7 @@ import {
 } from "@matrix-os/contracts/herdr-terminals";
 import { HcCallError, HcProtocolError, type HcSocket } from "@matrix-os/herdr-core-client/client";
 import { ZodError } from "zod/v4";
-import { createAttachmentSlots } from "@matrix-os/herdr-core-client/sessions";
+import { createAttachmentSlots, type HcListedProcess } from "@matrix-os/herdr-core-client/sessions";
 import { createHerdrSessionHost, type HerdrLaunch, type HerdrSessionHostStatus } from "@matrix-os/herdr-core-client/session-host";
 import type { TerminalAgentStatusEntry } from "@matrix-os/terminal-runtime";
 import { bindHerdrChatTerminal, herdrDirectoryIdentity, herdrProcessRevision, type ChatTerminalSelection } from "./chat-terminal.js";
@@ -63,6 +63,13 @@ export interface HerdrAttachment {
 }
 
 export interface HerdrScreen { viewport: string[]; scrollback: string[] }
+type SeenTerminal = { title: string; selectionRevision?: string };
+
+// The tab contract carries a compact identifier. The native guard receives
+// the full signed revision when the gateway creates a linked attachment.
+function linkedIncarnation(revision: string | undefined): string | undefined {
+  return revision ? `ti_${revision.slice(0, 32)}` : undefined;
+}
 
 export class HerdrAdapterError extends Error {
   constructor(readonly code: "not_found" | "unavailable" | "capacity") {
@@ -134,8 +141,8 @@ export function createHerdrAdapter(options: {
   // Live terminals as of the last successful listing (bounded by the listing cap),
   // and terminals that have ended since (bounded by MAX_ENDED and ENDED_TTL_MS).
   // A failed listing changes neither: an unreachable core is not an exit.
-  let lastLive = new Map<string, string>();
-  const ended = new Map<string, { tabId: string; title: string; at: number }>();
+  let lastLive = new Map<string, SeenTerminal>();
+  const ended = new Map<string, SeenTerminal & { tabId: string; at: number }>();
   // The last listing failure logged; logged again only when it changes or after a success.
   let loggedFailure: string | null = null;
   let listing: Promise<HerdrSessionList> | null = null;
@@ -199,7 +206,7 @@ export function createHerdrAdapter(options: {
     return { available: false, status, sessions: [] };
   }
 
-  async function load(chatSelection?: "gateway" | "desktop"): Promise<HerdrSessionList> {
+  async function load(chatSelection?: "gateway" | "desktop" | "linked-verbs"): Promise<HerdrSessionList> {
     if (closed) return unavailable("unavailable");
     try {
       const { terminals, generation } = await host.listProcesses();
@@ -224,9 +231,9 @@ export function createHerdrAdapter(options: {
         };
       });
       for (const id of [...reported.keys()]) if (!live.has(id)) reported.delete(id);
-      noteEnded(sessions);
+      noteEnded(listed);
       loggedFailure = null;
-      if (chatSelection === "desktop") {
+      if (chatSelection === "desktop" || chatSelection === "linked-verbs") {
         for (const [i, process] of listed.entries()) {
           if (process.selectionRevision) sessions[i]!.revision = process.selectionRevision;
         }
@@ -254,11 +261,13 @@ export function createHerdrAdapter(options: {
     }
   }
 
-  function noteEnded(sessions: HerdrSession[]): void {
+  function noteEnded(processes: HcListedProcess[]): void {
     const at = now();
-    const next = new Map(sessions.map((session) => [session.id, session.title]));
-    for (const [id, title] of lastLive) {
-      if (!next.has(id)) { ended.delete(id); ended.set(id, { tabId: herdrTerminalRef(id).tabId, title, at }); }
+    const next = new Map(processes.map(({ terminal, selectionRevision }) => [
+      terminal.id, { title: terminal.title, selectionRevision },
+    ]));
+    for (const [id, previous] of lastLive) {
+      if (!next.has(id)) { ended.delete(id); ended.set(id, { tabId: herdrTerminalRef(id).tabId, ...previous, at }); }
     }
     for (const id of next.keys()) ended.delete(id);
     for (const [id, entry] of ended) if (at - entry.at >= ENDED_TTL_MS) ended.delete(id);
@@ -292,6 +301,18 @@ export function createHerdrAdapter(options: {
     const listed = await list();
     if (!listed.available) throw new HerdrAdapterError("unavailable");
     if (!listed.sessions.some((session) => session.id === id)) throw new HerdrAdapterError("not_found");
+  }
+
+  async function linkedRevision(id: string, expectedIncarnation?: string): Promise<string> {
+    const listed = await load("linked-verbs");
+    if (!listed.available) throw new HerdrAdapterError("unavailable");
+    const matching = listed.sessions.filter((session) => session.id === id);
+    const revision = matching[0]?.revision;
+    if (matching.length !== 1 || !revision
+      || (expectedIncarnation !== undefined && linkedIncarnation(revision) !== expectedIncarnation)) {
+      throw new HerdrAdapterError("not_found");
+    }
+    return revision;
   }
 
   function rememberSize(id: string, size: { cols: number; rows: number }): void {
@@ -390,11 +411,13 @@ export function createHerdrAdapter(options: {
     }
   }
 
-  async function workspace(): Promise<TerminalWorkspace | null> {
-    const listed = await list();
+  async function workspace(linked = false): Promise<TerminalWorkspace | null> {
+    const listed = await (linked ? load("linked-verbs") : list());
     if (!listed.available) return null;
-    const finished = [...ended.values()].filter((entry) => now() - entry.at < ENDED_TTL_MS);
-    if (listed.sessions.length === 0 && finished.length === 0) return null;
+    const sessions = linked ? listed.sessions.filter((session) => session.revision !== undefined) : listed.sessions;
+    const finished = [...ended.values()].filter((entry) =>
+      now() - entry.at < ENDED_TTL_MS && (!linked || entry.selectionRevision !== undefined));
+    if (sessions.length === 0 && finished.length === 0) return null;
     return {
       id: HERDR_TERMINAL_WORKSPACE_ID,
       scope: "main",
@@ -403,7 +426,7 @@ export function createHerdrAdapter(options: {
       revision: 0,
       createdAt: WORKSPACE_CREATED_AT,
       updatedAt: WORKSPACE_CREATED_AT,
-      tabs: listed.sessions.map((session, order): TerminalWorkspace["tabs"][number] => ({
+      tabs: sessions.map((session, order): TerminalWorkspace["tabs"][number] => ({
         id: session.tabId,
         workspaceId: HERDR_TERMINAL_WORKSPACE_ID,
         name: displayName(session.title),
@@ -412,6 +435,7 @@ export function createHerdrAdapter(options: {
         revision: 0,
         order,
         accessScope: "owner",
+        ...(linked ? { incarnation: linkedIncarnation(session.revision) } : {}),
         createdAt: WORKSPACE_CREATED_AT,
         updatedAt: WORKSPACE_CREATED_AT,
       })).concat(finished.map((entry, index): TerminalWorkspace["tabs"][number] => ({
@@ -423,8 +447,9 @@ export function createHerdrAdapter(options: {
         status: "exited",
         exitCode: null,
         revision: 0,
-        order: listed.sessions.length + index,
+        order: sessions.length + index,
         accessScope: "owner",
+        ...(linked ? { incarnation: linkedIncarnation(entry.selectionRevision) } : {}),
         createdAt: WORKSPACE_CREATED_AT,
         updatedAt: WORKSPACE_CREATED_AT,
       }))),
@@ -512,9 +537,10 @@ export function createHerdrAdapter(options: {
     },
 
     /** The screen and up to `lines` of history, rendered from the core's paint. */
-    async captureScreen(id: string, lines: number): Promise<HerdrScreen> {
-      await requireListed(id);
+    async captureScreen(id: string, lines: number, linked?: { expectedIncarnation?: string }): Promise<HerdrScreen> {
       const depth = Math.min(CAPTURE_MAX_SCROLLBACK, Math.max(0, Math.trunc(lines)));
+      if (linked) return render(id, depth, await linkedRevision(id, linked.expectedIncarnation));
+      await requireListed(id);
       const cached = captures.get(id);
       // A recent read at least this deep answers it; a deeper request reads again.
       if (cached && now() - cached.at < CAPTURE_CACHE_MS && cached.lines >= depth) {
@@ -529,12 +555,13 @@ export function createHerdrAdapter(options: {
     },
 
     /** Types into a terminal through a short attachment at the size a Matrix writer last used. */
-    async writeInput(id: string, data: string): Promise<void> {
-      await requireListed(id);
+    async writeInput(id: string, data: string, expectedLinkedIncarnation?: string): Promise<void> {
+      const selectionRevision = expectedLinkedIncarnation === undefined ? undefined : await linkedRevision(id, expectedLinkedIncarnation);
+      if (expectedLinkedIncarnation === undefined) await requireListed(id);
       const attachment = await attach(id, sizes.get(id) ?? DEFAULT_INPUT_SIZE, {
         output: (_data, consumed) => consumed(),
         closed: () => undefined,
-      });
+      }, { selectionRevision });
       try {
         if (!attachment.input(data)) throw new HerdrAdapterError("not_found");
       } finally {
