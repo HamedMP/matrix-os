@@ -77,19 +77,28 @@ describe("Slack in Connect Apps", () => {
   }
 
   it("upgrades the existing consent table and reads only the selected Slack grant without Pipedream", async () => {
+    const store = db.googleWorkspaceStore!;
     await db.raw(`ALTER TABLE matrix_google_workspace_credentials
-      DROP CONSTRAINT matrix_workspace_oauth_service_check,
-      ADD CONSTRAINT matrix_workspace_oauth_service_check CHECK (service IN ('google_drive', 'google_calendar', 'linear'))`, []);
-    await db.googleWorkspaceStore!.migrate();
+      DROP CONSTRAINT matrix_google_workspace_credentials_service_check_v2,
+      ADD CONSTRAINT matrix_google_workspace_credentials_service_check_v2
+        CHECK (service IN ('google_drive', 'google_calendar', 'google_docs', 'google_sheets', 'google_contacts', 'google_slides', 'linear'))`, []);
+    const linear = await store.connect({ owner: other, service: "linear", subject: "linear-user",
+      email: "linear@example.test", scopes: [], encrypt: () => "encrypted-linear" });
+    const linearBefore = await store.getGrant(other, "linear", linear.id);
+    expect(linearBefore).toMatchObject({ subject: "linear-user", status: "active" });
+    await store.migrate();
     const platform = fixture();
+    const catalog = await platform.routes.request("/available");
+    expect(catalog.status).toBe(200);
+    expect(await catalog.json()).toContainEqual(expect.objectContaining({
+      id: "slack", logoUrl: "https://a.slack-edge.com/9cc0056/img/icons/favicon-32.png",
+    }));
     const first = await connect(platform, "T001");
     const second = await connect(platform, "T002", "matrixos://integrations");
     expect(first).toMatchObject({ service: "slack", user_id: owner, account_label: "Owner · Acme T001", account_email: null });
     expect(first.id).not.toBe(second.id);
-    await db.googleWorkspaceStore!.migrate();
-    const constraints = await db.raw(`SELECT conname FROM pg_constraint WHERE conrelid='matrix_google_workspace_credentials'::regclass
-      AND conname='matrix_workspace_oauth_service_check'`, []);
-    expect(constraints.rows).toEqual([{ conname: "matrix_workspace_oauth_service_check" }]);
+    await store.migrate();
+    expect(await store.getGrant(other, "linear", linear.id)).toEqual(linearBefore);
     await expect(db.googleWorkspaceStore!.getGrant(owner, "slack", first.id)).resolves.toMatchObject({ subject: "T001:U001" });
     await expect(db.googleWorkspaceStore!.getGrant(owner, "slack", second.id)).resolves.toMatchObject({ subject: "T002:U001" });
     await expect(db.googleWorkspaceStore!.getGrant(other, "slack", second.id)).resolves.toBeNull();
