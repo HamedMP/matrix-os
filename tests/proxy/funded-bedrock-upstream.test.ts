@@ -3,6 +3,7 @@ import type {
   ConverseStreamOutput,
 } from "@aws-sdk/client-bedrock-runtime";
 import { describe, expect, it, vi } from "vitest";
+import { createBotTools } from "../../packages/bot-runtime/src/tools.js";
 import {
   bedrockRuntimeClientConfig,
   BedrockUpstreamError,
@@ -91,6 +92,38 @@ function output(events: ConverseStreamOutput[], requestId = "aws-request-1"): Co
 }
 
 describe("AWS Bedrock funded upstream", () => {
+  it("sends the managed Chat routine tool with the required Converse object schema", () => {
+    const [routine] = createBotTools({
+      capabilities: ["routine.cli"],
+      broker: { loadSession: vi.fn(), saveSession: vi.fn(), tool: vi.fn(), event: vi.fn() },
+      state: { waitingForPerson: false, effectUnknown: false },
+    });
+    const model = route();
+    const { request: chatRequest } = serializeFundedOpenAiRequest({
+      model: model.clientModelId,
+      messages: [{ role: "user", content: "Hello" }],
+      tools: [{ type: "function", function: {
+        name: routine!.name,
+        description: routine!.description,
+        parameters: JSON.parse(JSON.stringify(routine!.parameters)),
+      } }],
+      stream: true,
+      max_tokens: 512,
+    }, new Set([model.clientModelId]));
+
+    expect(translateOpenAiToBedrock(chatRequest, model).toolConfig?.tools).toMatchObject([{
+      toolSpec: {
+        name: "matrix_routines",
+        inputSchema: { json: {
+          type: "object",
+          oneOf: expect.arrayContaining([expect.objectContaining({
+            properties: { operation: { type: "string", const: "list" } },
+          })]),
+        } },
+      },
+    }]);
+  });
+
   it("rejects image parts even when the Bedrock translator is called directly", () => {
     expect(() => translateOpenAiToBedrock({
       ...request(),
