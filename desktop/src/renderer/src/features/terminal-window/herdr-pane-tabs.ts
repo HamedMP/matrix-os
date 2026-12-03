@@ -66,6 +66,11 @@ export function hasHerdrLayout(layout: HerdrLayout): boolean {
   return layout.state === "ready" || (layout.state === "offline" && layout.spaces.length > 0);
 }
 
+/** Its Herdr layout says it is out of reach. Pushed, so newer than the ssh list, which is polled. */
+export function herdrOffline(layouts: readonly HerdrLayout[], machineId: string): boolean {
+  return layouts.some((layout) => layout.state === "offline" && hasHerdrLayout(layout) && sshMachineId(layout.machine) === machineId);
+}
+
 /** Rows with the Herdr space each terminal is in. An unchanged row, or array, is returned as it is. */
 export function herdrRows(rows: readonly TerminalSidebarRow[], layouts: readonly HerdrLayout[]): readonly TerminalSidebarRow[] {
   const spaceByRow = new Map<string, string>();

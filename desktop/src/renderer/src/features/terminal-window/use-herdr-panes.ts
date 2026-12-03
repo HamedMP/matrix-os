@@ -81,13 +81,10 @@ export function useHerdrPanes(options: {
   // Only what is shown: the layout itself stays Herdr's. An unchanged tab stays the same object.
   const visible = useMemo(() => {
     const present = new Set(rows.map((row) => row.key));
-    // A pushed `offline` is newer than the ssh list, which is polled: those terminals are out of reach, not gone.
-    const ready = new Set(layouts.filter((layout) => layout.state === "ready").map((layout) => sshMachineId(layout.machine)));
-    const complete = (machineId: string) => ready.has(machineId) && listed(machineId);
     return new Map([...drawn].map(([tab, paneTab]) => [
-      tab, pruneTab(paneTab, (key) => present.has(key) || !settled.has(key) || !complete(machineOf(key))),
+      tab, pruneTab(paneTab, (key) => present.has(key) || !settled.has(key) || !listed(machineOf(key))),
     ]));
-  }, [drawn, layouts, listed, rows, settled]);
+  }, [drawn, listed, rows, settled]);
 
   // By machine and tab, the one changed last at the end.
   const [views, setViews] = useState<ReadonlyMap<string, HerdrTabView>>(new Map());

@@ -17,7 +17,7 @@ import { closeComputerTab, createComputerTab, renameComputerTab } from "./comput
 import { useTerminalPanes } from "./use-terminal-panes";
 import { useHerdrLayouts } from "./use-herdr-layouts";
 import { useHerdrPanes } from "./use-herdr-panes";
-import { herdrRows, herdrSpaceOrder } from "./herdr-pane-tabs";
+import { herdrOffline, herdrRows, herdrSpaceOrder } from "./herdr-pane-tabs";
 import { useOpenTabs } from "./use-open-tabs";
 import { leaves } from "@matrix-os/ui/terminal-pane-tree";
 import type { PaneButton } from "./TerminalPaneTree";
@@ -251,11 +251,11 @@ export function useTerminalWindow() {
     if (machineId === here.id) return local.state.status === "ready";
     // An ssh machine's terminals are listed only while the core is connected to it.
     if (machineId.startsWith("ssh:")) {
-      return local.state.status === "ready" && ssh.state.status === "ready"
+      return local.state.status === "ready" && ssh.state.status === "ready" && !herdrOffline(layouts, machineId)
         && ssh.state.machines.some((machine) => sshMachineId(machine.name) === machineId && machine.state === "connected");
     }
     return status.states[machineId.slice("computer:".length)]?.connected === true;
-  }, [here.id, local.state.status, ssh.state, status.states]);
+  }, [here.id, layouts, local.state.status, ssh.state, status.states]);
   const herdr = useHerdrPanes({ layouts, rows, selectedKey, listed });
   const panes = useTerminalPanes({ selectedKey, rows, select, createBeside, listed, herdr });
   const { dropTerminal } = panes;

@@ -479,22 +479,45 @@ describe("a pane whose terminal is not listed yet", () => {
 
 describe("a machine that goes out of reach", () => {
   // Fault detected (review of task 5): the polled ssh list still said connected, so every unlisted pane was dropped.
-  it("keeps every pane of its tabs while the ssh list still says connected", async () => {
+  it("keeps its tab in the tab bar, with every pane, while the ssh list still says connected", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const spaces = [space(1, "work", [tab(1, FOUR)])];
     const operator = installOperator({ layouts: [layout(spaces)] });
     await open("shell t2");
     await waitFor(() => expect(mounts.size).toBe(4));
+    expect(tabNames()).toEqual(["shell t24"]);
     await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
     operator.layout(layout(spaces, { state: "offline" }));
     operator.facts([]);
     await act(async () => {});
     const shown = () => panes().map((each) => each.getAttribute("data-terminal"));
     expect(shown()).toEqual([1, 2, 3, 4].map((n) => `ssh:vps|vps/t${n}`));
+    // Its terminals are not listed now, so the tab has no terminal's name to show.
+    expect(tabNames()).toEqual(["Terminal4"]);
     operator.facts(facts(1, 2, 3, 4));
     operator.layout(layout(spaces));
     expect(focusedPane()).toBe("shell t2");
+    expect(tabNames()).toEqual(["shell t24"]);
     expect([...mounts.values()]).toEqual([1, 1, 1, 1]);
+    // Back in reach, a terminal that is missing is gone.
+    operator.facts(facts(1, 2, 4));
+    expect(paneNames()).toEqual(["shell t1", "shell t2", "shell t4"]);
+    expect(tabNames()).toEqual(["shell t23"]);
+    operator.facts([]);
+    expect(tabNames()).toEqual([]);
+  });
+
+  it("without a Herdr layout there loses missing terminals as before", async () => {
+    window.localStorage.setItem(PANES_KEY, SAVED);
+    const operator = installOperator({ layouts: [layout([], { state: "none" })] });
+    await open("shell t1");
+    await waitFor(() => expect(tabNames()).toEqual(["shell t12"]));
+    operator.layout(layout([], { state: "offline" }));
+    operator.facts(facts(1));
+    expect(paneNames()).toEqual(["shell t1"]);
+    expect(tabNames()).toEqual(["shell t1"]);
+    operator.facts([]);
+    expect(tabNames()).toEqual([]);
   });
 });
 
