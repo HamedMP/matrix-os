@@ -22,6 +22,8 @@ import { createTodoistConnectOAuth } from "../todoist-connect-apps/oauth.js";
 import { createTodoistConnectAction } from "../todoist-connect-apps/transport.js";
 import { createHubSpotConnectOAuth } from "../hubspot-connect-apps/oauth.js";
 import { createHubSpotConnectAction } from "../hubspot-connect-apps/transport.js";
+import { createStripeConnectOAuth, type StripeConnectOAuthConfig } from "../stripe-connect-apps/oauth.js";
+import { createStripeConnectAction } from "../stripe-connect-apps/transport.js";
 import { createAsanaConnectOAuth } from "../asana-connect-apps/oauth.js";
 import { createAsanaConnectAction } from "../asana-connect-apps/transport.js";
 import { createDiscordConnectOAuth } from "../discord-connect-apps/oauth.js";
@@ -73,6 +75,7 @@ export async function createConfiguredGoogleWorkspace(options: {
   asana?: ProviderConfig;
   intercom?: ProviderConfig;
   airtable?: ProviderConfig;
+  stripe?: StripeConnectOAuthConfig & { encryptionKey: string };
   hubspot?: ProviderConfig;
   todoist?: ProviderConfig;
   clickup?: ProviderConfig;
@@ -81,12 +84,12 @@ export async function createConfiguredGoogleWorkspace(options: {
   isLegacyRetired?(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   admit<T>(owner: string, work: () => Promise<T>): Promise<T>;
 }) {
-  const { db, googleDrive, linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, airtable, clickup, todoist, hubspot, isEnabled, isLegacyRetired, admit } = options;
+  const { db, googleDrive, linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, airtable, clickup, todoist, hubspot, stripe, isEnabled, isLegacyRetired, admit } = options;
   const store = db.googleWorkspaceStore;
-  const first = googleDrive ?? linear ?? slack ?? discord ?? github ?? notion ?? jira ?? dropbox ?? box ?? zendesk ?? asana ?? intercom ?? airtable ?? clickup ?? todoist ?? hubspot;
+  const first = googleDrive ?? linear ?? slack ?? discord ?? github ?? notion ?? jira ?? dropbox ?? box ?? zendesk ?? asana ?? intercom ?? airtable ?? clickup ?? todoist ?? hubspot ?? stripe;
   if (!store || !first) throw new Error("Workspace integration storage unavailable");
   const browserOrigin = new URL(first.redirectUri).origin;
-  if ([linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, airtable, clickup, todoist, hubspot].some(config => config && new URL(config.redirectUri).origin !== browserOrigin)) throw new Error("Integration origin mismatch");
+  if ([linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, airtable, clickup, todoist, hubspot, stripe].some(config => config && new URL(config.redirectUri).origin !== browserOrigin)) throw new Error("Integration origin mismatch");
   const runtime = createGoogleWorkspaceRuntime({ store,
     encryptionKey: googleDrive && parseCustomMcpEncryptionKey(googleDrive.encryptionKey),
     linearEncryptionKey: linear && parseCustomMcpEncryptionKey(linear.encryptionKey),
@@ -99,6 +102,7 @@ export async function createConfiguredGoogleWorkspace(options: {
     boxEncryptionKey: box && parseCustomMcpEncryptionKey(box.encryptionKey),
     intercomEncryptionKey: intercom && parseCustomMcpEncryptionKey(intercom.encryptionKey),
     airtableEncryptionKey: airtable && parseCustomMcpEncryptionKey(airtable.encryptionKey),
+    stripeEncryptionKey: stripe && parseCustomMcpEncryptionKey(stripe.encryptionKey),
     hubspotEncryptionKey: hubspot && parseCustomMcpEncryptionKey(hubspot.encryptionKey),
     todoistEncryptionKey: todoist && parseCustomMcpEncryptionKey(todoist.encryptionKey),
     clickupEncryptionKey: clickup && parseCustomMcpEncryptionKey(clickup.encryptionKey),
@@ -157,6 +161,8 @@ export async function createConfiguredGoogleWorkspace(options: {
       ...(clickup ? { clickup: { oauth: createClickUpConnectOAuth(clickup), action: createClickUpConnectAction() } } : {}),
       ...(todoist ? { todoist: { oauth: createTodoistConnectOAuth(todoist), action: createTodoistConnectAction() } } : {}),
       ...(hubspot ? { hubspot: { oauth: createHubSpotConnectOAuth(hubspot), action: createHubSpotConnectAction(hubspot) } } : {}),
+      ...(stripe ? { stripe: { oauth: createStripeConnectOAuth(stripe),
+        action: createStripeConnectAction({ clientId: stripe.clientId, live: stripe.developerKey.startsWith("rk_live_") }) } } : {}),
       ...(airtable ? { airtable: { oauth: createAirtableOAuth(airtable), action: createAirtableAction() } } : {}),
       ...(intercom ? { intercom: { oauth: createIntercomConnectOAuth(intercom), action: createIntercomConnectAction() } } : {}),
       ...(zendesk ? { zendesk: { oauth: createZendeskConnectOAuth(zendesk), action: zendeskConnectAction } } : {}),
