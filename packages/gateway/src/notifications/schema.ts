@@ -97,6 +97,11 @@ const NOTIFICATION_MIGRATIONS: readonly NotificationMigration[] = [
   { version: 7, name: "notification_dismissals", up: addNotificationDismissalColumns },
   { version: 8, name: "notification_devices", up: createNotificationDevicesTable },
   { version: 9, name: "computer_delivery", up: addComputerNotificationDelivery },
+  { version: 10, name: "rollback_compatible_delivery", async up(trx) {
+    // Match the state understood by older claim, resolution and expiry code.
+    // Keep both the existing deadline (including null) and banner receipts.
+    await trx.updateTable("notification_events").set({ state: "open" }).where("state", "=", "delivered").execute();
+  } },
 ];
 
 /**

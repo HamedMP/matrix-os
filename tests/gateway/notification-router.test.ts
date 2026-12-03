@@ -163,8 +163,12 @@ describe("canonical attention delivery", () => {
       await router.flush();
       await router.tick();
       const event = await db.selectFrom("notification_events").selectAll().executeTakeFirstOrThrow();
-      expect(event.state).toBe("delivered");
+      expect(event.state).toBe("open");
+      expect(event.delivered_device).toBe("notification_desktop_test");
       expect(event.phone_send_after?.getTime()).toBe(now + 120_000);
+      connect("notification_alternate_test");
+      await router.tick();
+      expect(frames.filter(type => type === "show")).toHaveLength(1);
       now += 119_999;
       await router.tick();
       expect(send).not.toHaveBeenCalled();
@@ -176,6 +180,66 @@ describe("canonical attention delivery", () => {
       expect(send).toHaveBeenCalledTimes(action === "ignores" ? 1 : 0);
       expect(frames.filter(type => type === "show")).toHaveLength(1);
     } finally { presence.close(); }
+  });
+
+  it.each(["pending", "answered", "phone disabled"] as const)("retains a displayed approval across rollback when %s", async outcome => {
+    const deviceId = "notification_desktop_test";
+    const { presence, connect } = attachElectron((frame, sendFrame) => {
+      if (frame.type === "show") sendFrame({ type: "ack", id: frame.notification.id, outcome: "displayed" });
+    });
+    try {
+      if (outcome === "phone disabled") preferences.mockResolvedValue({
+        ...DEFAULT_NOTIFICATION_PREFERENCES, phone: { ...DEFAULT_NOTIFICATION_PREFERENCES.phone, mode: "never" },
+      });
+      await withPresence(presence);
+      connect(deviceId);
+      const ids = await request();
+      await router.flush();
+      await router.tick();
+      const scheduled = now + 120_000;
+      const event = await db.selectFrom("notification_events").select(["id", "phone_send_after", "delivered_device"]).executeTakeFirstOrThrow();
+      expect(event.delivered_device).toBe(deviceId);
+      expect(event.phone_send_after).toEqual(outcome === "phone disabled" ? null : new Date(scheduled));
+
+      await router.close();
+      stream.shutdown();
+      // The phone-only runner uses the same open/deadline contract as a gateway before computer delivery.
+      router = createNotificationRouter({ db, ownerId: owner.ownerId, preferences, transport: { send }, now: () => now });
+      stream = createGatewayChatEventStream({ repository, capture: vi.fn(), onChatEvent: router.onChatEvent });
+      now = scheduled - 1;
+      await router.tick();
+      expect(send).not.toHaveBeenCalled();
+      if (outcome !== "pending") {
+        await repository.appendRunActivities(owner, ids.chatId, ids.runId, [{ ...ids, id: "activity_answered_after_rollback",
+          type: "approval.resolved", approvalId: "approval_attention", decision: "approve", occurredAt: new Date(now).toISOString() }]);
+        await router.flush();
+      }
+      now = scheduled;
+      await router.tick();
+      await router.tick();
+      if (outcome === "pending") expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: event.id }), expect.any(Function));
+      else expect(send).not.toHaveBeenCalled();
+      const settled = await db.selectFrom("notification_events").select("state").executeTakeFirstOrThrow();
+      expect(settled.state).toBe(outcome === "pending" ? "pushed" : "resolved");
+      const attempts = await db.selectFrom("notification_attempts").select(["channel", "outcome"])
+        .where("event_id", "=", event.id).orderBy("created_at").execute();
+      expect(attempts).toEqual([{ channel: "electron", outcome: "displayed" },
+        ...(outcome === "pending" ? [{ channel: "expo_push", outcome: "sent" }] : [])]);
+    } finally { presence.close(); }
+  });
+
+  it("recovers existing displayed events when upgrading the owner database", async () => {
+    await request();
+    await router.flush();
+    await db.deleteFrom("notification_schema_migrations").where("version", "=", 10).execute();
+    const deviceId = "notification_desktop_test";
+    const deadline = new Date(now + 120_000);
+    await db.updateTable("notification_events").set({ state: "delivered", evaluated_at: new Date(now),
+      delivered_device: deviceId, phone_send_after: deadline }).execute();
+    expect(await bootstrapNotificationDatabase(db)).toEqual({ applied: [10] });
+    expect(await bootstrapNotificationDatabase(db)).toEqual({ applied: [] });
+    expect(await db.selectFrom("notification_events").select(["state", "delivered_device", "phone_send_after"]).execute())
+      .toEqual([{ state: "open", delivered_device: deviceId, phone_send_after: deadline }]);
   });
 
   it("does not show an approval resolved while the durable banner reservation is pending", async () => {
@@ -278,7 +342,8 @@ describe("canonical attention delivery", () => {
       const { chatId } = await request();
       await router.flush();
       await router.tick();
-      expect((await db.selectFrom("notification_events").select("state").executeTakeFirstOrThrow()).state).toBe("delivered");
+      expect(await db.selectFrom("notification_events").select(["state", "delivered_device"]).executeTakeFirstOrThrow())
+        .toEqual({ state: "open", delivered_device: "notification_desktop_test" });
 
       now += 120_000;
       preferences.mockImplementationOnce(async () => {
