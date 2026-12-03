@@ -412,8 +412,51 @@ describe("handleTriage", () => {
       await retryAfterChange(() => { deps.lookupUser = () => snapshot({ journey: { phase: "ready" } }); });
     });
 
-    it("abandons the retry when the phase is unknown", async () => {
-      await retryAfterChange(() => { deps.lookupUser = () => undefined; });
+    it("abandons the retry when a present snapshot has an unknown phase", async () => {
+      await retryAfterChange(() => { deps.lookupUser = () => snapshot({ journey: { phase: "weird_phase" } }); });
+    });
+
+    it("re-arms the retry while the snapshot is missing and sends once it appears", async () => {
+      sendMessage.mockResolvedValueOnce("vps_asleep");
+      await handleTriage(item(), deps);
+      deps.lookupUser = () => undefined;
+      now = new Date(NOW.getTime() + 11 * 60_000);
+      await retryUndeliveredMessages(deps);
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      let row = await caseRow();
+      expect(row.message_status).toBe("vps_asleep");
+      expect(new Date(row.retry_after!).getTime()).toBe(now.getTime() + 60_000);
+
+      deps.lookupUser = () => snapshot();
+      now = new Date(now.getTime() + 61_000);
+      sendMessage.mockResolvedValueOnce("delivered");
+      await retryUndeliveredMessages(deps);
+      expect(sendMessage).toHaveBeenCalledTimes(2);
+      row = await caseRow();
+      expect(row.message_status).toBe("delivered");
+      expect(row.retry_after).toBeNull();
+    });
+
+    it("expires the retry when a re-arm would pass give_up_at", async () => {
+      sendMessage.mockResolvedValueOnce("vps_asleep");
+      await handleTriage(item(), deps);
+      deps.lookupUser = () => undefined;
+      now = new Date(NOW.getTime() + 24 * 3_600_000 - 30_000);
+      await retryUndeliveredMessages(deps);
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      const row = await caseRow();
+      expect(row.message_status).toBe("retry_expired");
+      expect(row.retry_after).toBeNull();
+    });
+
+    it("derives the surface from the current phase when the case has none recorded", async () => {
+      sendMessage.mockResolvedValueOnce("vps_asleep");
+      await handleTriage(item(), deps);
+      const { id } = await caseRow();
+      await deps.cases.update(id, { surface: null });
+      now = new Date(NOW.getTime() + 11 * 60_000);
+      await retryUndeliveredMessages(deps);
+      expect(sendMessage).toHaveBeenCalledTimes(2);
     });
   });
 });
