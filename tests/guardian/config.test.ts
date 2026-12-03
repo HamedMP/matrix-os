@@ -38,6 +38,18 @@ describe("loadGuardianConfig", () => {
     });
   });
 
+  it("defaults the PostHog host and leaves the Pub/Sub service account optional", () => {
+    const config = loadGuardianConfig(validEnv);
+    expect(config.posthogAppHost).toBe("eu.posthog.com");
+    expect(config.pubsubServiceAccountEmail).toBeUndefined();
+    const pinned = loadGuardianConfig({
+      ...validEnv, POSTHOG_APP_HOST: "us.posthog.com", PUBSUB_SERVICE_ACCOUNT_EMAIL: "sink@p.iam.gserviceaccount.com",
+    });
+    expect(pinned).toMatchObject({ posthogAppHost: "us.posthog.com", pubsubServiceAccountEmail: "sink@p.iam.gserviceaccount.com" });
+    expect(configErrorOf({ ...validEnv, POSTHOG_APP_HOST: "https://evil.example/x" }).keys).toEqual(["POSTHOG_APP_HOST"]);
+    expect(configErrorOf({ ...validEnv, PUBSUB_SERVICE_ACCOUNT_EMAIL: "not-an-email" }).keys).toEqual(["PUBSUB_SERVICE_ACCOUNT_EMAIL"]);
+  });
+
   it("refuses to start without the service token and names only the variable", () => {
     const { GUARDIAN_SERVICE_TOKEN: _omitted, ...env } = validEnv;
     const error = configErrorOf(env);

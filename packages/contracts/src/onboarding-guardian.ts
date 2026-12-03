@@ -91,6 +91,28 @@ export const GuardianStallRuleSchema = z.object({
   severity: z.string().min(1).max(32),
 });
 
+export const GuardianStallRulesResponseSchema = z.object({ rules: z.array(GuardianStallRuleSchema) });
+
+/** An incident as the platform's `GET /internal/guardian/incidents` returns it. */
+export const GuardianIncidentRecordSchema = z.object({
+  id: z.string().regex(/^ginc_[a-f0-9]{32}$/),
+  clerkUserId: GuardianOwnerIdSchema,
+  handle: GuardianHandleSchema.nullable(),
+  source: z.string().min(1).max(32).regex(/^[a-z0-9_-]+$/),
+  ruleId: SlugSchema,
+  errorClass: z.string().min(1).max(160).regex(/^[A-Za-z0-9_.:-]+$/),
+  phase: z.string().min(1).max(64).nullable(),
+  payload: z.record(z.string(), z.unknown()),
+  dedupKey: z.string().min(1).max(512),
+  receivedAt: IsoSchema,
+});
+export type GuardianIncidentRecord = z.infer<typeof GuardianIncidentRecordSchema>;
+
+export const GuardianIncidentsResponseSchema = z.object({
+  incidents: z.array(GuardianIncidentRecordSchema),
+  nextCursor: GuardianIncidentCursorSchema.nullable(),
+});
+
 /** Central-chosen incident key; one user message per incident. */
 export const GuardianIncidentIdSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9_:-]+$/);
 
