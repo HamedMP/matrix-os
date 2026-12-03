@@ -10,6 +10,7 @@ import { validateActionParams } from "./parameter-validation.js";
 import { selectIntegrationActionTransport, type IntegrationActionTransports } from "./action-transport.js";
 import { isLegacyGmailConnection, isNativeGmailConnection, LEGACY_GMAIL_RECONNECT, type LegacyGmailRetirement } from "./legacy-gmail-retirement.js";
 import type { GoogleWorkspaceRuntime } from "./google-workspace/runtime.js";
+import { filterRetiredWorkspaceConnections, WORKSPACE_RECONNECT } from "./google-workspace/legacy.js";
 import { isWorkspaceAccountId } from "./google-workspace/types.js";
 import { getAction, getService } from "./registry.js";
 import { executeJevBoundRead, validateJevBoundRead, JevBoundReadError, JevReadBindingSchema } from "./jev-bound-read.js";
@@ -94,7 +95,10 @@ export function createIntegrationReadCallRoutes(options: {
       } catch (err: unknown) { return integrationActionFailure(c, err, service, action); }
     }
 
-    const selected = resolveIntegrationConnection(await options.db.listConnectedServices(uid), service, label);
+    const workspace = await filterRetiredWorkspaceConnections(options.googleWorkspace, uid, service,
+      await options.db.listConnectedServices(uid), label, connectionId ?? accountBinding?.connectionId);
+    if (workspace.reconnect) return c.json(WORKSPACE_RECONNECT, 409);
+    const selected = resolveIntegrationConnection(workspace.rows, service, label);
     if (selected.kind === "ambiguous") return c.json({ error: "Integration account label is ambiguous" }, 409);
     if (selected.kind === "missing") return c.json({ error: "Integration account unavailable" }, 400);
     if (accountBinding && (

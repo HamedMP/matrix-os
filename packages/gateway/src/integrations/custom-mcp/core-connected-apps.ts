@@ -11,6 +11,7 @@
 import { executeIntegrationAction } from "../action-execution.js";
 import { isNativeGmailAccount } from "../native-gmail/request.js";
 import { isLegacyGmailConnection, type LegacyGmailRetirement } from "../legacy-gmail-retirement.js";
+import { retiredWorkspaceServices } from "../google-workspace/legacy.js";
 import type { GoogleWorkspaceRuntime } from "../google-workspace/runtime.js";
 import { isWorkspaceAccountId } from "../google-workspace/types.js";
 import { validateActionParams } from "../parameter-validation.js";
@@ -137,6 +138,7 @@ export function createCoreConnectedApps(options: {
     async list(userId) {
       const rows = await options.db.listConnectedServices(userId);
       const retireGmail = rows.some(isLegacyGmailConnection) && await options.isLegacyGmailRetired?.(userId);
+      const retired = await retiredWorkspaceServices(options.googleWorkspace, userId);
       const apps: CoreConnectedApp[] = [];
       for (const row of rows) {
         if (retireGmail && isLegacyGmailConnection(row)) continue;
@@ -144,7 +146,7 @@ export function createCoreConnectedApps(options: {
         if (!def) continue;
         if (isWorkspaceAccountId(row.pipedream_account_id)) {
           if (!await options.googleWorkspace?.eligible(userId, row.service)) continue;
-        } else if (!options.pipedream) continue;
+        } else if (!options.pipedream || retired.includes(row.service)) continue;
         if (apps.length >= CORE_MAX_CONNECTED_APPS) {
           console.warn("[core-mcp] connected app inventory above cap; extra connections omitted");
           break;
@@ -173,6 +175,7 @@ export function createCoreConnectedApps(options: {
         if (!options.googleWorkspace) throw new CoreConnectedAppError("unavailable");
         return options.googleWorkspace.execute(input.userId, connection, { actionId: input.action, params: input.arguments, signal: input.signal });
       })() : (async () => {
+        if (await options.googleWorkspace?.legacyRetired(input.userId, connection.service)) throw new CoreConnectedAppError("unavailable");
         const user = await options.db.getUserById(input.userId);
         if (!options.pipedream || !user?.pipedream_external_id) throw new CoreConnectedAppError("unavailable");
         input.signal.throwIfAborted();

@@ -24,8 +24,9 @@ export function createPreviewDriveIntegration(options: {
     async listConnections(actorId) {
       const userId = await options.resolveUserId(actorId);
       if (!userId) return [];
-      return (await options.db.listConnectedServices(userId))
-        .filter(row => row.service === 'google_drive' && row.status === 'active');
+      const retired = await options.googleWorkspace?.legacyRetired(userId, 'google_drive');
+      return (await options.db.listConnectedServices(userId)).filter(row => row.service === 'google_drive' && row.status === 'active'
+        && (!retired || isWorkspaceProviderAccount(row.pipedream_account_id)));
     },
     async execute(actorId, binding, params) {
       const userId = await options.resolveUserId(actorId);
@@ -41,6 +42,7 @@ export function createPreviewDriveIntegration(options: {
         await options.db.touchServiceUsage(connection.id);
         return result.data;
       }
+      if (await options.googleWorkspace?.legacyRetired(userId, 'google_drive')) throw new Error('Preview Drive account unavailable');
       const user = await options.db.getUserById(userId);
       if (!options.pipedream || !user?.pipedream_external_id) throw new Error('Preview Drive account unavailable');
       const def = options.getService('google_drive');

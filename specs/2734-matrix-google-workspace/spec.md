@@ -7,8 +7,8 @@ Connect Google Drive with Matrix-owned Google OAuth and execute the existing Con
 ## User journey
 
 - An eligible owner connects Drive from Settings, signs into the same Matrix owner in the browser, and grants the configured Google scopes. The existing connection inventory identifies the new grant and the normal read and approval flows can use it.
-- Legacy Drive connections stay usable during qualification. An owner may reconnect the same provider account or explicitly disconnect an old binding and select a new one. An unverified identity never substitutes for the original account in a saved app grant.
-- Owners can revoke either method. Revocation of the registered Google grant is confirmed before Matrix discards the associated encrypted token. Separate Google Cloud projects keep revocation of one service from affecting other services.
+- Legacy Drive connections stay usable during qualification. Owners authorize their Google accounts through Matrix and rebind saved tasks to the new connection. An unverified identity never substitutes for the original account in a saved app grant. Once reconnection is verified for an eligible owner, the separate `google-drive-pipedream-retired` flag blocks old grants from dispatch, refresh, or import. The old grants remain visible with reconnect-required status and explicit disconnect.
+- Owners can revoke either method. Revocation of the registered Google grant is confirmed before Matrix discards the associated encrypted token. Separate Google Cloud projects keep revocation of one service from affecting other services. A Google subject can connect to one Matrix owner per service because Google revokes the subject’s grant across the whole project.
 
 ## Boundaries
 

@@ -40,6 +40,10 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
           revoking BOOLEAN NOT NULL DEFAULT FALSE,
           UNIQUE(user_id, service, subject)
         )`.execute(tx);
+        await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS revoke_lease_until TIMESTAMPTZ`.execute(tx);
+        // Google revokes a subject's entire project grant. Different owners must never share it.
+        await sql`CREATE UNIQUE INDEX IF NOT EXISTS matrix_google_workspace_subject_grant
+          ON matrix_google_workspace_credentials(service, subject)`.execute(tx);
       });
     },
     async saveConsent(input: PendingConsent & { hash: string; now: Date; expiresAt: Date }) {
@@ -110,9 +114,12 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
       return result.rows.length === 1;
     },
     async beginRevoke(owner: string, id: string, revision: string) {
-      const result = await sql`UPDATE matrix_google_workspace_credentials SET revoking=TRUE
-        WHERE connection_id=${id} AND user_id=${owner} AND revision=${revision} RETURNING connection_id`.execute(db);
-      return result.rows.length === 1;
+      const claimRevision = randomUUID();
+      const result = await sql`UPDATE matrix_google_workspace_credentials
+        SET revoking=TRUE, revision=${claimRevision}, revoke_lease_until=clock_timestamp() + interval '30 seconds'
+        WHERE connection_id=${id} AND user_id=${owner} AND revision=${revision}
+          AND (revoke_lease_until IS NULL OR revoke_lease_until <= clock_timestamp()) RETURNING connection_id`.execute(db);
+      return result.rows.length === 1 ? claimRevision : null;
     },
     async remove(owner: string, id: string, revision: string) {
       return db.transaction().execute(async tx => {
