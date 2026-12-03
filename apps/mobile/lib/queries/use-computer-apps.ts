@@ -120,13 +120,14 @@ export function useComputerAppSession(slug: string, runtimeSlugHint?: string) {
     },
   });
 
-  const fetchFromApp = useCallback(async (url: string, init: RequestInit) => {
+  const fetchFromApp = useCallback(async (url: string, init: RequestInit, beforeSend?: () => Promise<void>) => {
     const { signal } = init;
     if (!authEnabled || !signal) throw new Error("App request unavailable");
     // The broker's signal covers the retry wait, the fetch, and the streamed reply.
     return trackRuntimeWake((onWaiting) => retryWithRuntimeWake(
       async () => {
         const token = await getToken();
+        await beforeSend?.();
         if (!token || signal.aborted) throw new Error("App request unavailable");
         return streamingFetch(url, {
           ...init,
@@ -167,9 +168,9 @@ export function useComputerAppSession(slug: string, runtimeSlugHint?: string) {
       const current = await readAppInstallation(getToken, gatewayUrl, app, signal);
       if (current?.installation && current.installation !== installation) await launchAgain();
     },
-    async request(path, init) {
+    async request(path, init, beforeSend) {
       if (init.method !== "POST" || (path !== APP_OS_CALL_PATH && path !== APP_GRANTS_PATH)) throw new Error("App request unavailable");
-      return fetchFromApp(buildGatewayRequestUrl(gatewayUrl, path), init);
+      return fetchFromApp(buildGatewayRequestUrl(gatewayUrl, path), init, beforeSend);
     },
     openSocket: (app, loaded, signal) => openAppOsSocket(gatewayUrl, getToken, app, loaded, signal),
   } : undefined, [appName, fetchFromApp, gatewayUrl, getToken, installation, launchAgain, launched]);

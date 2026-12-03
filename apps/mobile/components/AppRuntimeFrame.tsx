@@ -67,14 +67,14 @@ function AppRuntimeFrameContent({ url, title, headers, canOpenExternalUrl, app, 
         reply: (script) => webViewRef.current?.injectJavaScript(script),
         appOs: {
           randomValues: getRandomValues,
-          createHost: () => {
+          createHost: (present) => {
             // The launch has just read the installation for the first document.
             if (documentsRef.current++ > 0) {
               reloadRef.current?.abort();
               reloadRef.current = new AbortController();
               void appOsRef.current?.reloaded(app, reloadRef.current.signal);
             }
-            return createMobileAppOsHost({ app, installation, launch: launchId, connection: () => appOsRef.current, approvals: appOsApprovals });
+            return createMobileAppOsHost({ app, installation, launch: launchId, connection: () => appOsRef.current, approvals: appOsApprovals, present });
           },
         },
       });

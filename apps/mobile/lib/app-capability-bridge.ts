@@ -66,8 +66,8 @@ export function createMobileAppCapabilityBroker(options: {
   /** `Platform.OS`. Only Android may name a document by origin. */
   platform?: string;
   appOs?: {
-    /** Makes the App OS host of one document. The broker disposes it with that document. */
-    createHost(): MobileAppOsHost;
+    /** Makes the App OS host of one document. The broker disposes it with that document. `present` is for the host. */
+    createHost(present: () => Promise<void>): MobileAppOsHost;
     /** Fills the bytes of a document's key from a secure source. Injected, so this file loads without Expo. */
     randomValues(bytes: Uint8Array): Uint8Array;
   };
