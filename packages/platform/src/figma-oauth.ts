@@ -77,6 +77,11 @@ export function createFigmaOAuthManager(options: {
     }
     return row;
   }
+  function requireReconnectIdentity(row: FigmaRow, credential: Credential) {
+    if (!credential.providerUserId && (credential.grant || row.discovered_at)) {
+      throw new FigmaConnectionError("account_mismatch");
+    }
+  }
   function encrypt(row: FigmaRow, credential: Credential) {
     const binding = { userId: row.user_id, serverId: row.id };
     return credentialCrypto.encryptCustomMcpCredential(credential, encryptionKey, binding);
@@ -172,6 +177,7 @@ export function createFigmaOAuthManager(options: {
       if (!row) throw new FigmaConnectionError("unavailable");
       row = await requireRow(userId, row.id);
       const existing = decrypt(row);
+      requireReconnectIdentity(row, existing);
       if ((existing.lockedUntil ?? 0) > now()) throw new FigmaConnectionError("conflict");
       const state = credentialCrypto.encryptCustomMcpOAuthState({
         kind: "figma_rest", userId, serverId: row.id, nonce: randomBytes(24).toString("base64url"),
@@ -194,9 +200,11 @@ export function createFigmaOAuthManager(options: {
       token.parse(code);
       const binding = stateSchema.parse(credentialCrypto.decryptCustomMcpOAuthState(state, encryptionKey));
       const row = await requireRow(binding.userId, binding.serverId);
-      const { pending, providerUserId, grant: previousGrant, lockedUntil } = decrypt(row);
+      const credential = decrypt(row);
+      const { pending, providerUserId, grant: previousGrant, lockedUntil } = credential;
       if (!pending || pending.expiresAt <= now() || pending.state.length !== state.length
         || !timingSafeEqual(Buffer.from(pending.state), Buffer.from(state))) throw new FigmaConnectionError("invalid");
+      requireReconnectIdentity(row, credential);
       if ((lockedUntil ?? 0) > now()) throw new FigmaConnectionError("conflict");
       const previous = { kind: "figma_rest" as const, providerUserId, grant: previousGrant };
       const claimed = await persist(row, { ...previous, lockedUntil: now() + LOCK_TTL_MS }, previousGrant ? "ready" : "auth_required");

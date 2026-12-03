@@ -192,6 +192,43 @@ describe("Matrix-owned Figma", () => {
     await expect(authorize(figmaUserId, "replacement-token")).resolves.toEqual({ serverId });
   });
 
+  it("keeps a legacy grant usable and refuses to replace it without the original Figma identity", async () => {
+    const { oauth, broker, routes, connect } = fixture();
+    const consent = async () => new URL((await (await connect()).json()).url).searchParams.get("state")!;
+    const original = await consent();
+    fetcher.mockResolvedValueOnce(json({ user_id_string: figmaUserId, access_token: "original-token",
+      refresh_token: "original-refresh", expires_in: 3600, token_type: "bearer" }));
+    const { serverId } = await oauth.complete(original, "original-code");
+    const reconnect = await consent();
+    const row = await db.getCustomMcpServerForBroker(serverId, userId);
+    if (!row?.encrypted_credentials) throw new Error("Missing Figma fixture grant");
+    const binding = { userId, serverId };
+    const key = Buffer.alloc(32, 42);
+    const credential = crypto.decryptCustomMcpCredential<Record<string, unknown>>(row.encrypted_credentials, key, binding);
+    delete credential.providerUserId;
+    expect(await db.updateCustomMcpServer(serverId, userId, row.revision, {
+      expectedEncryptedCredentials: row.encrypted_credentials,
+      encryptedCredentials: crypto.encryptCustomMcpCredential(credential, key, binding),
+    })).not.toBeNull();
+
+    fetcher.mockResolvedValueOnce(json({ user_id_string: "999999999999999998", access_token: "other-token",
+      refresh_token: "other-refresh", expires_in: 3600, token_type: "bearer" }));
+    await expect(oauth.complete(reconnect, "different-account-code")).rejects.toMatchObject({ code: "account_mismatch" });
+    await expect(oauth.start(userId)).rejects.toMatchObject({ code: "account_mismatch" });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    fetcher.mockReset().mockResolvedValueOnce(json({ name: "File from the original account" }));
+    await expect(broker.callApproved({ userId, connectionId: serverId, actionId: "get_file", params: { fileKey: "design_1" } }))
+      .resolves.toEqual({ name: "File from the original account" });
+    expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer original-token");
+
+    expect((await routes.request(`/${serverId}`, { method: "DELETE" })).status).toBe(200);
+    const replacement = await consent();
+    fetcher.mockResolvedValueOnce(json({ user_id_string: "999999999999999998", access_token: "other-token",
+      refresh_token: "other-refresh", expires_in: 3600, token_type: "bearer" }));
+    expect((await oauth.complete(replacement, "new-connection-code")).serverId).not.toBe(serverId);
+  });
+
   it.each(["/call", "/read-call"])("keeps file permissions and throttling actionable through %s", async (path) => {
     const { oauth, connect, routes } = fixture();
     const consent = new URL((await (await connect()).json()).url);
