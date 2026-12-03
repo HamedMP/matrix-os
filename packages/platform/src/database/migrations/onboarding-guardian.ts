@@ -49,6 +49,7 @@ export async function migrateOnboardingGuardian(db: PlatformMigrationExecutor): 
     CREATE TABLE IF NOT EXISTS onboarding_guardian_incidents (
       id TEXT PRIMARY KEY,
       seq BIGSERIAL NOT NULL CONSTRAINT onboarding_guardian_incidents_seq_key UNIQUE,
+      insert_xid XID8 NOT NULL DEFAULT pg_current_xact_id(),
       clerk_user_id TEXT NOT NULL,
       handle TEXT,
       source TEXT NOT NULL,
@@ -62,6 +63,8 @@ export async function migrateOnboardingGuardian(db: PlatformMigrationExecutor): 
   `.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_guardian_incidents_clerk ON onboarding_guardian_incidents(clerk_user_id)`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_guardian_incidents_received ON onboarding_guardian_incidents(received_at)`.execute(db);
+  // Incident paging order: writer transaction ID, then sequence. See listGuardianIncidentsAfter.
+  await sql`CREATE INDEX IF NOT EXISTS idx_guardian_incidents_cursor ON onboarding_guardian_incidents(insert_xid, seq)`.execute(db);
 
   await sql`
     CREATE TABLE IF NOT EXISTS onboarding_guardian_messages (
@@ -106,6 +109,7 @@ export interface OnboardingStallRulesTable {
 export interface OnboardingGuardianIncidentsTable {
   id: string;
   seq: Generated<string>;
+  insert_xid: Generated<string>;
   clerk_user_id: string;
   handle: string | null;
   source: string;
