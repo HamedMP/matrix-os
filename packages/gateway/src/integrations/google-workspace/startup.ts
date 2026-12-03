@@ -22,6 +22,8 @@ import { createGitHubConnectOAuth } from "../github-connect-apps/oauth.js";
 import { createGitHubConnectAction } from "../github-connect-apps/transport.js";
 import { createNotionOAuth } from "../notion/oauth.js";
 import { createNotionAction } from "../notion/transport.js";
+import { createIntercomConnectOAuth } from "../intercom-connect-apps/oauth.js";
+import { createIntercomConnectAction } from "../intercom-connect-apps/transport.js";
 import { createJiraConnectOAuth } from "../jira-connect-apps/oauth.js";
 import { createJiraConnectAction } from "../jira-connect-apps/transport.js";
 import { createDropboxConnectOAuth } from "../dropbox-connect-apps/oauth.js";
@@ -61,17 +63,18 @@ export async function createConfiguredGoogleWorkspace(options: {
   box?: ProviderConfig;
   zendesk?: ProviderConfig;
   asana?: ProviderConfig;
+  intercom?: ProviderConfig;
   nativeMobileTarget?: NativeMobileTarget; maintenance?: boolean;
   isEnabled(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   isLegacyRetired?(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   admit<T>(owner: string, work: () => Promise<T>): Promise<T>;
 }) {
-  const { db, googleDrive, linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, isEnabled, isLegacyRetired, admit } = options;
+  const { db, googleDrive, linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, isEnabled, isLegacyRetired, admit } = options;
   const store = db.googleWorkspaceStore;
-  const first = googleDrive ?? linear ?? slack ?? discord ?? github ?? notion ?? jira ?? dropbox ?? box ?? zendesk ?? asana;
+  const first = googleDrive ?? linear ?? slack ?? discord ?? github ?? notion ?? jira ?? dropbox ?? box ?? zendesk ?? asana ?? intercom;
   if (!store || !first) throw new Error("Workspace integration storage unavailable");
   const browserOrigin = new URL(first.redirectUri).origin;
-  if ([linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana].some(config => config && new URL(config.redirectUri).origin !== browserOrigin)) throw new Error("Integration origin mismatch");
+  if ([linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom].some(config => config && new URL(config.redirectUri).origin !== browserOrigin)) throw new Error("Integration origin mismatch");
   const runtime = createGoogleWorkspaceRuntime({ store,
     encryptionKey: googleDrive && parseCustomMcpEncryptionKey(googleDrive.encryptionKey),
     linearEncryptionKey: linear && parseCustomMcpEncryptionKey(linear.encryptionKey),
@@ -82,6 +85,7 @@ export async function createConfiguredGoogleWorkspace(options: {
     jiraEncryptionKey: jira && parseCustomMcpEncryptionKey(jira.encryptionKey),
     dropboxEncryptionKey: dropbox && parseCustomMcpEncryptionKey(dropbox.encryptionKey),
     boxEncryptionKey: box && parseCustomMcpEncryptionKey(box.encryptionKey),
+    intercomEncryptionKey: intercom && parseCustomMcpEncryptionKey(intercom.encryptionKey),
     zendeskEncryptionKey: zendesk && parseCustomMcpEncryptionKey(zendesk.encryptionKey),
     asanaEncryptionKey: asana && parseCustomMcpEncryptionKey(asana.encryptionKey),
     browserOrigin, nativeMobileTarget: options.nativeMobileTarget, isEnabled, isLegacyRetired, admit,
@@ -134,6 +138,7 @@ export async function createConfiguredGoogleWorkspace(options: {
       ...(dropbox ? { dropbox: { oauth: createDropboxConnectOAuth(dropbox), action: createDropboxConnectAction() } } : {}),
       ...(box ? { box: { oauth: createBoxConnectOAuth(box), action: createBoxConnectAction() } } : {}),
       ...(asana ? { asana: { oauth: createAsanaConnectOAuth(asana), action: createAsanaConnectAction() } } : {}),
+      ...(intercom ? { intercom: { oauth: createIntercomConnectOAuth(intercom), action: createIntercomConnectAction() } } : {}),
       ...(zendesk ? { zendesk: { oauth: createZendeskConnectOAuth(zendesk), action: zendeskConnectAction } } : {}),
     },
   });

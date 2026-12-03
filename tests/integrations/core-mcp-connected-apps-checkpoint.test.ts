@@ -10,12 +10,14 @@
  * network edge are faked.
  */
 import { Hono } from "hono";
-import { ASANA_CONNECT_CALLBACK_PATH, BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH } from "@matrix-os/contracts";
+import { ASANA_CONNECT_CALLBACK_PATH, BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, INTERCOM_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH } from "@matrix-os/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCoreConnectedApps } from "../../packages/gateway/src/integrations/custom-mcp/core-connected-apps.js";
 import { CORE_MAX_RESULT_BYTES, CORE_TRUNCATION_MARKER, CoreToolService } from "../../packages/gateway/src/integrations/custom-mcp/core-tools.js";
 import type { CoreUsageRecord } from "../../packages/gateway/src/integrations/custom-mcp/core-usage.js";
 import { createCustomMcpRoutes } from "../../packages/gateway/src/integrations/custom-mcp/routes.js";
+import { createIntercomConnectOAuth } from "../../packages/gateway/src/integrations/intercom-connect-apps/oauth.js";
+import { createIntercomConnectAction } from "../../packages/gateway/src/integrations/intercom-connect-apps/transport.js";
 import { createBoxConnectOAuth } from "../../packages/gateway/src/integrations/box-connect-apps/oauth.js";
 import { createBoxConnectAction } from "../../packages/gateway/src/integrations/box-connect-apps/transport.js";
 import { createAsanaConnectOAuth } from "../../packages/gateway/src/integrations/asana-connect-apps/oauth.js";
@@ -64,6 +66,7 @@ describe("Connect Apps through Matrix Core MCP", () => {
   let asana: ReturnType<typeof vi.fn<typeof fetch>>;
   let discord: ReturnType<typeof vi.fn<typeof fetch>>;
   let jira: ReturnType<typeof vi.fn<typeof fetch>>;
+  let intercom: ReturnType<typeof vi.fn<typeof fetch>>;
   let box: ReturnType<typeof vi.fn<typeof fetch>>;
   let dropbox: ReturnType<typeof vi.fn<typeof fetch>>;
 
@@ -86,12 +89,15 @@ describe("Connect Apps through Matrix Core MCP", () => {
     jira = vi.fn<typeof fetch>();
     dropbox = vi.fn<typeof fetch>();
     box = vi.fn<typeof fetch>();
+    intercom = vi.fn<typeof fetch>();
     const browserOrigin = "https://app.matrix-os.test";
     workspace = createGoogleWorkspaceRuntime({ store: fixture.db.googleWorkspaceStore!, slackEncryptionKey: Buffer.alloc(32, 99),
       browserOrigin, discordEncryptionKey: Buffer.alloc(32, 98), jiraEncryptionKey: Buffer.alloc(32, 97),
-      dropboxEncryptionKey: Buffer.alloc(32, 96), boxEncryptionKey: Buffer.alloc(32, 95), asanaEncryptionKey: Buffer.alloc(32, 94),
-      isEnabled: async (_id, service) => service === "slack" || service === "discord" || service === "jira" || service === "dropbox" || service === "box" || service === "asana",
+      dropboxEncryptionKey: Buffer.alloc(32, 96), boxEncryptionKey: Buffer.alloc(32, 95), asanaEncryptionKey: Buffer.alloc(32, 94), intercomEncryptionKey: Buffer.alloc(32, 93),
+      isEnabled: async (_id, service) => service === "slack" || service === "discord" || service === "jira" || service === "dropbox" || service === "box" || service === "asana" || service === "intercom",
       providers: {
+        intercom: { oauth: createIntercomConnectOAuth({ clientId: "matrix-intercom-id", clientSecret: "fixture-secret",
+          redirectUri: browserOrigin + INTERCOM_CONNECT_CALLBACK_PATH, fetcher: intercom }), action: createIntercomConnectAction({ fetcher: intercom }) },
         box: { oauth: createBoxConnectOAuth({ clientId: "matrix-box-id", clientSecret: "fixture-secret",
           redirectUri: browserOrigin + BOX_CONNECT_CALLBACK_PATH, fetcher: box }), action: createBoxConnectAction({ fetcher: box }) },
         dropbox: { oauth: createDropboxConnectOAuth({ clientId: "matrix-dropbox-id", clientSecret: "fixture-secret",
@@ -414,6 +420,37 @@ describe("Connect Apps through Matrix Core MCP", () => {
       method: "POST", body: JSON.stringify({ data: { name: "Approved task", workspace: "202" } }),
       headers: expect.objectContaining({ Authorization: "Bearer fixture-asana-user" }),
     })]);
+    expect(calls).toEqual([]);
+  });
+
+  it("updates Intercom once for the exact contact and fields approved by the owner", async () => {
+    await fixture.db.googleWorkspaceStore!.migrate();
+    intercom.mockResolvedValueOnce(Response.json({ token_type: "Bearer", access_token: "fixture-intercom-access" }));
+    intercom.mockResolvedValueOnce(Response.json({ type: "admin", id: "42", app: { type: "app", id_code: "au-work",
+      name: "Australia Workspace", region: "AU" } }));
+    const state = new URL(await workspace.start(fixture.userId, "intercom", "Intercom Work")).searchParams.get("state")!;
+    const selectionProof = await workspace.selectionForm(fixture.userId, state, "intercom");
+    const { proof } = await workspace.authorize(fixture.userId, state, "intercom", { selection: "AU", proof: selectionProof });
+    const connected = await workspace.complete(state, proof, "temporary-code", undefined, "intercom");
+    const app = (await services()).find(entry => entry.serverId === connected?.connection.id)!;
+    const write = { service: app.service, tool: "update_contact", arguments: { contactId: "contact_1", name: "Approved" } };
+    const pending = JSON.parse((await tool("client-a", "call_tool", write)).text) as { status: string; approvalId: string };
+    expect(pending.status).toBe("pending_approval");
+    const approvedCall = { ...write, approval_id: pending.approvalId };
+    expect((await tool("client-a", "call_tool", approvedCall)).isError).toBe(true);
+    const approved = await owner.request(`/api/mcp-servers/core/external-approvals/${pending.approvalId}`, { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approve" }) });
+    expect(await approved.json()).toEqual({ status: "approved" });
+    expect((await tool("client-b", "call_tool", approvedCall)).isError).toBe(true);
+    expect((await tool("client-a", "call_tool", { ...approvedCall, arguments: { ...write.arguments, contactId: "unapproved" } })).isError).toBe(true);
+    expect(intercom).toHaveBeenCalledTimes(2);
+    intercom.mockResolvedValueOnce(Response.json({ id: "contact_1", name: "Approved" }));
+    expect((await tool("client-a", "call_tool", approvedCall)).isError).toBe(false);
+    expect((await tool("client-a", "call_tool", approvedCall)).isError).toBe(true);
+    expect(intercom).toHaveBeenCalledTimes(3);
+    expect(intercom.mock.lastCall).toEqual(["https://api.au.intercom.io/contacts/contact_1",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify({ name: "Approved" }),
+        headers: expect.objectContaining({ Authorization: "Bearer fixture-intercom-access" }) })]);
     expect(calls).toEqual([]);
   });
 
