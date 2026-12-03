@@ -9,7 +9,7 @@ import { desktopLinkDevicePrefix, desktopLinkWorkspaceId } from "@matrix-os/cont
 import type { TerminalAgentStatusEntry } from "@matrix-os/terminal-runtime";
 import { TerminalAgentVerbError } from "../terminal-agent/verbs.js";
 import type { TerminalAgentPipelineRuntime } from "../herdr/verb-runtime.js";
-import type { HerdrAdapter } from "../herdr/adapter.js";
+import { HerdrAdapterError, type HerdrAdapter } from "../herdr/adapter.js";
 
 /** What the pipeline needs from the Desktop link: the desktops linked right now. */
 export interface DesktopTerminalSource {
@@ -40,6 +40,15 @@ function withinListingDeadline<T>(work: Promise<T>, fallback: T, ms = DESKTOP_LI
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
+async function linkedOperation<T>(work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } catch (error: unknown) {
+    if (error instanceof HerdrAdapterError && error.code === "not_found") throw new TerminalAgentVerbError("not_found");
+    throw error;
+  }
+}
+
 export function withDesktopTerminals(
   runtime: TerminalAgentPipelineRuntime,
   desktops: DesktopTerminalSource,
@@ -57,7 +66,7 @@ export function withDesktopTerminals(
   async function desktopWorkspaces(): Promise<TerminalWorkspace[]> {
     const listed = await Promise.all(desktops.linked().map(async (mac) => {
       try {
-        const workspace = await withinListingDeadline(mac.adapter.workspace(), null);
+        const workspace = await withinListingDeadline(mac.adapter.workspace(true), null);
         return workspace ? asDesktopWorkspace(workspace, mac.deviceId) : null;
       } catch (error: unknown) {
         // A desktop that cannot be read now hides its terminals, never anyone else's.
@@ -87,28 +96,28 @@ export function withDesktopTerminals(
       return extra;
     },
 
-    async getSnapshot(ref) {
+    async getSnapshot(ref, expectedIncarnation) {
       const mac = target(ref);
-      if (!mac) return runtime.getSnapshot(ref);
+      if (!mac) return runtime.getSnapshot(ref, expectedIncarnation);
       const id = mac.adapter.resolve(mac.herdrRef);
       if (id === undefined) return undefined;
-      const screen = await mac.adapter.captureScreen(id, 2_000);
+      const screen = await linkedOperation(mac.adapter.captureScreen(id, 2_000, { expectedIncarnation }));
       return { terminalRef: ref, viewport: screen.viewport, scrollback: screen.scrollback, updatedAt: new Date().toISOString() };
     },
 
-    async captureScreen(ref, lines) {
+    async captureScreen(ref, lines, expectedIncarnation) {
       const mac = target(ref);
-      if (!mac) return capture ? capture(ref, lines) : null;
+      if (!mac) return capture ? capture(ref, lines, expectedIncarnation) : null;
       const id = mac.adapter.resolve(mac.herdrRef);
-      return id === undefined ? null : mac.adapter.captureScreen(id, lines);
+      return id === undefined ? null : linkedOperation(mac.adapter.captureScreen(id, lines, { expectedIncarnation }));
     },
 
     async writeInput(ref, data, expectedIncarnation) {
       const mac = target(ref);
       if (!mac) return runtime.writeInput(ref, data, expectedIncarnation);
       const id = mac.adapter.resolve(mac.herdrRef);
-      if (id === undefined) throw new TerminalAgentVerbError("not_found");
-      await mac.adapter.writeInput(id, data);
+      if (id === undefined || expectedIncarnation === undefined) throw new TerminalAgentVerbError("not_found");
+      await linkedOperation(mac.adapter.writeInput(id, data, expectedIncarnation));
     },
 
     async listAgentStatuses() {

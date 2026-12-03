@@ -65,11 +65,73 @@ describe("desktop terminals in the terminal pipeline", () => {
     expect(workspaces).toHaveLength(1);
     expect(workspaces[0]!.id).toBe(ref.workspaceId);
     expect(workspaces[0]!.tabs.map((tab) => [tab.id, tab.workspaceId])).toEqual([[ref.tabId, ref.workspaceId]]);
+    expect(workspaces[0]!.tabs[0]!.incarnation).toMatch(/^ti_[a-f0-9]{32}$/);
     expect(JSON.stringify(await verbs.read(ref, { lines: 10 }))).toContain("thinking");
     await verbs.keys(ref, { keys: ["enter"] });
     await expect.poll(() => core.terminals.get("t1")?.input.join("")).toContain("\r");
     const statuses = await pipeline.listAgentStatuses();
     expect(statuses.map((entry) => entry.ref)).toEqual([ref]);
+  });
+
+  it("refuses a held send when the paired desktop reuses the address", async () => {
+    const { pipeline, core, ref } = await linkedMac();
+    let now = 1_000;
+    const inputActivity = createTerminalInputActivity({ now: () => now });
+    inputActivity.record(ref);
+    const draftHold = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const verbs = createTerminalAgentVerbs({
+      runtime: pipeline,
+      inputActivity,
+      now: () => now,
+      async sleep(ms) { draftHold.resolve(); await resume.promise; now += ms; },
+    });
+    const sending = expect(verbs.send(ref, { text: "original process only" }))
+      .rejects.toMatchObject({ code: "not_found" });
+    await draftHold.promise;
+    core.add("t1", { title: "replacement process" });
+    resume.resolve();
+    await sending;
+    expect(core.terminals.get("t1")?.input).toEqual([]);
+  });
+
+  it("checks the native selection when a linked desktop tab changes after lookup", async () => {
+    const { pipeline, core, ref } = await linkedMac();
+    const [workspace] = await pipeline.listWorkspaces();
+    const [tab] = workspace!.tabs;
+    core.add("t1", { title: "replacement process" });
+    await expect(pipeline.writeInput(ref, "original only", tab!.incarnation)).rejects.toMatchObject({ code: "not_found" });
+    expect(core.terminals.get("t1")?.input).toEqual([]);
+  });
+
+  it("does not complete a running wait with a replacement process at the same address", async () => {
+    const { pipeline, registry, mac, core, ref } = await linkedMac();
+    const status = createTerminalAgentStatusSource({ runtime: pipeline });
+    const waiter = createTerminalWaiter({
+      runtime: pipeline,
+      status,
+      async sleep() {
+        core.add("t1", { title: "replacement process", status: { state: "done" } });
+        await registry.adapter(mac.deviceId)!.refresh();
+      },
+    });
+    cleanup.push(() => waiter.shutdown());
+    await expect(waiter.wait(ref, { timeoutMs: 1_000 })).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("still reports the selected process exiting when its address stays unused", async () => {
+    const { pipeline, registry, mac, core, ref } = await linkedMac();
+    const status = createTerminalAgentStatusSource({ runtime: pipeline });
+    const waiter = createTerminalWaiter({
+      runtime: pipeline,
+      status,
+      async sleep() {
+        core.terminals.delete("t1");
+        await registry.adapter(mac.deviceId)!.refresh();
+      },
+    });
+    cleanup.push(() => waiter.shutdown());
+    await expect(waiter.wait(ref, { timeoutMs: 1_000 })).resolves.toEqual({ reason: "exited", exitCode: null });
   });
 
   // Fault detected (review): a half-open link, or a desktop waiting on its owner, held
