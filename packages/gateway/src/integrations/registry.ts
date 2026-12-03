@@ -163,6 +163,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
       create_issue: {
         description: "Create a new issue (use owner/repo format)",
         risk: "write",
+        paramsSchema: listValidation.createIssue,
         params: {
           repo: { type: "string", required: true },
           title: { type: "string", required: true },

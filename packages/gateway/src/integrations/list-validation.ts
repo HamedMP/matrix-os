@@ -14,6 +14,8 @@ export const listValidation = {
   drive: z.strictObject({ query: text.optional(), folderId: text.optional(), maxResults: limit(1000), pageToken: cursor }),
   repos: z.strictObject({ sort: z.enum(["created", "updated", "pushed", "full_name"]).optional(), per_page: limit(100), page }),
   issues: z.strictObject({ repo, state: z.enum(["open", "closed", "all"]).optional(), per_page: limit(100), page }),
+  createIssue: z.strictObject({ repo, title: z.string().trim().min(1).max(65_536),
+    body: z.string().max(65_536).optional(), labels: z.string().max(65_536).optional() }),
   notifications: z.strictObject({ all: z.boolean().optional(), per_page: limit(100), page }),
   channels: z.strictObject({ limit: limit(1000), cursor }),
   messages: z.strictObject({ channel: text.min(1), limit: limit(100), cursor }),
