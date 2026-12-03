@@ -293,12 +293,15 @@ many apps are removed at once. A new generation is always above the stored ones.
 | Layer | Scope |
 | --- | --- |
 | 1 | Registry, schemas, scopes (contracts) |
-| 1b | Route coverage test |
-| 2 | Gateway call route, trust and grant checks, grant store and routes |
-| 3 | Gateway stream socket and transport-neutral terminal attach |
-| 4 | Web host (Web Canvas, Web Desktop, Web Mobile): bridge, prompt, revoke list, `generate()` and `navigate()` gating |
-| 5 | Electron Desktop and Native Mobile hosts, including Electron `generate()` gating |
-| 6 | Example Terminal app, builder skill, developer docs |
+| 2 | Route coverage test |
+| 3 | Gateway call route, trust and grant checks, grant store and routes |
+| 4 | Approval lifecycle across reinstalls, shell-origin check, shared terminal session |
+| 5 | Gateway stream socket and terminal attach |
+| 6 | Stream and socket limits |
+| 7 | Web host (Web Canvas, Web Desktop, Web Mobile): bridge, prompt, revoke list, `generate()` and `navigate()` gating |
+| 8 | Electron Desktop host, including `generate()` gating, and web host fixes |
+| 9 | Native Mobile host |
+| 10 | Example Terminal app, builder skill, developer docs, and Native Mobile fixes |
 
 Public docs ship as a separate PR in `FinnaAI/matrix-os-site`.
 
@@ -325,7 +328,7 @@ required scope).
   every host refuses `/api/app-os/*` and `/api/app-grants*` through
   `gatewayFetch`.
 - `/ws/app-os` is added to the exact WebSocket query-token allowlist.
-- **Check before layer 2 ships:** a live test on every host proves that a direct
+- **Check before layer 3 ships:** a live test on every host proves that a direct
   `fetch` from app code to these routes and to existing owner routes is refused.
   If it is not, that fix comes first.
 - Delegated run, Hermes, MCP and collaboration principals are refused on all of
