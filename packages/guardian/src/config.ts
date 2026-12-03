@@ -39,7 +39,8 @@ const Env = z.object({
   SLACK_CHANNEL_ID: z.string().regex(/^[A-Z0-9]{1,64}$/),
   POSTHOG_WEBHOOK_SECRET: secret,
   PUBSUB_AUDIENCE: z.string().min(1).max(2048),
-  GUARDIAN_DAILY_BUDGET_USD: z.coerce.number().min(0).max(10_000).default(20),
+  // An empty string must fail rather than coerce to a zero budget.
+  GUARDIAN_DAILY_BUDGET_USD: z.string().regex(/^\d+(\.\d+)?$/).default("20").transform(Number).pipe(z.number().min(0).max(10_000)),
   GUARDIAN_AUTOSEND_PRE_VPS: flag,
   GUARDIAN_AUTOSEND_VPS: flag,
   PORT: z.coerce.number().int().min(1).max(65_535).default(8790),

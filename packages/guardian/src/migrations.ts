@@ -4,7 +4,8 @@ import type { GuardianDatabase } from "./db.js";
 // Idempotent startup schema for the Guardian's own database. Each statement
 // is safe to rerun; the whole set runs in one transaction.
 
-export const GUARDIAN_MEMORY_NOTES_MAX = 8192;
+/** Memory notes cap, in UTF-8 bytes. */
+export const GUARDIAN_MEMORY_NOTES_MAX_BYTES = 8192;
 
 const STATEMENTS = [
   sql`CREATE TABLE IF NOT EXISTS guardian_cases (
@@ -22,7 +23,7 @@ const STATEMENTS = [
   sql`CREATE INDEX IF NOT EXISTS guardian_cases_user_idx ON guardian_cases (clerk_user_id, created_at DESC)`,
   sql`CREATE TABLE IF NOT EXISTS guardian_memory (
     clerk_user_id TEXT PRIMARY KEY,
-    notes TEXT NOT NULL DEFAULT '' CHECK (char_length(notes) <= ${sql.lit(GUARDIAN_MEMORY_NOTES_MAX)}),
+    notes TEXT NOT NULL DEFAULT '' CHECK (octet_length(notes) <= ${sql.lit(GUARDIAN_MEMORY_NOTES_MAX_BYTES)}),
     session_id TEXT,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
