@@ -3,9 +3,15 @@
 // herdr-core socket, its path, or raw JSON-RPC.
 import { z } from "zod/v4";
 import {
-  HC_TERMINAL_ADDRESS_PATTERN, HC_TERMINAL_ID_PATTERN, HC_TERMINAL_LIST_MAX, HcTerminalIdSchema, HcTerminalSchema,
+  HC_TERMINAL_ID_PATTERN, HC_TERMINAL_LIST_MAX, HcTerminalIdSchema, HcTerminalSchema,
   HcTerminalStatusSchema, type HcTerminal, type HcTerminalStatus,
 } from "@matrix-os/herdr-core-client/terminal";
+import { HerdrLayoutSchema } from "./herdr-layouts";
+import { LocalMachineNameSchema, LocalTerminalAddressSchema } from "./local-terminal-names";
+
+export {
+  LOCAL_MACHINE_NAME_PATTERN, LOCAL_TERMINAL_ADDRESS_PATTERN, LocalMachineNameSchema, LocalTerminalAddressSchema,
+} from "./local-terminal-names";
 
 export const LOCAL_TERMINAL_LIST_MAX = HC_TERMINAL_LIST_MAX;
 export const LOCAL_TERMINAL_ID_PATTERN = HC_TERMINAL_ID_PATTERN;
@@ -28,12 +34,6 @@ export const LOCAL_TERMINAL_MAX_ACK_COUNT = 4_096;
 const BYTE_STRING = /^[\u0000-\u00ff]*$/;
 
 export const LocalTerminalIdSchema = HcTerminalIdSchema;
-/**
- * A terminal this core reports, here (`t7`) or on a machine it added
- * (`vps/t7`); machine names follow herdr-core's terminal-name rules.
- */
-export const LOCAL_TERMINAL_ADDRESS_PATTERN = HC_TERMINAL_ADDRESS_PATTERN;
-export const LocalTerminalAddressSchema = z.string().regex(LOCAL_TERMINAL_ADDRESS_PATTERN);
 /** Live and finished terminals one facts update may carry. */
 export const LOCAL_TERMINAL_FACTS_MAX = 2_000;
 
@@ -44,8 +44,6 @@ export const LOCAL_TERMINAL_FACTS_MAX = 2_000;
  * `Host` from `~/.ssh/config`. It never starts with `-`, so it can never be
  * read as an ssh option, and it carries no spaces or shell signs.
  */
-export const LOCAL_MACHINE_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,31}$/;
-export const LocalMachineNameSchema = z.string().regex(LOCAL_MACHINE_NAME_PATTERN);
 export const SSH_TARGET_PATTERN = /^(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,63}@)?(?:[A-Za-z0-9][A-Za-z0-9._-]{0,252}|\[[0-9A-Fa-f:.]{2,45}\])(?::[0-9]{1,5})?$/;
 export const SshTargetSchema = z.string().min(1).max(255).regex(SSH_TARGET_PATTERN)
   .refine((target) => {
@@ -219,6 +217,15 @@ export const LOCAL_TERMINAL_INVOKE = {
       z.strictObject({ status: Unavailable }),
     ]),
   },
+  // The layout Herdr keeps on each added machine (spec 2720), followed from the first request on;
+  // later changes arrive as `local-terminal:layouts-changed`, one machine at a time.
+  "local-terminal:layouts": {
+    request: z.strictObject({}),
+    response: z.discriminatedUnion("status", [
+      z.strictObject({ status: z.literal("ready"), layouts: z.array(HerdrLayoutSchema).max(LOCAL_MACHINES_MAX) }),
+      z.strictObject({ status: Unavailable }),
+    ]),
+  },
   "local-terminal:machines": {
     request: z.strictObject({}),
     response: z.discriminatedUnion("status", [
@@ -286,9 +293,10 @@ export const LOCAL_TERMINAL_INVOKE = {
   },
 } as const;
 
-// Status facts reach the window as events; an attachment's output does not (see below).
+// Status facts and layouts reach the window as events; an attachment's output does not (see below).
 export const LOCAL_TERMINAL_EVENTS = {
   "local-terminal:facts": z.strictObject({ terminals: FactsSchema }),
+  "local-terminal:layouts-changed": z.strictObject({ layout: HerdrLayoutSchema }),
 } as const;
 
 // Output, typing and acknowledgements of one attachment travel over a

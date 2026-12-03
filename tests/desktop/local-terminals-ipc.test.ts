@@ -23,6 +23,7 @@ function setup(authorized = true) {
     dispose: vi.fn(),
     watch: vi.fn(async () => [{ id: "t1", title: "zsh", status: "done", statusAt: 1, turn: 2, seenTurn: null, finished: false }]),
     unwatch: vi.fn(),
+    layouts: vi.fn(async (): Promise<unknown> => [{ machine: "vps", state: "none", version: 0, spaces: [] }]),
     seen: vi.fn(async () => undefined),
     read: vi.fn(async () => "$ npm test\n  12 passing"),
     remove: vi.fn(async () => undefined),
@@ -60,7 +61,7 @@ describe("local terminal IPC", () => {
       "local-terminal:detach": { attachId: 1 },
       "local-terminal:rename": { id: "t1", name: "review" },
       "local-terminal:put": { id: "t1", name: "shot.png", dataBase64: "aGk=" },
-      "local-terminal:watch": {}, "local-terminal:seen": { id: "t1" }, "local-terminal:read": { id: "t1" }, "local-terminal:remove": { id: "t1" },
+      "local-terminal:watch": {}, "local-terminal:layouts": {}, "local-terminal:seen": { id: "t1" }, "local-terminal:read": { id: "t1" }, "local-terminal:remove": { id: "t1" },
       "local-terminal:machines": {}, "local-terminal:machine-add": { target: "vps" }, "local-terminal:machine-remove": { name: "vps" },
       "local-terminal:machine-connect": { name: "vps" }, "local-terminal:ssh-login": { target: "vps", cols: 80, rows: 24 },
       "local-terminal:tailscale-peers": {}, "local-terminal:machine-login": { name: "vps", cols: 80, rows: 24 },
@@ -71,7 +72,7 @@ describe("local terminal IPC", () => {
       await expect(invoke(channel, valid[channel]), channel).rejects.toThrow("invalid request");
       expect(authorize).toHaveBeenLastCalledWith({ sender: "window" }, channel);
     }
-    for (const method of [host.list, host.create, host.kill, host.attach, host.resize, host.detach, host.watch, host.seen, host.addMachine, host.sshLogin]) {
+    for (const method of [host.list, host.create, host.kill, host.attach, host.resize, host.detach, host.watch, host.layouts, host.seen, host.addMachine, host.sshLogin]) {
       expect(method).not.toHaveBeenCalled();
     }
   });
@@ -151,6 +152,21 @@ describe("local terminal IPC", () => {
     expect(await invoke("local-terminal:seen", { id: "t1" })).toEqual({ ok: false });
     host.watch.mockRejectedValueOnce(new Error("down"));
     expect(await invoke("local-terminal:watch", {})).toEqual({ status: "unavailable" });
+  });
+
+  // Spec 2720.
+  it("returns the machines' Herdr layouts, and a failure without its reason", async () => {
+    const { host, invoke, setStatus } = setup();
+    expect(await invoke("local-terminal:layouts", {})).toEqual({ status: "ready", layouts: [{ machine: "vps", state: "none", version: 0, spaces: [] }] });
+    await expect(invoke("local-terminal:layouts", { machine: "vps" })).rejects.toThrow("invalid request");
+    expect(host.layouts).toHaveBeenCalledOnce();
+    host.layouts.mockRejectedValue(new Error("/Users/neo/mx.sock refused"));
+    expect(await invoke("local-terminal:layouts", {})).toEqual({ status: "unavailable" });
+    setStatus("version-mismatch");
+    expect(await invoke("local-terminal:layouts", {})).toEqual({ status: "version-mismatch" });
+    // Anything but a validated layout, such as the raw document, stays in the main process.
+    host.layouts.mockResolvedValue([{ machine: "vps", state: "ready", version: 1, spaces: [], raw: { spaces: [] } }]);
+    await expect(invoke("local-terminal:layouts", {})).rejects.toThrow("internal error");
   });
 
   it("rejects malformed requests without reaching the host", async () => {

@@ -775,7 +775,11 @@ if (!gotLock) {
         uid: userInfo().uid,
         startCore: startLocalTerminalCore,
         openSocket: (path) => connectSocket(path),
-      }, { ...streams.sink, facts: (terminals) => sendTerminalWindowEvent("local-terminal:facts", { terminals }) });
+      }, {
+        ...streams.sink,
+        facts: (terminals) => sendTerminalWindowEvent("local-terminal:facts", { terminals }),
+        layout: (layout) => sendTerminalWindowEvent("local-terminal:layouts-changed", { layout }),
+      });
       streams.bind(localTerminalHost);
       localTerminals = localTerminalHost;
       registerLocalTerminalIpc(ipcMain, localTerminalHost, authorizeSender, streams);

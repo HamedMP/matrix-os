@@ -206,6 +206,34 @@ describe("changes", () => {
   });
 });
 
+describe("a fresh look after missed events", () => {
+  it("reads every connected machine once more, also behind a read in flight, and lists once", async () => {
+    const t = setup([machine("vps"), machine("slow"), machine("away", { state: "unreachable" })]);
+    await t.layouts.start();
+    const read = held();
+    t.world.docs.slow = read.get;
+    t.layouts.docChanged("slow");
+    await flush();
+    t.world.docs.vps = async () => answer(2);
+    t.world.docs.slow = async () => answer(3);
+    t.world.machines = [machine("vps"), machine("slow"), machine("away"), machine("new")];
+    t.layouts.refresh();
+    await flush();
+    read.resolve(answer(2));
+    await flush();
+    expect([t.reads(), t.reads("slow"), t.reads("away"), t.reads("new")]).toEqual([2, 3, 1, 1]);
+    expect(t.list).toHaveBeenCalledTimes(2);
+    expect(t.announced().filter((layout) => layout.machine === "slow").at(-1)?.version).toBe(3);
+  });
+
+  it("does nothing while stopped", async () => {
+    const t = setup([machine("vps")]);
+    t.layouts.refresh();
+    await flush();
+    expect(t.ensure).not.toHaveBeenCalled();
+  });
+});
+
 describe("the 60 s check", () => {
   it("re-reads, and finds a machine that connected without any other signal", async () => {
     const t = setup([machine("vps"), machine("away", { state: "connecting" })]);

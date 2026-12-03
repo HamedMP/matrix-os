@@ -1,7 +1,8 @@
 // The layout Herdr keeps on an ssh machine, as the Terminal window sees it
 // (spec 2720): validated and bounded, never the raw document.
 import { z } from "zod/v4";
-import { LOCAL_TERMINAL_LIST_MAX, LocalMachineNameSchema, LocalTerminalAddressSchema } from "./local-terminals";
+import { HC_TERMINAL_LIST_MAX } from "@matrix-os/herdr-core-client/terminal";
+import { LocalMachineNameSchema, LocalTerminalAddressSchema } from "./local-terminal-names";
 
 export const HERDR_DOC_MAX_BYTES = 1024 * 1024;
 export const HERDR_SPACES_MAX = 64;
@@ -42,7 +43,7 @@ export const HerdrTabSchema = z.strictObject({
   /** Its layout could not be read in full: `root` is null and `terminals` lists what was readable. */
   readOnly: z.boolean(),
   root: HerdrNodeSchema.nullable(),
-  terminals: z.array(LocalTerminalAddressSchema).max(LOCAL_TERMINAL_LIST_MAX),
+  terminals: z.array(LocalTerminalAddressSchema).max(HC_TERMINAL_LIST_MAX),
 }).refine((tab) => tab.readOnly === (tab.root === null) && (tab.readOnly || tab.terminals.length <= HERDR_PANES_MAX));
 export type HerdrTab = z.infer<typeof HerdrTabSchema>;
 

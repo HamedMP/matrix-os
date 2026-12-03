@@ -119,6 +119,7 @@ export const TERMINAL_WINDOW_STATE_KEYS: readonly string[] = ["appearance"];
 const terminalInvoke = new Set<string>(TERMINAL_WINDOW_INVOKE_CHANNELS);
 const terminalOnlyInvoke = new Set<string>(TERMINAL_WINDOW_ONLY_INVOKE_CHANNELS);
 const terminalEvents = new Set<string>(TERMINAL_WINDOW_EVENT_CHANNELS);
+const localTerminalEvents = new Set<string>(LOCAL_TERMINAL_EVENT_CHANNELS);
 
 /**
  * The one rule for which window may invoke which channel, and with what; the
@@ -133,7 +134,7 @@ export function windowMayInvoke(role: WindowRole, channel: string, payload?: unk
 }
 
 export function windowMayListen(role: WindowRole, channel: string): boolean {
-  return role === "main" || terminalEvents.has(channel);
+  return role === "main" ? !localTerminalEvents.has(channel) : terminalEvents.has(channel);
 }
 
 export function isTerminalWindowLocation(search: string): boolean {

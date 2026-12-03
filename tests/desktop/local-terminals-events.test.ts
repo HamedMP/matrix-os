@@ -29,13 +29,17 @@ const terminal = (address: string, overrides: Record<string, unknown> = {}) => (
 function harness() {
   const cores: PlainCore[] = [];
   const changes: LocalTerminalFact[][] = [];
+  const onDoc = vi.fn();
+  const onSnapshot = vi.fn();
   const events = createLocalTerminalEvents({
     open: () => { const core = new PlainCore(); cores.push(core); return core; },
     expectedVersion: "0.1.19",
     onChange: (facts) => changes.push(facts),
+    onDoc,
+    onSnapshot,
     now: () => 50_000,
   });
-  return { events, cores, changes, latest: () => changes.at(-1) ?? [] };
+  return { events, cores, changes, onDoc, onSnapshot, latest: () => changes.at(-1) ?? [] };
 }
 
 describe("local terminal events", () => {
@@ -145,6 +149,47 @@ describe("local terminal events", () => {
     h.cores[0]!.snapshot([terminal("../etc"), terminal("t5", { title: "a\u001b[31mb‮" }), { address: "t6" }]);
     await vi.advanceTimersByTimeAsync(100);
     expect(h.latest()).toEqual([expect.objectContaining({ id: "t5", title: "a[31mb" })]);
+  });
+
+  // Spec 2720: a machine's Herdr layout is a document of its core, and has no terminal.
+  it("reports a changed document of an added machine, and only well-formed ones", async () => {
+    const h = harness();
+    h.events.start();
+    const core = h.cores[0]!;
+    core.hello();
+    core.snapshot([terminal("t1")]);
+    await vi.advanceTimersByTimeAsync(100);
+    const doc = (params: Record<string, unknown>) =>
+      core.send({ jsonrpc: "2.0", method: "event", params: { type: "doc", seq: 773, data: { name: "herdr-app", version: 2 }, ...params } });
+    doc({ machine: "vps" });
+    expect(h.onDoc.mock.calls).toEqual([[{ machine: "vps", name: "herdr-app" }]]);
+    // Without a machine it is this Mac's own core, which is not mirrored.
+    doc({});
+    for (const machine of ["../vps", "-vps", "VPS", "a/b", "", 7, null]) doc({ machine });
+    for (const data of [undefined, null, {}, { name: 7 }, { name: "x".repeat(300) }]) doc({ machine: "vps", data });
+    core.event("status", "vps/t1", { name: "herdr-app" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.onDoc).toHaveBeenCalledOnce();
+    expect(core.destroyed).toBe(false);
+  });
+
+  it("says so after every subscribe, also the ones after missed events and a drop", async () => {
+    const h = harness();
+    h.events.start();
+    h.cores[0]!.hello();
+    expect(h.onSnapshot).not.toHaveBeenCalled();
+    h.cores[0]!.snapshot([]);
+    expect(h.onSnapshot).toHaveBeenCalledTimes(1);
+    h.cores[0]!.send({ jsonrpc: "2.0", method: "missed", params: { seq: 40 } });
+    await vi.advanceTimersByTimeAsync(0);
+    h.cores[1]!.hello();
+    h.cores[1]!.snapshot([]);
+    expect(h.onSnapshot).toHaveBeenCalledTimes(2);
+    h.cores[1]!.emit("close");
+    await vi.advanceTimersByTimeAsync(1_000);
+    h.cores[2]!.hello();
+    h.cores[2]!.snapshot([]);
+    expect(h.onSnapshot).toHaveBeenCalledTimes(3);
   });
 
   it("refuses a core of another version without subscribing", () => {

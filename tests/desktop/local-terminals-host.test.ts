@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { encodeFrame, HC_FRAME } from "@matrix-os/herdr-core-client/protocol";
 import { fakeCore } from "./fixtures/fake-herdr-core";
 import { createAttachmentSlots, DEFAULT_MAX_ATTACHMENTS } from "@matrix-os/herdr-core-client/sessions";
+import type { LocalTerminalEventsOptions } from "@desktop/main/local-terminals/hc-events";
 import { createLocalTerminalHost, localShellEnv, type LocalTerminalHostOptions } from "@desktop/main/local-terminals/host";
 import { localLoginShell, resolveLocalTerminalRuntime, startLocalTerminalCore } from "@desktop/main/local-terminals/runtime";
 import { LOCAL_TERMINAL_VERSION } from "@desktop/shared/local-terminals";
@@ -180,11 +181,15 @@ describe("local terminal host against a scripted core", () => {
 
   // Spec 2706 layer 4: status follows herdr-core's events, and "seen" is Herdr's own label.
   function fakeEvents(facts: Array<Record<string, unknown>>) {
-    const state = { started: 0, stopped: 0, onChange: null as null | ((facts: unknown[]) => void) };
+    const state = {
+      started: 0, stopped: 0, onChange: null as null | ((facts: unknown[]) => void),
+      options: null as null | Pick<LocalTerminalEventsOptions, "onDoc" | "onSnapshot">,
+    };
     return {
       state,
-      createEvents: (options: { onChange(facts: unknown[]): void }) => {
+      createEvents: (options: Pick<LocalTerminalEventsOptions, "onDoc" | "onSnapshot"> & { onChange(facts: unknown[]): void }) => {
         state.onChange = options.onChange;
+        state.options = options;
         return {
           start: () => { state.started += 1; },
           stop: () => { state.stopped += 1; },
@@ -223,6 +228,145 @@ describe("local terminal host against a scripted core", () => {
     release();
     await expect(watching).rejects.toThrow("watch ended");
     expect(events.state.started).toBe(0);
+  });
+
+  // Spec 2720: the machines' Herdr layouts, read while the Terminal window shows them.
+  describe("Herdr layouts", () => {
+    const listed = (name: string, extra: Record<string, unknown> = {}) => ({ name, target: `me@${name}`, state: "connected", temporary: false, ...extra });
+    function mirrored(overrides: Partial<LocalTerminalHostOptions> = {}) {
+      const events = fakeEvents([]);
+      const world = { machines: [listed("vps", { id: "a".repeat(32) })] as unknown[], version: 1, refused: [] as string[] };
+      const calls: Call[] = [];
+      const t = start((core, call) => {
+        calls.push(call);
+        if (world.refused.includes(call.method)) { core.reply(call.id, { error: { code: -32000, message: "/secret/path", data: { kind: "unavailable" } } }); return; }
+        if (call.method === "machine.list") core.reply(call.id, { result: { machines: world.machines } });
+        if (call.method === "doc.get") core.reply(call.id, { result: { value: null, version: world.version } });
+        if (call.method === "machine.add") core.reply(call.id, { result: listed(String(call.params.name)) });
+        if (call.method === "machine.rm" || call.method === "machine.connect") core.reply(call.id, { result: {} });
+      }, {
+        createEvents: events.createEvents as never, runCoreCli: async () => { if (world.refused.includes("cli")) throw new Error("no route"); },
+        withUpdateConnection: async (env, _connection, work) => work(env), ...overrides,
+      });
+      const layout = vi.fn();
+      Object.assign(t.sink, { layout });
+      const count = (method: string) => calls.filter((call) => call.method === method).length;
+      /** Long enough for every call above to be answered. */
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+      return { ...t, world, calls, layout, count, settle, options: events.state.options! };
+    }
+
+    it("are read from the first request on, and once while running", async () => {
+      const t = mirrored();
+      t.options.onDoc?.({ machine: "vps", name: "herdr-app" });
+      t.options.onSnapshot?.();
+      await t.host.machines();
+      expect(t.count("doc.get")).toBe(0);
+      expect(await t.host.layouts()).toEqual([{ machine: "vps", state: "none", version: 1, spaces: [] }]);
+      expect(await t.host.layouts()).toHaveLength(1);
+      expect(t.calls.filter((call) => call.method === "doc.get").map((call) => call.params)).toEqual([{ name: "herdr-app", on: "vps" }]);
+      t.host.dispose();
+    });
+
+    it("are read again for a change of the Herdr document only, and announced to the window", async () => {
+      const t = mirrored();
+      await t.host.layouts();
+      t.world.version = 2;
+      for (const name of ["other", "herdr-app2", "vps/herdr-app"]) t.options.onDoc?.({ machine: "vps", name });
+      await t.settle();
+      expect(t.count("doc.get")).toBe(1);
+      t.options.onDoc?.({ machine: "vps", name: "herdr-app" });
+      await vi.waitFor(() => expect(t.layout.mock.calls).toEqual([[{ machine: "vps", state: "none", version: 2, spaces: [] }]]));
+      t.host.dispose();
+    });
+
+    it("are read again, with the machines, after every subscribe", async () => {
+      const t = mirrored();
+      await t.host.layouts();
+      t.world.version = 2;
+      t.world.machines = [...t.world.machines, listed("new")];
+      t.options.onSnapshot?.();
+      await vi.waitFor(() => expect(t.layout.mock.calls.map(([layout]) => [layout.machine, layout.version]).sort()).toEqual([["new", 2], ["vps", 2]]));
+      t.host.dispose();
+    });
+
+    it.each(["unwatch", "dispose"] as const)("stop on %s", async (leave) => {
+      const t = mirrored();
+      await t.host.layouts();
+      t.host[leave]();
+      const before = t.calls.length;
+      t.options.onDoc?.({ machine: "vps", name: "herdr-app" });
+      t.options.onSnapshot?.();
+      await t.settle();
+      expect(t.calls).toHaveLength(before);
+      expect(t.layout).not.toHaveBeenCalled();
+      if (leave === "dispose") { await expect(t.host.layouts()).rejects.toThrow("shut down"); return; }
+      expect(await t.host.layouts()).toHaveLength(1);
+      expect(t.count("doc.get")).toBe(2);
+      t.host.dispose();
+    });
+
+    it.each(["unwatch", "dispose"] as const)("do not start when %s came while the core was starting", async (leave) => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const core = fakeCore();
+      let dials = 0;
+      const t = mirrored({
+        startCore: vi.fn(async () => { await gate; }),
+        openSocket: () => (dials++ === 0 ? deadSocket("ENOENT") : core.socket),
+      });
+      const layouts = t.host.layouts();
+      await vi.waitFor(() => expect(t.opts.startCore).toHaveBeenCalled());
+      t.host[leave]();
+      release();
+      await expect(layouts).rejects.toThrow(leave === "dispose" ? "shut down" : "watch ended");
+      t.options.onSnapshot?.();
+      await t.settle();
+      expect(core.sent.calls).toEqual([]);
+      t.host.dispose();
+    });
+
+    it("can be requested again after a start that failed", async () => {
+      const t = mirrored();
+      t.world.refused = ["machine.list"];
+      await expect(t.host.layouts()).rejects.toThrow();
+      t.world.refused = [];
+      expect(await t.host.layouts()).toHaveLength(1);
+      t.host.dispose();
+    });
+
+    it("follow the core's own machine, not the ssh target saved for it", async () => {
+      const t = mirrored();
+      t.world.machines = [listed("vps")];
+      await t.host.layouts();
+      // Saves another target for the same machine: it is still that one.
+      await t.host.installMachine({ target: "alias", name: "vps" });
+      await t.settle();
+      expect((await t.host.machines())[0]?.target).toBe("alias");
+      expect(t.count("doc.get")).toBe(1);
+      t.host.dispose();
+    });
+
+    it.each([
+      ["add", (host) => host.addMachine({ target: "me@new", name: "new" })],
+      ["install", (host) => host.installMachine({ target: "me@new", name: "new" })],
+      ["remove", (host) => host.removeMachine("old")],
+      ["connect", (host) => host.connectMachine("new")],
+      ["update", (host) => host.updateMachine({ name: "vps", target: "me@vps", coreId: "a".repeat(32) })],
+    ] as Array<[string, (host: ReturnType<typeof createLocalTerminalHost>) => Promise<unknown>]>)("list the machines again after %s, but not when it failed", async (_name, act) => {
+      const t = mirrored();
+      await t.host.layouts();
+      t.world.machines = [...t.world.machines, listed("new")];
+      t.world.refused = ["machine.add", "machine.rm", "machine.connect", "cli"];
+      const [failed] = await Promise.allSettled([act(t.host)]);
+      expect(failed.status === "rejected" || (failed.value as { ok: boolean }).ok === false).toBe(true);
+      await t.settle();
+      expect(t.count("doc.get")).toBe(1);
+      t.world.refused = [];
+      await act(t.host);
+      await vi.waitFor(() => expect(t.layout.mock.calls.map(([layout]) => layout.machine)).toEqual(["new"]));
+      t.host.dispose();
+    });
   });
 
   it("marks seen with Herdr's turn label, or the finished label once a terminal ended", async () => {

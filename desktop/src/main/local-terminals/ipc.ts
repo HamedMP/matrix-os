@@ -140,6 +140,10 @@ export function registerLocalTerminalIpc(
       try { return { status: "ready", terminals: await host.watch() }; }
       catch (error: unknown) { logFailure("local-terminal:watch", error); return unavailable(); }
     },
+    "local-terminal:layouts": async () => {
+      try { return { status: "ready", layouts: await host.layouts() }; }
+      catch (error: unknown) { logFailure("local-terminal:layouts", error); return unavailable(); }
+    },
     "local-terminal:read": async ({ id }) => {
       try { return { ok: true, text: await host.read(id) }; }
       catch (error: unknown) { logFailure("local-terminal:read", error); return { ok: false }; }

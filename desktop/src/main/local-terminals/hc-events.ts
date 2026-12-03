@@ -6,7 +6,7 @@
 import { StringDecoder } from "node:string_decoder";
 import { z } from "zod/v4";
 import {
-  LOCAL_TERMINAL_ADDRESS_PATTERN, LOCAL_TERMINAL_FACTS_MAX, LocalTerminalStatusSchema, type LocalTerminalFact,
+  LOCAL_TERMINAL_ADDRESS_PATTERN, LOCAL_TERMINAL_FACTS_MAX, LocalMachineNameSchema, LocalTerminalStatusSchema, type LocalTerminalFact,
 } from "../../shared/local-terminals";
 import { describeError } from "./describe-error";
 import type { HcSocket } from "./hc-client";
@@ -36,6 +36,10 @@ const EventSchema = z.object({
   type: z.string().max(32),
   terminal: z.string().regex(LOCAL_TERMINAL_ADDRESS_PATTERN),
   data: z.record(z.string(), z.unknown()).catch({}),
+});
+/** A document changed on an added machine; one of this Mac's own core has no `machine`. */
+const DocEventSchema = z.object({
+  type: z.literal("doc"), machine: LocalMachineNameSchema, data: z.object({ name: z.string().min(1).max(256) }),
 });
 // Only what a fact needs; everything else the core says is ignored.
 const Count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -142,6 +146,10 @@ export interface LocalTerminalEventsOptions {
   open(): HcSocket;
   expectedVersion: string;
   onChange(facts: LocalTerminalFact[]): void;
+  /** A document changed on an added machine. */
+  onDoc?(event: { machine: string; name: string }): void;
+  /** Subscribed, again after a drop or missed events: whatever changed before this was not reported. */
+  onSnapshot?(): void;
   now?: () => number;
 }
 
@@ -287,6 +295,7 @@ export function createLocalTerminalEvents(options: LocalTerminalEventsOptions) {
         terminals = next;
         quiet(SILENCE_MS);
         announce();
+        options.onSnapshot?.();
         return;
       }
       const notification = NotificationSchema.safeParse(message);
@@ -298,6 +307,11 @@ export function createLocalTerminalEvents(options: LocalTerminalEventsOptions) {
         return;
       }
       if (notification.data.method !== "event") return;
+      const doc = DocEventSchema.safeParse(notification.data.params);
+      if (doc.success) {
+        options.onDoc?.({ machine: doc.data.machine, name: doc.data.data.name });
+        return;
+      }
       const event = EventSchema.safeParse(notification.data.params);
       if (!event.success) return;
       apply(event.data);

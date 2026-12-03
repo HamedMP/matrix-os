@@ -14,6 +14,8 @@ import { findTailscale, tailscalePeers, type TailscalePeersResult } from "./tail
 import { createMachineCore, type MachineCoreResult, type MachineCoreRunner } from "./machine-core";
 import type { WithUpdateConnection } from "./machine-update-connection";
 import { addMachine, listMachines, type AddMachineResult } from "./hc-machines";
+import type { HerdrLayout } from "../../shared/herdr-layouts";
+import { createHerdrLayouts, HERDR_DOC } from "./herdr-layouts";
 import type { MacTerminalProbeAction } from "../../shared/mac-terminal-probe";
 import { installLocalStatusReporter } from "./status-reporter";
 import { describeError } from "./describe-error";
@@ -108,6 +110,8 @@ export class LocalTerminalUnknownError extends Error {
 export interface LocalTerminalHostSink extends HcSessionSink {
   /** Status facts changed (spec 2706 layer 4). */
   facts?(terminals: LocalTerminalFact[]): void;
+  /** One machine's Herdr layout or its state changed (spec 2720). */
+  layout?(layout: HerdrLayout): void;
 }
 
 /**
@@ -240,6 +244,12 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
 
   const slots = options.slots ?? createAttachmentSlots();
   const sessions = createHcSessions({ ensure, slots, now }, sink);
+  const herdrLayouts = createHerdrLayouts({
+    ensure,
+    // The core's own list: a saved ssh target can change while the machine stays the same.
+    machines: async () => listMachines(await ensure()),
+    onChange: (layout) => sink.layout?.(layout),
+  });
   const machineSsh = createMachineSshStore(options.dataDir);
   // The app's own core on added machines, through the bundled core's CLI.
   const machineCore = createMachineCore({
@@ -291,6 +301,7 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
           .catch((rollback: unknown) => console.warn("[local-terminals] add rollback failed:", describeError(rollback)));
         throw error;
       }
+      herdrLayouts.machinesChanged();
       return { ok: true, machine: { ...result.machine, target: input.target, ...(input.ssh ? { ssh: input.ssh } : {}) } };
     }
     return result;
@@ -316,6 +327,7 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
         return { ok: false, reason: "failed" };
       }
     }
+    herdrLayouts.machinesChanged();
     return result;
   }
 
@@ -337,17 +349,20 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
 
   async function removeMachineNow(name: string): Promise<void> {
     await (await ensure()).call("machine.rm", { machine: name });
+    herdrLayouts.machinesChanged();
     // The machine is gone, so this is done. Settings left behind are inert: a later add of the
     // name overwrites them, and they never reach a different host (machineSshMatches).
     await machineSsh.remove(name).catch((error: unknown) => console.warn("[local-terminals] removed machine's ssh not cleared:", describeError(error)));
   }
 
-  // Changes on every unwatch: a watch still waiting for the core must not start after its window left.
+  // Changes on every unwatch: a watch or layouts still waiting for the core must not start after its window left.
   let watchEpoch = 0;
   const events = (options.createEvents ?? createLocalTerminalEvents)({
     open: () => options.openSocket(socketPath),
     expectedVersion: options.expectedVersion,
     onChange: (terminals) => sink.facts?.(terminals),
+    onDoc: ({ machine, name }) => { if (name === HERDR_DOC) herdrLayouts.docChanged(machine); },
+    onSnapshot: () => herdrLayouts.refresh(),
     now,
   });
 
@@ -411,10 +426,19 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
       return events.facts();
     },
 
-    /** Stops following status: the Terminal window closed or reloaded. */
+    /** The Herdr layout on each added machine, followed from here on; changes go to the sink's `layout`. */
+    async layouts(): Promise<HerdrLayout[]> {
+      const startedIn = watchEpoch;
+      await ensure();
+      if (watchEpoch !== startedIn) throw new Error("local terminal watch ended");
+      return herdrLayouts.start();
+    },
+
+    /** Stops following status and layouts: the Terminal window closed or reloaded. */
     unwatch(): void {
       watchEpoch += 1;
       events.stop();
+      herdrLayouts.stop();
     },
 
     /**
@@ -505,9 +529,11 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
         // Tailscale's CLI cannot join an OpenSSH master. Refuse rather than let
         // its absolute `via` command escape the pinned transport.
         if (current.ssh?.tailscaleSsh) return { ok: false, reason: "unsupported" };
-        return machineCore.update(input.name, {
+        const result = await machineCore.update(input.name, {
           coreId: current.coreId, ssh: sshLoginArgv(current.target, current.ssh, null),
         });
+        if (result.ok) herdrLayouts.machinesChanged();
+        return result;
       }).catch((error: unknown) => {
         if (error instanceof MachineQueueFullError) return { ok: false, reason: "busy" } as const;
         throw error;
@@ -523,6 +549,7 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
     /** Dials a machine now (after a login in a terminal) instead of at its next retry. */
     async connectMachine(name: string): Promise<void> {
       await (await ensure()).call("machine.connect", { machine: name }, 30_000);
+      herdrLayouts.machinesChanged();
     },
 
     /** Removes a finished terminal from the list; the core refuses a live one. */
@@ -556,7 +583,9 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
     /** Detaches from the core. The core and its terminals keep running. */
     dispose(): void {
       disposed = true;
+      watchEpoch += 1;
       events.stop();
+      herdrLayouts.stop();
       sessions.drop();
       connection?.close();
       connection = null;

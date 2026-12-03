@@ -9,7 +9,7 @@ import { describeError } from "./describe-error";
 import { HcCallError, HcProtocolError, type HcConnection } from "./hc-client";
 import { parseHerdrDoc } from "./herdr-layout-doc";
 
-const HERDR_DOC = "herdr-app";
+export const HERDR_DOC = "herdr-app";
 const DOC_TIMEOUT_MS = 5_000;
 const CHECK_MS = 60_000;
 const RETRY_MIN_MS = 5_000;
@@ -209,15 +209,15 @@ export function createHerdrLayouts(options: HerdrLayoutsOptions) {
   };
 
   /** Lists the machines, or once more after the listing in flight. */
-  const refresh = (): Promise<void> => {
+  const relist = (): Promise<void> => {
     if (listing) { listAgain = true; return listing; }
     listing = list(run);
     return listing;
   };
 
-  const refreshLater = () => {
+  const relistLater = () => {
     if (!run) return;
-    refresh().catch((error: unknown) => console.warn("[local-terminals] layout machines failed:", describeError(error)));
+    relist().catch((error: unknown) => console.warn("[local-terminals] layout machines failed:", describeError(error)));
   };
 
   const stop = () => {
@@ -233,13 +233,13 @@ export function createHerdrLayouts(options: HerdrLayoutsOptions) {
 
   const begin = async (current: NonNullable<typeof run>) => {
     try {
-      await refresh();
+      await relist();
     } catch (error: unknown) {
       if (run === current) stop();
       throw error;
     }
     if (run !== current) return;
-    check = setInterval(() => { checkAll = true; refreshLater(); }, CHECK_MS);
+    check = setInterval(() => { checkAll = true; relistLater(); }, CHECK_MS);
     await Promise.all([...entries.values()].map((entry) => entry.reading));
   };
 
@@ -265,10 +265,15 @@ export function createHerdrLayouts(options: HerdrLayoutsOptions) {
       if (!entry) return;
       if (entry.machine.state === "connected") read(entry);
       // It can report a change, so it is back: list it again.
-      else refreshLater();
+      else relistLater();
     },
     /** Machines were added, removed or connected: reads the new and reconnected ones. */
-    machinesChanged: refreshLater,
+    machinesChanged: relistLater,
+    /** Changes may have gone unreported: lists the machines and reads every connected one. */
+    refresh(): void {
+      relistLater();
+      for (const entry of entries.values()) if (entry.machine.state === "connected") read(entry);
+    },
   };
 }
 

@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createSenderPolicy } from "@desktop/main/ipc/sender-policy";
 import { EVENT_CHANNELS, INVOKE_CHANNELS } from "@desktop/shared/ipc-contract";
+import { createOperatorBridge } from "@desktop/shared/operator-bridge";
 import {
   TERMINAL_WINDOW_EVENT_CHANNELS,
   TERMINAL_WINDOW_INVOKE_CHANNELS,
@@ -41,7 +42,7 @@ describe("IPC sender policy", () => {
       "app:get-version", "app:get-zoom", "app:set-zoom", "auth:status", "runtime:list-computers",
       "shortcuts:get", "shortcuts:set-terminal-claims", "terminal:read-clipboard-files", "terminal-window:focus-main",
       "local-terminal:attach", "local-terminal:create", "local-terminal:detach",
-      "local-terminal:kill", "local-terminal:list", "local-terminal:put", "local-terminal:remove",
+      "local-terminal:kill", "local-terminal:layouts", "local-terminal:list", "local-terminal:put", "local-terminal:remove",
       "local-terminal:machines", "local-terminal:machine-add", "local-terminal:machine-remove", "local-terminal:machine-connect",
       "local-terminal:ssh-login", "local-terminal:tailscale-peers", "local-terminal:machine-login",
       "local-terminal:machine-install", "local-terminal:machine-update",
@@ -70,9 +71,23 @@ describe("IPC sender policy", () => {
 
   it("lets the Terminal window listen to exactly these events", () => {
     expect([...TERMINAL_WINDOW_EVENT_CHANNELS].sort()).toEqual(
-      ["auth:changed", "local-terminal:facts", "shortcuts:changed", "terminal-window:command", "window:focus-changed"],
+      ["auth:changed", "local-terminal:facts", "local-terminal:layouts-changed", "shortcuts:changed", "terminal-window:command", "window:focus-changed"],
     );
     for (const channel of TERMINAL_WINDOW_EVENT_CHANNELS) expect(Object.keys(EVENT_CHANNELS), channel).toContain(channel);
+  });
+
+  // Spec 2720: layouts name the person's ssh machines and terminals.
+  it("keeps Herdr layouts to the Terminal window, and their events to the contract", () => {
+    const { main, terminal, authorize, from } = setup();
+    expect(authorize(from(terminal), "local-terminal:layouts")).toBe(true);
+    expect(authorize(from(main), "local-terminal:layouts")).toBe(false);
+    const ipc = { invoke: vi.fn(), on: vi.fn(), removeListener: vi.fn() };
+    createOperatorBridge(ipc, "main").on("local-terminal:layouts-changed", () => undefined);
+    expect(ipc.on).not.toHaveBeenCalled();
+    const layout = { machine: "vps", state: "none", version: 0, spaces: [] };
+    const event = EVENT_CHANNELS["local-terminal:layouts-changed"];
+    expect(event.safeParse({ layout }).success).toBe(true);
+    expect(event.safeParse({ layout: { ...layout, raw: {} } }).success).toBe(false);
   });
 
   it("lets the main window use every channel except Terminal-window-only ones", () => {
