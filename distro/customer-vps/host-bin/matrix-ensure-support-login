@@ -38,8 +38,15 @@ atomic_install() {
   fi
 }
 
+# Not install with a process substitution: on Ubuntu 26.04 (uutils) that fails
+# when the destination, here the temporary file, already exists.
 write_state() {
-  atomic_install 0600 <(printf '%s\n' "$1") "$STATE_FILE" || fail 'cannot record repair state'
+  local temp
+  temp="$(mktemp "$SUPPORT_DIR/.login-repair-state.XXXXXX")" || fail 'cannot record repair state'
+  if ! printf '%s\n' "$1" >"$temp" || ! chmod 0600 "$temp" || ! mv -Tf -- "$temp" "$STATE_FILE"; then
+    rm -f -- "$temp"
+    fail 'cannot record repair state'
+  fi
 }
 
 [ "$(id -u)" -eq 0 ] || fail 'root is required'
