@@ -29,9 +29,12 @@ type PickerProps = {
 
 /** Only an explicit choice produces a terminal grant. A name or address in the prompt is a filter. */
 export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarget, computerName }: PickerProps) {
-  const [catalog, setCatalog] = useState<{ request: HerdrSessionsRequest; machines: DesktopLinkMachine[] } | null>(null);
+  const [catalog, setCatalog] = useState<{ request: HerdrSessionsRequest; machines: DesktopLinkMachine[] | null } | null>(null);
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [selected, setSelected] = useState<{ request: HerdrSessionsRequest; deviceId: string } | null>(null);
-  const machines = catalog?.request === request ? catalog.machines : [];
+  const currentCatalog = catalog?.request === request ? catalog : null;
+  const machines = currentCatalog?.machines ?? [];
+  const catalogFailed = currentCatalog?.machines === null;
   const requestedDesktop = /^(?:desktop:)([0-9a-f]{64})\/(t[0-9]{1,6}[a-z]{0,2})$/.exec(requestedTarget ?? "");
   const requestedDeviceId = requestedDesktop?.[1];
   const deviceId = requestedDeviceId ?? (selected?.request === request ? selected.deviceId : null);
@@ -41,14 +44,14 @@ export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarge
   useEffect(() => {
     if (requestedTarget && !requestedDeviceId) return;
     let current = true;
-    void loadDesktopMachines(request).then(result => {
+    void loadDesktopMachines(request, { reportFailure: true }).then(result => {
       if (current) setCatalog({ request, machines: result.machines });
     }).catch((error: unknown) => {
       console.warn("[herdr] Desktop list unavailable", error instanceof Error ? error.name : "UnknownError");
-      if (current) setCatalog({ request, machines: [] });
+      if (current) setCatalog({ request, machines: null });
     });
     return () => { current = false; };
-  }, [request, requestedTarget, requestedDeviceId]);
+  }, [request, requestedTarget, requestedDeviceId, catalogAttempt]);
   return <section aria-label="Choose a Herdr terminal" className="space-y-2 rounded-lg border p-3 text-sm">
     <p>Choose the terminal this message can read, type into, and interrupt.</p>
     {!requestedTarget && machines.length > 0 && <div role="group" aria-label="Computers" className="flex flex-wrap gap-1">
@@ -58,7 +61,15 @@ export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarge
         aria-pressed={deviceId === entry.deviceId} disabled={entry.state !== "online"}
         onClick={() => setSelected({ request, deviceId: entry.deviceId })}>{displayName(entry, machines, gatewayName)}{entry.state === "offline" ? " (offline)" : ""}</Button>)}
     </div>}
-    {deviceId && catalog?.request !== request ? <p role="status">Finding computer…</p> : deviceId && machine?.state !== "online" ? <p role="status">Computer unavailable.</p> :
+    {catalogFailed && <div className="flex items-center gap-2">
+      <p role="status">Unable to load paired computers.</p>
+      <Button type="button" size="sm" variant="secondary" onClick={() => {
+        setCatalog(null);
+        setCatalogAttempt(value => value + 1);
+      }}>Retry computers</Button>
+    </div>}
+    {deviceId && !currentCatalog ? <p role="status">Finding computer…</p> : deviceId && catalogFailed ? null :
+      deviceId && machine?.state !== "online" ? <p role="status">Computer unavailable.</p> :
       <TerminalChoices key={JSON.stringify([deviceId, machine?.revision, requestedTarget])} request={request} requestedTarget={requestedDesktop?.[2] ?? requestedTarget}
         computerName={selectedName} deviceId={deviceId} onSelect={onSelect} />}
     <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
