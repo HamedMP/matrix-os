@@ -237,7 +237,7 @@ App code -> client (`createMatrixAppOs` or `MATRIX_APP_OS_SOURCE`) -> host bridg
 schema. `GET|POST /api/app-grants` and `DELETE /api/app-grants/:app/:scope` are for
 hosts. All accept only the owner's own session.
 
-The host supplies the app identity and `installation`. It reads the installation with
+The host supplies the app identity and `installation`. It reads the installation and its name with
 `os.describe` before it loads the document and sends it with every call, and in the
 socket URL. The gateway refuses any other installation with `conflict`. Logical
 failures are HTTP 200 with `ok: false`; a host maps any other status itself. Approvals
