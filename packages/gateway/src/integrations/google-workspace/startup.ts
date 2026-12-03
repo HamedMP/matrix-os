@@ -26,6 +26,9 @@ import { createStripeConnectOAuth, type StripeConnectOAuthConfig } from "../stri
 import { createStripeConnectAction } from "../stripe-connect-apps/transport.js";
 import { createXeroConnectOAuth } from "../xero-connect-apps/oauth.js";
 import { createXeroConnectAction } from "../xero-connect-apps/transport.js";
+import { createQuickBooksConnectOAuth } from "../quickbooks-connect-apps/oauth.js";
+import { checkQuickBooksCompany, createQuickBooksConnectAction } from "../quickbooks-connect-apps/transport.js";
+import type { QuickBooksEnvironment } from "../quickbooks-connect-apps/identity.js";
 import { createAsanaConnectOAuth } from "../asana-connect-apps/oauth.js";
 import { createAsanaConnectAction } from "../asana-connect-apps/transport.js";
 import { createDiscordConnectOAuth } from "../discord-connect-apps/oauth.js";
@@ -77,6 +80,7 @@ export async function createConfiguredGoogleWorkspace(options: {
   asana?: ProviderConfig;
   intercom?: ProviderConfig;
   airtable?: ProviderConfig;
+  quickbooks?: ProviderConfig & { environment: QuickBooksEnvironment };
   xero?: ProviderConfig;
   stripe?: StripeConnectOAuthConfig & { encryptionKey: string };
   hubspot?: ProviderConfig;
@@ -87,12 +91,12 @@ export async function createConfiguredGoogleWorkspace(options: {
   isLegacyRetired?(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   admit<T>(owner: string, work: () => Promise<T>): Promise<T>;
 }) {
-  const { db, googleDrive, linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, airtable, clickup, todoist, hubspot, stripe, xero, isEnabled, isLegacyRetired, admit } = options;
+  const { db, googleDrive, linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, airtable, clickup, todoist, hubspot, stripe, xero, quickbooks, isEnabled, isLegacyRetired, admit } = options;
   const store = db.googleWorkspaceStore;
-  const first = googleDrive ?? linear ?? slack ?? discord ?? github ?? notion ?? jira ?? dropbox ?? box ?? zendesk ?? asana ?? intercom ?? airtable ?? clickup ?? todoist ?? hubspot ?? stripe ?? xero;
+  const first = googleDrive ?? linear ?? slack ?? discord ?? github ?? notion ?? jira ?? dropbox ?? box ?? zendesk ?? asana ?? intercom ?? airtable ?? clickup ?? todoist ?? hubspot ?? stripe ?? xero ?? quickbooks;
   if (!store || !first) throw new Error("Workspace integration storage unavailable");
   const browserOrigin = new URL(first.redirectUri).origin;
-  if ([linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, airtable, clickup, todoist, hubspot, stripe, xero].some(config => config && new URL(config.redirectUri).origin !== browserOrigin)) throw new Error("Integration origin mismatch");
+  if ([linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, airtable, clickup, todoist, hubspot, stripe, xero, quickbooks].some(config => config && new URL(config.redirectUri).origin !== browserOrigin)) throw new Error("Integration origin mismatch");
   const runtime = createGoogleWorkspaceRuntime({ store,
     encryptionKey: googleDrive && parseCustomMcpEncryptionKey(googleDrive.encryptionKey),
     linearEncryptionKey: linear && parseCustomMcpEncryptionKey(linear.encryptionKey),
@@ -105,6 +109,7 @@ export async function createConfiguredGoogleWorkspace(options: {
     boxEncryptionKey: box && parseCustomMcpEncryptionKey(box.encryptionKey),
     intercomEncryptionKey: intercom && parseCustomMcpEncryptionKey(intercom.encryptionKey),
     airtableEncryptionKey: airtable && parseCustomMcpEncryptionKey(airtable.encryptionKey),
+    quickbooksEncryptionKey: quickbooks && parseCustomMcpEncryptionKey(quickbooks.encryptionKey),
     xeroEncryptionKey: xero && parseCustomMcpEncryptionKey(xero.encryptionKey),
     stripeEncryptionKey: stripe && parseCustomMcpEncryptionKey(stripe.encryptionKey),
     hubspotEncryptionKey: hubspot && parseCustomMcpEncryptionKey(hubspot.encryptionKey),
@@ -168,6 +173,8 @@ export async function createConfiguredGoogleWorkspace(options: {
       ...(stripe ? { stripe: { oauth: createStripeConnectOAuth(stripe),
         action: createStripeConnectAction({ clientId: stripe.clientId, live: stripe.developerKey.startsWith("rk_live_") }) } } : {}),
       ...(xero ? { xero_accounting_api: { oauth: createXeroConnectOAuth(xero), action: createXeroConnectAction() } } : {}),
+      ...(quickbooks ? { quickbooks: { oauth: createQuickBooksConnectOAuth(quickbooks), action: createQuickBooksConnectAction(quickbooks),
+        checkAction: (credential, input) => { checkQuickBooksCompany(quickbooks, credential, input); } } } : {}),
       ...(airtable ? { airtable: { oauth: createAirtableOAuth(airtable), action: createAirtableAction() } } : {}),
       ...(intercom ? { intercom: { oauth: createIntercomConnectOAuth(intercom), action: createIntercomConnectAction() } } : {}),
       ...(zendesk ? { zendesk: { oauth: createZendeskConnectOAuth(zendesk), action: zendeskConnectAction } } : {}),
