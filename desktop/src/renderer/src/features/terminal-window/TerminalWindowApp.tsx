@@ -185,6 +185,12 @@ function SshMachineStatus({ machine, view }: { machine: LocalMachine; view: Term
   );
 }
 
+/** Herdr keeps a layout on this machine that this window cannot read. */
+function SshLayoutStatus({ machine, view }: { machine: string; view: TerminalWindowView }) {
+  if (!view.layouts.some((layout) => layout.machine === machine && layout.state === "unsupported")) return null;
+  return <p role="status" className="px-3 pb-1.5 pl-9 text-[12px]" style={secondaryText}>Layout is managed in Herdr</p>;
+}
+
 function sidebarMachines(view: TerminalWindowView, onRemove: (name: string) => void): SidebarMachine[] {
   const local: SidebarMachine = {
     id: view.here.id, name: view.here.name, kind: "local", detail: "Terminals on this device",
@@ -220,7 +226,7 @@ function sidebarMachines(view: TerminalWindowView, onRemove: (name: string) => v
     available: true,
     onCreate: () => view.createLocal({ machine: machine.name }),
     onRemove: () => onRemove(machine.name),
-    status: <SshMachineStatus machine={machine} view={view} />,
+    status: <><SshMachineStatus machine={machine} view={view} /><SshLayoutStatus machine={machine.name} view={view} /></>,
   }));
   return [local, ...ssh, ...computers];
 }
@@ -305,7 +311,7 @@ function Panes({ view, tab }: { view: TerminalWindowView; tab: PaneTab }) {
   const paneAction = useCallback((action: TerminalPaneAction) => latestPaneAction.current(action), []);
   const ended = view.endedLocal;
   return (
-    <TerminalPaneTree tab={tab}
+    <TerminalPaneTree tab={tab} editable={view.panes.editable}
       paneInfo={(leaf) => paneInfoFor(rows.get(leaf.terminal), leaf.terminal === view.selectedKey && view.localTerminal ? view.localTerminal.title : "Terminal")}
       onPaneButton={view.paneButton}
       onFocus={view.panes.focusLeaf} onResize={view.panes.resize} onMove={view.panes.move}

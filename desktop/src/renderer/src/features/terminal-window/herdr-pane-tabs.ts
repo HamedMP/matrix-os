@@ -58,6 +58,14 @@ function shownLayouts(layouts: readonly HerdrLayout[]): HerdrLayout[] {
   return layouts.filter((layout) => layout.state === "ready" || layout.state === "offline");
 }
 
+/**
+ * The machine's panes are Herdr's, not this window's. One out of reach counts only with spaces to show:
+ * without any it was never read, or had no layout this window can draw.
+ */
+export function hasHerdrLayout(layout: HerdrLayout): boolean {
+  return layout.state === "ready" || (layout.state === "offline" && layout.spaces.length > 0);
+}
+
 /** Rows with the Herdr space each terminal is in. An unchanged row, or array, is returned as it is. */
 export function herdrRows(rows: readonly TerminalSidebarRow[], layouts: readonly HerdrLayout[]): readonly TerminalSidebarRow[] {
   const spaceByRow = new Map<string, string>();

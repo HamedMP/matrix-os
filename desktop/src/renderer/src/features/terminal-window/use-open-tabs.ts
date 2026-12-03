@@ -19,20 +19,31 @@ export interface OpenTab {
   /** The terminal the tab opens to: the selected one when it is in this tab. */
   key: string;
   terminals: string[];
+  /** The tab's own name; without one it shows its terminal's. */
+  name?: string;
+}
+
+/** The pane tab a terminal is in. */
+export interface OpenTabGroup {
+  id: string;
+  terminals: string[];
+  name?: string;
+  /** The terminal the tab opens to while it is off screen; without one, the first opened. */
+  focus?: string;
 }
 
 /** Opened terminals grouped by the pane tab they share, in the order first opened. */
 export function openTabGroups(
   opened: readonly string[],
-  groupOf: (key: string) => { id: string; terminals: string[] },
+  groupOf: (key: string) => OpenTabGroup,
   selectedKey: string | null,
 ): OpenTab[] {
   const tabs = new Map<string, OpenTab>();
   for (const key of opened) {
-    const group = groupOf(key);
+    const { focus, ...group } = groupOf(key);
     const existing = tabs.get(group.id);
-    if (!existing) tabs.set(group.id, { id: group.id, key, terminals: group.terminals });
-    if (key === selectedKey) tabs.set(group.id, { id: group.id, key, terminals: group.terminals });
+    if (!existing) tabs.set(group.id, { ...group, key: focus ?? key });
+    if (key === selectedKey) tabs.set(group.id, { ...group, key });
   }
   return [...tabs.values()];
 }
@@ -69,7 +80,7 @@ function read(): string[] {
 
 export function useOpenTabs(options: {
   selectedKey: string | null;
-  groupOf(key: string): { id: string; terminals: string[] };
+  groupOf(key: string): OpenTabGroup;
   /** Whether a terminal still exists, or `null` while its machine's list is incomplete. */
   exists(key: string): boolean | null;
 }) {

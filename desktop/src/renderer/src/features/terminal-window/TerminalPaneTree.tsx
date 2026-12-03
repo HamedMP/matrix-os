@@ -31,6 +31,8 @@ export interface TerminalPaneTreeProps {
   onFocus(leafId: string): void;
   onResize(splitId: string, ratio: number): void;
   onMove(sourceId: string, targetId: string, edge: PaneDirection): void;
+  /** False: the layout cannot be changed here, only focused, zoomed and closed. Default true. */
+  editable?: boolean;
 }
 
 export const FOCUS_OUTLINE = "#3b82f6";
@@ -78,12 +80,13 @@ function placed(rect: PaneRect): CSSProperties {
   };
 }
 
-function Divider({ frame, area, covered, onResize }: {
-  frame: SplitFrame; area: RefObject<HTMLDivElement | null>; covered: boolean; onResize(ratio: number): void;
+function Divider({ frame, area, fixed, onResize }: {
+  frame: SplitFrame; area: RefObject<HTMLDivElement | null>; fixed: boolean; onResize(ratio: number): void;
 }) {
   const { axis, ratio, rect } = frame;
   const dragging = useRef(false);
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (fixed) return;
     dragging.current = true;
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -105,13 +108,13 @@ function Divider({ frame, area, covered, onResize }: {
     : { position: "absolute", top: `calc(${at * 100}% - ${GAP_PX / 2}px)`, height: GAP_PX, left: `${rect.x * 100}%`, width: `${rect.width * 100}%` };
   return (
     // The gap between two panes is the divider.
-    // Under a zoomed pane it takes no focus, keys or pointer, so the hidden layout cannot change.
-    <div role="separator" tabIndex={covered ? -1 : 0} aria-hidden={covered || undefined} inert={covered || undefined}
+    // Under a zoomed pane, or in a layout not changed here, it takes no focus, keys or pointer.
+    <div role="separator" tabIndex={fixed ? -1 : 0} aria-hidden={fixed || undefined} inert={fixed || undefined}
       aria-label="Resize panes" aria-orientation={axis === "row" ? "vertical" : "horizontal"}
       aria-valuemin={10} aria-valuemax={90} aria-valuenow={Math.round(ratio * 100)}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
       onKeyDown={(event) => {
-        if (covered) return;
+        if (fixed) return;
         if (event.key === back) { event.preventDefault(); onResize(ratio - KEYBOARD_STEP); }
         if (event.key === forward) { event.preventDefault(); onResize(ratio + KEYBOARD_STEP); }
       }}
@@ -134,14 +137,14 @@ function ButtonIcon({ id, zoomed }: { id: PaneButton; zoomed: boolean }) {
   return <X size={12} aria-hidden="true" />;
 }
 
-function PaneButtons({ title, zoomed, onButton }: { title: string; zoomed: boolean; onButton(button: PaneButton): void }) {
+function PaneButtons({ title, zoomed, editable, onButton }: { title: string; zoomed: boolean; editable: boolean; onButton(button: PaneButton): void }) {
   return (
     <span className="flex shrink-0 items-center">
       {PANE_BUTTONS.map((button) => {
         const label = button.id === "zoom" && zoomed ? "Restore" : button.label;
         return (
           <Button key={button.id} variant="ghost" title={`${label} (${button.keys})`} aria-label={`${label} pane ${title}`}
-            onClick={() => onButton(button.id)}
+            disabled={!editable && (button.id === "split-right" || button.id === "split-down")} onClick={() => onButton(button.id)}
             className={COMPACT_ICON_BUTTON_CLASS} style={COMPACT_ICON_BUTTON}>
             <ButtonIcon id={button.id} zoomed={zoomed} />
           </Button>
@@ -154,24 +157,26 @@ function PaneButtons({ title, zoomed, onButton }: { title: string; zoomed: boole
 function PaneHeader({ leaf, info, zoomed, props, setDrag }: {
   leaf: PaneLeaf; info: PaneInfo; zoomed: boolean; props: TerminalPaneTreeProps; setDrag(next: DragState): void;
 }) {
+  const editable = props.editable ?? true;
   return (
     <div className="flex h-7 shrink-0 items-center gap-1 border-b px-1 text-[11px]"
       style={{ borderColor: "var(--border-subtle)", background: "var(--bg-sunken)" }}>
       {/* The title is the drag handle; Escape or a drop outside any pane ends a drag with no change. */}
-      <button type="button" draggable aria-label={`Move ${info.title}`} title="Drag onto another pane to split there"
+      <button type="button" draggable={editable} aria-label={`${editable ? "Move" : "Focus"} ${info.title}`}
+        title={editable ? "Drag onto another pane to split there" : undefined}
         onDragStart={(event) => {
           event.dataTransfer?.setData("text/plain", leaf.id);
           setDrag({ source: leaf.id, target: null });
         }}
         onDragEnd={() => setDrag({ source: null, target: null })}
         onClick={() => props.onFocus(leaf.id)}
-        className="flex min-w-0 flex-1 cursor-grab items-center gap-1.5 rounded px-1 py-0.5 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-current">
+        className={`flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-0.5 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-current ${editable ? "cursor-grab" : ""}`}>
         {info.icon ?? null}
         <span className="shrink-0 truncate font-medium" style={{ color: "var(--text-primary)", maxWidth: "60%" }}>{info.title}</span>
         {info.working ? <span role="img" aria-label="Working" className="size-1.5 shrink-0 animate-pulse rounded-full" style={{ background: FOCUS_OUTLINE }} /> : null}
         {info.detail ? <span className="min-w-0 truncate" style={secondaryText}>{info.detail}</span> : null}
       </button>
-      <PaneButtons title={info.title} zoomed={zoomed} onButton={(button) => props.onPaneButton(leaf.id, button)} />
+      <PaneButtons title={info.title} zoomed={zoomed} editable={editable} onButton={(button) => props.onPaneButton(leaf.id, button)} />
     </div>
   );
 }
@@ -249,7 +254,7 @@ export function TerminalPaneTree(props: TerminalPaneTreeProps) {
           <Pane key={leaf.terminal} leaf={leaf} rect={rects.get(leaf.id) ?? FULL} props={props} drag={drag} setDrag={setDrag} />
         ))}
         {splitFrames(props.tab.root).map((frame) => (
-          <Divider key={frame.id} frame={frame} area={area} covered={props.tab.zoom !== null} onResize={(ratio) => props.onResize(frame.id, ratio)} />
+          <Divider key={frame.id} frame={frame} area={area} fixed={props.tab.zoom !== null || props.editable === false} onResize={(ratio) => props.onResize(frame.id, ratio)} />
         ))}
       </div>
     </main>

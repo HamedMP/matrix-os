@@ -15,6 +15,9 @@ import type { LocalTerminalAgent, SshOptions } from "../../../../shared/local-te
 import type { TerminalWindowCommand } from "../../../../shared/terminal-window";
 import { closeComputerTab, createComputerTab, renameComputerTab } from "./computer-terminals";
 import { useTerminalPanes } from "./use-terminal-panes";
+import { useHerdrLayouts } from "./use-herdr-layouts";
+import { useHerdrPanes } from "./use-herdr-panes";
+import { herdrRows } from "./herdr-pane-tabs";
 import { useOpenTabs } from "./use-open-tabs";
 import { leaves } from "@matrix-os/ui/terminal-pane-tree";
 import type { PaneButton } from "./TerminalPaneTree";
@@ -47,9 +50,14 @@ export function useTerminalWindow() {
     [local.state],
   );
   const computers = useMemo(() => ready?.computers ?? [], [ready]);
-  const status = useTerminalStatus({
+  const sshMachines = ssh.state.status === "ready" ? ssh.state.machines : null;
+  const { layouts } = useHerdrLayouts({ ready: local.state.status === "ready", machines: sshMachines });
+  const terminalStatus = useTerminalStatus({
     local: localFacts, platformHost: ready?.platformHost ?? null, sessionKey: ready?.sessionKey ?? "", computers,
   });
+  // Every list below sees an ssh machine's terminals in the spaces Herdr keeps them in (spec 2720).
+  const rows = useMemo(() => herdrRows(terminalStatus.rows, layouts), [layouts, terminalStatus.rows]);
+  const status = { ...terminalStatus, rows };
   // A local terminal and a cloud terminal are never attached at once. The
   // title is kept so the pane can stay, labelled, after its program exits.
   const [localOpen, setLocalOpen] = useState<{ id: string; title: string } | null>(null);
@@ -129,6 +137,11 @@ export function useTerminalWindow() {
     markSeen(key);
   }, [markSeen, openCloud, openLocal, status.rows]);
 
+  /** A new terminal is in no Herdr tab: its machine takes over from an active Herdr space, so it is in view. */
+  const leaveHerdrSpace = useCallback((key: string) => {
+    const filter = sidebar.prefs.filter;
+    if (filter?.space && filter.machineId.startsWith("ssh:") && key.startsWith(`${filter.machineId}|`)) sidebar.setFilter({ machineId: filter.machineId });
+  }, [sidebar]);
   const createLocal = useCallback((launch: { agent?: LocalTerminalAgent; machine?: string } = {}) => {
     const chosen = localChoice.current;
     const cloudChosen = cloud.active;
@@ -138,8 +151,9 @@ export function useTerminalWindow() {
       localChoice.current += 1;
       clearActive();
       setLocalOpen({ id, title: "Terminal" });
+      leaveHerdrSpace(localRowKey(id));
     });
-  }, [clearActive, cloud.active, local]);
+  }, [clearActive, cloud.active, leaveHerdrSpace, local]);
   /** Opens the terminal running `ssh <target>`, for a host key or password only the person can answer. */
   /** Shows a login terminal unless the person chose another terminal while it started. */
   const showLogin = useCallback((id: string, title: string, chosen: number, cloudChosen: typeof cloud.active) => {
@@ -191,7 +205,6 @@ export function useTerminalWindow() {
   }, [cloud, local]);
 
   // The machines whose spaces the sidebar lists, in the person's order: this device, its ssh machines, then every usable computer.
-  const sshMachines = ssh.state.status === "ready" ? ssh.state.machines : null;
   const spaceMachines = useMemo(() => inOrder([
     here.id,
     ...(sshMachines ?? []).map((machine) => sshMachineId(machine.name)),
@@ -242,7 +255,8 @@ export function useTerminalWindow() {
     }
     return status.states[machineId.slice("computer:".length)]?.connected === true;
   }, [here.id, local.state.status, ssh.state, status.states]);
-  const panes = useTerminalPanes({ selectedKey, rows: status.rows, select, createBeside, listed });
+  const herdr = useHerdrPanes({ layouts, rows, selectedKey, listed });
+  const panes = useTerminalPanes({ selectedKey, rows, select, createBeside, listed, herdr });
   const { dropTerminal } = panes;
 
   const rowKeys = useMemo(() => new Set(status.rows.map((row) => row.key)), [status.rows]);
@@ -265,9 +279,11 @@ export function useTerminalWindow() {
     const session = sessionRef.current;
     void createBeside(neighbour).then((created) => {
       // Shown only if the person chose nothing else meanwhile and is still signed in to the same session.
-      if (created && localChoice.current === chosen && sessionRef.current === session) select(created);
+      if (!created || localChoice.current !== chosen || sessionRef.current !== session) return;
+      leaveHerdrSpace(created);
+      select(created);
     });
-  }, [createBeside, select]);
+  }, [createBeside, leaveHerdrSpace, select]);
 
   /** Ctrl+Tab and Ctrl+Shift+Tab: the next or previous tab in the tab bar, wrapping around. */
   const stepTab = useCallback((offset: number) => {
@@ -444,7 +460,7 @@ export function useTerminalWindow() {
 
   return {
     reservedKeys,
-    machines, ready, cloud, local, here, sidebar, status, now, computerNotice, panes, ssh, openSshLogin, openMachineLogin, sshLoginFailed,
+    machines, ready, cloud, local, here, sidebar, status, now, computerNotice, panes, layouts, ssh, openSshLogin, openMachineLogin, sshLoginFailed,
     localTerminal, endedLocal, selectedKey, selectedRow, order: order as TerminalSidebarEntry[],
     /** The find request for this terminal: only the one it was made on sees it. */
     findRequestFor: (key: string | null) => (key && find.key === key ? find.request : 0),

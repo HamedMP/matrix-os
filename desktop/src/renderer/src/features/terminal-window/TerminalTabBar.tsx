@@ -77,7 +77,7 @@ export function TerminalTabBar({ space, overview, tabs, selectedKey, row, icon, 
       <div role="tablist" aria-label="Open terminals" className="flex min-w-0 items-end gap-1">
         {tabs.map((tab) => {
           const shown = row(tab.key);
-          const title = shown?.name ?? "Terminal";
+          const title = tab.name ?? shown?.name ?? "Terminal";
           const selected = selectedKey !== null && tab.terminals.includes(selectedKey);
           const working = tab.terminals.some((key) => row(key)?.status === "working");
           return (
