@@ -285,6 +285,26 @@ export async function listActiveGuardianUsers(
   return { items, nextCursor: rows.length > size ? items.at(-1)?.clerkUserId ?? null : null };
 }
 
+export interface GuardianStallRule {
+  phase: string;
+  maxDurationSeconds: number;
+  severity: string;
+}
+
+export async function listGuardianStallRules(db: PlatformDB): Promise<GuardianStallRule[]> {
+  await db.ready;
+  const rows = await db.executor.selectFrom('onboarding_stall_rules')
+    .select(['phase', 'max_duration_seconds', 'severity']).orderBy('phase').execute();
+  return rows.map(row => ({ phase: row.phase, maxDurationSeconds: Number(row.max_duration_seconds), severity: row.severity }));
+}
+
+/** Stamps the first successful VPS delivery; later calls keep the first time. */
+export async function markGuardianMessageDelivered(db: PlatformDB, id: string, at: Date): Promise<void> {
+  await db.ready;
+  await db.executor.updateTable('onboarding_guardian_messages').set({ delivered_at: at.toISOString() })
+    .where('id', '=', id).where('delivered_at', 'is', null).execute();
+}
+
 export async function getActivePreVpsMessage(
   db: PlatformDB,
   clerkUserId: string,

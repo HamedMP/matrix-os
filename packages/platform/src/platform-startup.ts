@@ -153,6 +153,7 @@ import { createAccountDeletionIntegrationWebhookAdmission } from './account-dele
 import { appOrigin } from './origins.js';
 import { createPreviewPairRuntimeOnlyService } from './preview-pair/candidate-runtime.js';
 import { createPlatformGoogleCollectionAdmission, type InternalGoogleCollectionAdmission } from './google-collection-admission.js';
+import { startGuardianPurgeTimer } from './guardian/purge-timer.js';
 
 interface GatewayPlatformUser {
   id: string;
@@ -804,6 +805,7 @@ async function startPlatformServerWithCleanup(
     });
   }, 5 * 60_000);
   previewDriveSweepInterval.unref();
+  const guardianPurgeInterval = backgroundWorkersEnabled ? startGuardianPurgeTimer(db) : undefined;
 
   if (process.env.CUSTOM_MCP_ENABLED === 'true') {
     const oauthClientId = process.env.MCP_OAUTH_CLIENT_ID;
@@ -1415,6 +1417,7 @@ async function startPlatformServerWithCleanup(
     if (goldenSnapshotInterval) clearInterval(goldenSnapshotInterval);
     if (customMcpSweepInterval) clearInterval(customMcpSweepInterval);
     if (previewDriveSweepInterval) clearInterval(previewDriveSweepInterval);
+    if (guardianPurgeInterval) clearInterval(guardianPurgeInterval);
     const shutdownTimer = setTimeout(() => {
       console.error('[platform] Graceful shutdown timed out');
       process.exit(1);

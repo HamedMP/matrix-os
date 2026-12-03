@@ -43,7 +43,8 @@
     "./office-open-with": "./src/office-open-with.ts",
     "./office-documents": "./src/office-documents.ts",
     "./keyboard-shortcuts": "./src/keyboard-shortcuts.ts",
-    "./herdr-terminals": "./src/herdr-terminals.ts"
+    "./herdr-terminals": "./src/herdr-terminals.ts",
+    "./onboarding-guardian": "./src/onboarding-guardian.ts"
   },
   "imports": {
     "#notifications": "./src/notifications.ts",
