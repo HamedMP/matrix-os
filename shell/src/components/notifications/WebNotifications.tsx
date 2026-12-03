@@ -105,7 +105,7 @@ function WebNotifications({ gatewayUrl, authority, isMobile }: { gatewayUrl: str
   return (
     <ShellNotificationPortal>
       {cards.map(({ notification, askPermission }) => (
-        <ShellNotificationCard key={notification.id} role="status" className="rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-lg">
+        <ShellNotificationCard key={notification.id} role="status" className="ph-no-capture rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-lg">
           <div className="text-sm font-medium">{notification.title}</div>
           {notification.body && <p className="mt-1 break-words text-sm text-muted-foreground">{notification.body}</p>}
           <div className="mt-2 flex flex-wrap gap-1">
