@@ -1,6 +1,6 @@
 import { AppGenerateContextSchema } from "@matrix-os/contracts";
-import { APP_OS_OPERATIONS, AppOsError, appOsFailure, isAppOsAppOperationName } from "@matrix-os/contracts/app-os";
-import { appFacingAppOsError, appFacingAppOsReply, type AppOsBinding, type AppOsHost, type AppOsHostOptions } from "@matrix-os/ui/app-os-host";
+import { APP_OS_OPERATIONS, AppOsError, appOsFailure, appOsUtf8Bytes, isAppOsAppOperationName } from "@matrix-os/contracts/app-os";
+import { appFacingAppOsError, appFacingAppOsReply, createUnreadOutput, type AppOsBinding, type AppOsHost, type AppOsHostOptions } from "@matrix-os/ui/app-os-host";
 import { randomUUID } from "@matrix-os/ui/random-uuid";
 import { z } from "zod/v4";
 
@@ -24,6 +24,8 @@ const RequestSchema = z.discriminatedUnion("kind", [
 ]);
 const StreamMessageSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("data"), frame: z.unknown() }),
+  /** Confirms one delivered event. */
+  z.strictObject({ type: z.literal("ack") }),
   z.strictObject({ type: z.literal("close") }),
 ]);
 
@@ -87,8 +89,14 @@ export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, fo
     }
     return key;
   }
-  /** The viewer now shows the document with this key. It is served until another one takes its place. */
-  function showLoad(key: string): void { if (loads.has(key)) shown = key; }
+  /** The viewer now shows the document with this key. Every earlier one ends at once, and its key no longer counts. */
+  function showLoad(key: string): void {
+    const next = loads.get(key);
+    if (!next || shown === key) return;
+    shown = key;
+    for (const [old, { generation }] of loads) if (generation < next.generation) loads.delete(old);
+    dispose();
+  }
   /** A page can reload itself at any time. It keeps its installation, and gets a new frame when there is another one. */
   async function checkReload(load: AppLoad): Promise<void> {
     if (load.checking || load.superseded) return;
@@ -144,16 +152,24 @@ export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, fo
   }
 
   async function serveStream(document: AppDocument, { operation, input }: { operation: string; input?: unknown }, port: MessagePort): Promise<void> {
-    const end = (message: unknown) => { port.postMessage(message); port.close(); };
+    const unread = createUnreadOutput();
+    let ended = false;
+    const end = (message: unknown) => { ended = true; port.postMessage(message); port.close(); };
     try {
       const stream = await document.host.open(operation, input, {
-        onEvent: (event) => port.postMessage({ type: "event", event }),
+        onEvent: (event) => {
+          if (ended) return;
+          if (unread.add(appOsUtf8Bytes(JSON.stringify(event)))) { port.postMessage({ type: "event", event }); return; }
+          end({ type: "closed", reason: "overflow" });
+          stream.close();
+        },
         onClose: (reason) => end({ type: "closed", reason }),
       });
       port.onmessage = ({ data }: MessageEvent) => {
         const message = StreamMessageSchema.safeParse(data);
         try {
           if (message.success && message.data.type === "data") stream.send(message.data.frame);
+          else if (message.success && message.data.type === "ack") unread.confirm();
           else stream.close();
         } catch (error: unknown) {
           console.warn("[app-os] stream input refused", error instanceof Error ? error.name : "UnknownError");

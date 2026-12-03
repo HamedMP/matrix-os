@@ -1,9 +1,9 @@
 import {
   APP_OS_CALL_PATH, APP_OS_HOST_TIMEOUT_MS, APP_OS_OPERATIONS, APP_OS_PROMPT_TIMEOUT_MS, APP_OS_SOCKET_PATH,
-  AppOsError, MAX_APP_OS_CALL_REPLY_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure, appOsUtf8Bytes, isAppOsAppOperationName,
+  AppOsError, MAX_APP_OS_CALL_REPLY_BYTES, appOsFailure, appOsUtf8Bytes, isAppOsAppOperationName,
 } from "@matrix-os/contracts/app-os";
 import {
-  appFacingAppOsError, appFacingAppOsReply, appPermissionCopy, createAppGrantsClient, createAppOsHost, createApprovalQueue, readAppOsBinding,
+  appFacingAppOsError, appFacingAppOsReply, appPermissionCopy, createAppGrantsClient, createAppOsHost, createApprovalQueue, createUnreadOutput, readAppOsBinding,
   type AppOsBinding, type AppOsHost, type AppOsHostOptions, type AppOsWebSocket, type AppPermissionAsk,
 } from "@matrix-os/ui/app-os-host";
 import { randomUUID } from "node:crypto";
@@ -43,7 +43,7 @@ export interface NativeAppOsDocument {
   /** True while this registration is the sender's current one. */
   isCurrent(): boolean;
 }
-interface Stream { handle: Awaited<ReturnType<AppOsHost["open"]>> | null; opened: boolean; unread: number[] }
+interface Stream { handle: Awaited<ReturnType<AppOsHost["open"]>> | null; opened: boolean; unread: ReturnType<typeof createUnreadOutput> }
 export interface NativeAppOs {
   connect(document: NativeAppOsDocument, port: MessagePortMain): void;
   /** Await this before loading the app's document, for at most 5 s. Never rejects. */
@@ -149,32 +149,23 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
         stream.opened = true;
       }
 
-      /**
-       * Counts what the page has not confirmed, so a page that stopped reading
-       * loses that stream instead of filling this process. One event larger than
-       * the limit, a snapshot, may be on its way besides.
-       */
       function deliver(id: number, event: unknown): void {
         const stream = streams.get(id);
         if (!document.isCurrent()) { end(); return; }
         if (!stream) return;
         announce(id, stream);
         const text = JSON.stringify(event);
-        const bytes = appOsUtf8Bytes(text);
-        const large = (size: number) => size > MAX_APP_OS_STREAM_BUFFER_BYTES;
-        const small = stream.unread.reduce((total, size) => total + (large(size) ? 0 : size), 0);
-        if (large(bytes) ? stream.unread.some(large) : large(small + bytes)) {
+        if (!stream.unread.add(appOsUtf8Bytes(text))) {
           streams.delete(id);
           stream.handle?.close();
           send({ id, type: "closed", reason: "overflow" });
           return;
         }
-        stream.unread.push(bytes);
         send({ id, type: "event", text });
       }
 
       async function open(id: number, operation: string, input: unknown): Promise<void> {
-        const stream: Stream = { handle: null, opened: false, unread: [] };
+        const stream: Stream = { handle: null, opened: false, unread: createUnreadOutput() };
         streams.set(id, stream);
         try {
           stream.handle = await host.open(operation, input, {
@@ -225,7 +216,7 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
         // Its capacity comes back here, and the socket then counts it. The stream may have closed while this was on its way.
         if (request.kind === "data") send({ id, type: "taken", bytes: request.bytes });
         const stream = streams.get(id);
-        if (request.kind === "ack") stream?.unread.shift();
+        if (request.kind === "ack") stream?.unread.confirm();
         else if (request.kind === "close") stream?.handle?.close();
         else if (stream?.handle) {
           try { stream.handle.send(request.frame); }

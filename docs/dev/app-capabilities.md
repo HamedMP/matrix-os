@@ -162,7 +162,10 @@ A `conflict` means the app was replaced: only loading it again helps. When a pag
 reloads itself, the host asks again and makes a new frame or view if the answer differs.
 On Web and Electron Desktop the runtime slug that picks the HTML also names the app in
 `MatrixOS.os` and file requests. App data keeps the full identity. A document that said
-goodbye starts nothing more.
+goodbye starts nothing more, and neither does one whose replacement is shown.
+A page confirms each stream event it got. With 1 MiB unconfirmed, beside one snapshot,
+the host closes that stream with `overflow`. What an app sends is bounded the same way per
+stream, and to 8 MiB for the document, counting what closed streams left unsent.
 Native Mobile binds calls to the launched
 app and navigation document, drains pending calls on unmount and holds fresh
 owner credentials in the native host. Web rejects aliases of privileged endpoints.
