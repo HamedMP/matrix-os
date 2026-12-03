@@ -95,7 +95,7 @@ All values are bounded during configuration parsing. Application defaults keep b
 | `GOLDEN_SNAPSHOT_ARCHITECTURE` | `x86` | Provider architecture compatibility |
 | `GOLDEN_SNAPSHOT_REGION` | `eu-central` | Region compatibility policy |
 | `GOLDEN_SNAPSHOT_BASE_IMAGE` | `HETZNER_IMAGE` | Clean builder base image |
-| `GOLDEN_SNAPSHOT_BASE_GENERATION` | `ubuntu-24.04-v1` | Revocable base-image generation |
+| `GOLDEN_SNAPSHOT_BASE_GENERATION` | `<base image>-v1` (`ubuntu-24.04-v1`) | Revocable base-image generation |
 | `GOLDEN_SNAPSHOT_BOOT_MODE` | `bios` | Boot compatibility |
 | `GOLDEN_SNAPSHOT_ACTIVATION_ABI` | `host-v1` | First-boot activation contract |
 | `GOLDEN_SNAPSHOT_MINIMUM_DISK_GB` | `40` | Image/server disk compatibility |

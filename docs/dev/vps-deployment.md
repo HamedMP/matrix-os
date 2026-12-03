@@ -133,7 +133,7 @@ Legacy shared-container capacity math is no longer used for production planning.
 
 1. Hetzner Cloud Console > Servers > Add Server
 2. Location: Falkenstein (fsn1) or Helsinki (hel1) -- closest to your users
-3. Image: Ubuntu 24.04
+3. Image: Ubuntu 24.04 (default for customer VPSes too; `HETZNER_IMAGE=ubuntu-26.04` selects 26.04 for new customer VPSes, which is not yet approved for production)
 4. Type: CPX21 (start small, resize later)
 5. Networking: check "Private networks" (create one called `matrixos-internal`, e.g. `10.0.0.0/16`)
 6. SSH Keys: add your public key

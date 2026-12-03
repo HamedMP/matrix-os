@@ -201,6 +201,58 @@ prepare_claude_native_recovery_helper() {
   fi
 }
 
+host_os_version() {
+  # shellcheck disable=SC1091 -- the host-owned OS metadata is the distro source of truth.
+  (ID='' VERSION_ID=''; . "${root%/}/etc/os-release"; [ "$ID" != ubuntu ] || printf '%s\n' "$VERSION_ID")
+}
+
+# Print the client package that matches the postgres:16 server. Ubuntu 26.04
+# only carries version 18, whose pg_restore fails against that server.
+select_postgres_client() {
+  if [ "$(host_os_version)" != 26.04 ]; then
+    echo postgresql-client
+    return 0
+  fi
+  local apt_dir="${root%/}/etc/apt"
+  install -d -o root -g root -m 0755 "$apt_dir" "$apt_dir/keyrings" "$apt_dir/sources.list.d" "$apt_dir/preferences.d" || return 1
+  install -o root -g root -m 0644 "$matrix_dir/bin/matrix-postgresql-apt-key.asc" "$apt_dir/keyrings/matrix-postgresql.asc" || return 1
+  cat >"$apt_dir/sources.list.d/matrix-postgresql.sources" <<'EOF' || return 1
+Types: deb
+URIs: https://apt.postgresql.org/pub/repos/apt
+Suites: resolute-pgdg
+Components: main
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/matrix-postgresql.asc
+EOF
+  cat >"$apt_dir/preferences.d/matrix-postgresql" <<'EOF' || return 1
+Package: *
+Pin: release o=apt.postgresql.org
+Pin-Priority: -1
+
+Package: postgresql-client-16
+Pin: release o=apt.postgresql.org
+Pin-Priority: 500
+EOF
+  echo postgresql-client-16
+}
+
+verify_postgres_client() {
+  [ "$(host_os_version)" = 26.04 ] || return 0
+  case "$(pg_dump --version)" in
+    'pg_dump (PostgreSQL) 16.'*) ;;
+    *) echo "matrix host prerequisite mismatch: Postgres 16 client required" >&2; return 1 ;;
+  esac
+}
+
+# Ubuntu 26.04 ships bwrap-userns-restrict, which also defines a profile named
+# "bwrap" and strips capabilities inside it. Keep the 24.04 sandbox behavior.
+disable_conflicting_bwrap_profile() {
+  local profiles="${root%/}/etc/apparmor.d"
+  [ -f "$profiles/bwrap-userns-restrict" ] || return 0
+  install -d -o root -g root -m 0755 "$profiles/disable" || return 1
+  ln -sfn /etc/apparmor.d/bwrap-userns-restrict "$profiles/disable/bwrap-userns-restrict"
+}
+
 if [ "$mode" = --certify-only ]; then
   certify_prerequisites
   prepare_sites_nginx
@@ -231,13 +283,17 @@ fi
 timeout --kill-after=30 600 env DEBIAN_FRONTEND=noninteractive \
   apt-get install -y software-properties-common
 timeout --kill-after=30 120 add-apt-repository -y universe
+postgres_client="$(select_postgres_client)"
 apt_get_update
 timeout --kill-after=30 600 env DEBIAN_FRONTEND=noninteractive apt-get install -y \
   bubblewrap build-essential ca-certificates cmatrix curl docker.io elixir \
   erlang-base erlang-crypto erlang-inets erlang-public-key erlang-ssl erlang-tools \
-  file git postgresql-client procps python3-cryptography nginx openssl socat sudo unzip zsh
+  file git "$postgres_client" procps python3-cryptography nginx openssl socat sudo unzip zsh
+
+verify_postgres_client
 
 install -d -o root -g root -m 0755 /etc/apparmor.d
+disable_conflicting_bwrap_profile
 cat >/etc/apparmor.d/bwrap <<'EOF'
 abi <abi/4.0>,
 include <tunables/global>

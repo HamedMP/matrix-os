@@ -19,7 +19,6 @@ packages:
   - git
   - nginx
   - openssl
-  - postgresql-client
   - procps
   - socat
   - software-properties-common
