@@ -13,6 +13,10 @@ export interface GuardianConfig {
   slackChannelId: string;
   posthogWebhookSecret: string;
   pubsubAudience: string;
+  /** When set, Pub/Sub push tokens must be issued to this service account. */
+  pubsubServiceAccountEmail?: string;
+  /** Host PostHog person and replay links must use. */
+  posthogAppHost: string;
   dailyBudgetUsd: number;
   autosendPreVps: boolean;
   autosendVps: boolean;
@@ -39,6 +43,8 @@ const Env = z.object({
   SLACK_CHANNEL_ID: z.string().regex(/^[A-Z0-9]{1,64}$/),
   POSTHOG_WEBHOOK_SECRET: secret,
   PUBSUB_AUDIENCE: z.string().min(1).max(2048),
+  PUBSUB_SERVICE_ACCOUNT_EMAIL: z.email().max(320).optional(),
+  POSTHOG_APP_HOST: z.string().regex(/^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$/).max(253).default("eu.posthog.com"),
   // An empty string must fail rather than coerce to a zero budget.
   GUARDIAN_DAILY_BUDGET_USD: z.string().regex(/^\d+(\.\d+)?$/).default("20").transform(Number).pipe(z.number().min(0).max(10_000)),
   GUARDIAN_AUTOSEND_PRE_VPS: flag,
@@ -62,6 +68,8 @@ export function loadGuardianConfig(env: Record<string, string | undefined>): Gua
     slackChannelId: value.SLACK_CHANNEL_ID,
     posthogWebhookSecret: value.POSTHOG_WEBHOOK_SECRET,
     pubsubAudience: value.PUBSUB_AUDIENCE,
+    pubsubServiceAccountEmail: value.PUBSUB_SERVICE_ACCOUNT_EMAIL,
+    posthogAppHost: value.POSTHOG_APP_HOST,
     dailyBudgetUsd: value.GUARDIAN_DAILY_BUDGET_USD,
     autosendPreVps: value.GUARDIAN_AUTOSEND_PRE_VPS,
     autosendVps: value.GUARDIAN_AUTOSEND_VPS,

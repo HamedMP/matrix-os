@@ -2,7 +2,11 @@ import { serve } from "@hono/node-server";
 import { createGuardianApp } from "./app.js";
 import { GuardianConfigError, loadGuardianConfig } from "./config.js";
 import { createGuardianDb } from "./db.js";
+import { startIncidentPoller } from "./ingest/incident-poller.js";
+import { createGoogleOidcVerifier } from "./ingest/pubsub-route.js";
 import { runGuardianMigrations } from "./migrations.js";
+import { createPlatformClient } from "./platform-client.js";
+import { createSignalBuffer, type GuardianSignal } from "./signals.js";
 
 // Composes the central Guardian: config, its own store, migrations, then HTTP.
 // Later tasks register loops through `timers` so shutdown clears them.
@@ -14,7 +18,22 @@ async function main(): Promise<void> {
   const db = createGuardianDb(config.databaseUrl);
   await runGuardianMigrations(db);
   const timers = new Set<NodeJS.Timeout>();
-  const server = serve({ fetch: createGuardianApp().fetch, port: config.port });
+  const platform = createPlatformClient({ url: config.platformInternalUrl, token: config.serviceToken });
+  const signals = createSignalBuffer();
+  const onSignal = (signal: GuardianSignal) => signals.add(signal);
+  const app = createGuardianApp({
+    ingest: {
+      pubsub: {
+        audience: config.pubsubAudience,
+        serviceAccountEmail: config.pubsubServiceAccountEmail,
+        verifyIdToken: createGoogleOidcVerifier(),
+        onSignal,
+      },
+      posthog: { secret: config.posthogWebhookSecret, appHost: config.posthogAppHost, onSignal },
+    },
+  });
+  const server = serve({ fetch: app.fetch, port: config.port });
+  const incidentPoller = startIncidentPoller(platform, onSignal);
   console.log(`[guardian] listening on :${config.port}`);
 
   let stopping = false;
@@ -29,6 +48,7 @@ async function main(): Promise<void> {
     if (stopping) return;
     stopping = true;
     console.log(`[guardian] ${signal} received, shutting down`);
+    incidentPoller.stop();
     for (const timer of timers) clearInterval(timer);
     timers.clear();
     // Past the drain window, drop open connections; the pool is destroyed on every path.
