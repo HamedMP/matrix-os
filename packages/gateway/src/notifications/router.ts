@@ -265,7 +265,9 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
         const displayedAt = banner.at;
         const escalation = mode === "never" || terminal ? null
           : displayedAt + Math.min(120_000, Math.floor((new Date(event.expires_at).getTime() - displayedAt) / 2));
-        await repository.finishComputer(event, "delivered", escalation, banner.deviceId);
+        // Older gateways claim only open rows with a deadline. The displayed
+        // attempt and delivered_device retain the banner without spending it twice.
+        await repository.finishComputer(event, "open", escalation, banner.deviceId);
         return;
       }
       if (mode === "never") { await repository.finishComputer(event, "open", null); return; }

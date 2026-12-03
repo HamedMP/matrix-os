@@ -89,7 +89,7 @@ export function createNotificationRepository(db: Kysely<NotificationDatabase>, o
         .where("claim_token", "=", event.claim_token).where("expires_at", ">", new Date(now))
         .returning("id").executeTakeFirst();
     },
-    async finishComputer(event: NotificationEvent, state: "open" | "delivered" | "pushed", dueAt: number | null, deviceId?: string) {
+    async finishComputer(event: NotificationEvent, state: "open" | "pushed", dueAt: number | null, deviceId?: string) {
       return db.updateTable("notification_events").set({ state, phone_send_after: dueAt === null ? null : new Date(dueAt),
         claim_token: null, ...(deviceId ? { delivered_device: deviceId } : {}) })
         .where("id", "=", event.id).where("owner_id", "=", ownerId).where("state", "=", "sending")
