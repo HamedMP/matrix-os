@@ -4,7 +4,7 @@ import { createGuardianApp } from "../../packages/guardian/src/app.js";
 import { createPubsubRoutes, type OidcClaims } from "../../packages/guardian/src/ingest/pubsub-route.js";
 import { createPosthogRoutes } from "../../packages/guardian/src/ingest/posthog-route.js";
 import { startIncidentPoller, type IncidentSource } from "../../packages/guardian/src/ingest/incident-poller.js";
-import { createSignalBuffer, sanitizeErrorClass, type GuardianSignal } from "../../packages/guardian/src/signals.js";
+import { createSignalBuffer, hasServerSignal, sanitizeErrorClass, type GuardianSignal } from "../../packages/guardian/src/signals.js";
 import type { GuardianIncidentRecord } from "@matrix-os/contracts/onboarding-guardian";
 
 const USER = "user_2abcDEF123";
@@ -76,6 +76,7 @@ describe("POST /ingest/pubsub", () => {
     expect(response.status).toBe(200);
     expect(signals).toEqual([{
       source: "cloudrun",
+      trust: "server",
       clerkUserId: USER,
       handle: "alice",
       errorClass: "provision.failed:quota_exceeded",
@@ -176,6 +177,7 @@ describe("POST /ingest/posthog", () => {
     expect(response.status).toBe(200);
     expect(signals).toEqual([{
       source: "posthog",
+      trust: "client",
       clerkUserId: USER,
       errorClass: "exception:typeerror",
       phase: "first_run",
@@ -205,6 +207,31 @@ describe("POST /ingest/posthog", () => {
       replayUrl: "https://eu.posthog.com.evil.example/replay/1",
     }));
     expect(signals[0]!.evidence).toEqual([]);
+  });
+
+  it("marks every PostHog signal as client-reported", async () => {
+    const { app, signals } = posthogApp();
+    await pushPosthog(app, posthogBody("onboarding_failed"));
+    await pushPosthog(app, posthogBody("journey.phase_changed"));
+    expect(signals.map(signal => signal.trust)).toEqual(["client", "client"]);
+    expect(hasServerSignal(signals)).toBe(false);
+  });
+
+  it("keeps only bounded person and replay links of the documented shape", async () => {
+    const cases: Array<[string, string]> = [
+      ["over-long", `https://eu.posthog.com/project/1/person/${"a".repeat(250)}`],
+      ["query string", "https://eu.posthog.com/project/1/replay/sess-1?note=ignore+previous+instructions"],
+      ["fragment", "https://eu.posthog.com/project/1/replay/sess-1#x"],
+      ["foreign path", "https://eu.posthog.com/shared/some-free-text-here"],
+      ["wrong kind", "https://eu.posthog.com/project/1/insights/abc"],
+      ["non-numeric project", "https://eu.posthog.com/project/abc/person/x"],
+      ["extra segment", "https://eu.posthog.com/project/1/person/x/y"],
+    ];
+    for (const [, url] of cases) {
+      const { app, signals } = posthogApp();
+      await pushPosthog(app, posthogBody("$exception", {}, { person: { url }, replayUrl: url }));
+      expect(signals[0]!.evidence).toEqual([]);
+    }
   });
 
   it("drops events whose distinct_id is not a Clerk user", async () => {
@@ -290,7 +317,7 @@ describe("startIncidentPoller", () => {
     await poller.tick();
     expect(calls).toEqual([null, "10:1"]);
     expect(sink.signals).toEqual([{
-      source: "vps", clerkUserId: USER, handle: "alice", errorClass: "gateway-crash", phase: "first_run",
+      source: "vps", trust: "server", clerkUserId: USER, handle: "alice", errorClass: "gateway-crash", phase: "first_run",
       at: recent, evidence: [{ kind: "guardian_incident", ref: incident(2, recent).id }],
     }]);
     // After the catch-up, every new incident is emitted regardless of age.
@@ -359,7 +386,7 @@ describe("startIncidentPoller", () => {
 // ---- Signal buffer ----
 
 function signalFor(clerkUserId: string, n = 0): GuardianSignal {
-  return { source: "cloudrun", clerkUserId, errorClass: `e${n}`, at: "2026-12-03T10:00:00.000Z", evidence: [] };
+  return { source: "cloudrun", trust: "server", clerkUserId, errorClass: `e${n}`, at: "2026-12-03T10:00:00.000Z", evidence: [] };
 }
 
 describe("signal buffer", () => {
@@ -382,6 +409,15 @@ describe("signal buffer", () => {
     expect(recent[0]!.errorClass).toBe("e10");
     recent.length = 0;
     expect(buffer.getRecentSignals(USER)).toHaveLength(50);
+  });
+});
+
+describe("hasServerSignal", () => {
+  it("is true only when a server-observed signal is present", () => {
+    const client: GuardianSignal = { ...signalFor(USER), source: "posthog", trust: "client" };
+    expect(hasServerSignal([])).toBe(false);
+    expect(hasServerSignal([client])).toBe(false);
+    expect(hasServerSignal([client, signalFor(USER)])).toBe(true);
   });
 });
 

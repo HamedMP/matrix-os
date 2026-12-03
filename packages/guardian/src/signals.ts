@@ -1,8 +1,17 @@
 import { GuardianHandleSchema, GuardianJourneyPhaseSchema } from "@matrix-os/contracts/onboarding-guardian";
 
+/**
+ * Who vouches for a signal. `server`: observed by Matrix infrastructure (Cloud
+ * Run logs, platform incidents, stall detection). `client`: reported by a
+ * browser or app (PostHog), whose distinct_id anyone can forge for any user,
+ * so a client-only signal must never trigger a user message on its own.
+ */
+export type SignalTrust = "server" | "client";
+
 /** One observation about one user, from any input path. Carries no raw log or event text. */
 export interface GuardianSignal {
   source: "cloudrun" | "posthog" | "vps" | "stall";
+  trust: SignalTrust;
   clerkUserId: string;
   handle?: string;
   errorClass: string;
@@ -12,6 +21,11 @@ export interface GuardianSignal {
 }
 
 export type SignalSink = (signal: GuardianSignal) => void;
+
+/** True when at least one signal was observed server-side. */
+export function hasServerSignal(signals: readonly GuardianSignal[]): boolean {
+  return signals.some(signal => signal.trust === "server");
+}
 
 const ERROR_CLASS_MAX = 80;
 
