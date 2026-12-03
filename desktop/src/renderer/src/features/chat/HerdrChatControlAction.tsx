@@ -19,6 +19,7 @@ export interface HerdrControlContext {
   readOnly?: boolean;
   draftText?: string;
   terminalDiscovery?: TerminalDiscoveryPage;
+  continuePreviousTask?(): void;
 }
 
 export interface HerdrControlDraft {
@@ -60,7 +61,9 @@ export function HerdrChatControlAction({ control, children }: {
   const discovery = control?.terminalDiscovery;
   const discoveryAddress = !readOnly && !control?.requestedTarget
     ? requestedTerminalChoice(control?.draftText ?? "", discovery) : undefined;
-  const discoveryChoice = discovery?.choices.find(choice => choice.address === discoveryAddress);
+  const numberedChoice = discovery?.choices.find(choice => choice.address === discoveryAddress);
+  const recommendation = !readOnly && !control?.requestedTarget && !numberedChoice ? discovery?.recommendation : undefined;
+  const discoveryChoice = numberedChoice ?? recommendation;
   const discoveryId = discoveryChoice ? discovery?.id : undefined;
   const identity = useMemo(() => request && scope && !readOnly ? { request, scope, discoveryId } : null,
     [request, scope, readOnly, discoveryId]);
@@ -89,11 +92,14 @@ export function HerdrChatControlAction({ control, children }: {
   const choosing = Boolean(identity && (currentChoice || requestedTarget) && !target && !currentChoice?.dismissed);
   const dismiss = () => setChoice(identity && requestedTarget ? { identity, requestedTarget, target: null, dismissed: true } : null);
   return <>
-    {discovery && <TerminalDiscoveryResults page={discovery} canChoose={Boolean(identity)} />}
+    {discovery && (discovery.choices.length > 0 || !identity) && <TerminalDiscoveryResults page={discovery} canChoose={Boolean(identity)} />}
     {identity && choosing && <HerdrControlPicker key={JSON.stringify([identity.scope, discoveryId, requestedTarget])}
-      request={identity.request} requestedTarget={requestedTarget} computerName={control?.computerName} discoveryChoice={discoveryChoice}
-      onCancel={dismiss}
-      onSelect={(value, address) => setChoice({ identity, target: value, requestedTarget, address })} />}
+      request={identity.request} requestedTarget={requestedTarget} computerName={control?.computerName}
+      discoveryChoice={discoveryChoice} recommended={Boolean(recommendation)} onCancel={dismiss}
+      onSelect={(value, address) => {
+        if (recommendation) control?.continuePreviousTask?.();
+        setChoice({ identity, target: value, requestedTarget, address });
+      }} />}
     {target && <div className="flex items-center gap-2 px-2 pb-1 text-sm">
       <span role="status">Terminal control for this message · {target.label}{currentChoice?.address ? ` (${currentChoice.address})` : ""}</span>
       <Button type="button" variant="ghost" size="sm" onClick={dismiss}>Remove</Button>
@@ -101,6 +107,6 @@ export function HerdrChatControlAction({ control, children }: {
     {children(identity ? action : undefined, target ? {
       target, isCurrent: () => current.current === target,
       accepted: () => setChoice(selected => selected?.target === target ? null : selected),
-    } : undefined, choosing)}
+    } : undefined, choosing && !recommendation)}
   </>;
 }

@@ -25,7 +25,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); restoreLayout(); vi.unstubAllGlobals(); useConnection.setState(useConnection.getInitialState(), true); });
 
-function workspace(mode = "full_access", variant: "private" | "shared" | "busy" | "new" = "private", linked?: string, discovery = false) {
+function workspace(mode = "full_access", variant: "private" | "shared" | "busy" | "new" = "private", linked?: string, discovery: boolean | "recommend" = false) {
   const client = createCanonicalChatWorkspaceClient();
   const run = { ...snapshot.runs[0]!, executionRoot: root, permissionMode: mode };
   const chatRecord: CanonicalChatDetailResponse["record"] = {
@@ -38,7 +38,8 @@ function workspace(mode = "full_access", variant: "private" | "shared" | "busy" 
   };
   if (discovery) {
     const envelope = { chatId: chatRecord.chat.id, runId: run.id, occurredAt: run.updatedAt };
-    const progress = { type: "tool.progress" as const, label: "Use matrix-terminal.terminal_discover", toolCallId: "tool_discover" };
+    const progress = { type: "tool.progress" as const, label: discovery === "recommend"
+      ? "Use matrix-terminal.terminal_recommend" : "Use matrix-terminal.terminal_discover", toolCallId: "tool_discover" };
     detail.messages = [...detail.messages, {
       ...snapshot.messages[0]!, id: "msg_discovered_terminals", runId: run.id, turnId: run.turnId,
       seq: chatRecord.chat.messageCount + 1, role: "assistant", state: "committed",
@@ -48,7 +49,8 @@ function workspace(mode = "full_access", variant: "private" | "shared" | "busy" 
       { ...envelope, id: "activity_started", sequence: 1, type: "run.status", status: "running" },
       { ...envelope, ...progress, id: "activity_discovery", sequence: 2, status: "running" },
       { ...envelope, id: "activity_results", sequence: 3, type: "tool.output", toolCallId: progress.toolCallId,
-        truncated: false, text: wrapExternalContent(JSON.stringify({
+        truncated: false, text: wrapExternalContent(JSON.stringify(discovery === "recommend"
+          ? { recommendation: { address: "gateway/t7", title: "Build", revision } } : {
           machine: "gateway", name: "Main", status: "online", total: 2, nextOffset: null,
           terminals: [
             { address: "gateway/t9", title: "Tests", status: "idle" },
@@ -259,6 +261,26 @@ it("offers the latest discovery page in Chat and requires target confirmation af
   }), { chatScope: "project" }));
 });
 
+
+it("asks once about the agent's recommended terminal, then binds an editable follow-up on Send", async () => {
+  const { client } = workspace("full_access", "private", undefined, "recommend");
+  const approve = await screen.findByRole("button", { name: "Use Build (gateway/t7)" });
+  expect(screen.getByText(/Agent recommendation/)).toBeTruthy();
+  expect(screen.queryByText(/Reply with a number/)).toBeNull();
+  expect(client.admitTurn).not.toHaveBeenCalled();
+  fireEvent.click(approve);
+  expect(client.admitTurn).not.toHaveBeenCalled();
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "Reply to chat" }).textContent).toContain("Continue my previous request in this terminal."));
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", false);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(client.admitTurn).toHaveBeenCalledWith(snapshot.chat.id, expect.objectContaining({
+    permissionMode: "full_access", executionRoot: root, parts: [
+      { type: "text", text: "Continue my previous request in this terminal." },
+      expect.objectContaining({ type: "invocation_reference" }),
+      { type: "resource_reference", resource: { kind: "terminal_session", id: HERDR_TERMINAL_WORKSPACE_ID + ":" + tabId, label: "Build", revision } },
+    ],
+  }), { chatScope: "project" }));
+});
 
 it("keeps terminal discovery readable in a supervised Chat without resolving a control target", async () => {
   const { client, fetchFn } = workspace("supervised", "private", undefined, true);

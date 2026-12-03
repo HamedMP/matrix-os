@@ -7,6 +7,7 @@ import {
   HerdrControlPicker,
   requestedManagedTerminalAddress,
   requestedTerminalChoice,
+  TERMINAL_RECOMMENDATION_CONTINUATION,
   TerminalDiscoveryResults,
   type HerdrSessionsRequest,
   type TerminalDiscoveryPage,
@@ -34,7 +35,9 @@ export function ManagedTerminalChatInput({ managedTerminalScope, terminalDiscove
     && (!recovery || matchingScope(managedTerminalScope, recovery)) ? managedTerminalScope : undefined;
   const explicitTarget = requestedManagedTerminalAddress(props.composer.text);
   const discoveryAddress = scope && !explicitTarget ? requestedTerminalChoice(props.composer.text, discovery) : undefined;
-  const discoveryChoice = discovery?.choices.find(choice => choice.address === discoveryAddress && choice.address.startsWith("matrix:"));
+  const numberedChoice = discovery?.choices.find(choice => choice.address === discoveryAddress && choice.address.startsWith("matrix:"));
+  const recommendation = scope && !explicitTarget && !numberedChoice ? discovery?.recommendation : undefined;
+  const discoveryChoice = numberedChoice ?? recommendation;
   const requestedTarget = explicitTarget ?? discoveryChoice?.address;
   const discoveryId = discoveryChoice ? discovery?.id : undefined;
   const key = scope ? JSON.stringify([props.scope, gatewayUrl, scope, props.composer.permissionIdentity, requestedTarget, discoveryId]) : null;
@@ -42,6 +45,7 @@ export function ManagedTerminalChatInput({ managedTerminalScope, terminalDiscove
   const selected = choice?.key === key ? choice : null;
   if (choice && !selected) setChoice(null);
   const choosing = Boolean(key && (selected || requestedTarget || recovery) && !selected?.target && !selected?.dismissed);
+  const selectionPending = choosing && !recommendation;
   const needsSelection = Boolean(recovery && !selected?.target);
   const current = useRef<Choice | null>(null);
   useLayoutEffect(() => {
@@ -50,7 +54,7 @@ export function ManagedTerminalChatInput({ managedTerminalScope, terminalDiscove
   }, [selected]);
   const dismiss = () => setChoice(key && (requestedTarget || recovery) ? { key, dismissed: true } : null);
   const onSubmit: Props["onSubmit"] = (text, files, options) => {
-    if (choosing || needsSelection) return Promise.resolve(false);
+    if (selectionPending || needsSelection) return Promise.resolve(false);
     if (!selected?.target || options?.retrySubmission) return props.onSubmit(text, files, options);
     if (!scope || current.current !== selected || (props.isCurrentAuthority && !props.isCurrentAuthority())) {
       return Promise.resolve(false);
@@ -65,10 +69,13 @@ export function ManagedTerminalChatInput({ managedTerminalScope, terminalDiscove
   };
 
   return <>
-    {discovery && <TerminalDiscoveryResults page={discovery} canChoose={Boolean(scope)} />}
+    {discovery && (discovery.choices.length > 0 || !scope) && <TerminalDiscoveryResults page={discovery} canChoose={Boolean(scope)} />}
     {key && choosing && request && <HerdrControlPicker key={key} managedOnly request={request}
-      requestedTarget={requestedTarget} discoveryChoice={discoveryChoice} onCancel={dismiss}
-      onSelect={(target, address) => setChoice({ key, target, address })} />}
+      requestedTarget={requestedTarget} discoveryChoice={discoveryChoice} recommended={Boolean(recommendation)} onCancel={dismiss}
+      onSelect={(target, address) => {
+        if (recommendation && !props.composer.text.trim()) props.composer.setText(TERMINAL_RECOMMENDATION_CONTINUATION);
+        setChoice({ key, target, address });
+      }} />}
     {selected?.target && <div className="flex items-center gap-2 px-2 pb-1 text-sm">
       <span role="status">Terminal control for this message · {selected.target.label} ({selected.address})</span>
       <Button type="button" variant="ghost" size="sm" onClick={dismiss}>Remove</Button>
@@ -81,7 +88,7 @@ export function ManagedTerminalChatInput({ managedTerminalScope, terminalDiscove
       })}>Discard draft</Button>
     </div>}
     <ChatInput {...props} matrixGatewayUrl={gatewayUrl} onSubmit={onSubmit}
-      terminalControlPending={choosing || needsSelection}
+      terminalControlPending={selectionPending || needsSelection}
       canRestoreTerminalDraft={matchingScope(managedTerminalScope, props.composer.failedSend?.submission?.managedTerminalControl)}
       onChooseManagedTerminal={key ? () => setChoice({ key }) : undefined} />
   </>;
