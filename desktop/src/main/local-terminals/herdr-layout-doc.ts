@@ -11,11 +11,12 @@ import { LOCAL_TERMINAL_ID_PATTERN, LOCAL_TERMINAL_LIST_MAX } from "../../shared
 const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 const NameSchema = z.string().transform((name) => name.replace(UNSAFE, "").slice(0, HERDR_NAME_MAX));
 
-// Extra fields are Herdr's own and are ignored here.
+// Extra fields are Herdr's own and are ignored here, except in a node's size.
 const RawDocSchema = z.object({ spaces: z.array(z.unknown()).max(HERDR_SPACES_MAX) });
 const RawSpaceSchema = z.object({ id: z.string().regex(/^sp[0-9a-f]{32}$/), name: NameSchema, tabs: z.array(z.unknown()).max(HERDR_TABS_MAX) });
 const RawTabSchema = z.object({ id: z.string().regex(/^t[0-9a-f]{32}$/), name: z.unknown().optional(), root: z.unknown().optional() });
-const RawSizeSchema = z.object({ weight: HerdrWeightSchema }).optional();
+// Strict: another key beside the weight changes what Herdr draws, and a resize here writes only the weight.
+const RawSizeSchema = z.strictObject({ weight: HerdrWeightSchema }).optional();
 const RawNodeSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("block"), id: z.string().regex(/^p[0-9a-f]{32}$/), size: RawSizeSchema,

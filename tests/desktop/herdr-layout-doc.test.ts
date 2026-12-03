@@ -107,6 +107,8 @@ describe("a tab it cannot read", () => {
   const cases: Array<[string, Raw, string[]]> = [
     ["node type stack", tab(1, [block(1), { type: "stack", id: id("s", 1), children: [block(2)] }]), both],
     ["a pixel size", tab(1, [block(1), block(2, "t2", { size: { px: 100 } })]), both],
+    ["a pixel size beside a weight", tab(1, [block(1), block(2, "t2", { size: { weight: 1, px: 100 } })]), both],
+    ["a container with a pixel size beside a weight", tab(1, [block(1), { type: "column", id: id("s", 1), size: { weight: 1, px: 100 }, children: [block(2)] }]), both],
     ["a weight of 0", weight(0), both],
     ["a negative weight", weight(-1), both],
     ["a weight over 1,000,000", weight(1_000_001), both],
