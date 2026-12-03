@@ -213,6 +213,35 @@ it("identifies connection sources when a paired desktop and direct connection ha
     "machine:devstack-hel1/t1");
 });
 
+it("refreshes the current computer sessions after returning from a paired desktop", async () => {
+  const { desktopLinkWorkspaceId } = await import("@matrix-os/contracts/desktop-link");
+  const id = "d".repeat(64);
+  let inventoryReads = 0;
+  const request = vi.fn(async (url: string) => {
+    if (url === "/api/desktop-link/machines") return Response.json({
+      machineId: "aabbccdd-1111-4111-8111-112233445566",
+      machines: [{ deviceId: id, name: "Studio", revision: 1, state: "online", lastSeenAt: null }],
+    });
+    if (url.startsWith("/api/desktop-link/machines/")) {
+      return Response.json({ deviceId: id, workspaceId: desktopLinkWorkspaceId(id), sessions: [
+        { id: "t3", tabId, revision, title: "Desktop tests", status: "idle" },
+      ] });
+    }
+    inventoryReads += 1;
+    return Response.json({ available: true, status: "ready", sessions: [
+      { id: "t1", tabId, revision, title: inventoryReads === 1 ? "Old process" : "New process", status: "idle" },
+    ] });
+  });
+  render(<HerdrControlPicker request={request} onSelect={vi.fn()} onCancel={vi.fn()} />);
+  await screen.findByRole("button", { name: "Old process (t1)" });
+  fireEvent.click(await screen.findByRole("button", { name: "Studio" }));
+  await screen.findByRole("button", { name: "Desktop tests (t3)" });
+  fireEvent.click(screen.getByRole("button", { name: "This computer" }));
+  expect(screen.queryByRole("button", { name: "Old process (t1)" })).toBeNull();
+  await screen.findByRole("button", { name: "New process (t1)" });
+  expect(inventoryReads).toBe(2);
+});
+
 it.each(["browse", "address"] as const)("retries a failed paired computer inventory in %s mode", async mode => {
   const deviceId = "d".repeat(64);
   const workspaceId = desktopLinkWorkspaceId(deviceId);
