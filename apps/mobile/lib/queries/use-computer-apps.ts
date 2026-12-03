@@ -8,7 +8,7 @@ import { fetch as streamingFetch } from "expo/fetch";
 import type { MobileAppBridgeRequest } from "@/lib/app-capability-bridge";
 import type { AppOsLaunch } from "@/lib/app-os-host";
 import { openAppOsSocket } from "@/lib/app-os-socket";
-import { readAppInstallation, readNamedInstallation } from "@/lib/requests/app-installation";
+import { readAppInstallation } from "@/lib/requests/app-installation";
 
 import { getAppIdentity, getAppSlug } from "@/lib/apps";
 import {
@@ -112,11 +112,11 @@ export function useComputerAppSession(slug: string, runtimeSlugHint?: string) {
       const runtimeSlug = getAppSlug(matches[0]);
       if (installed.filter(app => getAppSlug(app) === runtimeSlug).length !== 1) throw new Error("App session unavailable. Try again.");
       const appIdentity = getAppIdentity(matches[0]);
-      const [session, named] = await Promise.all([
-        createAppSession(getToken, gatewayUrl, runtimeSlug), readNamedInstallation(getToken, gatewayUrl, appIdentity),
+      const [session, described] = await Promise.all([
+        createAppSession(getToken, gatewayUrl, runtimeSlug), readAppInstallation(getToken, gatewayUrl, appIdentity),
       ]);
       // Without an installation nothing is ever asked in the app's name.
-      return { ...session, installation: named?.installation, appIdentity, appName: named?.name ?? matches[0].name, runtimeSlug };
+      return { ...session, installation: described?.installation, appIdentity, appName: described?.name, runtimeSlug };
     },
   });
 
@@ -157,21 +157,22 @@ export function useComputerAppSession(slug: string, runtimeSlugHint?: string) {
 
   const { appName, installation } = session.data ?? {};
   const launchAgain = session.refetch;
+  const launched = Boolean(session.data);
   // Separate from the page's requests, so nothing a page sends can pick these paths.
-  const appOs = useMemo<AppOsLaunch | undefined>(() => gatewayUrl && appName ? {
+  const appOs = useMemo<AppOsLaunch | undefined>(() => gatewayUrl && launched ? {
     computer: gatewayUrl,
     name: appName,
     installation,
     async reloaded(app, signal) {
       const current = await readAppInstallation(getToken, gatewayUrl, app, signal);
-      if (current && current !== installation) await launchAgain();
+      if (current?.installation && current.installation !== installation) await launchAgain();
     },
     async request(path, init) {
       if (init.method !== "POST" || (path !== APP_OS_CALL_PATH && path !== APP_GRANTS_PATH)) throw new Error("App request unavailable");
       return fetchFromApp(buildGatewayRequestUrl(gatewayUrl, path), init);
     },
     openSocket: (app, loaded, signal) => openAppOsSocket(gatewayUrl, getToken, app, loaded, signal),
-  } : undefined, [appName, fetchFromApp, gatewayUrl, getToken, installation, launchAgain]);
+  } : undefined, [appName, fetchFromApp, gatewayUrl, getToken, installation, launchAgain, launched]);
 
   return {
     requestAppBridge,
