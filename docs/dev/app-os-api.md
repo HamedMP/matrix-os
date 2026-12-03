@@ -99,15 +99,21 @@ or send `{}`. A `null` frame in `send` stays `null` and is never valid.
 
 Events that arrive while a stream opens are held, in order, until the app has the
 stream, so handlers can use it. The client holds 256: one more fails the subscription
-with `unavailable`, or closes it with `overflow` if the app has the stream by then. A
-stream that ends before the app has it rejects instead, without `onClose`. Otherwise
-`onClose` runs once, also after the app's own `close()`.
+with `unavailable`, or closes it with `overflow` if the app has the stream by then.
+
+A stream can also end in that time. After a normal end, for example a program that
+exits at once, the subscription still resolves. Then the held events are delivered, and
+`onClose("ended")` comes last. `send` on that stream fails with `unavailable`. With any
+other close reason the subscription rejects instead, and neither handler runs.
+Otherwise `onClose` runs once, also after the app's own `close()`.
 
 `os.dynamic.call(name, input)` and `os.dynamic.subscribe(name, input, handlers)` are
 for operations that `describe()` names but the app's types do not know. Nothing about
 their results is typed, so check every result and event before use. Every host passes
-on a call it does not know. Only Native Mobile passes on a subscription it does not
-know; the other hosts reject it with `not_found` until Matrix is updated there.
+on a call it does not know. Web and Electron pass on a subscription they do not know
+when the gateway advertises it: its name was in the description the host read before it
+loaded the app, or in the last `describe()`. They reject any other name with
+`not_found`. Native Mobile passes on every name, and the gateway answers.
 
 ### `os.describe()`
 
@@ -168,8 +174,12 @@ the app decides.
 
 ### Terminal attach
 
-- `attached` carries `ownership`: `writer` or `observer`. `control` takes the input
-  from any other window, so attach only when the user opens or takes over a tab.
+- `control` takes the input from any other window, so attach only when the user opens
+  or takes over a tab.
+- `attached` carries `ownership`: `writer` or `observer`. In `control` mode it comes
+  twice: first `observer`, then the gateway's decision, usually `writer`. Show output
+  after the first one, but treat the attach as pending until the second one,
+  `lease-revoked` or a close. The gateway closes the stream if it cannot decide in 30 s.
 - A pending attach cannot be withdrawn. If the user leaves, a later approval still
   takes the input before the app can close the stream. So show that it is pending,
   and do not let the user close the pane, switch tabs or attach again until it settles.
@@ -185,7 +195,8 @@ the app decides.
 - `snapshot` is the whole screen: reset the emulator, then write `ansi`. Hosts join
   its chunks before `onEvent`.
 - `canonicalSize` and `canonical-size` are the grid programs draw for. Resize the
-  emulator to it. `resize` only asks, and is always soft. Columns are 20-500 and
+  emulator to it in output order: xterm.js parses writes later, so resize in the callback
+  of the write before. `resize` only asks, and is always soft. Columns are 20-500 and
   rows 5-200.
 - `exit` is followed by a close with `ended`.
 
