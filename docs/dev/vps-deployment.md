@@ -149,6 +149,8 @@ Ubuntu 26.04 confines `/usr/bin/bwrap` and removes capabilities from the program
 
 Programs that call `/usr/bin/bwrap` by absolute path stay restricted. Ubuntu 24.04 keeps its existing `bwrap` profile. Do not install host bundles older than this change on 26.04: they replace Ubuntu's profile.
 
+Older host bundles also install Ubuntu's PostgreSQL 18 client, which cannot restore backups into the PostgreSQL 16 server. Each release records the base images it supports (`supportedImages` in `release.json`; releases registered without it count as Ubuntu 24.04 only). The platform refuses to provision, recover, or build a golden snapshot on an image the resolved release does not list, before any server is created. On an already-prepared 26.04 host, host prerequisites reinstall the pinned PostgreSQL 16 client when `pg_dump` or `pg_restore` is not version 16, even if the readiness marker is present.
+
 ### Firewall
 
 Create in Hetzner Cloud Console > Firewalls > Create Firewall:

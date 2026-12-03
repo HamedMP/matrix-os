@@ -18,7 +18,7 @@ describe('host prerequisites on Ubuntu 24.04 and 26.04', () => {
   beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'matrix-ubuntu-2604-')); mkdirSync(join(root, 'etc')); });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  function run(name: string, version: string, path = process.env.PATH) {
+  function run(name: string, version: string, path = process.env.PATH, helpers: string[] = []) {
     writeFileSync(join(root, 'etc/os-release'), `ID=ubuntu\nVERSION_ID="${version}"\nVERSION_CODENAME=test\n`);
     const matrixDir = join(root, 'opt/matrix');
     mkdirSync(join(matrixDir, 'bin'), { recursive: true });
@@ -26,7 +26,7 @@ describe('host prerequisites on Ubuntu 24.04 and 26.04', () => {
     // Ownership needs real root; every other file operation runs for real.
     const script = ['set -euo pipefail', 'root="$1"', 'matrix_dir="$2"',
       'install() { local a=(); while [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done; command install "${a[@]}"; }',
-      shellFunction('host_os_version'), shellFunction(name), name].join('\n');
+      shellFunction('host_os_version'), ...helpers.map(shellFunction), shellFunction(name), name].join('\n');
     return spawnSync('bash', ['-c', script, 'bash', root, matrixDir], { encoding: 'utf8', env: { ...process.env, PATH: path } });
   }
 
@@ -62,12 +62,69 @@ describe('host prerequisites on Ubuntu 24.04 and 26.04', () => {
     expect(output.split('\n').find((line) => line.startsWith('fpr:'))).toContain('B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8');
   });
 
-  it.each([['16.16', 0], ['18.6', 1]])('checks the installed client: pg_dump %s', (version, status) => {
+  function postgresClients(dumpVersion: string, restoreVersion = dumpVersion): string {
     const bin = join(root, 'bin');
-    mkdirSync(bin);
-    writeFileSync(join(bin, 'pg_dump'), `#!/bin/sh\necho 'pg_dump (PostgreSQL) ${version} (Ubuntu)'\n`, { mode: 0o755 });
-    expect(run('verify_postgres_client', '26.04', `${bin}:${process.env.PATH}`).status).toBe(status);
-    expect(run('verify_postgres_client', '24.04', `${bin}:${process.env.PATH}`).status).toBe(0);
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'pg_dump'), `#!/bin/sh\necho 'pg_dump (PostgreSQL) ${dumpVersion} (Ubuntu)'\n`, { mode: 0o755 });
+    writeFileSync(join(bin, 'pg_restore'), `#!/bin/sh\necho 'pg_restore (PostgreSQL) ${restoreVersion} (Ubuntu)'\n`, { mode: 0o755 });
+    return `${bin}:${process.env.PATH}`;
+  }
+
+  it.each([['16.16', '16.16', 0], ['18.6', '18.6', 1], ['16.16', '18.6', 1]])(
+    'checks the installed clients: pg_dump %s, pg_restore %s',
+    (dumpVersion, restoreVersion, status) => {
+      const path = postgresClients(dumpVersion, restoreVersion);
+      const helpers = ['postgres_client_matches'];
+      expect(run('verify_postgres_client', '26.04', path, helpers).status).toBe(status);
+      expect(run('verify_postgres_client', '24.04', path, helpers).status).toBe(0);
+    },
+  );
+
+  // ENG-695: an older bundle installs Ubuntu's version 18 client on 26.04. The
+  // readiness marker must not hide that, or restores fail on every later boot.
+  it.each([
+    ['26.04', '16.16', '16.16', 0],
+    ['26.04', '18.6', '18.6', 1],
+    ['26.04', '16.16', '18.6', 1],
+    ['24.04', '18.6', '18.6', 0],
+  ])('on %s trusts the readiness marker with pg_dump %s and pg_restore %s only when it matches', (os, dumpVersion, restoreVersion, status) => {
+    const path = postgresClients(dumpVersion, restoreVersion);
+    writeFileSync(join(root, 'etc/os-release'), `ID=ubuntu\nVERSION_ID="${os}"\n`);
+    mkdirSync(join(root, 'opt/matrix'), { recursive: true });
+    writeFileSync(join(root, 'opt/matrix/HOST_PREREQUISITES_READY'), 'version=1\n');
+    const script = ['set -euo pipefail', 'root="$1"', 'matrix_dir="$root/opt/matrix"', 'marker="$matrix_dir/HOST_PREREQUISITES_READY"',
+      'HOST_PREREQUISITES_VERSION=1', 'prerequisites_present() { return 0; }', shellFunction('host_os_version'),
+      shellFunction('postgres_client_matches'), shellFunction('prerequisites_ready'), 'prerequisites_ready'].join('\n');
+    const result = spawnSync('bash', ['-c', script, 'bash', root], { encoding: 'utf8', env: { ...process.env, PATH: path } });
+    expect(result.status, result.stderr).toBe(status);
+  });
+
+  // pg_wrapper runs the newest installed client, so version 16 only takes
+  // effect once Ubuntu's newer client packages are gone. Server data is untouched.
+  it.each([['26.04', 'remove -y postgresql-client postgresql-client-18'], ['24.04', '']])(
+    'on %s removes only newer distribution client packages',
+    (os, expected) => {
+      const bin = join(root, 'bin');
+      mkdirSync(bin);
+      const calls = join(root, 'apt-calls');
+      const stub = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+      stub('dpkg-query', "printf '%s\\n' 'ii  postgresql-client' 'ii  postgresql-client-16' 'ii  postgresql-client-18' 'ii  postgresql-client-common' 'rc  postgresql-client-17'");
+      stub('apt-get', `echo "$*" >>'${calls}'`);
+      stub('timeout', 'while [[ "$1" == --* ]]; do shift; done; shift; exec "$@"');
+      const result = run('remove_newer_postgres_clients', os, `${bin}:${process.env.PATH}`);
+      expect(result.status, result.stderr).toBe(0);
+      expect(existsSync(calls) ? readFileSync(calls, 'utf8').trim() : '').toBe(expected);
+    },
+  );
+
+  it('removes newer clients after installing version 16 and before verifying it', () => {
+    const install = source.slice(source.indexOf('postgres_client="$(select_postgres_client)"'));
+    expect(install.indexOf('"$postgres_client"')).toBeGreaterThan(-1);
+    expect(install.indexOf('remove_newer_postgres_clients\n')).toBeGreaterThan(install.indexOf('"$postgres_client"'));
+    expect(install.indexOf('verify_postgres_client\n')).toBeGreaterThan(install.indexOf('remove_newer_postgres_clients\n'));
+    const certify = shellFunction('certify_prerequisites');
+    expect(certify.indexOf('verify_postgres_client || return 1')).toBeGreaterThan(-1);
+    expect(certify.indexOf('write_readiness_marker')).toBeGreaterThan(certify.indexOf('verify_postgres_client'));
   });
 
   it('does not let the golden builder preinstall the distribution Postgres client', () => {

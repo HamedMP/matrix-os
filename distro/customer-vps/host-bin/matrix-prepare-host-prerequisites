@@ -84,13 +84,17 @@ certify_prerequisites() {
     echo "matrix host prerequisite missing: python3-cryptography" >&2
     return 1
   }
+  verify_postgres_client || return 1
   write_readiness_marker
 }
 
+# The marker alone is not enough: an older bundle installs Ubuntu's version 18
+# client on 26.04, so a mismatched client reinstalls the pinned version 16.
 prerequisites_ready() {
   [ -f "$marker" ] && [ ! -L "$marker" ] \
     && [ "$(tr -d '\r\n' <"$marker")" = "version=$HOST_PREREQUISITES_VERSION" ] \
-    && prerequisites_present
+    && prerequisites_present \
+    && postgres_client_matches
 }
 
 # A loaded predecessor updater executes this newly installed helper before it
@@ -236,12 +240,38 @@ EOF
   echo postgresql-client-16
 }
 
-verify_postgres_client() {
+# Both backup and restore must use the version 16 client on 26.04.
+postgres_client_matches() {
   [ "$(host_os_version)" = 26.04 ] || return 0
-  case "$(pg_dump --version)" in
-    'pg_dump (PostgreSQL) 16.'*) ;;
-    *) echo "matrix host prerequisite mismatch: Postgres 16 client required" >&2; return 1 ;;
-  esac
+  local program
+  for program in pg_dump pg_restore; do
+    case "$("$program" --version 2>/dev/null)" in
+      "$program (PostgreSQL) 16."*) ;;
+      *) return 1 ;;
+    esac
+  done
+}
+
+verify_postgres_client() {
+  postgres_client_matches || {
+    echo "matrix host prerequisite mismatch: Postgres 16 client required" >&2
+    return 1
+  }
+}
+
+# pg_wrapper runs the newest installed client, so a version 18 client left by an
+# older bundle would still win over version 16. Removes client packages only.
+remove_newer_postgres_clients() {
+  [ "$(host_os_version)" = 26.04 ] || return 0
+  local status package newer=()
+  while read -r status package; do
+    [[ "$status" == ?i* ]] || continue
+    case "$package" in
+      postgresql-client|postgresql-client-1[7-9]|postgresql-client-[2-9][0-9]) newer+=("$package") ;;
+    esac
+  done < <(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'postgresql-client*' 2>/dev/null || true)
+  [ "${#newer[@]}" -eq 0 ] && return 0
+  timeout --kill-after=30 600 env DEBIAN_FRONTEND=noninteractive apt-get remove -y "${newer[@]}"
 }
 
 # Ubuntu 26.04 keeps its own restricted "bwrap" profile; Matrix uses a separate
@@ -308,6 +338,7 @@ timeout --kill-after=30 600 env DEBIAN_FRONTEND=noninteractive apt-get install -
   erlang-base erlang-crypto erlang-inets erlang-public-key erlang-ssl erlang-tools \
   file git "$postgres_client" procps python3-cryptography nginx openssl socat sudo unzip zsh
 
+remove_newer_postgres_clients
 verify_postgres_client
 
 configure_bwrap_apparmor
