@@ -11,6 +11,7 @@ export type SessionState =
 /** The emulator is the only place terminal output goes. It is untrusted text: never log, store or render it. */
 export interface Screen {
   write(data: string): void;
+  /** Applies after everything written before it. */
   resize(size: GridSize): void;
 }
 
@@ -32,6 +33,8 @@ export function createSession({ terminal, ref, screen, size, onState }: {
   /** The last size this attachment asked for. */
   let asked = "";
   let exitCode: number | null | undefined;
+  /** This attachment had its first `attached`. The gateway decides who has the input after it. */
+  let attached = false;
   let state: SessionState = { status: "connecting" };
 
   function change(next: SessionState): void {
@@ -41,13 +44,18 @@ export function createSession({ terminal, ref, screen, size, onState }: {
 
   function receive(frame: TerminalFrame): void {
     switch (frame.type) {
-      case "attached":
+      case "attached": {
+        const first = !attached;
+        attached = true;
         screen.resize(frame.canonicalSize);
+        // The first one only says that the app has no input yet. Leaving now could still take it.
+        if (first && frame.ownership === "observer") break;
         change({ status: "open", role: frame.ownership === "observer" ? "observer" : "writer" });
         // The pane may have changed since the attach was sent, for example during the approval prompt.
         asked = "";
         askForSize();
         break;
+      }
       case "snapshot":
         // A snapshot is the whole screen, also when resuming. The reset goes through the same queue as output.
         screen.resize(frame.canonicalSize);
@@ -112,6 +120,7 @@ export function createSession({ terminal, ref, screen, size, onState }: {
       let ended = false;
       release();
       exitCode = undefined;
+      attached = false;
       change({ status: "connecting" });
       try {
         const opened = await terminal.tab.attach(
