@@ -218,7 +218,10 @@ export default function AppLauncher({
     && (!q || entry.name.toLowerCase().includes(q) || (entry.type === "installed" && entry.app.slug.toLowerCase().includes(q))));
 
   const activeIndex = filtered.length === 0 ? 0 : Math.min(active, filtered.length - 1);
-  const contextApp = contextMenu?.entry.type === "installed" ? contextMenu.entry.app : null;
+  const contextEntry = contextMenu?.entry;
+  // Notes and Whiteboard are fixed launchpad entries backed by a catalog app.
+  const contextApp = contextEntry?.type === "installed" ? contextEntry.app
+    : contextEntry?.type === "fixed" ? apps.find((app) => contextEntry.app.path.startsWith(`apps/${app.slug}/`)) : null;
   const installAction = contextApp ? installFlow.actionFor({
     slug: contextApp.slug,
     name: contextApp.name,

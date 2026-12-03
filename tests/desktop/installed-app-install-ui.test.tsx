@@ -7,6 +7,7 @@ import { InstalledAppWindowMenu } from "../../desktop/src/renderer/src/features/
 import { InstallAppDialog } from "../../desktop/src/renderer/src/features/installed-apps/InstallAppDialog";
 import InstalledAppsSection from "../../desktop/src/renderer/src/features/settings/sections/InstalledAppsSection";
 import { SettingsSidebar } from "../../desktop/src/renderer/src/features/settings/SettingsView";
+import NotesWorkspace from "../../desktop/src/renderer/src/features/notes/NotesWorkspace";
 import AppLauncher from "../../desktop/src/renderer/src/features/embeds/AppLauncher";
 import { installRequestFor, installedAppsQueryKey } from "../../desktop/src/renderer/src/features/installed-apps/installed-apps";
 import { desktopQueryClient } from "../../desktop/src/renderer/src/lib/query-client";
@@ -47,7 +48,7 @@ beforeEach(() => {
     userId: null, organizationStatus: "none", organizationId: null,
   });
   clearDesktopApps();
-  seedDesktopApps([{ slug: "notes", name: "Notes", path: "apps/notes/index.html", appIdentity: "notes" }]);
+  seedDesktopApps(["Notes", "Whiteboard"].map((name) => ({ name, slug: name.toLowerCase(), path: `apps/${name.toLowerCase()}/index.html`, appIdentity: name.toLowerCase() })));
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
 });
 
@@ -113,6 +114,13 @@ describe("app window menu", () => {
     expect(screen.queryByRole("button", { name: "More actions for Notes" })).toBeNull();
   });
 
+  it("is in the Notes window", async () => {
+    const api = { post: vi.fn(async () => []), forRuntime: () => api };
+    useConnection.setState({ api: api as never });
+    render(<NotesWorkspace active />);
+    expect(within(await openMenu()).getByRole("menuitem", { name: "Install as App…" })).toBeTruthy();
+  });
+
   it("installs from the confirm sheet, then reports it with Show in Finder", async () => {
     handlers["installed-apps:install"] = () => {
       list = { available: true, platform: "mac", apps: [NOTES] };
@@ -152,12 +160,11 @@ describe("app window menu", () => {
 });
 
 describe("launcher context menu", () => {
-  it("offers Install as App… for a catalog app", async () => {
-    render(<AppLauncher />);
-    fireEvent.contextMenu(await screen.findByRole("button", { name: "Notes" }));
-    await waitFor(() => expect(screen.getByRole("menuitem", { name: "Install as App…" })).toBeTruthy());
-    fireEvent.click(screen.getByRole("menuitem", { name: "Install as App…" }));
-    expect(screen.getByRole("dialog", { name: "Install Notes?" })).toBeTruthy();
+  it.each([["Notes", "surface"], ["Notes", "launchpad"], ["Whiteboard", "launchpad"]] as const)("offers Install as App… for %s in the %s launcher", async (name, presentation) => {
+    render(<AppLauncher presentation={presentation} />);
+    fireEvent.contextMenu(await screen.findByRole("button", { name }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Install as App…" }));
+    expect(screen.getByRole("dialog", { name: `Install ${name}?` })).toBeTruthy();
   });
 
   it("has no install entry when installing is unavailable", async () => {
