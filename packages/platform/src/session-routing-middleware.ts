@@ -415,24 +415,54 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
 
   async function issueWebSocketTokenResponse(
     c: Context,
+    identity: AppDomainIdentity,
     target: { clerkUserId: string; handle: string; runtimeSlot?: string },
   ): Promise<Response> {
     applyNoStoreHeaders(c);
     if (!platformJwtSecret) {
       return c.json({ error: 'WebSocket auth unavailable' }, 503);
     }
+    const now = Math.floor(Date.now() / 1000);
+    const expiresInSec = renewedUserSessionLifetime(identity, wsTokenExpiresInSec, now);
+    if (expiresInSec <= 0) return c.json({ error: 'Unauthorized' }, 401);
     const issued = await issueSyncJwt({
       secret: platformJwtSecret,
       clerkUserId: target.clerkUserId,
       handle: target.handle,
       gatewayUrl: getGatewayUrlForHandle(target.handle),
       runtimeSlot: target.runtimeSlot,
-      expiresInSec: wsTokenExpiresInSec,
+      expiresInSec,
+      now,
     });
     return c.json({
       token: issued.token,
       expiresAt: issued.expiresAt,
     });
+  }
+
+  async function renewCodeSession(
+    headers: Headers,
+    identity: AppDomainIdentity & { userId: string },
+    target: { handle: string; runtimeSlot?: string },
+  ): Promise<void> {
+    if (!platformJwtSecret) return;
+    const now = Math.floor(Date.now() / 1000);
+    const expiresInSec = renewedUserSessionLifetime(identity, CODE_SESSION_EXPIRES_IN_SEC, now);
+    // Within the clock tolerance an ended sign-in still verifies, but it must not get a new token.
+    if (expiresInSec <= 0) return;
+    const issued = await issueSyncJwt({
+      secret: platformJwtSecret,
+      clerkUserId: identity.userId,
+      handle: target.handle,
+      gatewayUrl: 'https://code.matrix-os.com',
+      sessionProvenance: identity.sessionProvenance,
+      verifiedHumanBrowser: identity.source === 'auth' && identity.sessionProvenance === 'clerk-browser' && identity.verifiedHumanBrowserExpiresAt !== undefined
+        && identity.verifiedHumanBrowserExpiresAt > now ? true : undefined,
+      runtimeSlot: target.runtimeSlot,
+      expiresInSec,
+      now,
+    });
+    headers.append('set-cookie', buildCodeSessionCookie(issued.token));
   }
 
   return async (c, next) => {
@@ -830,7 +860,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         return c.html(getVpsBootPage({ status: machine.status }), 503);
       }
       if (explicitVmRoute.upstreamPath === '/api/auth/ws-token') {
-        return issueWebSocketTokenResponse(c, {
+        return issueWebSocketTokenResponse(c, identity, {
           clerkUserId: identity.userId,
           handle: machine.handle,
           runtimeSlot: machine.runtimeSlot,
@@ -927,7 +957,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
     }
 
     if (isAppDomain && path === '/api/auth/ws-token') {
-      return issueWebSocketTokenResponse(c, {
+      return issueWebSocketTokenResponse(c, identity, {
         clerkUserId: identity.userId,
         handle: identity.handle,
         runtimeSlot: identity.runtimeSlot ?? requestRuntimeSlot,
@@ -1119,22 +1149,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
           responseHeaders.append('set-cookie', buildShellRouteCookie(runningMachine.handle));
           responseHeaders.append('set-cookie', buildShellRuntimeSlotCookie(runningMachine.runtimeSlot));
         }
-        if (isCodeDomain && platformJwtSecret) {
-          const issuedAt = Math.floor(Date.now() / 1000);
-          const issued = await issueSyncJwt({
-            secret: platformJwtSecret,
-            clerkUserId: identity.userId,
-            handle: runningMachine.handle,
-            gatewayUrl: 'https://code.matrix-os.com',
-            sessionProvenance: identity.sessionProvenance,
-            verifiedHumanBrowser: identity.source === 'auth' && identity.sessionProvenance === 'clerk-browser' && identity.verifiedHumanBrowserExpiresAt !== undefined
-              && identity.verifiedHumanBrowserExpiresAt > issuedAt ? true : undefined,
-            runtimeSlot,
-            expiresInSec: renewedUserSessionLifetime(identity, CODE_SESSION_EXPIRES_IN_SEC, issuedAt),
-            now: issuedAt,
-          });
-          responseHeaders.append('set-cookie', buildCodeSessionCookie(issued.token));
-        }
+        if (isCodeDomain) await renewCodeSession(responseHeaders, identity, { handle: runningMachine.handle, runtimeSlot });
 
         if (isAppDomain) {
           return await buildAppDomainProxyResponse({
@@ -1355,21 +1370,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
           responseHeaders.append('set-cookie', buildShellRouteCookie(record.handle));
           responseHeaders.append('set-cookie', buildShellRuntimeSlotCookie('primary'));
         }
-        if (isCodeDomain && platformJwtSecret) {
-          const issuedAt = Math.floor(Date.now() / 1000);
-          const issued = await issueSyncJwt({
-            secret: platformJwtSecret,
-            clerkUserId: identity.userId,
-            handle: record.handle,
-            gatewayUrl: 'https://code.matrix-os.com',
-            sessionProvenance: identity.sessionProvenance,
-            verifiedHumanBrowser: identity.source === 'auth' && identity.sessionProvenance === 'clerk-browser' && identity.verifiedHumanBrowserExpiresAt !== undefined
-              && identity.verifiedHumanBrowserExpiresAt > issuedAt ? true : undefined,
-            expiresInSec: renewedUserSessionLifetime(identity, CODE_SESSION_EXPIRES_IN_SEC, issuedAt),
-            now: issuedAt,
-          });
-          responseHeaders.append('set-cookie', buildCodeSessionCookie(issued.token));
-        }
+        if (isCodeDomain) await renewCodeSession(responseHeaders, identity, { handle: record.handle });
 
         if (isAppDomain) {
           return await buildAppDomainProxyResponse({
