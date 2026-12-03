@@ -192,7 +192,8 @@ change signals. Clients refetch what changed.
 > Amended 2026-12-03: in a git project, a task created on the board, by an agent
 > or by the CLI gets its worktree and branch just before its chat's first
 > message runs, unless a start already chose where the chat runs. Chats started
-> directly in Chat keep running in the project folder.
+> directly in Chat keep running in the project folder. If the worktree cannot be
+> made, the message is refused with a retryable error and sending it again retries.
 
 **Start work** (`POST …/start` with `{kind: "chat" | "terminal", harness?,
 template?, worktree: "new" | "existing" | "none", message?}`):

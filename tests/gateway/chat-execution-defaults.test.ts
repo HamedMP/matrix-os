@@ -155,4 +155,25 @@ describe("chat default execution root", () => {
       await none.run.close();
     }
   });
+
+  // Fault detected: a task chat whose worktree could not be made ran its first message in the project folder for good.
+  it("refuses the first turn with a retryable error when its root cannot be prepared, and prepares it on the retry", async () => {
+    const { chat } = await createCanonicalChatService(repository).create(owner, { clientRequestId: "req_flaky", title: "BD-8", projectId: "proj_demo" });
+    let broken = true;
+    repository.setFirstTurnPreparer(async (chatOwner, chatId) => {
+      if (broken) throw new Error("fatal: invalid reference: /home/owner/private");
+      await writeChatExecutionDefault(repository.kysely, chatOwner, chatId, { projectId: "proj_demo", worktreeId: WORKTREE });
+    });
+    const { run, resolve } = orchestrator();
+    try {
+      await expect(turn(run, chat.id, "req_flaky_one")).rejects.toMatchObject({
+        status: 503, safeError: { code: "project_unavailable", retryable: true, safeMessage: expect.not.stringContaining("private") },
+      });
+      expect(resolve).not.toHaveBeenCalled();
+      expect((await repository.get(owner, chat.id))!.chat.messageCount).toBe(0);
+      broken = false;
+      await turn(run, chat.id, "req_flaky_one");
+      expect(resolve).toHaveBeenLastCalledWith(owner, { kind: "worktree", projectId: "proj_demo", worktreeId: WORKTREE });
+    } finally { await run.close(); }
+  });
 });

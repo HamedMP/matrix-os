@@ -413,10 +413,10 @@ export class ProjectTaskService {
     await this.requireRow(context, taskId);
     const link = await legacySessions({ ownerId: context.scope.ownerId, projectSlug: slug, sessionId });
     if (!link) throw new ProjectTaskError("task_session_not_found");
-    await sessions.link(context.scope, taskId, {
-      ref: link.ref, kind: "terminal", title: link.title, ...(link.harness ? { harness: link.harness } : {}),
-    }, caller.actor, "session_attached");
-    if (started) await sessions.advance(context.scope, taskId, ["backlog", "todo"], "in_progress");
+    const input = { ref: link.ref, kind: "terminal" as const, title: link.title, ...(link.harness ? { harness: link.harness } : {}) };
+    // The app stops its session when this request fails, so a failed status change must not leave the link saved.
+    if (started) await sessions.linkAndAdvance(context.scope, taskId, input, caller.actor, "session_attached", ["backlog", "todo"], "in_progress");
+    else await sessions.link(context.scope, taskId, input, caller.actor, "session_attached");
     const task = await this.task(context, await this.requireRow(context, taskId));
     await this.signal("task.updated", context, task);
     return task;
