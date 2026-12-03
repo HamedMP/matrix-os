@@ -71,8 +71,8 @@ interface Lane { target: { reply: number } | { stream: number }; items: Item[]; 
  * waits is dropped for one last `ended` script. Nothing else is queued until
  * the page confirms that one.
  */
-function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
-  inject(batch: object): void; onOverflow(stream: number): void; onStalled(): void; onResumed(): void;
+function createPageQueue({ inject, onOverflow, onStalled, onResumed, onPresent }: {
+  inject(batch: object): void; onOverflow(stream: number): void; onStalled(): void; onResumed(): void; onPresent(): void;
 }) {
   const lanes = new Map<string, Lane>();
   let queuedBytes = 0;
@@ -162,8 +162,12 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
     lanes.delete(key);
   }
 
+  /** The document has not yet answered for the last navigation report. */
+  const checking = () => presenceDue || presenceDeadline;
+
   return {
     drop,
+    checking,
     reply(id: number, body: unknown) { push({ reply: id }, { text: JSON.stringify(body), offset: 0 }); },
     event(stream: number, event: unknown) {
       if (stalled) return;
@@ -182,13 +186,14 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
       if (reason !== "ended" && reason !== "closed") drop(stream);
       push({ stream }, { close: reason });
     },
-    confirm(confirmed: unknown) {
+    confirm(confirmed: number) {
       if (!unconfirmed || confirmed !== unconfirmed) return;
       clearTimeout(check);
       unconfirmed = 0;
       presenceDeadline = false;
       if (stalled) { stalled = false; onResumed(); }
       flush();
+      if (!checking()) onPresent();
     },
     checkPresence() {
       if (stalled) return;
@@ -208,9 +213,14 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
  * Native side of `MatrixOS.os` for one document. A page that stalls loses its host, and gets
  * a new one once it runs again.
  */
-export function createAppOsPage(createHost: () => MobileAppOsHost, inject: (batch: object) => void) {
+export function createAppOsPage(createHost: (present: () => Promise<void>) => MobileAppOsHost, inject: (batch: object) => void) {
   const streams = new Map<number, { send(frame: unknown): void; close(): void } | null>();
-  let host: MobileAppOsHost | null = createHost();
+  /** Hosts that wait for the document to answer. A host that ends stops waiting itself. */
+  let waiting: Array<() => void> = [];
+  async function present(): Promise<void> {
+    while (queue.checking()) await new Promise<void>((resolve) => { waiting.push(resolve); });
+  }
+  let host: MobileAppOsHost | null = createHost(present);
   let active = true;
   let stalled = false;
   let stalls = 0;
@@ -221,12 +231,14 @@ export function createAppOsPage(createHost: () => MobileAppOsHost, inject: (batc
     streams.clear();
     host?.dispose();
     host = null;
+    waiting = [];
   }
   const queue = createPageQueue({
     inject: (batch) => { if (active) inject(batch); },
     onOverflow: (stream) => finish(stream, "overflow"),
     onStalled: () => { stalled = true; stalls++; endHost(); },
-    onResumed: () => { stalled = false; host = createHost(); },
+    onResumed: () => { stalled = false; host = createHost(present); },
+    onPresent: () => { for (const resolve of waiting.splice(0)) resolve(); },
   });
 
   function finish(stream: number, reason: string): void {

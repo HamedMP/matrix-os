@@ -18,7 +18,8 @@ export interface AppOsConnection {
   computer: string;
   /** Described by the gateway together with the launch's installation. Without it nothing is asked. */
   name: string | undefined;
-  request(path: typeof APP_OS_CALL_PATH | typeof APP_GRANTS_PATH, init: RequestInit): Promise<Response>;
+  /** `beforeSend` runs last before the request leaves the phone, and nothing is sent when it rejects. */
+  request(path: typeof APP_OS_CALL_PATH | typeof APP_GRANTS_PATH, init: RequestInit, beforeSend?: () => Promise<void>): Promise<Response>;
   openSocket(app: string, installation: string, signal: AbortSignal): Promise<WebSocket>;
 }
 /** The connection of one launch URL. */
@@ -65,10 +66,12 @@ function pageFailure({ error: { code, scope } }: AppOsFailure): AppOsFailure {
  * App OS API for one app document. `dispose` ends its calls, prompts, streams
  * and socket. `installation` was read before the document loaded and never
  * changes. A `conflict` means the app was replaced: it ends everything here for
- * good, and only a new document can use the API again.
+ * good, and only a new document can use the API again. `present` resolves once
+ * no check whether the document is still there is under way.
  */
-export function createMobileAppOsHost({ app, installation, launch, connection, approvals }: {
+export function createMobileAppOsHost({ app, installation, launch, connection, approvals, present }: {
   app: string; installation: string | undefined; launch: string; connection(): AppOsConnection | undefined; approvals: AppOsApprovals;
+  present(): Promise<void>;
 }): MobileAppOsHost {
   const lifetime = new AbortController();
   /** Aborted once the app was replaced. */
@@ -89,13 +92,13 @@ export function createMobileAppOsHost({ app, installation, launch, connection, a
     return current;
   }
 
-  async function post(target: AppOsConnection, path: typeof APP_OS_CALL_PATH | typeof APP_GRANTS_PATH, body: string, maxReply: number): Promise<AppOsCallReply> {
+  async function post(target: AppOsConnection, path: typeof APP_OS_CALL_PATH | typeof APP_GRANTS_PATH, body: string, maxReply: number, beforeSend?: () => Promise<void>): Promise<AppOsCallReply> {
     const timeout = createRequestTimeout(APP_OS_HOST_TIMEOUT_MS);
     const { signal, dispose } = combineAbortSignals(lifetime.signal, timeout.signal);
     try {
       const response = await untilAborted(target.request(path, {
         method: "POST", headers: { "Content-Type": "application/json" }, body, signal, redirect: "error",
-      }), signal);
+      }, beforeSend && (() => untilAborted(beforeSend(), signal))), signal);
       if (!response.ok) {
         await response.body?.cancel();
         return appOsFailure(response.status === 413 ? "too_large" : "unavailable");
@@ -124,13 +127,15 @@ export function createMobileAppOsHost({ app, installation, launch, connection, a
       launch, computer: target.computer, app, name: target.name, scope, installation, signal: asking.signal,
       async grant() {
         const body = JSON.stringify(AppOsGrantRequestSchema.parse({ app, scope, installation }));
-        const reply = await post(target, APP_GRANTS_PATH, body, MAX_GRANT_REPLY_BYTES);
+        const reply = await post(target, APP_GRANTS_PATH, body, MAX_GRANT_REPLY_BYTES, present);
         if (!reply.ok) throw new AppOsError(reply.error.code);
       },
     }).finally(asking.dispose);
     if (replaced.signal.aborted) return appOsFailure("conflict");
     if (lifetime.signal.aborted || outcome === "unavailable") return appOsFailure("unavailable");
     if (outcome === "denied") return appOsFailure("denied", scope);
+    // Another document's prompt can have brought this answer.
+    await untilAborted(present(), lifetime.signal);
     const second = await attempt();
     return second.ok ? second : pageFailure(second);
   }

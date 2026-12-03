@@ -1,5 +1,5 @@
 import { act, render, renderHook, screen } from "@testing-library/react-native";
-import { Alert } from "react-native";
+import { Alert, Platform } from "react-native";
 import { TextDecoder } from "node:util";
 import { fetch as expoFetch } from "expo/fetch";
 import { APP_GRANTS_PATH, APP_OS_CALL_PATH, APP_OS_SOCKET_PATH, AppOsCallRequestSchema, appOsFailure } from "@matrix-os/contracts/app-os";
@@ -105,6 +105,18 @@ describe("the App OS connection of an open app", () => {
     jest.spyOn(global, "fetch").mockResolvedValue(new Response("{}", { status: 401 }));
     await expect(session().appOs!.openSocket("notes", installation, new AbortController().signal)).rejects.toThrow("App connection unavailable");
   });
+
+  it("sends nothing before its last check passed, which comes after the credential", async () => {
+    platform.mockResolvedValue(new Response("{}") as never);
+    let pass!: () => void;
+    const check = jest.fn(() => new Promise<void>((resolve) => { pass = resolve; }));
+    const sent = session().appOs!.request(APP_GRANTS_PATH, { method: "POST", body: "{}", signal: new AbortController().signal }, check);
+    await settle();
+    expect([mockGetToken.mock.calls.length, check.mock.calls.length, platform.mock.calls.length]).toEqual([1, 1, 0]);
+    pass();
+    await sent;
+    expect(platform).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("the installation read when an app is opened", () => {
@@ -181,15 +193,16 @@ describe("an App OS request in the runtime frame", () => {
   async function ask() {
     const alert = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
     const request = jest.fn(async (_path: string, _init: RequestInit) => new Response(JSON.stringify(challenge)));
+    const send = async (path: string, init: RequestInit, beforeSend?: () => Promise<void>) => { await beforeSend?.(); return request(path, init); };
     const view = render(<AppRuntimeFrame url={url} title="Title from a link" app="notes" runtimeSlug="notes" requestAppBridge={jest.fn()}
-      appOs={{ computer: "computer", name: "Verified Notes", installation, reloaded: jest.fn(), request, openSocket: jest.fn() }} />);
+      appOs={{ computer: "computer", name: "Verified Notes", installation, reloaded: jest.fn(), request: send, openSocket: jest.fn() }} />);
     const webview = () => screen.getByTestId("webview").props;
     const launchId = /launch="([a-z0-9]+)"/.exec(webview().injectedJavaScriptBeforeContentLoaded)![1];
     const post = (message: object) => act(async () => { webview().onMessage({ nativeEvent: { url, data: JSON.stringify({ launchId, documentId: "doc", ...message }) } }); });
     await post({ type: "matrix:app-ready" });
     await post({ type: "matrix:app-request", id: 1, key: appOsKey(), kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } });
     await settle();
-    return { alert, request, view, webview, allow: async () => { alert.mock.calls[0][2]![1].onPress!(); await settle(); } };
+    return { alert, request, view, webview, post, allow: async () => { alert.mock.calls[0][2]![1].onPress!(); await settle(); } };
   }
 
   it("names the verified app, never the title of the link that opened it", async () => {
@@ -206,6 +219,19 @@ describe("an App OS request in the runtime frame", () => {
     if (change === "unmount") view.unmount(); else act(() => webview()[change]({ nativeEvent: { url } }));
     await allow();
     expect(request).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
+  it("holds an answer in the Android frame until the asking document confirmed that it is still there", async () => {
+    jest.replaceProperty(Platform, "OS", "android");
+    const { request, allow, view, webview, post } = await ask();
+    act(() => webview().onLoadStart({ nativeEvent: { url } }));
+    await allow();
+    expect(request).toHaveBeenCalledTimes(1);
+    const seq = Number(/"seq":(\d+)/.exec(mockInject.mock.calls.at(-1)![0])![1]);
+    await post({ type: "matrix:app-stream", key: appOsKey(), confirm: seq });
+    await settle();
+    expect(request.mock.calls.map(([path]) => path)).toEqual([APP_OS_CALL_PATH, APP_GRANTS_PATH]);
     view.unmount();
   });
 });

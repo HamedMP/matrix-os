@@ -50,7 +50,9 @@ function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: s
     (path === APP_GRANTS_PATH ? AppOsGrantRequestSchema : AppOsCallRequestSchema).parse(JSON.parse(init.body as string)), path,
   ));
   const connection = {
-    computer: "https://app.matrix-os.com/vm/fixture", name: name || undefined, request,
+    computer: "https://app.matrix-os.com/vm/fixture", name: name || undefined,
+    // As the real one: the last thing before a request leaves the phone.
+    request: async (path: string, init: RequestInit, beforeSend?: () => Promise<void>) => { await beforeSend?.(); return request(path, init); },
     openSocket: jest.fn(async (_app: string, _installation: string, _signal: AbortSignal) => {
       const socket = new FakeSocket();
       sockets.push(socket);
@@ -66,7 +68,7 @@ function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: s
     reply: (script) => { scripts.push(script); if (delivering) runInContext(script, context); else undelivered.push(script); },
     appOs: {
       randomValues,
-      createHost: () => createMobileAppOsHost({ app: "notes", installation: loaded ?? undefined, launch: "launch", connection: () => connection, approvals }),
+      createHost: (present) => createMobileAppOsHost({ app: "notes", installation: loaded ?? undefined, launch: "launch", connection: () => connection, approvals, present }),
     },
   });
   const posted: string[] = [];
@@ -262,6 +264,52 @@ describe("approval", () => {
     else app.broker.dispose();
     await settle();
     app.answers[0](true);
+    await settle();
+    expect(app.request).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds a grant while Android checks for the asking document, until that document answers", async () => {
+    const app = launch(untilGranted(), installation, "android");
+    const pending = app.run("MatrixOS.terminal.tabs.list()");
+    await settle();
+    app.stall();
+    for (let report = 0; report < 2; report++) app.broker.navigated(runtimeUrl);
+    app.answers[0](true);
+    await settle();
+    expect(app.calls(APP_GRANTS_PATH)).toEqual([]);
+    app.resume();
+    await expect(pending).resolves.toEqual(list);
+    expect(app.calls(APP_GRANTS_PATH)).toEqual([{ app: "notes", scope: "terminal.control", installation }]);
+  });
+
+  it("holds the retry when the check starts while the grant is stored", async () => {
+    const reply = untilGranted();
+    let stored!: () => void;
+    const storing = new Promise<void>((resolve) => { stored = resolve; });
+    const app = launch(async (body, path) => { if (path === APP_GRANTS_PATH) await storing; return reply(body, path); }, installation, "android");
+    const pending = app.run("MatrixOS.terminal.tabs.list()");
+    await settle();
+    app.answers[0](true);
+    await settle();
+    app.stall();
+    app.broker.navigated(runtimeUrl);
+    stored();
+    await settle();
+    expect(app.calls(APP_OS_CALL_PATH)).toHaveLength(1);
+    app.resume();
+    await expect(pending).resolves.toEqual(list);
+  });
+
+  it("drops a held grant, and the retry, when another document took the place of the asking one", async () => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+    const app = launch(untilGranted(), installation, "android");
+    void app.run("MatrixOS.terminal.tabs.list()");
+    await settle();
+    app.leave();
+    app.broker.navigated(runtimeUrl);
+    app.answers[0](true);
+    await settle();
+    jest.advanceTimersByTime(3_000);
     await settle();
     expect(app.request).toHaveBeenCalledTimes(1);
   });
