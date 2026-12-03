@@ -66,6 +66,28 @@ describe("assertSafeUserMessage", () => {
     expect(assertSafeUserMessage("This can take 1.5 minutes, e.g. while it boots.")).not.toBeNull();
   });
 
+  it("normalizes text first, so look-alike dots, invisible characters and IDN hosts cannot hide a domain", () => {
+    expect(assertSafeUserMessage("Visit evil\uFF0Ecom now.")).toBeNull();
+    expect(assertSafeUserMessage("Visit evil\u3002com now.")).toBeNull();
+    expect(assertSafeUserMessage("Visit evil\uFF61com now.")).toBeNull();
+    expect(assertSafeUserMessage("Visit evil\u2024com now.")).toBeNull();
+    expect(assertSafeUserMessage("Visit evil\u200B.com now.")).toBeNull();
+    expect(assertSafeUserMessage("Visit \u0435\u0432\u0438\u043B.\u0441\u043E\u043C now.")).toBeNull();
+    expect(assertSafeUserMessage("Visit пример.рф now.")).toBeNull();
+  });
+
+  it("rejects format and bidi control characters anywhere", () => {
+    expect(assertSafeUserMessage("Hello\u200Bthere")).toBeNull();
+    expect(assertSafeUserMessage("Hello \u202Eereht")).toBeNull();
+    expect(assertSafeUserMessage("Hello \u2066there\u2069")).toBeNull();
+    expect(assertSafeUserMessage("Hello\uFEFF there")).toBeNull();
+  });
+
+  it("returns the normalized text and still accepts ordinary non-English messages", () => {
+    expect(assertSafeUserMessage("Ｈｅｌｌｏ, your computer is starting.")).toBe("Hello, your computer is starting.");
+    expect(assertSafeUserMessage("Ваш компьютер запускается. Это займёт пару минут.")).not.toBeNull();
+  });
+
   it("forbids query strings and fragments on the allowed link", () => {
     expect(assertSafeUserMessage("Open https://app.matrix-os.com/runtime?next=https://evil.io")).toBeNull();
     expect(assertSafeUserMessage("Open https://app.matrix-os.com/runtime?x=1")).toBeNull();

@@ -35,10 +35,27 @@ const SECRETS = [
   /[A-Za-z0-9+\/_-]{32,}={0,2}/,
 ];
 
-/** The trimmed message when it is safe to show a user, otherwise null. */
+// Invisible format characters (zero-width, BOM, bidi embeddings/isolates)
+// can split or reorder a host so the patterns below no longer see it.
+const FORMAT_OR_BIDI = /[\p{Cf}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
+// Dot-like characters NFKC does not fold to "." (U+FF0E and U+2024 do fold).
+const NON_ASCII_DOT = /[\u00B7\u0701\u0702\u06D4\u2027\u2E3C\u3002\u30FB\uFE52\uFF61\uFF65]/u;
+const DOT_JOINED = /[\p{L}\p{N}]\.[\p{L}\p{N}]/u;
+const NON_ASCII = /[^\x00-\x7F]/;
+
+/** True when a whitespace-separated token is dot-joined and contains non-ASCII (an IDN-style host). */
+function hasNonAsciiDottedToken(text: string): boolean {
+  return text.split(/\s+/).some(token => NON_ASCII.test(token) && DOT_JOINED.test(token));
+}
+
+/**
+ * The NFKC-normalized, trimmed message when it is safe to show a user,
+ * otherwise null. Checks run on the normalized text, which is what to send.
+ */
 export function assertSafeUserMessage(text: string): string | null {
-  const trimmed = text.trim();
+  const trimmed = text.normalize("NFKC").trim();
   if (trimmed.length === 0 || trimmed.length > USER_MESSAGE_MAX_CHARS) return null;
+  if (FORMAT_OR_BIDI.test(trimmed) || NON_ASCII_DOT.test(trimmed) || hasNonAsciiDottedToken(trimmed)) return null;
   if (PROVIDER.test(trimmed) || EMAIL.test(trimmed) || MARKDOWN_LINK.test(trimmed) || HTML_TAG.test(trimmed)) return null;
   if (STACK_FRAME.test(trimmed) || ERROR_PREFIX.test(trimmed)) return null;
   if (SECRETS.some(pattern => pattern.test(trimmed))) return null;
