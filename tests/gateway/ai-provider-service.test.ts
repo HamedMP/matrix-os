@@ -243,17 +243,24 @@ describe("AiProviderService", () => {
     const bedrock = "bedrock/openai.gpt-oss-120b-1:0";
     const cloudflare = "@cf/openai/gpt-oss-120b";
     const sonnet = "claude-sonnet-5";
-    const discoverable = [bedrock, cloudflare, sonnet];
+    type ModelId = typeof bedrock | typeof cloudflare | typeof sonnet;
+    const discoverable: ModelId[] = [bedrock, cloudflare, sonnet];
 
-    it.each([
+    it.each<{
+      catalog: string;
+      developer?: NonNullable<AiProviderSnapshotV3["upstreamPreference"]>["selectedUpstream"];
+      ready: ModelId[];
+      bedrockReady: string[];
+      visible: ModelId[];
+    }>([
       { catalog: "customer Bedrock only", ready: [bedrock], bedrockReady: [bedrock], visible: [bedrock] },
       { catalog: "customer mixed", ready: [bedrock, cloudflare], bedrockReady: [bedrock], visible: discoverable },
       { catalog: "customer Cloudflare fallback", ready: [cloudflare], bedrockReady: [], visible: [cloudflare, sonnet] },
-      { catalog: "developer Bedrock only", developer: "aws_bedrock" as const,
+      { catalog: "developer Bedrock only", developer: "aws_bedrock",
         ready: [bedrock], bedrockReady: [bedrock], visible: discoverable },
-      { catalog: "developer Cloudflare", developer: "cloudflare" as const,
+      { catalog: "developer Cloudflare", developer: "cloudflare",
         ready: [cloudflare, sonnet], bedrockReady: [], visible: discoverable },
-      { catalog: "developer Bedrock Sonnet", developer: "aws_bedrock" as const,
+      { catalog: "developer Bedrock Sonnet", developer: "aws_bedrock",
         ready: [bedrock, sonnet], bedrockReady: [bedrock, `anthropic/${sonnet}`], visible: discoverable },
     ])("shows the $catalog models in Chat and Settings", async ({ developer, ready, bedrockReady, visible }) => {
       const checkedAt = NOW.toISOString();
