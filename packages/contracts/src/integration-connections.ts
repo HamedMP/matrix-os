@@ -10,13 +10,15 @@ export const MAX_AVAILABLE_INTEGRATIONS = 200;
 export const MAX_CONNECTED_INTEGRATIONS = 200;
 export const INTEGRATION_RECONNECT_REQUIRED = "reconnect_required";
 export const GMAIL_LOGO_URL = "https://www.gstatic.com/images/branding/product/2x/gmail_96dp.png";
-const PIPEDREAM_LOGO_SERVICES = new Set([
-  "google_calendar",
-  "google_drive",
-  "linear",
-  "slack",
-  "discord",
+// Older gateways can omit catalog artwork. Keep direct connections off the legacy logo host.
+const DIRECT_LOGOS: ReadonlyMap<string, string> = new Map([
+  ["gmail", GMAIL_LOGO_URL],
+  ["slack", "https://a.slack-edge.com/9cc0056/img/icons/favicon-32.png"],
+  ["linear", "https://linear.app/static/apple-touch-icon.png?v=2"],
+  ["github", "https://github.githubassets.com/favicons/favicon.png"],
+  ["discord", "https://discord.com/assets/favicon.ico"],
 ]);
+const PIPEDREAM_LOGO_SERVICES = new Set(["google_calendar", "google_drive"]);
 
 export interface AvailableIntegration {
   id: string;
@@ -34,6 +36,7 @@ export interface ConnectedIntegration {
   accountEmail: string | null;
   status: string;
   connectedAt: string;
+  refreshPending?: boolean;
   connectionMethod?: GmailConnectionMethod;
 }
 
@@ -66,10 +69,25 @@ export const LINEAR_AUTHORIZE_PATH = "/api/integrations/linear/oauth/authorize";
 export const LINEAR_CALLBACK_PATH = "/api/integrations/linear/oauth/callback";
 export const SLACK_CONNECT_AUTHORIZE_PATH = "/api/integrations/slack/oauth/authorize";
 export const SLACK_CONNECT_CALLBACK_PATH = "/api/integrations/slack/oauth/callback";
+export const DISCORD_CONNECT_AUTHORIZE_PATH = "/api/integrations/discord/oauth/authorize";
+export const DISCORD_CONNECT_CALLBACK_PATH = "/api/integrations/discord/oauth/callback";
 export const GITHUB_CONNECT_AUTHORIZE_PATH = "/api/integrations/github/oauth/authorize";
 export const GITHUB_CONNECT_CALLBACK_PATH = "/api/integrations/github/oauth/callback";
 export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets", "google_contacts", "google_slides"] as const;
 export type GoogleWorkspaceService = (typeof GOOGLE_WORKSPACE_SERVICES)[number];
+
+// Gateway persistence and platform cleanup must agree on these references.
+export const WORKSPACE_ACCOUNT_PREFIXES = {
+  "google-workspace": "matrix_google_workspace_",
+  linear: "matrix_linear_",
+  slack: "matrix_slack_",
+  github: "matrix_github_",
+  discord: "matrix_discord_",
+} as const;
+const workspacePrefixes = Object.values(WORKSPACE_ACCOUNT_PREFIXES);
+export function isWorkspaceAccountId(id: string): boolean {
+  return workspacePrefixes.some(prefix => id.startsWith(prefix));
+}
 
 export function isGoogleWorkspaceService(service: string): service is GoogleWorkspaceService {
   return GOOGLE_WORKSPACE_SERVICES.some(id => id === service);
@@ -81,6 +99,7 @@ const directAuthorizationPaths = {
   linear: LINEAR_AUTHORIZE_PATH,
   slack: SLACK_CONNECT_AUTHORIZE_PATH,
   github: GITHUB_CONNECT_AUTHORIZE_PATH,
+  discord: DISCORD_CONNECT_AUTHORIZE_PATH,
 } as const;
 
 export function matrixOAuthAuthorizePath(service: string): string | null {
@@ -118,6 +137,14 @@ export function isValidServiceId(value: unknown): value is string {
 
 export function isValidConnectionId(value: unknown): value is string {
   return typeof value === "string" && CONNECTION_ID_RE.test(value);
+}
+
+export function isExpiredDiscordConnection(account: { service: string; status: string }): boolean {
+  return account.service === "discord" && account.status === "expired";
+}
+
+export function canRetryDiscordRefresh(account: { id: string; service: string; status: string; refresh_pending?: unknown }): boolean {
+  return isExpiredDiscordConnection(account) && account.refresh_pending === true && isValidConnectionId(account.id);
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -169,7 +196,7 @@ export function parseAvailableIntegrations(value: unknown): AvailableIntegration
     const description = asTrimmedString(record.description, 180);
     const logoUrl = asHttpsUrl(record.logoUrl)
       ?? asHttpsUrl(record.logo_url)
-      ?? (id === "gmail" ? GMAIL_LOGO_URL : undefined)
+      ?? DIRECT_LOGOS.get(id)
       ?? (PIPEDREAM_LOGO_SERVICES.has(id) ? `https://pipedream.com/s.v0/${id}/logo/48` : undefined);
     out.push({
       id,
@@ -199,7 +226,9 @@ export function parseConnectedIntegrations(value: unknown): ConnectedIntegration
     const connectedAt = asTrimmedString(record.connected_at, 64) ?? "";
     const connectionMethod = parseIntegrationConnectionMethod(service, record.connection_method);
     out.push({ id, service, accountLabel, accountEmail, status, connectedAt,
-      ...(connectionMethod ? { connectionMethod } : {}) });
+      ...(connectionMethod ? { connectionMethod } : {}),
+      ...(canRetryDiscordRefresh({ id, service, status, refresh_pending: record.refresh_pending }) ? { refreshPending: true } : {}),
+    });
   }
   return out;
 }

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod/v4";
+import { DISCORD_ORIGIN } from "../discord-connect-apps/http.js";
 import type { IntegrationBroadcast } from "../routes.js";
 import { WORKSPACE_OAUTH_FAMILIES } from "./types.js";
 import { WorkspaceState, type GoogleWorkspaceRuntime } from "./runtime.js";
@@ -46,7 +47,8 @@ export function createGoogleWorkspaceOAuthRoutes(options: {
       const state = WorkspaceState.safeParse(query.get("state"));
       const authCode = code.safeParse(query.get("code"));
       const denied = providerError.safeParse(query.get("error"));
-      if (!state.success || query.has("code") === query.has("error") || authCode.success === denied.success
+      if ((family === "discord" && (query.get("iss") !== DISCORD_ORIGIN || query.getAll("iss").length !== 1))
+        || !state.success || query.has("code") === query.has("error") || authCode.success === denied.success
         || ["code", "state", "error"].some(key => query.getAll(key).length > 1)) {
         return c.json({ error: "Connection unavailable" }, 400);
       }
