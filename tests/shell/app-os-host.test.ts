@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   APP_OS_ERROR_MESSAGES, APP_OS_HOST_TIMEOUT_MS, APP_OS_STREAMS_PER_DOCUMENT, AppOsError, MAX_APP_OS_CALL_INPUT_BYTES, MAX_APP_OS_CALL_REPLY_BYTES,
-  MAX_APP_OS_SEND_BYTES, appOsFailure, type AppOsChunk, type AppOsDescription,
+  MAX_APP_OS_SEND_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure, type AppOsChunk, type AppOsDescription,
 } from "@matrix-os/contracts/app-os";
 import { createApprovalQueue, type AppPermissionAsk } from "../../packages/ui/src/app-os/approval-queue";
 import { createAppGrantsClient } from "../../packages/ui/src/app-os/client";
 import { isAllowedBridgeFetchUrl } from "../../shell/src/components/app-viewer-bridge-policy";
 import { prepareBridgeFetchRequest } from "../../shell/src/components/app-viewer-bridge-request";
 import { createAppOsHost, readAppOsBinding } from "../../packages/ui/src/app-os/host";
+import { createAppOsSocket, createUnreadOutput, type AppOsWebSocket } from "../../packages/ui/src/app-os/socket";
 import { shellAppOsTransport } from "../../shell/src/lib/app-os-approvals";
 import { APP_OS_HOST_ONLY_PATHS, pathSpellings } from "../helpers/app-os-host-only-paths";
 import { createFakeAppOsGateway } from "../helpers/fake-app-os-gateway";
@@ -379,6 +380,33 @@ describe("streams", () => {
     expect(quiet.closed).toEqual([]);
   });
 
+  it("goes on counting what closed streams left on the connection, for the whole document", async () => {
+    gateway.held.add("terminal.control");
+    const app = host();
+    const typing = recorder();
+    const typed = await app.open("terminal.tab.attach", attach, typing);
+    const [socket] = gateway.sockets;
+    socket!.stalled = true;
+    const flood = async () => {
+      const tab = recorder();
+      const stream = await app.open("terminal.tab.attach", attach, tab);
+      for (let sent = 0; sent < 17 && tab.closed.length === 0; sent++) stream.send({ type: "input", data: "x".repeat(60_000) });
+      stream.close();
+      return tab.closed[0]!;
+    };
+    const limit = APP_OS_STREAMS_PER_DOCUMENT * MAX_APP_OS_STREAM_BUFFER_BYTES;
+    const closed: string[] = [];
+    while (closed.length < 20 && closed.at(-1) !== "overflow") closed.push(await flood());
+    expect(closed).toEqual([...Array<string>(8).fill("closed"), "overflow"]);
+    expect(socket!.bufferedAmount).toBeLessThanOrEqual(limit + 1024);
+    // Nothing large starts until the connection took some, and a stream that still fits goes on.
+    expect(await code(app.open("terminal.tab.attach", { ...attach, padding: "x".repeat(60_000) }, recorder()))).toBe("busy");
+    typed.send({ type: "input", data: "a" });
+    expect(typing.closed).toEqual([]);
+    socket!.drain();
+    expect(await flood()).toBe("closed");
+  });
+
   it.each<[string, (id: string) => unknown]>([
     ["an event the operation does not allow", (id) => ({ type: "event", id, event: { type: "output", seq: -1, data: 4 } })],
     ["an unknown frame type", (id) => ({ type: "boom", id })],
@@ -440,6 +468,42 @@ describe("streams", () => {
     expect(gateway.sockets[1]!.url.searchParams.has("token")).toBe(false);
   });
 
+  it("bounds the connection setup, and gives the open its own time from when it is sent", async () => {
+    vi.useFakeTimers();
+    const tokens: ((token: string) => void)[] = [];
+    const app = host("doc", () => new Promise((resolve) => { tokens.push(resolve); }));
+    let outcome = "waiting";
+    const wait = (work: Promise<unknown>) => { outcome = "waiting"; void code(work).then((value) => { outcome = value; }); };
+    wait(app.open("terminal.events", {}, recorder()));
+    await vi.advanceTimersByTimeAsync(APP_OS_HOST_TIMEOUT_MS);
+    expect(outcome).toBe("unavailable");
+    // The connection that took too long is given up, not joined.
+    gateway.answerOpen = false;
+    wait(app.open("terminal.events", {}, recorder()));
+    expect(tokens).toHaveLength(2);
+    tokens[0]!("late");
+    await vi.advanceTimersByTimeAsync(APP_OS_HOST_TIMEOUT_MS - 1_000);
+    expect(gateway.sockets).toHaveLength(0);
+    tokens[1]!("in time");
+    await vi.advanceTimersByTimeAsync(APP_OS_HOST_TIMEOUT_MS - 1);
+    expect(outcome).toBe("waiting");
+    expect(gateway.sockets[0]!.frames[0]).toMatchObject({ type: "open" });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome).toBe("unavailable");
+    expect(gateway.sockets[0]!.frames.at(-1)).toMatchObject({ type: "close" });
+    expect(gateway.sockets).toHaveLength(1);
+    // A host that cannot stop connecting hands over its socket late.
+    let connected!: (socket: AppOsWebSocket) => void;
+    const stuck = createAppOsSocket({ advertises: () => false, openSocket: () => new Promise((resolve) => { connected = resolve; }) });
+    wait(stuck.open("terminal.events", {}, recorder()));
+    await vi.advanceTimersByTimeAsync(APP_OS_HOST_TIMEOUT_MS);
+    expect(outcome).toBe("unavailable");
+    const late = new gateway.WebSocket(gateway.sockets[0]!.url);
+    connected(late as never);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(late.readyState).toBe(3);
+  });
+
   it("pings well inside the gateway's 90 s idle limit", async () => {
     vi.useFakeTimers();
     await host().open("terminal.events", {}, recorder());
@@ -492,6 +556,19 @@ describe("streams", () => {
     await flush();
     expect(gateway.sockets).toHaveLength(0);
   });
+});
+
+it("gives back what the page confirmed, oldest first, with one snapshot besides", () => {
+  const limit = MAX_APP_OS_STREAM_BUFFER_BYTES;
+  const unread = createUnreadOutput();
+  expect([limit - 10, limit + 1, 10].map(unread.add)).toEqual([true, true, true]);
+  expect([1, limit + 1].map(unread.add)).toEqual([false, false]);
+  unread.confirm();
+  expect([limit + 1, limit - 9, limit - 10].map(unread.add)).toEqual([false, false, true]);
+  unread.confirm();
+  expect([1, limit + 1, limit + 1].map(unread.add)).toEqual([false, true, false]);
+  for (let count = 0; count < 5; count++) unread.confirm();
+  expect([limit + 1, limit, 1].map(unread.add)).toEqual([true, true, false]);
 });
 
 // App code reaches the gateway only through MatrixOS.os, where the host names the app and asks the owner.

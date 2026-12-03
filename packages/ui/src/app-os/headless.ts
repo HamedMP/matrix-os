@@ -5,4 +5,4 @@ export {
 export { createAppGrantsClient, type AppGrantsClient, type AppGrantsTransport } from "./client.js";
 export { appPermissionCopy, type AppPermissionCopy } from "./copy.js";
 export { appFacingAppOsError, appFacingAppOsReply, createAppOsHost, readAppOsBinding, type AppOsBinding, type AppOsHost, type AppOsHostOptions } from "./host.js";
-export { AppOsOpenError, type AppOsWebSocket } from "./socket.js";
+export { AppOsOpenError, createUnreadOutput, type AppOsWebSocket } from "./socket.js";

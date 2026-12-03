@@ -49,15 +49,57 @@ function encodeFrame(frame: AppOsClientFrame): string {
   return JSON.stringify(parsed.data);
 }
 
+/** What one document may have waiting on its connection, also from streams that closed since: a full buffer for each stream. */
+const MAX_SOCKET_WAITING_BYTES = APP_OS_STREAMS_PER_DOCUMENT * MAX_APP_OS_STREAM_BUFFER_BYTES;
 /** Sent frames closer together than this are counted as one. */
 const SEND_GROUP_BYTES = 16 * 1024;
+
+interface Waiting { bytes: number; next: Waiting | null }
+
+/**
+ * What one stream's page got and did not confirm, oldest first, so a page that
+ * stopped reading loses that stream instead of filling the host. One event larger
+ * than the limit, a snapshot, may wait besides. Each step takes the same time
+ * however much waits.
+ */
+export function createUnreadOutput() {
+  let first: Waiting | null = null;
+  let last: Waiting | null = null;
+  let bytesWaiting = 0;
+  let snapshotWaiting = false;
+  const isSnapshot = (bytes: number) => bytes > MAX_APP_OS_STREAM_BUFFER_BYTES;
+  return {
+    /** False when it does not fit. The stream then has to end. */
+    add(bytes: number): boolean {
+      if (isSnapshot(bytes)) {
+        if (snapshotWaiting) return false;
+        snapshotWaiting = true;
+      } else {
+        if (bytesWaiting + bytes > MAX_APP_OS_STREAM_BUFFER_BYTES) return false;
+        bytesWaiting += bytes;
+      }
+      const entry: Waiting = { bytes, next: null };
+      if (last) last.next = entry; else first = entry;
+      last = entry;
+      return true;
+    },
+    /** The page read the oldest one. */
+    confirm(): void {
+      if (!first) return;
+      if (isSnapshot(first.bytes)) snapshotWaiting = false; else bytesWaiting -= first.bytes;
+      first = first.next;
+      if (!first) last = null;
+    },
+  };
+}
 
 interface Stream {
   id: string;
   handlers: Handlers;
   event: z.ZodType;
   assembler: ReturnType<typeof createAppOsChunkAssembler>;
-  timer: ReturnType<typeof setTimeout>;
+  /** Runs from when the open was sent until its answer. */
+  timer?: ReturnType<typeof setTimeout>;
   /** Its sent frames the connection may not have taken yet, each with where it ends in `sentBytes`. */
   unsent: { end: number; bytes: number }[];
   /** Present until the gateway answers the open. */
@@ -173,7 +215,7 @@ export function createAppOsSocket({ openSocket, advertises }: {
         const data = { type: "data" as const, id: stream.id, frame: boundedAppOsInput(frame, MAX_APP_OS_SEND_BYTES) };
         const text = encodeFrame(data);
         const bytes = appOsUtf8Bytes(text);
-        if (waitingBytes(socket, stream) + bytes > MAX_APP_OS_STREAM_BUFFER_BYTES) {
+        if (waitingBytes(socket, stream) + bytes > MAX_APP_OS_STREAM_BUFFER_BYTES || socket.bufferedAmount + bytes > MAX_SOCKET_WAITING_BYTES) {
           tellClosed(socket, stream.id);
           finish(stream, "overflow");
           return;
@@ -191,48 +233,51 @@ export function createAppOsSocket({ openSocket, advertises }: {
     };
   }
 
-  async function connect(): Promise<AppOsWebSocket> {
-    const socket = await openSocket(disposal.signal);
-    if (disposal.signal.aborted) {
-      socket.close();
-      throw new AppOsError("unavailable");
-    }
+  /** Has one deadline until the gateway says it is ready, whatever takes the time. */
+  function connect(): Promise<AppOsWebSocket> {
     return new Promise((resolve, reject) => {
+      const setup = new AbortController();
+      let socket: AppOsWebSocket | null = null;
       let ended = false;
       let answered = true;
-      const readyTimer = setTimeout(end, APP_OS_HOST_TIMEOUT_MS);
+      const setupTimer = setTimeout(end, APP_OS_HOST_TIMEOUT_MS);
       const pingTimer = setInterval(() => {
-        if (live !== socket) return;
+        if (!socket || live !== socket) return;
         if (!answered || socket.readyState !== SOCKET_OPEN) { end(); return; }
         answered = false;
         transmit(socket, { type: "ping" });
       }, APP_OS_PING_MS);
-      function end(): void {
+      function end(error = new AppOsError("unavailable")): void {
         if (ended) return;
         ended = true;
-        clearTimeout(readyTimer);
+        setup.abort();
+        clearTimeout(setupTimer);
         clearInterval(pingTimer);
         connection = null;
         live = null;
         disconnect = null;
-        socket.close();
-        reject(new AppOsError("unavailable"));
-        for (const stream of [...streams.values()]) finish(stream, disposal.signal.aborted ? "closed" : "unavailable");
+        socket?.close();
+        reject(error);
+        for (const stream of [...streams.values()]) finish(stream, disposal.signal.aborted ? "closed" : "unavailable", error);
       }
       disconnect = end;
-      socket.onclose = end;
-      socket.onerror = end;
-      socket.onmessage = (message: MessageEvent) => {
-        if (ended) return;
-        answered = true;
-        const type = receive(socket, message.data);
-        if (type === null) end();
-        else if (type === "ready" && live === null) {
-          live = socket;
-          clearTimeout(readyTimer);
-          resolve(socket);
-        }
-      };
+      openSocket(setup.signal).then((opened) => {
+        if (ended) { opened.close(); return; }
+        socket = opened;
+        opened.onclose = () => end();
+        opened.onerror = () => end();
+        opened.onmessage = (message: MessageEvent) => {
+          if (ended) return;
+          answered = true;
+          const type = receive(opened, message.data);
+          if (type === null) end();
+          else if (type === "ready" && live === null) {
+            live = opened;
+            clearTimeout(setupTimer);
+            resolve(opened);
+          }
+        };
+      }).catch((error: unknown) => end(error instanceof AppOsError ? error : undefined));
     });
   }
 
@@ -248,18 +293,19 @@ export function createAppOsSocket({ openSocket, advertises }: {
       return new Promise((resolve, reject) => {
         const stream: Stream = {
           id, handlers, event, assembler: createAppOsChunkAssembler(id), unsent: [], opening: { resolve, reject },
-          timer: setTimeout(() => {
-            if (live) tellClosed(live, id);
-            finish(stream, "unavailable");
-          }, APP_OS_HOST_TIMEOUT_MS),
         };
         streams.set(id, stream);
-        const attempt = connection ??= connect();
-        attempt.then((socket) => {
-          if (streams.has(id)) transmit(socket, { type: "open", id, operation, input: payload });
+        (connection ??= connect()).then((socket) => {
+          if (!streams.has(id)) return;
+          const frame: AppOsClientFrame = { type: "open", id, operation, input: payload };
+          const text = encodeFrame(frame);
+          if (socket.bufferedAmount + appOsUtf8Bytes(text) > MAX_SOCKET_WAITING_BYTES) throw new AppOsError("busy");
+          transmit(socket, frame, text);
+          stream.timer = setTimeout(() => {
+            tellClosed(socket, id);
+            finish(stream, "unavailable");
+          }, APP_OS_HOST_TIMEOUT_MS);
         }).catch((error: unknown) => {
-          // The next subscription connects again.
-          if (connection === attempt && live === null) connection = null;
           finish(stream, "unavailable", error instanceof AppOsError ? error : new AppOsError("unavailable"));
         });
       });
