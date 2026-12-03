@@ -420,6 +420,8 @@ export class EmbedManager {
   private finishReplacement(record: EmbedRecord, state: "loading" | "ready" | "failed"): void {
     const { replacement, app, view: previous } = record;
     if (!replacement || !app) return;
+    // The app was replaced once more meanwhile. The old view waits for the one of that installation.
+    if (!this.isInstalled(record.id, replacement.binding?.installation)) { this.dropReplacement(record); return; }
     clearTimeout(replacement.timer);
     const { view, url, binding } = replacement;
     Object.assign(record, { replacement: null, view, url, app: { ...app, binding }, loadFailed: false, retainedSnapshotDataUrl: null });
