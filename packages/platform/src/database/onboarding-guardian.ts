@@ -12,7 +12,7 @@ export const GUARDIAN_DAILY_MESSAGE_LIMIT = 3;
 export const GUARDIAN_MESSAGE_MAX_CHARS = 600;
 const MAX_INCIDENT_PAGE = 200;
 const MAX_USER_PAGE = 500;
-const SEQ_CURSOR = /^\d{1,19}$/;
+const INCIDENT_CURSOR = /^(\d{1,20}):(\d{1,19})$/;
 
 export type GuardianSurface = 'pre_vps' | 'vps';
 export type GuardianMilestone = 'first_chat_ok';
@@ -132,17 +132,22 @@ export async function recordGuardianMilestone(
     .execute();
 }
 
-export async function setGuardianMuted(db: PlatformDB, clerkUserId: string, muted: boolean): Promise<void> {
+/** Returns false when the user has no guardian state. */
+export async function setGuardianMuted(db: PlatformDB, clerkUserId: string, muted: boolean): Promise<boolean> {
   await db.ready;
-  await db.executor.updateTable('onboarding_guardian_state').set({ muted })
-    .where('clerk_user_id', '=', clerkUserId).execute();
+  const row = await db.executor.updateTable('onboarding_guardian_state').set({ muted })
+    .where('clerk_user_id', '=', clerkUserId).returning('clerk_user_id').executeTakeFirst();
+  return row !== undefined;
 }
 
 /**
  * Reserves one user message. The message insert enforces one message per
  * incident (unique incident_id); the guarded UPDATE enforces mute, the window
  * and 3 per UTC day in its WHERE clause, so concurrent reserves serialize on
- * the state row and re-check the limit. A refused reserve removes its message
+ * the state row and re-check the limit. The count resets only when the stored
+ * day is strictly earlier; a late reserve stamped with an earlier day counts
+ * against the stored day, so out-of-order reserves near midnight cannot exceed
+ * the limit. A refused reserve removes its message
  * in the same transaction, which also holds when called inside an outer one.
  */
 export async function reserveGuardianMessage(
@@ -172,15 +177,15 @@ export async function reserveGuardianMessage(
 
     const counted = await trx.executor.updateTable('onboarding_guardian_state')
       .set({
-        messages_today: sql<number>`CASE WHEN messages_day = ${day} THEN messages_today + 1 ELSE 1 END`,
-        messages_day: day,
-        last_message_at: nowIso,
+        messages_today: sql<number>`CASE WHEN messages_day < ${day} THEN 1 ELSE messages_today + 1 END`,
+        messages_day: sql<string>`GREATEST(messages_day, ${day})`,
+        last_message_at: sql<string>`GREATEST(last_message_at, ${nowIso})`,
       })
       .where('clerk_user_id', '=', input.clerkUserId)
       .where('muted', '=', false)
       .where('window_ends_at', '>', nowIso)
       .where(eb => eb.or([
-        eb('messages_day', '<>', day),
+        eb('messages_day', '<', day),
         eb('messages_today', '<', GUARDIAN_DAILY_MESSAGE_LIMIT),
       ]))
       .returning('clerk_user_id')
@@ -216,20 +221,31 @@ export async function insertGuardianIncident(db: PlatformDB, incident: NewGuardi
   });
 }
 
-/** Pages incidents in insertion order. The cursor is the last seen sequence number. */
+/**
+ * Pages incidents by (writer transaction ID, sequence). Only rows whose writer
+ * transaction is older than every transaction still in progress are returned,
+ * so any row committed later has a larger transaction ID than the cursor and
+ * cannot be skipped. A long-running write transaction delays, never drops,
+ * incidents. The cursor is `<xid>:<seq>` of the last returned row.
+ */
 export async function listGuardianIncidentsAfter(
   db: PlatformDB,
   cursor: string | null,
   limit: number,
 ): Promise<GuardianPage<GuardianIncidentRecord>> {
-  if (cursor !== null && !SEQ_CURSOR.test(cursor)) throw new RangeError('Invalid guardian incident cursor');
+  const parsed = cursor === null ? null : INCIDENT_CURSOR.exec(cursor);
+  if (cursor !== null && !parsed) throw new RangeError('Invalid guardian incident cursor');
   await db.ready;
   let query = db.executor.selectFrom('onboarding_guardian_incidents')
     .select(['id', 'clerk_user_id', 'handle', 'source', 'rule_id', 'error_class', 'phase', 'payload', 'dedup_key', 'received_at'])
-    .select(sql<string>`seq::text`.as('cursor'))
+    .select(sql<string>`insert_xid::text || ':' || seq::text`.as('cursor'))
+    .where(sql<boolean>`insert_xid < pg_snapshot_xmin(pg_current_snapshot())`)
+    .orderBy('insert_xid')
     .orderBy('seq')
     .limit(pageSize(limit, MAX_INCIDENT_PAGE));
-  if (cursor !== null) query = query.where('seq', '>', cursor);
+  if (parsed) {
+    query = query.where(sql<boolean>`(insert_xid, seq) > (${parsed[1]}::xid8, ${parsed[2]}::bigint)`);
+  }
   const rows = await query.execute();
   return {
     items: rows.map(row => ({
@@ -265,7 +281,7 @@ export async function listActiveGuardianUsers(
   const rows = await query.execute();
   const items = rows.slice(0, size).map(mapState);
   const today = utcDay(now.toISOString());
-  for (const item of items) if (item.messagesDay !== today) item.messagesToday = 0;
+  for (const item of items) if (item.messagesDay < today) item.messagesToday = 0;
   return { items, nextCursor: rows.length > size ? items.at(-1)?.clerkUserId ?? null : null };
 }
 
