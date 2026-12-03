@@ -137,6 +137,12 @@ describe("Google Drive Connect Apps without Pipedream", () => {
     await expect(preview.execute("actor-owner", previewBinding, { maxResults: 3 })).resolves.toEqual({ files: [{ id: "preview_file" }] });
     expect(legacy).not.toHaveBeenCalled();
 
+    fetcher.mockResolvedValueOnce(Response.json({ error: "invalid_grant" }, { status: 400 }));
+    const expired = await routes.request(`/${account.id}/refresh`, { method: "POST" });
+    expect(expired.status).toBe(409);
+    expect(await (await routes.request(`/${account.id}/status`)).json()).toMatchObject({ status: "expired" });
+    expect(await apps.list(owner)).toEqual([]);
+
     enabled = false;
     expect((await call()).ok).toBe(false);
     fetcher.mockResolvedValueOnce(new Response(null));

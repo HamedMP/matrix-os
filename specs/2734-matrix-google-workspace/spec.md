@@ -23,6 +23,15 @@ The platform's Postgres database owns rows and encrypted credentials. Consent an
 
 ## Qualification and rollout
 
+Configure `GOOGLE_DRIVE_OAUTH_CLIENT_ID` and `GOOGLE_DRIVE_OAUTH_CLIENT_SECRET`
+from Drive’s dedicated Google Cloud project. Register the Matrix app origin’s
+exact `/api/integrations/google-workspace/oauth/callback` path as
+`GOOGLE_WORKSPACE_OAUTH_CALLBACK_URL`. Use a dedicated 32-byte
+`GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY` encoded as base64 or hex. Keep the
+client installed while any Matrix-held grant still needs owner or account-deletion
+revocation. The `google-drive-matrix-oauth` flag governs use, including during
+rollback.
+
 | Scenario | Expected result |
 | --- | --- |
 | Fresh consent, inventory, file list, content read and approved write | Works with no Pipedream configuration for the Drive path |

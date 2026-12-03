@@ -113,6 +113,15 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
           AND revision=${revision} AND NOT revoking RETURNING connection_id`.execute(db);
       return result.rows.length === 1;
     },
+    async markExpired(owner: string, id: string, revision: string) {
+      await db.transaction().execute(async tx => {
+        const result = await sql`SELECT connection_id FROM matrix_google_workspace_credentials
+          WHERE connection_id=${id} AND user_id=${owner} AND revision=${revision} AND NOT revoking FOR UPDATE`.execute(tx);
+        if (!result.rows.length) return;
+        await tx.updateTable("connected_services").set({ status: "expired" }).where("id", "=", id).where("user_id", "=", owner)
+          .where("pipedream_account_id", "=", googleWorkspaceAccountId(id)).where("status", "=", "active").execute();
+      });
+    },
     async beginRevoke(owner: string, id: string, revision: string) {
       const claimRevision = randomUUID();
       const result = await sql`UPDATE matrix_google_workspace_credentials

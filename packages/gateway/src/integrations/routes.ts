@@ -4,6 +4,7 @@ import { createPipedreamGmailAttemptRoutes, type PipedreamGmailAttemptConfig } f
 import { registerGoogleDataOwnerRoutes } from "../google-data/register-owner-routes.js";
 import { isNativeGmailAccount } from "./native-gmail/request.js";
 import { createGoogleWorkspaceOAuthRoutes } from "./google-workspace/routes.js";
+import { GoogleWorkspaceOAuthError } from "./google-workspace/oauth.js";
 import type { GoogleWorkspaceRuntime } from "./google-workspace/runtime.js";
 import { retiredWorkspaceServices, WORKSPACE_RECONNECT } from "./google-workspace/legacy.js";
 import { isGoogleWorkspaceService, isWorkspaceAccountId } from "./google-workspace/types.js";
@@ -793,6 +794,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
         await googleWorkspace.refresh(uid, result.service, id, c.req.raw.signal);
         return c.json({ id, status: "active", service: result.service });
       } catch (error: unknown) {
+        if (error instanceof GoogleWorkspaceOAuthError && error.code === "consent_required") return c.json(WORKSPACE_RECONNECT, 409);
         console.warn("[integrations] Workspace refresh failed", error instanceof Error ? error.name : "UnknownError");
         return c.json({ error: "Connection unavailable" }, 502);
       }
