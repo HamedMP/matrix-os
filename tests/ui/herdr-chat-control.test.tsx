@@ -2,6 +2,7 @@
 import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { desktopLinkWorkspaceId } from "@matrix-os/contracts/desktop-link";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
 import { HerdrControlPicker, herdrControlParts } from "../../packages/ui/src/herdr-sessions/HerdrControlPicker";
 afterEach(cleanup);
@@ -121,4 +122,31 @@ it("offers a retry without treating a failed inventory request as an empty list"
   expect(screen.queryByText("No matching terminals.")).toBeNull();
   fireEvent.click(await screen.findByRole("button", { name: "Local tests (t1)" }));
   expect(pick).toHaveBeenCalledWith(expect.objectContaining({ revision }), "gateway/t1");
+});
+
+it.each(["browse", "address"] as const)("retries a failed paired computer inventory in %s mode", async mode => {
+  const deviceId = "d".repeat(64);
+  const workspaceId = desktopLinkWorkspaceId(deviceId);
+  const pick = vi.fn();
+  let catalogRequests = 0;
+  const request = vi.fn(async (path: string) => {
+    if (path === "/api/desktop-link/machines") {
+      catalogRequests += 1;
+      if (catalogRequests === 1) return new Response(null, { status: 503 });
+      return Response.json({
+        machineId: "aabbccdd-1111-4111-8111-112233445566",
+        machines: [{ deviceId, name: "Studio", revision: 1, state: "online", lastSeenAt: null }],
+      });
+    }
+    const sessions = path.includes(deviceId) ? [{ id: "t1", tabId, revision, title: "Studio tests", status: "idle" }] : [];
+    return Response.json({ workspaceId, deviceId, available: true, status: "ready", sessions });
+  });
+  render(<HerdrControlPicker request={request} requestedTarget={mode === "address" ? `desktop:${deviceId}/t1` : undefined}
+    onSelect={pick} onCancel={vi.fn()} />);
+  await screen.findByText("Unable to load paired computers.");
+  fireEvent.click(screen.getByRole("button", { name: "Retry computers" }));
+  if (mode === "browse") fireEvent.click(await screen.findByRole("button", { name: "Studio" }));
+  fireEvent.click(await screen.findByRole("button", { name: mode === "browse" ? "Studio tests (t1)" : "Use Studio tests (Studio/t1)" }));
+  expect(catalogRequests).toBe(2);
+  expect(pick).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: `${workspaceId}:${tabId}`, revision }), "Studio/t1");
 });

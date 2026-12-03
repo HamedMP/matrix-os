@@ -60,11 +60,22 @@ function failure(response: Response, body: unknown): DesktopLinkRequestError {
 }
 
 /** The desktop paired with this computer, or none when the gateway cannot say (no desktops UI then). */
-export async function loadDesktopMachines(request: DesktopReadRequest): Promise<DesktopMachines> {
+export async function loadDesktopMachines(
+  request: DesktopReadRequest,
+  options?: { reportFailure?: boolean },
+): Promise<DesktopMachines> {
   const response = await request(`${DESKTOP_LINK_API}/machines`, { method: "GET", signal: AbortSignal.timeout(TIMEOUT_MS) });
-  if (!response.ok) return NO_DESKTOPS;
+  if (!response.ok) {
+    // Unsupported Gateway versions and accounts without access have no targets to select.
+    if (options?.reportFailure && response.status !== 404 && response.status !== 403) {
+      throw failure(response, await readJson(response));
+    }
+    return NO_DESKTOPS;
+  }
   const parsed = DesktopLinkMachineListSchema.safeParse(await readJson(response));
-  return parsed.success ? parsed.data : NO_DESKTOPS;
+  if (parsed.success) return parsed.data;
+  if (options?.reportFailure) throw new DesktopLinkRequestError("failed");
+  return NO_DESKTOPS;
 }
 
 export async function loadDesktopTerminals(request: DesktopReadRequest, deviceId: string, view?: "chat-control"): Promise<DesktopTerminals> {
