@@ -21,7 +21,7 @@ describe("guardian store (PGlite)", () => {
 
   it("runs migrations idempotently", async () => {
     await runGuardianMigrations(fixture.db);
-    await expect(store.canSpend("2026-12-03", 20)).resolves.toBe(true);
+    await expect(store.reserveSpend("2026-12-03", 1, 20)).resolves.toBe(true);
   });
 
   it("returns the existing case for a duplicate dedup key", async () => {
@@ -35,24 +35,55 @@ describe("guardian store (PGlite)", () => {
     expect(await fixture.db.selectFrom("guardian_cases").selectAll().execute()).toHaveLength(1);
   });
 
-  it("accumulates spend per day and blocks once the cap is reached", async () => {
-    expect(await store.addSpend("2026-12-03", 12.5)).toBeCloseTo(12.5);
-    expect(await store.canSpend("2026-12-03", 20)).toBe(true);
-    expect(await store.addSpend("2026-12-03", 7.5)).toBeCloseTo(20);
-    expect(await store.canSpend("2026-12-03", 20)).toBe(false);
-    expect(await store.canSpend("2026-12-04", 20)).toBe(true);
+  it("reserves spend within the daily cap and refuses a reservation that would exceed it", async () => {
+    expect(await store.reserveSpend("2026-12-03", 12.5, 20)).toBe(true);
+    expect(await store.reserveSpend("2026-12-03", 7.5, 20)).toBe(true);
+    expect(await store.reserveSpend("2026-12-03", 0.01, 20)).toBe(false);
+    expect(await spendOn("2026-12-03")).toBeCloseTo(20);
+    expect(await store.reserveSpend("2026-12-04", 1, 20)).toBe(true);
   });
 
-  it("rejects malformed days and negative or non-finite spend", async () => {
-    await expect(store.addSpend("2026-12-3", 1)).rejects.toThrow(/day/);
-    await expect(store.addSpend("2026-12-03", -1)).rejects.toThrow(/usd/);
-    await expect(store.addSpend("2026-12-03", Number.NaN)).rejects.toThrow(/usd/);
+  it("refuses a first reservation larger than the cap without creating the day", async () => {
+    expect(await store.reserveSpend("2026-12-03", 25, 20)).toBe(false);
+    expect(await fixture.db.selectFrom("guardian_spend").selectAll().execute()).toHaveLength(0);
   });
 
-  it("bounds memory notes at 8192 characters", async () => {
-    await fixture.db.insertInto("guardian_memory").values({ clerk_user_id: "user_a", notes: "x".repeat(8192) }).execute();
-    await expect(fixture.db.insertInto("guardian_memory").values({ clerk_user_id: "user_b", notes: "x".repeat(8193) }).execute()).rejects.toThrow();
+  it("settles reservations to actual cost and never drops below zero", async () => {
+    await store.reserveSpend("2026-12-03", 5, 20);
+    expect(await store.settleSpend("2026-12-03", -3.25)).toBeCloseTo(1.75);
+    expect(await store.settleSpend("2026-12-03", 0.5)).toBeCloseTo(2.25);
+    expect(await store.settleSpend("2026-12-03", -100)).toBe(0);
+    expect(await store.settleSpend("2026-12-05", -1)).toBe(0);
+    expect(await store.reserveSpend("2026-12-03", 20, 20)).toBe(true);
   });
+
+  it("rejects malformed days and invalid amounts", async () => {
+    await expect(store.reserveSpend("2026-12-3", 1, 20)).rejects.toThrow(/day/);
+    await expect(store.reserveSpend("2026-12-03", -1, 20)).rejects.toThrow(/usd/);
+    await expect(store.reserveSpend("2026-12-03", Number.NaN, 20)).rejects.toThrow(/usd/);
+    await expect(store.reserveSpend("2026-12-03", 1, Number.POSITIVE_INFINITY)).rejects.toThrow(/cap/);
+    await expect(store.settleSpend("2026-12-03", Number.NaN)).rejects.toThrow(/delta/);
+  });
+
+  it("bounds memory notes at 8192 bytes, counting multibyte characters by their UTF-8 size", async () => {
+    await store.saveMemory("user_a", "x".repeat(8192), null);
+    await store.saveMemory("user_a", "updated", "session-1");
+    const saved = await fixture.db.selectFrom("guardian_memory").selectAll().where("clerk_user_id", "=", "user_a").executeTakeFirstOrThrow();
+    expect(saved).toMatchObject({ notes: "updated", session_id: "session-1" });
+    // 2049 emoji = 2049 characters but 8196 UTF-8 bytes; 2731 CJK = 8193 bytes.
+    const emoji = "\u{1F600}".repeat(2049);
+    const cjk = "\u4E2D".repeat(2731);
+    expect(emoji.length).toBeLessThan(8192);
+    await expect(store.saveMemory("user_b", emoji, null)).rejects.toThrow(/bytes/);
+    await expect(store.saveMemory("user_b", cjk, null)).rejects.toThrow(/bytes/);
+    await expect(fixture.db.insertInto("guardian_memory").values({ clerk_user_id: "user_b", notes: emoji }).execute()).rejects.toThrow();
+    await expect(fixture.db.insertInto("guardian_memory").values({ clerk_user_id: "user_c", notes: cjk }).execute()).rejects.toThrow();
+  });
+
+  async function spendOn(day: string): Promise<number> {
+    const row = await fixture.db.selectFrom("guardian_spend").select("usd").where("day", "=", day).executeTakeFirstOrThrow();
+    return Number(row.usd);
+  }
 });
 
 const postgresUrl = process.env.MATRIX_TEST_POSTGRES_URL;
@@ -62,12 +93,19 @@ describe.skipIf(!postgresUrl)("guardian store atomicity (real Postgres)", () => 
   beforeEach(async () => { fixture = await createPostgresGuardianDb(postgresUrl!); });
   afterEach(async () => { await fixture?.destroy(); });
 
-  it("addSpend loses no increment under concurrent writers", async () => {
+  it("40 concurrent reservations of 1.0 against a cap of 20 admit exactly 20", async () => {
     const store = createGuardianStore(fixture.db);
-    await Promise.all(Array.from({ length: 40 }, () => store.addSpend("2026-12-03", 0.25)));
+    const results = await Promise.all(Array.from({ length: 40 }, () => store.reserveSpend("2026-12-03", 1, 20)));
+    expect(results.filter(Boolean)).toHaveLength(20);
     const row = await fixture.db.selectFrom("guardian_spend").selectAll().where("day", "=", "2026-12-03").executeTakeFirstOrThrow();
-    expect(Number(row.usd)).toBeCloseTo(10);
-    expect(await store.canSpend("2026-12-03", 10)).toBe(false);
+    expect(Number(row.usd)).toBe(20);
+  });
+
+  it("concurrent settlements lose no adjustment", async () => {
+    const store = createGuardianStore(fixture.db);
+    await store.reserveSpend("2026-12-03", 10, 20);
+    await Promise.all(Array.from({ length: 20 }, (_, index) => store.settleSpend("2026-12-03", index % 2 ? 0.25 : -0.25)));
+    expect(await store.settleSpend("2026-12-03", 0)).toBe(10);
   });
 
   it("concurrent case upserts with one dedup key create exactly one case", async () => {

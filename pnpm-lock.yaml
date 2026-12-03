@@ -940,12 +940,18 @@ importers:
         specifier: ^4.6.6
         version: 4.6.7
     devDependencies:
+      '@electric-sql/pglite':
+        specifier: ^0.4.0
+        version: 0.4.1
       '@types/node':
         specifier: ^25.2.3
         version: 25.5.0
       '@types/pg':
         specifier: ^8.18.0
         version: 8.20.0
+      kysely-pglite:
+        specifier: ^0.6.1
+        version: 0.6.1(@electric-sql/pglite@0.4.1)(better-sqlite3@12.10.0)(kysely@0.28.18)(pg@8.21.0)
       tsx:
         specifier: ^4.21.0
         version: 4.21.0

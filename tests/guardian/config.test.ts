@@ -68,6 +68,8 @@ describe("loadGuardianConfig", () => {
     expect(config.port).toBe(9000);
     expect(configErrorOf({ ...validEnv, GUARDIAN_AUTOSEND_VPS: "true" }).keys).toEqual(["GUARDIAN_AUTOSEND_VPS"]);
     expect(configErrorOf({ ...validEnv, GUARDIAN_DAILY_BUDGET_USD: "-1" }).keys).toEqual(["GUARDIAN_DAILY_BUDGET_USD"]);
+    expect(configErrorOf({ ...validEnv, GUARDIAN_DAILY_BUDGET_USD: "" }).keys).toEqual(["GUARDIAN_DAILY_BUDGET_USD"]);
+    expect(configErrorOf({ ...validEnv, GUARDIAN_DAILY_BUDGET_USD: " " }).keys).toEqual(["GUARDIAN_DAILY_BUDGET_USD"]);
   });
 
   it("rejects a non-URL platform address", () => {
