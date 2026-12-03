@@ -16,6 +16,8 @@ cp -- "$host_bin/matrix-ensure-support-login" "$host_bin/matrix-support-access" 
 cp -- "$active_key" "$fixture_dir/active.pub"
 cp -- "$other_key" "$fixture_dir/other.pub"
 
+# On Ubuntu 26.04 visudo is a link through /etc/alternatives, hidden below.
+visudo_path="$(readlink -f "$(PATH="$PATH:/usr/sbin:/sbin" command -v visudo)")"
 for dir in /etc /var /run /opt /usr/local; do mount -t tmpfs tmpfs "$dir"; chmod 0755 "$dir"; done
 mkdir -p /etc/sudoers.d /var/lib /opt/matrix/bin /opt/matrix/env
 chmod 0755 /etc/sudoers.d /var/lib
@@ -33,6 +35,8 @@ EOF
 printf '#!/bin/sh\nexit 0\n' >"$fixture_dir/bin/usermod"
 printf '#!/bin/sh\n[ ! -e "%s/sshd-broken" ]\n' "$fixture_dir" >"$fixture_dir/bin/sshd"
 chmod 0755 "$fixture_dir/bin/"*
+# After the chmod, which would follow the link to the real visudo.
+ln -s "$visudo_path" "$fixture_dir/bin/visudo"
 export PATH="$fixture_dir/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 install -m 0755 "$fixture_dir/src/matrix-ensure-support-login" "$fixture_dir/src/matrix-support-access" /opt/matrix/bin/
