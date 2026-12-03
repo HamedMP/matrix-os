@@ -91,6 +91,7 @@ export function logEntryToSignal(entry: z.infer<typeof LogEntrySchema>, now: Dat
   if (requestId) evidence.push({ kind: "request", ref: requestId });
   const signal: GuardianSignal = {
     source: "cloudrun",
+    trust: "server",
     clerkUserId: owner.data,
     errorClass: errorClassOf(event, str(payload.errorCode, SAFE_CODE)),
     at: safeTimestamp(entry.timestamp, now),

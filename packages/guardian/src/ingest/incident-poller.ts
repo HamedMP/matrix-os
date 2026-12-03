@@ -38,6 +38,7 @@ export function incidentToSignal(incident: GuardianIncidentRecord): GuardianSign
   if (incident.source !== "vps" && incident.source !== "stall") return null;
   const signal: GuardianSignal = {
     source: incident.source,
+    trust: "server",
     clerkUserId: incident.clerkUserId,
     errorClass: sanitizeErrorClass(incident.errorClass),
     at: safeTimestamp(incident.payload.at, new Date(incident.receivedAt)),
