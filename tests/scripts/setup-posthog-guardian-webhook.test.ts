@@ -45,13 +45,16 @@ describe("guardian webhook config", () => {
   });
 
   it("rejects a short or missing secret without echoing it", () => {
-    expect(() => readGuardianWebhookConfig({ GUARDIAN_POSTHOG_WEBHOOK_URL: WEBHOOK.url, POSTHOG_WEBHOOK_SECRET: "short" }))
-      .toThrow(/POSTHOG_WEBHOOK_SECRET/);
+    const shortSecret = "tooShortSecretValue9";
+    let message = "";
     try {
-      readGuardianWebhookConfig({ GUARDIAN_POSTHOG_WEBHOOK_URL: WEBHOOK.url, POSTHOG_WEBHOOK_SECRET: "short" });
+      readGuardianWebhookConfig({ GUARDIAN_POSTHOG_WEBHOOK_URL: WEBHOOK.url, POSTHOG_WEBHOOK_SECRET: shortSecret });
     } catch (err) {
-      expect(String(err)).not.toContain("short\"");
+      message = String(err);
     }
+    expect(message).toMatch(/POSTHOG_WEBHOOK_SECRET/);
+    expect(message).not.toContain(shortSecret);
+    expect(() => readGuardianWebhookConfig({ GUARDIAN_POSTHOG_WEBHOOK_URL: WEBHOOK.url })).toThrow(/POSTHOG_WEBHOOK_SECRET/);
   });
 });
 
@@ -74,9 +77,14 @@ describe("guardian destination payload", () => {
     expect(payload.inputs_schema.find((i: { key: string }) => i.key === "secret")?.secret).toBe(true);
   });
 
+  it("prefers a clerkUserId property over distinct_id", () => {
+    expect(payload.hog).toContain("let owner := event.distinct_id");
+    expect(payload.hog).toMatch(/if \(notEmpty\(event\.properties\.clerkUserId\)\) \{\s*owner := event\.properties\.clerkUserId/);
+  });
+
   it("sends the body shape and signature the Guardian route accepts", async () => {
     // Mirror of the Hog template's output for a gateway_product onboarding failure.
-    for (const key of ["'event': {", "'event': name", "'distinct_id': event.distinct_id", "'timestamp': event.timestamp",
+    for (const key of ["'event': {", "'event': name", "'distinct_id': owner", "'timestamp': event.timestamp",
       "'properties': props", "'person': {'url': person.url}", "'replayUrl': replay"]) {
       expect(payload.hog).toContain(key);
     }

@@ -27,25 +27,38 @@
 
 	# Onboarding Guardian. Each route authenticates itself (Google OIDC,
 	# PostHog HMAC, service bearer token); the edge only narrows the surface.
-	@guardian_ingest {
+	@guardian_pubsub {
 		method POST
-		path /ingest/pubsub /ingest/posthog
+		path /ingest/pubsub
+	}
+	@guardian_posthog {
+		method POST
+		path /ingest/posthog
 	}
 	@guardian_ack {
 		method POST
 		path_regexp ^/fleet/[^/]{1,200}/ack$
 	}
 
-	handle @guardian_ingest {
+	# Pub/Sub wraps each log entry base64 inside JSON; keep in step with
+	# PUBSUB_BODY_LIMIT in packages/guardian/src/ingest/pubsub-route.ts.
+	handle @guardian_pubsub {
 		request_body {
-			max_size 64KB
+			max_size 256KiB
+		}
+		reverse_proxy guardian:8790
+	}
+
+	handle @guardian_posthog {
+		request_body {
+			max_size 64KiB
 		}
 		reverse_proxy guardian:8790
 	}
 
 	handle @guardian_ack {
 		request_body {
-			max_size 4KB
+			max_size 4KiB
 		}
 		reverse_proxy guardian:8790
 	}

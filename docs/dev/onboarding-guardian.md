@@ -32,12 +32,13 @@ drains in-flight triage for up to 15 s before closing the database.
 
 `/opt/matrix-observability/guardian.env` (template:
 `distro/observability/guardian.env.example`, mode 600, `format: raw` so `$`
-is not interpolated). Compose sets `LOKI_URL=http://loki:3100` and `PORT=8790`.
+is not interpolated). The `env_file` `format: raw` key needs **Docker Compose
+2.30 or newer** (`docker compose version`); older versions reject the file. Compose sets `LOKI_URL=http://loki:3100` and `PORT=8790`.
 
 | Variable | Secret | Notes |
 | --- | --- | --- |
 | `GUARDIAN_SERVICE_TOKEN` | yes | 32-512 chars. Must equal the platform's `GUARDIAN_SERVICE_TOKEN`. Also authorizes fleet acks. |
-| `GUARDIAN_DATABASE_URL` | yes | `postgres://<user>:<password>@guardian-db:5432/<db>`, matching `guardian-db.env`. |
+| `GUARDIAN_DATABASE_URL` | yes | `postgres://<user>:<password>@guardian-db:5432/<db>`, matching `guardian-db.env`. URL-encode the password (`@`, `:`, `/`, `%`, `#`, `?` break parsing), e.g. `node -e 'console.log(encodeURIComponent(process.argv[1]))' "<password>"`. |
 | `ANTHROPIC_API_KEY` | yes | Diagnosis agent. |
 | `SLACK_BOT_TOKEN` | yes | Posts cases to the guardian channel. |
 | `POSTHOG_WEBHOOK_SECRET` | yes | HMAC key for `x-posthog-signature`; same value given to the PostHog script. |
@@ -62,6 +63,17 @@ never its value.
 
 ## Prerequisites
 
+- **`<ops-host>`** below is the existing cloudflared hostname that routes to
+  `http://logs-edge:8080` in `distro/cloudflared.yml` (the authenticated Loki
+  push edge). Do not add a new tunnel hostname for the Guardian. Confirm with
+  `grep -B1 'logs-edge:8080' distro/cloudflared.yml`, then after deploy
+  `curl -s https://<ops-host>/healthz` returns `ok` (the edge) and
+  `curl -s -o /dev/null -w '%{http_code}' -X POST https://<ops-host>/ingest/pubsub`
+  returns `401` (the Guardian, rejecting a missing token).
+- **Image not yet verified.** Before the first deploy run
+  `docker build -f packages/guardian/Dockerfile .` from the repo root and a
+  container smoke: start it with a valid `guardian.env` on a network with a
+  Postgres, then `GET /healthz` returns `{"ok":true}`.
 - **Clerk `user.created`.** The Clerk user webhook (`/webhooks/clerk/users`)
   must subscribe to `user.created` in the Clerk dashboard, and the platform
   must have `CLERK_USER_WEBHOOK_SIGNING_SECRET` set. Without it no guardian
@@ -94,7 +106,7 @@ platform deploy. Agents prepare them; a human with access runs them.
    The script is idempotent: re-running converges the sink filter and
    subscription settings. The push service account must exist; the caller
    needs Logging, Pub/Sub and IAM admin rights on the project.
-5. PostHog destination: `GUARDIAN_POSTHOG_WEBHOOK_URL=https://<ops-host>/ingest/posthog`
+5. **Hamed-gated:** PostHog destination: `GUARDIAN_POSTHOG_WEBHOOK_URL=https://<ops-host>/ingest/posthog`
    plus `POSTHOG_WEBHOOK_SECRET`, `POSTHOG_PERSONAL_API_KEY` (with
    `hog_function:write`) and `POSTHOG_PROJECT_ID` in the environment, then
    `node scripts/observability/setup-posthog-alerts.mjs --with-guardian-webhook --dry-run`,
@@ -103,6 +115,14 @@ platform deploy. Agents prepare them; a human with access runs them.
    it, open it in the PostHog UI, send a test event, and confirm the Guardian
    logs no 401 for `/ingest/posthog`. If the signature does not match, fix the
    Hog template in the script rather than weakening the Guardian check.
+
+   Identity mapping: the template uses a `clerkUserId` event property as the
+   distinct id when present, else the event's `distinct_id`. VPS gateway
+   `gateway_product` events (including `onboarding_failed`) carry no
+   `clerkUserId` property; their `distinct_id` is the Clerk user id from
+   `MATRIX_USER_ID`/`MATRIX_CLERK_USER_ID`, but falls back to the handle (or
+   `matrix-gateway`) when that is unset. Those fallback events are dropped by
+   the Guardian, which accepts only Clerk user ids.
 
 ## Rollout order
 
@@ -125,6 +145,18 @@ allowlist instead of sending it.
   Inspect with `gcloud pubsub subscriptions pull guardian-onboarding-dlq-sub --project=<id> --limit=10`
   (add `--auto-ack` only once handled). A growing DLQ means the Guardian is
   down, the audience or service account is mismatched, or the payload shape changed.
+- **Watch DLQ depth.** Alert on the Cloud Monitoring metric
+  `pubsub.googleapis.com/subscription/num_undelivered_messages` for
+  `guardian-onboarding-dlq-sub` (anything above 0), and on
+  `subscription/oldest_unacked_message_age` for `guardian-onboarding-push`.
+  Quick check without consuming anything (messages are not acked, so they
+  return after the ack deadline):
+  `gcloud pubsub subscriptions pull guardian-onboarding-dlq-sub --project=<id> --limit=100 --format='value(message.messageId)' | wc -l`.
+  What to do: check `docker compose logs guardian` and the edge for 401
+  (audience or service account mismatch), 400 (payload shape) or 413 (entry
+  larger than the 256 KiB edge/app cap); fix the cause; then ack the dead
+  letters with `--auto-ack`. Replaying is rarely worth it: the stall detector
+  and the platform incident feed re-surface users who are still stuck.
 - **Incident delivery lag.** The Guardian reads platform incidents with a
   cursor that only returns rows older than `pg_snapshot_xmin`. A long
   idle-in-transaction session on the platform database holds that horizon
@@ -140,7 +172,9 @@ allowlist instead of sending it.
 When several users hit the same error class in one window, the Guardian posts
 one fleet alert and pauses per-user Slack cases for that class until the alert
 is acknowledged (or for 24 h). After a fix or decision, acknowledge it with
-the error class from the alert (URL-encode it; classes may contain `:`):
+the error class from the alert (URL-encode it; classes may contain `:`).
+An error class can never contain `/`: the edge only forwards
+`/fleet/<one path segment>/ack`, and the Guardian rejects anything else.
 
 ```bash
 curl -fsS -X POST \
