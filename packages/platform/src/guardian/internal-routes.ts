@@ -29,6 +29,7 @@ import {
   type GuardianMessageStatus,
 } from './schemas.js';
 import { deliverGuardianMessageToVps, resolveGuardianRuntimeRoute } from './vps-delivery.js';
+import { errorNameOf, logEvent } from '../structured-log.js';
 
 const INCIDENT_BODY_LIMIT = 4 * 1024;
 const MUTE_BODY_LIMIT = 1024;
@@ -65,8 +66,10 @@ function bearer(c: Context): string | undefined {
   return header?.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : undefined;
 }
 
-function logFailure(route: string, err: unknown): void {
-  console.error(`[guardian] ${route} failed:`, err instanceof Error ? err.name : 'UnknownError');
+function logFailure(route: string, err: unknown, caller?: { owner?: string; handle?: string }): void {
+  logEvent('ERROR', 'guardian.route_failed', {
+    route, clerkUserId: caller?.owner, handle: caller?.handle, errorName: errorNameOf(err),
+  });
 }
 
 async function readJson<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T> | null> {
@@ -145,9 +148,11 @@ export function createGuardianInternalRoutes(options: GuardianInternalRoutesOpti
   // ---- VPS-facing ----
 
   app.post('/internal/guardian/incidents', bodyLimit({ maxSize: INCIDENT_BODY_LIMIT }), async (c) => {
+    let who: VpsCaller | undefined;
     try {
       const caller = await authVps(c);
       if (caller instanceof Response) return caller;
+      who = caller;
       const summary = await readJson(c, IncidentSummarySchema);
       if (!summary) return c.json({ error: 'Invalid request' }, 422);
       const denied = bindBody(c, caller, summary);
@@ -179,15 +184,17 @@ export function createGuardianInternalRoutes(options: GuardianInternalRoutesOpti
       return c.json({ status, windowEndsAt: state.windowEndsAt });
     } catch (err: unknown) {
       if (err instanceof AccountDeletionAdmissionError) return c.json({ status: 'inactive', windowEndsAt: null });
-      logFailure('incident', err);
+      logFailure('incident', err, who);
       return c.json({ error: 'Service unavailable' }, 503);
     }
   });
 
   app.post('/internal/guardian/mute', bodyLimit({ maxSize: MUTE_BODY_LIMIT }), async (c) => {
+    let who: VpsCaller | undefined;
     try {
       const caller = await authVps(c);
       if (caller instanceof Response) return caller;
+      who = caller;
       const body = await readJson(c, GuardianMuteRequestSchema);
       if (!body) return c.json({ error: 'Invalid request' }, 422);
       const denied = bindBody(c, caller, body);
@@ -195,20 +202,22 @@ export function createGuardianInternalRoutes(options: GuardianInternalRoutesOpti
       if (!await setGuardianMuted(db, body.clerkUserId, body.muted)) return c.json({ error: 'Not found' }, 404);
       return c.json({ muted: body.muted });
     } catch (err: unknown) {
-      logFailure('mute', err);
+      logFailure('mute', err, who);
       return c.json({ error: 'Service unavailable' }, 503);
     }
   });
 
   app.get('/internal/guardian/window', async (c) => {
+    let who: VpsCaller | undefined;
     try {
       const caller = await authVps(c);
       if (caller instanceof Response) return caller;
+      who = caller;
       if (!readQuery(c, GuardianEmptyQuerySchema)) return c.json({ error: 'Invalid request' }, 422);
       const state = await getGuardianState(db, caller.owner);
       return c.json({ windowEndsAt: state?.windowEndsAt ?? null });
     } catch (err: unknown) {
-      logFailure('window', err);
+      logFailure('window', err, who);
       return c.json({ error: 'Service unavailable' }, 503);
     }
   });
@@ -274,13 +283,15 @@ export function createGuardianInternalRoutes(options: GuardianInternalRoutesOpti
   app.post('/internal/guardian/messages', bodyLimit({ maxSize: CENTRAL_BODY_LIMIT }), async (c) => {
     const denied = authCentral(c);
     if (denied) return denied;
+    let owner: string | undefined;
     try {
       const body = await readJson(c, GuardianMessageRequestSchema);
       if (!body) return c.json({ error: 'Invalid request' }, 422);
+      owner = body.clerkUserId;
       const status = await sendGuardianMessage(body);
       return c.json({ status });
     } catch (err: unknown) {
-      logFailure('message', err);
+      logFailure('message', err, { owner });
       return c.json({ error: 'Service unavailable' }, 503);
     }
   });
@@ -303,7 +314,7 @@ export function createGuardianInternalRoutes(options: GuardianInternalRoutesOpti
     if (!reserved.ok) return reserved.reason;
     if (route.kind === 'none' || !machine) return 'stored';
     const result = await deliverGuardianMessageToVps({
-      handle: machine.handle, upstream: route.upstream, platformSecret: options.platformSecret,
+      handle: machine.handle, clerkUserId: input.clerkUserId, upstream: route.upstream, platformSecret: options.platformSecret,
       message: { id: reserved.id, incidentId: input.incidentId, text: input.text },
       fetchImpl: options.fetchImpl, dispatcher: options.vpsDispatcher,
     });
