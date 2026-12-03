@@ -1,4 +1,5 @@
 import { DiscordConnectError } from "./discord-connect-apps/http.js";
+import { JiraConnectError } from "./jira-connect-apps/transport.js";
 import { NativeGmailHistoryExpiredError } from "./native-gmail/request.js";
 import type { Context } from "hono";
 import type { PlatformDb } from "../platform-db.js";
@@ -93,7 +94,7 @@ export async function integrationActionSuccess(c: Context, input: {
 /** Preserve general call's safe provider failure mapping for scoped reads. */
 export function integrationActionFailure(c: Context, err: unknown, _service: string, _action: string): Response {
   if (err instanceof GoogleWorkspaceOAuthError && err.code === "consent_required") return c.json(WORKSPACE_RECONNECT, 409);
-  if (err instanceof DiscordConnectError && err.status === 403) return c.json({ error: "Integration permission denied" }, 403);
+  if ((err instanceof DiscordConnectError || err instanceof JiraConnectError) && err.status === 403) return c.json({ error: "Integration permission denied" }, 403);
   if (err instanceof GoogleCollectionRefusedError) return c.json({ error: "Integration service unavailable" }, 503);
   if (err instanceof NativeGmailHistoryExpiredError) {
     return c.json({ error: "Mailbox history expired. Run a bounded resync before continuing.", code: err.code, resync_required: true }, 409);

@@ -3,7 +3,7 @@ import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/cont
 import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
 import { loadGmailPipedreamAttemptConfig } from "./gmail-pipedream-attempt-config.js";
 import { createConfiguredPlatformGmail, createLegacyGmailRetirement, initializeOwnedIntegrationDb, requiresPlatformGmailRuntime } from './native-gmail-startup.js';
-import { createPlatformGoogleWorkspace, loadDiscordConnectConfig, loadGitHubConnectConfig, loadGoogleWorkspaceConfig, loadLinearConfig, loadSlackConnectConfig, type GatewayGoogleWorkspaceModule } from './google-workspace-startup.js';
+import { createPlatformGoogleWorkspace, loadDiscordConnectConfig, loadGitHubConnectConfig, loadGoogleWorkspaceConfig, loadJiraConnectConfig, loadLinearConfig, loadSlackConnectConfig, type GatewayGoogleWorkspaceModule } from './google-workspace-startup.js';
 import { parseIsolatedChatEnvelope } from "@matrix-os/contracts";
 import { z } from 'zod/v4';
 import { createAccountDeletionMutationGuard } from './account-deletion/integration-admission.js';
@@ -698,8 +698,9 @@ async function startPlatformServerWithCleanup(
   const slackConnect = loadSlackConnectConfig(process.env);
   const githubConnect = loadGitHubConnectConfig(process.env);
   const discordConnect = loadDiscordConnectConfig(process.env);
-  const workspaceConfig = googleDrive || linear || slackConnect || githubConnect || discordConnect
-    ? { googleDrive, linear, slack: slackConnect, github: githubConnect, discord: discordConnect } : undefined;
+  const jiraConnect = loadJiraConnectConfig(process.env);
+  const workspaceConfig = googleDrive || linear || slackConnect || githubConnect || discordConnect || jiraConnect
+    ? { googleDrive, linear, slack: slackConnect, github: githubConnect, discord: discordConnect, jira: jiraConnect } : undefined;
   if (integrationConfig || requiresPlatformGmailRuntime(process.env) || workspaceConfig) {
     const [
       { createIntegrationRoutes, executeIntegrationAction, authorizeInternalJevLabels, createGoogleCollectionAdmissionForPlatform },

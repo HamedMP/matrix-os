@@ -1,14 +1,14 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
-import { loadDiscordConnectConfig, loadGitHubConnectConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
+import { loadDiscordConnectConfig, loadGitHubConnectConfig, loadJiraConnectConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
 import { createApp } from '../../packages/platform/src/main.js';
 import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { cleanupProxyRoutingTest, JWT_SECRET, setupProxyRoutingTest, stubOrchestrator } from './proxy-routing-test-utils.js';
 
 const headers = { host: 'app.matrix-os.com' };
 
-describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github'])('Matrix %s launcher routing', family => {
+describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'jira'])('Matrix %s launcher routing', family => {
   const launch = `/api/integrations/${family}/oauth/authorize`;
   const callback = `/api/integrations/${family}/oauth/callback`;
   const target = `${launch}?state=${'a'.repeat(43)}`;
@@ -101,4 +101,15 @@ it('loads only a separately configured GitHub Connect Apps OAuth client', () => 
   expect(() => loadGitHubConnectConfig({ ...direct, GITHUB_CONNECT_OAUTH_CLIENT_ID: mcp.MCP_OAUTH_GITHUB_CLIENT_ID })).toThrow();
   expect(() => loadGitHubConnectConfig({ ...direct, GITHUB_CONNECT_CREDENTIAL_ENCRYPTION_KEY: mcp.MCP_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
   expect(() => loadGitHubConnectConfig({ ...direct, GITHUB_CONNECT_OAUTH_CALLBACK_URL: direct.GITHUB_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
+});
+
+it('requires dedicated Jira credential configuration and an exact callback', () => {
+  const jira = { JIRA_CONNECT_OAUTH_CLIENT_ID: 'matrix-jira-id', JIRA_CONNECT_OAUTH_CLIENT_SECRET: 'jira-secret',
+    JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY: 'j'.repeat(43),
+    JIRA_CONNECT_OAUTH_CALLBACK_URL: 'https://app.matrix-os.com/api/integrations/jira/oauth/callback' };
+  expect(loadJiraConnectConfig({})).toBeUndefined();
+  expect(loadJiraConnectConfig(jira)).toMatchObject({ clientId: jira.JIRA_CONNECT_OAUTH_CLIENT_ID });
+  expect(() => loadJiraConnectConfig({ ...jira, JIRA_CONNECT_OAUTH_CLIENT_SECRET: undefined })).toThrow();
+  expect(() => loadJiraConnectConfig({ ...jira, JIRA_CONNECT_OAUTH_CALLBACK_URL: jira.JIRA_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
+  expect(() => loadJiraConnectConfig({ ...jira, DISCORD_CONNECT_CREDENTIAL_ENCRYPTION_KEY: jira.JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
 });
