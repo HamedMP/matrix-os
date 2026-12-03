@@ -98,8 +98,10 @@ export function createFundedRelayService(input: FundedRelayServiceConfig, option
       const { route: bedrockRoute, upstream: bedrockUpstream } = entry;
       const priceValidThrough = bedrockRoute.pricing.validThrough;
       try {
+        // Bedrock rejects Kimi K3.1 requests with fewer than 16 output tokens.
+        const probeOutputTokens = bedrockRoute.canonicalModelId === "bedrock/moonshotai.kimi-k3.1" ? 16 : 1;
         const request = serializeFundedOpenAiRequest({ model: bedrockRoute.clientModelId,
-          messages: [{ role: "user", content: "ping" }], max_tokens: 1, stream: true },
+          messages: [{ role: "user", content: "ping" }], max_tokens: probeOutputTokens, stream: true },
         new Set([bedrockRoute.clientModelId])).request;
         const result = await bedrockUpstream.dispatch({ request, requestId: `readiness_${now().getTime()}`,
           signal: AbortSignal.timeout(FUNDED_AI_READINESS_TIMEOUTS.relayUpstreamProbeMs) });
