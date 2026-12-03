@@ -23,7 +23,8 @@ beforeAll(() => {
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
 describe('support login repair during a host bundle update', () => {
-  it.skipIf(!namespaceRunner).each([
+  // Optional locally; the required "Protected Funded Host Root Contracts" job runs every scenario.
+  const scenarios = [
     ['managed-missing', 'gives a managed VPS that never had the login a working one, once'],
     ['self-hosted', 'never adds operator access to a self-hosted computer'],
     ['legacy-self-hosted', 'recognizes a self-hosted computer without the explicit flag'],
@@ -33,7 +34,13 @@ describe('support login repair during a host bundle update', () => {
     ['removed-after-install', 'does not restore a login that was removed later'],
     ['retry-after-failure', 'finishes on a later update after a failed attempt'],
     ['symlinked-key', 'refuses a symlinked key'],
-  ])('%s: %s', (scenario) => {
+  ] as const;
+  it('runs every scenario in the required CI job', () => {
+    const runner = readFileSync(join(repoRoot, 'scripts/ci/run-support-login-repair-tests.sh'), 'utf8');
+    expect(runner.match(/^scenarios=\(([^)]*)\)/m)?.[1]?.trim().split(/\s+/)).toEqual(scenarios.map(([name]) => name));
+    expect(readFileSync(join(repoRoot, '.github/workflows/ci.yml'), 'utf8')).toContain('run-support-login-repair-tests.sh sudo -n unshare -m');
+  });
+  it.skipIf(!namespaceRunner).each(scenarios)('%s: %s', (scenario) => {
     const [command, ...args] = namespaceRunner!;
     const result = spawnSync(command!, [
       ...args, 'bash', fixture, hostBin, join(directory, 'active.pub'), join(directory, 'other.pub'), scenario,

@@ -13,7 +13,7 @@ const artifactFiles = ["matrix-host-bundle.tar.gz", "matrix-host-bundle.tar.gz.s
 const publicEnv = ["NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "NEXT_PUBLIC_CLERK_SIGN_IN_URL", "NEXT_PUBLIC_CLERK_SIGN_UP_URL",
   "NEXT_PUBLIC_POSTHOG_KEY", "NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN", "NEXT_PUBLIC_POSTHOG_HOST", "NEXT_PUBLIC_POSTHOG_API_HOST",
   "HOST_BUNDLE_VERSION", "HOST_BUNDLE_CHANNEL", "HOST_BUNDLE_SEVERITY", "HOST_BUNDLE_UPDATE_TYPE", "HOST_BUNDLE_CHANGELOG",
-  "MATRIX_BUILD_SHA", "MATRIX_BUILD_REF", "MATRIX_BUILD_DATE"];
+  "MATRIX_BUILD_SHA", "MATRIX_BUILD_REF", "MATRIX_BUILD_DATE", "MATRIX_SUPPORT_SSH_PUBLIC_KEY"];
 
 export function isHostBaseline(platform, arch, header) {
   return platform === "linux" && arch === "x64" && header.glibcVersionRuntime === "2.39";
