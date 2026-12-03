@@ -34,6 +34,7 @@ export interface JourneyState {
   failure?: { retryable: boolean; attempt: number };
   settling?: { since: string; delayed: boolean };
   readiness?: { status: "ok" | "degraded"; failing: string[] };
+  guardianMessage?: { id: string; text: string; createdAt: string; dismissible: true };
 }
 
 export type JourneyStatus = "loading" | "ready" | "unreachable" | "unauthorized";
