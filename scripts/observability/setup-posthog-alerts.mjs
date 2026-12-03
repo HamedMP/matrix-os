@@ -217,9 +217,19 @@ const GUARDIAN_EVENT_FILTER = [
 // Only the properties the Guardian reads are forwarded: no stack traces or
 // free text leave PostHog. The signature is the hex HMAC-SHA256 of the exact
 // body string sent, keyed by the secret input.
+//
+// distinct_id: a `clerkUserId` property wins when present. The VPS gateway
+// captures gateway_product with distinct_id = MATRIX_USER_ID (the Clerk user
+// id, from MATRIX_CLERK_USER_ID) but falls back to the handle, or
+// "matrix-gateway", when that is unset and sends no clerkUserId property; the
+// Guardian drops events whose id is not a Clerk user id.
 const GUARDIAN_HOG = `let name := event.event
 if (name = 'gateway_product' and event.properties.event = 'onboarding_failed') {
   name := 'onboarding_failed'
+}
+let owner := event.distinct_id
+if (notEmpty(event.properties.clerkUserId)) {
+  owner := event.properties.clerkUserId
 }
 let props := {
   'clerkUserId': event.properties.clerkUserId,
@@ -236,7 +246,7 @@ if (notEmpty(event.properties.$session_id)) {
 let body := jsonStringify({
   'event': {
     'event': name,
-    'distinct_id': event.distinct_id,
+    'distinct_id': owner,
     'timestamp': event.timestamp,
     'properties': props
   },
