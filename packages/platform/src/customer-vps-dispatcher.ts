@@ -36,7 +36,13 @@ export function createCustomerVpsProxyDispatcher(options: { tls: CustomerVpsTlsP
     // undici writes the request only after this callback, so a refused peer receives nothing.
     connect: (target, callback) => connector(target, (error, socket) => {
       if (error) { callback(error, null); return; }
-      if (!(socket instanceof TLSSocket)) { callback(null, socket); return; }
+      if (!(socket instanceof TLSSocket)) {
+        if (options.tls.mode !== "enforce") { callback(null, socket); return; }
+        // Plaintext cannot prove a key, for example after a redirect to http.
+        socket.destroy();
+        callback(new Error("customer VPS connection must use TLS"), null);
+        return;
+      }
       verifyCustomerVpsPeer(socket, target.hostname, options.tls).then(() => {
         if (socket.destroyed) callback(new Error("customer VPS connection closed during identity check"), null);
         else callback(null, socket);

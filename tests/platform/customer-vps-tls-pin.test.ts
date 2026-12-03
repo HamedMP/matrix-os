@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
-import { connect } from 'node:tls';
+import { connect, type TLSSocket } from 'node:tls';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -72,6 +73,41 @@ describe('customer VPS key pinning over HTTP', () => {
     const server = await startServer();
     await expect(get(server.port, policy('enforce', pins as string[]))).rejects.toThrow('fetch failed');
     expect([server.requests(), server.bytes()]).toEqual([0, 0]);
+  });
+
+  it('sends nothing over a plaintext connection, which can never prove a key', async () => {
+    let bytes = 0;
+    const server = createHttpServer((_req, res) => res.end('ok'));
+    server.on('connection', (socket) => { socket.on('data', (chunk: Buffer) => { bytes += chunk.length; }); });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const agent = createCustomerVpsProxyDispatcher({ tls: policy('enforce', [pin]) });
+    agents.push(agent);
+    try {
+      await expect(fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`,
+        { dispatcher: agent, signal: AbortSignal.timeout(5_000) } as RequestInit)).rejects.toThrow('fetch failed');
+      expect(bytes).toBe(0);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((done) => server.close(() => done()));
+    }
+  });
+
+  it('reports a failing address once a minute with the number of suppressed reports', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const socket = { getPeerX509Certificate: () => new X509Certificate(cert) } as unknown as TLSSocket;
+      const tls = policy('enforce', [wrongPin]);
+      const fail = (host: string) => expect(verifyCustomerVpsPeer(socket, host, tls)).rejects.toThrow();
+      await fail('192.0.2.1'); await fail('192.0.2.1'); await fail('192.0.2.1'); await fail('192.0.2.2');
+      expect(warn).toHaveBeenCalledTimes(2);
+      vi.setSystemTime(Date.now() + 60_001);
+      await fail('192.0.2.1');
+      expect(warn).toHaveBeenCalledTimes(3);
+      expect(String(warn.mock.calls[2]![0])).toContain('suppressed=2');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('refuses when the pin lookup fails', async () => {

@@ -479,7 +479,7 @@ export function registerPlatformWebSocketUpgradeHandler(
         const verified = verifyCustomerVpsPeer(upstream, vpsAddress, customerVpsTls);
         if (customerVpsTls.mode !== 'enforce') { proceed(); return; }
         // Nothing, including the session headers, is written before the peer is verified.
-        verified.then(() => { if (!upstream.destroyed) proceed(); })
+        verified.then(() => { if (upstream.destroyed) refuse(502); else proceed(); })
           .catch((error: unknown) => upstream.destroy(error instanceof Error ? error : new Error('identity check failed')));
       });
       upstream.on('error', (err) => {

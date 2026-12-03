@@ -15,6 +15,8 @@ export type CustomerVpsPinLookup = (host: string, fresh: boolean) => Promise<rea
 export interface CustomerVpsTlsPolicy { mode: CustomerVpsTlsMode; resolvePins: CustomerVpsPinLookup }
 
 const PIN_LOOKUP_TIMEOUT_MS = 2_000;
+const REPORT_INTERVAL_MS = 60_000;
+const MAX_REPORTED_HOSTS = 2_000;
 
 export function resolveCustomerVpsTlsMode(env: Record<string, string | undefined> = process.env): CustomerVpsTlsMode {
   const mode = env.CUSTOMER_VPS_TLS_MODE;
@@ -24,8 +26,8 @@ export function resolveCustomerVpsTlsMode(env: Record<string, string | undefined
 }
 
 export class CustomerVpsIdentityError extends Error {
-  constructor(readonly reason: 'mismatch' | 'no_pin' | 'lookup_failed' | 'no_certificate') {
-    super('customer VPS identity check failed');
+  constructor(readonly reason: 'mismatch' | 'no_pin' | 'lookup_failed' | 'no_certificate', options?: ErrorOptions) {
+    super('customer VPS identity check failed', options);
     this.name = 'CustomerVpsIdentityError';
   }
 }
@@ -45,8 +47,7 @@ async function lookup(policy: CustomerVpsTlsPolicy, host: string, fresh: boolean
       }),
     ]);
   } catch (error: unknown) {
-    console.warn('[customer-vps-tls] pin lookup failed', error instanceof Error ? error.name : typeof error);
-    throw new CustomerVpsIdentityError('lookup_failed');
+    throw new CustomerVpsIdentityError('lookup_failed', { cause: error });
   } finally {
     clearTimeout(timer);
   }
@@ -62,6 +63,25 @@ async function checkPeer(socket: TLSSocket, host: string, policy: CustomerVpsTls
   if (!pins.includes(presented)) throw new CustomerVpsIdentityError(pins.length === 0 ? 'no_pin' : 'mismatch');
 }
 
+// Per policy, the last report and the number since suppressed for each address and reason.
+const reports = new WeakMap<CustomerVpsTlsPolicy, Map<string, { at: number; suppressed: number }>>();
+
+/** A machine that fails every connection logs once per interval, with the suppressed count. */
+function reportFailure(policy: CustomerVpsTlsPolicy, host: string, error: unknown): void {
+  const reason = error instanceof CustomerVpsIdentityError ? error.reason : 'unexpected';
+  const seen = reports.get(policy) ?? new Map<string, { at: number; suppressed: number }>();
+  reports.set(policy, seen);
+  const key = `${host} ${reason}`;
+  const previous = seen.get(key);
+  if (previous && Date.now() - previous.at < REPORT_INTERVAL_MS) { previous.suppressed += 1; return; }
+  seen.delete(key);
+  seen.set(key, { at: Date.now(), suppressed: 0 });
+  if (seen.size > MAX_REPORTED_HOSTS) seen.delete(seen.keys().next().value as string);
+  const source = error instanceof CustomerVpsIdentityError && error.cause ? error.cause : error;
+  console.warn(`[customer-vps-tls] identity check failed mode=${policy.mode} host=${host} reason=${reason}`
+    + ` error=${source instanceof Error ? source.name : typeof source} suppressed=${previous?.suppressed ?? 0}`);
+}
+
 /**
  * Call after the handshake and before writing to the socket. Rejects only in
  * `enforce` mode; `observe` reports in the background and adds no latency.
@@ -69,8 +89,7 @@ async function checkPeer(socket: TLSSocket, host: string, policy: CustomerVpsTls
 export async function verifyCustomerVpsPeer(socket: TLSSocket, host: string, policy: CustomerVpsTlsPolicy): Promise<void> {
   if (policy.mode === 'ca') return;
   const checked = checkPeer(socket, host, policy).catch((error: unknown) => {
-    const reason = error instanceof CustomerVpsIdentityError ? error.reason : 'unexpected';
-    console.warn(`[customer-vps-tls] identity check failed mode=${policy.mode} host=${host} reason=${reason}`);
+    reportFailure(policy, host, error);
     if (policy.mode === 'enforce') throw error;
   });
   if (policy.mode === 'enforce') await checked;

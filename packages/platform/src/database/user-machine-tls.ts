@@ -17,6 +17,15 @@ export async function replaceMachineTlsPin(db: PlatformDB, machineId: string, sp
     .where('machine_id', '=', machineId).where('deleted_at', 'is', null).execute();
 }
 
+/** Operator reset. Until the machine enrolls again, `enforce` refuses it. False when no active machine matched. */
+export async function clearMachineTlsPin(db: PlatformDB, machineId: string): Promise<boolean> {
+  await db.ready;
+  const cleared = await db.executor.updateTable('user_machines')
+    .set({ tls_spki_sha256: null, tls_spki_next_sha256: null, tls_pin_updated_at: sql`now()` })
+    .where('machine_id', '=', machineId).where('deleted_at', 'is', null).returning('machine_id').executeTakeFirst();
+  return cleared !== undefined;
+}
+
 export type TlsPinPhase = 'enroll' | 'stage' | 'promote';
 
 /** One conditional UPDATE per phase; false means the precondition did not hold. Repeats are idempotent. */

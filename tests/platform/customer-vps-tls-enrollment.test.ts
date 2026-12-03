@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { createCustomerVpsTlsRoutes } from '../../packages/platform/src/customer-vps-tls-routes.js';
 import { loadCustomerVpsPins, replaceMachineTlsPin } from '../../packages/platform/src/database/user-machine-tls.js';
@@ -51,6 +51,14 @@ describe('customer VPS TLS pin enrollment', () => {
     expect([await put('enroll', 'A'.repeat(64)), await put('reset', A), await put('enroll', A, undefined, 'nope')]).toEqual([400, 400, 400]);
   });
 
+  it('answers 413 when a body without a declared length is too large', async () => {
+    await insert();
+    const body = new Blob(['{"phase":"', 'x'.repeat(5_000), '"}']).stream();
+    const request = new Request(`http://platform/${id}/tls-pin`, { method: 'PUT', body, duplex: 'half',
+      headers: { authorization: `Bearer ${buildPlatformSyncVerificationToken(identity, secret, 2)}` } } as RequestInit);
+    expect((await createCustomerVpsTlsRoutes({ db, platformSecret: secret }).request(request)).status).toBe(413);
+  });
+
   it('drops the old key when a machine registers again, and ignores deleted machines', async () => {
     await insert();
     await put('enroll', A); await put('stage', B);
@@ -64,5 +72,44 @@ describe('customer VPS TLS pin enrollment', () => {
     await insert(); await put('enroll', A);
     await insert({ machineId: otherId, clerkUserId: 'user_other', handle: 'other' });
     expect(await loadCustomerVpsPins(db, ip)).toEqual([]);
+  });
+
+  describe('operator reset', () => {
+    afterEach(() => { vi.restoreAllMocks(); });
+    const reset = async (body: string, token = secret, machineId = id, platformSecret = secret) =>
+      (await createCustomerVpsTlsRoutes({ db, platformSecret }).request(`/${machineId}/tls-pin`, {
+        method: 'DELETE', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body,
+      })).status;
+    const reason = JSON.stringify({ reason: 'key lost\nforged line' });
+
+    it('clears both keys, records one audit line and lets the machine enroll again', async () => {
+      const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+      await insert(); await put('enroll', A); await put('stage', B);
+      expect(await reset(reason)).toBe(200);
+      expect(await loadCustomerVpsPins(db, ip)).toEqual([]);
+      expect(info).toHaveBeenCalledTimes(1);
+      expect(info.mock.calls[0]!.join(' ')).toContain(id);
+      expect(info.mock.calls[0]!.join(' ')).toContain('key lost\\nforged line');
+      expect(await put('enroll', C)).toBe(200);
+    });
+
+    it('refuses every credential except the platform secret', async () => {
+      await insert(); await put('enroll', A);
+      for (const token of [buildPlatformSyncVerificationToken(identity, secret, 2), buildPlatformVerificationToken('pinned', secret),
+        buildPlatformRuntimeVerificationToken(identity, secret, 2), '']) expect(await reset(reason, token)).toBe(401);
+      expect(await reset(reason, '', id, '')).toBe(503);
+      expect(await loadCustomerVpsPins(db, ip)).toEqual([A]);
+    });
+
+    it('needs a bounded reason and an active machine', async () => {
+      const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+      await insert(); await put('enroll', A);
+      expect([await reset(''), await reset('{}'), await reset('{"reason":"  "}'), await reset(JSON.stringify({ reason: 'x'.repeat(501) })),
+        await reset(reason, secret, 'nope')]).toEqual([400, 400, 400, 400, 400]);
+      expect(await reset(JSON.stringify({ reason: 'x'.repeat(5_000) }))).toBe(413);
+      expect(await reset(reason, secret, otherId)).toBe(404);
+      expect(await loadCustomerVpsPins(db, ip)).toEqual([A]);
+      expect(info).not.toHaveBeenCalled();
+    });
   });
 });
