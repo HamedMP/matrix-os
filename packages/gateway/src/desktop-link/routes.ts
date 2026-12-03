@@ -8,19 +8,22 @@ import { bodyLimit } from "hono/body-limit";
 import type { UpgradeWebSocket, WSContext } from "hono/ws";
 import type { Kysely } from "kysely";
 import { z } from "zod/v4";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
-  DESKTOP_LINK_CLOSE, DESKTOP_LINK_CONTROL_MAX_BYTES, DESKTOP_LINK_PATH,
+  DESKTOP_LINK_ADMISSION_HEADER, DESKTOP_LINK_CLOSE, DESKTOP_LINK_CONTROL_MAX_BYTES, DESKTOP_LINK_PATH,
   DesktopLinkClientFrameSchema, DesktopLinkMachineListSchema, DesktopLinkProofFrameSchema, desktopLinkProofMessage,
+  desktopLinkAdmissionMessage,
 } from "@matrix-os/contracts/desktop-link";
 import { DESKTOP_LINK_SEEN_INTERVAL_MS, DesktopPairingRepository, type DesktopPairingDatabase } from "../desktop-pairing/database.js";
 import { verifyDeviceProof } from "../desktop-pairing/proof.js";
-import { getOptionalRequestPrincipal, hasVerifiedRuntimeBearer, SAFE_PRINCIPAL_USER_ID } from "../request-principal.js";
+import { getOptionalRequestPrincipal, hasVerifiedRuntimeBearer, readVerifiedRuntimeJwtExpiry, SAFE_PRINCIPAL_USER_ID } from "../request-principal.js";
 import { createDesktopLink, type DesktopLink } from "./link.js";
 import { createDesktopLinkRegistry, type DesktopLinkRegistry } from "./registry.js";
 
 export const DESKTOP_LINK_API_PREFIX = "/api/desktop-link";
 const ADMISSION_TIMEOUT_MS = 10_000;
+const MAX_TIMER_MS = 2_147_483_647;
+const SESSION_EXPIRY_CONTEXT = "desktopLinkSessionExpiry";
 /** The largest binary frame a desktop may send: one herdr-core read, generously. */
 export const DESKTOP_LINK_MAX_BINARY_BYTES = 4 * 1024 * 1024;
 // Connection attempts, all devices together, per minute. A desktop reconnects with
@@ -48,6 +51,20 @@ function isPairingOwner(c: Context, ownerId: string): boolean {
   if (!hasVerifiedRuntimeBearer(c)) return false;
   const principal = getOptionalRequestPrincipal(c);
   return principal?.userId === ownerId && (principal.source === "jwt" || principal.source === "platform-verified");
+}
+
+function readSessionExpiry(c: Context, config: DesktopLinkConfig, key: string | undefined, now: number): number | null {
+  if (!key) return null;
+  const proof = c.req.header(DESKTOP_LINK_ADMISSION_HEADER);
+  const parsed = proof && /^(\d{1,16})\.([a-f0-9]{64})$/.exec(proof);
+  if (!parsed) return null;
+  const attestedExpiry = Number(parsed[1]);
+  if (!Number.isSafeInteger(attestedExpiry) || attestedExpiry <= now) return null;
+  const expected = createHmac("sha256", key)
+    .update(desktopLinkAdmissionMessage(config.ownerId, config.machineId, attestedExpiry)).digest();
+  if (!timingSafeEqual(Buffer.from(parsed[2]!, "hex"), expected)) return null;
+  const expiresAt = Math.min(attestedExpiry, readVerifiedRuntimeJwtExpiry(c) ?? Infinity);
+  return expiresAt > now ? expiresAt : null;
 }
 
 /** True only for the computer's owner signed in with a verified runtime bearer. */
@@ -95,6 +112,8 @@ export interface RegisterDesktopLinkOptions {
   /** Owner Postgres holding 2698's `desktop_pairings`, which the pairing routes create. */
   ownerDatabase: Kysely<DesktopPairingDatabase> | null;
   config: DesktopLinkConfig | null;
+  /** Runtime transport key used to verify Platform's scoped rollout and session assertion. */
+  admissionKey?: string;
   now?: () => number;
   registry?: DesktopLinkRegistry;
   log?: (message: string) => void;
@@ -124,6 +143,9 @@ export function registerDesktopLinkRoutes(options: RegisterDesktopLinkOptions): 
   app.use(DESKTOP_LINK_PATH, async (c, next) => {
     c.header("Cache-Control", "no-store");
     if (!isPairingOwner(c, ownerId)) return c.json({ error: "forbidden" }, 403);
+    const expiresAt = readSessionExpiry(c, config, options.admissionKey, now());
+    if (expiresAt === null) return c.json({ error: "forbidden" }, 403);
+    c.set(SESSION_EXPIRY_CONTEXT as never, expiresAt);
     await next();
   });
 
@@ -170,13 +192,30 @@ export function registerDesktopLinkRoutes(options: RegisterDesktopLinkOptions): 
 
   // --- The link -----------------------------------------------------------
 
-  app.get(DESKTOP_LINK_PATH, options.upgradeWebSocket(() => {
+  app.get(DESKTOP_LINK_PATH, options.upgradeWebSocket((c) => {
+    const expiresAt = c.get(SESSION_EXPIRY_CONTEXT as never) as number;
     let nonce = "";
     let link: DesktopLink | null = null;
     let admitting = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let expiryTimer: ReturnType<typeof setTimeout> | null = null;
     const stop = () => { if (timer) clearTimeout(timer); timer = null; };
-    const reject = (ws: WSContext, code: number) => { stop(); ws.close(code); };
+    const stopExpiry = () => { if (expiryTimer) clearTimeout(expiryTimer); expiryTimer = null; };
+    const reject = (ws: WSContext, code: number) => { stop(); stopExpiry(); ws.close(code); };
+    function rejectExpired(ws: WSContext): boolean {
+      if (now() < expiresAt) return false;
+      if (link) {
+        stopExpiry();
+        link.close(DESKTOP_LINK_CLOSE.auth);
+        registry.closed(link);
+      } else reject(ws, DESKTOP_LINK_CLOSE.auth);
+      return true;
+    }
+    function scheduleExpiry(ws: WSContext): void {
+      if (rejectExpired(ws)) return;
+      expiryTimer = setTimeout(() => scheduleExpiry(ws), Math.min(MAX_TIMER_MS, expiresAt - now()));
+      expiryTimer.unref?.();
+    }
 
     async function admit(ws: WSContext, text: string): Promise<void> {
       admitting = true;
@@ -200,6 +239,7 @@ export function registerDesktopLinkRoutes(options: RegisterDesktopLinkOptions): 
       // The pairing may have changed while the key was read: admit only at the current revision.
       const state = await pairing.read();
       if (!timer) return;
+      if (rejectExpired(ws)) return;
       if (state.deviceId !== deviceId || state.revision !== revision) {
         reject(ws, DESKTOP_LINK_CLOSE.removed);
         return;
@@ -234,15 +274,18 @@ export function registerDesktopLinkRoutes(options: RegisterDesktopLinkOptions): 
 
     return {
       onOpen(_event, ws) {
+        if (rejectExpired(ws)) return;
         const at = now();
         while (admissions.length > 0 && at - admissions[0]! > 60_000) admissions.shift();
         if (admissions.length >= MAX_ADMISSIONS_PER_MINUTE) { ws.close(DESKTOP_LINK_CLOSE.rateLimited); return; }
         admissions.push(at);
         nonce = randomBytes(32).toString("base64url");
-        timer = setTimeout(() => { timer = null; ws.close(DESKTOP_LINK_CLOSE.auth); }, ADMISSION_TIMEOUT_MS);
+        timer = setTimeout(() => reject(ws, DESKTOP_LINK_CLOSE.auth), ADMISSION_TIMEOUT_MS);
+        scheduleExpiry(ws);
         ws.send(JSON.stringify({ t: "challenge", nonce, machineId }));
       },
       onMessage(event, ws) {
+        if (rejectExpired(ws)) return;
         const text = wsText(event.data);
         if (!link) {
           // Before admission only one small text frame, the proof, is accepted.
@@ -275,10 +318,12 @@ export function registerDesktopLinkRoutes(options: RegisterDesktopLinkOptions): 
       },
       onClose() {
         stop();
+        stopExpiry();
         if (link) registry.closed(link);
       },
       onError() {
         stop();
+        stopExpiry();
         if (link) registry.closed(link);
       },
     };

@@ -1493,6 +1493,7 @@ async function startPlatformServerWithCleanup(
       platformJwtSecret,
       legacyContainerRoutingEnabled,
       codeServerPort,
+      serverFlags,
       getRuntimeEntitlementDecision,
       getRuntimeEntitlementDecisionForUser,
       collaborationDirect: collaboration?.direct,

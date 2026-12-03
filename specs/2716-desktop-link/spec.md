@@ -178,7 +178,10 @@ check, so revoking takes effect on the next action.
 - Contracts, routes and `desktop_pairings` need no change: nothing in them is
   macOS-specific. The gateway gate stays `MATRIX_DESKTOP_PAIRING_ENABLED=1`, primary
   runtime slot, HTTPS origin; the link additionally needs
-  `MATRIX_DESKTOP_LINK_ENABLED=1`.
+  `MATRIX_DESKTOP_LINK_ENABLED=1` and an enabled `desktop-link` flag for the owner.
+  Platform signs the authenticated session expiry for the exact owner and
+  machine when proxying the upgrade. The Gateway refuses unsigned admissions
+  and closes the connection at the deadline.
 
 ## Platforms (Hamed, 2026-11-25)
 
