@@ -63,19 +63,21 @@ describe("herdrPaneTab", () => {
     expect(herdrPaneTab(tab(pane(7)))).toEqual({ id: TAB, root: leaf, focus: id("p", 7), zoom: null });
   });
 
-  it("keeps all 16 panes of one row, in order", () => {
+  it("keeps all 16 panes of one row, in order and each 1/16 wide", () => {
     const panes = Array.from({ length: 16 }, (_, index) => pane(index + 1));
     const { root } = herdrPaneTab(tab(box("row", TAB, panes)))!;
     expect(leaves(root).map((leaf) => leaf.id)).toEqual(panes.map((each) => each.id));
-    // 1/16 is under the smallest ratio, so the first panes are wider than the last ones.
-    const widths = [...paneRects(root).values()].map((rect) => rect.width);
-    expect(widths[0]).toBeCloseTo(0.1);
-    expect(widths[15]).toBeCloseTo(widths[7]!);
+    const rects = paneRects(root);
+    expect(rects.size).toBe(16);
+    for (const rect of rects.values()) expect(rect.width).toBeCloseTo(1 / 16, 10);
   });
 
-  it("clamps a ratio to 0.1-0.9", () => {
-    expect(herdrPaneTab(tab(box("row", TAB, [pane(1, 1), pane(2, 99)])))!.root).toMatchObject({ ratio: 0.1 });
-    expect(herdrPaneTab(tab(box("row", TAB, [pane(1, 99), pane(2, 1)])))!.root).toMatchObject({ ratio: 0.9 });
+  it("draws panes at their stored sizes, however small their share of what is left", () => {
+    const { root } = herdrPaneTab(tab(box("row", TAB, [pane(1, 0.05), pane(2, 0.45), pane(3, 0.5)])))!;
+    const rects = paneRects(root);
+    expect(rects.get(id("p", 1))!.width).toBeCloseTo(0.05, 10);
+    expect(rects.get(id("p", 2))!.width).toBeCloseTo(0.45, 10);
+    expect(rects.get(id("p", 3))!.width).toBeCloseTo(0.5, 10);
   });
 
   it("skips single-child containers at any depth, keeping the skipped one's weight in its parent", () => {

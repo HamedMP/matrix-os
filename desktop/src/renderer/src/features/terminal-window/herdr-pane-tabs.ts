@@ -6,11 +6,10 @@ import type { TerminalSidebarRow } from "@matrix-os/ui/terminal-status-sidebar";
 import type { HerdrLayout, HerdrNode, HerdrSpace, HerdrTab } from "../../../../shared/herdr-layouts";
 import { localRowKey } from "./use-terminal-status";
 
-// The pane model's own limits when it resizes a split.
-const MIN_RATIO = 0.1;
-const MAX_RATIO = 0.9;
-
-/** Children fold right: `[A, B, C]` is `A | (B | C)`. A split's id is `<container id>:<index of the child before the gap>`. */
+/**
+ * Children fold right: `[A, B, C]` is `A | (B | C)`. A split's id is `<container id>:<index of the child before the gap>`.
+ * Its ratio is that child's share of itself and all later ones, so it is not clamped: a limit there would change stored sizes.
+ */
 function paneNode(node: HerdrNode): PaneNode {
   if (node.type === "pane") return { type: "leaf", id: node.id, terminal: localRowKey(node.terminal) };
   const last = node.children.length - 1;
@@ -21,7 +20,7 @@ function paneNode(node: HerdrNode): PaneNode {
     weight += child.weight;
     folded = {
       type: "split", id: `${node.id}:${gap}`, axis: node.type,
-      ratio: Math.min(MAX_RATIO, Math.max(MIN_RATIO, child.weight / weight)),
+      ratio: child.weight / weight,
       first: paneNode(child), second: folded,
     };
   }
@@ -60,7 +59,7 @@ function shownLayouts(layouts: readonly HerdrLayout[]): HerdrLayout[] {
 }
 
 /** Rows with the Herdr space each terminal is in. An unchanged row, or array, is returned as it is. */
-export function herdrRows(rows: readonly TerminalSidebarRow[], layouts: readonly HerdrLayout[]): TerminalSidebarRow[] {
+export function herdrRows(rows: readonly TerminalSidebarRow[], layouts: readonly HerdrLayout[]): readonly TerminalSidebarRow[] {
   const spaceByRow = new Map<string, string>();
   for (const { spaces } of shownLayouts(layouts)) {
     const labels = herdrSpaceLabels(spaces);
@@ -76,7 +75,7 @@ export function herdrRows(rows: readonly TerminalSidebarRow[], layouts: readonly
     const space = spaceByRow.get(row.key);
     return space === undefined || space === row.space ? row : { ...row, space };
   });
-  return labelled.every((row, index) => row === rows[index]) ? rows as TerminalSidebarRow[] : labelled;
+  return labelled.every((row, index) => row === rows[index]) ? rows : labelled;
 }
 
 /** Where Herdr shows a row's terminal, or null. */
