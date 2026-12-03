@@ -257,6 +257,33 @@ describe("an embedded app and its installation", () => {
     expect(app.log.slice(-3)).toEqual(["attach 4", "detach 3", "destroy 3"]);
   });
 
+  it.each<[string, () => unknown]>([
+    ["is ready", () => app.views[1]!.onState("ready")],
+    ["failed", () => app.views[1]!.onState("failed")],
+    ["took 30 s", () => vi.advanceTimersByTimeAsync(30_000)],
+  ])("drops a new view that %s when the app was replaced once more, and goes on with the newer one", async (_name, end) => {
+    vi.useFakeTimers();
+    const { embedId } = await app.open();
+    app.gateway.replace("b".repeat(64));
+    await app.service.reload(embedId);
+    let mint!: () => void;
+    app.launch.hold = new Promise((resolve) => { mint = resolve; });
+    app.gateway.replace("c".repeat(64));
+    const newer = app.service.reload(embedId);
+    await vi.waitFor(() => expect(app.log.filter((step) => step === "launch token")).toHaveLength(3));
+    app.log.length = 0;
+    app.states.length = 0;
+    await end();
+    expect(app.log).toEqual(["destroy 2"]);
+    expect(app.states).toEqual([]);
+    mint();
+    expect(await newer).toBe(true);
+    app.views[2]!.onState("ready");
+    expect(app.views[2]!.installation).toBe("c".repeat(64));
+    expect(app.log).toEqual(["destroy 2", "bounds 3 800", "load 3", "bounds 3 800", "attach 3", "detach 1", "destroy 1"]);
+    expect(app.states).toEqual(["ready"]);
+  });
+
   it("keeps the old view without a fresh launch URL, and leaves no view when the app closes first", async () => {
     const { embedId } = await app.open();
     app.gateway.replace();
