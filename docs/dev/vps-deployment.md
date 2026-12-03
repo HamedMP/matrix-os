@@ -73,6 +73,9 @@ VPS, the root-owned `matrix-tls-identity` helper keeps the key in
 It runs during host updates (local work only) and from the daily
 `matrix-tls-identity.timer`, which also enrolls about five minutes after an update.
 Self-hosted machines and golden snapshot builders are skipped.
+`matrix-tls-repair.service` runs before every nginx start and reissues a certificate
+left unmatched by a power loss. Every check also starts or reloads an enabled nginx
+that is not serving HTTPS.
 
 - Check or enroll now: `sudo /usr/local/libexec/matrix-tls-identity run`
 - Rotate the key (manual only): `sudo /usr/local/libexec/matrix-tls-identity rotate`.

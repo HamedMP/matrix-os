@@ -12,7 +12,7 @@ import { cleanupTlsFixtures, createTlsHost, pinOf, run, servedPin, temporaryRoot
  * TLS work, a timer that outlives a rollback, and a key baked into a snapshot.
  */
 const bin = 'distro/customer-vps/host-bin';
-const units = ['matrix-tls-identity.service', 'matrix-tls-identity.timer'];
+const units = ['matrix-tls-identity.service', 'matrix-tls-identity.timer', 'matrix-tls-repair.service'];
 const shellFunction = (source: string, name: string) => {
   const text = source.match(new RegExp(`^${name}\\(\\) \\{[\\s\\S]*?^\\}`, 'm'))?.[0];
   if (!text) throw new Error(`${name} is missing`);
@@ -52,7 +52,16 @@ describe('host update', () => {
       expect(await readFile(join(host.root, 'etc/systemd/system', unit), 'utf8')).toBe(await readFile(`distro/customer-vps/systemd/${unit}`, 'utf8'));
     }
     expect(await readFile(join(host.root, 'usr/local/libexec/matrix-tls-identity'))).toEqual(await readFile(TLS_IDENTITY_HELPER));
-    expect(host.nginx.commands.slice(-3)).toEqual(['systemctl daemon-reload', 'systemctl enable matrix-tls-identity.timer', 'systemctl restart matrix-tls-identity.timer']);
+    expect(host.nginx.commands.slice(-3)).toEqual(['systemctl daemon-reload', 'systemctl enable matrix-tls-identity.timer matrix-tls-repair.service', 'systemctl restart matrix-tls-identity.timer']);
+  });
+
+  it('orders the pair repair before nginx without letting it stop nginx from starting', async () => {
+    const unit = await readFile('distro/customer-vps/systemd/matrix-tls-repair.service', 'utf8');
+    // Wants (not Requires) plus Before: nginx waits for a bounded repair and starts whatever its result.
+    expect(unit).toContain('\nBefore=nginx.service\n');
+    expect(unit).toContain('\nWantedBy=nginx.service\n');
+    expect(unit).not.toMatch(/Requires|RequiredBy|BindsTo|RemainAfterExit/);
+    expect(Number(unit.match(/^TimeoutStartSec=(\d+)$/m)?.[1])).toBeLessThanOrEqual(30);
   });
 
   it('continues, with the timer installed, when the TLS check fails', async () => {

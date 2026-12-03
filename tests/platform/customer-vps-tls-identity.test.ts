@@ -64,6 +64,46 @@ describe('matrix-tls-identity on this machine', () => {
     expect(host.nginx.commands).not.toContain('systemctl reload nginx');
   });
 
+  it.each(['failed', 'inactive'])('starts an nginx that is %s although the pair on disk is already repaired', async (state) => {
+    const host = await createTlsHost({ certificate: { bits: 2048 } });
+    host.nginx.state = state;
+    const files = [await host.read('cert.pem'), await host.read('key.pem')];
+    expect((await host.helper('ensure')).status).toBe(0);
+    expect(await servedPin(host)).toBe(await host.diskPin());
+    expect([await host.read('cert.pem'), await host.read('key.pem')]).toEqual(files);
+  });
+
+  it('never starts nginx with a rejected configuration, or one an operator turned off, and still succeeds', async () => {
+    const host = await createTlsHost({ certificate: { bits: 2048 } });
+    host.nginx.state = 'failed';
+    host.nginx.configurationInvalid = true;
+    const result = await host.helper('ensure');
+    expect(result).toMatchObject({ status: 0 });
+    expect(result.stderr).toContain('not serving HTTPS');
+    Object.assign(host.nginx, { configurationInvalid: false, enablement: 'masked', state: 'inactive' });
+    expect((await host.helper('ensure')).status).toBe(0);
+    expect(host.nginx.commands).not.toContain('systemctl start nginx');
+  });
+
+  it('repairs a half-replaced pair before nginx starts, without calling nginx or changing the key', async () => {
+    const host = await createTlsHost({ certificate: { bits: 2048 } });
+    const other = await createTlsHost({ certificate: { bits: 2048 } });
+    const [key, pin] = [await host.read('key.pem'), await host.diskPin()];
+    const interruptions = [() => rm(join(host.tls, 'cert.pem')), async () => writeFile(join(host.tls, 'cert.pem'), await other.read('cert.pem'))];
+    for (const interrupt of interruptions) {
+      await interrupt();
+      expect((await host.helper('repair')).status).toBe(0);
+      expect([await host.read('key.pem'), await host.diskPin()]).toEqual([key, pin]);
+    }
+    expect(host.nginx.commands).toEqual([]);
+    const before = await host.read('cert.pem');
+    await host.helper('repair');
+    expect(await host.read('cert.pem')).toEqual(before);
+    await rm(join(host.tls, 'key.pem'));
+    expect((await host.helper('repair')).status).toBe(0);
+    expect(await host.files()).toEqual(['cert.pem']);
+  });
+
   it('refuses links and unreadable keys without touching them', async () => {
     const host = await createTlsHost({ certificate: { bits: 2048 } });
     const outside = join(host.root, 'outside.pem');
@@ -260,9 +300,9 @@ sys.exit(module.main("rotate", module.Host(root, port)))
       if (pins.length > 0) expect(pins, `served key after step ${step}`).toContain(await servedPin(host));
       else expect(step, 'only the first run starts before enrollment').toBe(1);
 
-      // The machine may reboot before anyone resumes; the timer's check repairs a half-written pair.
+      // The machine may reboot before anyone resumes; the unit ordered before nginx repairs a half-written pair.
+      expect((await host.helper('repair')).status, `repair after step ${step}`).toBe(0);
       await host.restart();
-      expect((await host.helper('ensure')).status, `check after step ${step}`).toBe(0);
       expect(host.nginx.state).toBe('active');
       if (pins.length > 0) expect(pins, `rebooted key after step ${step}`).toContain(await servedPin(host));
 

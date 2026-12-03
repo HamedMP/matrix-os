@@ -108,11 +108,11 @@ export async function createTlsHost(options: {
   }
 
   const pair = async () => ({ key: await readFile(join(tls, 'key.pem')), cert: await readFile(join(tls, 'cert.pem')) });
-  const nginx = { state: 'inactive', configurationInvalid: false, commands: [] as string[] };
+  const nginx = { state: 'inactive', enablement: 'enabled', configurationInvalid: false, commands: [] as string[] };
   let front: ReturnType<typeof createHttpsServer> | undefined;
   let port = 0;
   const load = async () => { front!.setSecureContext(await pair()); };
-  /** What a machine boot does: nginx starts only when the pair on disk is usable. */
+  /** Only nginx starts, and only when the pair on disk is usable. */
   const restart = async () => {
     if (front) await closeServer(front);
     front = undefined;
@@ -138,7 +138,8 @@ export async function createTlsHost(options: {
       } catch (error: unknown) { failed = error instanceof Error; }
     } else if (command === 'systemctl reload nginx') await load();
     else if (command === 'systemctl start nginx') await restart();
-    response.writeHead(failed ? 500 : 200).end(command === 'systemctl is-active nginx' ? nginx.state : '');
+    const answers: Record<string, string> = { 'systemctl is-active nginx': nginx.state, 'systemctl is-enabled nginx': nginx.enablement };
+    response.writeHead(failed ? 500 : 200).end(answers[command] ?? '');
   });
   const controlPort = await listen(control);
   closers.push(() => closeServer(control), async () => { if (front) await closeServer(front); });

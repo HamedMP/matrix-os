@@ -61,6 +61,26 @@ RandomizedDelaySec=2min
 [Install]
 WantedBy=timers.target
 """,
+    # The certificate and key are two files, so a power loss between replacing them
+    # leaves a pair nginx refuses. A failed or slow repair never holds nginx back:
+    # nginx only wants this unit, and a busy lock (75) means the helper is at work.
+    "matrix-tls-repair.service": """\
+[Unit]
+Description=Repair an interrupted Matrix OS TLS certificate replacement
+Before=nginx.service
+ConditionPathExists=/usr/local/libexec/matrix-tls-identity
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/matrix-tls-identity repair
+SuccessExitStatus=75
+TimeoutStartSec=20
+
+[Install]
+WantedBy=nginx.service
+""",
 }
 
 
@@ -164,7 +184,8 @@ class Host:
         state = self.systemctl("is-active", "nginx", accepted=None).stdout.strip()
         if state == b"active":
             self.systemctl("reload", "nginx")
-        elif state == b"failed":
+        elif state in (b"failed", b"inactive") \
+                and self.systemctl("is-enabled", "nginx", accepted=None).stdout.strip() == b"enabled":
             # An interrupted replacement can leave a pair nginx refused to start with.
             self.systemctl("start", "nginx")
 
@@ -283,10 +304,23 @@ class Identity:
             log("renewed the TLS certificate with the same key")
         else:
             served = self.host.served_certificate()
+            if served is None:
+                # An earlier run may have repaired the pair and stopped before starting nginx.
+                try:
+                    self.host.validate_and_reload()
+                except (IdentityError, OSError, subprocess.SubprocessError):
+                    log("nginx is not serving HTTPS and could not be started; the timer retries")
             # Finish a renewal interrupted before its reload. Never switch keys here.
-            if served is not None and spki_sha256(served) == pin \
+            elif spki_sha256(served) == pin \
                     and ssl.PEM_cert_to_DER_cert(served.decode()) != first_certificate(certificate):
                 self.host.validate_and_reload()
+
+    def repair(self):
+        """Make the pair on disk loadable before nginx starts. The key stays; nginx is not called."""
+        key, pin = self.key()
+        if key is not None and spki_sha256(self.read(CERT) or b"") != pin:
+            self.write(CERT, new_certificate(key), 0o644)
+            log("repaired an interrupted certificate replacement")
 
     def wait_until_served(self, pin):
         for _ in range(20):
@@ -422,7 +456,7 @@ def install_timer(host):
     for name, text in UNITS.items():
         write_system_file(host, "/etc/systemd/system", name, text.encode(), 0o644)
     host.systemctl("daemon-reload")
-    host.systemctl("enable", "matrix-tls-identity.timer")
+    host.systemctl("enable", "matrix-tls-identity.timer", "matrix-tls-repair.service")
     # A restart re-arms OnActiveSec, so enrollment follows every update without extending its downtime.
     host.systemctl("restart", "matrix-tls-identity.timer")
 
@@ -457,6 +491,9 @@ def main(action, host):
             install_timer(host)
         return 0
     identity = Identity(host)
+    if action == "repair":
+        identity.repair()
+        return 0
     if action == "rotate":
         identity.rotate(platform)
         return 0
@@ -472,7 +509,7 @@ def main(action, host):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("fingerprint", "ensure", "enroll", "run", "update", "rotate"))
+    parser.add_argument("action", choices=("fingerprint", "ensure", "enroll", "repair", "run", "update", "rotate"))
     parser.add_argument("--root", default="/")
     parser.add_argument("--https-port", type=int, default=443)
     options = parser.parse_args()
