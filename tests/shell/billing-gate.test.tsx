@@ -576,6 +576,59 @@ describe("BillingGate", () => {
     expect(screen.queryByTestId("pricing-table")).toBeNull();
   });
 
+  it("shows the guardian tip above the blurred billing layer and keeps it clickable", async () => {
+    vi.unstubAllEnvs();
+    clerkState.isLoaded = true;
+    clerkState.isSignedIn = true;
+    clerkState.activePlan = null;
+    const messageId = "gmsg_0123456789abcdef0123456789abcdef";
+    const dismissUrl = `/api/journey/guardian-message/${messageId}/dismiss`;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === dismissUrl) return new Response(null, { status: 204 });
+      if (url === "/api/journey") {
+        return new Response(JSON.stringify({
+          phase: "plan_required",
+          detail: "Choose a plan",
+          nextAction: { kind: "open_plans" },
+          guardianMessage: {
+            id: messageId,
+            text: "Pick a plan to continue.",
+            createdAt: "2026-12-03T10:00:00.000Z",
+            dismissible: true,
+          },
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ access: { runtimeProxyAllowed: false } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    const { BillingGate } = await loadBillingGate();
+    const { BootSequence } = await import("../../shell/src/components/BootSequence.js");
+    render(
+      <BillingGate>
+        <BootSequence billingGateActive>
+          <div>Matrix workspace</div>
+        </BootSequence>
+      </BillingGate>,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Billing" })).toBeTruthy();
+    const region = await screen.findByRole("region", { name: "Setup tip from Matrix" });
+    // The gate renders onboarding inside a blurred, pointer-events-none wrapper;
+    // the tip must not inherit that.
+    const inertLayer = document.querySelector(".pointer-events-none.blur-\\[1px\\]");
+    expect(inertLayer).toBeTruthy();
+    expect(inertLayer?.contains(region)).toBe(false);
+    expect(region.closest("[data-testid='shell-notification-stack']")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Got it" }));
+    await waitFor(() => {
+      expect(fetchSpy.mock.calls.some(([input, init]) => String(input) === dismissUrl && init?.method === "POST")).toBe(true);
+    });
+  });
+
   it("sends the allowlisted device approval path when device login starts checkout", async () => {
     vi.unstubAllEnvs();
     window.history.replaceState({}, "", "/?device_return=%2Fauth%2Fdevice%3Fuser_code%3DBCDF-GHJK");
