@@ -65,6 +65,22 @@ Ed25519 public key in protected platform configuration. See
 [Customer VPS support SSH access](support-vps-access.md) for login, owner-runtime
 access, rotation, and failure recovery.
 
+#### Customer VPS TLS identity
+
+The platform recognizes a VPS by the SHA-256 of its public key. On each managed
+VPS, the root-owned `matrix-tls-identity` helper keeps the key in
+`/opt/matrix/tls`, renews the certificate with the same key, and enrolls the key.
+It runs during host updates (local work only) and from the daily
+`matrix-tls-identity.timer`, which also enrolls about five minutes after an update.
+Self-hosted machines and golden snapshot builders are skipped.
+
+- Check or enroll now: `sudo /usr/local/libexec/matrix-tls-identity run`
+- Rotate the key (manual only): `sudo /usr/local/libexec/matrix-tls-identity rotate`.
+  If it is interrupted or reports an error, fix the cause and run it again: it
+  resumes with the same saved key, and the platform accepts both keys meanwhile.
+- `the platform expects a different TLS key` means a rotation is unfinished or the
+  key changed outside the helper. Investigate before resetting the platform pin.
+
 ### Archived Legacy Shared-Container Mode
 
 This section is historical context for old deployments only. Do not use it for new production work.
