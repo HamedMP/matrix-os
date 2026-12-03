@@ -228,11 +228,12 @@ directories, compared by filesystem identity: another spelling or a second name
 for the directory is refused too, and so is a hard link to an approval file.
 
 The approval files (`system/app-os-grants.json` and
-`system/app-os-installations.json`) belong to one computer. Home sync never
-publishes them and never applies a peer's change or deletion of them, or
+`system/app-os-installations.json`) belong to one computer. The gateway's
+home sync never publishes them and never applies a peer's change or deletion of them, or
 anything below their paths, in any spelling, and `.syncignore` cannot change that. Copies that were synced before
 stay in the synced manifest and on peers, where nothing reads them. Owners can
-delete them there.
+delete them there. The CLI sync client does not leave them out yet. A computer's
+home git can carry them where its `.gitignore` was customized.
 
 Committed grants, revocations and endings are written to `system/activity.log`
 with the other `[security]` events: action, app, scope, and the owner or what
