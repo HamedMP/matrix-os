@@ -91,6 +91,13 @@ function readClaims(c: PrincipalContextReader): SyncJwtClaims | undefined {
   return c.get(JWT_CLAIMS_CONTEXT_KEY as never) as SyncJwtClaims | undefined;
 }
 
+/** JWT expiry is available only after the runtime bearer was authenticated. */
+export function readVerifiedRuntimeJwtExpiry(c: PrincipalContextReader): number | undefined {
+  if (!hasVerifiedRuntimeBearer(c)) return undefined;
+  const exp = readClaims(c)?.exp;
+  return typeof exp === "number" && Number.isSafeInteger(exp * 1000) ? exp * 1000 : undefined;
+}
+
 function readPlatformUserId(c: PrincipalContextReader): string | undefined {
   if (typeof c.get !== "function") return undefined;
   return c.get(PLATFORM_USER_ID_CONTEXT_KEY as never) as string | undefined;

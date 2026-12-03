@@ -19,6 +19,10 @@ const SAFE_TEXT = /^[^\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]*$/;
 export const DesktopLinkNameSchema = z.string().trim().min(1).max(64).regex(SAFE_TEXT);
 
 export const DESKTOP_LINK_PATH = "/ws/desktop-link";
+export const DESKTOP_LINK_ADMISSION_HEADER = "x-matrix-desktop-link-admission";
+export function desktopLinkAdmissionMessage(ownerId: string, machineId: string, expiresAt: number): string {
+  return JSON.stringify(["desktop-link-admission", ownerId, machineId, expiresAt]);
+}
 /** Every admission and control frame is JSON text no larger than this. */
 export const DESKTOP_LINK_CONTROL_MAX_BYTES = 4 * 1024;
 // Deadlines, each longer than the one it waits on (spec 2716, D2): the owner's
