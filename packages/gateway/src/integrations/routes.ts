@@ -396,13 +396,15 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       logoUrl: (service) => googleWorkspace?.supports(service.id) && service.logoUrl.startsWith("https://pipedream.com/")
         ? "" : logoCache.get(service.id) || service.logoUrl,
     });
-    return c.json(services);
+    const stripeOAuth = googleWorkspace?.supports("stripe")
+      && (uid ? await googleWorkspace.eligible(uid, "stripe") : !pipedream);
+    return c.json(stripeOAuth ? services.map(service => service.id === "stripe" ? { ...service, authType: "oauth" as const } : service) : services);
   }
 
   app.get("/available", async (c) => {
     let uid: string | null = null;
     let capabilityIdentityFailed = false;
-    if (mcpPresetBroker?.listAvailableActions) {
+    if (mcpPresetBroker?.listAvailableActions || googleWorkspace?.supports("stripe")) {
       try {
         uid = await resolveUserId(c);
       } catch (err: unknown) {

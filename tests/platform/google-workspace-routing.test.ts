@@ -1,14 +1,14 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
-import { loadClickUpConnectConfig, loadTodoistConnectConfig, loadHubSpotConnectConfig, loadAsanaConnectConfig, loadBoxConnectConfig, loadDiscordConnectConfig, loadDropboxConnectConfig, loadGitHubConnectConfig, loadIntercomConnectConfig, loadJiraConnectConfig, loadPlatformWorkspaceConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
+import { loadClickUpConnectConfig, loadTodoistConnectConfig, loadHubSpotConnectConfig, loadStripeConnectConfig, loadAsanaConnectConfig, loadBoxConnectConfig, loadDiscordConnectConfig, loadDropboxConnectConfig, loadGitHubConnectConfig, loadIntercomConnectConfig, loadJiraConnectConfig, loadPlatformWorkspaceConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
 import { createApp } from '../../packages/platform/src/main.js';
 import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { cleanupProxyRoutingTest, JWT_SECRET, setupProxyRoutingTest, stubOrchestrator } from './proxy-routing-test-utils.js';
 
 const headers = { host: 'app.matrix-os.com' };
 
-describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox', 'box', 'zendesk', 'asana', 'intercom', 'airtable', 'clickup', 'todoist', 'hubspot'])('Matrix %s launcher routing', family => {
+describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox', 'box', 'zendesk', 'asana', 'intercom', 'airtable', 'clickup', 'todoist', 'hubspot', 'stripe'])('Matrix %s launcher routing', family => {
   const launch = `/api/integrations/${family}/oauth/authorize`;
   const callback = `/api/integrations/${family}/oauth/callback`;
   const target = `${launch}?state=${'a'.repeat(43)}`;
@@ -195,4 +195,17 @@ it('loads only the dedicated HubSpot REST app with the exact callback', () => {
   expect(() => loadHubSpotConnectConfig({ ...hubspot, HUBSPOT_CONNECT_OAUTH_CLIENT_ID: managed.MCP_OAUTH_HUBSPOT_CLIENT_ID })).toThrow();
   expect(() => loadHubSpotConnectConfig({ ...hubspot, HUBSPOT_CONNECT_OAUTH_CLIENT_SECRET: managed.MCP_OAUTH_HUBSPOT_CLIENT_SECRET })).toThrow();
   expect(() => loadHubSpotConnectConfig({ ...hubspot, MCP_CREDENTIAL_ENCRYPTION_KEY: hubspot.HUBSPOT_CONNECT_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
+});
+
+it('loads Stripe Apps OAuth with a dedicated developer restricted key and exact callback', () => {
+  const developerKey = ['rk', 'test', 'fixtureOAuthKeyOnly'].join('_');
+  const stripe = { STRIPE_CONNECT_OAUTH_CLIENT_ID: 'ca_TestApp', STRIPE_CONNECT_OAUTH_DEVELOPER_KEY: developerKey,
+    STRIPE_CONNECT_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64url'),
+    STRIPE_CONNECT_OAUTH_CALLBACK_URL: 'https://app.matrix-os.com/api/integrations/stripe/oauth/callback' };
+  expect(loadStripeConnectConfig({})).toBeUndefined();
+  expect(loadStripeConnectConfig(stripe)).toMatchObject({ clientId: stripe.STRIPE_CONNECT_OAUTH_CLIENT_ID, developerKey });
+  expect(() => loadStripeConnectConfig({ ...stripe, STRIPE_SECRET_KEY: developerKey })).toThrow();
+  expect(() => loadStripeConnectConfig({ ...stripe, STRIPE_CONNECT_OAUTH_DEVELOPER_KEY: ['sk', 'test', 'fixtureBillingKey'].join('_') })).toThrow();
+  expect(() => loadStripeConnectConfig({ ...stripe, STRIPE_CONNECT_OAUTH_CALLBACK_URL: stripe.STRIPE_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
+  expect(() => loadStripeConnectConfig({ ...stripe, MCP_CREDENTIAL_ENCRYPTION_KEY: stripe.STRIPE_CONNECT_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
 });
