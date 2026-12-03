@@ -18,6 +18,7 @@ const PRINCIPAL_KEY = "appOsOwner";
 const HOLD_SLOT_KEY = "appOsHoldSlot";
 /** Every name that is no installed app shares one budget. No identity contains a space. */
 const UNKNOWN_APPS = "unknown apps";
+const MAX_CHARGED_NAMES = 1_024;
 const DescribeInput = z.strictObject({}).optional();
 
 /** One budget for the call and grant routes, so grant requests cannot add to the overall in-flight limit. */
@@ -60,8 +61,11 @@ export function appOsBodyLimit(maxSize: number): MiddlewareHandler {
   return bodyLimit({ maxSize, onError: context => context.json(appOsFailure("too_large"), 413) });
 }
 
-/** The parsed body, `invalid_request`, or the 413 reply of a body that only proved too large while read. */
+/** The parsed body of an `application/json` request, `invalid_request`, or the 413 reply of a body that only proved too large while read. */
 export async function readAppOsBody<T>(context: Context, schema: z.ZodType<T>): Promise<{ data: T } | { response: Response }> {
+  if (context.req.header("content-type")?.split(";")[0]!.trim().toLowerCase() !== "application/json") {
+    return { response: context.json(appOsFailure("invalid_request")) };
+  }
   let body: unknown;
   try { body = await context.req.json(); }
   catch (error: unknown) {
@@ -82,6 +86,8 @@ export interface AppOsCallRouteOptions {
   resolveOwner: AppOsOwnerResolver;
   /** The identity of the installed app a name belongs to. */
   identify(app: string): Promise<string | null>;
+  /** Whether an app's directory has this name. Cheap, unlike `identify`. */
+  isInstalled(app: string): Promise<boolean>;
   admission: AppFileAdmission;
   isClosed(): boolean;
   timeoutMs?: number;
@@ -122,17 +128,47 @@ export function createAppOsCallRoutes(options: AppOsCallRouteOptions): Hono {
     }
   }
 
-  /** Charges the app itself, so a second name for it is no second budget. */
+  /** Which app each name last belonged to, least recently used first. */
+  const charged = new Map<string, string>();
+  /** Lookups of names without an entry there, in this minute. A name that proves to be an app's gives its one back. */
+  let lookups = { since: 0, count: 0 };
+
+  /** The app to charge before the app directories are searched: null to refuse, undefined when only the search can tell. */
+  async function expectedApp(name: string): Promise<string | null | undefined> {
+    const known = charged.get(name);
+    if (known !== undefined) return known;
+    const now = Date.now();
+    if (now - lookups.since >= 60_000 || now < lookups.since) lookups = { since: now, count: 0 };
+    // One more name that is no app never keeps an installed app from its first call.
+    if (lookups.count >= APP_OS_CALLS_PER_MINUTE) return await options.isInstalled(name) ? name : null;
+    lookups.count++;
+    return undefined;
+  }
+
+  /** Charges the app itself, so a second name for it is no second budget, and refuses before it searches for the app. */
   async function admitted(principal: RequestPrincipal, request: AppOsCallRequest): Promise<AppOsCallReply> {
-    let release: ReturnType<AppFileAdmission["admitApp"]>;
-    try { release = options.admission.admitApp(await options.identify(request.app) ?? UNKNOWN_APPS); }
-    catch (error: unknown) {
+    let release: ReturnType<AppFileAdmission["admitApp"]> = null;
+    try {
+      const expected = await expectedApp(request.app);
+      const minute = lookups;
+      if (expected === null) return appOsFailure("busy");
+      if (expected !== undefined && !(release = options.admission.admitApp(expected))) return appOsFailure("busy");
+      const identity = await options.identify(request.app);
+      charged.delete(request.app);
+      if (identity !== null) {
+        if (expected === undefined) minute.count--;
+        if (charged.size >= MAX_CHARGED_NAMES) charged.delete(charged.keys().next().value!);
+        charged.set(request.app, identity);
+      }
+      if (identity !== expected) {
+        release?.();
+        if (!(release = options.admission.admitApp(identity ?? UNKNOWN_APPS))) return appOsFailure("busy");
+      }
+      return await run(principal, request);
+    } catch (error: unknown) {
       console.warn("[app-os] app unreadable", error instanceof Error ? error.name : "UnknownError");
       return appOsFailure("unavailable");
-    }
-    if (!release) return appOsFailure("busy");
-    try { return await run(principal, request); }
-    finally { release(); }
+    } finally { release?.(); }
   }
 
   routes.post("/", requireAppOsOwner(options.resolveOwner), requireAppOsSlot(options.admission), appOsBodyLimit(MAX_APP_OS_CALL_REQUEST_BYTES), async context => {
