@@ -129,6 +129,14 @@ eligible owners when the dedicated Dropbox OAuth app is configured.
 and webhook import for those owners. They can still disconnect legacy accounts.
 Both switches default off. See the [Dropbox rollout spec](../../specs/2749-matrix-dropbox-connect/spec.md).
 
+### Box Connect Apps into Matrix OAuth
+
+`box-connect-matrix-oauth` enables first-party Box consent and actions for
+eligible owners when the dedicated Box OAuth app is configured.
+`box-connect-pipedream-retired` blocks legacy Box actions, refresh, sync, and
+webhook import for those owners. They can still disconnect legacy accounts.
+Both switches default off. See the [Box rollout spec](../../specs/2751-matrix-box-connect/spec.md).
+
 ### Matrix AI Bedrock rollout (ENG-297)
 
 `funded-ai-bedrock-upstream` controls which owners are in the rollout. PostgreSQL
