@@ -16,8 +16,8 @@ const MAX_GRANT_REPLY_BYTES = 16 * 1024;
 /** The signed-in computer an app was opened from. Its credentials stay here. */
 export interface AppOsConnection {
   computer: string;
-  /** Name from the authenticated app catalog, read for the launch's installation. */
-  name: string;
+  /** Described by the gateway together with the launch's installation. Without it nothing is asked. */
+  name: string | undefined;
   request(path: typeof APP_OS_CALL_PATH | typeof APP_GRANTS_PATH, init: RequestInit): Promise<Response>;
   openSocket(app: string, installation: string, signal: AbortSignal): Promise<WebSocket>;
 }
@@ -114,7 +114,8 @@ export function createMobileAppOsHost({ app, installation, launch, connection, a
     if (first.ok) return first;
     const { code, scope } = first.error;
     if (code !== "approval_required" || !scope || !installation) return pageFailure(first);
-    if (first.error.installation !== installation) replace();
+    if (first.error.installation !== installation) { replace(); return appOsFailure("conflict"); }
+    if (!target.name) return appOsFailure("unavailable");
     // An aborted signal shows no prompt.
     const asking = combineAbortSignals(lifetime.signal, replaced.signal);
     const outcome = await approvals.request({
