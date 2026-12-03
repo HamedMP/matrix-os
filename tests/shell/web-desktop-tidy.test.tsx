@@ -116,3 +116,60 @@ it("never undoes onto another computer", async () => {
     expect(useDesktopConfigStore.getState().desktopIcons).toEqual([CHAT]);
   } finally { window.history.replaceState({}, "", before); }
 });
+
+/** Sends moves the way a browser does: to the icon only while it holds the pointer, else to the page. */
+function outrun(name: string, end: "pointerup" | "pointercancel") {
+  const icon = screen.getByRole("button", { name });
+  let held = false;
+  icon.setPointerCapture = () => { held = true; };
+  const fire = (target: EventTarget, type: string, x: number, y: number) =>
+    target.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y }));
+  act(() => {
+    fire(icon, "pointerdown", 100, 100);
+    fire(held ? icon : document.body, "pointermove", 102, 230);
+    fire(held ? icon : document.body, end, 102, 230);
+  });
+  return icon;
+}
+
+it("drops an icon on the grid when the pointer moves faster than the icon", async () => {
+  useDesktopConfigStore.getState().setDesktopIcons([CHAT, FILES]);
+  render(<Surface />);
+  outrun("Chat", "pointerup");
+  await waitFor(() => expect(client.patch).toHaveBeenCalledOnce());
+  expect(useDesktopConfigStore.getState().desktopIcons).toEqual([{ ...CHAT, y: 204 }, FILES]);
+});
+
+it("puts an icon back, unsaved, when the drag is cancelled", async () => {
+  useDesktopConfigStore.getState().setDesktopIcons([CHAT, FILES]);
+  render(<Surface />);
+  const icon = outrun("Chat", "pointercancel");
+  expect([icon.style.left, icon.style.top]).toEqual(["20px", "58px"]);
+  // The drag is over: a later pointer passing by must not move the icon.
+  act(() => { icon.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 300, clientY: 300 })); });
+  expect([icon.style.left, icon.style.top]).toEqual(["20px", "58px"]);
+  expect(client.patch).not.toHaveBeenCalled();
+});
+
+it("closes the icon menu on Escape and on a press elsewhere", () => {
+  useDesktopConfigStore.getState().setDesktopIcons([CHAT, FILES]);
+  render(<Surface />);
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Chat" }));
+  fireEvent.pointerDown(screen.getByRole("menuitem", { name: "Tidy up" }));
+  expect(screen.getByRole("menu")).toBeTruthy();
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Chat" }));
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+it("shows one icon menu at a time", () => {
+  useDesktopConfigStore.getState().setDesktopIcons([CHAT, FILES]);
+  render(<Surface />);
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Chat" }));
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Files" }), { button: 2 });
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Files" }));
+  expect(screen.getAllByRole("menu")).toHaveLength(1);
+  expect(screen.getByRole("menuitem", { name: "Remove Files from Desktop" })).toBeTruthy();
+});
