@@ -287,6 +287,47 @@ describe("GuardianOnboardingLayer", () => {
     expect(screen.queryByTestId("shell-notification-stack")).toBeNull();
   });
 
+  it("publishes the bottom slot height as --guardian-bottom-inset and clears it on unmount", () => {
+    stubViewport(true);
+    const observers: Array<{ callback: ResizeObserverCallback; target: Element | null; disconnected: boolean }> = [];
+    class FakeResizeObserver {
+      private readonly record: (typeof observers)[number];
+      constructor(callback: ResizeObserverCallback) {
+        this.record = { callback, target: null, disconnected: false };
+        observers.push(this.record);
+      }
+      observe(target: Element) { this.record.target = target; }
+      unobserve() {}
+      disconnect() { this.record.disconnected = true; }
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    const root = document.documentElement;
+    const { unmount } = render(
+      <GuardianOnboardingLayer state={{ ...base, guardianMessage: message }} onResolved={vi.fn()} />,
+    );
+    const slot = screen.getByTestId("guardian-bottom-slot");
+    const observer = observers.find((entry) => entry.target === slot);
+    expect(observer).toBeTruthy();
+    act(() => {
+      observer?.callback(
+        [{ target: slot, contentRect: { height: 180 } } as unknown as ResizeObserverEntry],
+        {} as ResizeObserver,
+      );
+    });
+    expect(root.style.getPropertyValue("--guardian-bottom-inset")).toBe(
+      "calc(180px + 0.75rem + env(safe-area-inset-bottom))",
+    );
+    unmount();
+    expect(observer?.disconnected).toBe(true);
+    expect(root.style.getPropertyValue("--guardian-bottom-inset")).toBe("");
+  });
+
+  it("does not publish an inset on wide viewports", () => {
+    stubViewport(false);
+    render(<GuardianOnboardingLayer state={{ ...base, guardianMessage: message }} onResolved={vi.fn()} />);
+    expect(document.documentElement.style.getPropertyValue("--guardian-bottom-inset")).toBe("");
+  });
+
   it("renders no card without a guardian message", () => {
     render(<GuardianOnboardingLayer state={base} onResolved={vi.fn()} />);
     expect(screen.queryByRole("region", { name: "Setup tip from Matrix" })).toBeNull();
@@ -373,5 +414,18 @@ describe("BootSequence guardian help", () => {
       expect(fetchMock.mock.calls.filter(([input]) => String(input) === "/api/journey").length).toBe(2);
     });
     expect(screen.getByRole("region", { name: "Setup tip from Matrix" })).toBeTruthy();
+  });
+
+  it("pads the onboarding screen by the guardian inset so its actions scroll above the card", async () => {
+    stubFetch(() => new Response(JSON.stringify({
+      phase: "provisioning_failed",
+      detail: "Setup needs attention",
+      nextAction: { kind: "retry_provision" },
+      failure: { retryable: true, attempt: 1 },
+    }), { status: 200, headers: { "content-type": "application/json" } }));
+    const { container } = render(<BootSequence><div data-testid="shell">SHELL</div></BootSequence>);
+    await screen.findByRole("button", { name: /Retry setup/ });
+    const main = container.querySelector("[data-matrix-boot-sequence='true']") as HTMLElement;
+    expect(main.getAttribute("style")).toContain("var(--guardian-bottom-inset, 0px)");
   });
 });
