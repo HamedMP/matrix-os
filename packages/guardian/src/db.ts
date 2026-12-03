@@ -19,6 +19,9 @@ export interface GuardianCasesTable {
   message_status: Generated<string>;
   slack_ts: string | null;
   created_at: Timestamp;
+  user_message: string | null;
+  retry_after: Date | string | null;
+  give_up_at: Date | string | null;
 }
 
 export interface GuardianMemoryTable {
@@ -34,6 +37,13 @@ export interface GuardianFleetAlertsTable {
   window_start: Timestamp;
   count: Generated<number>;
   acked_at: Date | string | null;
+  alerted_at: Date | string | null;
+}
+
+export interface GuardianFleetUsersTable {
+  error_class: string;
+  window_start: Date | string;
+  clerk_user_id: string;
 }
 
 export interface GuardianSpendTable {
@@ -46,6 +56,7 @@ export interface GuardianDatabase {
   guardian_cases: GuardianCasesTable;
   guardian_memory: GuardianMemoryTable;
   guardian_fleet_alerts: GuardianFleetAlertsTable;
+  guardian_fleet_users: GuardianFleetUsersTable;
   guardian_spend: GuardianSpendTable;
 }
 
@@ -122,6 +133,9 @@ export function createGuardianStore(db: Kysely<GuardianDatabase>): GuardianStore
           diagnosis: null,
           confidence: null,
           slack_ts: null,
+          user_message: null,
+          retry_after: null,
+          give_up_at: null,
         })
         .onConflict(oc => oc.column("dedup_key").doNothing())
         .returningAll()

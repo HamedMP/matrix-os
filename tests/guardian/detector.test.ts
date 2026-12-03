@@ -556,4 +556,14 @@ describe("runDetectorLoop", () => {
     detector.stop();
     await queue.stop();
   });
+
+  it("exposes the last scan's snapshot for case handling", async () => {
+    const source = platform({ start: page([user({ clerkUserId: "user_a", enteredSecondsAgo: 10 })], null) });
+    const loop = runDetectorLoop({ platform: source, sink: () => {}, now: () => NOW, autoStart: false });
+    expect(loop.user("user_a")).toBeUndefined();
+    await loop.tick();
+    expect(loop.user("user_a")?.clerkUserId).toBe("user_a");
+    expect(loop.user("user_missing")).toBeUndefined();
+    loop.stop();
+  });
 });
