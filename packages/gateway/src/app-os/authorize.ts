@@ -79,7 +79,7 @@ export async function appsWriteAllowed(deps: AppOsAuthorizeDeps, app: string, in
 }
 
 /**
- * Every operation's state for one app, and the installation of an eligible one.
+ * Every operation's state for one app, and the installation and name of an eligible one.
  * This is the host's view: it includes the operations only hosts call, which
  * the app-facing client leaves out. `served` says whether this gateway can run
  * an operation at all.
@@ -110,6 +110,6 @@ export async function describeAppOs(
   return {
     version: APP_OS_VERSION,
     operations: Object.keys(APP_OS_OPERATIONS).filter(isAppOsOperationName).map(name => ({ name, state: state(name) })),
-    ...(resolved ? { installation: appInstallation(resolved) } : {}),
+    ...(resolved ? { installation: appInstallation(resolved), name: resolved.name } : {}),
   };
 }
