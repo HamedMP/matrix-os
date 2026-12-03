@@ -7,6 +7,7 @@ import {
   retryBillingRuntimeAction,
   type PlatformDB,
 } from './db.js';
+import { BILLING_RUNTIME_ACTION_MAX_ATTEMPTS } from './billing-runtime-action-store.js';
 import {
   compExpirySuspensionStillDue,
   compRepaidResumeStillDue,
@@ -14,7 +15,6 @@ import {
 } from './fleet-admin/comp-expiry.js';
 
 const BILLING_RUNTIME_ACTION_LEASE_MS = 5 * 60 * 1000;
-const BILLING_RUNTIME_ACTION_MAX_ATTEMPTS = 5;
 const BILLING_RUNTIME_ACTION_BATCH_SIZE = 20;
 const BILLING_RUNTIME_ACTION_RETRY_DELAYS_MS = [
   60 * 1000,

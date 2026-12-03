@@ -12,7 +12,7 @@ import { createFleetClerkActions } from '../../packages/platform/src/fleet-admin
 
 import { createStripeActions, startFleetActionWorker, stripeDefinite } from '../../packages/platform/src/fleet-admin/wiring.js';
 import Stripe from 'stripe';
-import { resumeRepaidCompOwners, suspendExpiredComps } from '../../packages/platform/src/fleet-admin/comp-expiry.js';
+import { reconcileCompRuntimeActions, suspendExpiredComps } from '../../packages/platform/src/fleet-admin/comp-expiry.js';
 import { dispatchBillingRuntimeActions } from '../../packages/platform/src/billing-runtime-actions.js';
 import { listDispatchableBillingRuntimeActions } from '../../packages/platform/src/billing-runtime-action-store.js';
 import { createFleetActionService } from '../../packages/platform/src/fleet-admin/actions.js';
@@ -715,10 +715,10 @@ describe('review fixes (Greptile, layer 4, round 6)', () => {
   it('resumes a computer suspended by comp expiry once the owner pays again', async () => {
     await owner('suspended');
     await queue('comp_expired', 'suspend', 'completed');
-    expect(await resumeRepaidCompOwners(db, NOW)).toBe(0);
+    expect(await reconcileCompRuntimeActions(db, NOW)).toBe(0);
     await subscribeAgain();
-    expect(await resumeRepaidCompOwners(db, NOW)).toBe(1);
-    expect(await resumeRepaidCompOwners(db, NOW)).toBe(0);
+    expect(await reconcileCompRuntimeActions(db, NOW)).toBe(1);
+    expect(await reconcileCompRuntimeActions(db, NOW)).toBe(0);
     expect(await db.executor.selectFrom('billing_runtime_actions').select(['action', 'status', 'stripe_subscription_id']).where('action', '=', 'resume').execute())
       .toEqual([{ action: 'resume', status: 'queued', stripe_subscription_id: 'sub_back' }]);
   });
@@ -766,7 +766,7 @@ describe('review fixes (Greptile, layer 4, round 7)', () => {
     await sql`INSERT INTO billing_subscriptions (stripe_subscription_id, stripe_customer_id, clerk_user_id, runtime_slot, plan_slug,
       stripe_price_id, status, latest_event_created_at, latest_event_id, updated_at)
       VALUES ('sub_repaid', 'cus_r', 'user_repaid1', 'primary', 'builder', 'price_1', 'active', ${t}, 'evt_r', ${t})`.execute(db.executor);
-    expect(await resumeRepaidCompOwners(db, NOW)).toBe(1);
+    expect(await reconcileCompRuntimeActions(db, NOW)).toBe(1);
     expect(await db.executor.selectFrom('billing_runtime_actions').select('machine_id').where('action', '=', 'resume').execute())
       .toEqual([{ machine_id: 'm-120' }]);
   });
@@ -1026,7 +1026,7 @@ describe('review fixes (Greptile, layer 5, round 1)', () => {
     await owner('suspending');
     await queue('comp_expired', 'suspend', 'canceled');
     await subscription('active');
-    expect(await resumeRepaidCompOwners(db, NOW)).toBe(1);
+    expect(await reconcileCompRuntimeActions(db, NOW)).toBe(1);
   });
 
   it('issue 2: keeps an expired comp pending while the computer is resizing, then enforces it', async () => {
@@ -1049,7 +1049,7 @@ describe('review fixes (Greptile, layer 5, round 1)', () => {
     await owner('suspended');
     await queue('comp_expired', 'suspend', 'completed');
     await subscription('active');
-    expect(await resumeRepaidCompOwners(db, NOW)).toBe(1);
+    expect(await reconcileCompRuntimeActions(db, NOW)).toBe(1);
     await subscription('canceled');
     const calls: string[] = [];
     const service = { suspendForBilling: async (id: string) => { calls.push(`suspend:${id}`); }, resumeForBilling: async (id: string) => { calls.push(`resume:${id}`); } };
@@ -1062,7 +1062,7 @@ describe('review fixes (Greptile, layer 5, round 1)', () => {
     await owner('suspended');
     await queue('comp_expired', 'suspend', 'completed');
     await subscription('active');
-    expect(await resumeRepaidCompOwners(db, NOW)).toBe(1);
+    expect(await reconcileCompRuntimeActions(db, NOW)).toBe(1);
     const calls: string[] = [];
     const service = {
       async suspendForBilling(id: string) { calls.push(`suspend:${id}`); await setMachine('suspended'); },
@@ -1120,7 +1120,7 @@ describe('review fixes (Greptile, layer 5, round 2)', () => {
     await owner('suspended');
     await queue('comp_expired', 'suspend', 'completed');
     await subscription('active');
-    expect(await resumeRepaidCompOwners(db, NOW)).toBe(1);
+    expect(await reconcileCompRuntimeActions(db, NOW)).toBe(1);
     const resumeId = (await db.executor.selectFrom('billing_runtime_actions').select('id').where('reason', '=', 'comp_repaid').executeTakeFirstOrThrow()).id;
     const calls: string[] = [];
     const service = {
@@ -1171,5 +1171,124 @@ describe('review fixes (Greptile, layer 5, round 2)', () => {
     await dispatchBillingRuntimeActions({ db, customerVpsService: service as never, now: () => RETRY });
     expect((await row('bra-comp_expired-suspend')).status).toBe('canceled');
     expect(calls).toEqual(['resume:mach-1']);
+  });
+});
+
+/**
+ * Crash points of the comp suspend/resume state machine (spec 2731, layer 5).
+ * Each row stops the worker at one point (a service call that never returns
+ * is a worker that died mid-step), optionally changes paid access, then runs
+ * the normal passes as time moves on. The machine must end in the state the
+ * owner pays for: running with paid access, suspended without.
+ */
+describe('comp runtime actions survive every crash point', () => {
+  const MIN = 60_000;
+  async function owner(status: string) {
+    await sql`INSERT INTO billing_entitlements (clerk_user_id, source, plan_slug, status, max_runtime_slots, included_runtime_slots,
+      addon_runtime_slots, default_server_type, allowed_server_types, effective_from, updated_at)
+      VALUES (${OWNER}, 'stripe', 'builder', 'canceled', 1, 1, 0, 'cpx22', '["cpx22"]', ${NOW.toISOString()}, ${NOW.toISOString()})`.execute(db.executor);
+    await db.executor.insertInto('user_machines').values({
+      machine_id: 'mach-1', clerk_user_id: OWNER, handle: 'alice', provisioned_at: NOW.toISOString(), status, substrate: 'vps',
+    } as never).execute();
+  }
+  const machine = async () => (await db.executor.selectFrom('user_machines').select('status').where('machine_id', '=', 'mach-1').executeTakeFirstOrThrow()).status;
+  const setMachine = (status: string) => db.executor.updateTable('user_machines').set({ status } as never).where('machine_id', '=', 'mach-1').execute();
+  const pay = (paid: boolean) => sql`INSERT INTO billing_subscriptions (stripe_subscription_id, stripe_customer_id, clerk_user_id, runtime_slot,
+    plan_slug, stripe_price_id, status, latest_event_created_at, latest_event_id, updated_at)
+    VALUES ('sub_back', ${CUSTOMER}, ${OWNER}, 'primary', 'builder', 'price_1', ${paid ? 'active' : 'canceled'}, ${NOW.toISOString()}, 'evt_b', ${NOW.toISOString()})
+    ON CONFLICT (stripe_subscription_id) DO UPDATE SET status = EXCLUDED.status`.execute(db.executor);
+  const queue = (reason: 'comp_expired' | 'comp_repaid', action: 'suspend' | 'resume', attempts = 0) => db.executor.insertInto('billing_runtime_actions').values({
+    id: `bra-${action}`, machine_id: 'mach-1', stripe_subscription_id: 'sub_old', action, reason, status: 'queued',
+    execute_after: NOW.toISOString(), attempts, created_at: new Date(NOW.getTime() - MIN).toISOString(), updated_at: NOW.toISOString(),
+  } as never).execute();
+
+  type Crash = 'before_work' | 'mid_work' | 'none';
+  /** A fake VPS: each call moves the machine through its real states; `crash` stops the worker at that point once. */
+  function vps(plan: { crash: Crash; at: 'suspend' | 'resume'; paidAfterCrash?: boolean; cancelMidWork?: boolean }) {
+    let crashed = false;
+    const hang = () => new Promise<never>(() => {});
+    const step = async (kind: 'suspend' | 'resume', shouldContinue: () => Promise<boolean>) => {
+      const [during, done] = kind === 'suspend' ? ['suspending', 'suspended'] : ['resuming', 'running'];
+      if (plan.at === kind && !crashed && plan.crash === 'before_work') { crashed = true; return hang(); }
+      await setMachine(during);
+      if (plan.at === kind && !crashed && plan.cancelMidWork) { crashed = true; await pay(!!plan.paidAfterCrash); }
+      if (plan.at === kind && !crashed && plan.crash === 'mid_work') { crashed = true; return hang(); }
+      if (!(await shouldContinue())) return;
+      await setMachine(done);
+    };
+    return {
+      suspendForBilling: (_id: string, sc: () => Promise<boolean>) => step('suspend', sc),
+      resumeForBilling: (_id: string, sc: () => Promise<boolean>) => step('resume', sc),
+      afterCrash: async () => { if (crashed && plan.paidAfterCrash !== undefined) await pay(plan.paidAfterCrash); },
+    };
+  }
+
+  async function runPasses(service: ReturnType<typeof vps>, start: Date) {
+    // Dispatcher passes do not await a hung service, so each runs detached.
+    void dispatchBillingRuntimeActions({ db, customerVpsService: service as never, now: () => start });
+    await new Promise((r) => setTimeout(r, 200));
+    await service.afterCrash();
+    for (let i = 1; i <= 6; i += 1) {
+      const at = new Date(start.getTime() + i * 6 * MIN);
+      await reconcileCompRuntimeActions(db, at);
+      await dispatchBillingRuntimeActions({ db, customerVpsService: service as never, now: () => at });
+    }
+  }
+
+  const rows: Array<{ name: string; start: string; paid: boolean; queue: ['comp_expired' | 'comp_repaid', 'suspend' | 'resume']; attempts?: number;
+    plan: Parameters<typeof vps>[0]; expect: string }> = [
+    { name: 'suspend: dies before work, retried', start: 'running', paid: false, queue: ['comp_expired', 'suspend'], plan: { crash: 'before_work', at: 'suspend' }, expect: 'suspended' },
+    { name: 'suspend: dies mid-shutdown, retried', start: 'running', paid: false, queue: ['comp_expired', 'suspend'], plan: { crash: 'mid_work', at: 'suspend' }, expect: 'suspended' },
+    { name: 'suspend: dies mid-shutdown on the last attempt, continued', start: 'running', paid: false, queue: ['comp_expired', 'suspend'], attempts: 4, plan: { crash: 'mid_work', at: 'suspend' }, expect: 'suspended' },
+    { name: 'suspend: dies mid-shutdown, owner pays meanwhile, resumed', start: 'running', paid: false, queue: ['comp_expired', 'suspend'], plan: { crash: 'mid_work', at: 'suspend', paidAfterCrash: true }, expect: 'running' },
+    { name: 'suspend: dies mid-shutdown on the last attempt, owner pays, resumed', start: 'running', paid: false, queue: ['comp_expired', 'suspend'], attempts: 4, plan: { crash: 'mid_work', at: 'suspend', paidAfterCrash: true }, expect: 'running' },
+    { name: 'suspend: owner pays mid-shutdown, cancelled and undone', start: 'running', paid: false, queue: ['comp_expired', 'suspend'], plan: { crash: 'none', at: 'suspend', cancelMidWork: true, paidAfterCrash: true }, expect: 'running' },
+    { name: 'resume: dies mid-start, retried', start: 'suspended', paid: true, queue: ['comp_repaid', 'resume'], plan: { crash: 'mid_work', at: 'resume' }, expect: 'running' },
+    { name: 'resume: dies mid-start on the last attempt, continued', start: 'suspended', paid: true, queue: ['comp_repaid', 'resume'], attempts: 4, plan: { crash: 'mid_work', at: 'resume' }, expect: 'running' },
+    { name: 'resume: dies mid-start, access ends meanwhile, suspended', start: 'suspended', paid: true, queue: ['comp_repaid', 'resume'], plan: { crash: 'mid_work', at: 'resume', paidAfterCrash: false }, expect: 'suspended' },
+    { name: 'resume: dies mid-start on the last attempt, access ends, suspended', start: 'suspended', paid: true, queue: ['comp_repaid', 'resume'], attempts: 4, plan: { crash: 'mid_work', at: 'resume', paidAfterCrash: false }, expect: 'suspended' },
+    { name: 'resume: access ends mid-start on the last attempt, cancelled and undone', start: 'suspended', paid: true, queue: ['comp_repaid', 'resume'], attempts: 4, plan: { crash: 'none', at: 'resume', cancelMidWork: true, paidAfterCrash: false }, expect: 'suspended' },
+  ];
+
+  for (const row of rows) {
+    it(row.name, async () => {
+      await owner(row.start);
+      await pay(row.paid);
+      await queue(row.queue[0], row.queue[1], row.attempts ?? 0);
+      await runPasses(vps(row.plan), NOW);
+      expect(await machine()).toBe(row.expect);
+      // Nothing is left half-done: no action is still running.
+      expect(await db.executor.selectFrom('billing_runtime_actions').select('id').where('status', '=', 'running').execute()).toHaveLength(0);
+    });
+  }
+
+  it('finish fails on the last attempt while cancelling a started resume: the unpaid computer is still suspended later', async () => {
+    await owner('suspended');
+    await pay(true);
+    await queue('comp_repaid', 'resume', 4);
+    await sql.raw(`CREATE OR REPLACE FUNCTION fail_comp_insert() RETURNS trigger AS $$
+      BEGIN IF NEW.reason = 'comp_expired' THEN RAISE EXCEPTION 'injected'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`).execute(db.executor);
+    await sql.raw('CREATE TRIGGER fail_comp_insert BEFORE INSERT ON billing_runtime_actions FOR EACH ROW EXECUTE FUNCTION fail_comp_insert()').execute(db.executor);
+    const service = vps({ crash: 'none', at: 'resume', cancelMidWork: true, paidAfterCrash: false });
+    await dispatchBillingRuntimeActions({ db, customerVpsService: service as never, now: () => new Date(NOW.getTime() + 1000) });
+    expect(await machine()).toBe('resuming');
+    await sql.raw('DROP TRIGGER fail_comp_insert ON billing_runtime_actions').execute(db.executor);
+    await runPasses(service, new Date(NOW.getTime() + 2000));
+    expect(await machine()).toBe('suspended');
+  });
+
+  it('a reconcile pass that fails mid-way writes nothing and the next pass completes it', async () => {
+    await owner('suspended');
+    await pay(true);
+    await db.executor.insertInto('billing_runtime_actions').values({
+      id: 'bra-done', machine_id: 'mach-1', stripe_subscription_id: 'sub_old', action: 'suspend', reason: 'comp_expired', status: 'completed',
+      execute_after: NOW.toISOString(), attempts: 1, created_at: NOW.toISOString(), updated_at: NOW.toISOString(), completed_at: NOW.toISOString(),
+    } as never).execute();
+    await sql.raw(`CREATE OR REPLACE FUNCTION fail_comp_insert() RETURNS trigger AS $$
+      BEGIN IF NEW.reason = 'comp_repaid' THEN RAISE EXCEPTION 'injected'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`).execute(db.executor);
+    await sql.raw('CREATE TRIGGER fail_comp_insert BEFORE INSERT ON billing_runtime_actions FOR EACH ROW EXECUTE FUNCTION fail_comp_insert()').execute(db.executor);
+    await expect(reconcileCompRuntimeActions(db, NOW)).resolves.toBe(0);
+    await sql.raw('DROP TRIGGER fail_comp_insert ON billing_runtime_actions').execute(db.executor);
+    expect(await reconcileCompRuntimeActions(db, NOW)).toBe(1);
   });
 });
