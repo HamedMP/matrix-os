@@ -32,6 +32,8 @@ import type { QuickBooksEnvironment } from "../quickbooks-connect-apps/identity.
 import { createZoomConnectOAuth } from "../zoom-connect-apps/oauth.js";
 import { createZoomConnectAction } from "../zoom-connect-apps/transport.js";
 import { createZoomDeauthorizationRoutes } from "../zoom-connect-apps/deauthorization.js";
+import { createXConnectOAuth } from "../x-connect-apps/oauth.js";
+import { createXConnectAction } from "../x-connect-apps/transport.js";
 import { createAsanaConnectOAuth } from "../asana-connect-apps/oauth.js";
 import { createAsanaConnectAction } from "../asana-connect-apps/transport.js";
 import { createDiscordConnectOAuth } from "../discord-connect-apps/oauth.js";
@@ -83,6 +85,7 @@ export async function createConfiguredGoogleWorkspace(options: {
   asana?: ProviderConfig;
   intercom?: ProviderConfig;
   airtable?: ProviderConfig;
+  twitter?: ProviderConfig;
   zoom?: ProviderConfig & { webhookSecret: string };
   quickbooks?: ProviderConfig & { environment: QuickBooksEnvironment };
   xero?: ProviderConfig;
@@ -95,12 +98,12 @@ export async function createConfiguredGoogleWorkspace(options: {
   isLegacyRetired?(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   admit<T>(owner: string, work: () => Promise<T>): Promise<T>;
 }) {
-  const { db, googleDrive, linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, airtable, clickup, todoist, hubspot, stripe, xero, quickbooks, zoom, isEnabled, isLegacyRetired, admit } = options;
+  const { db, googleDrive, linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, airtable, clickup, todoist, hubspot, stripe, xero, quickbooks, zoom, twitter, isEnabled, isLegacyRetired, admit } = options;
   const store = db.googleWorkspaceStore;
-  const first = googleDrive ?? linear ?? slack ?? discord ?? github ?? notion ?? jira ?? dropbox ?? box ?? zendesk ?? asana ?? intercom ?? airtable ?? clickup ?? todoist ?? hubspot ?? stripe ?? xero ?? quickbooks ?? zoom;
+  const first = googleDrive ?? linear ?? slack ?? discord ?? github ?? notion ?? jira ?? dropbox ?? box ?? zendesk ?? asana ?? intercom ?? airtable ?? clickup ?? todoist ?? hubspot ?? stripe ?? xero ?? quickbooks ?? zoom ?? twitter;
   if (!store || !first) throw new Error("Workspace integration storage unavailable");
   const browserOrigin = new URL(first.redirectUri).origin;
-  if ([linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, airtable, clickup, todoist, hubspot, stripe, xero, quickbooks, zoom].some(config => config && new URL(config.redirectUri).origin !== browserOrigin)) throw new Error("Integration origin mismatch");
+  if ([linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, airtable, clickup, todoist, hubspot, stripe, xero, quickbooks, zoom, twitter].some(config => config && new URL(config.redirectUri).origin !== browserOrigin)) throw new Error("Integration origin mismatch");
   const runtime = createGoogleWorkspaceRuntime({ store,
     encryptionKey: googleDrive && parseCustomMcpEncryptionKey(googleDrive.encryptionKey),
     linearEncryptionKey: linear && parseCustomMcpEncryptionKey(linear.encryptionKey),
@@ -113,6 +116,7 @@ export async function createConfiguredGoogleWorkspace(options: {
     boxEncryptionKey: box && parseCustomMcpEncryptionKey(box.encryptionKey),
     intercomEncryptionKey: intercom && parseCustomMcpEncryptionKey(intercom.encryptionKey),
     airtableEncryptionKey: airtable && parseCustomMcpEncryptionKey(airtable.encryptionKey),
+    xEncryptionKey: twitter && parseCustomMcpEncryptionKey(twitter.encryptionKey),
     zoomEncryptionKey: zoom && parseCustomMcpEncryptionKey(zoom.encryptionKey),
     zoomDeauthorizationRoutes: zoom && createZoomDeauthorizationRoutes({ clientId: zoom.clientId,
       webhookSecret: zoom.webhookSecret, revoke: store.deauthorizeZoom }),
@@ -183,6 +187,7 @@ export async function createConfiguredGoogleWorkspace(options: {
       ...(quickbooks ? { quickbooks: { oauth: createQuickBooksConnectOAuth(quickbooks), action: createQuickBooksConnectAction(quickbooks),
         checkAction: (credential, input) => { checkQuickBooksCompany(quickbooks, credential, input); } } } : {}),
       ...(zoom ? { zoom: { oauth: createZoomConnectOAuth(zoom), action: createZoomConnectAction() } } : {}),
+      ...(twitter ? { twitter: { oauth: createXConnectOAuth(twitter), action: createXConnectAction() } } : {}),
       ...(airtable ? { airtable: { oauth: createAirtableOAuth(airtable), action: createAirtableAction() } } : {}),
       ...(intercom ? { intercom: { oauth: createIntercomConnectOAuth(intercom), action: createIntercomConnectAction() } } : {}),
       ...(zendesk ? { zendesk: { oauth: createZendeskConnectOAuth(zendesk), action: zendeskConnectAction } } : {}),

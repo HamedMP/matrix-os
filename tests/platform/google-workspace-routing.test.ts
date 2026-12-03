@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
-import { isWorkspaceProviderAccount, loadClickUpConnectConfig, loadTodoistConnectConfig, loadHubSpotConnectConfig, loadStripeConnectConfig, loadXeroConnectConfig, loadQuickBooksConnectConfig, loadZoomConnectConfig, loadAsanaConnectConfig, loadBoxConnectConfig, loadDiscordConnectConfig, loadDropboxConnectConfig, loadGitHubConnectConfig, loadIntercomConnectConfig, loadJiraConnectConfig, loadPlatformWorkspaceConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
+import { isWorkspaceProviderAccount, loadClickUpConnectConfig, loadTodoistConnectConfig, loadHubSpotConnectConfig, loadStripeConnectConfig, loadXeroConnectConfig, loadQuickBooksConnectConfig, loadZoomConnectConfig, loadXConnectConfig, loadAsanaConnectConfig, loadBoxConnectConfig, loadDiscordConnectConfig, loadDropboxConnectConfig, loadGitHubConnectConfig, loadIntercomConnectConfig, loadJiraConnectConfig, loadPlatformWorkspaceConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
 import { workspaceAccountId, WORKSPACE_OAUTH_SERVICES } from '../../packages/gateway/src/integrations/google-workspace/types.js';
 import { createZoomDeauthorizationRoutes } from '../../packages/gateway/src/integrations/zoom-connect-apps/deauthorization.js';
 import { createApp } from '../../packages/platform/src/main.js';
@@ -17,7 +17,7 @@ it.each(WORKSPACE_OAUTH_SERVICES)('keeps the %s gateway account in the direct cl
   expect(isWorkspaceProviderAccount('apn_' + id)).toBe(false);
 });
 
-describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox', 'box', 'zendesk', 'asana', 'intercom', 'airtable', 'clickup', 'todoist', 'hubspot', 'stripe', 'xero', 'quickbooks', 'zoom'])('Matrix %s launcher routing', family => {
+describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox', 'box', 'zendesk', 'asana', 'intercom', 'airtable', 'clickup', 'todoist', 'hubspot', 'stripe', 'xero', 'quickbooks', 'zoom', 'twitter'])('Matrix %s launcher routing', family => {
   const launch = `/api/integrations/${family}/oauth/authorize`;
   const callback = `/api/integrations/${family}/oauth/callback`;
   const target = `${launch}?state=${'a'.repeat(43)}`;
@@ -263,4 +263,15 @@ it('allows a signed Zoom uninstall through owner deletion admission without a br
     expect((await request(endpoint, signature)).status).toBe(200);
     expect(revoke).toHaveBeenCalledExactlyOnceWith('zoom:zoom-workspace:zoom-user', eventTime);
   } finally { await cleanupProxyRoutingTest(db); }
+});
+
+it('loads only the dedicated X OAuth app with the exact callback', () => {
+  const x = { X_CONNECT_OAUTH_CLIENT_ID: 'matrix-x-id', X_CONNECT_OAUTH_CLIENT_SECRET: 'x-fixture-secret',
+    X_CONNECT_OAUTH_CALLBACK_URL: 'https://app.matrix-os.com/api/integrations/twitter/oauth/callback',
+    X_CONNECT_CREDENTIAL_ENCRYPTION_KEY: 'x'.repeat(43) };
+  expect(loadXConnectConfig({})).toBeUndefined();
+  expect(loadXConnectConfig(x)).toMatchObject({ clientId: x.X_CONNECT_OAUTH_CLIENT_ID });
+  expect(() => loadXConnectConfig({ ...x, X_CONNECT_OAUTH_CLIENT_SECRET: undefined })).toThrow();
+  expect(() => loadXConnectConfig({ ...x, X_CONNECT_OAUTH_CALLBACK_URL: x.X_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
+  expect(() => loadXConnectConfig({ ...x, ZENDESK_CONNECT_CREDENTIAL_ENCRYPTION_KEY: x.X_CONNECT_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
 });
