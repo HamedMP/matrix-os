@@ -101,7 +101,7 @@ describe("bubblewrap choice for protected recovery", () => {
   const copy = "/usr/local/libexec/matrix-sandbox/bwrap";
   const system = "/usr/bin/bwrap";
 
-  it.each([[true, copy], [false, system]])("preflight and helper agree when the Matrix copy exists: %s", async (present, expected) => {
+  it.each([[true, copy], [false, system]])("preflight checks the Matrix copy when it exists: %s", async (present, expected) => {
     const accessSync = vi.fn();
     vi.resetModules();
     vi.doMock("node:fs", () => ({
@@ -120,8 +120,11 @@ describe("bubblewrap choice for protected recovery", () => {
       vi.doUnmock("../../packages/gateway/src/coding-agents/provider-process-isolation.js");
       vi.resetModules();
     }
+  });
 
-    // Run the real helper up to its exec, with only the root-owned paths replaced.
+  // Run the real helper up to its exec, with only the root-owned paths replaced.
+  // It needs memfd sealing, which only Linux has.
+  it.runIf(process.platform === "linux").each([[true, copy], [false, system]])("helper execs the same choice: %s", (present, expected) => {
     const helper = new URL("../../distro/customer-vps/host-bin/matrix-claude-native-recovery.py", import.meta.url).pathname;
     const script = `
 import os, runpy, sys, tempfile

@@ -79,8 +79,9 @@ describe('host prerequisites on Ubuntu 24.04 and 26.04', () => {
 const OLD_PROFILE = 'profile bwrap /usr/bin/bwrap flags=(unconfined) {';
 
 // Ubuntu 26.04 keeps its own "bwrap" profile. Only the matrix group gets an
-// unrestricted copy, which must follow every bubblewrap package update.
-describe('bubblewrap on Ubuntu 26.04', () => {
+// unrestricted copy, which must follow every bubblewrap package update. The host
+// scripts need GNU coreutils and dpkg, so macOS checkouts skip them; CI is Linux.
+describe.runIf(process.platform === 'linux')('bubblewrap on Ubuntu 26.04', () => {
   const helper = join(hostBin, 'matrix-configure-bwrap');
   let root: string;
   let bin: string;
