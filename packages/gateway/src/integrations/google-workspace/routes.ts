@@ -9,6 +9,7 @@ import type { IntegrationBroadcast } from "../routes.js";
 import { WORKSPACE_OAUTH_FAMILIES } from "./types.js";
 import { intercomRegions, IntercomRegionSchema } from "../intercom-connect-apps/regions.js";
 import { ZendeskTenant } from "../zendesk-connect-apps/tenant.js";
+import { QuickBooksRealm } from "../quickbooks-connect-apps/identity.js";
 import { WorkspaceState, type GoogleWorkspaceRuntime } from "./runtime.js";
 
 const code = z.string().min(1).max(4096).regex(/^[^\s\x00-\x1f\x7f]+$/);
@@ -118,7 +119,11 @@ export function createGoogleWorkspaceOAuthRoutes(options: {
       const denied = providerError.safeParse(query.get("error"));
       const errorDescription = query.get("error_description");
       const selectionQuerySize = denied.success && errorDescription !== null && errorDescription.length <= 512 ? 3 : 2;
+      const realm = family === "quickbooks" && authCode.success ? QuickBooksRealm.safeParse(query.get("realmId")) : undefined;
       if (((family === "zendesk" || family === "intercom") && query.size !== selectionQuerySize)
+        || (family === "quickbooks" && (authCode.success
+          ? query.size !== 3 || !realm?.success || authCode.data.length > 512
+          : query.has("realmId") || query.size !== selectionQuerySize))
         || (family === "discord" && (query.get("iss") !== DISCORD_ORIGIN || query.getAll("iss").length !== 1))
         || !state.success || query.has("code") === query.has("error") || authCode.success === denied.success
         || ["code", "state", "error"].some(key => query.getAll(key).length > 1)) {
@@ -129,7 +134,7 @@ export function createGoogleWorkspaceOAuthRoutes(options: {
       if (!proof || !/^[0-9a-f]{64}$/.test(proof)) return c.json({ error: "Connection unavailable" }, 403);
       deleteCookie(c, cookieName, { path: "/", secure: true });
       try {
-        const result = await options.runtime.complete(state.data, proof, authCode.data, c.req.raw.signal, family);
+        const result = await options.runtime.complete(state.data, proof, authCode.data, c.req.raw.signal, family, realm?.data);
         if (!result) return c.json({ error: "Connection was not completed" }, 400);
         try {
           options.broadcast?.({ type: "integration:connected", service: result.connection.service, accountLabel: result.connection.account_label });

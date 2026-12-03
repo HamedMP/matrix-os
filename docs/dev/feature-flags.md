@@ -185,6 +185,14 @@ legacy disconnect remains available. Both flags default off.
 [HubSpot rollout spec](../../specs/2752-matrix-hubspot-connect/spec.md)
 
 
+### QuickBooks Connect Apps into Matrix OAuth
+
+`quickbooks-connect-matrix-oauth` controls new consent and direct actions for eligible
+owners after a dedicated Intuit app is installed. `quickbooks-connect-pipedream-retired`
+blocks legacy actions, refresh, and account import for those owners after reconnection.
+Owners can still explicitly disconnect existing legacy grants. Both switches default off.
+See the [QuickBooks rollout spec](../../specs/2755-matrix-quickbooks-connect/spec.md).
+
 ### Matrix AI Bedrock rollout (ENG-297)
 
 `funded-ai-bedrock-upstream` controls which owners are in the rollout. PostgreSQL
