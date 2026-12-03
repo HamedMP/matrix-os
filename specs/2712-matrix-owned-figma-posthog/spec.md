@@ -11,6 +11,12 @@ Matrix owns sign-in, credential storage, and tool execution for Figma and PostHo
 - PostHog retains managed scope checks for event queries and saved insights. Connect Apps and Matrix Core use the same bounded actions and pin analytics requests to the selected project. Core writes require approval for the connection revision and exact arguments. Figma preserves file and node reads and comment reads and writes through the REST API. Writes require the existing Matrix approval path and a provider grant.
 - A user can refresh account status and disconnect. Missing or revoked credentials require explicit reconnection. Both apps use icons hosted by Matrix or the provider.
 
+## Saved PostHog calls
+
+Reconnect to the intended PostHog account and region. Save the new connection ID with general calls or save the account snapshot with scoped reads. Remove the old REST `region` parameter after confirming the OAuth account's region. Project-specific calls require the saved project ID. The gateway accepts the six existing action names on an explicitly rebound request. `update_insight` reaches `update_insight_metadata` with the same name and description. Core callers select the new OAuth service in Core discovery and obtain a fresh approval for an update.
+
+The native `list_insights` supports `limit` and `offset`. `list_projects` lists authorized projects in the current PostHog organization and takes no REST pagination parameters. PostHog's native insight descriptions are limited to 400 characters. Caller parameters and provider results follow the [PostHog MCP contract](https://posthog.com/docs/model-context-protocol/tools).
+
 ## Verification
 
 | Scenario | Expected result |

@@ -612,8 +612,8 @@ export class CustomMcpBroker {
     userId: string; serverId: string; presetId: string; toolName: string; projectId?: number;
     arguments?: Record<string, unknown>;
   }): Promise<unknown> {
-    if (input.presetId === "posthog_oauth" && (input.toolName === "query-trends" || input.toolName === "insight-create")
-      && input.projectId === undefined) throw new CustomMcpBrokerError("forbidden");
+    if (input.presetId === POSTHOG_OAUTH_SERVICE_ID && input.projectId === undefined
+      && ["query-trends", "insight-create", "insight-update"].includes(input.toolName)) throw new CustomMcpBrokerError("forbidden");
     const localProjection = this.options.projection.read
       ? await this.options.projection.read(input.userId, input.serverId) : null;
     return this.executeTool({ ...input, localProjection }, input.presetId, input.projectId);

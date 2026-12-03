@@ -57,10 +57,30 @@ describe("PostHog direct cutover", () => {
     });
   });
 
+  it("uses the provider's project-list, insight pagination and insight-id contracts", () => {
+    const listTools = [
+      { name: "projects-get", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+      { name: "insights-list", inputSchema: { type: "object", properties: { limit: { type: "integer" }, offset: { type: "integer" } }, additionalProperties: false } },
+      { name: "insight-get", inputSchema: { type: "object", properties: { id: { anyOf: [{ type: "number" }, { type: "string" }] } }, required: ["id"], additionalProperties: false } },
+    ];
+    expect(availableManagedActions("posthog_oauth", listTools)).toEqual(["list_projects", "list_insights", "get_insight"]);
+    expect(planManagedOAuthAction("posthog_oauth", "list_projects", {}, listTools)).toEqual({ toolName: "projects-get", arguments: {} });
+    expect(planManagedOAuthAction("posthog_oauth", "list_insights", { projectId: 45, limit: 25, offset: 75 }, listTools)).toEqual({
+      toolName: "insights-list", projectId: 45, arguments: { limit: 25, offset: 75 },
+    });
+    expect(planManagedOAuthAction("posthog_oauth", "get_insight", { projectId: 45, insightId: "AaVQ8Ijw" }, listTools)).toEqual({
+      toolName: "insight-get", projectId: 45, arguments: { id: "AaVQ8Ijw" },
+    });
+    expect(() => planManagedOAuthAction("posthog_oauth", "list_insights", { projectId: 45, limit: 101 }, listTools)).toThrow();
+    expect(() => planManagedOAuthAction("posthog_oauth", "list_projects", { offset: 75 }, listTools)).toThrow();
+  });
+
   it("requires the authorized scope and bounded inputs for insight creation", () => {
     expect(availableManagedActions("posthog_oauth", tools, { enabled: false, scopes: ["query:read"] })).toEqual(["query"]);
     const plan = planManagedOAuthAction("posthog_oauth", "create_insight", { name: "Views", query: insight, projectId: 7 }, tools, grant);
     expect(plan).toEqual({ toolName: "insight-create", projectId: 7, arguments: { name: "Views", query: insight } });
+    expect(planManagedOAuthAction("posthog_oauth", "create_insight", { name: "  Views  ", query: insight, projectId: 7 }, tools, grant)
+      .arguments.name).toBe("  Views  ");
     expect(validates(plan.toolName, plan.arguments)).toBe(true);
     expect(validates(plan.toolName, { name: "Views", query: { kind: "InsightVizNode", source: { series: query.series } } })).toBe(false);
     expect(validates("query-trends", { dateRange: { dateFrom: "2026-11-01" }, series: query.series })).toBe(false);
