@@ -978,3 +978,108 @@ describe('a comp grant takes the owner billing lock before billing rows', () => 
     expect(audit.filter((r) => !r.held)).toEqual([]);
   });
 });
+
+describe('review fixes (Greptile, layer 5, round 1)', () => {
+  const LATER = new Date(NOW.getTime() + 1000);
+  async function owner(status: string) {
+    await sql`INSERT INTO billing_entitlements (clerk_user_id, source, plan_slug, status, max_runtime_slots, included_runtime_slots,
+      addon_runtime_slots, default_server_type, allowed_server_types, effective_from, updated_at)
+      VALUES (${OWNER}, 'stripe', 'builder', 'canceled', 1, 1, 0, 'cpx22', '["cpx22"]', ${NOW.toISOString()}, ${NOW.toISOString()})`.execute(db.executor);
+    await db.executor.insertInto('user_machines').values({
+      machine_id: 'mach-1', clerk_user_id: OWNER, handle: 'alice', provisioned_at: NOW.toISOString(), status, substrate: 'vps',
+    } as never).execute();
+  }
+  const setMachine = (status: string) => db.executor.updateTable('user_machines').set({ status } as never).where('machine_id', '=', 'mach-1').execute();
+  const subscription = (status: 'active' | 'canceled') => sql`INSERT INTO billing_subscriptions (stripe_subscription_id, stripe_customer_id, clerk_user_id, runtime_slot,
+    plan_slug, stripe_price_id, status, latest_event_created_at, latest_event_id, updated_at)
+    VALUES ('sub_back', ${CUSTOMER}, ${OWNER}, 'primary', 'builder', 'price_1', ${status}, ${NOW.toISOString()}, 'evt_b', ${NOW.toISOString()})
+    ON CONFLICT (stripe_subscription_id) DO UPDATE SET status = EXCLUDED.status`.execute(db.executor);
+  const queue = (reason: string, action: 'suspend' | 'resume', status = 'queued') => db.executor.insertInto('billing_runtime_actions').values({
+    id: `bra-${reason}-${action}`, machine_id: 'mach-1', stripe_subscription_id: 'sub_old', action, reason, status,
+    execute_after: NOW.toISOString(), attempts: 0, created_at: NOW.toISOString(), updated_at: NOW.toISOString(),
+    completed_at: status === 'completed' ? NOW.toISOString() : null,
+  } as never).execute();
+  const actionsOf = () => db.executor.selectFrom('billing_runtime_actions').select(['action', 'reason', 'status']).orderBy('created_at').orderBy('action').execute();
+
+  it('issue 1: undoes a comp-expiry shutdown that was cancelled after it started', async () => {
+    await owner('running');
+    await queue('comp_expired', 'suspend');
+    const calls: string[] = [];
+    const service = {
+      async suspendForBilling(id: string, shouldContinue: () => Promise<boolean>) {
+        calls.push(`suspend:${id}`);
+        await setMachine('suspending');
+        await subscription('active');
+        if (!(await shouldContinue())) return;
+      },
+      async resumeForBilling(id: string) { calls.push(`resume:${id}`); await setMachine('running'); },
+    };
+    await dispatchBillingRuntimeActions({ db, customerVpsService: service as never, now: () => LATER });
+    expect(calls).toEqual(['suspend:mach-1', 'resume:mach-1']);
+    expect(await actionsOf()).toEqual([
+      { action: 'suspend', reason: 'comp_expired', status: 'canceled' },
+      { action: 'resume', reason: 'comp_repaid', status: 'completed' },
+    ]);
+  });
+
+  it('issue 1: the repaid scan also recovers a cancelled comp-expiry suspension left mid-shutdown', async () => {
+    await owner('suspending');
+    await queue('comp_expired', 'suspend', 'canceled');
+    await subscription('active');
+    expect(await resumeRepaidCompOwners(db, NOW)).toBe(1);
+  });
+
+  it('issue 2: keeps an expired comp pending while the computer is resizing, then enforces it', async () => {
+    await owner('resizing');
+    await db.executor.insertInto('billing_entitlement_overrides').values({
+      id: 'fleet-comp-00000000-0000-4000-8000-000000000001', clerk_user_id: OWNER, plan_slug: 'builder', status: 'active',
+      max_runtime_slots: 1, included_runtime_slots: 1, addon_runtime_slots: 0, default_server_type: 'cpx22', allowed_server_types: '["cpx22"]',
+      reason: 'fleet comp', created_by: STAFF, expires_at: new Date(NOW.getTime() + 30 * 86_400_000).toISOString(),
+      created_at: NOW.toISOString(),
+    } as never).execute();
+    const after = new Date(NOW.getTime() + 31 * 86_400_000);
+    expect(await suspendExpiredComps(db, after)).toEqual({ handled: 0, suspended: 0 });
+    const comp = await db.executor.selectFrom('billing_entitlement_overrides').select('revoked_at').executeTakeFirstOrThrow();
+    expect(comp.revoked_at).toBeNull();
+    await setMachine('running');
+    expect(await suspendExpiredComps(db, after)).toEqual({ handled: 1, suspended: 1 });
+  });
+
+  it('issue 3: cancels a repaid resume when paid access ended before it ran', async () => {
+    await owner('suspended');
+    await queue('comp_expired', 'suspend', 'completed');
+    await subscription('active');
+    expect(await resumeRepaidCompOwners(db, NOW)).toBe(1);
+    await subscription('canceled');
+    const calls: string[] = [];
+    const service = { suspendForBilling: async (id: string) => { calls.push(`suspend:${id}`); }, resumeForBilling: async (id: string) => { calls.push(`resume:${id}`); } };
+    await dispatchBillingRuntimeActions({ db, customerVpsService: service as never, now: () => LATER });
+    expect(calls).toEqual([]);
+    expect((await actionsOf()).find((a) => a.action === 'resume')).toEqual({ action: 'resume', reason: 'comp_repaid', status: 'canceled' });
+  });
+
+  it('issue 3: re-suspends a computer whose repaid resume was cancelled after it started', async () => {
+    await owner('suspended');
+    await queue('comp_expired', 'suspend', 'completed');
+    await subscription('active');
+    expect(await resumeRepaidCompOwners(db, NOW)).toBe(1);
+    const calls: string[] = [];
+    const service = {
+      async suspendForBilling(id: string) { calls.push(`suspend:${id}`); await setMachine('suspended'); },
+      async resumeForBilling(id: string, shouldContinue: () => Promise<boolean>) {
+        calls.push(`resume:${id}`);
+        await setMachine('resuming');
+        await subscription('canceled');
+        if (!(await shouldContinue())) return;
+      },
+    };
+    await dispatchBillingRuntimeActions({ db, customerVpsService: service as never, now: () => LATER });
+    expect(calls).toEqual(['resume:mach-1', 'suspend:mach-1']);
+    const latest = await actionsOf();
+    expect(latest.filter((a) => a.action === 'resume')).toEqual([{ action: 'resume', reason: 'comp_repaid', status: 'canceled' }]);
+    expect(latest.filter((a) => a.action === 'suspend')).toEqual([
+      { action: 'suspend', reason: 'comp_expired', status: 'completed' },
+      { action: 'suspend', reason: 'comp_expired', status: 'completed' },
+    ]);
+  });
+});
