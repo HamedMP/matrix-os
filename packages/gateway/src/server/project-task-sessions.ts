@@ -163,11 +163,23 @@ export function createTaskSessionPorts(options: TaskSessionPortOptions): TaskSes
     },
   };
 
+  /** True only when git answers that no ref has a commit; any failure is false. */
+  async function hasNoCommits(cwd: string): Promise<boolean> {
+    try {
+      return (await run("git", ["rev-list", "-n", "1", "--all"], { cwd, timeout: TASK_COMMAND_TIMEOUTS.git, env })).stdout.trim() === "";
+    } catch (error: unknown) {
+      console.warn("[project-tasks] commit lookup failed", error instanceof Error ? error.name : typeof error);
+      return false;
+    }
+  }
+
   const projectRoot: ProjectRootPort = {
     async resolve(project, ownerScope) {
       const path = await options.projectManager.resolveProjectWorkingDirectory(project);
       if (!path) return null;
       const metadata = await options.projectManager.getCodeMetadata(project.slug, ownerScope);
+      // Nothing to branch from yet: a repository without a commit works like a plain folder.
+      if (!metadata.ok && await hasNoCommits(path)) return { path, git: false };
       if (!metadata.ok) throw new TaskPortUnavailableError("projectRoot", metadata.error.code);
       return { path, git: metadata.isGitRepository };
     },

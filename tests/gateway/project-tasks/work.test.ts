@@ -642,15 +642,37 @@ describe("project task start work, sessions and pull requests", () => {
       expect(fake.state.worktrees.size).toBe(0);
     });
 
-    it("skips projects that are not git repositories, and never blocks the message when the worktree fails", async () => {
+    it("skips projects that are not git repositories", async () => {
       const task = await withChat(await create("No git"));
       fake.state.git = false;
       await work.prepareFirstTurn(OWNER, task.chatId!);
-      fake.state.git = true;
-      fake.ports.worktrees.ensure = async () => { throw new Error("checkout failed"); };
-      await work.prepareFirstTurn(OWNER, task.chatId!);
       expect(fake.state.bound.size).toBe(0);
       expect((await get(task)).worktreeId).toBeNull();
+    });
+
+    // Fault detected: a failed checkout let the message run in the project folder and used up the only attempt.
+    it("refuses the message when the worktree fails, and prepares it on the retry", async () => {
+      const task = await withChat(await create("Flaky checkout"));
+      const ensure = fake.ports.worktrees.ensure;
+      fake.ports.worktrees.ensure = async () => { throw new Error("checkout failed"); };
+      await expect(work.prepareFirstTurn(OWNER, task.chatId!)).rejects.toMatchObject({ code: "task_session_unavailable" });
+      expect(fake.state.bound.size).toBe(0);
+      fake.ports.worktrees.ensure = ensure;
+      await work.prepareFirstTurn(OWNER, task.chatId!);
+      const after = await get(task);
+      expect(after.branch).toBe("task/bd-1-flaky-checkout");
+      expect(fake.state.bound.get(task.chatId!)).toBe(after.worktreeId);
+    });
+
+    // Fault detected: a start that chose the project folder while preparation waited for the fence was overruled.
+    it("keeps a root chosen while it waited for the project's write admission", async () => {
+      const task = await withChat(await create("Raced start"));
+      await work.prepareFirstTurn(OWNER, task.chatId!, async (_caller, _projectId, run) => {
+        expect((await start(task, { kind: "chat", worktree: "none", clientRequestId: "req_raced" })).status).toBe(201);
+        return run();
+      });
+      expect(fake.state.worktrees.size).toBe(0);
+      expect(fake.state.bound.size).toBe(0);
     });
   });
 });

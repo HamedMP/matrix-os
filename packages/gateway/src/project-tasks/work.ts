@@ -170,29 +170,30 @@ export class ProjectTaskWork {
   /**
    * Before a task chat's first message: a task created on the board (or by an agent or the CLI) gets its
    * worktree and branch, and its chat runs there. Chats started directly stay in the project folder, as does
-   * a task whose start already chose a root. A failure is logged and the message runs in the project folder,
-   * so a repository that cannot make worktrees never blocks its chats.
+   * a task whose start already chose a root. A failure is thrown and the message is refused: running it in the
+   * project folder would use up the only attempt and leave the task without a branch. Sending again retries.
    */
   async prepareFirstTurn(ownerScope: OwnerScope, chatId: string, admitWrite: ProjectWriteAdmission = (_caller, _projectId, run) => run()): Promise<void> {
     const { tasks, sessions, ports } = this.options;
-    try {
-      const found = await tasks.forChat(ownerScope, chatId);
-      if (!found || NO_WORKTREE_CREATORS.has(found.row.created_by) || await sessions.rootDecided(found.scope, found.row.id)) return;
-      const caller: TaskCaller = { ownerScope, actor: AUTOMATION_ACTOR };
-      await admitWrite(caller, found.scope.projectId, async () => {
-        const context = await tasks.open(caller, found.slug);
-        let row = await tasks.requireRow(context, found.row.id);
-        const root = await ports.projectRoot.resolve(context.project, ownerScope);
-        if (!root?.git) return;
-        let worktree = row.worktree_id ? await ports.worktrees.get({ projectSlug: found.slug, ownerScope, worktreeId: row.worktree_id }) : null;
-        if (worktree && !row.branch) row = await this.recordBranch(context, row, worktree);
-        if (!worktree) ({ row, worktree } = await this.createWorktree(context, caller, row, await tasks.task(context, row), root.path));
-        await ports.chats.bindWorktree(ownerScope, chatId, { projectId: context.project.id, worktreeId: worktree.id });
-        await this.changed(context, row.id);
-      });
-    } catch (error: unknown) {
-      console.warn("[project-tasks] first turn runs in the project folder", error instanceof Error ? error.name : typeof error);
-    }
+    const found = await tasks.forChat(ownerScope, chatId);
+    if (!found || NO_WORKTREE_CREATORS.has(found.row.created_by) || await sessions.rootDecided(found.scope, found.row.id)) return;
+    const caller: TaskCaller = { ownerScope, actor: AUTOMATION_ACTOR };
+    await admitWrite(caller, found.scope.projectId, async () => {
+      // A start may have chosen the root while this waited for admission.
+      if (await sessions.rootDecided(found.scope, found.row.id)) return;
+      const context = await tasks.open(caller, found.slug);
+      let row = await tasks.requireRow(context, found.row.id);
+      const root = await this.port(() => ports.projectRoot.resolve(context.project, ownerScope));
+      if (!root?.git) return;
+      let worktree = row.worktree_id
+        ? await this.port(() => ports.worktrees.get({ projectSlug: found.slug, ownerScope, worktreeId: row.worktree_id! }))
+        : null;
+      if (worktree && !row.branch) row = await this.recordBranch(context, row, worktree);
+      if (!worktree) ({ row, worktree } = await this.createWorktree(context, caller, row, await tasks.task(context, row), root.path));
+      const bound = worktree;
+      await this.port(() => ports.chats.bindWorktree(ownerScope, chatId, { projectId: context.project.id, worktreeId: bound.id }));
+      await this.changed(context, row.id);
+    });
   }
 
   /** Attach a terminal tab of the project; a task's chat is the task itself, so chats are never attached. */

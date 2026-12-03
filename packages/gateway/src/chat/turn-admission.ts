@@ -180,7 +180,16 @@ async function admitTimedTurn(
     }
     // A board task's chat gets its worktree here, before its first turn picks a root.
     if (!input.executionRoot && !setup && record.projectId && record.chat.messageCount === 0 && validated.instance.supports.worktrees !== "none") {
-      await deps.repository.prepareFirstTurn?.(owner, chatId);
+      try {
+        await deps.repository.prepareFirstTurn?.(owner, chatId);
+      } catch (error: unknown) {
+        // Nothing is admitted, so the chat is still empty and sending again prepares it again.
+        console.warn("[chat/orchestrator] First turn preparation failed:", error instanceof Error ? error.name : "UnknownError");
+        throw new CanonicalChatOrchestrationError(
+          safeError("project_unavailable", "The task's worktree could not be prepared. Try again.", true, ["retry"]),
+          503,
+        );
+      }
     }
     // A turn that names no root runs where the Chat was set up to run: its default worktree, else its Project.
     const rootRef = input.executionRoot ?? chatDefaultExecutionRoot(

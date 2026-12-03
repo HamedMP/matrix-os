@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { Kysely } from "kysely";
+import { Kysely, sql } from "kysely";
 import { Hono } from "hono";
 import { z } from "zod/v4";
 import { ListTasksResponseSchema, TaskResponseSchema } from "@matrix-os/contracts/project-tasks";
@@ -152,5 +152,19 @@ describe("upgrading a project with legacy tasks", () => {
     expect((await call("PATCH", "/tasks/task_a", { linkedSessionId: "sess_missing" })).status).toBe(404);
     expect((await call("PATCH", "/tasks/task_a", { linkedSessionId: "../etc" })).status).toBe(400);
     expect((await call("PATCH", "/tasks/task_a", { title: "No revision" })).status).toBe(400);
+  });
+
+  // Fault detected: a failed status change left the link saved while the app stopped the session it had started.
+  it("saves neither the link nor the status when the status change fails", async () => {
+    await build([record("task_a", {})]);
+    records.sess_new = session("c");
+    await boardTasks();
+    await sql`CREATE FUNCTION refuse_move() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$ LANGUAGE plpgsql`.execute(db);
+    await sql`CREATE TRIGGER refuse_move BEFORE UPDATE OF status ON project_tasks FOR EACH ROW EXECUTE FUNCTION refuse_move()`.execute(db);
+    expect((await call("PATCH", "/tasks/task_a", { linkedSessionId: "sess_new", status: "running" })).status).toBe(503);
+    expect((await boardTasks())[0]).toMatchObject({ status: "todo", sessions: [] });
+    await sql`DROP TRIGGER refuse_move ON project_tasks`.execute(db);
+    expect((await call("PATCH", "/tasks/task_a", { linkedSessionId: "sess_new", status: "running" })).status).toBe(200);
+    expect((await boardTasks())[0]).toMatchObject({ status: "in_progress", sessions: [{ ref: `term.${WS}.${tab("c")}` }] });
   });
 });
