@@ -10,12 +10,14 @@
  * network edge are faked.
  */
 import { Hono } from "hono";
-import { DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH } from "@matrix-os/contracts";
+import { BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH } from "@matrix-os/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCoreConnectedApps } from "../../packages/gateway/src/integrations/custom-mcp/core-connected-apps.js";
 import { CORE_MAX_RESULT_BYTES, CORE_TRUNCATION_MARKER, CoreToolService } from "../../packages/gateway/src/integrations/custom-mcp/core-tools.js";
 import type { CoreUsageRecord } from "../../packages/gateway/src/integrations/custom-mcp/core-usage.js";
 import { createCustomMcpRoutes } from "../../packages/gateway/src/integrations/custom-mcp/routes.js";
+import { createBoxConnectOAuth } from "../../packages/gateway/src/integrations/box-connect-apps/oauth.js";
+import { createBoxConnectAction } from "../../packages/gateway/src/integrations/box-connect-apps/transport.js";
 import { createDiscordConnectOAuth, DISCORD_CONNECT_SCOPES } from "../../packages/gateway/src/integrations/discord-connect-apps/oauth.js";
 import { createDiscordConnectAction } from "../../packages/gateway/src/integrations/discord-connect-apps/transport.js";
 import { createDropboxConnectOAuth, DROPBOX_CONNECT_SCOPES } from "../../packages/gateway/src/integrations/dropbox-connect-apps/oauth.js";
@@ -59,6 +61,7 @@ describe("Connect Apps through Matrix Core MCP", () => {
   let slack: ReturnType<typeof vi.fn<typeof fetch>>;
   let discord: ReturnType<typeof vi.fn<typeof fetch>>;
   let jira: ReturnType<typeof vi.fn<typeof fetch>>;
+  let box: ReturnType<typeof vi.fn<typeof fetch>>;
   let dropbox: ReturnType<typeof vi.fn<typeof fetch>>;
 
   beforeEach(async () => {
@@ -78,12 +81,15 @@ describe("Connect Apps through Matrix Core MCP", () => {
     discord = vi.fn<typeof fetch>();
     jira = vi.fn<typeof fetch>();
     dropbox = vi.fn<typeof fetch>();
+    box = vi.fn<typeof fetch>();
     const browserOrigin = "https://app.matrix-os.test";
     workspace = createGoogleWorkspaceRuntime({ store: fixture.db.googleWorkspaceStore!, slackEncryptionKey: Buffer.alloc(32, 99),
       browserOrigin, discordEncryptionKey: Buffer.alloc(32, 98), jiraEncryptionKey: Buffer.alloc(32, 97),
-      dropboxEncryptionKey: Buffer.alloc(32, 96),
-      isEnabled: async (_id, service) => service === "slack" || service === "discord" || service === "jira" || service === "dropbox",
+      dropboxEncryptionKey: Buffer.alloc(32, 96), boxEncryptionKey: Buffer.alloc(32, 95),
+      isEnabled: async (_id, service) => service === "slack" || service === "discord" || service === "jira" || service === "dropbox" || service === "box",
       providers: {
+        box: { oauth: createBoxConnectOAuth({ clientId: "matrix-box-id", clientSecret: "fixture-secret",
+          redirectUri: browserOrigin + BOX_CONNECT_CALLBACK_PATH, fetcher: box }), action: createBoxConnectAction({ fetcher: box }) },
         dropbox: { oauth: createDropboxConnectOAuth({ clientId: "matrix-dropbox-id", clientSecret: "fixture-secret",
           redirectUri: browserOrigin + DROPBOX_CONNECT_CALLBACK_PATH, fetcher: dropbox }), action: createDropboxConnectAction({ fetcher: dropbox }) },
         jira: { oauth: createJiraConnectOAuth({ clientId: "matrix-jira-id", clientSecret: "fixture-secret",
@@ -341,6 +347,37 @@ describe("Connect Apps through Matrix Core MCP", () => {
     expect(dropbox.mock.lastCall).toEqual(["https://api.dropboxapi.com/2/files/create_folder_v2",
       expect.objectContaining({ method: "POST", body: JSON.stringify({ path, autorename: false }),
         headers: expect.objectContaining({ Authorization: "Bearer fixture-dropbox-access" }) })]);
+    expect(calls).toEqual([]);
+  });
+
+  it("creates a Box folder once with the approved account, parent and name", async () => {
+    await fixture.db.googleWorkspaceStore!.migrate();
+    box.mockResolvedValueOnce(Response.json({ access_token: "fixture-box-access", refresh_token: "fixture-box-refresh",
+      expires_in: 3600, token_type: "bearer", restricted_to: [] }));
+    box.mockResolvedValueOnce(Response.json({ id: "162", login: "owner@example.test", enterprise: { id: "158" } }));
+    const state = new URL(await workspace.start(fixture.userId, "box", "Box Work")).searchParams.get("state")!;
+    const { proof } = await workspace.authorize(fixture.userId, state, "box");
+    const connected = await workspace.complete(state, proof, "temporary-code", undefined, "box");
+    const app = (await services()).find(entry => entry.serverId === connected?.connection.id)!;
+    const write = { service: app.service, tool: "create_folder", arguments: { parentFolderId: "5", name: "Quarterly" } };
+    const pending = JSON.parse((await tool("client-a", "call_tool", write)).text) as { status: string; approvalId: string };
+    expect(pending.status).toBe("pending_approval");
+    const approvedCall = { ...write, approval_id: pending.approvalId };
+    expect((await tool("client-a", "call_tool", approvedCall)).isError).toBe(true);
+    const approved = await owner.request(`/api/mcp-servers/core/external-approvals/${pending.approvalId}`, { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approve" }) });
+    expect(await approved.json()).toEqual({ status: "approved" });
+    expect((await tool("client-b", "call_tool", approvedCall)).isError).toBe(true);
+    expect((await tool("client-a", "call_tool", { ...approvedCall, arguments: { ...write.arguments, parentFolderId: "6" } })).isError).toBe(true);
+    expect((await tool("client-a", "call_tool", { ...approvedCall, arguments: { ...write.arguments, name: "Wrong" } })).isError).toBe(true);
+    expect(box).toHaveBeenCalledTimes(2);
+    box.mockResolvedValueOnce(Response.json({ id: "67", name: "Quarterly", parent: { id: "5" } }, { status: 201 }));
+    expect((await tool("client-a", "call_tool", approvedCall)).isError).toBe(false);
+    expect((await tool("client-a", "call_tool", approvedCall)).isError).toBe(true);
+    expect(box).toHaveBeenCalledTimes(3);
+    expect(box.mock.lastCall).toEqual(["https://api.box.com/2.0/folders",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ name: "Quarterly", parent: { id: "5" } }),
+        headers: expect.objectContaining({ Authorization: "Bearer fixture-box-access" }) })]);
     expect(calls).toEqual([]);
   });
 

@@ -41,6 +41,11 @@ const graph = "https://graph.microsoft.com/v1.0";
 const hubspot = "https://api.hubapi.com/crm/v3/objects";
 const todoist = "https://api.todoist.com/api/v1";
 const asana = "https://app.asana.com/api/1.0";
+const boxFolderItems = "https://api.box.com/2.0/folders/0/items";
+const boxFields = { type: "string", minLength: 1, maxLength: 512,
+  pattern: "^[A-Za-z0-9_]+(?:[.,][A-Za-z0-9_]+)*$", description: "Comma-separated Box metadata fields" } satisfies ActionParam;
+const boxFieldsSchema = z.string().min(1).max(512).regex(new RegExp(boxFields.pattern)).optional();
+
 
 // OAuth slugs checked against Pipedream's public catalog on 2026-10-06.
 // Only reviewed actions are exposed; write actions still require Matrix approval.
@@ -75,8 +80,28 @@ export const OAUTH_SERVICE_REGISTRY: Record<string, ServiceDefinition> = {
     },
   }),
   box: service("box", "Box", "files", {
-    list_files: read("List root folder contents", "https://api.box.com/2.0/folders/0/items?usemarker=true", [], { limitKey: "limit", cursorKey: "marker" }),
-    get_file: read("Read file details", p => `https://api.box.com/2.0/files/${segment(p, "fileId")}`, ["fileId"]),
+    list_files: {
+      description: "List root folder contents using a marker or offset", risk: "read",
+      params: { cursor: CURSOR, limit: LIMIT, fields: boxFields, offset: { type: "number", minimum: 0, maximum: 9999 } },
+      paramsSchema: z.strictObject({ cursor: cursorSchema.optional(), limit: limitSchema.optional(), fields: boxFieldsSchema,
+        offset: z.number().int().min(0).max(9999).optional() }).refine(p => p.cursor === undefined || p.offset === undefined),
+      directApi: {
+        method: "GET", url: p => `${boxFolderItems}?usemarker=${p.offset === undefined}`,
+        mapParams: p => ({ limit: String(p.limit ?? 25),
+          ...(p.cursor === undefined ? {} : { marker: String(p.cursor) }),
+          ...(p.offset === undefined ? {} : { offset: String(p.offset) }),
+          ...(p.fields === undefined ? {} : { fields: String(p.fields) }),
+        }),
+      },
+    },
+    get_file: {
+      description: "Read file details", risk: "read", params: { fileId: ID, fields: boxFields },
+      paramsSchema: z.strictObject({ fileId: idSchema, fields: boxFieldsSchema }),
+      directApi: {
+        method: "GET", url: p => `https://api.box.com/2.0/files/${segment(p, "fileId")}`,
+        mapParams: p => ({ ...(p.fields === undefined ? {} : { fields: String(p.fields) }) }),
+      },
+    },
   }),
   microsoft_outlook: service("microsoft_outlook", "Microsoft Outlook", "communication", {
     list_messages: read("Read a page of email messages", `${graph}/me/messages`, [], { limitKey: "$top", cursorKey: "$skip", cursorParam: "skip" }),
