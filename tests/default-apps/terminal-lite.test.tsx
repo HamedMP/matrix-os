@@ -62,6 +62,8 @@ function installMatrix() {
     attachError: null as AppOsErrorCode | null,
     /** Runs while the owner reads the approval prompt. */
     beforeOpen: null as Promise<void> | null,
+    /** Runs between the terminal's first frame and the gateway's decision who has the input. */
+    beforeRole: null as Promise<void> | null,
     ownership: "writer",
     nextSeq: 5,
     calls: [] as string[],
@@ -105,9 +107,13 @@ function installMatrix() {
         end: (reason) => { stream.open = false; handlers.onClose(reason); },
       };
       streams.push(stream);
+      // As in `tab-session.ts`: an app first observes, and hears of its role in a second frame.
+      const attached = (ownership: string) => { if (stream.open) stream.event({ type: "attached", canonicalSize: { cols: 80, rows: 24 }, nextSeq: fake.nextSeq, ownership }); };
+      const { beforeRole, ownership } = fake;
       if (attaching) queueMicrotask(() => {
-        if (!stream.open) return;
-        stream.event({ type: "attached", canonicalSize: { cols: 80, rows: 24 }, nextSeq: fake.nextSeq, ownership: fake.ownership });
+        attached("observer");
+        if (beforeRole) void beforeRole.then(() => { act(() => { attached(ownership); }); });
+        else attached(ownership);
       });
       return {
         send(frame) {
@@ -261,7 +267,7 @@ describe("Terminal Lite with a terminal open", () => {
     const write = vi.spyOn(emulators.at(-1)!, "write");
     await emit(stream, snapshot(0, "<img src=x onerror=alert(1)>"));
     await emit(stream, { type: "output", seq: 1, data: "<b data-injected>bold</b>" });
-    expect(write.mock.calls.map(([data]) => data)).toEqual(["\u001bc<img src=x onerror=alert(1)>", "<b data-injected>bold</b>"]);
+    expect(write.mock.calls.map(([data]) => data).filter(Boolean)).toEqual(["\u001bc<img src=x onerror=alert(1)>", "<b data-injected>bold</b>"]);
     await waitFor(() => expect(emulators.at(-1)!.screen()).toContain("<img src=x onerror=alert(1)><b data-injected>"));
     expect(container.querySelector("img, b")).toBeNull();
     expect(JSON.stringify([...logs, vi.mocked(console.warn)].flatMap((log) => log.mock.calls))).not.toContain("onerror");
@@ -423,7 +429,23 @@ describe("Terminal Lite with a terminal open", () => {
     act(() => { for (const resize of resizers) resize(); });
     await waitFor(() => expect(stream.sent).toContainEqual({ type: "resize", size: { cols: 90, rows: 20 }, mode: "soft" }));
     await emit(stream, { type: "canonical-size", canonicalSize: { cols: 100, rows: 30 } });
-    expect(emulators.at(-1)).toMatchObject({ cols: 100, rows: 30 });
+    await waitFor(() => expect(emulators.at(-1)).toMatchObject({ cols: 100, rows: 30 }));
+  });
+
+  it("draws output in the grid it was written for, before and after a resize", async () => {
+    const fake = installMatrix();
+    render(<App />);
+    const stream = await openTab(fake);
+    await act(async () => {
+      // The cursor stops at the last column of the grid that is current.
+      stream.event({ type: "output", seq: 5, data: "\u001b[999CA\r\n" });
+      stream.event({ type: "canonical-size", canonicalSize: { cols: 100, rows: 30 } });
+      stream.event({ type: "output", seq: 6, data: "\u001b[999CB\r\n" });
+      stream.event({ type: "canonical-size", canonicalSize: { cols: 120, rows: 30 } });
+      stream.event({ type: "output", seq: 7, data: "\u001b[999CC" });
+    });
+    await waitFor(() => expect(emulators.at(-1)!.screen()).toContain("C"));
+    expect(emulators.at(-1)!.screen().split("\n").map((line) => line.length)).toEqual([80, 100, 120]);
   });
 
   it("gives the keyboard a way out of the terminal", async () => {
@@ -528,6 +550,33 @@ describe("Terminal Lite cleanup", () => {
     expect(ways.map(({ disabled }) => disabled)).toEqual([false, false, false]);
     fireEvent.click(ways[0]!);
     await waitFor(() => expect(fake.attachments().filter(({ open }) => open)).toEqual([]));
+  });
+
+  it.each<[string, (stream: FakeStream, decide: () => void) => void, RegExp]>([
+    ["reports the writer", (_stream, decide) => { decide(); }, /^You are typing/],
+    ["reports that another window kept the input", (_stream, decide) => { decide(); }, /You are watching/],
+    ["says that another window took the input", (stream) => { stream.event({ type: "lease-revoked" }); }, /You are watching/],
+    ["closes the stream", (stream) => { stream.end("unavailable"); }, /connection to Matrix was lost/],
+  ])("stays pending after the first frame of an attach until the gateway %s", async (_name, settle, text) => {
+    const fake = installMatrix();
+    fake.ownership = text.source.includes("watching") ? "observer" : "writer";
+    let decide = () => {};
+    fake.beforeRole = new Promise((done) => { decide = done; });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /build/ }));
+    await waitFor(() => expect(fake.attachments()).toHaveLength(1));
+    const stream = fake.attachments()[0]!;
+    await emit(stream, snapshot(4, "shown meanwhile"));
+    await waitFor(() => expect(emulators.at(-1)!.screen()).toBe("shown meanwhile"));
+    expect(screen.getByText(OPENING)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Take over" })).toBeNull();
+    const ways = ["Close", /build/, /server/].map((name) => screen.getByRole<HTMLButtonElement>("button", { name }));
+    expect(ways.map(({ disabled }) => disabled)).toEqual([true, true, true]);
+    await type("x");
+    expect(stream.sent).toEqual([]);
+    await act(async () => { settle(stream, decide); });
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(ways.map(({ disabled }) => disabled)).toEqual([false, false, false]);
   });
 
   it("can be left after a refusal", async () => {
