@@ -114,6 +114,12 @@ describe("diagnose", () => {
     expect(fifth.calls[0]!.prompt).toContain("n");
   });
 
+  it("asks for the user message in plain English ASCII (ruling R22)", async () => {
+    const { queryFn, calls } = mockQuery(success({ diagnosis: "d", confidence: 0.5, userMessage: null, memoryUpdate: "" }));
+    await diagnose(input(), deps(queryFn));
+    expect(String(calls[0]!.options.systemPrompt)).toMatch(/plain English using only ASCII/);
+  });
+
   it("restricts the run to the four read-only guardian tools", async () => {
     const { queryFn, calls } = mockQuery(success({ diagnosis: "d", confidence: 0.5, userMessage: null, memoryUpdate: "" }));
     await diagnose(input(), deps(queryFn));
