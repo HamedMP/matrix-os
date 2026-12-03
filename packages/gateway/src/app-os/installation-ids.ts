@@ -16,6 +16,8 @@ const InstallationsFileSchema = z.strictObject({
   version: z.literal(1),
   /** The generation of every directory without an entry. */
   floor: Generation,
+  /** Approvals from before this do not count in any directory. It rises when an ending that one may need cannot be kept. */
+  approvalFloor: Generation.optional(),
   /** Oldest first. */
   ended: z.array(z.strictObject({ binding: z.string().regex(/^\d{1,32}:\d{1,32}$/), generation: Generation })).max(MAX_ENDED),
 });
@@ -30,7 +32,7 @@ type InstallationsFile = z.infer<typeof InstallationsFileSchema>;
 export interface InstallationIds {
   /** The opaque ID of the app installed now. Throws `GrantsUnavailableError` while the record is unreadable. */
   idOf(app: Pick<AppOsApp, "identity" | "binding">): Promise<string>;
-  /** The last ending in exactly this directory, or 0. An approval from before it does not count, also after a restart. */
+  /** The last ending in this directory, or of every approval, or 0. An approval from before it does not count, also after a restart. */
   endedAt(binding: string): Promise<number>;
   /** Every installation that may have an ID in use. */
   known(): Promise<InstallationRef[]>;
@@ -50,8 +52,7 @@ export interface InstallationIds {
 /**
  * `approvalsWritten` settles once the changes to approvals that are queued now are on disk, or failed.
  * `approved` tells whether the approvals file may name a directory. Those endings go last when there are too
- * many, since only its own ending refuses an approval that is still in the file. All of them fit: the file
- * names at most `MAX_APP_GRANTS_APPS` directories.
+ * many, since they refuse approvals that are still in the file. One that has to go ends every earlier approval.
  */
 export function createInstallationIds(
   homePath: string, approvalsWritten: () => Promise<void> = async () => {}, approved: (binding: string) => boolean = () => false,
@@ -64,6 +65,7 @@ export function createInstallationIds(
   /** Ended, and not on disk yet. Null until a read of the record has shown which generation is new. */
   const pending = new Map<string, number | null>();
   let pendingFloor: number | null = 0;
+  let pendingApprovalFloor: number | null = 0;
   let newest = 0;
   /** Counts completed writes, each of which moves entries from `pending` to the file. */
   let flushes = 0;
@@ -73,8 +75,9 @@ export function createInstallationIds(
   async function read(): Promise<InstallationsFile> {
     const file = await readAuthorityFile(path, MAX_FILE_BYTES, value => InstallationsFileSchema.safeParse(value).data)
       ?? { version: 1 as const, floor: 0, ended: [] };
-    newest = Math.max(newest, file.floor, ...file.ended.map(entry => entry.generation));
+    newest = Math.max(newest, file.floor, file.approvalFloor ?? 0, ...file.ended.map(entry => entry.generation));
     pendingFloor ??= next();
+    pendingApprovalFloor ??= next();
     for (const [binding, generation] of pending) if (generation === null) pending.set(binding, next());
     return file;
   }
@@ -106,16 +109,19 @@ export function createInstallationIds(
     const file = await read();
     const entries = [...pending].flatMap(([binding, generation]) => generation === null ? [] : [{ binding, generation }]);
     const floor = pendingFloor ?? 0;
+    const lost = pendingApprovalFloor ?? 0;
     // After a restart only the files count, and a new ID must not find the old approvals there.
     await approvalsWritten();
-    if (entries.length === 0 && floor <= file.floor) return;
+    if (entries.length === 0 && floor <= file.floor && lost <= (file.approvalFloor ?? 0)) return;
     const all = [...file.ended.filter(entry => !entries.some(({ binding }) => binding === entry.binding)), ...entries];
     // An entry that has to go raises the floor. That renews the IDs of apps without an entry, and revives none.
     const dropped = all.length > MAX_ENDED ? all.filter(entry => !approved(entry.binding)).slice(0, all.length - MAX_ENDED / 2) : [];
-    // Only when the approvals file cannot be read, so that no approval counts now.
-    if (all.length - dropped.length > MAX_ENDED) dropped.push(...all.filter(entry => !dropped.includes(entry)).slice(0, all.length - dropped.length - MAX_ENDED));
+    const needed = all.filter(entry => !dropped.includes(entry)).slice(0, Math.max(0, all.length - dropped.length - MAX_ENDED));
+    const approvalFloor = Math.max(file.approvalFloor ?? 0, lost, ...needed.map(entry => entry.generation));
+    dropped.push(...needed);
     await atomicWriteJson(path, {
-      version: 1, floor: Math.max(file.floor, floor, ...dropped.map(entry => entry.generation)), ended: all.filter(entry => !dropped.includes(entry)),
+      version: 1, floor: Math.max(file.floor, floor, ...dropped.map(entry => entry.generation)),
+      ...(approvalFloor > 0 ? { approvalFloor } : {}), ended: all.filter(entry => !dropped.includes(entry)),
     } satisfies InstallationsFile);
     flushes++;
     for (const { binding, generation } of entries) if (pending.get(binding) === generation) pending.delete(binding);
@@ -135,9 +141,9 @@ export function createInstallationIds(
       await settled(binding);
       seen = flushes;
       file = await read();
-    } while (seen !== flushes || isHeld(binding) || pendingFloor === null || pending.get(binding) === null);
+    } while (seen !== flushes || isHeld(binding) || pendingFloor === null || pendingApprovalFloor === null || pending.get(binding) === null);
     return {
-      own: Math.max(pending.get(binding) ?? 0, file.ended.find(entry => entry.binding === binding)?.generation ?? 0),
+      own: Math.max(pending.get(binding) ?? 0, file.approvalFloor ?? 0, pendingApprovalFloor, file.ended.find(entry => entry.binding === binding)?.generation ?? 0),
       floor: Math.max(file.floor, pendingFloor),
     };
   }
@@ -168,8 +174,13 @@ export function createInstallationIds(
         known.delete(binding);
         if (pending.size >= MAX_ENDED) {
           pendingFloor = null;
-          const spare = [...pending.keys()].filter(other => !approved(other));
-          for (const other of spare.length > 0 ? spare : [...pending.keys()]) pending.delete(other);
+          for (const other of [...pending.keys()]) if (!approved(other)) pending.delete(other);
+          if (pending.size >= MAX_ENDED) {
+            // The floor alone renews this directory's ID.
+            if (!approved(binding)) continue;
+            pendingApprovalFloor = null;
+            pending.clear();
+          }
         }
         pending.set(binding, null);
       }
