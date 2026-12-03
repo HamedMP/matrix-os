@@ -40,6 +40,8 @@ export interface AppOsStreamSink {
   confirm(): Promise<boolean>;
   /** True at once while the last check is current, otherwise `confirm()`. */
   confirmCurrent(): Promise<boolean>;
+  /** Whether the stream is open and the last check is current, in this turn. An answer that was awaited can be overtaken. */
+  isCurrent(): boolean;
   /** When the source must be ready, as `Date.now()`: 30 s from the app's request. */
   deadline: number;
   /**
@@ -184,14 +186,14 @@ export function openAppOsStream(options: {
   function close(reason?: AppOsCloseReason): void { settle(reason && { type: "closed", id, reason }); }
 
   /** Counts as the stream's work until it settles, however long that takes. */
-  async function countedAuthorize(): ReturnType<AppOsAuthorize> {
+  async function countedAuthorize(answerBy: number): ReturnType<AppOsAuthorize> {
     pendingWork++;
     let started = false;
     try {
       while (running >= MAX_RUNNING_CHECKS && !closed) await answered.promise;
       waiting = null;
-      // Closed while it waited: there is nothing left to decide.
-      if (closed) return appOsFailure("unavailable");
+      // Closed while it waited, or too late for an answer to count: there is nothing left to decide.
+      if (closed || Date.now() >= answerBy) return appOsFailure("unavailable");
       started = true;
       running++;
       return await options.authorize(app, operation, input, installation);
@@ -210,13 +212,13 @@ export function openAppOsStream(options: {
     }
   }
 
-  async function authorizeInTime(timeoutMs: number): ReturnType<AppOsAuthorize> {
+  async function authorizeInTime(answerBy: number): ReturnType<AppOsAuthorize> {
     let timer: NodeJS.Timeout | undefined;
     try {
       return await Promise.race([
-        countedAuthorize(),
+        countedAuthorize(answerBy),
         new Promise<AppOsFailure>((resolve) => {
-          timer = setTimeout(() => { resolve(appOsFailure("unavailable")); }, timeoutMs);
+          timer = setTimeout(() => { resolve(appOsFailure("unavailable")); }, Math.max(0, answerBy - Date.now()));
           timer.unref();
         }),
       ]);
@@ -232,7 +234,7 @@ export function openAppOsStream(options: {
     const startedAt = Date.now();
     clearTimeout(recheckTimer);
     const since = unansweredSince ??= startedAt;
-    const answer = await authorizeInTime(Math.max(0, since + APP_OS_REAUTHORIZE_MS - startedAt));
+    const answer = await authorizeInTime(since + APP_OS_REAUTHORIZE_MS);
     // The timer can be late, so the time itself decides.
     const elapsed = Date.now() - since;
     const result = elapsed >= 0 && elapsed < APP_OS_REAUTHORIZE_MS ? answer : answer.ok ? appOsFailure("unavailable") : answer;
@@ -326,6 +328,7 @@ export function openAppOsStream(options: {
     deadline,
     isOpen: () => !closed && !ending,
     confirm,
+    isCurrent: () => sink.isOpen() && current(),
     confirmCurrent: async () => current() ? sink.isOpen() : confirm(),
     opened() {
       if (!sink.isOpen() || opened) return;

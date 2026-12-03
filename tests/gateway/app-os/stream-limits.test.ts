@@ -95,6 +95,51 @@ describe("the checks of one stream", () => {
     expect(peer.closedWith("t")).toEqual(["unavailable"]);
     expect(h.authorize).toHaveBeenCalledTimes(2);
   });
+
+  it("are not started late: one whose 5 s passed while it waited asks nothing", async () => {
+    const h = await appOsHarness();
+    const peer = await opened(h);
+    const answers: Array<(answer: Allowed) => void> = [];
+    h.authorize.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
+    for (let change = 0; change < 3; change++) h.grantsChanged();
+    await pass();
+    // The event loop was busy, so no timer has run yet.
+    vi.setSystemTime(Date.now() + APP_OS_REAUTHORIZE_MS);
+    answers[0]!(allowed);
+    await pass();
+    expect(h.authorize).toHaveBeenCalledTimes(2);
+    expect(peer.closedWith("t")).toEqual(["unavailable"]);
+  });
+
+  it("count until the moment they are used: a change just before lets nothing through", async () => {
+    for (let turns = 0; turns < 40; turns++) {
+      /** How much had got through at the moment of the change. */
+      const change = async (h: Harness, through: () => number) => {
+        for (let turn = 0; turn < turns; turn++) await Promise.resolve();
+        h.authorize.mockResolvedValue(needsApproval());
+        h.grantsChanged();
+        return through();
+      };
+      const typing = await appOsHarness();
+      (await opened(typing)).type("t", "x");
+      const sent = await change(typing, () => typing.attachments[0]!.sent.length);
+      await pass();
+      expect(typing.attachments[0]!.sent, `input after ${turns} turns`).toHaveLength(sent);
+
+      const claiming = await appOsHarness();
+      const checked = Promise.withResolvers<Allowed>();
+      const peer = await claiming.connect();
+      claiming.authorize.mockResolvedValueOnce(allowed).mockResolvedValueOnce(allowed).mockReturnValueOnce(checked.promise);
+      peer.open("t");
+      await until(() => expect(claiming.authorize).toHaveBeenCalledTimes(3));
+      const joined = vi.spyOn(claiming.ownership, "attach");
+      checked.resolve(allowed);
+      const claims = await change(claiming, () => joined.mock.calls.length);
+      await pass();
+      expect(joined, `lease after ${turns} turns`).toHaveBeenCalledTimes(claims);
+      await cleanupHarness();
+    }
+  });
 });
 
 it("keeps the slot of a closed stream until its terminal setup has settled", async () => {
