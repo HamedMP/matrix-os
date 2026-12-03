@@ -1,4 +1,5 @@
-import { chmod, readFile, rename, writeFile } from "node:fs/promises";
+import { lstat, open, readFile, readdir, rename, unlink } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 
 /**
  * The onboarding window decides how long the watcher runs. `window.json`
@@ -9,16 +10,70 @@ import { chmod, readFile, rename, writeFile } from "node:fs/promises";
 /** Longest a watcher runs without the platform confirming its window. */
 export const WINDOW_CAP_MS = 15 * 86_400_000;
 
+const TEMP_FILE = /^window\.json\.\d{1,10}\.tmp$/;
+
+export class GuardianPathError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GuardianPathError";
+  }
+}
+
+async function lstatOrNull(path: string) {
+  try {
+    return await lstat(path);
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+/** The guardian directory must be a real directory, never a symlink to somewhere else. */
+async function assertRealDirectory(dir: string): Promise<void> {
+  const info = await lstat(dir);
+  if (info.isSymbolicLink() || !info.isDirectory()) throw new GuardianPathError("guardian directory is not a plain directory");
+}
+
+/** Removes `window.json.<pid>.tmp` leftovers from crashed writes. Unlinking a symlink removes only the link. */
+export async function cleanStaleWindowTemps(dir: string): Promise<void> {
+  await assertRealDirectory(dir);
+  for (const name of await readdir(dir)) {
+    if (!TEMP_FILE.test(name)) continue;
+    try {
+      await unlink(join(dir, name));
+    } catch (err: unknown) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
+  }
+}
+
 export async function writeWindowFile(path: string, endsAt: string): Promise<void> {
-  const tmp = `${path}.${process.pid}.tmp`;
-  await writeFile(tmp, `${JSON.stringify({ endsAt })}\n`, { mode: 0o640 });
-  // A stale temp file from a crash keeps its old mode, so set it explicitly.
-  await chmod(tmp, 0o640);
+  await assertRealDirectory(dirname(path));
+  const existing = await lstatOrNull(path);
+  if (existing && !existing.isFile()) throw new GuardianPathError("window.json is not a regular file");
+  const tmp = join(dirname(path), `${basename(path)}.${process.pid}.tmp`);
+  try {
+    await unlink(tmp);
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  // "wx" never follows or reuses an existing path, so the temp file is always new.
+  const handle = await open(tmp, "wx", 0o640);
+  try {
+    await handle.writeFile(`${JSON.stringify({ endsAt })}\n`);
+    await handle.chmod(0o640);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  // rename replaces the directory entry itself; it never writes through a link.
   await rename(tmp, path);
 }
 
-/** Window end in epoch ms, or null when the file is missing or unreadable as a window. */
+/** Window end in epoch ms, or null when the file is missing, a symlink, or unreadable as a window. */
 export async function readWindowFile(path: string): Promise<number | null> {
+  const info = await lstatOrNull(path);
+  if (!info || !info.isFile()) return null;
   let text: string;
   try {
     text = await readFile(path, "utf8");
