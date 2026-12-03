@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createCoreConnectedApps } from "../../packages/gateway/src/integrations/custom-mcp/core-connected-apps.js";
+import { createPreviewDriveIntegration } from "../../packages/platform/src/preview-drive-integration.js";
 import { createIntegrationRoutes } from "../../packages/gateway/src/integrations/routes.js";
 import { createGoogleDriveAction, GOOGLE_DRIVE_SCOPE } from "../../packages/gateway/src/integrations/google-workspace/drive.js";
 import { createGoogleWorkspaceOAuth, GOOGLE_WORKSPACE_CALLBACK } from "../../packages/gateway/src/integrations/google-workspace/oauth.js";
 import { createGoogleWorkspaceRuntime } from "../../packages/gateway/src/integrations/google-workspace/runtime.js";
 import { createTestIntegrationDb } from "./native-integration-db-test-helper.js";
+import type { PipedreamConnectClient } from "../../packages/gateway/src/integrations/pipedream.js";
 import type { PlatformDb } from "../../packages/gateway/src/platform-db.js";
 
 const origin = "https://matrix.example.test";
@@ -30,18 +33,56 @@ describe("Google Drive Connect Apps without Pipedream", () => {
   });
   afterEach(async () => { await db.destroy(); });
 
-  function fixture() {
+  function fixture(options: { legacy?: PipedreamConnectClient; retire?: (id: string) => boolean } = {}) {
     const workspace = createGoogleWorkspaceRuntime({ store: db.googleWorkspaceStore!, encryptionKey: Buffer.alloc(32, 24),
-      browserOrigin: origin, isEnabled: async () => enabled, providers: { google_drive: {
+      browserOrigin: origin, isEnabled: async () => enabled,
+      isLegacyRetired: async id => options.retire?.(id) ?? false, providers: { google_drive: {
         oauth: createGoogleWorkspaceOAuth({ clientId: "123-test.apps.googleusercontent.com", clientSecret: "fixture-secret",
           redirectUri, scopes: [GOOGLE_DRIVE_SCOPE], fetcher }), action: createGoogleDriveAction({ fetcher }),
       } } });
-    const dependencies = { db, webhookSecret: "", resolveUserId: async () => activeUser, googleWorkspace: workspace };
-    return createIntegrationRoutes(dependencies);
+    const dependencies = { db, webhookSecret: "", resolveUserId: async () => activeUser, googleWorkspace: workspace, pipedream: options.legacy };
+    return { workspace, routes: createIntegrationRoutes(dependencies) };
   }
 
+  it("retains explicit old-grant revocation while blocking retired Drive dispatch and imports", async () => {
+    const old = await db.connectService({ userId: owner, service: "google_drive", pipedreamAccountId: "apn_old_drive",
+      accountLabel: "old-drive", scopes: [] });
+    const proxyGet = vi.fn(async () => ({ files: [] }));
+    const listAccounts = vi.fn(async () => [{ id: "apn_inflight", app: "google_drive", email: "late@example.test" }]);
+    const revokeAccount = vi.fn(async () => undefined);
+    const legacy = { proxyGet, listAccounts, revokeAccount, getAppInfo: vi.fn(async () => null) } as unknown as PipedreamConnectClient;
+    let retire = false;
+    const { routes } = fixture({ legacy, retire: id => retire && id === owner });
+    const send = (path: string, method: string, data?: unknown) => routes.request(path, { method,
+      ...(data ? { headers: { "content-type": "application/json" }, body: JSON.stringify(data) } : {}),
+    });
+    const read = { service: "google_drive", action: "list_files", label: "old-drive", connectionId: old.id };
+    expect((await send(`/${old.id}/refresh`, "POST")).status).toBe(200);
+    retire = true;
+    expect((await send(`/${old.id}/refresh`, "POST")).status).toBe(409);
+    expect((await send("/read-call", "POST", read)).status).toBe(409);
+    expect((await send("/call", "POST", read)).status).toBe(409);
+    expect(proxyGet).not.toHaveBeenCalled();
+    expect(await (await send("/sync", "POST")).json()).toMatchObject({ synced: 0 });
+    expect(await (await routes.request("/")).json()).toMatchObject([{ id: old.id, status: "reconnect_required" }]);
+    expect((await send(`/${old.id}`, "DELETE")).status).toBe(200);
+    expect(revokeAccount).toHaveBeenCalledWith("apn_old_drive");
+  });
+
+  it("keeps a Google subject bound to one owner per service because Google revokes the project grant", async () => {
+    const connect = (userId: string, service: "google_drive" | "google_calendar") => db.googleWorkspaceStore!.connect({
+      owner: userId, service, subject: "same-provider-subject", email: "same@example.test", scopes: [GOOGLE_DRIVE_SCOPE],
+      encrypt: () => "encrypted-fixture",
+    });
+    const account = await connect(owner, "google_drive");
+    expect((await connect(owner, "google_drive")).id).toBe(account.id);
+    await expect(connect(other, "google_drive")).rejects.toThrow();
+    expect(await db.listConnectedServices(other)).toEqual([]);
+    await expect(connect(other, "google_calendar")).resolves.toMatchObject({ user_id: other, service: "google_calendar" });
+  });
+
   it("connects, reads, and explicitly revokes a Drive account without a legacy client or external ID", async () => {
-    const routes = fixture();
+    const { routes, workspace } = fixture();
     const connect = await routes.request("/connect", { method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ service: "google_drive", label: "Owned Drive" }) });
     expect(connect.status).toBe(200);
@@ -77,11 +118,30 @@ describe("Google Drive Connect Apps without Pipedream", () => {
     expect(await (await call()).json()).toMatchObject({ data: { files: [{ id: "file_123" }] } });
     expect(new Headers(fetcher.mock.calls[2]![1]?.headers).get("authorization")).toBe("Bearer owned-drive-token");
 
+    const apps = createCoreConnectedApps({ db, googleWorkspace: workspace });
+    expect(await apps.list(owner)).toMatchObject([{ connectionId: account.id, serviceId: "google_drive" }]);
+    expect(await apps.list(other)).toEqual([]);
+    const coreCall = { connectionId: account.id, action: "list_files", signal: new AbortController().signal };
+    await expect(apps.call({ ...coreCall, userId: other })).rejects.toMatchObject({ code: "forbidden" });
+    fetcher.mockResolvedValueOnce(Response.json({ files: [{ id: "core_file" }] }));
+    await expect(apps.call({ ...coreCall, userId: owner })).resolves.toEqual({ files: [{ id: "core_file" }] });
+
+    const legacy = vi.fn(async () => { throw new Error("Unexpected legacy request"); });
+    const preview = createPreviewDriveIntegration({ db, googleWorkspace: workspace,
+      resolveUserId: async actor => actor === "actor-owner" ? owner : other,
+      getService: () => undefined, getAction: () => undefined, executeAction: legacy,
+    });
+    const previewBinding = { connectionId: account.id, providerAccountId: account.pipedream_account_id, label: account.account_label };
+    await expect(preview.execute("actor-viewer", previewBinding, { maxResults: 3 })).rejects.toThrow("account unavailable");
+    fetcher.mockResolvedValueOnce(Response.json({ files: [{ id: "preview_file" }] }));
+    await expect(preview.execute("actor-owner", previewBinding, { maxResults: 3 })).resolves.toEqual({ files: [{ id: "preview_file" }] });
+    expect(legacy).not.toHaveBeenCalled();
+
     enabled = false;
     expect((await call()).ok).toBe(false);
     fetcher.mockResolvedValueOnce(new Response(null));
     expect((await routes.request(`/${account.id}`, { method: "DELETE" })).status).toBe(200);
-    expect(String(fetcher.mock.calls[3]![0])).toBe("https://oauth2.googleapis.com/revoke");
+    expect(String(fetcher.mock.lastCall![0])).toBe("https://oauth2.googleapis.com/revoke");
     expect(await db.listConnectedServices(owner)).toEqual([]);
   });
 });

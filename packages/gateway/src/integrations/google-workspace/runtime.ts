@@ -24,6 +24,7 @@ export function createGoogleWorkspaceRuntime(options: {
   store: GoogleWorkspaceStore; encryptionKey: Buffer; browserOrigin: string;
   providers: Partial<Record<GoogleWorkspaceService, GoogleWorkspaceProvider>>;
   isEnabled(owner: string, service: GoogleWorkspaceService): Promise<boolean>;
+  isLegacyRetired?(owner: string, service: GoogleWorkspaceService): Promise<boolean>;
   nativeMobileTarget?: NativeMobileTarget; now?: () => number;
   admit?<T>(owner: string, work: () => Promise<T>): Promise<T>;
 }) {
@@ -69,6 +70,10 @@ export function createGoogleWorkspaceRuntime(options: {
   return {
     supports: (service: string): service is GoogleWorkspaceService => isGoogleWorkspaceService(service) && !!providers[service],
     eligible: async (owner: string, service: string) => isGoogleWorkspaceService(service) && !!providers[service] && await isEnabled(owner, service),
+    async legacyRetired(owner: string, service: string) {
+      return isGoogleWorkspaceService(service) && !!providers[service]
+        && !!options.isLegacyRetired && await options.isLegacyRetired(owner, service) && await isEnabled(owner, service);
+    },
     async start(owner: string, service: GoogleWorkspaceService, accountLabel?: string, redirectUri?: string) {
       await requireEnabled(owner, service);
       if (redirectUri !== undefined && redirectUri !== nativeReturn) throw new GoogleWorkspaceOAuthError("consent_required");
@@ -125,11 +130,14 @@ export function createGoogleWorkspaceRuntime(options: {
       await readGrant(owner, service, id, true, signal);
     },
     async revoke(owner: string, service: GoogleWorkspaceService, id: string) {
+      const signal = AbortSignal.timeout(10_000);
       const provider = providers[service];
       const row = await store.getGrant(owner, service, id);
-      if (!provider || !row || !await store.beginRevoke(owner, id, row.revision)) return false;
-      await provider.oauth.revoke(WorkspaceCredentialsSchema.parse(decrypt(row.encrypted, owner, `grant:${id}`)));
-      return store.remove(owner, id, row.revision);
+      if (!provider || !row) return false;
+      const revision = await store.beginRevoke(owner, id, row.revision);
+      if (!revision) return false;
+      await provider.oauth.revoke(WorkspaceCredentialsSchema.parse(decrypt(row.encrypted, owner, `grant:${id}`)), signal);
+      return store.remove(owner, id, revision);
     },
   };
 }

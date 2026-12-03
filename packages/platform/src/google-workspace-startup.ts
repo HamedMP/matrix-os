@@ -28,12 +28,14 @@ export interface PlatformGoogleWorkspace {
   execute(owner: string, connection: { id: string; user_id: string; service: string; pipedream_account_id: string }, input: {
     actionId: string; params?: Record<string, unknown>;
   }): Promise<{ data: unknown }>;
+  legacyRetired(owner: string, service: string): Promise<boolean>;
   revoke(owner: string, service: 'google_drive' | 'google_calendar', id: string): Promise<boolean>;
 }
 export interface GatewayGoogleWorkspaceModule {
   createConfiguredGoogleWorkspace(options: WorkspaceConfig & {
     db: unknown; nativeMobileTarget?: NativeMobileTarget; maintenance: boolean;
     isEnabled(owner: string, service: 'google_drive' | 'google_calendar'): Promise<boolean>;
+    isLegacyRetired(owner: string, service: 'google_drive' | 'google_calendar'): Promise<boolean>;
     admit<T>(owner: string, work: () => Promise<T>): Promise<T>;
   }): Promise<{ runtime: PlatformGoogleWorkspace; close(): Promise<void> }>;
 }
@@ -49,6 +51,12 @@ export async function createPlatformGoogleWorkspace(options: {
       const owner = await users.getUserById(id);
       if (!owner || service !== 'google_drive') return false;
       return resolveRuntimeSwitch(flags, { flag: PLATFORM_FEATURE_FLAGS.googleDriveOAuth, whenUnknown: false, whenUnconfigured: false },
+        { distinctId: owner.clerk_id });
+    },
+    isLegacyRetired: async (id, service) => {
+      const owner = await users.getUserById(id);
+      if (!owner || service !== 'google_drive') return false;
+      return resolveRuntimeSwitch(flags, { flag: PLATFORM_FEATURE_FLAGS.googleDrivePipedreamRetired, whenUnknown: false, whenUnconfigured: false },
         { distinctId: owner.clerk_id });
     },
     admit: async (id, work) => {

@@ -12,6 +12,7 @@ import type { IntegrationBroadcast, IntegrationRoutesOpts } from "./routes.js";
 import type { PipedreamConnectClient } from "./pipedream.js";
 import { selectIntegrationActionTransport, type IntegrationActionTransports } from "./action-transport.js";
 import { isLegacyGmailConnection, isNativeGmailConnection, LEGACY_GMAIL_RECONNECT, type LegacyGmailRetirement } from "./legacy-gmail-retirement.js";
+import { filterRetiredWorkspaceConnections, retiredWorkspaceServices, WORKSPACE_RECONNECT } from "./google-workspace/legacy.js";
 import { isWorkspaceAccountId } from "./google-workspace/types.js";
 
 const CallBodySchema = z.object({
@@ -150,10 +151,10 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     // Pipedream but the webhook never reaches the gateway. Without this
     // retry, the agent saw "not connected" forever and looped on new connect
     // links.
-    const listConnections = () => service === "gmail" && label && !connectionId
-      ? db.listConnectedServices(uid, { includeExpiredFor: [service] }) : db.listConnectedServices(uid);
-    const connections = await listConnections();
-    let selection = resolveIntegrationConnection(connections, service, label);
+    const connections = await db.listConnectedServices(uid);
+    const workspace = await filterRetiredWorkspaceConnections(deps.googleWorkspace, uid, service, connections, label, connectionId);
+    if (workspace.reconnect) return c.json(WORKSPACE_RECONNECT, 409);
+    let selection = resolveIntegrationConnection(workspace.rows, service, label);
     if (selection.kind === "ambiguous") return c.json({ error: AMBIGUOUS_CONNECTION_ERROR }, 409);
     let connection = selection.kind === "found" ? selection.connection : undefined;
     // A bot's saved grant names a specific row. Never sync/reselect a missing
@@ -161,15 +162,17 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     if (connectionId && connection?.id !== connectionId) return c.json({ error: "Action not permitted" }, 403);
 
     const retiredGmail = service === "gmail" && (!connection || isLegacyGmailConnection(connection)) && await deps.isLegacyGmailRetired?.(uid);
-    if (!connection && pipedream && !retiredGmail) {
+    if (!connection && pipedream && !retiredGmail && !workspace.retired) {
       try {
         const skipLegacyGmail = service === "gmail" ? retiredGmail : await deps.isLegacyGmailRetired?.(uid);
         const extId = await getOrCreateExternalId(uid);
         const pdAccounts = await pipedream.listAccounts(extId);
         const existingPdIds = new Set(connections.map((s) => s.pipedream_account_id));
+        const retired = await retiredWorkspaceServices(deps.googleWorkspace, uid);
         const newAccounts = pdAccounts.flatMap(acc => {
           const matchedService = getServiceByPipedreamApp(acc.app);
           return !existingPdIds.has(acc.id) && matchedService && !(skipLegacyGmail && matchedService.id === "gmail")
+            && !retired.includes(matchedService.id)
             ? [{ ...acc, serviceId: matchedService.id }] : [];
         });
         if (newAccounts.length > 0) {
@@ -196,7 +199,7 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
             }),
           );
           // Re-read after the upserts and retry the lookup.
-          const refreshed = await listConnections();
+          const refreshed = await db.listConnectedServices(uid);
           selection = resolveIntegrationConnection(refreshed, service, label);
           if (selection.kind === "ambiguous") return c.json({ error: AMBIGUOUS_CONNECTION_ERROR }, 409);
           connection = selection.kind === "found" ? selection.connection : undefined;
@@ -212,7 +215,6 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
       }
     }
 
-    if (connection?.status === "expired") return c.json({ error: "Reconnect this account in Matrix to continue." }, 409);
     if (!connection) {
       if (label) {
         const available = connections

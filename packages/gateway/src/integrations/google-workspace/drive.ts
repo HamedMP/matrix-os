@@ -19,10 +19,10 @@ export function createGoogleDriveAction({ fetcher = fetch }: { fetcher?: typeof 
     if (!grant.scopes.includes(GOOGLE_DRIVE_SCOPE) && !(action.risk === "read" && grant.scopes.includes(DRIVE_READ_SCOPE))) {
       throw new Error("Drive consent required");
     }
-    const request = async (target: URL, init: RequestInit, signal: AbortSignal) => {
+    const request = async (target: URL, init: RequestInit, admission: AbortSignal, signal = admission) => {
       if (target.origin !== DRIVE_ORIGIN || target.username || target.password || target.hash) throw new Error("Drive action unavailable");
-      signal.throwIfAborted();
-      if (beforeSend) await withinIntegrationDeadline(beforeSend, signal);
+      if (beforeSend) await withinIntegrationDeadline(beforeSend, admission);
+      admission.throwIfAborted();
       const headers = new Headers(init.headers);
       headers.set("Authorization", `Bearer ${grant.accessToken}`);
       return withinIntegrationDeadline(() => fetcher(target.href, { ...init, headers, redirect: "error", signal }), signal);
@@ -38,13 +38,15 @@ export function createGoogleDriveAction({ fetcher = fetch }: { fetcher?: typeof 
     const target = new URL(typeof api.url === "function" ? api.url(params) : api.url);
     for (const [key, value] of Object.entries(api.mapParams?.(params) ?? {})) target.searchParams.set(key, value);
     const timeout = AbortSignal.timeout(10_000);
-    const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
+    const admission = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
+    // Once a mutation reaches Google, await its bounded outcome despite caller cancellation.
+    const signal = action.risk === "read" ? admission : timeout;
     const upload = actionId === "upload_file" ? buildDriveMultipart(params) : undefined;
     const body = upload?.body ?? (api.mapBody ? JSON.stringify(api.mapBody(params)) : undefined);
     const response = await request(target, {
       method: api.method, ...(body !== undefined ? { body } : {}),
       headers: { Accept: "application/json", ...(body !== undefined ? { "Content-Type": upload?.contentType ?? "application/json" } : {}) },
-    }, signal);
+    }, admission, signal);
     if (!response.ok) {
       discardGoogleWorkspaceBody(response.body);
       throw Object.assign(new Error("Drive action unavailable"), { status: response.status, headers: response.headers });

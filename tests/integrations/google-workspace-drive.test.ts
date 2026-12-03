@@ -32,6 +32,19 @@ describe("Direct Google Drive actions", () => {
     expect(String(fetcher.mock.calls[0]![0])).toBe("https://www.googleapis.com/drive/v3/files/file_123?alt=media&supportsAllDrives=true");
   });
 
+  it("waits for the provider outcome after an approved write reaches Drive", async () => {
+    const caller = new AbortController();
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      caller.abort();
+      expect(init?.signal?.aborted).toBe(false);
+      return Response.json({ id: "permission_123" });
+    });
+    const call = createGoogleDriveAction({ fetcher });
+    await expect(call(grant, { actionId: "share_file", signal: caller.signal,
+      params: { fileId: "file_123", email: "member@example.com", role: "reader" },
+    })).resolves.toEqual({ data: { id: "permission_123" } });
+  });
+
   it("checks write admission before dispatch and preserves multipart upload framing", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ id: "uploaded" }));
     const call = createGoogleDriveAction({ fetcher });

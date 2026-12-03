@@ -22,6 +22,7 @@ const bodySchema=z.object({external_user_id:z.string().min(1).max(256),account_i
 export function registerConnectedIntegrationWebhook(app:Hono,options:{
   db:PlatformDb;pipedream:PipedreamConnectClient;webhookSecret:string;emit:IntegrationBroadcast;
   verifiedConnectedWebhook?:VerifiedConnectedWebhookAdmission;
+  isLegacyWorkspaceRetired?(owner:string,service:string):Promise<boolean>;
   consumePendingLabel(key:string):string|undefined;
   resolveAccountEmail(externalUserId:string,accountId:string,service:string):Promise<string|undefined>;
   applyExplicitReconnectLabel(row:Awaited<ReturnType<PlatformDb['connectService']>>,label:string|undefined):Promise<void>;
@@ -49,6 +50,7 @@ export function registerConnectedIntegrationWebhook(app:Hono,options:{
       const persist=async()=>{
         if(!user)throw Error('Integration owner unavailable');
         if(service.id==='gmail' && await options.isLegacyGmailRetired?.(user.id))return;
+        if(await options.isLegacyWorkspaceRetired?.(user.id,service.id))return;
         const explicitLabel=options.consumePendingLabel(`${external_user_id}:${appName}`);
         const resolvedLabel=explicitLabel??label??service.id;
         const resolvedEmail=email??await options.resolveAccountEmail(external_user_id,account_id,service.id);
