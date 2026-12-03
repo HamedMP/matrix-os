@@ -145,6 +145,21 @@ describe("desktop release workflows", () => {
     expect(desktopPackage.scripts.preview).toBe("install-electron --no && electron-vite preview");
   });
 
+  // Both lanes load Electron from parallel test files, and concurrent lazy
+  // downloads corrupt the shared dist directory.
+  it("provisions the Electron binary before E2E tests in every CI lane", () => {
+    const workflow = parse(readFileSync(join(root, ".github/workflows/ci.yml"), "utf8")) as {
+      jobs: Record<string, { steps?: { name?: string; if?: string; run?: string }[] }>;
+    };
+    const jobs = Object.values(workflow.jobs).filter((job) => job.steps?.some((step) => step.run?.includes("test:e2e:run")));
+    expect(jobs).toHaveLength(1);
+    const steps = jobs[0]!.steps!;
+    const install = steps.findIndex((step) => step.run?.includes("install-electron --no"));
+    expect(install).toBeGreaterThanOrEqual(0);
+    expect(install).toBeLessThan(steps.findIndex((step) => step.run?.includes("test:e2e:run")));
+    expect(steps[install]!.if).toBe("needs.changes.outputs.should_run == 'true'");
+  });
+
   it("lets the mac matrix arch control electron-builder outputs", () => {
     const config = readFileSync(join(root, "desktop/electron-builder.yml"), "utf8");
 

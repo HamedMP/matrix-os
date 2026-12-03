@@ -960,6 +960,13 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ runner.arch }}-node24-pnpm10.33.4-${{ hashFiles('pnpm-lock.yaml') }}
 
+      # Electron 42+ downloads its binary on first launch instead of in
+      # postinstall. Fetch it once here so parallel E2E files do not race the
+      # lazy download and a download failure is reported as its own step.
+      - name: Install Electron binary
+        if: needs.changes.outputs.should_run == 'true'
+        run: pnpm --dir desktop exec install-electron --no
+
       - name: Run E2E tests
         if: needs.changes.outputs.should_run == 'true' && matrix.lane == 'general'
         run: bun run test:e2e:run
@@ -978,13 +985,6 @@ jobs:
             throw new Error('Shared Browser profile qualification requires executed passing tests with zero skips');
           }
           JS
-
-      # Electron 42+ downloads its binary on first launch instead of in
-      # postinstall. Fetch it once here so parallel E2E files do not race the
-      # lazy download and a download failure is reported as its own step.
-      - name: Install Electron binary
-        if: needs.changes.outputs.should_run == 'true' && matrix.lane == 'electron'
-        run: pnpm --dir desktop exec install-electron --no
 
       - name: Run native Electron terminal presentation regression
         if: needs.changes.outputs.should_run == 'true' && matrix.lane == 'electron'
