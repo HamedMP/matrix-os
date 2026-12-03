@@ -111,14 +111,12 @@ write_state() {
 [ "$(id -u)" -eq 0 ] || fail 'root is required'
 platform_managed || exit 0
 [ ! -L "$BUNDLED_KEY" ] || fail 'bundled support key must not be a symlink'
-# Releases built without a configured key carry an empty file.
-[ -s "$BUNDLED_KEY" ] || exit 0
 
-for dir in /etc/matrix "$SUPPORT_DIR"; do
-  [ ! -L "$dir" ] || fail "protected directory must not be a symlink: $dir"
-done
 state=""
 if [ -e "$STATE_FILE" ] || [ -L "$STATE_FILE" ]; then
+  for dir in /etc/matrix "$SUPPORT_DIR"; do
+    [ ! -L "$dir" ] || fail "protected directory must not be a symlink: $dir"
+  done
   [ -f "$STATE_FILE" ] && [ ! -L "$STATE_FILE" ] || fail 'repair state is invalid'
   state="$(head -c 16 -- "$STATE_FILE")"
 fi
@@ -127,6 +125,21 @@ case "$state" in
   ''|pending) ;;
   *) fail 'repair state is invalid' ;;
 esac
+
+# Releases built without a configured key carry an empty file. They install
+# nothing, but must still take back a key an unfinished attempt left behind
+# once the platform stops authorizing it.
+if [ ! -s "$BUNDLED_KEY" ]; then
+  [ "$state" = pending ] || exit 0
+  authorized="$(authorized_key_id)" \
+    || fail 'cannot confirm the authorized support key with the platform; will retry on a later update'
+  revoke_unauthorized_attempt "$authorized"
+  exit 0
+fi
+
+for dir in /etc/matrix "$SUPPORT_DIR"; do
+  [ ! -L "$dir" ] || fail "protected directory must not be a symlink: $dir"
+done
 
 [ -d /etc/matrix ] || install -d -o root -g root -m 0755 /etc/matrix
 install -d -o root -g root -m 0700 "$SUPPORT_DIR"

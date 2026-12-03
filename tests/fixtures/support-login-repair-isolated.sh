@@ -168,6 +168,26 @@ case "$scenario" in
     repair; assert_installed
     cmp -s "$fixture_dir/active.pub" /etc/matrix/support/public-key || die 'the key source was not replaced'
     ;;
+  pending-stale-key-empty-bundle)
+    # A release built without a key must still take back a rotated-out key
+    # that an unfinished attempt authorized.
+    install -d -m 0700 /etc/matrix/support
+    printf 'pending\n' >/etc/matrix/support/login-repair-state
+    install -m 0644 "$fixture_dir/other.pub" /etc/matrix/support/public-key
+    useradd
+    install -d -m 0755 /var/lib/matrix-support /var/lib/matrix-support/.ssh
+    install -m 0644 "$fixture_dir/other.pub" "$keys"
+    printf 'matrix-support ALL=(ALL:ALL) NOPASSWD:ALL\n' >/etc/sudoers.d/matrix-support
+    : >/opt/matrix/bin/matrix-support-public-key
+    platform_authorizes down
+    if repair 2>/dev/null; then die 'an unconfirmed resume reported success'; fi
+    cmp -s "$fixture_dir/other.pub" "$keys" || die 'an unconfirmed answer changed the login'
+    platform_authorizes none
+    repair
+    [ ! -e "$keys" ] && [ ! -e /etc/matrix/support/public-key ] && [ ! -e /etc/sudoers.d/matrix-support ] \
+      || die 'a rotated-out key stayed authorized under a release without a key'
+    [ "$(cat /etc/matrix/support/login-repair-state)" = pending ] || die 'the repair stopped being pending'
+    ;;
   symlinked-key)
     mv /opt/matrix/bin/matrix-support-public-key /opt/matrix/real-key
     ln -s /opt/matrix/real-key /opt/matrix/bin/matrix-support-public-key
