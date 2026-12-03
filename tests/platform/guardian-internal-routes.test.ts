@@ -13,6 +13,22 @@ import { deliverGuardianMessageToVps } from '../../packages/platform/src/guardia
 import { startGuardianPurgeTimer } from '../../packages/platform/src/guardian/purge-timer.js';
 import { buildPlatformVerificationToken } from '../../packages/platform/src/platform-token.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './platform-db-test-helper.js';
+import { createJourneyLoader } from '../../packages/platform/src/journey-loader.js';
+import { createJourneyRoutes } from '../../packages/platform/src/journey-routes.js';
+import { createSubstrateRegistry } from '../../packages/platform/src/substrates/registry.js';
+import { createVpsSubstrate } from '../../packages/platform/src/substrates/vps-substrate.js';
+import { createMetalHostsRepository } from '../../packages/platform/src/substrates/metal-hosts-repository.js';
+import type { RuntimeSubstrate } from '../../packages/platform/src/substrates/types.js';
+
+const vpsOnly = () => createSubstrateRegistry([createVpsSubstrate({ loadMachine: async () => undefined })]);
+const metalSubstrate = (routable: boolean): RuntimeSubstrate => ({
+  kind: 'metal',
+  startsOnDemand: true,
+  resolveUpstream: (machine, target) => routable
+    ? { url: `https://metal-host-1.example:8443${target.path}`, hostHeader: `${machine.handle}.matrix-os.com`, headers: { 'x-matrix-host-auth': 'host-cred' } }
+    : null,
+  ensureRunning: async () => ({ state: 'running' }),
+});
 
 const NOW = new Date('2026-12-01T10:30:00.000Z');
 const SERVICE_TOKEN = 'guardian-service-token-0123456789abcdef';
@@ -40,7 +56,8 @@ describe('platform/guardian internal routes', () => {
       platformSecret: PLATFORM_SECRET,
       verifyInternalToken: (handle, token) => token === `token-for-${handle}`,
       resolveHandleOwner: async (handle) => ({ alice: USER, bob: OTHER } as Record<string, string>)[handle] ?? null,
-      journey: { appOrigin: 'https://app.matrix-os.com', maxProvisionAttempts: 3 },
+      loadJourneyState: createJourneyLoader({ db, appOrigin: 'https://app.matrix-os.com', maxProvisionAttempts: 3, now: () => NOW }),
+      substrates: vpsOnly(),
       now: () => NOW,
       ...overrides,
     });
@@ -203,6 +220,78 @@ describe('platform/guardian internal routes', () => {
     });
   });
 
+  describe('POST /internal/guardian/messages on metal', () => {
+    const send = (app: ReturnType<typeof routes>, incidentId: string) =>
+      central(app, '/internal/guardian/messages', { method: 'POST', body: JSON.stringify({ clerkUserId: USER, incidentId, text: 'Hello' }) });
+    const metalMachine = async (status: string) => {
+      await createMetalHostsRepository(db.kysely).upsert({
+        id: 'host-1', name: 'host-1', apiUrl: 'https://metal-host-1.example:8443', ingressHost: 'metal-host-1.example',
+        status: 'active', memoryCapacityMib: 131072, admissionCeilingMib: 114688,
+      });
+      await insertUserMachine(db, {
+        machineId: 'm-metal', clerkUserId: USER, handle: 'alice', status, substrate: 'metal',
+        metalHostId: 'host-1', metalVmId: 'vm-1', provisionedAt: '2026-12-01T09:00:00.000Z',
+      });
+    };
+
+    beforeEach(async () => { await ensureGuardianState(db, { clerkUserId: USER, now: NOW, handle: 'alice' }); });
+
+    it('delivers through the substrate upstream with its credentials', async () => {
+      await metalMachine('running');
+      const fetchImpl = vi.fn(async () => new Response(null, { status: 204 }));
+      const app = routes({ fetchImpl, substrates: createSubstrateRegistry([metalSubstrate(true)]) });
+      expect(await (await send(app, 'inc-1')).json()).toEqual({ status: 'delivered' });
+      const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+      expect(url).toBe('https://metal-host-1.example:8443/api/guardian/message');
+      const headers = new Headers(init.headers);
+      expect(headers.get('x-matrix-host-auth')).toBe('host-cred');
+      expect(headers.get('x-platform-verified')).toBe(buildPlatformVerificationToken('alice', PLATFORM_SECRET));
+      expect(init.redirect).toBe('error');
+    });
+
+    it('answers vps_unreachable without reserving when no upstream resolves', async () => {
+      await metalMachine('running');
+      const fetchImpl = vi.fn(async () => new Response(null, { status: 204 }));
+      for (const substrates of [createSubstrateRegistry([metalSubstrate(false)]), vpsOnly()]) {
+        const res = await send(routes({ fetchImpl, substrates }), 'inc-1');
+        expect(await res.json()).toEqual({ status: 'vps_unreachable' });
+      }
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect((await getGuardianState(db, USER))?.messagesToday).toBe(0);
+      expect(await db.executor.selectFrom('onboarding_guardian_messages').selectAll().execute()).toHaveLength(0);
+    });
+
+    it('answers vps_asleep without reserving for a suspended runtime', async () => {
+      await metalMachine('suspended');
+      const fetchImpl = vi.fn(async () => new Response(null, { status: 204 }));
+      const res = await send(routes({ fetchImpl, substrates: createSubstrateRegistry([metalSubstrate(true)]) }), 'inc-1');
+      expect(await res.json()).toEqual({ status: 'vps_asleep' });
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect((await getGuardianState(db, USER))?.messagesToday).toBe(0);
+    });
+  });
+
+  describe('journey parity with /api/journey', () => {
+    it('reports the same free-plan phase and appends no alternating events', async () => {
+      await ensureGuardianState(db, { clerkUserId: USER, now: NOW, handle: 'alice' });
+      const config = {
+        db, appOrigin: 'https://app.matrix-os.com', maxProvisionAttempts: 3, now: () => NOW,
+        resolveFreePlanEligibility: async () => true,
+      };
+      const journeyApp = createJourneyRoutes({ ...config, resolveUserId: async () => USER });
+      const guardianApp = routes({ loadJourneyState: createJourneyLoader(config) });
+      const phases: string[] = [];
+      for (let i = 0; i < 3; i += 1) {
+        phases.push(((await (await journeyApp.request('/api/journey')).json()) as { phase: string }).phase);
+        const users = (await (await central(guardianApp, '/internal/guardian/users')).json()) as { users: Array<{ journey: { phase: string } }> };
+        phases.push(users.users[0]!.journey.phase);
+      }
+      expect(new Set(phases)).toEqual(new Set(['install_choices_required']));
+      const events = await db.executor.selectFrom('onboarding_journey_events').selectAll().where('clerk_user_id', '=', USER).execute();
+      expect(events).toHaveLength(1);
+    });
+  });
+
   describe('POST /internal/guardian/messages', () => {
     const send = (app: ReturnType<typeof routes>, incidentId: string, text = 'Your computer is still starting.') =>
       central(app, '/internal/guardian/messages', { method: 'POST', body: JSON.stringify({ clerkUserId: USER, incidentId, text }) });
@@ -270,6 +359,13 @@ describe('platform/guardian internal routes', () => {
         expect((await getGuardianState(db, USER))?.messagesToday).toBe(1);
       });
 
+      it('answers vps_asleep when the ingress reports the runtime asleep', async () => {
+        const fetchImpl = vi.fn(async () => new Response('{"error":"runtime_asleep"}', {
+          status: 503, headers: { 'x-matrix-ingress-error': 'runtime_asleep', 'content-type': 'application/json' },
+        }));
+        expect(await (await send(routes({ fetchImpl }), 'inc-1')).json()).toEqual({ status: 'vps_asleep' });
+      });
+
       it('maps a network failure to vps_unreachable', async () => {
         const fetchImpl = vi.fn(async () => { throw new TypeError('fetch failed'); });
         expect(await (await send(routes({ fetchImpl }), 'inc-1')).json()).toEqual({ status: 'vps_unreachable' });
@@ -284,7 +380,7 @@ describe('deliverGuardianMessageToVps', () => {
 
   it('maps statuses to delivered, refused and unreachable', async () => {
     const call = (status: number) => deliverGuardianMessageToVps({
-      handle: 'alice', url: 'https://203.0.113.10:443/api/guardian/message', message, platformSecret: PLATFORM_SECRET,
+      handle: 'alice', upstream: { url: 'https://203.0.113.10:443/api/guardian/message', hostHeader: 'alice.matrix-os.com' }, message, platformSecret: PLATFORM_SECRET,
       fetchImpl: async () => new Response(null, { status }),
     });
     expect(await call(200)).toBe('delivered');
@@ -295,7 +391,7 @@ describe('deliverGuardianMessageToVps', () => {
   it('does not call out without a platform secret', async () => {
     const fetchImpl = vi.fn(async () => new Response(null, { status: 200 }));
     expect(await deliverGuardianMessageToVps({
-      handle: 'alice', url: 'https://203.0.113.10:443/api/guardian/message', message, platformSecret: '', fetchImpl,
+      handle: 'alice', upstream: { url: 'https://203.0.113.10:443/api/guardian/message', hostHeader: 'alice.matrix-os.com' }, message, platformSecret: '', fetchImpl,
     })).toBe('unreachable');
     expect(fetchImpl).not.toHaveBeenCalled();
   });
