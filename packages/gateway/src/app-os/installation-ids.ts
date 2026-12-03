@@ -41,19 +41,20 @@ export interface InstallationIds {
   isHeld(binding: string): boolean;
   /** Settles once nothing holds the directory. */
   settled(binding: string): Promise<void>;
-  /** The IDs of these directories end now, and on disk when this settles. Never rejects. */
+  /** The IDs of these directories end now, and on disk when this settles, after the approvals queued in the same turn. Never rejects. */
   end(bindings: string[]): Promise<void>;
 }
 
-export function createInstallationIds(homePath: string): InstallationIds {
+/** `approvalsWritten` settles once the changes to approvals that are queued now are on disk, or failed. */
+export function createInstallationIds(homePath: string, approvalsWritten: () => Promise<void> = async () => {}): InstallationIds {
   const path = join(homePath, APP_OS_INSTALLATIONS_FILE);
   /** By binding, least recently used first. */
   const known = new Map<string, InstallationRef>();
   /** One for each app being put in place: home sync does that one at a time. */
   const holds = new Set<{ bindings: string[]; done: Promise<void> }>();
-  /** Ended, and not on disk yet. */
-  const pending = new Map<string, number>();
-  let pendingFloor = 0;
+  /** Ended, and not on disk yet. Null until a read of the record has shown which generation is new. */
+  const pending = new Map<string, number | null>();
+  let pendingFloor: number | null = 0;
   let newest = 0;
   /** Counts completed writes, each of which moves entries from `pending` to the file. */
   let flushes = 0;
@@ -64,6 +65,8 @@ export function createInstallationIds(homePath: string): InstallationIds {
     const file = await readAuthorityFile(path, MAX_FILE_BYTES, value => InstallationsFileSchema.safeParse(value).data)
       ?? { version: 1 as const, floor: 0, ended: [] };
     newest = Math.max(newest, file.floor, ...file.ended.map(entry => entry.generation));
+    pendingFloor ??= next();
+    for (const [binding, generation] of pending) if (generation === null) pending.set(binding, next());
     return file;
   }
   /** Follows the clock, so a generation does not repeat even when the record was deleted. */
@@ -91,19 +94,20 @@ export function createInstallationIds(homePath: string): InstallationIds {
   }
 
   async function flush(): Promise<void> {
-    const entries = [...pending];
-    const floor = pendingFloor;
     const file = await read();
+    const entries = [...pending].flatMap(([binding, generation]) => generation === null ? [] : [{ binding, generation }]);
+    const floor = pendingFloor ?? 0;
+    // After a restart only the files count, and a new ID must not find the old approvals there.
+    await approvalsWritten();
     if (entries.length === 0 && floor <= file.floor) return;
-    const all = [...file.ended.filter(entry => !entries.some(([binding]) => binding === entry.binding)),
-      ...entries.map(([binding, generation]) => ({ binding, generation }))];
+    const all = [...file.ended.filter(entry => !entries.some(({ binding }) => binding === entry.binding)), ...entries];
     // An entry that has to go raises the floor. That renews the IDs of apps without an entry, and revives none.
     const dropped = all.length > MAX_ENDED ? all.splice(0, all.length - MAX_ENDED / 2) : [];
     await atomicWriteJson(path, {
       version: 1, floor: Math.max(file.floor, floor, ...dropped.map(entry => entry.generation)), ended: all,
     } satisfies InstallationsFile);
     flushes++;
-    for (const [binding, generation] of entries) if (pending.get(binding) === generation) pending.delete(binding);
+    for (const { binding, generation } of entries) if (pending.get(binding) === generation) pending.delete(binding);
   }
 
   const isHeld = (binding: string) => [...holds].some(hold => hold.bindings.includes(binding));
@@ -116,11 +120,12 @@ export function createInstallationIds(homePath: string): InstallationIds {
       let file: InstallationsFile;
       let seen: number;
       // A write that completed during the read moved entries out of `pending` and into a newer file than this one.
+      // An ending that came after the read has no generation yet.
       do {
         await settled(binding);
         seen = flushes;
         file = await read();
-      } while (seen !== flushes || isHeld(binding));
+      } while (seen !== flushes || isHeld(binding) || pendingFloor === null || pending.get(binding) === null);
       const generation = Math.max(file.floor, pendingFloor, pending.get(binding) ?? 0,
         file.ended.find(entry => entry.binding === binding)?.generation ?? 0);
       note({ app: identity, binding });
@@ -142,8 +147,8 @@ export function createInstallationIds(homePath: string): InstallationIds {
       for (const binding of bindings) {
         // Also one this process never named: an ID from before its start may still be in use.
         known.delete(binding);
-        if (pending.size >= MAX_ENDED) { pendingFloor = next(); pending.clear(); }
-        pending.set(binding, next());
+        if (pending.size >= MAX_ENDED) { pendingFloor = null; pending.clear(); }
+        pending.set(binding, null);
       }
       tail = tail.then(flush).catch((error: unknown) => {
         console.warn("[app-os] ended installations not on disk", error instanceof Error ? error.name : "UnknownError");

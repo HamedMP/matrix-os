@@ -150,6 +150,21 @@ describe("a removal whose approval cannot be ended on disk", () => {
     await store.grant(async () => (await resolveEligibleApp(home, "other"))!, "agents.run");
     expect(await stored()).toEqual(["other"]);
   });
+
+  it("keeps every ending of an approval when more apps were removed at once than it remembers", async () => {
+    await approved("aaa", "tools/aaa");
+    for (let index = 0; index < 300; index++) await installApp(home, `app-${index}`, { dir: `tools/app-${index}` });
+    await approved("zzz", "tools/zzz");
+    const removed = [(await resolveEligibleApp(home, "aaa"))!, (await resolveEligibleApp(home, "zzz"))!];
+    const grants = join(home, "system/app-os-grants.json");
+    const content = await readFile(grants, "utf8");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await store.removing(join(home, "apps/tools"), async () => { await writeFile(grants, "{ broken"); }, () => true);
+    warn.mockRestore();
+    await writeFile(grants, content);
+    for (const app of removed) expect(await store.scopes(app)).toEqual([]);
+    expect(await stored()).toEqual([]);
+  });
 });
 
 describe("home mirror", () => {
