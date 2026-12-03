@@ -30,6 +30,8 @@ type InstallationsFile = z.infer<typeof InstallationsFileSchema>;
 export interface InstallationIds {
   /** The opaque ID of the app installed now. Throws `GrantsUnavailableError` while the record is unreadable. */
   idOf(app: Pick<AppOsApp, "identity" | "binding">): Promise<string>;
+  /** The last ending in exactly this directory, or 0. An approval from before it does not count, also after a restart. */
+  endedAt(binding: string): Promise<number>;
   /** Every installation that may have an ID in use. */
   known(): Promise<InstallationRef[]>;
   /**
@@ -115,22 +117,30 @@ export function createInstallationIds(homePath: string, approvalsWritten: () => 
     while (isHeld(binding)) await Promise.all([...holds].map(hold => hold.done));
   }
 
+  async function generations(binding: string): Promise<{ own: number; floor: number }> {
+    let file: InstallationsFile;
+    let seen: number;
+    // A write that completed during the read moved entries out of `pending` and into a newer file than this one.
+    // An ending that came after the read has no generation yet.
+    do {
+      await settled(binding);
+      seen = flushes;
+      file = await read();
+    } while (seen !== flushes || isHeld(binding) || pendingFloor === null || pending.get(binding) === null);
+    return {
+      own: Math.max(pending.get(binding) ?? 0, file.ended.find(entry => entry.binding === binding)?.generation ?? 0),
+      floor: Math.max(file.floor, pendingFloor),
+    };
+  }
+
   return {
     async idOf({ identity, binding }) {
-      let file: InstallationsFile;
-      let seen: number;
-      // A write that completed during the read moved entries out of `pending` and into a newer file than this one.
-      // An ending that came after the read has no generation yet.
-      do {
-        await settled(binding);
-        seen = flushes;
-        file = await read();
-      } while (seen !== flushes || isHeld(binding) || pendingFloor === null || pending.get(binding) === null);
-      const generation = Math.max(file.floor, pendingFloor, pending.get(binding) ?? 0,
-        file.ended.find(entry => entry.binding === binding)?.generation ?? 0);
+      const { own, floor } = await generations(binding);
+      const generation = Math.max(own, floor);
       note({ app: identity, binding });
       return createHash("sha256").update(`${identity}\0${binding}${generation === 0 ? "" : `\0${generation}`}`).digest("hex");
     },
+    endedAt: async binding => (await generations(binding)).own,
     async known() {
       await prime();
       return [...known.values()];
