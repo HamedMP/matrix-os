@@ -52,7 +52,6 @@ export function createCustomerVpsTlsRoutes(deps: { db: PlatformDB; platformSecre
         request.data.phase, request.data.spkiSha256);
       return updated ? c.json({ ok: true }) : c.json({ error: 'Conflict' }, 409);
     } catch (error: unknown) {
-      if (error instanceof Error && error.name === 'BodyLimitError') return c.json({ error: 'Request too large' }, 413);
       logCustomerVpsError('/vps/:machineId/tls-pin', error);
       return c.json({ error: 'Request failed' }, 500);
     }
@@ -69,7 +68,6 @@ export function createCustomerVpsTlsRoutes(deps: { db: PlatformDB; platformSecre
       console.info(`[customer-vps-tls] audit ${JSON.stringify({ action: 'tls_pin_reset', machineId: machineId.data, reason: request.data.reason })}`);
       return c.json({ ok: true });
     } catch (error: unknown) {
-      if (error instanceof Error && error.name === 'BodyLimitError') return c.json({ error: 'Request too large' }, 413);
       logCustomerVpsError('/vps/:machineId/tls-pin', error);
       return c.json({ error: 'Request failed' }, 500);
     }
