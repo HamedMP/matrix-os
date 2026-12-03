@@ -1,14 +1,14 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
-import { loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
+import { loadGitHubConnectConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
 import { createApp } from '../../packages/platform/src/main.js';
 import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { cleanupProxyRoutingTest, JWT_SECRET, setupProxyRoutingTest, stubOrchestrator } from './proxy-routing-test-utils.js';
 
 const headers = { host: 'app.matrix-os.com' };
 
-describe.each(['google-workspace', 'linear', 'slack'])('Matrix %s launcher routing', family => {
+describe.each(['google-workspace', 'linear', 'slack', 'github'])('Matrix %s launcher routing', family => {
   const launch = `/api/integrations/${family}/oauth/authorize`;
   const callback = `/api/integrations/${family}/oauth/callback`;
   const target = `${launch}?state=${'a'.repeat(43)}`;
@@ -75,4 +75,18 @@ it('loads only a separately configured Slack Connect Apps OAuth client', () => {
   expect(() => loadSlackConnectConfig({ ...direct, SLACK_CONNECT_OAUTH_CLIENT_ID: messaging.SLACK_CLIENT_ID })).toThrow();
   expect(() => loadSlackConnectConfig({ ...direct, SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY: messaging.SLACK_TOKEN_ENCRYPTION_KEY })).toThrow();
   expect(() => loadSlackConnectConfig({ ...direct, SLACK_CONNECT_OAUTH_CALLBACK_URL: direct.SLACK_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
+});
+
+
+it('loads only a separately configured GitHub Connect Apps OAuth client', () => {
+  const mcp = { MCP_OAUTH_GITHUB_CLIENT_ID: 'Ov23existing', MCP_OAUTH_GITHUB_CLIENT_SECRET: 'mcp-secret',
+    MCP_CREDENTIAL_ENCRYPTION_KEY: 'm'.repeat(43) };
+  const direct = { ...mcp, GITHUB_CONNECT_OAUTH_CLIENT_ID: 'Ov23connect', GITHUB_CONNECT_OAUTH_CLIENT_SECRET: 'connect-secret',
+    GITHUB_CONNECT_CREDENTIAL_ENCRYPTION_KEY: 'c'.repeat(43),
+    GITHUB_CONNECT_OAUTH_CALLBACK_URL: 'https://app.matrix-os.com/api/integrations/github/oauth/callback' };
+  expect(loadGitHubConnectConfig(mcp)).toBeUndefined();
+  expect(loadGitHubConnectConfig(direct)).toMatchObject({ clientId: 'Ov23connect', clientSecret: 'connect-secret' });
+  expect(() => loadGitHubConnectConfig({ ...direct, GITHUB_CONNECT_OAUTH_CLIENT_ID: mcp.MCP_OAUTH_GITHUB_CLIENT_ID })).toThrow();
+  expect(() => loadGitHubConnectConfig({ ...direct, GITHUB_CONNECT_CREDENTIAL_ENCRYPTION_KEY: mcp.MCP_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
+  expect(() => loadGitHubConnectConfig({ ...direct, GITHUB_CONNECT_OAUTH_CALLBACK_URL: direct.GITHUB_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
 });

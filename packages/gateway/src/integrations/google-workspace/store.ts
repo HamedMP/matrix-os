@@ -99,7 +99,7 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
           WHERE service='linear' AND linear_rotation_pending AND linear_rotation_until IS NULL`.execute(tx);
         await sql`ALTER TABLE matrix_google_workspace_credentials
           DROP CONSTRAINT IF EXISTS matrix_workspace_oauth_service_check`.execute(tx);
-        // Google revokes a subject's entire project grant. Different owners must never share it.
+        // A provider can revoke a subject's entire app grant. Different owners must never share it.
         await sql`CREATE UNIQUE INDEX IF NOT EXISTS matrix_google_workspace_subject_grant
           ON matrix_google_workspace_credentials(service, subject)`.execute(tx);
       });
@@ -262,6 +262,12 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
       const result = service === "linear" ? await claimOutsideLinearExchange(db, owner, claimAndExpire)
         : isGoogleWorkspaceService(service) ? await db.transaction().execute(claimAndExpire) : await claim(db);
       return result?.rows.length === 1 ? claimRevision : null;
+    },
+    async saveRotatedRevocation(owner: string, service: WorkspaceOAuthService, id: string, revision: string, encrypted: string) {
+      const result = await sql`UPDATE matrix_google_workspace_credentials SET encrypted=${encrypted}
+        WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision}
+          AND revoking AND revoke_lease_until > clock_timestamp() RETURNING connection_id`.execute(db);
+      return result.rows.length === 1;
     },
     async remove(owner: string, service: WorkspaceOAuthService, id: string, revision: string) {
       return db.transaction().execute(async tx => {
