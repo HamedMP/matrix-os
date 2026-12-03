@@ -688,6 +688,21 @@ describe("streams", () => {
     expect(app.scripts).toHaveLength(scripts);
   });
 
+  it("ends the dial of a connection that was given up, and only that one", async () => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+    const app = launch();
+    app.connection.openSocket.mockImplementationOnce(() => new Promise(() => {}));
+    const refused = app.subscribe().catch((error: unknown) => error);
+    await settle();
+    jest.advanceTimersByTime(APP_OS_HOST_TIMEOUT_MS);
+    expect(await refused).toMatchObject({ code: "unavailable" });
+    await app.open();
+    const signals = () => app.connection.openSocket.mock.calls.map(([, , signal]) => signal.aborted);
+    expect(signals()).toEqual([true, false]);
+    app.broker.dispose();
+    expect(signals()).toEqual([true, true]);
+  });
+
   it("closes a socket that only connects after the document is gone", async () => {
     const app = launch();
     const late = new FakeSocket();
