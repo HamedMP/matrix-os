@@ -40,8 +40,8 @@ function useNotificationClient(gatewayUrl: string, authority: string, isMobile: 
   const connection = useRef<ReturnType<typeof startWebNotificationClient> | null>(null);
   const mountGeneration = useRef(0);
   const [cards, setCards] = useState<BrowserCard[]>([]);
-  const canOpen = useEffectEvent(async (target: NotificationView["target"], signal: AbortSignal) =>
-    target.type === "chat" || (!isMobile && Boolean(await notificationThreadTerminal(gatewayUrl, target.threadId, signal))));
+  const canOpen = useEffectEvent(async (verifiedGatewayUrl: string, target: NotificationView["target"], signal: AbortSignal) =>
+    target.type === "chat" || (!isMobile && Boolean(await notificationThreadTerminal(verifiedGatewayUrl, target.threadId, signal))));
 
   useEffect(() => {
     if (!canConnectBrowserNotifications()) return;

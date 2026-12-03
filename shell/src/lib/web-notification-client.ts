@@ -86,7 +86,7 @@ type ClientOptions = {
   showCard: (notification: NotificationView, askPermission: boolean) => void;
   removeCard: (id: string) => void;
   updateBadge: (count: number) => void;
-  canOpen: (target: NotificationView["target"], signal: AbortSignal) => Promise<boolean>;
+  canOpen: (gatewayUrl: string, target: NotificationView["target"], signal: AbortSignal) => Promise<boolean>;
 };
 
 export function startWebNotificationClient(options: ClientOptions) {
@@ -109,6 +109,7 @@ export function startWebNotificationClient(options: ClientOptions) {
   let permission = currentPermission();
   let appVersion = "";
   let scope: BrowserNotificationScope | null = null;
+  let scopedGatewayUrl = options.gatewayUrl;
   let bannerScope: string | null = null;
   let runtimeIdentity: { handle: string; runtimeSlot: string } | null = null;
   let reconciliation: AbortController | undefined;
@@ -183,7 +184,7 @@ export function startWebNotificationClient(options: ClientOptions) {
     if (requestSignal.aborted) return;
     const missing = new Set([...snapshot.keys(), ...banners.map(banner => banner.tag)]);
     if (!missing.size) return;
-    const closed = await findClosedWebNotificationIds(options.gatewayUrl, runtimeIdentity, missing, requestSignal);
+    const closed = await findClosedWebNotificationIds(scopedGatewayUrl, runtimeIdentity, missing, requestSignal);
     if (!closed || requestSignal.aborted) return;
 
     for (const id of closed) {
@@ -228,7 +229,7 @@ export function startWebNotificationClient(options: ClientOptions) {
     }
     display.deadline = window.setTimeout(() => ack("unavailable"), 4_500);
     try {
-      if (target.type === "thread" && !(await options.canOpen(target, signal))) {
+      if (target.type === "thread" && !(await options.canOpen(scopedGatewayUrl, target, signal))) {
         ack("unavailable");
         return;
       }
@@ -269,7 +270,7 @@ export function startWebNotificationClient(options: ClientOptions) {
 
   async function refreshPreferences(): Promise<void> {
     try {
-      const response = await fetch(options.gatewayUrl + "/api/notifications/preferences", {
+      const response = await fetch(scopedGatewayUrl + "/api/notifications/preferences", {
         signal: AbortSignal.any([signal, AbortSignal.timeout(OPEN_TIMEOUT_MS)]),
       });
       if (!response.ok) return;
@@ -292,13 +293,17 @@ export function startWebNotificationClient(options: ClientOptions) {
       const parsed = SystemInfoSchema.safeParse(await response.json());
       if (!parsed.success || !isCurrent()) return;
       const { handle, runtimeSlot } = parsed.data.runtime;
-      const hosted = new URL(options.gatewayUrl).pathname.startsWith("/vm/")
-        || location.hostname === "app.matrix-os.com" || location.hostname === "app.localhost";
+      const gateway = new URL(options.gatewayUrl);
+      const hosted = gateway.pathname.startsWith("/vm/")
+        || gateway.hostname === "app.matrix-os.com" || gateway.hostname === "app.localhost";
       if (hosted && !handle) return;
+      // An unqualified hosted upgrade may select a running sibling instead of primary.
+      if (hosted && handle) scopedGatewayUrl = gateway.origin + "/vm/" + handle + "/~runtime/" + runtimeSlot;
       appVersion = parsed.data.version;
       runtimeIdentity = handle ? { handle, runtimeSlot } : null;
       bannerScope = claimWebNotificationScope(JSON.stringify([options.authority, handle, runtimeSlot]), newBrowserId());
       scope = hosted ? { handle, runtimeSlot } : { handle: null, runtimeSlot: null };
+      void refreshPreferences();
     } catch (error) {
       if (!signal.aborted) console.warn("[notifications] could not verify the browser runtime:", (error as Error).name);
     }
@@ -342,7 +347,7 @@ export function startWebNotificationClient(options: ClientOptions) {
         return;
       }
       const url = await buildAuthenticatedWebSocketUrl("/ws/notifications", undefined, {
-        requireToken: true, gatewayUrl: options.gatewayUrl, signal,
+        requireToken: true, gatewayUrl: scopedGatewayUrl, signal,
       });
       if (!isCurrent()) return;
       const connection = new WebSocket(url);
@@ -428,7 +433,6 @@ export function startWebNotificationClient(options: ClientOptions) {
   window.addEventListener("keydown", onInput, { signal });
   const heartbeat = window.setInterval(schedulePresence, NOTIFICATION_HEARTBEAT_MS);
   const preferenceTimer = window.setInterval(() => { if (ready) void refreshPreferences(); }, PREFERENCES_REFRESH_MS);
-  void refreshPreferences();
   void connect();
 
   return {
