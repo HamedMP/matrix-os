@@ -682,13 +682,24 @@ const binary = [process.env.MATRIX_DESKTOP_HC_PATH, join(homedir(), ".local/bin/
 });
 
 (binary ? describe : describe.skip)("Desktop link guard in front of the real herdr-core", () => {
-  const core = mkdtempSync("/tmp/mxc-");
-  const env = { HOME: home, PATH: "/usr/bin:/bin", HC_SESSION: "mx", XDG_STATE_HOME: join(core, "s"), XDG_CONFIG_HOME: join(core, "c"), XDG_RUNTIME_DIR: join(core, "r") };
+  let core: string;
+  let env: NodeJS.ProcessEnv;
   beforeAll(() => {
-    mkdirSync(join(core, "r"), { mode: 0o700 });
+    core = mkdtempSync("/tmp/mxc-");
+    const runtimeDir = join(core, "r");
+    env = {
+      HOME: home,
+      PATH: "/usr/bin:/bin",
+      HC_SESSION: "mx",
+      XDG_STATE_HOME: join(core, "s"),
+      XDG_CONFIG_HOME: join(core, "c"),
+      XDG_RUNTIME_DIR: runtimeDir,
+    };
+    mkdirSync(runtimeDir, { mode: 0o700 });
     execFileSync(binary!, ["server", "start"], { env, timeout: 10_000 });
   });
   afterAll(() => {
+    if (!core) return;
     try { execFileSync(binary!, ["server", "stop"], { env, timeout: 5_000 }); }
     catch (error: unknown) { console.error("test core stop failed", error instanceof Error ? error.name : error); }
     rmSync(core, { recursive: true, force: true });
