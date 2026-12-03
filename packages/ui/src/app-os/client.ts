@@ -16,6 +16,9 @@ export interface AppGrantsClient {
   onGranted(listener: () => void): () => void;
 }
 
+/** The oldest listener goes when there are more. */
+const MAX_LISTENERS = 16;
+
 export function createAppGrantsClient(transport: AppGrantsTransport): AppGrantsClient {
   const listeners = new Set<() => void>();
   /** The gateway answers a refusal with HTTP 200, so the status alone proves nothing. */
@@ -32,6 +35,7 @@ export function createAppGrantsClient(transport: AppGrantsTransport): AppGrantsC
     },
     onGranted(listener) {
       listeners.add(listener);
+      if (listeners.size > MAX_LISTENERS) listeners.delete(listeners.values().next().value!);
       return () => { listeners.delete(listener); };
     },
     async revoke({ app, scope }) {
