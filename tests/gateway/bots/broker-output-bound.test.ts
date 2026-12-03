@@ -143,6 +143,7 @@ it.each(["allowed", "revoked", "oversized"] as const)(
         }
       },
     }, { highWaterMark: 0 });
+    const capture = vi.fn(async () => null);
     const result = await forwardBotInference({
       version: 1, action: "inference.chat_completions", responseMode: "stream",
       requestId: "018f0ce5-7b4a-7f95-a7c8-acae0dc5c5d1", runtimeHandle: summary.runtimeHandle,
@@ -152,6 +153,7 @@ it.each(["allowed", "revoked", "oversized"] as const)(
     }, summary, () => ({ allowed: true, accessSourceId: "matrix_included", allowedModelIds: [summary.route.modelId] }), {
       homePath: "/synthetic", lifetime: new AbortController().signal,
       consumeReadonlyInference: async () => true,
+      chatAnalytics: { capture, cancel: vi.fn(), completed: vi.fn() },
       revalidateBinding: async () => {
         if (providerFinished) {
           checkedAtCompletion = true;
@@ -177,5 +179,6 @@ it.each(["allowed", "revoked", "oversized"] as const)(
       if (scenario === "revoked") expect(checkedAtCompletion).toBe(true);
     }
     expect(checksDuringProviderBody).toBe(0);
+    expect(capture).not.toHaveBeenCalled();
   },
 );
