@@ -99,3 +99,10 @@ The other rows use a 10px gap (`WorkRailHeader.tsx:22`, `WebChatRailControls.tsx
 - [ ] **Step 1:** `bun run typecheck`, `bun run check:patterns`, `bun run test`, react-doctor on `desktop` and `shell`, `bun run build:shell:production`. Compare any failure with `main` on a fresh install.
 - [ ] **Step 2:** Capture light and dark on the Mac for Electron Desktop, and Web Desktop, Web Canvas and Web Mobile for the Chat changes.
 - [ ] **Step 3:** Open a draft PR with ENG-654, the spec link and the surface matrix. Live preview evidence and the Slack tech-channel post are needed before it is review-ready.
+
+### Task 7: Public docs
+
+**Files:** A separate PR in the private `FinnaAI/matrix-os-site` repository, under `content/docs/`. The constitution requires it for every feature.
+
+- [ ] **Step 1:** From a fresh worktree of that repository, find the page that covers the desktop and describe: icons snap to the grid, **Tidy up** (Electron: right-click the desktop; Web: right-click an icon), and Undo. Chat's alignment and slim rows need no docs.
+- [ ] **Step 2:** Run that repository's checks and open a draft PR that links ENG-654 and this PR. Its `main` deploys to production, so it merges only after this feature is released, and Hamed decides when.

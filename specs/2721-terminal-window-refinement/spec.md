@@ -193,6 +193,10 @@ all six sounds, and capture each affected surface live in light and dark.
 PR 1 stands alone. PRs 2-3 and 4-6 are two short native stacks. ENG-650's renderer tasks
 rebase onto PR 5, because both change the sidebar, the pane header and `TerminalWindowApp`.
 
+**Public docs:** each ticket ships with a separate `FinnaAI/matrix-os-site` PR under `content/docs/`:
+ENG-654 covers icon snapping and Tidy up; ENG-653 covers the sidebar, Cmd+K, Terminal settings,
+themes and sounds. They merge after the feature is released, because that site deploys from `main`.
+
 ## Approaches considered
 
 - **One large redesign PR:** one review, but too big and it blocks on every piece.
