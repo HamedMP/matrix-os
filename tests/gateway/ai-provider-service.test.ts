@@ -1,4 +1,5 @@
 import { createChatProviderCatalogService, validateChatProviderSelection } from "../../packages/gateway/src/chat/provider-catalog.js";
+import { managedPiChatInstances } from "../../packages/gateway/src/chat/managed-chat-catalog.js";
 import { resolveManagedPiSelection } from "../../packages/gateway/src/chat/managed-pi-route.js";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,6 +12,7 @@ import {
 } from "../../packages/gateway/src/ai-providers/service.js";
 import { initialProviderSettingsConfiguration } from "../../packages/gateway/src/ai-providers/provider-settings-persistence.js";
 import { projectProviderSettings } from "../../packages/gateway/src/ai-providers/provider-settings-projector.js";
+import { projectMatrixModelInventory } from "../../packages/gateway/src/ai-providers/provider-matrix-model-inventory.js";
 import type { MatrixFundedCredentialProvider } from "../../packages/gateway/src/funded-ai-credential-manager.js";
 import { createAgentLauncher } from "../../packages/gateway/src/agent-launcher.js";
 import type { GenericHarnessModelCatalogReader } from "../../packages/gateway/src/ai-providers/generic-harness-model-catalog.js";
@@ -235,6 +237,40 @@ describe("AiProviderService", () => {
         accessSourceId: "matrix_included", route: "matrix_relay", disclosureKey: "matrix-aws-bedrock",
       });
     } finally { service.close(); clock.mockRestore(); }
+  });
+
+  describe("managed model visibility", () => {
+    const bedrock = "bedrock/openai.gpt-oss-120b-1:0";
+    const cloudflare = "@cf/openai/gpt-oss-120b";
+    const sonnet = "claude-sonnet-5";
+    const discoverable = [bedrock, cloudflare, sonnet];
+
+    it.each([
+      { route: "Bedrock only", ready: [bedrock], bedrockReady: [bedrock], visible: [bedrock] },
+      { route: "mixed", ready: [bedrock, cloudflare], bedrockReady: [bedrock], visible: discoverable },
+      { route: "Cloudflare fallback", ready: [cloudflare], bedrockReady: [], visible: [cloudflare, sonnet] },
+    ])("shows the $route catalog in Chat and Settings", async ({ ready, bedrockReady, visible }) => {
+      const checkedAt = NOW.toISOString();
+      const staleAfter = new Date(NOW.getTime() + 30_000).toISOString();
+      const service = new AiProviderService({ homePath, fundedCredentialProvider: fundedProvider(), now: () => NOW,
+        fundedReadinessReader: { read: async () => ({
+          readiness: { state: "ready", checkedAt, staleAfter, action: "none", safeReason: null },
+          allowedModelIds: ready, discoverableModelIds: discoverable, effectiveBedrockModelIds: bedrockReady,
+        }) },
+      });
+      try {
+        const snapshot = await service.getSnapshot();
+        const picker = managedPiChatInstances(snapshot, NOW.getTime())[0]!;
+        const inventory = projectMatrixModelInventory(snapshot, {
+          enabled: true, globalRevision: 1, runtimeRevision: 1, allowedModelIds: discoverable,
+          monthlyBudgetMicrousd: 500_000, checkedAt, staleAfter,
+        });
+        expect(picker.models.map(model => model.id).sort()).toEqual([...visible].sort());
+        expect(inventory.map(model => model.id).sort()).toEqual([...visible].sort());
+        expect(snapshot.models.find(model => model.id === sonnet)?.eligibleAccessSourceIds)
+          .toEqual(expect.arrayContaining(["owner_anthropic_key", "owner_anthropic_profile"]));
+      } finally { service.close(); }
+    });
   });
 
   it("fresh managed admission rejects a policy revoked after a ready selection", async () => {

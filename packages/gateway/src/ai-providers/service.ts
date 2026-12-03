@@ -473,6 +473,16 @@ export class AiProviderService implements AiProviderSnapshotReader {
       new Set(observedMatrixIncludedModelIds.filter(modelId => effectiveBedrockModelIds.has(modelId))))
       .filter(model => !isFundedCloudflarePreviewModel(model.id)
         || isFundedCloudflarePreviewCohortModel(model.id) && observedMatrixIncludedModelIds.includes(model.id));
+    // Platform returns only ready Bedrock models for an active customer Bedrock catalog.
+    // The global allowlist still contains Cloudflare routes for other customers and fallback.
+    if (funded?.readiness.state === "ready" && funded.effectiveBedrockModelIds?.length
+      && funded.allowedModelIds.length > 0 && funded.allowedModelIds.every(id => effectiveBedrockModelIds.has(id))) {
+      for (const model of catalog) {
+        if (effectiveBedrockModelIds.has(model.id)) continue;
+        model.dataPolicies = model.dataPolicies.filter(policy => policy.route !== "matrix_relay");
+        model.eligibleAccessSourceIds = model.dataPolicies.map(policy => policy.accessSourceId);
+      }
+    }
     const observeFundedSource = (sourceId: string) => fundedSourceObservation(
       eligibleModelsForSource(sourceId, catalog).map(model => model.id), matrixReadiness, funded,
     );
