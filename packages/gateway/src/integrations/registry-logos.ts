@@ -12,7 +12,7 @@ export const INTEGRATION_LOGOS: Readonly<Record<string, string>> = {
   "figma": "https://pipedream.com/s.v0/app_OkrhRR/logo/96",
   "microsoft_outlook_calendar": "https://pipedream.com/s.v0/app_XbPhEP/logo/96",
   "quickbooks": "https://pipedream.com/s.v0/app_m02hWG/logo/96",
-  "xero_accounting_api": "https://pipedream.com/s.v0/app_1dBh9j/logo/96",
+  "xero_accounting_api": "https://www.xero.com/content/dam/xero/pilot-images/admin/icons/favicon/apple-touch-icon.png",
   "zendesk": "https://developer.zendesk.com/icons/icon-96x96.png",
   "intercom": "https://www.intercom.com/intercom-marketing-site/favicons/favicon-32x32.png",
   "loops": "https://pipedream.com/s.v0/app_WnhP8N/logo/96",

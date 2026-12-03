@@ -6,7 +6,7 @@ import { UUID } from "./catalog-fields.js";
 export class CatalogAccountBindingError extends Error {
   constructor() { super("The selected organization is not available to this connection"); this.name = "CatalogAccountBindingError"; }
 }
-const connectionsSchema = z.array(z.object({ tenantId: UUID.schema })).max(100);
+export const xeroConnectionsSchema = z.array(z.object({ tenantId: UUID.schema })).max(100);
 const companySchema = z.object({ CompanyInfo: z.object({ Id: z.string().regex(/^\d+$/).max(32) }) });
 
 /** Resolve organization selection with the exact connection before any accounting read. */
@@ -27,7 +27,7 @@ export async function executeCatalogBoundAction(opts: {
 
   if (opts.serviceId === "xero_accounting_api") {
     const data = await opts.pipedream.proxyGet({ ...identity, url: "https://api.xero.com/connections" });
-    const connections = connectionsSchema.safeParse(data);
+    const connections = xeroConnectionsSchema.safeParse(data);
     if (!connections.success) throw new CatalogAccountBindingError();
     if (opts.actionId === "list_organizations") return { data };
     if (!connections.data.some(connection => connection.tenantId === params.tenantId)) throw new CatalogAccountBindingError();
