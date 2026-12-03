@@ -3,6 +3,9 @@
 import React from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getRunningUserMachineByHandle, insertUserMachine } from "../../packages/platform/src/db.js";
+import { readExplicitVmWebSocketRoute } from "../../packages/platform/src/session-routing-identity.js";
+import { createTestPlatformDb, destroyTestPlatformDb } from "../platform/platform-db-test-helper.js";
 
 const clerk = vi.hoisted(() => ({
   useAuth: vi.fn(() => {
@@ -44,6 +47,7 @@ vi.mock("@/components/ApprovalDialog", () => ({ ApprovalDialog: () => null }));
 
 import * as NotificationContracts from "../../packages/contracts/src/notifications.js";
 import { ShellHome } from "@/components/ShellHome";
+import { startWebNotificationClient } from "@/lib/web-notification-client";
 
 describe("ShellHome self-host mode", () => {
   beforeEach(() => {
@@ -166,6 +170,83 @@ describe("notification client at the authenticated shell root", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     window.history.replaceState({}, "", "/");
+  });
+
+  it("keeps a primary notification socket pinned when an unqualified upgrade would reach a running sibling", async () => {
+    window.history.replaceState({}, "", "/vm/alice");
+    const { db } = await createTestPlatformDb({ freshSchema: true });
+    try {
+      const primaryId = "00000000-0000-4000-8000-000000002021";
+      const siblingId = "00000000-0000-4000-8000-000000002022";
+      await insertUserMachine(db, {
+        machineId: primaryId, clerkUserId: "user_1", handle: "alice", runtimeSlot: "primary",
+        provisioningClass: "customer", status: "running", hetznerServerId: 21, publicIPv4: "192.0.2.21",
+        imageVersion: "dev", serverType: "cpx22", provisionedAt: "2026-12-01T00:00:00.000Z",
+      });
+      await insertUserMachine(db, {
+        machineId: siblingId, clerkUserId: "user_1", handle: "alice", runtimeSlot: "review",
+        provisioningClass: "preview", status: "running", hetznerServerId: 22, publicIPv4: "192.0.2.22",
+        imageVersion: "dev", serverType: "cpx22", provisionedAt: "2026-12-01T00:00:00.000Z",
+      });
+      const resolveRunning = (path: string) => {
+        const route = readExplicitVmWebSocketRoute(path);
+        if (!route) throw new Error("Missing explicit VM route");
+        return getRunningUserMachineByHandle(db, route.handle, route.runtimeSlot);
+      };
+      const tokenRequests: string[] = [];
+      const gateway = vi.mocked(fetch).getMockImplementation()!;
+      vi.mocked(fetch).mockImplementation((input, init) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith("/api/system/info")) {
+          return Promise.resolve(Response.json({ runtime: { handle: "alice", runtimeSlot: "primary" }, version: "1.0.0" }));
+        }
+        if (path.endsWith("/api/auth/ws-token")) tokenRequests.push(path);
+        return gateway(input, init);
+      });
+      render(<ShellHome />);
+      await waitFor(() => expect(BrowserSocket.instances).toHaveLength(1));
+      const first = BrowserSocket.instances[0]!;
+      expect((await resolveRunning(first.url))?.machineId).toBe(primaryId);
+      await db.executor.updateTable("user_machines").set({ status: "stopped" }).where("machine_id", "=", primaryId).execute();
+      expect((await resolveRunning("/vm/alice/ws/notifications"))?.machineId).toBe(siblingId);
+
+      act(() => first.dispatchEvent(new CloseEvent("close", { code: 1006 })));
+      await waitFor(() => expect(BrowserSocket.instances).toHaveLength(2), { timeout: 2_500 });
+      const replacement = BrowserSocket.instances[1]!;
+      expect(await resolveRunning(replacement.url)).toBeUndefined();
+      expect([first, replacement].map(connection => new URL(connection.url).pathname)).toEqual([
+        "/vm/alice/~runtime/primary/ws/notifications", "/vm/alice/~runtime/primary/ws/notifications",
+      ]);
+      expect(tokenRequests).toEqual([
+        "/vm/alice/~runtime/primary/api/auth/ws-token", "/vm/alice/~runtime/primary/api/auth/ws-token",
+      ]);
+    } finally {
+      await destroyTestPlatformDb(db);
+    }
+  }, 20_000);
+
+  it.each([
+    ["http://127.0.0.1:4000", "/ws/notifications", null],
+    ["https://computer.example.test/workspace", "/workspace/ws/notifications", null],
+    ["https://app.matrix-os.com", "/vm/alice/~runtime/review/ws/notifications", "alice"],
+  ] as const)("preserves the appropriate notification scope and path for %s", async (gatewayUrl, socketPath, handle) => {
+    const client = startWebNotificationClient({
+      gatewayUrl, authority: "user_1", showCard: vi.fn(), removeCard: vi.fn(), updateBadge: vi.fn(),
+      canOpen: vi.fn().mockResolvedValue(true),
+    });
+    try {
+      await waitFor(() => expect(BrowserSocket.instances).toHaveLength(1));
+      const connected = new URL(BrowserSocket.instances[0]!.url);
+      expect(connected.pathname).toBe(socketPath);
+      expect(connected.host).toBe(new URL(gatewayUrl).host);
+      expect(client.scope()).toEqual({ handle, runtimeSlot: handle ? "review" : null });
+      expect(fetch).toHaveBeenCalledWith(
+        new URL(gatewayUrl).origin + socketPath.replace("/ws/notifications", "/api/auth/ws-token"),
+        expect.objectContaining({ credentials: "same-origin" }),
+      );
+    } finally {
+      client.stop();
+    }
   });
 
   it("recovers alert delivery after runtime verification returns a temporary error or invalid identity", async () => {
