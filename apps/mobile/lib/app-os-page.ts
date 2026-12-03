@@ -217,8 +217,9 @@ export function createAppOsPage(createHost: (present: () => Promise<void>) => Mo
   const streams = new Map<number, { send(frame: unknown): void; close(): void } | null>();
   /** Hosts that wait for the document to answer. A host that ends stops waiting itself. */
   let waiting: Array<() => void> = [];
-  async function present(): Promise<void> {
-    while (queue.checking()) await new Promise<void>((resolve) => { waiting.push(resolve); });
+  function present(): Promise<void> {
+    // Another check can have started by the time one is answered.
+    return queue.checking() ? new Promise<void>((resolve) => { waiting.push(resolve); }).then(present) : Promise.resolve();
   }
   let host: MobileAppOsHost | null = createHost(present);
   let active = true;
