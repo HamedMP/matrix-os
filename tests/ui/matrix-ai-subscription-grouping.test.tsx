@@ -3,7 +3,8 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, expect, it, vi } from "vitest";
-import { canonicalProviderModelRouteLabel } from "@matrix-os/contracts";
+import { canonicalProviderModelRouteLabel, type MatrixOpenAiConnection } from "@matrix-os/contracts";
+import { projectMatrixOpenAiProviderInstances } from "../../packages/gateway/src/bots/matrix-openai-provider-instance.js";
 import { deriveCanonicalProviderChoices } from "../../packages/ui/src/canonical-provider-choice.js";
 import { chatPickerEntryForSelection, deriveChatPickerEntries } from "../../packages/ui/src/chat-picker-entries.js";
 import { CompactChatProviderChoices } from "../../packages/ui/src/compact-chat-provider-choices.js";
@@ -31,6 +32,49 @@ function show(catalog = groupedCatalog(), selectedId = fundedId, lockedInstanceI
 }
 const personalRow = () => screen.getByRole("option", { name: "Owner GPT via Matrix AI · ChatGPT subscription" });
 const fundedRow = () => screen.getByRole("option", { name: "Funded Claude via Matrix AI" });
+const disconnectedOpenAi: MatrixOpenAiConnection = {
+  connectionId: "matrix_openai_api", providerId: "openai", executionKind: "direct_pi", billingKind: "api_key",
+  revision: 1, enabled: false, state: "disconnected", credentialGeneration: null, sourceCredentialGeneration: null,
+  models: [], actions: ["connect"], checkedAt: null, staleAfter: null, supports: { rootChat: true, recipeBots: true },
+};
+
+it("shows one Matrix AI agent in fresh Chat and offers Settings through the disconnected OpenAI Chat route", () => {
+  const catalog = projectMatrixOpenAiProviderInstances(groupedCatalog(), disconnectedOpenAi, true);
+  const setup = vi.fn();
+  render(<CompactChatProviderChoices catalog={catalog} choices={deriveCanonicalProviderChoices(catalog)}
+    selected={null} onSelect={vi.fn()} onSetupAction={setup} />);
+
+  const general = within(screen.getByRole("group", { name: "General agents" }));
+  expect(general.getAllByRole("button").map(button => button.getAttribute("aria-label"))).toEqual(["Matrix AI agent, Available"]);
+  expect(fundedRow()).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Agents & providers" }));
+  expect(setup).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ id: "matrix_pi_openai_api", driverKind: "matrix_pi" }),
+    expect.objectContaining({ id: "matrix_openai_settings", kind: "open_settings" }),
+  );
+});
+
+it("selects a connected OpenAI API model inside Matrix AI with its Chat route and API binding", () => {
+  const generation = "47ed04c6-d276-4ec2-a9f1-f7b2e071cb3c";
+  const catalog = projectMatrixOpenAiProviderInstances(groupedCatalog(), {
+    ...disconnectedOpenAi, enabled: true, state: "ready", credentialGeneration: generation, sourceCredentialGeneration: generation,
+    models: [{ id: "gpt-4.1", displayName: "GPT-4.1" }], actions: ["refresh", "disconnect"],
+  }, true);
+  const { select } = show(catalog);
+
+  const model = screen.getByRole("option", { name: "GPT-4.1 via Matrix AI · OpenAI API" });
+  expect(model).toBeEnabled();
+  fireEvent.click(model);
+  expect(select).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    instanceId: "matrix_pi_openai_api", driverKind: "matrix_pi", modelId: "gpt-4.1",
+    selectedOptions: [
+      { id: "connectionRevision", value: "1" },
+      { id: "credentialGeneration", value: generation },
+      { id: "api", value: "openai-responses" },
+    ],
+  }));
+  expect(screen.queryByRole("button", { name: /^OpenAI API agent/ })).toBeNull();
+});
 
 it("offers one Settings navigation beside reserved credit, unavailable API and independently usable GPT", () => {
   const catalog = groupedCatalog(), funded = catalog.instances.find(instance => instance.id === fundedId)!;
