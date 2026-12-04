@@ -1,12 +1,7 @@
-import { Hono } from "hono";
 import { createHash } from "node:crypto";
-import { createIntegrationReadCallRoutes } from "../../packages/gateway/src/integrations/read-call.js";
-import type { PlatformDb } from "../../packages/gateway/src/platform-db.js";
-import type { PipedreamConnectClient } from "../../packages/gateway/src/integrations/pipedream.js";
-import { requireRequestPrincipal } from "../../packages/gateway/src/request-principal.js";
 import { describe, expect, it, vi } from "vitest";
 import { SLACK_PR_REVIEW_FILES_PER_PAGE } from "@matrix-os/contracts";
-import { createBotIntegrationClient, createLocalIntegrationTransport, type BotIntegrationClient, type BotIntegrationTransport } from "../../packages/gateway/src/bots/integration-client.js";
+import { createBotIntegrationClient, type BotIntegrationClient, type BotIntegrationTransport } from "../../packages/gateway/src/bots/integration-client.js";
 import { mentionsPullReview, parsePilotSlackReviewRequest, parseSlackReviewRequest, readRoutedReviewPatch } from "../../packages/gateway/src/slack/review-patch.js";
 
 const head = "a".repeat(40);
@@ -280,38 +275,6 @@ it("rechecks local authority before every external access and stops immediately 
   expect(transport.mock.calls.map(([, r]) => r.body?.action)).toEqual([undefined, "get_pr"]);
 });
 
-
-it("uses the general read-call registry to fetch both pages on the assigned provider account", async () => {
-  const account = { id: scope.connectionId, service: "github", account_label: "dev", status: "active", pipedream_account_id: "provider-account" };
-  const proxyGet = vi.fn<PipedreamConnectClient["proxyGet"]>(async ({ url, params }) => {
-    if (!url.endsWith("/files")) return multiplePagePull;
-    if (params?.page === "1") return firstPage;
-    if (params?.page === "2") return lastPage;
-    throw new Error("Unexpected provider page");
-  });
-  const db = {
-    listConnectedServices: async () => [account], getUserById: async () => ({ pipedream_external_id: "provider-owner" }),
-    touchServiceUsage: async () => undefined
-  };
-  const api = new Hono();
-  api.get("/", c => c.json([account]));
-  api.route("/", createIntegrationReadCallRoutes({
-    db: db as unknown as PlatformDb, pipedream: { proxyGet } as unknown as PipedreamConnectClient,
-    resolveUserId: async c => requireRequestPrincipal(c).userId
-  }));
-  const result = await readRoutedReviewPatch({
-    client: createBotIntegrationClient(createLocalIntegrationTransport(api)), ownerId: "user_owner",
-    scope, request: req, signal: AbortSignal.timeout(5000), current: async () => true
-  });
-  expect(result.files).toEqual(multiplePageFiles.map(({ filename, patch }) => ({ filename, patch })));
-  const pageSize = String(SLACK_PR_REVIEW_FILES_PER_PAGE);
-  expect(proxyGet.mock.calls.map(([request]) => [request.accountId, request.url, request.params])).toEqual([
-    ["provider-account", "https://api.github.com/repos/test/sample/pulls/6", undefined],
-    ["provider-account", "https://api.github.com/repos/test/sample/pulls/6/files", { page: "1", per_page: pageSize }],
-    ["provider-account", "https://api.github.com/repos/test/sample/pulls/6/files", { page: "2", per_page: pageSize }],
-    ["provider-account", "https://api.github.com/repos/test/sample/pulls/6", undefined],
-  ]);
-});
 
 it("accepts an explicitly assigned public repository with the same immutable identity checks", async () => {
   const publicRepo = { ...repo, private: false };

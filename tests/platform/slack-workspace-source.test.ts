@@ -417,3 +417,28 @@ it("allows a signed retry after a transient provider failure without acknowledgi
   expect((await workspacePost("EvRetry")).status).toBe(200);
   expect(dispatchWorkspace).toHaveBeenCalledTimes(1);
 });
+
+it("delivers enrolled context while an unrelated workspace runtime is stopped", async () => {
+  const dispatchContext = vi.fn(), dispatchWorkspace = vi.fn();
+  const enrolled = { ownerId: "user_enrolled", runtimeId: "runtime_enrolled", ownerSlackId: "U789" };
+  const workspaceRuntimeCurrent = vi.fn<NonNullable<SlackAppRouteOptions["workspaceRuntimeCurrent"]>>().mockResolvedValue(true);
+  await repo.createChallenge({ hash: "b".repeat(64), appId: config.appId, teamId: "T123", slackUserId: enrolled.ownerSlackId });
+  await repo.completeLink({ hash: "b".repeat(64), actorId: enrolled.ownerId, organizationId });
+  await app.shutdownSlack();
+  app = makeApp({ now: () => clock, workspaceRuntimeCurrent, dispatchContext, dispatchWorkspace, contextGrant: {
+    ...enrolled, appId: config.appId, teamId: "T123", organizationId, scope: "channel", channelId: "C123",
+    botId: "bot_12345678", chatId: "chat_12345678", installationGeneration: 1, linkCreatedAt: clock.toISOString(),
+  } });
+  expect(await (await request(registeredSource, "workspace-subscription")).json()).toEqual({ available: true });
+  workspaceRuntimeCurrent.mockRejectedValueOnce(new Error("Workspace runtime stopped"));
+  fetchImpl.mockImplementation(async input => new URL(String(input)).pathname === "/api/conversations.info"
+    ? info(channel("C123", "release")) : members("U123", "U789"));
+  const deliver = () => workspacePost("EvOverlap", { channel: "C123", channel_type: "channel" });
+  expect((await deliver()).status).toBe(503);
+  expect(dispatchWorkspace).not.toHaveBeenCalled();
+  expect(dispatchContext).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ownerId: enrolled.ownerId,
+    chatId: "chat_12345678", event: expect.objectContaining({ eventId: "EvOverlap" }) }), expect.any(AbortSignal));
+  expect((await deliver()).status).toBe(200);
+  expect(dispatchContext).toHaveBeenCalledTimes(1);
+  expect(dispatchWorkspace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ownerId, eventId: "EvOverlap" }), expect.any(AbortSignal));
+});
