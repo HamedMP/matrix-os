@@ -85,6 +85,8 @@ export interface DetectorLoop {
   tick(): Promise<void>;
   /** Re-evaluates only the signal's user, from the last scan; never calls the platform. */
   onSignal(signal: GuardianSignal): void;
+  /** The user's snapshot from the last scan, if any. */
+  user(clerkUserId: string): GuardianUser | undefined;
   stop(): void;
 }
 
@@ -173,6 +175,7 @@ export function runDetectorLoop(options: DetectorLoopOptions): DetectorLoop {
       const snapshot = snapshots.get(signal.clerkUserId);
       if (snapshot) emit([snapshot]);
     },
+    user: clerkUserId => snapshots.get(clerkUserId),
     stop() {
       stopped = true;
       if (timer) clearInterval(timer);
