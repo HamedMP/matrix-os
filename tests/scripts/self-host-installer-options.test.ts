@@ -73,8 +73,10 @@ printf '%s|%s|%s|%s|%s|%s\\n' "$OPT_RUN_USER" "$OPT_HERDR" "$OPT_BROWSER" "$OPT_
     const explicit = run("parse_args --user root\nresolve_run_user");
     expect(explicit.status).not.toBe(0);
     expect(explicit.stderr).toContain("Matrix must not run as root");
-    const viaSudo = run("parse_args\nresolve_run_user", { SUDO_USER: "root" });
-    expect(viaSudo.status).not.toBe(0);
+    // Root running sudo on a fresh VPS falls back to the matrix account (ENG-712).
+    const viaSudo = run(`getent() { return 2; }\nparse_args\nresolve_run_user\nprintf '%s\\n' "$MATRIX_RUN_USER"`, { SUDO_USER: "root" });
+    expect(viaSudo.status, viaSudo.stderr).toBe(0);
+    expect(viaSudo.stdout.trim().split("\n").at(-1)).toBe("matrix");
   });
 
   it("defaults the run user to SUDO_USER and its home to ~/matrix", () => {
@@ -127,7 +129,7 @@ printf '%s|%s\\n' "$MATRIX_RUN_USER" "$MATRIX_HOME_DIR"`,
       { MATRIX_EXISTING_HOST_ENV: join(dir, "missing.env") },
     );
     expect(fallback.status, fallback.stderr).toBe(0);
-    expect(fallback.stdout.trim()).toBe("matrix|/home/matrix/home");
+    expect(fallback.stdout.trim().split("\n").at(-1)).toBe("matrix|/home/matrix/home");
   });
 
   it("keeps MATRIX_HOME inside the run user's home", () => {
