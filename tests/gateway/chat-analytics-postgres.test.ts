@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { sql } from "kysely";
+import { ChatRunContextSchema } from "../../packages/contracts/src/chat-agent-context.js";
 import { createAuthorityFixture } from "./google-data/fixture-db.js";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
 import { createGoogleModelHistoryStore } from "../../packages/gateway/src/google-data/runtime/model-history.js";
@@ -61,12 +62,20 @@ describe("owner PostgreSQL Chat analytics", () => {
     await sql`DELETE FROM google_model_history_births WHERE chat_id='chat_one'`.execute(repository.kysely);
     expect(await store.inspectAdmission(binding)).toBeNull();
   });
-  it.each(["current", "earlier"] as const)("denies classification when the %s run includes an unverified chat reference", async (when) => {
+  it.each([
+    ["current", "snapshot"], ["earlier", "snapshot"],
+    ["current", "selected Bot Chat"], ["earlier", "selected Bot Chat"],
+  ] as const)("denies classification when the %s run includes a %s reference", async (when, kind) => {
     const completed = await record();
     expect(await store.recordCompleted(completed)).toBe(true);
-    const context = { version: 1, requestHash: "1".repeat(64), chats: [
-      { chatId: "chat_imported", title: "Imported fixture", throughSeq: 1, text: "reference fixture", truncated: false },
-    ] };
+    const context = ChatRunContextSchema.parse({
+      version: 1, requestHash: "1".repeat(64),
+      ...(kind === "snapshot"
+        ? { chats: [{ chatId: "chat_imported", title: "Imported fixture", throughSeq: 1, text: "reference fixture", truncated: false }] }
+        : { chats: [], botChatSources: { botId: "bot_fixture01", sources: [
+          { chatId: "chat_imported", throughSeq: 1, digest: "2".repeat(64) },
+        ] } }),
+    });
     if (when === "current") {
       await sql`UPDATE chat_runs SET context_snapshot=${JSON.stringify(context)}::jsonb WHERE id=${binding.runId}`.execute(repository.kysely);
     } else {

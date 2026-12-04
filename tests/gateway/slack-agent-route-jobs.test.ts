@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { sql, type Kysely } from "kysely";
 import { createBotIntegrationClient, type BotIntegrationTransport } from "../../packages/gateway/src/bots/integration-client.js";
@@ -25,6 +26,192 @@ const patch = {
 };
 const close: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const fn of close.splice(0).reverse()) await fn(); });
+
+async function pilotReviewFixture(now = new Date(), contextualPolicy?: string) {
+  const { db, destroy } = await (process.env.MATRIX_TEST_POSTGRES_URL ? createRealBotStateDatabase() : createBotStateDatabase());
+  close.push(destroy);
+  const text = contextualPolicy ? "Could you check this again?" : "Could someone review <https://github.com/test/sample/pull/6|the change>?";
+  const chatId = "chat_pilot", botId = "bot_pilot12345678", channelId = "C555", grantId = "a".repeat(64);
+  const eventTs = (n: number) => `${Math.floor(now.getTime() / 1000)}.${String(n).padStart(6, "0")}`;
+  const attestation = { version: 1 as const, ownerMention: false, proof: "b".repeat(64), textDigest: createHash("sha256").update(text).digest("hex") };
+  const envelope = (n = 1) => ({ ownerId, runtimeId, chatId, botId, grantId, source: attestation,
+    event: { channelId, userId: senderId, appId, teamId, ts: eventTs(n), threadTs: eventTs(contextualPolicy ? 0 : n), eventId: "EvPilotReview" + n, text } });
+  const reviewer = "bot_reviewer12345678", reviewerChat = "chat_reviewer";
+  await insertChat(db, reviewerChat, ownerId);
+  const enabledAfter = new Date(now.getTime() - 30_000).toISOString();
+  await db.insertInto("bot_chat_bindings").values({ owner_id: ownerId, bot_id: reviewer, chat_id: reviewerChat,
+    kind: "direct", created_at: new Date(enabledAfter), removed_at: null }).execute();
+  const policy = { ...(contextualPolicy ? { reviewPolicy: contextualPolicy } : {}), ownerId, runtimeId, agentId: reviewer, chatId: reviewerChat, appId, teamId, channelId,
+    bindingCreatedAt: enabledAfter, pilotBotId: botId, pilotChatId: chatId, pilotGrantId: grantId,
+    enabled: true, enabledAfter, routeId: "sprule_" + "d".repeat(32), revision: 1,
+    github: { repositoryId: "328", fullName: "test/sample", grantId: "rgr_" + "c".repeat(32), revision: 1, connectionId: "github-developer:412" } };
+  const resolve = vi.fn(async ({ event }: ReturnType<typeof envelope>) => ({ ownerId, runtimeId, agentId: reviewer, chatId: reviewerChat, channelId, appId, teamId,
+    sourceId: grantId, senderId, routeId: policy.routeId, revision: policy.revision, kind: "review" as const, github: policy.github,
+    pilotReview: { rule: policy, access: { ownerId, runtimeId, chatId, botId, grantId,
+      source: { ...attestation, ts: event.ts, threadTs: event.threadTs, eventId: event.eventId, userId: senderId } } } }));
+  const routedEvent = (n: number): RoutedSlackEvent => ({
+    ownerId, runtimeId, appId, teamId, channelId: "C456", installationGeneration: 1, sourceId: "1".repeat(64),
+    eventId: "EvRegular" + n, userId: senderId, ts: eventTs(n), threadTs: eventTs(n), text: "Regular engineering update.",
+  });
+  const resolveRegular = async (event: RoutedSlackEvent) => ({
+    ownerId, runtimeId, appId, teamId, channelId: event.channelId, installationGeneration: event.installationGeneration,
+    sourceId: event.sourceId, senderId, chatId: reviewerChat, agentId: reviewer, routeId: "rgr_" + "a".repeat(32),
+    revision: 1, kind: "summary" as const,
+  });
+  const membership = vi.fn(async () => true), current = vi.fn(async () => true);
+  const inventory = vi.fn<ReturnType<typeof createBotIntegrationClient>["inventory"]>(async () => []);
+  const call = vi.fn<ReturnType<typeof createBotIntegrationClient>["call"]>(async () => ({ data: null }));
+  const decidePilotReview = vi.fn<NonNullable<import("../../packages/gateway/src/slack/agent-route-jobs.js").RoutedSlackDependencies["decidePilotReview"]>>();
+  const publishChatNotice = vi.fn<NonNullable<import("../../packages/gateway/src/slack/agent-route-jobs.js").RoutedSlackDependencies["publishChatNotice"]>>();
+  const rootText = "Initial request for #6: <https://github.com/test/sample/pull/6>";
+  const readPilotThread = vi.fn(async () => ({ available: true as const, untrusted: true as const, partial: false,
+    channel: { id: channelId, name: "tech" }, recipientUserId: senderId, messages: [
+      { user: senderId, ts: eventTs(0), text: rootText },
+      { user: senderId, ts: eventTs(1), thread_ts: eventTs(0), text },
+    ] }));
+  const worker = await createSlackMentionSummaries({ db, ownerId, runtimeId, now: () => now, authorize: async () => false, readThread: async () => null,
+    routed: { resolve: resolveRegular, resolvePilotReview: resolve, current, verifySource: membership, github: { inventory, call }, decidePilotReview, readPilotThread, publishChatNotice } });
+  close.push(worker.close);
+  return { db, envelope, routedEvent, reviewer, reviewerChat, resolve, membership, current, inventory, call, worker, decidePilotReview, readPilotThread, rootText, publishChatNotice };
+}
+
+it("deduplicates signed pilot review jobs and denies altered text before querying authority", async () => {
+  const { db, envelope: makeEnvelope, reviewer, reviewerChat, resolve, membership, inventory, call, worker } = await pilotReviewFixture();
+  const envelope = makeEnvelope();
+  const { event } = envelope;
+  const count = async () => (await sql`SELECT id FROM slack_mention_summary_jobs WHERE routed->>'kind'='review'`.execute(db)).rows.length;
+  expect(await worker.receivePilotReview({ ...envelope, event: { ...event, text: "Modified after signing" } })).toBe(false);
+  expect(resolve).not.toHaveBeenCalled();
+  expect(await worker.receivePilotReview(envelope)).toBe(true);
+  expect(await worker.receivePilotReview(envelope)).toBe(true);
+  expect(await count()).toBe(1);
+  expect(membership).not.toHaveBeenCalled();
+  expect(inventory).not.toHaveBeenCalled();
+  expect(call).not.toHaveBeenCalled();
+  expect((await sql`SELECT bot_id,chat_id,envelope FROM slack_mention_summary_jobs WHERE routed->>'kind'='review'`.execute(db)).rows)
+    .toEqual([{ bot_id: reviewer, chat_id: reviewerChat, envelope }]);
+}, 60_000);
+
+it("uses a confirmed policy and signed thread to resolve a linkless request once before reading the scoped PR", async () => {
+  const policy = "Check explicit requests from this thread and return review to my private Chat.";
+  const { db, worker, envelope, inventory, call, reviewerChat, decidePilotReview, readPilotThread, rootText } =
+    await pilotReviewFixture(new Date(), policy);
+  decidePilotReview.mockResolvedValue({ kind: "review", repository: "test/sample", pullNumber: 6, expectedHead: head });
+  inventory.mockResolvedValue([{ service: "github", connectionId: "github-developer:412", label: "dev" }]);
+  call.mockImplementation(async (_owner, request) => ({ data: request.action === "get_pr" ? metadata : [patch] }));
+  const submit = vi.fn(async () => ({ runId: "run_contextual_review" }));
+  worker.attach(submit);
+
+  expect(await worker.receivePilotReview(envelope())).toBe(true);
+  expect(await worker.receivePilotReview(envelope())).toBe(true);
+  expect(readPilotThread).not.toHaveBeenCalled();
+  await worker.drain();
+
+  expect(decidePilotReview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    policy, event: expect.objectContaining({ text: "Could you check this again?" }),
+    thread: expect.objectContaining({ messages: expect.arrayContaining([expect.objectContaining({ text: rootText })]) }),
+  }));
+  expect(readPilotThread).toHaveBeenCalledOnce();
+  expect(call).toHaveBeenCalledTimes(3);
+  expect(call.mock.calls.every(([, request]) => request.params.repo === "test/sample" && request.params.pullNumber === 6)).toBe(true);
+  expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chatId: reviewerChat }));
+  expect((await sql<{ decision: unknown }>`SELECT review_decision AS decision FROM slack_mention_summary_jobs`.execute(db)).rows[0]?.decision)
+    .toMatchObject({ kind: "review", repository: "test/sample", pullNumber: 6, expectedHead: head });
+}, 60_000);
+
+it.each([
+  { decision: { kind: "clarify" as const }, notice: "Which PR should I review?" },
+  { decision: { kind: "review" as const, repository: "other/private", pullNumber: 41 }, notice: "I don't have read access" },
+])("reports a policy decision without an authorized target in the original private Chat: $decision", async ({ decision, notice }) => {
+  const { db, worker, envelope, call, inventory, reviewerChat, decidePilotReview, publishChatNotice } =
+    await pilotReviewFixture(new Date(), "Review requests only.");
+  decidePilotReview.mockResolvedValue(decision);
+  const submit = vi.fn();
+  worker.attach(submit);
+  expect(await worker.receivePilotReview(envelope())).toBe(true);
+  await worker.drain();
+  expect(await worker.receivePilotReview(envelope())).toBe(true);
+  await worker.drain();
+  expect(decidePilotReview).toHaveBeenCalledOnce();
+  expect(inventory).not.toHaveBeenCalled();
+  expect(call).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+  const messages = await db.selectFrom("chat_messages").select(["chat_id", "search_text"]).execute();
+  expect(messages).toEqual([{ chat_id: reviewerChat, search_text: expect.stringContaining(notice) }]);
+  const { rows: [durable] } = await sql<{ cursor: string }>`SELECT cursor FROM chat_outbox WHERE chat_id=${reviewerChat} ORDER BY cursor DESC LIMIT 1`.execute(db);
+  expect(publishChatNotice).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    chatId: reviewerChat, eventType: "chat.updated", cursor: Number(durable!.cursor),
+  }));
+}, 60_000);
+
+it("does not read GitHub or publish after Slack access is revoked during the Agent decision", async () => {
+  const { db, worker, envelope, membership, inventory, call, decidePilotReview, publishChatNotice } = await pilotReviewFixture(new Date(), "Review thread requests.");
+  decidePilotReview.mockImplementation(async () => {
+    membership.mockResolvedValue(false);
+    return { kind: "review", repository: "test/sample", pullNumber: 6 };
+  });
+  const submit = vi.fn();
+  worker.attach(submit);
+  expect(await worker.receivePilotReview(envelope())).toBe(true);
+  await worker.drain();
+  expect(decidePilotReview).toHaveBeenCalledOnce();
+  expect(inventory).not.toHaveBeenCalled();
+  expect(call).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+  expect(await db.selectFrom("chat_messages").select("id").execute()).toEqual([]);
+  expect(publishChatNotice).not.toHaveBeenCalled();
+  expect((await sql`SELECT state FROM slack_mention_summary_jobs`.execute(db)).rows).toEqual([{ state: "failed" }]);
+}, 60_000);
+
+it("tells the owner when the scoped GitHub reader cannot deliver a complete patch and retains the failure", async () => {
+  const { db, worker, envelope, inventory, call, reviewerChat, decidePilotReview } = await pilotReviewFixture(new Date(), "Review thread requests.");
+  decidePilotReview.mockResolvedValue({ kind: "review", repository: "test/sample", pullNumber: 6 });
+  inventory.mockResolvedValue([{ service: "github", connectionId: "github-developer:412", label: "dev" }]);
+  call.mockImplementation(async () => { throw new Error("Provider detail must not reach Chat"); });
+  const submit = vi.fn();
+  worker.attach(submit);
+  expect(await worker.receivePilotReview(envelope())).toBe(true);
+  await worker.drain();
+  expect(call).toHaveBeenCalledOnce();
+  expect(submit).not.toHaveBeenCalled();
+  const messages = await db.selectFrom("chat_messages").select(["chat_id", "search_text"]).execute();
+  expect(messages).toEqual([{ chat_id: reviewerChat, search_text: expect.stringContaining("I couldn't complete this PR review.") }]);
+  expect(messages[0]?.search_text).not.toContain("Provider detail");
+  expect((await sql`SELECT state, routed_failure FROM slack_mention_summary_jobs`.execute(db)).rows)
+    .toEqual([{ state: "failed", routed_failure: "eligible_patch_unavailable" }]);
+}, 60_000);
+
+it("admits pilot reviews without a daily ceiling and retains the regular daily and shared pending limits", async () => {
+  const now = new Date("2026-11-30T00:10:00Z");
+  const { db, worker, envelope, routedEvent } = await pilotReviewFixture(now);
+  for (let n = 1; n <= 25; n++)
+    expect(await worker.receiveRoutedSlack(routedEvent(n))).toBe(true);
+  expect(await worker.receiveRoutedSlack(routedEvent(26))).toBe(false);
+  for (let n = 1; n <= 26; n++)
+    expect(await worker.receivePilotReview(envelope(n))).toBe(true);
+  expect(await worker.receivePilotReview(envelope(26))).toBe(true);
+
+  // Move one regular job across UTC midnight while leaving all pilot reviews on the current day.
+  await sql`UPDATE slack_mention_summary_jobs SET created_at='2026-11-29T23:59:59Z'::timestamptz
+    WHERE envelope->>'eventId'='EvRegular25'`.execute(db);
+  expect(await worker.receiveRoutedSlack(routedEvent(26))).toBe(true);
+  expect(await worker.receiveRoutedSlack(routedEvent(27))).toBe(false);
+
+  // Simulate yesterday's still-pending jobs and prove neither lane can exceed the shared cap.
+  await sql`UPDATE slack_mention_summary_jobs SET created_at='2026-11-29T23:59:59Z'::timestamptz`.execute(db);
+  await sql`INSERT INTO slack_mention_summary_jobs(id,event_key,owner_id,bot_id,chat_id,envelope,routed,request_id,state,next_at,created_at,expires_at)
+    SELECT 'yesterday-' || n, 'yesterday-' || n, owner_id, bot_id, chat_id, envelope, routed, 'yesterday-' || n,
+      'pending', next_at, created_at, expires_at FROM slack_mention_summary_jobs CROSS JOIN generate_series(1,48) AS n
+      WHERE envelope->>'eventId'='EvRegular25'`.execute(db);
+  expect((await sql<{ count: number }>`SELECT count(*)::int AS count FROM slack_mention_summary_jobs WHERE state='pending'`.execute(db)).rows[0]?.count)
+    .toBe(100);
+  expect(await worker.receivePilotReview(envelope(27))).toBe(false);
+  expect(await worker.receiveRoutedSlack(routedEvent(27))).toBe(false);
+  expect(await worker.receivePilotReview(envelope(26))).toBe(true);
+
+  await sql`UPDATE slack_mention_summary_jobs SET state='completed' WHERE id='yesterday-1'`.execute(db);
+  expect(await worker.receivePilotReview(envelope(27))).toBe(true);
+}, 60_000);
 
 it("checks the saved workspace scope before admission and rechecks channel access before private delivery", async () => {
   const { db, destroy } = await (process.env.MATRIX_TEST_POSTGRES_URL ? createRealBotStateDatabase() : createBotStateDatabase());

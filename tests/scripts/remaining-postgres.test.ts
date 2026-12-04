@@ -1,8 +1,9 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { remainingPostgresInventory, runRemainingPostgres } from "../../scripts/ci/remaining-postgres.mjs";
+import { REMAINING_POSTGRES_FILES, remainingPostgresInventory, runRemainingPostgres } from "../../scripts/ci/remaining-postgres.mjs";
 import { gmailPostgresFiles } from "../../scripts/ci/gmail-postgres.mjs";
 
 const roots: string[] = [];
@@ -207,6 +208,39 @@ describe("remaining real PostgreSQL qualification", () => {
     expect(batches.map((batch: { files: string[] }) => batch.files)).toEqual([[tools], [uncertainty]]);
   });
 
+  it("separates neighbouring expensive suites without dropping or duplicating assertions", () => {
+    const files = Array.from({ length: 8 }, (_, index) => `tests/gateway/batch-${index}.test.ts`);
+    const { root } = fixture({ [remaining]: "", ...Object.fromEntries(files.map(file => [file, "process.env.MATRIX_TEST_POSTGRES_URL;"])) });
+    const writeReport = executor(root);
+    const heavy = files.slice(-2);
+    const execute = vi.fn((command: string, args: string[], options: unknown) => {
+      if (!options || typeof options !== "object" || !("timeout" in options) || typeof options.timeout !== "number") {
+        throw new Error("PostgreSQL batches require a numeric deadline");
+      }
+      const elapsed = 10_000 + heavy.filter(file => args.includes(file)).length * 41_000;
+      const result = writeReport(command, args);
+      return elapsed > options.timeout ? { status: null } : result;
+    });
+    expect(runRemainingPostgres(root, env, execute, join(root, "output"), files)).toBe(0);
+    const runs = execute.mock.calls.map(([, args]) => args.filter(arg => arg.endsWith(".test.ts")));
+    expect(runs.map(batch => batch.length)).toEqual([4, 4]);
+    expect(runs.flat().sort()).toEqual(files);
+  });
+
+  it("identifies a child timeout even when Vitest has already written a passing report", () => {
+    const { root } = fixture();
+    const writeReport = executor(root);
+    const execute = (command: string, args: string[]) => {
+      writeReport(command, args);
+      return { status: null, error: Object.assign(new Error("child timeout"), { code: "ETIMEDOUT" }) };
+    };
+    const output = join(root, "output");
+    expect(runRemainingPostgres(root, env, execute, output, [remaining])).toBe(1);
+    const report = JSON.parse(readFileSync(join(output, "inventory.json"), "utf8"));
+    expect(report.batches[0].error).toMatch(/timed out/i);
+    expect(report.verifiedPassedAssertions).toBe(1);
+  });
+
   it("enforces one total deadline and records unexecuted batches as failed", () => {
     const files = Array.from({ length: 5 }, (_, index) => `tests/gateway/budget-${index}.test.ts`);
     const { root } = fixture({ [remaining]: "// no real database needed", ...Object.fromEntries(files.map(file => [file, "process.env.MATRIX_TEST_POSTGRES_URL;"])) });
@@ -235,4 +269,21 @@ describe("remaining real PostgreSQL qualification", () => {
 
 it("assigns the current checkout's real PostgreSQL suites to executable hosted lanes", () => {
   expect(() => remainingPostgresInventory(process.cwd())).not.toThrow();
+});
+
+it("collects Slack and owner HTTP real-server suites only when the PostgreSQL fixture is configured", () => {
+  const owned = ["tests/gateway/chat-owner-http-origin.test.ts", "tests/gateway/slack-rule-tools.test.ts"];
+  const unit = "tests/gateway/slack-bridge-auth.test.ts";
+  const root = process.cwd();
+  for (const file of owned) expect(REMAINING_POSTGRES_FILES).toContain(file);
+
+  const collect = (postgresUrl?: string) => {
+    const runnerEnv = { ...process.env, MATRIX_TEST_POSTGRES_URL: postgresUrl };
+    const output = execFileSync(process.execPath, [
+      "node_modules/vitest/vitest.mjs", "list", "--filesOnly", ...owned, unit, "--json",
+    ], { cwd: root, env: runnerEnv, encoding: "utf8", timeout: 10_000 });
+    return (JSON.parse(output) as Array<{ file: string }>).map(({ file }) => relative(root, file)).sort();
+  };
+  expect(collect()).toEqual([unit]);
+  expect(collect(env.MATRIX_TEST_POSTGRES_URL)).toEqual([...owned, unit].sort());
 });

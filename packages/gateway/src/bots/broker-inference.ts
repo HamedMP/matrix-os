@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from 'node:util';
-import { FundedAiPriorityReasonSchema, validateBotImageInferenceBody, INFERENCE_RESPONSE_BODY_MAX_BYTES } from "@matrix-os/contracts";
+import { FundedAiPriorityReasonSchema, validateBotImageInferenceBody, INFERENCE_RESPONSE_BODY_MAX_BYTES, SLACK_PR_REVIEW_MAX_INFERENCE_BYTES } from "@matrix-os/contracts";
+import { ROUTED_REVIEW_INSTRUCTION } from "@matrix-os/contracts/slack-bridge";
 /**
  * Model calls from bot workloads (spec 536, contracts/bot-broker-protocol.md).
  * The worker's loopback bridge sends each provider request as a broker frame;
@@ -87,7 +89,7 @@ export interface BotInferenceDependencies {
   /** Server-owned provenance/profile authority. Never populated from model input. */
   googleData?: GoogleDataInferenceAuthority;
   isolatedChat?: import("../chat/isolated-chat-envelope.js").IsolatedChatAuthority;
-  consumeReadonlyInference?(binding: PiRuntimeBinding): Promise<boolean>;
+  consumeReadonlyInference?(binding: PiRuntimeBinding, reviewBatchDigest?: string): Promise<boolean>;
   homePath: string;
   chatgptPlan?: import("./chatgpt-plan.js").ChatGptPlanAuthority;
   matrixOpenAi?: import("./matrix-openai-api.js").MatrixOpenAiAuthority;
@@ -187,7 +189,9 @@ export async function forwardBotInference(
     }
     return failure(request.requestId, "invalid_request");
   }
-  if (binding.readonlySummary && !validReadonlySummaryInference(request, binding, parsedBody)) return failure(request.requestId, "invalid_request");
+  const readonlyInference = binding.readonlySummary || binding.readonlyReviewDigest || binding.readonlyReviewBatched
+    ? validateReadonlyInference(request, binding, parsedBody) : undefined;
+  if (readonlyInference === null) return failure(request.requestId, "invalid_request");
   const imageInput = validateBotImageInferenceBody(request.body);
   if (!imageInput.valid || (imageInput.imageCount > 0 && !binding.route.input.includes("image"))) return failure(request.requestId, "invalid_request");
   const isolated = deps.isolatedChat?.targets(binding) === true;
@@ -398,10 +402,14 @@ export async function forwardBotInference(
         }
         if (selectedInputCurrent && !await selectedInputCurrent(signal)) return false;
         if (binding.readonlySummary) {
+          const batchDigest = readonlyInference?.reviewBatchDigest;
           // The retry reuses the debit, but must recheck live Slack authority through stillAuthorized.
-          const admitted = retryReadonlyCapacity
-            ? deps.revalidateBinding !== undefined
-            : await deps.consumeReadonlyInference?.(binding) === true;
+          let admitted = deps.revalidateBinding !== undefined;
+          if (!retryReadonlyCapacity) {
+            admitted = batchDigest
+              ? await deps.consumeReadonlyInference?.(binding, batchDigest) === true
+              : await deps.consumeReadonlyInference?.(binding) === true;
+          }
           if (!admitted || signal.aborted || !await stillAuthorized()) { analyticsAttempt?.cancel(); return false; }
         }
         retryReadonlyCapacity = false;
@@ -561,9 +569,28 @@ function validIsolatedInference(request: ScopeRuntimeBotInferenceRequest, bindin
 const ReadonlySummaryInferenceSchema = IsolatedInferenceSchema.extend({
  max_tokens:z.number().int().positive().max(2048).optional(),max_completion_tokens:z.number().int().positive().max(2048).optional(),
 });
-function validReadonlySummaryInference(request:ScopeRuntimeBotInferenceRequest,binding:PiRuntimeBinding,body:unknown){
- if(binding.group||isManagedPiBinding(binding)||binding.capabilities.length||binding.route.maxOutputTokens>2048||Buffer.byteLength(request.body)>131072)return false;
- const parsed=ReadonlySummaryInferenceSchema.safeParse(body);
- return parsed.success&&parsed.data.model===binding.route.modelId&&parsed.data.messages.filter(m=>m.role==="user").length===1&&parsed.data.messages.at(-1)?.role==="user"
-  &&(binding.route.api==="anthropic-messages"?request.action==="inference.messages"&&request.path==="/v1/messages?beta=true":binding.route.api==="openai-completions"&&request.action==="inference.chat_completions"&&request.path==="/v1/chat/completions");
+function validateReadonlyInference(
+  request: ScopeRuntimeBotInferenceRequest,
+  binding: PiRuntimeBinding,
+  body: unknown,
+): { reviewBatchDigest?: string } | null {
+  const bodyLimit = binding.readonlyReviewDigest ? SLACK_PR_REVIEW_MAX_INFERENCE_BYTES : 128 * 1024;
+  if (!binding.readonlySummary || binding.group || isManagedPiBinding(binding) || binding.capabilities.length
+    || binding.route.maxOutputTokens > 2048 || Buffer.byteLength(request.body) > bodyLimit
+    || binding.readonlyReviewBatched && !binding.readonlyReviewDigest) return null;
+  const parsed = ReadonlySummaryInferenceSchema.safeParse(body);
+  if (!parsed.success || parsed.data.model !== binding.route.modelId
+    || parsed.data.messages.filter(message => message.role === "user").length !== 1) return null;
+  const user = parsed.data.messages.at(-1);
+  if (user?.role !== "user") return null;
+  const validApi = binding.route.api === "anthropic-messages"
+    ? request.action === "inference.messages" && request.path === "/v1/messages?beta=true"
+    : binding.route.api === "openai-completions" && request.action === "inference.chat_completions" && request.path === "/v1/chat/completions";
+  if (!validApi) return null;
+  if (!binding.readonlyReviewDigest) return {};
+  // Both serializers preserve the fixed instruction and exact source as two text blocks.
+  if (!Array.isArray(user.content) || user.content.length !== 2 || user.content[0]?.text !== ROUTED_REVIEW_INSTRUCTION) return null;
+  const digest = createHash("sha256").update(user.content[1]!.text).digest("hex");
+  if (binding.readonlyReviewBatched) return { reviewBatchDigest: digest };
+  return digest === binding.readonlyReviewDigest ? {} : null;
 }

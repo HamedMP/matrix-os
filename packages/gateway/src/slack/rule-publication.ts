@@ -16,9 +16,10 @@ export async function slackRulePublicationCurrent(db: QueryExecutorProvider, own
     if (jobRoute) {
       const route = jobRoute.route;
       if (route.ownerId !== ownerId || route.chatId !== chatId || route.agentId !== jobRoute.bot_id) return false;
-      const active = await sql`SELECT 1 FROM slack_mention_summary_jobs WHERE request_id=${requestId}
+      const active = await sql`SELECT 1 FROM slack_mention_summary_jobs job WHERE request_id=${requestId}
         AND expires_at>now() AND state IN ('processing','accepted','completed')
-        AND (routed->>'kind'='summary' OR (routed->>'kind'='review' AND review_patch IS NOT NULL))`.execute(db);
+        AND (routed->>'kind'='summary' OR (routed->>'kind'='review'
+          AND (review_patch IS NOT NULL OR to_jsonb(job)->>'review_batch_plan' IS NOT NULL)))`.execute(db);
       return active.rows.length === 1 && await routedSlackPublicationCurrent(db,route);
     }
     const result = await sql<{

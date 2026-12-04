@@ -230,7 +230,10 @@ export async function runBotTurn(input: RunBotTurnInput): Promise<BotRunOutcome>
   });
   input.onAgent?.(agent);
 
-  const project = createEventProjector({ send: (event) => broker.event(event), capabilityForTool: capabilityForToolName, signal: input.signal });
+  const project = createEventProjector({
+    send: event => broker.event(event), capabilityForTool: capabilityForToolName, signal: input.signal,
+    bufferUntilMessageEnd: Boolean(reviewReference),
+  });
   const unsubscribe = agent.subscribe(async (event) => {
     if (event.type === "tool_execution_start") toolInFlight = true;
     if (event.type === "tool_execution_end") toolInFlight = false;

@@ -9,6 +9,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   WorktreeIdSchema,
   CanonicalChatApiCursorSchema,
+  CANONICAL_CHAT_DETAIL_TURN_LIMIT,
   CanonicalChatDetailResponseSchema,
   CanonicalChatIdSchema,
   CanonicalChatListResponseSchema,
@@ -367,6 +368,7 @@ export function createCanonicalChatService(
       await options.orchestrator?.reconcileActiveRuns(owner);
       const page = await repository.getDetailPage(owner, parsedChatId, {
         limit: input.limit,
+        turnLimit: CANONICAL_CHAT_DETAIL_TURN_LIMIT,
         ...(input.cursor === undefined ? {} : {
           beforeSeq: decodeMessageCursor(input.cursor, parsedChatId),
         }),

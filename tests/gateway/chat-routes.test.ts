@@ -15,6 +15,7 @@ import {
   type CanonicalUpdateChatTitleRequest,
 } from "@matrix-os/contracts";
 import { Hono } from "hono";
+import { sql } from "kysely";
 import { z } from "zod/v4";
 import { KyselyPGlite } from "kysely-pglite";
 import { describe, expect, it, vi } from "vitest";
@@ -698,6 +699,59 @@ describe("canonical Chat routes", () => {
       expect(CanonicalChatDetailResponseSchema.parse(await detailResponse.json()).record).toEqual(created);
 
       expect((await otherOwnerApp.request(`/api/chats/${created.chat.id}`)).status).toBe(404);
+    } finally {
+      await repository.kysely.destroy();
+    }
+  });
+
+  it("reopens long Chat history without losing turns across pages", async () => {
+    const pglite = await KyselyPGlite.create();
+    const repository = new ChatRepository(pglite.dialect);
+    const owner = { type: "personal" as const, ownerId: "owner_long_history" };
+    const chatId = "chat_long_history";
+    const now = "2026-08-25T12:00:00.000Z";
+    try {
+      await repository.bootstrap();
+      await repository.create(owner, { id: chatId, clientRequestId: "req_long_history", title: "Long history" });
+      const sequence = Array.from({ length: 106 }, (_, index) => index + 1);
+      const parts = sql`${JSON.stringify([{ type: "text", text: "History" }])}::jsonb`;
+      await repository.kysely.insertInto("chat_messages").values(sequence.map(seq => ({
+        id: `msg_history_${seq}`, chat_id: chatId, seq,
+        role: seq > 104 ? "assistant" as const : "user" as const,
+        purpose: seq > 104 ? "assistant" as const : "ai_request" as const,
+        state: "committed" as const,
+        turn_id: `cturn_history_${seq > 104 ? seq - 2 : seq}`, run_id: null,
+        parts, byte_count: 7, search_text: "History", created_at: now,
+      }))).execute();
+      await repository.kysely.insertInto("chat_turns").values(sequence.slice(0, 104).map(seq => ({
+        id: `cturn_history_${seq}`, chat_id: chatId, client_request_id: `req_history_${seq}`,
+        base_message_seq: seq - 1, input_message_id: `msg_history_${seq}`,
+        status: "completed" as const, created_at: now, updated_at: now,
+      }))).execute();
+      const service = createCanonicalChatService(repository);
+      const app = new Hono().route("/", createCanonicalChatRoutes({
+        service, getPrincipal: () => ({ userId: owner.ownerId, source: "jwt" }),
+      }));
+      const url = `/api/chats/${chatId}?limit=200&messageVersion=2`;
+      const latest = await app.request(url);
+      expect(latest.status).toBe(200);
+      const page = CanonicalChatDetailResponseSchema.parse(await latest.json());
+      expect(page.messages.map(entry => entry.seq)).toEqual(sequence.slice(4));
+      expect(page.turns).toHaveLength(100);
+      const latestTurns = new Set(page.turns.map(entry => entry.id));
+      expect(page.messages.every(entry => entry.turnId && latestTurns.has(entry.turnId))).toBe(true);
+      expect(page.nextCursor).toBeDefined();
+
+      const older = await app.request(`${url}&cursor=${page.nextCursor}`);
+      expect(older.status).toBe(200);
+      const prior = CanonicalChatDetailResponseSchema.parse(await older.json());
+      expect([...prior.messages, ...page.messages].map(entry => entry.seq)).toEqual(sequence);
+      expect(prior.turns).toHaveLength(4);
+      expect(prior.nextCursor).toBeUndefined();
+
+      const internal = await repository.getDetailPage(owner, chatId, { limit: 200 });
+      expect(internal?.messages).toHaveLength(106);
+      expect(internal?.turns).toHaveLength(104);
     } finally {
       await repository.kysely.destroy();
     }

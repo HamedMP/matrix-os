@@ -2,6 +2,7 @@ import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from '@ear
 import type { TranscriptContext } from '@earendil-works/pi-ai';
 import { MATRIX_PI_BEDROCK_CONTEXT_WINDOW, MATRIX_PI_BEDROCK_GPT_OSS_120B_ID,
   MATRIX_PI_DEFAULT_MAX_OUTPUT_TOKENS, type BotEvent, type BotRunCommand } from '@matrix-os/contracts';
+import { ROUTED_REVIEW_INSTRUCTION } from '@matrix-os/contracts/slack-bridge';
 import { expect, it } from 'vitest';
 import { runBotTurn } from '../../packages/bot-runtime/src/loop.js';
 import type { BotBrokerClient } from '../../packages/bot-runtime/src/broker-client.js';
@@ -165,6 +166,33 @@ it('stops before inference when person text cannot fit, without silently truncat
   expect(result).toMatchObject({ status: 'blocked', blockedReason: 'budget_exhausted' });
   expect(requests).toBe(0);
   expect(JSON.stringify(b.saves)).toContain(text);
+});
+
+it.each([64_000, 128_000])('keeps a complete review patch transient and only sends it when it fits (%s tokens)', async window => {
+  const provider = fauxProvider({ models: [{ id: 'faux-context', contextWindow: window, maxTokens: 1_024 }] });
+  const c = command(window), b = broker();
+  const reviewReference = `PATCH-START-${'p'.repeat(136 * 1024)}-PATCH-END`;
+  c.turn = { kind: 'prompt', text: ROUTED_REVIEW_INSTRUCTION };
+  c.capabilities = [];
+  c.limits = { maxToolActions: 1, maxInferenceCalls: 1 };
+  c.slackReviewReference = reviewReference;
+  const references: boolean[] = [];
+  provider.setResponses([context => {
+    references.push(context.messages.some(message => message.role === 'user' && Array.isArray(message.content)
+      && message.content.some(part => part.type === 'text' && part.text === reviewReference)));
+    return fauxAssistantMessage(fauxText('READY'));
+  }]);
+  const result = await runBotTurn({ command: c, broker: b.client,
+    route: { provider: provider.provider, model: provider.getModel() }, bridgeOrigin: 'http://127.0.0.1:41000' });
+  if (window === 64_000) {
+    expect(result).toMatchObject({ status: 'blocked', blockedReason: 'budget_exhausted' });
+    expect(references).toEqual([]);
+  } else {
+    expect(result).toMatchObject({ status: 'completed', toolActions: 0 });
+    expect(references).toEqual([true]);
+  }
+  expect(b.saves).toHaveLength(1);
+  expect(JSON.stringify(b.saves)).not.toContain('PATCH-START-');
 });
 
 it('keeps the active prompt image across a pressured tool boundary and accepted correction', async () => {

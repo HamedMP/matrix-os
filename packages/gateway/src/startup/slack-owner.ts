@@ -39,7 +39,14 @@ export function registerOwnerSlack(options:{
         if (stopping) throw new Error("SlackServiceUnavailable");
         return options.summaries!.receiveRoutedSlack(event, signal);
       } : undefined,
-      receiveContext: context ? async envelope => !stopping && await context.receive(envelope) : undefined,
+      receiveContext: context ? async (envelope, signal) => {
+        if (stopping || !await context.receive(envelope)) return false;
+        // The original pilot commits first. A retried delivery deduplicates both independently.
+        if (options.devTarget?.agentRoutes && envelope.source && !stopping) {
+          await options.summaries?.receivePilotReview?.(envelope, signal);
+        }
+        return true;
+      } : undefined,
       async receive(envelope){
         const service=envelope.event.kind==="direct_message"?options.personal:options.company;
         if(stopping || !service)throw new Error("SlackServiceUnavailable");
