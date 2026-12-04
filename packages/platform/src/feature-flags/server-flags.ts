@@ -32,6 +32,10 @@ export const PLATFORM_FEATURE_FLAGS = {
   googleDocsOAuth: 'google-docs-matrix-oauth',
   /** Stops legacy Docs routing for owners already eligible for Matrix consent. */
   googleDocsPipedreamRetired: 'google-docs-pipedream-retired',
+  /** Exposes Matrix-owned Sheets consent and dispatch where its provider client is installed. */
+  googleSheetsOAuth: 'google-sheets-matrix-oauth',
+  /** Stops legacy Sheets routing for owners already eligible for Matrix consent. */
+  googleSheetsPipedreamRetired: 'google-sheets-pipedream-retired',
   /** Gates Bedrock preferences and routing for the installed owner cohort. */
   fundedAiBedrockUpstream: 'funded-ai-bedrock-upstream',
   /** Gates new free signups/admission and the Free offer on the signup journey (ENG-520). */
