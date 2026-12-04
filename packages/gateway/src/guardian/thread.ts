@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Transaction } from "kysely";
 import { CanonicalChatMessageSchema } from "@matrix-os/contracts";
-import type { GuardianVpsMessage } from "@matrix-os/contracts/onboarding-guardian";
+import { guardianTipMessageId, type GuardianVpsMessage } from "@matrix-os/contracts/onboarding-guardian";
 import type { ChatDatabase } from "../chat/database.js";
 import type { ChatRepository } from "../chat/repository.js";
 import { jsonb, messageSearchText, type ChatOwner } from "../chat/records.js";
@@ -23,10 +23,6 @@ export type GuardianDeliveryResult = "delivered" | "duplicate" | "refused";
 
 type ThreadServices = Pick<ChatRepository, "withServerMessageAppend">;
 
-/** The platform message ID maps to one chat message ID, so a retried delivery is found, never appended twice. */
-export function guardianChatMessageId(guardianMessageId: string): string {
-  return `msg_guardian_${guardianMessageId.slice("gmsg_".length)}`;
-}
 
 async function activeThread(trx: Transaction<ChatDatabase>, ownerId: string, chatId: string | null) {
   if (!chatId) return undefined;
@@ -43,7 +39,7 @@ export async function appendGuardianTip(input: {
   now: Date;
 }): Promise<GuardianDeliveryResult> {
   const owner: ChatOwner = { type: "personal", ownerId: input.ownerId };
-  const messageId = guardianChatMessageId(input.message.id);
+  const messageId = guardianTipMessageId(input.message.id);
   return input.chats.withServerMessageAppend(async (executor, chats, publish) => {
     const trx = executor as Transaction<ChatDatabase>;
     const stateTrx = trx as unknown as Transaction<GuardianLocalStateDatabase>;

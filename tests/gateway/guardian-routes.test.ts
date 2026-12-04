@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { sql, type Kysely } from "kysely";
 import { DEFAULT_NOTIFICATION_PREFERENCES } from "@matrix-os/contracts";
+import { isGuardianTipMessageId } from "@matrix-os/contracts/onboarding-guardian";
 import { authMiddleware } from "../../packages/gateway/src/auth.js";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
 import type { ChatOutboxEvent } from "../../packages/gateway/src/chat/records.js";
@@ -182,6 +183,10 @@ describe("guardian gateway routes", () => {
       const [stored] = await messagesIn(chat!.id);
       expect(stored).toMatchObject({ role: "assistant", state: "committed", run_id: null });
       expect(stored!.parts).toEqual([{ type: "text", text: message.text }]);
+      // Clients show "Stop these tips" only on messages carrying this ID shape.
+      expect(isGuardianTipMessageId(stored!.id)).toBe(true);
+      expect(isGuardianTipMessageId("msg_guardian_reply")).toBe(false);
+      expect(isGuardianTipMessageId(`msg_${"a".repeat(32)}`)).toBe(false);
       const [notification] = await notifications();
       expect(notification).toMatchObject({ owner_id: OWNER, kind: "guardian_tip", chat_id: chat!.id, state: "open",
         dedupe_key: `guardian:${message.id}`, urgency: "normal" });
