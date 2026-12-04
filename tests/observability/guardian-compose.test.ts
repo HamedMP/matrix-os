@@ -78,4 +78,13 @@ describe("guardian ops compose wiring", () => {
     expect(docker).toMatch(/pnpm install --offline --frozen-lockfile[^\n]*\\\n[^\n]*\n\s*--filter '@matrix-os\/guardian\.\.\.'/);
     expect(docker).toMatch(/^USER guardian$/m);
   });
+
+  it("ships the env template with automatic send off and the Pub/Sub push account pinned", async () => {
+    // Fault: copying the template to production would start messaging users
+    // before the Hamed-gated checklist, or accept any Google-signed push token.
+    const env = await readFile("distro/observability/guardian.env.example", "utf8");
+    expect(env).toMatch(/^GUARDIAN_AUTOSEND_PRE_VPS=0$/m);
+    expect(env).toMatch(/^GUARDIAN_AUTOSEND_VPS=0$/m);
+    expect(env).toMatch(/^PUBSUB_SERVICE_ACCOUNT_EMAIL=\S+@\S+$/m);
+  });
 });

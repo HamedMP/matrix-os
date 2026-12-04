@@ -7,7 +7,7 @@ import type { GuardianCase, GuardianStore } from "./db.js";
 import type { FleetResult, FleetTracker } from "./fleet.js";
 import type { PlatformClient } from "./platform-client.js";
 import type { TriageItem } from "./queue.js";
-import { hasServerSignal, type GuardianSignal } from "./signals.js";
+import { hasTriageSignal, type GuardianSignal } from "./signals.js";
 import { formatCaseReport, formatFleetAlert, type CaseReport, type SlackPoster } from "./slack.js";
 
 // Case handling for one triage item: durable dedup, spend reservation,
@@ -126,9 +126,10 @@ interface SendOutcome {
   retry?: { retry_after: Date; give_up_at: Date };
 }
 
-async function send(deps: CaseDeps, row: GuardianCase, text: string, now: Date): Promise<SendOutcome> {
+async function send(deps: CaseDeps, row: GuardianCase, text: string, surface: Surface, now: Date): Promise<SendOutcome> {
   try {
-    const status = await deps.platform.sendMessage({ clerkUserId: row.clerk_user_id, incidentId: row.id, text });
+    // The platform answers `surface_mismatch` (final, not reserved) when it would deliver elsewhere.
+    const status = await deps.platform.sendMessage({ clerkUserId: row.clerk_user_id, incidentId: row.id, text, surface });
     if (!RETRYABLE.has(status)) return { status };
     return {
       status,
@@ -153,6 +154,8 @@ async function handleCase(item: TriageItem, deps: CaseDeps): Promise<void> {
   const now = deps.now?.() ?? new Date();
   const signals = item.signals.includes(item.signal) ? [...item.signals] : [...item.signals, item.signal];
   const { signal } = item;
+  // C1: no case, spend or post without a server-observed warning or error (stalls and VPS incidents count).
+  if (!hasTriageSignal(signals)) return;
   // R18: the durable dedup key decides first; an existing case (including one
   // from before a restart) gets no diagnosis, send or Slack post.
   const upserted = await deps.store.upsertCase({
@@ -200,13 +203,13 @@ async function handleCase(item: TriageItem, deps: CaseDeps): Promise<void> {
   const eligible = !unavailable
     && text !== null
     && result.confidence >= SEND_CONFIDENCE_THRESHOLD
-    && hasServerSignal(signals)
+    && hasTriageSignal(signals)
     && surface !== null
     && autosendOn(surface, deps.config);
   // The platform also enforces mute; skipping here keeps a muted user's daily slot untouched.
   const shouldSend = eligible && !user.muted;
   const outcome: SendOutcome = shouldSend
-    ? await send(deps, row, text, now)
+    ? await send(deps, row, text, surface, now)
     : { status: unavailable ? "diagnosis_unavailable" : eligible ? "muted" : "not_sent" };
   await attempt("case update", () => deps.cases.update(row.id, {
     diagnosis: result.diagnosis,
@@ -231,15 +234,15 @@ async function handleCase(item: TriageItem, deps: CaseDeps): Promise<void> {
   await attempt("memory save", () => deps.store.saveMemory(item.clerkUserId, result.memoryUpdate, result.sessionId, result.resumeCount));
 }
 
-/** Why a due retry must not be sent to this snapshot, or null when every send gate still holds. */
-function retryBlocked(row: GuardianCase, snapshot: GuardianToolUser, config: CaseDeps["config"]): string | null {
-  if (snapshot.muted) return "muted";
+/** The surface to retry on, or why a due retry must not be sent to this snapshot. */
+function retryGate(row: GuardianCase, snapshot: GuardianToolUser, config: CaseDeps["config"]): { surface: Surface } | { blocked: string } {
+  if (snapshot.muted) return { blocked: "muted" };
   const surface = surfaceOf(snapshot.journey.phase);
-  if (surface === null) return "phase_unknown";
+  if (surface === null) return { blocked: "phase_unknown" };
   // A case without a recorded surface takes the one its current phase implies.
-  if (row.surface !== null && surface !== row.surface) return "surface_changed";
-  if (!autosendOn(surface, config)) return "autosend_off";
-  return null;
+  if (row.surface !== null && surface !== row.surface) return { blocked: "surface_changed" };
+  if (!autosendOn(surface, config)) return { blocked: "autosend_off" };
+  return { surface };
 }
 
 /**
@@ -275,8 +278,9 @@ export async function retryUndeliveredMessages(
         }
         continue;
       }
-      const blocked = row.user_message === null || !snapshot ? "no_message" : retryBlocked(row, snapshot, deps.config);
-      if (blocked !== null || row.user_message === null) {
+      const gate = row.user_message === null || !snapshot ? { blocked: "no_message" } : retryGate(row, snapshot, deps.config);
+      if ("blocked" in gate || row.user_message === null) {
+        const blocked = "blocked" in gate ? gate.blocked : "no_message";
         console.warn("[guardian] message retry abandoned:", blocked);
         await deps.cases.update(row.id, { message_status: "retry_abandoned" });
         if (row.slack_ts) await postSlack(deps.slack, `Retry of the user message abandoned: ${blocked}`, row.slack_ts);
@@ -284,7 +288,7 @@ export async function retryUndeliveredMessages(
       }
       let status: string;
       try {
-        status = await deps.platform.sendMessage({ clerkUserId: row.clerk_user_id, incidentId: row.id, text: row.user_message });
+        status = await deps.platform.sendMessage({ clerkUserId: row.clerk_user_id, incidentId: row.id, text: row.user_message, surface: gate.surface });
       } catch (err: unknown) {
         console.error("[guardian] guardian message retry failed:", errorName(err));
         status = "platform_unavailable";
