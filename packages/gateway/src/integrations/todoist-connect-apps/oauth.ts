@@ -92,6 +92,19 @@ export function createTodoistConnectOAuth(options: {
     return account.data;
   }
 
+  async function revoke(credential: WorkspaceCredentials, caller?: AbortSignal) {
+    if (credential.clientId !== clientId) throw new GoogleWorkspaceOAuthError("consent_required");
+    const signal = requestSignal(caller);
+    const authorization = "Basic " + Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
+    const response = await withinIntegrationDeadline(() => fetcher(revokeUrl, {
+      method: "POST", redirect: "error", signal,
+      headers: { Authorization: authorization, "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token: credential.accessToken, token_type_hint: "access_token" }),
+    }), signal);
+    discardGoogleWorkspaceBody(response.body);
+    if (!response.ok) throw new GoogleWorkspaceOAuthError();
+  }
+
   return {
     authorize(state: string) {
       const url = new URL("/oauth/authorize", issuer);
@@ -111,28 +124,13 @@ export function createTodoistConnectOAuth(options: {
       }
       const signal = requestSignal(caller);
       const next = await exchangeToken({ grant_type: "refresh_token", refresh_token: previous.refreshToken }, signal, previous.scopes);
-      let subject: string;
-      try {
-        subject = (await readAccount(next.accessToken, signal)).id;
-      } catch (error: unknown) {
-        // The provider already consumed the stored token. Require reconnection if identity cannot be verified.
-        console.warn("[todoist-connect] Rotated token identity unavailable", error instanceof Error ? error.name : "UnknownError");
-        throw new GoogleWorkspaceOAuthError("invalid_grant");
-      }
-      if (subject !== previous.subject) throw new GoogleWorkspaceOAuthError("invalid_grant");
-      return { ...next, subject };
+      return { ...next, subject: previous.subject };
     },
-    async revoke(credential: WorkspaceCredentials, caller?: AbortSignal) {
-      if (credential.clientId !== clientId) throw new GoogleWorkspaceOAuthError("consent_required");
-      const signal = requestSignal(caller);
-      const authorization = "Basic " + Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
-      const response = await withinIntegrationDeadline(() => fetcher(revokeUrl, {
-        method: "POST", redirect: "error", signal,
-        headers: { Authorization: authorization, "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ token: credential.accessToken, token_type_hint: "access_token" }),
-      }), signal);
-      discardGoogleWorkspaceBody(response.body);
-      if (!response.ok) throw new GoogleWorkspaceOAuthError();
+    async validateRefreshed(credential: WorkspaceCredentials, caller?: AbortSignal) {
+      const account = await readAccount(credential.accessToken, requestSignal(caller));
+      if (account.id !== credential.subject) throw new GoogleWorkspaceOAuthError("invalid_grant");
     },
+    revoke,
+    discardRotated: revoke,
   };
 }

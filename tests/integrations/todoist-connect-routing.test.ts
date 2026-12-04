@@ -36,6 +36,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
   let subject = "1234567";
   let refreshBarrier: Promise<void> | undefined;
   let statusOnRevoke = 200;
+  let profileUnavailable = false;
   const operations: Array<{ method: string; url: string; body: unknown }> = [];
   const provider = vi.fn<typeof fetch>(async (target, init) => {
     const url = new URL(String(target));
@@ -71,7 +72,8 @@ async function fixture(pipedream?: PipedreamConnectClient) {
       return new Response(null, { status: statusOnRevoke });
     }
     expect(headers.get("authorization")).toBe(`Bearer ${accessToken}`);
-    if (url.pathname === "/api/v1/user") return Response.json({ id: subject, email: "owner@example.test", full_name: "Todoist Owner" });
+    if (url.pathname === "/api/v1/user") return profileUnavailable ? new Response(null, { status: 503 })
+      : Response.json({ id: subject, email: "owner@example.test", full_name: "Todoist Owner" });
     const method = init?.method ?? "GET";
     operations.push({ method, url: url.pathname + url.search, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     if (url.pathname.endsWith("/close")) return new Response(null, { status: 204 });
@@ -98,6 +100,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
     setActor: (id: string) => { actor = id; }, retire: () => { retired = true; },
     setScope: (value: string | undefined) => { scope = value; }, setSubject: (value: string) => { subject = value; },
     omitRefresh: () => { omitRefresh = true; }, holdRefresh: (barrier: Promise<void>) => { refreshBarrier = barrier; },
+    setProfileUnavailable: (value: boolean) => { profileUnavailable = value; },
     setRevokeStatus: (value: number) => { statusOnRevoke = value; },
     close: async () => { await configured.close(); await db.destroy(); } };
 }
@@ -224,5 +227,16 @@ it("enforces read-only grants and expires a grant that changes account on rotati
     expect((await f.request(`/${direct.id}/refresh`, "POST")).status).toBe(409);
     expect((await f.db.getConnectedService(direct.id))?.status).toBe("expired");
     expect(f.operations).toHaveLength(1);
+  } finally { await f.close(); }
+});
+
+it("revokes the latest Todoist grant when the refreshed profile is unavailable", async () => {
+  const f = await fixture();
+  try {
+    const direct = await connect(f);
+    f.setProfileUnavailable(true);
+    expect((await f.request(`/${direct.id}/refresh`, "POST")).ok).toBe(false);
+    expect((await f.request(`/${direct.id}`, "DELETE")).status).toBe(200);
+    expect(await f.db.listConnectedServices(f.owner)).toEqual([]);
   } finally { await f.close(); }
 });
