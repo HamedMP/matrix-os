@@ -84,13 +84,17 @@ certify_prerequisites() {
     echo "matrix host prerequisite missing: python3-cryptography" >&2
     return 1
   }
+  verify_postgres_client || return 1
   write_readiness_marker
 }
 
+# The marker alone is not enough: an older bundle installs Ubuntu's version 18
+# client on 26.04, so a mismatched client reinstalls the pinned version 16.
 prerequisites_ready() {
   [ -f "$marker" ] && [ ! -L "$marker" ] \
     && [ "$(tr -d '\r\n' <"$marker")" = "version=$HOST_PREREQUISITES_VERSION" ] \
-    && prerequisites_present
+    && prerequisites_present \
+    && postgres_client_matches
 }
 
 # A loaded predecessor updater executes this newly installed helper before it
@@ -201,13 +205,129 @@ prepare_claude_native_recovery_helper() {
   fi
 }
 
+host_os_version() {
+  # shellcheck disable=SC1091 -- the host-owned OS metadata is the distro source of truth.
+  (ID='' VERSION_ID=''; . "${root%/}/etc/os-release"; [ "$ID" != ubuntu ] || printf '%s\n' "$VERSION_ID")
+}
+
+# write_apt_file <destination>: stdin becomes the file in one rename, so apt
+# never reads a partial source, pin or key. The dot-prefixed temporary name
+# has no extension apt loads.
+write_apt_file() {
+  local destination="$1" incoming
+  [ ! -L "$destination" ] || return 1
+  incoming="$(mktemp "${destination%/*}/.matrix-postgresql.XXXXXX")" || return 1
+  if ! cat >"$incoming" || ! chmod 0644 "$incoming" || ! mv -Tf -- "$incoming" "$destination"; then
+    rm -f -- "$incoming"
+    return 1
+  fi
+}
+
+# Print the client package that matches the postgres:16 server. Ubuntu 26.04
+# only carries version 18, whose pg_restore fails against that server.
+select_postgres_client() {
+  if [ "$(host_os_version)" != 26.04 ]; then
+    echo postgresql-client
+    return 0
+  fi
+  local apt_dir="${root%/}/etc/apt"
+  install -d -o root -g root -m 0755 "$apt_dir" "$apt_dir/keyrings" "$apt_dir/sources.list.d" "$apt_dir/preferences.d" || return 1
+  write_apt_file "$apt_dir/keyrings/matrix-postgresql.asc" <"$matrix_dir/bin/matrix-postgresql-apt-key.asc" || return 1
+  write_apt_file "$apt_dir/sources.list.d/matrix-postgresql.sources" <<'EOF' || return 1
+Types: deb
+URIs: https://apt.postgresql.org/pub/repos/apt
+Suites: resolute-pgdg
+Components: main
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/matrix-postgresql.asc
+EOF
+  write_apt_file "$apt_dir/preferences.d/matrix-postgresql" <<'EOF' || return 1
+Package: *
+Pin: release o=apt.postgresql.org
+Pin-Priority: -1
+
+Package: postgresql-client-16
+Pin: release o=apt.postgresql.org
+Pin-Priority: 500
+EOF
+  echo postgresql-client-16
+}
+
+# Both backup and restore must use the version 16 client on 26.04.
+postgres_client_matches() {
+  [ "$(host_os_version)" = 26.04 ] || return 0
+  local program
+  for program in pg_dump pg_restore; do
+    case "$("$program" --version 2>/dev/null)" in
+      "$program (PostgreSQL) 16."*) ;;
+      *) return 1 ;;
+    esac
+  done
+}
+
+verify_postgres_client() {
+  postgres_client_matches || {
+    echo "matrix host prerequisite mismatch: Postgres 16 client required" >&2
+    return 1
+  }
+}
+
+# pg_wrapper runs the newest installed client, so a version 18 client left by an
+# older bundle would still win over version 16. dpkg removes the client packages
+# only: unlike apt-get it never removes dependents, such as an owner-installed
+# postgresql-18 server. If anything depends on them, nothing is removed and the
+# host stays uncertified until the owner resolves it.
+remove_newer_postgres_clients() {
+  [ "$(host_os_version)" = 26.04 ] || return 0
+  local status package newer=()
+  while read -r status package; do
+    [[ "$status" == ?i* ]] || continue
+    case "$package" in
+      postgresql-client|postgresql-client-1[7-9]|postgresql-client-[2-9][0-9]) newer+=("$package") ;;
+    esac
+  done < <(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'postgresql-client*' 2>/dev/null || true)
+  [ "${#newer[@]}" -eq 0 ] && return 0
+  if ! timeout --kill-after=30 120 dpkg --no-act --remove "${newer[@]}"; then
+    echo "matrix host prerequisite conflict: installed packages depend on ${newer[*]}; nothing was removed" >&2
+    return 1
+  fi
+  timeout --kill-after=30 600 dpkg --remove "${newer[@]}"
+}
+
+# Ubuntu 26.04 keeps its own restricted "bwrap" profile; Matrix uses a separate
+# copy there. Rerun it on ready hosts too, so it matches the installed package.
+refresh_sandbox_bwrap() {
+  dpkg --compare-versions "$(host_os_version)" ge 26.04 || return 0
+  "$matrix_dir/bin/matrix-configure-bwrap"
+}
+
+configure_bwrap_apparmor() {
+  if dpkg --compare-versions "$(host_os_version)" ge 26.04; then
+    refresh_sandbox_bwrap
+    return
+  fi
+  install -d -o root -g root -m 0755 /etc/apparmor.d
+  cat >/etc/apparmor.d/bwrap <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/bwrap>
+}
+EOF
+  apparmor_parser -r /etc/apparmor.d/bwrap
+}
+
 if [ "$mode" = --certify-only ]; then
+  refresh_sandbox_bwrap
   certify_prerequisites
   prepare_sites_nginx
   exit 0
 fi
 
 if prerequisites_ready; then
+  refresh_sandbox_bwrap
   prepare_claude_native_recovery_helper
   prepare_sites_nginx
   exit 0
@@ -231,23 +351,17 @@ fi
 timeout --kill-after=30 600 env DEBIAN_FRONTEND=noninteractive \
   apt-get install -y software-properties-common
 timeout --kill-after=30 120 add-apt-repository -y universe
+postgres_client="$(select_postgres_client)"
 apt_get_update
 timeout --kill-after=30 600 env DEBIAN_FRONTEND=noninteractive apt-get install -y \
   bubblewrap build-essential ca-certificates cmatrix curl docker.io elixir \
   erlang-base erlang-crypto erlang-inets erlang-public-key erlang-ssl erlang-tools \
-  file git postgresql-client procps python3-cryptography nginx openssl socat sudo unzip zsh
+  file git "$postgres_client" procps python3-cryptography nginx openssl socat sudo unzip zsh
 
-install -d -o root -g root -m 0755 /etc/apparmor.d
-cat >/etc/apparmor.d/bwrap <<'EOF'
-abi <abi/4.0>,
-include <tunables/global>
+remove_newer_postgres_clients
+verify_postgres_client
 
-profile bwrap /usr/bin/bwrap flags=(unconfined) {
-  userns,
-  include if exists <local/bwrap>
-}
-EOF
-apparmor_parser -r /etc/apparmor.d/bwrap
+configure_bwrap_apparmor
 
 if ! command -v aws >/dev/null 2>&1; then
   aws_tmp_dir="$(mktemp -d /tmp/matrix-aws-cli.XXXXXX)"

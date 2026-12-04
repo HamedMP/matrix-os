@@ -133,11 +133,23 @@ Legacy shared-container capacity math is no longer used for production planning.
 
 1. Hetzner Cloud Console > Servers > Add Server
 2. Location: Falkenstein (fsn1) or Helsinki (hel1) -- closest to your users
-3. Image: Ubuntu 24.04
+3. Image: Ubuntu 24.04 (default for customer VPSes too; `HETZNER_IMAGE=ubuntu-26.04` selects 26.04 for new customer VPSes, which is not yet approved for production)
 4. Type: CPX21 (start small, resize later)
 5. Networking: check "Private networks" (create one called `matrixos-internal`, e.g. `10.0.0.0/16`)
 6. SSH Keys: add your public key
 7. Name: `matrixos-cp-1` (control plane 1)
+
+### Ubuntu 26.04 sandboxing
+
+Ubuntu 26.04 confines `/usr/bin/bwrap` and removes capabilities from the programs inside it, so Claude's sandbox and nested sandboxes fail. Matrix leaves that profile loaded and runs `matrix-configure-bwrap`, which:
+
+- installs a `root:matrix` `0750` copy at `/usr/local/libexec/matrix-sandbox/bwrap` with its own `matrix-bwrap` AppArmor profile;
+- links `/usr/local/bin/bwrap` to it, because Claude and Codex find `bwrap` through `PATH`. Accounts outside the `matrix` group cannot execute the copy. An existing `/usr/local/bin/bwrap` is kept, and a warning is printed;
+- adds `/etc/apt/apt.conf.d/99matrix-bwrap`, which refreshes the copy after each apt package change, including unattended upgrades. Host prerequisites and every Gateway start also refresh it, which covers a direct `dpkg -i`.
+
+Programs that call `/usr/bin/bwrap` by absolute path stay restricted. Ubuntu 24.04 keeps its existing `bwrap` profile. Do not install host bundles older than this change on 26.04: they replace Ubuntu's profile.
+
+Older host bundles also install Ubuntu's PostgreSQL 18 client, which cannot restore backups into the PostgreSQL 16 server. Each release records the base images it supports (`supportedImages` in `release.json`; releases registered without it count as Ubuntu 24.04 only). The platform refuses to provision, recover, or build a golden snapshot on an image the resolved release does not list, before any server is created. On an already-prepared 26.04 host, host prerequisites reinstall the pinned PostgreSQL 16 client when `pg_dump` or `pg_restore` is not version 16, even if the readiness marker is present.
 
 ### Firewall
 
