@@ -51,8 +51,8 @@ export function createGoogleOidcVerifier(): OidcVerifier {
 
 export interface PubsubRouteOptions {
   audience: string;
-  /** When set, the token's verified email must equal this push service account. */
-  serviceAccountEmail?: string;
+  /** The token's verified email must equal this push service account. */
+  serviceAccountEmail: string;
   verifyIdToken?: OidcVerifier;
   onSignal: SignalSink;
   now?: () => Date;
@@ -144,6 +144,8 @@ function decodeEntry(data: string): unknown {
 
 export function createPubsubRoutes(options: PubsubRouteOptions): Hono {
   const app = new Hono();
+  // Fail closed: without a pinned account, any Google-signed token for the audience would pass.
+  if (!options.serviceAccountEmail) throw new Error("pubsub service account email is required");
   const verify = options.verifyIdToken ?? createGoogleOidcVerifier();
   const now = options.now ?? (() => new Date());
 
@@ -158,7 +160,7 @@ export function createPubsubRoutes(options: PubsubRouteOptions): Hono {
       return false;
     }
     if (claims.email_verified !== true) return false;
-    return !options.serviceAccountEmail || claims.email === options.serviceAccountEmail;
+    return claims.email === options.serviceAccountEmail;
   }
 
   app.post("/ingest/pubsub", bodyLimit({ maxSize: PUBSUB_BODY_LIMIT }), async (c) => {
