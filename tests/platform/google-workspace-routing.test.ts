@@ -1,14 +1,14 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
-import { loadBoxConnectConfig, loadDiscordConnectConfig, loadDropboxConnectConfig, loadGitHubConnectConfig, loadJiraConnectConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
+import { loadAsanaConnectConfig, loadBoxConnectConfig, loadDiscordConnectConfig, loadDropboxConnectConfig, loadGitHubConnectConfig, loadJiraConnectConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
 import { createApp } from '../../packages/platform/src/main.js';
 import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { cleanupProxyRoutingTest, JWT_SECRET, setupProxyRoutingTest, stubOrchestrator } from './proxy-routing-test-utils.js';
 
 const headers = { host: 'app.matrix-os.com' };
 
-describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox', 'box'])('Matrix %s launcher routing', family => {
+describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox', 'box', 'zendesk', 'asana'])('Matrix %s launcher routing', family => {
   const launch = `/api/integrations/${family}/oauth/authorize`;
   const callback = `/api/integrations/${family}/oauth/callback`;
   const target = `${launch}?state=${'a'.repeat(43)}`;
@@ -136,4 +136,16 @@ it('uses a dedicated Box REST OAuth client and exact callback', () => {
   expect(() => loadBoxConnectConfig({ ...box, MCP_OAUTH_BOX_CLIENT_ID: box.BOX_CONNECT_OAUTH_CLIENT_ID })).toThrow();
   expect(() => loadBoxConnectConfig({ ...box, MCP_OAUTH_BOX_CLIENT_SECRET: box.BOX_CONNECT_OAUTH_CLIENT_SECRET })).toThrow();
   expect(() => loadBoxConnectConfig({ ...box, DROPBOX_CONNECT_CREDENTIAL_ENCRYPTION_KEY: box.BOX_CONNECT_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
+});
+
+it('requires a separate Asana REST app and exact Matrix HTTPS callback', () => {
+  const mcp = { MCP_OAUTH_ASANA_CLIENT_ID: '333444', MCP_OAUTH_ASANA_CLIENT_SECRET: 'mcp-fixture-secret' };
+  const direct = { ...mcp, ASANA_CONNECT_OAUTH_CLIENT_ID: '111222', ASANA_CONNECT_OAUTH_CLIENT_SECRET: 'connect-fixture-secret',
+    ASANA_CONNECT_CREDENTIAL_ENCRYPTION_KEY: 'c'.repeat(43),
+    ASANA_CONNECT_OAUTH_CALLBACK_URL: 'https://app.matrix-os.com/api/integrations/asana/oauth/callback' };
+  expect(loadAsanaConnectConfig(mcp)).toBeUndefined();
+  expect(loadAsanaConnectConfig(direct)).toMatchObject({ clientId: '111222', clientSecret: 'connect-fixture-secret' });
+  expect(() => loadAsanaConnectConfig({ ...direct, ASANA_CONNECT_OAUTH_CLIENT_ID: mcp.MCP_OAUTH_ASANA_CLIENT_ID })).toThrow();
+  expect(() => loadAsanaConnectConfig({ ...direct, ASANA_CONNECT_CREDENTIAL_ENCRYPTION_KEY: direct.ASANA_CONNECT_OAUTH_CLIENT_SECRET })).toThrow();
+  expect(() => loadAsanaConnectConfig({ ...direct, ASANA_CONNECT_OAUTH_CALLBACK_URL: direct.ASANA_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
 });
