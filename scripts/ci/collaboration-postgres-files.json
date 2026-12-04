@@ -102,6 +102,7 @@
   "tests/platform/preview-pair-wiring-postgres.test.ts",
   "tests/platform/slack-app.test.ts",
   "tests/platform/slack-delivery-recovery.test.ts",
+  "tests/platform/slack-mention-summary.test.ts",
   "tests/platform/slack-repository.test.ts",
   "tests/ui/project-sharing-owner-generation-postgres.test.tsx"
 ]

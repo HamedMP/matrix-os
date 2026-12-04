@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { validateBotImageInferenceBody, INFERENCE_RESPONSE_BODY_MAX_BYTES } from "@matrix-os/contracts";
+import { FundedAiPriorityReasonSchema, validateBotImageInferenceBody, INFERENCE_RESPONSE_BODY_MAX_BYTES } from "@matrix-os/contracts";
 /**
  * Model calls from bot workloads (spec 536, contracts/bot-broker-protocol.md).
  * The worker's loopback bridge sends each provider request as a broker frame;
@@ -87,6 +87,7 @@ export interface BotInferenceDependencies {
   /** Server-owned provenance/profile authority. Never populated from model input. */
   googleData?: GoogleDataInferenceAuthority;
   isolatedChat?: import("../chat/isolated-chat-envelope.js").IsolatedChatAuthority;
+  consumeReadonlyInference?(binding: PiRuntimeBinding): Promise<boolean>;
   homePath: string;
   chatgptPlan?: import("./chatgpt-plan.js").ChatGptPlanAuthority;
   matrixOpenAi?: import("./matrix-openai-api.js").MatrixOpenAiAuthority;
@@ -184,6 +185,7 @@ export async function forwardBotInference(
     }
     return failure(request.requestId, "invalid_request");
   }
+  if (binding.readonlySummary && !validReadonlySummaryInference(request, binding, parsedBody)) return failure(request.requestId, "invalid_request");
   const imageInput = validateBotImageInferenceBody(request.body);
   if (!imageInput.valid || (imageInput.imageCount > 0 && !binding.route.input.includes("image"))) return failure(request.requestId, "invalid_request");
   const isolated = deps.isolatedChat?.targets(binding) === true;
@@ -351,6 +353,9 @@ export async function forwardBotInference(
     let googleOrigin = false;
     // Returns "denied" instead of sending when the run lost its authorization.
     let responseSignal = lifecycle;
+    // Only this broker invocation can reuse its durable claim. A worker replay
+    // still has to acquire a fresh claim and is refused by the summary job.
+    let retryReadonlyCapacity = false;
     const send = async (): Promise<Response | "denied"> => {
       if (managed) {
         const fresh = await waitForInferenceAuthority(() => managed.acquire(binding, lifecycle), lifecycle);
@@ -386,6 +391,14 @@ export async function forwardBotInference(
         }
         if (!await liveAfterPolicy() || !await stillAuthorized()) { analyticsAttempt?.cancel(); return false; }
       }
+        if (binding.readonlySummary) {
+          // The retry reuses the debit, but must recheck live Slack authority through stillAuthorized.
+          const admitted = retryReadonlyCapacity
+            ? deps.revalidateBinding !== undefined
+            : await deps.consumeReadonlyInference?.(binding) === true;
+          if (!admitted || signal.aborted || !await stillAuthorized()) { analyticsAttempt?.cancel(); return false; }
+        }
+        retryReadonlyCapacity = false;
         return true;
       });
       if (!permitted) return "denied";
@@ -414,10 +427,13 @@ export async function forwardBotInference(
         const attempt = await send();
         if (attempt === "denied") return { kind: "done", value: "denied" };
         // Only a relay capacity refusal is safe to repeat; upstream provider 429s are final.
-        if (attempt.status !== 429 || attempt.headers.get("x-matrix-funded-reason") === null) {
+        const capacityReason = attempt.headers.get("x-matrix-funded-reason");
+        if (attempt.status !== 429 || (binding.readonlySummary
+          ? !FundedAiPriorityReasonSchema.safeParse(capacityReason).success : capacityReason === null)) {
           return { kind: "done", value: attempt };
         }
         await discard(attempt);
+        retryReadonlyCapacity = binding.readonlySummary === true;
         return { kind: "busy" };
       })
       : await send();
@@ -529,4 +545,14 @@ function validIsolatedInference(request: ScopeRuntimeBotInferenceRequest, bindin
     console.warn("[bots] Isolated inference refused:", error instanceof Error ? error.name : "UnknownError");
     return false;
   }
+}
+
+const ReadonlySummaryInferenceSchema = IsolatedInferenceSchema.extend({
+ max_tokens:z.number().int().positive().max(2048).optional(),max_completion_tokens:z.number().int().positive().max(2048).optional(),
+});
+function validReadonlySummaryInference(request:ScopeRuntimeBotInferenceRequest,binding:PiRuntimeBinding,body:unknown){
+ if(binding.group||isManagedPiBinding(binding)||binding.capabilities.length||binding.route.maxOutputTokens>2048||Buffer.byteLength(request.body)>131072)return false;
+ const parsed=ReadonlySummaryInferenceSchema.safeParse(body);
+ return parsed.success&&parsed.data.model===binding.route.modelId&&parsed.data.messages.filter(m=>m.role==="user").length===1&&parsed.data.messages.at(-1)?.role==="user"
+  &&(binding.route.api==="anthropic-messages"?request.action==="inference.messages"&&request.path==="/v1/messages?beta=true":binding.route.api==="openai-completions"&&request.action==="inference.chat_completions"&&request.path==="/v1/chat/completions");
 }
