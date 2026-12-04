@@ -88,11 +88,20 @@ export function createBoxConnectOAuth(options: {
       expiresAt: now() + token.expires_in * 1000, scopes: [BOX_CONNECT_SCOPE] };
   }
 
-  function refreshable(credential: WorkspaceCredentials) {
+  function boxCredential(credential: WorkspaceCredentials) {
     if (!("refreshToken" in credential) || credential.clientId !== clientId || !credential.subject
-      || !boxId.safeParse(credential.subject).success || !("workspaceId" in credential) || credential.workspaceId === undefined
-      || !credential.scopes.includes(BOX_CONNECT_SCOPE)) throw new GoogleWorkspaceOAuthError("consent_required");
+      || !boxId.safeParse(credential.subject).success || !("workspaceId" in credential) || credential.workspaceId === undefined) {
+      throw new GoogleWorkspaceOAuthError("consent_required");
+    }
     return credential;
+  }
+
+  async function revoke(previous: WorkspaceCredentials, caller?: AbortSignal) {
+    const credential = boxCredential(previous);
+    // Box supports revoking the refresh token directly, including after access expiry.
+    const response = await postForm("/oauth2/revoke", { token: credential.refreshToken }, requestSignal(caller));
+    discardGoogleWorkspaceBody(response.body);
+    if (!response.ok) throw new GoogleWorkspaceOAuthError();
   }
 
   return {
@@ -111,23 +120,22 @@ export function createBoxConnectOAuth(options: {
         credentials: credentialsFor(token, account) };
     },
     async refresh(previous: WorkspaceCredentials, caller?: AbortSignal) {
-      const credential = refreshable(previous);
-      const signal = requestSignal(caller);
-      const token = await exchangeToken({ grant_type: "refresh_token", refresh_token: credential.refreshToken }, signal);
-      if (!scopedToken(token) || token.refresh_token === credential.refreshToken) throw new GoogleWorkspaceOAuthError("invalid_grant");
-      const account = await accountFor(token.access_token, signal);
+      const credential = boxCredential(previous);
+      if (!credential.scopes.includes(BOX_CONNECT_SCOPE)) throw new GoogleWorkspaceOAuthError("consent_required");
+      const token = await exchangeToken({ grant_type: "refresh_token", refresh_token: credential.refreshToken }, requestSignal(caller));
+      return { ...credential, accessToken: token.access_token, refreshToken: token.refresh_token,
+        expiresAt: now() + token.expires_in * 1000,
+        scopes: scopedToken(token) && token.refresh_token !== credential.refreshToken ? [BOX_CONNECT_SCOPE] : [] };
+    },
+    async validateRefreshed(previous: WorkspaceCredentials, caller?: AbortSignal) {
+      const credential = boxCredential(previous);
+      if (!credential.scopes.includes(BOX_CONNECT_SCOPE)) throw new GoogleWorkspaceOAuthError("invalid_grant");
+      const account = await accountFor(credential.accessToken, requestSignal(caller));
       if (account.id !== credential.subject || (account.enterprise?.id ?? null) !== credential.workspaceId) {
         throw new GoogleWorkspaceOAuthError("invalid_grant");
       }
-      return credentialsFor(token, account);
     },
-    async revoke(previous: WorkspaceCredentials, caller?: AbortSignal) {
-      const credential = refreshable(previous);
-      const signal = requestSignal(caller);
-      // Box's OAuth SDK supports revoking the refresh token directly, including after access expiry.
-      const response = await postForm("/oauth2/revoke", { token: credential.refreshToken }, signal);
-      discardGoogleWorkspaceBody(response.body);
-      if (!response.ok) throw new GoogleWorkspaceOAuthError();
-    },
+    revoke,
+    discardRotated: revoke,
   };
 }
