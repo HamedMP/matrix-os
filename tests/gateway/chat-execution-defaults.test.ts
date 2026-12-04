@@ -27,15 +27,19 @@ describe("chat default execution root", () => {
       ref, fingerprint: "a".repeat(64), primaryWorkspaceRoot: ref.kind === "worktree" ? "/safe/worktree" : "/safe/project", projectSlug: "demo",
       };
     });
+    const prompts: string[] = [];
     const base = catalog();
     const instances = base.instances.map((instance) => ({ ...instance, supports: { ...instance.supports, worktrees } }));
     const run = new CanonicalChatOrchestrator({
       repository,
       catalog: { getCatalog: async () => ({ ...base, instances }) },
-      adapters: new CanonicalChatProviderRegistry([adapter(async function* () { yield { type: "run.completed", outcome: "completed" }; })]),
+      adapters: new CanonicalChatProviderRegistry([adapter(async function* (input) {
+        prompts.push(input.prompt);
+        yield { type: "run.completed", outcome: "completed" };
+      })]),
       executionRoots: { resolve, revalidate: vi.fn(async (_owner, provenance) => ({ ...provenance, primaryWorkspaceRoot: "/safe", projectSlug: "demo" })) },
     });
-    return { run, resolve };
+    return { run, resolve, prompts };
   }
 
   async function turn(run: CanonicalChatOrchestrator, chatId: string, requestId: string) {
@@ -136,10 +140,11 @@ describe("chat default execution root", () => {
     const service = createCanonicalChatService(repository);
     const fresh = (await service.create(owner, { clientRequestId: "req_fresh", title: "BD-6", projectId: "proj_demo" })).chat;
     const other = (await service.create(owner, { clientRequestId: "req_fresh_none", title: "BD-7", projectId: "proj_demo" })).chat;
-    const prepared: string[] = [];
-    repository.setFirstTurnPreparer(async (chatOwner, chatId) => {
-      prepared.push(chatId);
-      await writeChatExecutionDefault(repository.kysely, chatOwner, chatId, { projectId: "proj_demo", worktreeId: WORKTREE });
+    const prepared: [string, boolean][] = [];
+    repository.setFirstTurnPreparer(async (chatOwner, chatId, { worktree }) => {
+      prepared.push([chatId, worktree]);
+      if (worktree) await writeChatExecutionDefault(repository.kysely, chatOwner, chatId, { projectId: "proj_demo", worktreeId: WORKTREE });
+      return null;
     });
     const optional = orchestrator();
     const none = orchestrator("none");
@@ -149,7 +154,7 @@ describe("chat default execution root", () => {
       await turn(optional.run, fresh.id, "req_fresh_two");
       await turn(none.run, other.id, "req_fresh_three");
       expect(none.resolve).toHaveBeenLastCalledWith(owner, { kind: "project", projectId: "proj_demo" });
-      expect(prepared).toEqual([fresh.id]);
+      expect(prepared).toEqual([[fresh.id, true], [other.id, false]]);
     } finally {
       await optional.run.close();
       await none.run.close();
@@ -163,6 +168,7 @@ describe("chat default execution root", () => {
     repository.setFirstTurnPreparer(async (chatOwner, chatId) => {
       if (broken) throw new Error("fatal: invalid reference: /home/owner/private");
       await writeChatExecutionDefault(repository.kysely, chatOwner, chatId, { projectId: "proj_demo", worktreeId: WORKTREE });
+      return null;
     });
     const { run, resolve } = orchestrator();
     try {
@@ -175,5 +181,33 @@ describe("chat default execution root", () => {
       await turn(run, chat.id, "req_flaky_one");
       expect(resolve).toHaveBeenLastCalledWith(owner, { kind: "worktree", projectId: "proj_demo", worktreeId: WORKTREE });
     } finally { await run.close(); }
+  });
+
+  // Fault detected: a message typed in a board task's chat reached the agent without the task, so it
+  // answered "There's no task in this chat yet".
+  it("puts the task's brief before the first message, for providers with and without worktrees", async () => {
+    const service = createCanonicalChatService(repository);
+    const withWorktrees = (await service.create(owner, { clientRequestId: "req_brief", title: "BD-9", projectId: "proj_demo" })).chat;
+    const without = (await service.create(owner, { clientRequestId: "req_brief_none", title: "BD-10", projectId: "proj_demo" })).chat;
+    repository.setFirstTurnPreparer(async (_chatOwner, chatId) => chatId === withWorktrees.id
+      ? "BD-9: Fix login\n\nUsers get logged out." : "BD-10: Tidy docs");
+    const optional = orchestrator();
+    const none = orchestrator("none");
+    try {
+      await turn(optional.run, withWorktrees.id, "req_brief_one");
+      await turn(optional.run, withWorktrees.id, "req_brief_two");
+      await turn(none.run, without.id, "req_brief_three");
+      expect(optional.prompts).toEqual(["BD-9: Fix login\n\nUsers get logged out.\ngo", "go"].map((text) => expect.stringContaining(text)));
+      // Later turns get the task from the chat's history; only the first message carries the brief.
+      expect(optional.prompts[1]).toMatch(/Current user request:\ngo$/);
+      expect(none.prompts).toEqual([expect.stringContaining("BD-10: Tidy docs\ngo")]);
+      const detail = await repository.getDetailPage(owner, withWorktrees.id, { limit: 10 });
+      expect(detail!.messages.find((message) => message.role === "user")!.parts).toEqual([
+        { type: "text", text: "BD-9: Fix login\n\nUsers get logged out." }, { type: "text", text: "go" },
+      ]);
+    } finally {
+      await optional.run.close();
+      await none.run.close();
+    }
   });
 });

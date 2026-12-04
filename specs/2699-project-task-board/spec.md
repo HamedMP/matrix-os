@@ -194,6 +194,12 @@ change signals. Clients refetch what changed.
 > message runs, unless a start already chose where the chat runs. Chats started
 > directly in Chat keep running in the project folder. If the worktree cannot be
 > made, the message is refused with a retryable error and sending it again retries.
+>
+> Amended 2026-12-04: when such a task's first message is typed in its chat
+> rather than sent by Start work, the gateway stores the task key, title and
+> description as a separate text part ahead of it, so the agent knows the task.
+> This also applies to Providers without worktrees. Descriptions longer than
+> 24,000 characters are shortened with a note.
 
 **Start work** (`POST …/start` with `{kind: "chat" | "terminal", harness?,
 template?, worktree: "new" | "existing" | "none", message?}`):

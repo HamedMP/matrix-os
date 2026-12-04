@@ -664,13 +664,43 @@ describe("project task start work, sessions and pull requests", () => {
       expect(fake.state.bound.get(task.chatId!)).toBe(after.worktreeId);
     });
 
+    // Fault detected: a message typed in a board task's chat reached the agent without the task's title or description.
+    it("returns the task's brief for its first message, also when the turn runs without a worktree", async () => {
+      const task = await withChat(await create("Fix login", { description: "Users get logged out." }));
+      expect(await work.prepareFirstTurn(OWNER, task.chatId!)).toBe("BD-1: Fix login\n\nUsers get logged out.");
+      const other = await withChat(await create("No worktree"));
+      expect(await work.prepareFirstTurn(OWNER, other.chatId!, undefined, { worktree: false })).toBe("BD-2: No worktree");
+      expect((await get(other)).worktreeId).toBeNull();
+      fake.state.git = false;
+      const plain = await withChat(await create("Plain folder"));
+      expect(await work.prepareFirstTurn(OWNER, plain.chatId!)).toBe("BD-3: Plain folder");
+    });
+
+    it("gives no brief to chats started directly, chats without a task or a task whose start already sent it", async () => {
+      const direct = await withChat(await create("Direct"));
+      await db.updateTable("project_tasks").set({ created_by: "system:chat" }).where("id", "=", direct.id).execute();
+      expect(await work.prepareFirstTurn(OWNER, direct.chatId!)).toBeNull();
+      expect(await work.prepareFirstTurn(OWNER, "chat_unknown")).toBeNull();
+      const started = await withChat(await create("Started"));
+      expect((await start(started, { kind: "chat", clientRequestId: "req_brief_start" })).status).toBe(201);
+      expect(await work.prepareFirstTurn(OWNER, started.chatId!)).toBeNull();
+    });
+
+    it("keeps a long brief within one chat message", async () => {
+      const task = await withChat(await create("Long", { description: "é".repeat(50_000) }));
+      const brief = (await work.prepareFirstTurn(OWNER, task.chatId!))!;
+      expect(brief.length).toBeLessThanOrEqual(24_000);
+      expect(brief.startsWith("BD-1: Long\n\néé")).toBe(true);
+      expect(brief.endsWith("[Description shortened. The task on the board has all of it.]")).toBe(true);
+    });
+
     // Fault detected: a start that chose the project folder while preparation waited for the fence was overruled.
     it("keeps a root chosen while it waited for the project's write admission", async () => {
       const task = await withChat(await create("Raced start"));
-      await work.prepareFirstTurn(OWNER, task.chatId!, async (_caller, _projectId, run) => {
+      expect(await work.prepareFirstTurn(OWNER, task.chatId!, async (_caller, _projectId, run) => {
         expect((await start(task, { kind: "chat", worktree: "none", clientRequestId: "req_raced" })).status).toBe(201);
         return run();
-      });
+      })).toBeNull();
       expect(fake.state.worktrees.size).toBe(0);
       expect(fake.state.bound.size).toBe(0);
     });

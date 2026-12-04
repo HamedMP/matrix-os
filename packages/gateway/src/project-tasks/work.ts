@@ -26,7 +26,7 @@ type StartTaskBody = z.output<typeof StartTaskBodySchema>;
 export type WriteAdmission = <T>(run: () => Promise<T>) => Promise<T>;
 /** The same for callers without a route: the caller and project are named. */
 type ProjectWriteAdmission = <T>(caller: TaskCaller, projectId: string, run: () => Promise<T>) => Promise<T>;
-/** Tasks that came from a chat, not from the board: their chats keep running in the project folder. */
+/** Tasks that came from a chat, not from the board: their chats keep running in the project folder and need no brief. */
 const NO_WORKTREE_CREATORS: ReadonlySet<string> = new Set(["system:chat", "system:backfill"]);
 const BRANCH_MAX = 60;
 const ATTACHABLE_MAX = 200;
@@ -42,6 +42,17 @@ export function taskBranchName(key: string, title: string): string {
 /** The first message: key, title and description, then the caller's own text. */
 export function firstMessageText(task: Pick<ProjectTask, "key" | "title" | "description">, message?: string): string {
   return [`${task.key}: ${task.title}`, task.description.trim(), message?.trim() ?? ""].filter(Boolean).join("\n\n");
+}
+
+/** A chat text part holds 32,000 characters and 96 KiB; 24,000 characters stay under both. */
+const BRIEF_MAX = 24_000;
+const BRIEF_SHORTENED = "\n\n[Description shortened. The task on the board has all of it.]";
+
+/** The task's key, title and description, sent ahead of the first message typed in its chat. */
+export function taskBrief(task: Pick<ProjectTask, "key" | "title" | "description">): string {
+  const brief = firstMessageText(task);
+  if (brief.length <= BRIEF_MAX) return brief;
+  return `${brief.slice(0, BRIEF_MAX - BRIEF_SHORTENED.length).replace(/[\uD800-\uDBFF]$/, "")}${BRIEF_SHORTENED}`;
 }
 
 function digest(...parts: string[]): string {
@@ -172,28 +183,42 @@ export class ProjectTaskWork {
    * worktree and branch, and its chat runs there. Chats started directly stay in the project folder, as does
    * a task whose start already chose a root. A failure is thrown and the message is refused: running it in the
    * project folder would use up the only attempt and leave the task without a branch. Sending again retries.
+   *
+   * Returns the task's brief for the agent, or null when the chat needs none: a start already sent it, or the
+   * chat is not a board task. `worktree: false` (a Provider without worktrees, or a turn naming its root)
+   * only returns the brief.
    */
-  async prepareFirstTurn(ownerScope: OwnerScope, chatId: string, admitWrite: ProjectWriteAdmission = (_caller, _projectId, run) => run()): Promise<void> {
+  async prepareFirstTurn(
+    ownerScope: OwnerScope, chatId: string,
+    admitWrite: ProjectWriteAdmission = (_caller, _projectId, run) => run(),
+    { worktree: prepareWorktree = true }: { worktree?: boolean } = {},
+  ): Promise<string | null> {
     const { tasks, sessions, ports } = this.options;
     const found = await tasks.forChat(ownerScope, chatId);
-    if (!found || NO_WORKTREE_CREATORS.has(found.row.created_by) || await sessions.rootDecided(found.scope, found.row.id)) return;
+    if (!found || NO_WORKTREE_CREATORS.has(found.row.created_by) || await sessions.rootDecided(found.scope, found.row.id)) return null;
     const caller: TaskCaller = { ownerScope, actor: AUTOMATION_ACTOR };
-    await admitWrite(caller, found.scope.projectId, async () => {
-      // A start may have chosen the root while this waited for admission.
-      if (await sessions.rootDecided(found.scope, found.row.id)) return;
-      const context = await tasks.open(caller, found.slug);
-      let row = await tasks.requireRow(context, found.row.id);
-      const root = await this.port(() => ports.projectRoot.resolve(context.project, ownerScope));
-      if (!root?.git) return;
-      let worktree = row.worktree_id
-        ? await this.port(() => ports.worktrees.get({ projectSlug: found.slug, ownerScope, worktreeId: row.worktree_id! }))
-        : null;
-      if (worktree && !row.branch) row = await this.recordBranch(context, row, worktree);
-      if (!worktree) ({ row, worktree } = await this.createWorktree(context, caller, row, await tasks.task(context, row), root.path));
-      const bound = worktree;
-      await this.port(() => ports.chats.bindWorktree(ownerScope, chatId, { projectId: context.project.id, worktreeId: bound.id }));
-      await this.changed(context, row.id);
-    });
+    if (prepareWorktree) {
+      const decided = await admitWrite(caller, found.scope.projectId, async () => {
+        // A start may have chosen the root, and sent the brief, while this waited for admission.
+        if (await sessions.rootDecided(found.scope, found.row.id)) return true;
+        const context = await tasks.open(caller, found.slug);
+        let row = await tasks.requireRow(context, found.row.id);
+        const root = await this.port(() => ports.projectRoot.resolve(context.project, ownerScope));
+        if (!root?.git) return false;
+        let worktree = row.worktree_id
+          ? await this.port(() => ports.worktrees.get({ projectSlug: found.slug, ownerScope, worktreeId: row.worktree_id! }))
+          : null;
+        if (worktree && !row.branch) row = await this.recordBranch(context, row, worktree);
+        if (!worktree) ({ row, worktree } = await this.createWorktree(context, caller, row, await tasks.task(context, row), root.path));
+        const bound = worktree;
+        await this.port(() => ports.chats.bindWorktree(ownerScope, chatId, { projectId: context.project.id, worktreeId: bound.id }));
+        await this.changed(context, row.id);
+        return false;
+      });
+      if (decided) return null;
+    }
+    const context = await tasks.open(caller, found.slug);
+    return taskBrief(await tasks.task(context, await tasks.requireRow(context, found.row.id)));
   }
 
   /** Attach a terminal tab of the project; a task's chat is the task itself, so chats are never attached. */
