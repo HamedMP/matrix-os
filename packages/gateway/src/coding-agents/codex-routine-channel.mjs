@@ -4,7 +4,9 @@ import { routineUnknownResult, RoutineArgvSchema, ManagedHostFrameSchema, Manage
 const ref = z.string().min(1).max(512), rpcId = z.union([z.string().min(1).max(128), z.number().int().safe()]);
 const callSchema = z.object({ id: rpcId, method: z.literal("item/tool/call"), params: z.object({
   threadId: ref, turnId: ref, callId: ref, tool: z.literal("matrix_routines"), namespace: z.null().optional(), arguments: RoutineArgvSchema,
-}).strict() }).passthrough();
+  // This optional capability hint does not change the call identity or the content-items reply.
+  supportedResultFormat: z.literal("structuredContent").nullish(),
+}).strict().transform(({ supportedResultFormat: _supportedResultFormat, ...params }) => params) }).passthrough();
 // Standalone native resource. Match the read transport and native mutation limits in routine-cli-ipc.ts.
 const READ_TRANSPORT_TIMEOUT_MS = 50_000;
 const NATIVE_MUTATION_TIMEOUT_MS = 1_830_000;
