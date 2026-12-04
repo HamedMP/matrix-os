@@ -37,6 +37,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
   let rotation = 0;
   let revoked = false;
   let failRevoke = false;
+  let rateLimitRefresh = false;
   let profileUnavailable = false;
   let nextScopes = scopes;
   let pauseProfile: (() => Promise<void>) | undefined;
@@ -58,6 +59,10 @@ async function fixture(pipedream?: PipedreamConnectClient) {
       }
       expect(url.pathname).toBe("/oauth/token");
       if (args.grant_type === "refresh_token") {
+        if (rateLimitRefresh) {
+          rateLimitRefresh = false;
+          return new Response(null, { status: 429 });
+        }
         if (args.refresh_token !== `refresh-${rotation}`) return Response.json({ error: "invalid_grant" }, { status: 400 });
         if (revoked) return Response.json({ error: "invalid_grant", reason: "Invalid refresh token" }, { status: 400 });
       } else {
@@ -99,6 +104,8 @@ async function fixture(pipedream?: PipedreamConnectClient) {
   return { db, owner, other, app, request, operations, fetcher, revoked: () => revoked,
     setActor: (id: string) => { actor = id; }, retire: () => { retired = true; },
     setAccount: (id: string) => { account = id; }, failRevoke: () => { failRevoke = true; },
+    revokeRemotely: () => { revoked = true; },
+    rateLimitNextRefresh: () => { rateLimitRefresh = true; },
     setProfileUnavailable: (value: boolean) => { profileUnavailable = value; },
     setScopes: (newScopes: string[]) => { nextScopes = newScopes; },
     holdProfile: () => {
@@ -290,4 +297,57 @@ it("revokes a Zoom replacement token even if the profile endpoint is unavailable
     clock.mockRestore();
     await f.close();
   }
+});
+
+
+it("disconnects an expired Zoom grant that was already revoked upstream", async () => {
+  const clock = vi.spyOn(Date, "now");
+  const f = await fixture();
+  try {
+    const direct = await connect(f);
+    clock.mockReturnValue(Date.now() + 3_601_000);
+    f.revokeRemotely();
+    expect((await f.request(`/${direct.id}`, "DELETE")).status).toBe(200);
+    expect(await f.db.googleWorkspaceStore!.getGrant(f.owner, "zoom", direct.id)).toBeNull();
+  } finally { clock.mockRestore(); await f.close(); }
+});
+
+
+it("retries Zoom disconnect after a rate-limited cleanup request and access expiry", async () => {
+  const clock = vi.spyOn(Date, "now");
+  const f = await fixture();
+  try {
+    const direct = await connect(f);
+    f.rateLimitNextRefresh();
+    const disconnect = () => f.request(`/${direct.id}`, "DELETE");
+    expect((await disconnect()).status).toBe(502);
+    expect(f.revoked()).toBe(true);
+    await f.db.raw("UPDATE matrix_google_workspace_credentials SET revoke_lease_until = now() WHERE connection_id = $1", [direct.id]);
+    clock.mockReturnValue(Date.now() + 3_601_000);
+    expect((await disconnect()).status).toBe(200);
+  } finally { clock.mockRestore(); await f.close(); }
+});
+
+
+it.each(["lost response", "HTTP 503"] as const)("retains Zoom cleanup when rotation returned $0", async failure => {
+  const clock = vi.spyOn(Date, "now");
+  const f = await fixture();
+  try {
+    const direct = await connect(f);
+    clock.mockReturnValue(Date.now() + 3_601_000);
+    const exchange = f.fetcher.getMockImplementation()!;
+    f.fetcher.mockImplementationOnce(async (...args) => {
+      expect((await exchange(...args)).ok).toBe(true);
+      if (failure === "HTTP 503") return new Response(null, { status: 503 });
+      throw new Error("fixture rotation response lost");
+    });
+    const disconnect = () => f.request(`/${direct.id}`, "DELETE");
+    expect((await disconnect()).status).toBe(502);
+    await f.db.raw("UPDATE matrix_google_workspace_credentials SET revoke_lease_until = now() WHERE connection_id = $1", [direct.id]);
+    expect((await disconnect()).status).toBe(502);
+    expect(f.revoked()).toBe(false);
+    expect(await f.db.googleWorkspaceStore!.getGrant(f.owner, "zoom", direct.id)).toMatchObject({
+      revoking: true, revocationRotationPending: true,
+    });
+  } finally { clock.mockRestore(); await f.close(); }
 });
