@@ -159,14 +159,17 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
       settleConnect();
       return;
     }
-    const workspace = isGoogleWorkspaceAuthorizeUrl(url, serviceId, platformHost);
-    if (new URL(url).pathname === GOOGLE_WORKSPACE_AUTHORIZE_PATH && !workspace) {
-      useIntegrations.getState().showError(GENERIC_ERROR);
-      settleConnect();
-      return;
-    }
-    workspaceConsent.current = workspace;
     try {
+      if (new URL(url).pathname === GOOGLE_WORKSPACE_AUTHORIZE_PATH) {
+        const preview = await invoke("app:get-preview", {});
+        if (!isCurrentAttempt()) return;
+        if (!isGoogleWorkspaceAuthorizeUrl(url, serviceId, preview?.browserOrigin ?? platformHost)) {
+          useIntegrations.getState().showError(GENERIC_ERROR);
+          settleConnect();
+          return;
+        }
+        workspaceConsent.current = true;
+      }
       await invoke("shell:open-external", { url });
     } catch (err: unknown) {
       if (!isCurrentAttempt()) return;
@@ -201,7 +204,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
           }
           return;
         }
-        const result = await useIntegrations.getState().syncNow(api, workspace ? "inventory" : undefined);
+        const result = await useIntegrations.getState().syncNow(api, workspaceConsent.current ? "inventory" : undefined);
         // A superseded tick means the user changed account/computer; stop
         // polling rather than keep asking on behalf of the previous one.
         if (result === "superseded") cancelConnectPoll();
