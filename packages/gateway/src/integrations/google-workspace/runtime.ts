@@ -22,6 +22,7 @@ export interface GoogleWorkspaceProvider {
       subject: string; email: string | null; displayName?: string; credentials: WorkspaceCredentials;
     }>;
     refresh(credential: WorkspaceCredentials, signal?: AbortSignal): Promise<WorkspaceCredentials>;
+    validateRefreshed?(credential: WorkspaceCredentials, signal?: AbortSignal): Promise<void>;
     revoke(credential: WorkspaceCredentials, signal?: AbortSignal): Promise<void>;
     prepareRevocation?(credential: WorkspaceCredentials, signal?: AbortSignal): Promise<WorkspaceCredentials | null>;
     discardRotated?(credential: WorkspaceCredentials): Promise<void>;
@@ -71,31 +72,48 @@ export function createGoogleWorkspaceRuntime(options: {
     if (!provider || !await isEnabled(owner, service)) throw new GoogleWorkspaceOAuthError("unavailable");
     return provider;
   }
-  async function activeGrant(owner: string, service: WorkspaceOAuthService, id: string) {
+  async function activeGrant(owner: string, service: WorkspaceOAuthService, id: string, allowPendingIdentity = false) {
     const row = await store.getGrant(owner, service, id);
-    if (!row || row.status !== "active" || row.revoking) throw new GoogleWorkspaceOAuthError("consent_required");
+    if (!row || row.revoking || (row.status !== "active" && !(allowPendingIdentity && row.status === "expired" && row.identityPending))) {
+      throw new GoogleWorkspaceOAuthError("consent_required");
+    }
     if (row.refreshing) throw new GoogleWorkspaceOAuthError("unavailable");
     return row;
   }
   async function readGrant(owner: string, service: WorkspaceOAuthService, id: string, refresh = false, signal?: AbortSignal) {
     const provider = await requireEnabled(owner, service);
-    const row = await activeGrant(owner, service, id);
+    const row = await activeGrant(owner, service, id, true);
     const key = `grant:${id}`;
     const family = workspaceOAuthFamily(service);
     const credential = WorkspaceCredentialsSchema.parse(decrypt(family, row.encrypted, owner, key));
     if ((service === "slack" || service === "discord" || service === "github") && (!("subject" in credential) || credential.subject !== row.subject)) {
       throw new GoogleWorkspaceOAuthError("consent_required");
     }
-    if (!refresh && (!("expiresAt" in credential) || credential.expiresAt > now() + 30_000)) return { credential, revision: row.revision, provider };
+    if (row.identityPending && !provider.oauth.validateRefreshed) throw new GoogleWorkspaceOAuthError("consent_required");
+    const fresh = !("expiresAt" in credential) || credential.expiresAt > now() + 30_000;
+    if (!row.identityPending && !refresh && fresh) return { credential, revision: row.revision, provider };
     signal?.throwIfAborted();
     const rotating = service === "linear" || service === "discord" || (service === "github" && "refreshToken" in credential);
     const revision = rotating ? await store.beginRefresh(owner, service, id, row.revision) : row.revision;
     if (!revision) throw new GoogleWorkspaceOAuthError("unavailable");
+    if (provider.oauth.validateRefreshed && !rotating) throw new GoogleWorkspaceOAuthError("unavailable");
     let saved = false;
     let updated: WorkspaceCredentials | undefined;
+    const resumeIdentityCheck = row.identityPending && fresh;
+    let pendingSaved = resumeIdentityCheck;
     try {
       // A caller disconnect must not interrupt a refresh that rotates the stored token.
-      updated = await provider.oauth.refresh(credential, rotating ? undefined : signal);
+      const caller = rotating ? undefined : signal;
+      updated = resumeIdentityCheck ? credential : await provider.oauth.refresh(credential, caller);
+      if (provider.oauth.validateRefreshed) {
+        if (!pendingSaved) {
+          if (!await store.savePendingRefresh(owner, service, id, revision, encrypt(family, updated, owner, key))) {
+            throw new GoogleWorkspaceOAuthError("unavailable");
+          }
+          pendingSaved = true;
+        }
+        await provider.oauth.validateRefreshed(updated, caller);
+      }
       saved = await store.refresh(owner, service, id, revision, encrypt(family, updated, owner, key), updated.scopes);
       if (!saved && family !== "google-workspace") {
         throw new GoogleWorkspaceOAuthError("unavailable");
@@ -105,7 +123,7 @@ export function createGoogleWorkspaceRuntime(options: {
         await store.markExpired(owner, service, id, revision);
         throw new GoogleWorkspaceOAuthError("consent_required");
       }
-      if (updated && updated.accessToken !== credential.accessToken) await provider.oauth.discardRotated?.(updated);
+      if (!pendingSaved && updated && updated.accessToken !== credential.accessToken) await provider.oauth.discardRotated?.(updated);
       throw error;
     } finally {
       if (rotating) await store.releaseRefresh(owner, service, id, revision);
