@@ -25,7 +25,7 @@ export async function recoverOrphanedRun(input: {
   const { owner, run, repository, adapter, completedAt } = input;
   if (!adapter) return false;
   const stored = await repository.getAdapterState(owner, {
-    runId: run.id, driverKind: run.driverKind, instanceId: run.instanceId,
+    runId: run.id, driverKind: run.driverKind, instanceId: run.instanceId, includeFollowUpFiltering: true,
   });
   // Missing/unreadable identity cannot establish that a Codex execution ended.
   // Keep it busy for later recovery or explicit operator reconciliation.
@@ -71,7 +71,9 @@ export async function recoverOrphanedRun(input: {
     // Native recovery reads the provider's raw transcript. Keep its reserved
     // suggestion trailer out of the canonical user-visible reply.
     const pendingTail = recovered.outcome === "pending" && index === recovered.messages.length - 1;
-    const text = await projectRecoveredChatFollowUpText(message.text, pendingTail);
+    const text = stored.followUpFiltering
+      ? await projectRecoveredChatFollowUpText(message.text, pendingTail)
+      : message.text;
     if (!text) continue;
     // Prefix merge is checked under the durable Run lock, so another restart
     // after a partial repair cannot append the same output twice.

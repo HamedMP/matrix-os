@@ -18,6 +18,8 @@ import {
 import { appendSharedComposerText, insertSharedComposerTextAtSelection, mockSharedComposerPopoverLayout } from "./shared-chat-composer-test-utils";
 import { useTabs } from "../../desktop/src/renderer/src/stores/tabs";
 import { useUi } from "../../desktop/src/renderer/src/stores/ui";
+import { createApiClient } from "../../desktop/src/renderer/src/lib/api";
+import { createCanonicalChatClient } from "../../desktop/src/renderer/src/lib/canonical-chat-client";
 import { useConnection } from "../../desktop/src/renderer/src/stores/connection";
 
 function catalogFixture(): CanonicalProviderCatalog {
@@ -263,6 +265,23 @@ it("inserts a suggestion into the Electron editor and submits only after Enter",
   expect(submit).not.toHaveBeenCalled();
   fireEvent.keyDown(editor, { key: "Enter" });
   expect(submit).toHaveBeenCalledWith(expect.objectContaining({ text: followUp.text }));
+});
+
+it.each([true, false])("negotiates follow-up drafts in Electron Chat requests (%s)", async followUpSuggestions => {
+  const fetchFn = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json({}, { status: 403 }));
+  const api = createApiClient({ baseUrl: "https://matrix.test", getRuntimeSlot: () => "primary", fetchFn });
+  const client = createCanonicalChatClient(api, { followUpSuggestions });
+  const input = {
+    clientRequestId: "req_follow_up", baseRevision: 0, selection: { instanceId: "codex_default", model: "gpt-5.6-sol" },
+    parts: [{ type: "text" as const, text: "Check my draft" }], permissionMode: "supervised", interactionMode: "default",
+  };
+  await expect(client.admitTurn("chat_client_test", input)).rejects.toMatchObject({ httpStatus: 403 });
+  const [url, request] = fetchFn.mock.calls[0]!;
+  const parsed = new URL(String(url));
+  expect(parsed.pathname).toBe("/api/chats/chat_client_test/turns");
+  expect(parsed.searchParams.get("followUpSuggestions")).toBe(followUpSuggestions ? "1" : null);
+  expect(parsed.searchParams.get("messageVersion")).toBe("2");
+  expect(JSON.parse(String(request?.body))).toEqual(input);
 });
 
 describe("SharedChatComposer", () => {

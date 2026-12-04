@@ -1491,7 +1491,8 @@ export class ChatRepository {
     runId: string;
     driverKind: string;
     instanceId: string;
-  }): Promise<{ schemaVersion: number; state: unknown } | null> {
+    includeFollowUpFiltering?: true;
+  }): Promise<{ schemaVersion: number; state: unknown; followUpFiltering?: boolean } | null> {
     return this.runLifecycle.getAdapterState(ownerInput, input);
   }
 
@@ -1530,6 +1531,7 @@ export class ChatRepository {
     chatId: string;
     runId: string;
     startedAt: string;
+    followUpFiltering?: true;
   }): Promise<CanonicalChatRun> {
     return this.runLifecycle.markRunRunning(ownerInput, input);
   }

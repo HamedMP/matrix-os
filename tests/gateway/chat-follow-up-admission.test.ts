@@ -69,6 +69,7 @@ it("requests follow-up metadata only during a capable owner's foreground Chat tu
   let trailerPublished!: () => void;
   const providerReachedGate = new Promise<void>(resolve => { trailerPublished = resolve; });
   const providerStart = vi.fn(adapter(async function* (input) {
+    yield { type: "state.updated", state: { sessionId: input.runId } };
     if (input.prompt.includes("<!-- matrix-chat-follow-up:")) {
       const test = contextCases.find(test => input.chatId === `chat_follow_up_${test.name}`);
       if (!test?.enabled) throw new Error("Unexpected suggestion request");
@@ -137,6 +138,12 @@ it("requests follow-up metadata only during a capable owner's foreground Chat tu
       }
       expect(lastDispatch?.parts).toEqual(body.parts);
       const exported = await repository.exportChat(owner, chatId);
+      const run = exported!.runs[0]!;
+      const providerState = { runId: run.id, driverKind: run.driverKind, instanceId: run.instanceId };
+      expect.soft(await repository.getAdapterState(owner, { ...providerState, includeFollowUpFiltering: true }), test.name)
+        .toEqual({ schemaVersion: 1, state: { sessionId: run.id }, followUpFiltering: test.enabled });
+      expect(await repository.getAdapterState(owner, providerState))
+        .toEqual({ schemaVersion: 1, state: { sessionId: run.id } });
       const suggestion = test.enabled ? test.suggestion : undefined;
       expect.soft(exported?.messages.map(message => message.parts), test.name).toEqual([
         body.parts,

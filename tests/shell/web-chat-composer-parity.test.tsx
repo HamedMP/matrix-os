@@ -8,6 +8,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CanonicalProviderCatalogSchema, type CanonicalChatQueuedTurn } from "@matrix-os/contracts";
 import { ChatApp } from "../../shell/src/components/ChatApp.js";
+import { createCanonicalShellChatClient } from "../../shell/src/lib/canonical-chat-client.js";
 
 vi.mock("../../shell/src/components/chat-provider-onboarding", () => ({
   ChatProviderOnboarding: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -97,6 +98,21 @@ describe("Web Chat composer matches Electron Desktop", () => {
     fireEvent.click(access);
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "Full Access" }));
     await waitFor(() => expect(within(toolbar()).getByRole("button", { name: "Permission mode" })).toHaveTextContent("Full Access"));
+  });
+
+  it.each([true, false])("negotiates follow-up drafts only for a capable Chat client (%s)", async followUpSuggestions => {
+    const fetchFn = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({}, { status: 403 }));
+    const client = createCanonicalShellChatClient({ gatewayUrl: "https://matrix.test", fetchFn, followUpSuggestions });
+    const input = {
+      clientRequestId: "req_follow_up", baseRevision: 0, selection: { instanceId: "codex_default", model: "gpt-5.6-sol" },
+      parts: [{ type: "text" as const, text: "Check my draft" }], permissionMode: "supervised", interactionMode: "default",
+    };
+    await expect(client.admitTurn("chat_shell_test", input)).rejects.toMatchObject({ status: 403 });
+    const [url, request] = fetchFn.mock.calls[0]!;
+    expect(new URL(url).pathname).toBe("/api/chats/chat_shell_test/turns");
+    expect(new URL(url).searchParams.get("followUpSuggestions")).toBe(followUpSuggestions ? "1" : null);
+    expect(new URL(url).searchParams.get("messageVersion")).toBe("2");
+    expect(JSON.parse(String(request?.body))).toEqual(input);
   });
 
   it("fills the whole follow-up on Tab and leaves it editable before Send", async () => {

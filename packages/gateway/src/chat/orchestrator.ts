@@ -665,7 +665,10 @@ export class CanonicalChatOrchestrator {
         };
         resolvedRoot = await this.options.executionRoots.revalidate(owner, provenance);
       }
-      await this.options.repository.markRunRunning(owner, { chatId: run.chatId, runId: run.id, startedAt });
+      const followUpFiltering = typeof promptOverride === "object" && promptOverride.followUpSuggestions;
+      await this.options.repository.markRunRunning(owner, {
+        chatId: run.chatId, runId: run.id, startedAt, ...(followUpFiltering ? { followUpFiltering: true } : {}),
+      });
       await this.persistActivities(owner, run, [{ type: "run.status", status: "running" }, {
         type: "turn.status",
         turnId: run.turnId,
@@ -724,7 +727,7 @@ export class CanonicalChatOrchestrator {
       if (!sharedScopeId) await this.options.modelHistory?.assertRun({ owner, chatId: run.chatId, adapter, signal: controller.signal });
       if (run.context?.agent) await this.options.agentContext?.assertAgentHistoryAllowed(owner, run.chatId);
       sendTiming?.adapterStart();
-      const followUp = typeof promptOverride === "object" && promptOverride.followUpSuggestions ? createChatFollowUpEventFilter(parts) : undefined;
+      const followUp = followUpFiltering ? createChatFollowUpEventFilter(parts) : undefined;
       const providerEvents = resumeState !== undefined && adapter.resume
         ? adapter.resume({ ...input, resumeState })
         : adapter.start(input);

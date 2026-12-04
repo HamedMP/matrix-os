@@ -168,6 +168,7 @@ export interface ChatRunsTable {
   history_boundary_seq: number;
   context_snapshot: Generated<unknown>;
   request_hash: Generated<string | null>;
+  follow_up_filtering: Generated<boolean>;
   capability_snapshot: JsonValue;
   created_at: Timestamp;
   updated_at: Timestamp;
@@ -507,6 +508,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   await sql`CREATE INDEX IF NOT EXISTS idx_chat_credentials_chat_message ON chat_credentials(chat_id, message_id)`.execute(db);
   await sql`ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS context_snapshot JSONB`.execute(db);
   await sql`ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS request_hash TEXT`.execute(db);
+  await sql`ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS follow_up_filtering BOOLEAN NOT NULL DEFAULT false`.execute(db);
   await sql`
     ALTER TABLE chat_runs
     ADD COLUMN IF NOT EXISTS execution_root_fingerprint TEXT

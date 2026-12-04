@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod/v4";
+import { sql } from "kysely";
 import { createChatFollowUpEventFilter } from "../../packages/gateway/src/chat/chat-follow-up-events.js";
 import { recoverOrphanedRun } from "../../packages/gateway/src/chat/orphaned-run-recovery.js";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
@@ -306,7 +307,21 @@ it.each([
     live: [" \t", finalMarker],
     expected: ` \t${finalMarker}`,
   },
-])("can recover after $scenario", async ({ live, earlier, pending, recovered, expected }) => {
+  {
+    scenario: "a legacy run with an ordinary pending newline",
+    filtering: false,
+    migrate: true,
+    live: ["Ready.\n"],
+    pending: "Ready.\n",
+    expected: "Ready.\n",
+  },
+  {
+    scenario: "a non-opted-in literal reserved-looking line",
+    filtering: false,
+    live: [`Ready.\n\n${finalMarker}`],
+    expected: `Ready.\n\n${finalMarker}`,
+  },
+])("can recover after $scenario", async ({ live, earlier, pending, recovered, expected, filtering = true, migrate }) => {
   const repository = new ChatRepository((await createTestPGlite()).dialect);
   const { snapshot } = createCanonicalChatFixture("running");
   const { chat } = snapshot;
@@ -314,23 +329,32 @@ it.each([
   const owner = chat.ownerScope;
   try {
     await repository.bootstrap();
+    if (migrate) await sql`ALTER TABLE chat_runs DROP COLUMN IF EXISTS follow_up_filtering`.execute(repository.kysely);
     await repository.create(owner, { id: chat.id, title: "Interrupted reply", clientRequestId: "req_recover_follow_up" });
     await repository.admitTurn(owner, {
       chatId: chat.id, baseRevision: 0, message: snapshot.messages[0]!,
       turn: { ...snapshot.turns[0]!, status: "accepted" },
       run: { ...run, status: "accepted" },
     });
-    await repository.markRunRunning(owner, { chatId: chat.id, runId: run.id, startedAt: timestamp });
+    await repository.markRunRunning(owner, {
+      chatId: chat.id, runId: run.id, startedAt: timestamp, ...(filtering ? { followUpFiltering: true } : {}),
+    });
     await repository.updateAdapterState(owner, {
       chatId: chat.id, runId: run.id, driverKind: run.driverKind, instanceId: run.instanceId,
       schemaVersion: 1, state: { sessionId: "interrupted" },
     });
 
-    const filter = createChatFollowUpEventFilter([]);
-    for await (const event of filter.filter((async function* () {
+    if (migrate) await repository.bootstrap();
+    // A repeated start must keep the projection the original dispatch chose.
+    await repository.markRunRunning(owner, {
+      chatId: chat.id, runId: run.id, startedAt: timestamp, ...(!filtering ? { followUpFiltering: true } : {}),
+    });
+    const providerEvents = (async function* () {
       if (earlier) yield { type: "assistant.delta" as const, messageId: earlierMessageId, delta: earlier };
       for (const delta of live) yield { type: "assistant.delta" as const, messageId: providerMessageId, delta };
-    })())) {
+    })();
+    const events = filtering ? createChatFollowUpEventFilter([]).filter(providerEvents) : providerEvents;
+    for await (const event of events) {
       if (event.type === "assistant.delta") {
         await repository.appendAssistantDelta(owner, {
           chatId: chat.id, runId: run.id, messageId: event.messageId!, delta: event.delta, createdAt: timestamp,
@@ -357,7 +381,7 @@ it.each([
     if (pending) {
       expect(await recover("pending", pending)).toBe("pending");
       const stored = await repository.exportChat(owner, chat.id);
-      expect(stored?.messages.find(message => message.id === earlierMessageId)?.parts).toEqual([{ type: "text", text: earlier }]);
+      if (earlier) expect(stored?.messages.find(message => message.id === earlierMessageId)?.parts).toEqual([{ type: "text", text: earlier }]);
       expect(stored?.messages.at(-1)?.parts).toEqual([{ type: "text", text: expected }]);
     }
 
