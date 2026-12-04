@@ -8,6 +8,7 @@ import { useConnection } from "../../desktop/src/renderer/src/stores/connection"
 // The private network panel has its own suite (tests/ui/private-network-*.test.ts*);
 // keep these update-focused fakes free of its extra requests.
 vi.mock("../../desktop/src/renderer/src/features/settings/sections/PrivateNetworkSection", () => ({ default: () => null }));
+vi.mock("../../desktop/src/renderer/src/features/settings/sections/GuardianTipsSetting", () => ({ default: () => null }));
 
 describe("Electron owner-managed Preview updates", () => {
   afterEach(() => { cleanup(); useConnection.setState({ api: null }); vi.restoreAllMocks(); });

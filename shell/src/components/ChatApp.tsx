@@ -99,6 +99,7 @@ import {
   CanonicalApprovalMessage,
   canonicalApproval,
 } from "./chat/CanonicalApprovalMessage";
+import { GuardianStopTipsAction } from "./chat/GuardianStopTipsAction";
 import {
   ChatTitleEditor,
   RenameableConversationRow,
@@ -1005,6 +1006,7 @@ function ChatAppContent({
                       onAction={submitWithHermesSetup}
                     />
                       )}
+                    {msg.role === "assistant" ? <GuardianStopTipsAction messageId={msg.id} /> : null}
                     {setupControls ? <div className={setupReply ? undefined : "mt-2.5"}>{setupControls(setupReply ? msg.content : undefined)}</div> : null}
                     {anchoredContent}
                     </div>
