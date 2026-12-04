@@ -29,6 +29,7 @@ if [[ "$target" == "production" ]]; then
     "bedrock/qwen.qwen3-next-80b-a3b",
     "bedrock/openai.gpt-oss-20b-1:0",
     "bedrock/moonshotai.kimi-k2.5",
+    "bedrock/moonshotai.kimi-k3.1",
     "bedrock/deepseek.v3.2"
   ]'
 fi
