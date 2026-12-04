@@ -44,7 +44,7 @@ const CHANGING_STATES = ['provisioning', 'recovering', 'resizing'] as const;
 
 export interface CompExpiryOptions {
   /** Test seam: runs after the paid-access check, before anything is queued. */
-  afterAccessCheck?: (clerkUserId: string) => Promise<void>;
+  afterAccessCheck?: (clerkUserId: string, trx: PlatformDB) => Promise<void>;
 }
 
 export async function suspendExpiredComps(
@@ -62,12 +62,16 @@ export async function suspendExpiredComps(
   for (const comp of expired) {
     const queued = await db.transaction(async (trx) => {
       await lockAddMonthScope(trx, comp.clerk_user_id);
-      // A computer that is still changing state would come back `running`
-      // after this pass and be missed: keep the comp pending until it settles.
-      const changing = await trx.executor.selectFrom('user_machines').select('machine_id')
+      // One read of the owner's computers, row-locked, decides everything
+      // below (Nima, review): a resize, recovery or provisioning claim on
+      // another connection waits for this transaction instead of slipping in
+      // between two reads. A computer already changing state would come back
+      // `running` after this pass and be missed, so the comp stays pending.
+      const machines = await trx.executor.selectFrom('user_machines').select(['runtime_slot', 'status'])
         .where('clerk_user_id', '=', comp.clerk_user_id).where('provisioning_class', '=', 'customer')
-        .where('substrate', '!=', 'metal').where('status', 'in', [...CHANGING_STATES]).where('deleted_at', 'is', null)
-        .executeTakeFirst();
+        .where('substrate', '!=', 'metal').where('deleted_at', 'is', null)
+        .orderBy('machine_id').forUpdate().execute();
+      const changing = machines.some((m) => (CHANGING_STATES as readonly string[]).includes(m.status));
       if (changing && !(await hasPaidAccess(trx, comp.clerk_user_id, nowIso))) return null;
       // Claim the expired comp; a concurrent pass that already did is skipped.
       const claimed = await trx.executor.updateTable('billing_entitlement_overrides')
@@ -75,13 +79,9 @@ export async function suspendExpiredComps(
         .returning('id').executeTakeFirst();
       if (!claimed) return null;
       if (await hasPaidAccess(trx, comp.clerk_user_id, nowIso)) return 0;
-      await options.afterAccessCheck?.(comp.clerk_user_id);
-      const machines = await trx.executor.selectFrom('user_machines').select(['runtime_slot'])
-        .where('clerk_user_id', '=', comp.clerk_user_id).where('provisioning_class', '=', 'customer')
-        .where('substrate', '!=', 'metal').where('status', 'in', ['running', 'resuming']).where('deleted_at', 'is', null)
-        .execute();
+      await options.afterAccessCheck?.(comp.clerk_user_id, trx);
       let count = 0;
-      for (const machine of machines) {
+      for (const machine of machines.filter((m) => m.status === 'running' || m.status === 'resuming')) {
         const subscription = await trx.executor.selectFrom('billing_subscriptions').select('stripe_subscription_id')
           .where('clerk_user_id', '=', comp.clerk_user_id).where('runtime_slot', '=', machine.runtime_slot)
           .orderBy('latest_event_created_at', 'desc').executeTakeFirst();
@@ -214,7 +214,6 @@ async function compensateCancelledCompAction(
 }
 
 const RECONCILE_SCAN_LIMIT = 100;
-const RECONCILE_LOOKBACK_MS = 90 * 24 * 60 * 60_000;
 
 /**
  * The repair rule for comp suspend/resume work, as SQL over one machine's
@@ -229,14 +228,15 @@ const RECONCILE_LOOKBACK_MS = 90 * 24 * 60 * 60_000;
  * the machine toward what the owner pays for.
  */
 function reconcileCandidates(executor: PlatformDB['executor'], nowIso: string, maxAttempts: number, machineId?: string) {
-  const lookback = new Date(Date.parse(nowIso) - RECONCILE_LOOKBACK_MS).toISOString();
   const dead = sql`(l.status = 'running' AND l.lease_expires_at <= ${nowIso}
     AND (l.attempts >= ${maxAttempts} OR l.cancel_requested_at IS NOT NULL))`;
   const interrupted = sql`(l.status = 'canceled' OR (l.status = 'failed' AND l.last_error_code = 'lease_expired') OR ${dead})`;
   return sql<{ machine_id: string; clerk_user_id: string; runtime_slot: string; stripe_subscription_id: string; direction: 'suspend' | 'resume' }>`
     WITH recent AS (
       SELECT DISTINCT machine_id FROM billing_runtime_actions
-      WHERE reason IN ('comp_expired', 'comp_repaid') AND updated_at >= ${lookback}
+      -- No age cutoff (Nima, review): a customer who pays again however long
+      -- after a comp suspension is still resumed.
+      WHERE reason IN ('comp_expired', 'comp_repaid')
         ${machineId === undefined ? sql`` : sql`AND machine_id = ${machineId}`}
     ), latest AS (
       SELECT DISTINCT ON (a.machine_id) a.*

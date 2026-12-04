@@ -1252,3 +1252,49 @@ describe('comp runtime actions survive every crash point', () => {
     expect(await reconcileCompRuntimeActions(db, NOW)).toBe(1);
   });
 });
+
+describe('review fixes (Nima, layer 5)', () => {
+  async function owner(status: string) {
+    await sql`INSERT INTO billing_entitlements (clerk_user_id, source, plan_slug, status, max_runtime_slots, included_runtime_slots,
+      addon_runtime_slots, default_server_type, allowed_server_types, effective_from, updated_at)
+      VALUES (${OWNER}, 'stripe', 'builder', 'canceled', 1, 1, 0, 'cpx22', '["cpx22"]', ${NOW.toISOString()}, ${NOW.toISOString()})`.execute(db.executor);
+    await db.executor.insertInto('user_machines').values({
+      machine_id: 'mach-1', clerk_user_id: OWNER, handle: 'alice', provisioned_at: NOW.toISOString(), status, substrate: 'vps',
+    } as never).execute();
+  }
+
+  it('a resize that starts while expiry is deciding never makes it skip the suspension', async () => {
+    await owner('running');
+    await db.executor.insertInto('billing_entitlement_overrides').values({
+      id: 'fleet-comp-00000000-0000-4000-8000-000000000002', clerk_user_id: OWNER, plan_slug: 'builder', status: 'active',
+      max_runtime_slots: 1, included_runtime_slots: 1, addon_runtime_slots: 0, default_server_type: 'cpx22', allowed_server_types: '["cpx22"]',
+      reason: 'fleet comp', created_by: STAFF, expires_at: NOW.toISOString(), created_at: NOW.toISOString(),
+    } as never).execute();
+    const result = await suspendExpiredComps(db, new Date(NOW.getTime() + 1000), {
+      // The resize claim lands between expiry's reads (on PostgreSQL it waits on expiry's row lock instead).
+      afterAccessCheck: async (_owner, trx) => {
+        await trx.executor.updateTable('user_machines').set({ status: 'resizing' } as never).where('machine_id', '=', 'mach-1').execute();
+      },
+    });
+    const suspends = await db.executor.selectFrom('billing_runtime_actions').select(['action', 'reason']).execute();
+    const comp = await db.executor.selectFrom('billing_entitlement_overrides').select('revoked_at').executeTakeFirstOrThrow();
+    // Either the suspension is queued, or the comp stays pending for a later pass: never revoked with nothing queued.
+    expect(result.suspended === 1 ? suspends : comp.revoked_at).toEqual(result.suspended === 1 ? [{ action: 'suspend', reason: 'comp_expired' }] : null);
+    expect(result).toEqual({ handled: 1, suspended: 1 });
+  });
+
+  it('resumes a customer who pays again long after the comp suspension', async () => {
+    await owner('suspended');
+    const longAgo = new Date(NOW.getTime() - 91 * 86_400_000).toISOString();
+    await db.executor.insertInto('billing_runtime_actions').values({
+      id: 'bra-old', machine_id: 'mach-1', stripe_subscription_id: 'sub_old', action: 'suspend', reason: 'comp_expired', status: 'completed',
+      execute_after: longAgo, attempts: 1, created_at: longAgo, updated_at: longAgo, completed_at: longAgo,
+    } as never).execute();
+    await sql`INSERT INTO billing_subscriptions (stripe_subscription_id, stripe_customer_id, clerk_user_id, runtime_slot,
+      plan_slug, stripe_price_id, status, latest_event_created_at, latest_event_id, updated_at)
+      VALUES ('sub_new', ${CUSTOMER}, ${OWNER}, 'primary', 'builder', 'price_1', 'active', ${NOW.toISOString()}, 'evt_n', ${NOW.toISOString()})`.execute(db.executor);
+    expect(await reconcileCompRuntimeActions(db, NOW)).toBe(1);
+    expect(await db.executor.selectFrom('billing_runtime_actions').select(['action', 'reason', 'stripe_subscription_id']).where('action', '=', 'resume').execute())
+      .toEqual([{ action: 'resume', reason: 'comp_repaid', stripe_subscription_id: 'sub_new' }]);
+  });
+});
