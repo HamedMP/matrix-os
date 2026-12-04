@@ -150,9 +150,9 @@ platform deploy. Agents prepare them; a human with access runs them.
 1. Platform layer (journey, `user.created`, internal API) deployed.
 2. Central Guardian running with both autosend flags `0`: **Slack-only**.
 3. Pre-VPS help card and opt-out shipped, then the VPS Guardian.
-4. After the team reviews a week of Slack-only cases, set
-   `GUARDIAN_AUTOSEND_PRE_VPS=1`, restart, watch; then `GUARDIAN_AUTOSEND_VPS=1`.
-   Turning a flag back to `0` and restarting stops user messages at once.
+4. Enabling automatic send is **Hamed-gated** and follows the checklist in
+   "Turning on automatic send" below (preconditions, acceptance run, flip
+   order, kill switch). Do not change the flags from this list.
 
 User messages are **English and ASCII-only at launch** (plus a few
 typographic quotes and dashes). The Guardian drops any message that fails the
