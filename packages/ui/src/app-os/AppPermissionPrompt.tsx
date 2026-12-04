@@ -21,7 +21,7 @@ export function AppPermissionPrompt({ request, onDecision }: {
       <p style={{ margin: "0 0 8px", fontSize: "0.875rem", fontWeight: 600 }}>{copy.permission}</p>
       <p style={{ margin: 0, fontSize: "0.875rem", lineHeight: 1.5 }}>{copy.warning}</p>
       <p style={{ margin: "12px 0 0", fontSize: "0.8125rem", lineHeight: 1.5, color: "var(--matrix-muted-fg)" }}>
-        You can revoke this later in Settings, under App permissions.
+        {copy.note}
       </p>
       <DialogFooter>
         <Button ref={denyRef} variant="secondary" onClick={() => onDecision(false)}>{copy.deny}</Button>
