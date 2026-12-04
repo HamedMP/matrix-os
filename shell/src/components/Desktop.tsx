@@ -826,7 +826,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     return () => unregister(apps.map((a) => `app:${a.path}`));
   }, [apps, openAppOrFocus, register, unregister]);
 
-  const openWebSettings = useCallback((section: WebDesktopSettingsSection) => {
+  const openWebSettings = useCallback((section: WebDesktopSettingsSection | "skills") => {
     openSettings(section);
     setTaskBoardOpen(false);
   }, [openSettings]);
@@ -835,6 +835,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     openFiles: () => openAppOrFocus("__file-browser__", "Files"),
     openPreview: () => openAppOrFocus("__preview-window__", "Preview"),
     openMcpSettings: () => openWebSettings("integrations"),
+    openSkillsSettings: () => openWebSettings("skills"),
     mcpSettingsOpen: settingsOpen,
   }), [openAppOrFocus, openWebSettings, settingsOpen]);
   const openGettingStartedWork = useGettingStartedDestination(chat, openAppOrFocus);
