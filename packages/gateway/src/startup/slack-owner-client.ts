@@ -1,6 +1,10 @@
 import type { SummaryAccess } from "../slack/mention-summary.js";
 import { z } from "zod/v4";
-import { SlackPrivateThreadContextResponseSchema, SlackThreadContextAccessResponseSchema, type SlackBridgeEnvelope, type SlackThreadContextAccess } from "@matrix-os/contracts/slack-bridge";
+import {
+  SlackWorkspaceChannelAccessRequestSchema, SlackWorkspaceSourceRequestSchema, SlackWorkspaceSourceResponseSchema, SlackWorkspaceSubscriptionRequestSchema,
+  type SlackWorkspaceChannelAccessRequest, type SlackWorkspaceSourceRequest, type SlackWorkspaceSubscriptionRequest,
+} from "@matrix-os/contracts/slack-bridge";
+import { SlackEnrolledContextRequestSchema, SlackEnrolledContextResponseSchema, type SlackEnrolledContextRequest, SlackPrivateThreadContextResponseSchema, SlackThreadContextAccessResponseSchema, type SlackBridgeEnvelope, type SlackThreadContextAccess } from "@matrix-os/contracts/slack-bridge";
 
 const ContextSchema=z.object({available:z.literal(true),untrusted:z.literal(true),partial:z.boolean(),messages:z.array(z.object({
   user:z.string().max(80).optional(),ts:z.string().max(32),thread_ts:z.string().max(32).optional(),text:z.string().max(16_384).optional(),
@@ -29,7 +33,37 @@ export function createSlackOwnerClient(options:{platformUrl:string;handle:string
     const body:unknown=JSON.parse(Buffer.concat(chunks,size).toString("utf8"));
     return{status:response.status,body,retryAfterMs:undefined};
   }
+  async function workspaceAuthority(path: string, input: SlackWorkspaceSubscriptionRequest, signal: AbortSignal) {
+    const response = await rpc(path, input, signal, 10_000);
+    const parsed = z.strictObject({ available: z.boolean() }).safeParse(response.body);
+    if (response.status !== 200 || !parsed.success) throw new Error("Slack workspace authority unavailable");
+    return parsed.data.available;
+  }
   return{
+    registerWorkspaceSource(input: SlackWorkspaceSubscriptionRequest, signal: AbortSignal) {
+      return workspaceAuthority("/internal/slack/workspace-subscription", SlackWorkspaceSubscriptionRequestSchema.parse(input), signal);
+    },
+    verifyWorkspaceChannel(input: SlackWorkspaceChannelAccessRequest, signal: AbortSignal) {
+      return workspaceAuthority("/internal/slack/workspace-channel-access", SlackWorkspaceChannelAccessRequestSchema.parse(input), signal);
+    },
+    async discoverWorkspaceSource(input: SlackWorkspaceSourceRequest, signal: AbortSignal) {
+      const request = SlackWorkspaceSourceRequestSchema.parse(input);
+      try {
+        const response = await rpc("/internal/slack/workspace-source", request, signal, 15_000);
+        const parsed = SlackWorkspaceSourceResponseSchema.safeParse(response.body);
+        return response.status === 200 && parsed.success ? parsed.data : { available: false as const };
+      } catch (error: unknown) {
+        if (!signal.aborted) console.warn("[slack-owner] workspace scope unavailable", error instanceof Error ? error.name : "UnknownError");
+        return { available: false as const };
+      }
+    },
+    async readEnrolledContext(input: SlackEnrolledContextRequest, signal: AbortSignal) {
+      const request = SlackEnrolledContextRequestSchema.parse(input);
+      const response = await rpc("/internal/slack/context", request, signal, 10_000, 24 * 1024);
+      const parsed = SlackEnrolledContextResponseSchema.safeParse(response.body);
+      if (response.status !== 200 || !parsed.success || !parsed.data.available) throw new Error("Slack read unavailable");
+      return parsed.data;
+    },
     async readSummaryThread(access: SummaryAccess, signal: AbortSignal) {
       const response = await rpc("/internal/slack/context", access, signal, 30_000, 24*1024);
       const parsed = SlackPrivateThreadContextResponseSchema.safeParse(response.body);
