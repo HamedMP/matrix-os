@@ -100,7 +100,8 @@ export async function findFleetActionByKey(db: PlatformDB, actorId: string, idem
 }
 
 async function insertEvent(trx: PlatformDB, action: Pick<FleetActionRecord, 'actionId' | 'actorClerkUserId' | 'type' | 'targetId' | 'targetOwnerClerkUserId'>,
-  status: FleetAdminActionStatus, at: Date, resultCode: string | null = null, externalRef: string | null = null): Promise<void> {
+  status: FleetAdminActionStatus, at: Date, resultCode: string | null = null, externalRef: string | null = null,
+  redactedAt: Date | string | null = null): Promise<void> {
   await trx.executor.insertInto('fleet_admin_action_events').values({
     action_id: action.actionId,
     actor_clerk_user_id: action.actorClerkUserId,
@@ -111,7 +112,7 @@ async function insertEvent(trx: PlatformDB, action: Pick<FleetActionRecord, 'act
     result_code: resultCode,
     external_ref: externalRef,
     at,
-    redacted_at: null,
+    redacted_at: redactedAt,
   }).execute();
 }
 
@@ -216,10 +217,13 @@ export async function finishAction(trx: PlatformDB, action: FleetActionRecord, o
     })
     .where('action_id', '=', action.actionId)
     .where('status', 'in', from)
-    .returning('action_id')
+    .returningAll()
     .executeTakeFirst();
   if (!row) return false;
-  await insertEvent(trx, action, outcome.status, outcome.now, outcome.resultCode ?? null, outcome.externalRef ?? null);
+  // The event copies the row as it is now, not the caller's copy from before
+  // the work: account deletion may have redacted the action meanwhile, and its
+  // owner id must not come back through the final event (Nima, review).
+  await insertEvent(trx, mapRow(row), outcome.status, outcome.now, outcome.resultCode ?? null, outcome.externalRef ?? null, row.redacted_at);
   return true;
 }
 
