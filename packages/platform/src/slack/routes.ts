@@ -158,23 +158,28 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     const installed = await options.repository.getInstallation(appId, teamId);
     if ((!installed || installed.state !== "active") && !revocation) return fail(c, "Forbidden", 403);
     if (envelope.data.is_ext_shared_channel || event.is_ext_shared || (event.user_team && event.user_team !== teamId)) return c.json({ received: true });
-    if (workspace && options.dispatchWorkspace && installed && isWorkspaceMessage(event, installed, now())) {
-      const status = await workspace.receive({ eventId, channelId: event.channel, userId: event.user, botId: event.bot_id,
+    const workspaceDelivery = workspace && options.dispatchWorkspace && installed && isWorkspaceMessage(event, installed, now())
+      ? workspace.receive({ eventId, channelId: event.channel, userId: event.user, botId: event.bot_id,
         ts: event.ts, threadTs: event.thread_ts ?? event.ts, text: event.text,
         userAuthored: Boolean(event.user && !event.bot_id && event.app_id === undefined && event.bot_profile === undefined
           && event.subtype !== "bot_message"),
-        ...(Object.hasOwn(event, "blocks") ? { blocks: event.blocks } : {}) }, installed, body, signal);
-      if (status !== 200) return fail(c, status === 409 ? "Conflicting delivery" : "Slack unavailable", status);
+        ...(Object.hasOwn(event, "blocks") ? { blocks: event.blocks } : {}) }, installed, body, signal) : undefined;
+    async function acknowledge(delivery?: Promise<200 | 409 | 503>) {
+      const results = await Promise.allSettled([workspaceDelivery, delivery]);
+      const rejected = results.find(result => result.status === "rejected");
+      if (rejected) console.warn("[slack] signed delivery failed", rejected.reason instanceof Error ? rejected.reason.name : "UnknownError");
+      const statuses = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+      const status = statuses.includes(409) ? 409 : rejected || statuses.includes(503) ? 503 : 200;
+      return status === 200 ? c.json({ received: true }) : fail(c, status === 409 ? "Conflicting delivery" : "Slack unavailable", status);
     }
     if (threadContext.receive && installed && event.type === "message" && event.channel_type === "channel"
       && !event.bot_id && !event.subtype && event.app_id === undefined && event.user !== installed.botUserId) {
-      const status = await threadContext.receive({ appId, teamId, eventId, userId: event.user, channelId: event.channel,
+      return acknowledge(threadContext.receive({ appId, teamId, eventId, userId: event.user, channelId: event.channel,
         threadTs: event.thread_ts, ts: event.ts, text: event.text,
-        ...(Object.hasOwn(event, "blocks") ? { blocks: event.blocks } : {}) }, body, installed, signal);
-      return status === 200 ? c.json({ received: true }) : fail(c, status === 409 ? "Conflicting delivery" : "Slack unavailable", status);
+        ...(Object.hasOwn(event, "blocks") ? { blocks: event.blocks } : {}) }, body, installed, signal));
     }
     const relevant = event.type === "app_mention" || (event.type === "message" && event.channel_type === "im");
-    if (event.bot_id || event.subtype || (event.user && event.user === installed?.botUserId) || (!relevant && !revocation)) return c.json({ received: true });
+    if (event.bot_id || event.subtype || (event.user && event.user === installed?.botUserId) || (!relevant && !revocation)) return acknowledge();
     if (relevant && !event.text?.trim()) return c.json({ received: true });
     if (relevant && (!event.user || !event.channel || !event.ts
       || (event.type === "message" && !event.channel.startsWith("D")) || (event.type === "app_mention" && event.channel.startsWith("D")))) return fail(c, "Invalid request", 422);
