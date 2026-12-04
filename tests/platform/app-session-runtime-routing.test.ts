@@ -64,6 +64,30 @@ describe("browser app-session runtime routing", () => {
     return `${APP_SESSION_COOKIE}=${encodeURIComponent(issued.token)}`;
   }
 
+  it("preserves the Outlook consent state when Clerk sign-in exchanges an app session", async () => {
+    await insertMachine(db, { handle: "alice-primary", runtimeSlot: "primary", publicIPv4: "203.0.113.20" });
+    const app = createApp({
+      db,
+      orchestrator: stubOrchestrator(),
+      platformSecret: "platform-secret-123",
+      clerkAuth: createClerkAuth({ verifyToken: async token => token === "clerk-fixture" ? { sub: "user_alice" } : null }),
+      env: { ...process.env, NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS5jb20k" },
+    });
+    const returnTo = `/api/integrations/outlook/oauth/authorize?state=${"a".repeat(43)}`;
+    const signIn = await app.request(returnTo, { headers: { host: "app.matrix-os.com" } });
+    expect(signIn.status).toBe(200);
+    expect(await signIn.text()).toContain(returnTo);
+
+    const exchange = await app.request("/api/auth/app-session", {
+      method: "POST",
+      headers: { host: "app.matrix-os.com", authorization: "Bearer clerk-fixture", "content-type": "application/json" },
+      body: JSON.stringify({ redirectTo: returnTo }),
+    });
+    expect(exchange.status).toBe(200);
+    expect(exchange.headers.get("set-cookie")).toContain(`${APP_SESSION_COOKIE}=`);
+    expect(await exchange.json()).toEqual({ redirectTo: returnTo });
+  });
+
   it("does not let another tab's route cookies move bare API calls off the signed app-session computer", async () => {
     await insertMachine(db, {
       handle: "alice-primary",

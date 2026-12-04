@@ -1,6 +1,7 @@
 import { BotInteractionIdSchema, CanonicalChatIdSchema, RoutineActionIdSchema } from "@matrix-os/contracts";
 import { slackLinkReturnTarget } from "./slack/link-return.js";
 import { RuntimeSlotSchema } from './customer-vps-schema.js';
+import { outlookOAuthSignInReturn } from './outlook-integration.js';
 
 export const PLATFORM_SHELL_ASSET_PREFIX = '/__platform-shell';
 const PLATFORM_SHELL_DEPLOYMENT_PREFIX = `${PLATFORM_SHELL_ASSET_PREFIX.slice(1)}-`;
@@ -218,7 +219,7 @@ export function normalizePostAuthRedirectPath(value: string | undefined): string
   try {
     const url = new URL(value, 'https://app.matrix-os.com');
     if (url.origin !== 'https://app.matrix-os.com') return '/';
-    return buildPostAuthRedirectPath(value);
+    return outlookOAuthSignInReturn('GET', url.href) ?? buildPostAuthRedirectPath(value);
   } catch (err: unknown) {
     console.warn('[platform] Failed to normalize app-session redirect:', err instanceof Error ? err.message : String(err));
     return '/';
