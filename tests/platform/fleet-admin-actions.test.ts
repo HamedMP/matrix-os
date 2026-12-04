@@ -5,12 +5,8 @@ import type { FleetRole } from '../../packages/contracts/src/fleet-admin.js';
 import { factorVerificationAgeMinutes } from '../../packages/platform/src/clerk-auth.js';
 import type { PlatformDB } from '../../packages/platform/src/db.js';
 import { monthsPerPeriod, type FleetStripeActions } from '../../packages/platform/src/fleet-admin/action-handlers.js';
-import { createStripeActions, stripeDefinite } from '../../packages/platform/src/fleet-admin/wiring.js';
-import { createFleetClerkActions } from '../../packages/platform/src/fleet-admin/adapters.js';
-  });
-});
-
 import { createStripeActions, startFleetActionWorker, stripeDefinite } from '../../packages/platform/src/fleet-admin/wiring.js';
+import { createFleetClerkActions } from '../../packages/platform/src/fleet-admin/adapters.js';
 import Stripe from 'stripe';
 import { reconcileCompRuntimeActions, suspendExpiredComps } from '../../packages/platform/src/fleet-admin/comp-expiry.js';
 import { dispatchBillingRuntimeActions } from '../../packages/platform/src/billing-runtime-actions.js';
