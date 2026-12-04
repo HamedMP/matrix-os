@@ -1,10 +1,13 @@
 import { rename, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TerminalWorkspaceSchema } from "@matrix-os/contracts";
-import { TerminalRuntimeError, TerminalWorkspaceStore } from "@matrix-os/terminal-runtime";
+import { TerminalRuntimeError, TerminalRuntimeSocketClient, TerminalWorkspaceStore } from "@matrix-os/terminal-runtime";
 import { APP_OS_ERROR_MESSAGES, AppOsDescriptionSchema, type AppOsCallReply } from "@matrix-os/contracts/app-os";
+import { encodeSocketFrame } from "../../../packages/terminal-runtime/src/socket-framing";
 import { authorizeAppOs } from "../../../packages/gateway/src/app-os/authorize";
+import { createAppOsGrantStore } from "../../../packages/gateway/src/app-os/grant-store";
 import { createGateway, HERDR_WORKSPACE_ID, jwtHeaders, stubManagedEnv, workspace, WORKSPACE_ID } from "./gateway";
 import { bindingOf, createHome, installApp, installationOf, NO_INSTALLATION, removeHome } from "./helpers";
 
@@ -212,7 +215,8 @@ describe("the installation of a call", () => {
     const dir = await installApp(home, "term", { permissions: ["terminal.control"] });
     const installation = await installationOf(home, "term");
     const asked: string[] = [];
-    const grants = { scopes: async (app: { binding: string }) => {
+    const store = createAppOsGrantStore({ homePath: home });
+    const grants = { installation: store.installation, recheck: store.recheck, scopes: async (app: { binding: string }) => {
       asked.push(app.binding);
       await rename(dir, join(home, "old"));
       await installApp(home, "term", { permissions: ["terminal.control"] });
@@ -314,6 +318,75 @@ describe("terminal.tabs.list", () => {
     const ids = ["1", "2", "3", "4"].map((digit) => `tws_${digit.repeat(32)}`);
     const gateway = createGateway(home, { terminal: { listWorkspaces: async () => ids.map((id) => workspace(id, tabs)) } });
     expect(await reply(gateway.call("terminal.tabs.list"))).toEqual(failure("too_large"));
+  });
+});
+
+describe("os.describe while the terminal runtime is not reachable", () => {
+  it("reports every terminal operation as unavailable within the readiness time, and asks a hung runtime once", async () => {
+    await installApp(home, "term", { permissions: ["terminal.list", "terminal.control"] });
+    let mode: "fails" | "hangs" | "works" = "fails";
+    let wake = () => {};
+    const listWorkspaces = vi.fn(async () => {
+      if (mode === "fails") throw new TerminalRuntimeError("unavailable", "down");
+      if (mode === "hangs") await new Promise<void>((resolve) => { wake = resolve; });
+      return [];
+    });
+    const gateway = createGateway(home, { streams: true, terminal: { listWorkspaces } });
+    await gateway.grant("term", "terminal.control");
+    const terminalStates = async () => {
+      const answer = await reply(gateway.call("os.describe"));
+      if (!answer.ok) throw new Error(answer.error.code);
+      const { operations } = AppOsDescriptionSchema.parse(answer.result);
+      return [...new Set(operations.filter(({ name }) => name.startsWith("terminal.")).map(({ state }) => state))];
+    };
+    expect(await terminalStates()).toEqual(["unavailable"]);
+    mode = "hangs";
+    const before = listWorkspaces.mock.calls.length;
+    const started = Date.now();
+    expect(await Promise.all([terminalStates(), terminalStates()])).toEqual([["unavailable"], ["unavailable"]]);
+    expect(await terminalStates()).toEqual(["unavailable"]);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(listWorkspaces.mock.calls.length - before).toBe(1);
+    mode = "works";
+    wake();
+    await vi.waitFor(async () => expect(await terminalStates()).toEqual(["available"]));
+  });
+
+  it("gives up on a hung runtime within a second, closes that connection, and asks again at the next describe", async () => {
+    await installApp(home, "term", { permissions: ["terminal.list"] });
+    const socketPath = join(home, "runtime.sock");
+    let asked = 0;
+    let open = 0;
+    let answers = false;
+    const server = createServer(socket => {
+      asked++; open++;
+      socket.on("close", () => { open--; }).on("error", () => undefined);
+      socket.on("data", data => {
+        const { requestId } = JSON.parse(data.subarray(4).toString()) as { requestId: string };
+        if (answers) socket.write(encodeSocketFrame({ version: 1, requestId, ok: true, result: [] }));
+      });
+    });
+    await new Promise<void>(resolve => { server.listen(socketPath, resolve); });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const gateway = createGateway(home, { streams: true, terminal: new TerminalRuntimeSocketClient({ socketPath }) });
+      const state = async () => {
+        const answer = await reply(gateway.call("os.describe"));
+        return answer.ok && AppOsDescriptionSchema.parse(answer.result).operations.find(({ name }) => name === "terminal.tabs.list")?.state;
+      };
+      expect(await state()).toBe("unavailable");
+      await vi.waitFor(() => expect([asked, open]).toEqual([1, 0]));
+      answers = true;
+      expect(await state()).toBe("available");
+      expect(asked).toBe(2);
+    } finally { await new Promise(resolve => { server.close(resolve); }); }
+  });
+
+  it("does not ask the runtime for an app without terminal scopes", async () => {
+    await installApp(home, "term");
+    const listWorkspaces = vi.fn(async () => []);
+    await reply(createGateway(home, { streams: true, terminal: { listWorkspaces } }).call("os.describe"));
+    expect(listWorkspaces).not.toHaveBeenCalled();
   });
 });
 
