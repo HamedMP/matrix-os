@@ -33,7 +33,7 @@ export function createAirtableOAuth(options: {
     || callback.username || callback.password || callback.hash || callback.search) throw new GoogleWorkspaceOAuthError();
 
   const headers = {
-    Authorization: `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64url")}`,
+    Authorization: `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}`,
     "Content-Type": "application/x-www-form-urlencoded",
   };
   function deadline(caller?: AbortSignal) {
