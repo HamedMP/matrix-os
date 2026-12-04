@@ -44,9 +44,10 @@ export interface OwnedMachineRoutesDeps {
   /** Rollout switch for new enrollments (spec 2707); absent means open. */
   enrollmentOpen?: OwnedEnrollmentSwitch;
   /**
-   * Processes one due tunnel work item. Set only when this process runs no
-   * background worker (Cloud Run web replicas), so an approved computer's polls
-   * still get its tunnel built. Claims are leased, so a worker elsewhere is safe.
+   * Processes due tunnel work. Set only when this process runs no background
+   * worker (Cloud Run web replicas): enrollment polls, heartbeats, tunnel
+   * requests and disconnects drive it, so builds, reissues and deletes finish
+   * after enrollment ends. Claims are leased, so a worker elsewhere is safe.
    */
   runTunnelWork?: () => Promise<unknown>;
   db: PlatformDB;
@@ -219,6 +220,14 @@ export function createOwnedMachineRoutes(deps: OwnedMachineRoutesDeps): Hono {
     }
   });
 
+  async function runTunnelWorkQuietly(): Promise<void> {
+    try {
+      await deps.runTunnelWork?.();
+    } catch (err: unknown) {
+      deps.log('owned tunnel work', err);
+    }
+  }
+
   routes.post('/api/machines/heartbeat', limit, async (c) => {
     const config = deps.config!;
     try {
@@ -251,6 +260,9 @@ export function createOwnedMachineRoutes(deps: OwnedMachineRoutesDeps): Hono {
       }
       const reissue = updated.tunnelState === 'reclaimed' || updated.tunnelState === 'failed'
         || updated.tunnelState === 'pending';
+      // Heartbeats arrive every 30 s from every connected computer, so they keep
+      // queued work moving; not awaited, so a slow provider never delays them.
+      void runTunnelWorkQuietly();
       return c.json({
         status: 'ok',
         tunnel: reissue ? 'reissue' : 'ok',
@@ -272,8 +284,13 @@ export function createOwnedMachineRoutes(deps: OwnedMachineRoutesDeps): Hono {
       if (link.tunnelState === 'reclaimed' || link.tunnelState === 'failed') {
         await requestOwnedTunnelReissue(deps.db, link.machine.machineId, now());
       }
-      if (link.tunnelState !== 'ready' || !link.tunnelId) return c.json({ status: 'pending' }, 202);
-      return c.json({ tunnelToken: await deps.cloudflare!.getTunnelToken(link.tunnelId) });
+      let current = link;
+      if (link.tunnelState !== 'ready' && deps.runTunnelWork) {
+        await runTunnelWorkQuietly();
+        current = (await getOwnedMachineLink(deps.db, link.machine.machineId)) ?? link;
+      }
+      if (current.revokedAt || current.tunnelState !== 'ready' || !current.tunnelId) return c.json({ status: 'pending' }, 202);
+      return c.json({ tunnelToken: await deps.cloudflare!.getTunnelToken(current.tunnelId) });
     } catch (err: unknown) {
       deps.log('/api/machines/tunnel', err);
       return c.json({ error: 'Owned computers temporarily unavailable' }, 503);
@@ -286,6 +303,8 @@ export function createOwnedMachineRoutes(deps: OwnedMachineRoutesDeps): Hono {
       const link = await authenticateOwnedMachine(deps.db, config.platformSecret, c);
       if (!link) return c.json({ error: 'Unauthorized' }, 401);
       await revokeOwnedMachine(deps.db, { machineId: link.machine.machineId, now: now(), hooks: deps.revocationHooks });
+      // Access is already cut at commit; this only starts the tunnel delete.
+      await runTunnelWorkQuietly();
       return c.body(null, 204);
     } catch (err: unknown) {
       deps.log('/api/machines/self', err);

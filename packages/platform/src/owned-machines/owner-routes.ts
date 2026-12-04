@@ -45,6 +45,8 @@ export interface OwnedOwnerRoutesDeps {
   publishableKey: string | null;
   resolveHandle: (clerkUserId: string) => Promise<string | null>;
   revocationHooks?: readonly OwnedRevocationHook[];
+  /** Same as the machine routes': set only when this process runs no background worker. */
+  runTunnelWork?: () => Promise<unknown>;
   resolveIdentity?: typeof resolveAppDomainIdentity;
   now?: () => Date;
   log: (route: string, err: unknown) => void;
@@ -219,7 +221,14 @@ export function createOwnedOwnerRoutes(deps: OwnedOwnerRoutesDeps): Hono {
       const revoked = await revokeOwnedMachine(deps.db, {
         machineId: params.data.machineId, clerkUserId: userId, now: now(), hooks: deps.revocationHooks,
       });
-      return revoked ? c.body(null, 204) : c.json({ error: 'Not found' }, 404);
+      if (!revoked) return c.json({ error: 'Not found' }, 404);
+      // Access is already cut at commit; this only starts the tunnel delete.
+      try {
+        await deps.runTunnelWork?.();
+      } catch (err: unknown) {
+        deps.log('owned tunnel work', err);
+      }
+      return c.body(null, 204);
     } catch (err: unknown) {
       deps.log('/api/auth/owned-computers delete', err);
       return c.json({ error: 'Owned computers unavailable' }, 503);

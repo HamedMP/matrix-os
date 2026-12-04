@@ -7,6 +7,7 @@ import { createOwnedMachineRoutes } from '../../packages/platform/src/owned-mach
 import { createOwnedOwnerRoutes } from '../../packages/platform/src/owned-machines/owner-routes.js';
 import { getOwnedMachineLink } from '../../packages/platform/src/owned-machines/repository.js';
 import { runOwnedTunnelReconcilePass, runOwnedTunnelWorkPass } from '../../packages/platform/src/owned-machines/tunnel-worker.js';
+import { createInlineOwnedTunnelWork } from '../../packages/platform/src/owned-machines/inline-tunnel-work.js';
 import { buildPlatformVerificationToken } from '../../packages/platform/src/platform-token.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './native-platform-db-test-helper.js';
 
@@ -72,7 +73,7 @@ function buildApp(
   const log = () => undefined;
   app.route('/', createOwnedMachineRoutes({ db, config, cloudflare, log, now, enrollmentOpen, runTunnelWork }));
   app.route('/', createOwnedOwnerRoutes({
-    db, config, platformJwtSecret: 'jwt', publishableKey: null, log, now, enrollmentOpen,
+    db, config, platformJwtSecret: 'jwt', publishableKey: null, log, now, enrollmentOpen, runTunnelWork,
     resolveHandle: async () => 'alice',
     resolveIdentity: async (opts) => {
       const auth = opts.authHeader ?? '';
@@ -258,6 +259,59 @@ describe('owned machine enrollment and machine routes', () => {
     tick();
     expect(await (await app.request('/api/machines/enroll/poll', json({ deviceCode }))).json()).toMatchObject({ status: 'ready' });
     expect(cf.tunnels.size).toBe(1);
+  });
+
+  // Greptile P1 (#3561): without a worker, tunnel work must not stop once enrollment polls end.
+  it('deletes a removed computer\'s tunnel without a worker or another enrollment', async () => {
+    const cf = fakeCloudflare();
+    const runTunnelWork = createInlineOwnedTunnelWork({
+      workPass: () => runOwnedTunnelWorkPass({
+        db, cloudflare: cf.client, hostSuffix: CONFIG.hostSuffix, ingressService: CONFIG.ingressService, now, maxItems: 1,
+      }),
+      reconcilePass: async () => 1,
+      log: () => undefined,
+    });
+    const app = buildApp(db, cf.client, CONFIG, undefined, runTunnelWork);
+    const { deviceCode, machineId } = await enrollAndApprove(app);
+    await app.request('/api/machines/enroll/poll', json({ deviceCode }));
+    expect(cf.tunnels.size).toBe(1);
+
+    expect((await app.request(`/api/auth/owned-computers/${machineId}`, {
+      method: 'DELETE', headers: { authorization: 'Bearer owner-token' },
+    })).status).toBe(204);
+    expect(cf.tunnels.size).toBe(0);
+    expect(cf.dns.size).toBe(0);
+  });
+
+  it('runs tunnel work from heartbeats and tunnel requests, and keeps answering when it fails', async () => {
+    const cf = fakeCloudflare();
+    let runs = 0;
+    let failing = false;
+    const app = buildApp(db, cf.client, CONFIG, undefined, async () => {
+      runs += 1;
+      if (failing) throw new Error('provider down');
+      await runOwnedTunnelWorkPass({ db, cloudflare: cf.client, hostSuffix: CONFIG.hostSuffix, ingressService: CONFIG.ingressService, now });
+    });
+    const { deviceCode, machineId } = await enrollAndApprove(app);
+    await app.request('/api/machines/enroll/poll', json({ deviceCode }));
+    tick();
+    const ready = await (await app.request('/api/machines/enroll/poll', json({ deviceCode }))).json() as { env: Record<string, string> };
+    const headers = { authorization: `Bearer ${ready.env.UPGRADE_TOKEN}`, 'x-matrix-machine-id': machineId };
+    const before = runs;
+    failing = true;
+    const beat = await app.request('/api/machines/heartbeat',
+      json({ agentVersion: '2026.11.1', uptimeSec: 10, diskFreeBytes: 1, gatewayHealthy: true }, headers));
+    expect(beat.status).toBe(200);
+    expect(runs).toBe(before + 1);
+
+    // A reclaimed tunnel is rebuilt within the machine's own tunnel request.
+    failing = false;
+    await db.executor.updateTable('owned_machine_links').set({ tunnel_state: 'reclaimed' })
+      .where('machine_id', '=', machineId).execute();
+    const tunnel = await app.request('/api/machines/tunnel', { method: 'POST', headers });
+    expect(runs).toBe(before + 2);
+    expect(tunnel.status).toBe(200);
+    expect(await tunnel.json()).toMatchObject({ tunnelToken: expect.stringMatching(/^token-/) });
   });
 
   it('keeps polls pending when tunnel work fails, and does none before approval', async () => {

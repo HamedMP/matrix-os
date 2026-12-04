@@ -7,7 +7,13 @@ import { createOwnedMachineRoutes } from './machine-routes.js';
 import { createOwnedOwnerRoutes } from './owner-routes.js';
 import type { OwnedRevocationHook } from './repository.js';
 import { createOwnedEnrollmentSwitch } from './switches.js';
-import { runOwnedTunnelWorkPass, startOwnedTunnelWorker, type OwnedTunnelWorker } from './tunnel-worker.js';
+import { createInlineOwnedTunnelWork } from './inline-tunnel-work.js';
+import {
+  runOwnedTunnelReconcilePass,
+  runOwnedTunnelWorkPass,
+  startOwnedTunnelWorker,
+  type OwnedTunnelWorker,
+} from './tunnel-worker.js';
 import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
 
 export interface OwnedMachinesRuntime {
@@ -47,16 +53,21 @@ export function createOwnedMachinesRuntime(deps: {
     db: deps.db, cloudflare, hostSuffix: config.hostSuffix, hostPrefix: config.hostPrefix, ingressService: config.ingressService,
     log: (message: string, err?: unknown) => deps.log(message, err),
   } : null;
+  // Without a background worker, owner and machine requests drive tunnel work.
+  const runTunnelWork = tunnelWork && !deps.backgroundWorkersEnabled ? createInlineOwnedTunnelWork({
+    workPass: () => runOwnedTunnelWorkPass({ ...tunnelWork, maxItems: 1 }),
+    reconcilePass: (startPage) => runOwnedTunnelReconcilePass(tunnelWork, startPage),
+    log: (message, err) => deps.log(message, err),
+  }) : undefined;
   routes.route('/', createOwnedMachineRoutes({
-    runTunnelWork: tunnelWork && !deps.backgroundWorkersEnabled
-      ? () => runOwnedTunnelWorkPass({ ...tunnelWork, maxItems: 1 }) : undefined,
+    runTunnelWork,
     db: deps.db, config, cloudflare, edgeSecret: deps.env.EDGE_ROUTER_SECRET, enrollmentOpen,
     revocationHooks: deps.revocationHooks, log: deps.log,
   }));
   routes.route('/', createOwnedOwnerRoutes({
     db: deps.db, config, clerkAuth: deps.clerkAuth, platformJwtSecret: deps.platformJwtSecret, enrollmentOpen,
     publishableKey: deps.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ?? null,
-    resolveHandle: deps.resolveHandle, revocationHooks: deps.revocationHooks, log: deps.log,
+    resolveHandle: deps.resolveHandle, revocationHooks: deps.revocationHooks, runTunnelWork, log: deps.log,
   }));
   let worker: OwnedTunnelWorker | undefined;
   if (tunnelWork && deps.backgroundWorkersEnabled) worker = startOwnedTunnelWorker(tunnelWork);
