@@ -10,6 +10,18 @@ Connect Apps keeps the `slack` service and the five existing actions. Matrix ver
 | `send_message` | `chat.postMessage` | `chat:write` |
 | `react` | `reactions.add` | `reactions:write` |
 
+## Matrix route authorization
+
+Paths below share the `/api/integrations` prefix.
+
+| Route | Authorization and validation |
+| --- | --- |
+| `POST /connect` | Authenticated Matrix owner. Validate the service, account label and any Native Mobile return target. Require the owner's Slack consent flag. |
+| `GET /slack/oauth/authorize` | Same authenticated owner as the pending Slack consent. Accept one unexpired owner-bound state and set its signed Secure, HttpOnly, SameSite=Lax browser proof. |
+| `GET /slack/oauth/callback` | Public exact GET callback on the Matrix app origin. Require the stored single-use Slack state, matching browser cookie and one code or provider error. Recheck account admission and verify the Slack workspace and user before storing credentials. |
+| `GET /`, `GET /:id/status`, `POST /:id/refresh`, `DELETE /:id` | Authenticated Matrix owner. Validate the connection ID and require the exact owned grant for refresh and disconnect. |
+| `POST /call`, `POST /read-call`, Matrix Core | Authenticate the owner or approved scoped caller and require the selected account. Validate the action arguments and consume exact approval for writes. Return a generic 403 when Slack denies permission. |
+
 Slack's regular OAuth v2 flow uses `user_scope`, an empty bot `scope`, a server-only client secret and the Matrix-owned browser consent state and cookie. `auth.test` must agree with the workspace and Slack user from the token exchange. Web and Electron return to Connect Apps after the completion page. Native Mobile returns on its existing Matrix deep link. A revoked user token marks only its account expired.
 
 Use a dedicated confidential Slack app with workspace installs, user-only scopes and token rotation disabled. Slack's `auth.revoke` revokes the non-rotating user authorization without requesting a workspace-wide uninstall. Matrix encrypts the user token at rest. Explicit refresh rechecks the credential and its identity. [OAuth v2](https://docs.slack.dev/authentication/installing-with-oauth/) · [Token revocation](https://docs.slack.dev/reference/methods/auth.revoke/) · [Token rotation and revocation behavior](https://docs.slack.dev/authentication/using-token-rotation/#uninstalling-apps)
