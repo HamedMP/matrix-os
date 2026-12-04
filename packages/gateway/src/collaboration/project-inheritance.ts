@@ -1,6 +1,6 @@
 import { boundedProvenanceTransaction } from "../google-data/provenance/transaction.js";
 import { hasGoogleContextMarker, lockGoogleContexts } from "../google-data/runtime/contexts-schema.js";
-import {hasCompanyDriveMaterial} from "../chat/drive-sharing-guard.js";
+import { hasAudienceRestrictedChatMaterial } from "../chat/drive-sharing-guard.js";
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
 import { z } from "zod/v4";
@@ -294,7 +294,7 @@ export function createProjectInheritanceResolver(options: {
     }
     if (input.kind === "chat") {
       await trx.selectFrom("chats").select("id").where("id", "=", input.resourceId).forUpdate().executeTakeFirst();
-      if (await hasGoogleContextMarker(trx, input.ownerId, input.resourceId) || await hasCompanyDriveMaterial(trx, input.resourceId)) {
+      if (await hasGoogleContextMarker(trx, input.ownerId, input.resourceId) || await hasAudienceRestrictedChatMaterial(trx, input.resourceId)) {
         throw new ProjectInheritanceError("resource_blocked");
       }
     }
