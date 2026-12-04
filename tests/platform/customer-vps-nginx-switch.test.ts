@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -16,6 +17,7 @@ const source = 'opt/matrix/bin/matrix-nginx';
 const bundled = 'usr/local/libexec/matrix-nginx/nginx';
 const dropIn = 'etc/systemd/system/nginx.service.d/matrix-nginx.conf';
 const fallbackUnit = 'etc/systemd/system/matrix-nginx-fallback.service';
+const pending = 'usr/local/libexec/matrix-nginx/return-to-apt';
 
 afterEach(cleanupTlsFixtures);
 
@@ -39,7 +41,7 @@ const runs = async (host: TlsHost, binary: string) => {
 };
 const expectApt = async (host: TlsHost) => {
   await runs(host, 'usr/sbin/nginx');
-  expect([bundled, dropIn, fallbackUnit].filter((file) => existsSync(join(host.root, file)))).toEqual([]);
+  expect([bundled, dropIn, fallbackUnit, pending].filter((file) => existsSync(join(host.root, file)))).toEqual([]);
 };
 
 describe('matrix-nginx-switch', () => {
@@ -101,6 +103,63 @@ describe('matrix-nginx-switch', () => {
     const command = (await readFile(join(host.root, fallbackUnit), 'utf8')).match(/^ExecStart=\/usr\/bin\/python3 -I (\S+) fallback$/m)![1]!;
     expect(await readFile(join(host.root, command))).toEqual(await readFile(join(bin, 'matrix-nginx-switch')));
     expect(await readdir('distro/customer-vps/systemd')).not.toContain('matrix-nginx-fallback.service');
+  });
+
+  it('finishes a return to apt that was interrupted after the bundled binary was deselected', async () => {
+    const host = await managedHost();
+    await act(host);
+    // Killed between removing the drop-in and restarting: still the bundled process.
+    await writeFile(join(host.root, pending), '');
+    await rm(join(host.root, dropIn));
+    expect((await act(host, 'fallback')).status).toBe(0);
+    await expectApt(host);
+  });
+
+  it('keeps the recovery state and schedules a retry when apt nginx does not start either', async () => {
+    const host = await managedHost();
+    await act(host);
+    host.nginx.cannotStart = bundled;
+    await host.restart();
+    host.nginx.cannotStart = 'usr/sbin/nginx';
+    expect((await act(host, 'fallback')).status).toBe(1);
+    expect([pending, fallbackUnit, bundled].filter((file) => existsSync(join(host.root, file)))).toEqual([pending, fallbackUnit, bundled]);
+    expect(host.nginx.commands).toContain('systemctl start --no-block matrix-nginx-fallback.service');
+
+    host.nginx.cannotStart = '';
+    expect((await act(host, 'update')).status).toBe(0);
+    await runs(host, bundled);
+    expect(existsSync(join(host.root, pending))).toBe(false);
+  });
+
+  it('waits for a running switch, and systemd retries a fallback that fails', async () => {
+    const host = await managedHost();
+    await act(host);
+    host.nginx.cannotStart = bundled;
+    await host.restart();
+    host.nginx.cannotStart = '';
+    const holder = spawn('/usr/bin/python3', ['-I', '-c',
+      'import fcntl, os, sys, time; fd = os.open(sys.argv[1], os.O_RDONLY); fcntl.flock(fd, fcntl.LOCK_EX); print("held", flush=True); time.sleep(2)',
+      join(host.root, dirname(bundled))]);
+    await new Promise((done) => holder.stdout.once('data', done));
+    const started = Date.now();
+    expect((await act(host, 'fallback')).status).toBe(0);
+    expect(Date.now() - started).toBeGreaterThan(1_000);
+    await expectApt(host);
+
+    await act(host);
+    const unit = await readFile(join(host.root, fallbackUnit), 'utf8');
+    expect(unit).toMatch(/^Restart=on-failure$/m);
+    expect(unit).not.toContain('SuccessExitStatus');
+  });
+
+  it('brings the fallback of a machine an older release switched up to date without a restart', async () => {
+    const host = await managedHost();
+    await act(host);
+    await writeFile(join(host.root, fallbackUnit), '[Service]\nType=oneshot\nSuccessExitStatus=75\n');
+    host.nginx.commands.length = 0;
+    expect((await act(host)).status).toBe(0);
+    expect(await readFile(join(host.root, fallbackUnit), 'utf8')).toMatch(/^Restart=on-failure$/m);
+    expect(host.nginx.commands).toEqual(['systemctl show --property=MainPID --value nginx', 'systemctl daemon-reload']);
   });
 
   it.each([

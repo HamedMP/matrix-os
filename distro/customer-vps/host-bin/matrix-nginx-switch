@@ -24,6 +24,8 @@ BUNDLED, APT = DIRECTORY + "/nginx", "/usr/sbin/nginx"
 HELPER = "/usr/local/libexec/matrix-nginx-switch"
 DROP_IN = "/etc/systemd/system/nginx.service.d/matrix-nginx.conf"
 FALLBACK = "/etc/systemd/system/matrix-nginx-fallback.service"
+# Present from the start of a return to apt until apt nginx serves HTTPS.
+PENDING = DIRECTORY + "/return-to-apt"
 OPTIONS = "daemon on; master_process on;"
 MAX_BYTES = 64 * 1024 * 1024
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"}
@@ -47,12 +49,15 @@ ExecReload={BUNDLED} -g '{OPTIONS}' -s reload
 FALLBACK_TEXT = f"""\
 [Unit]
 Description=Return nginx to the apt binary after the Matrix OS build failed
+StartLimitIntervalSec=3600
+StartLimitBurst=20
 
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 -I {HELPER} fallback
-SuccessExitStatus=75
-TimeoutStartSec=120
+TimeoutStartSec=240
+Restart=on-failure
+RestartSec=30
 """
 
 
@@ -163,14 +168,21 @@ class Host:
         raise SwitchError("nginx does not serve HTTPS after the restart")
 
 
-def lock(host):
-    """One command at a time, held until exit. The fallback unit finds it busy during a switch."""
+def lock(host, wait):
+    """One command at a time, held until exit. The fallback waits for a running
+    switch and then decides from what it left; a timeout fails, so systemd retries."""
     os.makedirs(host.path(DIRECTORY), 0o755, exist_ok=True)
     fd = os.open(host.path(DIRECTORY), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        raise SwitchError("another nginx switch is running", 75) from None
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                os.close(fd)
+                raise SwitchError("another nginx switch is running", 75) from None
+            time.sleep(1)
     for name in os.listdir(fd):
         if name.startswith(".matrix-nginx-"):
             os.unlink(name, dir_fd=fd)
@@ -178,19 +190,40 @@ def lock(host):
 
 
 def use_apt(host):
+    """Recovery state stays until apt nginx serves HTTPS, so an interrupted or
+    failed return is finished by the fallback unit or the next host update."""
+    write_file(host.path(PENDING), b"", 0o644)
     remove(host.path(DROP_IN))
     try:
         host.restart(APT)
-    finally:
-        remove(host.path(BUNDLED))
-        remove(host.path(FALLBACK))
-        host.systemctl("daemon-reload")
+    except (SwitchError, OSError, subprocess.SubprocessError):
+        if os.path.lexists(host.path(FALLBACK)):
+            host.systemctl("start", "--no-block", "matrix-nginx-fallback.service", accepted=None)
+        raise
+    remove(host.path(BUNDLED))
+    remove(host.path(FALLBACK))
+    host.systemctl("daemon-reload")
+    remove(host.path(PENDING))
     log("nginx runs the apt binary")
+
+
+def install_recovery(host):
+    """This helper and its fallback unit, also on a machine an older release switched."""
+    with open(os.path.abspath(__file__), "rb") as source:
+        helper = source.read()
+    changed = False
+    for path, data, mode in ((HELPER, helper, 0o755), (FALLBACK, FALLBACK_TEXT.encode(), 0o644)):
+        if read_file(host.path(path), MAX_BYTES, host.production) != data:
+            write_file(host.path(path), data, mode)
+            changed = True
+    return changed
 
 
 def use_bundled(host, binary):
     if binary == read_file(host.path(BUNDLED), MAX_BYTES, host.production) and host.running(BUNDLED) \
             and read_file(host.path(DROP_IN), 64 * 1024, host.production) == DROP_IN_TEXT.encode():
+        if install_recovery(host):
+            host.systemctl("daemon-reload")
         return
     if not host.serves_https():
         # Nothing to compare the new binary with, and possibly an operator's choice.
@@ -205,9 +238,7 @@ def use_bundled(host, binary):
         raise SwitchError("the bundled nginx rejects this configuration; nginx is unchanged") from None
     try:
         os.replace(host.path(candidate), host.path(BUNDLED))
-        with open(os.path.abspath(__file__), "rb") as source:
-            write_file(host.path(HELPER), source.read(), 0o755)
-        write_file(host.path(FALLBACK), FALLBACK_TEXT.encode(), 0o644)
+        install_recovery(host)
         os.makedirs(os.path.dirname(host.path(DROP_IN)), 0o755, exist_ok=True)
         write_file(host.path(DROP_IN), DROP_IN_TEXT.encode(), 0o644)
         host.restart(BUNDLED)
@@ -224,9 +255,14 @@ def main(action, host):
     if not host.managed():
         log("skipped: not a platform-managed machine")
         return
-    held = lock(host)
+    held = lock(host, 200 if action == "fallback" else 0)
     try:
         selected = os.path.lexists(host.path(DROP_IN))
+        if os.path.lexists(host.path(PENDING)):
+            # An earlier return to apt did not finish.
+            host.test(APT)
+            use_apt(host)
+            selected = False
         if action == "update":
             binary = read_file(host.path(SOURCE), MAX_BYTES, host.production)
             if binary is not None:

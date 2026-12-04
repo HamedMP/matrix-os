@@ -749,5 +749,5 @@ runcmd:
       echo "matrix-host: messaging runtimes not installed; units installed but not enabled" >&2
     fi
     systemctl restart nginx
-    python3 -I /opt/matrix/bin/matrix-nginx-switch update || :
+    /opt/matrix/bin/matrix-nginx-switch update || :
     systemctl start matrix-db-backup.timer

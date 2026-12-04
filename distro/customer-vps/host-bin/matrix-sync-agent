@@ -622,6 +622,7 @@ prepare_update_transaction() {
   sudo rm -rf -- "$UPDATE_TRANSACTION_DIR" || return 1
   mkdir -p "$UPDATE_TRANSACTION_DIR" || return 1
   printf '%s\n' "$version" >"$UPDATE_TRANSACTION_DIR/candidate-version" || return 1
+  record_nginx_https_baseline || return 1
   : >"$UPDATE_TRANSACTION_DIR/systemd.enablement"
   : >"$UPDATE_TRANSACTION_DIR/systemd.activity"
   record_update_payload_directory "$extract_dir/bin" "$BIN_DIR" bin || return 1
@@ -1660,7 +1661,7 @@ apply_update() {
       gateway_reached=true
       if [ "$observed_running_version" = "$version" ]; then
         gateway_version_matched=true
-        if terminal_runtime_is_healthy; then
+        if terminal_runtime_is_healthy && nginx_https_is_healthy; then
           healthy=true; break
         fi
       fi
