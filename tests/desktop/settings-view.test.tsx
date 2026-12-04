@@ -66,11 +66,14 @@ describe("SettingsView", () => {
     expect(screen.queryByRole("button", { name: "Agent (Hermes)" })).toBeNull();
   });
 
-  it.each(["https://x.test", "https://app.matrix-os.com"])("uses the authenticated %s authority for WhatsApp href and system-browser open", async (platformHost) => {
+  it.each(["https://x.test", "https://app.matrix-os.com"])("uses the authenticated %s authority for Slack and WhatsApp links and system-browser open", async (platformHost) => {
     useConnection.setState({ platformHost, api: { get: vi.fn().mockResolvedValue({ connected: false, admission: "public" }) } as never });
     render(<SettingsView section="messaging" />);
     const link = await screen.findByRole("link", {name:"Connect WhatsApp"});
-    expect(screen.queryByRole("link", {name:"Add to Slack"})).toBeNull();
+    const slack = screen.getByRole("link", { name: "Add to Slack" });
+    expect(slack.getAttribute("href")).toBe(`${platformHost}/slack/install`);
+    fireEvent.click(slack);
+    await waitFor(() => expect(window.operator!.invoke).toHaveBeenCalledWith("shell:open-external", { url: `${platformHost}/slack/install` }));
     expect(link.getAttribute("href")).toBe(`${platformHost}/whatsapp/connect`);
     fireEvent.click(link);
     await waitFor(() => expect(window.operator!.invoke).toHaveBeenCalledWith("shell:open-external", {url:`${platformHost}/whatsapp/connect`}));
