@@ -27,6 +27,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   freeTierSleep: 'free-tier-sleep',
   /** When on, free admission requires an invite (spec 2691 decision D4). */
   freeTierInviteRequired: 'free-tier-invite-required',
+  /** Gates creating and accepting preview Slack owner-mention summary proofs. */
+  slackMentionSummary: 'slack-mention-summary',
 } as const;
 
 export type PlatformFeatureFlag = (typeof PLATFORM_FEATURE_FLAGS)[keyof typeof PLATFORM_FEATURE_FLAGS];
