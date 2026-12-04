@@ -1,3 +1,4 @@
+import { admittedOwnerHttpInput, type OwnerHttpInputProvenance } from "./owner-http-input.js";
 import { SLACK_SUMMARY_DISPATCH } from "./slack-summary-admission.js";
 import { ROUTINE_DIRECT_DISPATCH, type RoutineDirectDispatch } from "./routine-direct-admission.js";
 import { routineCreationContext } from "./routine-creation-policy.js";
@@ -57,7 +58,7 @@ export interface TurnAdmissionOptions {
 
 export const PROJECT_SETUP_DRAFTING = Symbol("project-setup-drafting");
 
-export interface CanonicalTurnProvenance {
+export interface CanonicalTurnProvenance extends OwnerHttpInputProvenance {
   [PROJECT_SETUP_DRAFTING]?: { revision: number; mode?: never } | {
     revision: number; mode: "interview"; prompt: string;
     withheldMarkdown: ProjectSetupMarkdownKind[];
@@ -331,6 +332,7 @@ async function admitTimedTurn(
       timer?.mark("admission_post_catalog", phaseStartedAt);
       const repositoryStartedAt = timer ? performance.now() : 0;
       admitted = await deps.repository.admitTurn(owner, {
+        ...admittedOwnerHttpInput(principal, owner, provenance),
         chatId,
         baseRevision: input.baseRevision,
         requestHash,

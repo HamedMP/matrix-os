@@ -1,5 +1,6 @@
 import { CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
 import { appendProjectSetupTranscript, type SetupTranscriptMessage } from "./project-setup-transcript.js";
+import type { OwnerHttpInputProvenance } from "./owner-http-input.js";
 import { lockRunCollaborationScope } from "./run-scope-lock.js";
 import { projectChatChanged, projectChatSnapshot, type ProjectChatHook } from "./project-chat-hook.js";
 import { assertPrivateRoutineTurn } from "./private-routine-authority.js";
@@ -181,7 +182,7 @@ export interface UpdateChatInput {
   currentSelection?: CanonicalChatModelSelection;
 }
 
-export interface AdmitTurnInput {
+export interface AdmitTurnInput extends OwnerHttpInputProvenance {
   requestHash?: string;
   chatId: string;
   baseRevision: number;

@@ -141,6 +141,8 @@ export interface ChatAttachmentsTable {
 }
 
 export interface ChatTurnsTable {
+  /** Server-only original-input provenance; never projected into public Turn JSON. */
+  owner_http_input: Generated<boolean>;
   id: string;
   chat_id: string;
   client_request_id: string;
@@ -178,6 +180,7 @@ export interface ChatRunsTable {
 }
 
 export interface ChatQueuedTurnsTable {
+  owner_http_input: Generated<boolean>;
   id: string;
   chat_id: string;
   client_request_id: string;
@@ -232,6 +235,7 @@ export interface ChatRunEventsTable {
   run_id: string;
   run_seq: Generated<number | null>;
   event: JsonValue;
+  slack_review_proposal: Generated<unknown>;
   occurred_at: Timestamp;
 }
 
@@ -576,6 +580,8 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
       UNIQUE (chat_id, client_request_id)
     )
   `.execute(db);
+  await sql`ALTER TABLE chat_turns ADD COLUMN IF NOT EXISTS owner_http_input BOOLEAN NOT NULL DEFAULT false`.execute(db);
+  await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS owner_http_input BOOLEAN NOT NULL DEFAULT false`.execute(db);
   await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS context_snapshot JSONB`.execute(db);
   await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS request_hash TEXT`.execute(db);
   await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS actor_request_id TEXT`.execute(db);
@@ -694,7 +700,8 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   `.execute(db);
   await sql`
     ALTER TABLE chat_run_events
-    ADD COLUMN IF NOT EXISTS run_seq BIGINT
+    ADD COLUMN IF NOT EXISTS run_seq BIGINT,
+    ADD COLUMN IF NOT EXISTS slack_review_proposal JSONB
   `.execute(db);
   await sql`
     WITH existing_max AS (
