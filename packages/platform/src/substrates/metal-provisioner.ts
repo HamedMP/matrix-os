@@ -1,15 +1,13 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
-import { z } from 'zod/v4';
 import { AccountDeletionAdmissionError, withAccountDeletionAdmission } from '../account-deletion/admission.js';
 import { createRegistrationToken, type RegistrationToken } from '../customer-vps-auth.js';
 import { renderCloudInitTemplate } from '../customer-vps-cloud-init.js';
 import type { CustomerVpsConfig } from '../customer-vps-config.js';
 import { buildHostConfig } from '../customer-vps-host-config.js';
 import { hostBundleUrlForImageVersion } from '../customer-vps-host-bundle.js';
-import { ClerkUserIdSchema, CustomerHandleSchema, RuntimeSlotSchema } from '../customer-vps-schema.js';
 import { toUserMachineRow } from '../database/user-machine-records.js';
-import { DEFAULT_DEVELOPER_TOOLS, DeveloperToolsSchema, type DeveloperToolId } from '../developer-tools.js';
+import { DEFAULT_DEVELOPER_TOOLS, type DeveloperToolId } from '../developer-tools.js';
 import {
   getActiveUserMachineByClerkId,
   getHostBundleRelease,
@@ -24,6 +22,18 @@ import type { MetalHost, MetalHostsRepository } from './metal-hosts-repository.j
 import { enqueueMetalVmDeletion } from './metal-vm-deletions.js';
 import { admitMetalPreview } from './metal-preview-admission.js';
 import { isMetalRegistrationExpired, neverRegistered } from './metal-registration-window.js';
+import {
+  HOSTD_TIER, METAL_DEVELOPER_TOOLS, METAL_PREVIEW_HEADROOM_RESERVE_MIB, METAL_PREVIEW_MAX_ACTIVE, METAL_VM_SHAPES,
+  PreviewInputSchema, ProvisionInputSchema,
+  type MetalPreviewProvisionResult, type MetalProvisionResult, type MetalTier,
+} from './metal-build-contract.js';
+import { errorCode, mapBounded, withMetalServerEnv } from './metal-build-helpers.js';
+
+export {
+  METAL_DEVELOPER_TOOLS, METAL_PREVIEW_HEADROOM_RESERVE_MIB, METAL_PREVIEW_MAX_ACTIVE, METAL_VM_SHAPES,
+} from './metal-build-contract.js';
+export type { MetalPreviewProvisionResult, MetalProvisionResult, MetalTier } from './metal-build-contract.js';
+export { withMetalServerEnv } from './metal-build-helpers.js';
 
 /**
  * Provisions owner runtimes as VMs on Matrix-operated metal hosts (spec 2691,
@@ -59,69 +69,6 @@ export const METAL_PROVISION_MIN_INTERVAL_MS = 30_000;
 const PROVISION_THROTTLE_MAX_ENTRIES = 10_000;
 /** Background teardowns in flight; one per failed-row transition, capped for shutdown drains. */
 const BACKGROUND_DESTROY_MAX = 256;
-
-export type MetalTier = 'free' | 'paid';
-
-/**
- * Free VM limits from the metal design. Paid sizing on metal is not decided;
- * an upgraded owner keeps their VM and changes policy through hostd instead of
- * being provisioned again, so paid uses the same create shape for now.
- */
-export const METAL_VM_SHAPES = {
-  // 40 GiB thin disk: the golden (~17 GB) plus Browser (~1 GB, needs 2 GiB free)
-  // and owner data. Must not exceed hostd's FREE_DISK_GIB
-  // (packages/hostd/src/vm-lifecycle.ts), which refuses larger free creates.
-  free: { bootMiB: 2048, maxMiB: 8192, diskGiB: 40 },
-  paid: { bootMiB: 2048, maxMiB: 8192, diskGiB: 20 },
-  // A `preview-vps` PR preview (spec 2712): the 4 GiB of the Hetzner cx23 it
-  // replaces, room to grow for builds, and a disk that holds golden plus two
-  // unpacked releases (ENG-615). Created as hostd tier `paid`, whose limits fit.
-  preview: { bootMiB: 4096, maxMiB: 12288, diskGiB: 60 },
-} as const;
-
-/** The hostd tier each shape is created with; hostd's `free` tier pins the free shape. */
-const HOSTD_TIER = { free: 'free', paid: 'paid', preview: 'paid' } as const;
-
-/** Active metal previews allowed platform-wide (spec 2712). */
-export const METAL_PREVIEW_MAX_ACTIVE = 8;
-/** Memory a host keeps for free users after reserving a preview's ceiling. */
-export const METAL_PREVIEW_HEADROOM_RESERVE_MIB = 131_072;
-const PREVIEW_HANDLE = /^pr-[1-9][0-9]{0,9}$/;
-
-/**
- * Developer tools preinstalled per tier when the caller names none. Free
- * runtimes always preinstall only Claude Code and Codex (the free plan selects
- * no tools); OpenCode and Pi stay installable from the Terminal + menu. Paid
- * uses the owner's plan-step choice, else the default set.
- */
-export const METAL_DEVELOPER_TOOLS: Record<MetalTier, readonly DeveloperToolId[]> = {
-  free: ['codex', 'claude-code'],
-  paid: DEFAULT_DEVELOPER_TOOLS,
-};
-
-export type MetalProvisionResult = { machineId: string }
-  | { error: 'busy' | 'unavailable' | 'throttled' | 'retry_exhausted' | 'support_required' };
-
-/** `free_owner`: the preview owner holds a free entitlement, so a preview could be counted as free. */
-export type MetalPreviewProvisionResult = { machineId: string }
-  | { error: 'busy' | 'unavailable' | 'throttled' | 'retry_exhausted' | 'free_owner' | 'owner_limit' };
-
-const PreviewInputSchema = z.object({
-  clerkUserId: ClerkUserIdSchema,
-  handle: z.string().regex(PREVIEW_HANDLE),
-  accessClerkUserIds: z.array(ClerkUserIdSchema).max(8),
-  /** The owner's preview limit across substrates (CustomerVpsConfig.previewProvisioningLimit). */
-  ownerPreviewLimit: z.number().int().min(1).max(1000),
-}).strict();
-
-const ProvisionInputSchema = z.object({
-  clerkUserId: ClerkUserIdSchema,
-  handle: CustomerHandleSchema,
-  tier: z.enum(['free', 'paid']),
-  runtimeSlot: RuntimeSlotSchema.optional().default('primary'),
-  /** A paid owner's plan-step choice (canonicalized like the Hetzner path). Ignored for free. */
-  developerTools: DeveloperToolsSchema.optional(),
-});
 
 type Log = (event: string, fields: Record<string, unknown>) => void;
 const defaultLog: Log = (event, fields) => console.error(`[metal-provisioner] ${event}`, JSON.stringify(fields));
@@ -177,67 +124,6 @@ export interface MetalBuildLifecycle {
   buildStarted?(input: { clerkUserId: string; machineId: string; tier: MetalTier; attempt: number }): void;
   /** A build row was failed (its `failure_code`). */
   buildFailed?(input: { clerkUserId: string; machineId: string; failureCode: string }): void;
-}
-
-function errorCode(error: unknown): string {
-  if (error instanceof HostdError) return error.code;
-  return error instanceof Error ? error.name : 'unknown';
-}
-
-/**
- * Adds `MATRIX_SERVER_PROVIDER=metal`, `MATRIX_SERVER_REF=<machineId>` and
- * `MATRIX_UPDATE_EXPANSION_FACTOR=5` to host.env, right after its `MATRIX_MACHINE_ID` line and at the same indent.
- * hostd assigns the VM id on create, after this renders, so the guest names
- * its platform machine instead. The lines are added here rather than through
- * template placeholders so Hetzner user data, which runs within bytes of its
- * 32 KiB limit, stays byte-identical. Returns null unless the template has
- * exactly one such line.
- */
-/**
- * The platform's app origin as a guest env line, so the VM's gateway trusts
- * Browser/Cloud desktop requests from it (the gateway otherwise assumes
- * https://app.matrix-os.com). Only a bare https origin is written.
- */
-function publicAppOriginLine(indent: string, origin: string | undefined): string {
-  if (origin === undefined) return '';
-  try {
-    const url = new URL(origin);
-    if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) return '';
-    if (url.origin !== origin.replace(/\/$/, '')) return '';
-    return `\n${indent}MATRIX_PUBLIC_APP_URL=${url.origin}`;
-  } catch (error) {
-    if (error instanceof TypeError) return '';
-    throw error;
-  }
-}
-
-export function withMetalServerEnv(userData: string, machineId: string, publicAppOrigin?: string): string | null {
-  const escaped = machineId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = new RegExp(`^([ \\t]*)MATRIX_MACHINE_ID=${escaped}$`, 'gm');
-  const matches = [...userData.matchAll(pattern)];
-  if (matches.length !== 1) return null;
-  const [line, indent] = matches[0]!;
-  const at = matches[0]!.index + line.length;
-  // A metal disk holds the app plus its rollback copy (~4.2 GiB each), so the
-  // shared update check's default 8x-download headroom refuses the second
-  // update on a 40 GiB disk. An update needs ~4.3x (download + unpacked app).
-  const added = `\n${indent}MATRIX_SERVER_PROVIDER=metal\n${indent}MATRIX_SERVER_REF=${machineId}`
-    + `\n${indent}MATRIX_UPDATE_EXPANSION_FACTOR=5`
-    + publicAppOriginLine(indent, publicAppOrigin);
-  return userData.slice(0, at) + added + userData.slice(at);
-}
-
-async function mapBounded<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let next = 0;
-  async function worker(): Promise<void> {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await fn(items[index]!);
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
 }
 
 export function createMetalProvisioner(deps: MetalProvisionerDeps) {
