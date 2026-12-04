@@ -123,6 +123,21 @@ describe("Slack in Connect Apps", () => {
     expect((await db.listConnectedServices(owner)).map(row => row.id)).toEqual([second.id]);
   });
 
+  it("returns a safe permission error on both action routes without expiring the grant", async () => {
+    const platform = fixture();
+    const connection = await connect(platform, "T001");
+    const action = { service: "slack", action: "list_channels", connectionId: connection.id, label: connection.account_label };
+
+    for (const [path, error] of [["/call", "missing_scope"], ["/read-call", "not_in_channel"]] as const) {
+      fetcher.mockResolvedValueOnce(Response.json({ ok: false, error }));
+      const response = await platform.send(path, "POST", action);
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({ error: "Integration access denied. Check the connected account's permissions." });
+    }
+
+    expect((await db.getConnectedService(connection.id))?.status).toBe("active");
+  });
+
   it("blocks the retired owner's legacy Slack action and leaves revocation retryable", async () => {
     const old = await db.connectService({ userId: owner, service: "slack", pipedreamAccountId: "apn_slack",
       accountLabel: "Work", scopes: [] });
