@@ -30,6 +30,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
   let enterprise = "158";
   let tokenVersion = 0;
   let revokeFailure = false;
+  let profileUnavailable = false;
   let revoked = false;
   const revocations: string[] = [];
   const operations: Array<{ path: string; query: Record<string, string>; body: unknown }> = [];
@@ -44,7 +45,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
       expect(body.client_secret).toBe("fixture-box-secret");
       if (url.pathname === "/oauth2/revoke") {
         revocations.push(body.token!);
-        expect(body.token).toBe(`fixture-refresh-${tokenVersion}`);
+        if (body.token !== `fixture-refresh-${tokenVersion}`) return Response.json({ error: "invalid_grant" }, { status: 400 });
         if (revokeFailure) {
           revokeFailure = false;
           return new Response(null, { status: 503 });
@@ -54,7 +55,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
       }
       expect(url.pathname).toBe("/oauth2/token");
       if (body.grant_type === "refresh_token") {
-        expect(body.refresh_token).toBe(`fixture-refresh-${tokenVersion}`);
+        if (body.refresh_token !== `fixture-refresh-${tokenVersion}`) return Response.json({ error: "invalid_grant" }, { status: 400 });
         tokenVersion++;
       } else {
         expect(body).toMatchObject({ grant_type: "authorization_code", code: "fixture-code", redirect_uri: callback });
@@ -68,6 +69,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
     if (url.pathname === "/2.0/users/me") {
       expect(init?.method).toBe("GET");
       expect(url.searchParams.get("fields")).toBe("id,login,name,enterprise");
+      if (profileUnavailable) return new Response(null, { status: 503 });
       return Response.json({ id: "162", login: "Owner@example.test", name: "Box Owner", enterprise: { id: enterprise } });
     }
     const query = Object.fromEntries(url.searchParams);
@@ -103,6 +105,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
   return { db, owner, other, app, request, operations, revocations,
     setActor: (id: string) => { actor = id; }, retire: () => { retired = true; },
     setEnterprise: (id: string) => { enterprise = id; },
+    setProfileUnavailable: (value: boolean) => { profileUnavailable = value; },
     failRevoke: () => { revokeFailure = true; }, revoked: () => revoked,
     close: async () => { await configured.close(); await db.destroy(); } };
 }
@@ -209,5 +212,37 @@ it("retires Box Pipedream calls and retries explicit disconnects", async () => {
     await f.db.raw("UPDATE matrix_google_workspace_credentials SET revoke_lease_until = now() WHERE connection_id = $1", [direct.id]);
     expect((await f.request(`/${direct.id}`, "DELETE")).status).toBe(200);
     expect(f.revocations).toEqual(["fixture-refresh-0", "fixture-refresh-0"]);
+  } finally { await f.close(); }
+});
+
+it("retries Box identity checking without rotating the consumed token again", async () => {
+  const f = await fixture();
+  try {
+    const direct = await connect(f);
+    f.setProfileUnavailable(true);
+    expect((await f.request(`/${direct.id}/refresh`, "POST")).ok).toBe(false);
+    const read = () => f.request("/read-call", "POST", { service: "box", action: "list_files", connectionId: direct.id, label: "Work" });
+    expect((await read()).ok).toBe(false);
+    expect(f.operations).toEqual([]);
+
+    f.setProfileUnavailable(false);
+    expect((await f.request(`/${direct.id}/refresh`, "POST")).status).toBe(200);
+    const result = await read();
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ data: rootPage });
+    expect((await f.request(`/${direct.id}`, "DELETE")).status).toBe(200);
+    expect(f.revocations).toEqual(["fixture-refresh-1"]);
+  } finally { await f.close(); }
+});
+
+it("disconnects a rotated Box grant while identity checking is unavailable", async () => {
+  const f = await fixture();
+  try {
+    const direct = await connect(f);
+    f.setProfileUnavailable(true);
+    expect((await f.request(`/${direct.id}/refresh`, "POST")).ok).toBe(false);
+    expect((await f.request(`/${direct.id}`, "DELETE")).status).toBe(200);
+    expect(f.revocations).toEqual(["fixture-refresh-1"]);
+    expect(await f.db.listConnectedServices(f.owner)).toEqual([]);
   } finally { await f.close(); }
 });
