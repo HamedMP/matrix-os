@@ -1361,11 +1361,13 @@ install_browser_isolation() {
 
 # browser_health_ok: right after setup a desktop unit can be mid-restart (the panel
 # exits once while the display starts; systemd restarts it 3s later), so a failed
-# check is retried a bounded number of times before browser use is reported broken.
+# check is retried, within one 60-second deadline, before browser use is reported broken.
 browser_health_ok() {
-  local attempt
+  local attempt remaining deadline=$((SECONDS + 60))
   for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    timeout 60 /opt/matrix/bin/matrix-install-browser --health-check >>"$MATRIX_INSTALL_LOG" 2>&1 && return 0
+    remaining=$((deadline - SECONDS))
+    [ "$remaining" -gt 0 ] || return 1
+    timeout "$remaining" /opt/matrix/bin/matrix-install-browser --health-check >>"$MATRIX_INSTALL_LOG" 2>&1 && return 0
     [ "$attempt" = 10 ] || sleep 3
   done
   return 1
@@ -2134,10 +2136,13 @@ verify_services() {
 # rerun_command: the installer command that keeps this run's opt-outs. The account,
 # access mode and Headscale server are read back from host.env on a rerun.
 rerun_command() {
-  local flags=""
+  local flags="" env=""
+  # A rerun downloads again: keep the release this run installed.
+  [ "$DEFAULT_CHANNEL" = "dev" ] || env="${env}MATRIX_CHANNEL=${DEFAULT_CHANNEL} "
+  [ "$(bundle_source)" = "default" ] || env="${env}MATRIX_HOST_BUNDLE_URL=$(printf '%q' "$MATRIX_HOST_BUNDLE_URL") "
   [ "$OPT_BROWSER" = "on" ] || flags="${flags} --no-browser"
   [ "${OPT_HERDR:-off}" = "on" ] || [ -z "${MATRIX_HERDR_CORE_BIN:-}" ] || flags="${flags} --no-herdr"
-  printf 'curl -fsSL https://matrix-os.com/install-server.sh | sudo bash%s\n' "${flags:+ -s --${flags}}"
+  printf 'curl -fsSL https://matrix-os.com/install-server.sh | sudo %sbash%s\n' "$env" "${flags:+ -s --${flags}}"
 }
 
 # Before the owner signs in to the private network there is no address to open,

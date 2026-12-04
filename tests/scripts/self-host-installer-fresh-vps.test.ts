@@ -88,12 +88,13 @@ describe("self-host installer on a fresh root-only VPS", () => {
   });
 
   describe("summary before the private-network sign-in", () => {
-    function summary(vars: string) {
+    function summary(vars: string, env: Record<string, string> = {}) {
       return run(
         `hostname() { printf '203.0.113.7\\n'; }
 MATRIX_RUN_USER=alice MATRIX_HOME_DIR=/home/alice/matrix OPT_BROWSER=on OPT_HERDR=off
 ${vars}
 print_summary`,
+        env,
       );
     }
 
@@ -120,6 +121,17 @@ print_summary`,
       );
     });
 
+    it("keeps a chosen release channel and bundle in the rerun command", () => {
+      const result = summary("OPT_ACCESS=tailscale MATRIX_TAILNET_URL=", {
+        MATRIX_CHANNEL: "stable",
+        MATRIX_HOST_BUNDLE_URL: "https://bundles.example.com/pr-1/matrix-host-bundle.tar.gz",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain(
+        "\n  curl -fsSL https://matrix-os.com/install-server.sh | sudo MATRIX_CHANNEL=stable MATRIX_HOST_BUNDLE_URL=https://bundles.example.com/pr-1/matrix-host-bundle.tar.gz bash\n",
+      );
+    });
+
     it("prints the address, code editor and CLI gateway once signed in", () => {
       const result = summary(
         "OPT_ACCESS=tailscale MATRIX_TAILNET_URL=https://box.example.ts.net MATRIX_TAILSCALE_OWNER_LOGIN=alice@example.com",
@@ -136,10 +148,10 @@ print_summary`,
     // First live run: the desktop panel exits once while the display starts and
     // systemd restarts it 3s later; a single check in that window reported
     // "systemctl exit 3" and browser use as failed.
-    function check(failures: number) {
+    function check(failures: number, secondsPerCheck = 0) {
       const calls = join(dir, "calls");
       const result = run(
-        `timeout() { printf '%s\\n' "$*" >>"${calls}"; [ "$(wc -l <"${calls}")" -gt ${failures} ]; }
+        `timeout() { printf '%s\\n' "$*" >>"${calls}"; SECONDS=$((SECONDS + ${secondsPerCheck})); [ "$(wc -l <"${calls}")" -gt ${failures} ]; }
 sleep() { :; }
 MATRIX_INSTALL_LOG=/dev/null
 browser_health_ok`,
@@ -159,6 +171,12 @@ browser_health_ok`,
       const { result, lines } = check(1000);
       expect(result.status).not.toBe(0);
       expect(lines).toHaveLength(10);
+    });
+
+    it("keeps every check inside one 60-second deadline", () => {
+      const { result, lines } = check(1000, 25);
+      expect(result.status).not.toBe(0);
+      expect(lines.map((line) => line.split(" ")[0])).toEqual(["60", "35", "10"]);
     });
 
     it("is what configure_browser uses after setup", () => {
