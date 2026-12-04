@@ -9,6 +9,8 @@ export interface InstalledAppWindowLike {
   on(event: "resize" | "move" | "close" | "closed", listener: () => void): unknown;
   isDestroyed(): boolean;
   isMinimized(): boolean;
+  isFocused(): boolean;
+  minimize(): void;
   restore(): void;
   show(): void;
   focus(): void;

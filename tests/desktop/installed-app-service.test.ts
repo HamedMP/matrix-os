@@ -9,7 +9,7 @@ function fakeWindow() {
   const win = {
     on: vi.fn((event: string, listener: Listener) => { listeners.set(event, [...(listeners.get(event) ?? []), listener]); }),
     isDestroyed: () => destroyed,
-    isMinimized: () => false,
+    isMinimized: () => false, isFocused: vi.fn(() => false), minimize: vi.fn(),
     restore: vi.fn(), show: vi.fn(), focus: vi.fn(),
     close: vi.fn(() => { if (destroyed) return; emit("close"); destroyed = true; emit("closed"); }),
     getBounds: () => ({ x: 0, y: 0, width: 900, height: 600 }),
@@ -31,7 +31,7 @@ describe("installed apps service", () => {
   function setup() {
     const records = [record("1"), record("2")];
     const contexts: unknown[] = [];
-    const hosts: Array<{ installId: string; load: ReturnType<typeof vi.fn>; authChanged: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn> }> = [];
+    const hosts: Array<{ installId: string; load: ReturnType<typeof vi.fn>; authChanged: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn>; zoom: { getZoomFactor: () => number; setZoomFactor: ReturnType<typeof vi.fn> } }> = [];
     const windows: Array<ReturnType<typeof fakeWindow>> = [];
     const service = createInstalledAppsService({
       records: { get: async (id) => records.find((item) => item.installId === id) ?? null },
@@ -41,7 +41,7 @@ describe("installed apps service", () => {
         contexts.push(context);
         const window = fakeWindow();
         windows.push(window);
-        const host = { installId: item.installId, load: vi.fn(async () => undefined), authChanged: vi.fn(), dispose: vi.fn() };
+        const host = { installId: item.installId, load: vi.fn(async () => undefined), authChanged: vi.fn(), dispose: vi.fn(), zoom: { getZoomFactor: () => 1.2, setZoomFactor: vi.fn() } };
         hosts.push(host);
         return { window, host };
       },
@@ -69,6 +69,24 @@ describe("installed apps service", () => {
     service.authChanged({ ...signedOut, authGeneration: 10 });
     expect(hosts[0]!.authChanged).toHaveBeenCalledTimes(1);
     expect(hosts[1]!.authChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives the application menu the focused app window, and none when no app has focus", async () => {
+    const { service, records, hosts, windows } = setup();
+    await service.open(records[0]!.installId);
+    await service.open(records[1]!.installId);
+    expect(service.focusedWindow()).toBeNull();
+    windows[1]!.isFocused.mockReturnValue(true);
+    const focused = service.focusedWindow()!;
+    focused.webContents.reload();
+    focused.webContents.setZoomFactor(1.3);
+    focused.minimize();
+    focused.close();
+    expect(focused.webContents.getZoomFactor()).toBe(1.2);
+    expect(hosts.map((host) => host.load.mock.calls.length)).toEqual([1, 2]);
+    expect(hosts[1]!.zoom.setZoomFactor).toHaveBeenCalledWith(1.3);
+    expect(windows[1]!.minimize).toHaveBeenCalledOnce();
+    expect(windows.map((window) => window.isDestroyed())).toEqual([false, true]);
   });
 
   it("closes every window and tears down hosts on dispose", async () => {

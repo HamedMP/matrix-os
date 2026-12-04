@@ -45,7 +45,7 @@ function setup(overrides: {
       setBounds: vi.fn(),
       attach: vi.fn(),
       loadUrl: vi.fn(overrides.loadUrl ?? (async () => undefined)),
-      destroy: vi.fn(),
+      destroy: vi.fn(), getScale: () => 1.2, setScale: vi.fn(),
     };
     views.push(view);
     return view;
@@ -96,6 +96,16 @@ describe("installed app window host", () => {
     expect(shown.at(-1)).toBe(expected);
     expect(host.state()).toBe(expected);
     expect(views).toHaveLength(0);
+  });
+
+  it("zooms the app view, and nothing while a state page shows", async () => {
+    const { host: { load, zoom }, views } = setup();
+    zoom.setZoomFactor(1.5);
+    expect(zoom.getZoomFactor()).toBe(1);
+    await load();
+    zoom.setZoomFactor(1.3);
+    expect(zoom.getZoomFactor()).toBe(1.2);
+    expect(views[0]!.setScale).toHaveBeenCalledExactlyOnceWith(1.3);
   });
 
   it("does not call the catalog while signed out", async () => {

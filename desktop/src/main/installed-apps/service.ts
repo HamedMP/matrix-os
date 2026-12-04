@@ -7,6 +7,7 @@ import {
   type InstalledAppOpenResult,
   type InstalledAppWindowLike,
 } from "./controller";
+import type { FocusedAppWindow } from "../platform/menu-routing";
 import type { InstalledAppAuthSnapshot } from "./app-host";
 import type { InstalledAppRecord } from "./record";
 
@@ -14,6 +15,7 @@ export interface InstalledAppHostLike {
   load(): Promise<void>;
   authChanged(status: InstalledAppAuthSnapshot): void;
   dispose(): void;
+  zoom: Omit<FocusedAppWindow["webContents"], "reload">;
 }
 
 export interface InstalledAppsServiceOptions<W extends InstalledAppWindowLike> {
@@ -71,6 +73,15 @@ export function createInstalledAppsService<W extends InstalledAppWindowLike>(opt
         console.warn("[installed-apps] app window reload failed:", error instanceof Error ? error.name : "UnknownError");
       });
       return true;
+    },
+
+    /** The app window that has focus, for the application menu. Its page is the app view, not the state page. */
+    focusedWindow(): FocusedAppWindow | null {
+      const installId = controller.installIds().find((id) => controller.current(id)?.isFocused());
+      const window = installId ? controller.current(installId) : null;
+      const host = installId ? hosts.get(installId) : undefined;
+      if (!installId || !window || !host) return null;
+      return { close: () => window.close(), minimize: () => window.minimize(), webContents: { ...host.zoom, reload: () => { this.reload(installId); } } };
     },
 
     close(installId: string): void {
