@@ -450,10 +450,16 @@ resolve_run_user() {
   fi
   if [ -z "$candidate" ]; then
     candidate="${SUDO_USER:-}"
+    # Root on a fresh VPS (sudo from root, or no sudo at all) has no personal account.
+    [ "$candidate" != "root" ] || candidate=""
   fi
-  if [ -z "$candidate" ] && has_tty; then
-    printf 'Run Matrix as which account? [matrix] ' >/dev/tty
-    IFS= read -r candidate </dev/tty || candidate=""
+  if [ -z "$candidate" ]; then
+    if has_tty; then
+      printf 'Run Matrix as which account? [matrix] ' >/dev/tty
+      IFS= read -r candidate </dev/tty || candidate=""
+    else
+      log "Running Matrix as the account 'matrix' (created if missing). To use another account, rerun with --user <name>."
+    fi
   fi
   candidate="${candidate:-matrix}"
 
@@ -1353,6 +1359,18 @@ install_browser_isolation() {
   systemctl is-active --quiet "user@${uid}.service"
 }
 
+# browser_health_ok: right after setup a desktop unit can be mid-restart (the panel
+# exits once while the display starts; systemd restarts it 3s later), so a failed
+# check is retried a bounded number of times before browser use is reported broken.
+browser_health_ok() {
+  local attempt
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    timeout 60 /opt/matrix/bin/matrix-install-browser --health-check >>"$MATRIX_INSTALL_LOG" 2>&1 && return 0
+    [ "$attempt" = 10 ] || sleep 3
+  done
+  return 1
+}
+
 configure_browser() {
   if [ "$OPT_BROWSER" != "on" ]; then
     rm -f /etc/sudoers.d/matrix-browser-runtime
@@ -1384,7 +1402,7 @@ configure_browser() {
   systemctl enable matrix-browser-runtime >>"$MATRIX_INSTALL_LOG" 2>&1 || true
   log "Installing Chrome and the browser desktop (this can take several minutes)"
   if timeout 1800 /opt/matrix/bin/matrix-install-browser >>"$MATRIX_INSTALL_LOG" 2>&1 \
-    && timeout 60 /opt/matrix/bin/matrix-install-browser --health-check >>"$MATRIX_INSTALL_LOG" 2>&1; then
+    && browser_health_ok; then
     ok "Browser use is ready"
   else
     warn "browser use setup failed; Matrix OS core is still installed. It retries at boot; details: journalctl -u matrix-browser-runtime -n 100 --no-pager"
@@ -2113,15 +2131,54 @@ verify_services() {
   fi
 }
 
+# rerun_command: the installer command that keeps this run's opt-outs. The account,
+# access mode and Headscale server are read back from host.env on a rerun.
+rerun_command() {
+  local flags=""
+  [ "$OPT_BROWSER" = "on" ] || flags="${flags} --no-browser"
+  [ "${OPT_HERDR:-off}" = "on" ] || [ -z "${MATRIX_HERDR_CORE_BIN:-}" ] || flags="${flags} --no-herdr"
+  printf 'curl -fsSL https://matrix-os.com/install-server.sh | sudo bash%s\n' "${flags:+ -s --${flags}}"
+}
+
+# Before the owner signs in to the private network there is no address to open,
+# so the summary gives the next commands instead of URLs.
+print_signin_pending_summary() {
+  local login_args
+  login_args="$(tailscale_login_args)"
+  cat <<EOF
+
+${COLOR_YELLOW}${COLOR_BOLD}Matrix OS is installed, but you cannot open it yet.${COLOR_RESET}
+Matrix is reachable only over your private network (${OPT_ACCESS}), and this
+computer has not signed in to it. Finish setup with:
+
+  sudo tailscale up${login_args:+ ${login_args}}
+  $(rerun_command)
+
+The first command prints a link to sign in. The second reruns this installer
+to finish private-network setup; your data and settings are kept.
+
+Runs as: ${MATRIX_RUN_USER}
+Browser use: ${OPT_BROWSER}
+Herdr sessions: ${OPT_HERDR:-off}
+Home: ${MATRIX_HOME_DIR}
+
+Useful commands:
+  systemctl status matrix-terminal-runtime matrix-gateway matrix-shell matrix-code nginx --no-pager
+  journalctl -u matrix-terminal-runtime -u matrix-gateway -u matrix-shell -u matrix-code -n 200 --no-pager
+EOF
+}
+
 print_summary() {
   local ip password_line ui_url access_note cli_url
+  if [ "$OPT_ACCESS" != "public" ] && [ -z "${MATRIX_PUBLIC_URL:-}" ] && [ -z "$MATRIX_TAILNET_URL" ]; then
+    print_signin_pending_summary
+    return 0
+  fi
   ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
   if [ -n "${MATRIX_PUBLIC_URL:-}" ]; then
     ui_url="$MATRIX_PUBLIC_URL"
-  elif [ "$OPT_ACCESS" != "public" ] && [ -n "$MATRIX_TAILNET_URL" ]; then
-    ui_url="$MATRIX_TAILNET_URL"
   elif [ "$OPT_ACCESS" != "public" ]; then
-    ui_url="(finish the private-network login, then run: tailscale status)"
+    ui_url="$MATRIX_TAILNET_URL"
   elif [ "$MATRIX_DOMAIN" != "_" ]; then
     ui_url="http://${MATRIX_DOMAIN}"
   elif [ -n "$ip" ]; then

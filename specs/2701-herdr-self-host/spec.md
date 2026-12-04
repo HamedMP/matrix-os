@@ -126,7 +126,7 @@ waits for input.
 
 | Question | Flag | Default |
 | --- | --- | --- |
-| Run Matrix as which account? | `--user <name>` | `$SUDO_USER`; `matrix` when there is none; `root` refused |
+| Run Matrix as which account? | `--user <name>` | `$SUDO_USER` unless it is root; otherwise asked, or `matrix` with no terminal; `root` refused |
 | Show existing Herdr sessions? (asked only if `herdr-core` is on that user's login PATH) | `--herdr` / `--no-herdr` | yes when found |
 | Enable browser use? | `--browser` / `--no-browser` | yes |
 | How will you reach Matrix? | `--access tailscale\|headscale\|public` | `tailscale` |
