@@ -96,6 +96,8 @@ describe("Outlook lifecycle through the existing integration routes", () => {
     expect((await core.list(ownerId))[0]).toMatchObject({ connectionId: connection.id, serviceId: service,
       tools: expect.arrayContaining([expect.objectContaining({ name: "create_draft", risk: "write" })]),
     });
+    const coreWithoutOutlook = createCoreConnectedApps({ db, pipedream, outlookLegacyRetired: true });
+    expect(await coreWithoutOutlook.list(ownerId)).toEqual([]);
     await expect(core.call({ userId: ownerId, connectionId: connection.id, action: "list_messages",
       signal: AbortSignal.timeout(1_000),
     })).resolves.toEqual({ value: [{ id: "core-message" }] });
