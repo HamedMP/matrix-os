@@ -17,7 +17,10 @@ const offsetPage = { entries: [], offset: 50, total_count: 50, limit: 25 };
 const file = { type: "file", id: "23", name: "Report", description: "" };
 const folder = { type: "folder", id: "67", name: "Quarterly", parent: { id: "5" } };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 async function fixture(pipedream?: PipedreamConnectClient) {
   const { db } = await createTestIntegrationDb();
@@ -29,6 +32,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
   let retired = false;
   let enterprise = "158";
   let tokenVersion = 0;
+  let accessExpiresAt = 0;
   let revokeFailure = false;
   let profileUnavailable = false;
   let revoked = false;
@@ -61,6 +65,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
         expect(body).toMatchObject({ grant_type: "authorization_code", code: "fixture-code", redirect_uri: callback });
         expect(body.code_verifier).toBeUndefined();
       }
+      accessExpiresAt = Date.now() + 3_600_000;
       return Response.json({ access_token: `fixture-access-${tokenVersion}`, refresh_token: `fixture-refresh-${tokenVersion}`,
         expires_in: 3600, token_type: "bearer", restricted_to: [] });
     }
@@ -69,6 +74,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
     if (url.pathname === "/2.0/users/me") {
       expect(init?.method).toBe("GET");
       expect(url.searchParams.get("fields")).toBe("id,login,name,enterprise");
+      if (Date.now() >= accessExpiresAt) return new Response(null, { status: 401 });
       if (profileUnavailable) return new Response(null, { status: 503 });
       return Response.json({ id: "162", login: "Owner@example.test", name: "Box Owner", enterprise: { id: enterprise } });
     }
@@ -215,7 +221,12 @@ it("retires Box Pipedream calls and retries explicit disconnects", async () => {
   } finally { await f.close(); }
 });
 
-it("retries Box identity checking without rotating the consumed token again", async () => {
+it.each([
+  { name: "before access expiry", waitMs: 0, revokedToken: "fixture-refresh-1" },
+  { name: "after access expiry", waitMs: 3_600_001, revokedToken: "fixture-refresh-2" },
+])("recovers pending Box identity verification $name", async ({ waitMs, revokedToken }) => {
+  let now = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => now);
   const f = await fixture();
   try {
     const direct = await connect(f);
@@ -226,12 +237,13 @@ it("retries Box identity checking without rotating the consumed token again", as
     expect(f.operations).toEqual([]);
 
     f.setProfileUnavailable(false);
+    now += waitMs;
     expect((await f.request(`/${direct.id}/refresh`, "POST")).status).toBe(200);
     const result = await read();
     expect(result.status).toBe(200);
     expect(await result.json()).toMatchObject({ data: rootPage });
     expect((await f.request(`/${direct.id}`, "DELETE")).status).toBe(200);
-    expect(f.revocations).toEqual(["fixture-refresh-1"]);
+    expect(f.revocations).toEqual([revokedToken]);
   } finally { await f.close(); }
 });
 
