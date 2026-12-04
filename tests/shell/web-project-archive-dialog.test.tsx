@@ -2,7 +2,7 @@
 import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { WebProjectArchiveAction } from "../../shell/src/components/chat/WebProjectsNav";
+import { WebProjectArchiveAction } from "../../shell/src/components/chat/WebProjectArchive";
 afterEach(cleanup);
 it("uses the project menu and shared confirmation dialog before archiving project chats", async () => {
   const archive = vi.fn(async () => true);

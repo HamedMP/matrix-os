@@ -1,21 +1,26 @@
-import { useEffect, useState } from "react";
+import { createContext, useEffect, useState } from "react";
 import type { FileResourceRef } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import type { RenameableConversation } from "./ChatTitleRename";
 
-const ProjectsResponseSchema = z.object({
-  projects: z.array(z.object({
-    id: z.string().min(1),
-    slug: z.string().min(1),
-    name: z.string().min(1),
-    // Display-only; an unknown value drops the label instead of the whole list.
-    kind: z.enum(["scratch", "github", "folder"]).optional().catch(undefined),
-    github: z.object({ owner: z.string().min(1).max(200), repo: z.string().min(1).max(200) }).optional().catch(undefined),
-  })),
+export const WebProjectSchema = z.object({
+  id: z.string().min(1),
+  slug: z.string().min(1),
+  name: z.string().min(1),
+  // Display-only; an unknown value drops the label instead of the whole list.
+  kind: z.enum(["scratch", "github", "folder"]).optional().catch(undefined),
+  github: z.object({ owner: z.string().min(1).max(200), repo: z.string().min(1).max(200) }).optional().catch(undefined),
+  // Lets the folder picker recognize a folder that is already connected.
+  localPath: z.string().max(4096).optional().catch(undefined),
+  description: z.string().max(1_000).optional().catch(undefined),
+  pinned: z.boolean().optional().catch(undefined),
 });
-export type WebProject = z.infer<typeof ProjectsResponseSchema>["projects"][number];
+export const ProjectsResponseSchema = z.object({ projects: z.array(WebProjectSchema) });
+export type WebProject = z.infer<typeof WebProjectSchema>;
 // `projects: null` records a failed load for that request key.
 type ProjectsResult = { key: string; projects: WebProject[] | null };
+// The newest successful list for one computer and account, kept visible while that same list reloads.
+type LoadedProjects = { identity: string; projects: WebProject[] };
 export interface WebProjectsState {
   identity: string;
   projects: WebProject[];
@@ -31,6 +36,7 @@ export function useWebProjects(gatewayUrl: string, scopeKey: string): WebProject
   // Chat, which deliberately has no ClerkProvider.
   const identity = `${scopeKey}\n${gatewayUrl}`;
   const [result, setResult] = useState<ProjectsResult | null>(null);
+  const [loaded, setLoaded] = useState<LoadedProjects | null>(null);
   const [attempt, setAttempt] = useState(0);
   const key = `${identity}\n${attempt}`;
 
@@ -46,20 +52,25 @@ export function useWebProjects(gatewayUrl: string, scopeKey: string): WebProject
       if (!response.ok) throw new Error("ProjectsUnavailable");
       return response.json();
     }).then(body => {
-      if (!controller.signal.aborted) setResult({ key, projects: ProjectsResponseSchema.parse(body).projects });
+      if (controller.signal.aborted) return;
+      const projects = ProjectsResponseSchema.parse(body).projects;
+      setResult({ key, projects });
+      setLoaded({ identity, projects });
     }).catch((cause: unknown) => {
       if (controller.signal.aborted) return;
       console.warn("[web-projects] list unavailable", cause instanceof Error ? cause.name : "UnknownError");
       setResult({ key, projects: null });
     });
     return () => controller.abort();
-  }, [gatewayUrl, key]);
+  }, [gatewayUrl, identity, key]);
 
   const settled = result?.key === key ? result : null;
+  // A refresh after a project change keeps rows (and their open dialogs) mounted until the new list arrives.
+  const previous = loaded?.identity === identity ? loaded.projects : null;
   return {
     identity,
-    projects: settled?.projects ?? [],
-    loading: settled === null,
+    projects: settled?.projects ?? previous ?? [],
+    loading: settled === null && previous === null,
     error: settled !== null && settled.projects === null,
     retry: () => setAttempt(value => value + 1),
   };
@@ -78,3 +89,6 @@ export function toGatewayProjectFileResource(resource: FileResourceRef | undefin
   return resource?.kind === "project" && project && (resource.projectId === project.id || resource.projectId === project.slug)
     ? { ...resource, projectId: project.slug } : resource;
 }
+
+/** The routed computer's gateway, provided by the dialog that hosts the add-project folder picker. */
+export const WebFolderPickerGateway = createContext<string | null>(null);
