@@ -6,6 +6,7 @@ import { factorVerificationAgeMinutes } from '../../packages/platform/src/clerk-
 import type { PlatformDB } from '../../packages/platform/src/db.js';
 import { monthsPerPeriod, type FleetStripeActions } from '../../packages/platform/src/fleet-admin/action-handlers.js';
 import { createStripeActions, stripeDefinite } from '../../packages/platform/src/fleet-admin/wiring.js';
+import { createFleetClerkActions } from '../../packages/platform/src/fleet-admin/adapters.js';
 import Stripe from 'stripe';
 import { listDispatchableBillingRuntimeActions } from '../../packages/platform/src/billing-runtime-action-store.js';
 import { createFleetActionService } from '../../packages/platform/src/fleet-admin/actions.js';
@@ -714,5 +715,48 @@ describe('review fixes (Nima, layer 4)', () => {
       expect(e.target_owner_clerk_user_id).toBeNull();
       expect(e.target_id).not.toBe(OWNER);
     }
+  });
+});
+
+describe('review fixes (Greptile, layer 4, round 10)', () => {
+  async function banFor(clerk: { setBanned: (id: string, banned: boolean) => Promise<void> }) {
+    await db.executor.insertInto('user_machines').values({ machine_id: 'mach-1', clerk_user_id: OWNER, handle: 'alice', provisioned_at: NOW.toISOString(), status: 'running' } as never).execute();
+    const svc = service({ clerk });
+    const ban = await svc.prepare(actor('owner'), { action: { type: 'user.ban', clerkUserId: OWNER }, reasonCode: 'abuse', reason: 'x' });
+    return { svc, ban };
+  }
+  const statusOf = async (id: string) => db.executor.selectFrom('fleet_admin_actions').select(['status', 'result_code']).where('action_id', '=', id).executeTakeFirstOrThrow();
+
+  it('ends a ban Clerk rejects outright (404) instead of leaving it executing', async () => {
+    const clerk = createFleetClerkActions({ secretKey: 'sk_test_x', fetchImpl: (async () => new Response('{}', { status: 404 })) as never });
+    const { svc, ban } = await banFor(clerk);
+    await expect(svc.execute(actor('owner'), ban.actionId, { idempotencyKey: KEY, confirmText: 'alice' })).rejects.toMatchObject({ code: 'conflict' });
+    expect(await statusOf(ban.actionId)).toEqual({ status: 'failed', result_code: 'provider_refused' });
+  });
+
+  it('ends an interrupted ban when its retry hits a definite Clerk refusal', async () => {
+    let status = 0;
+    const clerk = createFleetClerkActions({
+      secretKey: 'sk_test_x',
+      fetchImpl: (async () => { if (status === 0) throw new Error('socket hang up'); return new Response('{}', { status }); }) as never,
+    });
+    const { svc, ban } = await banFor(clerk);
+    expect(await svc.execute(actor('owner'), ban.actionId, { idempotencyKey: KEY, confirmText: 'alice' })).toMatchObject({ status: 'executing' });
+    status = 404;
+    clock = new Date(NOW.getTime() + 3 * 60_000);
+    expect(await svc.reconcileOne()).toBe(true);
+    expect(await statusOf(ban.actionId)).toEqual({ status: 'failed', result_code: 'provider_refused' });
+  });
+
+  it('does not repeat an interrupted ban after the retry deadline', async () => {
+    const calls: boolean[] = [];
+    let fail = true;
+    const { svc, ban } = await banFor({ setBanned: async (_id, banned) => { calls.push(banned); if (fail) throw new Error('lost response'); } });
+    expect(await svc.execute(actor('owner'), ban.actionId, { idempotencyKey: KEY, confirmText: 'alice' })).toMatchObject({ status: 'executing' });
+    fail = false;
+    clock = new Date(NOW.getTime() + 24 * 60 * 60_000);
+    expect(await svc.reconcileOne()).toBe(true);
+    expect(calls).toEqual([true]);
+    expect(await statusOf(ban.actionId)).toEqual({ status: 'failed', result_code: 'outcome_unknown' });
   });
 });

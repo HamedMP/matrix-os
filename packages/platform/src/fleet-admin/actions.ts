@@ -307,14 +307,28 @@ export function createFleetActionService(deps: FleetActionDeps & {
     }
     try {
       const handler = fleetActionHandler(action.type);
-      const recovered = handler.recover ? await handler.recover(action, record, deps) : null;
+      const withinRetryWindow = now.getTime() - record.createdAt.getTime() < FLEET_RETRY_WINDOW_MS;
+      // A recover that repeats the call is a retry: past the deadline it is not
+      // made again, and the action ends as unknown below.
+      const mayRecover = handler.recover && (!handler.recoverRepeatsCall || withinRetryWindow);
+      let recovered: ExternalOutcome | null = null;
+      try {
+        recovered = mayRecover ? await handler.recover!(action, record, deps) : null;
+      } catch (err: unknown) {
+        // A definite refusal (for example Clerk 404 for a deleted user) is a final answer.
+        if (isDefiniteRefusal(err)) {
+          await deps.db.transaction((trx) => finishAction(trx, record, { status: 'failed', resultCode: 'provider_refused', now: deps.now() }));
+          return true;
+        }
+        throw err;
+      }
       if (recovered) {
         // A superseded decision is not replayed; its own outcome stays unconfirmed.
         await settleExternal(record, recovered.resultCode === 'superseded' ? { ...recovered, outcome: 'failed' } : recovered);
         return true;
       }
       const plan = handler.execute(action, deps);
-      if (handler.recover && plan.kind === 'external' && now.getTime() - record.createdAt.getTime() < FLEET_RETRY_WINDOW_MS) {
+      if (handler.recover && !handler.recoverRepeatsCall && plan.kind === 'external' && withinRetryWindow) {
         let outcome: ExternalOutcome;
         try {
           outcome = await whileLeased(record, () => plan.run(record));

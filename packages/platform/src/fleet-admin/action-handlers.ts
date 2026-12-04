@@ -111,6 +111,12 @@ export interface FleetActionHandler<A extends FleetAction = FleetAction> {
   /** For an interrupted external call: the outcome if it can be read back, else null (unknown). */
   recover?(action: A, record: FleetActionRecord, deps: FleetActionDeps): Promise<ExternalOutcome | null>;
   /**
+   * True when `recover` cannot read the outcome back and repeats the call
+   * instead (ban and unban). The reconciler then runs it only inside the retry
+   * window, like any other retry.
+   */
+  recoverRepeatsCall?: boolean;
+  /**
    * Runs inside the claim transaction, before anything external happens:
    * re-checks limits that other actions could have used up since prepare.
    * Returns a refusal code, or null to proceed. Take any lock it needs here.
@@ -411,6 +417,7 @@ export const FLEET_ACTION_HANDLERS: HandlerMap = {
       run: async () => { await need(deps.clerk).setBanned(a.clerkUserId, true); return { resultCode: 'banned' }; },
     }),
     guardClaim: (a, trx, record) => banClaimGuard(a.clerkUserId, trx, record),
+    recoverRepeatsCall: true,
     async recover(a, record, deps) {
       // A newer ban or unban decision wins; the old one is never replayed over it.
       if (await newerBanDecision(deps.db, a.clerkUserId, record)) return { resultCode: 'superseded' };
@@ -428,6 +435,7 @@ export const FLEET_ACTION_HANDLERS: HandlerMap = {
       run: async () => { await need(deps.clerk).setBanned(a.clerkUserId, false); return { resultCode: 'unbanned' }; },
     }),
     guardClaim: (a, trx, record) => banClaimGuard(a.clerkUserId, trx, record),
+    recoverRepeatsCall: true,
     async recover(a, record, deps) {
       // A newer ban or unban decision wins; the old one is never replayed over it.
       if (await newerBanDecision(deps.db, a.clerkUserId, record)) return { resultCode: 'superseded' };
