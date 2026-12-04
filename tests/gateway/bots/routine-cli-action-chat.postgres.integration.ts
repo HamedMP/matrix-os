@@ -25,7 +25,16 @@ it("actual admitted Chat -> routine event -> canonical persistence/card projecti
   // Recreate the retained preview ledger from its v15 base before exercising normal startup.
   data = await createRealBotStateDatabase(url, { migrations: BOT_MIGRATIONS.slice(0, 15), routineAuthority: true });
   await retainRoutinePreviewSchema(data.db);
+  const ledger = () => data.db.selectFrom("bot_schema_migrations").selectAll().orderBy("version").execute();
+  const retained = await ledger();
+  const laterMigrations = BOT_MIGRATIONS.slice(18).map(({ version, name }) => ({ version, name }));
+  await expect(bootstrapBotDatabase(data.db)).resolves.toEqual({ applied: laterMigrations.map(({ version }) => version) });
+  const upgraded = await ledger();
+  expect(upgraded.slice(0, retained.length)).toEqual(retained);
+  expect(upgraded.slice(retained.length).map(({ version, name }) => ({ version, name }))).toEqual(laterMigrations);
   await expect(bootstrapBotDatabase(data.db)).resolves.toEqual({ applied: [] });
+  expect(await ledger()).toEqual(upgraded);
+
   f = await requestFixture(data.db); registry = createRoutineActionSourceRegistry();
   const handle = "computer-one", secret = "fixture-platform-chat-owner-purpose", machineId = "fixture-chat-machine";
   const machine = { handle, machineId, runtimeSlot: "primary", clerkUserId: scope.ownerId, provisioningClass: "customer" as const };
