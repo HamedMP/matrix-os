@@ -11,6 +11,18 @@ export function isNativeOutlookConnection(connection: { id: string; service: str
   return isOutlookService(connection.service) && connection.pipedream_account_id === `${ID_PREFIX}${connection.id}`;
 }
 
+export function outlookConnectionMetadata(connection: {
+  id: string;
+  service: string;
+  pipedream_account_id?: string;
+  outlook_authorization_id?: string | null;
+}) {
+  const { pipedream_account_id, outlook_authorization_id } = connection;
+  if (!isOutlookService(connection.service) || !pipedream_account_id) return {};
+  if (!isNativeOutlookConnection({ ...connection, pipedream_account_id })) return { outlook_connection: "legacy" };
+  return { outlook_connection: "matrix", ...(outlook_authorization_id ? { outlook_authorization_id } : {}) };
+}
+
 interface AuthorizationAttempt {
   userId: string;
   encryptedPayload: string;
@@ -46,6 +58,7 @@ export function createOutlookStore(db: Kysely<PlatformDatabase>) {
       await db.transaction().execute(async tx => {
         // Different Cloud Run revisions may start at the same time.
         await sql`SELECT pg_advisory_xact_lock(731111104)`.execute(tx);
+        await sql`ALTER TABLE connected_services ADD COLUMN IF NOT EXISTS outlook_authorization_id UUID`.execute(tx);
         await sql`CREATE TABLE IF NOT EXISTS matrix_outlook_attempts (
           state_hash TEXT PRIMARY KEY,
           user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -136,12 +149,13 @@ export function createOutlookStore(db: Kysely<PlatformDatabase>) {
           account_label: input.label ?? row?.account_label ?? account.email ?? service,
           scopes: [...input.scopes],
           status: "active" as const,
-          connected_at: sql<Date>`now()`,
+          // Consent polling needs a fresh marker while the creation date keeps its place in mailbox ordering.
+          outlook_authorization_id: randomUUID(),
         };
         const connection = row
           ? await tx.updateTable("connected_services").set(next).where("id", "=", id).returningAll().executeTakeFirstOrThrow()
           : await tx.insertInto("connected_services").values({
-            ...next, id, user_id: userId, service, last_used_at: null,
+            ...next, id, user_id: userId, service, connected_at: sql<Date>`now()`, last_used_at: null,
           }).returningAll().executeTakeFirstOrThrow();
 
         const encrypted = input.encrypt(id);

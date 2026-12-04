@@ -108,6 +108,6 @@ describe("Connect Apps in Settings", () => {
 
     fireEvent.press(screen.getByLabelText("View installed integrations"));
 
-    expect(mockPush).toHaveBeenCalledWith("/integrations-installed");
+    expect(mockPush).toHaveBeenCalledWith({ pathname: "/integrations-installed", params: { from: "settings" } });
   });
 });

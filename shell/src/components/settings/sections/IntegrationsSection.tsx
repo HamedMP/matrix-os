@@ -249,7 +249,9 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
             const list: ConnectedService[] = Array.isArray(data) ? data : data.services ?? [];
             const hasNew = connectionId
               ? list.some(connection => connection.id === connectionId && connection.outlook_connection === "matrix"
-                && (previousAccount?.outlook_connection !== "matrix" || previousAccount.connected_at !== connection.connected_at))
+                && (previousAccount?.outlook_connection !== "matrix"
+                  || (previousAccount.outlook_authorization_id ?? previousAccount.connected_at)
+                    !== (connection.outlook_authorization_id ?? connection.connected_at)))
               : hasNewConnectionForService(previousIds, serviceId, list);
             if (hasNew) {
               setConnected(list);

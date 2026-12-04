@@ -4,6 +4,7 @@ import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02Icon";
 import Delete02Icon from "@hugeicons/core-free-icons/Delete02Icon";
 import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
+import { useLocalSearchParams } from "expo-router";
 import Swipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import { IntegrationLogo } from "@/components/integrations/IntegrationLogo";
@@ -14,11 +15,13 @@ import {
 } from "@/components/shell/Controls";
 import { Page } from "@/components/shell/Page";
 import { ConfirmDialog, Icon, ListItemMotion, SettleIn } from "@/components/ui";
+import { noteConnectAppsSignIn } from "@/lib/connect-apps-return";
 import { useComputerIntegrations } from "@/lib/queries/use-computer-integrations";
 import type { ConnectedIntegration, IntegrationService } from "@/lib/requests";
 import { showToast } from "@/lib/toast";
 
 export default function InstalledIntegrationsScreen() {
+  const { from } = useLocalSearchParams<{ from?: string }>();
   const [pendingDelete, setPendingDelete] = useState<ConnectedIntegration | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const pendingDeleteSwipeRef = useRef<(() => void) | null>(null);
@@ -52,7 +55,9 @@ export default function InstalledIntegrationsScreen() {
   const reconnect = async (connection: ConnectedIntegration) => {
     setActionError(null);
     try {
-      await Linking.openURL(await startConnection(connection.service, connection.id));
+      const url = await startConnection(connection.service, connection.id);
+      noteConnectAppsSignIn(from === "settings" ? "settings" : "apps");
+      await Linking.openURL(url);
       return true;
     } catch (error: unknown) {
       console.warn("[integrations] Reconnect failed", error instanceof Error ? error.name : "UnknownError");

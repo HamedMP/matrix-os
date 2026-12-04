@@ -1,7 +1,7 @@
 import { createOutlookBrowserRoutes } from "./outlook/browser-routes.js";
 import type { OutlookRuntime } from "./outlook/runtime.js";
 import { isOutlookService } from "./outlook/oauth.js";
-import { isNativeOutlookConnection } from "./outlook/store.js";
+import { isNativeOutlookConnection, outlookConnectionMetadata } from "./outlook/store.js";
 import { OutlookError } from "./outlook/http.js";
 import type { OutlookGraph } from "./outlook/graph.js";
 import { selectedOutlookCall } from "./outlook/selected-call.js";
@@ -410,11 +410,6 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   // GET / -- list user's connected services
   // -----------------------------------------------------------------------
 
-  function outlookConnectionMode(connection: { id: string; service: string; pipedream_account_id?: string }) {
-    if (!outlook || !isOutlookService(connection.service) || !connection.pipedream_account_id) return undefined;
-    return isNativeOutlookConnection({ ...connection, pipedream_account_id: connection.pipedream_account_id }) ? "matrix" : "legacy";
-  }
-
   app.get("/", async (c) => {
     const uid = await requireUser(c);
     if (!uid) return c.json({ error: "Unauthorized" }, 401);
@@ -424,9 +419,8 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     ];
     return c.json(services.map(connection => {
       const { id, service, account_label, account_email, scopes, status, connected_at, last_used_at } = connection;
-      const mode = outlookConnectionMode(connection);
       return { id, service, account_label, account_email, scopes, status, connected_at, last_used_at,
-        ...(mode ? { outlook_connection: mode } : {}),
+        ...(outlook ? outlookConnectionMetadata(connection) : {}),
       };
     }));
   });
@@ -508,10 +502,9 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
         ...await db.listConnectedServices(uid),
         ...(mcpPresetBroker ? await mcpPresetBroker.listConnections(uid) : []),
       ];
-      return c.json({ synced, services: services.map(connection => {
-        const mode = outlookConnectionMode(connection);
-        return mode ? { ...connection, outlook_connection: mode } : connection;
-      }) });
+      return c.json({ synced, services: services.map(connection => ({
+        ...connection, outlook_authorization_id: undefined, ...(outlook ? outlookConnectionMetadata(connection) : {}),
+      })) });
     } catch (err) {
       console.error("[integrations] Sync failed:", err instanceof Error ? err.message : err);
       return c.json({ error: "Failed to sync accounts" }, 502);

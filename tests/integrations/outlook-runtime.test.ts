@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parseConnectedIntegrations } from "../../packages/contracts/src/integration-connections.js";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 import { createPlatformDb } from "../../packages/gateway/src/platform-db.js";
 import { createIntegrationRoutes } from "../../packages/gateway/src/integrations/routes.js";
@@ -64,7 +65,13 @@ describe("Outlook lifecycle through the existing integration routes", () => {
     expect(complete.headers.get("location")).toBe("matrixos://integrations");
     const [connection] = await (await req("/")).json();
     expect(connection).toMatchObject({ service, account_label: "Work", account_email: "outlook@example.com", outlook_connection: "matrix" });
+    expect(connection.outlook_authorization_id).toEqual(expect.any(String));
     expect(connection).not.toHaveProperty("pipedream_account_id");
+    const synced = await (await req("/sync", "POST")).json();
+    expect(synced.services).toMatchObject([{ id: connection.id, outlook_authorization_id: connection.outlook_authorization_id }]);
+    expect(parseConnectedIntegrations(synced)).toMatchObject([
+      { id: connection.id, outlookAuthorizationId: connection.outlook_authorization_id },
+    ]);
     const binding = { connectionId: connection.id, service, accountLabel: "Work", expectedEmail: "outlook@example.com" };
     const read = await req("/read-call", "POST", { service, action: "list_messages", label: "Work", accountBinding: binding });
     expect(read.status).toBe(200);

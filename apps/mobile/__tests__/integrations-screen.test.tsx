@@ -7,6 +7,7 @@ const mockStartConnection = jest.fn();
 const mockSyncConnections = jest.fn();
 const mockRefreshIntegrations = jest.fn();
 const mockSwipeableClose = jest.fn();
+const mockLocalSearchParams = jest.fn();
 
 jest.mock("react-native-gesture-handler/ReanimatedSwipeable", () => {
   const React = require("react");
@@ -25,6 +26,7 @@ jest.mock("react-native-gesture-handler/ReanimatedSwipeable", () => {
 
 jest.mock("expo-router", () => ({
   useRouter: () => ({ push: mockPush, back: mockBack, canGoBack: () => true }),
+  useLocalSearchParams: () => mockLocalSearchParams(),
   useFocusEffect: (callback: () => void | (() => void)) => callback(),
 }));
 
@@ -39,10 +41,13 @@ import { Linking, RefreshControl, StyleSheet as NativeStyleSheet } from "react-n
 import IntegrationsScreen from "../app/(drawer)/(tabs)/(apps)/integrations";
 import InstalledIntegrationsScreen from "../app/integrations-installed/index";
 import { ToastHost } from "../components/ui/Toast";
+import { connectAppsReturnPath, noteConnectAppsSignIn } from "../lib/connect-apps-return";
+import { MOBILE_INTEGRATIONS_REDIRECT_URI } from "../lib/requests/integrations";
 
 describe("drawer integrations screen", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockLocalSearchParams.mockReturnValue({});
     mockUseComputerIntegrations.mockReturnValue({
       available: [
         { id: "github", name: "GitHub", category: "developer", icon: "github" },
@@ -185,6 +190,32 @@ describe("drawer integrations screen", () => {
 
     fireEvent.press(screen.getByLabelText("Confirm delete connection"));
     expect(mockDeleteConnection).toHaveBeenCalledWith("connection-1");
+  });
+
+  it.each([
+    ["settings", "apps", "/settings-detail/connect-apps"],
+    ["apps", "settings", MOBILE_INTEGRATIONS_REDIRECT_URI],
+  ] as const)("returns Outlook reconnect to the %s opening location", async (from, previous, landing) => {
+    noteConnectAppsSignIn(previous);
+    mockLocalSearchParams.mockReturnValue({ from });
+    mockUseComputerIntegrations.mockReturnValue({
+      ...mockUseComputerIntegrations(),
+      available: [{ id: "microsoft_outlook", name: "Outlook", category: "communication" }],
+      connected: [{ id: "connection-1", service: "microsoft_outlook", accountLabel: "Work",
+        accountEmail: "owner@example.com", status: "active", outlookConnection: "matrix", connectedAt: "2026-08-31T10:00:00.000Z" }],
+    });
+    const consent = `https://app.matrix-os.com/api/integrations/outlook/oauth/authorize?state=${"a".repeat(43)}`;
+    mockStartConnection.mockResolvedValue(consent);
+    const openUrl = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
+    try {
+      render(<InstalledIntegrationsScreen />);
+      fireEvent.press(screen.getByLabelText("Reconnect Work Outlook connection"));
+      await waitFor(() => expect(openUrl).toHaveBeenCalledWith(consent));
+      expect(mockStartConnection).toHaveBeenCalledWith("microsoft_outlook", "connection-1");
+      expect(connectAppsReturnPath(MOBILE_INTEGRATIONS_REDIRECT_URI)).toBe(landing);
+    } finally {
+      openUrl.mockRestore();
+    }
   });
 
   it("says so with a toast once a connection is deleted", async () => {

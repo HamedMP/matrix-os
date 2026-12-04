@@ -156,7 +156,7 @@ export function ConnectAppsScreen({ openedFrom }: ConnectAppsScreenProps) {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="View installed integrations"
-        onPress={() => router.push("/integrations-installed" as never)}
+        onPress={() => router.push({ pathname: "/integrations-installed", params: { from: openedFrom } } as never)}
         style={({ pressed }) => [styles.installedCard, pressed && styles.pressed]}
       >
         <Spacer size="lg" />

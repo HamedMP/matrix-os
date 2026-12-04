@@ -34,6 +34,7 @@ export interface ConnectedIntegration {
   status: string;
   connectedAt: string;
   outlookConnection?: "matrix" | "legacy";
+  outlookAuthorizationId?: string;
 }
 
 // Service ids are registry slugs (e.g. "gmail", "google_calendar"). Validated
@@ -128,8 +129,10 @@ export function parseConnectedIntegrations(value: unknown): ConnectedIntegration
     const status = asTrimmedString(record.status, 32) ?? "active";
     const connectedAt = asTrimmedString(record.connected_at, 64) ?? "";
     const outlookConnection = record.outlook_connection;
+    const outlookAuthorizationId = record.outlook_authorization_id;
     out.push({ id, service, accountLabel, accountEmail, status, connectedAt,
       ...(outlookConnection === "matrix" || outlookConnection === "legacy" ? { outlookConnection } : {}),
+      ...(outlookConnection === "matrix" && isValidConnectionId(outlookAuthorizationId) ? { outlookAuthorizationId } : {}),
     });
   }
   return out;
