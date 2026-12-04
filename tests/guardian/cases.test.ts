@@ -21,6 +21,7 @@ function signal(overrides: Partial<GuardianSignal> = {}): GuardianSignal {
     clerkUserId: "user_A1",
     handle: "alice",
     errorClass: "stall:provisioning",
+    severity: "warning",
     phase: "provisioning",
     at: "2026-12-03T10:10:00.000Z",
     evidence: [{ kind: "stall_rule", ref: "provisioning" }],
@@ -156,10 +157,21 @@ describe("handleTriage", () => {
     expect(diagnose.mock.calls[0]![0].user.journey.phase).toBe("ready");
   });
 
-  it("never sends without a server-trust signal (R17)", async () => {
-    await handleTriage(item({ source: "posthog", trust: "client", errorClass: "$exception" }), deps);
+  it("opens no case, spends nothing and posts nothing without a server-trust signal (R17, C1)", async () => {
+    await handleTriage(item({ source: "posthog", trust: "client", errorClass: "$exception", severity: "error" }), deps);
     expect(sendMessage).not.toHaveBeenCalled();
-    expect(slackPost).toHaveBeenCalledTimes(1);
+    expect(diagnose).not.toHaveBeenCalled();
+    expect(slackPost).not.toHaveBeenCalled();
+    expect(await fixture.db.selectFrom("guardian_cases").selectAll().execute()).toEqual([]);
+    expect(await spend()).toBe(0);
+  });
+
+  it("C1: server info context alone (a healthy journey.phase) opens no case and spends nothing", async () => {
+    await handleTriage(item({ source: "cloudrun", errorClass: "journey.phase", severity: "info", evidence: [] }), deps);
+    expect(diagnose).not.toHaveBeenCalled();
+    expect(slackPost).not.toHaveBeenCalled();
+    expect(await fixture.db.selectFrom("guardian_cases").selectAll().execute()).toEqual([]);
+    expect(await spend()).toBe(0);
   });
 
   it("does nothing for an existing case, even after a restart (R18)", async () => {
