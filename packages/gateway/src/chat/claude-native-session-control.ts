@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod/v4";
 import { ROUTINE_CLI_NATIVE_TIMEOUT_MS } from "@matrix-os/contracts/routine-cli";
+import { isNativeClaudeCodeVersion } from "./claude-code-version.js";
 import { nativeRecord, nativeRef, type NativeRecord } from "./claude-native-session-jobs.js";
 
 const bashHookTimeoutSeconds = ROUTINE_CLI_NATIVE_TIMEOUT_MS / 1000;
@@ -56,7 +57,9 @@ export function createClaudeNativeSessionControl(options: {
     promptCallbackId, cronCallbackId,
     get bashCallbackId() { return installedBashCallbackId; },
     get phaseBashCallbackId() { return phaseBashCallbackId; },
-    get qualified() { return applied && version === "2.1.317"; },
+    get qualified() { return applied && isNativeClaudeCodeVersion(version); },
+    /** The running build once the hook ACK qualified it. */
+    get version() { return applied && isNativeClaudeCodeVersion(version) ? version : undefined; },
     beginPhase() { phaseBashCallbackId = undefined; },
     observeInit(frame: NativeRecord) { if (frame.type === "system" && frame.subtype === "init" && typeof frame.claude_code_version === "string") version = frame.claude_code_version; },
     handle(frame: NativeRecord): boolean {
@@ -72,11 +75,11 @@ export function createClaudeNativeSessionControl(options: {
     },
     async prepareIdle() {
       await ensure();
-      if (!applied || version !== "2.1.317") throw new Error("Native idle protocol unavailable");
+      if (!applied || !isNativeClaudeCodeVersion(version)) throw new Error("Native idle protocol unavailable");
       const mcp = await replaceMcp({});
       if (mcp.added.length > 0) throw new Error("Native idle MCP configuration unavailable");
     },
-    /** A local phase binding, not a second native initialize. Reinitialize cancels a held native prompt in 2.1.317. */
+    /** A local phase binding, not a second native initialize. Reinitialize cancels a held native prompt in the reviewed 2.1 family. */
     async registerPhase(frame: NativeRecord, servers: NativeRecord) {
       const req = nativeRecord(frame.request), parsed = HooksSchema.safeParse(req?.hooks), id = nativeRef.safeParse(frame.request_id);
       if (!parsed.success || !id.success || req?.subtype !== "initialize" || Object.keys(req).some(key => !["subtype", "hooks"].includes(key))) throw new Error("Native phase hook registration unavailable");

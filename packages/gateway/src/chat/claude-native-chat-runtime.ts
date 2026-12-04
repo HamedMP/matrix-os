@@ -42,7 +42,7 @@ function recoveryCheckpoint({ ownerId, chatId, sessionId, sourceRunId, sourceFin
 
 /** Private gateway composition; no public native scheduling or authority endpoint. */
 export function createGatewayClaudeChatRuntime(options: Omit<Parameters<typeof createClaudeChatProviderAdapter>[0], "nativeSessions">) {
-  // Qualified for exact 2.1.317 by the pool's native version and initial-hook ACK gate.
+  // Qualified by the shared Claude Code version policy and the initial-hook ACK gate.
   // The host-local phase registrar never repeats native initialize on a held prompt.
   const sessions = createClaudeNativeSessionPool({ protocolQualified: true });
   const adapter = createClaudeChatProviderAdapter({ ...options, nativeSessions: sessions });
