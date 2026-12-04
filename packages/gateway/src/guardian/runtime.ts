@@ -2,6 +2,8 @@ import type { Kysely } from "kysely";
 import type { GuardianVpsMessage } from "@matrix-os/contracts/onboarding-guardian";
 import type { ChatOutboxSink } from "../chat/outbox-delivery.js";
 import type { ChatRepository } from "../chat/repository.js";
+import { createCanonicalRunSource } from "../notifications/run-source.js";
+import type { NotificationDatabase } from "../notifications/schema.js";
 import { createGuardianLocalState, type GuardianLocalSnapshot, type GuardianLocalStateDatabase } from "./local-state.js";
 import { createGuardianMilestoneReporter } from "./milestone.js";
 import { createGuardianPlatformClient } from "./platform.js";
@@ -34,7 +36,10 @@ export function createGuardianRuntime(options: {
   const warn = options.warn ?? ((message, errorName) => console.warn(`[guardian] ${message}`, errorName));
   const state = createGuardianLocalState(options.db, ownerId);
   const platform = createGuardianPlatformClient(env, options.fetchImpl);
-  const milestone = createGuardianMilestoneReporter({ ownerId, state, platform, now, warn });
+  // The reply-finished predicate: completed, with a committed assistant reply, in an active personal chat.
+  const runSource = createCanonicalRunSource(options.db as unknown as Kysely<NotificationDatabase>, ownerId);
+  const isSuccessfulRun = async (chatId: string, runId: string) => Boolean(await runSource(chatId, runId, "reply_finished"));
+  const milestone = createGuardianMilestoneReporter({ ownerId, state, platform, isSuccessfulRun, now, warn });
   const ownerIds = new Set([env.MATRIX_USER_ID, env.MATRIX_CLERK_USER_ID].filter((id): id is string => Boolean(id)));
 
   return {
