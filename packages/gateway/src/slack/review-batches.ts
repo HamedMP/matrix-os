@@ -19,16 +19,35 @@ export const reviewReferenceHash = (value: string) => createHash("sha256").updat
 
 export const reviewPatchReference = (patch: ReviewPatch) => HEADER + JSON.stringify(patch);
 
+function fileFits(serialized: string) {
+  return Buffer.byteLength(serialized) + 3 <= SLACK_PR_REVIEW_MAX_REFERENCE_BYTES - REFERENCE_METADATA_BYTES
+    && Buffer.byteLength(JSON.stringify(serialized)) + 1 <= SERIALIZED_REFERENCE_BYTES - REFERENCE_METADATA_BYTES;
+}
+
 function* fragments(file: ReviewPatch["files"][number]) {
+  if (fileFits(JSON.stringify(file))) {
+    yield file;
+    return;
+  }
   let start = 0;
   while (start < file.patch.length) {
     let end = Math.min(start + FRAGMENT_CHARS, file.patch.length);
     if (end < file.patch.length) {
       const priorNewline = file.patch.lastIndexOf("\n", end - 1);
       if (priorNewline >= start) end = priorNewline + 1;
-      else if (/[\uD800-\uDBFF]/.test(file.patch[end - 1]!)) end--;
     }
-    yield { filename: file.filename, patch: file.patch.slice(start, end) };
+    // JSON escaping can make even a short piece too large for an empty batch.
+    while (end > start) {
+      if (end < file.patch.length && /[\uD800-\uDBFF]/.test(file.patch[end - 1]!)) end--;
+      if (end === start) break;
+      const piece = { filename: file.filename, patch: file.patch.slice(start, end) };
+      if (fileFits(JSON.stringify(piece))) {
+        yield piece;
+        break;
+      }
+      end = start + Math.floor((end - start) / 2);
+    }
+    if (end === start) throw new Error("Invalid review patch fragment");
     start = end;
   }
 }
@@ -56,11 +75,7 @@ export function collectReviewBatches(write: (files: ReviewPatch["files"], positi
   }
   async function add(file: ReviewPatch["files"][number]) {
     fileCount++;
-    const serializedFile = JSON.stringify(file);
-    const pieces = Buffer.byteLength(serializedFile) + 3 <= SLACK_PR_REVIEW_MAX_REFERENCE_BYTES - REFERENCE_METADATA_BYTES
-      && Buffer.byteLength(JSON.stringify(serializedFile)) + 1 <= SERIALIZED_REFERENCE_BYTES - REFERENCE_METADATA_BYTES
-      ? [file] : fragments(file);
-    for (const piece of pieces) {
+    for (const piece of fragments(file)) {
       const serialized = JSON.stringify(piece);
       const bytes = Buffer.byteLength(serialized) + 1;
       const encoded = Buffer.byteLength(JSON.stringify(serialized)) + 1;

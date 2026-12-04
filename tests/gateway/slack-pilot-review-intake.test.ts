@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import { sql, type Kysely } from "kysely";
 import { afterEach, expect, it, vi } from "vitest";
-import { CanonicalChatMessageSchema } from "@matrix-os/contracts";
+import { CanonicalChatMessageSchema, MATRIX_PI_BEDROCK_CONTEXT_WINDOW, MATRIX_PI_BEDROCK_GPT_OSS_120B_ID } from "@matrix-os/contracts";
 import * as broker from "../../packages/gateway/src/bots/broker-actions.js";
 import * as botTasks from "../../packages/gateway/src/bots/task-orchestrator.js";
 import { startBots } from "../../packages/gateway/src/startup/bots.js";
@@ -70,7 +70,7 @@ it("wires the worker's numbered review batch and result through production Bot s
   }
 });
 it.each([
-  { fileCount: 38, rejectSecondBatch: false, revokeAtPublication: false },
+  { fileCount: 5, rejectSecondBatch: false, revokeAtPublication: false },
   { fileCount: 81, rejectSecondBatch: false, revokeAtPublication: false },
   { fileCount: 81, rejectSecondBatch: true, revokeAtPublication: false },
   { fileCount: 81, rejectSecondBatch: false, revokeAtPublication: true },
@@ -164,7 +164,8 @@ it.each([
       contents_url: `https://api.github.com/repos/test/sample/contents/${filename}?ref=${head}` };
   })];
   const expectedFiles = patches.map(({ filename, patch }) => ({ filename, patch }));
-  expect(Buffer.byteLength(JSON.stringify(expectedFiles))).toBeGreaterThan(128 * 1024);
+  const batched = fileCount !== 5;
+  if (batched) expect(Buffer.byteLength(JSON.stringify(expectedFiles))).toBeGreaterThan(128 * 1024);
   const githubTransport = vi.fn<BotIntegrationTransport>(async (_, request) => {
     if (request.path === "/") return Response.json([{ id: connectionId, service: "github", account_label: "dev", status: "active" }]);
     if (request.body?.action === "get_pr") return Response.json({ data: { number: 6, changed_files: patches.length,
@@ -243,7 +244,8 @@ it.each([
     return payload.batch && !rejectSecondBatch
       ? `${citation}\n${"Finding detail. ".repeat(440)}Final finding from batch ${payload.batch}.` : citation;
   },
-    undefined, { api: "openai-completions", modelId: "@cf/zai-org/glm-5.3", input: ["text"], contextWindow: 128_000, maxOutputTokens: 8192 });
+    undefined, { api: "openai-completions", modelId: MATRIX_PI_BEDROCK_GPT_OSS_120B_ID, input: ["text"],
+      contextWindow: MATRIX_PI_BEDROCK_CONTEXT_WINDOW, maxOutputTokens: 8192 });
   cleanup.push(run.close);
   if (revokeAtPublication) {
     const resultWithCurrentAuthority = worker.routedResult;
@@ -257,20 +259,21 @@ it.each([
   await worker.drain();
   await vi.waitFor(async () => expect((await db.selectFrom("chat_runs").select("status").where("chat_id", "=", reviewerChat).execute())[0]?.status)
     .toBe(denied ? "failed" : "completed"), { timeout: 15000 });
-  const batched = fileCount > 50;
   if (batched) expect(run.modelRequests.length).toBeGreaterThan(1);
   else expect(run.modelRequests).toHaveLength(1);
-  expect(run.modelRequests[0]?.model).toBe("@cf/zai-org/glm-5.3");
+  for (const request of run.modelRequests) {
+    expect(request.model).toBe(MATRIX_PI_BEDROCK_GPT_OSS_120B_ID);
+    expect(request.tools ?? []).toEqual([]);
+    expect(Buffer.byteLength(JSON.stringify(request))).toBeLessThanOrEqual(48 * 1024);
+  }
   expect(revalidateSlackSource).toHaveBeenCalled();
   expect(decidePilotReview).toHaveBeenCalledTimes(contextual ? 1 : 0);
-  expect(run.modelRequests[0]?.tools ?? []).toEqual([]);
   const digest = createHash("sha256").update(JSON.stringify(expectedFiles)).digest("hex");
   const references = run.modelRequests.map(reviewReference);
   for (const [index, reference] of references.entries()) {
     expect(reference).toMatchObject({ head, base, digest, ...(batched ? { batch: index + 1 } : {}) });
   }
   if (!rejectSecondBatch) expect(references.flatMap(reference => reference.files)).toEqual(expectedFiles);
-  if (!batched) expect(Buffer.byteLength(JSON.stringify(run.modelRequests[0]))).toBeGreaterThan(128 * 1024);
   let findings: string[] = [];
   if (batched) {
     const { rows: [sourceJob] } = await sql`SELECT review_patch IS NULL AS legacy_patch_absent

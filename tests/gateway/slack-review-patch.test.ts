@@ -363,12 +363,13 @@ describe("complete Slack review batches", () => {
     const files = [
       { filename: "src/a.ts", patch: '+const x = "🌐";\n'.repeat(9500) },
       { filename: "src/b.ts", patch: "+second change\n".repeat(1200) },
+      { filename: "src/escaped.txt", patch: "+" + "\\".repeat(20_000) + "🌐\n" },
     ];
     const batches: Array<typeof files> = [];
     const collector = collectReviewBatches(async (source, position) => { batches[position] = source; });
     for (const file of files) await collector.add(file);
     expect(batches.length).toBeGreaterThan(0);
-    await expect(collector.finish(metadata)).resolves.toMatchObject({ fileCount: 2 });
+    await expect(collector.finish(metadata)).resolves.toMatchObject({ fileCount: files.length });
     expect(batches.length).toBeGreaterThan(1);
     const reconstructed: Record<string, string> = {};
     for (const [index, batch] of batches.entries()) {
