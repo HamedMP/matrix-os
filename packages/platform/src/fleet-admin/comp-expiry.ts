@@ -56,6 +56,16 @@ export async function suspendExpiredComps(
   const expired = await db.executor.selectFrom('billing_entitlement_overrides').select(['id', 'clerk_user_id'])
     .where('id', 'like', `${FLEET_COMP_ID_PREFIX}%`).where('revoked_at', 'is', null)
     .where('expires_at', 'is not', null).where('expires_at', '<=', nowIso)
+    // Comps that would be kept pending (owner without paid access, a computer
+    // still changing state) are left out before the limit, so they can never
+    // fill the page and starve other owners. The transaction below decides
+    // again under the row lock.
+    .where(sql<boolean>`NOT (
+      EXISTS (SELECT 1 FROM user_machines m WHERE m.clerk_user_id = billing_entitlement_overrides.clerk_user_id
+        AND m.provisioning_class = 'customer' AND m.substrate <> 'metal' AND m.deleted_at IS NULL
+        AND m.status IN (${sql.join([...CHANGING_STATES])}))
+      AND NOT ${paidAccessSql('billing_entitlement_overrides.clerk_user_id', nowIso)}
+    )`)
     .orderBy('expires_at').limit(EXPIRY_BATCH).execute();
   let handled = 0;
   let suspended = 0;
