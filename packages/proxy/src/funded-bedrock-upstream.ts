@@ -244,27 +244,35 @@ function validTokenCount(value: unknown): value is number {
 
 function openAiUsage(usage: TokenUsage | undefined): Record<string, unknown> | null {
   if (!usage || !validTokenCount(usage.inputTokens) || !validTokenCount(usage.outputTokens)
-    || !validTokenCount(usage.totalTokens)
-    || usage.totalTokens !== usage.inputTokens + usage.outputTokens) return null;
+    || !validTokenCount(usage.totalTokens)) return null;
   const cacheRead = usage.cacheReadInputTokens ?? 0;
   const cacheWrite = usage.cacheWriteInputTokens ?? 0;
   if (!validTokenCount(cacheRead) || !validTokenCount(cacheWrite)) return null;
   let cacheWrite5m = 0;
+  let cacheWrite30m = 0;
   let cacheWrite1h = 0;
   for (const detail of usage.cacheDetails ?? []) {
     if (!validTokenCount(detail.inputTokens)) return null;
-    if (detail.ttl === "5m") cacheWrite5m += detail.inputTokens;
-    else if (detail.ttl === "1h") cacheWrite1h += detail.inputTokens;
+    const ttl = String(detail.ttl);
+    if (ttl === "5m") cacheWrite5m += detail.inputTokens;
+    else if (ttl === "30m") cacheWrite30m += detail.inputTokens;
+    else if (ttl === "1h") cacheWrite1h += detail.inputTokens;
     else return null;
   }
-  if (cacheWrite5m + cacheWrite1h !== cacheWrite) return null;
+  if (cacheWrite5m + cacheWrite30m + cacheWrite1h !== cacheWrite) return null;
+  // Some Bedrock models report uncached input separately. Require the total
+  // to reconcile either the inclusive input count or the separate counts.
+  const promptTokens = usage.totalTokens - usage.outputTokens;
+  if (promptTokens < cacheRead + cacheWrite
+    || (promptTokens !== usage.inputTokens && promptTokens !== usage.inputTokens + cacheRead + cacheWrite)) return null;
   return {
-    prompt_tokens: usage.inputTokens,
+    prompt_tokens: promptTokens,
     completion_tokens: usage.outputTokens,
     total_tokens: usage.totalTokens,
     prompt_tokens_details: {
       cached_tokens: cacheRead,
       cache_write_5m_tokens: cacheWrite5m,
+      ...(cacheWrite30m > 0 ? { cache_write_30m_tokens: cacheWrite30m } : {}),
       cache_write_1h_tokens: cacheWrite1h,
     },
   };

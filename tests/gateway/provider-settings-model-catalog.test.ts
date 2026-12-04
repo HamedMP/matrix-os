@@ -31,6 +31,7 @@ describe("bounded provider Settings model inventory", () => {
       ["bedrock/moonshotai.kimi-k2.5", "Kimi K2.5"],
       ["bedrock/moonshotai.kimi-k3.1", "Kimi K3.1 Pro (Global)"],
       ["bedrock/deepseek.v3.2", "DeepSeek V3.2"],
+      ["bedrock/amazon.ergo-1.0", "Amazon Ergo 1.0 (Global)"],
     ];
     const observed = approved.map(([id]) => id!);
     const bedrockOnly = (catalog: ReturnType<typeof buildBundledModelCatalog>) =>

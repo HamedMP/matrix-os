@@ -31,6 +31,7 @@ const BedrockPricingSchema = z.object({
   outputRateHundredths: TokenRateSchema,
   cacheReadRateHundredths: TokenRateSchema,
   cacheWrite5mRateHundredths: TokenRateSchema,
+  cacheWrite30mRateHundredths: TokenRateSchema.optional(),
   cacheWrite1hRateHundredths: TokenRateSchema,
 }).strict().superRefine((value, ctx) => {
   if (Date.parse(value.validThrough) <= Date.parse(value.reviewedAt)) {
@@ -52,6 +53,10 @@ const BedrockRouteConfigSchema = z.object({
   maxOutputTokens: z.number().int().min(MATRIX_PI_DEFAULT_MAX_OUTPUT_TOKENS).max(128_000),
   pricing: BedrockPricingSchema,
 }).strict().superRefine((route, ctx) => {
+  if (route.canonicalModelId === "bedrock/amazon.ergo-1.0" && route.pricing.cacheWrite30mRateHundredths === undefined) {
+    ctx.addIssue({ code: "custom", path: ["pricing", "cacheWrite30mRateHundredths"],
+      message: "Ergo requires a reviewed 30-minute cache write price" });
+  }
   if (route.canonicalModelId === MATRIX_PI_BEDROCK_GPT_OSS_120B_ID
     || route.canonicalModelId === MATRIX_PI_BEDROCK_GPT_OSS_20B_ID) {
     if (route.maxInputTokens !== MATRIX_PI_BEDROCK_GPT_OSS_120B_INPUT_TOKENS
@@ -73,13 +78,16 @@ export type BedrockRouteConfig = z.infer<typeof BedrockRouteConfigSchema>;
 /** Stable across config serialization and bound to every dispatch and billing input. */
 export function fingerprintBedrockRoute(route: BedrockRouteConfig): string {
   const pricing = route.pricing;
-  return createHash("sha256").update(JSON.stringify([
+  const fields = [
     "matrix-funded-bedrock-route-v1", route.routeId, route.canonicalModelId, route.clientModelId,
     route.resolvedModel, route.region, route.inferenceProfile, route.maxInputTokens, route.maxOutputTokens,
     pricing.version, Date.parse(pricing.reviewedAt), Date.parse(pricing.validThrough),
     pricing.inputRateHundredths, pricing.outputRateHundredths, pricing.cacheReadRateHundredths,
     pricing.cacheWrite5mRateHundredths, pricing.cacheWrite1hRateHundredths,
-  ])).digest("hex");
+  ];
+  // Keep the existing fingerprints valid for routes without a 30-minute price.
+  if (pricing.cacheWrite30mRateHundredths !== undefined) fields.push(pricing.cacheWrite30mRateHundredths);
+  return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
 
 export function bedrockModelAliases(route: BedrockRouteConfig): ReadonlySet<string> {
@@ -148,6 +156,7 @@ export function estimateBedrockWorstCaseMicrousd(input: {
     pricing.inputRateHundredths,
     pricing.cacheReadRateHundredths,
     pricing.cacheWrite5mRateHundredths,
+    pricing.cacheWrite30mRateHundredths ?? 0,
     pricing.cacheWrite1hRateHundredths,
   );
   const baseThousandths = tokenCostInThousandths(inputTokens, maximumInputRate)
@@ -172,11 +181,17 @@ export function priceBedrockUsageMicrousd(input: {
     input.usage.cacheWrite5mTokens, input.usage.cacheWrite1hTokens,
   ].map((value) => TokenCountSchema.parse(value));
   const pricing = input.route.pricing;
+  const cacheWrite30mTokens = TokenCountSchema.parse(input.usage.cacheWrite30mTokens ?? 0);
+  const cacheWrite30mRate = pricing.cacheWrite30mRateHundredths;
+  if (cacheWrite30mTokens > 0 && cacheWrite30mRate === undefined) {
+    throw new Error("Bedrock 30-minute cache write pricing is unavailable");
+  }
   const thousandths = tokenCostInThousandths(inputTokens!, pricing.inputRateHundredths)
     + tokenCostInThousandths(outputTokens!, pricing.outputRateHundredths)
     + tokenCostInThousandths(cacheReadTokens!, pricing.cacheReadRateHundredths)
     + tokenCostInThousandths(cacheWrite5mTokens!, pricing.cacheWrite5mRateHundredths)
-    + tokenCostInThousandths(cacheWrite1hTokens!, pricing.cacheWrite1hRateHundredths);
+    + tokenCostInThousandths(cacheWrite1hTokens!, pricing.cacheWrite1hRateHundredths)
+    + tokenCostInThousandths(cacheWrite30mTokens, cacheWrite30mRate ?? 0);
   const amountMicrousd = roundUpCost(thousandths, 1_000n);
   if (!Number.isSafeInteger(amountMicrousd) || amountMicrousd < 0) {
     throw new Error("Bedrock actual cost exceeds supported bounds");
