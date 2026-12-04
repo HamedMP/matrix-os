@@ -1,14 +1,14 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
-import { loadClickUpConnectConfig, loadTodoistConnectConfig, loadAsanaConnectConfig, loadBoxConnectConfig, loadDiscordConnectConfig, loadDropboxConnectConfig, loadGitHubConnectConfig, loadIntercomConnectConfig, loadJiraConnectConfig, loadPlatformWorkspaceConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
+import { loadClickUpConnectConfig, loadTodoistConnectConfig, loadHubSpotConnectConfig, loadAsanaConnectConfig, loadBoxConnectConfig, loadDiscordConnectConfig, loadDropboxConnectConfig, loadGitHubConnectConfig, loadIntercomConnectConfig, loadJiraConnectConfig, loadPlatformWorkspaceConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
 import { createApp } from '../../packages/platform/src/main.js';
 import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { cleanupProxyRoutingTest, JWT_SECRET, setupProxyRoutingTest, stubOrchestrator } from './proxy-routing-test-utils.js';
 
 const headers = { host: 'app.matrix-os.com' };
 
-describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox', 'box', 'zendesk', 'asana', 'intercom', 'airtable', 'clickup', 'todoist'])('Matrix %s launcher routing', family => {
+describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox', 'box', 'zendesk', 'asana', 'intercom', 'airtable', 'clickup', 'todoist', 'hubspot'])('Matrix %s launcher routing', family => {
   const launch = `/api/integrations/${family}/oauth/authorize`;
   const callback = `/api/integrations/${family}/oauth/callback`;
   const target = `${launch}?state=${'a'.repeat(43)}`;
@@ -181,4 +181,18 @@ it('requires dedicated Todoist credential configuration and an exact callback', 
   expect(() => loadTodoistConnectConfig({ ...todoist, TODOIST_CONNECT_OAUTH_CLIENT_SECRET: undefined })).toThrow();
   expect(() => loadTodoistConnectConfig({ ...todoist, TODOIST_CONNECT_OAUTH_CALLBACK_URL: todoist.TODOIST_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
   expect(() => loadTodoistConnectConfig({ ...todoist, JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY: todoist.TODOIST_CONNECT_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
+});
+
+it('loads only the dedicated HubSpot REST app with the exact callback', () => {
+  const managed = { MCP_OAUTH_HUBSPOT_CLIENT_ID: '41719c68-a087-4de0-a076-636a3da99d44', MCP_OAUTH_HUBSPOT_CLIENT_SECRET: 'mcp-secret' };
+  const hubspot = { ...managed, HUBSPOT_CONNECT_OAUTH_CLIENT_ID: '51365516-be92-4419-869a-2c391d7abf2e',
+    HUBSPOT_CONNECT_OAUTH_CLIENT_SECRET: 'fixture-hubspot-secret', HUBSPOT_CONNECT_CREDENTIAL_ENCRYPTION_KEY: 'h'.repeat(43),
+    HUBSPOT_CONNECT_OAUTH_CALLBACK_URL: 'https://app.matrix-os.com/api/integrations/hubspot/oauth/callback' };
+  expect(loadPlatformWorkspaceConfig(managed)).toBeUndefined();
+  expect(loadPlatformWorkspaceConfig(hubspot)?.hubspot?.clientId).toBe(hubspot.HUBSPOT_CONNECT_OAUTH_CLIENT_ID);
+  expect(() => loadHubSpotConnectConfig({ ...hubspot, HUBSPOT_CONNECT_OAUTH_CLIENT_SECRET: undefined })).toThrow();
+  expect(() => loadHubSpotConnectConfig({ ...hubspot, HUBSPOT_CONNECT_OAUTH_CALLBACK_URL: `${hubspot.HUBSPOT_CONNECT_OAUTH_CALLBACK_URL}?host=other` })).toThrow();
+  expect(() => loadHubSpotConnectConfig({ ...hubspot, HUBSPOT_CONNECT_OAUTH_CLIENT_ID: managed.MCP_OAUTH_HUBSPOT_CLIENT_ID })).toThrow();
+  expect(() => loadHubSpotConnectConfig({ ...hubspot, HUBSPOT_CONNECT_OAUTH_CLIENT_SECRET: managed.MCP_OAUTH_HUBSPOT_CLIENT_SECRET })).toThrow();
+  expect(() => loadHubSpotConnectConfig({ ...hubspot, MCP_CREDENTIAL_ENCRYPTION_KEY: hubspot.HUBSPOT_CONNECT_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
 });
