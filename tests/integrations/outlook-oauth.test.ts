@@ -96,4 +96,48 @@ describe("Matrix Outlook OAuth", () => {
     await expect(client.exchange("microsoft_outlook", "authorization-code", verifier)).rejects.toMatchObject({ code: "unavailable" });
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
+
+  it("cancels a stalled token body when the caller aborts", async () => {
+    let notifyRead!: () => void;
+    const reading = new Promise<void>(resolve => { notifyRead = resolve; });
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      pull() { notifyRead(); },
+      cancel,
+    }, { highWaterMark: 0 });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(body));
+    const client = createOutlookOAuth({ clientId, clientSecret: "matrix-secret", redirectUri, fetcher });
+    const caller = new AbortController();
+    const { verifier } = createOutlookPKCE();
+
+    const rejected = expect(client.exchange("microsoft_outlook", "authorization-code", verifier, caller.signal))
+      .rejects.toMatchObject({ code: "unavailable" });
+    await reading;
+    caller.abort();
+
+    await rejected;
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts no profile request when the shared exchange deadline has expired", async () => {
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+    try {
+      const fetcher = vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json(token))
+        .mockResolvedValueOnce(Response.json({ id: "microsoft-object-id" }));
+      const client = createOutlookOAuth({ clientId, clientSecret: "matrix-secret", redirectUri, fetcher,
+        now: () => { deadline.abort(); return 1000; },
+      });
+      const { verifier } = createOutlookPKCE();
+
+      await expect(client.exchange("microsoft_outlook", "authorization-code", verifier))
+        .rejects.toMatchObject({ code: "unavailable" });
+      expect(timeout).toHaveBeenCalledExactlyOnceWith(10_000);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
 });
