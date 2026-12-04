@@ -47,8 +47,120 @@ const studio = {
     { address: "matrix:Build_DEV/t2", title: "Review", status: "working" },
   ],
 };
+const other = { machine: "matrix:Other", name: "Other Preview", status: "online", nextOffset: null,
+  terminals: [{ address: "matrix:Other/t1", title: "Other tests", status: "idle" }] };
+
+function appendInventory(detail: CanonicalChatDetailResponse, result: unknown) {
+  const finished = detail.activities.pop()!;
+  const key = "activity_page_" + detail.activities.length;
+  const base = { chatId: finished.chatId, runId: finished.runId, occurredAt: finished.occurredAt, toolCallId: key };
+  const seq = detail.activities.length;
+  detail.activities.push(
+    { ...base, id: key + "_start", type: "tool.progress", label: LABEL, status: "running", sequence: seq + 1 },
+    { ...base, id: key + "_output", type: "tool.output", truncated: false, sequence: seq + 2,
+      text: wrapExternalContent(JSON.stringify(result), { source: "terminal" }) },
+    { ...base, id: key + "_complete", type: "tool.progress", label: LABEL, status: "completed", sequence: seq + 3 },
+    { ...finished, sequence: seq + 4 },
+  );
+}
 
 describe("current owner-authorized terminal discovery", () => {
+  it("retains exact selectable addresses from separate computers discovered in the same run", () => {
+    const detail = inventoryDetail(studio, LABEL, "1. Tests on Build Preview `matrix:Build_DEV/t1`\n2. Checks on Other Preview `matrix:Other/t1`");
+    appendInventory(detail, other);
+    const page = terminalDiscoveryChoices(detail, "web");
+    expect(terminalSelectionReply("Use matrix:Build_DEV/t1 and run its tests", page, "web")?.address).toBe("matrix:Build_DEV/t1");
+    expect(terminalSelectionReply("Use #2 and run its tests", page, "web")?.address).toBe("matrix:Other/t1");
+    expect(terminalSelectionReply("Use #1 and run its tests", page, "web")?.address).toBe("matrix:Build_DEV/t1");
+  });
+
+  it("keeps a bounded same-Computer continuation across interleaved discovery", () => {
+    const scope = "a".repeat(64);
+    const first = { ...studio, total: 6, nextOffset: 5, pagination: { scope, offset: 0 }, terminals: Array.from({ length: 5 }, (_, index) => ({
+      address: `matrix:Build_DEV/t${index + 1}`, title: `Session ${index + 1}`, status: "idle",
+    })) };
+    const second = { ...studio, total: 6, nextOffset: null, pagination: { scope, offset: 5 },
+      terminals: [{ address: "matrix:Build_DEV/t6", title: "Session 6", status: "idle" }] };
+    const detail = inventoryDetail(first, LABEL, "1. Original `matrix:Build_DEV/t1`\n2. Later `matrix:Build_DEV/t6`");
+    appendInventory(detail, other);
+    appendInventory(detail, second);
+    const page = terminalDiscoveryChoices(detail, "web");
+    expect(terminalSelectionReply("Use #1 and run tests", page, "web")?.address).toBe("matrix:Build_DEV/t1");
+    expect(terminalSelectionReply("Use #2 and run tests", page, "web")?.address).toBe("matrix:Build_DEV/t6");
+    expect(page?.choices).toHaveLength(7);
+
+    appendInventory(detail, { ...second, total: 1, pagination: { scope, offset: 0 } });
+    const fresh = terminalDiscoveryChoices(detail, "web");
+    expect(terminalSelectionReply("Use matrix:Build_DEV/t1 and run tests", fresh, "web")?.address).toBeUndefined();
+    expect(terminalSelectionReply("Use matrix:Build_DEV/t6 and run tests", fresh, "web")?.address).toBe("matrix:Build_DEV/t6");
+
+    const changedQuery = inventoryDetail(first);
+    appendInventory(changedQuery, { ...second, pagination: { scope: "b".repeat(64), offset: 5 } });
+    expect(terminalDiscoveryChoices(changedQuery, "web")?.choices.map(choice => choice.address)).toEqual(["matrix:Build_DEV/t6"]);
+
+    const multiComputerSearch = inventoryDetail({ ...first, machine: undefined, status: undefined, total: 7 });
+    appendInventory(multiComputerSearch, { ...second, machine: undefined, status: undefined, total: 7,
+      terminals: [...second.terminals, ...other.terminals] });
+    expect(terminalDiscoveryChoices(multiComputerSearch, "web")?.choices).toHaveLength(7);
+  });
+
+  it("fences only the machine superseded by a newer offline discovery", () => {
+    const detail = inventoryDetail(studio);
+    appendInventory(detail, other);
+    appendInventory(detail, { machine: studio.machine, status: "offline" });
+    const page = terminalDiscoveryChoices(detail, "web");
+    expect(page?.choices.map(choice => choice.address)).toEqual(["matrix:Other/t1"]);
+    expect(terminalSelectionReply("Use matrix:Build_DEV/t1 and run the tests", page, "web")).toMatchObject({ selectionOnly: false });
+    expect(terminalSelectionReply("Use matrix:Build_DEV/t1 and run the tests", page, "web")?.address).toBeUndefined();
+  });
+
+  it("treats a known zero terminal count as a refresh and an unknown count as presence only", () => {
+    const detail = inventoryDetail(studio);
+    appendInventory(detail, other);
+    appendInventory(detail, { machines: [
+      { id: studio.machine, name: studio.name, online: true, terminalCount: 0 },
+      { id: other.machine, name: other.name, online: true, terminalCount: null },
+    ] });
+    expect(terminalDiscoveryChoices(detail, "web")?.choices.map(choice => choice.address)).toEqual(["matrix:Other/t1"]);
+  });
+
+  it("uses the latest scoped page per machine and preserves a separate machine's earlier page", () => {
+    const detail = inventoryDetail(studio);
+    appendInventory(detail, other);
+    appendInventory(detail, { ...studio, terminals: [{ ...studio.terminals[1], title: "Fresh tests" }] });
+    const page = terminalDiscoveryChoices(detail, "web");
+    expect(page?.choices.map(({ address, title }) => ({ address, title }))).toEqual([
+      { address: "matrix:Build_DEV/t2", title: "Fresh tests" },
+      { address: "matrix:Other/t1", title: "Other tests" },
+    ]);
+  });
+
+  it("does not recover a superseded recommendation through its exact address", () => {
+    const recommendation = { address: "matrix:Build_DEV/t2", title: "Review", revision: "b".repeat(64) };
+    const detail = inventoryDetail({ recommendation }, RECOMMEND);
+    appendInventory(detail, { ...studio, terminals: studio.terminals.slice(0, 1) });
+    const page = terminalDiscoveryChoices(detail, "web");
+    expect(page?.recommendation).toBeUndefined();
+    expect(terminalSelectionReply("Use matrix:Build_DEV/t2 and run tests", page, "web")?.address).toBeUndefined();
+  });
+
+  it("still checks withheld inventory between a full choice list and its recommendation", () => {
+    const detail = inventoryDetail({ recommendation: { address: "matrix:Older/t1", title: "Older", revision: "b".repeat(64) } }, RECOMMEND);
+    appendInventory(detail, {});
+    const suppressed = detail.activities.at(-3);
+    if (suppressed?.type !== "tool.output") throw new Error("Missing suppressed inventory output");
+    suppressed.truncated = true;
+    for (let index = 1; index <= 5; index++) {
+      const machine = `matrix:Computer${index}`;
+      appendInventory(detail, { machine, status: "online", terminals: Array.from({ length: 5 }, (_, row) => ({
+        address: `${machine}/t${row + 1}`, title: `Shell ${row + 1}`,
+      })) });
+    }
+    const page = terminalDiscoveryChoices(detail, "web");
+    expect(page?.choices).toHaveLength(25);
+    expect(page?.recommendation).toBeUndefined();
+  });
+
   it("projects an exact agent recommendation only from the current recommendation tool, separately from numbered choices", () => {
     const recommended = { address: "matrix:Build_DEV/t2", title: "Review", revision: "b".repeat(64) };
     const detail = inventoryDetail({ recommendation: recommended }, RECOMMEND);
@@ -90,7 +202,7 @@ describe("current owner-authorized terminal discovery", () => {
     }
     for (const reply of ["3", "20", "2 tests failed", "Use 2 factors", "Use #21", "第20个", "第2个例子", "2.5",
       "Use #2 or #1 to run tests", "Use #2, or #1", "The log says use #2", "yes", "Use matrix:other/t1 to run tests"]) {
-      expect(terminalSelectionReply(reply, page, "web")).toBeUndefined();
+      expect(terminalSelectionReply(reply, page, "web")?.address).toBeUndefined();
     }
     expect(terminalSelectionReply("2", undefined, "web")).toBeUndefined();
   });
@@ -98,14 +210,14 @@ describe("current owner-authorized terminal discovery", () => {
   it("does not bind a number with repeated labels, unknown addresses, or two distinct addresses", () => {
     const page = terminalDiscoveryChoices(inventoryDetail(studio, LABEL,
       "1. a `matrix:Build_DEV/t1` or `matrix:Build_DEV/t2`\n2. b `matrix:unknown/t1`\n3. c `matrix:Build_DEV/t1`\n3. d `matrix:Build_DEV/t2`"), "web");
-    for (const text of ["1", "2", "3"]) expect(terminalSelectionReply(text, page, "web")).toBeUndefined();
+    for (const text of ["1", "2", "3"]) expect(terminalSelectionReply(text, page, "web")?.address).toBeUndefined();
     expect(terminalSelectionReply("Use matrix:Build_DEV/t2 to inspect tests", page, "web")?.address).toBe("matrix:Build_DEV/t2");
   });
 
   it("declines ordinals when Markdown would show a different list number", () => {
     const page = terminalDiscoveryChoices(inventoryDetail(studio, LABEL,
       "1. Overview\n3. Review at `matrix:Build_DEV/t2`\n2. Tests at `matrix:Build_DEV/t1`"), "web");
-    expect(terminalSelectionReply("Use #2 and run the tests", page, "web")).toBeUndefined();
+    expect(terminalSelectionReply("Use #2 and run the tests", page, "web")?.address).toBeUndefined();
     expect(terminalSelectionReply("Use matrix:Build_DEV/t2 to inspect tests", page, "web")?.address).toBe("matrix:Build_DEV/t2");
   });
 

@@ -62,6 +62,26 @@ it("reports the reachable Matrix host even when its terminal service has no inve
     .toMatchObject({ status: "terminal_inventory_unavailable" });
 });
 
+it("identifies successive terminal pages from the same Computer and query", async () => {
+  const adapter = { discoverTerminals: async () => ({ machines: [{ ...local, terminals: Array.from({ length: 6 }, (_, index) => ({
+    id: `t${index + 1}`, title: `Build ${index + 1}`, status: null,
+  })) }] }) };
+  const input = { action: "discover", machine: "gateway", query: "BUILD" } as const;
+  const first = await discoverChatTerminals(adapter, input);
+  const second = await discoverChatTerminals(adapter, { ...input, offset: 5 });
+  const alternate = await discoverChatTerminals(adapter, { ...input, query: "Build 1" });
+
+  expect(first).toMatchObject({ total: 6, nextOffset: 5, pagination: { scope: expect.stringMatching(/^[a-f0-9]{64}$/), offset: 0 } });
+  if (!("pagination" in first) || !first.pagination) throw new Error("Expected a scoped discovery page");
+  expect(second).toMatchObject({ total: 6, nextOffset: null, pagination: { scope: first.pagination.scope, offset: 5 },
+    terminals: [{ address: "gateway/t6" }] });
+  expect(alternate).toMatchObject({ total: 1, nextOffset: null, pagination: { scope: expect.not.stringMatching(first.pagination.scope), offset: 0 } });
+  expect(await discoverChatTerminals(adapter, { action: "discover", query: "BUILD", offset: 5 })).toMatchObject({
+    total: 6, nextOffset: null, pagination: { scope: expect.not.stringMatching(first.pagination.scope), offset: 5 },
+    terminals: [{ address: "gateway/t6" }],
+  });
+});
+
 it("searches and pages machines reported by the owner's current Mac without fabricating terminal addresses", async () => {
   const { computer, desktop, link } = await linked(true);
   const registry = computer.registry!;
