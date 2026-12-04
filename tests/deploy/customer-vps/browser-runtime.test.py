@@ -570,6 +570,35 @@ class BrowserRuntimeTest(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, '^Browser requires 2 GiB free storage$'):
             self.runtime.preflight()
 
+    def test_preflight_accepts_only_supported_ubuntu_releases(self):
+        (self.root / 'proc').mkdir()
+        (self.root / 'proc/meminfo').write_text('MemTotal: 4194304 kB\n')
+        system = type('System', (), {'machine': 'x86_64'})()
+        for version, supported in (('24.04', True), ('26.04', True), ('25.10', False), ('22.04', False)):
+            (self.root / 'etc/os-release').write_text(f'ID=ubuntu\nVERSION_ID="{version}"\n')
+            with self.subTest(version), patch.object(module.os, 'uname', return_value=system), \
+                    patch.object(module.shutil, 'disk_usage', return_value=type('Disk', (), {'free': 8 * 1024 ** 3})()):
+                if supported:
+                    self.runtime.preflight()
+                else:
+                    with self.assertRaisesRegex(ValueError, '^Browser requires Ubuntu 24.04 or 26.04 x86_64$'):
+                        self.runtime.preflight()
+
+    def test_dependencies_install_the_viewer_built_for_the_running_release(self):
+        self.runtime.prepare()
+        for version, package in (('24.04', 'noble_1.5.0'), ('26.04', 'resolute_1.5.2')):
+            (self.root / 'etc/os-release').write_text(f'ID=ubuntu\nVERSION_ID="{version}"\n')
+            (self.runtime.prefix / 'dependencies-v1').unlink(missing_ok=True)
+            downloads = []
+            def download(url, target, checksum=None):
+                downloads.append((url, checksum))
+                target.write_bytes(b'deb')
+            with self.subTest(version), patch.object(self.runtime, 'run', return_value=''), \
+                    patch.object(self.runtime, 'download', side_effect=download):
+                self.runtime.dependencies()
+            self.assertIn(package, downloads[0][0])
+            self.assertRegex(downloads[0][1], '^[0-9a-f]{64}$')
+
     def test_failure_reason_is_specific_but_never_leaks_values_or_paths(self):
         import errno
         import subprocess

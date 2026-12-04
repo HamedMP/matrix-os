@@ -6,13 +6,14 @@ import { createAgentLauncher } from "../../packages/gateway/src/agent-launcher.j
 import { codexProviderEventPath } from "../../packages/gateway/src/coding-agents/codex-event-bridge.js";
 
 // Exercises the production app-server runner with the payload shapes that changed in
-// Codex 0.170.0 (display union), 0.171.0 (MCP scope and bioPolicy), and 0.172.0
-// (spend limits). The fixture validates requests and notifications against each exact schema.
-describe("Codex 0.170-0.172 notification compatibility", () => {
+// Codex 0.170.0 through 0.174.0. The fixture validates requests and notifications
+// against each exact schema before asserting the projected Matrix events.
+describe("Codex 0.170-0.174 notification compatibility", () => {
   it.each([
     { version: "0.171.0", qualification: "0171", status: "completed" },
     { version: "0.171.0", qualification: "0171", status: "failed" },
     { version: "0.172.0", qualification: "0172", status: "failed" },
+    { version: "0.174.0", qualification: "0174", status: "completed" },
   ])("preserves the $version $status outcome and keeps private metadata out of events", async ({ version, qualification, status }) => {
     const home = await mkdtemp("/tmp/codex-0171-runtime-");
     const events = codexProviderEventPath(home, "sess_codex_0171_1");
@@ -56,6 +57,12 @@ exec "${process.execPath}" "${provider}" "$@"
       expect(raw).toContain("Safe provider answer.");
       expect(raw).toContain("Use fixture.lookup");
       expect(raw).not.toMatch(/trustedAccess|private-registration-scope|environmentId|private bio policy detail|private spend limit detail/);
+      if (qualification === "0174") {
+        expect(transcript).toContainEqual(expect.objectContaining({
+          type: "matrix.codex.artifact.available", providerItemId: "native-image-0174", mimeType: "image/png",
+        }));
+        expect(raw).not.toMatch(/promptWellbeingResults|private-scored-input|private-wellbeing-label|imageMetadata|private-image-metadata/);
+      }
       if (status === "failed") {
         const failed = transcript.find(event => event.type === "turn.failed");
         expect(failed).not.toHaveProperty("failureReason");

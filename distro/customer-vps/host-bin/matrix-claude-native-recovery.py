@@ -7,6 +7,7 @@ import sys
 
 
 MAX_TRANSCRIPT_BYTES = 4 * 1024 * 1024
+MATRIX_BWRAP = "/usr/local/libexec/matrix-sandbox/bwrap"
 SEALS = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SEAL
 
 
@@ -53,8 +54,10 @@ def main():
     # is set. Its actual cwd and its project-config root stay the original path.
     # The alias retains the original sealed inode instead of copying its bytes.
     anchor = os.path.join(input_root, "resume.jsonl")
-    os.execv("/usr/bin/bwrap", [
-        "/usr/bin/bwrap", "--bind", "/", "/", "--tmpfs", input_root,
+    # Ubuntu 26.04 hosts have a Matrix copy that may run nested sandboxes.
+    bwrap = MATRIX_BWRAP if os.path.exists(MATRIX_BWRAP) else "/usr/bin/bwrap"
+    os.execv(bwrap, [
+        bwrap, "--bind", "/", "/", "--tmpfs", input_root,
         "--symlink", "/proc/self/fd/3", anchor, "--remount-ro", input_root,
         "--chdir", cwd, "--die-with-parent", "--", command, *args, "--project-config-root", cwd,
         "--no-session-persistence", "--mcp-config", '{"mcpServers":{}}', "--resume", anchor,

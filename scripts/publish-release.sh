@@ -129,6 +129,14 @@ PUBLISHED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 GIT_COMMIT="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('gitCommit',''))" "$DIST_DIR/manifest.json" 2>/dev/null || true)"
 GIT_REF="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('gitRef',''))" "$DIST_DIR/manifest.json" 2>/dev/null || true)"
 BUILD_TIME="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('buildTime',''))" "$DIST_DIR/manifest.json" 2>/dev/null || true)"
+# ENG-695: forward the bundle's declared base images; absent means Ubuntu 24.04 only.
+SUPPORTED_IMAGES="$(python3 -c "
+import json, os, sys
+images = json.load(open(sys.argv[1])).get('supportedImages') if os.path.exists(sys.argv[1]) else None
+if images is not None and not (isinstance(images, list) and all(isinstance(image, str) for image in images)):
+    raise SystemExit('manifest supportedImages must be a list of image names')
+print('' if images is None else json.dumps(images))
+" "$DIST_DIR/manifest.json")"
 GIT_COMMIT="${GIT_COMMIT:-$(git -C "$ROOT_DIR" rev-parse HEAD)}"
 GIT_REF="${GIT_REF:-$(git -C "$ROOT_DIR" rev-parse --abbrev-ref HEAD)}"
 BUILD_TIME="${BUILD_TIME:-$PUBLISHED}"
@@ -167,9 +175,10 @@ print(json.dumps({
     'snapshotEligible': sys.argv[15] == 'true',
     **({'sourcePr': int(sys.argv[16])} if sys.argv[16] else {}),
     **({'sourceAuthor': sys.argv[17]} if sys.argv[17] else {}),
+    **({'supportedImages': json.loads(sys.argv[18])} if sys.argv[18] else {}),
     **({} if sys.argv[14] == 'none' else {'channel': sys.argv[14]}),
 }, indent=2))
-" "$VERSION" "$GIT_COMMIT" "$GIT_REF" "$BUILD_TIME" "$BUNDLE_KEY" "$CHECKSUM_KEY" "$INCREMENTAL_MANIFEST_KEY" "$INCREMENTAL_MANIFEST_SHA256" "$SHA256" "$SIZE" "$SEVERITY" "$UPDATE_TYPE" "$CHANGELOG" "$CHANNEL" "$SNAPSHOT_ELIGIBLE" "$SOURCE_PR" "$SOURCE_AUTHOR")
+" "$VERSION" "$GIT_COMMIT" "$GIT_REF" "$BUILD_TIME" "$BUNDLE_KEY" "$CHECKSUM_KEY" "$INCREMENTAL_MANIFEST_KEY" "$INCREMENTAL_MANIFEST_SHA256" "$SHA256" "$SIZE" "$SEVERITY" "$UPDATE_TYPE" "$CHANGELOG" "$CHANNEL" "$SNAPSHOT_ELIGIBLE" "$SOURCE_PR" "$SOURCE_AUTHOR" "$SUPPORTED_IMAGES")
 
 incremental_object_count() {
   python3 -c "import json,sys; print(len(json.load(open(sys.argv[1])).get('files', [])))" "$INCREMENTAL_MANIFEST"

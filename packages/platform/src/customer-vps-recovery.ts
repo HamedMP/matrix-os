@@ -14,7 +14,12 @@ import type { HetznerClient } from './customer-vps-hetzner.js';
 import { CustomerVpsError, genericProviderError, logCustomerVpsError } from './customer-vps-errors.js';
 import { renderCloudInitTemplate } from './customer-vps-cloud-init.js';
 import { type RecoverRequest } from './customer-vps-schema.js';
-import { hostBundleUrlForImageVersion, resolveHostBundleRef } from './customer-vps-host-bundle.js';
+import {
+  assertHostBundleSupportsServerImage,
+  hostBundleUrlForImageVersion,
+  resolveHostBundleRef,
+  type ServerCreateImage,
+} from './customer-vps-host-bundle.js';
 import {
   openProvisioningPayload,
   sealProvisioningPayload,
@@ -57,8 +62,14 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
       throw error;
     }
   }
-  async function createRecoveryServer(owner: string, input: Parameters<HetznerClient['createServer']>[0]) {
+  async function createRecoveryServer(
+    owner: string,
+    input: Parameters<HetznerClient['createServer']>[0],
+    target: ServerCreateImage,
+  ) {
     let created: Awaited<ReturnType<HetznerClient['createServer']>> | undefined;
+    // The persisted bundle and the image this create boots, checked last.
+    await assertHostBundleSupportsServerImage(deps.db, target);
     try {
       return await admitRecovery(owner, async () => {
         created = await deps.hetzner.createServer(input);
@@ -298,6 +309,10 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
         const payload = openProvisioningPayload(row.recoveryEncryptedPayload, deps.config.platformSecret);
         if (!payload.recovery) throw new Error('Recovery intent is missing durable provenance');
         const imageVersion = row.targetBundleVersion ?? row.imageVersion ?? deps.config.imageVersion;
+        const cleanTarget = { bundleVersion: imageVersion, baseImage: deps.config.image };
+        // Before the transition: a refusal then restores the predecessor below
+        // instead of leaving a recovering row that has no server.
+        await assertHostBundleSupportsServerImage(deps.db, cleanTarget);
         const fallbackRegistrationExpiresAt = new Date(Math.max(
           row.registrationTokenExpiresAt === null
             ? 0
@@ -364,6 +379,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
             name: buildRecoveryServerName(row.handle, row.machineId),
             serverType: row.serverType ?? deps.config.serverType,
             location: row.location ?? deps.config.location,
+            image: deps.config.image,
             userData: renderCloudInitTemplate(
               deps.cloudInitTemplate ?? DEFAULT_CLOUD_INIT_TEMPLATE,
               {
@@ -377,7 +393,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
               app: 'matrix-os', clerk_user_id: row.clerkUserId, runtime_slot: row.runtimeSlot,
               machine_id: row.machineId, image_source: 'clean_image',
             },
-          });
+          }, cleanTarget);
         } catch (err: unknown) {
           logCustomerVpsError(`recovery clean fallback create ambiguous machineId=${row.machineId}`, err);
           return 'pending';
@@ -653,8 +669,10 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
           image_source: recoveryImage.imageSource,
           ...(recoveryImage.imageSource === 'snapshot' ? { snapshot_id: recoveryImage.snapshotId } : {}),
         },
-        ...(recoveryImage.imageSource === 'snapshot' ? { image: recoveryImage.providerImageId } : {}),
+        image: recoveryImage.imageSource === 'snapshot' ? recoveryImage.providerImageId : deps.config.image,
       };
+      let snapshotBaseImage: string | undefined;
+      const cleanTarget = { bundleVersion: bundleRef.imageVersion, baseImage: deps.config.image };
       let server;
       await assertMachineProviderMutationAllowed(deps, existing, recoveryCreateInput.serverType, now());
       try {
@@ -664,6 +682,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
             || selectableSnapshot.providerImageId !== recoveryImage.providerImageId) {
             throw new CustomerVpsError(409, 'snapshot_clone_rejected', 'Provisioning image unavailable');
           }
+          snapshotBaseImage = selectableSnapshot.compatibility.baseImage;
           const intent = await createGoldenSnapshotCreateIntent(deps.db, {
             intentId: randomUUID(), snapshotId: recoveryImage.snapshotId,
             leaseId: recoveryImage.snapshotLeaseId, machineId,
@@ -674,7 +693,10 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
             throw new CustomerVpsError(409, 'snapshot_clone_rejected', 'Provisioning image unavailable');
           }
         }
-        server = await createRecoveryServer(existing.clerkUserId, recoveryCreateInput);
+        server = await createRecoveryServer(existing.clerkUserId, recoveryCreateInput, {
+          ...cleanTarget,
+          baseImage: snapshotBaseImage ?? deps.config.image,
+        });
         if (recoveryImage.imageSource === 'snapshot') {
           const accepted = await markGoldenSnapshotCreateIntentAccepted(
             deps.db, recoveryImage.snapshotLeaseId, server.createActionId ?? null, now().toISOString(),
@@ -698,6 +720,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
             name: recoveryCreateInput.name,
             serverType: recoveryCreateInput.serverType,
             location: recoveryCreateInput.location,
+            image: deps.config.image,
             userData: renderCloudInitTemplate(
               deps.cloudInitTemplate ?? DEFAULT_CLOUD_INIT_TEMPLATE,
               {
@@ -711,7 +734,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
               app: 'matrix-os', clerk_user_id: existing.clerkUserId, runtime_slot: existing.runtimeSlot,
               machine_id: machineId, image_source: 'clean_image',
             },
-          });
+          }, cleanTarget);
         } catch (fallbackCreateErr: unknown) {
           createOutcomeAmbiguous = isAmbiguousProviderCreateError(fallbackCreateErr);
           throw fallbackCreateErr;
@@ -740,6 +763,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
               name: recoveryCreateInput.name,
               serverType: recoveryCreateInput.serverType,
               location: recoveryCreateInput.location,
+              image: deps.config.image,
               userData: renderCloudInitTemplate(
                 deps.cloudInitTemplate ?? DEFAULT_CLOUD_INIT_TEMPLATE,
                 {
@@ -753,7 +777,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
                 app: 'matrix-os', clerk_user_id: existing.clerkUserId, runtime_slot: existing.runtimeSlot,
                 machine_id: machineId, image_source: 'clean_image',
               },
-            });
+            }, cleanTarget);
           } catch (fallbackCreateErr: unknown) {
             createOutcomeAmbiguous = isAmbiguousProviderCreateError(fallbackCreateErr);
             throw fallbackCreateErr;

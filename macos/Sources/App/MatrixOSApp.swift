@@ -57,6 +57,9 @@ struct MatrixOSApp: App {
 
 private final class MatrixOSAppDelegate: NSObject, NSApplicationDelegate {
     nonisolated func applicationDidFinishLaunching(_ notification: Notification) {
+        Task.detached(priority: .utility) {
+            MatrixSyncLaunchAgent.startIfInstalled()
+        }
         Task { @MainActor in
             MatrixOSAppDelegate.bringAppForward()
             try? await Task.sleep(nanoseconds: 250_000_000)
