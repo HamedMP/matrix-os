@@ -198,8 +198,9 @@ change signals. Clients refetch what changed.
 > Amended 2026-12-04: when such a task's first message is typed in its chat
 > rather than sent by Start work, the gateway stores the task key, title and
 > description as a separate text part ahead of it, so the agent knows the task.
-> This also applies to Providers without worktrees. Descriptions longer than
-> 24,000 characters are shortened with a note.
+> This also applies to Providers without worktrees. The brief is at most
+> 16,000 characters and is shortened further, with a note, to fit the message's
+> 24,000-character text limit beside what the person typed.
 
 **Start work** (`POST …/start` with `{kind: "chat" | "terminal", harness?,
 template?, worktree: "new" | "existing" | "none", message?}`):

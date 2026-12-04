@@ -210,4 +210,36 @@ describe("chat default execution root", () => {
       await none.run.close();
     }
   });
+
+  // Fault detected: a long brief plus the typed text broke the message's 24,000-character limit, so the first turn failed.
+  it("shortens the brief to the room the typed message leaves, and leaves it out when there is none", async () => {
+    const service = createCanonicalChatService(repository);
+    const roomy = (await service.create(owner, { clientRequestId: "req_long_brief", title: "BD-11", projectId: "proj_demo" })).chat;
+    const full = (await service.create(owner, { clientRequestId: "req_full_text", title: "BD-12", projectId: "proj_demo" })).chat;
+    repository.setFirstTurnPreparer(async () => `BD-11: Long\n\n${"é".repeat(15_990)}`);
+    const { run, prompts } = orchestrator();
+    const send = async (chatId: string, requestId: string, text: string) => {
+      const chat = await repository.get(owner, chatId);
+      await run.admitTurn(principal, owner, chatId, {
+        clientRequestId: requestId, baseRevision: chat!.chat.revision, parts: [{ type: "text", text }],
+        selection: { instanceId: "codex_default", model: "gpt-5.6-sol" }, interactionMode: "default", permissionMode: "supervised",
+      });
+      await run.drain();
+      return (await repository.getDetailPage(owner, chatId, { limit: 10 }))!.messages.find((message) => message.role === "user")!.parts;
+    };
+    try {
+      const typed = "x".repeat(10_000);
+      const parts = await send(roomy.id, "req_long_one", typed);
+      expect(parts).toHaveLength(2);
+      expect(parts[1]).toEqual({ type: "text", text: typed });
+      const shortened = (parts[0] as { text: string }).text;
+      expect(shortened.startsWith("BD-11: Long")).toBe(true);
+      expect(shortened.endsWith("[Task brief shortened to fit this message.]")).toBe(true);
+      expect(shortened.length + typed.length).toBeLessThanOrEqual(24_000);
+
+      const almostFull = "y".repeat(23_950);
+      expect(await send(full.id, "req_full_one", almostFull)).toEqual([{ type: "text", text: almostFull }]);
+      expect(prompts).toHaveLength(2);
+    } finally { await run.close(); }
+  });
 });

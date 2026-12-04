@@ -1,6 +1,7 @@
 import { ROUTINE_DIRECT_DISPATCH, type RoutineDirectDispatch } from "./routine-direct-admission.js";
 import { routineCreationContext } from "./routine-creation-policy.js";
 import { prepareChatSessionContext } from "./session-history.js";
+import { withFirstTurnBrief } from "./first-turn-brief.js";
 import { chatContextRequestHash, type ChatAgentContext } from "./agent-context.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -51,9 +52,6 @@ export interface TurnAdmissionOptions {
     adapter: CanonicalChatProviderAdapter, root?: ResolvedChatExecutionRoot, resumeState?: unknown,
     promptOverride?: string, admissionKey?: string): Promise<void>;
 }
-
-/** The most parts one stored chat message may hold. */
-const MESSAGE_PARTS_MAX = 64;
 
 export const PROJECT_SETUP_DRAFTING = Symbol("project-setup-drafting");
 
@@ -273,8 +271,8 @@ async function admitTimedTurn(
       actorId: principal.userId,
       purpose: "ai_request",
       turnId,
-      // The brief is its own part, ahead of what the person typed; a full message keeps only their parts.
-      parts: brief && input.parts.length < MESSAGE_PARTS_MAX ? [{ type: "text", text: brief }, ...input.parts] : input.parts,
+      // The brief is its own part, ahead of what the person typed, shortened to the room their parts leave.
+      parts: withFirstTurnBrief(input.parts, brief),
       createdAt: timestamp,
     });
     const turn = CanonicalChatTurnSchema.parse({
