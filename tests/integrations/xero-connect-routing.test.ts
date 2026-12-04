@@ -43,6 +43,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
   let tokenScopes = scopes;
   let allowed: unknown = connections;
   let failRevoke = false;
+  let profileUnavailable = false;
   const operations: Array<{ path: string; method: string; tenantId: string | null; body?: unknown }> = [];
   const provider = vi.fn<typeof fetch>(async (target, init) => {
     const url = new URL(String(target));
@@ -53,7 +54,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
       expect(headers.get("authorization")).toBe(basic);
       const form = Object.fromEntries(new URLSearchParams(String(init?.body)));
       if (form.grant_type === "refresh_token") {
-        expect(form).toEqual({ grant_type: "refresh_token", refresh_token: refresh });
+        if (form.refresh_token !== refresh) return Response.json({ error: "invalid_grant" }, { status: 400 });
         access = "fixture-xero-rotated-access";
         refresh = "fixture-xero-rotated-refresh";
       } else {
@@ -71,6 +72,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
     expect(headers.get("authorization")).toBe(`Bearer ${access}`);
     if (url.origin === issuer && url.pathname === "/connect/userinfo") {
       expect(init?.method).toBe("GET");
+      if (profileUnavailable) return new Response(null, { status: 503 });
       return Response.json({ sub: subject, email: "Owner@example.test", email_verified: true });
     }
     expect(url.origin).toBe(api);
@@ -121,6 +123,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
   };
   return { db, owner, other, app, provider, request, operations, connect, setActor: (id: string) => { actor = id; },
     retire: () => { retired = true; }, allow: (next: unknown) => { allowed = next; }, setSubject: (s: string) => { subject = s; },
+    setProfileUnavailable: (value: boolean) => { profileUnavailable = value; },
     failRevoke: (value: boolean) => { failRevoke = value; }, useScopes: (next: string[]) => { tokenScopes = next; },
     close: async () => { await workspace.close(); await db.destroy(); } };
 }
@@ -214,5 +217,20 @@ it("fences retirement, refresh, and failed disconnect without falling back to Pi
     f.failRevoke(false);
     expect((await f.request(`/${direct.id}`, "DELETE")).status).toBe(200);
     expect(await f.db.googleWorkspaceStore!.getGrant(f.owner, service, direct.id)).toBeNull();
+  } finally { await f.close(); }
+});
+
+it("resumes Xero identity verification without sending a consumed refresh token", async () => {
+  const f = await fixture();
+  try {
+    expect((await f.connect()).status).toBe(200);
+    const [direct] = await f.db.listConnectedServices(f.owner);
+    const refresh = () => f.request(`/${direct!.id}/refresh`, "POST");
+    f.setProfileUnavailable(true);
+    expect((await refresh()).ok).toBe(false);
+    f.setProfileUnavailable(false);
+    expect((await refresh()).status).toBe(200);
+    expect(f.provider.mock.calls.filter(([, request]) => String(request?.body).includes("grant_type=refresh_token"))).toHaveLength(1);
+    expect((await f.request(`/${direct!.id}`, "DELETE")).status).toBe(200);
   } finally { await f.close(); }
 });
