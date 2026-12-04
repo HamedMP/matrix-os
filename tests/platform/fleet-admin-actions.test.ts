@@ -687,3 +687,32 @@ describe('review fixes (Greptile, layer 4, round 9)', () => {
       .toMatchObject({ status: 'succeeded' });
   });
 });
+
+describe('review fixes (Nima, layer 4)', () => {
+  it('keeps the audit log redacted when a refund finishes after the account was deleted', async () => {
+    let release!: () => void;
+    const started = vi.fn();
+    const stripe = fakeStripe({
+      createRefund: async (input) => {
+        started();
+        await new Promise<void>((resolve) => { release = resolve; });
+        return { id: `re_${input.actionId.slice(-4)}`, status: 'succeeded' as const };
+      },
+    });
+    const svc = service({ stripe });
+    const prepared = await svc.prepare(actor('billing'), refund(1000));
+    const running = svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY });
+    await vi.waitFor(() => expect(started).toHaveBeenCalled());
+    await db.transaction((trx) => redactFleetAdminOwner(trx, { clerkUserId: OWNER, now: NOW }));
+    release();
+    expect(await running).toMatchObject({ status: 'succeeded' });
+    const events = await db.executor.selectFrom('fleet_admin_action_events').selectAll().where('action_id', '=', prepared.actionId).orderBy('event_id').execute();
+    expect(events.at(-1)).toMatchObject({ status: 'succeeded', target_owner_clerk_user_id: null });
+    expect(events.at(-1)!.redacted_at).not.toBeNull();
+    expect(events.at(-1)!.external_ref).toMatch(/^re_/);
+    for (const e of events) {
+      expect(e.target_owner_clerk_user_id).toBeNull();
+      expect(e.target_id).not.toBe(OWNER);
+    }
+  });
+});
