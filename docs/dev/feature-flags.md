@@ -93,6 +93,15 @@ blocks the owner's legacy Slack action and import paths after reconnection.
 Owners can still disconnect the legacy grant. Both switches default off.
 See the [Slack rollout spec](../../specs/2739-matrix-slack/spec.md).
 
+### GitHub Connect Apps into Matrix OAuth
+
+`github-connect-matrix-oauth` controls owner consent and direct GitHub actions
+when its dedicated OAuth client is installed. `github-connect-pipedream-retired`
+blocks the owner's legacy GitHub action and import paths after reconnection.
+Owners can still disconnect the legacy grant. Both switches default off. Verify
+Notifications against the exact OAuth app before enabling retirement. See the
+[GitHub rollout spec](../../specs/2740-matrix-github-connect/spec.md).
+
 ### Matrix AI Bedrock rollout (ENG-297)
 
 `funded-ai-bedrock-upstream` controls which owners are in the rollout. PostgreSQL

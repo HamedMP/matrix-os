@@ -8,7 +8,7 @@ export const INTEGRATION_LOGOS: Readonly<Record<string, string>> = {
   "discord": "https://pipedream.com/s.v0/app_13GhGn/logo/96",
   "dropbox": "https://pipedream.com/s.v0/app_XGehk1/logo/96",
   "figma": "https://pipedream.com/s.v0/app_OkrhRR/logo/96",
-  "github": "https://pipedream.com/s.v0/app_OrZhaO/logo/96",
+  "github": "https://github.githubassets.com/favicons/favicon.png",
   "google_calendar": "https://pipedream.com/s.v0/app_13Gh2V/logo/96",
   "google_docs": "https://www.gstatic.com/images/branding/product/2x/docs_2020q4_48dp.png",
   "google_drive": "https://pipedream.com/s.v0/app_1lxhk1/logo/96",
