@@ -13,6 +13,7 @@ import { OrganizationIdSchema, SlackUserIdSchema, type SlackInstallation } from 
 import { hasActiveSlackUserMention } from "./owner-mention.js";
 import { mentionSourceEligible, slackMentionSourceProof, validSlackMentionSource } from "./mention-summary.js";
 import { createSlackPrivateThreadReader } from "./private-thread-context.js";
+import { attestSlackEnrolledEvent, validSlackEnrolledSource } from "./enrolled-source.js";
 
 const Event = SlackThreadContextEnvelopeSchema.shape.event.shape;
 const ThreadGrantSchema = SlackThreadContextAccessSchema.omit({ grantId: true }).extend({
@@ -87,6 +88,7 @@ export function createSlackThreadContext(options: SlackAppRouteOptions) {
     if (Object.entries(access).some(([key, expected]) => request.data[key as keyof typeof access] !== expected)) return c.json({ allowed: false });
     if (request.data.summary && (!validSlackMentionSource(options.config.signingSecret, grant, rule, request.data.summary)
       || !await summaryEnabled())) return c.json({ allowed: false });
+    if (request.data.source && !validSlackEnrolledSource(options.config.signingSecret, grant, request.data.source)) return c.json({ allowed: false });
     const installation = await options.repository.getInstallation(grant.appId, grant.teamId);
     if (!installation || !validInstallation(installation) || !await hasOwnerAuthority()) return c.json({ allowed: false });
     const slack = await readSlackAccess(installation, AbortSignal.timeout(1500));
@@ -105,6 +107,10 @@ export function createSlackThreadContext(options: SlackAppRouteOptions) {
     routes,
     readEnrolledContext: createSlackEnrolledContextReader(options, grant, authorizeEnrollment),
     readPrivateThread: createSlackPrivateThreadReader(options, grant, async (request, runtime, signal) => {
+      if (request.source) {
+        return validSlackEnrolledSource(options.config.signingSecret, grant, request.source)
+          ? authorizeEnrollment(request, runtime, signal) : null;
+      }
       if (!validSlackMentionSource(options.config.signingSecret, grant, rule, request.summary)
         || !await summaryEnabled()) return null;
       const authorized = await authorizeEnrollment(request, runtime, signal);
@@ -121,6 +127,10 @@ export function createSlackThreadContext(options: SlackAppRouteOptions) {
       const parsed = SlackThreadContextEnvelopeSchema.safeParse({ ...access, event: source });
       if (!parsed.success) return 200;
       const envelope = parsed.data;
+      const ownerMention = envelope.event.userId !== grant.ownerSlackId && hasActiveSlackUserMention({
+        text: envelope.event.text, ...(Object.hasOwn(event, "blocks") ? { blocks: event.blocks } : {}),
+      }, grant.ownerSlackId);
+      envelope.source = attestSlackEnrolledEvent(options.config.signingSecret, grant, envelope.event, ownerMention);
       const { appId, teamId, eventId } = envelope.event;
       const key = { appId, teamId, eventId };
       // This receipt is intentionally never assigned a Slack reply/reaction destination.
@@ -132,9 +142,7 @@ export function createSlackThreadContext(options: SlackAppRouteOptions) {
       if (claim.outcome !== "claimed") return 503;
       try {
         if (await hasOwnerAuthority() && await readSlackAccess(installation, signal) && await hasOwnerAuthority()) {
-          if (rule && mentionSourceEligible(grant, rule, envelope.event) && typeof event.text === "string"
-            && hasActiveSlackUserMention({ text: event.text, ...(Object.hasOwn(event, "blocks") ? { blocks: event.blocks } : {}) }, grant.ownerSlackId)
-            && await summaryEnabled()) {
+          if (rule && ownerMention && mentionSourceEligible(grant, rule, envelope.event) && await summaryEnabled()) {
             envelope.summary = { ruleId: rule.ruleId, version: rule.version,
               proof: slackMentionSourceProof(options.config.signingSecret, grant, rule, envelope.event) };
           }
