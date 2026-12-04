@@ -11,12 +11,14 @@ export function ResponseMessage({
   showMetadata,
   streaming,
   animateOnMount,
+  bubble,
 }: {
   message: ConversationMessagePresentation;
   callbacks: ConversationPresentationCallbacks;
   showMetadata: boolean;
   streaming: boolean;
   animateOnMount: boolean;
+  bubble?: boolean;
 }) {
   const previousMessageId = useRef(message.id);
   const previousStreaming = useRef(streaming);
@@ -86,7 +88,7 @@ export function ResponseMessage({
               loadImage={callbacks.loadImage}
             />
           ) : null}
-          <Bubble variant="ghost">
+          <Bubble variant={bubble ? "outline" : "ghost"}>
             <BubbleContent className="w-full max-w-full overflow-visible">
               <MessageResponse className="text-md leading-relaxed" copyText={callbacks.copyText} openFile={callbacks.openFile} openWebLink={callbacks.openWebLink} loadFileImage={callbacks.loadFileImage} fileImageKey={callbacks.fileImageKey} resolveApp={callbacks.resolveApp} openApp={callbacks.openApp}
                 renderCredentialMarker={callbacks.renderCredentialMarker ? (offset, marker, number) => callbacks.renderCredentialMarker?.(message, offset, marker, number) : undefined}>{visibleMarkdown}</MessageResponse>

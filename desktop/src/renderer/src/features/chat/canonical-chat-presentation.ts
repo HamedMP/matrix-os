@@ -1,8 +1,7 @@
 import { canonicalChatApprovals, canonicalChatInputs, canonicalAssistantOutputMessages, canonicalAssistantOutputRootId } from "@matrix-os/contracts";
 import type { CanonicalChatMessage, CanonicalChatRun, CanonicalChatRunActivity, CanonicalChatTurn } from "@matrix-os/contracts";
-import { routineReceiptMessage } from "@matrix-os/ui";
-import { chatAgentAttribution } from "@matrix-os/ui";
-import { nativeScheduledMessage } from "@matrix-os/ui/chat-scheduled-message";
+import { chatAgentAttribution, routineReceiptMessage, slackRuleReceiptMessage } from "@matrix-os/ui";
+import { isNativeScheduledInput, isPrivateAutomationInput, isSlackSummaryInput, nativeScheduledMessage } from "@matrix-os/ui/chat-scheduled-message";
 import type { ConversationTurnPresentation, ConversationWorkPresentation } from "../../components/conversation/presentation";
 import { historicalChatPresentation } from "./historical-chat-presentation";
 import { messagePresentation, messageWork, hasDisplayableMessageContent, promotedAssistantArtifacts, withoutAttachmentReferences } from "./canonical-chat-message-presentation";
@@ -38,7 +37,11 @@ export function canonicalChatPresentation(input: {
       return historicalChatPresentation(historical, turn.id, turn.inputMessageId);
     }
     const userMessage = input.messages.find((message) => message.id === turn.inputMessageId);
-    const scheduledMessage = userMessage && nativeScheduledMessage(userMessage, { chatId: input.record?.chat.id, turns: input.turns, runs: input.runs });
+    const messageContext = { chatId: input.record?.chat.id, turns: input.turns, runs: input.runs };
+    const scheduledMessage = userMessage && nativeScheduledMessage(userMessage, messageContext);
+    // Transcript handles anchored native rows; the exact input remains private when its Run ages out.
+    const hideUserMessage = userMessage && (isPrivateAutomationInput(userMessage, messageContext)
+      || (!scheduledMessage && isNativeScheduledInput(userMessage, messageContext)));
     const userFollowups = input.messages.filter((message) => (
       message.turnId === turn.id
       && message.role === "user"
@@ -155,7 +158,9 @@ export function canonicalChatPresentation(input: {
       startedAt,
       endedAt,
       active: isActiveRun(run),
-      ...(userMessage ? { user: { ...messagePresentation(userMessage, "commentary"), ...(scheduledMessage ? { scheduledMessage } : {}) } } : {}),
+      ...(finalMessage?.state === "committed" && userMessage
+        && isSlackSummaryInput(userMessage, turn, messageContext.chatId) ? { automaticSlackSummary: true } : {}),
+      ...(userMessage && !hideUserMessage ? { user: { ...messagePresentation(userMessage, "commentary"), ...(scheduledMessage ? { scheduledMessage } : {}) } } : {}),
       ...(userFollowups.length > 0
         ? { userFollowups: userFollowups.map((message) => messagePresentation(message, "commentary")) }
         : {}),
@@ -184,10 +189,18 @@ export function canonicalChatPresentation(input: {
   });
   const orphans = input.messages.filter(message => !message.turnId && message.parts.some(part => part.type === "import_provenance"));
   if (orphans.length) views.push(historicalChatPresentation(orphans, `history:${orphans[0]!.id}`));
-  for(const message of input.messages){
-    const receipt=routineReceiptMessage(message,input.record?.chat.id);if(!receipt)continue;
-    const timestamp=Date.parse(message.createdAt);
-    views.push({id:message.id,startedAt:timestamp,endedAt:timestamp,active:false,work:[],routineReceipt:{receipt,text:message.parts.filter(part=>part.type==="text").map(part=>part.text).join("\n")}});
+  for (const message of input.messages) {
+    const chatId = input.record?.chat.id;
+    const receipt = routineReceiptMessage(message, chatId);
+    const slackReceipt = slackRuleReceiptMessage(message, chatId);
+    if (!receipt && !slackReceipt) continue;
+    const timestamp = Date.parse(message.createdAt);
+    views.push({ id: message.id, startedAt: timestamp, endedAt: timestamp, active: false, work: [],
+      ...(receipt ? { routineReceipt: { receipt, text: message.parts.filter(part => part.type === "text").map(part => part.text).join("\n") } } : {}),
+      ...(slackReceipt ? { final: { kind: "notice", id: message.id, phase: "final", tone: "neutral", label: slackReceipt.title,
+        markdown: (slackReceipt.detail ?? "") + (slackReceipt.sourceUrl ? `\n\n[View Slack message](${slackReceipt.sourceUrl})` : ""),
+        ...(slackReceipt.plainText ? { bodyFormat: "plain" as const } : {}), timestamp } } : {}),
+    });
   }
   const seqFor = (view: ConversationTurnPresentation) => {
     const turn = input.turns.find(turn => turn.id === view.id);

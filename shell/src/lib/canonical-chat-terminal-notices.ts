@@ -1,8 +1,8 @@
 import { canonicalChatFollowUp, canonicalChatToolActivities, canonicalChatInputs, canonicalChatApprovals, canonicalChatTerminalNotices, canonicalAssistantOutputMessages, type CanonicalChatDetailResponse, type CanonicalChatSafeError, type CanonicalProviderDriverKind, CanonicalChatSafeErrorSchema, CanonicalProviderDriverKindSchema } from "@matrix-os/contracts";
-import { projectSetupDetailPresentation, routineReceiptMessage } from "@matrix-os/ui";
+import { projectSetupDetailPresentation, routineReceiptMessage, slackRuleReceiptMessage } from "@matrix-os/ui";
 import type { ChatMessage } from "./chat";
 import { projectCanonicalMessages } from "./canonical-chat-client";
-import { nativeScheduledMessage } from "@matrix-os/ui/chat-scheduled-message";
+import { isNativeScheduledInput, isPrivateAutomationInput, isSlackSummaryInput, nativeScheduledMessage } from "@matrix-os/ui/chat-scheduled-message";
 
 /** Keep terminal outcomes attached to their turn, using only safe fixed copy. */
 export function projectCanonicalTranscript(detail: CanonicalChatDetailResponse): ChatMessage[] {
@@ -11,17 +11,27 @@ export function projectCanonicalTranscript(detail: CanonicalChatDetailResponse):
   const followUp = canonicalChatFollowUp(detail);
   const contextsByTurn = Object.fromEntries(detail.runs.filter((run) => run.context).map((run) => [run.turnId, run.context]));
   const sourceById = Object.fromEntries(detail.messages.map((message) => [message.id, message]));
+  const automationContext = { chatId: detail.record?.chat.id, turns: detail.turns };
   for (const message of messages) {
     if (followUp?.messageId === message.id) message.suggestedFollowUp = followUp.text;
     const source = sourceById[message.id];
-    const scheduled = source && nativeScheduledMessage(source, { chatId: detail.record?.chat.id, turns: detail.turns, runs: detail.runs });
+    const scheduled = source && nativeScheduledMessage(source, { ...automationContext, runs: detail.runs });
     if (scheduled) message.scheduledMessage = scheduled;
     const receipt = source && routineReceiptMessage(source, detail.record?.chat.id);
     if (receipt) message.routineReceipt = receipt;
+    const slackReceipt = source && slackRuleReceiptMessage(source, detail.record?.chat.id);
+    if (slackReceipt) message.slackRuleReceipt = slackReceipt;
     const context = source?.turnId ? contextsByTurn[source.turnId] : undefined;
     if (source?.role === "user" && context) message.metadata = { ...message.metadata, chatRunContext: context };
     const turn=detail.turns.find(turn=>turn.inputMessageId===source?.id&&turn.chatId===source.chatId);
     if(source?.role==="user"&&turn)message.metadata={...message.metadata,routineRequestId:turn.clientRequestId};
+    if (source?.role === "assistant" && source.state === "committed") {
+      const replyTurn = detail.turns.find(turn => turn.id === source.turnId && turn.chatId === source.chatId);
+      const input = replyTurn?.inputMessageId && sourceById[replyTurn.inputMessageId];
+      if (replyTurn && input && isSlackSummaryInput(input, replyTurn, automationContext.chatId)) {
+        message.metadata = { ...message.metadata, automaticSlackSummary: true };
+      }
+    }
   }
   for (const run of detail.runs) {
     const anchors = runActivityAnchors(run.id, detail.activities);
@@ -95,7 +105,12 @@ export function projectCanonicalTranscript(detail: CanonicalChatDetailResponse):
       } } : {}),
     });
   }
-  return messages;
+  return messages.filter(message => {
+    const source = sourceById[message.id];
+    // Anchored native rows are suppressed by the transcript. Older rows may no longer carry the original Run.
+    return !source || (!isPrivateAutomationInput(source, automationContext)
+      && (message.scheduledMessage !== undefined || !isNativeScheduledInput(source, automationContext)));
+  });
 }
 
 /** Inputs a renderer needs to present a failed Run with the shared failure derivation. */
