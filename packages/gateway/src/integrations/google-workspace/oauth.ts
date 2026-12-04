@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod/v4";
+import { IntercomSubjectSchema } from "../intercom-connect-apps/regions.js";
 import { withinIntegrationDeadline } from "../bounded-proxy-transport.js";
 import { discardGoogleWorkspaceBody, readGoogleWorkspaceJson } from "./provider-response.js";
 
@@ -36,6 +37,7 @@ const SlackWorkspaceCredentialsSchema = z.strictObject({
   clientId: opaqueToken.max(512), accessToken: opaqueToken, scopes: z.array(z.string().max(256)).max(16),
   subject: z.string().regex(/^T[A-Z0-9]{1,63}:[UW][A-Z0-9]{1,63}$/),
 });
+const IntercomWorkspaceCredentialsSchema = SlackWorkspaceCredentialsSchema.extend({ subject: IntercomSubjectSchema });
 const GitHubWorkspaceCredentialsSchema = SlackWorkspaceCredentialsSchema.extend({
   subject: z.string().regex(/^[1-9][0-9]{0,15}$/),
 });
@@ -44,7 +46,7 @@ const RotatingGitHubWorkspaceCredentialsSchema = GitHubWorkspaceCredentialsSchem
 });
 export const GitHubConnectCredentialsSchema = z.union([GitHubWorkspaceCredentialsSchema, RotatingGitHubWorkspaceCredentialsSchema]);
 export const WorkspaceCredentialsSchema = z.union([RefreshableWorkspaceCredentialsSchema, SlackWorkspaceCredentialsSchema,
-  GitHubConnectCredentialsSchema, NotionWorkspaceCredentialsSchema]);
+  GitHubConnectCredentialsSchema, NotionWorkspaceCredentialsSchema, IntercomWorkspaceCredentialsSchema]);
 export type WorkspaceCredentials = z.infer<typeof WorkspaceCredentialsSchema>;
 
 export class GoogleWorkspaceOAuthError extends Error {

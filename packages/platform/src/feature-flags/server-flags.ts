@@ -32,6 +32,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   dropboxConnectPipedreamRetired: 'dropbox-connect-pipedream-retired',
   zendeskConnectOAuth: 'zendesk-connect-matrix-oauth',
   zendeskConnectPipedreamRetired: 'zendesk-connect-pipedream-retired',
+  intercomConnectOAuth: 'intercom-connect-matrix-oauth',
+  intercomConnectPipedreamRetired: 'intercom-connect-pipedream-retired',
   jiraConnectOAuth: 'jira-connect-matrix-oauth',
   jiraConnectPipedreamRetired: 'jira-connect-pipedream-retired',
   asanaConnectOAuth: 'asana-connect-matrix-oauth',

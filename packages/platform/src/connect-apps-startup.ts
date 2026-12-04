@@ -6,10 +6,7 @@ import type { BokioCredentialStore } from './bokio-oauth.js';
 import { getContainer, getRunningUserMachineByHandle, type PlatformDB } from './db.js';
 import type { ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { createPlatformGoogleCollectionAdmission, type InternalGoogleCollectionAdmission } from './google-collection-admission.js';
-import {
-  createPlatformGoogleWorkspace, loadDiscordConnectConfig, loadGitHubConnectConfig, loadGoogleWorkspaceConfig,
-  loadAsanaConnectConfig, loadBoxConnectConfig, loadDropboxConnectConfig, loadJiraConnectConfig, loadLinearConfig, loadNotionConfig, loadSlackConnectConfig, loadZendeskConnectConfig, type GatewayGoogleWorkspaceModule,
-} from './google-workspace-startup.js';
+import { createPlatformGoogleWorkspace, loadPlatformWorkspaceConfig, type GatewayGoogleWorkspaceModule } from './google-workspace-startup.js';
 import { loadGmailPipedreamAttemptConfig } from './gmail-pipedream-attempt-config.js';
 import { createConfiguredLegacyIntegration, resolvePlatformIntegrationConfig } from './integration-config.js';
 import type { GatewayCoreConnectedAppsModule } from './mcp-usage/startup.js';
@@ -139,19 +136,7 @@ export async function bootstrapConnectApps(input: {
   const pipedreamGmailAttempts = loadGmailPipedreamAttemptConfig(env);
   const integrationConfig = resolvePlatformIntegrationConfig(env, platformDatabaseUrl);
   if (pipedreamGmailAttempts && !integrationConfig) throw new Error('Gmail integration receipts unavailable');
-  const googleDrive = loadGoogleWorkspaceConfig(env);
-  const linear = loadLinearConfig(env);
-  const slackConnect = loadSlackConnectConfig(env);
-  const discordConnect = loadDiscordConnectConfig(env);
-  const githubConnect = loadGitHubConnectConfig(env);
-  const notion = loadNotionConfig(env);
-  const jira = loadJiraConnectConfig(env);
-  const dropbox = loadDropboxConnectConfig(env);
-  const box = loadBoxConnectConfig(env);
-  const zendesk = loadZendeskConnectConfig(env);
-  const asana = loadAsanaConnectConfig(env);
-  const workspaceConfig = googleDrive || linear || slackConnect || discordConnect || githubConnect || notion || jira || dropbox || box || zendesk || asana
-    ? { googleDrive, linear, slack: slackConnect, discord: discordConnect, github: githubConnect, notion, jira, dropbox, box, zendesk, asana } : undefined;
+  const workspaceConfig = loadPlatformWorkspaceConfig(env);
   if (!integrationConfig && !requiresPlatformGmailRuntime(env) && !workspaceConfig) return {};
 
   const [
