@@ -82,9 +82,13 @@ describe("evaluateStalls", () => {
     expect(evaluateStalls([chatted, unknown], RULES, NOW)).toEqual([]);
   });
 
-  it("skips muted users, ended windows, phases without a rule and unknown phases", () => {
+  it("still detects a stalled muted user, so the team gets a case (sending is gated later)", () => {
+    const [fired] = evaluateStalls([user({ clerkUserId: "user_muted", muted: true, enteredSecondsAgo: 5000 })], RULES, NOW);
+    expect(fired).toMatchObject({ clerkUserId: "user_muted", errorClass: "stall:provisioning" });
+  });
+
+  it("skips ended windows, phases without a rule and unknown phases", () => {
     const users = [
-      user({ clerkUserId: "user_muted", muted: true, enteredSecondsAgo: 5000 }),
       user({ clerkUserId: "user_closed", windowEndsAt: NOW.toISOString(), enteredSecondsAgo: 5000 }),
       user({ clerkUserId: "user_plan", phase: "plan_required", enteredSecondsAgo: 999_999 }),
       user({ clerkUserId: "user_bogus", phase: "bogus_phase", enteredSecondsAgo: 999_999 }),
