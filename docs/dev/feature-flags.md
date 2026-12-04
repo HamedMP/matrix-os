@@ -67,6 +67,7 @@ capability is on, then ask the switch.
 | --- | --- | --- |
 | Google Calendar | `google-calendar-matrix-oauth` | `google-calendar-pipedream-retired` |
 | Google Drive | `google-drive-matrix-oauth` | `google-drive-pipedream-retired` |
+| Google Docs | `google-docs-matrix-oauth` | `google-docs-pipedream-retired` |
 
 Each consent flag applies to owners after the connector's dedicated Google
 credentials are installed. After owners reconnect, its retirement flag stops

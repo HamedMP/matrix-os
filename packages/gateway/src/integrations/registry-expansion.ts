@@ -1,5 +1,6 @@
 import { JIRA_ACTIONS, POSTHOG_ACTIONS } from "./missing-managed-actions.js";
 import { NOTION_DEPTH_ACTIONS, STRIPE_DEPTH_ACTIONS, NOTION_SEARCH_SCHEMA, NOTION_DATABASE_QUERY_SCHEMA } from "./finance-notion-depth.js";
+import { INTEGRATION_LOGOS } from "./registry-logos.js";
 import type { IntegrationActionRisk, ServiceAction, ServiceDefinition } from "./types.js";
 
 const LOGO_BASE = "https://pipedream.com/s.v0";
@@ -24,7 +25,7 @@ export const EXPANSION_SERVICE_REGISTRY: Record<string, ExpansionService> = {
     category: "google",
     pipedreamApp: "google_docs",
     icon: "file-text",
-    logoUrl: `${LOGO_BASE}/google_docs/logo/48`,
+    logoUrl: INTEGRATION_LOGOS.google_docs!,
     actions: {
       get_document: {
         description: "Get a Google document by ID",
