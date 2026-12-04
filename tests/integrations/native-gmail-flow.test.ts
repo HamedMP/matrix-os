@@ -64,6 +64,8 @@ describe('native Gmail consent through real integration actions', () => {
     return { state, cookie };
   };
   it('connects, reads, writes, refreshes and revokes an eligible Gmail account without a Pipedream client', async () => {
+    owner = (await db.createUser({ clerkId: 'user_native_only', handle: 'native-only', displayName: 'Native',
+      email: 'native-only@example.test', containerId: 'native-only-container' })).id;
     app = mount();
     expect(await (await app.request('/api/integrations/available')).json()).toMatchObject([
       { id: 'gmail', logoUrl: expect.stringMatching(/^https:\/\/www\.gstatic\.com\//) },
@@ -74,6 +76,7 @@ describe('native Gmail consent through real integration actions', () => {
     const legacyRequested = await post(app, '/api/integrations/connect', owner, { service: 'gmail', connectionMethod: 'pipedream' });
     expect(legacyRequested.status).toBe(503);
     await connect();
+    expect((await db.getUserById(owner))?.pipedream_external_id).toBeNull();
     const row = (await db.listConnectedServices(owner))[0]!;
     const sync = await post(app, '/api/integrations/sync', owner, {});
     expect(await sync.json()).toMatchObject({ synced: 0, services: [{ id: row.id, connection_method: 'matrix' }] });
@@ -84,6 +87,7 @@ describe('native Gmail consent through real integration actions', () => {
     const drafted = await post(app, '/api/integrations/call', owner, { ...action, action: 'create_draft', params: { subject: 'Test', body: 'Synthetic message' } });
     expect(drafted.status).toBe(200);
     expect(fetcher.mock.calls.some(([url]) => String(url).endsWith('/drafts'))).toBe(true);
+    expect((await db.getUserById(owner))?.pipedream_external_id).toBeNull();
     expect((await post(app, `/api/integrations/${row.id}/refresh`, owner, {})).status).toBe(200);
     const revoke = await app.request(`/api/integrations/${row.id}`, { method: 'DELETE', headers: { 'x-owner': owner } });
     expect(revoke.status).toBe(200);

@@ -3,7 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import type { PlatformDb } from "../platform-db.js";
 import { selectIntegrationActionTransport, type IntegrationActionTransports } from "./action-transport.js";
-import { isLegacyGmailConnection, type LegacyGmailRetirement } from "./legacy-gmail-retirement.js";
+import { isLegacyGmailConnection, isNativeGmailConnection, type LegacyGmailRetirement } from "./legacy-gmail-retirement.js";
 import { JevReadBindingSchema } from "./jev-bound-read.js";
 import { JevLabelOperation, JevMessageLabels } from "./jev-bound-labels.js";
 import { resolveIntegrationConnection } from "./connection-selection.js";
@@ -47,8 +47,8 @@ export function createJevLabelCallRoutes(options: IntegrationActionTransports & 
         const transport = selectIntegrationActionTransport(options, selected.connection);
         if (!transport?.boundedGmailLabels) throw new Error("Labeling unavailable");
         const user = await options.db.getUserById(ownerId);
-        if (!user?.pipedream_external_id) throw new Error("Owner unavailable");
-        const externalUserId = user.pipedream_external_id;
+        const externalUserId = user && (user.pipedream_external_id ?? (isNativeGmailConnection(selected.connection) ? ownerId : null));
+        if (!externalUserId) throw new Error("Owner unavailable");
         signal.throwIfAborted();
         const verify = async () => { await executeJevBoundRead({ ownerId, externalUserId,
           connection: selected.connection, binding: parsed.data.binding, action: "get_profile", pipedream: transport, signal }); };

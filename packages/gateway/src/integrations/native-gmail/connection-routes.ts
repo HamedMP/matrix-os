@@ -14,7 +14,7 @@ const connectSchema = (target?: NativeMobileTarget) => z.object({ service: z.str
 /** Select consent before the legacy handler; explicit Matrix can never fall through. */
 export function createNativeGmailConnectionRoutes(options: {
   nativeMobileTarget?: NativeMobileTarget;
-  db: Pick<PlatformDb, 'getUserById' | 'updatePipedreamExternalId'>;
+  db: Pick<PlatformDb, 'getUserById'>;
   oauth?: NativeGmailLifecycle;
   isEligible(userId: string): Promise<boolean>;
   legacyAvailable?: (userId: string) => Promise<boolean>;
@@ -56,7 +56,6 @@ export function createNativeGmailConnectionRoutes(options: {
       const user = await options.db.getUserById(userId);
       if (!user) return c.json({ error: 'Connection unavailable' }, 503);
       const externalUserId = user.pipedream_external_id ?? userId;
-      if (!user.pipedream_external_id) await options.db.updatePipedreamExternalId(userId, externalUserId);
       const { url } = await options.oauth.start({ userId, externalUserId,
         ...(parsed.data.label ? { label: parsed.data.label } : {}),
         ...(parsed.data.redirectUri ? { redirectUri: parsed.data.redirectUri } : {}) });
