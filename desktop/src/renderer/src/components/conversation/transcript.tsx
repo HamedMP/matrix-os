@@ -350,7 +350,7 @@ function ConversationTurn({
       {turn.user ? <UserMessage message={turn.user} callbacks={scopedCallbacks} scheduled={scheduled}/> : null}
       <ChatContextReceipt context={turn.runContext} />
       <div data-agent-message-body={turn.id} className="min-w-0">
-      {hasWork || turn.active || (turn.final && (!projectSetup || !!turn.runIds?.length)) ? (
+      {hasWork || turn.active || (turn.final && !turn.standalone && (!projectSetup || !!turn.runIds?.length)) ? (
         <TurnReceipt
           startedAt={turn.startedAt}
           endedAt={turn.endedAt}

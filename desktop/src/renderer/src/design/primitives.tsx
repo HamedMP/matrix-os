@@ -3,8 +3,9 @@
 import { GettingStartedBlocker } from "@matrix-os/ui";
 import * as RadixContextMenu from "@radix-ui/react-context-menu";
 import * as RadixDialog from "@radix-ui/react-dialog";
+import * as RadixSwitch from "@radix-ui/react-switch";
 import * as RadixTooltip from "@radix-ui/react-tooltip";
-import type { CSSProperties, ReactNode, ButtonHTMLAttributes } from "react";
+import type { CSSProperties, ComponentProps, ReactNode, ButtonHTMLAttributes } from "react";
 import { DESKTOP_Z_INDEX } from "./layering";
 
 type ButtonVariant = "primary" | "ghost" | "danger" | "subtle";
@@ -29,6 +30,18 @@ export function Button({
       style={{ ...BUTTON_STYLES[variant], ...style }}
       {...props}
     />
+  );
+}
+
+/** On/off switch (Radix, as the shell's shadcn Switch) on the desktop tokens. */
+export function Switch({ className = "", ...props }: Omit<ComponentProps<typeof RadixSwitch.Root>, "children">) {
+  return (
+    <RadixSwitch.Root
+      className={`no-drag inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-[var(--accent)] data-[state=unchecked]:bg-[var(--border-subtle)] ${className}`}
+      {...props}
+    >
+      <RadixSwitch.Thumb className="pointer-events-none block size-4 rounded-full bg-white shadow transition-transform data-[state=checked]:translate-x-4 data-[state=unchecked]:translate-x-0" />
+    </RadixSwitch.Root>
   );
 }
 
