@@ -173,6 +173,7 @@ export function createManagedPiAdmission(deps: {
       if (!deps.host.available) throw new BotAdmissionError("unavailable");
       const row = await authority(input);
       await assertSource(row, input.ownerId, input.resolved);
+      let registeredProject: { id: string; slug: string } | undefined;
       let root: { path: string; fingerprint: string }; let workspaceRef: ManagedPiRuntimeBinding["workspace"];
       if (row.execution_root) {
         const ref = CanonicalChatExecutionRootRefSchema.parse(typeof row.execution_root === "string" ? JSON.parse(row.execution_root) : row.execution_root);
@@ -181,6 +182,9 @@ export function createManagedPiAdmission(deps: {
         if (resolved.fingerprint !== row.execution_root_fingerprint) throw new BotAdmissionError("root_changed");
         root = { path: resolved.primaryWorkspaceRoot, fingerprint: resolved.fingerprint };
         workspaceRef = { ref, fingerprint: root.fingerprint };
+        if (ref.kind === "project" && resolved.projectSlug) {
+          registeredProject = { id: ref.projectId, slug: resolved.projectSlug };
+        }
       } else {
         if (row.project_id) throw new BotAdmissionError("invalid_root");
         root = await managedPiWorkspace(deps.homePath, input.ownerId, input.chatId, true);
@@ -195,7 +199,7 @@ export function createManagedPiAdmission(deps: {
       const scopeHandle = `scope_${createHash("sha256").update(`managed-chat:${input.ownerId}:${input.chatId}`).digest("hex").slice(0, 32)}`;
       const runtime = await deps.host.client.createRuntime({ scopeHandle, profileId: SCOPE_RUNTIME_MANAGED_PI_PROFILE_ID, workload: "bot_agent",
         adapterId: SCOPE_RUNTIME_BOT_ADAPTER_ID, harnessVersion: SCOPE_RUNTIME_BOT_HARNESS_VERSION,
-        sandbox: { version: 1, scopeHandle, actorId: input.ownerId, worktree: { hostPath: root.path, mode: !setupDraft && row.permission_mode === "full_access" ? "rw" : "ro", fingerprint: root.fingerprint }, network: "broker_only" } });
+        sandbox: { version: 1, scopeHandle, actorId: input.ownerId, ...(registeredProject ? { registeredProject } : {}), worktree: { hostPath: root.path, mode: !setupDraft && row.permission_mode === "full_access" ? "rw" : "ro", fingerprint: root.fingerprint }, network: "broker_only" } });
       const binding: ManagedPiRuntimeBinding = { runtimeHandle: runtime.runtimeHandle, executionGeneration: runtime.executionGeneration,
         kind: "managed_chat", ownerId: input.ownerId, chatId: input.chatId, ...(setupDraft ? { projectSetupDraft: setupDraft } : {}),
         runId: input.runId, workspace: workspaceRef, rootFingerprint: root.fingerprint, route: input.resolved.route,
