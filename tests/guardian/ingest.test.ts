@@ -117,6 +117,32 @@ describe("POST /ingest/pubsub", () => {
     expect(isTriageSignal(signals[0]!)).toBe(false);
   });
 
+  it("maps a journey.phase INFO entry that reaches provisioning_failed to a triage-eligible warning", async () => {
+    // Some provisioning failure paths log no owner-attributed WARNING/ERROR; this phase event is the only signal.
+    const { app, signals } = pubsubApp(goodClaims, SA);
+    const entry = {
+      insertId: "phase2", timestamp: "2026-12-03T10:00:00.000Z", severity: "INFO",
+      jsonPayload: { severity: "INFO", event: "journey.phase", clerkUserId: USER, from: "provisioning", to: "provisioning_failed", phase: "provisioning_failed" },
+    };
+    expect((await pushPubsub(app, envelope(entry))).status).toBe(200);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]).toMatchObject({
+      severity: "warning", trust: "server", errorClass: "journey:provisioning_failed", phase: "provisioning_failed",
+    });
+    expect(isTriageSignal(signals[0]!)).toBe(true);
+  });
+
+  it("keeps a journey.phase INFO entry that reaches ready as context only", async () => {
+    const { app, signals } = pubsubApp(goodClaims, SA);
+    const entry = {
+      insertId: "phase3", timestamp: "2026-12-03T10:00:00.000Z", severity: "INFO",
+      jsonPayload: { severity: "INFO", event: "journey.phase", clerkUserId: USER, from: "provisioning", to: "ready", phase: "ready" },
+    };
+    expect((await pushPubsub(app, envelope(entry))).status).toBe(200);
+    expect(signals[0]).toMatchObject({ severity: "info", errorClass: "journey.phase" });
+    expect(isTriageSignal(signals[0]!)).toBe(false);
+  });
+
   it.each(["guardian.route_failed", "guardian.vps_delivery_failed", "journey.guardian_mute_failed", "journey.guardian_milestone_failed"])(
     "drops the Guardian's own failure log %s instead of opening a case from it",
     async (event) => {

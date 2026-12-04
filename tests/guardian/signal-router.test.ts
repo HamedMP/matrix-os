@@ -103,6 +103,20 @@ describe("signal routing (main.ts wiring)", () => {
     expect(detectorOnSignal.mock.calls[0]![0]).toMatchObject({ severity: "info", errorClass: "journey.phase" });
   });
 
+  it("a provisioning_failed journey.phase entry with no WARNING/ERROR log opens exactly one case", async () => {
+    const failedEntry = {
+      ...phaseEntry,
+      insertId: "phase2",
+      timestamp: "2026-12-03T10:10:00.000Z",
+      jsonPayload: { ...phaseEntry.jsonPayload, from: "provisioning", to: "provisioning_failed", phase: "provisioning_failed" },
+    };
+    expect(await push(phaseEntry)).toBe(200);
+    expect(await push(failedEntry)).toBe(200);
+    expect(await caseCount()).toBe(1);
+    expect(diagnose).toHaveBeenCalledTimes(1);
+    expect(diagnose.mock.calls[0]![0].signals.map(signal => signal.errorClass)).toEqual(["journey.phase", "journey:provisioning_failed"]);
+  });
+
   it("the Guardian's own failure logs never come back as cases", async () => {
     const own = { ...warningEntry, severity: "ERROR", jsonPayload: { ...warningEntry.jsonPayload, event: "guardian.route_failed" } };
     expect(await push(own)).toBe(200);

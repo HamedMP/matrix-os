@@ -19,7 +19,10 @@ import {
 // acknowledged and dropped so Pub/Sub does not redeliver it forever.
 // The sink also carries `journey.*` INFO entries (e.g. every `journey.phase`
 // transition): those become `info` signals, which are context for a case and
-// never open one. The Guardian's own failure logs are dropped here so they
+// never open one. The exception is a `journey.phase` transition to
+// `provisioning_failed`: several provisioning failure paths log no
+// owner-attributed WARNING/ERROR, so that transition is the only signal and
+// becomes a `warning`. The Guardian's own failure logs are dropped here so they
 // cannot feed back in as new cases.
 
 /**
@@ -102,6 +105,13 @@ export function severityOf(value: unknown): SignalSeverity {
   return upper === "WARNING" ? "warning" : "info";
 }
 
+const FAILED_PHASE = "provisioning_failed";
+
+/** A `journey.phase` transition into `provisioning_failed`, whatever severity it was logged at. */
+function isProvisioningFailedPhase(payload: Record<string, unknown>): boolean {
+  return payload.event === "journey.phase" && (payload.to === FAILED_PHASE || payload.phase === FAILED_PHASE);
+}
+
 /** Maps one Cloud Logging entry (platform structured log) to a signal, or null to drop it. */
 export function logEntryToSignal(entry: z.infer<typeof LogEntrySchema>, now: Date): GuardianSignal | null {
   const payload = entry.jsonPayload;
@@ -110,6 +120,7 @@ export function logEntryToSignal(entry: z.infer<typeof LogEntrySchema>, now: Dat
   if (!owner.success) return null;
   if (typeof payload.event === "string" && OWN_EVENT.test(payload.event)) return null;
   const event = typeof payload.event === "string" ? payload.event.slice(0, 120) : str(entry.severity, SAFE_CODE) ?? "log";
+  const failedPhase = isProvisioningFailedPhase(payload);
   const evidence: GuardianSignal["evidence"] = [];
   const insertId = str(entry.insertId, SAFE_INSERT_ID);
   if (insertId) evidence.push({ kind: "cloudrun_log", ref: insertId });
@@ -119,9 +130,10 @@ export function logEntryToSignal(entry: z.infer<typeof LogEntrySchema>, now: Dat
     source: "cloudrun",
     trust: "server",
     clerkUserId: owner.data,
-    errorClass: errorClassOf(event, str(payload.errorCode, SAFE_CODE)),
-    // The entry's own severity, as Cloud Logging indexed it, is the one the sink filtered on.
-    severity: severityOf(entry.severity),
+    errorClass: failedPhase ? errorClassOf("journey", FAILED_PHASE) : errorClassOf(event, str(payload.errorCode, SAFE_CODE)),
+    // The entry's own severity, as Cloud Logging indexed it, is the one the sink filtered on,
+    // raised to at least `warning` for a provisioning failure reported only by its phase.
+    severity: failedPhase && severityOf(entry.severity) === "info" ? "warning" : severityOf(entry.severity),
     at: safeTimestamp(entry.timestamp, now),
     evidence,
   };
