@@ -4,7 +4,8 @@ import { CustomMcpBroker } from "../../packages/gateway/src/integrations/custom-
 import { CoreToolService } from "../../packages/gateway/src/integrations/custom-mcp/core-tools.js";
 import * as crypto from "../../packages/gateway/src/integrations/custom-mcp/crypto.js";
 import { createManagedPresetLifecycle } from "../../packages/platform/src/managed-preset-lifecycle.js";
-import { createManagedPresetRouter } from "../../packages/platform/src/managed-preset-router.js";
+import type { ManagedMcpPresetBroker } from "../../packages/platform/src/granola-preset-broker.js";
+import { createDeferredManagedPresetBroker, createManagedPresetRouter } from "../../packages/platform/src/managed-preset-router.js";
 import { createPostHogRestStartup } from "../../packages/platform/src/posthog-rest-startup.js";
 import { createTestIntegrationDb } from "./native-integration-db-test-helper.js";
 
@@ -43,8 +44,10 @@ it("retains one PostHog app through regional OAuth, exact Core write approval an
     projection: { upsert: vi.fn(), remove: vi.fn(), read: vi.fn().mockResolvedValue(null) } });
   const core = new CoreToolService({ broker: raw, approvals: db });
   try {
+    let activeBroker: ManagedMcpPresetBroker | undefined;
     const routes = createIntegrationRoutes({ db, webhookSecret: "fixture-only", resolveUserId: async c => c.req.header("x-other-owner") === "true" ? "another" : owner.id,
-      mcpPresetBroker: createManagedPresetRouter({ posthog_oauth: rest.broker.withManaged(inactiveManaged) }) });
+      mcpPresetBroker: createDeferredManagedPresetBroker(() => activeBroker) });
+    activeBroker = createManagedPresetRouter({ posthog_oauth: rest.broker.withManaged(inactiveManaged) });
     const available = await (await routes.request("/available")).json() as Array<{ id: string }>;
     expect(available.filter(entry => entry.id.startsWith("posthog")).map(entry => entry.id)).toEqual(["posthog_oauth"]);
     const connection = await routes.request("/connect", { method: "POST", headers: { "content-type": "application/json" },

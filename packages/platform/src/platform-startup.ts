@@ -94,7 +94,7 @@ import {
 import { MATRIX_OAUTH_CLIENT_METADATA, MATRIX_OAUTH_CLIENT_METADATA_URL } from './oauth-client-metadata.js';
 import { createManagedOAuthPresetBroker } from './managed-oauth-preset-broker.js';
 import { availableManagedActions, planManagedOAuthAction } from './managed-oauth-presets.js';
-import { createManagedPresetRouter } from './managed-preset-router.js';
+import { createDeferredManagedPresetBroker, createManagedPresetRouter } from './managed-preset-router.js';
 import { BokioOAuthManager, type BokioCredentialCrypto } from './bokio-oauth.js';
 import { createFigmaOAuthManager, type FigmaCredentialStore } from './figma-oauth.js';
 import { createFigmaPresetBroker } from './figma-preset-broker.js';
@@ -637,40 +637,7 @@ async function startPlatformServerWithCleanup(
   let customMcpSweepInterval: NodeJS.Timeout | undefined;
   let customMcpShutdown: (() => Promise<void>) | undefined;
   let managedMcpPresetBroker: ManagedMcpPresetBroker | undefined;
-  const managedMcpPresetProxy: ManagedMcpPresetBroker = {
-    isPostHogRestAvailable: region => managedMcpPresetBroker?.isPostHogRestAvailable?.(region) ?? false,
-    postHogConsent: {
-      origin: () => managedMcpPresetBroker?.postHogConsent?.origin(),
-      render: (owner, state) => {
-        if (!managedMcpPresetBroker?.postHogConsent) throw new Error("Integration unavailable");
-        return managedMcpPresetBroker.postHogConsent.render(owner, state);
-      },
-      authorize: (owner, state, proof, method) => {
-        if (!managedMcpPresetBroker?.postHogConsent) throw new Error("Integration unavailable");
-        return managedMcpPresetBroker.postHogConsent.authorize(owner, state, proof, method);
-      },
-    },
-    isServiceAvailable: (serviceId: string) =>
-      Boolean(managedMcpPresetBroker && (managedMcpPresetBroker.isServiceAvailable?.(serviceId) ?? true)),
-    refresh: (userId: string, connectionId: string) =>
-      managedMcpPresetBroker?.refresh?.(userId, connectionId) ?? Promise.resolve(null),
-    rename: (userId: string, connectionId: string, label: string) =>
-      managedMcpPresetBroker?.rename?.(userId, connectionId, label) ?? Promise.resolve(null),
-    listConnections: (userId: string) => managedMcpPresetBroker?.listConnections(userId) ?? Promise.resolve([]),
-    listAvailableActions: (userId: string, serviceId: string) =>
-      managedMcpPresetBroker?.listAvailableActions(userId, serviceId) ?? Promise.resolve(null),
-    listAvailableActionParams: (userId: string, serviceId: string) =>
-      managedMcpPresetBroker?.listAvailableActionParams(userId, serviceId) ?? Promise.resolve(null),
-    connect: (userId, service, label, selection) => {
-      if (!managedMcpPresetBroker) throw new Error('Managed MCP preset broker unavailable');
-      return selection ? managedMcpPresetBroker.connect(userId, service, label, selection) : managedMcpPresetBroker.connect(userId, service, label);
-    },
-    call: input => {
-      if (!managedMcpPresetBroker) throw new Error('Managed MCP preset broker unavailable');
-      return managedMcpPresetBroker.call(input);
-    },
-    disconnect: (userId: string, connectionId: string) => managedMcpPresetBroker?.disconnect(userId, connectionId) ?? Promise.resolve(false),
-  };
+  const managedMcpPresetProxy = createDeferredManagedPresetBroker(() => managedMcpPresetBroker);
   const pipedreamGmailAttempts = loadGmailPipedreamAttemptConfig(process.env);
   const integrationConfig = resolvePlatformIntegrationConfig(process.env, runtimeConfig.platformDatabaseUrl);
   if ((requiresPlatformGmailRuntime(process.env) || pipedreamGmailAttempts) && !integrationConfig) throw new Error('Gmail integration runtime unavailable');

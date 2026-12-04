@@ -35,3 +35,41 @@ export function createManagedPresetRouter(brokers: Readonly<Record<string, Manag
     },
   };
 }
+
+/** Mount the routes before the runtime brokers are initialized. */
+export function createDeferredManagedPresetBroker(getBroker: () => ManagedMcpPresetBroker | undefined): ManagedMcpPresetBroker {
+  function requireBroker() {
+    const broker = getBroker();
+    if (!broker) throw new Error("Managed MCP preset broker unavailable");
+    return broker;
+  }
+  function requirePostHogConsent() {
+    const consent = getBroker()?.postHogConsent;
+    if (!consent) throw new Error("Integration unavailable");
+    return consent;
+  }
+
+  return {
+    isPostHogRestAvailable: region => getBroker()?.isPostHogRestAvailable?.(region) ?? false,
+    postHogRestRegion: async (userId, connectionId) => getBroker()?.postHogRestRegion?.(userId, connectionId),
+    postHogConsent: {
+      origin: () => getBroker()?.postHogConsent?.origin(),
+      render: (owner, state) => requirePostHogConsent().render(owner, state),
+      authorize: (owner, state, proof, method) => requirePostHogConsent().authorize(owner, state, proof, method),
+    },
+    isServiceAvailable: serviceId => {
+      const broker = getBroker();
+      return Boolean(broker && (broker.isServiceAvailable?.(serviceId) ?? true));
+    },
+    refresh: (userId, connectionId) => getBroker()?.refresh?.(userId, connectionId) ?? Promise.resolve(null),
+    rename: (userId, connectionId, label) => getBroker()?.rename?.(userId, connectionId, label) ?? Promise.resolve(null),
+    listConnections: userId => getBroker()?.listConnections(userId) ?? Promise.resolve([]),
+    listAvailableActions: (userId, serviceId) => getBroker()?.listAvailableActions(userId, serviceId) ?? Promise.resolve(null),
+    listAvailableActionParams: (userId, serviceId) => getBroker()?.listAvailableActionParams(userId, serviceId) ?? Promise.resolve(null),
+    connect: (userId, service, label, selection) => selection
+      ? requireBroker().connect(userId, service, label, selection)
+      : requireBroker().connect(userId, service, label),
+    call: input => requireBroker().call(input),
+    disconnect: (userId, connectionId) => getBroker()?.disconnect(userId, connectionId) ?? Promise.resolve(false),
+  };
+}
