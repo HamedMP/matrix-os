@@ -40,6 +40,8 @@ import { OrganizationDrivesNav } from "./chat/OrganizationDrivesNav";
 import { WebProjectsNav, type ProjectTitleOverrides } from "./chat/WebProjectsNav";
 import { FocusedWebProject } from "./chat/FocusedWebProject";
 import { WebProjectHome } from "./chat/WebProjectHome";
+import { ChatTicketBar } from "./chat/ChatTicketBar";
+import { useProjectHomeView } from "./chat/project-home-view";
 import { readWebProjectAgentContext } from "./chat/WebProjectAgentContext";
 import { toGatewayProjectFileResource, projectChats, useWebProjects, type WebProject } from "./chat/web-projects";
 import { getGatewayUrl } from "@/lib/gateway";
@@ -285,6 +287,10 @@ function ChatAppContent({
     : undefined;
   const projectHome = !mobile && !sessionId && !collaborationView && focusedProject
     && (!onSetChatProject || chatProjectId === focusedProject.id) ? focusedProject : undefined;
+  const [projectHomeView, setProjectHomeView, composeInProject] = useProjectHomeView(projectHome?.id);
+  // Bumped when the board opens a task's server-created chat, so the focused rail reloads its project chats.
+  const [projectChatsRevision, setProjectChatsRevision] = useState(0);
+  const [boardDetails, setBoardDetails] = useState<{ projectId: string; taskId: string } | null>(null);
   const agentsNavigation = useChatAgentsNavigation();
   useCloseAgentsOnDraftRequest(composerDraftRequest?.id);
   const summaryClient = agentSummaryClient ?? agentClient;
@@ -312,10 +318,11 @@ function ChatAppContent({
     setAgentDraftRequest(null);
     createChat(projectId);
   };
-  const onNewChat = () => { setArchivesOpen(false); startNewChat(mobile ? undefined : focusedProject?.id); };
+  const onNewChat = () => { setArchivesOpen(false); composeInProject(mobile ? null : focusedProject?.id ?? null); startNewChat(mobile ? undefined : focusedProject?.id); };
   const openProjectHome = (project: WebProject) => {
     if (isCurrentAuthority && !isCurrentAuthority()) return;
     setArchivesOpen(false);
+    composeInProject(null);
     setProjectFocus({ identity: webProjects.identity, id: project.id });
     if (!mobile && projectHome?.id !== project.id) startNewChat(project.id);
   };
@@ -753,7 +760,7 @@ function ChatAppContent({
                 </button> : null}
                 {serverSearch.loadMoreError ? <p role="alert">Could not load more results. Try again.</p> : null}
               </> : null}
-            </section> : focusedProject ? <FocusedWebProject key={`${webProjects.identity}/${focusedProject.id}/${unreadOnly}`} project={focusedProject} gatewayUrl={projectGatewayUrl} chats={projectChats(visibleConversations, focusedProject)}
+            </section> : focusedProject ? <FocusedWebProject key={`${webProjects.identity}/${focusedProject.id}/${unreadOnly}/${projectChatsRevision}`} project={focusedProject} gatewayUrl={projectGatewayUrl} chats={projectChats(visibleConversations, focusedProject)}
               listedChatIds={listedChatIds} scopeKey={railOrder.scopeKey} activeChatId={sessionId} activeChatTitle={activeConversationTitle} renamedTitles={renamedTitles}
               onSelectChat={onSwitchConversation} renderRow={renderRailRow} renderOlderRow={renderConversationRow} onBack={() => setProjectFocus(null)} onOpenHome={mobile ? undefined : () => openProjectHome(focusedProject)} mobile={mobile}
               unreadOnly={unreadOnly} sourceFilter={sourceFilter} searchQuery={searchQuery} onArchiveProject={onArchiveProjectChats ? archiveProject : undefined} loadNavigationPage={loadNavigationPage} refreshVersion={projectRefreshVersion} chatReadStateUpdates={chatReadStateUpdates}/> : <>
@@ -881,6 +888,10 @@ function ChatAppContent({
           </>}
           onModelChanged={() => setBotModelRevision(value => value + 1)} catalog={providerState.catalog} catalogLoading={providerState.loading} onSetup={openProviderSettings} onRefreshCatalog={providerState.refresh} refreshKey={(botEventRevision ?? 0) + botModelRevision}>
         {botDraftNavigation.recovery ? <BotDraftRecoveryPanel onReturn={botDraftNavigation.returnToOriginalDraft}/> : null}
+        {/* Every task is a chat: a project chat shows its ticket, also before its first message. */}
+        {!mobile && chatProjectId && sessionId ? <ChatTicketBar key={`${projectGatewayUrl}/${sessionId}`} gatewayUrl={projectGatewayUrl} chatId={sessionId}
+          project={webProjects.projects.find((project) => project.id === chatProjectId)}
+          onOpenDetails={(project, task) => { setProjectHomeView("board", project.id); setBoardDetails({ projectId: project.id, taskId: task.id }); openProjectHome(project); }} /> : null}
         {/* Empty state or conversation */}
         <BotTranscriptLayout empty={isEmpty}>{showEmpty=>showEmpty ? (
           <><div className="mx-auto w-full max-w-[720px] px-4"><BotTranscriptFallback placement={botTranscript}/><RoutineMessageReadNotice/></div><EmptyState
@@ -899,7 +910,10 @@ function ChatAppContent({
               conversations={projectChats(ordinaryConversations, projectHome)} historyIncomplete={navigationTruncated === true} historyRefreshKey={chatChangeRevision} historyRunStatusChange={chatRunStatusChange} knownChatIds={listedChatIds} botClient={summaryClient}
               onStartSetup={providerState.loading ? undefined : () => { void projectSetup.start(); }}
               setupPending={projectSetup.pending} setupError={projectSetup.error}
-              onSelectChat={onSwitchConversation} active={active !== false} /> : undefined}
+              onSelectChat={onSwitchConversation} active={active !== false} view={projectHomeView} onViewChange={setProjectHomeView}
+              onProjectChatsChanged={() => setProjectChatsRevision((revision) => revision + 1)}
+              detailsTaskId={boardDetails?.projectId === projectHome.id ? boardDetails.taskId : null} /> : undefined}
+            projectHomeFullBleed={projectHome !== undefined && projectHomeView === "board"}
           /></>
         ) : (
           <div className="flex flex-1 flex-col min-h-0">
