@@ -83,7 +83,9 @@ export async function provisionFreeRuntimeForRequest(
   }
   const identity = await deps.selectProvisionIdentityForClerkUser(deps.db, clerkUserId, deps.appEnv);
   if (!identity) return options.implicit ? null : c.json({ error: 'Handle unavailable', code: 'handle_unavailable' }, 409);
-  const outcome = await provisioner.provision({ clerkUserId, handle: identity.handle });
+  const outcome = await provisioner.provision({
+    clerkUserId, handle: identity.handle, source: options.implicit ? 'implicit' : 'explicit',
+  });
   if (options.implicit && NOT_FREE.has(outcome.kind)) return null;
   if (outcome.kind === 'created' || outcome.kind === 'existing') {
     await deps.ensureProvisionedPlatformUser(deps.db, {

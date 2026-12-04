@@ -7,6 +7,7 @@ import { createBillingStatusHandler } from './billing-status-route.js';
 import { bodyLimit } from 'hono/body-limit';
 import { randomUUID } from 'node:crypto';
 import { MATRIX_TELEMETRY_EVENTS } from '@matrix-os/observability';
+import type { OwnerPlanSync } from './owner-plan-identity.js';
 
 import {
   abandonCreatingCheckoutAttempt,
@@ -139,6 +140,12 @@ export interface PrebillingCheckoutCoordinator {
   ): Promise<{ cleaned: boolean; intentId: string | null }>;
 }
 
+/** A billing telemetry event's distinct id and properties. */
+export interface BillingTelemetryOptions {
+  distinctId?: string;
+  properties?: Record<string, string | number | boolean | undefined>;
+}
+
 export function createBillingRoutes(options: {
   db: PlatformDB;
   stripe: StripeBillingClient;
@@ -161,8 +168,10 @@ export function createBillingRoutes(options: {
    */
   captureEvent?: (
     event: string,
-    options?: { distinctId?: string; properties?: Record<string, string | number | boolean | undefined> },
+    options?: BillingTelemetryOptions,
   ) => void;
+  /** Writes an owner's plan to Clerk metadata after their entitlement write commits (ENG-520). */
+  planSync?: Pick<OwnerPlanSync, 'schedule'>;
 }): Hono {
   const app = new Hono();
   const env = options.env ?? process.env;
@@ -176,7 +185,7 @@ export function createBillingRoutes(options: {
 
   function emitTelemetry(
     event: string,
-    captureOptions?: { distinctId?: string; properties?: Record<string, string | number | boolean | undefined> },
+    captureOptions?: BillingTelemetryOptions,
   ): void {
     if (!options.captureEvent) return;
     try {

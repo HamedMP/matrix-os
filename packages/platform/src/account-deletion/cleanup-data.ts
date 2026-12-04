@@ -162,6 +162,7 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
     }
     // Free plan invites (spec 2691) name the owner; consumed ones too.
     await trx.executor.deleteFrom('free_tier_invites').where('clerk_user_id', '=', owner).execute();
+    await trx.executor.deleteFrom('free_tier_admission_refusals').where('clerk_user_id', '=', owner).execute();
     if (await hasTable(trx, 'slack_employee_links')) {
       await sql`DELETE FROM slack_employee_links WHERE actor_id = ${owner}`.execute(trx.executor);
     }

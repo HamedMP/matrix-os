@@ -66,6 +66,7 @@ import { createConfiguredMetalRuntime } from './substrates/metal-runtime.js';
 import { loadConfiguredFreeTier } from './free-tier/config.js';
 import { createServerFeatureFlags } from './feature-flags/server-flags.js';
 import { createFreeTierRuntime, type FreeTierRuntime } from './free-tier/provision-free-runtime.js';
+import { createOwnerTelemetryRuntime } from './owner-telemetry-runtime.js';
 import { closeUpstreamDispatchers } from './substrates/upstream-transport.js';
 import {
   PlatformStartupConfigError,
@@ -321,6 +322,7 @@ type CreatePlatformApp = (deps: {
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   substrateRegistry?: SubstrateRegistry;
   freeTier?: FreeTierRuntime;
+  ownerPlanSync?: Pick<import('./owner-plan-identity.js').OwnerPlanSync, 'schedule'>;
   env?: NodeJS.ProcessEnv;
 }) => PlatformApp;
 
@@ -487,6 +489,9 @@ async function startPlatformServerWithCleanup(
   const serverFlags = createServerFeatureFlags({ env: appEnv });
   registerCustomMcpStartupCleanup(() => serverFlags.shutdown());
   const freeTierConfig = loadConfiguredFreeTier(appEnv);
+  // ENG-520: free plan events and owner plan identity (PostHog person properties, Clerk public metadata).
+  // The PostHog client is created on first capture; shutdown drains pending syncs and flushes it.
+  const ownerTelemetry = createOwnerTelemetryRuntime({ db, env: appEnv });
   let fundedAiRepository: AiFundedPolicyRepository | undefined;
   let fundedModelProbes: FundedModelProbeService | undefined;
   let fundedUpstreamPreferences: AiFundedUpstreamPreferenceRepository | undefined;
@@ -510,6 +515,7 @@ async function startPlatformServerWithCleanup(
       policyFreshnessMs: fundedAiConfig.policyFreshnessMs,
       freeFunding: freeTierConfig?.dailyFundedSpendMicrousd === undefined
         ? {} : { dailyFundedSpendMicrousd: freeTierConfig.dailyFundedSpendMicrousd },
+      onFreeAllowanceRefused: ownerTelemetry.allowanceExhaustion.refused,
       verifyUpstream: input => fundedUpstreamPreferences?.verifyUpstream(input) ?? Promise.resolve(false),
     });
     const probeLimits = loadFundedModelProbeLimits(process.env);
@@ -1038,7 +1044,10 @@ async function startPlatformServerWithCleanup(
   let activateResumedRuntime: ManagedFeatureResumeTrigger | undefined;
   // Built before the activator, which reaches metal runtimes through their host ingress.
   const substrateRegistry = createPlatformSubstrateRegistry(db, process.env, {
-    onMetalResumed: (ref) => activateResumedRuntime?.(ref),
+    onMetalResumed: (ref, info) => {
+      activateResumedRuntime?.(ref);
+      if (info) ownerTelemetry.lifecycle.woke({ machineId: ref.machineId, ...info });
+    },
   });
   let activatePreviewRuntimeAccess: PreviewRuntimeAccessActivator | undefined;
   let goldenSnapshotService: GoldenSnapshotService | undefined;
@@ -1108,6 +1117,7 @@ async function startPlatformServerWithCleanup(
           )
         : undefined,
       ...(activatePreviewRuntimeAccess ? { activatePreviewRuntimeAccess } : {}),
+      onRegistered: (machine, at) => ownerTelemetry.lifecycle.registered(machine, at),
     });
     customerVpsService = createCustomerVpsService(customerVpsDependencies);
     // Production configures guests against app.matrix-os.com; only a preview
@@ -1326,6 +1336,8 @@ async function startPlatformServerWithCleanup(
   const metalRuntime = createConfiguredMetalRuntime({
     db, env: appEnv, backgroundWorkersEnabled: metalWorkersEnabled, substrates: substrateRegistry, platformSecret,
     flags: serverFlags,
+    lifecycle: ownerTelemetry.lifecycle.metal,
+    onSlept: (machine, reason) => ownerTelemetry.telemetry.slept({ clerkUserId: machine.clerkUserId, machineId: machine.machineId, reason }),
     customerVps: customerVpsDependencies
       ? { config: customerVpsDependencies.config, cloudInitTemplate: customerVpsDependencies.cloudInitTemplate }
       : undefined,
@@ -1335,6 +1347,7 @@ async function startPlatformServerWithCleanup(
   const freeOwnerBilling = createFreeOwnerBillingRuntime({ db, env: appEnv, backgroundWorkersEnabled });
   registerCustomMcpStartupCleanup(freeOwnerBilling.stop);
   const freeTier = createFreeTierRuntime({ db, config: freeTierConfig, metal: metalRuntime?.provisioner, flags: serverFlags,
+    telemetry: ownerTelemetry.telemetry, planSync: ownerTelemetry.planSync,
     ...(freeOwnerBilling.afterAdmitted ? { afterAdmitted: freeOwnerBilling.afterAdmitted } : {}) });
   const app = createPlatformApp({
     accountDeletion,
@@ -1377,6 +1390,7 @@ async function startPlatformServerWithCleanup(
     assertSitesStorageReady: sitesStorageGate?.assertReady,
     substrateRegistry,
     freeTier,
+    ownerPlanSync: ownerTelemetry.planSync,
     env: appEnv,
   });
   const processPosthogErrorTracker = createPostHogErrorTracker({
@@ -1462,6 +1476,8 @@ async function startPlatformServerWithCleanup(
         posthogProcessErrors.dispose();
         await shutdownPlatformApp(app, googleQualifiedRuntime);
         await processPosthogErrorTracker.shutdown();
+        // Pending plan syncs and free runtime checks read the database: settle them before it closes.
+        await ownerTelemetry.shutdown();
         sitesObjectStore?.destroy();
         await Promise.all([closePrimaryDb(), atsDb?.destroy()]);
       })()

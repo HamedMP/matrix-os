@@ -65,7 +65,8 @@ import { createAccountDeletionMutationGuard } from './account-deletion/integrati
 import { createAccountDeletionBillingWebhookGuard } from './account-deletion/billing-webhook-guard.js';
 import { getAccountDeletionAdmission } from './account-deletion/admission.js';
 import { createAccountDeletionGuardedStripeClient } from './account-deletion/billing-admission.js';
-import { createBillingRoutes } from './billing-routes.js';
+import { createBillingRoutes, type BillingTelemetryOptions } from './billing-routes.js';
+import type { OwnerPlanSync } from './owner-plan-identity.js';
 import { createRedditConversionsClient } from './reddit-conversions.js';
 import { createPrebillingProvisioningCoordinator } from './prebilling-provisioning.js';
 import { loadPrebillingProvisioningConfig } from './prebilling-provisioning-config.js';
@@ -309,6 +310,8 @@ export function createApp(deps: {
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   substrateRegistry?: SubstrateRegistry;
   freeTier?: FreeTierRuntime;
+  /** Writes owners' plans to Clerk metadata and PostHog after entitlement writes commit (ENG-520). */
+  ownerPlanSync?: Pick<OwnerPlanSync, 'schedule'>;
   env?: NodeJS.ProcessEnv;
 }) {
   const { db, docker, orchestrator, matrixProvisioner } = deps;
@@ -357,7 +360,7 @@ export function createApp(deps: {
   app.capturePlatformEvent = capturePlatformEvent;
   function captureFunnelEvent(
     event: string,
-    options?: { distinctId?: string; properties?: Record<string, string | number | boolean | undefined> },
+    options?: BillingTelemetryOptions,
   ): void {
     if (!isMatrixTelemetryEvent(event)) {
       console.warn(`[posthog] Dropping unknown platform funnel event: ${event}`);
@@ -594,6 +597,7 @@ export function createApp(deps: {
     env: appEnv,
     resolveClerkUserId: resolveBillingClerkUserId,
     captureEvent: captureFunnelEvent,
+    ...(deps.ownerPlanSync ? { planSync: deps.ownerPlanSync } : {}),
     redditConversions: createRedditConversionsClient({ env: appEnv }),
     resolveFreePlanEligibility: deps.freeTier?.provisioner?.isEligible,
     prebilling,

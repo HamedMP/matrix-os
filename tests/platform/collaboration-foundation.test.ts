@@ -96,6 +96,7 @@ describe('platform schema registration (S01 foundation)', () => {
       'metal-sleep',
       'free-funding',
       'free-owner-compensations',
+      'free-tier-admission-refusals',
     ]);
     expect(PLATFORM_MIGRATION_STEPS.every((step) => typeof step.run === 'function')).toBe(true);
   });

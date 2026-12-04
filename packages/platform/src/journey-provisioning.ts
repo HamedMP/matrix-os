@@ -64,7 +64,7 @@ export function createJourneyProvisioner(
     if (!free) throw new CustomerVpsError(503, 'provider_unavailable', 'Provisioning unavailable');
     const identity = await deps.selectProvisionIdentityForClerkUser(db, clerkUserId, appEnv);
     if (!identity) return null;
-    const outcome = await free.provision({ clerkUserId, handle: identity.handle });
+    const outcome = await free.provision({ clerkUserId, handle: identity.handle, source: 'journey' });
     switch (outcome.kind) {
       case 'created':
       case 'existing':
