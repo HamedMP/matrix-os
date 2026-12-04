@@ -45,7 +45,7 @@ Out of scope (stay on Hetzner, unchanged):
 
 | Topic | Decision | Why |
 |---|---|---|
-| Substrate selection | New optional request field `substrate: "metal" \| "hetzner"` on `/vps/preview/provision`. API default `hetzner`, so an older workflow keeps today's behavior. The workflow sends `metal` only when the repository variable `PREVIEW_VPS_SUBSTRATE=metal` is set (unset means `hetzner`), and always `hetzner` when the PR has the `preview-hetzner` or `preview-collaboration` label. The variable is the switch the rollout flips (see Rollout): until the isolated-execution pin runs a workflow that knows metal, metal stays off. No dispatch input: the isolated-execution router re-dispatches to a pinned workflow that would reject an unknown input. | Platform ships first without behavior change; the workflow owns the default and its visible fallback. |
+| Substrate selection | New optional request field `substrate: "metal" \| "hetzner"` on `/vps/preview/provision`. API default `hetzner`, so an older workflow keeps today's behavior. The workflow sends `metal` only when the repository variable `PREVIEW_VPS_SUBSTRATE=metal` is set (unset means `hetzner`), and always `hetzner` when the PR has the `preview-hetzner`, `preview-collaboration`, `user-systemd-production-acceptance` or `scope-runtime-production-acceptance` label (both acceptance workflows reach the guest on its public IPv4, and fail fast with this fix if their preview is on metal). The variable is the switch the rollout flips (see Rollout): until the isolated-execution pin runs a workflow that knows metal, metal stays off. No dispatch input: the isolated-execution router re-dispatches to a pinned workflow that would reject an unknown input. | Platform ships first without behavior change; the workflow owns the default and its visible fallback. |
 | Fallback | If metal answers `503` with `code: "metal_capacity"` or `code: "metal_unavailable"` for a preview that does not exist yet, the workflow retries once with `substrate: "hetzner"` and says so in the PR comment. No other error falls back. | Capacity is the only expected refusal; silently moving on other errors would hide bugs. |
 | Stickiness | A preview keeps the substrate it was created on until teardown. A request naming the other substrate for an existing `pr-<N>` returns the existing machine (idempotent, as today) and the response carries its `substrate`. | No live migration. `teardown_preview` + rerun moves it. A failed Hetzner preview is retried on Hetzner; a failed metal preview is rebuilt on metal (previews hold no owner data, so one that ran may be rebuilt). |
 | VM size | Boot 4 GiB, ceiling 12 GiB (virtio-mem, grows under memory pressure, never shrinks), 60 GiB thin disk. Sent to hostd as tier `paid`. | 4 GiB matches today's `cx23` preview, so a preview behaves like the Hetzner one. The free shape (2 GiB) is tuned for one idle user and would make preview failures look like product bugs while reviewers run builds, agent CLIs and Browser. 12 GiB covers `pnpm` builds. 60 GiB holds golden (~17 GB) + two unpacked releases (~5.1 GB each) + update headroom, which fixes ENG-615 for metal previews. Thin disk costs only used blocks. hostd tier `paid` needs no hostd change or host upgrade (its `free` tier pins 2 GiB / 40 GiB). |
@@ -255,11 +255,17 @@ and `claude` and `codex` on the PATH.
    reviewed `main` commit that contains the workflow layer, following the pin
    update procedure in `docs/dev/preview-environments.md`.
 4. Verify on the new pin: one `gh workflow run preview-vps.yml -f pr=<N>` for a
-   throwaway same-repo PR, and one reaper dispatch, both green. Then set
+   throwaway same-repo PR, and one reaper dispatch, both green.
+5. Enable metal: Hamed approves, then an operator sets
    `PREVIEW_VPS_SUBSTRATE=metal`; new previews go to metal from the next run.
-5. Kill switch: unset the variable (or set `hetzner`). New previews go to
-   Hetzner; existing metal previews keep running until PR close. Never move the
-   pin back to a commit without the workflow layer while metal previews exist.
+   Agents never change repository variables or the pin themselves; they
+   prepare steps 3 and 4 and report the evidence.
+6. Kill switch: unset the variable (or set `hetzner`). New previews go to
+   Hetzner; existing metal previews keep running until PR close. Hetzner
+   requests omit the `substrate` field, so the kill switch also works after the
+   platform is rolled back past this spec (the old strict schema rejects the
+   field). Never move the pin back to a commit without the workflow layer while
+   metal previews exist.
 
 Validation before production: platform change on a tagged platform preview
 revision; one throwaway PR exercises provision, second-push deploy and teardown.
