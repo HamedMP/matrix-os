@@ -690,8 +690,9 @@ export class EmbedService {
     embedId: string,
     active = true,
   ): void {
-    const url = `${gatewayOrigin}/`;
-    this.manager.open("hosted-shell", null, bounds, url, {
+    const url = new URL(`${gatewayOrigin}/`);
+    url.searchParams.set("embed", "electron");
+    this.manager.open("hosted-shell", null, bounds, url.href, {
       id: embedId,
       active,
       onState: (state) => this.deps.emitState(embedId, state),

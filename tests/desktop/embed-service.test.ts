@@ -622,7 +622,7 @@ describe("EmbedService", () => {
       "hosted-shell",
       null,
       BOUNDS,
-      "https://gateway.test/",
+      "https://gateway.test/?embed=electron",
       expect.objectContaining({ id: "new-shell" }),
     );
   });
@@ -659,7 +659,7 @@ describe("EmbedService", () => {
       "hosted-shell",
       null,
       BOUNDS,
-      "https://gateway.test/",
+      "https://gateway.test/?embed=electron",
       expect.objectContaining({ id: "embed-shell", active: false }),
     );
     expect(emitState).toHaveBeenCalledWith("embed-shell", "loading");

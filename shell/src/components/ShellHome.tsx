@@ -19,6 +19,8 @@ import { MATRIX_TELEMETRY_EVENTS } from "@matrix-os/observability/events";
 import { Desktop } from "@/components/Desktop";
 import { MobileShell } from "@/components/mobile/MobileShell";
 import { CommandPalette } from "@/components/CommandPalette";
+import { createNotificationChatPresence, NotificationChatPresenceContext } from "@/components/notifications/NotificationChatPresence";
+import { ShellOwnerNotifications } from "@/components/notifications/WebNotifications";
 import { ApprovalDialog } from "@/components/ApprovalDialog";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { createShellSnapshotScope } from "@/lib/shell-snapshot-cache";
@@ -133,6 +135,7 @@ function ShellHomeBody({
   nativeCollaborationActorId,
 }: ShellHomeProps & { userId: string | null | undefined; sessionId: string | null | undefined; ownerIdentity: string }) {
   const isMobile = useMobileViewport();
+  const [notificationPresence] = useState(createNotificationChatPresence);
   // Canonical Chat captures this transport on mount. Shared navigation rewrites
   // history without replacing it; actual Computer switches reload the document.
   const [chatGatewayUrl] = useState(getGatewayUrl);
@@ -217,6 +220,11 @@ function ShellHomeBody({
     <GettingStartedVisibilityProvider scope={gettingStartedScope}>
     <GetStartedAnswersProvider scope={gettingStartedScope}>
     <ChatProvider value={chat}>
+    <NotificationChatPresenceContext value={notificationPresence}>
+      <ShellOwnerNotifications
+        key={fileAuthority} authority={fileAuthority} userId={userId} collaborationView={initialCollaborationView}
+        nativeActorId={nativeCollaborationActorId} gatewayUrl={chatGatewayUrl} isMobile={isMobile}
+      />
       <div className="flex h-screen w-screen flex-col overflow-hidden md:flex-row">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="relative flex min-h-0 flex-1 flex-col">
@@ -242,6 +250,7 @@ function ShellHomeBody({
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
         <ApprovalDialog />
       </div>
+    </NotificationChatPresenceContext>
     </ChatProvider>
     </GetStartedAnswersProvider>
     </GettingStartedVisibilityProvider>
