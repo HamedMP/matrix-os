@@ -45,8 +45,12 @@ const RotatingGitHubWorkspaceCredentialsSchema = GitHubWorkspaceCredentialsSchem
   refreshToken: opaqueToken, expiresAt: z.number().int().positive(), refreshExpiresAt: z.number().int().positive(),
 });
 export const GitHubConnectCredentialsSchema = z.union([GitHubWorkspaceCredentialsSchema, RotatingGitHubWorkspaceCredentialsSchema]);
+export const AirtableWorkspaceCredentialsSchema = RefreshableWorkspaceCredentialsSchema.extend({
+  provider: z.literal("airtable"),
+  subject: z.string().regex(/^usr[A-Za-z0-9]{1,125}:[0-9a-f-]{36}$/),
+});
 export const WorkspaceCredentialsSchema = z.union([RefreshableWorkspaceCredentialsSchema, SlackWorkspaceCredentialsSchema,
-  GitHubConnectCredentialsSchema, NotionWorkspaceCredentialsSchema, IntercomWorkspaceCredentialsSchema]);
+  GitHubConnectCredentialsSchema, NotionWorkspaceCredentialsSchema, IntercomWorkspaceCredentialsSchema, AirtableWorkspaceCredentialsSchema]);
 export type WorkspaceCredentials = z.infer<typeof WorkspaceCredentialsSchema>;
 
 export class GoogleWorkspaceOAuthError extends Error {

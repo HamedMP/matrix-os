@@ -1,12 +1,12 @@
 import { z } from 'zod/v4';
-import { ASANA_CONNECT_CALLBACK_PATH, BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, GITHUB_CONNECT_CALLBACK_PATH, INTERCOM_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, LINEAR_CALLBACK_PATH, NOTION_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH, ZENDESK_CONNECT_CALLBACK_PATH, type NativeMobileTarget, type WorkspaceOAuthService } from '@matrix-os/contracts';
+import { AIRTABLE_CALLBACK_PATH, ASANA_CONNECT_CALLBACK_PATH, BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, GITHUB_CONNECT_CALLBACK_PATH, INTERCOM_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, LINEAR_CALLBACK_PATH, NOTION_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH, ZENDESK_CONNECT_CALLBACK_PATH, type NativeMobileTarget, type WorkspaceOAuthService } from '@matrix-os/contracts';
 import type { PlatformDB } from './db.js';
 import { withAccountDeletionOwnerLock } from './account-deletion/admission.js';
 import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type PlatformFeatureFlag, type ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { appOrigin } from './origins.js';
 
 export const isWorkspaceProviderAccount = (accountId: string) => accountId.startsWith('matrix_google_workspace_') || accountId.startsWith('matrix_linear_') || accountId.startsWith('matrix_slack_')
-  || accountId.startsWith('matrix_discord_') || accountId.startsWith('matrix_github_') || accountId.startsWith('matrix_notion_') || accountId.startsWith('matrix_jira_') || accountId.startsWith('matrix_dropbox_') || accountId.startsWith('matrix_box_') || accountId.startsWith('matrix_zendesk_') || accountId.startsWith('matrix_asana_') || accountId.startsWith('matrix_intercom_');
+  || accountId.startsWith('matrix_discord_') || accountId.startsWith('matrix_github_') || accountId.startsWith('matrix_notion_') || accountId.startsWith('matrix_jira_') || accountId.startsWith('matrix_dropbox_') || accountId.startsWith('matrix_box_') || accountId.startsWith('matrix_zendesk_') || accountId.startsWith('matrix_asana_') || accountId.startsWith('matrix_intercom_') || accountId.startsWith('matrix_airtable_');
 
 const clientId = z.string().max(512).regex(/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/).optional();
 const clientSecret = z.string().min(1).max(4096).regex(/^[^\s\x00-\x1f\x7f]+$/).optional();
@@ -255,6 +255,23 @@ export function loadIntercomConnectConfig(env: NodeJS.ProcessEnv) {
   return value.data;
 }
 
+const airtableConfig = providerConfig.extend({ clientId: z.string().regex(/^[A-Za-z0-9_-]{1,512}$/) });
+
+export function loadAirtableConfig(env: NodeJS.ProcessEnv) {
+  const { AIRTABLE_OAUTH_CLIENT_ID, AIRTABLE_OAUTH_CLIENT_SECRET, AIRTABLE_OAUTH_CALLBACK_URL, AIRTABLE_CREDENTIAL_ENCRYPTION_KEY } = env;
+  if (![AIRTABLE_OAUTH_CLIENT_ID, AIRTABLE_OAUTH_CLIENT_SECRET, AIRTABLE_OAUTH_CALLBACK_URL, AIRTABLE_CREDENTIAL_ENCRYPTION_KEY].some(Boolean)) return undefined;
+  const value = airtableConfig.safeParse({ clientId: AIRTABLE_OAUTH_CLIENT_ID, clientSecret: AIRTABLE_OAUTH_CLIENT_SECRET,
+    redirectUri: AIRTABLE_OAUTH_CALLBACK_URL, encryptionKey: AIRTABLE_CREDENTIAL_ENCRYPTION_KEY });
+  if (!value.success || value.data.redirectUri !== `${appOrigin(env)}${AIRTABLE_CALLBACK_PATH}`
+    || [env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY, env.GMAIL_CREDENTIAL_ENCRYPTION_KEY, env.LINEAR_CREDENTIAL_ENCRYPTION_KEY,
+      env.SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.NOTION_CREDENTIAL_ENCRYPTION_KEY, env.MCP_CREDENTIAL_ENCRYPTION_KEY,
+      env.PIPEDREAM_CLIENT_SECRET, env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET, AIRTABLE_OAUTH_CLIENT_SECRET]
+      .some(secret => secret && secret === AIRTABLE_CREDENTIAL_ENCRYPTION_KEY)) {
+    throw new Error('Integration configuration unavailable');
+  }
+  return value.data;
+}
+
 type WorkspaceProviderConfigs = {
   googleDrive?: ReturnType<typeof loadGoogleWorkspaceConfig>;
   linear?: ReturnType<typeof loadLinearConfig>;
@@ -268,6 +285,7 @@ type WorkspaceProviderConfigs = {
   zendesk?: ReturnType<typeof loadZendeskConnectConfig>;
   asana?: ReturnType<typeof loadAsanaConnectConfig>;
   intercom?: ReturnType<typeof loadIntercomConnectConfig>;
+  airtable?: ReturnType<typeof loadAirtableConfig>;
 };
 
 export function loadPlatformWorkspaceConfig(env: NodeJS.ProcessEnv): WorkspaceProviderConfigs | undefined {
@@ -284,6 +302,7 @@ export function loadPlatformWorkspaceConfig(env: NodeJS.ProcessEnv): WorkspacePr
     box: loadBoxConnectConfig(env),
     asana: loadAsanaConnectConfig(env),
     intercom: loadIntercomConnectConfig(env),
+    airtable: loadAirtableConfig(env),
   };
   return Object.values(config).some(Boolean) ? config : undefined;
 }
@@ -353,6 +372,10 @@ export async function createPlatformGoogleWorkspace(options: {
     box: config.box ? {
       consent: PLATFORM_FEATURE_FLAGS.boxConnectOAuth,
       retirePipedream: PLATFORM_FEATURE_FLAGS.boxConnectPipedreamRetired,
+    } : undefined,
+    airtable: config.airtable ? {
+      consent: PLATFORM_FEATURE_FLAGS.airtableOAuth,
+      retirePipedream: PLATFORM_FEATURE_FLAGS.airtablePipedreamRetired,
     } : undefined,
     intercom: config.intercom ? {
       consent: PLATFORM_FEATURE_FLAGS.intercomConnectOAuth,

@@ -146,6 +146,14 @@ legacy disconnect remains available. Both flags default off.
 
 See the [Asana rollout spec](../../specs/2745-matrix-asana-connect/spec.md).
 
+### Airtable into Matrix OAuth
+
+`airtable-matrix-oauth` controls owner consent and direct Airtable actions
+when the dedicated client is installed. `airtable-pipedream-retired` blocks
+the owner's legacy Airtable execution and import paths after reconnection.
+Both switches default off. Explicit legacy disconnect still retries Pipedream
+cleanup. See the [Airtable rollout spec](../../specs/2746-matrix-airtable/spec.md).
+
 ### Matrix AI Bedrock rollout (ENG-297)
 
 `funded-ai-bedrock-upstream` controls which owners are in the rollout. PostgreSQL
