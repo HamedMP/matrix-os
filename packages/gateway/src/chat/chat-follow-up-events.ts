@@ -14,11 +14,13 @@ const maxDiscarded = maxPayload + separatedMarker.length + maxDelta;
 export function createChatFollowUpEventFilter(userParts: CanonicalChatMessagePart[]) {
   let messageId: string | undefined;
   let previousText = false;
+  let atMessageStart = true;
   let held = "";
   let payload: string | undefined;
   let discarded = 0;
   let trailerEnded = false;
   let trailerOverflow = false;
+  let whitespaceAfterTrailer = "";
   let ordinaryTextAfterTrailer = false;
 
   function* flushHeld() {
@@ -28,7 +30,7 @@ export function createChatFollowUpEventFilter(userParts: CanonicalChatMessagePar
     yield event;
   }
 
-  function* acceptTrailer(event: Delta, remaining: string) {
+  function* acceptTrailer(event: Delta, remaining: string): Generator<Delta> {
     let visible = remaining;
     if (!trailerEnded) {
       const lineEnd = remaining.indexOf("\n");
@@ -40,19 +42,26 @@ export function createChatFollowUpEventFilter(userParts: CanonicalChatMessagePar
       trailerEnded = true;
       visible = remaining.slice(lineEnd + 1);
     }
-    if (!ordinaryTextAfterTrailer && !visible.trim()) {
-      discarded = Math.min(maxDiscarded + 1, discarded + visible.length);
-      return;
-    }
     if (!ordinaryTextAfterTrailer) {
-      // If the model resumes its visible reply, preserve signed placeholder
-      // offsets after the removed comment with an equally long blank line.
-      const padding = discarded <= maxDiscarded ? "\n" + " ".repeat(discarded - 2) + "\n" : "\n";
+      // Hold trailing whitespace until the next visible content. The same bytes
+      // must survive recovery regardless of how the provider chunked them.
+      const contentStart = visible.search(/\S/u);
+      const whitespaceEnd = contentStart === -1 ? visible.length : contentStart;
+      const room = Math.max(0, maxDiscarded + 1 - discarded - whitespaceAfterTrailer.length);
+      whitespaceAfterTrailer += visible.slice(0, Math.min(whitespaceEnd, room));
+      if (contentStart === -1) return;
+
+      // Stable-length padding preserves the signed placeholder offsets.
+      if (discarded + whitespaceAfterTrailer.length > maxDiscarded) discarded = maxDiscarded + 1;
+      const padding = discarded <= maxDiscarded
+        ? "\n" + " ".repeat(discarded - 2) + "\n" + whitespaceAfterTrailer : "\n";
+      whitespaceAfterTrailer = "";
       for (let offset = 0; offset < padding.length; offset += maxDelta) {
-        yield { type: "assistant.delta" as const, messageId, delta: padding.slice(offset, offset + maxDelta) };
+        yield { type: "assistant.delta", messageId, delta: padding.slice(offset, offset + maxDelta) };
       }
+      visible = visible.slice(contentStart);
+      ordinaryTextAfterTrailer = true;
     }
-    ordinaryTextAfterTrailer = true;
     const start = event.delta.length - visible.length;
     const credentials = discarded <= maxDiscarded ? event.credentials?.filter(item => item.offset >= start)
       .map(item => ({ ...item, offset: item.offset - start })) : undefined;
@@ -66,7 +75,7 @@ export function createChatFollowUpEventFilter(userParts: CanonicalChatMessagePar
       return text ? { messageId, text } : undefined;
     },
 
-    async *filter(events: AsyncIterable<CanonicalProviderRunEvent>): AsyncGenerator<CanonicalProviderRunEvent> {
+    async *filter(events: AsyncIterable<CanonicalProviderRunEvent>, flushTail = true): AsyncGenerator<CanonicalProviderRunEvent> {
       for await (const raw of events) {
         const event = CanonicalProviderRunEventSchema.parse(raw);
         if (event.type !== "assistant.delta") {
@@ -78,7 +87,9 @@ export function createChatFollowUpEventFilter(userParts: CanonicalChatMessagePar
           yield* flushHeld();
           messageId = event.messageId;
           previousText = false;
+          atMessageStart = true;
           payload = undefined;
+          whitespaceAfterTrailer = "";
           discarded = 0;
           trailerEnded = trailerOverflow = ordinaryTextAfterTrailer = false;
         }
@@ -88,15 +99,16 @@ export function createChatFollowUpEventFilter(userParts: CanonicalChatMessagePar
         }
 
         const combined = held + event.delta;
-        const startsItem = !previousText && combined.startsWith(startMarker);
+        const startsItem = atMessageStart && combined.startsWith(startMarker);
         const markerStart = startsItem ? 0 : combined.indexOf(marker);
         const firstMetadata = markerStart >= 0 && combined[markerStart - 1] === "\n" ? markerStart - 1 : markerStart;
-        const retained = markerStart >= 0 ? 0 : trailingMarkerPrefixLength(combined, !previousText);
+        const retained = markerStart >= 0 ? 0 : trailingMarkerPrefixLength(combined, atMessageStart);
         const visibleLength = firstMetadata >= 0 ? firstMetadata : combined.length - retained;
         const prefix = held.slice(0, visibleLength);
         const deltaLength = Math.max(0, visibleLength - held.length);
         const delta = event.delta.slice(0, deltaLength);
         held = retained ? combined.slice(-retained) : "";
+        if (visibleLength > 0) atMessageStart = false;
         if ((prefix + delta).trim()) previousText = true;
         // A held prefix has no credentials, but prepending it shifts the
         // provider's chunk-relative protected placeholder offsets.
@@ -114,9 +126,24 @@ export function createChatFollowUpEventFilter(userParts: CanonicalChatMessagePar
           yield* acceptTrailer(event, combined.slice(afterMarker));
         }
       }
-      yield* flushHeld();
+      if (flushTail) yield* flushHeld();
     },
   };
+}
+
+/** Recovery has the raw message, not the original provider chunk boundaries. */
+export async function projectRecoveredChatFollowUpText(text: string, pending: boolean): Promise<string> {
+  const filter = createChatFollowUpEventFilter([]);
+  const events = (async function* () {
+    for (let offset = 0; offset < text.length; offset += maxDelta) {
+      yield { type: "assistant.delta" as const, delta: text.slice(offset, offset + maxDelta) };
+    }
+  })();
+  let visible = "";
+  for await (const event of filter.filter(events, !pending)) {
+    if (event.type === "assistant.delta") visible += event.delta;
+  }
+  return visible;
 }
 
 function trailingMarkerPrefixLength(value: string, mayStartItem: boolean): number {

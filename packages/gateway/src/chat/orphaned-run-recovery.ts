@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
-import { splitChatFollowUp, type CanonicalChatRun } from "@matrix-os/contracts";
+import type { CanonicalChatRun } from "@matrix-os/contracts";
+import { projectRecoveredChatFollowUpText } from "./chat-follow-up-events.js";
 import type { ChatOwner } from "./records.js";
 import type { ChatRepository } from "./repository.js";
 import { RecoveredControlActivitySchema, type RecoveredControlActivity, type CanonicalChatProviderAdapter } from "./provider-adapter.js";
@@ -66,10 +67,11 @@ export async function recoverOrphanedRun(input: {
     }
     return false;
   }
-  for (const message of recovered.messages) {
+  for (const [index, message] of recovered.messages.entries()) {
     // Native recovery reads the provider's raw transcript. Keep its reserved
     // suggestion trailer out of the canonical user-visible reply.
-    const { text } = splitChatFollowUp(message.text);
+    const pendingTail = recovered.outcome === "pending" && index === recovered.messages.length - 1;
+    const text = await projectRecoveredChatFollowUpText(message.text, pendingTail);
     if (!text) continue;
     // Prefix merge is checked under the durable Run lock, so another restart
     // after a partial repair cannot append the same output twice.

@@ -1,4 +1,4 @@
-import { CanonicalChatDetailResponseSchema, canonicalChatFollowUp, chatMessageVersionUrl, type CanonicalCreateChatTurnRequest } from "@matrix-os/contracts";
+import { CanonicalChatDetailResponseSchema, CanonicalProviderCatalogSchema, canonicalAssistantOutputRootId, canonicalChatFollowUp, chatMessageVersionUrl, type CanonicalCreateChatTurnRequest } from "@matrix-os/contracts";
 import { Hono } from "hono";
 import { expect, it, vi } from "vitest";
 import { createChatFollowUpEventFilter } from "../../packages/gateway/src/chat/chat-follow-up-events.js";
@@ -177,6 +177,78 @@ async function project(input: CanonicalProviderRunEvent[]) {
   return { deltas: events.filter(event => event.type === "assistant.delta"), candidate: filter.suggestion() };
 }
 const delta = (text: string, messageId = "reply"): CanonicalProviderRunEvent => ({ type: "assistant.delta", messageId, delta: text });
+
+it.each([false, true])("uses a Matrix AI continuation only when it is the final persisted reply (later source: %s)", async laterSource => {
+  const repository = new ChatRepository((await createTestPGlite()).dialect);
+  const chatId = "chat_follow_up_continuation";
+  const piCatalog = catalog();
+  const source = "matrix-long-reply";
+  const chunk = "x".repeat(4_000);
+  const tail = " End of the long reply.";
+  const next = "A different assistant reply.";
+  const candidate = '<!-- matrix-chat-follow-up: {"language":"en","action":"summarize"} -->';
+  const piAdapter = {
+    ...adapter(async function* () {
+      for (let index = 0; index < 25; index++) yield delta(chunk, source);
+      if (laterSource) yield delta(next, "matrix-later-reply");
+      yield delta(`${tail}\n\n${candidate}`, source);
+      yield { type: "run.completed", outcome: "completed" };
+    }),
+    driverKind: "matrix_pi" as const,
+  };
+  const orchestrator = new CanonicalChatOrchestrator({
+    repository,
+    catalog: { getCatalog: async () => CanonicalProviderCatalogSchema.parse({
+      ...piCatalog,
+      drivers: piCatalog.drivers.map(driver => ({ ...driver, kind: "matrix_pi" })),
+      instances: piCatalog.instances.map(instance => ({ ...instance, id: "matrix_pi_default", driverKind: "matrix_pi" })),
+    }) },
+    adapters: new CanonicalChatProviderRegistry([piAdapter]),
+  });
+  const app = new Hono();
+  app.route("/", createCanonicalChatRoutes({
+    service: createCanonicalChatService(repository, { orchestrator }),
+    getPrincipal: () => principal,
+  }));
+
+  try {
+    await repository.bootstrap();
+    await repository.create(owner, { id: chatId, title: "Long preview", clientRequestId: "req_create_continuation" });
+    const response = await app.request(chatMessageVersionUrl(`/api/chats/${chatId}/turns?followUpSuggestions=1`, true), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        clientRequestId: "req_follow_up_continuation",
+        baseRevision: 0,
+        parts: [{ type: "text", text: "Check this preview." }],
+        interactionMode: "default",
+        permissionMode: "supervised",
+        selection: { instanceId: "matrix_pi_default", model: "gpt-5.6-sol" },
+      }),
+    });
+    expect(response.status).toBe(202);
+    await orchestrator.drain();
+
+    const result = await app.request(chatMessageVersionUrl(`/api/chats/${chatId}?limit=20&followUpSuggestions=1`, true));
+    expect(result.status).toBe(200);
+    const detail = CanonicalChatDetailResponseSchema.parse(await result.json());
+    const messages = detail.messages.filter(message => message.role === "assistant");
+    expect(messages).toHaveLength(laterSource ? 3 : 2);
+    expect(messages.every(message => message.state === "committed")).toBe(true);
+    const [first, continuation] = messages;
+    expect(continuation!.id).not.toBe(first!.id);
+    expect(canonicalAssistantOutputRootId(continuation!.id)).toBe(first!.id);
+    expect(messages.flatMap(message => message.parts.flatMap(part => part.type === "text" ? [part.text] : [])).join(""))
+      .toBe(chunk.repeat(25) + tail + (laterSource ? next : ""));
+    const draft = "Summarize the key points.";
+    const suggestions = messages.flatMap(message => message.parts.filter(part => part.type === "follow_up_suggestion"));
+    expect(suggestions).toEqual(laterSource ? [] : [{ type: "follow_up_suggestion", text: draft }]);
+    expect(canonicalChatFollowUp(detail)).toEqual(laterSource ? undefined : { messageId: continuation!.id, text: draft });
+  } finally {
+    await orchestrator.close();
+    await repository.kysely.destroy();
+  }
+});
 
 it("suppresses a trailer sent as its own assistant item from unversioned viewers", async () => {
   const output = await project([

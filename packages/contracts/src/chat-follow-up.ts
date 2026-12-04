@@ -28,20 +28,6 @@ export function chatMessageContentParts(parts: CanonicalChatMessage["parts"]): C
   return parts.filter(part => part.type !== "follow_up_suggestion");
 }
 
-/** The optional suffix belongs to the composer, outside the visible reply. */
-export function splitChatFollowUp(value: string): { text: string; suggestion?: string } {
-  const end = value.trimEnd();
-  const start = end.lastIndexOf(CHAT_FOLLOW_UP_TRAILER_PREFIX);
-  if (start < 0) return { text: value };
-
-  const payload = end.slice(start + CHAT_FOLLOW_UP_TRAILER_PREFIX.length);
-  if (payload.includes("\n")) return { text: value };
-
-  const text = end.slice(0, start).trimEnd();
-  const parsed = suggestionText.safeParse(decodeChatFollowUpTrailer(payload));
-  return parsed.success ? { text, suggestion: parsed.data } : { text };
-}
-
 export function decodeChatFollowUpTrailer(payload: string): unknown {
   const end = payload.trimEnd();
   // Streaming and retries can leave a partial suffix. Never promote it to a draft.

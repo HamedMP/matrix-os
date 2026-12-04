@@ -1,7 +1,7 @@
 import { isProjectSetupInterview } from "./project-setup-interview-context.js";
 import { assertPrivateRoutineRun } from "./private-routine-authority.js";
 import { ownerSharedProjection } from "./owner-shared-projection.js";
-import { CanonicalChatIdSchema, AgentAttachmentSchema, CanonicalChatMessagePartSchema, CanonicalChatMessageSchema, CanonicalOwnerScopeSchema, type CanonicalChatMessage, type CanonicalChatRun, type AgentAttachment } from "@matrix-os/contracts";
+import { CanonicalChatIdSchema, AgentAttachmentSchema, CanonicalChatMessagePartSchema, CanonicalChatMessageSchema, CanonicalOwnerScopeSchema, canonicalAssistantOutputRootId, type CanonicalChatMessage, type CanonicalChatRun, type AgentAttachment } from "@matrix-os/contracts";
 import { sql } from "kysely";
 import { z } from "zod/v4";
 import type { AssistantDeltaDependencies, AssistantDeltaExecutor } from "./assistant-delta-repository.js";
@@ -59,14 +59,16 @@ export async function finishRun(deps: AssistantDeltaDependencies, ownerInput: Ch
         ))) {
           throw new ChatConflictError(input.chatId, Number(chat.revision));
         }
-        // Save the optional part only on the final message in this Run. The
-        // existing lock also fences a Chat published while the provider ran.
-        const canStoreDraft = followUpSuggestion && expectedState === "committed" && owner.type === "personal"
-          && !interview && pendingMessages.at(-1)?.id === followUpSuggestion.messageId
+        // Matrix AI continuations have their own row but keep their provider
+        // reply's root identity. Only attach a draft to the final stored row.
+        const finalPending = pendingMessages.at(-1);
+        const canStoreDraft = followUpSuggestion && finalPending && expectedState === "committed" && owner.type === "personal"
+          && !interview && (finalPending.id === followUpSuggestion.messageId
+            || (current.driver_kind === "matrix_pi" && canonicalAssistantOutputRootId(finalPending.id) === followUpSuggestion.messageId))
           && chat.collaboration === null && !await ownerSharedProjection(trx, owner, undefined, input.chatId, chat.project_id);
         for (const pending of pendingMessages) {
           const message = { ...(output?.id === pending.id ? output : pending), state: expectedState };
-          const withDraft = canStoreDraft && followUpSuggestion.messageId === pending.id
+          const withDraft = canStoreDraft && finalPending.id === pending.id
             ? CanonicalChatMessageSchema.safeParse({
               ...message, parts: [...message.parts, { type: "follow_up_suggestion", text: followUpSuggestion.text, grounded: true }],
             }) : undefined;

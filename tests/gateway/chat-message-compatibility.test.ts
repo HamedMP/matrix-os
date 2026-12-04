@@ -3,12 +3,17 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod/v4";
+import { createChatFollowUpEventFilter } from "../../packages/gateway/src/chat/chat-follow-up-events.js";
+import { recoverOrphanedRun } from "../../packages/gateway/src/chat/orphaned-run-recovery.js";
+import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
+import { createTestPGlite } from "../helpers/pglite-test-helper.js";
+import { adapter } from "./chat-orchestrator-test-support.js";
 import { toMessage } from "../../packages/gateway/src/chat/records";
 import { registerCanonicalChatEventHttpRoute } from "../../packages/gateway/src/chat/event-http-route";
 import { createCanonicalChatFixture } from "../contracts/fixtures/canonical-chat";
 import { Hono } from "hono";
 import {
-  CanonicalChatSchema, CanonicalChatMessageSchema, projectChatMessageResponse, splitChatFollowUp,
+  CanonicalChatSchema, CanonicalChatMessageSchema, projectChatMessageResponse, decodeChatFollowUpTrailer,
   type CanonicalChatDetailResponse, type CanonicalChatMessage,
 } from "@matrix-os/contracts";
 import { projectCanonicalTranscript } from "../../shell/src/lib/canonical-chat-terminal-notices.js";
@@ -261,13 +266,106 @@ describe("Chat follow-up presentation", () => {
     expect(projectCanonicalTranscript(detail).some(message => message.suggestedFollowUp !== undefined)).toBe(false);
   });
 
-  it.each(["[1]", '"  "', JSON.stringify("x".repeat(361)), '"/shortcut"', 'invalid JSON'])(
-    "drops the internal envelope with rejected draft %s",
-    payload => expect(splitChatFollowUp(`${reply}\n\n<!-- matrix-chat-follow-up: ${payload} -->`)).toEqual({ text: reply }),
+  it.each(["", "invalid JSON -->", "null", "x".repeat(2_200) + " -->", "{\n} -->"])(
+    "rejects an incomplete or malformed trailer payload (%s)",
+    payload => expect(decodeChatFollowUpTrailer(payload)).toBeUndefined(),
   );
 
-  it("reads JSON escapes before inserting the draft", () => {
-    expect(splitChatFollowUp(`${reply}\n\n<!-- matrix-chat-follow-up: ${JSON.stringify(draft)} -->`))
-      .toEqual({ text: reply, suggestion: draft });
+  it("reads escaped JSON text in a well-formed selector", () => {
+    const selector = { language: "zh-Hans", action: "next", topic: '杭州"西湖"' };
+    expect(decodeChatFollowUpTrailer(` ${JSON.stringify(selector)} -->`)).toEqual(selector);
   });
+});
+
+
+const providerMessageId = "msg_provider_reply";
+const earlierMessageId = "msg_earlier_reply";
+const finalMarker = '<!-- matrix-chat-follow-up: {"language":"en","action":"next"} -->';
+
+it.each([
+  {
+    scenario: "a final trailer after Markdown hard-break spaces",
+    live: ["Ready.  \n", "\n<!-- matrix-", finalMarker.slice("<!-- matrix-".length)],
+    expected: "Ready.  ",
+  },
+  {
+    scenario: "nonfinal metadata with whitespace across separate events",
+    live: ["Ready.\n", `\n${finalMarker}\n`, " \t\n", "See the results."],
+    expected: `Ready.\n${" ".repeat(finalMarker.length + 1)}\n \t\nSee the results.`,
+  },
+  {
+    scenario: "an incomplete marker in the final message of a pending snapshot",
+    earlier: "An example of an unfinished comment:\n<!-- matrix-chat-fol",
+    live: ["Ready.  "],
+    pending: "Ready.  \n\n<!-- matrix-chat-foll",
+    recovered: `Ready.  \n\n${finalMarker}`,
+    expected: "Ready.  ",
+  },
+  {
+    scenario: "a literal marker following indentation on the same line",
+    live: [" \t", finalMarker],
+    expected: ` \t${finalMarker}`,
+  },
+])("can recover after $scenario", async ({ live, earlier, pending, recovered, expected }) => {
+  const repository = new ChatRepository((await createTestPGlite()).dialect);
+  const { snapshot } = createCanonicalChatFixture("running");
+  const { chat } = snapshot;
+  const { executionRoot: _root, executionRootFingerprint: _fingerprint, startedAt: _started, ...run } = snapshot.runs[0]!;
+  const owner = chat.ownerScope;
+  try {
+    await repository.bootstrap();
+    await repository.create(owner, { id: chat.id, title: "Interrupted reply", clientRequestId: "req_recover_follow_up" });
+    await repository.admitTurn(owner, {
+      chatId: chat.id, baseRevision: 0, message: snapshot.messages[0]!,
+      turn: { ...snapshot.turns[0]!, status: "accepted" },
+      run: { ...run, status: "accepted" },
+    });
+    await repository.markRunRunning(owner, { chatId: chat.id, runId: run.id, startedAt: timestamp });
+    await repository.updateAdapterState(owner, {
+      chatId: chat.id, runId: run.id, driverKind: run.driverKind, instanceId: run.instanceId,
+      schemaVersion: 1, state: { sessionId: "interrupted" },
+    });
+
+    const filter = createChatFollowUpEventFilter([]);
+    for await (const event of filter.filter((async function* () {
+      if (earlier) yield { type: "assistant.delta" as const, messageId: earlierMessageId, delta: earlier };
+      for (const delta of live) yield { type: "assistant.delta" as const, messageId: providerMessageId, delta };
+    })())) {
+      if (event.type === "assistant.delta") {
+        await repository.appendAssistantDelta(owner, {
+          chatId: chat.id, runId: run.id, messageId: event.messageId!, delta: event.delta, createdAt: timestamp,
+        });
+      }
+    }
+
+    const persisted = await repository.exportChat(owner, chat.id);
+    expect(persisted?.messages.at(-1)?.parts).toEqual([{ type: "text", text: expected }]);
+
+    const recover = (outcome: "completed" | "pending", text: string) => recoverOrphanedRun({
+      owner, run, repository, completedAt: timestamp, messageId: (_runId, providerId) => providerId!,
+      adapter: {
+        ...adapter(async function* () { throw new Error("Recovery must not start a turn"); }),
+        recover: async () => ({
+          outcome,
+          messages: [
+            ...(earlier ? [{ messageId: earlierMessageId, text: earlier }] : []),
+            { messageId: providerMessageId, text },
+          ],
+        }),
+      },
+    });
+    if (pending) {
+      expect(await recover("pending", pending)).toBe("pending");
+      const stored = await repository.exportChat(owner, chat.id);
+      expect(stored?.messages.find(message => message.id === earlierMessageId)?.parts).toEqual([{ type: "text", text: earlier }]);
+      expect(stored?.messages.at(-1)?.parts).toEqual([{ type: "text", text: expected }]);
+    }
+
+    expect(await recover("completed", recovered ?? live.join(""))).toBe(true);
+    const stored = await repository.exportChat(owner, chat.id);
+    expect(stored?.runs[0]?.status).toBe("completed");
+    expect(stored?.messages.at(-1)?.parts).toEqual([{ type: "text", text: expected }]);
+  } finally {
+    await repository.kysely.destroy();
+  }
 });
