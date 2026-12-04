@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isMatrixOAuthAuthorizeUrl } from "@matrix-os/contracts";
 import { createGoogleWorkspaceRuntime, type GoogleWorkspaceProvider } from "../../packages/gateway/src/integrations/google-workspace/runtime.js";
 import { createIntegrationRoutes } from "../../packages/gateway/src/integrations/routes.js";
+import { createGitHubConnectAction } from "../../packages/gateway/src/integrations/github-connect-apps/transport.js";
 import type { PipedreamConnectClient } from "../../packages/gateway/src/integrations/pipedream.js";
 import type { PlatformDb } from "../../packages/gateway/src/platform-db.js";
 import { createTestIntegrationDb } from "./native-integration-db-test-helper.js";
@@ -29,9 +30,10 @@ describe("GitHub Connect Apps routing", () => {
   });
   afterEach(async () => { await db.destroy(); });
 
-  function fixture(pipedream?: PipedreamConnectClient, oauth?: Partial<GoogleWorkspaceProvider["oauth"]>) {
+  function fixture(pipedream?: PipedreamConnectClient, oauth?: Partial<GoogleWorkspaceProvider["oauth"]>,
+    nativeAction: GoogleWorkspaceProvider["action"] = async () => ({ data: [{ number: 42 }] })) {
     let retired = false;
-    const action = vi.fn<GoogleWorkspaceProvider["action"]>(async () => ({ data: [{ number: 42 }] }));
+    const action = vi.fn(nativeAction);
     const revoke = vi.fn<GoogleWorkspaceProvider["oauth"]["revoke"]>(async () => undefined);
     const runtime = createGoogleWorkspaceRuntime({ store: db.googleWorkspaceStore!, githubEncryptionKey: Buffer.alloc(32, 99),
       browserOrigin: origin, isEnabled: async (_id, service) => service === "github",
@@ -95,6 +97,22 @@ describe("GitHub Connect Apps routing", () => {
     expect((await platform.request(`/${row.id}`, "DELETE")).status).toBe(200);
     expect(platform.revoke).toHaveBeenCalledOnce();
     expect(await db.listConnectedServices(owner)).toEqual([]);
+  });
+
+  it.each(["/call", "/read-call"])("maps GitHub permission refusals and rate limits on %s", async path => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ message: "fixture repository detail" }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ message: "fixture throttle detail" }, { status: 403, headers: { "Retry-After": "21" } }));
+    const platform = fixture(undefined, undefined, createGitHubConnectAction({ fetcher }));
+    const row = await connect(platform);
+    const input = { ...read, connectionId: row.id, ...(path === "/read-call" ? { label: row.account_label } : {}) };
+    const denied = await platform.request(path, "POST", input);
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toEqual({ error: "Integration access denied. Check the connected account's permissions." });
+    const limited = await platform.request(path, "POST", input);
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("Retry-After")).toBe("21");
+    expect(await limited.json()).toEqual({ error: "Rate limited by provider. Please try again later.", retry_after: 21 });
   });
 
   it("retries provider disconnect using the durably rotated GitHub token", async () => {
