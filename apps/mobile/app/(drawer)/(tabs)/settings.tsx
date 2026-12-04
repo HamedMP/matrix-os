@@ -5,6 +5,7 @@ import ComputerSettingsIcon from "@hugeicons/core-free-icons/ComputerSettingsIco
 import CreditCardIcon from "@hugeicons/core-free-icons/CreditCardIcon";
 import HelpCircleIcon from "@hugeicons/core-free-icons/HelpCircleIcon";
 import Logout01Icon from "@hugeicons/core-free-icons/Logout01Icon";
+import SecurityCheckIcon from "@hugeicons/core-free-icons/SecurityCheckIcon";
 import Settings02Icon from "@hugeicons/core-free-icons/Settings02Icon";
 import UserIcon from "@hugeicons/core-free-icons/UserIcon";
 
@@ -78,6 +79,13 @@ function SettingsScreen() {
           detail="Accounts and tools Matrix can use"
           icon={ConnectAppsIcon}
           onPress={() => router.push("/settings-detail/connect-apps" as never)}
+        />
+        <SettingsRow
+          card
+          title="App permissions"
+          detail="Sensitive things you allowed apps to do"
+          icon={SecurityCheckIcon}
+          onPress={() => router.push("/settings-detail/app-permissions" as never)}
         />
         <SettingsRow
           card
