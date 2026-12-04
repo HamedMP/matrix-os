@@ -388,3 +388,29 @@ describe('live organization ownership recheck',()=> {
     }finally{await db.destroy();}
   });
 });
+import { ensureGuardianState, getGuardianState, insertGuardianIncident, reserveGuardianMessage } from '../../packages/platform/src/database/onboarding-guardian.js';
+describe('onboarding guardian erasure',()=> {
+  it('removes the deleted owner guardian state, incidents and messages and keeps other owners',async()=> {
+    const db = await fixture();
+    try {
+      const now = new Date('2026-12-01T10:00:00.000Z');
+      for (const owner of ['user_gone','user_kept']) {
+        await ensureGuardianState(db, { clerkUserId: owner, now });
+        await insertGuardianIncident(db, { clerkUserId: owner, handle: null, source: 'vps', ruleId: 'gateway-crash-loop',
+          errorClass: 'crash_loop', phase: 'first_run', payload: { count: 3 }, dedupKey: `${owner}-crash`, receivedAt: now });
+        const [incident] = await db.executor.selectFrom('onboarding_guardian_incidents').select('id').where('clerk_user_id','=',owner).execute();
+        expect(await reserveGuardianMessage(db, { clerkUserId: owner, incidentId: incident!.id, surface: 'pre_vps', text: 'Still settling.', now }))
+          .toMatchObject({ ok: true });
+      }
+
+      await eraseOwnerPlatformData(db, 'user_gone');
+
+      expect(await getGuardianState(db, 'user_gone')).toBeUndefined();
+      for (const table of ['onboarding_guardian_incidents','onboarding_guardian_messages'] as const) {
+        expect(await db.executor.selectFrom(table).select('clerk_user_id').where('clerk_user_id','=','user_gone').execute()).toEqual([]);
+        expect(await db.executor.selectFrom(table).select('clerk_user_id').where('clerk_user_id','=','user_kept').execute()).toHaveLength(1);
+      }
+      expect(await getGuardianState(db, 'user_kept')).toBeDefined();
+    } finally { await db.destroy(); }
+  });
+});

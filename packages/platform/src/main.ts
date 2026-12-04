@@ -36,6 +36,7 @@ import {
   listUserMachines,
   listAllUserMachines,
   updateLastActive,
+  ensureGuardianState,
   type UserMachineRecord,
 } from './db.js';
 import type { Orchestrator } from './orchestrator.js';
@@ -71,6 +72,8 @@ import { createRedditConversionsClient } from './reddit-conversions.js';
 import { createPrebillingProvisioningCoordinator } from './prebilling-provisioning.js';
 import { loadPrebillingProvisioningConfig } from './prebilling-provisioning-config.js';
 import { createJourneyRoutes, createJourneyUserResolver } from './journey-routes.js';
+import { createGuardianInternalRoutes } from './guardian/internal-routes.js';
+import { createJourneyLoader } from './journey-loader.js';
 import { createJourneyProvisioner } from './journey-provisioning.js';
 import {
   sanitizeProxyResponseHeaders,
@@ -439,6 +442,7 @@ export function createApp(deps: {
     recordSessionTermination: appEnv.ACCOUNT_DELETION_SECRET
       ? sessionId => terminateEmailClerkSessionForMatrixSignOut(db, sessionId,
         appEnv.ACCOUNT_DELETION_SECRET!) : undefined,
+    onUserCreated:(id,now)=>ensureGuardianState(db,{clerkUserId:id,now}),
     newRequestsEnabled:appEnv.ACCOUNT_DELETION_ENABLED==='true'}));
 
   // Health check (unauthenticated)
@@ -632,11 +636,18 @@ export function createApp(deps: {
     clerkAuth: clerkAuth ?? undefined,
     syncJwtSecret: platformJwtSecret ?? undefined,
   });
+  const substrates = deps.substrateRegistry ?? createPlatformSubstrateRegistry(db, appEnv);
+  // One journey configuration for /api/journey and the Guardian API, so both derive the same phase.
+  const journeyLoaderConfig = {
+    db, appOrigin: journeyAppOrigin, env: appEnv,
+    maxProvisionAttempts: Number(appEnv.CUSTOMER_VPS_MAX_PROVISION_ATTEMPTS) || 3,
+    settlingWindowMs: Number(appEnv.BILLING_SETTLING_WINDOW_MS) || undefined,
+    resolveFreePlanEligibility: deps.freeTier?.provisioner?.isEligible,
+  };
   app.route('/', createJourneyRoutes({
-    db,
+    ...journeyLoaderConfig,
     resolveUserId: resolveJourneyUser,
     provisionRuntime: provisionRuntimeForJourney,
-    resolveFreePlanEligibility: deps.freeTier?.provisioner?.isEligible,
     reconcileStaleRuntime: deps.freeTier?.provisioner?.reconcileStaleRuntime,
     resumePrebillingPreparation: prebilling
       ? (input) => prebilling.resumePreparation(input)
@@ -648,10 +659,15 @@ export function createApp(deps: {
       const machine = await getActiveUserMachineByHandle(db, handle);
       return machine?.clerkUserId ?? null;
     },
-    appOrigin: journeyAppOrigin,
-    env: appEnv,
-    maxProvisionAttempts: Number(appEnv.CUSTOMER_VPS_MAX_PROVISION_ATTEMPTS) || 3,
-    settlingWindowMs: Number(appEnv.BILLING_SETTLING_WINDOW_MS) || undefined,
+  }));
+  // Central routes answer 503 until GUARDIAN_SERVICE_TOKEN is set; VPS routes use per-handle auth.
+  app.route('/', createGuardianInternalRoutes({
+    db, serviceToken: appEnv.GUARDIAN_SERVICE_TOKEN, platformSecret, vpsDispatcher: customerVpsProxyDispatcher, substrates,
+    loadJourneyState: createJourneyLoader(journeyLoaderConfig),
+    verifyInternalToken: platformSecret
+      ? (handle, token) => timingSafeTokenEquals(token, buildPlatformVerificationToken(handle, platformSecret))
+      : undefined,
+    resolveHandleOwner: async (handle) => (await getActiveUserMachineByHandle(db, handle))?.clerkUserId ?? null,
   }));
 
   if (deps.atsDb) {
@@ -722,7 +738,6 @@ export function createApp(deps: {
   // Session-based routing:
   // - app.matrix-os.com -> Clerk session -> Matrix OS shell/gateway
   // - code.matrix-os.com -> Clerk session -> code-server on the user's VPS
-  const substrates = deps.substrateRegistry ?? createPlatformSubstrateRegistry(db, appEnv);
   // A ten-minute dictation and a document save are larger than the general limit; only their exact paths get more.
   app.use('*', runtimeProxyBodyLimit(PROXY_BODY_LIMIT), createSessionRoutingMiddleware({
     db,
