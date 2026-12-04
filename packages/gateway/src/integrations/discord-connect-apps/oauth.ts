@@ -67,7 +67,8 @@ export function createDiscordConnectOAuth(options: {
     },
     async validateRefreshed(stored: WorkspaceCredentials, caller?: AbortSignal) {
       const { subject } = requireStored(stored);
-      if (!DISCORD_CONNECT_SCOPES.every(scope => stored.scopes.includes(scope))) throw new GoogleWorkspaceOAuthError("invalid_grant");
+      const grantedScopes: readonly string[] = stored.scopes;
+      if (!DISCORD_CONNECT_SCOPES.every(scope => grantedScopes.includes(scope))) throw new GoogleWorkspaceOAuthError("invalid_grant");
       const http = createDiscordHttp(fetcher, discordDeadline(caller));
       const account = await accountFor(http, stored.accessToken);
       if (subject !== account.id) throw new GoogleWorkspaceOAuthError("invalid_grant");
