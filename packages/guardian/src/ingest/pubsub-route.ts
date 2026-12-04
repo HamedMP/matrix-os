@@ -9,6 +9,7 @@ import {
   safePhase,
   safeTimestamp,
   type GuardianSignal,
+  type SignalSeverity,
   type SignalSink,
 } from "../signals.js";
 
@@ -16,6 +17,10 @@ import {
 // Google OIDC token whose audience is pinned to this endpoint. Only entries
 // that carry `jsonPayload.clerkUserId` become signals; everything else is
 // acknowledged and dropped so Pub/Sub does not redeliver it forever.
+// The sink also carries `journey.*` INFO entries (e.g. every `journey.phase`
+// transition): those become `info` signals, which are context for a case and
+// never open one. The Guardian's own failure logs are dropped here so they
+// cannot feed back in as new cases.
 
 /**
  * 256 KiB. Pub/Sub carries the log entry base64-encoded (4/3 larger) inside a
@@ -83,12 +88,27 @@ function bearer(c: Context): string | undefined {
   return header?.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() || undefined : undefined;
 }
 
+// Events the Guardian path itself logs (platform guardian routes, VPS
+// delivery, the journey's Guardian card and mute calls).
+const OWN_EVENT = /^(?:guardian\.|journey\.guardian_)/;
+
+const ERROR_SEVERITIES = new Set(["ERROR", "CRITICAL", "ALERT", "EMERGENCY"]);
+
+/** Cloud Logging severity to signal severity; anything below WARNING, missing or unknown is `info`. */
+export function severityOf(value: unknown): SignalSeverity {
+  if (typeof value !== "string") return "info";
+  const upper = value.toUpperCase();
+  if (ERROR_SEVERITIES.has(upper)) return "error";
+  return upper === "WARNING" ? "warning" : "info";
+}
+
 /** Maps one Cloud Logging entry (platform structured log) to a signal, or null to drop it. */
 export function logEntryToSignal(entry: z.infer<typeof LogEntrySchema>, now: Date): GuardianSignal | null {
   const payload = entry.jsonPayload;
   if (!payload) return null;
   const owner = GuardianOwnerIdSchema.safeParse(payload.clerkUserId);
   if (!owner.success) return null;
+  if (typeof payload.event === "string" && OWN_EVENT.test(payload.event)) return null;
   const event = typeof payload.event === "string" ? payload.event.slice(0, 120) : str(entry.severity, SAFE_CODE) ?? "log";
   const evidence: GuardianSignal["evidence"] = [];
   const insertId = str(entry.insertId, SAFE_INSERT_ID);
@@ -100,6 +120,8 @@ export function logEntryToSignal(entry: z.infer<typeof LogEntrySchema>, now: Dat
     trust: "server",
     clerkUserId: owner.data,
     errorClass: errorClassOf(event, str(payload.errorCode, SAFE_CODE)),
+    // The entry's own severity, as Cloud Logging indexed it, is the one the sink filtered on.
+    severity: severityOf(entry.severity),
     at: safeTimestamp(entry.timestamp, now),
     evidence,
   };

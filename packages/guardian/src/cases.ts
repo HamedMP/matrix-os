@@ -7,7 +7,7 @@ import type { GuardianCase, GuardianStore } from "./db.js";
 import type { FleetResult, FleetTracker } from "./fleet.js";
 import type { PlatformClient } from "./platform-client.js";
 import type { TriageItem } from "./queue.js";
-import { hasServerSignal, type GuardianSignal } from "./signals.js";
+import { hasTriageSignal, type GuardianSignal } from "./signals.js";
 import { formatCaseReport, formatFleetAlert, type CaseReport, type SlackPoster } from "./slack.js";
 
 // Case handling for one triage item: durable dedup, spend reservation,
@@ -153,6 +153,8 @@ async function handleCase(item: TriageItem, deps: CaseDeps): Promise<void> {
   const now = deps.now?.() ?? new Date();
   const signals = item.signals.includes(item.signal) ? [...item.signals] : [...item.signals, item.signal];
   const { signal } = item;
+  // C1: no case, spend or post without a server-observed warning or error (stalls and VPS incidents count).
+  if (!hasTriageSignal(signals)) return;
   // R18: the durable dedup key decides first; an existing case (including one
   // from before a restart) gets no diagnosis, send or Slack post.
   const upserted = await deps.store.upsertCase({
@@ -200,7 +202,7 @@ async function handleCase(item: TriageItem, deps: CaseDeps): Promise<void> {
   const eligible = !unavailable
     && text !== null
     && result.confidence >= SEND_CONFIDENCE_THRESHOLD
-    && hasServerSignal(signals)
+    && hasTriageSignal(signals)
     && surface !== null
     && autosendOn(surface, deps.config);
   // The platform also enforces mute; skipping here keeps a muted user's daily slot untouched.
