@@ -17,6 +17,8 @@ export interface UserRuntimeComputerRecord {
   /** Spec 2707: owned machines report liveness and their tunnel origin here. */
   lastSeenAt?: string | null;
   privateAddress?: string | null;
+  /** Spec 2707 G2: the owner-given name of an owned machine. */
+  displayName?: string | null;
 }
 
 export async function listUserRuntimeComputersByClerkId(
@@ -31,6 +33,11 @@ export async function listUserRuntimeComputersByClerkId(
   let query = db.executor
     .selectFrom('user_machines')
     .select(['handle', 'runtime_slot', 'provisioning_class', 'status', 'image_version', 'last_seen_at', 'private_address'])
+    // Spec 2707 G2: owned rows carry the owner-given name from their link row.
+    .select((eb) => eb.selectFrom('owned_machine_links')
+      .select('owned_machine_links.display_name')
+      .whereRef('owned_machine_links.machine_id', '=', 'user_machines.machine_id')
+      .as('display_name'))
     .where(accessibleUserMachinePredicate(clerkUserId))
     .where('deleted_at', 'is', null)
     // Older clients parse a strict computer list; owned rows are opt-in (spec 2707).
@@ -55,6 +62,8 @@ export async function listUserRuntimeComputersByClerkId(
     provisioningClass: UserMachineProvisioningClassSchema.parse(row.provisioning_class),
     status: row.status,
     imageVersion: row.image_version,
-    ...(row.provisioning_class === 'owned' ? { lastSeenAt: row.last_seen_at, privateAddress: row.private_address } : {}),
+    ...(row.provisioning_class === 'owned'
+      ? { lastSeenAt: row.last_seen_at, privateAddress: row.private_address, displayName: row.display_name ?? null }
+      : {}),
   }));
 }

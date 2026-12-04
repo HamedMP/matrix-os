@@ -129,15 +129,18 @@ describe('session routing to owned machines', () => {
     expect(await unreachable.text()).toContain('Your computer is offline');
   });
 
-  it('lists owned computers only for clients that ask for them', async () => {
+  it('lists owned computers only for clients that ask for them, by their owner-given names', async () => {
     await insertUserMachine(db, owned());
+    await db.executor.insertInto('owned_machine_links').values({
+      machine_id: owned().machineId, clerk_user_id: 'user_alice', display_name: 'Home lab',
+    }).execute();
     const legacy = await app(db).request('/api/auth/computers', { headers: CLERK_SESSION });
     expect((await legacy.json() as { items: unknown[] }).items).toEqual([]);
     const current = await app(db).request('/api/auth/computers?include=owned', { headers: CLERK_SESSION });
     const unsupported = await app(db).request('/api/auth/computers?include=everything', { headers: CLERK_SESSION });
     expect(unsupported.status).toBe(400);
     expect((await current.json() as { items: unknown[] }).items).toMatchObject([
-      { kind: 'owned', label: 'Own Computer', availability: 'available', runtimeSlot: SLOT },
+      { kind: 'owned', label: 'Home lab', availability: 'available', runtimeSlot: SLOT },
     ]);
   });
 });
@@ -149,6 +152,13 @@ describe('owned computer projection and machine bearers', () => {
     expect(projectComputer({ ...record, status: 'enrolling' }, now)?.availability).toBe('starting');
     expect(projectComputer({ ...record, status: 'running', lastSeenAt: '2026-11-22T09:59:50Z' }, now)?.availability).toBe('available');
     expect(projectComputer({ ...record, status: 'running', lastSeenAt: '2026-11-22T09:00:00Z' }, now)?.availability).toBe('unavailable');
+  });
+
+  it('labels owned computers with their owner-given name and falls back when the name is missing or unsafe', () => {
+    const record = { handle: 'alice', runtimeSlot: SLOT, provisioningClass: 'owned' as const, imageVersion: null, status: 'running' };
+    expect(projectComputer({ ...record, displayName: 'Home lab' })?.label).toBe('Home lab');
+    expect(projectComputer(record)?.label).toBe('Own Computer');
+    expect(projectComputer({ ...record, displayName: 'bad\u0007name' })?.label).toBe('Own Computer');
   });
 
   it('accepts a live owned machine bearer for its handle and rejects it after revocation', async () => {

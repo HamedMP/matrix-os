@@ -31,7 +31,7 @@ export function createMcpRuntimeContext(options: {
     const computers = records.flatMap(record => {
       const projected = projectComputer(record);
       // The published MCP contract predates owned computers; they are never listed there.
-      if (!projected || projected.kind === 'owned' || projected.label === 'Own Computer') return [];
+      if (!projected || projected.kind === 'owned') return [];
       return [projected as MatrixMcpComputerList['items'][number]];
     });
     return { items: computers.slice(0, 20), limit: 20, hasMore: computers.length > 20, selectedSlot: null };
