@@ -20,7 +20,7 @@ function collector() {
 
 // ---- Pub/Sub ----
 
-function pubsubApp(verify: (token: string, audience: string) => Promise<OidcClaims>, serviceAccountEmail?: string) {
+function pubsubApp(verify: (token: string, audience: string) => Promise<OidcClaims>, serviceAccountEmail = SA) {
   const sink = collector();
   const app = createPubsubRoutes({ audience: AUDIENCE, serviceAccountEmail, verifyIdToken: verify, onSignal: sink.onSignal });
   return { app, ...sink };
@@ -62,6 +62,11 @@ describe("POST /ingest/pubsub", () => {
     expect((await pushPubsub(app, envelope(logEntry), "")).status).toBe(401);
     expect((await pushPubsub(app, envelope(logEntry), "forged")).status).toBe(401);
     expect(signals).toEqual([]);
+  });
+
+  it("refuses to start without a pinned push service account", () => {
+    expect(() => createPubsubRoutes({ audience: AUDIENCE, serviceAccountEmail: "", verifyIdToken: goodClaims, onSignal: () => undefined }))
+      .toThrow(/service account/);
   });
 
   it("rejects tokens with an unverified or unexpected service account email", async () => {
@@ -302,7 +307,7 @@ describe("guardian app ingest wiring", () => {
     const sink = collector();
     const app = createGuardianApp({
       ingest: {
-        pubsub: { audience: AUDIENCE, verifyIdToken: goodClaims, onSignal: sink.onSignal },
+        pubsub: { audience: AUDIENCE, serviceAccountEmail: SA, verifyIdToken: goodClaims, onSignal: sink.onSignal },
         posthog: { secret: SECRET, appHost: "eu.posthog.com", onSignal: sink.onSignal },
       },
     });
