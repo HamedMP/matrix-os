@@ -6,7 +6,7 @@ import { BotEntryError, createCustomBotChats } from "../../../packages/gateway/s
 import { ChatAgentContext } from "../../../packages/gateway/src/chat/agent-context.js";
 import type { ChatDatabase } from "../../../packages/gateway/src/chat/database.js";
 import type { ChatRecord } from "../../../packages/gateway/src/chat/records.js";
-import type { ChatRepository } from "../../../packages/gateway/src/chat/repository.js";
+import type { ChatRepository, ChatTurnRunContext } from "../../../packages/gateway/src/chat/repository.js";
 import { admitCanonicalRetry } from "../../../packages/gateway/src/chat/retry-admission.js";
 import { CanonicalChatOrchestrator } from "../../../packages/gateway/src/chat/orchestrator.js";
 import type { ChatRunContext } from "@matrix-os/contracts";
@@ -132,6 +132,34 @@ describe("unsupported retained thread lookup guard without PostgreSQL", () => {
   });
 });
 
+function retainedRetryContext(chat: ChatRecord, turnId: string, text: string, context?: ChatRunContext): ChatTurnRunContext {
+  const chatId = chat.chat.id;
+  const message = {
+    id: "msg_retained", chatId, seq: 1, role: "user", state: "committed",
+    turnId, parts: [{ type: "text", text }], createdAt: NOW,
+  } satisfies ChatTurnRunContext["message"];
+  return {
+    chat,
+    message,
+    userMessages: [message],
+    turn: {
+      id: turnId, chatId, clientRequestId: `req_original_${turnId}`, baseMessageSeq: 1,
+      inputMessageId: message.id, status: "failed", createdAt: NOW, updatedAt: NOW,
+    },
+    latestRun: {
+      id: "run_old", chatId, turnId, attempt: 1, driverKind: "matrix_pi", instanceId: "matrix_pi_default",
+      selection: { instanceId: "matrix_pi_default", model: "claude-sonnet-5" },
+      interactionMode: "default", permissionMode: "full_access", historyBoundarySeq: 1,
+      status: "failed", createdAt: NOW, updatedAt: NOW, ...(context ? { context } : {}),
+      capabilitySnapshot: {
+        revision: "catalog_fixture", rootChat: true, attachments: [], resources: [], tools: [],
+        approvals: false, userInput: false, resume: false, cancellation: true, worktrees: "none",
+        interactionModes: ["default"], permissionModes: ["full_access"],
+      },
+    },
+  };
+}
+
 const retainedContexts: Array<{ name: string; context: ChatRunContext | undefined }> = [
   { name: "missing", context: undefined },
   { name: "history-only", context: { version: 1, requestHash: "a".repeat(64), chats: [],
@@ -153,12 +181,7 @@ describe("retained thread revalidation and recovered entry boundaries", () => {
 
   it.each(retainedContexts)("rejects historical Retry with $name context before catalog, new run or dispatch", async ({ context }) => {
     const f = fixture([row("thread")]);
-    f.retryContext.mockResolvedValue({ chat: f.record, turn: { id: "cturn_old", baseMessageSeq: 1 },
-      message: { parts: [{ type: "text", text: "Synthetic old request" }] }, latestRun: {
-        id: "run_old", driverKind: "matrix_pi", instanceId: "matrix_pi_default", selection: { instanceId: "matrix_pi_default", model: "claude-sonnet-5" },
-        interactionMode: "default", permissionMode: "full_access", context,
-      },
-    } as unknown as NonNullable<Awaited<ReturnType<ChatRepository["getTurnRunContext"]>>>);
+    f.retryContext.mockResolvedValue(retainedRetryContext(f.record, "cturn_old", "Synthetic old request", context));
     const validator = new ChatAgentContext({ repository: f.repository, agents: f.agents, botChats: f.botChats, enabled: () => true });
     const catalog = vi.fn(async () => { throw new Error("Unexpected retry catalog access"); });
     const dispatch = vi.fn(async () => undefined);
@@ -211,12 +234,7 @@ describe("blocked thread queue isolation", () => {
     const f = fixture([row("thread")]);
     f.queuedChats.mockResolvedValue([CHAT]);
     f.record.chat.id = "chat_ordinary";
-    f.retryContext.mockResolvedValue({ chat: f.record, turn: { id: "cturn_ordinary", baseMessageSeq: 1 },
-      message: { parts: [{ type: "text", text: "Synthetic ordinary retry" }] }, latestRun: {
-        id: "run_ordinary_old", driverKind: "matrix_pi", instanceId: "matrix_pi_default",
-        selection: { instanceId: "matrix_pi_default", model: "claude-sonnet-5" }, interactionMode: "default", permissionMode: "full_access",
-      },
-    } as unknown as NonNullable<Awaited<ReturnType<ChatRepository["getTurnRunContext"]>>>);
+    f.retryContext.mockResolvedValue(retainedRetryContext(f.record, "cturn_ordinary", "Synthetic ordinary retry"));
     const marker = new Error("Synthetic ordinary catalog boundary");
     const catalog = vi.fn(async () => { throw marker; });
     const canonical = new CanonicalChatOrchestrator({ repository: f.repository,

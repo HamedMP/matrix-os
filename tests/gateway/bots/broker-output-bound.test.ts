@@ -1,6 +1,8 @@
 import { expect, it, vi } from "vitest";
 import { forwardBotInference } from "../../../packages/gateway/src/bots/broker-inference.js";
 import type { BotRuntimeBinding } from "../../../packages/gateway/src/bots/runtime-registry.js";
+import { createFundedAdmissionQueue } from "../../../packages/gateway/src/funded-ai/admission-queue.js";
+import { createBotInferenceComposition } from "../../../packages/gateway/src/startup/bot-inference-composition.js";
 
 // Exercise the real broker with only the network/credential boundary substituted.
 const binding: BotRuntimeBinding = {
@@ -94,4 +96,91 @@ it.each([512 * 1024 + 1, 1024 * 1024, 1024 * 1024 + 1])("keeps the buffered Bot 
     expect(Buffer.byteLength(result.body)).toBe(bytes);
     expect(result.body === responseBody).toBe(true);
   } else expect(result).toMatchObject({ ok: false, error: "response_too_large" });
+});
+
+it("denies summary tools and enforces one gateway-owned inference even if the worker retries",async()=>{
+ const summary={...binding,readonlySummary:true as const,route:{...binding.route,maxOutputTokens:2048}};
+ let consumed=false;const consume=vi.fn(async()=>{if(consumed)return false;consumed=true;return true;});
+ const fetchImpl=vi.fn<typeof fetch>(async()=>new Response("done",{headers:{"content-type":"text/event-stream"}}));
+ const invoke=(tools:unknown[]=[])=>forwardBotInference({version:1,action:"inference.messages",requestId:"018f0ce5-7b4a-7f95-a7c8-acae0dc5c5d1",runtimeHandle:summary.runtimeHandle,executionGeneration:summary.executionGeneration,method:"POST",path:"/v1/messages?beta=true",headers:{},body:JSON.stringify({model:summary.route.modelId,stream:true,max_tokens:2048,messages:[{role:"user",content:"Untrusted source"}],tools})},summary,()=>({allowed:true,accessSourceId:"matrix_included",allowedModelIds:[summary.route.modelId]}),{homePath:"/synthetic",lifetime:new AbortController().signal,consumeReadonlyInference:consume,resolveCredentials:async()=>({env:{ANTHROPIC_AUTH_TOKEN:"synthetic",ANTHROPIC_BASE_URL:"https://relay.invalid"}}),fetchImpl});
+ expect((await invoke([{name:"write_file",input_schema:{}}])).ok).toBe(false);
+ expect(fetchImpl).not.toHaveBeenCalled();expect(consume).not.toHaveBeenCalled();
+ expect((await invoke()).ok).toBe(true);
+ expect((await invoke()).ok).toBe(false);
+ expect(fetchImpl).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { reason: "slot_busy", authority: "current", error: null },
+  { reason: "priority_queue", authority: "current", error: null },
+  { reason: null, authority: "current", error: "provider_unavailable" },
+  { reason: "unrecognized", authority: "current", error: "provider_unavailable" },
+  { reason: "slot_busy", authority: "revoked", error: "action_denied" },
+  { reason: "slot_busy", authority: "unavailable", error: "action_denied" },
+] as const)(
+  "retries only confirmed funded capacity refusals without reopening the Slack summary admission: $reason ($authority)",
+  async ({ reason, authority, error }) => {
+    const summary = { ...binding, readonlySummary: true as const, route: { ...binding.route, maxOutputTokens: 2048 } };
+    let sourceAuthorized = true;
+    let claimed = false;
+    const consumeReadonlyInference = vi.fn(async () => {
+      if (claimed) return false;
+      claimed = true;
+      return true;
+    });
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockImplementationOnce(async () => {
+        sourceAuthorized = authority !== "revoked";
+        return new Response("busy", { status: 429, headers: reason ? { "x-matrix-funded-reason": reason } : {} });
+      })
+      .mockResolvedValueOnce(new Response("summary", { headers: { "content-type": "text/event-stream" } }));
+    const fundedAdmission = createFundedAdmissionQueue({ sleep: async () => {} });
+    const inference = createBotInferenceComposition({
+      options: { homePath: "/synthetic", fundedAdmission },
+      lifetime: new AbortController().signal,
+      googleData: { authorize: async () => ({ allowed: true, googleOrigin: false }) },
+      isolatedChat: undefined,
+      chatgptPlan: undefined,
+      revalidateSource: async candidate => {
+        expect(candidate).toBe(summary);
+        if (!sourceAuthorized) throw new Error("Slack summary authority unavailable");
+      },
+      procedures: { revalidate: async () => { throw new Error("The source authority must be used"); } },
+      managedAdmission: { toolAuthority: async () => { throw new Error("Expected a recipe Bot"); } },
+      managed: { recordFundedFailure: vi.fn() },
+    });
+    const invoke = () => forwardBotInference({
+      version: 1, action: "inference.messages",
+      requestId: "018f0ce5-7b4a-7f95-a7c8-acae0dc5c5d1", runtimeHandle: summary.runtimeHandle,
+      executionGeneration: summary.executionGeneration, method: "POST", path: "/v1/messages?beta=true", headers: {},
+      body: JSON.stringify({ model: summary.route.modelId, stream: true, max_tokens: 2048,
+        messages: [{ role: "user", content: "Untrusted source" }] }),
+    }, summary, () => ({ allowed: true, accessSourceId: "matrix_included", allowedModelIds: [summary.route.modelId] }), {
+      ...inference, consumeReadonlyInference,
+      revalidateBinding: authority === "unavailable" ? undefined : inference.revalidateBinding,
+      resolveCredentials: async () => ({ env: {
+        ANTHROPIC_AUTH_TOKEN: "synthetic", ANTHROPIC_BASE_URL: "https://relay.invalid",
+      } }), fetchImpl,
+    });
+    try {
+      expect(await invoke()).toMatchObject(error ? { ok: false, error } : { ok: true, body: "summary" });
+      expect(consumeReadonlyInference).toHaveBeenCalledTimes(1);
+      sourceAuthorized = true;
+      expect(await invoke()).toMatchObject({ ok: false, error: "action_denied" });
+      expect(fetchImpl).toHaveBeenCalledTimes(error ? 1 : 2);
+    } finally {
+      fundedAdmission.close();
+    }
+  },
+);
+
+it.each([
+  {tools:[{name:"save_task"}]}, {tool_choice:"auto"}, {functions:[{name:"write"}]},
+  {max_tokens:2049}, {messages:[{role:"assistant",content:"Old private history"},{role:"user",content:"summary"}]},
+  {messages:[{role:"user",content:[{type:"image",source:{type:"base64",data:"AAAA",media_type:"image/png"}}]}]},
+])("rejects unsupported readonly summary inference input %j before any spend",async override=>{
+ const summary={...binding,readonlySummary:true as const,route:{...binding.route,maxOutputTokens:2048}};
+ const fetchImpl=vi.fn<typeof fetch>();const consumeReadonlyInference=vi.fn(async()=>true);
+ const result=await forwardBotInference({version:1,action:"inference.messages",requestId:"018f0ce5-7b4a-7f95-a7c8-acae0dc5c5d1",runtimeHandle:summary.runtimeHandle,executionGeneration:summary.executionGeneration,method:"POST",path:"/v1/messages?beta=true",headers:{},body:JSON.stringify({model:summary.route.modelId,stream:true,max_tokens:2048,messages:[{role:"user",content:"summary"}],...override})},summary,()=>({allowed:true,accessSourceId:"matrix_included",allowedModelIds:[summary.route.modelId]}),{homePath:"/synthetic",lifetime:new AbortController().signal,fetchImpl,consumeReadonlyInference});
+ expect(result.ok).toBe(false);expect(fetchImpl).not.toHaveBeenCalled();expect(consumeReadonlyInference).not.toHaveBeenCalled();
 });
