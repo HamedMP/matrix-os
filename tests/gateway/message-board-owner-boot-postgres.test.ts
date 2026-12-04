@@ -67,7 +67,7 @@ realDescribe("owner database startup brings up the message board (PostgreSQL)", 
     await initialize();
     expect(services?.messageBoard).toBeTruthy();
     const board = services!.messageBoard!;
-    const app = createMessageBoardRoutes({ service: board, resolveCaller: () => ({ ownerId: OWNER, actor: { id: `user:${OWNER}`, kind: "user", name: "Owner" } }) });
+    const app = createMessageBoardRoutes({ service: board.service, tasks: board.tasks, hub: board.hub, resolveCaller: () => ({ ownerId: OWNER, actor: { id: `user:${OWNER}`, kind: "user", name: "Owner" } }) });
     const response = await app.request("/boards");
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ boards: [expect.objectContaining({ name: "General", scope: "personal" })] });

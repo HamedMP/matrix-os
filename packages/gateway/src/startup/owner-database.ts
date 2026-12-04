@@ -34,8 +34,8 @@ import { ChatRepository } from "../chat/repository.js";
 import { createDiscussionOnlyChatExecutionGuard } from "../collaboration/chat-scope.js";
 import { prepareGatewayCollaborationDatabase, type GatewayCollaborationConfig, type GatewayCollaborationConfigurationFailure, type GatewayCollaborationRuntime } from "../collaboration/wiring.js";
 import { MessagingKyselyRepository } from "../messages/repository.js";
-import { bootstrapMessageBoardDatabase, type MessageBoardDatabase } from "../message-board/database.js";
-import { MessageBoardService } from "../message-board/service.js";
+import type { MessageBoardDatabase } from "../message-board/database.js";
+import { startMessageBoardRuntime, type MessageBoardRuntime } from "../message-board/runtime.js";
 import { startOwnerMessageBoard } from "./message-board-startup.js";
 import { createPushTokenStore, type PushTokenStore } from "../notifications/push-tokens.js";
 import { bootstrapNotificationDatabase, type NotificationDatabase } from "../notifications/schema.js";
@@ -101,7 +101,7 @@ export interface OwnerDatabaseServices extends OwnerDatabaseFallbackServices {
   /** Aborts one-time background repairs, such as recovering Codex images, on shutdown. */
   backgroundRepairs: BackgroundRepairHandle | null;
   /** Owner message board (spec 2700); shares the owner pool and never closes it. */
-  messageBoard: MessageBoardService | null;
+  messageBoard: MessageBoardRuntime | null;
 }
 
 export interface InitializeOwnerDatabaseOptions {
@@ -221,10 +221,7 @@ export async function initializeOwnerDatabaseServices(
       const messagingRepository = new MessagingKyselyRepository(kysely as Kysely<any>);
       services.messagingRepository = messagingRepository;
       await messagingRepository.bootstrap();
-      services.messageBoard = await startOwnerMessageBoard(async () => {
-        await bootstrapMessageBoardDatabase(kysely as Kysely<MessageBoardDatabase>);
-        return new MessageBoardService(kysely as Kysely<MessageBoardDatabase>);
-      });
+      services.messageBoard = await startOwnerMessageBoard(() => startMessageBoardRuntime(kysely as Kysely<MessageBoardDatabase>));
       await bootstrapNotificationDatabase(kysely as Kysely<NotificationDatabase>);
       services.pushTokens = createPushTokenStore(kysely as Kysely<NotificationDatabase>);
       services.canvasSubscriptionHub = new CanvasSubscriptionHub({
