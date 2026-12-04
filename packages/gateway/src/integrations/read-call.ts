@@ -95,10 +95,11 @@ export function createIntegrationReadCallRoutes(options: {
       } catch (err: unknown) { return integrationActionFailure(c, err, service, action); }
     }
 
+    const workspaceConnectionId = connectionId ?? accountBinding?.connectionId;
     const workspace = await filterRetiredWorkspaceConnections(options.googleWorkspace, uid, service,
-      await options.db.listConnectedServices(uid), label, connectionId ?? accountBinding?.connectionId);
+      await options.db.listConnectedServices(uid), label, workspaceConnectionId);
     if (workspace.reconnect) return c.json(WORKSPACE_RECONNECT, 409);
-    const selected = resolveIntegrationConnection(workspace.rows, service, label);
+    const selected = resolveIntegrationConnection(workspace.rows, service, label, workspaceConnectionId);
     if (selected.kind === "ambiguous") return c.json({ error: "Integration account label is ambiguous" }, 409);
     if (selected.kind === "missing") return c.json({ error: "Integration account unavailable" }, 400);
     if (accountBinding && (

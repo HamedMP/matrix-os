@@ -24,6 +24,10 @@ export const PLATFORM_FEATURE_FLAGS = {
   /** Exposes Matrix-owned Drive consent and dispatch where its provider client is installed. */
   googleDriveOAuth: 'google-drive-matrix-oauth',
   googleDrivePipedreamRetired: 'google-drive-pipedream-retired',
+  /** Exposes Matrix-owned Calendar consent and dispatch where its provider client is installed. */
+  googleCalendarOAuth: 'google-calendar-matrix-oauth',
+  /** Stops legacy Calendar routing for owners already eligible for Matrix consent. */
+  googleCalendarPipedreamRetired: 'google-calendar-pipedream-retired',
   /** Gates Bedrock preferences and routing for the installed owner cohort. */
   fundedAiBedrockUpstream: 'funded-ai-bedrock-upstream',
   /** Gates new free signups/admission and the Free offer on the signup journey (ENG-520). */

@@ -117,7 +117,7 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     const connections = await db.listConnectedServices(uid);
     const workspace = await filterRetiredWorkspaceConnections(deps.googleWorkspace, uid, service, connections, label, connectionId);
     if (workspace.reconnect) return c.json(WORKSPACE_RECONNECT, 409);
-    let selection = resolveIntegrationConnection(workspace.rows, service, label);
+    let selection = resolveIntegrationConnection(workspace.rows, service, label, connectionId);
     if (selection.kind === "ambiguous") return c.json({ error: AMBIGUOUS_CONNECTION_ERROR }, 409);
     let connection = selection.kind === "found" ? selection.connection : undefined;
     // A bot's saved grant names a specific row. Never sync/reselect a missing
