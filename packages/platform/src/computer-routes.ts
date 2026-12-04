@@ -4,6 +4,7 @@ import {
   MatrixComputerListSchema,
   OWNED_MACHINE_HEARTBEAT_FRESH_MS,
   MatrixComputerSchema,
+  OwnedMachineDisplayNameSchema,
   RuntimeSelectionRequestSchema,
   RuntimeSelectionResponseSchema,
   type MatrixComputer,
@@ -73,7 +74,7 @@ export function projectComputer(machine: UserRuntimeComputerRecord, now = Date.n
     const parsed = MatrixComputerSchema.safeParse({
       handle: machine.handle,
       runtimeSlot: machine.runtimeSlot,
-      label: 'Own Computer',
+      label: OwnedMachineDisplayNameSchema.safeParse(machine.displayName).data ?? 'Own Computer',
       availability: ownedComputerAvailability(machine, now),
       kind: 'owned',
       versionLabel: computerVersionLabel(machine.imageVersion),

@@ -18,6 +18,8 @@ export const OwnedMachineUserCodeSchema = z.string().trim().toUpperCase()
 export const OwnedMachineDeviceCodeSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 export const OwnedMachineTunnelTokenSchema = z.string().min(1).max(4096).regex(/^[A-Za-z0-9_=+/.-]+$/);
 export const OwnedMachineNameSchema = z.string().trim().min(1).max(64).regex(PRINTABLE);
+/** A stored owner-given name as it is sent back to clients: exact, never trimmed. */
+export const OwnedMachineDisplayNameSchema = z.string().min(1).max(64).regex(PRINTABLE);
 
 export const OwnedMachineReportSchema = z.object({
   hostname: z.string().min(1).max(253).regex(PRINTABLE),
