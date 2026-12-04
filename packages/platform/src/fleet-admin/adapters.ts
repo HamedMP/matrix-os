@@ -156,6 +156,14 @@ export function createFleetPostHogAdapter(options: {
   };
 }
 
+/** A Clerk API rejection, with its HTTP status so a definite refusal (for example 404) can end the action. */
+export class FleetClerkError extends Error {
+  constructor(readonly statusCode: number) {
+    super(`clerk_status_${statusCode}`);
+    this.name = 'FleetClerkError';
+  }
+}
+
 /** Clerk ban and unban (spec 2731 §7.3). Both are idempotent at Clerk, so a retry is safe. */
 export function createFleetClerkActions(options: { secretKey: string; fetchImpl?: FetchLike }) {
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -167,7 +175,7 @@ export function createFleetClerkActions(options: { secretKey: string; fetchImpl?
         signal: AbortSignal.timeout(FLEET_EXTERNAL_TIMEOUT_MS),
         redirect: 'error',
       });
-      if (!res.ok) throw new Error(`clerk_status_${res.status}`);
+      if (!res.ok) throw new FleetClerkError(res.status);
     },
   };
 }
