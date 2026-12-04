@@ -112,10 +112,20 @@ Add the **`preview-vps`** label to a same-repo PR. The `Preview VPS` workflow:
 
 ### Where a preview runs: metal first, Hetzner fallback
 
-Since [spec 2712](../../specs/2712-metal-previews/spec.md) a new `pr-<N>` preview is a
-VM on a Matrix-operated metal host, not a new Hetzner server. Nothing changes for
-the author: same handle, same `/vm/pr-<N>` URL, same exact-bundle deploys, same
-teardown. The PR comment says where it runs.
+Since [spec 2712](../../specs/2712-metal-previews/spec.md) a new `pr-<N>` preview can
+be a VM on a Matrix-operated metal host instead of a new Hetzner server. Metal is
+on only while the repo variable `PREVIEW_VPS_SUBSTRATE=metal` is set; unset means
+Hetzner. Nothing else changes for the author: same handle, same `/vm/pr-<N>` URL,
+same exact-bundle deploys, same teardown. The PR comment says where it runs.
+
+**Enabling metal (once):** with `MATRIX_CI_ISOLATED_EXECUTION=true`, manual
+dispatches from `main` and the daily reaper run the workflow at
+`MATRIX_CI_CONTROLLER_SHA`. Before setting the variable, move that pin to a
+reviewed `main` commit that contains the metal workflow (see the pin update
+procedure in this guide), then verify one `gh workflow run preview-vps.yml -f pr=<N>`
+and one reaper dispatch. An older pin provisions on Hetzner and fails its
+public-IPv4 check on a metal preview. Never move the pin back past the metal
+workflow while metal previews exist.
 
 - **Size**: 4 GiB memory at boot, growing under pressure to 12 GiB, and a 60 GiB
   thin disk (two releases fit, so a second push no longer runs out of disk).
@@ -127,8 +137,8 @@ teardown. The PR comment says where it runs.
 - **Forcing Hetzner**: add the `preview-hetzner` label before the first deploy.
   Collaboration previews (`preview-collaboration`) and anything that needs
   `connect_share_preview` (it uses a public-IPv4 route artifact) stay on Hetzner.
-  Repo variable `PREVIEW_VPS_SUBSTRATE=hetzner` sends every new preview to
-  Hetzner (kill switch); `METAL_PREVIEW_MAX_ACTIVE=0` on the platform does the same.
+  Unsetting `PREVIEW_VPS_SUBSTRATE` (or setting `hetzner`) sends every new
+  preview to Hetzner (kill switch); `METAL_PREVIEW_MAX_ACTIVE=0` on the platform does the same.
 - **Capacity**: at most 8 metal previews platform-wide (`METAL_PREVIEW_MAX_ACTIVE`),
   and a host keeps 128 GiB for free users (`METAL_PREVIEW_HEADROOM_RESERVE_MIB`).
   Previews never sleep and never count toward the free tier.

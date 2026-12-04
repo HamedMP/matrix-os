@@ -1,7 +1,10 @@
 # Preview VPS per PR (spec 093)
 #
-# Label a same-repo PR with `preview-vps` to get a disposable Hetzner VPS
-# running that PR's host bundle, reachable at app.matrix-os.com/vm/pr-<N>.
+# Label a same-repo PR with `preview-vps` to get a disposable computer running
+# that PR's host bundle, reachable at app.matrix-os.com/vm/pr-<N>. With the repo
+# variable PREVIEW_VPS_SUBSTRATE=metal it is a VM on a Matrix-operated metal host
+# (spec 2712), falling back once to a Hetzner VPS when metal is full; otherwise,
+# and for `preview-hetzner` or `preview-collaboration` PRs, a Hetzner VPS.
 # Adding `preview-collaboration` as well provisions pr-<N> under the
 # collaboration-only owner from the protected collaboration-e2e environment,
 # with an empty preview access list (spec 535 A0b).
@@ -206,7 +209,8 @@ jobs:
           HAS_COLLABORATION_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'preview-collaboration') }}
           HAS_BUNDLE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'preview-bundle') }}
           HAS_HETZNER_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'preview-hetzner') }}
-          # Spec 2712: where new previews run (metal by default); `hetzner` is the kill switch.
+          # Spec 2712: `metal` sends new previews to metal VMs. Unset means Hetzner, so metal
+          # stays off until the isolated-execution pin runs a workflow that handles metal.
           PREVIEW_VPS_SUBSTRATE: ${{ vars.PREVIEW_VPS_SUBSTRATE }}
           EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           EVENT_HEAD_REF: ${{ github.event.pull_request.head.ref }}
@@ -259,9 +263,9 @@ jobs:
           if [ "$has_preview_label" = "true" ] && [ "$has_collaboration_label" = "true" ]; then
             collaboration=true
           fi
-          # Spec 2712: new previews run on a metal VM unless something needs a Hetzner server.
+          # Spec 2712: new previews run on a metal VM once the rollout sets PREVIEW_VPS_SUBSTRATE=metal.
           # Collaboration previews rewrite host.env through a public-IPv4 route, so they stay on Hetzner.
-          substrate="${PREVIEW_VPS_SUBSTRATE:-metal}"
+          substrate="${PREVIEW_VPS_SUBSTRATE:-hetzner}"
           case "$substrate" in
             metal|hetzner) ;;
             *) echo "PREVIEW_VPS_SUBSTRATE must be metal or hetzner." >&2; exit 1 ;;

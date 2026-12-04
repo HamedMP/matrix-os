@@ -53,15 +53,17 @@ describe("preview-vps substrate choice", () => {
     } finally { rmSync(directory, { recursive: true, force: true }); }
   }
 
-  it("defaults new previews to metal and exposes the choice to the deploy job", () => {
+  it("keeps previews on Hetzner until the rollout sets PREVIEW_VPS_SUBSTRATE=metal (spec 2712 rollout)", () => {
     expect(workflow.jobs.gate!.outputs?.substrate).toBe("${{ steps.decide.outputs.substrate }}");
     expect(workflow.jobs.deploy!.env?.PREVIEW_SUBSTRATE).toBe("${{ needs.gate.outputs.substrate }}");
-    expect(decideSubstrate({}).outputs).toMatchObject({ action: "deploy", substrate: "metal" });
+    // Unset: an older isolated-execution pin cannot handle metal, so metal stays off.
+    expect(decideSubstrate({}).outputs).toMatchObject({ action: "deploy", substrate: "hetzner" });
+    expect(decideSubstrate({ PREVIEW_VPS_SUBSTRATE: "metal" }).outputs).toMatchObject({ action: "deploy", substrate: "metal" });
   });
 
   it.each([
-    ["the preview-hetzner label", { HAS_HETZNER_LABEL: "true" }],
-    ["a collaboration preview", { HAS_COLLABORATION_LABEL: "true" }],
+    ["the preview-hetzner label", { PREVIEW_VPS_SUBSTRATE: "metal", HAS_HETZNER_LABEL: "true" }],
+    ["a collaboration preview", { PREVIEW_VPS_SUBSTRATE: "metal", HAS_COLLABORATION_LABEL: "true" }],
     ["the repository kill switch", { PREVIEW_VPS_SUBSTRATE: "hetzner" }],
   ])("keeps %s on Hetzner", (_label, env) => {
     expect(decideSubstrate(env).outputs.substrate).toBe("hetzner");
