@@ -363,6 +363,69 @@ describe("AWS Bedrock funded upstream", () => {
     expect(client.destroy).toHaveBeenCalledOnce();
   });
 
+  it("settles streamed Ergo cache writes at the reviewed 30-minute rate", async () => {
+    const ergoRoute = {
+      ...route(),
+      routeId: "ergo-global",
+      clientModelId: "amazon.ergo-1.0",
+      canonicalModelId: "bedrock/amazon.ergo-1.0",
+      resolvedModel: "amazon.ergo-1.0",
+      inferenceProfile: "global.amazon.ergo-1.0",
+      pricing: {
+        ...route().pricing,
+        inputRateHundredths: 100,
+        outputRateHundredths: 300,
+        cacheReadRateHundredths: 3,
+        cacheWrite30mRateHundredths: 125,
+        cacheWrite5mRateHundredths: 0,
+        cacheWrite1hRateHundredths: 0,
+      },
+    };
+    const exact = resolveBedrockRouteConfig({ MATRIX_FUNDED_BEDROCK_ROUTE: JSON.stringify(ergoRoute) })!;
+    const client = {
+      send: vi.fn(async () => output([
+        { messageStart: { role: "assistant" } },
+        { contentBlockDelta: { contentBlockIndex: 0, delta: { text: "Hello" } } },
+        { messageStop: { stopReason: "end_turn" } },
+        { metadata: { usage: {
+          inputTokens: 80, outputTokens: 20, totalTokens: 120,
+          cacheReadInputTokens: 10, cacheWriteInputTokens: 10,
+          // The installed SDK models older TTLs, while the stream carries strings.
+          cacheDetails: [{ ttl: "30m" as "5m", inputTokens: 10 }],
+        } } },
+      ])),
+      destroy: vi.fn(),
+    };
+    const tracker = createFundedOpenAiUsageTracker({
+      contentType: "text/event-stream",
+      nativeModelId: exact.clientModelId,
+      canonicalModelId: exact.canonicalModelId,
+      pricingVersion: exact.pricing.version,
+      priceUsage: usage => priceBedrockUsageMicrousd({ route: exact, pricingVersion: exact.pricing.version, usage }),
+    });
+    const upstream = createBedrockFundedUpstream(exact, { client });
+    try {
+      const result = await upstream.dispatch({
+        request: { ...request(), model: exact.clientModelId },
+        requestId: "matrix-request-ergo", signal: AbortSignal.timeout(5_000),
+      });
+      tracker.push(new Uint8Array(await result.response.arrayBuffer()));
+      expect(tracker.complete()).toEqual({ mode: "exact", actualCostMicrousd: 153 });
+      expect(estimateBedrockWorstCaseMicrousd({
+        route: exact, inputTokens: 100, maxOutputTokens: 20, now: NOW,
+      }).amountMicrousd).toBe(222);
+      const revised = { ...ergoRoute, pricing: { ...ergoRoute.pricing, cacheWrite30mRateHundredths: 126 } };
+      expect(fingerprintBedrockRoute(exact)).not.toBe(fingerprintBedrockRoute(revised));
+      const { cacheWrite30mRateHundredths, ...unreviewedPricing } = exact.pricing;
+      expect(cacheWrite30mRateHundredths).toBe(125);
+      expect(() => resolveBedrockRouteConfig({ MATRIX_FUNDED_BEDROCK_ROUTE: JSON.stringify({
+        ...exact, pricing: unreviewedPricing,
+      }) })).toThrow("Bedrock route configuration is invalid");
+    } finally {
+      upstream.close();
+    }
+  });
+
   it.each([
     ["missing usage", { inputTokens: undefined, outputTokens: undefined, totalTokens: undefined }],
     ["inconsistent usage", { inputTokens: 100, outputTokens: 20, totalTokens: 121 }],

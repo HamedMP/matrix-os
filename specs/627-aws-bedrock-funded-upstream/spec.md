@@ -77,6 +77,11 @@ request and ordinary output budget inside its reviewed 128K provider window.
   input, output, cache-read, and cache-write usage. Missing, malformed,
   truncated, cancelled, timed-out, or oversized usage stays unresolved and
   fail-closed under the existing usage-reservation barrier.
+- Amazon Ergo 1.0 uses the global inference profile when called from Ireland.
+  Qualify the live profile destinations, streamed tool calls, and metering
+  with the production role before opening the route to customers. The route
+  requires a reviewed 30-minute cache-write rate. That rate participates in
+  the reservation estimate, exact settlement, and signed route fingerprint.
 - Exact settlement stores only content-free evidence: upstream kind, route ID,
   resolved model, inference profile, region, pricing version, and provider
   request ID. Prompts, tool arguments, generated content, credentials, raw AWS

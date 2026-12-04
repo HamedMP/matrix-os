@@ -34,6 +34,7 @@ const productionBedrockModelIds = [
   "bedrock/openai.gpt-oss-20b-1:0",
   "bedrock/moonshotai.kimi-k2.5",
   "bedrock/deepseek.v3.2",
+  "bedrock/amazon.ergo-1.0",
 ];
 
 describe("funded upstream preference deployment", () => {
