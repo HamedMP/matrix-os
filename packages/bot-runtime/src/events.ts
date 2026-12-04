@@ -52,6 +52,8 @@ export interface EventProjector {
 export function createEventProjector(options: {
   send(event: BotEvent): Promise<void>;
   capabilityForTool(toolName: string): BotToolCapability | undefined;
+  /** Skip timed previews for private verdicts. Full buffers still flush at the wire limit. */
+  bufferUntilMessageEnd?: boolean;
   now?(): number;
   signal?: AbortSignal;
 }): EventProjector {
@@ -130,9 +132,9 @@ export function createEventProjector(options: {
         buffered += chunk;
         bufferedBytes += bytes;
       }
-      if (bufferedBytes >= MAX_DELTA_BYTES || now() - lastFlushAt >= flushInterval()) {
+      if (bufferedBytes >= MAX_DELTA_BYTES || (!options.bufferUntilMessageEnd && now() - lastFlushAt >= flushInterval())) {
         await serial(flush);
-      } else {
+      } else if (!options.bufferUntilMessageEnd) {
         schedule();
       }
       if (retained.length < delta.length) {
