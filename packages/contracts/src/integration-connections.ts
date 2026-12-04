@@ -15,7 +15,6 @@ const PIPEDREAM_LOGO_SERVICES = new Set([
   "google_drive",
   "linear",
   "slack",
-  "discord",
 ]);
 
 export interface AvailableIntegration {
@@ -66,6 +65,8 @@ export const LINEAR_AUTHORIZE_PATH = "/api/integrations/linear/oauth/authorize";
 export const LINEAR_CALLBACK_PATH = "/api/integrations/linear/oauth/callback";
 export const SLACK_CONNECT_AUTHORIZE_PATH = "/api/integrations/slack/oauth/authorize";
 export const SLACK_CONNECT_CALLBACK_PATH = "/api/integrations/slack/oauth/callback";
+export const DISCORD_CONNECT_AUTHORIZE_PATH = "/api/integrations/discord/oauth/authorize";
+export const DISCORD_CONNECT_CALLBACK_PATH = "/api/integrations/discord/oauth/callback";
 export const GITHUB_CONNECT_AUTHORIZE_PATH = "/api/integrations/github/oauth/authorize";
 export const GITHUB_CONNECT_CALLBACK_PATH = "/api/integrations/github/oauth/callback";
 export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets", "google_contacts", "google_slides"] as const;
@@ -77,13 +78,15 @@ export function isGoogleWorkspaceService(service: string): service is GoogleWork
 
 /** Match only the configured Matrix launcher with one canonical opaque state. */
 export function isMatrixOAuthAuthorizePath(path: string): boolean {
-  return path === GOOGLE_WORKSPACE_AUTHORIZE_PATH || path === LINEAR_AUTHORIZE_PATH || path === SLACK_CONNECT_AUTHORIZE_PATH || path === GITHUB_CONNECT_AUTHORIZE_PATH;
+  return path === GOOGLE_WORKSPACE_AUTHORIZE_PATH || path === LINEAR_AUTHORIZE_PATH || path === SLACK_CONNECT_AUTHORIZE_PATH
+    || path === GITHUB_CONNECT_AUTHORIZE_PATH || path === DISCORD_CONNECT_AUTHORIZE_PATH;
 }
 
 export function isMatrixOAuthAuthorizeUrl(value: string, service: string, platformOrigin: string): boolean {
   const authorizePath = service === "linear" ? LINEAR_AUTHORIZE_PATH
     : service === "slack" ? SLACK_CONNECT_AUTHORIZE_PATH
     : service === "github" ? GITHUB_CONNECT_AUTHORIZE_PATH
+    : service === "discord" ? DISCORD_CONNECT_AUTHORIZE_PATH
     : isGoogleWorkspaceService(service) ? GOOGLE_WORKSPACE_AUTHORIZE_PATH : null;
   if (!authorizePath) return false;
   let origin: URL;

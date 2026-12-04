@@ -1,11 +1,12 @@
 import { z } from 'zod/v4';
-import { GITHUB_CONNECT_CALLBACK_PATH, LINEAR_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH, type GoogleWorkspaceService, type NativeMobileTarget } from '@matrix-os/contracts';
+import { DISCORD_CONNECT_CALLBACK_PATH, GITHUB_CONNECT_CALLBACK_PATH, LINEAR_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH, type GoogleWorkspaceService, type NativeMobileTarget } from '@matrix-os/contracts';
 import type { PlatformDB } from './db.js';
 import { withAccountDeletionOwnerLock } from './account-deletion/admission.js';
 import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type PlatformFeatureFlag, type ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { appOrigin } from './origins.js';
 
-export const isWorkspaceProviderAccount = (accountId: string) => accountId.startsWith('matrix_google_workspace_') || accountId.startsWith('matrix_linear_') || accountId.startsWith('matrix_slack_') || accountId.startsWith('matrix_github_');
+export const isWorkspaceProviderAccount = (accountId: string) => accountId.startsWith('matrix_google_workspace_') || accountId.startsWith('matrix_linear_') || accountId.startsWith('matrix_slack_') || accountId.startsWith('matrix_github_')
+  || accountId.startsWith('matrix_discord_');
 
 const clientId = z.string().max(512).regex(/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/).optional();
 const clientSecret = z.string().min(1).max(4096).regex(/^[^\s\x00-\x1f\x7f]+$/).optional();
@@ -106,12 +107,34 @@ export function loadGitHubConnectConfig(env: NodeJS.ProcessEnv) {
   return value.data;
 }
 
-type WorkspaceService = GoogleWorkspaceService | 'linear' | 'slack' | 'github';
+const discordSecret = z.string().max(512).regex(/^[A-Za-z0-9._-]+$/);
+const discordConfig = linearConfig.extend({ clientId: z.string().regex(/^[1-9]\d{0,19}$/),
+  clientSecret: discordSecret, botToken: discordSecret });
+export function loadDiscordConnectConfig(env: NodeJS.ProcessEnv) {
+  const { DISCORD_CONNECT_OAUTH_CLIENT_ID, DISCORD_CONNECT_OAUTH_CLIENT_SECRET, DISCORD_CONNECT_BOT_TOKEN,
+    DISCORD_CONNECT_OAUTH_CALLBACK_URL, DISCORD_CONNECT_CREDENTIAL_ENCRYPTION_KEY } = env;
+  if (![DISCORD_CONNECT_OAUTH_CLIENT_ID, DISCORD_CONNECT_OAUTH_CLIENT_SECRET, DISCORD_CONNECT_BOT_TOKEN].some(Boolean)) return undefined;
+  const value = discordConfig.safeParse({ clientId: DISCORD_CONNECT_OAUTH_CLIENT_ID, clientSecret: DISCORD_CONNECT_OAUTH_CLIENT_SECRET,
+    botToken: DISCORD_CONNECT_BOT_TOKEN, redirectUri: DISCORD_CONNECT_OAUTH_CALLBACK_URL,
+    encryptionKey: DISCORD_CONNECT_CREDENTIAL_ENCRYPTION_KEY });
+  if (!value.success || value.data.redirectUri !== `${appOrigin(env)}${DISCORD_CONNECT_CALLBACK_PATH}`
+    || value.data.clientSecret === value.data.botToken
+    || [env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY, env.GMAIL_CREDENTIAL_ENCRYPTION_KEY, env.LINEAR_CREDENTIAL_ENCRYPTION_KEY,
+      env.SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.GITHUB_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.MCP_CREDENTIAL_ENCRYPTION_KEY, env.SLACK_TOKEN_ENCRYPTION_KEY,
+      env.PIPEDREAM_CLIENT_SECRET, env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET, DISCORD_CONNECT_OAUTH_CLIENT_SECRET, DISCORD_CONNECT_BOT_TOKEN]
+      .some(secret => secret && secret === DISCORD_CONNECT_CREDENTIAL_ENCRYPTION_KEY)) {
+    throw new Error('Discord integration configuration unavailable');
+  }
+  return value.data;
+}
+
+type WorkspaceService = GoogleWorkspaceService | 'linear' | 'slack' | 'github' | 'discord';
 type WorkspaceProviderConfigs = {
   googleDrive?: ReturnType<typeof loadGoogleWorkspaceConfig>;
   linear?: ReturnType<typeof loadLinearConfig>;
   slack?: ReturnType<typeof loadSlackConnectConfig>;
   github?: ReturnType<typeof loadGitHubConnectConfig>;
+  discord?: ReturnType<typeof loadDiscordConnectConfig>;
 };
 export interface PlatformGoogleWorkspace {
   execute(owner: string, connection: { id: string; user_id: string; service: string; pipedream_account_id: string }, input: {
@@ -171,6 +194,10 @@ export async function createPlatformGoogleWorkspace(options: {
     github: config.github ? {
       consent: PLATFORM_FEATURE_FLAGS.gitHubConnectOAuth,
       retirePipedream: PLATFORM_FEATURE_FLAGS.gitHubConnectPipedreamRetired,
+    } : undefined,
+    discord: config.discord ? {
+      consent: PLATFORM_FEATURE_FLAGS.discordConnectOAuth,
+      retirePipedream: PLATFORM_FEATURE_FLAGS.discordConnectPipedreamRetired,
     } : undefined,
   };
   const flagForOwner = async (id: string, flag: PlatformFeatureFlag | undefined) => {

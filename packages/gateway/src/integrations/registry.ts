@@ -642,7 +642,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
     category: "communication",
     pipedreamApp: "discord",
     icon: "message-circle",
-    logoUrl: `${LOGO_BASE}/discord/logo/48`,
+    logoUrl: "https://discord.com/assets/favicon.ico",
     // Discord-specific note: most "user OAuth" scopes are read-only. Listing
     // a server's channels and reading channel messages technically need a
     // Bot token with the appropriate gateway intent enabled at the Discord
@@ -656,7 +656,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
       // to have SEND_MESSAGES permission on the channel. Snowflake is
       // strictly validated before interpolation.
       send_message: {
-        description: "Send a message to a channel",
+        description: "Send a message to a channel as the connected service bot",
         risk: "write",
         params: {
           channelId: { type: "string", required: true },
@@ -673,7 +673,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
       // authenticated user is a member of. Works with the standard `guilds`
       // OAuth scope.
       list_servers: {
-        description: "List servers the bot is in",
+        description: "List servers the connected Discord user is in",
         risk: "read",
         paramsSchema: listValidation.servers,
         params: {
