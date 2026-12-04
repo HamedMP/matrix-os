@@ -174,6 +174,17 @@ describe("handleTriage", () => {
     expect(await spend()).toBe(0);
   });
 
+  it("a muted user's stall still posts a Slack case but never sends", async () => {
+    deps.lookupUser = () => snapshot({ muted: true });
+    await handleTriage(item(), deps);
+    expect(diagnose).toHaveBeenCalledTimes(1);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(slackPost).toHaveBeenCalledTimes(1);
+    const row = await caseRow();
+    expect(row.message_status).toBe("muted");
+    expect(row.user_message).toBeNull();
+  });
+
   it("does nothing for an existing case, even after a restart (R18)", async () => {
     const first = item();
     await handleTriage(first, deps);
