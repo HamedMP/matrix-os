@@ -209,8 +209,11 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
       const terminal = isTerminalNotification(kind);
       const pending = await pendingNotification(event, preferences.content.showPreview);
       if (!pending) { await repository.finish(event, "resolved", now()); return; }
-      if (kind === "guardian_tip" && "muted" in pending && (pending.read || pending.muted)) {
-        await repository.finish(event, pending.read ? "resolved" : "suppressed", now()); return;
+      if (kind === "guardian_tip" && "muted" in pending) {
+        if (pending.read || pending.muted) { await repository.finish(event, pending.read ? "resolved" : "suppressed", now()); return; }
+        // Same phone delivery-time preference as replies: "always" sends now, otherwise wait the reply delay.
+        const due = runDeliveryTime(pending.createdAt, preferences);
+        if (due > now()) { await repository.defer(event, due); return; }
       }
       if (terminal) {
         if ("read" in pending && pending.read) { await repository.finish(event, "resolved", now()); return; }
