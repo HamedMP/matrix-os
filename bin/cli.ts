@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -484,6 +485,7 @@ export function buildWorkspaceRequest(args: ParsedArgs): WorkspaceRequest {
           body: {
             title,
             ...(args.priority ? { priority: args.priority } : {}),
+            clientRequestId: `req_${randomUUID()}`, // idempotency key the board route requires
           },
         };
       }
@@ -495,9 +497,9 @@ export function buildWorkspaceRequest(args: ParsedArgs): WorkspaceRequest {
         if (!args.project) throw new Error("--project required");
         const taskId = encodePathSegment(requirePositional(args, 0, "task ID"));
         return {
-          method: "PATCH",
-          path: `/api/projects/${encodePathSegment(args.project)}/tasks/${taskId}`,
-          body: { status: "archived" },
+          method: "POST",
+          path: `/api/projects/${encodePathSegment(args.project)}/tasks/${taskId}/archive`,
+          body: {},
         };
       }
       case "rm":
