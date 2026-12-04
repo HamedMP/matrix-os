@@ -17,6 +17,7 @@ import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipa
 import type { OwnerScope } from "../state-ops.js";
 import { ProjectFenceError, type LegacyProjectOperationAdmission } from "../collaboration/project-fence.js";
 import { ProjectTaskError, projectTaskErrorBody } from "./errors.js";
+import { LegacyLinkBodySchema, isLegacyLinkBody, isLegacyListQuery, toLegacyTask } from "./legacy-client.js";
 import { ownerActor } from "./members.js";
 import type { ProjectTaskService, TaskCaller } from "./service.js";
 import type { ProjectTaskWork } from "./work.js";
@@ -61,7 +62,7 @@ async function readBody<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
   return parsed.data;
 }
 
-function param<T>(schema: z.ZodType<T>, value: string | undefined): T {
+function param<T>(schema: z.ZodType<T>, value: unknown): T {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new InvalidInput();
   return parsed.data;
@@ -149,7 +150,9 @@ export function createProjectTaskRoutes(options: ProjectTaskRouteOptions): Hono 
   app.get(base, async (c) => {
     try {
       const slug = param(SlugSchema, c.req.param("slug"));
-      return c.json(await service().listTasks(caller(c), slug, query(c, ListTasksQuerySchema)));
+      const result = await service().listTasks(caller(c), slug, query(c, ListTasksQuerySchema));
+      if (isLegacyListQuery(c.req.query())) return c.json({ ...result, tasks: result.tasks.map((task) => toLegacyTask(task, slug)) });
+      return c.json(result);
     } catch (error: unknown) { return respond(c, error); }
   });
 
@@ -175,7 +178,13 @@ export function createProjectTaskRoutes(options: ProjectTaskRouteOptions): Hono 
       const slug = param(SlugSchema, c.req.param("slug"));
       const taskId = param(TaskIdSchema, c.req.param("taskId"));
       const who = caller(c);
-      const body = await readBody(c, UpdateTaskBodySchema);
+      const raw = await readBody(c, z.unknown());
+      if (isLegacyLinkBody(raw)) {
+        const link = param(LegacyLinkBodySchema, raw);
+        const task = await write(who, slug, () => service().linkLegacySession(who, slug, taskId, link.linkedSessionId, link.status === "running"));
+        return c.json({ task: toLegacyTask(task, slug) });
+      }
+      const body = param(UpdateTaskBodySchema, raw);
       return c.json({ task: await write(who, slug, () => service().updateTask(who, slug, taskId, body)) });
     } catch (error: unknown) { return respond(c, error); }
   });

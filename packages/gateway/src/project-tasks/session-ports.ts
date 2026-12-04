@@ -9,6 +9,7 @@ import type { TaskAgentStatus, TaskPullRequest } from "@matrix-os/contracts/proj
 import type { ProjectConfig } from "../project-manager.js";
 import type { RequestPrincipal } from "../request-principal.js";
 import type { OwnerScope } from "../state-ops.js";
+import type { ProjectTaskTrx } from "./database.js";
 
 export interface TaskWorktree {
   id: string;
@@ -39,11 +40,35 @@ export interface GitSummary {
 export interface GitPort {
   /** Working-tree state and divergence from `defaultBranch`, with command timeouts. */
   summary(input: { cwd: string; defaultBranch: string }): Promise<GitSummary>;
-  /** The remote's default branch (`origin/HEAD`) seen from `cwd`; null when the repository does not record one. */
+  /** The default branch seen from `cwd`: the remote's (`origin/HEAD`), else one that exists locally; null when there is none. */
   defaultBranch(cwd: string): Promise<string | null>;
 }
 
+/** Chat writes made inside a board transaction; the chat hook sees each one in the same transaction. */
+export interface TaskChatTransaction {
+  /** The owner database transaction both stores share. */
+  board: ProjectTaskTrx;
+  /** Lock the chat row; paired writes take it before touching the task. */
+  lock(ownerScope: OwnerScope, chatId: string): Promise<void>;
+  rename(ownerScope: OwnerScope, chatId: string, title: string): Promise<void>;
+  /**
+   * Archive or restore the chat. A restore with `projectId` also brings a chat that left
+   * its project back into it, so the chat hook does not archive the restored task again.
+   */
+  setArchived(ownerScope: OwnerScope, chatId: string, archived: boolean, projectId?: string): Promise<void>;
+  /** Take the chat out of its project; it stays, with its messages, as an ordinary chat. */
+  detach(ownerScope: OwnerScope, chatId: string): Promise<void>;
+}
+
 export interface ChatPort {
+  /**
+   * Create a project chat with its task seed. The chat repository inserts the
+   * task in the same transaction (see task-chats.ts); retries with the same
+   * `clientRequestId` return the same chat.
+   */
+  create(ownerScope: OwnerScope, input: { clientRequestId: string; title: string; projectId: string; ticket: unknown }): Promise<{ id: string; revision: number }>;
+  /** Run board writes and chat writes in one transaction; chat events go out after it commits. */
+  transaction<T>(run: (tx: TaskChatTransaction) => Promise<T>): Promise<T>;
   /** Make a worktree the chat's default root, so turns without one (the composer) run in it. */
   bindWorktree(ownerScope: OwnerScope, chatId: string, input: { projectId: string; worktreeId: string }): Promise<void>;
   /** Remove the chat's default worktree, so turns without a root run in the project folder. */

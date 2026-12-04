@@ -7,6 +7,7 @@ import { ChatConflictError, ChatNotFoundError } from "./errors.js";
 import { jsonb, toChatRecord, type ChatOwner, type ChatRecord, type ChatOutboxEventType } from "./records.js";
 import type { CreateChatInput } from "./repository.js";
 import { writeChatExecutionDefault } from "./execution-defaults.js";
+import { projectChatSnapshot, type ProjectChatHook } from "./project-chat-hook.js";
 type Executor = Kysely<ChatDatabase> | Transaction<ChatDatabase>;
 export interface ServerChatInsertReceipt { readonly serverChatInsert: unique symbol }
 export type ServerCreatedEmptyChatHook = (tx: Executor, owner: ChatOwner, chatId: string, receipt: ServerChatInsertReceipt) => Promise<void>;
@@ -32,6 +33,8 @@ async function onInserted(hook: ServerCreatedEmptyChatHook | undefined, tx: Exec
 }
 export interface ChatCreationOptions { onServerCreatedEmptyChat?: ServerCreatedEmptyChatHook }
 interface ChatCreationDependencies extends ChatCreationOptions {
+  /** The project board's hook (spec 2699): a project chat and its task commit together. */
+  projectChatHook?: ProjectChatHook | null;
   transact<T>(fn: (trx: Executor) => Promise<T>): Promise<T>;
   hydrateRecord(tx: Executor, owner: ChatOwner, chatId: string): Promise<ChatRecord | null>;
   toPrincipalRecord(tx: Executor, owner: ChatOwner, row: Selectable<ChatsTable>): Promise<ChatRecord>;
@@ -135,6 +138,14 @@ export async function createChat(deps: ChatCreationDependencies, ownerInput: Cha
     }).execute();
     await onInserted(deps.onServerCreatedEmptyChat, trx, owner, inserted.id);
     await bindDefault(trx, inserted.id);
+    if (inserted.project_id !== null && deps.projectChatHook) {
+      // The board hook may copy a linked task's title or archive onto the new chat. It runs before
+      // the chat.created event and the answer are built, so both carry the committed row.
+      await deps.projectChatHook.created(trx, owner, projectChatSnapshot(inserted), input.ticket);
+      const current = await trx.selectFrom("chats").selectAll().where("id", "=", inserted.id).executeTakeFirstOrThrow();
+      await deps.appendOutbox(trx, owner, inserted.id, 0, "chat.created");
+      return deps.toPrincipalRecord(trx, owner, current);
+    }
     await deps.appendOutbox(trx, owner, inserted.id, 0, "chat.created");
     return deps.toPrincipalRecord(trx, owner, inserted);
   });
