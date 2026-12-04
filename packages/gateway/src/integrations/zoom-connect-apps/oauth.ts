@@ -3,6 +3,7 @@ import { z } from "zod/v4";
 import { withinIntegrationDeadline } from "../bounded-proxy-transport.js";
 import { GoogleWorkspaceOAuthError, type WorkspaceCredentials } from "../google-workspace/oauth.js";
 import { discardGoogleWorkspaceBody, readGoogleWorkspaceJson } from "../google-workspace/provider-response.js";
+import { persistRevocationRotation } from "../google-workspace/revocation-rotation.js";
 
 const oauthOrigin = "https://zoom.us";
 export const ZOOM_API_ORIGIN = "https://api.zoom.us";
@@ -72,32 +73,21 @@ export function createZoomConnectOAuth(options: {
     if (!("refreshToken" in previous) || previous.clientId !== clientId || !previous.subject || !zoomSubject.safeParse(previous.subject).success) {
       throw new GoogleWorkspaceOAuthError("consent_required");
     }
-    const signal = deadline(caller);
-    try {
-      const token = await exchangeToken({ grant_type: "refresh_token", refresh_token: previous.refreshToken }, signal, previous.scopes);
-      const account = await identify(token.accessToken, signal);
-      if (account.subject !== previous.subject) throw new GoogleWorkspaceOAuthError("invalid_grant");
-      return { ...token, subject: previous.subject };
-    } catch (error: unknown) {
-      // A failed refresh may have rotated the pair upstream. Require reauthorization.
-      console.warn("[zoom-connect] Rotated authorization could not be verified", error instanceof Error ? error.name : "UnknownError");
-      throw new GoogleWorkspaceOAuthError("invalid_grant");
-    }
+    const token = await exchangeToken(
+      { grant_type: "refresh_token", refresh_token: previous.refreshToken }, deadline(caller), previous.scopes,
+    );
+    return { ...token, subject: previous.subject };
   }
   async function revokeAccess(accessToken: string, signal: AbortSignal) {
     const response = await post("/oauth/revoke", { token: accessToken }, signal);
     discardGoogleWorkspaceBody(response.body);
     if (!response.ok && response.status !== 401) throw new GoogleWorkspaceOAuthError();
+    return response.ok;
   }
   async function rotateForCleanup(previous: WorkspaceCredentials, signal: AbortSignal) {
     try {
-      // Cleanup must establish provider rejection of the refresh grant. An
-      // unverifiable identity after a successful exchange is a failure, not proof.
-      if (!("refreshToken" in previous) || !previous.subject) throw new GoogleWorkspaceOAuthError();
-      const token = await exchangeToken({ grant_type: "refresh_token", refresh_token: previous.refreshToken }, signal, previous.scopes);
-      const account = await identify(token.accessToken, signal);
-      if (account.subject !== previous.subject) throw new GoogleWorkspaceOAuthError();
-      return { ...token, subject: previous.subject };
+      // Cleanup uses a replacement issued for the stored grant and never runs actions with it.
+      return await refresh(previous, signal);
     } catch (error: unknown) {
       if (error instanceof GoogleWorkspaceOAuthError && error.code === "invalid_grant") return null;
       throw error;
@@ -117,6 +107,13 @@ export function createZoomConnectOAuth(options: {
       return { ...account, credentials: { ...token, subject: account.subject } };
     },
     refresh,
+    async validateRefreshed(credential: WorkspaceCredentials, caller?: AbortSignal) {
+      const account = await identify(credential.accessToken, deadline(caller));
+      if (account.subject !== credential.subject) throw new GoogleWorkspaceOAuthError("invalid_grant");
+    },
+    discardRotated: async (credential: WorkspaceCredentials) => {
+      await revokeAccess(credential.accessToken, deadline());
+    },
     async revoke(previous: WorkspaceCredentials, caller?: AbortSignal,
       persistRotation?: (credential: WorkspaceCredentials) => Promise<void>) {
       if (!("refreshToken" in previous) || previous.clientId !== clientId || !zoomSubject.safeParse(previous.subject).success
@@ -124,14 +121,18 @@ export function createZoomConnectOAuth(options: {
         throw new GoogleWorkspaceOAuthError();
       }
       const signal = deadline(caller);
-      if (previous.expiresAt > now()) await revokeAccess(previous.accessToken, signal);
+      const persist = (credential: WorkspaceCredentials) => persistRevocationRotation(
+        credential, persistRotation, () => revokeAccess(credential.accessToken, deadline()),
+      );
+      const previousRevoked = previous.expiresAt > now() && await revokeAccess(previous.accessToken, signal);
       const rotated = await rotateForCleanup(previous, signal);
-      if (!rotated) return;
-      await persistRotation(rotated);
-      await revokeAccess(rotated.accessToken, signal);
+      if (!rotated && previousRevoked) return;
+      if (!rotated) throw new GoogleWorkspaceOAuthError();
+      await persist(rotated);
+      const rotatedRevoked = await revokeAccess(rotated.accessToken, signal);
       const stillRefreshable = await rotateForCleanup(rotated, signal);
-      if (!stillRefreshable) return;
-      await persistRotation(stillRefreshable);
+      if (!stillRefreshable && rotatedRevoked) return;
+      if (stillRefreshable) await persist(stillRefreshable);
       throw new GoogleWorkspaceOAuthError();
     },
   };
