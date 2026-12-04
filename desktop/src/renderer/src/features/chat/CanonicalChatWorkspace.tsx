@@ -66,6 +66,7 @@ import { resolveChatInspectorTargetForRun, resolveWorkFilesScope } from "../work
 import type { ApiClient } from "../../lib/api";
 import { useBoard } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
+import { createDesktopGuardianTipsClient } from "../../lib/guardian-tips-client";
 import { createDesktopCollaborationApi } from "../../lib/collaboration";
 import { useCodingAgentWorkspace } from "../../stores/coding-agent-workspace";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
@@ -574,6 +575,7 @@ function CanonicalChatWorkspaceContent({
     if (/^\/api\/chats\/[^/]+\/imports\/assets\//.test(src)) return importedAssets.loadImportedImage(src);
     return api.getBlob(src, { maxBytes: 8 * 1024 * 1024 });
   }, [api, importedAssets.loadImportedImage]);
+  const guardianTips = useMemo(() => (api ? createDesktopGuardianTipsClient(api) : undefined), [api]);
   const copyText = useCallback(async (text: string) => {
     if (!navigator.clipboard?.writeText) throw new Error("ClipboardUnavailable");
     await navigator.clipboard.writeText(text);
@@ -1345,7 +1347,7 @@ function CanonicalChatWorkspaceContent({
                   loaded={credentialDisclosure.loaded} availabilityFailed={credentialDisclosure.availabilityFailed}
                   onReveal={credentialDisclosure.reveal} onHide={credentialDisclosure.hide} />;
               },
-              copyText,
+              copyText, guardianTips,
               openImportedAsset: importedAssets.openImportedAsset,
               openAttachment: (rawPath) => {
                 const path = normalizeDesktopEditorPath(rawPath);

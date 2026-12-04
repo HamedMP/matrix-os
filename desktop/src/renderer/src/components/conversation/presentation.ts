@@ -134,6 +134,8 @@ export interface ConversationTurnPresentation {
   skipWorkReceipt?: true;
   /** Persisted request identity; paired with a durable occurrence for display only. */
   routineRequestId?: string;
+  /** A server-appended message (a Guardian tip) with no turn or run: no work receipt. */
+  standalone?: boolean;
   /** A real persisted source message, grouped for layout only; never a canonical Turn/Run. */
   routineReceipt?: {receipt:import("@matrix-os/contracts").RoutineChatReceiptPart;text:string};
   /** All attempts belong to this persisted turn; Bot tasks bind by run ID. */
@@ -160,6 +162,8 @@ export interface ConversationPresentationCallbacks {
   openPermissionMode?: () => void;
   renderCredentialMarker?: (message: ConversationMessagePresentation, offset: number, marker: string, number: number) => ReactNode;
   copyText: (text: string) => Promise<void>;
+  /** Mutes Guardian setup tips from "Stop these tips" under a tip. */
+  guardianTips?: import("@matrix-os/ui/guardian-tips").GuardianTipsClient;
   loadImage?: (src: string) => Promise<Blob>;
   loadFileImage?: (path: string, executionRoot?: CanonicalChatExecutionRootRef) => Promise<Blob>;
   fileImageKey?: (path: string, executionRoot?: CanonicalChatExecutionRootRef) => string;
