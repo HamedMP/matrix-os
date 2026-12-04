@@ -44,6 +44,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   hubspotConnectPipedreamRetired: 'hubspot-connect-pipedream-retired',
   stripeConnectOAuth: 'stripe-connect-matrix-oauth',
   stripeConnectPipedreamRetired: 'stripe-connect-pipedream-retired',
+  xeroConnectOAuth: 'xero-connect-matrix-oauth',
+  xeroConnectPipedreamRetired: 'xero-connect-pipedream-retired',
   airtableOAuth: 'airtable-matrix-oauth',
   airtablePipedreamRetired: 'airtable-pipedream-retired',
   asanaConnectOAuth: 'asana-connect-matrix-oauth',
