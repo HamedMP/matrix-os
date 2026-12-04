@@ -326,7 +326,8 @@ Usage: curl -fsSL https://matrix-os.com/install-server.sh | sudo bash -s -- [opt
   --join <url>             Pair with an existing Matrix computer (from Settings > System > Add a machine)
   --join-code <code>       One-time join code shown next to --join
   --connect                After installing, connect this computer to your Matrix
-                           account (free, managed from app.matrix-os.com)
+                           account (free, managed from app.matrix-os.com). On an
+                           existing install it keeps the access mode and data
   --platform-url <url>     Matrix platform to connect to (default https://app.matrix-os.com)
   -h, --help               Show this help
 
