@@ -1,4 +1,4 @@
-import { ChatFollowUpSuggestionPartSchema } from "./chat-follow-up.js";
+import { ChatFollowUpSuggestionPartSchema } from "#chat-follow-up";
 import { RoutineChatReceiptPartSchema } from "#routine-chat-receipt";
 import { BrowserApprovalLifecycleSchema, BrowserGrantViewSchema } from "#browser-chat-approval";
 import { CanonicalChatCommandPreviewSchema } from "#command-preview";

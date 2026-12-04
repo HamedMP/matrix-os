@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
-import type { CanonicalChatMessage, CanonicalChatMessagePart } from "./canonical-chat.js";
-import type { CanonicalChatDetailResponse } from "./canonical-chat-api.js";
+import type { CanonicalChatMessage, CanonicalChatMessagePart } from "#canonical-chat";
+import type { CanonicalChatDetailResponse } from "#canonical-chat-api";
 
 export const CHAT_FOLLOW_UP_MAX_LENGTH = 360;
 export const CHAT_FOLLOW_UP_TRAILER_PREFIX = "\n<!-- matrix-chat-follow-up:";
