@@ -40,6 +40,7 @@ import { AppState, Linking, RefreshControl, StyleSheet as NativeStyleSheet } fro
 import IntegrationsScreen from "../app/(drawer)/(tabs)/(apps)/integrations";
 import InstalledIntegrationsScreen from "../app/integrations-installed/index";
 import { ToastHost } from "../components/ui/Toast";
+import { createIntegrationConnectUrl } from "../lib/requests/integrations";
 
 describe("drawer integrations screen", () => {
   beforeEach(() => {
@@ -172,6 +173,31 @@ describe("drawer integrations screen", () => {
     });
     view.unmount();
     openUrl.mockRestore();
+  });
+
+  it("explains the required Figma disconnect without opening a consent URL", async () => {
+    mockUseComputerIntegrations.mockReturnValue({
+      ...mockUseComputerIntegrations(),
+      available: [{ id: "figma", name: "Figma", category: "developer", icon: "figma" }],
+    });
+    mockStartConnection.mockImplementation((serviceId: string) =>
+      createIntegrationConnectUrl("clerk-token", "https://app.matrix-os.com/vm/test", serviceId),
+    );
+    const request = jest.spyOn(global, "fetch").mockResolvedValue({
+      ok: false, status: 409, json: async () => ({ code: "figma_disconnect_required", error: "raw provider error" }),
+    } as Response);
+    const open = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
+    try {
+      render(<IntegrationsScreen />);
+      fireEvent.press(screen.getByLabelText("Connect Figma integration"));
+      expect(await screen.findByText("Disconnect the existing Figma account, then connect it again.")).toBeTruthy();
+      expect(screen.queryByText("raw provider error")).toBeNull();
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      request.mockRestore();
+      open.mockRestore();
+      mockStartConnection.mockReset();
+    }
   });
 
   it.each(["matrix", "pipedream"])("lets a pilot user explicitly connect Gmail with %s", async method => {

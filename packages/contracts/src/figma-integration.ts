@@ -1,6 +1,21 @@
 import { z } from "zod/v4";
 
 export const FIGMA_SERVICE_ID = "figma";
+export const FIGMA_DISCONNECT_REQUIRED = "figma_disconnect_required";
+export const FIGMA_DISCONNECT_MESSAGE = "Disconnect the existing Figma account, then connect it again.";
+
+export class FigmaConnectionError extends Error {
+  constructor(
+    readonly code: "invalid" | "conflict" | "unavailable" | "provider" | "expired" | "rejected" | "account_mismatch"
+      | typeof FIGMA_DISCONNECT_REQUIRED | "forbidden" | "rate_limited",
+    readonly status?: 403 | 429,
+    readonly headers?: Readonly<Record<string, string>>,
+  ) {
+    super("Figma connection unavailable");
+    this.name = "FigmaConnectionError";
+  }
+}
+
 export const FIGMA_REST_PRESET = { id: "figma_rest", name: "Figma", url: "https://api.figma.com/v1" } as const;
 export const FIGMA_SCOPES = ["file_content:read", "file_comments:read", "file_comments:write"] as const;
 

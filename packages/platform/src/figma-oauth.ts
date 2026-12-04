@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod/v4";
-import { FIGMA_ACTIONS, FIGMA_REST_PRESET, FIGMA_SCOPES } from "@matrix-os/contracts/figma-integration";
+import { FIGMA_ACTIONS, FIGMA_DISCONNECT_REQUIRED, FIGMA_REST_PRESET, FIGMA_SCOPES } from "@matrix-os/contracts/figma-integration";
 import type { BokioCredentialCrypto, BokioCredentialRow, BokioCredentialStore } from "./bokio-oauth.js";
 import { FigmaConnectionError, requestFigma } from "./figma-rest.js";
 
@@ -79,7 +79,7 @@ export function createFigmaOAuthManager(options: {
   }
   function requireReconnectIdentity(row: FigmaRow, credential: Credential) {
     if (!credential.providerUserId && (credential.grant || row.discovered_at)) {
-      throw new FigmaConnectionError("account_mismatch");
+      throw new FigmaConnectionError(FIGMA_DISCONNECT_REQUIRED);
     }
   }
   function encrypt(row: FigmaRow, credential: Credential) {

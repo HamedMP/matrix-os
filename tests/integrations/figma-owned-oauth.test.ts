@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Hono } from "hono";
 import { hasCompletedIntegrationConnection, parseConnectedIntegrations } from "../../packages/contracts/src/integration-connections.js";
 import { createIntegrationRoutes } from "../../packages/gateway/src/integrations/routes.js";
 import { createCustomMcpApprovalRoutes } from "../../packages/gateway/src/integrations/custom-mcp/approval-routes.js";
 import { CustomMcpBroker } from "../../packages/gateway/src/integrations/custom-mcp/broker.js";
+import { registerCoreMcpRoutes } from "../../packages/gateway/src/integrations/custom-mcp/core-routes.js";
 import { CoreToolService } from "../../packages/gateway/src/integrations/custom-mcp/core-tools.js";
 import * as crypto from "../../packages/gateway/src/integrations/custom-mcp/crypto.js";
 import { createFigmaOAuthManager } from "../../packages/platform/src/figma-oauth.js";
@@ -213,8 +215,10 @@ describe("Matrix-owned Figma", () => {
 
     fetcher.mockResolvedValueOnce(json({ user_id_string: "999999999999999998", access_token: "other-token",
       refresh_token: "other-refresh", expires_in: 3600, token_type: "bearer" }));
-    await expect(oauth.complete(reconnect, "different-account-code")).rejects.toMatchObject({ code: "account_mismatch" });
-    await expect(oauth.start(userId)).rejects.toMatchObject({ code: "account_mismatch" });
+    const refusedReconnect = await connect();
+    expect(refusedReconnect.status).toBe(409);
+    expect(await refusedReconnect.json()).toMatchObject({ code: "figma_disconnect_required" });
+    await expect(oauth.complete(reconnect, "different-account-code")).rejects.toMatchObject({ code: "figma_disconnect_required" });
     expect(fetcher).toHaveBeenCalledTimes(1);
 
     fetcher.mockReset().mockResolvedValueOnce(json({ name: "File from the original account" }));
@@ -229,14 +233,26 @@ describe("Matrix-owned Figma", () => {
     expect((await oauth.complete(replacement, "new-connection-code")).serverId).not.toBe(serverId);
   });
 
-  it.each(["/call", "/read-call"])("keeps file permissions and throttling actionable through %s", async (path) => {
-    const { oauth, connect, routes } = fixture();
+  it.each(["/call", "/read-call", "/core/call"])("keeps file permissions and throttling actionable through %s", async (path) => {
+    const { oauth, broker, connect, routes } = fixture();
     const consent = new URL((await (await connect()).json()).url);
     fetcher.mockResolvedValueOnce(json({ user_id_string: figmaUserId, access_token: "access-token",
       refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
     const { serverId } = await oauth.complete(consent.searchParams.get("state")!, "test-code");
-    const read = () => routes.request(path, { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ service: "figma", action: "get_file", label: "Figma", connectionId: serverId, params: { fileKey: "design_1" } }) });
+    const file = { fileKey: "design_1" };
+    let requestRoutes = routes;
+    let requestBody = JSON.stringify({ service: "figma", action: "get_file", label: "Figma", connectionId: serverId, params: file });
+    if (path === "/core/call") {
+      const projection = { upsert: vi.fn(), remove: vi.fn(), read: vi.fn().mockResolvedValue(null) };
+      const raw = new CustomMcpBroker({ db, encryptionKey: Buffer.alloc(32, 42), projection,
+        figmaRest: { configured: oauth.configured, call: broker.callApproved } });
+      const core = new CoreToolService({ broker: raw, approvals: db });
+      requestRoutes = new Hono();
+      registerCoreMcpRoutes(requestRoutes, { core, requireUser: async () => userId, allowToolCalls: true });
+      const service = (await core.serviceSlugs(userId)).get(serverId)!;
+      requestBody = JSON.stringify({ service, tool: "get_file", approvalGranted: false, arguments: file });
+    }
+    const read = () => requestRoutes.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: requestBody });
 
     fetcher.mockResolvedValueOnce(Response.json({ privateProviderBody: "internal provider diagnostics" }, { status: 403 }));
     const permission = await read();

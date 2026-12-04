@@ -1,16 +1,7 @@
 import { discardProviderBody, readProviderJson, withinProviderDeadline } from "./bounded-provider-json.js";
-import { FIGMA_REST_PRESET } from "@matrix-os/contracts/figma-integration";
+import { FIGMA_REST_PRESET, FigmaConnectionError } from "@matrix-os/contracts/figma-integration";
 
-export class FigmaConnectionError extends Error {
-  constructor(
-    readonly code: "invalid" | "conflict" | "unavailable" | "provider" | "expired" | "rejected" | "account_mismatch" | "forbidden" | "rate_limited",
-    readonly status?: 403 | 429,
-    readonly headers?: Readonly<Record<string, string>>,
-  ) {
-    super("Figma connection unavailable");
-    this.name = "FigmaConnectionError";
-  }
-}
+export { FigmaConnectionError } from "@matrix-os/contracts/figma-integration";
 
 export async function requestFigma(input: {
   url: URL;
