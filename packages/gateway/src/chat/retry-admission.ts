@@ -1,7 +1,7 @@
 import { chatContextRequestHash } from "./agent-context.js";
 import { prepareChatSessionContext } from "./session-history.js";
 import { randomUUID } from "node:crypto";
-import { CanonicalRetryChatTurnRequestSchema, CanonicalChatRunSchema, CanonicalChatRunAdmissionResponseSchema,
+import { chatMessageContentParts, CanonicalRetryChatTurnRequestSchema, CanonicalChatRunSchema, CanonicalChatRunAdmissionResponseSchema,
   type CanonicalRetryChatTurnRequest, type CanonicalChatRunAdmissionResponse, type CanonicalChatRun } from "@matrix-os/contracts";
 import type { RequestPrincipal } from "../request-principal.js";
 import type { ChatOwner } from "./records.js";
@@ -107,7 +107,7 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
         repository: deps.repository, owner, chatId, throughSeq: context.turn.baseMessageSeq,
         modelHistory: deps.modelHistory, adapter,
         requestHash: context.latestRun.context?.requestHash ?? chatContextRequestHash({
-          parts: context.message.parts, selection: context.latestRun.selection,
+          parts: chatMessageContentParts(context.message.parts), selection: context.latestRun.selection,
           interactionMode: context.latestRun.interactionMode, permissionMode: context.latestRun.permissionMode,
           executionRoot: context.latestRun.executionRoot,
         }),

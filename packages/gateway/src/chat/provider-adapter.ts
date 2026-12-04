@@ -12,6 +12,8 @@ import {
   CanonicalChatSafeErrorSchema,
   CanonicalOwnerScopeSchema,
   CanonicalChatRunIdSchema,
+  CreateAgentThreadRequestSchema,
+  CreateAgentTurnRequestSchema,
   type CanonicalChatMessagePart,
   type CanonicalChatApprovalDecision,
   type CanonicalChatModelSelection,
@@ -233,6 +235,17 @@ export interface CanonicalChatProviderAdapter<State = unknown> {
   }): Promise<void>;
 }
 
+const CanonicalProviderRunPromptSchema = z.string().min(1).max(96 * 1024);
+
+export function fitsCanonicalProviderPrompt(prompt: string, driver: CanonicalProviderDriverKind): boolean {
+  if (driver === "codex" || driver === "pi" || driver === "opencode") {
+    // A resumed coding thread can fall back to opening a new one.
+    return CreateAgentThreadRequestSchema.shape.prompt.safeParse(prompt).success
+      && CreateAgentTurnRequestSchema.shape.message.safeParse(prompt).success;
+  }
+  return CanonicalProviderRunPromptSchema.safeParse(prompt).success;
+}
+
 export function parseCanonicalProviderRunInput<State>(
   input: CanonicalProviderRunInput<State>,
 ): CanonicalProviderRunInput<State> {
@@ -241,7 +254,7 @@ export function parseCanonicalProviderRunInput<State>(
   CanonicalOwnerScopeSchema.parse(input.owner);
   CanonicalChatModelSelectionSchema.parse(input.selection);
   z.array(CanonicalChatMessagePartSchema).min(1).max(64).parse(input.parts);
-  z.string().min(1).max(96 * 1024).parse(input.prompt);
+  CanonicalProviderRunPromptSchema.parse(input.prompt);
   return input;
 }
 

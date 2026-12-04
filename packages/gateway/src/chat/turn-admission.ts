@@ -1,5 +1,6 @@
 import { ROUTINE_DIRECT_DISPATCH, type RoutineDirectDispatch } from "./routine-direct-admission.js";
 import { routineCreationContext } from "./routine-creation-policy.js";
+import { chatFollowUpPromptOverride, type ChatProviderPromptOverride } from "./chat-follow-up-prompt.js";
 import { prepareChatSessionContext } from "./session-history.js";
 import { chatContextRequestHash, type ChatAgentContext } from "./agent-context.js";
 import { randomUUID } from "node:crypto";
@@ -47,7 +48,7 @@ export interface TurnAdmissionOptions {
   beforeRoutineFullAccessDispatch?: (input: RoutineFullAccessTurnAdmission) => Promise<void | (() => void)>;
   startDispatch(owner: ChatOwner, message: CanonicalChatMessage, run: CanonicalChatRun,
     adapter: CanonicalChatProviderAdapter, root?: ResolvedChatExecutionRoot, resumeState?: unknown,
-    promptOverride?: string, admissionKey?: string): Promise<void>;
+    promptOverride?: ChatProviderPromptOverride, admissionKey?: string): Promise<void>;
 }
 
 export const PROJECT_SETUP_DRAFTING = Symbol("project-setup-drafting");
@@ -61,6 +62,7 @@ export interface CanonicalTurnProvenance {
   routineCreationProof?: string;
   previewTurnProof?: string;
   routineFullAccessProof?: string;
+  followUpSuggestions?: boolean;
 }
 
 /** Process-private admission port. The proof never reaches provider input or persisted records. */
@@ -388,6 +390,8 @@ async function admitTimedTurn(
           });
           throw error;
         }
+        const followUpPrompt = provenance?.followUpSuggestions && !provenance.previewTurnProof && !provenance.routineFullAccessProof
+          ? chatFollowUpPromptOverride(admitted) : undefined;
         const completion = deps.startDispatch(
           owner,
           admitted.message,
@@ -395,7 +399,7 @@ async function admitTimedTurn(
           adapter,
           resolvedRoot,
           resumeState,
-          interview?.prompt,
+          interview?.prompt ?? followUpPrompt,
           admissionKey,
         );
         // Startup may fail before a provider issues the capability. Disposal
