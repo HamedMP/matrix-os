@@ -28,6 +28,7 @@ describe("OAuth marketplace expansion", () => {
       hubspot: "https://www.hubspot.com/hubfs/HubSpot_Logos/HubSpot-Inversed-Favicon.png",
       stripe: "https://stripe.com/favicon.ico",
       xero_accounting_api: "https://www.xero.com/content/dam/xero/pilot-images/admin/icons/favicon/apple-touch-icon.png",
+      quickbooks: "https://quickbooks.intuit.com/cas/dam/IMAGE/A7mjJ5rpg/apple-touch-icon-196x196.png",
       airtable: "https://static.airtable.com/images/favicon/favicon-32x32.png",
       asana: "https://asana.com/favicon.ico",
       box: "https://developer.box.com/mintlify-assets/_mintlify/favicons/box/ZCmC4_xrCUAVE-ZZ/_generated/favicon/apple-touch-icon.png",
