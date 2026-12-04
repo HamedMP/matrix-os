@@ -236,7 +236,7 @@ Rules:
 - Every `role` resolves to a valid role whose `workflow` matches.
 - `command` strings run on employee computers exactly as written by the owner; they are never built from card, ticket or comment text.
 - Every saved change (designer, Control Tower or a direct file edit) becomes the next version with message and author. A run pins the version that started it. **Restore** saves an old version as the newest; history is never rewritten.
-- **Saves are crash-safe.** The version row in Postgres is the source of truth. A save commits the new version row first, then writes the file to a temporary file in the same folder (`flag: 'wx'`, fsync) and renames it over `<id>.yaml`. On startup and on each file change the registry compares the file's SHA-256 with the versions: equal to the newest → nothing to do; missing, or equal to an older version (a crash between commit and rename) → rewrite the file from the newest version; equal to no version → an owner edit, saved as the next version with author `file` when valid. Leftover temporary files are removed on startup (`lstat`, symlinks skipped). Saves of one file are serialized by a Postgres advisory lock per factory or role id.
+- **Saves are crash-safe.** The version row in Postgres is the source of truth. A save commits the new version row with `file_written_at` null, then writes the file to a temporary file in the same folder (`flag: 'wx'`, fsync), renames it over `<id>.yaml`, and sets `file_written_at`. On startup and on each file change the registry first finishes unfinished saves: if the newest version has `file_written_at` null, the file is rewritten from it and the column set (a crash between commit and rename). Otherwise the file's SHA-256 decides: equal to the newest version → nothing to do; missing → rewrite from the newest; any other content, including a copy of an older version (an intentional rollback), → an owner edit, saved as the next version with author `file` when valid. Leftover temporary files are removed on startup (`lstat`, symlinks skipped). Saves of one file are serialized by a Postgres advisory lock per factory or role id.
 - An invalid file is shown with Zod issue paths; the last valid version keeps serving.
 
 ## Factory designer (define and change by chat)
@@ -400,7 +400,7 @@ Restart: each unfinished inbox entry is matched to its tab by label; a live tab 
 
 Owner database on the main computer, covered by owner export. IDs: `emp_`, `run_`, `stg_`, `thr_`, `msg_`, `q_`.
 
-- **factory_definition_versions**: (`factory_id`, `version`) pk, `sha`, `content` (≤ 64 KiB), `message` (≤ 500), `author` (`user:<id>` | `chat:<chatId>` | `file`), `parent_version`, `created_at`.
+- **factory_definition_versions**: (`factory_id`, `version`) pk, `sha`, `content` (≤ 64 KiB), `message` (≤ 500), `author` (`user:<id>` | `chat:<chatId>` | `file`), `parent_version`, `created_at`, `file_written_at` (null while the file write is unfinished).
 - **factory_role_versions**: (`role_id`, `version`) pk, same columns (content ≤ 40 KiB).
 - **factory_employees**: `id`, `name`, `title`, `bio`, `signature_style`, avatar metadata, `runtime_slot` (unique among non-retired), `access_source`, `status`, `status_detail`, `last_seen_at`, `created_at`, `retired_at`, `revision`.
 - **factory_employee_roles**: (`employee_id`, `role_id`) pk, `role_version`.
