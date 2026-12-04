@@ -44,6 +44,7 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/guardian/cases.test.ts',
   'tests/guardian/fleet.test.ts',
   'tests/guardian/store.test.ts',
+  'tests/integrations/outlook-store-postgres.test.ts',
   'tests/platform/ai-funded-metal-free-runtime.test.ts',
   'tests/platform/free-funded-policy.test.ts',
   'tests/platform/free-prepaid-unknown-usage.test.ts',
