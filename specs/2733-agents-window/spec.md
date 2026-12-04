@@ -1,6 +1,6 @@
 # Feature Specification: Agents Window
 
-**Status**: Draft, waiting for owner decisions (see Open Decisions). No product code until approved.
+**Status**: Approved decisions recorded 2026-12-04 (see Owner Decisions). Spec review (Greptile) pending.
 **Created**: 2026-12-04
 **Tracking**: [ENG-711](https://linear.app/matrix-os/issue/ENG-711/move-agents-out-of-chat-into-its-own-window)
 **Builds on**: Yuhan's Agents/Bots native stack [#3615](https://github.com/HamedMP/matrix-os/stack/3615) (ENG-85, ENG-209): layers #3614, #3616, #3617, #3701, #3866
@@ -422,8 +422,8 @@ for the mint, as in spec 651.
 Electron phase 2 is a separate stack after a security review and a spec
 amendment.
 
-This stack starts after Yuhan's #3615 stack merges, or rebases onto it if the
-owner wants them to land together (D6).
+Per D6 the team takes over Yuhan's #3615 stack and ships it first; this
+stack starts from where it lands.
 
 ## Integration Test Checkpoint
 
@@ -464,31 +464,30 @@ Live evidence follows the Live visual evidence gate for every surface touched.
   #3866) and its Figma place setup at "Agents → Details → Apps" and a
   "full-page setup Chat". Slice 2 updates spec 540's UI references and asks
   design for the window frame; the setup flow itself is unchanged.
-- **Stack churn.** Yuhan's stack is still a draft and touches the same files.
-  Rebasing this work onto it repeatedly is expensive; D6 picks the order.
+- **Stack churn.** Yuhan's stack is still open and touches the same files.
+  Per D6 the team takes it over and lands it first, so this stack is not
+  rebased over moving layers.
 - **Discoverability.** Users who know Agents inside Chat lose it there. The Chat
   link row and deep-link routing cover this.
 
-## Open Decisions (owner approval needed)
+## Owner Decisions (2026-12-04, Hamed)
 
-- **D1 Window layout**: rail = agent list with "New agent", "Schedules" and
-  "Manage" entries; right pane = conversation (recommended). Alternative: top
-  tabs Agents / Templates / Schedules / Library.
-- **D2 Agent chats in Chat**: Chat never renders an agent-bound conversation
-  and sends the user to Agents (recommended). Alternative: both windows can
-  render it.
-- **D3 Electron Desktop**: phase 1 tab now, phase 2 separate window later after
-  a security review (recommended). Alternatives: tab only; separate window from
-  the start.
-- **D4 Web Mobile**: include, mirroring Native Mobile (recommended), or exclude
-  and keep Agents inside Chat on Web Mobile.
-- **D5 Naming**: as in the Naming table (recommended): "Agent" for the window,
-  "Coding agents" in Terminal, no "bot" in copy, Settings title unchanged.
-- **D6 Order with Yuhan's stack**: start after #3615 merges (recommended), or
-  build on top of its branches now.
-
-- **D7 Setup Chats**: hide "Agent setup" Chats from Chat's list and resume
-  them from the Agents window (recommended), or leave them in Chat history.
+- **D1 Window layout**: approved. Rail = agent list with "New agent",
+  "Schedules" and "Manage" entries; right pane = the selected agent's
+  conversation.
+- **D2 Agent chats in Chat**: approved. Chat never renders an agent-bound
+  conversation; it shows the FR-011 notice and sends the user to Agents.
+- **D3 Electron Desktop**: approved. Phase 1 is an Agents tab in the main
+  window. Phase 2 (separate window) comes later, after a security review and a
+  spec amendment.
+- **D4 Web Mobile**: approved. Included, mirroring Native Mobile (FR-015).
+- **D5 Naming**: approved as in the Naming table: "Agent" for the window,
+  "Coding agents" in Terminal, no "bot" in user copy, Settings title unchanged.
+- **D6 Order with Yuhan's stack**: the team takes over stack #3615 and ships
+  it, then this spec's stack. Delivery Slices still apply; they start from
+  wherever the taken-over stack lands.
+- **D7 Setup Chats**: approved. Hidden from Chat's list and resumed from the
+  Agents window (FR-016).
 
 ## Not In Scope
 
