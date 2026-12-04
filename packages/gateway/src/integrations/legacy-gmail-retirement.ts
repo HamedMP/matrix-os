@@ -10,6 +10,10 @@ export const LEGACY_GMAIL_RECONNECT = {
   code: 'gmail_legacy_retired',
 };
 
+export function isNativeGmailConnection(account: { service: string; pipedream_account_id: string }): boolean {
+  return account.service === 'gmail' && isNativeGmailAccount(account.pipedream_account_id);
+}
+
 export function isLegacyGmailConnection(account: { service: string; pipedream_account_id?: string }): boolean {
   return account.service === 'gmail' && Boolean(account.pipedream_account_id && !isNativeGmailAccount(account.pipedream_account_id));
 }

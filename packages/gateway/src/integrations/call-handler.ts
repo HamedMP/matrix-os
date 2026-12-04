@@ -9,7 +9,7 @@ import { getAction, getService, getServiceByPipedreamApp } from "./registry.js";
 import type { IntegrationBroadcast, IntegrationRoutesOpts } from "./routes.js";
 import type { PipedreamConnectClient } from "./pipedream.js";
 import { selectIntegrationActionTransport, type IntegrationActionTransports } from "./action-transport.js";
-import { isLegacyGmailConnection, LEGACY_GMAIL_RECONNECT, type LegacyGmailRetirement } from "./legacy-gmail-retirement.js";
+import { isLegacyGmailConnection, isNativeGmailConnection, LEGACY_GMAIL_RECONNECT, type LegacyGmailRetirement } from "./legacy-gmail-retirement.js";
 
 const CallBodySchema = z.object({
   service: z.string().min(1),
@@ -194,7 +194,9 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     if (retiredGmail && isLegacyGmailConnection(connection)) return c.json(LEGACY_GMAIL_RECONNECT, 409);
     const transport = selectIntegrationActionTransport(deps, connection);
     if (!transport) return c.json({ error: "Integration service unavailable" }, 503);
-    const externalId = await getOrCreateExternalId(uid);
+    const externalId = isNativeGmailConnection(connection)
+      ? (await db.getUserById(uid))?.pipedream_external_id ?? uid
+      : await getOrCreateExternalId(uid);
     let lease: Awaited<ReturnType<typeof admitGoogleCollection>>;
 
     try {
