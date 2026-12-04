@@ -173,6 +173,8 @@ describe('platform/guardian internal routes', () => {
       expect(res.status).toBe(200);
       const body = await res.json() as { rules: Array<{ phase: string; maxDurationSeconds: number }> };
       expect(body.rules).toContainEqual({ phase: 'provisioning', maxDurationSeconds: 900, severity: 'warning' });
+      // Disabled until the fleet runs a gateway that reports first chats (R38).
+      expect(body.rules.map(rule => rule.phase)).not.toContain('ready_without_chat');
     });
 
     it('pages incidents and rejects out-of-range cursors with 422', async () => {
