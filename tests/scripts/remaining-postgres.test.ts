@@ -196,6 +196,17 @@ describe("remaining real PostgreSQL qualification", () => {
       .toMatchObject({ qualified: true, verifiedPassedAssertions: 17 });
   });
 
+  it("qualifies the slow integration suites in independent bounded processes", () => {
+    const tools = "tests/gateway/bots/integration-tools.test.ts";
+    const uncertainty = "tests/gateway/bots/integration-uncertainty.test.ts";
+    const database = "process.env.MATRIX_TEST_POSTGRES_URL;";
+    const { root } = fixture({ [remaining]: "", [tools]: database, [uncertainty]: database });
+    const output = join(root, "output");
+    expect(runRemainingPostgres(root, env, executor(root), output, [tools, uncertainty])).toBe(0);
+    const { batches } = JSON.parse(readFileSync(join(output, "inventory.json"), "utf8"));
+    expect(batches.map((batch: { files: string[] }) => batch.files)).toEqual([[tools], [uncertainty]]);
+  });
+
   it("enforces one total deadline and records unexecuted batches as failed", () => {
     const files = Array.from({ length: 5 }, (_, index) => `tests/gateway/budget-${index}.test.ts`);
     const { root } = fixture({ [remaining]: "// no real database needed", ...Object.fromEntries(files.map(file => [file, "process.env.MATRIX_TEST_POSTGRES_URL;"])) });

@@ -12,6 +12,16 @@ export type SlackOAuthCallbackQuery = z.infer<typeof SlackOAuthCallbackQuerySche
 const Actor = z.string().regex(/^user_[A-Za-z0-9_-]{1,123}$/);
 const Organization = z.string().regex(/^org_[A-Za-z0-9_-]{1,124}$/);
 const Timestamp = z.string().regex(/^\d{1,16}\.\d{1,8}$/);
+/** Deep link for validated Slack workspace, channel and message identities. */
+export function slackMessageUrl({ teamId, channelId, ts, threadTs }: {
+  teamId: string; channelId: string; ts: string; threadTs?: string;
+}): string {
+  const channel = `https://app.slack.com/client/${teamId}/${channelId}`;
+  return threadTs && threadTs !== ts
+    ? `${channel}/thread/${channelId}-${threadTs}/${ts}`
+    : `${channel}/${ts}`;
+}
+
 export const SlackBridgeEnvelopeSchema = z.object({
   ownerId: Actor, organizationId: Organization, actorId: Actor, channelScopeId: z.uuid().optional(),
   companyPublicationApproved:z.literal(true).optional(),
@@ -52,6 +62,46 @@ export const SlackChannelMetadataSchema = z.object({
   name: z.string().min(1).max(80).regex(/^[^\s\p{C}#<>&]+$/u),
 }).strict();
 export type SlackChannelMetadata = z.infer<typeof SlackChannelMetadataSchema>;
+
+const WORKSPACE_SOURCE_CHANNEL_LIMIT = 12;
+export const SlackWorkspaceChannelSchema = SlackChannelMetadataSchema.extend({
+  id: z.string().regex(/^[CG][A-Z0-9]{2,63}$/),
+});
+export type SlackWorkspaceChannel = z.infer<typeof SlackWorkspaceChannelSchema>;
+
+export const SlackWorkspaceSourceRequestSchema = z.strictObject({
+  teamId: Provenance.shape.teamId.optional(),
+  channelNames: z.array(SlackWorkspaceChannelSchema.shape.name).max(WORKSPACE_SOURCE_CHANNEL_LIMIT)
+    .refine(names => new Set(names.map(name => name.toLowerCase())).size === names.length).optional(),
+});
+export type SlackWorkspaceSourceRequest = z.infer<typeof SlackWorkspaceSourceRequestSchema>;
+
+export const SlackWorkspaceIdentitySchema = z.strictObject({
+  ownerId: Actor, runtimeId: PrivateThread.shape.runtimeId,
+  appId: Provenance.shape.appId, teamId: Provenance.shape.teamId, organizationId: Organization,
+  installationGeneration: z.number().int().positive(), linkCreatedAt: z.iso.datetime(),
+  slackUserId: Provenance.shape.userId,
+});
+export type SlackWorkspaceIdentity = z.infer<typeof SlackWorkspaceIdentitySchema>;
+
+export const SlackWorkspaceSubscriptionRequestSchema = z.strictObject({ source: SlackWorkspaceIdentitySchema, sourceId: Digest });
+export type SlackWorkspaceSubscriptionRequest = z.infer<typeof SlackWorkspaceSubscriptionRequestSchema>;
+export const SlackWorkspaceChannelAccessRequestSchema = SlackWorkspaceSubscriptionRequestSchema.extend({
+  channelId: SlackWorkspaceChannelSchema.shape.id,
+});
+export type SlackWorkspaceChannelAccessRequest = z.infer<typeof SlackWorkspaceChannelAccessRequestSchema>;
+
+export const SlackWorkspaceSourceResponseSchema = z.discriminatedUnion("available", [
+  z.strictObject({ available: z.literal(false) }),
+  z.strictObject({
+    available: z.literal(true),
+    source: SlackWorkspaceIdentitySchema.extend({
+      channels: z.array(SlackWorkspaceChannelSchema).max(WORKSPACE_SOURCE_CHANNEL_LIMIT),
+    }),
+  }),
+]);
+export type SlackWorkspaceSourceResponse = z.infer<typeof SlackWorkspaceSourceResponseSchema>;
+
 export const SlackThreadContextAccessRequestSchema = SlackThreadContextAccessSchema.extend({
   includeChannelMetadata: z.literal(true).optional(),
   summary: SlackMentionSummarySourceSchema.optional(),
@@ -79,6 +129,25 @@ export const SlackPrivateThreadContextResponseSchema = z.discriminatedUnion("ava
   }).strict(),
 ]);
 export type SlackPrivateThreadContextResponse = z.infer<typeof SlackPrivateThreadContextResponseSchema>;
+
+/** Explicit owner-initiated reads never borrow automatic mention authority. */
+export const SlackEnrolledContextRequestSchema = SlackThreadContextAccessSchema.extend({
+  manual: z.discriminatedUnion("operation", [
+    z.object({ operation: z.literal("recent"), limit: z.number().int().min(1).max(45).optional() }).strict(),
+    z.object({ operation: z.literal("thread"), threadTs: Timestamp, limit: z.number().int().min(1).max(45).optional() }).strict(),
+  ]),
+}).strict();
+export type SlackEnrolledContextRequest = z.infer<typeof SlackEnrolledContextRequestSchema>;
+export const SlackEnrolledContextResponseSchema = z.discriminatedUnion("available", [
+  z.object({ available: z.literal(false), untrusted: z.literal(true) }).strict(),
+  z.object({ available: z.literal(true), untrusted: z.literal(true), partial: z.boolean(), recipientUserId: Provenance.shape.userId,
+    source: z.object({appId:Provenance.shape.appId,teamId:Provenance.shape.teamId,channelId:z.string().regex(/^C[A-Z0-9]{2,63}$/),channelName:SlackChannelMetadataSchema.shape.name.optional()}).strict(),
+    operation:z.enum(["recent","thread"]), fetchedAt:z.iso.datetime(),
+    messages:z.array(z.object({user:Provenance.shape.userId.optional(),ts:Timestamp,thread_ts:Timestamp.optional(),text:z.string().max(40_000).optional(),
+      reply_count:z.number().int().nonnegative().max(1_000_000).optional(),latest_reply:Timestamp.optional(),url:z.url({protocol:/^https$/}).max(512)}).strict()).max(45),
+  }).strict(),
+]);
+export type SlackEnrolledContextResponse = z.infer<typeof SlackEnrolledContextResponseSchema>;
 
 const AuthorizationIdentity = { ownerId: Actor, organizationId: Organization, actorId: Actor, scopeId: z.uuid() };
 export const SlackBridgePublicationSchema = z.object({ ...AuthorizationIdentity, action: z.literal("publish_reply"),
@@ -119,8 +188,25 @@ export const SlackAgentChannelSchema = z.strictObject({
   installationGeneration: z.number().int().positive(), senderId: Provenance.shape.userId, sourceId: Digest,
 });
 export type SlackAgentChannel = z.infer<typeof SlackAgentChannelSchema>;
-export const RoutedSlackEventSchema = SlackAgentChannelSchema.omit({name:true,senderId:true}).extend({
-  eventId: Provenance.shape.eventId, ts: Timestamp, threadTs: Timestamp, userId: Provenance.shape.userId,
+export const RoutedSlackEventSchema = SlackAgentChannelSchema.omit({ name: true, senderId: true }).extend({
+  channelId: SlackWorkspaceChannelSchema.shape.id,
+  workspace: SlackWorkspaceIdentitySchema.optional(),
+  workspaceOwnerMention: z.boolean().optional(),
+  workspaceCheckedAt: z.iso.datetime().optional(),
+  eventId: Provenance.shape.eventId, ts: Timestamp, threadTs: Timestamp, userId: Provenance.shape.userId.optional(),
+  botId: z.string().regex(/^B[A-Z0-9]{2,63}$/).optional(),
   text: z.string().trim().min(1).max(12_000),
+}).refine(event => Boolean(event.userId || event.botId)).refine(event => {
+  const workspace = event.workspace;
+  if (!workspace) return event.workspaceOwnerMention === undefined && event.workspaceCheckedAt === undefined && event.channelId.startsWith("C");
+  return typeof event.workspaceOwnerMention === "boolean" && Boolean(event.workspaceCheckedAt) && workspace.ownerId === event.ownerId
+    && workspace.runtimeId === event.runtimeId && workspace.teamId === event.teamId
+    && workspace.appId === event.appId && workspace.installationGeneration === event.installationGeneration;
 });
 export type RoutedSlackEvent = z.infer<typeof RoutedSlackEventSchema>;
+export const SlackWorkspaceEventSchema = RoutedSlackEventSchema.safeExtend({
+  workspace: SlackWorkspaceIdentitySchema,
+  workspaceOwnerMention: z.boolean(),
+  workspaceCheckedAt: z.iso.datetime(),
+});
+export type SlackWorkspaceEvent = z.infer<typeof SlackWorkspaceEventSchema>;
