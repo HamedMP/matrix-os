@@ -37,6 +37,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
   let rotation = 0;
   let revoked = false;
   let failRevoke = false;
+  let profileUnavailable = false;
   let nextScopes = scopes;
   let pauseProfile: (() => Promise<void>) | undefined;
   const operations: Array<{ method: string; path: string; query?: Record<string, string>; body?: unknown }> = [];
@@ -57,7 +58,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
       }
       expect(url.pathname).toBe("/oauth/token");
       if (args.grant_type === "refresh_token") {
-        expect(args).toEqual({ grant_type: "refresh_token", refresh_token: `refresh-${rotation}` });
+        if (args.refresh_token !== `refresh-${rotation}`) return Response.json({ error: "invalid_grant" }, { status: 400 });
         if (revoked) return Response.json({ error: "invalid_grant", reason: "Invalid refresh token" }, { status: 400 });
       } else {
         expect(args).toEqual({ grant_type: "authorization_code", code: "fixture-code", redirect_uri: callback });
@@ -72,6 +73,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
     if (url.pathname === "/v2/users/me") {
       expect(init?.method).toBe("GET");
       await pauseProfile?.();
+      if (profileUnavailable) return new Response(null, { status: 503 });
       return Response.json({ id: zoomUser, account_id: account, email: "owner@example.test", display_name: "Zoom Owner" });
     }
     operations.push({ method: init!.method!, path: url.pathname,
@@ -97,6 +99,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
   return { db, owner, other, app, request, operations, fetcher, revoked: () => revoked,
     setActor: (id: string) => { actor = id; }, retire: () => { retired = true; },
     setAccount: (id: string) => { account = id; }, failRevoke: () => { failRevoke = true; },
+    setProfileUnavailable: (value: boolean) => { profileUnavailable = value; },
     setScopes: (newScopes: string[]) => { nextScopes = newScopes; },
     holdProfile: () => {
       let signalArrival: () => void = () => {};
@@ -271,4 +274,20 @@ it("classifies a previously expired Zoom grant as native for owner deletion", as
       .integrations({ clerkUserId: "user_zoom", appleTokens: [] });
     expect(revoke).toHaveBeenCalledExactlyOnceWith(userId, "zoom", connectionId);
   } finally { await destroyTestPlatformDb(db); }
+});
+
+it("revokes a Zoom replacement token even if the profile endpoint is unavailable", async () => {
+  const clock = vi.spyOn(Date, "now");
+  const f = await fixture();
+  try {
+    const direct = await connect(f);
+    clock.mockReturnValue(Date.now() + 3_601_000);
+    f.setProfileUnavailable(true);
+    expect((await f.request(`/${direct.id}`, "DELETE")).status).toBe(200);
+    expect(f.revoked()).toBe(true);
+    expect(await f.db.listConnectedServices(f.owner)).toEqual([]);
+  } finally {
+    clock.mockRestore();
+    await f.close();
+  }
 });
