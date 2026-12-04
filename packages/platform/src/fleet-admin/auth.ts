@@ -27,6 +27,8 @@ export interface FleetViewer {
   provenance: UserSessionProvenance;
   /** Present for a Clerk session token; used later for step-up. */
   sessionId?: string;
+  /** Minutes since the last Clerk factor verification; only Clerk browser sessions carry it. */
+  factorAgeMinutes?: number;
 }
 
 export interface FleetActor extends FleetViewer {
@@ -78,6 +80,7 @@ export function createFleetViewerResolver(opts: {
       actorId: result.userId,
       provenance: 'clerk-browser',
       ...(result.sessionId ? { sessionId: result.sessionId } : {}),
+      ...(result.factorVerificationAgeMinutes !== undefined ? { factorAgeMinutes: result.factorVerificationAgeMinutes } : {}),
     };
   };
 }
