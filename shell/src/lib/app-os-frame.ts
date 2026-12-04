@@ -49,9 +49,9 @@ interface AppDocument { app: string; id: string; host: AppOsHost; pending: numbe
  * another document, or another app, ends everything the previous one started.
  */
 export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, forgetViewer }: {
-  createHost(options: Pick<AppOsHostOptions, "app" | "viewerId" | "documentId" | "binding">): AppOsHost;
+  createHost(options: Pick<AppOsHostOptions, "app" | "viewerId" | "documentId" | "binding" | "onUnbound">): AppOsHost;
   readBinding(slug: string): Promise<AppOsBinding>;
-  /** The page reloaded itself and another installation is there now, so the viewer has to load the app again. */
+  /** Another installation is there now, or one can be read where the read before the load failed, so the viewer has to load the app again. */
   onReplaced(): void;
   forgetViewer(id: string): void;
 }) {
@@ -128,7 +128,7 @@ export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, fo
       dispose();
       if (load.documentId !== null) void checkReload(load);
       load.documentId = id.data;
-      current = { app, id: id.data, host: createHost({ app: load.slug, viewerId, documentId: randomUUID(), binding: load.binding }), pending: 0, disposed: false };
+      current = { app, id: id.data, host: createHost({ app: load.slug, viewerId, documentId: randomUUID(), binding: load.binding, onUnbound: () => { void checkReload(load); } }), pending: 0, disposed: false };
     }
     return current;
   }

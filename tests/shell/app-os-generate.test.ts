@@ -220,23 +220,28 @@ describe("an app window and its installation", () => {
     expect(steps().slice(6)).toEqual(["describe", "document"]);
   });
 
-  it("loads the app after 5 s without an answer, and then refuses its calls", async () => {
+  it("loads the app after 15 s without an answer, refuses its calls, and loads it again once the installation can be read", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     try {
       gateway.onDescribe = () => new Promise(() => undefined);
       open();
-      await act(() => vi.advanceTimersByTimeAsync(4_000));
+      await act(() => vi.advanceTimersByTimeAsync(14_000));
       expect(steps()).toEqual(["describe"]);
       await act(() => vi.advanceTimersByTimeAsync(1_100));
     } finally { vi.useRealTimers(); }
-    const { app } = await load();
+    const first = await load();
     gateway.onDescribe = null;
-    expect(await code(app.terminal.tabs.list())).toBe("unavailable");
-    app.generate("go");
-    await app.files.mkdir("notes");
+    expect(await code(first.app.terminal.tabs.list())).toBe("unavailable");
+    first.app.generate("go");
+    await first.app.files.mkdir("notes");
     expect(gateway.operations()).toEqual([]);
     expect(gateway.paths("/api/bridge/files")[0]!.body).toEqual({ app: "term", input: { kind: "files.mkdir", path: "notes" } });
     expect(sent()).toEqual([]);
+    // The call read the installation again, and the viewer loads a document that has it.
+    await waitFor(() => expect(frameOf("matrix-app:term").srcdoc).not.toBe(first.frame.srcdoc));
+    const { app } = await load();
+    expect(await app.terminal.tabs.list()).toEqual({ workspaces: [] });
+    expect(gateway.operations()).toEqual(["terminal.tabs.list"]);
   });
 
   it("refuses calls, streams, tasks and app writes of a replaced app, and serves the reloaded one", async () => {

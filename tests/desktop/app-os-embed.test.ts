@@ -77,11 +77,11 @@ describe("an embedded app and its installation", () => {
     expect(app.views[1]!.installation).toBe("b".repeat(64));
   });
 
-  it("opens the app without one after 5 s", async () => {
+  it("opens the app without one after 15 s", async () => {
     vi.useFakeTimers();
     app.gateway.onDescribe = () => new Promise(() => undefined);
     const opening = app.open();
-    await vi.advanceTimersByTimeAsync(4_999);
+    await vi.advanceTimersByTimeAsync(14_999);
     expect(app.views).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     await opening;

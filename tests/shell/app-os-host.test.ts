@@ -39,7 +39,7 @@ afterEach(() => {
 /** What `os.describe` said before this document loaded. */
 const loaded = (installation = gateway.installation): AppOsDescription => ({ version: 1, operations: [], ...(installation ? { installation, name: gateway.name } : {}) });
 
-function host(documentId = "doc", getWsToken = async (): Promise<string | null> => "short-lived", binding: AppOsDescription | null = loaded()) {
+function host(documentId = "doc", getWsToken = async (): Promise<string | null> => "short-lived", binding: AppOsDescription | null = loaded(), onUnbound?: () => void) {
   const approvals = createApprovalQueue({
     ask: (request) => {
       prompts.push(request);
@@ -51,7 +51,7 @@ function host(documentId = "doc", getWsToken = async (): Promise<string | null> 
     }).grant,
     timeoutMs: 300_000,
   });
-  return createAppOsHost({ app: "term", viewerId: `viewer-${documentId}`, documentId, binding, approvals, ...shellAppOsTransport("term", GATEWAY, getWsToken) });
+  return createAppOsHost({ app: "term", viewerId: `viewer-${documentId}`, documentId, binding, approvals, onUnbound, ...shellAppOsTransport("term", GATEWAY, getWsToken) });
 }
 function recorder() {
   const events: unknown[] = [];
@@ -209,6 +209,21 @@ describe("installation", () => {
     expect(gateway.sockets).toEqual([]);
   });
 
+  it("asks its owner to load the app again on every use while the read before the load had failed, and never when the app may not use the API", async () => {
+    const onUnbound = vi.fn();
+    const app = host("doc", undefined, null, onUnbound);
+    expect(await app.call("terminal.tabs.list", {})).toEqual(appOsFailure("unavailable"));
+    expect(await code(app.open("terminal.events", {}, recorder()))).toBe("unavailable");
+    expect(await code(app.describe())).toBe("unavailable");
+    expect(onUnbound).toHaveBeenCalledTimes(3);
+    const denied = vi.fn();
+    const refused = host("denied", undefined, { version: 1, name: "Term", operations: [{ name: "terminal.events", state: "denied" }] }, denied);
+    expect(await refused.call("terminal.tabs.list", {})).toEqual(appOsFailure("denied"));
+    expect(await code(refused.open("terminal.events", {}, recorder()))).toBe("denied");
+    expect(denied).not.toHaveBeenCalled();
+    expect(gateway.requests).toEqual([]);
+  });
+
   it("asks only by the name that came with the loaded installation, and never without one", async () => {
     const before = host("before");
     gateway.name = "Another app";
@@ -237,16 +252,20 @@ describe("installation", () => {
     }
   });
 
-  it("is not waited for longer than 5 s, and a later answer does not count", async () => {
+  it("waits out a gateway that is slow while the shell loads, up to 15 s, and a later answer does not count", async () => {
     vi.useFakeTimers();
-    gateway.onDescribe = () => new Promise((resolve) => { setTimeout(() => resolve(Response.json({ ok: true, result: loaded() })), 6_000); });
+    gateway.onDescribe = () => new Promise((resolve) => { setTimeout(() => resolve(Response.json({ ok: true, result: loaded() })), 7_000); });
+    const slow = readAppOsBinding({ app: "term", post: shellAppOsTransport("term", GATEWAY).post });
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect((await slow)?.installation).toBe(gateway.installation);
+    gateway.onDescribe = () => new Promise((resolve) => { setTimeout(() => resolve(Response.json({ ok: true, result: loaded() })), 16_000); });
     let binding: unknown = "waiting";
     void readAppOsBinding({ app: "term", post: shellAppOsTransport("term", GATEWAY).post }).then((value) => { binding = value; });
-    await vi.advanceTimersByTimeAsync(4_999);
+    await vi.advanceTimersByTimeAsync(14_999);
     expect(binding).toBe("waiting");
     await vi.advanceTimersByTimeAsync(1);
     expect(binding).toBeNull();
-    expect(gateway.requests[0]!.init.signal!.aborted).toBe(true);
+    expect(gateway.requests[1]!.init.signal!.aborted).toBe(true);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(binding).toBeNull();
   });
