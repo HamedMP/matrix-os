@@ -42,11 +42,13 @@ export interface NativeAppOsDocument {
   viewerId: string;
   /** True while this registration is the sender's current one. */
   isCurrent(): boolean;
+  /** The read before the load had failed: read again, and make the view again when it names an installation. */
+  onUnbound?(): void;
 }
 interface Stream { handle: Awaited<ReturnType<AppOsHost["open"]>> | null; opened: boolean; unread: ReturnType<typeof createUnreadOutput> }
 export interface NativeAppOs {
   connect(document: NativeAppOsDocument, port: MessagePortMain): void;
-  /** Await this before loading the app's document, for at most 5 s. Never rejects. */
+  /** Await this before loading the app's document, for at most 15 s. Never rejects. */
   readBinding(routeSlug: string): Promise<AppOsBinding>;
   /** Resolves true once the gateway accepts an app task. */
   submitTask(document: NativeAppOsDocument, context: string): Promise<boolean>;
@@ -99,10 +101,10 @@ export function createNativeAppOs(options: NativeAppOsOptions): NativeAppOs {
     }
   };
 
-  function createHost({ identity, viewerId, isCurrent }: NativeAppOsDocument): AppOsHost {
+  function createHost({ identity, viewerId, isCurrent, onUnbound }: NativeAppOsDocument): AppOsHost {
     const requireCurrent = () => { if (!isCurrent()) throw new AppOsError("unavailable"); };
     return createAppOsHost({
-      app: identity.routeSlug, binding: identity.binding, viewerId, documentId: randomUUID(), approvals,
+      app: identity.routeSlug, binding: identity.binding, ...(onUnbound ? { onUnbound } : {}), viewerId, documentId: randomUUID(), approvals,
       async post(body, signal) {
         requireCurrent();
         return post(body, signal);

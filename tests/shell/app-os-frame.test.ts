@@ -112,3 +112,39 @@ it("closes only the stream whose page stopped confirming its output", async () =
   expect(reader.got.filter(({ type }) => type === "event")).toHaveLength(4 + fit);
   reader.port.close();
 });
+
+it("loads the app again once its installation can be read, when the read before the load had failed", async () => {
+  const reads: (AppOsDescription | null)[] = [null, null, binding];
+  const readBinding = vi.fn(async () => (reads.length ? reads.shift()! : binding));
+  const onReplaced = vi.fn();
+  const bridge = createAppOsFrameBridge({
+    // The host asks again on each use while it has no installation.
+    createHost: ({ binding: loaded, onUnbound }) => ({
+      call: async () => { if (!loaded) onUnbound?.(); return { ok: false as const, error: { code: "unavailable" as const, message: "" } }; },
+      describe: vi.fn(), dispose: vi.fn(), open: vi.fn(),
+    }),
+    forgetViewer: vi.fn(), onReplaced, readBinding,
+  });
+  const key = await bridge.beginLoad("term");
+  bridge.showLoad(key);
+  const ask = () => new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    const event = new MessageEvent("message", { origin: "null", source: window, data: {
+      type: "os:app-os", app: "term", documentKey: key, documentId: `of ${key}`, payload: { kind: "call", operation: "a.b", input: {} },
+    } });
+    Object.defineProperty(event, "ports", { value: [port2] });
+    bridge.handleMessage(event, { app: "term", source: window });
+    port1.on("message", (data) => { port1.close(); resolve(data); });
+  });
+  // Still nothing to read: the document stays, and the next use asks again.
+  await ask();
+  await vi.waitFor(() => expect(readBinding).toHaveBeenCalledTimes(2));
+  expect(onReplaced).not.toHaveBeenCalled();
+  await ask();
+  await vi.waitFor(() => expect(onReplaced).toHaveBeenCalledTimes(1));
+  // A load on its way is not asked for twice.
+  await ask();
+  await Promise.resolve();
+  expect(readBinding).toHaveBeenCalledTimes(3);
+  expect(onReplaced).toHaveBeenCalledTimes(1);
+});

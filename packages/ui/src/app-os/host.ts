@@ -14,8 +14,8 @@ export function appFacingAppOsReply(reply: AppOsCallReply) {
   return reply.ok ? { ok: true as const, result: reply.result } : { ok: false as const, error: appFacingAppOsError(reply.error) };
 }
 
-/** How long the load of an app waits for `readAppOsBinding`. */
-export const APP_OS_BINDING_TIMEOUT_MS = 5_000;
+/** How long the load of an app waits for `readAppOsBinding`. A gateway can be slow for several seconds while the shell itself loads. */
+export const APP_OS_BINDING_TIMEOUT_MS = 15_000;
 /** What `os.describe` said before a document loaded. Null: it failed. Without an installation the app cannot use the API. */
 export type AppOsBinding = AppOsDescription | null;
 
@@ -28,6 +28,11 @@ export interface AppOsHostOptions {
   documentId: string;
   /** Fixed for the document. Only its installation and name are ever used, and nothing is tried again with newer ones. */
   binding: AppOsBinding;
+  /**
+   * Called on each use of the API while the read before the load had failed. The owner reads again,
+   * and loads the app again when it names an installation, so the document never takes a newer one.
+   */
+  onUnbound?(): void;
   approvals: ApprovalQueue;
   /** Posts to `/api/app-os/call` within the host deadline, following no redirect. `reply` is the JSON of a 200, read within the reply limit. */
   post(body: string, signal: AbortSignal): Promise<{ status: number; reply?: unknown }>;
@@ -71,19 +76,23 @@ export async function readAppOsBinding({ app, post }: Pick<AppOsHostOptions, "ap
  * document started. Its replies and errors are for the host: whatever carries
  * them to the app passes them through `appFacingAppOsError` first.
  */
-export function createAppOsHost({ app, viewerId, documentId, binding, approvals, post, openSocket }: AppOsHostOptions): AppOsHost {
+export function createAppOsHost({ app, viewerId, documentId, binding, onUnbound, approvals, post, openSocket }: AppOsHostOptions): AppOsHost {
   const disposal = new AbortController();
   const { installation, name } = binding ?? {};
   // The gateway denies every operation of an app that cannot use the API. Any other state means it could not name the installation.
   const unbound = binding?.operations.every(({ state }) => state === "denied") ? "denied" : "unavailable";
+  const unboundError = (): typeof unbound => {
+    if (unbound === "unavailable" && !binding) onUnbound?.();
+    return unbound;
+  };
   let advertised = new Set(binding?.operations.map(({ name }) => name));
   const socket = createAppOsSocket({
-    openSocket: (signal) => installation ? openSocket(installation, signal) : Promise.reject(new AppOsError(unbound)),
+    openSocket: (signal) => installation ? openSocket(installation, signal) : Promise.reject(new AppOsError(unboundError())),
     advertises: (operation) => advertised.has(operation),
   });
 
   async function send(operation: string, input: unknown): Promise<AppOsCallReply> {
-    if (!installation) return appOsFailure(unbound);
+    if (!installation) return appOsFailure(unboundError());
     try {
       return await postCall(post, { app, operation, input: boundedAppOsInput(input ?? {}, MAX_APP_OS_CALL_INPUT_BYTES), installation }, disposal.signal);
     } catch (error: unknown) {

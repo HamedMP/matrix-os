@@ -83,8 +83,8 @@ export function createShellAppOsBridge(onReplaced: () => void) {
     onReplaced,
     readBinding: (slug) => readAppOsBinding({ app: slug, post: shellAppOsTransport(slug).post }),
     forgetViewer: (id) => approvals.forgetViewer(id),
-    createHost: ({ app, viewerId, documentId, binding }) => createAppOsHost({
-      app, viewerId, documentId, binding, approvals, ...shellAppOsTransport(app),
+    createHost: ({ app, viewerId, documentId, binding, onUnbound }) => createAppOsHost({
+      app, viewerId, documentId, binding, onUnbound, approvals, ...shellAppOsTransport(app),
     }),
   });
 }
