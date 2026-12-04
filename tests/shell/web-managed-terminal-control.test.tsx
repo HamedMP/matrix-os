@@ -409,6 +409,31 @@ it("declines a numbered terminal when live inventory reports a different title a
   expect(submit).not.toHaveBeenCalled();
 });
 
+it.each([
+  "Use matrix:obsolete/t1 and run the checkout lease test",
+  "Use #2 or #1 to run the checkout lease test",
+  "Use the recommended terminal and run the checkout lease test",
+])("keeps a missing or ambiguous directed terminal task from falling through to ordinary Chat (%s)", async text => {
+  const fetchFn = vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 }));
+  vi.stubGlobal("fetch", fetchFn);
+  const submit = vi.fn(() => true);
+  render(<Harness submit={submit} terminalDiscovery={{ id: "current", choices: [
+    { address: "matrix:dest/t1", title: "Tests" }, { address: "matrix:dest/t2", title: "Build" },
+  ], numberedAddresses: ["matrix:dest/t1", "matrix:dest/t2"] }} />);
+  const editor = screen.getByRole("textbox", { name: "Message chat" });
+  fireEvent.change(editor, { target: { value: text } });
+  await screen.findByText("Terminal selection could not be verified. Ask Chat to list terminals again.");
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(submit).not.toHaveBeenCalled();
+  expect(fetchFn).not.toHaveBeenCalled();
+  fireEvent.change(editor, { target: { value: "Please list terminals again" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(submit).toHaveBeenCalledWith("Please list terminals again", undefined, expect.not.objectContaining({
+    managedTerminalControl: expect.anything(),
+  }));
+});
+
 
 it("rejects a replaced recommended session and verifies a fresh explicit reply", async () => {
   vi.stubGlobal("fetch", vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 })));

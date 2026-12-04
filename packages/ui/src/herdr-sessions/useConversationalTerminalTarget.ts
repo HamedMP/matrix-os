@@ -98,10 +98,12 @@ export function useConversationalTerminalTarget({ request, scope, text, page, su
   const stage = active && bound && reply?.selectionOnly ? () => {
     setStaged({ request: active.request, scope: active.scope, pageId: active.pageId, bound });
   } : undefined;
+  const unresolved = Boolean(request && scope && reply && !reply.choice);
+  const pending = unresolved || Boolean(lookup && lookup !== dismissed && !bound);
   return {
     bound, stage,
-    pending: Boolean(lookup && lookup !== dismissed && !bound),
-    status: lookup && lookup !== dismissed && !bound ? (changed || current
+    pending,
+    status: pending ? (unresolved || changed || current
       ? "Terminal selection could not be verified. Ask Chat to list terminals again."
       : "Checking the terminal…") : undefined,
     remove: () => { setDismissed(lookup); setStaged(null); },
