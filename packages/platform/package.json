@@ -23,7 +23,7 @@
     "@aws-sdk/client-s3": "^3.1001.0",
     "@aws-sdk/s3-request-presigner": "^3.1001.0",
     "@clerk/backend": "2.33.3",
-    "@hono/node-server": "^1.19.15",
+    "@hono/node-server": "^2.1.6",
     "@matrix-os/brand": "workspace:*",
     "@matrix-os/clerk-sync": "workspace:*",
     "@matrix-os/contracts": "workspace:*",
@@ -38,13 +38,13 @@
     "posthog-node": "5.28.4",
     "prom-client": "^15.1.3",
     "stripe": "22.5.0",
-    "tar": "7.5.21",
+    "tar": "8.0.2",
     "tsx": "^4.21.0",
     "undici": "7.30.1",
     "ws": "^8.22.0",
     "zod": "^4.6.6",
     "postal-mime": "2.6.0",
     "fflate": "0.8.3",
-    "sharp": "0.34.5"
+    "sharp": "0.35.5"
   }
 }
