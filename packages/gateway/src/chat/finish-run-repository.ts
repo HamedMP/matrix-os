@@ -68,7 +68,7 @@ export async function finishRun(deps: AssistantDeltaDependencies, ownerInput: Ch
           const message = { ...(output?.id === pending.id ? output : pending), state: expectedState };
           const withDraft = canStoreDraft && followUpSuggestion.messageId === pending.id
             ? CanonicalChatMessageSchema.safeParse({
-              ...message, parts: [...message.parts, { type: "follow_up_suggestion", text: followUpSuggestion.text }],
+              ...message, parts: [...message.parts, { type: "follow_up_suggestion", text: followUpSuggestion.text, grounded: true }],
             }) : undefined;
           // The primary reply keeps its full existing storage budget.
           const finalized = withDraft?.success ? withDraft.data : CanonicalChatMessageSchema.parse(message);

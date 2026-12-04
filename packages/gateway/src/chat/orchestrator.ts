@@ -724,7 +724,7 @@ export class CanonicalChatOrchestrator {
       if (!sharedScopeId) await this.options.modelHistory?.assertRun({ owner, chatId: run.chatId, adapter, signal: controller.signal });
       if (run.context?.agent) await this.options.agentContext?.assertAgentHistoryAllowed(owner, run.chatId);
       sendTiming?.adapterStart();
-      const followUp = typeof promptOverride === "object" && promptOverride.followUpSuggestions ? createChatFollowUpEventFilter() : undefined;
+      const followUp = typeof promptOverride === "object" && promptOverride.followUpSuggestions ? createChatFollowUpEventFilter(parts) : undefined;
       const providerEvents = resumeState !== undefined && adapter.resume
         ? adapter.resume({ ...input, resumeState })
         : adapter.start(input);

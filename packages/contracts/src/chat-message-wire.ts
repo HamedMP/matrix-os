@@ -45,9 +45,13 @@ function commandPreviewActivities(activities: CanonicalChatRunActivity[], versio
   });
 }
 
-function withoutFollowUpSuggestion(message: CanonicalChatMessage): CanonicalChatMessage {
+function projectFollowUpSuggestion(message: CanonicalChatMessage, supported?: "1"): CanonicalChatMessage {
   if (!message.parts.some(part => part.type === "follow_up_suggestion")) return message;
-  return { ...message, parts: message.parts.filter(part => part.type !== "follow_up_suggestion") };
+  const parts = message.parts.flatMap<CanonicalChatMessage["parts"][number]>(part => {
+    if (part.type !== "follow_up_suggestion") return [part];
+    return supported === "1" && part.grounded ? [{ type: part.type, text: part.text }] : [];
+  });
+  return { ...message, parts };
 }
 
 function legacyMessage<T extends CanonicalChatMessage>(message: T) {
@@ -108,10 +112,8 @@ export function projectChatMessageResponse<T extends {
   routineReceiptVersion: ChatRoutineReceiptWireVersion = "0",
   followUpSuggestions?: "1",
 ): T {
-  if (version === "2" && !response.activities && assistantTextVersion === "1"
-    && routineReceiptVersion === "1" && followUpSuggestions === "1") return response;
   const message = (value: CanonicalChatMessage): CanonicalChatMessage => {
-    const visible = followUpSuggestions === "1" ? value : withoutFollowUpSuggestion(value);
+    const visible = projectFollowUpSuggestion(value, followUpSuggestions);
     const projected = version === "1" ? legacyMessage(visible) : visible;
     const compatible = assistantTextVersion === "1" ? projected : projectLegacyAssistantMessage(projected);
     return routineReceiptVersion === "1" ? compatible : projectLegacyRoutineReceiptMessage(compatible);
@@ -137,8 +139,8 @@ export function projectChatMessageFrame(
   if (frame.type !== "chat.content") return frame;
   // Legacy snapshots may regroup parts: raw delta indices would no longer match.
   if (assistantTextVersion === "0") return { type: "chat.event", event: frame.event };
-  const chat = frame.content.record.chat;
-  const includeFollowUp = chat.ownerScope.type === "personal" && chat.collaboration?.mode !== "shared"
+  const chat = frame.content.record?.chat;
+  const includeFollowUp = followUpSuggestions === "1" && chat?.ownerScope?.type === "personal" && chat.collaboration?.mode !== "shared"
     ? followUpSuggestions : undefined;
   return { ...frame, content: {
     ...projectChatMessageResponse(frame.content, version, inputVersion, commandPreviewVersion, assistantTextVersion, questionDescriptionVersion, routineReceiptVersion, includeFollowUp),

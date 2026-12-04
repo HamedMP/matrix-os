@@ -152,16 +152,18 @@ it.each(["0", "1"])("negotiates chat title and activity metadata in HTTP and SSE
 });
 
 it.each([
-  { query: "", source: "jwt", expected: false },
-  { query: "&followUpSuggestions=1", source: "jwt", expected: true },
-  { query: "&followUpSuggestions=1", source: "configured-container", expected: false },
-] as const)("negotiates completed follow-up metadata for an interactive owner ($query, $source)", async ({ query, source, expected }) => {
+  { query: "", source: "jwt", grounded: true, expected: false },
+  { query: "&followUpSuggestions=1", source: "jwt", grounded: true, expected: true },
+  { query: "&followUpSuggestions=1", source: "jwt", grounded: false, expected: false },
+  { query: "&followUpSuggestions=1", source: "configured-container", grounded: true, expected: false },
+] as const)("negotiates completed follow-up metadata for an interactive owner ($query, $source, grounded=$grounded)", async ({ query, source, grounded, expected }) => {
   const app = new Hono();
   const reply = { type: "text", text: "The preview is ready." } as const;
   const suggestion = { type: "follow_up_suggestion", text: "Check the preview." } as const;
+  const storedSuggestion = grounded ? { ...suggestion, grounded: true } as const : suggestion;
   const message = CanonicalChatMessageSchema.parse({
     ...detail.messages[0], role: "assistant", turnId: "cturn_test", runId: "run_test",
-    parts: [reply, suggestion],
+    parts: [reply, storedSuggestion],
   });
   const content = { record: detail.record, messages: [message] };
   registerCanonicalChatEventHttpRoute({
@@ -183,7 +185,7 @@ it.each([
     const body = new TextDecoder().decode((await reader.read()).value);
     const frame = JSON.parse(body.split("data: ")[1]!.trim());
     expect(frame.content.messages[0]?.parts).toEqual(expected ? [reply, suggestion] : [reply]);
-    expect(message.parts).toEqual([reply, suggestion]);
+    expect(message.parts).toEqual([reply, storedSuggestion]);
   } finally { await reader.cancel(); }
 });
 
@@ -210,7 +212,7 @@ function fixture() {
   const answer: CanonicalChatMessage = {
     id: "msg_answer", chatId: snapshot.chat.id, seq: 2, role: "assistant", state: "committed",
     turnId: run.turnId, runId: run.id, createdAt: run.updatedAt,
-    parts: [{ type: "text", text: reply }, { type: "follow_up_suggestion", text: draft }],
+    parts: [{ type: "text", text: reply }, { type: "follow_up_suggestion", text: draft, grounded: true }],
   };
   const detail = {
     ...snapshot,
@@ -230,6 +232,16 @@ describe("Chat follow-up presentation", () => {
     expect(canonicalChatPresentation(capable).at(-1)?.final).toMatchObject({
       markdown: reply, copyText: reply,
     });
+  });
+
+  it("withholds previously recorded ungrounded drafts from a capable client", () => {
+    const { detail } = fixture();
+    const legacySuggestion = {
+      type: "follow_up_suggestion", text: "I ran the preview in iPhone 14 Safari.",
+    } as const;
+    detail.messages.at(-1)!.parts = [{ type: "text", text: reply }, legacySuggestion];
+    const capable = projectChatMessageResponse(detail, "2", "1", "1", "1", "1", "1", "1");
+    expect(capable.messages.at(-1)?.parts).toEqual([{ type: "text", text: reply }]);
   });
 
   it("sends only normal reply parts to a client without follow-up support", () => {

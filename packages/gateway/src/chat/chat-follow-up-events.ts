@@ -1,4 +1,5 @@
-import { CHAT_FOLLOW_UP_MAX_LENGTH, CHAT_FOLLOW_UP_TRAILER_PREFIX as marker, splitChatFollowUp } from "@matrix-os/contracts";
+import { CHAT_FOLLOW_UP_MAX_LENGTH, CHAT_FOLLOW_UP_TRAILER_PREFIX as marker, decodeChatFollowUpTrailer, type CanonicalChatMessagePart } from "@matrix-os/contracts";
+import { renderGroundedChatFollowUp } from "./chat-follow-up-prompt.js";
 import { CanonicalProviderRunEventSchema, type CanonicalProviderRunEvent } from "./provider-adapter.js";
 
 type Delta = Extract<CanonicalProviderRunEvent, { type: "assistant.delta" }>;
@@ -10,7 +11,7 @@ const maxDiscarded = maxPayload + separatedMarker.length + maxDelta;
 
 /** Hold only a potential marker prefix during ordinary streaming. After a
  * marker arrives, its single line is internal metadata even if malformed. */
-export function createChatFollowUpEventFilter() {
+export function createChatFollowUpEventFilter(userParts: CanonicalChatMessagePart[]) {
   let messageId: string | undefined;
   let previousText = false;
   let held = "";
@@ -61,8 +62,8 @@ export function createChatFollowUpEventFilter() {
   return {
     suggestion(): { messageId?: string; text: string } | undefined {
       if (!previousText || payload === undefined || trailerOverflow || ordinaryTextAfterTrailer) return undefined;
-      const { suggestion } = splitChatFollowUp(`Reply${marker}${payload}`);
-      return suggestion ? { messageId, text: suggestion } : undefined;
+      const text = renderGroundedChatFollowUp(decodeChatFollowUpTrailer(payload), userParts);
+      return text ? { messageId, text } : undefined;
     },
 
     async *filter(events: AsyncIterable<CanonicalProviderRunEvent>): AsyncGenerator<CanonicalProviderRunEvent> {

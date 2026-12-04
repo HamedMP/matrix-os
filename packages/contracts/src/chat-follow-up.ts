@@ -12,6 +12,8 @@ const suggestionText = z.string().trim().min(1).max(CHAT_FOLLOW_UP_MAX_LENGTH)
 export const ChatFollowUpSuggestionPartSchema = z.object({
   type: z.literal("follow_up_suggestion"),
   text: suggestionText,
+  // Stored only. HTTP/SSE projection removes this marker from the client part.
+  grounded: z.literal(true).optional(),
 }).strict();
 
 export const ChatFollowUpSuggestionsVersionSchema = z.literal("1").optional();
@@ -36,13 +38,18 @@ export function splitChatFollowUp(value: string): { text: string; suggestion?: s
   if (payload.includes("\n")) return { text: value };
 
   const text = end.slice(0, start).trimEnd();
+  const parsed = suggestionText.safeParse(decodeChatFollowUpTrailer(payload));
+  return parsed.success ? { text, suggestion: parsed.data } : { text };
+}
+
+export function decodeChatFollowUpTrailer(payload: string): unknown {
+  const end = payload.trimEnd();
   // Streaming and retries can leave a partial suffix. Never promote it to a draft.
-  if (!payload.endsWith(commentEnd) || payload.length > CHAT_FOLLOW_UP_MAX_LENGTH * 6 + 8) return { text };
+  if (!end.endsWith(commentEnd) || end.length > CHAT_FOLLOW_UP_MAX_LENGTH * 6 + 8 || end.includes("\n")) return undefined;
   try {
-    const parsed = suggestionText.safeParse(JSON.parse(payload.slice(0, -commentEnd.length)));
-    return parsed.success ? { text, suggestion: parsed.data } : { text };
+    return JSON.parse(end.slice(0, -commentEnd.length));
   } catch (error: unknown) {
-    if (error instanceof SyntaxError) return { text };
+    if (error instanceof SyntaxError) return undefined;
     throw error;
   }
 }
@@ -55,7 +62,14 @@ export function canonicalChatFollowUp(
   if (!record || record.activeRun || record.chat.lifecycle !== "active"
     || record.chat.ownerScope.type !== "personal" || record.chat.collaboration?.mode === "shared") return;
 
-  const latest = detail.messages.findLast(message => message.role === "user" || message.role === "assistant");
+  let latest: CanonicalChatMessage | undefined;
+  for (let index = detail.messages.length - 1; index >= 0; index--) {
+    const message = detail.messages[index];
+    if (message?.role === "user" || message?.role === "assistant") {
+      latest = message;
+      break;
+    }
+  }
   if (latest?.role !== "assistant" || latest.state !== "committed" || latest.chatId !== record.chat.id) return;
   const run = detail.runs.find(candidate => candidate.id === latest.runId && candidate.turnId === latest.turnId);
   if (!run || run.status !== "completed" || run.context?.agent || run.context?.projectSetupDraft
