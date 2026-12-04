@@ -371,6 +371,61 @@ describe("matrix-connect", () => {
     }
   });
 
+  // Greptile P1 (#3563): a heartbeat for the old connection must not undo a new enrollment.
+  async function loggingSystemctl(): Promise<{ path: string; log: string }> {
+    const path = join(dir, "systemctl.sh");
+    const log = join(dir, "systemctl.log");
+    await writeFile(path, `#!/bin/sh\nprintf '%s|%s\\n' "$*" "$(grep -c '^UPGRADE_TOKEN=${SECRET}$' '${join(dir, "etc/owned-machine.env")}' 2>/dev/null)" >>'${log}'\n`, { mode: 0o755 });
+    return { path, log };
+  }
+
+  it("stops the running heartbeat before replacing an existing connection", async () => {
+    const next = "n3wt0k3n-owned-token-0123456789abcdef0123456789";
+    const { server, url } = await startServer((req, _body, res) => {
+      if (req.url === "/api/machines/enroll/start") {
+        return json(res, 200, {
+          deviceCode: "e".repeat(43), userCode: "BCDF-GHJK", verificationUri: `${url}/connect`,
+          verificationUriComplete: `${url}/connect`, expiresIn: 900, interval: 1,
+        });
+      }
+      return json(res, 200, { status: "ready", machineId: machineEnv().MATRIX_MACHINE_ID, tunnelToken: TUNNEL,
+        env: machineEnv({ UPGRADE_TOKEN: next, MATRIX_AUTH_TOKEN: next, MATRIX_CODE_PROXY_TOKEN: next }) });
+    });
+    try {
+      await connectFiles("https://old.example.com");
+      const systemctl = await loggingSystemctl();
+      const { MATRIX_CONNECT_NO_ACTIVATE: _skip, ...activating } = env;
+      const result = await run(["enroll", "--platform", url], { ...activating, MATRIX_CONNECT_SYSTEMCTL: systemctl.path });
+      expect(result.code, result.stderr).toBe(0);
+      const calls = (await readFile(systemctl.log, "utf8")).trim().split("\n");
+      // Stopped while the old credentials were still in place, started again after activation.
+      expect(calls[0]).toBe("stop matrix-connect.service|1");
+      expect(calls.some((call) => call.startsWith("enable --now matrix-connect.service"))).toBe(true);
+      expect(await readFile(join(dir, "etc/owned-machine.env"), "utf8")).toContain(`UPGRADE_TOKEN=${next}`);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("drops a heartbeat answer when the connection changed while it was in flight", async () => {
+    const replaced = { platformUrl: "https://new.example.com", machineId: "5f7c2d1e-5a6b-4c3d-8e9f-0a1b2c3d4e5f" };
+    const { server, url } = await startServer((_req, _body, res) => {
+      // A new enrollment replaces the connection before the old platform answers 401.
+      void writeFile(join(dir, "state/state.json"), JSON.stringify(replaced), { mode: 0o600 })
+        .then(() => json(res, 401, { error: "unauthorized" }));
+    });
+    try {
+      await connectFiles(url);
+      const systemctl = await loggingSystemctl();
+      const result = await run(["heartbeat"], { ...env, MATRIX_CONNECT_SYSTEMCTL: systemctl.path, MATRIX_CONNECT_MAX_BEATS: "1" });
+      expect(result.code).toBe(0);
+      await expect(readFile(systemctl.log, "utf8")).rejects.toThrow();
+      expect(JSON.parse(await readFile(join(dir, "state/state.json"), "utf8"))).toEqual(replaced);
+    } finally {
+      server.close();
+    }
+  });
+
   it("removes its temporary file when a write fails", async () => {
     const target = join(dir, "atomic/secret");
     await expect(writeFileAtomic(target, 42 as unknown as string, { mode: 0o600 })).rejects.toThrow();
