@@ -5,10 +5,12 @@ import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { parse as parseYaml } from 'yaml';
 import { gmailPostgresFiles } from './gmail-postgres.mjs';
+import postgresOnlyFiles from './remaining-postgres-only-files.json' with { type: 'json' };
 
 // Explicit ownership: newly discovered real-server suites must be assigned to a
 // hosted lane before qualification succeeds. Existing hosted selections stay put.
 export const REMAINING_POSTGRES_FILES = [
+  ...postgresOnlyFiles,
   'tests/ai-usage/history-db.test.ts',
   'tests/ai-usage/history-refresh-db.test.ts',
   'tests/gateway/app-db-json-arrays-postgres.test.ts',
@@ -29,24 +31,14 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/gateway/bots/slack-recipe-integrations.test.ts',
   'tests/gateway/bots/tasks-repository.test.ts',
   'tests/gateway/chat-order-title.test.ts',
-  'tests/gateway/chat-owner-http-origin.test.ts',
   'tests/gateway/jev-inbox-batch-postgres.test.ts',
   'tests/gateway/jev-repository-postgres.test.ts',
   'tests/gateway/sites-bootstrap-postgres.test.ts',
-  'tests/gateway/slack-agent-route-intake.test.ts',
   'tests/gateway/slack-agent-route-jobs.test.ts',
-  'tests/gateway/slack-enrollment.test.ts',
   'tests/gateway/slack-mention-summary-integration.test.ts',
   'tests/gateway/slack-mention-summary.test.ts',
-  'tests/gateway/slack-native-read.test.ts',
-  'tests/gateway/slack-owner-rule-integration.test.ts',
   'tests/gateway/slack-pi-integration.test.ts',
-  'tests/gateway/slack-platform-startup.test.ts',
-  'tests/gateway/slack-rule-broker.test.ts',
-  'tests/gateway/slack-rule-publication.test.ts',
-  'tests/gateway/slack-rule-revocation.test.ts',
-  'tests/gateway/slack-rule-tools.test.ts',
-  'tests/gateway/slack-rules.test.ts',
+  'tests/gateway/slack-pilot-review-rules.test.ts',
   'tests/gateway/slack-summary-canonical-boundaries.test.ts',
   'tests/gateway/slack-thread-context.test.ts',
   'tests/platform/ai-funded-metal-free-runtime.test.ts',
@@ -63,7 +55,7 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/platform/sites-recovery-postgres.test.ts',
   'tests/platform/speech-postgres-concurrency.test.ts',
   'tests/platform/trial-retention-postgres.test.ts',
-];
+].sort();
 const testFile = /\.(?:test|integration)\.tsx?$/;
 const fixtureDefinitions = new Set(['tests/gateway/collaboration-test-support.ts',
   'tests/platform/collaboration-test-support.ts', 'tests/gateway/bots/bot-state-support.ts']);
@@ -223,9 +215,14 @@ export function runRemainingPostgres(root = process.cwd(), env = process.env, ex
   // Hosted batch 2 exceeded 60s while all assertions seen before the timeout passed.
   // Keep a bounded per-batch cap, and a total that grows with the batch count:
   // hosted batches take 30-60s, and a fixed 240s ran out once the list reached 8 batches.
-  const deadline = now() + Math.ceil(files.length / 4) * 60000;
-  for (let offset = 0; offset < files.length; offset += 4) {
-    const selected = files.slice(offset, offset + 4), report = path.join(output, `batch-${1 + offset / 4}.json`);
+  const batchCount = Math.ceil(files.length / 4);
+  const deadline = now() + batchCount * 60000;
+  // Related suites cluster in this sorted inventory and often share expensive database setup.
+  // Distribute neighbors across children while preserving each suite and the existing budgets.
+  for (let index = 0; index < batchCount; index++) {
+    const selected = [];
+    for (let position = index; position < files.length; position += batchCount) selected.push(files[position]);
+    const report = path.join(output, `batch-${index + 1}.json`);
     if (existsSync(report)) throw Error('Remaining PostgreSQL report already exists');
     const args = ['exec', 'vitest', 'run', ...selected, '--maxWorkers=1', '--no-file-parallelism',
       '--reporter=default', '--reporter=json', `--outputFile.json=${report}`];
@@ -245,10 +242,11 @@ export function runRemainingPostgres(root = process.cwd(), env = process.env, ex
     let error;
     try { assertions += passedAssertions(root, report, selected); }
     catch (cause) { error = cause instanceof Error ? cause.message : 'Invalid PostgreSQL qualification report'; }
+    if (!error && result.error?.code === 'ETIMEDOUT') error = 'PostgreSQL batch timed out';
     if (now() > deadline) error = 'Total PostgreSQL runner budget exceeded';
     if (result.status !== 0 || error) {
       failed = true;
-      console.error(`Remaining PostgreSQL batch ${1 + offset / 4} failed: ${error ?? `exit ${result.status ?? 'unknown'}`}`);
+      console.error(`Remaining PostgreSQL batch ${index + 1} failed: ${error ?? `exit ${result.status ?? 'unknown'}`}`);
     }
     batches.push({ files: selected, exitCode: result.status ?? null, report: path.basename(report), error });
   }
