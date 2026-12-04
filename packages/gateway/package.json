@@ -16,12 +16,12 @@
     "build:native": "node native/build.mjs && node native/build-terminal-writer.mjs"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.4.0",
+    "@electric-sql/pglite": "^0.6.1",
     "@types/node": "^25.2.3",
     "@types/node-telegram-bot-api": "^0.64.13",
     "@types/pg": "^8.18.0",
     "@types/semver": "^7.7.0",
-    "@types/ws": "^8.18.1",
+    "@types/ws": "^8.18.2",
     "kysely-pglite": "^0.6.1",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3"
