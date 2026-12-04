@@ -1,12 +1,12 @@
 import { z } from 'zod/v4';
-import { DISCORD_CONNECT_CALLBACK_PATH, GITHUB_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, LINEAR_CALLBACK_PATH, NOTION_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH, type NativeMobileTarget, type WorkspaceOAuthService } from '@matrix-os/contracts';
+import { DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, GITHUB_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, LINEAR_CALLBACK_PATH, NOTION_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH, type NativeMobileTarget, type WorkspaceOAuthService } from '@matrix-os/contracts';
 import type { PlatformDB } from './db.js';
 import { withAccountDeletionOwnerLock } from './account-deletion/admission.js';
 import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type PlatformFeatureFlag, type ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { appOrigin } from './origins.js';
 
 export const isWorkspaceProviderAccount = (accountId: string) => accountId.startsWith('matrix_google_workspace_') || accountId.startsWith('matrix_linear_') || accountId.startsWith('matrix_slack_')
-  || accountId.startsWith('matrix_discord_') || accountId.startsWith('matrix_github_') || accountId.startsWith('matrix_jira_') || accountId.startsWith('matrix_notion_');
+  || accountId.startsWith('matrix_discord_') || accountId.startsWith('matrix_github_') || accountId.startsWith('matrix_notion_') || accountId.startsWith('matrix_jira_') || accountId.startsWith('matrix_dropbox_');
 
 const clientId = z.string().max(512).regex(/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/).optional();
 const clientSecret = z.string().min(1).max(4096).regex(/^[^\s\x00-\x1f\x7f]+$/).optional();
@@ -17,7 +17,8 @@ const config = z.strictObject({ clientId, clientSecret, calendarClientId: client
   redirectUri: z.url(), encryptionKey: z.string().min(43).max(64) }).refine(value =>
   !!value.clientId === !!value.clientSecret && !!value.calendarClientId === !!value.calendarClientSecret
   && !!value.docsClientId === !!value.docsClientSecret && !!value.sheetsClientId === !!value.sheetsClientSecret
-  && !!value.contactsClientId === !!value.contactsClientSecret && !!value.slidesClientId === !!value.slidesClientSecret);
+  && !!value.slidesClientId === !!value.slidesClientSecret
+  && !!value.contactsClientId === !!value.contactsClientSecret);
 
 export function loadGoogleWorkspaceConfig(env: NodeJS.ProcessEnv) {
   const credentials = {
@@ -29,22 +30,21 @@ export function loadGoogleWorkspaceConfig(env: NodeJS.ProcessEnv) {
     docsClientSecret: env.GOOGLE_DOCS_OAUTH_CLIENT_SECRET || undefined,
     sheetsClientId: env.GOOGLE_SHEETS_OAUTH_CLIENT_ID || undefined,
     sheetsClientSecret: env.GOOGLE_SHEETS_OAUTH_CLIENT_SECRET || undefined,
-    contactsClientId: env.GOOGLE_CONTACTS_OAUTH_CLIENT_ID || undefined,
-    contactsClientSecret: env.GOOGLE_CONTACTS_OAUTH_CLIENT_SECRET || undefined,
     slidesClientId: env.GOOGLE_SLIDES_OAUTH_CLIENT_ID || undefined,
     slidesClientSecret: env.GOOGLE_SLIDES_OAUTH_CLIENT_SECRET || undefined,
+    contactsClientId: env.GOOGLE_CONTACTS_OAUTH_CLIENT_ID || undefined,
+    contactsClientSecret: env.GOOGLE_CONTACTS_OAUTH_CLIENT_SECRET || undefined,
   };
   if (!Object.values(credentials).some(Boolean)) return undefined;
   // Google revocation invalidates every grant across the project's OAuth clients.
-  const projects = [credentials.clientId, credentials.calendarClientId, credentials.docsClientId,
-    credentials.sheetsClientId, credentials.contactsClientId, credentials.slidesClientId, env.GMAIL_OAUTH_CLIENT_ID]
+  const projects = [credentials.clientId, credentials.calendarClientId, credentials.docsClientId, credentials.sheetsClientId, credentials.slidesClientId, credentials.contactsClientId, env.GMAIL_OAUTH_CLIENT_ID]
     .flatMap(id => id ? [id.split('-', 1)[0]] : []);
   const value = config.safeParse({ ...credentials,
     redirectUri: env.GOOGLE_WORKSPACE_OAUTH_CALLBACK_URL, encryptionKey: env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY });
   if (!value.success || value.data.redirectUri !== `${appOrigin(env)}/api/integrations/google-workspace/oauth/callback`
     || [env.GMAIL_CREDENTIAL_ENCRYPTION_KEY, env.MCP_CREDENTIAL_ENCRYPTION_KEY, env.PIPEDREAM_CLIENT_SECRET,
     env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET, credentials.clientSecret, credentials.calendarClientSecret,
-    credentials.docsClientSecret, credentials.sheetsClientSecret, credentials.contactsClientSecret, credentials.slidesClientSecret]
+    credentials.docsClientSecret, credentials.sheetsClientSecret, credentials.slidesClientSecret, credentials.contactsClientSecret]
     .some(secret => secret && secret === env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY)
     || projects.some((project, index) => projects.indexOf(project) !== index)) {
     throw new Error('Workspace integration configuration unavailable');
@@ -52,15 +52,17 @@ export function loadGoogleWorkspaceConfig(env: NodeJS.ProcessEnv) {
   return value.data;
 }
 
-const linearConfig = z.strictObject({
-  clientId: z.string().min(1).max(512).regex(/^[A-Za-z0-9_-]+$/),
+const providerConfig = z.strictObject({
   clientSecret: clientSecret.unwrap(),
   redirectUri: z.url(),
   encryptionKey: z.string().min(43).max(64),
 });
+const linearConfig = providerConfig.extend({
+  clientId: z.string().min(1).max(512).regex(/^[A-Za-z0-9_-]+$/),
+});
 export function loadLinearConfig(env: NodeJS.ProcessEnv) {
   if (![env.LINEAR_OAUTH_CLIENT_ID, env.LINEAR_OAUTH_CLIENT_SECRET].some(Boolean)) return undefined;
-  const value = linearConfig.safeParse({ clientId: env.LINEAR_OAUTH_CLIENT_ID, clientSecret: env.LINEAR_OAUTH_CLIENT_SECRET,
+  const value = opaqueClientConfig.safeParse({ clientId: env.LINEAR_OAUTH_CLIENT_ID, clientSecret: env.LINEAR_OAUTH_CLIENT_SECRET,
     redirectUri: env.LINEAR_OAUTH_CALLBACK_URL, encryptionKey: env.LINEAR_CREDENTIAL_ENCRYPTION_KEY });
   if (!value.success || value.data.redirectUri !== `${appOrigin(env)}${LINEAR_CALLBACK_PATH}`
     || [env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY, env.GMAIL_CREDENTIAL_ENCRYPTION_KEY, env.MCP_CREDENTIAL_ENCRYPTION_KEY,
@@ -71,7 +73,10 @@ export function loadLinearConfig(env: NodeJS.ProcessEnv) {
   return value.data;
 }
 
-const slackConfig = linearConfig.extend({ clientId: z.string().regex(/^\d{1,32}\.\d{1,32}$/), clientSecret: clientSecret.unwrap().max(512) });
+const slackConfig = providerConfig.extend({
+  clientId: z.string().regex(/^\d{1,32}\.\d{1,32}$/),
+  clientSecret: clientSecret.unwrap().max(512),
+});
 export function loadSlackConnectConfig(env: NodeJS.ProcessEnv) {
   const { SLACK_CONNECT_OAUTH_CLIENT_ID, SLACK_CONNECT_OAUTH_CLIENT_SECRET,
     SLACK_CONNECT_OAUTH_CALLBACK_URL, SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY } = env;
@@ -89,26 +94,8 @@ export function loadSlackConnectConfig(env: NodeJS.ProcessEnv) {
   return value.data;
 }
 
-const githubConfig = linearConfig.extend({ clientId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/), clientSecret: clientSecret.unwrap().max(512) });
-export function loadGitHubConnectConfig(env: NodeJS.ProcessEnv) {
-  const { GITHUB_CONNECT_OAUTH_CLIENT_ID, GITHUB_CONNECT_OAUTH_CLIENT_SECRET,
-    GITHUB_CONNECT_OAUTH_CALLBACK_URL, GITHUB_CONNECT_CREDENTIAL_ENCRYPTION_KEY } = env;
-  if (![GITHUB_CONNECT_OAUTH_CLIENT_ID, GITHUB_CONNECT_OAUTH_CLIENT_SECRET].some(Boolean)) return undefined;
-  const value = githubConfig.safeParse({ clientId: GITHUB_CONNECT_OAUTH_CLIENT_ID, clientSecret: GITHUB_CONNECT_OAUTH_CLIENT_SECRET,
-    redirectUri: GITHUB_CONNECT_OAUTH_CALLBACK_URL, encryptionKey: GITHUB_CONNECT_CREDENTIAL_ENCRYPTION_KEY });
-  if (!value.success || value.data.redirectUri !== `${appOrigin(env)}${GITHUB_CONNECT_CALLBACK_PATH}`
-    || value.data.clientId === env.MCP_OAUTH_GITHUB_CLIENT_ID || value.data.clientSecret === env.MCP_OAUTH_GITHUB_CLIENT_SECRET
-    || [env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY, env.GMAIL_CREDENTIAL_ENCRYPTION_KEY,
-      env.LINEAR_CREDENTIAL_ENCRYPTION_KEY, env.SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.MCP_CREDENTIAL_ENCRYPTION_KEY,
-      env.PIPEDREAM_CLIENT_SECRET, env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET, GITHUB_CONNECT_OAUTH_CLIENT_SECRET]
-      .some(secret => secret && secret === GITHUB_CONNECT_CREDENTIAL_ENCRYPTION_KEY)) {
-    throw new Error('GitHub integration configuration unavailable');
-  }
-  return value.data;
-}
-
 const discordSecret = z.string().max(512).regex(/^[A-Za-z0-9._-]+$/);
-const discordConfig = linearConfig.extend({ clientId: z.string().regex(/^[1-9]\d{0,19}$/),
+const discordConfig = providerConfig.extend({ clientId: z.string().regex(/^[1-9]\d{0,19}$/),
   clientSecret: discordSecret, botToken: discordSecret });
 export function loadDiscordConnectConfig(env: NodeJS.ProcessEnv) {
   const { DISCORD_CONNECT_OAUTH_CLIENT_ID, DISCORD_CONNECT_OAUTH_CLIENT_SECRET, DISCORD_CONNECT_BOT_TOKEN,
@@ -128,25 +115,25 @@ export function loadDiscordConnectConfig(env: NodeJS.ProcessEnv) {
   return value.data;
 }
 
-const jiraConfig = linearConfig.extend({ clientId: z.string().max(512).regex(/^[A-Za-z0-9._-]+$/) });
-export function loadJiraConnectConfig(env: NodeJS.ProcessEnv) {
-  const { JIRA_CONNECT_OAUTH_CLIENT_ID, JIRA_CONNECT_OAUTH_CLIENT_SECRET,
-    JIRA_CONNECT_OAUTH_CALLBACK_URL, JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY } = env;
-  if (![JIRA_CONNECT_OAUTH_CLIENT_ID, JIRA_CONNECT_OAUTH_CLIENT_SECRET].some(Boolean)) return undefined;
-  const value = jiraConfig.safeParse({ clientId: JIRA_CONNECT_OAUTH_CLIENT_ID, clientSecret: JIRA_CONNECT_OAUTH_CLIENT_SECRET,
-    redirectUri: JIRA_CONNECT_OAUTH_CALLBACK_URL, encryptionKey: JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY });
-  if (!value.success || value.data.redirectUri !== `${appOrigin(env)}${JIRA_CONNECT_CALLBACK_PATH}`
-    || [env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY, env.GMAIL_CREDENTIAL_ENCRYPTION_KEY, env.LINEAR_CREDENTIAL_ENCRYPTION_KEY,
-      env.SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.DISCORD_CONNECT_CREDENTIAL_ENCRYPTION_KEY,
-      env.GITHUB_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.MCP_CREDENTIAL_ENCRYPTION_KEY,
-      env.PIPEDREAM_CLIENT_SECRET, env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET, JIRA_CONNECT_OAUTH_CLIENT_SECRET]
-      .some(secret => secret && secret === JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY)) {
-    throw new Error('Jira integration configuration unavailable');
+const githubConfig = providerConfig.extend({ clientId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/), clientSecret: clientSecret.unwrap().max(512) });
+export function loadGitHubConnectConfig(env: NodeJS.ProcessEnv) {
+  const { GITHUB_CONNECT_OAUTH_CLIENT_ID, GITHUB_CONNECT_OAUTH_CLIENT_SECRET,
+    GITHUB_CONNECT_OAUTH_CALLBACK_URL, GITHUB_CONNECT_CREDENTIAL_ENCRYPTION_KEY } = env;
+  if (![GITHUB_CONNECT_OAUTH_CLIENT_ID, GITHUB_CONNECT_OAUTH_CLIENT_SECRET].some(Boolean)) return undefined;
+  const value = githubConfig.safeParse({ clientId: GITHUB_CONNECT_OAUTH_CLIENT_ID, clientSecret: GITHUB_CONNECT_OAUTH_CLIENT_SECRET,
+    redirectUri: GITHUB_CONNECT_OAUTH_CALLBACK_URL, encryptionKey: GITHUB_CONNECT_CREDENTIAL_ENCRYPTION_KEY });
+  if (!value.success || value.data.redirectUri !== `${appOrigin(env)}${GITHUB_CONNECT_CALLBACK_PATH}`
+    || value.data.clientId === env.MCP_OAUTH_GITHUB_CLIENT_ID || value.data.clientSecret === env.MCP_OAUTH_GITHUB_CLIENT_SECRET
+    || [env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY, env.GMAIL_CREDENTIAL_ENCRYPTION_KEY,
+      env.LINEAR_CREDENTIAL_ENCRYPTION_KEY, env.SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.MCP_CREDENTIAL_ENCRYPTION_KEY,
+      env.PIPEDREAM_CLIENT_SECRET, env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET, GITHUB_CONNECT_OAUTH_CLIENT_SECRET]
+      .some(secret => secret && secret === GITHUB_CONNECT_CREDENTIAL_ENCRYPTION_KEY)) {
+    throw new Error('GitHub integration configuration unavailable');
   }
   return value.data;
 }
 
-const notionConfig = linearConfig.extend({ clientId: z.uuid() });
+const notionConfig = providerConfig.extend({ clientId: z.uuid() });
 
 export function loadNotionConfig(env: NodeJS.ProcessEnv) {
   const { NOTION_OAUTH_CLIENT_ID, NOTION_OAUTH_CLIENT_SECRET, NOTION_OAUTH_CALLBACK_URL, NOTION_CREDENTIAL_ENCRYPTION_KEY } = env;
@@ -163,14 +150,51 @@ export function loadNotionConfig(env: NodeJS.ProcessEnv) {
   return value.data;
 }
 
+const jiraConfig = providerConfig.extend({ clientId: z.string().max(512).regex(/^[A-Za-z0-9._-]+$/) });
+export function loadJiraConnectConfig(env: NodeJS.ProcessEnv) {
+  const { JIRA_CONNECT_OAUTH_CLIENT_ID, JIRA_CONNECT_OAUTH_CLIENT_SECRET,
+    JIRA_CONNECT_OAUTH_CALLBACK_URL, JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY } = env;
+  if (![JIRA_CONNECT_OAUTH_CLIENT_ID, JIRA_CONNECT_OAUTH_CLIENT_SECRET].some(Boolean)) return undefined;
+  const value = jiraConfig.safeParse({ clientId: JIRA_CONNECT_OAUTH_CLIENT_ID, clientSecret: JIRA_CONNECT_OAUTH_CLIENT_SECRET,
+    redirectUri: JIRA_CONNECT_OAUTH_CALLBACK_URL, encryptionKey: JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY });
+  if (!value.success || value.data.redirectUri !== `${appOrigin(env)}${JIRA_CONNECT_CALLBACK_PATH}`
+    || [env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY, env.GMAIL_CREDENTIAL_ENCRYPTION_KEY, env.LINEAR_CREDENTIAL_ENCRYPTION_KEY,
+      env.SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.DISCORD_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.GITHUB_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.MCP_CREDENTIAL_ENCRYPTION_KEY,
+      env.PIPEDREAM_CLIENT_SECRET, env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET, JIRA_CONNECT_OAUTH_CLIENT_SECRET]
+      .some(secret => secret && secret === JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY)) {
+    throw new Error('Jira integration configuration unavailable');
+  }
+  return value.data;
+}
+
+const opaqueClientConfig = providerConfig.extend({ clientId: z.string().min(1).max(512).regex(/^[A-Za-z0-9_-]+$/) });
+
+export function loadDropboxConnectConfig(env: NodeJS.ProcessEnv) {
+  const { DROPBOX_CONNECT_OAUTH_CLIENT_ID, DROPBOX_CONNECT_OAUTH_CLIENT_SECRET,
+    DROPBOX_CONNECT_OAUTH_CALLBACK_URL, DROPBOX_CONNECT_CREDENTIAL_ENCRYPTION_KEY } = env;
+  if (![DROPBOX_CONNECT_OAUTH_CLIENT_ID, DROPBOX_CONNECT_OAUTH_CLIENT_SECRET].some(Boolean)) return undefined;
+  const value = opaqueClientConfig.safeParse({ clientId: DROPBOX_CONNECT_OAUTH_CLIENT_ID, clientSecret: DROPBOX_CONNECT_OAUTH_CLIENT_SECRET,
+    redirectUri: DROPBOX_CONNECT_OAUTH_CALLBACK_URL, encryptionKey: DROPBOX_CONNECT_CREDENTIAL_ENCRYPTION_KEY });
+  if (!value.success || value.data.redirectUri !== `${appOrigin(env)}${DROPBOX_CONNECT_CALLBACK_PATH}`
+    || [env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY, env.GMAIL_CREDENTIAL_ENCRYPTION_KEY, env.LINEAR_CREDENTIAL_ENCRYPTION_KEY,
+      env.SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.DISCORD_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY,
+      env.MCP_CREDENTIAL_ENCRYPTION_KEY, env.PIPEDREAM_CLIENT_SECRET, env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET,
+      DROPBOX_CONNECT_OAUTH_CLIENT_SECRET].some(secret => secret && secret === DROPBOX_CONNECT_CREDENTIAL_ENCRYPTION_KEY)) {
+    throw new Error('Dropbox integration configuration unavailable');
+  }
+  return value.data;
+}
+
 type WorkspaceProviderConfigs = {
   googleDrive?: ReturnType<typeof loadGoogleWorkspaceConfig>;
   linear?: ReturnType<typeof loadLinearConfig>;
   slack?: ReturnType<typeof loadSlackConnectConfig>;
-  github?: ReturnType<typeof loadGitHubConnectConfig>;
   discord?: ReturnType<typeof loadDiscordConnectConfig>;
-  jira?: ReturnType<typeof loadJiraConnectConfig>;
+  github?: ReturnType<typeof loadGitHubConnectConfig>;
   notion?: ReturnType<typeof loadNotionConfig>;
+  jira?: ReturnType<typeof loadJiraConnectConfig>;
+  dropbox?: ReturnType<typeof loadDropboxConnectConfig>;
+  dropbox?: ReturnType<typeof loadDropboxConnectConfig>;
 };
 export interface PlatformGoogleWorkspace {
   execute(owner: string, connection: { id: string; user_id: string; service: string; pipedream_account_id: string }, input: {
@@ -211,13 +235,13 @@ export async function createPlatformGoogleWorkspace(options: {
       consent: PLATFORM_FEATURE_FLAGS.googleContactsOAuth,
       retirePipedream: PLATFORM_FEATURE_FLAGS.googleContactsPipedreamRetired,
     } : undefined,
-    google_sheets: config.googleDrive?.sheetsClientId ? {
-      consent: PLATFORM_FEATURE_FLAGS.googleSheetsOAuth,
-      retirePipedream: PLATFORM_FEATURE_FLAGS.googleSheetsPipedreamRetired,
-    } : undefined,
     google_slides: config.googleDrive?.slidesClientId ? {
       consent: PLATFORM_FEATURE_FLAGS.googleSlidesOAuth,
       retirePipedream: PLATFORM_FEATURE_FLAGS.googleSlidesPipedreamRetired,
+    } : undefined,
+    google_sheets: config.googleDrive?.sheetsClientId ? {
+      consent: PLATFORM_FEATURE_FLAGS.googleSheetsOAuth,
+      retirePipedream: PLATFORM_FEATURE_FLAGS.googleSheetsPipedreamRetired,
     } : undefined,
     linear: config.linear ? {
       consent: PLATFORM_FEATURE_FLAGS.linearOAuth,
@@ -227,13 +251,17 @@ export async function createPlatformGoogleWorkspace(options: {
       consent: PLATFORM_FEATURE_FLAGS.slackConnectOAuth,
       retirePipedream: PLATFORM_FEATURE_FLAGS.slackConnectPipedreamRetired,
     } : undefined,
+    discord: config.discord ? {
+      consent: PLATFORM_FEATURE_FLAGS.discordConnectOAuth,
+      retirePipedream: PLATFORM_FEATURE_FLAGS.discordConnectPipedreamRetired,
+    } : undefined,
     github: config.github ? {
       consent: PLATFORM_FEATURE_FLAGS.gitHubConnectOAuth,
       retirePipedream: PLATFORM_FEATURE_FLAGS.gitHubConnectPipedreamRetired,
     } : undefined,
-    discord: config.discord ? {
-      consent: PLATFORM_FEATURE_FLAGS.discordConnectOAuth,
-      retirePipedream: PLATFORM_FEATURE_FLAGS.discordConnectPipedreamRetired,
+    dropbox: config.dropbox ? {
+      consent: PLATFORM_FEATURE_FLAGS.dropboxConnectOAuth,
+      retirePipedream: PLATFORM_FEATURE_FLAGS.dropboxConnectPipedreamRetired,
     } : undefined,
     jira: config.jira ? {
       consent: PLATFORM_FEATURE_FLAGS.jiraConnectOAuth,

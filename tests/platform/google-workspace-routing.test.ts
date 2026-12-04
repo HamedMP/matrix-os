@@ -1,14 +1,14 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
-import { loadDiscordConnectConfig, loadGitHubConnectConfig, loadJiraConnectConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
+import { loadDiscordConnectConfig, loadDropboxConnectConfig, loadGitHubConnectConfig, loadJiraConnectConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
 import { createApp } from '../../packages/platform/src/main.js';
 import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { cleanupProxyRoutingTest, JWT_SECRET, setupProxyRoutingTest, stubOrchestrator } from './proxy-routing-test-utils.js';
 
 const headers = { host: 'app.matrix-os.com' };
 
-describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'jira', 'notion'])('Matrix %s launcher routing', family => {
+describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox'])('Matrix %s launcher routing', family => {
   const launch = `/api/integrations/${family}/oauth/authorize`;
   const callback = `/api/integrations/${family}/oauth/callback`;
   const target = `${launch}?state=${'a'.repeat(43)}`;
@@ -112,4 +112,15 @@ it('requires dedicated Jira credential configuration and an exact callback', () 
   expect(() => loadJiraConnectConfig({ ...jira, JIRA_CONNECT_OAUTH_CLIENT_SECRET: undefined })).toThrow();
   expect(() => loadJiraConnectConfig({ ...jira, JIRA_CONNECT_OAUTH_CALLBACK_URL: jira.JIRA_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
   expect(() => loadJiraConnectConfig({ ...jira, DISCORD_CONNECT_CREDENTIAL_ENCRYPTION_KEY: jira.JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
+});
+
+it('requires dedicated Dropbox credentials and the exact callback', () => {
+  const dropbox = { DROPBOX_CONNECT_OAUTH_CLIENT_ID: 'matrix-dropbox-id', DROPBOX_CONNECT_OAUTH_CLIENT_SECRET: 'dropbox-secret',
+    DROPBOX_CONNECT_CREDENTIAL_ENCRYPTION_KEY: 'd'.repeat(43),
+    DROPBOX_CONNECT_OAUTH_CALLBACK_URL: 'https://app.matrix-os.com/api/integrations/dropbox/oauth/callback' };
+  expect(loadDropboxConnectConfig({})).toBeUndefined();
+  expect(loadDropboxConnectConfig(dropbox)).toMatchObject({ clientId: dropbox.DROPBOX_CONNECT_OAUTH_CLIENT_ID });
+  expect(() => loadDropboxConnectConfig({ ...dropbox, DROPBOX_CONNECT_OAUTH_CLIENT_SECRET: undefined })).toThrow();
+  expect(() => loadDropboxConnectConfig({ ...dropbox, DROPBOX_CONNECT_OAUTH_CALLBACK_URL: dropbox.DROPBOX_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
+  expect(() => loadDropboxConnectConfig({ ...dropbox, JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY: dropbox.DROPBOX_CONNECT_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
 });
