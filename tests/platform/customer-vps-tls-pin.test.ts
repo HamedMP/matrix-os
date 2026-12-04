@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
@@ -27,14 +27,21 @@ const wrongPin = 'a'.repeat(64);
 beforeAll(() => {
   directory = mkdtempSync(join(tmpdir(), 'matrix-vps-pin-'));
   const path = (name: string) => join(directory, name);
-  // Already expired, like a VPS certificate that was never renewed.
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=customer-vps.matrix-os.local',
-    '-keyout', path('key.pem'), '-out', path('fresh.pem')], { stdio: 'ignore' });
-  execFileSync('openssl', ['req', '-new', '-key', path('key.pem'), '-subj', '/CN=customer-vps.matrix-os.local', '-out', path('csr.pem')], { stdio: 'ignore' });
-  execFileSync('openssl', ['x509', '-req', '-in', path('csr.pem'), '-signkey', path('key.pem'), '-days', '-1', '-out', path('cert.pem')], { stdio: 'ignore' });
+  // Already expired, like a VPS certificate that was never renewed. OpenSSL 3.5
+  // (Ubuntu 26.04) rejects `x509 -days -1`; `ca` takes explicit dates on 3.0 and 3.5.
+  execFileSync('openssl', ['req', '-new', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=customer-vps.matrix-os.local',
+    '-keyout', path('key.pem'), '-out', path('csr.pem')], { stdio: 'ignore' });
+  writeFileSync(path('index.txt'), '');
+  writeFileSync(path('serial'), '01\n');
+  mkdirSync(path('issued'));
+  writeFileSync(path('ca.cnf'), `[ca]\ndefault_ca = expired\n[expired]\ndatabase = ${path('index.txt')}\n`
+    + `new_certs_dir = ${path('issued')}\nserial = ${path('serial')}\ndefault_md = sha256\npolicy = any\n[any]\ncommonName = supplied\n`);
+  execFileSync('openssl', ['ca', '-batch', '-selfsign', '-config', path('ca.cnf'), '-keyfile', path('key.pem'), '-in', path('csr.pem'),
+    '-startdate', '20200101000000Z', '-enddate', '20200102000000Z', '-out', path('cert.pem')], { stdio: 'ignore' });
   cert = readFileSync(path('cert.pem'), 'utf8');
   key = readFileSync(path('key.pem'), 'utf8');
   pin = spkiSha256(new X509Certificate(cert));
+  if (Date.parse(new X509Certificate(cert).validTo) >= Date.now()) throw new Error('test certificate must be expired');
 });
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 afterEach(async () => {
