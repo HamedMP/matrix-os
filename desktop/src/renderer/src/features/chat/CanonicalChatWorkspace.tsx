@@ -1,3 +1,4 @@
+import { useDesktopNotificationView } from "../../lib/notification-view";
 import { PROJECT_SETUP_COMPOSER_CLASS, projectSetupDetailPresentation, projectSetupControlsMessageId } from "@matrix-os/ui";
 import { useDesktopProjectSetup } from "../project/use-desktop-project-setup";
 import { useDesktopProjectSlashScope } from "../project/desktop-project-slash-scope";
@@ -479,6 +480,9 @@ function CanonicalChatWorkspaceContent({
   const activeRunRecord = activeRun
     ? controller.detail?.runs.find((run) => run.id === activeRun.runId)
     : undefined;
+  const visibleChatId = active && !explicitSharedRoute && !inspectorExclusive && globalView === "conversation"
+    && controller.detail?.record.chat.id === routedComposerChatId ? routedComposerChatId ?? null : null;
+  useDesktopNotificationView(visibleChatId, Boolean(activeRun), authStatus === "signed-in");
   const canSteerActiveRun = activeRunRecord?.capabilitySnapshot.steering === "same_run";
   const serverQueuedTurns = controller.detail?.queuedTurns ?? [];
   const queuedTurns = optimisticQueuedTurns ?? serverQueuedTurns;

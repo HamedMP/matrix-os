@@ -9,8 +9,9 @@ export interface NotificationEventsTable {
   source: "canonical_chat" | "bot" | "coding_agent";
   source_ref: string; chat_id: string | null; run_id: string | null; message_seq: number | null; thread_id: string | null;
   title: string; preview: string | null; urgency: "high" | "normal";
-  state: "open" | "sending" | "pushed" | "resolved" | "expired" | "suppressed" | "failed";
-  phone_send_after: Timestamp; evaluated_at: Timestamp | null; claimed_at: Timestamp | null;
+  state: "open" | "inline" | "delivered" | "sending" | "pushed" | "resolved" | "expired" | "suppressed" | "failed";
+  phone_send_after: Timestamp | null;
+  delivered_device: ColumnType<string | null, string | null | undefined, string | null>; evaluated_at: Timestamp | null; claimed_at: Timestamp | null;
   claim_token: string | null; push_attempts: number;
   expires_at: Timestamp; created_at: Timestamp; resolved_at: Timestamp | null;
 }
@@ -42,8 +43,8 @@ export async function addCodingAgentNotifications(trx: Transaction<NotificationD
     WHERE state IN ('open','sending','pushed') AND source='coding_agent'`.execute(trx);
 }
 export interface NotificationAttemptsTable {
-  id: string; event_id: string; channel: "expo_push"; device_id: string | null;
-  outcome: "sent" | "failed"; created_at: Timestamp;
+  id: string; event_id: string; channel: "expo_push" | "electron" | "web" | "mobile_live"; device_id: string | null;
+  outcome: "sent" | "failed" | "displayed" | "inline" | "unavailable" | "timeout"; created_at: Timestamp;
   dismiss_after: ColumnType<Date | null, Date | null | undefined, Date | null>;
   dismiss_claim_token: ColumnType<string | null, string | null | undefined, string | null>;
   dismiss_attempts: ColumnType<number, number | undefined, number>;
@@ -73,4 +74,25 @@ export async function createAttentionTables(trx: Transaction<NotificationDatabas
     channel text NOT NULL CHECK (channel='expo_push'), device_id text,
     outcome text NOT NULL CHECK (outcome IN ('sent','failed')), created_at timestamptz NOT NULL
   )`.execute(trx);
+}
+
+export async function addComputerNotificationDelivery(trx: Transaction<NotificationDatabase>): Promise<void> {
+  await sql`ALTER TABLE notification_events
+    ALTER COLUMN phone_send_after DROP NOT NULL,
+    ADD COLUMN delivered_device text CHECK (char_length(delivered_device) <= 64),
+    DROP CONSTRAINT notification_events_state_check,
+    ADD CONSTRAINT notification_events_state_check CHECK (state IN ('open','inline','delivered','sending','pushed','resolved','expired','suppressed','failed'))`.execute(trx);
+  await sql`ALTER TABLE notification_attempts
+    DROP CONSTRAINT notification_attempts_channel_check,
+    ADD CONSTRAINT notification_attempts_channel_check CHECK (channel IN ('expo_push','electron','web','mobile_live')),
+    DROP CONSTRAINT notification_attempts_outcome_check,
+    ADD CONSTRAINT notification_attempts_outcome_check CHECK (outcome IN ('sent','failed','displayed','inline','unavailable','timeout'))`.execute(trx);
+  await sql`CREATE UNIQUE INDEX notification_attempts_banner_device ON notification_attempts(event_id,device_id)
+    WHERE channel IN ('electron','web','mobile_live')`.execute(trx);
+  await sql`CREATE INDEX notification_events_unevaluated ON notification_events(owner_id,created_at)
+    WHERE state='open' AND evaluated_at IS NULL`.execute(trx);
+  await sql`CREATE INDEX notification_events_computer_chat ON notification_events(owner_id,chat_id)
+    WHERE state IN ('inline','delivered')`.execute(trx);
+  await sql`CREATE INDEX notification_events_computer_due ON notification_events(owner_id,phone_send_after)
+    WHERE state='delivered' AND phone_send_after IS NOT NULL`.execute(trx);
 }

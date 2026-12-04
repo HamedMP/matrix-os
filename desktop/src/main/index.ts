@@ -6,6 +6,8 @@ import { initializeDesktopPreview } from "./preview-pair-startup";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, MessageChannelMain, Notification, safeStorage, screen, session, shell, webContents, type IpcMainInvokeEvent } from "electron";
 import { join, dirname } from "node:path";
 import { createHash } from "node:crypto";
+import { createDesktopNotificationRuntime } from "./notification-runtime";
+import { createDesktopNotificationLinks, registerDesktopNotificationIpc } from "./notification-links";
 import { createFileDownloadService } from "./files/file-download-service";
 import { createOrganizationDriveTransferService } from "./files/organization-drive-transfer";
 import { readDriveUploadFile, saveDriveDownloadFile } from "./files/organization-drive-file-io";
@@ -182,6 +184,7 @@ let drainingImports=false;
 let organizationDriveTransfers: ReturnType<typeof createOrganizationDriveTransferService> | null = null;
 let downloadsDrained = false;
 let drainingDownloads = false;
+let disposeNotifications: (() => void) | null = null;
 let closeCodingAgentThreadEvents: (() => void) | null = null;
 let handleUpdateBeforeQuit: ((event: { preventDefault(): void }) => void) | null = null;
 let handleAnalyticsBeforeQuit: ((event: { preventDefault(): void }) => boolean) | null = null;
@@ -202,7 +205,19 @@ function focusMainWindow(to?: "settings"): void {
   if (to === "settings") sendEvent("shortcut:action", { id: "nav.settings" });
 }
 
-// Org-link hand-off (spec 2693): `matrixos://shared-app/<scopeId>`; other links only focus.
+const notificationLinks = createDesktopNotificationLinks({
+  schemes: channelIdentity.deepLinkSchemes,
+  send(link) {
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+    sendEvent("notification:clicked", link);
+    return true;
+  },
+});
+function openNotificationWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) focusMainWindow();
+  else restoreMainWindowForDeepLink?.();
+}
+// Application links are independently validated before any renderer navigation.
 const sharedAppDeepLinks = createSharedAppDeepLinks({
   schemes: channelIdentity.deepLinkSchemes,
   send: (link) => {
@@ -215,7 +230,7 @@ const sharedAppDeepLinks = createSharedAppDeepLinks({
 {
   // Windows/Linux cold start passes the link in argv; the renderer takes it once it listens.
   const coldStartLink = process.argv.find(isMatrixOsDeepLink);
-  if (coldStartLink) sharedAppDeepLinks.handle(coldStartLink);
+  if (coldStartLink) { notificationLinks.handle(coldStartLink); sharedAppDeepLinks.handle(coldStartLink); }
 }
 
 /** Set once the app is ready: reopens the main window through the single-flight path. */
@@ -227,7 +242,7 @@ const handleDeepLink = createDesktopDeepLinkHandler({
   focusMainWindow,
   // Before the app is ready the startup path opens the main window itself.
   reopenMainWindow: () => restoreMainWindowForDeepLink?.(),
-  links: sharedAppDeepLinks,
+  links: { handle: url => notificationLinks.handle(url) || sharedAppDeepLinks.handle(url) },
 });
 
 function sendEvent<C extends EventChannel>(channel: C, payload: EventPayload<C>): void {
@@ -394,6 +409,7 @@ if (!gotLock) {
       let cancelChatElectronPreview: (() => Promise<void>) | undefined;
       let cancelChatMacTerminal: (() => Promise<void>) | undefined;
       let refreshMacActivity: (() => void) | undefined;
+      let notifications: Awaited<ReturnType<typeof createDesktopNotificationRuntime>> | undefined;
       const auth = new AuthService({
         ...(previewContext ? { previewContext } : {}),
         authRedirectUri: channelIdentity.authRedirectUri,
@@ -404,6 +420,8 @@ if (!gotLock) {
         saveProfile: (profile) => store.set("profile", profile),
         clearProfile: () => store.delete("profile"),
         onAuthChanged: (status) => {
+          notificationLinks.authChanged();
+          notifications?.refreshConnection();
           void cancelChatElectronPreview?.();
           void cancelChatMacTerminal?.();
           refreshMacActivity?.();
@@ -427,6 +445,13 @@ if (!gotLock) {
         },
       });
       await auth.init();
+      const desktopNotifications = await createDesktopNotificationRuntime({ store, auth, appVersion: app.getVersion(),
+        window: () => mainWindow,
+        open: link => { notificationLinks.open(link); openNotificationWindow(); },
+        setBadge: count => { app.setBadgeCount(count); },
+      });
+      notifications = desktopNotifications;
+      disposeNotifications = desktopNotifications.dispose;
       const desktopPairing = process.platform === "darwin"
         ? createDesktopPairing({ auth, safeStorage, userData, window: () => mainWindow })
         : null;
@@ -816,6 +841,11 @@ if (!gotLock) {
         isMainWindowSender: (event) => senderRole(windowSenders, event) === "main",
         take: () => sharedAppDeepLinks.take(),
       });
+      registerDesktopNotificationIpc(ipcMain, {
+        isMainWindowSender: event => senderRole(windowSenders, event) === "main",
+        setView: desktopNotifications.setView,
+        take: notificationLinks.take,
+      });
       registerIpcHandlers(ipcMain, {
         authorizeSender,
         // Windows is out of scope for the Terminal window (spec 651).
@@ -836,20 +866,11 @@ if (!gotLock) {
         shortcuts: shortcuts.service,
         embeds,
         openExternal: openExternalHttpUrl,
-        setBadgeCount: (count) => {
-          app.setBadgeCount(count);
-        },
-        notify: ({ threadId, title, body }) => {
-          if (!Notification.isSupported()) return;
-          const notification = new Notification({ title, body, silent: false });
-          notification.on("click", () => {
-            mainWindow?.show();
-            mainWindow?.focus();
-            sendEvent("notification:clicked", { threadId });
-          });
-          notification.show();
-        },
+        setBadgeCount: desktopNotifications.setRendererBadge,
+        notify: desktopNotifications.legacy,
         onRuntimeChanged: (slot) => {
+          notificationLinks.authChanged();
+          desktopNotifications.refreshConnection();
           cancelDesktopPairing?.();
           void cancelChatElectronPreview?.();
           void cancelChatMacTerminal?.();
@@ -971,9 +992,18 @@ if (!gotLock) {
         // A reloaded or crashed renderer must take held org links again before they are sent.
         const releaseRenderer = () => {
           sharedAppDeepLinks.rendererReset();
+          notificationLinks.rendererReset();
+          desktopNotifications.clearView();
           chatElectronPreview.clearFullAccessSelection();
         };
-        mainWindow.webContents.on("did-start-loading", () => sharedAppDeepLinks.rendererReset());
+        mainWindow.webContents.on("did-start-loading", releaseRenderer);
+        const reportNotificationPresence = () => desktopNotifications.reportPresence();
+        mainWindow.on("show", reportNotificationPresence);
+        mainWindow.on("hide", reportNotificationPresence);
+        mainWindow.on("focus", reportNotificationPresence);
+        mainWindow.on("blur", reportNotificationPresence);
+        mainWindow.on("minimize", reportNotificationPresence);
+        mainWindow.on("restore", reportNotificationPresence);
         mainWindow.webContents.on("did-start-navigation", (details) => {
           if (details.isMainFrame && !details.isSameDocument) chatElectronPreview.clearFullAccessSelection();
         });
@@ -1115,6 +1145,8 @@ if (!gotLock) {
   });
 
   app.on("will-quit", () => {
+    disposeNotifications?.();
+    disposeNotifications = null;
     disposeDesktopPairing?.();
     macActivityQuit?.finish();
     if (updateCheckTimer) {
