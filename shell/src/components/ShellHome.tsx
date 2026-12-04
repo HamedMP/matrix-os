@@ -20,6 +20,7 @@ import { Desktop } from "@/components/Desktop";
 import { MobileShell } from "@/components/mobile/MobileShell";
 import { CommandPalette } from "@/components/CommandPalette";
 import { ApprovalDialog } from "@/components/ApprovalDialog";
+import { AppPermissionPromptHost } from "@/components/AppPermissionPromptHost";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { createShellSnapshotScope } from "@/lib/shell-snapshot-cache";
 import { createShellChatNavigationScope } from "@/lib/chat-navigation-scope";
@@ -241,6 +242,7 @@ function ShellHomeBody({
 
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
         <ApprovalDialog />
+        <AppPermissionPromptHost />
       </div>
     </ChatProvider>
     </GetStartedAnswersProvider>
