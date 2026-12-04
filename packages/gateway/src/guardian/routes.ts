@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
-import { GuardianVpsMessageSchema } from "@matrix-os/contracts/onboarding-guardian";
+import { GuardianVpsMessageSchema, isGuardianMessageText } from "@matrix-os/contracts/onboarding-guardian";
 import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
 import { timingSafeStringEquals } from "../security/timing-safe.js";
 import { GUARDIAN_PROOF_HEADER, verifyGuardianMessageProof } from "./proof.js";
@@ -19,12 +19,11 @@ export const GUARDIAN_MESSAGE_PATH = "/api/guardian/message";
 const MESSAGE_BODY_LIMIT = 4096;
 const MUTE_BODY_LIMIT = 1024;
 
-// Defense in depth behind the central allowlist: printable ASCII, newline and ’ ‘ “ ” – — …
-const GUARDIAN_TEXT_CHARS = /^[\x20-\x7E\n‘’“”–—…]+$/;
 // Rendered as plain text: no markdown links or HTML tags, as the central check also refuses.
 const MARKUP = /\]\(|<\/?[A-Za-z!]/;
 const GuardianMessageBodySchema = GuardianVpsMessageSchema.refine(
-  (message) => GUARDIAN_TEXT_CHARS.test(message.text) && !MARKUP.test(message.text),
+  // Defense in depth behind central: the allowlist shared with central and the platform.
+  (message) => isGuardianMessageText(message.text) && !MARKUP.test(message.text),
 );
 const MuteBodySchema = z.strictObject({ muted: z.boolean() });
 

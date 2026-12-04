@@ -360,6 +360,16 @@ describe('platform/guardian internal routes', () => {
       expect((await getGuardianState(db, USER))?.messagesToday).toBe(0);
     });
 
+    it('refuses text outside the shared ASCII allowlist with a generic 422 and reserves nothing', async () => {
+      for (const text of ['Caf\u00e9 is open', '\u0430pp is ready', 'Hel\u200blo', 'a\tb', 'Done \u{1F600}']) {
+        const res = await send(routes(), 'inc-1', text);
+        expect(res.status).toBe(422);
+        expect(await res.json()).toEqual({ error: 'Invalid request' });
+      }
+      expect(await messageRows()).toEqual([]);
+      expect(await (await send(routes(), 'inc-2', 'It’s “starting” – almost done…')).json()).toEqual({ status: 'stored' });
+    });
+
     it('rejects a request without a surface', async () => {
       const res = await central(routes(), '/internal/guardian/messages', {
         method: 'POST', body: JSON.stringify({ clerkUserId: USER, incidentId: 'inc-1', text: 'Hi' }),

@@ -126,9 +126,23 @@ export const GuardianIncidentsResponseSchema = z.object({
 /** Central-chosen incident key; one user message per incident. */
 export const GuardianIncidentIdSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9_:-]+$/);
 
-/** Plain text only: no control characters other than newlines. */
+// Ruling R22: Guardian user messages are English-only. Only printable ASCII,
+// newline and ’ ‘ “ ” – — … may appear. An allowlist closes every look-alike,
+// invisible, combining and homoglyph trick at once, which a denylist cannot.
+const GUARDIAN_MESSAGE_CHARS = /^[\x20-\x7E\n\u2018\u2019\u201C\u201D\u2013\u2014\u2026]+$/;
+
+/**
+ * The one character allowlist every hop applies to a Guardian user message
+ * (central safe-message, the platform's internal messages route and the VPS
+ * gateway): 1-600 characters of printable ASCII, newline and ’ ‘ “ ” – — ….
+ */
+export function isGuardianMessageText(text: string): boolean {
+  return text.length <= GUARDIAN_MESSAGE_MAX_CHARS && GUARDIAN_MESSAGE_CHARS.test(text);
+}
+
+/** Plain text only, within the shared allowlist. */
 const GuardianTextSchema = z.string().trim().min(1).max(GUARDIAN_MESSAGE_MAX_CHARS)
-  .regex(/^(?:[^\p{Cc}]|\n)+$/u);
+  .refine(isGuardianMessageText);
 
 /** Where a Guardian message is shown: the pre-VPS help card or the VPS Guardian thread. */
 export const GUARDIAN_MESSAGE_SURFACES = ["pre_vps", "vps"] as const;
