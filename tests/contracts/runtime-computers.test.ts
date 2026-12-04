@@ -135,6 +135,21 @@ describe("Matrix computer contracts", () => {
     }
   });
 
+  it("labels an owned computer with its owner-given name and keeps fixed labels for other kinds", () => {
+    const ownedComputer = {
+      ...mainComputer,
+      runtimeSlot: "owned-0a1b2c3d",
+      kind: "owned",
+      gatewayPath: "/vm/neo?runtime=owned-0a1b2c3d",
+    } as const;
+    expect(MatrixComputerSchema.parse({ ...ownedComputer, label: "Home lab" }).label).toBe("Home lab");
+    expect(MatrixComputerSchema.parse({ ...ownedComputer, label: "Own Computer" }).label).toBe("Own Computer");
+    for (const label of ["", " Home lab", "x".repeat(65), "Home\nlab", "<b>lab</b>\u0000"]) {
+      expect(MatrixComputerSchema.safeParse({ ...ownedComputer, label }).success).toBe(false);
+    }
+    expect(MatrixComputerSchema.safeParse({ ...mainComputer, label: "Home lab" }).success).toBe(false);
+  });
+
   it("rejects mismatched routes, unsafe fields, client selection, and unbounded lists", () => {
     expect(MatrixComputerSchema.safeParse({
       ...mainComputer,
