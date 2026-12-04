@@ -3,7 +3,7 @@
  * adds the tables it first needs as a new version: A2 adds push tokens.
  */
 import { sql, type ColumnType, type Kysely, type Transaction } from "kysely";
-import { addCanonicalRunNotifications, addCodingAgentNotifications, createAttentionTables, type NotificationEventsTable, type NotificationAttemptsTable } from "./events-schema.js";
+import { addCanonicalRunNotifications, addCodingAgentNotifications, addGuardianTipNotifications, createAttentionTables, type NotificationEventsTable, type NotificationAttemptsTable } from "./events-schema.js";
 import { createPushConsentSchema, reconcileLegacyPushTokens } from "./push-consent-schema.js";
 import { addNotificationDismissalColumns } from "./dismissal-worker.js";
 
@@ -93,6 +93,7 @@ const NOTIFICATION_MIGRATIONS: readonly NotificationMigration[] = [
   { version: 5, name: "canonical_run_notifications", up: addCanonicalRunNotifications },
   { version: 6, name: "coding_agent_notifications", up: addCodingAgentNotifications },
   { version: 7, name: "notification_dismissals", up: addNotificationDismissalColumns },
+  { version: 8, name: "guardian_tip_notifications", up: addGuardianTipNotifications },
 ];
 
 /**
