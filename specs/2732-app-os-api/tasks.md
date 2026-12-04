@@ -27,16 +27,16 @@ The spec states acceptance checks rather than numbered stories. They map to:
 
 ## Phase 1: Setup
 
-- [ ] T001 Amend Principles VI and VIII with one approval per risky power, version 2.6.0, in `.specify/memory/constitution.md`
-- [ ] T002 Add the `@matrix-os/contracts/app-os` export and test alias in `packages/contracts/package.json` and `vitest.config.ts`
+- [x] T001 Amend Principles VI and VIII with one approval per risky power, version 2.6.0, in `.specify/memory/constitution.md`
+- [x] T002 Add the `@matrix-os/contracts/app-os` export and test alias in `packages/contracts/package.json` and `vitest.config.ts`
 
 ## Phase 2: Foundational
 
-- [ ] T003 Write failing registry, scope, protocol and client tests in `tests/contracts/app-os.test.ts`
-- [ ] T004 Implement scopes and operations in `packages/contracts/src/app-os/scopes.ts` and `packages/contracts/src/app-os/operations.ts`
-- [ ] T005 Implement the protocol, limits and client in `packages/contracts/src/app-os/protocol.ts` and `packages/contracts/src/app-os/client.ts`
-- [ ] T006 [P] Write failing route-coverage tests in `tests/contracts/app-os-route-coverage/coverage.test.ts`
-- [ ] T007 Implement the collector and classify every current route in `tests/contracts/app-os-route-coverage/collect.ts` and `tests/contracts/app-os-route-coverage/classification.ts`
+- [x] T003 Write failing registry, scope, protocol and client tests in `tests/contracts/app-os.test.ts`
+- [x] T004 Implement scopes and operations in `packages/contracts/src/app-os/scopes.ts` and `packages/contracts/src/app-os/operations.ts`
+- [x] T005 Implement the protocol, limits and client in `packages/contracts/src/app-os/protocol.ts` and `packages/contracts/src/app-os/client.ts`
+- [x] T006 [P] Write failing route-coverage tests in `tests/contracts/app-os-route-coverage/coverage.test.ts`
+- [x] T007 Implement the collector and classify every current route in `tests/contracts/app-os-route-coverage/collect.ts` and `tests/contracts/app-os-route-coverage/classification.ts`
 
 ## Phase 3: US1 - Declared and approved powers only (P1)
 
