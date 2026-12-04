@@ -263,7 +263,8 @@ describe('platform/guardian internal routes', () => {
       expect(url).toBe('https://metal-host-1.example:8443/api/guardian/message');
       const headers = new Headers(init.headers);
       expect(headers.get('x-matrix-host-auth')).toBe('host-cred');
-      expect(headers.get('x-platform-verified')).toBe(buildPlatformVerificationToken('alice', PLATFORM_SECRET));
+      expect(headers.get('authorization')).toBe(`Bearer ${buildPlatformVerificationToken('alice', PLATFORM_SECRET)}`);
+      expect(headers.has('x-platform-verified')).toBe(false);
       expect(init.redirect).toBe('error');
     });
 
@@ -363,7 +364,8 @@ describe('platform/guardian internal routes', () => {
         expect(url).toBe('https://203.0.113.10:443/api/guardian/message');
         expect(init.redirect).toBe('error');
         expect(init.signal).toBeInstanceOf(AbortSignal);
-        expect(new Headers(init.headers).get('x-platform-verified')).toBe(buildPlatformVerificationToken('alice', PLATFORM_SECRET));
+        expect(new Headers(init.headers).get('authorization')).toBe(`Bearer ${buildPlatformVerificationToken('alice', PLATFORM_SECRET)}`);
+        expect(new Headers(init.headers).has('x-platform-verified')).toBe(false);
         expect(JSON.parse(String(init.body))).toMatchObject({ incidentId: 'inc-1', text: 'Your computer is still starting.' });
         const message = await db.executor.selectFrom('onboarding_guardian_messages').selectAll().executeTakeFirstOrThrow();
         expect(message.surface).toBe('vps');
