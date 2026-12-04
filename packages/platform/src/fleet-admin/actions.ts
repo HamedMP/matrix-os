@@ -315,8 +315,12 @@ export function createFleetActionService(deps: FleetActionDeps & {
       try {
         recovered = mayRecover ? await handler.recover!(action, record, deps) : null;
       } catch (err: unknown) {
-        // A definite refusal (for example Clerk 404 for a deleted user) is a final answer.
-        if (isDefiniteRefusal(err)) {
+        // Only a recover that repeats the write can get a final refusal of it
+        // (for example Clerk 404 for a deleted user). A recover that reads the
+        // outcome back (a refund) proves nothing when the read is rejected: the
+        // refund may have landed, so the action stays open, still counting
+        // against the allowance, and a later pass reads again.
+        if (handler.recoverRepeatsCall && isDefiniteRefusal(err)) {
           await deps.db.transaction((trx) => finishAction(trx, record, { status: 'failed', resultCode: 'provider_refused', now: deps.now() }));
           return true;
         }
