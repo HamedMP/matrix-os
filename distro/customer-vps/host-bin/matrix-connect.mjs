@@ -511,6 +511,11 @@ export async function enroll(argv, env = process.env) {
         warn(`platform sent an invalid answer (${errorName(err)})`);
         return EXIT.unavailable;
       }
+      // A heartbeat for the old connection must not run while the files change:
+      // its late answer could rewrite the state or stop the new tunnel.
+      // Activation starts the service again with the new connection.
+      const activating = env.MATRIX_CONNECT_NO_ACTIVATE !== '1';
+      if (activating && await readText(p.machineEnv) !== null) await systemctl(['stop', 'matrix-connect.service'], env);
       await writeMachineFiles(poll.json.env, poll.json.tunnelToken, p, platform);
       await writeState(p, {
         platformUrl: platform,
@@ -520,7 +525,7 @@ export async function enroll(argv, env = process.env) {
         connectedAt: new Date().toISOString(),
         lastHeartbeat: null,
       });
-      if (env.MATRIX_CONNECT_NO_ACTIVATE !== '1' && !(await activateOrExplain(p, env))) return EXIT.unavailable;
+      if (activating && !(await activateOrExplain(p, env))) return EXIT.unavailable;
       log(`Connected. Open ${platform}`);
       return EXIT.ok;
     }
@@ -566,6 +571,12 @@ async function diskFreeBytes() {
   }
 }
 
+/** Whether the connection a heartbeat started with is still the saved one. */
+async function sameConnection(p, state) {
+  const current = await readState(p);
+  return current.platformUrl === state.platformUrl && current.machineId === state.machineId;
+}
+
 /** One heartbeat. Returns 'ok', 'revoked' or 'error'. */
 export async function heartbeatOnce(env = process.env, p = paths(env)) {
   const machine = await loadMachine(p);
@@ -583,9 +594,14 @@ export async function heartbeatOnce(env = process.env, p = paths(env)) {
     result = await requestJson(`${platform}/api/machines/heartbeat`, { body, headers: machineHeaders(machine) });
   } catch (err) {
     warn(`heartbeat failed (${errorName(err)})`);
-    await writeState(p, { ...state, lastHeartbeat: { at: new Date().toISOString(), result: 'unreachable' } });
+    if (await sameConnection(p, state)) {
+      await writeState(p, { ...state, lastHeartbeat: { at: new Date().toISOString(), result: 'unreachable' } });
+    }
     return 'error';
   }
+  // A new enrollment replaced the connection while this answer was on its way:
+  // it belongs to the old one, so it neither saves state nor stops the tunnel.
+  if (!(await sameConnection(p, state))) return 'error';
   if (result.status === 401) {
     await writeState(p, { ...state, lastHeartbeat: { at: new Date().toISOString(), result: 'revoked' } });
     return 'revoked';
