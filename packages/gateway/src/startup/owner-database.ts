@@ -76,6 +76,7 @@ export async function bootOwnerDatabaseWithFallback(
 }
 
 export interface OwnerDatabaseServices extends OwnerDatabaseFallbackServices {
+  notificationPresence?: import("../notifications/presence-registry.js").NotificationPresenceRegistry;
   notificationRouter?: ReturnType<typeof import("../notifications/router.js").createNotificationRouter>;
   appDb: AppDb | null;
   queryEngine: QueryEngine | null;
