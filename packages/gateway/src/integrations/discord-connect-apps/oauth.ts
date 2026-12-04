@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { DISCORD_CONNECT_CALLBACK_PATH } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import { GoogleWorkspaceOAuthError, type WorkspaceCredentials } from "../google-workspace/oauth.js";
-import { createDiscordHttp, discordDeadline, discordSnowflake, discordToken, DISCORD_ORIGIN } from "./http.js";
+import { createDiscordHttp, discordDeadline, discordSnowflake, discordToken, DISCORD_ORIGIN, type DiscordHttp } from "./http.js";
 
 export const DISCORD_CONNECT_SCOPES = ["identify", "guilds", "guilds.members.read"] as const;
 const tokenReply = z.object({ token_type: z.string().regex(/^bearer$/i), access_token: discordToken,
@@ -28,17 +28,19 @@ export function createDiscordConnectOAuth(options: {
     return { subject: credentials.subject, refreshToken: credentials.refreshToken };
   }
 
-  async function grant(params: Record<string, string>, caller?: AbortSignal) {
-    const http = createDiscordHttp(fetcher, discordDeadline(caller));
+  async function exchangeToken(http: DiscordHttp, params: Record<string, string>) {
     const reply = tokenReply.safeParse(await http.form("/oauth2/token", auth, new URLSearchParams(params)));
     if (!reply.success) throw new GoogleWorkspaceOAuthError();
-    const token = reply.data;
-    const scopes = token.scope.trim().split(/\s+/);
-    if (!DISCORD_CONNECT_SCOPES.every(scope => scopes.includes(scope))) throw new GoogleWorkspaceOAuthError("consent_required");
-    const account = accountReply.safeParse(await http.json("/users/@me", `Bearer ${token.access_token}`, 64 * 1024));
+    const { access_token, refresh_token, scope, expires_in } = reply.data;
+    const scopes = scope.trim().split(/\s+/);
+    return { clientId, accessToken: access_token, refreshToken: refresh_token, expiresAt: now() + expires_in * 1000,
+      scopes: DISCORD_CONNECT_SCOPES.every(required => scopes.includes(required)) ? [...DISCORD_CONNECT_SCOPES] : [] };
+  }
+
+  async function accountFor(http: DiscordHttp, accessToken: string) {
+    const account = accountReply.safeParse(await http.json("/users/@me", `Bearer ${accessToken}`, 64 * 1024));
     if (!account.success) throw new GoogleWorkspaceOAuthError("consent_required");
-    return { account: account.data, credentials: { clientId, accessToken: token.access_token, refreshToken: token.refresh_token,
-      expiresAt: now() + token.expires_in * 1000, scopes: [...DISCORD_CONNECT_SCOPES], subject: account.data.id } };
+    return account.data;
   }
 
   return {
@@ -50,14 +52,25 @@ export function createDiscordConnectOAuth(options: {
       return url.href;
     },
     async exchange(code: string, verifier: string, caller?: AbortSignal) {
-      const { account, credentials } = await grant({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: redirectUri }, caller);
-      return { subject: account.id, email: null, displayName: account.global_name ?? account.username, credentials };
+      const http = createDiscordHttp(fetcher, discordDeadline(caller));
+      const credentials = await exchangeToken(http, { grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: redirectUri });
+      if (!credentials.scopes.length) throw new GoogleWorkspaceOAuthError("consent_required");
+      const account = await accountFor(http, credentials.accessToken);
+      return { subject: account.id, email: null, displayName: account.global_name ?? account.username,
+        credentials: { ...credentials, subject: account.id } };
     },
     async refresh(stored: WorkspaceCredentials, caller?: AbortSignal) {
       const { refreshToken, subject } = requireStored(stored);
-      const { account, credentials } = await grant({ grant_type: "refresh_token", refresh_token: refreshToken }, caller);
+      const http = createDiscordHttp(fetcher, discordDeadline(caller));
+      const credentials = await exchangeToken(http, { grant_type: "refresh_token", refresh_token: refreshToken });
+      return { ...credentials, subject };
+    },
+    async validateRefreshed(stored: WorkspaceCredentials, caller?: AbortSignal) {
+      const { subject } = requireStored(stored);
+      if (!DISCORD_CONNECT_SCOPES.every(scope => stored.scopes.includes(scope))) throw new GoogleWorkspaceOAuthError("invalid_grant");
+      const http = createDiscordHttp(fetcher, discordDeadline(caller));
+      const account = await accountFor(http, stored.accessToken);
       if (subject !== account.id) throw new GoogleWorkspaceOAuthError("invalid_grant");
-      return credentials;
     },
     async revoke(stored: WorkspaceCredentials, caller?: AbortSignal) {
       const { refreshToken } = requireStored(stored);

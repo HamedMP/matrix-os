@@ -38,6 +38,9 @@ async function fixture(pipedream?: PipedreamConnectClient) {
   let onSend: (() => void) | undefined;
   let currentAccess = accessToken;
   let currentRefresh = refreshToken;
+  let identityStatus = 200;
+  let identitySubject = discordUser;
+  const refreshInputs: string[] = [];
   const sendCalls: unknown[] = [];
   const guilds = [{ id: guild, name: "Test guild", owner: false, permissions: "68608", features: [] }];
   const channels = [{ id: visible, guild_id: guild, type: 0, name: "visible", permission_overwrites: [] },
@@ -59,9 +62,12 @@ async function fixture(pipedream?: PipedreamConnectClient) {
         expect(init?.method).toBe("POST");
         const form = init?.body as URLSearchParams;
         if (form.get("grant_type") === "refresh_token") {
-          expect(form.get("refresh_token")).toBe(currentRefresh);
-          currentAccess = "replacement-user-token";
-          currentRefresh = "replacement-refresh-token";
+          const submitted = form.get("refresh_token") ?? "";
+          refreshInputs.push(submitted);
+          if (submitted !== currentRefresh) return Response.json({ error: "invalid_grant" }, { status: 400 });
+          const suffix = refreshInputs.length === 1 ? "" : `-${refreshInputs.length}`;
+          currentAccess = `replacement-user-token${suffix}`;
+          currentRefresh = `replacement-refresh-token${suffix}`;
         } else {
           expect(form.get("grant_type")).toBe("authorization_code");
           expect(form.get("code")).toBe("fixture-code");
@@ -81,7 +87,9 @@ async function fixture(pipedream?: PipedreamConnectClient) {
         return Response.json({ id: botApplication });
       case "/users/@me":
         expect(isUser).toBe(true);
-        return Response.json({ id: discordUser, username: "test-owner", global_name: "Test Owner" });
+        return identityStatus === 200
+          ? Response.json({ id: identitySubject, username: "test-owner", global_name: "Test Owner" })
+          : Response.json({}, { status: identityStatus });
       case "/users/@me/guilds":
         expect(isUser).toBe(true);
         expect(searchParams.get("limit")).toBe("15");
@@ -139,10 +147,12 @@ async function fixture(pipedream?: PipedreamConnectClient) {
   const request = (path: string, method: string, body?: unknown, signal?: AbortSignal) => app.request(path, { method, signal,
     ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
   });
-  return { app, request, provider, owner, other, db, sendCalls, guilds, channels, messages,
+  return { app, request, provider, owner, other, db, sendCalls, guilds, channels, messages, refreshInputs,
     setActor: (id: string) => { actor = id; }, setMember: (yes: boolean) => { member = yes; },
     setCanSend: (yes: boolean) => { canSend = yes; }, setHistory: (yes: boolean) => { visibleHistory = yes; },
     setBotApplication: (id: string) => { botApplication = id; },
+    setIdentityStatus: (status: number) => { identityStatus = status; },
+    setIdentitySubject: (id: string) => { identitySubject = id; },
     disconnectCallerOnSend: (disconnect: () => void) => { onSend = disconnect; },
     retire: () => { isRetired = true; }, close: async () => { await configured.close(); await db.destroy(); } };
 }
@@ -253,6 +263,56 @@ describe("Matrix Discord Connect Apps", () => {
       expect(proxyGet).toHaveBeenCalledOnce();
       expect((await f.request(`/${direct.id}`, "DELETE")).status).toBe(200);
       expect(await f.db.listConnectedServices(f.owner)).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it.each([false, true])("retries verified identity using the saved rotation when its access token expired=%s", async expired => {
+    let instant = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => instant);
+    const f = await fixture();
+    try {
+      const direct = await connect(f);
+      const refresh = () => f.request(`/${direct.id}/refresh`, "POST");
+      const call = () => f.request("/call", "POST", { service: "discord", action: "list_servers",
+        connectionId: direct.id, label: "Work", params: { limit: 15 } });
+
+      f.setIdentityStatus(503);
+      expect((await refresh()).status).toBe(502);
+      expect(f.refreshInputs).toEqual([refreshToken]);
+      expect((await f.db.getConnectedService(direct.id))?.status).toBe("expired");
+      expect((await call()).ok).toBe(false);
+      expect(f.provider.mock.calls.some(([url]) => new URL(String(url)).pathname.endsWith("/users/@me/guilds"))).toBe(false);
+
+      if (expired) instant += 3_600_000;
+      f.setIdentityStatus(200);
+      const resumed = await refresh();
+      expect(resumed.status).toBe(200);
+      expect(f.refreshInputs).toEqual(expired ? [refreshToken, "replacement-refresh-token"] : [refreshToken]);
+      expect((await f.db.getConnectedService(direct.id))?.status).toBe("active");
+      expect(await (await call()).json()).toMatchObject({ data: f.guilds });
+      expect(new Headers(f.provider.mock.lastCall?.[1]?.headers).get("authorization"))
+        .toBe(expired ? "Bearer replacement-user-token-2" : "Bearer replacement-user-token");
+    } finally {
+      await f.close();
+      clock.mockRestore();
+    }
+  });
+
+  it("keeps rotations for a different Discord identity unavailable to actions", async () => {
+    const f = await fixture();
+    try {
+      const direct = await connect(f);
+      f.setIdentitySubject(guild);
+      expect((await f.request(`/${direct.id}/refresh`, "POST")).status).toBe(409);
+      expect((await f.db.getConnectedService(direct.id))?.status).toBe("expired");
+      f.setIdentitySubject(discordUser);
+      expect((await f.request(`/${direct.id}/refresh`, "POST")).status).toBe(409);
+      expect((await f.request("/call", "POST", { service: "discord", action: "list_servers",
+        connectionId: direct.id, label: "Work", params: { limit: 15 } })).ok).toBe(false);
+      expect(f.refreshInputs).toEqual([refreshToken]);
+      expect(f.provider.mock.calls.some(([url]) => new URL(String(url)).pathname.endsWith("/users/@me/guilds"))).toBe(false);
     } finally {
       await f.close();
     }
