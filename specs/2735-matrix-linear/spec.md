@@ -25,4 +25,8 @@ Use a dedicated Linear OAuth app with the exact `/api/integrations/linear/oauth/
 3. Enable `linear-pipedream-retired` for the verified cohort. Hide retired connections from action selection and block linear legacy dispatch, refresh, and import. Retain the owner's ability to revoke the existing Pipedream grant.
 4. Repeat with Pipedream credentials absent once legacy grants in scope have been cleared. The shared Pipedream runtime can be removed after the other connectors complete retirement.
 
+## Public documentation
+
+Before rollout, open a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` to document Linear consent, workspace selection, reconnecting saved actions, and the behavior after Pipedream retirement. Link the public docs PR from the rollout ticket.
+
 Protocol references are the [Linear OAuth guide](https://linear.app/developers/oauth-2-0-authentication) and the [published API schema](https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql).
