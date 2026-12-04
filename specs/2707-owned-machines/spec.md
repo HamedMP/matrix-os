@@ -79,7 +79,26 @@ multi-machine pairing come later.
 | Platform pages | `/connect` approval page, offline page, `/runtime` list |
 | Web Desktop, Web Canvas | Settings → Computers: owned computers with status, rename, remove; runtime switcher |
 | Electron Desktop | Same Settings and switcher via shared components; offline state in the window |
-| Web Mobile, Native Mobile | N/A in v1. Runtime picker and offline state come from the same API; mobile already lists computers. A mobile "add computer" flow is not needed because install happens on the machine. Needs reviewer approval. |
+| `matrix` CLI on the owner's laptop | `/auth/device` lists owned computers by name, so `matrix login --profile <name>` can pick one (G1) |
+| Web Mobile, Native Mobile | In v1 (D13): the computer list requests owned computers, shows each by its name with Online or Offline, and opens it through the same `/vm/<handle>?runtime=<slot>` path. No add-computer flow on mobile, because install happens on the machine. |
+
+## Self-hosted server in my account (folded from 2734)
+
+The request "connect my self-hosted Matrix server to my Matrix account, so it
+shows up and opens from `app.matrix-os.com`, the CLI, Desktop and phones" is
+this spec. A gap review on 2026-12-04 found five gaps between that request
+and the stack. Hamed decided to fix them in the existing layers (D12):
+
+| # | Gap | Fix | Layer |
+| --- | --- | --- | --- |
+| G1 | `matrix login` could not pick an owned computer: `/auth/device` listed computers without `include=owned` | The page requests `?include=owned`; approval of an owned slot also needs a fresh heartbeat, so an offline computer is never bound to a new CLI token | PR 3 |
+| G2 | Every owned computer showed as "Own Computer" | The computer list uses `owned_machine_links.display_name` as the label for owned rows (1 to 64 printable characters, rendered as text) | PR 3 |
+| G3 | Web Mobile and Native Mobile never listed owned computers | Mobile requests `include=owned`, shows the name and availability, and opens it like any other computer | PR 5 |
+| G4 | One CLI profile holds one computer | v1: one profile per computer, `matrix login --profile homelab`, then pick it at `/auth/device`. A `matrix computers` switcher is a later change | Docs only |
+| G5 | Servers installed before `--connect` existed | Re-run the installer with `--connect`; it keeps the access mode, data and Herdr setup. Covered by an installer test for an existing `--access tailscale` install | PR 4 |
+
+Older released clients keep the strict list, because owned rows stay opt-in
+(`include=owned`).
 
 ## Connectivity: options
 
@@ -446,7 +465,7 @@ heartbeat 10 s; enrollment poll interval 5 s.
 | 2 | `feat(platform): enroll owned machines with tunnel provisioning` | Enrollment grant, `/connect`, credentials, `OwnedTunnelProvisioner`, reconciler, unpair |
 | 3 | `feat(platform): route owned machines and show offline state` | `owned` substrate, Access headers, `fetchRuntime()`, heartbeat, offline page and API/WS responses, `/runtime`; share proxy, sites submission and collaboration callers moved to the registry; unpair revocation of shares, sites and sessions |
 | 4 | `feat(self-host): connect installer to a Matrix account` | `--connect`, `matrix-connect`, `cloudflared` unit, signed updates, `matrix status/disconnect` |
-| 5 | `feat(shell): list and manage owned computers` | Settings → Computers in Web Desktop, Web Canvas, Electron Desktop |
+| 5 | `feat(shell): list and manage owned computers` | Settings → Computers in Web Desktop, Web Canvas, Electron Desktop; owned computers in the Web Mobile and Native Mobile list (G3) |
 | 6 | `docs: owned machines in AGENTS.md and deployment docs` | FR-9 amendment |
 
 Plus one PR in `FinnaAI/matrix-os-site` (`content/docs`): install guide,
@@ -462,7 +481,7 @@ boundary in automated lanes, never in the real-deployment check):
 | 2 | Enrollment end to end: start, approve with a Clerk test session, poll, single delivery, code reuse rejected, CLI-grant code rejected; Cloudflare 5xx and timeout at approval leave a retrying job and no orphan; rotation CAS and overlap; unpair during a Cloudflare outage cuts credential access at commit | Enroll a disposable Ubuntu VM against a preview platform with a test Cloudflare account |
 | 3 | Routing through a fake tunnel origin: free owner gets 200 not 402; revoked, over-cap and stale-heartbeat machines get the offline or unavailable response on HTTP, API and WS; share, site-submission and collaboration callers use the registry; paid VPS routing unchanged | Chat, Terminal, Files, a share link, a site form and a collaborator session through the preview platform to the VM |
 | 4 | Installer option tests (existing harness): non-TTY defaults, credential file mode 0600, no secret in argv or logs, signed update rejected when the signature is bad | Fresh Ubuntu 24.04 laptop or VM, one-liner to connected |
-| 5 | Shared component tests for list, rename, remove and offline states | Live captures on Web Desktop, Web Canvas and Electron Desktop |
+| 5 | Shared component tests for list, rename, remove and offline states; mobile Jest for the owned list request and rows | Live captures on Web Desktop, Web Canvas, Electron Desktop, Web Mobile and Native Mobile |
 | 6 | Docs parity contracts | — |
 
 Spike before PR 2 (throwaway, outside the repo): confirm the token-retrieval
@@ -488,6 +507,17 @@ WebSocket and long-poll behavior through the tunnel.
    signed-out viewer; a collaborator joins a shared app; after unpair all
    three are unavailable within 10 s.
 8. A paid VPS owner sees no change.
+9. A server installed earlier with `--access tailscale`, then re-run with
+   `--connect`, is listed by its owner-given name in `/runtime`, Web
+   Desktop, Web Canvas, Electron Desktop, Web Mobile and Native Mobile
+   within 60 s, and Tailscale access keeps working.
+10. `matrix login --profile homelab`, then choosing it at `/auth/device`,
+    makes `matrix shell list` and `matrix run -it -- bash` work on that
+    computer; the default profile still targets the other computer.
+    `/auth/device` does not offer an offline owned computer.
+11. Two connected servers show two distinct names everywhere; a fourth
+    enrollment is refused with a clear message.
+12. Live screenshots and a recording for every surface above, per AGENTS.md.
 
 ## Owner decisions
 
@@ -506,6 +536,21 @@ Decided by Hamed on 2026-11-21 unless marked proposed.
 | D9 | Auto-apply security updates | Decided | On by default, opt-out in Settings |
 | D10 | Budget beyond 1,000 included tunnels ($4.50 each per month) | Proposed, not yet confirmed | Accept for beta; revisit with a reverse relay if volume grows |
 | D11 | Invite gate for owned-machine signup | Proposed, not yet confirmed | Same invite gate as the free tier during beta |
+| D12 | Self-hosted account link (2734 gap review) | Decided 2026-12-04 | Fold G1 to G5 into this spec and the existing stack layers; no separate 2734 spec |
+| D13 | Owned computers on Web Mobile and Native Mobile | Decided 2026-12-04 | In v1: list and open; no add-computer flow on mobile |
+
+### Open questions for Hamed (ranked)
+
+1. **Default computer.** When an owner has both a cloud computer and an
+   owned server, does the cloud computer stay the default (proposed), or
+   does the last-opened computer become the default?
+2. **D11 invite gate.** Can any owner connect a server, or only invited
+   ones?
+3. **D8.** Can a free container and an owned machine run at the same time?
+4. **D10.** Budget beyond 1,000 included tunnels.
+5. **Public-mode installs.** A server installed with `--access public` keeps
+   its Basic Auth port after it connects. Keep it (owner's choice), or
+   recommend switching to `tailscale` on connect?
 
 ## Risks and open questions
 
