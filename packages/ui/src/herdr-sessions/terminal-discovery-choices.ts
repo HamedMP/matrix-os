@@ -156,7 +156,7 @@ function visibleNumberedChoices(text: string, choices: readonly TerminalDiscover
   let delimiter: string | undefined;
   for (const match of text.matchAll(/^([ \t]*)(\d{1,9})([.)])[ \t]+([^\r\n]+)/gm)) {
     delimiter ??= match[3];
-    if (rows.length === MAX_CHOICES || match[1] || match[2] !== String(rows.length + 1) || match[3] !== delimiter) return;
+    if (rows.length === MAX_DISCOVERED_TERMINALS || match[1] || match[2] !== String(rows.length + 1) || match[3] !== delimiter) return;
     const exact = [...new Set([...match[4]!.matchAll(/`([^`]{1,200})`/g)]
       .map(token => normalizeAddress(token[1]!, surface)).filter(address => address && addresses.has(address)))];
     rows.push(exact.length === 1 ? exact[0] ?? null : null);

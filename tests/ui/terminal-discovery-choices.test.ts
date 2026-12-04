@@ -81,12 +81,15 @@ describe("current owner-authorized terminal discovery", () => {
     })) };
     const second = { ...studio, total: 6, nextOffset: null, pagination: { scope, offset: 5 },
       terminals: [{ address: "matrix:Build_DEV/t6", title: "Session 6", status: "idle" }] };
-    const detail = inventoryDetail(first, LABEL, "1. Original `matrix:Build_DEV/t1`\n2. Later `matrix:Build_DEV/t6`");
+    const orderedTerminals = [...first.terminals, ...second.terminals, ...other.terminals];
+    const detail = inventoryDetail(first, LABEL,
+      orderedTerminals.map((row, index) => `${index + 1}. ${row.title} \`${row.address}\``).join("\n"));
     appendInventory(detail, other);
     appendInventory(detail, second);
     const page = terminalDiscoveryChoices(detail, "web");
     expect(terminalSelectionReply("Use #1 and run tests", page, "web")?.address).toBe("matrix:Build_DEV/t1");
-    expect(terminalSelectionReply("Use #2 and run tests", page, "web")?.address).toBe("matrix:Build_DEV/t6");
+    expect(terminalSelectionReply("Use #6 and run tests", page, "web")?.address).toBe("matrix:Build_DEV/t6");
+    expect(terminalSelectionReply("Use #7 and run tests", page, "web")?.address).toBe("matrix:Other/t1");
     expect(page?.choices).toHaveLength(7);
 
     appendInventory(detail, { ...second, total: 1, pagination: { scope, offset: 0 } });
