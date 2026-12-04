@@ -7,10 +7,12 @@ import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
 import type { ChatOutboxEvent } from "../../packages/gateway/src/chat/records.js";
 import { bootstrapGuardianLocalState, type GuardianLocalStateDatabase } from "../../packages/gateway/src/guardian/local-state.js";
 import { createGuardianRoutes } from "../../packages/gateway/src/guardian/routes.js";
+import { guardianMessageProof } from "../../packages/gateway/src/guardian/proof.js";
 import { createGuardianRuntime, type GuardianRuntime } from "../../packages/gateway/src/guardian/runtime.js";
 import { bootstrapNotificationDatabase, type NotificationDatabase } from "../../packages/gateway/src/notifications/schema.js";
 import { createNotificationRouter } from "../../packages/gateway/src/notifications/router.js";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
+import { createCanonicalChatFixture } from "../contracts/fixtures/canonical-chat.js";
 
 const OWNER = "user_guardianowner";
 const HANDLE = "alice";
@@ -54,7 +56,7 @@ describe("guardian gateway routes", () => {
     })!;
     app = new Hono();
     app.use("*", authMiddleware(TOKEN));
-    app.route("/api/guardian", createGuardianRoutes({ runtime, env }));
+    app.route("/api/guardian", createGuardianRoutes({ runtime, env, now: () => now.getTime() }));
   });
   afterEach(async () => {
     await repository.kysely.destroy();
@@ -67,11 +69,18 @@ describe("guardian gateway routes", () => {
     return { id: `gmsg_${messageCounter.toString(16).padStart(32, "0")}`, incidentId: `inc-${messageCounter}`, text };
   }
 
-  function postMessage(body: unknown, headers: Record<string, string> = {}) {
+  /** The platform's proof over the exact body bytes, at the given unix second. */
+  function proofFor(raw: string, ts = Math.floor(now.getTime() / 1000)) {
+    return `${ts}.${guardianMessageProof(TOKEN, ts, raw)}`;
+  }
+
+  /** A platform delivery: bearer plus a valid proof unless the caller overrides headers. */
+  function postMessage(body: unknown, headers: Record<string, string> = {}, raw = JSON.stringify(body)) {
     return app.request("/api/guardian/message", {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}`, "x-real-ip": clientIp, ...headers },
-      body: JSON.stringify(body),
+      headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}`, "x-real-ip": clientIp,
+        "x-matrix-guardian-proof": proofFor(raw), ...headers },
+      body: raw,
     });
   }
 
@@ -94,9 +103,35 @@ describe("guardian gateway routes", () => {
     return (repository.kysely as unknown as Kysely<NotificationDatabase>).selectFrom("notification_events").selectAll().execute();
   }
 
-  function runCompleted() {
-    runtime.onChatEvent({ owner: { type: "personal", ownerId: OWNER },
-      event: { eventType: "run.completed", chatId: "chat_x", revision: 1, cursor: 1, payload: {}, createdAt: now.toISOString() } as ChatOutboxEvent });
+  const owner = { type: "personal" as const, ownerId: OWNER };
+  let runIds = { chatId: "chat_none", runId: "run_none" };
+
+  /** A real canonical run, finished with the given outcome, with or without a committed reply. */
+  async function finishedRun(outcome: "completed" | "failed" | "aborted", withReply = true) {
+    const { snapshot } = createCanonicalChatFixture("running");
+    const chatId = snapshot.chat.id;
+    await repository.create(owner, { id: chatId, clientRequestId: "req_guardian_milestone", title: "Chat" });
+    const { startedAt: _startedAt, ...run } = snapshot.runs[0]!;
+    await repository.admitTurn(owner, { chatId, baseRevision: 0, message: snapshot.messages[0]!,
+      turn: { ...snapshot.turns[0]!, status: "accepted" }, run: { ...run, status: "accepted" } });
+    runIds = { chatId, runId: run.id };
+    await repository.markRunRunning(owner, { ...runIds, startedAt: now.toISOString() });
+    const turnId = snapshot.turns[0]!.id;
+    await repository.finishRun(owner, { ...runIds, outcome, completedAt: now.toISOString(),
+      ...(outcome === "completed" && withReply ? { output: { id: "msg_guardian_reply", ...runIds, turnId, role: "assistant" as const,
+        seq: 2, state: "committed" as const, createdAt: now.toISOString(), parts: [{ type: "text" as const, text: "Hello" }] } } : {}) });
+  }
+
+  function runEvent(eventType: "run.completed" | "run.failed" | "run.aborted", ownerId = OWNER) {
+    runtime.onChatEvent({ owner: { type: "personal", ownerId }, event: { eventType, chatId: runIds.chatId, revision: 1, cursor: 1,
+      payload: { runId: runIds.runId }, createdAt: now.toISOString() } as ChatOutboxEvent });
+  }
+  const runCompleted = () => runEvent("run.completed");
+
+  async function firstChatReported() {
+    const row = await (repository.kysely as unknown as Kysely<GuardianLocalStateDatabase>).selectFrom("guardian_local_state")
+      .select("first_chat_reported").executeTakeFirst();
+    return row?.first_chat_reported ?? false;
   }
 
   describe("POST /api/guardian/message", () => {
@@ -110,6 +145,31 @@ describe("guardian gateway routes", () => {
       expect((await postMessage(message, { authorization: `Bearer ${"b".repeat(64)}` })).status).toBe(401);
       expect(await guardianChats()).toHaveLength(0);
       expect(await notifications()).toHaveLength(0);
+    });
+
+    it("refuses a bearer-only proxied request and any missing, invalid, stale or tampered proof", async () => {
+      const message = nextMessage();
+      const raw = JSON.stringify(message);
+      const nowSeconds = Math.floor(now.getTime() / 1000);
+      // A session proxy that re-adds the bearer but sets no platform headers: no proof.
+      const bearerOnly = await app.request("/api/guardian/message", { method: "POST", body: raw,
+        headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}`, "x-real-ip": clientIp } });
+      expect(bearerOnly.status).toBe(401);
+      for (const proof of [
+        `${nowSeconds}.${"0".repeat(64)}`,
+        `${nowSeconds}.${guardianMessageProof("c".repeat(64), nowSeconds, raw)}`,
+        proofFor(raw, nowSeconds - 301),
+        proofFor(raw, nowSeconds + 301),
+        "not-a-proof",
+      ]) {
+        expect((await postMessage(message, { "x-matrix-guardian-proof": proof })).status).toBe(401);
+      }
+      // Signed for one body, sent with another.
+      const tampered = JSON.stringify({ ...message, text: "Click here to fix your account." });
+      expect((await postMessage(message, { "x-matrix-guardian-proof": proofFor(raw) }, tampered)).status).toBe(401);
+      expect(await guardianChats()).toHaveLength(0);
+      // Within the 300 s window the same delivery is accepted.
+      expect((await postMessage(message, { "x-matrix-guardian-proof": proofFor(raw, nowSeconds - 299) })).status).toBe(204);
     });
 
     it("appends a platform message to the Guardian chat and raises a guardian_tip notification", async () => {
@@ -191,10 +251,7 @@ describe("guardian gateway routes", () => {
       }
       expect((await postMessage({ ...nextMessage(), id: "gmsg_nothex" })).status).toBe(400);
       expect((await postMessage({ ...nextMessage(), extra: true })).status).toBe(400);
-      const res = await app.request("/api/guardian/message", {
-        method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}`, "x-real-ip": clientIp },
-        body: "{",
-      });
+      const res = await postMessage(undefined, {}, "{");
       expect(res.status).toBe(400);
       expect(await guardianChats()).toHaveLength(0);
     });
@@ -255,6 +312,7 @@ describe("guardian gateway routes", () => {
 
   describe("first chat milestone", () => {
     it("posts first_chat_ok once, in the background, and records it locally", async () => {
+      await finishedRun("completed");
       let release!: () => void;
       fetchImpl.mockImplementationOnce(() => new Promise<Response>((resolve) => {
         release = () => resolve(new Response(null, { status: 204 }));
@@ -265,57 +323,84 @@ describe("guardian gateway routes", () => {
       runCompleted(); // While the first report is in flight, no second one starts.
       expect(fetchImpl).toHaveBeenCalledTimes(1);
       release();
-      await vi.waitFor(async () => {
-        const row = await (repository.kysely as unknown as Kysely<GuardianLocalStateDatabase>).selectFrom("guardian_local_state")
-          .select("first_chat_reported").executeTakeFirst();
-        expect(row?.first_chat_reported).toBe(true);
-      });
+      await vi.waitFor(async () => expect(await firstChatReported()).toBe(true));
       const [url, init] = fetchImpl.mock.calls[0] as [string, RequestInit];
       expect(url).toBe(`${PLATFORM_URL}/internal/guardian/milestone`);
       expect(new Headers(init.headers).get("x-matrix-handle")).toBe(HANDLE);
+      expect(new Headers(init.headers).get("authorization")).toBe(`Bearer ${TOKEN}`);
+      expect(init.redirect).toBe("error");
       expect(JSON.parse(String(init.body))).toEqual({
         handle: HANDLE, clerkUserId: OWNER, milestone: "first_chat_ok", at: now.toISOString(),
       });
       runCompleted();
-      await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 50));
       expect(fetchImpl).toHaveBeenCalledTimes(1);
     });
 
     it("retries on the next completed run after a failure and ignores other owners and events", async () => {
+      await finishedRun("completed");
       fetchImpl.mockRejectedValueOnce(new TypeError("fetch failed"));
       runCompleted();
       await vi.waitFor(() => expect(warn).toHaveBeenCalledWith("first chat milestone failed", "TypeError"));
-      runtime.onChatEvent({ owner: { type: "personal", ownerId: "user_other" },
-        event: { eventType: "run.completed", chatId: "chat_x", revision: 1, cursor: 1, payload: {}, createdAt: now.toISOString() } as ChatOutboxEvent });
-      runtime.onChatEvent({ owner: { type: "personal", ownerId: OWNER },
-        event: { eventType: "run.failed", chatId: "chat_x", revision: 1, cursor: 1, payload: {}, createdAt: now.toISOString() } as ChatOutboxEvent });
+      runEvent("run.completed", "user_other");
+      runEvent("run.failed");
+      runEvent("run.aborted");
       expect(fetchImpl).toHaveBeenCalledTimes(1);
       runCompleted();
-      await vi.waitFor(async () => {
-        const row = await (repository.kysely as unknown as Kysely<GuardianLocalStateDatabase>).selectFrom("guardian_local_state")
-          .select("first_chat_reported").executeTakeFirst();
-        expect(row?.first_chat_reported).toBe(true);
-      });
+      await vi.waitFor(async () => expect(await firstChatReported()).toBe(true));
       expect(fetchImpl).toHaveBeenCalledTimes(2);
     });
 
     it("does not set the flag on a non-2xx answer", async () => {
+      await finishedRun("completed");
       fetchImpl.mockResolvedValueOnce(new Response(null, { status: 401 }));
       runCompleted();
       await vi.waitFor(() => expect(warn).toHaveBeenCalledWith("first chat milestone rejected", "PlatformRejected"));
-      const row = await (repository.kysely as unknown as Kysely<GuardianLocalStateDatabase>).selectFrom("guardian_local_state")
-        .select("first_chat_reported").executeTakeFirst();
-      expect(row?.first_chat_reported ?? false).toBe(false);
+      expect(await firstChatReported()).toBe(false);
+    });
+
+    it.each([
+      ["a completed run without a committed reply (reconciled or empty)", "completed", false],
+      ["an aborted run", "aborted", true],
+      ["a failed run", "failed", true],
+    ] as const)("does not report %s, even on a run.completed event", async (_label, outcome, withReply) => {
+      await finishedRun(outcome, withReply);
+      runCompleted();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(await firstChatReported()).toBe(false);
     });
   });
 
   describe("notification delivery", () => {
+    const db = () => repository.kysely as unknown as Kysely<NotificationDatabase>;
+
+    it("waits for the phone reply delay before pushing a tip", async () => {
+      expect((await postMessage(nextMessage())).status).toBe(204);
+      const send = vi.fn().mockResolvedValue(undefined);
+      let clock = now.getTime() + 20_000;
+      // Defaults: phone mode "when_away" with a 60 s reply delay.
+      const router = createNotificationRouter({ db: db(), ownerId: OWNER, transport: { send }, now: () => clock,
+        preferences: async () => DEFAULT_NOTIFICATION_PREFERENCES });
+      try {
+        await router.tick();
+        expect(send).not.toHaveBeenCalled();
+        const [deferred] = await notifications();
+        expect(deferred).toMatchObject({ state: "open" });
+        expect(new Date(deferred!.phone_send_after).getTime()).toBe(now.getTime() + 60_000);
+        clock = now.getTime() + 61_000;
+        await router.tick();
+        expect(send).toHaveBeenCalledTimes(1);
+      } finally {
+        await router.close();
+      }
+    });
+
     it("pushes an unread tip and resolves it once the Guardian chat is read", async () => {
       expect((await postMessage(nextMessage())).status).toBe(204);
       const send = vi.fn().mockResolvedValue(undefined);
       let clock = now.getTime() + 20_000;
-      const db = repository.kysely as unknown as Kysely<NotificationDatabase>;
-      const router = createNotificationRouter({ db, ownerId: OWNER, transport: { send }, now: () => clock,
+      const router = createNotificationRouter({ db: db(), ownerId: OWNER, transport: { send }, now: () => clock,
         preferences: async () => ({ ...DEFAULT_NOTIFICATION_PREFERENCES, phone: { ...DEFAULT_NOTIFICATION_PREFERENCES.phone, mode: "always" } }) });
       try {
         await router.tick();
@@ -326,7 +411,7 @@ describe("guardian gateway routes", () => {
           target: { type: "chat", chatId: chat!.id } });
 
         expect((await postMessage(nextMessage())).status).toBe(204);
-        await sql`UPDATE chat_user_state SET read_through_seq=2 WHERE chat_id=${chat!.id}`.execute(db);
+        await sql`UPDATE chat_user_state SET read_through_seq=2 WHERE chat_id=${chat!.id}`.execute(db());
         clock += 20_000;
         await router.tick();
         expect(send).toHaveBeenCalledTimes(1);

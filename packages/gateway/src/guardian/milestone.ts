@@ -4,7 +4,8 @@ import type { GuardianPlatformClient } from "./platform.js";
 
 /**
  * Reports the owner's first successful chat run to the platform once
- * (`first_chat_ok`). The local flag is set only after a 2xx answer, so a
+ * (`first_chat_ok`). A run counts only when it completed with a committed
+ * assistant reply, checked in the owner database, not from the event alone. The local flag is set only after a 2xx answer, so a
  * failed report is retried on the next completed run. Reporting never blocks
  * or fails the run: the sink only starts a background attempt.
  */
@@ -12,6 +13,8 @@ export function createGuardianMilestoneReporter(options: {
   ownerId: string;
   state: Pick<GuardianLocalState, "isFirstChatReported" | "markFirstChatReported">;
   platform: GuardianPlatformClient | null;
+  /** True only for a completed run with a committed assistant reply in the owner's personal chat. */
+  isSuccessfulRun: (chatId: string, runId: string) => Promise<boolean>;
   now?: () => Date;
   warn?: (message: string, errorName: string) => void;
 }) {
@@ -20,11 +23,12 @@ export function createGuardianMilestoneReporter(options: {
   let reported = false;
   let inFlight: Promise<void> | undefined;
 
-  async function report(platform: GuardianPlatformClient): Promise<void> {
+  async function report(platform: GuardianPlatformClient, chatId: string, runId: string): Promise<void> {
     if (await options.state.isFirstChatReported()) {
       reported = true;
       return;
     }
+    if (!await options.isSuccessfulRun(chatId, runId)) return;
     const ok = await platform.post("/internal/guardian/milestone", {
       handle: platform.handle, clerkUserId: platform.clerkUserId, milestone: "first_chat_ok", at: now().toISOString(),
     });
@@ -36,16 +40,19 @@ export function createGuardianMilestoneReporter(options: {
     reported = true;
   }
 
-  function onRunCompleted(): void {
+  function onRunCompleted(chatId: string, runId: string): void {
     const platform = options.platform;
     if (!platform || reported || inFlight) return;
-    inFlight = report(platform)
+    inFlight = report(platform, chatId, runId)
       .catch((error: unknown) => warn("first chat milestone failed", error instanceof Error ? error.name : "UnknownError"))
       .finally(() => { inFlight = undefined; });
   }
 
   const onChatEvent: ChatOutboxSink = ({ owner, event }) => {
-    if (owner.type === "personal" && owner.ownerId === options.ownerId && event.eventType === "run.completed") onRunCompleted();
+    const runId = event.payload.runId;
+    if (owner.type !== "personal" || owner.ownerId !== options.ownerId || event.eventType !== "run.completed"
+      || typeof runId !== "string" || runId.length > 160) return;
+    onRunCompleted(event.chatId, runId);
   };
 
   return {

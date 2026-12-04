@@ -4,12 +4,14 @@ import { z } from "zod/v4";
 import { GuardianVpsMessageSchema } from "@matrix-os/contracts/onboarding-guardian";
 import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
 import { timingSafeStringEquals } from "../security/timing-safe.js";
+import { GUARDIAN_PROOF_HEADER, verifyGuardianMessageProof } from "./proof.js";
 import type { GuardianRuntime } from "./runtime.js";
 
 /**
  * Guardian routes (spec 2711).
- * - `POST /message`: platform only, with the per-handle bearer (`UPGRADE_TOKEN`),
- *   like other platform-to-VPS calls. Owner sessions are refused.
+ * - `POST /message`: platform only. Three layers: the per-handle bearer
+ *   (`UPGRADE_TOKEN`), no owner-session headers, and a signed body proof
+ *   (`./proof.ts`) that a browser behind the session proxy cannot produce.
  * - `GET /state`, `POST /mute`: the owner's session.
  */
 
@@ -33,6 +35,16 @@ const invalid = (c: Context) => c.json({ error: "Invalid request" }, 400);
 const tooLarge = (c: Context) => c.json({ error: "Request too large" }, 413);
 const unavailable = (c: Context) => c.json({ error: "Service unavailable" }, 503);
 
+/** JSON from exact body bytes; undefined for invalid UTF-8 or JSON. */
+function parseJsonBytes(bytes: Uint8Array): unknown {
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError || error instanceof TypeError) return undefined;
+    throw error;
+  }
+}
+
 async function readJson(c: Context): Promise<unknown> {
   try {
     return await c.req.json();
@@ -46,8 +58,11 @@ function errorName(error: unknown): string {
   return error instanceof Error ? error.name : "UnknownError";
 }
 
-export function createGuardianRoutes(options: { runtime: GuardianRuntime | null; env?: NodeJS.ProcessEnv }): Hono {
+export function createGuardianRoutes(options: {
+  runtime: GuardianRuntime | null; env?: NodeJS.ProcessEnv; now?: () => number;
+}): Hono {
   const env = options.env ?? process.env;
+  const now = options.now ?? Date.now;
   const { runtime } = options;
   const app = new Hono();
 
@@ -82,7 +97,11 @@ export function createGuardianRoutes(options: { runtime: GuardianRuntime | null;
   app.post("/message", bodyLimit({ maxSize: MESSAGE_BODY_LIMIT, onError: tooLarge }), async (c) => {
     if (!runtime) return unavailable(c);
     try {
-      const parsed = GuardianMessageBodySchema.safeParse(await readJson(c));
+      // Verify over the exact bytes received, before any parsing.
+      const rawBody = new Uint8Array(await c.req.arrayBuffer());
+      if (!verifyGuardianMessageProof({ header: c.req.header(GUARDIAN_PROOF_HEADER), key: env.UPGRADE_TOKEN ?? "",
+        rawBody, nowMs: now() })) return c.json({ error: "Unauthorized" }, 401);
+      const parsed = GuardianMessageBodySchema.safeParse(parseJsonBytes(rawBody));
       if (!parsed.success) return invalid(c);
       const result = await runtime.deliver(parsed.data);
       // 409 tells the platform this computer refused it (muted or over today's limit).
