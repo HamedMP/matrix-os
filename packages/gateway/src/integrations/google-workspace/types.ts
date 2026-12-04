@@ -4,16 +4,19 @@ export { GOOGLE_WORKSPACE_SERVICES, isGoogleWorkspaceService, type GoogleWorkspa
 const accountPrefix = "matrix_google_workspace_";
 
 const linearAccountPrefix = "matrix_linear_";
-export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear"] as const;
+const slackAccountPrefix = "matrix_slack_";
+export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack"] as const;
 export type WorkspaceOAuthService = (typeof WORKSPACE_OAUTH_SERVICES)[number];
-export type WorkspaceOAuthFamily = "google-workspace" | "linear";
+export const WORKSPACE_OAUTH_FAMILIES = ["google-workspace", "linear", "slack"] as const;
+export type WorkspaceOAuthFamily = (typeof WORKSPACE_OAUTH_FAMILIES)[number];
 
 export const googleWorkspaceAccountId = (id: string) => `${accountPrefix}${id}`;
 export const workspaceAccountId = (id: string, service: WorkspaceOAuthService) =>
-  service === "linear" ? `${linearAccountPrefix}${id}` : googleWorkspaceAccountId(id);
-export const isWorkspaceAccountId = (id: string) => id.startsWith(accountPrefix) || id.startsWith(linearAccountPrefix);
+  service === "linear" ? `${linearAccountPrefix}${id}`
+    : service === "slack" ? `${slackAccountPrefix}${id}` : googleWorkspaceAccountId(id);
+export const isWorkspaceAccountId = (id: string) => id.startsWith(accountPrefix) || id.startsWith(linearAccountPrefix) || id.startsWith(slackAccountPrefix);
 export const workspaceOAuthFamily = (service: WorkspaceOAuthService): WorkspaceOAuthFamily =>
-  service === "linear" ? "linear" : "google-workspace";
+  service === "linear" || service === "slack" ? service : "google-workspace";
 export function isWorkspaceOAuthService(service: string): service is WorkspaceOAuthService {
   return WORKSPACE_OAUTH_SERVICES.some(id => service === id);
 }
