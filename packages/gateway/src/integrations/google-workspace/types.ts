@@ -19,7 +19,8 @@ const airtableAccountPrefix = "matrix_airtable_";
 const clickupAccountPrefix = "matrix_clickup_";
 const todoistAccountPrefix = "matrix_todoist_";
 const hubspotAccountPrefix = "matrix_hubspot_";
-export const WORKSPACE_OAUTH_FAMILIES = ["google-workspace", "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom", "airtable", "clickup", "todoist", "hubspot"] as const;
+const stripeAccountPrefix = "matrix_stripe_";
+export const WORKSPACE_OAUTH_FAMILIES = ["google-workspace", "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom", "airtable", "clickup", "todoist", "hubspot", "stripe"] as const;
 export type WorkspaceOAuthFamily = (typeof WORKSPACE_OAUTH_FAMILIES)[number];
 
 export const googleWorkspaceAccountId = (id: string) => `${accountPrefix}${id}`;
@@ -37,6 +38,7 @@ const accountPrefixes: Record<WorkspaceOAuthFamily, string> = {
   asana: asanaAccountPrefix,
   intercom: intercomAccountPrefix,
   airtable: airtableAccountPrefix,
+  stripe: stripeAccountPrefix,
   hubspot: hubspotAccountPrefix,
   todoist: todoistAccountPrefix,
   clickup: clickupAccountPrefix,

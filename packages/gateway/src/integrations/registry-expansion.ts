@@ -236,7 +236,7 @@ export const EXPANSION_SERVICE_REGISTRY: Record<string, ExpansionService> = {
     logoUrl: `${LOGO_BASE}/stripe/logo/48`,
     actions: {
       ...STRIPE_DEPTH_ACTIONS,
-      list_customers: { description: "List Stripe customers using a restricted read-only key", risk: "read", params: { limit: { type: "number" } }, directApi: { method: "GET", url: "https://api.stripe.com/v1/customers", mapParams: (p) => ({ limit: String(cappedPositiveInt(p.limit, 10, 100)) }) } },
+      list_customers: { description: "List Stripe customers", risk: "read", params: { limit: { type: "number" } }, directApi: { method: "GET", url: "https://api.stripe.com/v1/customers", mapParams: (p) => ({ limit: String(cappedPositiveInt(p.limit, 10, 100)) }) } },
       get_customer: { description: "Get a Stripe customer", risk: "read", params: { customerId: { type: "string", required: true } }, directApi: { method: "GET", url: (p) => `https://api.stripe.com/v1/customers/${encodeURIComponent(String(p.customerId))}` } },
       list_subscriptions: { description: "List Stripe subscriptions", risk: "read", params: { customerId: { type: "string" }, limit: { type: "number" } }, directApi: { method: "GET", url: "https://api.stripe.com/v1/subscriptions", mapParams: (p) => ({ ...(p.customerId ? { customer: String(p.customerId) } : {}), limit: String(cappedPositiveInt(p.limit, 10, 100)) }) } },
       list_invoices: { description: "List Stripe invoices", risk: "read", params: { customerId: { type: "string" }, limit: { type: "number" } }, directApi: { method: "GET", url: "https://api.stripe.com/v1/invoices", mapParams: (p) => ({ ...(p.customerId ? { customer: String(p.customerId) } : {}), limit: String(cappedPositiveInt(p.limit, 10, 100)) }) } },
