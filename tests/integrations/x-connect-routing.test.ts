@@ -38,6 +38,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
   let revokeUnavailable = false;
   let grantedScopes = scopes;
   const revocations: string[] = [];
+  let profileUnavailable = false;
   const requests: Array<{ path: string; query: Record<string, string>; body?: unknown }> = [];
   const provider = vi.fn<typeof fetch>(async (target, init) => {
     const url = new URL(String(target));
@@ -67,7 +68,8 @@ async function fixture(pipedream?: PipedreamConnectClient) {
     expect(headers.get("authorization")).toBe(`Bearer fixture-access-${version}`);
     const body = init?.body === undefined ? undefined : JSON.parse(String(init.body));
     requests.push({ path: url.pathname, query: Object.fromEntries(url.searchParams), ...(body === undefined ? {} : { body }) });
-    if (url.pathname === "/2/users/me") return Response.json({ data: { ...profile.data, id: providerIdentity } });
+    if (url.pathname === "/2/users/me") return profileUnavailable ? new Response(null, { status: 503 })
+      : Response.json({ data: { ...profile.data, id: providerIdentity } });
     if (url.pathname === "/2/users/by/username/MatrixFixture") return Response.json(profile);
     if (url.pathname === "/2/tweets") {
       expect(init?.method).toBe("POST");
@@ -93,6 +95,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
   });
   return { db, owner, other, app, request, provider, requests, revocations,
     setActor: (id: string) => { actor = id; }, retire: () => { retired = true; },
+    setProfileUnavailable: (value: boolean) => { profileUnavailable = value; },
     setChallenge: (value: string) => { challenge = value; }, setIdentity: (id: string) => { providerIdentity = id; },
     setScopes: (value: string[]) => { grantedScopes = value; }, setRevokeUnavailable: (value: boolean) => { revokeUnavailable = value; },
     close: async () => { await configured.close(); await db.destroy(); },
@@ -236,4 +239,15 @@ it("routes owner account deletion through the native X grant revoker", async () 
       .integrations({ clerkUserId: "user_x", appleTokens: [] });
     expect(revoke).toHaveBeenCalledExactlyOnceWith(userId, "twitter", connectionId);
   } finally { await destroyTestPlatformDb(db); }
+});
+
+it("revokes the X replacement pair after a failed identity check", async () => {
+  const f = await fixture();
+  try {
+    const direct = await connect(f);
+    f.setProfileUnavailable(true);
+    expect((await f.request(`/${direct.id}/refresh`, "POST")).ok).toBe(false);
+    expect((await f.request(`/${direct.id}`, "DELETE")).status).toBe(200);
+    expect(f.revocations).toEqual(["fixture-refresh-1", "fixture-access-1"]);
+  } finally { await f.close(); }
 });
