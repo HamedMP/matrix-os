@@ -3,7 +3,13 @@ import type { StoredClaim } from "../board-claims.js";
 import { BoardCliError, boardClientError } from "../board-client.js";
 import { channelScope, messageId, usage, type BoardContext, type ParsedValues } from "../board-cli-support.js";
 
-export interface HeldClaim { taskId: string; epoch: number; token: string; task: Record<string, unknown>; board: string; leaseSeconds?: number }
+export interface HeldClaim {
+  taskId: string; epoch: number; token: string; task: Record<string, unknown>; board: string; leaseSeconds?: number;
+  /** Local time the winning claim request was sent: the lease cannot have started earlier. */
+  requestedAt?: number;
+  /** The claim request may have waited for work, so the lease started at an unknown point during it. */
+  waited?: boolean;
+}
 
 export type ClaimTarget = { id: string } | { ready: string; label?: string; from?: string };
 
@@ -65,13 +71,14 @@ export async function acquireClaim(
     const waitSeconds = "ready" in target && options.waitMs !== undefined
       ? Math.min(BOARD_WAIT_MAX_SECONDS, Math.ceil(Math.max(0, deadline - ctx.deps.now()) / 1000))
       : undefined;
+    const requestedAt = ctx.deps.now();
     try {
       const payload = await ctx.client.request("POST", "/tasks/claim", {
         body: { ...base, ...(waitSeconds !== undefined ? { waitSeconds } : {}) },
         timeoutMs: (waitSeconds ?? 0) * 1000 + POLL_SLACK_MS,
         ...(options.signal ? { signal: options.signal } : {}),
       });
-      const claim = heldClaim(payload, board, options.leaseSeconds);
+      const claim = { ...heldClaim(payload, board, options.leaseSeconds), requestedAt, waited: (waitSeconds ?? 0) > 0 };
       if (options.remember !== false) await rememberClaim(ctx, claim);
       return claim;
     } catch (error: unknown) {
