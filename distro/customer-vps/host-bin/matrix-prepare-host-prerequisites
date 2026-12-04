@@ -329,6 +329,16 @@ ensure_support_login() {
   fi
 }
 
+update_tls_identity() {
+  # Never fatal: the platform keeps its last known key and the daily timer retries.
+  # Not part of --certify-only, so a golden snapshot never receives a key.
+  local helper="$matrix_dir/bin/matrix-tls-identity"
+  [ -f "$helper" ] && [ ! -L "$helper" ] || return 0
+  if ! /usr/bin/timeout --kill-after=5 90 /usr/bin/python3 -I "$helper" update --root "$root"; then
+    echo "matrix host prerequisites: TLS identity update failed; continuing" >&2
+  fi
+}
+
 if [ "$mode" = --certify-only ]; then
   refresh_sandbox_bwrap
   certify_prerequisites
@@ -340,6 +350,7 @@ if prerequisites_ready; then
   refresh_sandbox_bwrap
   prepare_claude_native_recovery_helper
   prepare_sites_nginx
+  update_tls_identity
   ensure_support_login
   exit 0
 fi
@@ -397,4 +408,5 @@ fi
 certify_prerequisites
 prepare_claude_native_recovery_helper
 prepare_sites_nginx
+update_tls_identity
 ensure_support_login
