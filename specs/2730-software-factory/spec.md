@@ -236,6 +236,7 @@ Rules:
 - Every `role` resolves to a valid role whose `workflow` matches.
 - `command` strings run on employee computers exactly as written by the owner; they are never built from card, ticket or comment text.
 - Every saved change (designer, Control Tower or a direct file edit) becomes the next version with message and author. A run pins the version that started it. **Restore** saves an old version as the newest; history is never rewritten.
+- **Saves are crash-safe.** The version row in Postgres is the source of truth. A save commits the new version row first, then writes the file to a temporary file in the same folder (`flag: 'wx'`, fsync) and renames it over `<id>.yaml`. On startup and on each file change the registry compares the file's SHA-256 with the versions: equal to the newest → nothing to do; missing, or equal to an older version (a crash between commit and rename) → rewrite the file from the newest version; equal to no version → an owner edit, saved as the next version with author `file` when valid. Leftover temporary files are removed on startup (`lstat`, symlinks skipped). Saves of one file are serialized by a Postgres advisory lock per factory or role id.
 - An invalid file is shown with Zod issue paths; the last valid version keeps serving.
 
 ## Factory designer (define and change by chat)
@@ -440,13 +441,13 @@ So the loop can be tried before any app or factory computer exists, the coordina
 ## Platform pieces
 
 1. **Relay** `POST /internal/factory/relay`: runtime token; same owner; coordinator ↔ employee only; wakes the target; forwards to `POST /api/internal/factory/deliver` with the envelope. Body ≤ 64 KiB, 120/min per machine, 15 s timeout (60 s with wake). Never logs bodies.
-2. **GitHub token** `POST /internal/factory/github-token` `{ repo, purpose }`: repo linked to that owner in `factory_github_repo_links` (platform DB; `MATRIX_FACTORY_GITHUB_SOURCES` is only a startup seed); one-repo token with only that purpose's permissions (new request body with `repositories` and `permissions`, not the core-repo default); ≤ 1 h.
+2. **GitHub token** `POST /internal/factory/github-token` `{ repo, purpose }`: repo linked to that owner in `factory_github_repo_links` (platform DB; `MATRIX_FACTORY_GITHUB_SOURCES` is only a startup seed); one-repo token with only that purpose's permissions (new request body with `repositories` and `permissions`, not the core-repo default); `contents: write` only while the repo-rule check passes; ≤ 1 h.
 3. **GitHub webhook** `POST /webhooks/factory/github`: HMAC-verified; forwards `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment` (on factory PRs), `check_run` and `check_suite` for linked repos to the main computer, with each comment or review author's permission on the repo; 2xx only after the relay accepted.
 4. **Linear agent**: OAuth install and callback (Clerk session; token encrypted with the Slack AES-GCM helper made generic); webhook `POST /webhooks/factory/linear` (signature and timestamp verified) for agent session and comment events; the 10-second acknowledgement; activity proxy `POST /internal/factory/linear/activity` (main computer only).
 5. **Slack factory path**: factory channels (`POST /api/organizations/:orgId/slack/factory-channels`, org admin); forwarding of `message` (no subtype, not bots) and `app_mention` events in factory channels; publish `POST /internal/factory/slack/post` and reaction `POST /internal/factory/slack/react` (main computer only; channel must be the owner's factory channel; idempotent on `clientMessageId` for 24 h; text ≤ 4 KiB per post, longer messages arrive as ordered parts, see Loops and limits).
 6. **Provisioning** `POST /api/auth/factory/computers` (Clerk session or Electron Desktop device bearer): the `software-factory` flag, class `factory`, ≥ 16 GB size class, cap in the slot-insert transaction, isolated credentials, `claude-code` and `codex`.
 7. **Access** `GET /internal/factory/access` (main computer only): whether the owner has the `software-factory` flag. Control Tower's status reports `factory_not_enabled` when it is off.
-8. **Repo links** `GET /api/auth/factory/github/installations`, `GET|POST /api/auth/factory/github/repos`, `DELETE /api/auth/factory/github/repos/:owner/:name` (Clerk session or device bearer, flag on): a repo is linked only when an installation of the app on an operator-allowlisted GitHub account reaches it; one owner per repo; at most 64 links per owner. Self-serve proof of installation ownership is not built.
+8. **Repo links** `GET /api/auth/factory/github/installations`, `GET|POST /api/auth/factory/github/repos`, `DELETE /api/auth/factory/github/repos/:owner/:name` (Clerk session or device bearer, flag on): a repo is linked only when an installation of the app on an operator-allowlisted GitHub account reaches it; its base branch must pass the repo-rule check (see Credentials); one owner per repo; at most 64 links per owner. Self-serve proof of installation ownership is not built.
 9. **Employee avatars** `PUT|DELETE /internal/factory/employee-avatars/:employeeId` (main computer, primary slot) and public `GET /factory/avatars/<token>`: see Employee identity.
 10. **Linked accounts** `GET /internal/factory/linked-accounts`, `POST /internal/factory/linear/user-lookup`, `POST /internal/factory/github/permission` (main computer only): see Employee identity.
 
@@ -479,20 +480,25 @@ No route is public except the avatar images. Every mutating route, including DEL
 - Third-party text reaches agents only as data in files or typed messages; never in argv, paths or shell strings.
 
 ### Error policy
-Stable codes (`dispatch_unreachable`, `budget_exceeded`, `no_changes`, `invalid_output`, `stalled`, `human_timeout`, `github_unavailable`, `workflow_change_needs_human`, `review_rounds_exhausted`, …) mapped to fixed copy everywhere; generic fallback; details only in server logs.
+Stable codes (`dispatch_unreachable`, `repo_rules_missing`, `budget_exceeded`, `no_changes`, `invalid_output`, `stalled`, `human_timeout`, `github_unavailable`, `workflow_change_needs_human`, `review_rounds_exhausted`, …) mapped to fixed copy everywhere; generic fallback; details only in server logs.
 
 ### Credentials
-- GitHub App key, Linear and Slack tokens stay on the platform, encrypted at rest. Employees get one-repo GitHub tokens in memory through a credential helper and `GH_TOKEN` in the stage environment.
+- GitHub App key, Linear and Slack tokens stay on the platform, encrypted at rest.
+- **Agents never hold a GitHub token.** The runner keeps each one-repo token in its own memory and does every GitHub step itself: fetch before the agent starts, push of the run branch after `matrix-factory done`, and PR, comment and check calls. No token goes into the agent's environment (`GH_TOKEN` is unset), files, git config, credential helper or argv. The runner's GitHub client has no merge call and refuses to push any ref other than the run's `factory/…` branch.
+- **Repo rules as a second lock.** A repo link is accepted, and a `contents: write` token is minted, only while the base branch's effective rules (`GET /repos/{owner}/{repo}/rules/branches/{baseRef}`, cached 10 minutes) require a pull request with at least one approving review; otherwise linking and minting fail `repo_rules_missing` and the run waits for a person. The app is never on the rule's bypass list, so even a leaked token cannot push to the base branch or merge an unapproved PR.
 - Own-login access sources are logins the owner performs on that computer.
 - Runtime tokens cannot provision, spend, merge or act as a person.
 
 ### Prompt-injection boundary
-All third-party text is untrusted. The blast radius is one isolated computer, a one-repo token for at most an hour, coordinator-validated messages and commands, non-member text labelled as information, budgets, and a human merge.
+All third-party text is untrusted. The blast radius is one isolated computer with no GitHub token in the agent's reach (the runner holds a one-repo token for at most an hour, and base-branch rules block pushes to the base and unapproved merges), coordinator-validated messages and commands, non-member text labelled as information, budgets, and a human merge.
 
 ## Integration wiring
 
 - **Contracts**: `packages/contracts/src/factory/`.
-- **Main gateway** (primary slot): `FactoryStore`, `FactoryDefinitionRegistry`, `RoleTemplateRegistry`, `FactoryEngine` (claim, schedule, advance, ship poller, outcome), `FactoryThreads` (chat, Control Tower, Slack, Linear, GitHub adapters with outboxes), `FactoryIntake`, `FactoryRelayClient`; the 2699 automation rules and chat factory mode registered with the board and chat repository. Shutdown stops loops, drains subscribers, closes the store.
+- **Main gateway** (primary slot): `FactoryStore`, `FactoryDefinitionRegistry`, `RoleTemplateRegistry`, `FactoryEngine` (claim, schedule, advance, ship poller, outcome), `FactoryThreads` (chat, Control Tower, Slack, Linear, GitHub adapters with outboxes), `FactoryIntake`, `FactoryRelayClient`; the 2699 automation rules and chat factory mode registered with the board and chat repository.
+- **Main gateway startup order**: (1) owner database ready, then `bootstrapFactoryDatabase` (advisory lock); (2) registries load and reconcile factory and role files (see Saves are crash-safe); (3) store, engine and threads constructed, kernel binding and thread adapters registered, routes mounted; (4) startup reconcile of every unfinished run against its card; (5) only then the deliver handlers accept relayed events, and the board subscription, reconcile tick, ship poller and outbox loops start. Until step 5 finishes, `/api/factory/*` and the deliver route return 503 `factory_starting`, so the platform relay retries instead of losing events.
+- **Employee gateway startup order**: database ready and `factory_inbox`/`factory_outbox` bootstrapped; `TerminalAgents` ready; runner `reconcileOnStart` (reattach live tabs, fail the rest `runner_restarted`); then the deliver handlers accept and the outbox loop starts.
+- **Shutdown** runs in reverse: the deliver route returns 503, tick, poller and intake stop, event subscribers are drained, outbox loops flush or stop, then the store closes.
 - **Employee gateway**: `FactoryRunner` with `TerminalAgents`, worktree manager, `ReviewExecutor`, AI usage history and the relay client; inbox reconcile on start.
 - **Kernel**: `factory-designer` skill and the factory tools, registered with their gateway dependency at registration time.
 - **Platform**: factory routes mounted only when their config is present; otherwise 503 with a one-time log.
@@ -515,7 +521,8 @@ All third-party text is untrusted. The blast radius is one isolated computer, a 
 | Agent never calls `done` | Nudges up to `maxTurns`, then `invalid_output` |
 | Checks or CI keep failing | `onFailure.maxTimes`, then `waiting_human` |
 | PR over `pr.limits` | Ask the thread; open only after `/approve`, or rework into a smaller change |
-| Token expiry | Credential helper re-mints |
+| Token expiry | The runner re-mints before its next GitHub step |
+| Base-branch rule removed or weakened | Minting fails `repo_rules_missing`; the run waits for a person |
 | Invalid factory or role file | Last valid version keeps serving |
 | Missing platform config | `factory_unavailable` with setup steps in Control Tower |
 | `software-factory` flag off, missing or not evaluable | `factory_not_enabled`; nobody gets the factory (fail closed) |
@@ -616,7 +623,7 @@ Each layer stays under 50 files and 3000 additions. Stack A is testable with boa
 
 ## Prerequisites only Hamed can do
 
-- Create the **Matrix Factory** GitHub App: contents and pull requests read/write; issues read/write; checks, statuses and actions read; metadata read; no workflows permission. Webhooks: pull requests, pull request reviews and review comments, issue comments, check runs, check suites, sent to `https://<platform>/webhooks/factory/github`. Install it on `HamedMP/matrix-os`.
+- Create the **Matrix Factory** GitHub App: contents and pull requests read/write; issues read/write; checks, statuses and actions read; metadata read; no workflows permission; never added to a ruleset's bypass list. Webhooks: pull requests, pull request reviews and review comments, issue comments, check runs, check suites, sent to `https://<platform>/webhooks/factory/github`. Install it on `HamedMP/matrix-os`, whose `main` must keep a ruleset requiring a pull request with at least one approving review.
 - Create the **Matrix** Linear OAuth app (`actor=app`, `app:assignable`, `app:mentionable`, agent session and comment webhooks) and install it in the Finna workspace.
 - Add `message.channels`, `channels:history` and `chat:write.customize` to the Matrix Slack app, reinstall it in the Finna organization (until then employee posts show the app's name and icon), and bind `#factory`.
 - Put the seven credentials in **GCP Secret Manager**, not GitHub repository secrets: `factory-github-app-id`, `factory-github-app-private-key`, `factory-github-webhook-secret`, `factory-linear-client-id`, `factory-linear-client-secret`, `factory-linear-webhook-secret`, `factory-linear-token-encryption-key` (pinned to a numeric version, default `1`). Grant the Cloud Run runtime service account `roles/secretmanager.secretAccessor` on each.
