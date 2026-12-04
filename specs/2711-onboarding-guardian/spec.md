@@ -170,7 +170,7 @@ Every person who signs up for Matrix should finish onboarding without getting st
 | VPS → platform (central pulls) | `POST /internal/guardian/incidents` | Existing per-handle `verifyInternalToken` + owner binding; `bodyLimit` 4 KB; fixed Zod summary schema |
 | PostHog → central | `POST /ingest/posthog` | HMAC webhook secret; `bodyLimit` 64 KB |
 | Pub/Sub → central | `POST /ingest/pubsub` | Google OIDC token, audience pinned to the endpoint |
-| Central → platform → VPS gateway | `POST /api/guardian/message` | Platform forwards with the existing `x-platform-verified` proof; no new VPS key; `bodyLimit` 4 KB |
+| Central → platform → VPS gateway | `POST /api/guardian/message` | Platform forwards with the existing per-handle bearer (`UPGRADE_TOKEN`), like other platform-to-VPS calls; owner sessions refused; no new VPS key; `bodyLimit` 4 KB |
 | User → platform | `POST /api/journey/guardian-message/:id/dismiss` | Clerk session; the message must belong to the caller; `bodyLimit` |
 
 - Clerk IDs and handles are validated (Clerk ID format / `SAFE_SLUG`) at every boundary. Loki selectors are built only from validated handles.

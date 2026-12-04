@@ -51,7 +51,7 @@ export interface GuardianVpsDeliveryInput {
 
 /**
  * Forwards one Guardian message to the owner's gateway with the per-handle
- * `x-platform-verified` proof. A 409 is the gateway refusing (its own mute or
+ * platform bearer (the VPS's `UPGRADE_TOKEN`), like other platform-to-VPS calls. A 409 is the gateway refusing (its own mute or
  * daily-limit mirror); an ingress `runtime_asleep` answer is asleep; any other
  * failure, timeout or redirect is unreachable.
  */
@@ -61,7 +61,7 @@ export async function deliverGuardianMessageToVps(input: GuardianVpsDeliveryInpu
   const { upstream } = input;
   const headers = new Headers({
     'content-type': 'application/json',
-    'x-platform-verified': buildPlatformVerificationToken(input.handle, input.platformSecret),
+    authorization: `Bearer ${buildPlatformVerificationToken(input.handle, input.platformSecret)}`,
   });
   applyUpstreamCredentials(headers, upstream);
   const dispatcher = needsVerifiedTransport(upstream) ? verifiedDispatcher(upstream) : input.dispatcher;

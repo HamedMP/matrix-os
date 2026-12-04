@@ -4,7 +4,7 @@ import type { NotificationEvent, NotificationWork } from "./repository.js";
 import type { NotificationDismissal } from "./dismissal-worker.js";
 
 export const AttentionPushSchema = z.object({
-  id: z.uuid(), ownerId: z.string().min(1).max(128), kind: z.enum(["approval", "question", "reply_finished", "run_failed"]),
+  id: z.uuid(), ownerId: z.string().min(1).max(128), kind: z.enum(["approval", "question", "reply_finished", "run_failed", "guardian_tip"]),
   title: z.string().max(80), body: z.string().max(180),
   target: z.discriminatedUnion("type", [
     z.object({ type: z.literal("chat"), chatId: CanonicalChatIdSchema }).strict(),
@@ -37,6 +37,7 @@ const genericCopy: Record<AttentionPush["kind"], string> = {
   question: "Your agent has a question",
   reply_finished: "Your agent finished a reply",
   run_failed: "Your agent couldn't finish a run",
+  guardian_tip: "Matrix has a tip to help with setup",
 };
 
 export function attentionPush(event: NotificationEvent, request: NotificationWork, preferences: NotificationPreferences): AttentionPush {

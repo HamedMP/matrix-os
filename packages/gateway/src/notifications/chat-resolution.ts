@@ -13,7 +13,7 @@ export async function resolveChatNotifications(
       AND (
         NOT EXISTS (SELECT 1 FROM chats c WHERE c.id=n.chat_id AND c.owner_type='personal'
           AND c.owner_id=n.owner_id AND c.lifecycle='active')
-        OR (n.kind IN ('reply_finished','run_failed') AND EXISTS (
+        OR (n.kind IN ('reply_finished','run_failed','guardian_tip') AND EXISTS (
           SELECT 1 FROM chat_user_state s WHERE s.chat_id=n.chat_id AND s.principal_id=n.owner_id
             AND s.read_through_seq>=n.message_seq
         ))

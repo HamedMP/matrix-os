@@ -5,10 +5,11 @@ import type { NotificationEventsTable } from "./events-schema.js";
 import type { AttentionRequest } from "./request-source.js";
 import type { CanonicalRunNotification } from "./run-source.js";
 import type { ThreadNotification } from "./thread-source.js";
+import type { GuardianTipNotification } from "./guardian-source.js";
 import { unresolvedNotificationPredicate, watchedNotificationUpdate } from "./event-status.js";
 
 export type NotificationEvent = Selectable<NotificationEventsTable>;
-export type NotificationWork = AttentionRequest | CanonicalRunNotification | ThreadNotification;
+export type NotificationWork = AttentionRequest | CanonicalRunNotification | ThreadNotification | GuardianTipNotification;
 export function createNotificationRepository(db: Kysely<NotificationDatabase>, ownerId: string) {
   return {
     async insert(request: NotificationWork, dueAt = request.createdAt.getTime() + 15_000, state: "open" | "suppressed" = "open") {
