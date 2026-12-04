@@ -33,6 +33,8 @@ describe("OAuth marketplace expansion", () => {
         .toBe("https://www.gstatic.com/images/branding/product/2x/sheets_2020q4_48dp.png");
       else if (service.id === "google_contacts") expect(service.logoUrl)
         .toBe("https://www.gstatic.com/images/branding/product/2x/contacts_2022_48dp.png");
+      else if (service.id === "google_slides") expect(service.logoUrl)
+        .toBe("https://www.gstatic.com/images/branding/product/2x/slides_2020q4_48dp.png");
       else expect(service.logoUrl).toMatch(/^https:\/\/pipedream\.com\/s\.v0\/app_[A-Za-z0-9]+\/logo\/96$/);
     }
   });
