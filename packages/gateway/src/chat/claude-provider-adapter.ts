@@ -251,7 +251,7 @@ export function createClaudeChatProviderAdapter(options: {
     let protectedSteerInput: CanonicalProviderRunInput<ClaudeChatState> | undefined;
     let cancellationRequested = false;
     const processSignal = AbortSignal.any([input.signal, processController.signal]);
-    let finishInput: (() => void) | undefined;
+    let finishInput: (() => boolean | void) | undefined;
     let writeControl: ((frame: string) => Promise<void>) | undefined;
     let markStarted: (() => void) | undefined;
     const humanWait = createCanonicalCliHumanWait(event => queue.push(event));
@@ -582,16 +582,18 @@ export function createClaudeChatProviderAdapter(options: {
     };
 
     const creationPolicy = createRoutineCreationLatch(input);
-    const routineController = new AbortController();
+    // Routine authority ends at the turn result; the hook transport also serves background agents until the phase settles.
+    const routineController = new AbortController(), hookController = new AbortController();
     const routineSignal = AbortSignal.any([processSignal, routineController.signal]);
     const routineExecution = options.routineCli ? createClaudeRoutineExecution({ ...options.routineCli, input, signal: routineSignal,
       current: () => activeRuns.get(input.runId) === activeRun, publish: humanWait.emit, cwd, homePath: options.homePath }) : undefined;
     const initialInput = () => writeControl!(`${JSON.stringify({ type: "user", session_id: resumeState?.sessionId ?? "", message: { role: "user", content: nativePrompt }, parent_tool_use_id: null })}\n`);
-    const routineHook = routineExecution ? createClaudeRoutineHook({ signal: routineSignal,
+    const routineHook = routineExecution ? createClaudeRoutineHook({ signal: AbortSignal.any([processSignal, hookController.signal]),
       write: frame => writeControl!(frame), startInput: initialInput, fail: () => processController.abort(), execute: routineExecution.execute }) : undefined;
     let routineCleanup: Promise<void> | undefined;
+    const abortRoutines = () => { routineController.abort(); hookController.abort(); };
     const closeRoutines = () => routineCleanup ??= (async () => {
-      routineController.abort(); await routineHook?.close(); await routineExecution?.close();
+      abortRoutines(); await routineHook?.close(); await routineExecution?.close();
     })();
     const observeSessionState = (sessionId: string, model?: string) => {
       if (protectedSessionId && sessionId !== protectedSessionId) throw new CanonicalCliError("invalid_output");
@@ -697,6 +699,7 @@ export function createClaudeChatProviderAdapter(options: {
       }
       if (line.type === "result") {
         sawResult = true;
+        routineHook?.endTurn();
         routineController.abort(); // Actual native turn terminal, independent of a completed tool/CLI invocation.
         resultSubtype = line.subtype === "success" || line.subtype === "error"
           ? line.subtype
@@ -707,7 +710,7 @@ export function createClaudeChatProviderAdapter(options: {
         resultText = projectedResult.text;
         resultFailed = line.is_error === true || line.subtype === "error";
         if (!resultFailed && !streamedText) bufferedResultEvents = credentialEmitter.emit(projectedResult);
-        finishInput?.();
+        if (finishInput?.() !== true) hookController.abort();
       }
     };
 
@@ -765,7 +768,7 @@ export function createClaudeChatProviderAdapter(options: {
       stdoutLimitMode: "caller_bounded_frames",
       maxStderrBytes: MAX_STDERR_BYTES,
       spawnFn: options.spawnFn,
-      onSettled: () => routineController.abort(),
+      onSettled: abortRoutines,
       onStart(write, end, idle, startup) {
         markStarted = () => startup.ready();
         humanWait.attach(idle);
