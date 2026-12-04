@@ -192,8 +192,10 @@ flags `1` there. Use a throwaway test account.
    messages are sent. Pass: cap holds, zero messages. Restart central afterwards.
 4. **Fourth trigger.** Trigger the same user's condition four times within the
    rate window. Pass: the first three messages send, the fourth does not.
-5. **Mute.** Mute separately from the Slack thread, the help card, and the
-   Settings toggle (re-enable between runs). Pass: after each mute, no further
+5. **Mute.** Mute separately from each user-facing path: the "Stop these
+   tips" action on a Guardian tip in Chat, the pre-VPS help card, and the
+   Settings "Setup tips" toggle (re-enable between runs). There is no mute
+   from Slack. Pass: after each mute, no further
    messages or cards appear on either the pre-VPS or VPS side.
 
 Record the results in ENG-700.
