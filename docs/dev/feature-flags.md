@@ -77,6 +77,14 @@ credentials are installed. After owners reconnect, its retirement flag stops
 legacy routing for the selected owners. Owners can still disconnect legacy
 grants. Each flag defaults to off, including with no server flag configuration.
 
+### Linear into Matrix OAuth
+
+`linear-matrix-oauth` controls owner consent and direct Linear actions when the
+dedicated Linear client is installed. `linear-pipedream-retired` blocks existing
+Pipedream Linear use and import for those same owners after reconnection.
+Owners can still disconnect the old grant. Both switches default off.
+See the [Linear rollout spec](../../specs/2735-matrix-linear/spec.md).
+
 ### Matrix AI Bedrock rollout (ENG-297)
 
 `funded-ai-bedrock-upstream` controls which owners are in the rollout. PostgreSQL

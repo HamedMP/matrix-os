@@ -1,11 +1,11 @@
 import { z } from 'zod/v4';
-import type { GoogleWorkspaceService, NativeMobileTarget } from '@matrix-os/contracts';
+import { LINEAR_CALLBACK_PATH, type GoogleWorkspaceService, type NativeMobileTarget } from '@matrix-os/contracts';
 import type { PlatformDB } from './db.js';
 import { withAccountDeletionOwnerLock } from './account-deletion/admission.js';
 import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type PlatformFeatureFlag, type ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { appOrigin } from './origins.js';
 
-export const isWorkspaceProviderAccount = (accountId: string) => accountId.startsWith('matrix_google_workspace_');
+export const isWorkspaceProviderAccount = (accountId: string) => accountId.startsWith('matrix_google_workspace_') || accountId.startsWith('matrix_linear_');
 
 const clientId = z.string().max(512).regex(/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/).optional();
 const clientSecret = z.string().min(1).max(4096).regex(/^[^\s\x00-\x1f\x7f]+$/).optional();
@@ -51,53 +51,80 @@ export function loadGoogleWorkspaceConfig(env: NodeJS.ProcessEnv) {
   return value.data;
 }
 
-type WorkspaceConfig = NonNullable<ReturnType<typeof loadGoogleWorkspaceConfig>>;
+const linearConfig = z.strictObject({
+  clientId: z.string().min(1).max(512).regex(/^[A-Za-z0-9_-]+$/),
+  clientSecret: clientSecret.unwrap(),
+  redirectUri: z.url(),
+  encryptionKey: z.string().min(43).max(64),
+});
+export function loadLinearConfig(env: NodeJS.ProcessEnv) {
+  if (![env.LINEAR_OAUTH_CLIENT_ID, env.LINEAR_OAUTH_CLIENT_SECRET].some(Boolean)) return undefined;
+  const value = linearConfig.safeParse({ clientId: env.LINEAR_OAUTH_CLIENT_ID, clientSecret: env.LINEAR_OAUTH_CLIENT_SECRET,
+    redirectUri: env.LINEAR_OAUTH_CALLBACK_URL, encryptionKey: env.LINEAR_CREDENTIAL_ENCRYPTION_KEY });
+  if (!value.success || value.data.redirectUri !== `${appOrigin(env)}${LINEAR_CALLBACK_PATH}`
+    || [env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY, env.GMAIL_CREDENTIAL_ENCRYPTION_KEY, env.MCP_CREDENTIAL_ENCRYPTION_KEY,
+      env.PIPEDREAM_CLIENT_SECRET, env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET, env.LINEAR_OAUTH_CLIENT_SECRET]
+      .some(secret => secret && secret === env.LINEAR_CREDENTIAL_ENCRYPTION_KEY)) {
+    throw new Error('Linear integration configuration unavailable');
+  }
+  return value.data;
+}
+
+type WorkspaceService = GoogleWorkspaceService | 'linear';
+type WorkspaceProviderConfigs = {
+  googleDrive?: ReturnType<typeof loadGoogleWorkspaceConfig>;
+  linear?: ReturnType<typeof loadLinearConfig>;
+};
 export interface PlatformGoogleWorkspace {
   execute(owner: string, connection: { id: string; user_id: string; service: string; pipedream_account_id: string }, input: {
     actionId: string; params?: Record<string, unknown>;
   }): Promise<{ data: unknown }>;
   legacyRetired(owner: string, service: string): Promise<boolean>;
-  revoke(owner: string, service: GoogleWorkspaceService, id: string): Promise<boolean>;
+  revoke(owner: string, service: WorkspaceService, id: string): Promise<boolean>;
 }
 export interface GatewayGoogleWorkspaceModule {
-  createConfiguredGoogleWorkspace(options: WorkspaceConfig & {
+  createConfiguredGoogleWorkspace(options: WorkspaceProviderConfigs & {
     db: unknown; nativeMobileTarget?: NativeMobileTarget; maintenance: boolean;
-    isEnabled(owner: string, service: GoogleWorkspaceService): Promise<boolean>;
-    isLegacyRetired(owner: string, service: GoogleWorkspaceService): Promise<boolean>;
+    isEnabled(owner: string, service: WorkspaceService): Promise<boolean>;
+    isLegacyRetired(owner: string, service: WorkspaceService): Promise<boolean>;
     admit<T>(owner: string, work: () => Promise<T>): Promise<T>;
   }): Promise<{ runtime: PlatformGoogleWorkspace; close(): Promise<void> }>;
 }
 
 export async function createPlatformGoogleWorkspace(options: {
-  config: WorkspaceConfig; module: GatewayGoogleWorkspaceModule; db: PlatformDB;
+  config: WorkspaceProviderConfigs; module: GatewayGoogleWorkspaceModule; db: PlatformDB;
   users: { getUserById(id: string): Promise<{ clerk_id: string } | null> };
   env: NodeJS.ProcessEnv; flags: ServerFeatureFlags; nativeMobileTarget?: NativeMobileTarget; maintenance: boolean;
 }) {
   const { config, module, db, users, env, flags, nativeMobileTarget, maintenance } = options;
   const installed = {
-    google_drive: config.clientId ? {
+    google_drive: config.googleDrive?.clientId ? {
       consent: PLATFORM_FEATURE_FLAGS.googleDriveOAuth,
       retirePipedream: PLATFORM_FEATURE_FLAGS.googleDrivePipedreamRetired,
     } : undefined,
-    google_calendar: config.calendarClientId ? {
+    google_calendar: config.googleDrive?.calendarClientId ? {
       consent: PLATFORM_FEATURE_FLAGS.googleCalendarOAuth,
       retirePipedream: PLATFORM_FEATURE_FLAGS.googleCalendarPipedreamRetired,
     } : undefined,
-    google_docs: config.docsClientId ? {
+    google_docs: config.googleDrive?.docsClientId ? {
       consent: PLATFORM_FEATURE_FLAGS.googleDocsOAuth,
       retirePipedream: PLATFORM_FEATURE_FLAGS.googleDocsPipedreamRetired,
     } : undefined,
-    google_contacts: config.contactsClientId ? {
+    google_contacts: config.googleDrive?.contactsClientId ? {
       consent: PLATFORM_FEATURE_FLAGS.googleContactsOAuth,
       retirePipedream: PLATFORM_FEATURE_FLAGS.googleContactsPipedreamRetired,
     } : undefined,
-    google_sheets: config.sheetsClientId ? {
+    google_sheets: config.googleDrive?.sheetsClientId ? {
       consent: PLATFORM_FEATURE_FLAGS.googleSheetsOAuth,
       retirePipedream: PLATFORM_FEATURE_FLAGS.googleSheetsPipedreamRetired,
     } : undefined,
-    google_slides: config.slidesClientId ? {
+    google_slides: config.googleDrive?.slidesClientId ? {
       consent: PLATFORM_FEATURE_FLAGS.googleSlidesOAuth,
       retirePipedream: PLATFORM_FEATURE_FLAGS.googleSlidesPipedreamRetired,
+    } : undefined,
+    linear: config.linear ? {
+      consent: PLATFORM_FEATURE_FLAGS.linearOAuth,
+      retirePipedream: PLATFORM_FEATURE_FLAGS.linearPipedreamRetired,
     } : undefined,
   };
   const flagForOwner = async (id: string, flag: PlatformFeatureFlag | undefined) => {

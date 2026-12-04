@@ -26,9 +26,9 @@ it("uses an installed Calendar grant through consent and the selected-account ro
   let enabled = false;
   let retired = false;
   let activeOwner = owner;
-  const configured = await createConfiguredGoogleWorkspace({ db, calendarClientId: clientId,
+  const configured = await createConfiguredGoogleWorkspace({ db, googleDrive: { calendarClientId: clientId,
     calendarClientSecret: "calendar-fixture-secret", redirectUri: origin + GOOGLE_WORKSPACE_CALLBACK,
-    encryptionKey: Buffer.alloc(32, 24).toString("base64url"),
+    encryptionKey: Buffer.alloc(32, 24).toString("base64url") },
     isEnabled: async (uid, service) => enabled && uid === owner && service === "google_calendar",
     isLegacyRetired: async (uid, service) => retired && uid === owner && service === "google_calendar",
     admit: async (_uid, work) => work() });

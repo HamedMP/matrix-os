@@ -41,9 +41,9 @@ it("uses a Matrix Sheets grant across Settings, reads, Core writes, and installe
   let enabled = false;
   let retired = false;
   let activeOwner = owner;
-  const configured = await createConfiguredGoogleWorkspace({ db, sheetsClientId: clientId,
+  const configured = await createConfiguredGoogleWorkspace({ db, googleDrive: { sheetsClientId: clientId,
     sheetsClientSecret: "sheets-fixture-secret", redirectUri: origin + GOOGLE_WORKSPACE_CALLBACK,
-    encryptionKey: Buffer.alloc(32, 24).toString("base64url"),
+    encryptionKey: Buffer.alloc(32, 24).toString("base64url") },
     isEnabled: async (uid, app) => enabled && uid === owner && app === service,
     isLegacyRetired: async (uid, app) => retired && uid === owner && app === service,
     admit: async (_uid, work) => work() });
