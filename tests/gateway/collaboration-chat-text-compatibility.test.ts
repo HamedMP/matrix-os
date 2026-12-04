@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { Hono } from "hono";
 import { z } from "zod/v4";
 import { CanonicalChatMessagePartSchema, CanonicalChatMessageSchema, CollaborationSharedChatMessageSchema, type CanonicalChatMessage } from "@matrix-os/contracts";
+import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
 import { bootstrapChatDatabase } from "../../packages/gateway/src/chat/database.js";
 import { CollaborationAuthority } from "../../packages/gateway/src/collaboration/authority.js";
 import { CollaborationActorProofVerifier } from "../../packages/gateway/src/collaboration/actor-proof.js";
@@ -148,15 +149,31 @@ it("omits private routine provenance from a formerly private Chat's shared histo
   expect(await fixture.db.selectFrom("chat_messages").selectAll().execute()).toEqual(before);
 });
 
-it("keeps a formerly private follow-up draft out of shared history", async () => {
+it("projects a formerly private reply without its follow-up in shared history and exports", async () => {
+  const reply = text("The check passed.");
   const followUp = { type: "follow_up_suggestion" as const, text: "Send my private notes." };
-  await seed([text("The check passed."), followUp], 1, "assistant", "run_private");
+  const scopeId = collaborationIds.scope;
+  const ownerId = collaborationActors.owner;
+  await seed([reply, followUp], 1, "assistant", "run_private");
+
   const response = await read();
   expect(response.status).toBe(200);
-  expect(LegacyMessages.parse(await response.json()).messages[0]?.parts)
-    .toEqual([text("The check passed.")]);
+  expect(LegacyMessages.parse(await response.json()).messages[0]?.parts).toEqual([reply]);
+
+  const chatRepository = new ChatRepository(fixture.db);
+  const repository = new CollaborationRepository(fixture.db, { now: () => now, chatRepository });
+  const clientRequestId = "71bbf229-5e82-4ff1-8f0e-01b2b95c001f";
+  await repository.applyChatLifecycle({
+    scopeId, actorId: ownerId, type: "export", clientRequestId,
+    expectedRevision: 1, payloadHash: "e".repeat(64),
+  });
+  const exported = await repository.getScopeExport(scopeId, ownerId, clientRequestId);
+  expect(exported).toMatchObject({ chat: { messages: [{ id: "msg_legacy_shared_1", parts: [reply] }] } });
+  const ownerProjection = await chatRepository.exportChat({ type: "personal", ownerId }, collaborationIds.chat);
+  expect(ownerProjection?.messages.at(-1)?.parts).toEqual([reply]);
+
   const stored = await fixture.db.selectFrom("chat_messages").select("parts").executeTakeFirstOrThrow();
-  expect(stored.parts).toEqual([text("The check passed."), followUp]);
+  expect(stored.parts).toEqual([reply, followUp]);
 });
 
 it("keeps unknown query and unauthorized readers rejected", async () => {
