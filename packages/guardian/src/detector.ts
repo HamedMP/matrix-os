@@ -56,6 +56,7 @@ export function evaluateStalls(users: readonly GuardianUser[], rules: readonly S
       trust: "server",
       clerkUserId: user.clerkUserId,
       errorClass: `stall:${ruleName}`,
+      severity: "warning",
       phase: user.journey.phase,
       at: new Date(crossedMs).toISOString(),
       evidence: [{ kind: "stall_rule", ref: ruleName }],

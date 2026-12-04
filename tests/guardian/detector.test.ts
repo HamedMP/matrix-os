@@ -41,6 +41,7 @@ function signal(overrides: Partial<GuardianSignal> = {}): GuardianSignal {
     trust: "server",
     clerkUserId: "user_alice",
     errorClass: "checkout:failed",
+    severity: "error",
     at: NOW.toISOString(),
     evidence: [],
     ...overrides,
@@ -61,6 +62,7 @@ describe("evaluateStalls", () => {
       clerkUserId: "user_alice",
       handle: "alice",
       errorClass: `stall:${phase}`,
+      severity: "warning",
       phase,
       at: new Date(NOW.getTime() - 1000).toISOString(),
       evidence: [{ kind: "stall_rule", ref: phase }],
@@ -287,6 +289,18 @@ describe("triage queue", () => {
     await queue.stop();
     expect(handled).toHaveLength(1);
     expect(handled[0]!.signals.some(s => s.trust === "server")).toBe(true);
+  });
+
+  it("C1: server info signals are context only and never start triage, even beside a client error", async () => {
+    const handled: TriageItem[] = [];
+    const buffered: GuardianSignal[] = [signal({ severity: "info", errorClass: "journey.phase" })];
+    const queue = createTriageQueue({ recentSignals: () => buffered, handler: async (item) => { handled.push(item); } });
+    expect(queue.enqueue(signal({ severity: "info", errorClass: "journey.phase", at: "2026-12-03T12:01:00.000Z" }))).toBe("context_only");
+    expect(queue.enqueue(signal({ source: "posthog", trust: "client", errorClass: "ui:error" }))).toBe("context_only");
+    // A server warning is triage-eligible and carries the buffered context with it.
+    expect(queue.enqueue(signal({ severity: "warning", errorClass: "provision.slow" }))).toBe("queued");
+    await queue.stop();
+    expect(handled.map(item => item.signal.errorClass)).toEqual(["provision.slow"]);
   });
 
   it("logs a failing handler per item and keeps processing", async () => {

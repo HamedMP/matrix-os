@@ -7,7 +7,7 @@ import type { GuardianCase, GuardianStore } from "./db.js";
 import type { FleetResult, FleetTracker } from "./fleet.js";
 import type { PlatformClient } from "./platform-client.js";
 import type { TriageItem } from "./queue.js";
-import { hasServerSignal, type GuardianSignal } from "./signals.js";
+import { hasTriageSignal, type GuardianSignal } from "./signals.js";
 import { formatCaseReport, formatFleetAlert, type CaseReport, type SlackPoster } from "./slack.js";
 
 // Case handling for one triage item: durable dedup, spend reservation,
@@ -154,6 +154,8 @@ async function send(deps: CaseDeps, row: GuardianCase, text: string, now: Date):
 
 /** Rejects only when the case could not be saved, so the triage queue releases the item for a retry. */
 export async function handleTriage(item: TriageItem, deps: CaseDeps): Promise<void> {
+  // C1: no case, spend or post without a server-observed warning or error (stalls and VPS incidents count).
+  if (!hasTriageSignal(item.signals.includes(item.signal) ? item.signals : [...item.signals, item.signal])) return;
   // R18: the durable dedup key decides first; an existing case (including one
   // from before a restart) gets no diagnosis, send or Slack post. A new case
   // carries a lease: if it is still unfinished then, the retry sweep re-runs it.
@@ -219,7 +221,7 @@ async function handleCase(item: TriageItem, row: GuardianCase, deps: CaseDeps): 
   const eligible = !unavailable
     && text !== null
     && result.confidence >= SEND_CONFIDENCE_THRESHOLD
-    && hasServerSignal(signals)
+    && hasTriageSignal(signals)
     && surface !== null
     && autosendOn(surface, deps.config);
   // The platform also enforces mute; skipping here keeps a muted user's daily slot untouched.
