@@ -243,6 +243,18 @@ describe("enforced VPS key check on upgrades", () => {
     await vi.waitFor(() => expect(statusLine(socket)).toBe("HTTP/1.1 502 Bad Gateway"));
     expect(tls.upstreams[0]!.writes).toEqual([]);
   });
+
+  it("answers 502 when the home closes and its key check then fails", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let fail!: (error: Error) => void;
+    const socket = await open(() => new Promise((_resolve, reject) => { fail = reject; }));
+    await vi.waitFor(() => expect(fail).toBeTypeOf("function"));
+    (tls.upstreams[0] as unknown as { destroy(): void }).destroy();
+    fail(new Error("database unavailable"));
+    await vi.waitFor(() => expect(statusLine(socket)).toBe("HTTP/1.1 502 Bad Gateway"));
+    expect(tls.upstreams[0]!.writes).toEqual([]);
+    vi.restoreAllMocks();
+  });
 });
 
 describe("rejectWebSocketUpgrade", () => {

@@ -480,7 +480,11 @@ export function registerPlatformWebSocketUpgradeHandler(
         if (customerVpsTls.mode !== 'enforce') { proceed(); return; }
         // Nothing, including the session headers, is written before the peer is verified.
         verified.then(() => { if (upstream.destroyed) refuse(502); else proceed(); })
-          .catch((error: unknown) => upstream.destroy(error instanceof Error ? error : new Error('identity check failed')));
+          .catch((error: unknown) => {
+            // A home that already closed emits no further error, so answer here too.
+            if (!upstream.destroyed) upstream.destroy(error instanceof Error ? error : new Error('identity check failed'));
+            refuse(502);
+          });
       });
       upstream.on('error', (err) => {
         upstream.destroy();
