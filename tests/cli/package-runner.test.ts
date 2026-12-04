@@ -175,11 +175,12 @@ describe("published CLI package runners", () => {
     );
   });
 
-  it("keeps the checked-in Homebrew formula on the CLI Node 20 runtime", async () => {
+  it("keeps the checked-in Homebrew formula on a Node line Homebrew still installs", async () => {
     const formula = await readFile(resolve(repoRoot, "homebrew-tap/Formula/matrix.rb"), "utf8");
 
-    expect(formula).toContain('depends_on "node@20"');
-    expect(formula).not.toContain('depends_on "node@24"');
+    // Homebrew disabled node@20 on 2026-10-28, so a formula that needs it cannot install (ENG-636).
+    expect(formula).toContain('depends_on "node@24"');
+    expect(formula).not.toContain('depends_on "node@20"');
   });
 
 });
