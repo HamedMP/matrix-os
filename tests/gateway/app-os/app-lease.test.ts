@@ -11,7 +11,7 @@ afterEach(async () => { vi.useRealTimers(); for (const close of cleanup.splice(0
 const OWNER = "user_owner";
 const REF = { workspaceId: `tws_${"a".repeat(32)}`, tabId: `tt_${"b".repeat(32)}` };
 
-async function fixture(withWorkspace: (run: () => Promise<unknown>) => Promise<unknown>) {
+async function fixture(withWorkspace: (run: () => Promise<unknown>) => Promise<unknown>, confirmLease = async () => true) {
   const homePath = await mkdtemp(join(tmpdir(), "app-os-lease-"));
   const ownership = createTerminalLiveOwnership();
   cleanup.push(async () => { ownership.close(); await rm(homePath, { recursive: true, force: true }); });
@@ -37,7 +37,7 @@ async function fixture(withWorkspace: (run: () => Promise<unknown>) => Promise<u
     logBestEffortFailure: vi.fn(),
     logUnexpectedWsSendFailure: vi.fn(),
   }, {
-    principal: { userId: OWNER, source: "jwt" }, terminalRef: REF, client: "app", lease: "exclusive",
+    principal: { userId: OWNER, source: "jwt" }, terminalRef: REF, client: "app", lease: "exclusive", confirmLease,
     cols: 80, rows: 24, fromSeq: 0, binaryInput: false, nativeScroll: false,
   }, sink);
   return {
@@ -86,6 +86,23 @@ describe("an app's exclusive lease", () => {
     await vi.waitFor(() => expect(f.sink.close).toHaveBeenCalled());
     expect(f.onRevoked).not.toHaveBeenCalled();
     expect(f.writer()).toBe("writer");
+  });
+
+  it.each([
+    ["before the attach", 0, async () => false, 0],
+    ["before the claim", 1, async () => false, 1],
+    ["after the app closed during it", 1, async (close: () => void) => { close(); return true; }, 1],
+  ])("is never claimed when the check answers no %s", async (_name, passing, last, attached) => {
+    let close = () => {};
+    const confirmLease = vi.fn(() => last(close));
+    for (let index = 0; index < passing; index++) confirmLease.mockResolvedValueOnce(true);
+    const f = await fixture((run) => run(), confirmLease);
+    close = f.session.close;
+    f.list();
+    if (attached) (await f.runtime()).emit("replay-end", { nextSeq: 0 });
+    await vi.waitFor(() => expect(confirmLease).toHaveBeenCalledTimes(passing + 1));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect([f.attach.mock.calls.length, f.joined.mock.calls.length, f.writer()]).toEqual([attached, 0, "writer"]);
   });
 
   it("is claimed once the runtime confirmed the attach, input waits for it, and the app is told after that", async () => {
