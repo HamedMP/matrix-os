@@ -444,12 +444,10 @@ jobs:
           node-version: 20
           cache: pnpm
 
+      # This Node 20 package lane never launches Electron. Electron 42+ has no
+      # install-time download, so the install stays binary-free by default.
       - run: pnpm install --frozen-lockfile
         if: needs.changes.outputs.should_run == 'true'
-        env:
-          # This Node 20 package lane never launches Electron. Keep desktop
-          # download availability out of the CLI's compatibility boundary.
-          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
 
       - name: Build sync client
         if: needs.changes.outputs.should_run == 'true'
@@ -961,6 +959,13 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ runner.arch }}-node24-pnpm10.33.4-${{ hashFiles('pnpm-lock.yaml') }}
+
+      # Electron 42+ downloads its binary on first launch instead of in
+      # postinstall. Fetch it once here so parallel E2E files do not race the
+      # lazy download and a download failure is reported as its own step.
+      - name: Install Electron binary
+        if: needs.changes.outputs.should_run == 'true'
+        run: pnpm --dir desktop exec install-electron --no
 
       - name: Run E2E tests
         if: needs.changes.outputs.should_run == 'true' && matrix.lane == 'general'

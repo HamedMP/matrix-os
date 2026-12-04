@@ -11,6 +11,24 @@ function extractFilesBlock(text) {
     .filter((entry) => entry.trim().length > 0);
 }
 
+// electron-updater skips an update when os.release() (the Darwin version) is
+// below the manifest's minimumSystemVersion. electron-builder only writes the
+// macOS floor into Info.plist, so publish it here: macOS 11+ major N is Darwin N + 9.
+async function darwinMinimumSystemVersion() {
+  const config = await readFile(new URL("../../../desktop/electron-builder.yml", import.meta.url), "utf8");
+  const macBlock = config.match(/^mac:\n((?:[ \t]+.*\n|\n)*)/m)?.[1] ?? "";
+  const macos = macBlock.match(/^  minimumSystemVersion:\s*["']?(\d+)(?:\.\d+)*["']?\s*$/m)?.[1];
+  const major = Number(macos);
+  if (!Number.isInteger(major) || major < 11) {
+    throw new Error("desktop/electron-builder.yml must set mac.minimumSystemVersion to macOS 11 or later");
+  }
+  return `${major + 9}.0.0`;
+}
+
+function withoutTopLevelKey(text, key) {
+  return text.replace(new RegExp(`^${key}:.*\\n?`, "m"), "");
+}
+
 function withoutFilesBlock(text) {
   return text.replace(/^files:\n[\s\S]*?(?=^[A-Za-z0-9_-]+:|(?![\s\S]))/m, "");
 }
@@ -62,8 +80,9 @@ if (files.length === 0) {
 }
 
 const base = manifests[0].text;
-const rest = withoutFilesBlock(base).trimStart().trimEnd();
-const merged = `files:\n${files.join("\n")}\n${rest ? `${rest}\n` : ""}`;
+const minimumSystemVersion = await darwinMinimumSystemVersion();
+const rest = withoutTopLevelKey(withoutFilesBlock(base), "minimumSystemVersion").trimStart().trimEnd();
+const merged = `files:\n${files.join("\n")}\n${rest ? `${rest}\n` : ""}minimumSystemVersion: ${minimumSystemVersion}\n`;
 
 await writeFile(join(directory, output), merged);
 console.log(`wrote ${output} with ${files.length} files`);
