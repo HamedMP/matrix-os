@@ -1334,3 +1334,28 @@ describe('review fixes (Nima, layer 5)', () => {
       .toEqual([{ action: 'resume', reason: 'comp_repaid', stripe_subscription_id: 'sub_new' }]);
   });
 });
+
+describe('review fixes (Greptile, layer 5, round 3)', () => {
+  it('suspends an expired owner even when a full page of older comps is waiting on resizing computers', async () => {
+    const override = (id: string, owner: string, expiresAt: Date) => ({
+      id, clerk_user_id: owner, plan_slug: 'builder', status: 'active', max_runtime_slots: 1, included_runtime_slots: 1, addon_runtime_slots: 0,
+      default_server_type: 'cpx22', allowed_server_types: '["cpx22"]', reason: 'fleet comp', created_by: STAFF,
+      expires_at: expiresAt.toISOString(), created_at: NOW.toISOString(),
+    });
+    const waiting = Array.from({ length: 100 }, (_, i) => `user_wait${String(i).padStart(3, '0')}`);
+    await db.executor.insertInto('user_machines').values(waiting.map((owner, i) => ({
+      machine_id: `mach-w${i}`, clerk_user_id: owner, handle: `w${i}`, provisioned_at: NOW.toISOString(), status: 'resizing', substrate: 'vps',
+    })) as never).execute();
+    await db.executor.insertInto('billing_entitlement_overrides').values(waiting.map((owner, i) =>
+      override(`fleet-comp-wait-${i}`, owner, new Date(NOW.getTime() - (200 - i) * 60_000)))).execute();
+    await db.executor.insertInto('user_machines').values({
+      machine_id: 'mach-1', clerk_user_id: OWNER, handle: 'alice', provisioned_at: NOW.toISOString(), status: 'running', substrate: 'vps',
+    } as never).execute();
+    await db.executor.insertInto('billing_entitlement_overrides').values(override('fleet-comp-late', OWNER, new Date(NOW.getTime() - 60_000))).execute();
+
+    expect(await suspendExpiredComps(db, NOW)).toEqual({ handled: 1, suspended: 1 });
+    expect(await db.executor.selectFrom('billing_runtime_actions').select('machine_id').execute()).toEqual([{ machine_id: 'mach-1' }]);
+    // The waiting comps stay pending for when their computers settle.
+    expect(await db.executor.selectFrom('billing_entitlement_overrides').select('id').where('revoked_at', 'is', null).execute()).toHaveLength(100);
+  });
+});
