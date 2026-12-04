@@ -47,7 +47,7 @@ is not interpolated). The `env_file` `format: raw` key needs **Docker Compose
 | `PLATFORM_INTERNAL_URL` | no | Platform base URL. |
 | `SLACK_CHANNEL_ID` | no | Channel for cases and fleet alerts. |
 | `PUBSUB_AUDIENCE` | no | Must equal the sink script's `--audience`. |
-| `PUBSUB_SERVICE_ACCOUNT_EMAIL` | no | Must equal `--push-service-account`; push tokens from any other account are rejected. |
+| `PUBSUB_SERVICE_ACCOUNT_EMAIL` | no | **Required**; startup fails without it. Must equal `--push-service-account`; push tokens from any other account are rejected. |
 | `POSTHOG_APP_HOST` | no | Default `eu.posthog.com`; person/replay links must use it. |
 | `POSTHOG_PROJECT_ID`, `GCP_PROJECT_ID` | no | Enable the PostHog and Cloud Logging agent tools. Cloud Logging also needs the credentials below. |
 | `GUARDIAN_DAILY_BUDGET_USD` | no | Default 20. Past it, cases are Slack-only. |
@@ -162,8 +162,8 @@ allowlist instead of sending it.
 
 Every production step here is **Hamed-gated**: do not flip a flag or deploy
 without his go-ahead. The env template (`distro/observability/guardian.env.example`)
-ships both flags at `1` for test environments; production keeps `0` until this
-checklist passes. The service's own default in `packages/guardian/src/config.ts`
+ships both flags at `0`; test environments set them to `1` in their own env
+file. Production keeps `0` until this checklist passes. The service's own default in `packages/guardian/src/config.ts`
 stays `0`.
 
 ### Preconditions
