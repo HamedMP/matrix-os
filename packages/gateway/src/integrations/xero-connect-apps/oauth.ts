@@ -75,6 +75,14 @@ export function createXeroConnectOAuth(options: {
     return { ...credential, subject: credential.subject };
   }
 
+  async function revoke(previous: WorkspaceCredentials, caller?: AbortSignal) {
+    const credential = refreshable(previous);
+    const signal = deadline(caller);
+    const response = await post("/connect/revocation", { token: credential.refreshToken }, signal);
+    discardGoogleWorkspaceBody(response.body);
+    if (response.status !== 200) throw new GoogleWorkspaceOAuthError();
+  }
+
   return {
     authorize(state: string, verifier: string) {
       const url = new URL(authorizeEndpoint);
@@ -95,16 +103,13 @@ export function createXeroConnectOAuth(options: {
       const credential = refreshable(previous);
       const signal = deadline(caller);
       const rotated = await exchangeToken({ grant_type: "refresh_token", refresh_token: credential.refreshToken }, credential.scopes, signal);
-      const account = await getAccount(rotated.accessToken, signal);
-      if (account.sub !== credential.subject) throw new GoogleWorkspaceOAuthError("invalid_grant");
       return { ...rotated, subject: credential.subject };
     },
-    async revoke(previous: WorkspaceCredentials, caller?: AbortSignal) {
-      const credential = refreshable(previous);
-      const signal = deadline(caller);
-      const response = await post("/connect/revocation", { token: credential.refreshToken }, signal);
-      discardGoogleWorkspaceBody(response.body);
-      if (response.status !== 200) throw new GoogleWorkspaceOAuthError();
+    async validateRefreshed(credential: WorkspaceCredentials, caller?: AbortSignal) {
+      const account = await getAccount(credential.accessToken, deadline(caller));
+      if (account.sub !== credential.subject) throw new GoogleWorkspaceOAuthError("invalid_grant");
     },
+    revoke,
+    discardRotated: revoke,
   };
 }
