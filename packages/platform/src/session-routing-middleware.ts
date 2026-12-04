@@ -128,26 +128,9 @@ import {
 import { scopeExplicitVmAppSessionCookie } from './session-routing-cookie-rewrite.js';
 import { logAppDomainUpstreamFailure } from './app-domain-upstream-log.js';
 import { isFailedRuntimeBuild } from './substrates/metal-registration-window.js';
+import { isPlatformRuntimeShellPath, shouldServePlatformRuntimeShell } from './platform-runtime-shell-paths.js';
 
-export function isPlatformRuntimeShellPath(path: string): boolean {
-  return path === '/runtime' || path === '/onboarding/computer';
-}
-
-export function shouldServePlatformRuntimeShell(input: {
-  isAppDomain: boolean;
-  path: string;
-  userId: string;
-  identitySource?: AppDomainIdentity['source'];
-}): boolean {
-  return Boolean(
-    input.isAppDomain &&
-    input.userId &&
-    isPlatformRuntimeShellPath(input.path) &&
-    input.identitySource !== 'mobile-session' &&
-    input.identitySource !== 'static-route'
-  );
-}
-
+export { isPlatformRuntimeShellPath, shouldServePlatformRuntimeShell } from './platform-runtime-shell-paths.js';
 
 interface CreateSessionRoutingMiddlewareOpts {
   db: PlatformDB;

@@ -1,4 +1,4 @@
-import { WhatsAppSettingsPanel } from "@matrix-os/ui";
+import { SlackInstallPanel, WhatsAppSettingsPanel } from "@matrix-os/ui";
 import { WHATSAPP_SETTINGS_PATH } from "@matrix-os/contracts";
 import { useConnection } from "../../../stores/connection";
 import { invoke } from "../../../lib/operator";
@@ -29,6 +29,11 @@ export default function MessagingSection() {
         }}
         onOpen={open}
       />
+      {platformOrigin && <SlackInstallPanel
+        platformOrigin={platformOrigin}
+        allowDevelopmentOrigin={allowDevelopmentOrigin}
+        onInstall={open}
+      />}
     </>
   );
 }
