@@ -760,3 +760,24 @@ describe('review fixes (Greptile, layer 4, round 10)', () => {
     expect(await statusOf(ban.actionId)).toEqual({ status: 'failed', result_code: 'outcome_unknown' });
   });
 });
+
+describe('review fixes (Greptile, layer 4, round 11)', () => {
+  it('keeps an interrupted refund open, and its allowance held, when reading it back is rejected', async () => {
+    const readRefused = Object.assign(new Error('unauthorized'), { statusCode: 401 });
+    const stripe = fakeStripe({
+      createRefund: async () => { throw new Error('socket hang up'); },
+      findRefund: async () => { throw readRefused; },
+    });
+    const svc = service({ stripe, refundDailyMaxMinor: 2000 });
+    const first = await svc.prepare(actor('billing'), refund(1500));
+    expect(await svc.execute(actor('billing'), first.actionId, { idempotencyKey: KEY })).toMatchObject({ status: 'executing' });
+    clock = new Date(NOW.getTime() + 3 * 60_000);
+    await svc.reconcileOne();
+    const row = await db.executor.selectFrom('fleet_admin_actions').select(['status', 'result_code']).where('action_id', '=', first.actionId).executeTakeFirstOrThrow();
+    expect(row.status).toBe('executing');
+    // The refund may have landed, so it still counts against the daily allowance.
+    const second = await svc.prepare(actor('billing'), refund(1000));
+    await expect(svc.execute(actor('billing'), second.actionId, { idempotencyKey: '66666666-6666-4666-8666-666666666666' }))
+      .rejects.toMatchObject({ code: 'limit' });
+  });
+});
