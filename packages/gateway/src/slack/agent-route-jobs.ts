@@ -314,7 +314,7 @@ export function reviewCitesPatch(files: ReviewPatch["files"], output: string, ac
     match => (match[1] ?? match[2] ?? match[3])!.trim()).filter(text => text.length >= (acceptFragmentContext ? 1 : 8)).slice(0, 16);
   const contextAllowed = acceptFragmentContext && !files.some(file => /^[+-][^\S\r\n]*\S/m.test(file.patch));
   return files.some(file => output.includes(file.filename) && file.patch.split("\n").some(line => {
-    if (line.startsWith("@@") || line.startsWith("\\")) return false;
+    if (line.startsWith("@@") || line === "\\ No newline at end of file") return false;
     const changed = line.startsWith("+") || line.startsWith("-");
     const content = changed ? line.slice(1).trim() : line.trim();
     if ((!changed && !contextAllowed) || !content) return false;
