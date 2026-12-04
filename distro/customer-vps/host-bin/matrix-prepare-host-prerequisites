@@ -339,6 +339,15 @@ update_tls_identity() {
   fi
 }
 
+select_nginx() {
+  # Never fatal: every failure leaves nginx on a binary that serves HTTPS.
+  local helper="$matrix_dir/bin/matrix-nginx-switch"
+  [ -f "$helper" ] && [ ! -L "$helper" ] || return 0
+  if ! /usr/bin/timeout --kill-after=5 180 /usr/bin/python3 -I "$helper" update --root "$root"; then
+    echo "matrix host prerequisites: nginx switch failed; continuing" >&2
+  fi
+}
+
 if [ "$mode" = --certify-only ]; then
   refresh_sandbox_bwrap
   certify_prerequisites
@@ -351,6 +360,7 @@ if prerequisites_ready; then
   prepare_claude_native_recovery_helper
   prepare_sites_nginx
   update_tls_identity
+  select_nginx
   ensure_support_login
   exit 0
 fi
@@ -409,4 +419,5 @@ certify_prerequisites
 prepare_claude_native_recovery_helper
 prepare_sites_nginx
 update_tls_identity
+select_nginx
 ensure_support_login

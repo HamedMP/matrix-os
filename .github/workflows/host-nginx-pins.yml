@@ -1,0 +1,35 @@
+name: Host nginx Pins
+
+# The host bundle ships its own nginx with a static OpenSSL, so apt does not
+# update them. A failed run means a newer patch release exists.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "11 6 * * *"
+  pull_request:
+    paths:
+      - ".github/workflows/host-nginx-pins.yml"
+      - "scripts/host-nginx-pins.json"
+      - "scripts/check-host-nginx-pins.mjs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: host-nginx-pins-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check for newer nginx and OpenSSL
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Compare pins with upstream
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/check-host-nginx-pins.mjs
