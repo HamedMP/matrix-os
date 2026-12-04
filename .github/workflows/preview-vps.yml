@@ -209,6 +209,7 @@ jobs:
           HAS_COLLABORATION_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'preview-collaboration') }}
           HAS_BUNDLE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'preview-bundle') }}
           HAS_HETZNER_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'preview-hetzner') }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           # Spec 2712: `metal` sends new previews to metal VMs. Unset means Hetzner, so metal
           # stays off until the isolated-execution pin runs a workflow that handles metal.
           PREVIEW_VPS_SUBSTRATE: ${{ vars.PREVIEW_VPS_SUBSTRATE }}
@@ -243,6 +244,7 @@ jobs:
           has_preview_label="$HAS_LABEL"
           has_collaboration_label="$HAS_COLLABORATION_LABEL"
           has_hetzner_label="${HAS_HETZNER_LABEL:-false}"
+          pr_labels="${PR_LABELS:-[]}"
           author="$EVENT_AUTHOR"
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             pr_json="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}")"
@@ -252,6 +254,7 @@ jobs:
             has_preview_label="$(jq -r 'any(.labels[]?; .name == "preview-vps")' <<< "$pr_json")"
             has_collaboration_label="$(jq -r 'any(.labels[]?; .name == "preview-collaboration")' <<< "$pr_json")"
             has_hetzner_label="$(jq -r 'any(.labels[]?; .name == "preview-hetzner")' <<< "$pr_json")"
+            pr_labels="$(jq -c '[.labels[]?.name]' <<< "$pr_json")"
             author="$(jq -r '.user.login // ""' <<< "$pr_json")"
           fi
           # Registered as bundle provenance; the platform accepts plain GitHub logins only.
@@ -270,6 +273,11 @@ jobs:
             metal|hetzner) ;;
             *) echo "PREVIEW_VPS_SUBSTRATE must be metal or hetzner." >&2; exit 1 ;;
           esac
+          # The production acceptance workflows reach the guest on its public IPv4.
+          if jq -e 'any(.[]?; . == "user-systemd-production-acceptance" or . == "scope-runtime-production-acceptance")' \
+            <<< "$pr_labels" >/dev/null 2>&1; then
+            has_hetzner_label=true
+          fi
           if [ "$collaboration" = "true" ] || [ "$has_hetzner_label" = "true" ]; then
             substrate="hetzner"
           fi
@@ -594,7 +602,10 @@ jobs:
             --arg bundle_version "$VERSION" \
             --argjson access "$access_user_ids" \
             --arg substrate "${PREVIEW_SUBSTRATE:-hetzner}" \
-            '{clerkUserId: $owner, handle: $handle, runtimeSlot: $handle, accessClerkUserIds: $access, bundleVersion: $bundle_version, substrate: $substrate}')"
+            '{clerkUserId: $owner, handle: $handle, runtimeSlot: $handle, accessClerkUserIds: $access, bundleVersion: $bundle_version}
+              + (if $substrate == "metal" then {substrate: "metal"} else {} end)')"
+          # Hetzner omits `substrate` (the platform default), so a platform rolled back to before
+          # spec 2712, whose strict schema rejects the field, still accepts the kill switch.
           provision() {
             # A metal provision answers after hostd creates the VM (hostd allows 120 s).
             curl -sS --max-time 180 -o /tmp/provision.json -w '%{http_code}' \
@@ -621,7 +632,7 @@ jobs:
               exit 1
             fi
             echo "Metal has no room for ${HANDLE} ($(jq -r .code /tmp/provision.json)); falling back to Hetzner." >&2
-            provision_body="$(jq -c '.substrate = "hetzner"' <<< "$provision_body")"
+            provision_body="$(jq -c 'del(.substrate)' <<< "$provision_body")"
             substrate_note="metal full, fell back to Hetzner"
             code="$(provision)"
           fi

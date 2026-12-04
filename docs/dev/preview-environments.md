@@ -135,10 +135,14 @@ workflow while metal previews exist.
 - **Sticky**: a preview stays on the substrate it was created on until
   `teardown_preview` (or PR close) deletes it.
 - **Forcing Hetzner**: add the `preview-hetzner` label before the first deploy.
-  Collaboration previews (`preview-collaboration`) and anything that needs
-  `connect_share_preview` (it uses a public-IPv4 route artifact) stay on Hetzner.
+  Collaboration previews (`preview-collaboration`), PRs labelled
+  `user-systemd-production-acceptance` or `scope-runtime-production-acceptance`
+  (both acceptance workflows reach the guest on its public IPv4 and fail fast on
+  a metal preview), and anything that needs `connect_share_preview` (it uses a
+  public-IPv4 route artifact) stay on Hetzner.
   Unsetting `PREVIEW_VPS_SUBSTRATE` (or setting `hetzner`) sends every new
-  preview to Hetzner (kill switch); `METAL_PREVIEW_MAX_ACTIVE=0` on the platform does the same.
+  preview to Hetzner (kill switch). Hetzner requests omit the `substrate` field,
+  so the kill switch also works against a platform rolled back past spec 2712; `METAL_PREVIEW_MAX_ACTIVE=0` on the platform does the same.
 - **Capacity**: at most 8 metal previews platform-wide (`METAL_PREVIEW_MAX_ACTIVE`),
   and a host keeps 128 GiB for free users (`METAL_PREVIEW_HEADROOM_RESERVE_MIB`).
   Previews never sleep and never count toward the free tier.
