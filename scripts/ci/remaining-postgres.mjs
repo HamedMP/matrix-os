@@ -24,6 +24,7 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/gateway/jev-repository-postgres.test.ts',
   'tests/gateway/sites-bootstrap-postgres.test.ts',
   'tests/gateway/slack-pi-integration.test.ts',
+  'tests/integrations/outlook-store-postgres.test.ts',
   'tests/platform/ai-funded-metal-free-runtime.test.ts',
   'tests/platform/free-funded-policy.test.ts',
   'tests/platform/free-prepaid-unknown-usage.test.ts',
