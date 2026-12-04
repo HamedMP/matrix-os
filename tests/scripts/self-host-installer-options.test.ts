@@ -1217,6 +1217,26 @@ connect_machine`;
     expect(run(`MATRIX_CONNECT=0${body(true)}`).stdout.trim().split("\n").at(-1)).toBe("setup --platform https://app.matrix-os.com");
   });
 
+  // Spec 2707 G5: a server installed before --connect existed is connected by re-running with --connect.
+  it("re-running a tailscale install with only --connect keeps tailscale access and then connects", () => {
+    const result = run(`d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT
+printf 'MATRIX_ACCESS_MODE=tailscale\nSHELL_ORIGIN=https://box.ts.net\n' >"$d/host.env"
+printf '#!/bin/sh\necho "setup $*"\n' >"$d/setup"; chmod 755 "$d/setup"
+parse_args --connect
+MATRIX_HOST_ENV_FILE="$d/host.env" restore_saved_access_mode
+ask_access_mode </dev/null
+validate_config >/dev/null
+require_private_access_ready
+printf 'access=%s env=%s origin=%s\n' "$OPT_ACCESS" "$(env_access_mode)" \
+  "$(self_host_shell_origin "$OPT_ACCESS" https://box.ts.net "" http://203.0.113.7)"
+MATRIX_INSTALL_LOG=/dev/null MATRIX_CONNECT_SETUP="$d/setup" MATRIX_CONNECT_MACHINE_ENV="$d/owned-machine.env" connect_machine`);
+    expect(result.status, result.stderr).toBe(0);
+    const lines = result.stdout.trim().split("\n");
+    expect(result.stdout + result.stderr).toContain("Keeping access mode tailscale");
+    expect(lines).toContain("access=tailscale env=tailscale origin=https://box.ts.net");
+    expect(lines.at(-1)).toBe("setup --platform https://app.matrix-os.com");
+  });
+
   it("connects only after the services are verified and machine pairing ran", () => {
     const source = readFileSync(script, "utf8");
     const main = source.slice(source.indexOf("\nmain() {"));
