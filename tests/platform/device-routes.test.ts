@@ -1093,7 +1093,7 @@ describe("device routes", () => {
       expect(html).toContain('id="identity-email"');
       expect(html).toContain('id="computer-select"');
       expect(html).toContain("Approve and connect");
-      expect(html).toContain("fetchWithTimeout('/api/auth/computers'");
+      expect(html).toContain("fetchWithTimeout('/api/auth/computers?include=owned'");
       expect(html).toContain("body.set('runtimeSlot', selectedRuntimeSlot)");
       expect(html).toContain("return 'auth';");
       expect(html).toContain("return renderComputers(await response.json()) ? 'ok' : 'empty';");
