@@ -66,11 +66,16 @@ export function createGoogleWorkspaceRuntime(options: {
       }
       throw error;
     });
-    if (!await store.refresh(owner, id, row.revision, encrypt(updated, owner, key))) {
+    const saved = await store.refresh(owner, id, row.revision, encrypt(updated, owner, key));
+    const current = await activeGrant(owner, service, id);
+    const currentCredential = WorkspaceCredentialsSchema.parse(decrypt(current.encrypted, owner, key));
+    // A competing refresh can advance the revision of the same provider grant.
+    if (!saved && (current.revision === row.revision || current.subject !== row.subject
+      || currentCredential.clientId !== credential.clientId || currentCredential.refreshToken !== credential.refreshToken
+      || currentCredential.expiresAt <= now())) {
       throw new GoogleWorkspaceOAuthError("unavailable");
     }
-    const current = await activeGrant(owner, service, id);
-    return { credential: WorkspaceCredentialsSchema.parse(decrypt(current.encrypted, owner, key)), revision: current.revision, provider };
+    return { credential: currentCredential, revision: current.revision, provider };
   }
 
   return {

@@ -81,6 +81,56 @@ describe("Google Drive Connect Apps without Pipedream", () => {
     await expect(connect(other, "google_calendar")).resolves.toMatchObject({ user_id: other, service: "google_calendar" });
   });
 
+  it.each([
+    { replacement: false, expected: 200 },
+    { replacement: true, expected: 502 },
+  ])("handles concurrent Drive refreshes with replacement=$replacement", async ({ replacement, expected }) => {
+    const { routes, workspace } = fixture();
+    async function connect(refreshToken: string) {
+      const url = new URL(await workspace.start(owner, "google_drive", "Owned Drive"));
+      const state = url.searchParams.get("state")!;
+      const { proof } = await workspace.authorize(owner, state);
+      fetcher.mockResolvedValueOnce(Response.json({ access_token: "near-expiry-token", refresh_token: refreshToken,
+        expires_in: 1, token_type: "Bearer", scope: `openid email ${GOOGLE_DRIVE_SCOPE}` }));
+      fetcher.mockResolvedValueOnce(Response.json({ sub: "provider-account", email: "google@example.test", email_verified: true }));
+      return (await workspace.complete(state, proof, "provider-code"))!.connection;
+    }
+    const account = await connect("refresh-original");
+    const releaseRefresh = Promise.withResolvers<void>();
+    let pendingRefreshes = 0;
+    const driveTokens: Array<string | null> = [];
+    fetcher.mockImplementation(async (url, init) => {
+      if (String(url) === "https://oauth2.googleapis.com/token") {
+        const refreshNumber = ++pendingRefreshes;
+        await releaseRefresh.promise;
+        return Response.json({ access_token: `refreshed-${refreshNumber}`, expires_in: 3600, token_type: "Bearer" });
+      }
+      driveTokens.push(new Headers(init?.headers).get("authorization"));
+      return Response.json({ files: [{ id: "shared-result" }] });
+    });
+    const read = () => routes.request("/read-call", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ service: "google_drive", action: "list_files", label: account.account_label, connectionId: account.id }) });
+    const requests = Promise.all([read(), read()]);
+    try {
+      await vi.waitFor(() => expect(pendingRefreshes).toBe(2));
+      if (replacement) expect((await connect("refresh-replacement")).id).toBe(account.id);
+    } finally {
+      releaseRefresh.resolve();
+    }
+    const responses = await requests;
+    expect(responses.map(response => response.status)).toEqual([expected, expected]);
+    if (replacement) {
+      expect(driveTokens).toEqual([]);
+    } else {
+      for (const response of responses) {
+        expect(await response.json()).toMatchObject({ data: { files: [{ id: "shared-result" }] } });
+      }
+      expect(driveTokens).toHaveLength(2);
+      expect(driveTokens[0]).toMatch(/^Bearer refreshed-[12]$/);
+      expect(driveTokens[1]).toBe(driveTokens[0]);
+    }
+  });
+
   it("connects, reads, and explicitly revokes a Drive account without a legacy client or external ID", async () => {
     const { routes, workspace } = fixture();
     const connect = await routes.request("/connect", { method: "POST", headers: { "content-type": "application/json" },
