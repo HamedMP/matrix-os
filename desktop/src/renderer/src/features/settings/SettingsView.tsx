@@ -1,5 +1,6 @@
 import MessagingSection from "./sections/MessagingSection";
 import {
+  Bell,
   Blocks,
   Bot,
   Clock,
@@ -35,10 +36,12 @@ import ShortcutsSection from "./sections/ShortcutsSection";
 import ChatImportSection from "./sections/ChatImportSection";
 import { useUi } from "../../stores/ui";
 import OrganizationSection from "../organization/OrganizationSection";
+import NotificationsSection from "./sections/NotificationsSection";
 
 export type SettingsSectionId =
   | "account"
   | "appearance"
+  | "notifications"
   | "shortcuts"
   | "organization"
   | "billing"
@@ -64,6 +67,7 @@ const SECTIONS: { id: SettingsSectionId; label: string; icon: React.ReactNode; g
   { id: "ai-usage", label: "AI usage", icon: <Sparkles size={15} />, group: "AI" },
   { id: "chat-import", label: "Import chats", icon: <Upload size={15} />, group: "Integrations" },
   { id: "cli", label: "CLI", icon: <SquareTerminal size={15} />, group: "Integrations" },
+  { id: "notifications", label: "Notifications", icon: <Bell size={15} />, group: "You" },
   { id: "appearance", label: "Appearance", icon: <Palette size={15} />, group: "You" },
   { id: "shortcuts", label: "Shortcuts", icon: <KeyboardIcon size={15} />, group: "You" },
   { id: "account", label: "Account", icon: <UserRound size={15} />, group: "You" },
@@ -165,6 +169,7 @@ export default function SettingsView({
         <div className="w-full px-5 py-4">
           {section === "account" ? <AccountSection /> : null}
           {section === "billing" ? <BillingSection /> : null}
+          {section === "notifications" ? <NotificationsSection /> : null}
           {section === "appearance" ? <AppearanceSection /> : null}
           {section === "shortcuts" ? <ShortcutsSection /> : null}
           {section === "organization" ? <OrganizationSection /> : null}

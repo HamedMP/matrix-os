@@ -1,5 +1,7 @@
 import { CanonicalChatIdSchema } from "@matrix-os/contracts";
 import { INVOKE_CHANNELS } from "../shared/ipc-contract";
+import type { AuthService } from "./auth/auth-service";
+import { registerDesktopNotificationSettingsIpc } from "./notification-settings";
 import type { DesktopNotificationView, DesktopNotificationOpen } from "../shared/notification-ipc";
 
 export function createDesktopNotificationLinks(options: {
@@ -42,7 +44,9 @@ export function registerDesktopNotificationIpc(ipc: {
   isMainWindowSender(event: unknown): boolean;
   setView(view: DesktopNotificationView): void;
   take(): DesktopNotificationOpen | null;
+  settingsAuth?: AuthService;
 }) {
+  if (options.settingsAuth) registerDesktopNotificationSettingsIpc(ipc, { auth: options.settingsAuth, isMainWindowSender: options.isMainWindowSender });
   ipc.handle("notifications:view", async (event, payload) => {
     const parsed = INVOKE_CHANNELS["notifications:view"].request.safeParse(payload);
     if (!options.isMainWindowSender(event) || !parsed.success) throw new Error("invalid request");

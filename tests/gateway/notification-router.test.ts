@@ -124,6 +124,29 @@ describe("canonical attention delivery", () => {
     stream = createGatewayChatEventStream({ repository, capture: vi.fn(), onChatEvent: router.onChatEvent });
   }
 
+  it("counts a test notification only when the selected socket acknowledges the display", async () => {
+    const { presence, connect } = attachElectron(() => undefined);
+    const first = "notification_test_target";
+    const second = "notification_test_other";
+    const received = vi.fn<(id: string) => void>();
+    try {
+      await withPresence(presence);
+      const target = connect(first, (frame) => { if (frame.type === "test") received(frame.id); });
+      const other = connect(second);
+      const result = router.testBanner(first);
+      expect(received).toHaveBeenCalledOnce();
+      const id = received.mock.lastCall![0];
+      other({ type: "ack", id, outcome: "displayed" });
+      target({ type: "ack", id, outcome: "unavailable" });
+      await expect(result).resolves.toEqual({ delivered: false, channel: null });
+      const receivedAgain = router.testBanner(first);
+      target({ type: "ack", id: received.mock.lastCall![0], outcome: "displayed" });
+      await expect(receivedAgain).resolves.toEqual({ delivered: true, channel: "electron" });
+      expect(await db.selectFrom("notification_events").select("id").execute()).toEqual([]);
+      expect(send).not.toHaveBeenCalled();
+    } finally { presence.close(); }
+  });
+
   it("offers a committed reply to the attended computer before its phone deadline", async () => {
     const show = vi.fn();
     const { presence, connect } = attachElectron((frame, sendFrame) => {
