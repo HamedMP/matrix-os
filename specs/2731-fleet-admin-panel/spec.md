@@ -333,6 +333,18 @@ fleet_vm_samples (
 - **Account deletion** (`packages/platform/src/account-deletion/cleanup-data.ts:195-205`)
   gains one redaction step, run in the deletion transaction. Customer
   identifiers can appear in six places, and every one is cleared.
+  - **Unfinished actions first.** The step takes `pg_advisory_xact_lock` on
+    the owner id, then locks the owner's `prepared` and `executing` action
+    rows (`FOR UPDATE`). `prepared` rows become `expired`; they made no
+    external call. If any row is still `executing`, the step throws
+    `fleet_admin_action_pending` and the deletion transaction rolls back, like
+    the existing `runtime_cleanup_pending` check. The deletion job retries
+    later, after the reconciler has finished or failed the action, so a refund
+    keeps its charge id and a credit its customer until recovery is done.
+  - Prepare, and the execute transition from `prepared` to `executing`, take
+    the same advisory lock. They refuse with `conflict` while the owner has a
+    `scheduled` or `processing` row in `account_deletion_jobs`, so no new
+    action can start once deletion has begun.
   - On `fleet_admin_actions` and `fleet_admin_action_events` rows whose
     `target_owner_clerk_user_id` or user-kind `target_id` is the deleted owner:
     - `target_owner_clerk_user_id` becomes `NULL`;
@@ -962,6 +974,7 @@ Template sync never installs the app on customer homes.
 | Stripe, Clerk, PostHog or Hetzner timeout | Each call has a 10 s bound. Only that panel shows unavailable. Prepare that cannot verify a charge returns `unavailable`. |
 | Crash after Stripe succeeded but before `succeeded` was written | Both money calls carry a durable marker, `metadata.matrix_admin_action_id`: refunds through `refunds.create`, and credits through `customers.createBalanceTransaction`. The reconciler runs every 60 s and takes `executing` rows whose `lease_until` has passed (`FOR UPDATE SKIP LOCKED`). (1) It first looks the action up by its marker. For a refund, it lists the charge's refunds (`refunds.list({ charge })`). For a credit, it reads the customer's balance transactions created at or after the action's `created_at` (`customers.listBalanceTransactions`, at most 5 pages of 100). A match means `succeeded`, with `external_ref` set. (2) With no match, if the action is younger than 23 h, it re-issues the same call with the same idempotency key. Stripe returns the original result if the first call landed. (3) With no match and an action 23 h or older, it never retries. The action becomes `failed` with `outcome_unknown`, an alert fires, and a billing human resolves it in Stripe. Neither path can create a second refund or credit. |
 | Crash mid-lifecycle action | The reconciler reads the machine's current status and generation. A target state that was reached is recorded as `succeeded`. A state that cannot be decided is recorded as `failed` with `outcome_unknown` for a human to review. |
+| Account deletion while an action is executing | Deletion's redaction step finds the `executing` row under the owner lock, throws `fleet_admin_action_pending` and retries later. The reconciler still has the charge id and customer it needs. New prepares and executes for that owner return `conflict` once a deletion job is scheduled. |
 | Concurrent actions on one machine | Execute takes a per-machine advisory lock for the database claim. The existing CAS on `(status, generation)` refuses stale moves with `conflict`. |
 | Double click or retry | Execute is idempotent on `(actor, idempotencyKey)` and returns the existing action. |
 | Role revoked or membership lost between prepare and execute | Execute re-authorizes and returns 403. The action becomes `refused`, with an event. |
@@ -1106,7 +1119,7 @@ stays surface-agnostic, so a later mobile client needs no platform change.
 
 | # | Layer | Ships | Tests | Est. lines |
 |---|---|---|---|---|
-| 1 | `feat(platform): fleet admin foundation` | Contracts (`fleet-admin.ts` with route schemas, action union, exact-path table, `fleetPermissions`), `fleet-admin` migration (grants, actions, append-only events trigger, app builds, detail views, samples), staff auth (viewer identity, non-guest internal-org membership, grant, flag), app-context verifier (shared launch and owner), `GET /session`, session-middleware passthrough, both operator bootstrap routes, account-deletion redaction, `fva` spike | Auth matrix per caller kind; guest refused; membership staleness; app-context: expired or foreign launch, unapproved build, owner-context actor mismatch; trigger refuses update/delete; bootstrap only while empty; flag off returns 403 | ~2,300 |
+| 1 | `feat(platform): fleet admin foundation` | Contracts (`fleet-admin.ts` with route schemas, action union, exact-path table, `fleetPermissions`), `fleet-admin` migration (grants, actions, append-only events trigger, app builds, detail views, samples), staff auth (viewer identity, non-guest internal-org membership, grant, flag), app-context verifier (shared launch and owner), `GET /session`, session-middleware passthrough, both operator bootstrap routes, account-deletion redaction, `fva` spike | Auth matrix per caller kind; guest refused; membership staleness; app-context: expired or foreign launch, unapproved build, owner-context actor mismatch; trigger refuses update/delete; deletion retries while an owner action is `executing` and blocks new actions; bootstrap only while empty; flag off returns 403 | ~2,300 |
 | 2 | `feat(hostd): expose host and VM metrics` + sampler | hostd `GET /v1/metrics` with the bounded last-sample map, client `metrics()`, `fleet-metrics-sampler` with advisory lock, retention sweeper | hostd route auth, validation and bounds; sampler single-runner and miss recording against a fake hostd; sweeper batch delete | ~1,400 |
 | 3 | `feat(platform): fleet admin read API` | `fleetStateSql` and `deriveFleetState`, overview, hosts, VM list with keyset and filters, VM detail, panel adapters (Clerk, Stripe read, PostHog, Hetzner metrics, hostd live) with timeouts and LRU, detail-view log, `GET /app-builds` | Fleet state parity between SQL and TS; pagination bounds; role-based masking; per-panel timeout isolation; generic errors | ~2,500 |
 | 4 | `feat(platform): fleet admin actions` | Prepare and execute, the action union (including `app.approve_build` and `app.revoke_build`), the platform-served build approval page at `/fleet-admin/builds` (session-middleware passthrough, step-up, `platform_page` context), lifecycle actions through existing substrate and VPS services, refund, add month, ban, invites, grants, caps, rate limits, reconciler | CAS and idempotency; refund ownership and caps; Stripe idempotency replay after crash; lifecycle conflict; step-up gating; audit event per transition; approving a build revokes the previous one atomically; the approval page works while the app's build is unapproved, and the app context cannot approve builds | ~2,900 |
