@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import {
-  bedrockRouteProvenance, BedrockUpstreamError,
+  bedrockRouteProvenance, BedrockUpstreamError, translateOpenAiToBedrock,
 } from "../../packages/proxy/src/funded-bedrock-upstream.js";
 import { fingerprintBedrockRoute, resolveBedrockRouteConfig } from "../../packages/proxy/src/funded-bedrock-route.js";
 import { createFundedRelay } from "../../packages/proxy/src/funded-relay.js";
@@ -93,14 +93,14 @@ function platform(route = ROUTE) {
   };
 }
 
-function response(model = MODEL): Response {
+function response(model = MODEL, completionTokens = 20): Response {
   const chunk = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`;
   return new Response(chunk({ id: "response_1", model,
     choices: [{ index: 0, delta: { content: "ok" }, finish_reason: null }] })
     + chunk({ id: "response_1", model,
       choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })
     + chunk({ id: "response_1", model, choices: [], usage: {
-      prompt_tokens: 100, completion_tokens: 20, total_tokens: 120,
+      prompt_tokens: 100, completion_tokens: completionTokens, total_tokens: 100 + completionTokens,
       prompt_tokens_details: { cached_tokens: 10, cache_write_5m_tokens: 5, cache_write_1h_tokens: 5 },
     } }) + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
 }
@@ -226,6 +226,22 @@ describe("funded Bedrock relay", () => {
     expect(() => load({ ...gpt, canonicalModelId: "bedrock/unreviewed" })).toThrow(/configuration/i);
   });
 
+  it.each([
+    ["openai.gpt-oss-20b-1:0", "eu-west-1", 118_000],
+    ["deepseek.v3.2", "eu-north-1", 150_000],
+  ])("fits %s inside its reviewed Bedrock context window", (modelId, region, maxInputTokens) => {
+    const route = { ...ROUTE, region, clientModelId: modelId,
+      canonicalModelId: `bedrock/${modelId}`, resolvedModel: modelId, inferenceProfile: modelId,
+      maxInputTokens };
+    const load = (bounds: { maxInputTokens: number; maxOutputTokens: number }) => config({
+      MATRIX_FUNDED_BEDROCK_ROUTE: "",
+      MATRIX_FUNDED_BEDROCK_ROUTES: JSON.stringify([{ ...route, ...bounds }]),
+    });
+    expect(load(route).bedrockRoutes).toContainEqual(route);
+    expect(() => load({ ...route, maxInputTokens: 200_000 })).toThrow(/configuration/i);
+    expect(() => load({ ...route, maxOutputTokens: 32_768 })).toThrow(/configuration/i);
+  });
+
   it("rejects a model alias that can match two configured Bedrock routes", () => {
     const collision = { ...ROUTE, routeId: "different", canonicalModelId: "bedrock/other" };
     expect(() => config({
@@ -298,6 +314,39 @@ describe("funded Bedrock relay", () => {
       signal: expect.any(AbortSignal),
     }));
     await service.close();
+  });
+
+  it("qualifies Kimi K3.1 with the minimum output allowance AWS accepts", async () => {
+    const model = "moonshotai.kimi-k3.1";
+    const route = {
+      ...ROUTE, clientModelId: model, canonicalModelId: `bedrock/${model}`,
+      resolvedModel: model, inferenceProfile: `global.${model}`,
+    };
+    const relayConfig = config({ MATRIX_FUNDED_BEDROCK_ROUTE: JSON.stringify(route) });
+    const dispatch = vi.fn<FundedGenerationUpstream["dispatch"]>(async ({ request }) => {
+      const invocation = translateOpenAiToBedrock(request, route);
+      if ((invocation.inferenceConfig?.maxTokens ?? 0) < 16) throw new BedrockUpstreamError("rejected");
+      return {
+        response: response(model, 16),
+        provenance: bedrockRouteProvenance(route, "aws-kimi-readiness"),
+      };
+    });
+    const service = createFundedRelayService(relayConfig, {
+      now: () => NOW, bedrockUpstream: { dispatch, close: vi.fn() },
+    });
+    try {
+      const ready = await service.app.request(`/ready?model=${encodeURIComponent(route.canonicalModelId)}&upstream=aws_bedrock`, {
+        headers: { authorization: `Bearer ${relayConfig.relayControlToken}` },
+      });
+      expect(ready.status).toBe(200);
+      expect(await ready.json()).toEqual({ ready: true, priceValidThrough: route.pricing.validThrough,
+        bedrockRouteFingerprint: fingerprintBedrockRoute(route) });
+      expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({
+        request: expect.objectContaining({ max_tokens: 16 }),
+      }));
+    } finally {
+      await service.close();
+    }
   });
 
   it("fails an explicit Bedrock readiness request closed instead of probing Cloudflare", async () => {

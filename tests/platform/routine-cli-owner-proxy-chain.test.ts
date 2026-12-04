@@ -161,7 +161,7 @@ it("does not upgrade a weak browser session at the actual legacy code-renewal is
   expect((await cookieClaims(renewed, "matrix_code_session")).verified_human_browser).toBeUndefined();
   expect(await submit({ cookie: responseCookie(renewed) })).toBeNull();
 });
-it("drops stronger browser provenance if the signed source expires while the real code upstream is pending", async () => {
+it("issues no code session if the signed source expires while the real code upstream is pending", async () => {
   const epoch = Math.floor(Date.now() / 1000), source = await browserSession("clerk-browser", true, { now: epoch, expiresInSec: 1 });
   let clock = epoch * 1000; vi.spyOn(Date, "now").mockImplementation(() => clock);
   vi.mocked(globalThis.fetch).mockImplementationOnce(async (_url, init) => {
@@ -170,9 +170,9 @@ it("drops stronger browser provenance if the signed source expires while the rea
   });
   const renewed = await app.request("/", { headers: { host: "code.matrix-os.com", authorization: `Bearer ${source.token}` } });
   expect(renewed.status).toBe(200);
-  const claims = await cookieClaims(renewed, "matrix_code_session");
-  expect(claims.verified_human_browser).toBeUndefined(); expect(claims.exp).toBeLessThanOrEqual(source.claims.exp);
-  expect(await submit({ cookie: responseCookie(renewed) })).toBeNull();
+  // An ended source gets no replacement, so no stronger provenance can outlive it.
+  expect(renewed.headers.get("set-cookie") ?? "").not.toMatch(/matrix_code_session=[^;]/);
+  expect(await submit({ cookie: sessionCookie(source.token) })).toBeNull();
 });
 it.each([undefined, "clerk-browser", "clerk-device"] as const)("does not upgrade %s legacy/generic transport during app exchange or code renewal", async provenance => {
   const legacy = await browserSession(provenance);
