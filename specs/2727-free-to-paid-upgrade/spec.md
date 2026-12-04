@@ -56,7 +56,7 @@ All surfaces render one shared `UpgradeStatus` contract (`packages/contracts`) t
 ## Capacity, Checkout, and staged provisioning
 
 - **Hold**: an `upgrade_holds` row (30 min TTL, swept every minute) binds the attempt to the Hetzner server type and region. This is a platform admission hold. A ready staged VPS confirms provider capacity.
-- **Payment and fulfillment**: allow upgrade Checkout for the authenticated owner with an active free source and a matching hold. Before starting the move, use signed Stripe events to verify the first invoice is settled and matches the owner, checkout attempt, subscription, and selected price. Scope the exception to the free-owner compensation guard to that upgrade attempt. An expired hold can be renewed only for the quoted shape and region. If the target cannot pass pre-cutover checks and take over routing within 2 h of confirmed payment, page support, restore the source to writable, refund the first invoice, and cancel the subscription using the existing compensation path.
+- **Payment and fulfillment**: allow upgrade Checkout for the authenticated owner with an active free source and a matching hold. Before starting the move, use signed Stripe events to verify the first invoice is settled and matches the owner, checkout attempt, subscription, and selected price. Scope the exception to the free-owner compensation guard to that upgrade attempt. An expired hold can be renewed only for the quoted shape and region. Two separate deadlines apply. **Switch deadline**: the target must reach `switched` within 2 h of confirmed payment; otherwise page support, restore the source to writable, refund the first invoice, and cancel the subscription using the existing compensation path. **Watch**: after `switched`, the move reaches `verified` after a 24 h watch with no automatic refund; see Rollback.
 - **Staged provisioning**: after creating the Stripe Checkout Session, start the existing prebilling worker under its existing capacity limits. Reuse Hetzner's golden snapshot or clean-image path to prepare an empty VPS on a non-routable staged row. Give the upgrade its own provisioning path alongside the active free VM because the existing customer path looks up the active primary slot. Disable owner data sync and restore on the target until payment is confirmed. If prebilling capacity is exhausted, create the same quoted VPS after confirmed payment. If the session expires unpaid, release the hold and reuse `cleanupExpiredPrebillingCheckout` to delete the unused VPS.
 
 ## Data move
@@ -66,21 +66,23 @@ All surfaces render one shared `UpgradeStatus` contract (`packages/contracts`) t
 | Data | How |
 | --- | --- |
 | Owner Postgres | Final `matrix-db-backup` dump to an upgrade-scoped R2 key; target runs `matrix-restore.sh` on that exact dump |
-| Owner home (`/home/matrix/home`): files, apps and builds, projects, worktrees, bots, `.hermes`, terminal tab metadata | Sync-agent home mirror; the final flush ends at a barrier with one manifest generation, which the target hydrates exactly |
+| Owner home (`/home/matrix/home`): files, app sources, projects, bots, terminal tab metadata | Sync-agent home mirror; the final flush ends at a barrier with one manifest generation, which the target hydrates exactly |
+| Owner data the mirror hard-excludes (`home-mirror-ignore.ts`): `.hermes`, `.worktrees`, and every `.git` folder | Separate upgrade archive: a tar of these paths, streamed to an upgrade-scoped R2 key during warm sync and again after the final flush, then extracted on the target before verification. It skips symlinks and special files |
+| Build outputs and dependency folders (`dist`, `build`, `.next`, `node_modules`, caches) | Not copied. The target rebuilds apps from source (`build-default-apps.mjs` for default apps, each app's recorded build for owner apps) and reinstalls dependencies |
 | Kernel `system/matrix.db` | `VACUUM INTO` copy from a read-only connection (spec 2691), restored before the gateway opens it |
 | Messaging bridges | `matrix-messaging-backup`, then `matrix-messaging-restore` |
 | Supported credentials outside home: SSH keys, GitHub CLI, and coding-agent logins | Automatically transfer allowlisted credential files after payment in an encrypted bundle scoped to this upgrade. Restore them for the owner with restrictive file permissions |
 | Developer tools | Reinstalled from recorded tool ids |
 | Funded-AI balances | Moved in the switch transaction; no second starter grant |
 
-**Not copied**: running processes, Zellij sessions and scrollback (tabs are recreated), owner-installed `apt` packages (stated before paying), memory snapshots, and platform-issued tokens (the target gets new ones; old ones are revoked at the switch).
+**Not copied**: build outputs and caches (rebuilt), other hard-excluded secret folders such as `.ssh`, `.claude`, and `.codex` except allowlisted credential files in the bundle above, running processes, Zellij sessions and scrollback (tabs are recreated), owner-installed `apt` packages (stated before paying), memory snapshots, and platform-issued tokens (the target gets new ones; old ones are revoked at the switch).
 
 **Sequence** (a resumable state machine on the `free_upgrades` row; every transition is a compare-and-set on `state` and `generation`):
 `held -> paid -> target_building -> warm_synced -> read_only -> final_synced -> restored -> verified_target -> switched -> verified -> source_retired`
 
 - **Warm sync**: take an on-demand Postgres dump and seed the home mirror from the source while the owner works. Free metal has no guaranteed hourly off-host backup. Restore those upgrade-scoped objects to the staged target before quiescing.
 - **Read-only window** (`read_only` to `switched`, target < 5 min for a full 40 GiB free disk): the free VM goes `quiescing`; the gateway refuses new runs and writes; runs settle or are canceled at 10 min; terminals detach with a "moving" notice; then the final dump and flush. Reads, downloads and export keep working.
-- **Verify before switching**: identical inventory on both machines (row counts per table, manifest hash per home root, apps with build status, tool ids, bridge state) and gateway health.
+- **Verify before switching**: identical inventory on both machines (row counts per table, manifest hash per home root, archive manifest hash for hard-excluded paths, tool ids, bridge state), every app rebuilt successfully, and gateway health. The inventory skips only the paths listed as not copied.
 
 ## Cutover and routing
 
@@ -93,13 +95,16 @@ Routing is already DNS-free: session routing on `app.matrix-os.com` and `/vm/<ha
 
 | When | What happens |
 | --- | --- |
-| Before `switched` | Queue the Hetzner target for deletion, lift read-only on the free VM, release the hold, and refund if paid. The owner keeps working on the free VM |
-| After `switched`, before `verified` (24 h watch) | Operator-only reverse switch. Writes made on the target since the switch are exported first, and the move fails closed if that export fails |
+| Before `switched` (including a missed 2 h switch deadline) | Queue the Hetzner target for deletion, lift read-only on the free VM, release the hold, and refund if paid. The owner keeps working on the free VM |
+| After `switched`, before `verified` (24 h watch) | The paid VPS stays in use. A failed health check pages support; there is no automatic refund. Only an operator can reverse the switch: writes made on the target since the switch are exported first (fail closed if that export fails), the source returns to the active slot with its free entitlement, and the first invoice is refunded and the subscription canceled |
+| Watch ends with no reverse switch | Move to `verified`; the paid plan stands |
 
 ## Releasing the free slot
 
-- **At cutover**: the paid entitlement replaces the free entitlement, releasing the owner's slot in the free plan admission count. The source leaves routing and is suspended.
-- **After a verified move**: keep the source suspended for **48 hours** for recovery. Then queue it with `enqueueMetalVmDeletion` (reason `upgraded`). The source's disk and snapshot continue to consume host capacity until teardown is confirmed.
+The free **entitlement** and the source **VM's disk** are released at different times:
+
+- **Entitlement, at the switch transaction (the only release point)**: the paid entitlement replaces the free entitlement, so the owner leaves the free plan admission count and another owner may claim that slot. The source leaves routing and is suspended. An operator reverse switch restores the free entitlement even if the free plan is full, because the source VM still exists.
+- **Disk, after teardown**: keep the source suspended through the 24 h watch and for **48 hours** after `verified`. Then queue it with `enqueueMetalVmDeletion` (reason `upgraded`). Host placement keeps counting its disk and snapshot until teardown is confirmed.
 
 ## Sleep on paid
 
@@ -134,7 +139,7 @@ Routing is already DNS-free: session routing on `app.matrix-os.com` and `/vm/<ha
   - Strict Zod schemas: `planSlug` enum, `regionSlug` enum, `mode` literal, upgrade id as a UUID path param. `returnPath` goes through `resolveReturnPath`.
   - The dotfile bundle uses an allowlist of paths resolved with `resolveWithinPrefix`, skips symlinks (`lstat`), has a size cap (256 MiB), and rejects device and special files.
 - **Error policy**: generic codes only (`capacity_unavailable`, `checkout_pending`, `upgrade_in_progress`, `upgrade_failed`, `unavailable`); provider, hostd, Stripe and Postgres errors, hosts and paths are logged server-side. Native Mobile never receives a price, URL or purchase copy.
-- **Secrets**: use a separate key for each upgrade's credential bundle. Restrict access to that upgrade's source, target, and worker as needed. Delete the bundle and key after verification or abort. Revoke old machine tokens at the switch and keep the suspended source read-only.
+- **Secrets**: use a separate key for each upgrade's credential bundle. Restrict access to that upgrade's source, target, and worker as needed. Delete the bundle and key at `verified` or abort. Revoke old machine tokens at the switch and keep the suspended source read-only.
 
 ## Failure modes
 
@@ -142,7 +147,7 @@ Routing is already DNS-free: session routing on `app.matrix-os.com` and `/vm/<ha
 | --- | --- |
 | Hold fails | Show that the selected plan and region are unavailable. Checkout stays closed |
 | Checkout expires unpaid | Release the hold and queue any staged VPS for deletion. The free VM stays active |
-| Paid, but the hold expired or capacity is unavailable | Renew the hold for the quoted shape and region. If the deadline is missed, restore writable access on the free VM and refund |
+| Paid, but the hold expired or capacity is unavailable | Renew the hold for the quoted shape and region. If the 2 h switch deadline is missed, restore writable access on the free VM and refund |
 | Hetzner create fails or times out | Reconcile by upgrade label, then retry the quoted region and shape (at most 3 attempts). Refund if the target cannot be delivered |
 | Final dump or flush fails | Stay `read_only` for at most 15 min while retrying, then roll back to writable on the free VM |
 | Inventory mismatch | No switch. Roll back and page |
@@ -157,24 +162,36 @@ Routing is already DNS-free: session routing on `app.matrix-os.com` and `/vm/<ha
 - Upgrade-scoped R2 objects are deleted at `verified`; a daily sweep removes orphans older than 7 days.
 - Every external call has `AbortSignal.timeout` (10 s APIs, 30 s downloads, existing hostd timeouts). No upgrade state lives in memory.
 
+## Integration wiring
+
+- **Config**: `loadFreeUpgradeConfig(appEnv)` reads `FREE_UPGRADE_ENABLED` and the concurrency limits with a Zod schema at startup and fails startup on invalid values. When the flag is off, upgrade routes return `unavailable` and the workers do not start.
+- **Routes** (web replicas): `packages/platform/src/main.ts` mounts the hold, status, and rollback routes beside the billing routes. The Stripe webhook handler moves a confirmed attempt to `paid` in its existing transaction. Web replicas only write rows; they never run move steps.
+- **Workers** (`PLATFORM_ROLE=worker` replica): `platform-startup.ts` starts the upgrade runner (polls every 15 s) and the hold sweeper (every minute) only when `shouldEnablePlatformBackgroundWorkers` is true. They start after migrations and after the Kysely db, customer VPS service, prebilling coordinator, metal hostd client, Stripe client, and R2 bundle store exist. Each dependency is passed in at construction, never through `globalThis`, and a missing one fails startup.
+- **Shutdown**: both workers register with `createPlatformStartupWorkerCleanup`. Shutdown stops the timers, waits up to 30 s for the in-flight step, and leaves the lease to expire so another worker resumes.
+- **Transfer credentials**: the worker creates a data key per upgrade and wraps it with `FREE_UPGRADE_BUNDLE_KEK`, which only the worker service reads from the secret manager. The source receives short-lived presigned upload URLs over hostd mTLS. The target receives download URLs and the data key over its `UPGRADE_TOKEN` channel. Neither machine gets bucket credentials.
+
+## Documentation
+
+A separate `FinnaAI/matrix-os-site` PR adds an upgrade guide under `content/docs/` (Billing section). It covers the plan shapes per region, the read-only window, what is copied, what is rebuilt or not copied, the credential transfer, the refund rules for the 2 h switch deadline and the 24 h watch, cancellation, and the read-only status on Native Mobile. It is a deliverable of this spec and merges before the call to action is enabled.
+
 ## Re-enabling the call to action
 
-Enable the in-app upgrade on the Free plan panel from PR #3811 when `FREE_UPGRADE_ENABLED` is set and acceptance checks 1 to 6 pass on staging. Before enabling it, update the public Billing docs in a separate `FinnaAI/matrix-os-site` PR with the Hetzner plan shapes, move window, data exclusions, and refund behavior.
+Enable the in-app upgrade on the Free plan panel from PR #3811 when `FREE_UPGRADE_ENABLED` is set, acceptance checks 1 to 6 pass on staging, and the documentation PR above has merged.
 
 ## Acceptance checks
 
-1. On staging, upgrade a free owner with sample data to **Starter**, **Builder**, and **Max** in each supported region. Before payment, verify the quoted shape, that the free VM remains active, and that prebilling prepares an empty, non-routable Hetzner VPS without copying owner data. Confirm that Checkout creates one subscription without a trial and charges one initial invoice. After Stripe confirms payment, verify a Hetzner target of the quoted shape, the copied chats, files, app data, worktree, cron job, and bridge, the same handle and URLs, and one active `user_machines` row.
-   Use disposable credentials to verify automatic transfer of allowlisted entries, exclusion of unsupported entries, restrictive file permissions, and cleanup of the bundle and key after verification or abort.
+1. On staging, upgrade a free owner with sample data to **Starter**, **Builder**, and **Max** in each supported region. Before payment, verify the quoted shape, that the free VM remains active, and that prebilling prepares an empty, non-routable Hetzner VPS without copying owner data. Confirm that Checkout creates one subscription without a trial and charges one initial invoice. After Stripe confirms payment, verify a Hetzner target of the quoted shape, the copied chats, files, app data, `.hermes` state, `.worktrees` and `.git` history, rebuilt apps, cron job, and bridge, the same handle and URLs, and one active `user_machines` row.
+   Use disposable credentials to verify automatic transfer of allowlisted entries, exclusion of unsupported entries, restrictive file permissions, and cleanup of the bundle and key at `verified` or abort.
 2. The read-only window targets under 5 min, and the paid VPS stays awake afterward.
 3. Double-clicking, and upgrading from two browsers at once, produce one Checkout session and one upgrade.
-4. Killing the runner at each state, then resuming, completes without duplicate machines or charges. Forcing a failure before the switch leaves the free VM writable and refunds the payment. Expiring an unpaid Checkout releases the hold and deletes the staged VPS. When prebilling is at capacity, confirmed payment starts provisioning the quoted VPS.
-5. At cutover the source leaves routing and the owner leaves the free plan admission count. Verify that the source stays suspended for 48 hours after verification, is queued for deletion when that period ends, and releases its disk and snapshot capacity only after teardown.
+4. Missing the 2 h switch deadline rolls back and refunds; a health failure during the 24 h watch pages support without a refund until an operator reverses the switch. Killing the runner at each state, then resuming, completes without duplicate machines or charges. Forcing a failure before the switch leaves the free VM writable and refunds the payment. Expiring an unpaid Checkout releases the hold and deletes the staged VPS. When prebilling is at capacity, confirmed payment starts provisioning the quoted VPS.
+5. At the switch transaction the source leaves routing and the owner leaves the free plan admission count; an operator reverse switch restores the owner's free entitlement. Verify that the source stays suspended through the watch and for 48 hours after `verified`, is queued for deletion when that period ends, and releases its disk and snapshot capacity only after teardown.
 6. Native Mobile shows upgrade progress with no purchase UI (jest test plus device capture). Web Desktop, Web Canvas, Electron Desktop and Web Mobile each have live captures of the full flow.
 7. Paid to free rebuilds a 40 GiB free VM from the Hetzner owner's R2 backup when the restored data fits.
 
 ## Risks
 
-1. **Data left behind on a move**: state outside `MATRIX_HOME` and the allowlist (apt packages, custom services) is lost. Mitigation: pre-payment notice and an inventory of unknown top-level paths.
+1. **Data left behind on a move**: state outside `MATRIX_HOME`, the upgrade archive, and the allowlist (apt packages, custom services) is lost. Mitigation: pre-payment notice and an inventory of unknown top-level paths.
 2. **Charge with no machine**: a failed move depends on the refund path every time; a miss becomes a chargeback. Test deadline alerts and refunds end to end.
 3. **Read-only window overruns** (large home, slow R2, runs that never settle): bounded at 15 min, then rollback.
-4. **Backup exposure during transfer**: scope transfer objects to the upgrade, limit each machine to its required objects, and delete transfer copies after verification.
+4. **Backup exposure during transfer**: scope transfer objects to the upgrade, limit each machine to its required objects, and delete transfer copies at `verified`.
