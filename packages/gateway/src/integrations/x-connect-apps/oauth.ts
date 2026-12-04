@@ -63,9 +63,10 @@ export function createXConnectOAuth(options: {
 
   function scopedCredentials(token: z.infer<typeof tokenSchema>, previousScopes: readonly string[] = []) {
     const granted = token.scope?.trim().split(/\s+/) ?? previousScopes;
-    if (!X_CONNECT_SCOPES.every(scope => granted.includes(scope))) throw new GoogleWorkspaceOAuthError("consent_required");
+    const valid = X_CONNECT_SCOPES.every(scope => granted.includes(scope));
+    if (!valid && !previousScopes.length) throw new GoogleWorkspaceOAuthError("consent_required");
     return { clientId, accessToken: token.access_token, refreshToken: token.refresh_token,
-      expiresAt: now() + token.expires_in * 1000, scopes: [...X_CONNECT_SCOPES] };
+      expiresAt: now() + token.expires_in * 1000, scopes: valid ? [...X_CONNECT_SCOPES] : [] };
   }
 
   async function currentAccount(accessToken: string, signal: AbortSignal) {
@@ -86,6 +87,16 @@ export function createXConnectOAuth(options: {
       throw new GoogleWorkspaceOAuthError("consent_required");
     }
     return previous;
+  }
+
+  async function revoke(previous: WorkspaceCredentials, caller?: AbortSignal) {
+    const prior = matchingGrant(previous);
+    const signal = providerDeadline(caller);
+    for (const token of [prior.refreshToken, prior.accessToken]) {
+      const response = await postForm("/2/oauth2/revoke", { token }, signal);
+      discardGoogleWorkspaceBody(response.body);
+      if (!response.ok) throw new GoogleWorkspaceOAuthError();
+    }
   }
 
   return {
@@ -109,25 +120,15 @@ export function createXConnectOAuth(options: {
       const prior = matchingGrant(previous);
       const signal = providerDeadline(caller);
       const token = await exchangeToken({ grant_type: "refresh_token", refresh_token: prior.refreshToken }, signal);
-      try {
-        const next = scopedCredentials(token, prior.scopes);
-        const account = await currentAccount(next.accessToken, signal);
-        if (account.id !== prior.subject) throw new GoogleWorkspaceOAuthError("consent_required");
-        return { ...next, subject: account.id };
-      } catch (error: unknown) {
-        // A successful refresh may have consumed the old token even if identity validation failed.
-        console.warn("[x-connect] Rotated grant requires reconnection", error instanceof Error ? error.name : "UnknownError");
-        throw new GoogleWorkspaceOAuthError("invalid_grant");
-      }
+      return { ...scopedCredentials(token, prior.scopes), subject: prior.subject };
     },
-    async revoke(previous: WorkspaceCredentials, caller?: AbortSignal) {
-      const prior = matchingGrant(previous);
-      const signal = providerDeadline(caller);
-      for (const token of [prior.refreshToken, prior.accessToken]) {
-        const response = await postForm("/2/oauth2/revoke", { token }, signal);
-        discardGoogleWorkspaceBody(response.body);
-        if (!response.ok) throw new GoogleWorkspaceOAuthError();
-      }
+    async validateRefreshed(credential: WorkspaceCredentials, caller?: AbortSignal) {
+      const scopes: readonly string[] = credential.scopes;
+      if (!X_CONNECT_SCOPES.every(scope => scopes.includes(scope))) throw new GoogleWorkspaceOAuthError("invalid_grant");
+      const account = await currentAccount(credential.accessToken, providerDeadline(caller));
+      if (account.id !== credential.subject) throw new GoogleWorkspaceOAuthError("invalid_grant");
     },
+    revoke,
+    discardRotated: revoke,
   };
 }
