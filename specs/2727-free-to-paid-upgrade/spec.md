@@ -164,7 +164,8 @@ The free **entitlement** and the source **VM's disk** are released at different 
 
 ## Integration wiring
 
-- **Config**: `loadFreeUpgradeConfig(appEnv)` reads `FREE_UPGRADE_ENABLED` and the concurrency limits with a Zod schema at startup and fails startup on invalid values. When the flag is off, upgrade routes return `unavailable` and the workers do not start.
+- **Config**: `loadFreeUpgradeConfig(appEnv)` reads the capability gate `FREE_UPGRADE_ENABLED` and the concurrency limits with a Zod schema at startup and fails startup on invalid values. When the capability gate is off, upgrade routes return `unavailable` and the workers do not start.
+- **Rollout switch**: a new `free-upgrade` PostHog flag (`PLATFORM_FEATURE_FLAGS.freeUpgrade`) is read per owner through `resolveRuntimeSwitch`, fail-closed. A new upgrade (hold, Checkout) starts only when the capability gate AND the flag are on; flag off or unreadable returns `unavailable`. The status route reports `canUpgrade` from the same check, and the Free plan panel shows the purchase button only when `canUpgrade` is true, so no surface reads the env gate or the flag on its own. Turning the flag off stops new upgrades only: the workers keep running, so paid or in-flight upgrades still finish or roll back.
 - **Routes** (web replicas): `packages/platform/src/main.ts` mounts the hold, status, and rollback routes beside the billing routes. The Stripe webhook handler moves a confirmed attempt to `paid` in its existing transaction. Web replicas only write rows; they never run move steps.
 - **Workers** (`PLATFORM_ROLE=worker` replica): `platform-startup.ts` starts the upgrade runner (polls every 15 s) and the hold sweeper (every minute) only when `shouldEnablePlatformBackgroundWorkers` is true. They start after migrations and after the Kysely db, customer VPS service, prebilling coordinator, metal hostd client, Stripe client, and R2 bundle store exist. Each dependency is passed in at construction, never through `globalThis`, and a missing one fails startup.
 - **Shutdown**: both workers register with `createPlatformStartupWorkerCleanup`. Shutdown stops the timers, waits up to 30 s for the in-flight step, and leaves the lease to expire so another worker resumes.
@@ -176,7 +177,7 @@ A separate `FinnaAI/matrix-os-site` PR adds an upgrade guide under `content/docs
 
 ## Re-enabling the call to action
 
-Enable the in-app upgrade on the Free plan panel from PR #3811 when `FREE_UPGRADE_ENABLED` is set, acceptance checks 1 to 6 pass on staging, and the documentation PR above has merged.
+Enable the in-app upgrade on the Free plan panel from PR #3811 by turning on the `free-upgrade` flag (first for staff, then for a widening cohort) once `FREE_UPGRADE_ENABLED` is set, acceptance checks 1 to 8 pass on staging, and the documentation PR above has merged.
 
 ## Acceptance checks
 
@@ -188,6 +189,7 @@ Enable the in-app upgrade on the Free plan panel from PR #3811 when `FREE_UPGRAD
 5. At the switch transaction the source leaves routing and the owner leaves the free plan admission count; an operator reverse switch restores the owner's free entitlement. Verify that the source stays suspended through the watch and for 48 hours after `verified`, is queued for deletion when that period ends, and releases its disk and snapshot capacity only after teardown.
 6. Native Mobile shows upgrade progress with no purchase UI (jest test plus device capture). Web Desktop, Web Canvas, Electron Desktop and Web Mobile each have live captures of the full flow.
 7. Paid to free rebuilds a 40 GiB free VM from the Hetzner owner's R2 backup when the restored data fits.
+8. With the capability gate on and the `free-upgrade` flag off or unreadable, the hold route returns `unavailable`, `canUpgrade` is false, and no surface shows the purchase button. Turning the flag off mid-move lets that paid upgrade finish or roll back.
 
 ## Risks
 
