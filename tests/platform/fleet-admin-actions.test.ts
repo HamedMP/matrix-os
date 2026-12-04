@@ -1319,3 +1319,32 @@ describe('review fixes (Greptile, layer 5, round 3)', () => {
     expect(await db.executor.selectFrom('billing_entitlement_overrides').select('id').where('revoked_at', 'is', null).execute()).toHaveLength(100);
   });
 });
+
+describe('review fixes (Greptile, layer 5, round 4)', () => {
+  it('settles stale billing runtime rows all together or not at all', async () => {
+    const { settleStaleBillingRuntimeActions } = await import('../../packages/platform/src/billing-runtime-action-store.js');
+    for (const [m, owner] of [['mach-a', 'user_owner_a'], ['mach-b', 'user_owner_b']] as const) {
+      await db.executor.insertInto('user_machines').values({
+        machine_id: m, clerk_user_id: owner, handle: m, provisioned_at: NOW.toISOString(), status: 'suspending', substrate: 'vps',
+      } as never).execute();
+    }
+    const stale = new Date(NOW.getTime() - 60_000).toISOString();
+    const row = (id: string, machine: string, extra: Record<string, unknown>) => ({
+      id, machine_id: machine, stripe_subscription_id: 'sub_old', action: 'suspend', reason: 'comp_expired', status: 'running',
+      execute_after: stale, attempts: 1, lease_expires_at: stale, created_at: stale, updated_at: stale, ...extra,
+    });
+    await db.executor.insertInto('billing_runtime_actions').values([
+      row('bra-cancel', 'mach-a', { cancel_requested_at: stale }),
+      row('bra-limit', 'mach-b', { attempts: 5 }),
+    ] as never).execute();
+    await sql.raw(`CREATE OR REPLACE FUNCTION fail_settle() RETURNS trigger AS $$
+      BEGIN IF NEW.status = 'failed' THEN RAISE EXCEPTION 'injected'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`).execute(db.executor);
+    await sql.raw('CREATE TRIGGER fail_settle BEFORE UPDATE ON billing_runtime_actions FOR EACH ROW EXECUTE FUNCTION fail_settle()').execute(db.executor);
+    await expect(settleStaleBillingRuntimeActions(db, NOW.toISOString())).rejects.toThrow();
+    const statuses = async () => (await db.executor.selectFrom('billing_runtime_actions').select(['id', 'status']).orderBy('id').execute());
+    expect(await statuses()).toEqual([{ id: 'bra-cancel', status: 'running' }, { id: 'bra-limit', status: 'running' }]);
+    await sql.raw('DROP TRIGGER fail_settle ON billing_runtime_actions').execute(db.executor);
+    await settleStaleBillingRuntimeActions(db, NOW.toISOString());
+    expect(await statuses()).toEqual([{ id: 'bra-cancel', status: 'canceled' }, { id: 'bra-limit', status: 'failed' }]);
+  });
+});
