@@ -26,7 +26,7 @@ export const INTEGRATION_LOGOS: Readonly<Record<string, string>> = {
   "posthog_oauth": "https://pipedream.com/s.v0/app_mo7h7A/logo/96",
   "granola": "https://www.granola.ai/favicon/favicon-96x96.png",
   "hubspot": "https://pipedream.com/s.v0/app_OkrhlP/logo/96",
-  "jira": "https://pipedream.com/s.v0/app_mArhw1/logo/96",
+  "jira": "https://dac-static.atlassian.com/_static/JiraV2.svg",
   "microsoft_onedrive": "https://pipedream.com/s.v0/app_mjEhWP/logo/96",
   "microsoft_outlook": "https://pipedream.com/s.v0/app_XbPhEP/logo/96",
   "microsoft_teams": "https://pipedream.com/s.v0/app_1M0hlk/logo/96",
