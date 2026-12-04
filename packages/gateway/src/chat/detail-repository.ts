@@ -16,6 +16,7 @@ import {
   toRun,
   toTurn,
   visibleChatMessagePredicate,
+  withChatFollowUpSuggestion,
   type ChatOwner,
   type ChatRecord,
 } from "./records.js";
@@ -154,7 +155,7 @@ export class ChatDetailRepository {
       .execute();
     return {
       record,
-      messages: selectedMessageRows.map(toMessage),
+      messages: selectedMessageRows.map(row => withChatFollowUpSuggestion(toMessage(row), row.follow_up_suggestion)),
       turns: turnRows.map(toTurn),
       runs: runRows.map(toRun),
       activities: toActivities(boundedActivityRows),

@@ -9,7 +9,8 @@ import { recoverOrphanedRun } from "../../packages/gateway/src/chat/orphaned-run
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 import { adapter } from "./chat-orchestrator-test-support.js";
-import { toMessage } from "../../packages/gateway/src/chat/records";
+import { createRealCollaborationTestDatabase } from "./collaboration-test-support.js";
+import { jsonb, toMessage } from "../../packages/gateway/src/chat/records";
 import { registerCanonicalChatEventHttpRoute } from "../../packages/gateway/src/chat/event-http-route";
 import { createCanonicalChatFixture } from "../contracts/fixtures/canonical-chat";
 import { Hono } from "hono";
@@ -282,6 +283,52 @@ describe("Chat follow-up presentation", () => {
 const providerMessageId = "msg_provider_reply";
 const earlierMessageId = "msg_earlier_reply";
 const finalMarker = '<!-- matrix-chat-follow-up: {"language":"en","action":"next"} -->';
+
+it("upgrades embedded preview drafts without losing the reply or replay cursor", async () => {
+  const postgres = process.env.MATRIX_TEST_POSTGRES_URL ? await createRealCollaborationTestDatabase() : undefined;
+  const repository = new ChatRepository(postgres?.dialect ?? (await createTestPGlite()).dialect);
+  const { snapshot } = createCanonicalChatFixture("running");
+  const { chat } = snapshot;
+  const { executionRoot: _root, executionRootFingerprint: _fingerprint, startedAt: _started, ...run } = snapshot.runs[0]!;
+  const owner = chat.ownerScope;
+  try {
+    await repository.bootstrap();
+    await repository.create(owner, { id: chat.id, title: "Preview reply", clientRequestId: "req_create_preview" });
+    await repository.admitTurn(owner, {
+      chatId: chat.id, baseRevision: 0, message: snapshot.messages[0]!,
+      turn: { ...snapshot.turns[0]!, status: "accepted" },
+      run: { ...run, status: "accepted" },
+    });
+    await repository.markRunRunning(owner, { chatId: chat.id, runId: run.id, startedAt: timestamp });
+    await repository.appendAssistantDelta(owner, {
+      chatId: chat.id, runId: run.id, messageId: providerMessageId, delta: reply, createdAt: timestamp,
+    });
+    await repository.finishRun(owner, { chatId: chat.id, runId: run.id, outcome: "completed", completedAt: timestamp });
+    const events = await repository.replayOutbox(owner, { afterCursor: 0, limit: 100 });
+    const completion = events.find(event => event.eventType === "run.completed")!;
+    const parts = [{ type: "text", text: reply }, { type: "follow_up_suggestion", text: draft }];
+    await repository.kysely.updateTable("chat_messages").set({ parts: jsonb(parts) })
+      .where("id", "=", providerMessageId).executeTakeFirstOrThrow();
+    await repository.kysely.updateTable("chat_outbox").set({
+      payload: sql`jsonb_set(payload, '{streamContent,messages,1,parts}', ${jsonb(parts)})`,
+    }).where("cursor", "=", completion.cursor).executeTakeFirstOrThrow();
+    await sql`ALTER TABLE chat_messages DROP COLUMN IF EXISTS follow_up_suggestion`.execute(repository.kysely);
+
+    await repository.bootstrap();
+    await repository.bootstrap(); // the same database may be opened again after upgrade
+    const row = await repository.kysely.selectFrom("chat_messages").select(["parts", "follow_up_suggestion"])
+      .where("id", "=", providerMessageId).executeTakeFirstOrThrow();
+    expect(row).toEqual({ parts: [{ type: "text", text: reply }], follow_up_suggestion: null });
+    const detail = await repository.getDetailPage(owner, chat.id, { limit: 20 });
+    expect(detail?.messages.at(-1)?.parts).toEqual([{ type: "text", text: reply }]);
+    const replay = await repository.replayOutbox(owner, { afterCursor: completion.cursor - 1, limit: 100 });
+    expect(replay[0]).toMatchObject({ cursor: completion.cursor, eventType: "run.completed", payload: { runId: run.id } });
+    expect(replay[0]?.payload).not.toHaveProperty("streamContent");
+  } finally {
+    if (postgres) await postgres.destroy();
+    else await repository.kysely.destroy();
+  }
+});
 
 it.each([
   {

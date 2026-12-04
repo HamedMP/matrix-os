@@ -66,7 +66,6 @@
     "#release-alignment": "./src/release-alignment.ts",
     "#runtime-compatibility": "./src/runtime-compatibility.ts",
     "#chat-message-wire": "./src/chat-message-wire.ts",
-    "#chat-follow-up": "./src/chat-follow-up.ts",
     "#chat-legacy-assistant-text": "./src/chat-legacy-assistant-text.ts",
     "#chat-links": "./src/chat-links.ts",
     "#messaging-settings": "./src/messaging-settings.ts",

@@ -71,6 +71,7 @@ import {
   type CanonicalProviderRunInput,
   type NativeScheduledPhaseIdentity,
   CanonicalChatProviderRegistry,
+  fitsCanonicalProviderPrompt,
 } from "./provider-adapter.js";
 import {
   ChatConflictError,
@@ -665,7 +666,12 @@ export class CanonicalChatOrchestrator {
         };
         resolvedRoot = await this.options.executionRoots.revalidate(owner, provenance);
       }
-      const followUpFiltering = typeof promptOverride === "object" && promptOverride.followUpSuggestions;
+      const parts = chatMessageContentParts(message.parts);
+      const preparePrompt = (prompt: string) => contextPrompt(prompt, run.context, {
+        deferIntegrationGuidance: run.driverKind === "claude_code",
+      });
+      const candidate = typeof promptOverride === "object" ? preparePrompt(promptOverride.text) : undefined;
+      const followUpFiltering = candidate !== undefined && fitsCanonicalProviderPrompt(candidate, adapter.driverKind);
       await this.options.repository.markRunRunning(owner, {
         chatId: run.chatId, runId: run.id, startedAt, ...(followUpFiltering ? { followUpFiltering: true } : {}),
       });
@@ -676,16 +682,14 @@ export class CanonicalChatOrchestrator {
       }], startedAt);
       await this.sharedExecution.notify(sharedScopeId);
 
-      const parts = chatMessageContentParts(message.parts);
       const input: CanonicalProviderRunInput = {
         owner,
         chatId: run.chatId,
         turnId: run.turnId,
         runId: run.id,
         ...(run.context ? { context: run.context } : {}),
-        prompt: contextPrompt(typeof promptOverride === "object" ? promptOverride.text : promptOverride ?? promptFor(parts), run.context, {
-          deferIntegrationGuidance: run.driverKind === "claude_code",
-        }),
+        prompt: followUpFiltering ? candidate
+          : preparePrompt(typeof promptOverride === "string" ? promptOverride : promptFor(parts)),
         parts,
         selection: run.selection,
         interactionMode: run.interactionMode,

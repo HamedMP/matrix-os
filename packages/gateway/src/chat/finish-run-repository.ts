@@ -1,12 +1,12 @@
 import { isProjectSetupInterview } from "./project-setup-interview-context.js";
 import { assertPrivateRoutineRun } from "./private-routine-authority.js";
 import { ownerSharedProjection } from "./owner-shared-projection.js";
-import { CanonicalChatIdSchema, AgentAttachmentSchema, CanonicalChatMessagePartSchema, CanonicalChatMessageSchema, CanonicalOwnerScopeSchema, canonicalAssistantOutputRootId, type CanonicalChatMessage, type CanonicalChatRun, type AgentAttachment } from "@matrix-os/contracts";
+import { CanonicalChatIdSchema, AgentAttachmentSchema, CanonicalChatMessagePartSchema, CanonicalChatMessageSchema, CanonicalOwnerScopeSchema, canonicalAssistantOutputRootId, chatMessageContentParts, type CanonicalChatMessage, type CanonicalChatRun, type AgentAttachment } from "@matrix-os/contracts";
 import { sql } from "kysely";
 import { z } from "zod/v4";
 import type { AssistantDeltaDependencies, AssistantDeltaExecutor } from "./assistant-delta-repository.js";
 import { ChatConflictError, ChatNotFoundError, ChatRunNotActiveError, ChatBusyError } from "./errors.js";
-import { jsonb, messageAttribution, messageSearchText, toMessage, toRun, type ChatOwner, type ChatOutboxEventType } from "./records.js";
+import { jsonb, messageAttribution, messageSearchText, toMessage, toRun, withChatFollowUpSuggestion, type ChatOwner, type ChatOutboxEventType } from "./records.js";
 import { ChatRunFailureDiagnosticSchema, type ChatRunFailureDiagnostic } from "./failure-diagnostic.js";
 const ACTIVE_RUNS = ["accepted", "running", "waiting_for_approval", "waiting_for_input"] as const;
 const encoded = new TextEncoder();
@@ -25,7 +25,9 @@ export async function finishRun(deps: AssistantDeltaDependencies, ownerInput: Ch
   }, signal?: AbortSignal): Promise<{ run: CanonicalChatRun; transitioned: boolean }> {
     const owner = validateOwner(ownerInput);
     const completedAt = new Date(input.completedAt).toISOString();
-    const output = input.output === undefined ? undefined : CanonicalChatMessageSchema.parse(input.output);
+    const output = input.output === undefined ? undefined : CanonicalChatMessageSchema.parse({
+      ...input.output, parts: chatMessageContentParts(input.output.parts),
+    });
     const followUpSuggestion = input.followUpSuggestion && Object.freeze({ ...input.followUpSuggestion });
     input = Object.freeze({ ...input, output, followUpSuggestion, ...(deps.hook && input.diagnostic ? { diagnostic: ChatRunFailureDiagnosticSchema.parse(input.diagnostic) } : {}) });
     const content = async (trx: AssistantDeltaExecutor) => {
@@ -48,6 +50,7 @@ export async function finishRun(deps: AssistantDeltaDependencies, ownerInput: Ch
         .forUpdate()
         .execute();
       let finalizedOutput: CanonicalChatMessage | undefined;
+      let publishedDraft: { messageId: string; text: string } | undefined;
       let insertedOutput = false;
       if (pendingRows.length > 0) {
         const pendingMessages = pendingRows.map(toMessage);
@@ -67,16 +70,18 @@ export async function finishRun(deps: AssistantDeltaDependencies, ownerInput: Ch
             || (current.driver_kind === "matrix_pi" && canonicalAssistantOutputRootId(finalPending.id) === followUpSuggestion.messageId))
           && chat.collaboration === null && !await ownerSharedProjection(trx, owner, undefined, input.chatId, chat.project_id);
         for (const pending of pendingMessages) {
-          const message = { ...(output?.id === pending.id ? output : pending), state: expectedState };
-          const withDraft = canStoreDraft && finalPending.id === pending.id
-            ? CanonicalChatMessageSchema.safeParse({
-              ...message, parts: [...message.parts, { type: "follow_up_suggestion", text: followUpSuggestion.text, grounded: true }],
-            }) : undefined;
-          // The primary reply keeps its full existing storage budget.
-          const finalized = withDraft?.success ? withDraft.data : CanonicalChatMessageSchema.parse(message);
+          const message = output?.id === pending.id ? output : pending;
+          const finalized = CanonicalChatMessageSchema.parse({
+            ...message, state: expectedState, parts: chatMessageContentParts(message.parts),
+          });
+          const projected = canStoreDraft && finalPending.id === pending.id
+            ? withChatFollowUpSuggestion(finalized, followUpSuggestion.text) : finalized;
+          const part = projected.parts.at(-1);
+          if (part?.type === "follow_up_suggestion") publishedDraft = { messageId: finalized.id, text: part.text };
           await trx.updateTable("chat_messages").set({
             state: expectedState,
             parts: jsonb(finalized.parts),
+            follow_up_suggestion: part?.type === "follow_up_suggestion" ? part.text : null,
             byte_count: encoded.encode(JSON.stringify(finalized)).byteLength,
             search_text: interview ? "" : messageSearchText(finalized),
           }).where("id", "=", pending.id).execute();
@@ -147,6 +152,7 @@ export async function finishRun(deps: AssistantDeltaDependencies, ownerInput: Ch
       }).where("id", "=", input.chatId).execute();
       await deps.appendOutbox(trx, owner, input.chatId, revision, `run.${input.outcome}` as ChatOutboxEventType, {
         runId: input.runId,
+        ...(publishedDraft ? { followUpSuggestion: publishedDraft } : {}),
         ...(input.outcome === "failed" && input.diagnostic
           ? { failureDiagnostic: ChatRunFailureDiagnosticSchema.parse(input.diagnostic) } : {}),
       });

@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
-import type { CanonicalChatMessage, CanonicalChatRunActivity } from "#canonical-chat";
+import { CHAT_FOLLOW_UP_MAX_LENGTH, type CanonicalChatMessage, type CanonicalChatRunActivity } from "#canonical-chat";
+import type { CanonicalChatDetailResponse } from "#canonical-chat-api";
 import type { CanonicalChatTransportFrame } from "#canonical-chat-content";
 import { projectLegacyAssistantMessage } from "#chat-legacy-assistant-text";
 export { projectLegacyAssistantMessage, projectLegacyAssistantTextParts } from "#chat-legacy-assistant-text";
@@ -25,6 +26,54 @@ export type ChatInputWireVersion = z.infer<typeof ChatInputWireVersionSchema>;
 /** Complete owner commands need a client that accepts private paths in previews. */
 export const ChatCommandPreviewWireVersionSchema = z.enum(["0", "1"]).default("0");
 export type ChatCommandPreviewWireVersion = z.infer<typeof ChatCommandPreviewWireVersionSchema>;
+export const CHAT_FOLLOW_UP_TRAILER_PREFIX = "\n<!-- matrix-chat-follow-up:";
+const commentEnd = "-->";
+
+export const ChatFollowUpSuggestionsVersionSchema = z.literal("1").optional();
+
+export function chatFollowUpSuggestionsUrl(path: string, supported = true): string {
+  return supported ? `${path}${path.includes("?") ? "&" : "?"}followUpSuggestions=1` : path;
+}
+
+export type ChatFollowUpDraft = { messageId: string; text: string };
+
+export function decodeChatFollowUpTrailer(payload: string): unknown {
+  const end = payload.trimEnd();
+  // Streaming and retries can leave a partial suffix. Never promote it to a draft.
+  if (!end.endsWith(commentEnd) || end.length > CHAT_FOLLOW_UP_MAX_LENGTH * 6 + 8 || end.includes("\n")) return undefined;
+  try {
+    return JSON.parse(end.slice(0, -commentEnd.length));
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+}
+
+/** Read the latest reply from a canonical Chat snapshot in display order. */
+export function canonicalChatFollowUp(
+  detail: Pick<CanonicalChatDetailResponse, "record" | "messages" | "runs">,
+): ChatFollowUpDraft | undefined {
+  const record = detail.record;
+  if (!record || record.activeRun || record.chat.lifecycle !== "active"
+    || record.chat.ownerScope.type !== "personal" || record.chat.collaboration?.mode === "shared") return;
+
+  let latest: CanonicalChatMessage | undefined;
+  for (let index = detail.messages.length - 1; index >= 0; index--) {
+    const message = detail.messages[index];
+    if (message?.role === "user" || message?.role === "assistant") {
+      latest = message;
+      break;
+    }
+  }
+  if (latest?.role !== "assistant" || latest.state !== "committed" || latest.chatId !== record.chat.id) return;
+  const run = detail.runs.find(candidate => candidate.id === latest.runId && candidate.turnId === latest.turnId);
+  if (!run || run.status !== "completed" || run.context?.agent || run.context?.projectSetupDraft
+    || detail.runs.some(candidate => candidate.turnId === run.turnId && candidate.attempt > run.attempt)) return;
+
+  const suggestion = latest.parts.find(part => part.type === "follow_up_suggestion");
+  if (suggestion) return { messageId: latest.id, text: suggestion.text };
+}
+
 const LegacyToolPreviewSchema = canonicalSafeLabel(1_000, 4_000);
 
 export function chatMessageVersionUrl(path: string, routineReceipts = false): string {

@@ -98,7 +98,7 @@ export function renderGroundedChatFollowUp(candidate: unknown, userParts: Canoni
   return part.success ? part.data.text : undefined;
 }
 
-type ChatFollowUpPrompt = { text: string; followUpSuggestions: true };
+type ChatFollowUpPrompt = { text: string };
 export type ChatProviderPromptOverride = string | ChatFollowUpPrompt;
 
 export function chatFollowUpPromptOverride({ chat, message, run }: AdmittedTurn): ChatFollowUpPrompt | undefined {
@@ -112,5 +112,5 @@ export function chatFollowUpPromptOverride({ chat, message, run }: AdmittedTurn)
   if (!firstText || firstText.startsWith("/") || message.parts.some(part => part.type === "invocation_reference")) {
     return undefined;
   }
-  return { text: `${FOLLOW_UP_GUIDANCE}\n\nCurrent user request:\n${promptFor(chatMessageContentParts(message.parts))}`, followUpSuggestions: true };
+  return { text: `${FOLLOW_UP_GUIDANCE}\n\nCurrent user request:\n${promptFor(chatMessageContentParts(message.parts))}` };
 }

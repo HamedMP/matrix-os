@@ -86,6 +86,7 @@ export interface ChatMessagesTable {
   run_id: string | null;
   actor_id: string | null;
   parts: JsonValue;
+  follow_up_suggestion: ColumnType<string | null, string | null | undefined, string | null>;
   byte_count: number;
   search_text: string;
   created_at: Timestamp;
@@ -771,6 +772,27 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
       payload JSONB NOT NULL DEFAULT '{}',
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
+  `.execute(db);
+  // Pre-release previews wrote draft parts into messages and captured outbox
+  // content. Remove those optional drafts once, keeping the reply and cursor.
+  // The column and cleanup commit together so a failed upgrade can retry.
+  await sql`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = 'chat_messages'::regclass AND attname = 'follow_up_suggestion' AND NOT attisdropped
+      ) THEN
+        ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS follow_up_suggestion TEXT
+          CHECK (char_length(follow_up_suggestion) BETWEEN 1 AND 360);
+        UPDATE chat_messages
+        SET parts = jsonb_path_query_array(parts, '$[*] ? (@.type != "follow_up_suggestion")')
+        WHERE parts @> '[{"type":"follow_up_suggestion"}]'::jsonb;
+        UPDATE chat_outbox
+        SET payload = payload - 'streamContent'
+        WHERE payload @? '$.streamContent.messages[*].parts[*] ? (@.type == "follow_up_suggestion")';
+      END IF;
+    END $$;
   `.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS chat_deletions (

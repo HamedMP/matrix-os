@@ -1,4 +1,3 @@
-import { ChatFollowUpSuggestionPartSchema } from "#chat-follow-up";
 import { RoutineChatReceiptPartSchema } from "#routine-chat-receipt";
 import { BrowserApprovalLifecycleSchema, BrowserGrantViewSchema } from "#browser-chat-approval";
 import { CanonicalChatCommandPreviewSchema } from "#command-preview";
@@ -356,12 +355,29 @@ export const CanonicalChatAssistantTextPartSchema = z.object({
   type: z.literal("text"),
   text: z.string().min(1).max(32_000).refine(text => textEncoder.encode(text).byteLength <= 96 * 1024),
 }).strict();
-export const CanonicalChatStoredContentPartSchema = z.union([
+export const CanonicalChatStoredMessagePartSchema = z.union([
   CanonicalChatMessagePartSchema, CanonicalChatAssistantTextPartSchema,
 ]);
-export const CanonicalChatStoredMessagePartSchema = z.union([
-  CanonicalChatStoredContentPartSchema, ChatFollowUpSuggestionPartSchema,
+
+export const CHAT_FOLLOW_UP_MAX_LENGTH = 360;
+
+const suggestionText = z.string().trim().min(1).max(CHAT_FOLLOW_UP_MAX_LENGTH)
+  .refine(text => !/^[/@]/.test(text) && !/[<>\u0000-\u0008\u000b-\u001f\u007f]/u.test(text));
+
+export const ChatFollowUpSuggestionPartSchema = z.object({
+  type: z.literal("follow_up_suggestion"),
+  text: suggestionText,
+  // Gateway projection only. HTTP and SSE omit the marker from client responses.
+  grounded: z.literal(true).optional(),
+}).strict();
+
+const CanonicalChatResponseMessagePartSchema = z.union([
+  CanonicalChatStoredMessagePartSchema, ChatFollowUpSuggestionPartSchema,
 ]);
+
+export function chatMessageContentParts(parts: CanonicalChatMessage["parts"]): CanonicalChatMessagePart[] {
+  return parts.filter(part => part.type !== "follow_up_suggestion");
+}
 
 export const CanonicalChatMessageSchema = z.object({
   id: CanonicalChatMessageIdSchema,
@@ -373,7 +389,7 @@ export const CanonicalChatMessageSchema = z.object({
   purpose: z.enum(["discussion", "ai_request", "assistant", "system"]).optional(),
   turnId: CanonicalChatTurnIdSchema.optional(),
   runId: CanonicalChatRunIdSchema.optional(),
-  parts: z.array(CanonicalChatStoredMessagePartSchema).min(1).max(64),
+  parts: z.array(CanonicalChatResponseMessagePartSchema).min(1).max(64),
   createdAt: IsoTimestampSchema,
 }).strict().superRefine((message, ctx) => {
   if (canonicalEncodedByteLength(message) > 128 * 1024) {

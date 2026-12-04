@@ -34,6 +34,8 @@ import {
   CanonicalChatRunActivitySchema,
   CanonicalChatIdSchema,
   CanonicalChatMessageSchema,
+  CanonicalChatMessageIdSchema,
+  ChatFollowUpSuggestionPartSchema,
   CanonicalChatModelSelectionSchema,
   CanonicalChatRequestIdSchema,
   CanonicalChatRunIdSchema,
@@ -79,6 +81,7 @@ import {
   toRun,
   toTurn,
   visibleChatMessagePredicate,
+  withChatFollowUpSuggestion,
   type ChatExport,
   type ChatLegacyImportRecord,
   type ChatMigrationRecord,
@@ -628,7 +631,7 @@ export class ChatRepository {
     chatId: string,
     revision: number,
     eventType: ChatOutboxEventType,
-    payload: Record<string, unknown> = {},
+    { followUpSuggestion, ...payload }: Record<string, unknown> = {},
     collaborationProjection?: CanonicalChatCollaboration,
     committedContent?: Pick<CanonicalChatContent, "messages" | "turns">,
   ): Promise<void> {
@@ -696,7 +699,18 @@ export class ChatRepository {
       ...metadata, ...(streamContent ? { streamContent } : {}),
       ...(failureTelemetry ? { failureTelemetry } : {}),
     });
-    this.outboxDelivery.capture(executor, { owner, event });
+    const draft = eventType === "run.completed" && followUpSuggestion !== undefined
+      ? z.object({ messageId: CanonicalChatMessageIdSchema, text: ChatFollowUpSuggestionPartSchema.shape.text }).safeParse(followUpSuggestion)
+      : undefined;
+    // Replay already refetches via current owner authorization. Only the
+    // post-commit live frame needs the draft in its in-memory snapshot.
+    const liveContent = draft?.success && streamContent?.messages ? {
+      ...streamContent,
+      messages: streamContent.messages.map(message => message.id === draft.data.messageId
+        ? withChatFollowUpSuggestion(message, draft.data.text) : message),
+    } : undefined;
+    this.outboxDelivery.capture(executor, { owner, event: liveContent
+      ? { ...event, payload: { ...event.payload, streamContent: liveContent } } : event });
   }
 
   async create(ownerInput: ChatOwner, input: CreateChatInput): Promise<ChatRecord> {

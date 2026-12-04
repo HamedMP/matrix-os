@@ -68,11 +68,15 @@ beforeAll(async () => {
 beforeEach(async () => { await fixture.db.deleteFrom("chat_messages").execute(); });
 afterAll(async () => { await fixture.destroy(); });
 
-async function seed(parts: CanonicalChatMessage["parts"], seq = 1, role: "assistant" | "user" | "system" = "assistant", runId: string | null = null) {
+async function seed(
+  parts: CanonicalChatMessage["parts"], seq = 1, role: "assistant" | "user" | "system" = "assistant",
+  runId: string | null = null, draft: string | null = null,
+) {
   await fixture.db.insertInto("chat_messages").values({id: `msg_legacy_shared_${seq}`, chat_id: collaborationIds.chat,
     seq, role, state: "committed", purpose: role === "user" ? "discussion" : role,
     actor_id: role === "user" ? collaborationActors.owner : null, turn_id: runId ? "cturn_private" : null, run_id: runId,
-    parts: JSON.stringify(parts), byte_count: Buffer.byteLength(JSON.stringify(parts)), search_text: "fixture", created_at: now,
+    parts: JSON.stringify(parts), follow_up_suggestion: draft,
+    byte_count: Buffer.byteLength(JSON.stringify(parts)), search_text: "fixture", created_at: now,
   }).execute();
 }
 function read(query = "after=0&limit=50", actorId: string = collaborationActors.viewer) {
@@ -151,10 +155,10 @@ it("omits private routine provenance from a formerly private Chat's shared histo
 
 it("projects a formerly private reply without its follow-up in shared history and exports", async () => {
   const reply = text("The check passed.");
-  const followUp = { type: "follow_up_suggestion" as const, text: "Send my private notes." };
+  const draft = "Send my private notes.";
   const scopeId = collaborationIds.scope;
   const ownerId = collaborationActors.owner;
-  await seed([reply, followUp], 1, "assistant", "run_private");
+  await seed([reply], 1, "assistant", "run_private", draft);
 
   const response = await read();
   expect(response.status).toBe(200);
@@ -172,8 +176,8 @@ it("projects a formerly private reply without its follow-up in shared history an
   const ownerProjection = await chatRepository.exportChat({ type: "personal", ownerId }, collaborationIds.chat);
   expect(ownerProjection?.messages.at(-1)?.parts).toEqual([reply]);
 
-  const stored = await fixture.db.selectFrom("chat_messages").select("parts").executeTakeFirstOrThrow();
-  expect(stored.parts).toEqual([reply, followUp]);
+  const stored = await fixture.db.selectFrom("chat_messages").select(["parts", "follow_up_suggestion"]).executeTakeFirstOrThrow();
+  expect(stored).toEqual({ parts: [reply], follow_up_suggestion: draft });
 });
 
 it("keeps unknown query and unauthorized readers rejected", async () => {
