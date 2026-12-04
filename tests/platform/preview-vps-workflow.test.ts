@@ -141,6 +141,82 @@ process.stdout.write(process.env.FAKE_FLEET_RESPONSE);
   });
 }
 
+const READY_ACCESS = {
+  status: 'ready',
+  fundedAiConfigured: true,
+  speechConfigured: true,
+  allocation: {
+    ai: { requestsRemaining: 40 },
+    speech: { requestsRemaining: 20 },
+    maxConcurrency: 1,
+    expiresAt: '2026-12-07T00:00:00.000Z',
+  },
+};
+
+// Runs the real "Activate bounded Preview AI and speech" step with a fake
+// platform. Each activation code is one platform answer; real jq parses them.
+async function runActivationStep(activationCodes: string[]) {
+  const directory = await mkdtemp(join(tmpdir(), 'matrix-preview-activate-'));
+  tempDirectories.push(directory);
+  const workflow = YAML.parse(readFileSync(join(root, '.github/workflows/preview-vps.yml'), 'utf8'));
+  const run = workflow.jobs.deploy.steps.find(
+    (step: { name?: string }) => step.name === 'Activate bounded Preview AI and speech',
+  ).run as string;
+  const scriptPath = join(directory, 'activate.sh');
+  await writeFile(scriptPath, run);
+  await writeFile(join(directory, 'curl'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args.some((arg) => arg.endsWith('/vps/fleet'))) {
+  process.stdout.write(process.env.FAKE_FLEET_RESPONSE);
+  process.exit(0);
+}
+const statePath = process.env.FAKE_CURL_STATE;
+let invocation = 0;
+try { invocation = Number(fs.readFileSync(statePath, 'utf8')); } catch (error) {
+  if (error?.code !== 'ENOENT') throw error;
+}
+fs.writeFileSync(statePath, String(invocation + 1));
+const codes = process.env.FAKE_ACTIVATION_CODES.split(',');
+const code = codes[Math.min(invocation, codes.length - 1)];
+const output = args[args.indexOf('-o') + 1];
+fs.writeFileSync(output, code === '200'
+  ? process.env.FAKE_READY_RESPONSE
+  : JSON.stringify({ error: 'Preview access activation failed' }));
+process.stdout.write(code);
+`);
+  await writeFile(join(directory, 'sleep'), '#!/usr/bin/env bash\nexit 0\n');
+  await chmod(join(directory, 'curl'), 0o755);
+  await chmod(join(directory, 'sleep'), 0o755);
+
+  const statePath = join(directory, 'curl-state');
+  const result = spawnSync('bash', ['-e', scriptPath], {
+    cwd: directory,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PATH: `${directory}:${process.env.PATH ?? ''}`,
+      RUNNER_TEMP: directory,
+      PLATFORM_PUBLIC_URL: 'https://platform.example',
+      PLATFORM_SECRET: 'platform-secret',
+      HANDLE: 'pr-1340',
+      FAKE_CURL_STATE: statePath,
+      FAKE_ACTIVATION_CODES: activationCodes.join(','),
+      FAKE_READY_RESPONSE: JSON.stringify(READY_ACCESS),
+      FAKE_FLEET_RESPONSE: JSON.stringify({ machines: [{
+        handle: 'pr-1340', runtimeSlot: 'pr-1340', provisioningClass: 'preview', status: 'running',
+        activationState: 'authorized', deletedAt: null, healthy: true, clerkUserId: 'user_preview',
+        machineId, runtimeTokenEpoch: 3,
+      }] }),
+    },
+  });
+  let attempts = 0;
+  try { attempts = Number(readFileSync(statePath, 'utf8')); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  return { ...result, attempts };
+}
+
 afterEach(async () => {
   await Promise.all(tempDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
 });
@@ -179,9 +255,6 @@ describe('Preview VPS provisioning workflow', () => {
     expect(run).toContain('.activationState == "authorized"');
     expect(run).toContain('expectedRuntimeTokenEpoch:$epoch');
     expect(run).toContain('/vps/preview/access/activate');
-    expect(run).toContain('for attempt in 1 2 3');
-    expect(run).toContain('[ "$code" != "503" ]');
-    expect(run).toContain('sleep 15');
     // The platform answers permanent refusals (ENG-465) with 409; fail fast with an actionable message.
     expect(run).toContain('[ "$code" = "409" ]');
     expect(run).toContain('not retrying');
@@ -189,6 +262,37 @@ describe('Preview VPS provisioning workflow', () => {
     expect(run).toContain('.allocation.speech.requestsRemaining > 0');
     expect(run).not.toContain('MATRIX_PREVIEW_RUNTIME_SECRET');
   });
+
+  // ENG-715: each activation leg restarts the preview gateway (observed 22-51 s),
+  // and the platform answers a retryable 503 while it waits. Both legs must be
+  // waited out: funded AI restart, then speech restart, then a final ready answer.
+  it('waits out the funded AI and speech gateway restarts before giving up', async () => {
+    const result = await runActivationStep(['503', '503', '503', '503', '503', '200']);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.attempts).toBe(6);
+    expect(JSON.parse(result.stdout)).toMatchObject({ status: 'ready', aiRequestsRemaining: 40 });
+  });
+
+  it('gives up after a bounded number of retryable activation failures', async () => {
+    const result = await runActivationStep(['503']);
+
+    expect(result.status).toBe(1);
+    expect(result.attempts).toBeGreaterThanOrEqual(6);
+    expect(result.attempts).toBeLessThanOrEqual(12);
+    expect(result.stderr).toContain('Bounded Preview AI and speech activation failed with HTTP 503.');
+  });
+
+  it.each([['409', 'not retrying'], ['400', 'failed with HTTP 400']])(
+    'does not retry a non-retryable %s activation answer',
+    async (code, message) => {
+      const result = await runActivationStep([code, '200']);
+
+      expect(result.status).toBe(1);
+      expect(result.attempts).toBe(1);
+      expect(result.stderr).toContain(message);
+    },
+  );
 
   it('keeps funded activation behind the same-repository trusted deploy gate', () => {
     const workflow = YAML.parse(readFileSync(join(root, '.github/workflows/preview-vps.yml'), 'utf8'));
