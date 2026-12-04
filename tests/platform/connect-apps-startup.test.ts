@@ -1,0 +1,83 @@
+import { Hono } from "hono";
+import { expect, it, vi } from "vitest";
+import { createConfiguredGoogleWorkspace } from "../../packages/gateway/src/integrations/google-workspace/startup.js";
+import * as registry from "../../packages/gateway/src/integrations/registry.js";
+import * as gatewayRoutes from "../../packages/gateway/src/integrations/routes.js";
+import { createPlatformDb } from "../../packages/gateway/src/platform-db.js";
+import { bootstrapConnectApps } from "../../packages/platform/src/connect-apps-startup.js";
+import type { PlatformDB } from "../../packages/platform/src/db.js";
+import { createTestPGlite } from "../helpers/pglite-test-helper.js";
+
+it("boots Matrix-owned Calendar without Pipedream and closes its runtime before the owned database", async () => {
+  const { dialect } = await createTestPGlite();
+  const gatewayDb = createPlatformDb({ dialect });
+  await gatewayDb.migrate();
+  const owner = await gatewayDb.createUser({
+    clerkId: "user_test_owner", handle: "owner", displayName: "Owner",
+    email: "owner@example.test", containerId: "fixture",
+  });
+
+  const closeOrder: string[] = [];
+  const originalDestroy = gatewayDb.destroy.bind(gatewayDb);
+  const destroy = vi.spyOn(gatewayDb, "destroy").mockImplementation(async () => {
+    closeOrder.push("database");
+    await originalDestroy();
+  });
+  const cleanups: (() => Promise<void>)[] = [];
+  const modules: Record<string, unknown> = {
+    "integrations/routes.js": gatewayRoutes,
+    "integrations/registry.js": registry,
+    "platform-db.js": { createPlatformDb: () => gatewayDb },
+    "integrations/google-workspace/startup.js": {
+      async createConfiguredGoogleWorkspace(options: Parameters<typeof createConfiguredGoogleWorkspace>[0]) {
+        const workspace = await createConfiguredGoogleWorkspace(options);
+        return { ...workspace, async close() { closeOrder.push("workspace"); await workspace.close(); } };
+      },
+    },
+  };
+  const loadModule = vi.fn(async <T>(specifier: string): Promise<T> => {
+    const path = specifier.replace("../../gateway/dist/", "");
+    if (!Object.hasOwn(modules, path)) throw new Error(`Unexpected runtime module: ${path}`);
+    return modules[path] as T;
+  });
+
+  try {
+    const connectors = await bootstrapConnectApps({
+      db: {} as PlatformDB,
+      env: {
+        MATRIX_APP_ORIGIN: "https://app.matrix-os.com",
+        GOOGLE_CALENDAR_OAUTH_CLIENT_ID: "123-calendar.apps.googleusercontent.com",
+        GOOGLE_CALENDAR_OAUTH_CLIENT_SECRET: "calendar-fixture-secret",
+        GOOGLE_WORKSPACE_OAUTH_CALLBACK_URL: "https://app.matrix-os.com/api/integrations/google-workspace/oauth/callback",
+        GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 24).toString("base64url"),
+      },
+      platformDatabaseUrl: "postgres://fixture/platform",
+      backgroundWorkersEnabled: false,
+      platformSecret: "matrix-platform-fixture",
+      serverFlags: { configured: true, evaluate: async () => true, onFlagChange: vi.fn(), shutdown: vi.fn() },
+      registerStartupCleanup: cleanup => cleanups.push(cleanup),
+      managedMcpPresetProxy: undefined,
+      loadModule,
+    });
+    expect(connectors.integrationRoutes).toBeDefined();
+    const app = new Hono<{ Variables: { platformUserId: string } }>();
+    app.use("*", async (c, next) => { c.set("platformUserId", owner.clerk_id); await next(); });
+    app.route("/", connectors.integrationRoutes!);
+    for (const [service, family] of [["google_calendar", "google-workspace"]]) {
+      const response = await app.request("/connect", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ service }),
+      });
+      expect(response.status).toBe(200);
+      const { url } = await response.json();
+      expect(new URL(url).pathname).toBe(`/api/integrations/${family}/oauth/authorize`);
+    }
+    expect(loadModule.mock.calls.flat().some(path => String(path).endsWith("pipedream.js"))).toBe(false);
+    expect(cleanups).toHaveLength(1);
+    await Promise.all([connectors.integrationShutdown!(), cleanups[0]!()]);
+    expect(closeOrder).toEqual(["workspace", "database"]);
+    expect(destroy).toHaveBeenCalledOnce();
+  } finally {
+    await Promise.all(cleanups.map(cleanup => cleanup()));
+    if (destroy.mock.calls.length === 0) await originalDestroy();
+  }
+});

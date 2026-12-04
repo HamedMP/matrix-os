@@ -1,9 +1,6 @@
 import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
-import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/contracts';
-import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
-import { loadGmailPipedreamAttemptConfig } from "./gmail-pipedream-attempt-config.js";
-import { createConfiguredPlatformGmail, createLegacyGmailRetirement, initializeOwnedIntegrationDb, requiresPlatformGmailRuntime } from './native-gmail-startup.js';
-import { createPlatformGoogleWorkspace, loadDiscordConnectConfig, loadGitHubConnectConfig, loadGoogleWorkspaceConfig, loadJiraConnectConfig, loadLinearConfig, loadSlackConnectConfig, type GatewayGoogleWorkspaceModule } from './google-workspace-startup.js';
+import { loadNativeMobileTarget } from '@matrix-os/contracts';
+import { bootstrapConnectApps, importRuntimeModule, type GatewayPlatformDbModule } from './connect-apps-startup.js';
 import { parseIsolatedChatEnvelope } from "@matrix-os/contracts";
 import { z } from 'zod/v4';
 import { createAccountDeletionMutationGuard } from './account-deletion/integration-admission.js';
@@ -31,8 +28,6 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import {
   createPlatformDb,
-  getContainer,
-  getRunningUserMachineByHandle,
   listContainers,
   updateContainerStatus,
   type PlatformDB,
@@ -73,9 +68,7 @@ import {
   PlatformStartupConfigError,
   loadPlatformRuntimeConfig,
 } from './runtime-mode.js';
-import { createConfiguredLegacyIntegration, resolvePlatformIntegrationConfig } from './integration-config.js';
 import { createInternalCustomMcpApprovalRouteOptions } from './custom-mcp-approval-route-options.js';
-import { createPreviewDriveIntegration } from './preview-drive-integration.js';
 import { createPreviewDriveStore } from './preview-drive-store.js';
 import type { PreviewDriveIntegration } from './preview-drive-routes.js';
 import { createCustomMcpProjection } from './custom-mcp-projection.js';
@@ -95,7 +88,7 @@ import {
 import { MATRIX_OAUTH_CLIENT_METADATA, MATRIX_OAUTH_CLIENT_METADATA_URL } from './oauth-client-metadata.js';
 import { createManagedOAuthPresetBroker } from './managed-oauth-preset-broker.js';
 import { createManagedPresetRouter } from './managed-preset-router.js';
-import { BokioOAuthManager, type BokioCredentialStore, type BokioCredentialCrypto } from './bokio-oauth.js';
+import { BokioOAuthManager, type BokioCredentialCrypto } from './bokio-oauth.js';
 import { createBokioPresetBroker } from './bokio-preset-broker.js';
 import { createManagedPresetLifecycle } from './managed-preset-lifecycle.js';
 import { logPlatformRouteError } from './platform-route-utils.js';
@@ -148,49 +141,13 @@ import { createConfiguredPlatformSpeechService } from './speech/wiring.js';
 import { loadPreviewRuntimeAccessConfig } from './preview-runtime-access.js';
 import { createPreviewRuntimeAccessActivator, type PreviewRuntimeAccessActivator } from './preview-runtime-activation.js';
 import { createConfiguredWhatsAppRuntime } from './whatsapp/startup.js';
-import { createAccountDeletionIntegrationWebhookAdmission } from './account-deletion/integration-webhook.js';
 import { appOrigin } from './origins.js';
 import { createPreviewPairRuntimeOnlyService } from './preview-pair/candidate-runtime.js';
-import { createPlatformGoogleCollectionAdmission, type InternalGoogleCollectionAdmission } from './google-collection-admission.js';
-
-interface GatewayPlatformUser {
-  id: string;
-  clerk_id: string;
-  handle: string;
-  pipedream_external_id?: string | null;
-}
-
-interface GatewayConnectedService {
-  id: string;
-  service: string;
-  account_label: string;
-  account_email: string | null;
-  status: string;
-  pipedream_account_id: string;
-}
 
 export function parseGoldenSnapshotReconciliationInterval(raw: string | undefined): number | undefined {
   const value = Number(raw ?? 15_000);
   if (!Number.isSafeInteger(value) || value < 1_000 || value > 3_600_000) return undefined;
   return value;
-}
-
-interface GatewayPlatformDb extends BokioCredentialStore {
-  migrate(): Promise<void>;
-  destroy(): Promise<void>;
-  sweepCustomMcpApprovals(now: Date): Promise<number>;
-  getUserByClerkId(clerkId: string): Promise<GatewayPlatformUser | null>;
-  getUserById(id: string): Promise<GatewayPlatformUser | null>;
-  listConnectedServices(userId: string): Promise<GatewayConnectedService[]>;
-  touchServiceUsage(connectionId: string): Promise<void>;
-  ensureUser(input: {
-    clerkId: string;
-    handle: string;
-    displayName: string;
-    email: string;
-    containerId: string;
-    pipedreamExternalId?: string;
-  }): Promise<GatewayPlatformUser>;
 }
 
 interface GatewayCustomMcpModules {
@@ -226,56 +183,6 @@ interface GatewayCustomMcpModules {
     RegisteredMcpOAuthClients: { fromEnv(env: NodeJS.ProcessEnv): unknown };
   };
   coreTools: GatewayCoreToolsModule;
-}
-
-interface GatewayPlatformDbModule {
-  createPlatformDb(databaseUrl: string): GatewayPlatformDb;
-}
-
-interface GatewayPipedreamConfig {
-  clientId: string;
-  clientSecret: string;
-  projectId: string;
-  environment?: string;
-}
-
-interface GatewayPipedreamModule {
-  createPipedreamClient(config: GatewayPipedreamConfig): Promise<NonNullable<AccountDeletionAdapterOptions['pipedream']>>;
-}
-
-interface GatewayIntegrationRoutesModule {
-  createGoogleCollectionAdmissionForPlatform(input: { db: GatewayPlatformDb; machineTokenForHandle(handle: string): string }): InternalGoogleCollectionAdmission;
-  authorizeInternalJevLabels(c: Context): Promise<boolean>;
-  createIntegrationRoutes(opts: {
-    nativeMobileTarget?: NativeMobileTarget;
-    db: GatewayPlatformDb;
-    pipedream?: unknown;
-    nativeGmailTransport?: unknown;
-    isLegacyGmailRetired?: (userId: string) => Promise<boolean>;
-    nativeGmail?: unknown;
-    googleWorkspace?: unknown;
-    pipedreamGmailAttempts?: ReturnType<typeof loadGmailPipedreamAttemptConfig>;
-    nativeGmailCleanup?: unknown;
-    nativeGmailEligible?: (userId: string) => Promise<boolean>;
-    webhookSecret: string;
-    resolveUserId: (c: Context) => Promise<string | null>;
-    authorizeJevLabelCall?: (c: Context) => Promise<boolean>;
-    mcpPresetBroker?: unknown;
-    verifiedConnectedWebhook?: ReturnType<typeof createAccountDeletionIntegrationWebhookAdmission>;
-    googleCollection?: InternalGoogleCollectionAdmission;
-    resolveManagedRoute?: (selector: ManagedGoogleRouteResolveRequest, signal: AbortSignal) => Promise<GoogleQualifiedFundedRoute>;
-  }): Hono;
-  executeIntegrationAction(opts: {
-    pipedream: unknown; externalUserId: string;
-    connection: { pipedream_account_id: string };
-    def: any; actionDef: any; serviceId: string; actionId: string;
-    params: Record<string, unknown>;
-  }): Promise<{ data: unknown; summary?: string }>;
-}
-
-interface GatewayIntegrationRegistryModule {
-  getService(serviceId: string): any;
-  getAction(serviceId: string, actionId: string): any;
 }
 
 type GatewayR2Client = import("./r2-client.js").R2Client;
@@ -359,10 +266,6 @@ export interface StartPlatformServerOptions {
     runtimeSlot?: string,
     provisioningClass?: string,
   ): Promise<EntitlementAccessDecision>;
-}
-
-async function importRuntimeModule<T>(specifier: string): Promise<T> {
-  return import(specifier) as Promise<T>;
 }
 
 async function startPlatformServerWithCleanup(
@@ -655,22 +558,12 @@ async function startPlatformServerWithCleanup(
     console.log(`[matrix] Provisioner enabled (${homeserverUrl})`);
   }
 
-  let deletionPipedream: AccountDeletionAdapterOptions['pipedream'];
-  let deletionWorkspace: AccountDeletionAdapterOptions['googleWorkspace'];
-  let deletionNativeGmail: AccountDeletionAdapterOptions['nativeGmail'];
   let deletionCustomMcp: AccountDeletionAdapterOptions['customMcp'];
-  let integrationRoutes: Hono | undefined;
-  let gmailLaunchRoutes: Hono | undefined;
-  let integrationShutdown: (() => Promise<void>) | undefined;
-  let internalIntegrationRoutes: Hono | undefined;
-  let previewDriveIntegration: PreviewDriveIntegration | undefined;
   let previewDriveSweepInterval: NodeJS.Timeout | undefined;
   let customMcpRoutes: Hono | undefined;
   let internalCustomMcpRoutes: Hono | undefined;
   let internalCustomMcpApprovalRoutes: Hono | undefined;
   let externalCoreMcp: ExternalCoreMcp | undefined;
-  // Core routes Connect Apps through the same platform-owned connections.
-  let coreConnectedAppDeps: { db: unknown; pipedream?: unknown; googleWorkspace?: unknown; isLegacyGmailRetired?: (userId: string) => Promise<boolean> } | undefined;
   let customMcpSweepInterval: NodeJS.Timeout | undefined;
   let customMcpShutdown: (() => Promise<void>) | undefined;
   let managedMcpPresetBroker: ManagedMcpPresetBroker | undefined;
@@ -690,137 +583,15 @@ async function startPlatformServerWithCleanup(
     },
     disconnect: (userId: string, connectionId: string) => managedMcpPresetBroker?.disconnect(userId, connectionId) ?? Promise.resolve(false),
   };
-  const pipedreamGmailAttempts = loadGmailPipedreamAttemptConfig(process.env);
-  const integrationConfig = resolvePlatformIntegrationConfig(process.env, runtimeConfig.platformDatabaseUrl);
-  if (pipedreamGmailAttempts && !integrationConfig) throw new Error('Gmail integration receipts unavailable');
-  const googleDrive = loadGoogleWorkspaceConfig(process.env);
-  const linear = loadLinearConfig(process.env);
-  const slackConnect = loadSlackConnectConfig(process.env);
-  const githubConnect = loadGitHubConnectConfig(process.env);
-  const discordConnect = loadDiscordConnectConfig(process.env);
-  const jiraConnect = loadJiraConnectConfig(process.env);
-  const workspaceConfig = googleDrive || linear || slackConnect || githubConnect || discordConnect || jiraConnect
-    ? { googleDrive, linear, slack: slackConnect, github: githubConnect, discord: discordConnect, jira: jiraConnect } : undefined;
-  if (integrationConfig || requiresPlatformGmailRuntime(process.env) || workspaceConfig) {
-    const [
-      { createIntegrationRoutes, executeIntegrationAction, authorizeInternalJevLabels, createGoogleCollectionAdmissionForPlatform },
-      legacyPipedream,
-      { createPlatformDb: createGatewayPlatformDb },
-      { getService, getAction },
-    ] = await Promise.all([
-      importRuntimeModule<GatewayIntegrationRoutesModule>('../../gateway/dist/integrations/routes.js'),
-      createConfiguredLegacyIntegration(integrationConfig,
-        () => importRuntimeModule<GatewayPipedreamModule>('../../gateway/dist/integrations/pipedream.js')),
-      importRuntimeModule<GatewayPlatformDbModule>('../../gateway/dist/platform-db.js'),
-      importRuntimeModule<GatewayIntegrationRegistryModule>('../../gateway/dist/integrations/registry.js'),
-    ]);
-
-    const trustedPlatformDb = await initializeOwnedIntegrationDb({
-      create: () => createGatewayPlatformDb(runtimeConfig.platformDatabaseUrl),
-      registerClose: close => { integrationShutdown = close; registerCustomMcpStartupCleanup(close); },
-    });
-    const gmail = await createConfiguredPlatformGmail({ db, integrationDb: trustedPlatformDb, legacy: legacyPipedream,
-      env: { ...process.env, MATRIX_NATIVE_MOBILE_TARGET: nativeMobileTarget },
-      resolveUserId: async c => resolveIntegrationUserId(c.get('platformUserId') as string | undefined, c.get('platformHandle') as string | undefined) });
-    const isLegacyGmailRetired = createLegacyGmailRetirement({ flags: serverFlags, gmail, users: trustedPlatformDb });
-    const googleWorkspaceInstall = workspaceConfig ? await createPlatformGoogleWorkspace({
-      config: workspaceConfig,
-      module: await importRuntimeModule<GatewayGoogleWorkspaceModule>('../../gateway/dist/integrations/google-workspace/startup.js'),
-      db, users: trustedPlatformDb, env: process.env, flags: serverFlags, nativeMobileTarget,
-      maintenance: backgroundWorkersEnabled,
-    }) : undefined;
-    if (googleWorkspaceInstall) {
-      const closeDb = integrationShutdown;
-      integrationShutdown = async () => {
-        try { await googleWorkspaceInstall.close(); }
-        finally { await closeDb?.(); }
-      };
-      registerCustomMcpStartupCleanup(googleWorkspaceInstall.close);
-    }
-    const googleWorkspace = googleWorkspaceInstall?.runtime;
-    gmailLaunchRoutes = gmail.launchRoutes;
-    deletionPipedream = legacyPipedream;
-    deletionNativeGmail = gmail.cleanup;
-    deletionWorkspace = googleWorkspace;
-    if (legacyPipedream || googleWorkspace) coreConnectedAppDeps = {
-      db: trustedPlatformDb, pipedream: legacyPipedream, googleWorkspace, isLegacyGmailRetired,
-    };
-    const verifiedConnectedWebhook = legacyPipedream && process.env.ACCOUNT_DELETION_SECRET !== undefined
-      ? createAccountDeletionIntegrationWebhookAdmission({ db, pipedream: legacyPipedream, env: process.env }) : undefined;
-    const webhookSecret = integrationConfig?.pipedreamWebhookSecret ?? '';
-    const resolveIntegrationUserId = async (clerkUserId: string | undefined, handle: string | undefined) => {
-      if (!clerkUserId) return null;
-      const existing = await trustedPlatformDb!.getUserByClerkId(clerkUserId);
-      if (existing) return existing.id;
-      if (!handle) return null;
-
-      const owner =
-        (await getRunningUserMachineByHandle(db, handle)) ??
-        (await getContainer(db, handle));
-      if (!owner || owner.clerkUserId !== clerkUserId) {
-        return null;
-      }
-
-      const user = await trustedPlatformDb!.ensureUser({
-        clerkId: clerkUserId,
-        handle,
-        displayName: handle,
-        email: `${handle}@matrix-os.local`,
-        containerId: `platform:${clerkUserId}`,
-      });
-      return user.id;
-    };
-
-    integrationRoutes = createIntegrationRoutes({
-      nativeMobileTarget,
-      db: trustedPlatformDb,
-      pipedream: legacyPipedream,
-      nativeGmailTransport: gmail.nativeGmailTransport,
-      isLegacyGmailRetired,
-      nativeGmail: gmail.oauth,
-      googleWorkspace,
-      pipedreamGmailAttempts,
-      nativeGmailCleanup: gmail.cleanup,
-      nativeGmailEligible: gmail.isEligible,
-      webhookSecret,
-      verifiedConnectedWebhook,
-      resolveUserId: async (c) => {
-        const clerkUserId = c.get('platformUserId') as string | undefined;
-        const handle = c.get('platformHandle') as string | undefined;
-        return await resolveIntegrationUserId(clerkUserId, handle);
-      },
-      ...(process.env.CUSTOM_MCP_ENABLED === 'true' ? { mcpPresetBroker: managedMcpPresetProxy } : {}),
-    });
-    internalIntegrationRoutes = createIntegrationRoutes({
-      nativeMobileTarget,
-      ...(googleQualifiedRuntime ? { resolveManagedRoute: googleQualifiedRuntime.resolveManagedRoute } : {}),
-      db: trustedPlatformDb,
-      googleCollection: createPlatformGoogleCollectionAdmission({ integrationDb: trustedPlatformDb, platformSecret,
-        createAdmission: createGoogleCollectionAdmissionForPlatform }),
-      pipedream: legacyPipedream,
-      nativeGmailTransport: gmail.nativeGmailTransport,
-      isLegacyGmailRetired,
-      nativeGmail: gmail.oauth,
-      googleWorkspace,
-      pipedreamGmailAttempts,
-      nativeGmailCleanup: gmail.cleanup,
-      nativeGmailEligible: gmail.isEligible,
-      webhookSecret,
-      verifiedConnectedWebhook,
-      authorizeJevLabelCall: authorizeInternalJevLabels,
-      resolveUserId: async (c) => {
-        const clerkUserId = c.get('internalContainerClerkUserId') as string | undefined;
-        const handle = c.get('internalContainerHandle') as string | undefined;
-        return await resolveIntegrationUserId(clerkUserId, handle);
-      },
-      ...(process.env.CUSTOM_MCP_ENABLED === 'true' ? { mcpPresetBroker: managedMcpPresetProxy } : {}),
-    });
-    if (legacyPipedream || googleWorkspace) previewDriveIntegration = createPreviewDriveIntegration({
-      db: trustedPlatformDb, pipedream: legacyPipedream, googleWorkspace,
-      resolveUserId: actorId => resolveIntegrationUserId(actorId, undefined),
-      getService, getAction, executeAction: executeIntegrationAction,
-    });
-  }
+  const {
+    integrationRoutes, internalIntegrationRoutes, gmailLaunchRoutes, previewDriveIntegration,
+    coreConnectedAppDeps, integrationShutdown, deletionNativeGmail, deletionPipedream, deletionWorkspace,
+  } = await bootstrapConnectApps({
+    db, env: process.env, platformDatabaseUrl: runtimeConfig.platformDatabaseUrl, platformSecret,
+    nativeMobileTarget, backgroundWorkersEnabled, serverFlags, managedMcpPresetProxy,
+    resolveManagedRoute: googleQualifiedRuntime?.resolveManagedRoute,
+    registerStartupCleanup: registerCustomMcpStartupCleanup,
+  });
 
   // Authorizations are durable across Cloud Run instances; recurring cleanup
   // keeps the control-plane table bounded even after a Preview disappears.

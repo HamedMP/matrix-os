@@ -22,6 +22,15 @@ const providerError = z.object({ error: z.string().max(64) });
 const RefreshableWorkspaceCredentialsSchema = z.strictObject({ clientId: opaqueToken.max(512), accessToken: opaqueToken,
   refreshToken: opaqueToken, subject: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:_-]{0,127}$/).optional(), expiresAt: z.number().int().positive(), scopes: z.array(z.string().max(256)).max(16) });
 export type GoogleWorkspaceCredentials = z.infer<typeof RefreshableWorkspaceCredentialsSchema>;
+export const NotionWorkspaceCredentialsSchema = z.strictObject({
+  provider: z.literal("notion"),
+  clientId: z.uuid(),
+  accessToken: opaqueToken,
+  refreshToken: opaqueToken,
+  subject: z.string().regex(/^[0-9a-f-]{36}:[0-9a-f-]{36}$/),
+  botId: z.uuid(),
+  scopes: z.tuple([]),
+});
 const SlackWorkspaceCredentialsSchema = z.strictObject({
   clientId: opaqueToken.max(512), accessToken: opaqueToken, scopes: z.array(z.string().max(256)).max(16),
   subject: z.string().regex(/^T[A-Z0-9]{1,63}:[UW][A-Z0-9]{1,63}$/),
@@ -34,7 +43,7 @@ const RotatingGitHubWorkspaceCredentialsSchema = GitHubWorkspaceCredentialsSchem
 });
 export const GitHubConnectCredentialsSchema = z.union([GitHubWorkspaceCredentialsSchema, RotatingGitHubWorkspaceCredentialsSchema]);
 export const WorkspaceCredentialsSchema = z.union([RefreshableWorkspaceCredentialsSchema, SlackWorkspaceCredentialsSchema,
-  GitHubConnectCredentialsSchema]);
+  GitHubConnectCredentialsSchema, NotionWorkspaceCredentialsSchema]);
 export type WorkspaceCredentials = z.infer<typeof WorkspaceCredentialsSchema>;
 
 export class GoogleWorkspaceOAuthError extends Error {
@@ -108,11 +117,11 @@ export function createGoogleWorkspaceOAuth(options: {
       return { subject: account.data.sub, email: account.data.email.toLowerCase(), credentials };
     },
     refresh(previous: WorkspaceCredentials, signal?: AbortSignal) {
-      if (!("refreshToken" in previous) || previous.clientId !== clientId) throw new GoogleWorkspaceOAuthError("consent_required");
+      if (!("expiresAt" in previous) || previous.clientId !== clientId) throw new GoogleWorkspaceOAuthError("consent_required");
       return token({ grant_type: "refresh_token", refresh_token: previous.refreshToken }, previous, signal);
     },
     async revoke(credentials: WorkspaceCredentials, callerSignal?: AbortSignal) {
-      if (!("refreshToken" in credentials)) throw new GoogleWorkspaceOAuthError("consent_required");
+      if (!("expiresAt" in credentials)) throw new GoogleWorkspaceOAuthError("consent_required");
       const signal = deadline(callerSignal);
       const response = await post(revokeEndpoint, { token: credentials.refreshToken }, signal);
       if (response.status === 200) {
