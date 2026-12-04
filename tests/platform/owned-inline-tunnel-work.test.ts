@@ -3,7 +3,7 @@ import { createInlineOwnedTunnelWork } from '../../packages/platform/src/owned-m
 
 // Greptile P1 (#3561): a platform without a background worker drives tunnel work from requests.
 describe('inline owned tunnel work', () => {
-  it('runs one pass at a time and reconciles at most once per interval', async () => {
+  it('runs one work pass at a time and starts cleanup at most once per interval', async () => {
     let clock = 0;
     let work = 0;
     const pages: number[] = [];
@@ -29,10 +29,28 @@ describe('inline owned tunnel work', () => {
 
     clock = 1_000;
     const due = run(); release(); await due;
+    await Promise.resolve();
     expect(pages).toEqual([1, 2]);
   });
 
-  it('logs failures instead of throwing, and still reconciles after a failed pass', async () => {
+  // Greptile P1 (#3561 at f84139bf0f): a long orphan scan must not hold back another computer's tunnel.
+  it('never makes tunnel work wait for a slow cleanup', async () => {
+    let work = 0;
+    let scans = 0;
+    const run = createInlineOwnedTunnelWork({
+      workPass: async () => { work += 1; },
+      reconcilePass: () => { scans += 1; return new Promise<number>(() => undefined); },
+      log: () => undefined,
+      reconcileIntervalMs: 0,
+    });
+    await run();
+    await run();
+    await run();
+    expect(work).toBe(3);
+    expect(scans).toBe(1);
+  });
+
+  it('logs failures instead of throwing', async () => {
     const logged: string[] = [];
     let reconciled = 0;
     const run = createInlineOwnedTunnelWork({
@@ -41,6 +59,7 @@ describe('inline owned tunnel work', () => {
       log: (message) => { logged.push(message); },
     });
     await expect(run()).resolves.toBeUndefined();
+    await new Promise((resolve) => setImmediate(resolve));
     expect(reconciled).toBe(1);
     expect(logged).toHaveLength(2);
   });
