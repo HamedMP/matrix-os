@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely } from "kysely";
+import type { SlackWorkspaceSubscriptionRequest } from "@matrix-os/contracts/slack-bridge";
 import type { SlackDatabase } from "./database.js";
 import type { SlackChannelBinding, SlackEmployeeLink, SlackInstallation, SlackReplyDestination } from "./types.js";
 import { SlackUserIdSchema } from "./types.js";
@@ -10,11 +11,35 @@ export class SlackRepositoryError extends Error {
 const RECEIPT_RETENTION_MS = 7 * 24 * 60 * 60_000;
 const STATE_LIFETIME_MS = 10 * 60_000;
 const MAX_INSTALLATIONS_PER_OAUTH_SNAPSHOT = 512;
+const MAX_WORKSPACE_SUBSCRIBERS = 8;
 export type SlackReceiptKey = { appId: string; teamId: string; eventId: string };
 export type SlackReceiptClaim = { outcome: "claimed"; leaseToken: string } | { outcome: "completed" } | { outcome: "busy" } | { outcome: "conflict" };
 function installation(row: SlackDatabase["slack_installations"]): SlackInstallation {
   return { appId: row.app_id, teamId: row.team_id, organizationId: row.organization_id, installedBy: row.installed_by,
     botUserId: row.bot_user_id, encryptedBotToken: row.encrypted_bot_token, generation: row.generation, state: row.state };
+}
+
+function workspaceSubscriptions(db: Kysely<SlackDatabase>, appId: string, teamId: string) {
+  return db.selectFrom("slack_workspace_subscriptions as subscription")
+    .innerJoin("slack_installations as install", join => join
+      .onRef("install.app_id", "=", "subscription.app_id").onRef("install.team_id", "=", "subscription.team_id")
+      .onRef("install.generation", "=", "subscription.installation_generation")
+      .onRef("install.organization_id", "=", "subscription.organization_id"))
+    .innerJoin("slack_employee_links as link", join => join
+      .onRef("link.app_id", "=", "subscription.app_id").onRef("link.team_id", "=", "subscription.team_id")
+      .onRef("link.organization_id", "=", "subscription.organization_id").onRef("link.actor_id", "=", "subscription.owner_id")
+      .onRef("link.slack_user_id", "=", "subscription.slack_user_id").onRef("link.created_at", "=", "subscription.link_created_at"))
+    .selectAll("subscription").where("subscription.app_id", "=", appId)
+    .where("subscription.team_id", "=", teamId).where("install.state", "=", "active");
+}
+
+function workspaceSubscription(row: SlackDatabase["slack_workspace_subscriptions"]): SlackWorkspaceSubscriptionRequest {
+  return {
+    sourceId: row.source_id,
+    source: { appId: row.app_id, teamId: row.team_id, ownerId: row.owner_id, runtimeId: row.runtime_id,
+      organizationId: row.organization_id, installationGeneration: row.installation_generation,
+      slackUserId: row.slack_user_id, linkCreatedAt: new Date(row.link_created_at).toISOString() },
+  };
 }
 
 export type SlackLinkTransaction = <T>(actorId: string, work: (trx: Kysely<SlackDatabase>) => Promise<T>) => Promise<T>;
@@ -170,6 +195,71 @@ export class SlackRepository {
   async getLink(appId: string, teamId: string, slackUserId: string): Promise<SlackEmployeeLink | null> {
     const row = await this.db.selectFrom("slack_employee_links").selectAll().where("app_id", "=", appId).where("team_id", "=", teamId).where("slack_user_id", "=", slackUserId).executeTakeFirst();
     return row ? { appId, teamId, slackUserId, actorId: row.actor_id, organizationId: row.organization_id } : null;
+  }
+
+  async getLinkedOwnerWorkspace(input: { appId: string; ownerId: string; teamId?: string }) {
+    let query = this.db.selectFrom("slack_installations as install")
+      .innerJoin("slack_employee_links as link", join => join
+        .onRef("install.app_id", "=", "link.app_id")
+        .onRef("install.team_id", "=", "link.team_id")
+        .onRef("install.organization_id", "=", "link.organization_id"))
+      .selectAll("install").select(["link.slack_user_id", "link.created_at as link_created_at"])
+      .where("install.app_id", "=", input.appId).where("install.state", "=", "active")
+      .where("link.actor_id", "=", input.ownerId);
+    if (input.teamId) query = query.where("install.team_id", "=", input.teamId);
+    const rows = await query.limit(2).execute();
+    if (rows.length !== 1) return null;
+    const row = rows[0]!;
+    return { installation: installation(row), slackUserId: row.slack_user_id, linkCreatedAt: new Date(row.link_created_at).toISOString() };
+  }
+
+  async registerWorkspaceSubscription({ source, sourceId }: SlackWorkspaceSubscriptionRequest,
+    canReplaceRuntime?: (runtimeId: string) => Promise<boolean>): Promise<boolean> {
+    return this.db.transaction().execute(async trx => {
+      // Serialize capacity and generation changes on the installation row, then fence the link epoch.
+      const installation = await trx.selectFrom("slack_installations").select("app_id")
+        .where("app_id", "=", source.appId).where("team_id", "=", source.teamId)
+        .where("organization_id", "=", source.organizationId).where("generation", "=", source.installationGeneration)
+        .where("state", "=", "active").forUpdate().executeTakeFirst();
+      if (!installation) return false;
+      const link = await trx.selectFrom("slack_employee_links").select("actor_id")
+        .where("app_id", "=", source.appId).where("team_id", "=", source.teamId)
+        .where("actor_id", "=", source.ownerId).where("organization_id", "=", source.organizationId)
+        .where("slack_user_id", "=", source.slackUserId).where("created_at", "=", new Date(source.linkCreatedAt))
+        .forShare().executeTakeFirst();
+      if (!link) return false;
+      const existing = await workspaceSubscriptions(trx, source.appId, source.teamId).limit(MAX_WORKSPACE_SUBSCRIBERS + 1).execute();
+      const current = existing.find(row => row.owner_id === source.ownerId);
+      if (current?.runtime_id === source.runtimeId) return current.source_id === sourceId;
+      if (current && !await canReplaceRuntime?.(current.runtime_id)) return false;
+      if (!current && existing.length >= MAX_WORKSPACE_SUBSCRIBERS) throw new SlackRepositoryError("capacity");
+      const pin = { runtime_id: source.runtimeId, organization_id: source.organizationId,
+        installation_generation: source.installationGeneration, slack_user_id: source.slackUserId,
+        link_created_at: new Date(source.linkCreatedAt), source_id: sourceId };
+      await trx.insertInto("slack_workspace_subscriptions")
+        .values({ app_id: source.appId, team_id: source.teamId, owner_id: source.ownerId, ...pin })
+        .onConflict(oc => oc.columns(["app_id", "team_id", "owner_id"]).doUpdateSet(pin)).execute();
+      return true;
+    });
+  }
+
+  async hasWorkspaceSubscription({ source, sourceId }: SlackWorkspaceSubscriptionRequest): Promise<boolean> {
+    const row = await workspaceSubscriptions(this.db, source.appId, source.teamId)
+      .where("subscription.owner_id", "=", source.ownerId).where("subscription.runtime_id", "=", source.runtimeId)
+      .where("subscription.organization_id", "=", source.organizationId)
+      .where("subscription.installation_generation", "=", source.installationGeneration)
+      .where("subscription.slack_user_id", "=", source.slackUserId).where("subscription.link_created_at", "=", new Date(source.linkCreatedAt))
+      .where("subscription.source_id", "=", sourceId).executeTakeFirst();
+    return Boolean(row);
+  }
+
+  async listWorkspaceSubscriptions(input: Pick<SlackInstallation, "appId" | "teamId" | "generation" | "organizationId">) {
+    const rows = await workspaceSubscriptions(this.db, input.appId, input.teamId)
+      .where("subscription.installation_generation", "=", input.generation)
+      .where("subscription.organization_id", "=", input.organizationId)
+      .orderBy("subscription.owner_id").limit(MAX_WORKSPACE_SUBSCRIBERS + 1).execute();
+    if (rows.length > MAX_WORKSPACE_SUBSCRIBERS) throw new SlackRepositoryError("capacity");
+    return rows.map(workspaceSubscription);
   }
 
   async hasThreadContextLink(input: { appId: string; teamId: string; ownerSlackId: string; organizationId: string; ownerId: string; linkCreatedAt: string }): Promise<boolean> {

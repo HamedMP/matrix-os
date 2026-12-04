@@ -81,6 +81,20 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
     isMentionSummaryEnabled: ownerId => resolveRuntimeSwitch(options.featureFlags, {
       flag: PLATFORM_FEATURE_FLAGS.slackMentionSummary, whenUnconfigured: false, whenUnknown: false,
     }, { distinctId: ownerId }),
+    workspaceRuntimeCurrent: async ({ ownerId, runtimeId }) => {
+      const machine = await getRunningUserMachineByClerkId(options.db, ownerId, previewHandle);
+      if (isSlackMachineAvailable(machine, previewHandle)) return machine.clerkUserId === ownerId && machine.machineId === runtimeId;
+      const registered = await getUserMachine(options.db, runtimeId);
+      if (registered?.clerkUserId === ownerId && !registered.deletedAt && registered.runtimeSlot === (previewHandle ?? "primary")) {
+        throw new Error("Slack workspace home unavailable");
+      }
+      return false;
+    },
+    dispatchWorkspace: async (event, signal) => {
+      const home = await homeFor(event.ownerId);
+      if (home.ownerId !== event.ownerId || home.runtimeId !== event.runtimeId) return;
+      await rpc(home, "workspace-event", event, signal);
+    },
     dispatchContext: async (envelope, signal) => {
       const home = await homeFor(envelope.ownerId);
       if (home.ownerId !== envelope.ownerId || home.runtimeId !== envelope.runtimeId) throw new Error("Slack destination changed");

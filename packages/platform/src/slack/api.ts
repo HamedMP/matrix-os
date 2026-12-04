@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { SlackChannelMetadataSchema } from "@matrix-os/contracts/slack-bridge";
+import { SlackChannelMetadataSchema, SlackWorkspaceChannelSchema } from "@matrix-os/contracts/slack-bridge";
 import { escapeSlackText } from "./security.js";
 import { SlackAppIdSchema, SlackTeamIdSchema, SlackUserIdSchema, SlackTimestampSchema, SlackChannelIdSchema, type SlackApi, type SlackMessagePage } from "./types.js";
 
@@ -9,6 +9,12 @@ const PrivatePreviewChannelIdSchema = SlackChannelIdSchema.refine(channelId => !
 const MessagePageSchema = z.object({ messages: z.array(z.object({ user: SlackUserIdSchema.optional(), text: z.string().max(65_536).optional(), ts: SlackTimestampSchema, thread_ts: SlackTimestampSchema.optional(), reply_count:z.number().int().nonnegative().max(1_000_000).optional(), latest_reply:SlackTimestampSchema.optional() }).passthrough()).max(100),
   has_more: z.boolean().optional(), response_metadata: z.object({ next_cursor: z.string().max(1_024).optional() }).optional() }).passthrough();
 const MAX_RESPONSE_BYTES = 256 * 1024;
+const WORKSPACE_CHANNEL_PAGE_SIZE = 100;
+const WorkspaceChannelPageSchema = z.object({
+  channels: z.array(SlackWorkspaceChannelSchema.strip()).max(WORKSPACE_CHANNEL_PAGE_SIZE),
+  has_more: z.boolean().optional(),
+  response_metadata: z.object({ next_cursor: z.string().max(1024).nullish() }).nullish(),
+});
 
 export class SlackApiError extends Error { constructor() { super("Slack unavailable"); this.name = "SlackApiError"; } }
 
@@ -33,12 +39,15 @@ export function createSlackApi(options: {
     if (privateChannel !== undefined && channelId !== privateChannel) throw new SlackApiError();
     return channelId;
   }
-  async function call(method: string, params: Record<string, string | number | boolean>, token?: string, signal?: AbortSignal): Promise<unknown> {
+  async function call(method: string, params: Record<string, string | number | boolean>, token?: string,
+    signal?: AbortSignal, requestMethod: "POST" | "GET" = "POST"): Promise<unknown> {
     try {
-      const response = await fetchImpl(`https://slack.com/api/${method}`, {
-        method: "POST", redirect: "error", signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
+      const query = new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)]));
+      const url = `https://slack.com/api/${method}`;
+      const response = await fetchImpl(requestMethod === "GET" ? `${url}?${query}` : url, {
+        method: requestMethod, redirect: "error", signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
         headers: { "content-type": "application/x-www-form-urlencoded", ...(token ? { authorization: `Bearer ${token}` } : {}) },
-        body: new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)])),
+        ...(requestMethod === "POST" ? { body: query } : {}),
       });
       if (!response.ok) {
         const rateLimit = response.status === 429 ? new SlackApiRateLimitError(response.headers.get("retry-after")) : null;
@@ -69,9 +78,18 @@ export function createSlackApi(options: {
   async function messagePage(method: "conversations.replies" | "conversations.history", input: { token: string; channelId: string; cursor?: string; ts?: string; signal?: AbortSignal }): Promise<SlackMessagePage> {
     const parsed = MessagePageSchema.parse(await call(method, { channel: readableChannel(input.channelId), limit: 15,
       ...(input.ts ? { ts: SlackTimestampSchema.parse(input.ts) } : {}), ...(input.cursor ? { cursor: z.string().max(1_024).parse(input.cursor) } : {}) }, input.token, input.signal));
-    return { messages: parsed.messages.map(({ user, text, ts, thread_ts }) => ({ ...(user ? { user } : {}), ...(text !== undefined ? { text } : {}), ts, ...(thread_ts ? { thread_ts } : {}) })),
+    return { messages: parsed.messages.map(({ user, text, ts, thread_ts, reply_count, latest_reply }) => ({ ...(user ? { user } : {}), ...(text !== undefined ? { text } : {}), ts, ...(thread_ts ? { thread_ts } : {}), ...(reply_count !== undefined ? {reply_count} : {}), ...(latest_reply ? {latest_reply} : {}) })),
       hasMore: parsed.has_more ?? false, ...(parsed.response_metadata?.next_cursor ? { nextCursor: parsed.response_metadata.next_cursor } : {}) };
   }
+  const listWorkspaceChannels: NonNullable<SlackApi["listWorkspaceChannels"]> = async input => {
+    const page = WorkspaceChannelPageSchema.parse(await call("conversations.list", {
+      limit: WORKSPACE_CHANNEL_PAGE_SIZE, types: "public_channel,private_channel", exclude_archived: true,
+      ...(input.cursor ? { cursor: input.cursor } : {}),
+    }, input.token, input.signal, "GET"));
+    const nextCursor = page.response_metadata?.next_cursor;
+    if (page.has_more && !nextCursor) throw new SlackApiError();
+    return { channels: page.channels, ...(nextCursor ? { nextCursor } : {}) };
+  };
   return {
     async exchangeCode(input) {
       const result = z.object({ app_id: SlackAppIdSchema, team: z.object({ id: SlackTeamIdSchema }), bot_user_id: SlackUserIdSchema,
@@ -103,6 +121,7 @@ export function createSlackApi(options: {
     },
     replies: (input) => messagePage("conversations.replies", input),
     history: (input) => messagePage("conversations.history", input),
+    ...(privateChannel === undefined ? { listWorkspaceChannels } : {}),
     async conversationInfo(input) {
       const channelId = readableChannel(input.channelId);
       const result = z.object({ channel: z.object({ is_ext_shared: z.boolean().optional(), is_pending_ext_shared: z.boolean().optional(),
@@ -126,7 +145,9 @@ export function createSlackApi(options: {
           && isInternalChannel && metadata.success ? metadata.data : undefined;
         return { isExternalShared, canAccess: channelMetadata !== undefined, ...(channelMetadata ? { channelMetadata } : {}) };
       }
-      return { isExternalShared, canAccess, ...(sameChannel && metadata.success ? { channelMetadata: metadata.data } : {}) };
+      const workspaceChannel = isInternalChannel ? SlackWorkspaceChannelSchema.safeParse(identity).data : undefined;
+      return { isExternalShared, canAccess, ...(sameChannel && metadata.success ? { channelMetadata: metadata.data } : {}),
+        ...(workspaceChannel ? { workspaceChannel } : {}) };
     },
 
     async hasChannelMember(input) {
