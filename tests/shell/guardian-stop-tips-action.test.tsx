@@ -108,3 +108,43 @@ describe("Guardian stop action in the Web chat transcript", () => {
     expect(screen.getAllByRole("button", { name: "Stop these tips" })).toHaveLength(1);
   });
 });
+
+describe("Guardian tip from the canonical Chat projection", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("keeps a turnless Guardian tip with its canonical id, so the Web transcript shows Stop these tips", async () => {
+    const [{ ChatApp }, { projectCanonicalTranscript }, { createCanonicalProviderCatalogFixture }] = await Promise.all([
+      import("../../shell/src/components/ChatApp.js"),
+      import("../../shell/src/lib/canonical-chat-terminal-notices.js"),
+      import("../contracts/fixtures/canonical-chat.js"),
+    ]);
+    const date = "2026-12-04T10:00:00.000Z";
+    const detail = {
+      messages: [
+        { id: "msg_owner_1", chatId: "chat_guardian_x", seq: 1, role: "user", state: "committed", turnId: "cturn_1",
+          parts: [{ type: "text", text: "Hello" }], createdAt: date },
+        { id: TIP_ID, chatId: "chat_guardian_x", seq: 2, role: "assistant", state: "committed", purpose: "assistant",
+          parts: [{ type: "text", text: "Your apps are still building." }], createdAt: date },
+      ],
+      turns: [{ id: "cturn_1", inputMessageId: "msg_owner_1" }],
+      runs: [],
+      activities: [],
+    } as unknown as import("@matrix-os/contracts").CanonicalChatDetailResponse;
+    const messages = projectCanonicalTranscript(detail);
+    expect(messages.find((message) => message.id === TIP_ID)).toMatchObject({ role: "assistant", content: "Your apps are still building." });
+
+    const catalog = createCanonicalProviderCatalogFixture();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(catalog)));
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem() {}, removeItem() {}, clear() {} });
+    render(<ChatApp messages={messages} busy={false} connected conversations={[]} sessionId="chat_guardian_x"
+      onNewChat={vi.fn()} onSwitchConversation={vi.fn()} onSubmit={vi.fn(async () => true)}
+      providerSelection={catalog.instances[0]!.defaultSelection} />);
+    expect(await screen.findByText("Your apps are still building.")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Stop these tips" })).toHaveLength(1);
+  });
+});
