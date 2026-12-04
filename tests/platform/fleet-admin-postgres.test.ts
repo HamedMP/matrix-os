@@ -129,3 +129,45 @@ describe.skipIf(!freeTierPostgresUrl)('fleet comp expiry racing a comp extension
     expect(open).toEqual([]);
   });
 });
+
+describe.skipIf(!freeTierPostgresUrl)('fleet comp expiry racing a resize across real connections', () => {
+  let scoped: ScopedPlatformDbs;
+  beforeAll(async () => { scoped = await createScopedPlatformDbs('fleet_comp_resize', 2); });
+  afterAll(async () => { await scoped?.close(); });
+
+  it('never revokes an expired comp without its suspension when a resize claims the machine mid-decision (Nima)', async () => {
+    const { suspendExpiredComps } = await import('../../packages/platform/src/fleet-admin/comp-expiry.js');
+    const { claimRunningUserMachineResize } = await import('../../packages/platform/src/database/user-machine-lifecycle.js');
+    const [expiryDb, resizeDb] = scoped.pools as [PlatformDB, PlatformDB];
+    const owner = 'user_lapsed2';
+    const t0 = new Date();
+    await expiryDb.executor.insertInto('billing_entitlements').values({
+      clerk_user_id: owner, source: 'stripe', plan_slug: 'builder', status: 'canceled', max_runtime_slots: 1, included_runtime_slots: 1,
+      addon_runtime_slots: 0, default_server_type: 'cpx22', allowed_server_types: '[]', effective_from: t0.toISOString(), updated_at: t0.toISOString(),
+    } as never).execute();
+    await expiryDb.executor.insertInto('user_machines').values({
+      machine_id: 'mach-resize', clerk_user_id: owner, handle: 'resizer', provisioned_at: t0.toISOString(), status: 'running', substrate: 'vps',
+      hetzner_server_id: 4242,
+    } as never).execute();
+    await expiryDb.executor.insertInto('billing_entitlement_overrides').values({
+      id: 'fleet-comp-resize1', clerk_user_id: owner, plan_slug: 'builder', status: 'active', max_runtime_slots: 1, included_runtime_slots: 1,
+      addon_runtime_slots: 0, default_server_type: 'cpx22', allowed_server_types: '[]', reason: 'comp', created_by: 'user_staff1',
+      expires_at: new Date(t0.getTime() - 1000).toISOString(), revoked_at: null, created_at: t0.toISOString(),
+    } as never).execute();
+    let resize: Promise<unknown> | undefined;
+    const result = await suspendExpiredComps(expiryDb, new Date(), {
+      afterAccessCheck: async () => {
+        resize = claimRunningUserMachineResize(resizeDb, 'mach-resize', 4242, new Date().toISOString(), 'cpx32');
+        // Give the resize every chance to commit before expiry lists the machines.
+        await Promise.race([resize, new Promise((resolve) => setTimeout(resolve, 1_000))]);
+      },
+    });
+    await resize;
+    const comp = await expiryDb.executor.selectFrom('billing_entitlement_overrides').select('revoked_at').where('id', '=', 'fleet-comp-resize1').executeTakeFirstOrThrow();
+    const queued = await expiryDb.executor.selectFrom('billing_runtime_actions').select('id')
+      .where('machine_id', '=', 'mach-resize').where('action', '=', 'suspend').execute();
+    // Revoked only together with a queued suspension; otherwise still pending for the next pass.
+    expect(comp.revoked_at === null || queued.length === 1).toBe(true);
+    expect(result.suspended + (comp.revoked_at === null ? 1 : 0)).toBeGreaterThanOrEqual(1);
+  });
+});
