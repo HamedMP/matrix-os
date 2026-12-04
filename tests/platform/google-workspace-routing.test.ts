@@ -1,14 +1,14 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
-import { loadDiscordConnectConfig, loadDropboxConnectConfig, loadGitHubConnectConfig, loadJiraConnectConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
+import { loadBoxConnectConfig, loadDiscordConnectConfig, loadDropboxConnectConfig, loadGitHubConnectConfig, loadJiraConnectConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
 import { createApp } from '../../packages/platform/src/main.js';
 import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { cleanupProxyRoutingTest, JWT_SECRET, setupProxyRoutingTest, stubOrchestrator } from './proxy-routing-test-utils.js';
 
 const headers = { host: 'app.matrix-os.com' };
 
-describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox'])('Matrix %s launcher routing', family => {
+describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox', 'box'])('Matrix %s launcher routing', family => {
   const launch = `/api/integrations/${family}/oauth/authorize`;
   const callback = `/api/integrations/${family}/oauth/callback`;
   const target = `${launch}?state=${'a'.repeat(43)}`;
@@ -123,4 +123,17 @@ it('requires dedicated Dropbox credentials and the exact callback', () => {
   expect(() => loadDropboxConnectConfig({ ...dropbox, DROPBOX_CONNECT_OAUTH_CLIENT_SECRET: undefined })).toThrow();
   expect(() => loadDropboxConnectConfig({ ...dropbox, DROPBOX_CONNECT_OAUTH_CALLBACK_URL: dropbox.DROPBOX_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
   expect(() => loadDropboxConnectConfig({ ...dropbox, JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY: dropbox.DROPBOX_CONNECT_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
+});
+
+it('uses a dedicated Box REST OAuth client and exact callback', () => {
+  const box = { BOX_CONNECT_OAUTH_CLIENT_ID: 'matrix-box-id', BOX_CONNECT_OAUTH_CLIENT_SECRET: 'box-secret',
+    BOX_CONNECT_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 5).toString('base64url'),
+    BOX_CONNECT_OAUTH_CALLBACK_URL: 'https://app.matrix-os.com/api/integrations/box/oauth/callback' };
+  expect(loadBoxConnectConfig({})).toBeUndefined();
+  expect(loadBoxConnectConfig(box)).toMatchObject({ clientId: box.BOX_CONNECT_OAUTH_CLIENT_ID });
+  expect(() => loadBoxConnectConfig({ ...box, BOX_CONNECT_OAUTH_CLIENT_SECRET: undefined })).toThrow();
+  expect(() => loadBoxConnectConfig({ ...box, BOX_CONNECT_OAUTH_CALLBACK_URL: box.BOX_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
+  expect(() => loadBoxConnectConfig({ ...box, MCP_OAUTH_BOX_CLIENT_ID: box.BOX_CONNECT_OAUTH_CLIENT_ID })).toThrow();
+  expect(() => loadBoxConnectConfig({ ...box, MCP_OAUTH_BOX_CLIENT_SECRET: box.BOX_CONNECT_OAUTH_CLIENT_SECRET })).toThrow();
+  expect(() => loadBoxConnectConfig({ ...box, DROPBOX_CONNECT_CREDENTIAL_ENCRYPTION_KEY: box.BOX_CONNECT_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
 });
