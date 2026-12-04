@@ -108,9 +108,9 @@ export function registerProjectTaskRoutes(options: {
   }
   const work = service && sessions ? new ProjectTaskWork({ tasks: service, sessions, ports }) : null;
   if (work && options.chatRepository) {
-    options.chatRepository.setFirstTurnPreparer(async (owner, chatId) => {
-      if (owner.type === "personal") await work.prepareFirstTurn({ type: "user", id: owner.ownerId }, chatId, admitProjectTaskWrite);
-    });
+    options.chatRepository.setFirstTurnPreparer(async (owner, chatId, { worktree }) => owner.type === "personal"
+      ? work.prepareFirstTurn({ type: "user", id: owner.ownerId }, chatId, admitProjectTaskWrite, { worktree })
+      : null);
   }
   options.app.route("/", createProjectTaskRoutes({
     service,

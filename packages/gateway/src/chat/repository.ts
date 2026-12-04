@@ -440,6 +440,9 @@ export interface ChatRepositoryOptions extends ChatCreationOptions {
   contentProjectionMode?: ChatContentProjectionMode;
 }
 
+/** Prepares a project chat's first turn; returns text for the agent to read before the message, or null. */
+export type FirstTurnPreparer = (owner: ChatOwner, chatId: string, options: { worktree: boolean }) => Promise<string | null>;
+
 export class ChatRepository {
   readonly kysely: Kysely<ChatDatabase>;
   private readonly transactionScoped: boolean;
@@ -450,15 +453,18 @@ export class ChatRepository {
   private readonly steering: ChatSteeringRepository;
   private readonly outboxDelivery: ChatOutboxDelivery;
   private projectChatHook: ProjectChatHook | null = null;
-  private firstTurnPreparer: ((owner: ChatOwner, chatId: string) => Promise<void>) | null = null;
+  private firstTurnPreparer: FirstTurnPreparer | null = null;
 
-  /** Installed by the project board: gives a task chat its worktree before its first turn picks a root. */
-  setFirstTurnPreparer(prepare: ((owner: ChatOwner, chatId: string) => Promise<void>) | null): void {
+  /**
+   * Installed by the project board: gives a task chat its worktree before its first turn picks a root
+   * (only when `worktree` is true), and returns the task's brief for that turn, or null.
+   */
+  setFirstTurnPreparer(prepare: FirstTurnPreparer | null): void {
     this.firstTurnPreparer = prepare;
   }
 
-  async prepareFirstTurn(owner: ChatOwner, chatId: string): Promise<void> {
-    await this.firstTurnPreparer?.(owner, chatId);
+  async prepareFirstTurn(owner: ChatOwner, chatId: string, options: { worktree: boolean }): Promise<string | null> {
+    return await this.firstTurnPreparer?.(owner, chatId, options) ?? null;
   }
 
   /** Installed by the project board at startup; runs inside every project chat write (spec 2699). */

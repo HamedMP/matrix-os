@@ -52,6 +52,9 @@ export interface TurnAdmissionOptions {
     promptOverride?: string, admissionKey?: string): Promise<void>;
 }
 
+/** The most parts one stored chat message may hold. */
+const MESSAGE_PARTS_MAX = 64;
+
 export const PROJECT_SETUP_DRAFTING = Symbol("project-setup-drafting");
 
 export interface CanonicalTurnProvenance {
@@ -178,10 +181,13 @@ async function admitTimedTurn(
         400,
       );
     }
-    // A board task's chat gets its worktree here, before its first turn picks a root.
-    if (!input.executionRoot && !setup && record.projectId && record.chat.messageCount === 0 && validated.instance.supports.worktrees !== "none") {
+    // A board task's chat gets its worktree here, before its first turn picks a root, and the agent gets the task's brief.
+    let brief: string | null = null;
+    if (!setup && record.projectId && record.chat.messageCount === 0 && deps.repository.prepareFirstTurn) {
       try {
-        await deps.repository.prepareFirstTurn?.(owner, chatId);
+        brief = await deps.repository.prepareFirstTurn(owner, chatId, {
+          worktree: !input.executionRoot && validated.instance.supports.worktrees !== "none",
+        });
       } catch (error: unknown) {
         // Nothing is admitted, so the chat is still empty and sending again prepares it again.
         console.warn("[chat/orchestrator] First turn preparation failed:", error instanceof Error ? error.name : "UnknownError");
@@ -267,7 +273,8 @@ async function admitTimedTurn(
       actorId: principal.userId,
       purpose: "ai_request",
       turnId,
-      parts: input.parts,
+      // The brief is its own part, ahead of what the person typed; a full message keeps only their parts.
+      parts: brief && input.parts.length < MESSAGE_PARTS_MAX ? [{ type: "text", text: brief }, ...input.parts] : input.parts,
       createdAt: timestamp,
     });
     const turn = CanonicalChatTurnSchema.parse({
