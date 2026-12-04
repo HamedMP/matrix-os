@@ -270,6 +270,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     isEligible: opts.nativeGmailEligible ?? (async () => false),
     config: opts.pipedreamGmailAttempts, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, admit: opts.verifiedConnectedWebhook, emit, isLegacyGmailRetired }));
   if (googleWorkspace) app.route("/", createGoogleWorkspaceOAuthRoutes({ runtime: googleWorkspace, resolveUserId, broadcast }));
+  if (googleWorkspace?.zoomDeauthorizationRoutes) app.route("/", googleWorkspace.zoomDeauthorizationRoutes);
   app.route("/", createIntegrationReadCallRoutes({ db, pipedream, nativeGmailTransport, googleWorkspace, resolveUserId, isLegacyGmailRetired, presetBroker: mcpPresetBroker, googleCollection: opts.googleCollection }));
   app.route("/", createJevLabelCallRoutes({ db, pipedream, nativeGmailTransport, resolveUserId, isLegacyGmailRetired, authorizeInternal: opts.authorizeJevLabelCall }));
 

@@ -48,6 +48,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   xeroConnectPipedreamRetired: 'xero-connect-pipedream-retired',
   quickbooksConnectOAuth: 'quickbooks-connect-matrix-oauth',
   quickbooksConnectPipedreamRetired: 'quickbooks-connect-pipedream-retired',
+  zoomConnectOAuth: 'zoom-connect-matrix-oauth',
+  zoomConnectPipedreamRetired: 'zoom-connect-pipedream-retired',
   airtableOAuth: 'airtable-matrix-oauth',
   airtablePipedreamRetired: 'airtable-pipedream-retired',
   asanaConnectOAuth: 'asana-connect-matrix-oauth',

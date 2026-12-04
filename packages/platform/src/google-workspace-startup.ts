@@ -1,12 +1,12 @@
 import { z } from 'zod/v4';
-import { CLICKUP_CONNECT_CALLBACK_PATH, TODOIST_CONNECT_CALLBACK_PATH, HUBSPOT_CONNECT_CALLBACK_PATH, STRIPE_CONNECT_CALLBACK_PATH, XERO_CONNECT_CALLBACK_PATH, QUICKBOOKS_CONNECT_CALLBACK_PATH, AIRTABLE_CALLBACK_PATH, ASANA_CONNECT_CALLBACK_PATH, BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, GITHUB_CONNECT_CALLBACK_PATH, INTERCOM_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, LINEAR_CALLBACK_PATH, NOTION_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH, ZENDESK_CONNECT_CALLBACK_PATH, type NativeMobileTarget, type WorkspaceOAuthService } from '@matrix-os/contracts';
+import { CLICKUP_CONNECT_CALLBACK_PATH, TODOIST_CONNECT_CALLBACK_PATH, HUBSPOT_CONNECT_CALLBACK_PATH, STRIPE_CONNECT_CALLBACK_PATH, XERO_CONNECT_CALLBACK_PATH, QUICKBOOKS_CONNECT_CALLBACK_PATH, ZOOM_CONNECT_CALLBACK_PATH, AIRTABLE_CALLBACK_PATH, ASANA_CONNECT_CALLBACK_PATH, BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, GITHUB_CONNECT_CALLBACK_PATH, INTERCOM_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, LINEAR_CALLBACK_PATH, NOTION_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH, ZENDESK_CONNECT_CALLBACK_PATH, type NativeMobileTarget, type WorkspaceOAuthService } from '@matrix-os/contracts';
 import type { PlatformDB } from './db.js';
 import { withAccountDeletionOwnerLock } from './account-deletion/admission.js';
 import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type PlatformFeatureFlag, type ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { appOrigin } from './origins.js';
 
 export const isWorkspaceProviderAccount = (accountId: string) => accountId.startsWith('matrix_google_workspace_') || accountId.startsWith('matrix_linear_') || accountId.startsWith('matrix_slack_')
-  || accountId.startsWith('matrix_discord_') || accountId.startsWith('matrix_github_') || accountId.startsWith('matrix_notion_') || accountId.startsWith('matrix_jira_') || accountId.startsWith('matrix_dropbox_') || accountId.startsWith('matrix_box_') || accountId.startsWith('matrix_zendesk_') || accountId.startsWith('matrix_asana_') || accountId.startsWith('matrix_intercom_') || accountId.startsWith('matrix_airtable_') || accountId.startsWith('matrix_clickup_') || accountId.startsWith('matrix_todoist_') || accountId.startsWith('matrix_hubspot_') || accountId.startsWith('matrix_stripe_') || accountId.startsWith('matrix_xero_') || accountId.startsWith('matrix_quickbooks_');
+  || accountId.startsWith('matrix_discord_') || accountId.startsWith('matrix_github_') || accountId.startsWith('matrix_notion_') || accountId.startsWith('matrix_jira_') || accountId.startsWith('matrix_dropbox_') || accountId.startsWith('matrix_box_') || accountId.startsWith('matrix_zendesk_') || accountId.startsWith('matrix_asana_') || accountId.startsWith('matrix_intercom_') || accountId.startsWith('matrix_airtable_') || accountId.startsWith('matrix_clickup_') || accountId.startsWith('matrix_todoist_') || accountId.startsWith('matrix_hubspot_') || accountId.startsWith('matrix_stripe_') || accountId.startsWith('matrix_xero_') || accountId.startsWith('matrix_quickbooks_') || accountId.startsWith('matrix_zoom_');
 
 const clientId = z.string().max(512).regex(/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/).optional();
 const clientSecret = z.string().min(1).max(4096).regex(/^[^\s\x00-\x1f\x7f]+$/).optional();
@@ -390,6 +390,25 @@ export function loadQuickBooksConnectConfig(env: NodeJS.ProcessEnv) {
   return value.data;
 }
 
+const zoomConfig = opaqueClientConfig.extend({ webhookSecret: z.string().min(1).max(512).regex(/^[A-Za-z0-9._-]+$/) });
+export function loadZoomConnectConfig(env: NodeJS.ProcessEnv) {
+  const { ZOOM_CONNECT_OAUTH_CLIENT_ID, ZOOM_CONNECT_OAUTH_CLIENT_SECRET,
+    ZOOM_CONNECT_OAUTH_CALLBACK_URL, ZOOM_CONNECT_CREDENTIAL_ENCRYPTION_KEY, ZOOM_CONNECT_WEBHOOK_SECRET } = env;
+  if (![ZOOM_CONNECT_OAUTH_CLIENT_ID, ZOOM_CONNECT_OAUTH_CLIENT_SECRET].some(Boolean)) return undefined;
+  const value = zoomConfig.safeParse({ clientId: ZOOM_CONNECT_OAUTH_CLIENT_ID, clientSecret: ZOOM_CONNECT_OAUTH_CLIENT_SECRET,
+    redirectUri: ZOOM_CONNECT_OAUTH_CALLBACK_URL, encryptionKey: ZOOM_CONNECT_CREDENTIAL_ENCRYPTION_KEY, webhookSecret: ZOOM_CONNECT_WEBHOOK_SECRET });
+  if (!value.success || value.data.redirectUri !== `${appOrigin(env)}${ZOOM_CONNECT_CALLBACK_PATH}`
+    || value.data.clientSecret === value.data.webhookSecret
+    || [env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY, env.GMAIL_CREDENTIAL_ENCRYPTION_KEY, env.LINEAR_CREDENTIAL_ENCRYPTION_KEY,
+      env.SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.DISCORD_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY,
+      env.DROPBOX_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.ZENDESK_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.MCP_CREDENTIAL_ENCRYPTION_KEY,
+      env.PIPEDREAM_CLIENT_SECRET, env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET, value.data.clientSecret, value.data.webhookSecret]
+      .some(secret => secret && secret === value.data.encryptionKey)) {
+    throw new Error('Zoom integration configuration unavailable');
+  }
+  return value.data;
+}
+
 type WorkspaceProviderConfigs = {
   googleDrive?: ReturnType<typeof loadGoogleWorkspaceConfig>;
   linear?: ReturnType<typeof loadLinearConfig>;
@@ -404,6 +423,7 @@ type WorkspaceProviderConfigs = {
   asana?: ReturnType<typeof loadAsanaConnectConfig>;
   intercom?: ReturnType<typeof loadIntercomConnectConfig>;
   airtable?: ReturnType<typeof loadAirtableConfig>;
+  zoom?: ReturnType<typeof loadZoomConnectConfig>;
   quickbooks?: ReturnType<typeof loadQuickBooksConnectConfig>;
   xero?: ReturnType<typeof loadXeroConnectConfig>;
   stripe?: ReturnType<typeof loadStripeConnectConfig>;
@@ -427,6 +447,7 @@ export function loadPlatformWorkspaceConfig(env: NodeJS.ProcessEnv): WorkspacePr
     asana: loadAsanaConnectConfig(env),
     intercom: loadIntercomConnectConfig(env),
     airtable: loadAirtableConfig(env),
+    zoom: loadZoomConnectConfig(env),
     quickbooks: loadQuickBooksConnectConfig(env),
     xero: loadXeroConnectConfig(env),
     stripe: loadStripeConnectConfig(env),
@@ -526,6 +547,10 @@ export async function createPlatformGoogleWorkspace(options: {
     quickbooks: config.quickbooks ? {
       consent: PLATFORM_FEATURE_FLAGS.quickbooksConnectOAuth,
       retirePipedream: PLATFORM_FEATURE_FLAGS.quickbooksConnectPipedreamRetired,
+    } : undefined,
+    zoom: config.zoom ? {
+      consent: PLATFORM_FEATURE_FLAGS.zoomConnectOAuth,
+      retirePipedream: PLATFORM_FEATURE_FLAGS.zoomConnectPipedreamRetired,
     } : undefined,
     airtable: config.airtable ? {
       consent: PLATFORM_FEATURE_FLAGS.airtableOAuth,

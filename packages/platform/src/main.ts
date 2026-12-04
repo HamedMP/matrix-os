@@ -1,4 +1,4 @@
-import { isGmailOAuthCallback, isGmailPipedreamCallback, isMatrixOAuthCallback } from './integration-public-path.js';
+import { isGmailOAuthCallback, isGmailPipedreamCallback, isMatrixOAuthCallback, isZoomDeauthorization } from './integration-public-path.js';
 import { loadPilotCohortPolicy } from '@matrix-os/contracts';
 import { createPilotCohortAccessGuard, restrictClerkAuthToPilot } from './pilot-cohort-access.js';
 import { registerFundedHostConfigRoutes } from "./funded-host-config-registration.js";
@@ -754,6 +754,7 @@ export function createApp(deps: {
   app.use('/api/integrations/*',(c,next)=>c.req.path==='/api/integrations/webhook/connected'
     || isGmailOAuthCallback(c.req.method,c.req.path) || isGmailPipedreamCallback(c.req.method,c.req.path)
     || isMatrixOAuthCallback(c.req.method,c.req.path)
+    || isZoomDeauthorization(c.req.method,c.req.path)
     || (c.req.method==='GET' && c.req.path==='/api/integrations/available') ? next() : integrationDeletionGuard(c,next));
   app.route('/api/integrations', deps.integrationRoutes ?? createUnavailableIntegrationRoutes());
   if (deps.gmailLaunchRoutes) app.route('/auth', deps.gmailLaunchRoutes);

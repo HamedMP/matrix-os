@@ -103,6 +103,11 @@ it("boots the configured provider consent routes without Pipedream and closes ea
         QUICKBOOKS_CONNECT_ENVIRONMENT: "sandbox",
         QUICKBOOKS_CONNECT_OAUTH_CALLBACK_URL: "https://app.matrix-os.com/api/integrations/quickbooks/oauth/callback",
         QUICKBOOKS_CONNECT_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 6).toString("base64url"),
+        ZOOM_CONNECT_OAUTH_CLIENT_ID: "zoom-fixture",
+        ZOOM_CONNECT_OAUTH_CLIENT_SECRET: "zoom-fixture-secret",
+        ZOOM_CONNECT_WEBHOOK_SECRET: "zoom-fixture-webhook",
+        ZOOM_CONNECT_OAUTH_CALLBACK_URL: "https://app.matrix-os.com/api/integrations/zoom/oauth/callback",
+        ZOOM_CONNECT_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 5).toString("base64url"),
       },
       platformDatabaseUrl: "postgres://fixture/platform",
       backgroundWorkersEnabled: false,
@@ -116,7 +121,7 @@ it("boots the configured provider consent routes without Pipedream and closes ea
     const app = new Hono<{ Variables: { platformUserId: string } }>();
     app.use("*", async (c, next) => { c.set("platformUserId", owner.clerk_id); await next(); });
     app.route("/", connectors.integrationRoutes!);
-    for (const [service, family] of [["google_calendar", "google-workspace"], ["jira", "jira"], ["dropbox", "dropbox"], ["box", "box"], ["zendesk", "zendesk"], ["asana", "asana"], ["intercom", "intercom"], ["airtable", "airtable"], ["clickup", "clickup"], ["todoist", "todoist"], ["hubspot", "hubspot"], ["stripe", "stripe"], ["xero_accounting_api", "xero"], ["quickbooks", "quickbooks"]]) {
+    for (const [service, family] of [["google_calendar", "google-workspace"], ["jira", "jira"], ["dropbox", "dropbox"], ["box", "box"], ["zendesk", "zendesk"], ["asana", "asana"], ["intercom", "intercom"], ["airtable", "airtable"], ["clickup", "clickup"], ["todoist", "todoist"], ["hubspot", "hubspot"], ["stripe", "stripe"], ["xero_accounting_api", "xero"], ["quickbooks", "quickbooks"], ["zoom", "zoom"]]) {
       const response = await app.request("/connect", {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ service }),
       });
