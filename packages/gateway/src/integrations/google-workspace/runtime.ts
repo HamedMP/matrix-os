@@ -5,6 +5,7 @@ import type { ConnectedServicesTable } from "../../platform-db.js";
 import { decryptCustomMcpCredential, encryptCustomMcpCredential } from "../custom-mcp/crypto.js";
 import { GOOGLE_WORKSPACE_AUTHORIZE, GoogleWorkspaceOAuthError, WorkspaceCredentialsSchema, type WorkspaceCredentials } from "./oauth.js";
 import type { GoogleWorkspaceStore } from "./store.js";
+import type { RevocationRotationCheckpoint } from "./revocation-rotation.js";
 import { isZendeskReadAction } from "../zendesk-connect-apps/transport.js";
 import { ZendeskTenant } from "../zendesk-connect-apps/tenant.js";
 import { WORKSPACE_OAUTH_SERVICES, workspaceAccountId, isWorkspaceOAuthService, workspaceOAuthFamily,
@@ -27,7 +28,7 @@ export interface GoogleWorkspaceProvider {
     refresh(credential: WorkspaceCredentials, signal?: AbortSignal): Promise<WorkspaceCredentials>;
     validateRefreshed?(credential: WorkspaceCredentials, signal?: AbortSignal): Promise<void>;
     revoke?(credential: WorkspaceCredentials, signal?: AbortSignal,
-      persistRotation?: (credential: WorkspaceCredentials) => Promise<void>): Promise<void>;
+      rotation?: RevocationRotationCheckpoint): Promise<void>;
     prepareRevocation?(credential: WorkspaceCredentials, signal?: AbortSignal): Promise<WorkspaceCredentials | null>;
     discardRotated?(credential: WorkspaceCredentials): Promise<void>;
   };
@@ -256,10 +257,12 @@ export function createGoogleWorkspaceRuntime(options: {
     async revoke(owner: string, service: WorkspaceOAuthService, id: string) {
       const signal = AbortSignal.timeout(10_000);
       const provider = providers[service];
-      const row = await store.getGrant(owner, service, id);
-      if (!provider || !row) return false;
-      const revision = await store.beginRevoke(owner, service, id, row.revision);
+      const beforeClaim = await store.getGrant(owner, service, id);
+      if (!provider || !beforeClaim) return false;
+      const revision = await store.beginRevoke(owner, service, id, beforeClaim.revision);
       if (!revision) return false;
+      const row = await store.getGrant(owner, service, id);
+      if (!row || row.revision !== revision) return false;
       const family = workspaceOAuthFamily(service);
       const key = `grant:${id}`;
       const stored = WorkspaceCredentialsSchema.parse(decrypt(family, row.encrypted, owner, key));
@@ -275,11 +278,22 @@ export function createGoogleWorkspaceRuntime(options: {
           throw error;
         }
       }
-      if (credential) await provider.oauth.revoke?.(credential, signal, async rotated => {
-        if (!("subject" in rotated) || rotated.subject !== row.subject
-          || !await store.saveRotatedRevocation(owner, service, id, revision, encrypt(family, rotated, owner, key))) {
-          throw new GoogleWorkspaceOAuthError("unavailable");
-        }
+      let rotationPending = row.revocationRotationPending;
+      if (credential) await provider.oauth.revoke?.(credential, signal, {
+        get pending() { return rotationPending; },
+        async setPending(pending) {
+          if (!await store.setRevocationRotationPending(owner, service, id, revision, pending)) {
+            throw new GoogleWorkspaceOAuthError("unavailable");
+          }
+          rotationPending = pending;
+        },
+        async save(rotated) {
+          if (!("subject" in rotated) || rotated.subject !== row.subject
+            || !await store.saveRotatedRevocation(owner, service, id, revision, encrypt(family, rotated, owner, key))) {
+            throw new GoogleWorkspaceOAuthError("unavailable");
+          }
+          rotationPending = false;
+        },
       });
       return store.remove(owner, service, id, revision);
     },

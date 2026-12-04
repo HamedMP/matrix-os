@@ -350,7 +350,9 @@ it("keeps cleanup pending when a stale Zendesk token can't prove revocation", as
     expect((await f.post(`/${direct}`, "DELETE")).status).toBe(502);
     await f.db.raw("UPDATE matrix_google_workspace_credentials SET revoke_lease_until = now() WHERE connection_id = $1", [direct]);
     expect((await f.post(`/${direct}`, "DELETE")).status).toBe(502);
-    expect(await f.db.googleWorkspaceStore!.getGrant(f.userId, "zendesk", direct)).toMatchObject({ revoking: true });
+    expect(await f.db.googleWorkspaceStore!.getGrant(f.userId, "zendesk", direct)).toMatchObject({
+      revoking: true, revocationRotationPending: true,
+    });
   } finally { await f.close(); }
 });
 

@@ -9,6 +9,7 @@ interface PendingConsent { owner: string; encrypted: string }
 interface WorkspaceGrant {
   subject: string; encrypted: string; revision: string;
   status: ConnectedServicesTable["status"]; revoking: boolean; refreshing: boolean; identityPending: boolean;
+  revocationRotationPending: boolean;
 }
 interface ConsentInput {
   owner: string; service: WorkspaceOAuthService; subject: string; email: string | null; label?: string; displayName?: string;
@@ -44,6 +45,12 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
           UNIQUE(user_id, service, subject)
         )`.execute(tx);
         await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS identity_pending BOOLEAN NOT NULL DEFAULT FALSE`.execute(tx);
+        await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS revocation_rotation_pending BOOLEAN`.execute(tx);
+        await sql`UPDATE matrix_google_workspace_credentials SET revocation_rotation_pending=revoking
+          WHERE revocation_rotation_pending IS NULL`.execute(tx);
+        await sql`ALTER TABLE matrix_google_workspace_credentials
+          ALTER COLUMN revocation_rotation_pending SET DEFAULT FALSE,
+          ALTER COLUMN revocation_rotation_pending SET NOT NULL`.execute(tx);
         const existing = await sql<{ definition: string }>`SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
           WHERE conrelid = 'matrix_google_workspace_credentials'::regclass
             AND conname = 'matrix_google_workspace_credentials_service_check_v2' AND contype = 'c'
@@ -132,6 +139,7 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
     },
     async getGrant(owner: string, service: WorkspaceOAuthService, id: string) {
       const result = await sql<WorkspaceGrant>`SELECT w.subject, w.encrypted, w.revision, w.revoking, c.status, w.identity_pending AS "identityPending",
+        w.revocation_rotation_pending AS "revocationRotationPending",
         COALESCE(w.refresh_lease_until > clock_timestamp(), FALSE) AS refreshing
         FROM matrix_google_workspace_credentials w JOIN connected_services c ON c.id=w.connection_id
           AND c.service=w.service AND c.user_id=w.user_id
@@ -199,8 +207,14 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
           AND (revoke_lease_until IS NULL OR revoke_lease_until <= clock_timestamp()) RETURNING connection_id`.execute(db);
       return result.rows.length === 1 ? claimRevision : null;
     },
+    async setRevocationRotationPending(owner: string, service: WorkspaceOAuthService, id: string, revision: string, pending: boolean) {
+      const result = await sql`UPDATE matrix_google_workspace_credentials SET revocation_rotation_pending=${pending}
+        WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision}
+          AND revoking AND revoke_lease_until > clock_timestamp() RETURNING connection_id`.execute(db);
+      return result.rows.length === 1;
+    },
     async saveRotatedRevocation(owner: string, service: WorkspaceOAuthService, id: string, revision: string, encrypted: string) {
-      const result = await sql`UPDATE matrix_google_workspace_credentials SET encrypted=${encrypted}
+      const result = await sql`UPDATE matrix_google_workspace_credentials SET encrypted=${encrypted}, revocation_rotation_pending=FALSE
         WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision}
           AND revoking AND revoke_lease_until > clock_timestamp() RETURNING connection_id`.execute(db);
       return result.rows.length === 1;
