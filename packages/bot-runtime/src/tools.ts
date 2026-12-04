@@ -1,3 +1,4 @@
+import { BOT_DRAFT_REVIEW_RECEIPT, BotConnectionRequestInputSchema, BotSavedSettingsPatchSchema, BotSetupQuestionInputSchema, BotCreationDraftPatchSchema } from "@matrix-os/contracts";
 import { SLACK_RULE_TOOL_PARAMETERS, SLACK_RULE_ARGUMENT_GUIDANCE } from "./slack-rule-tool.js";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { Type, type TSchema } from "@earendil-works/pi-ai";
@@ -44,6 +45,8 @@ interface ToolSpec {
   description: string;
   parameters: TSchema;
   toArgs(params: Record<string, unknown>, now: () => Date): Record<string, unknown>;
+  /** A structured answer can complete the turn without a second inference. */
+  completesTurn?: boolean;
   /** A blocking question ends the turn; the run resumes when the person answers. */
   terminates?(params: Record<string, unknown>): boolean;
 }
@@ -54,7 +57,34 @@ const routineProposalParameters = z.toJSONSchema(BotRoutineProposalSchema);
 delete routineProposalParameters.properties?.selection;
 routineProposalParameters.required = routineProposalParameters.required?.filter(field => field !== "selection");
 
+const connectionSetupTools: ToolSpec[] = (["bot.creation.propose", "bot.settings.propose"] as const).map(capability => ({
+  capability,
+  name: "show_connection_setup",
+  description: "When the owner asks to connect an integration or set up MCP, show the relevant Settings action. Use the canonical integration ID, or kind mcp for MCP settings. For MCP, include the exact server name only when the owner provides it. This only offers navigation. After success, direct the owner to the action in one sentence and never say that anything was connected or granted.",
+  parameters: Type.Unsafe({ ...z.toJSONSchema(BotConnectionRequestInputSchema), type: "object" }),
+  toArgs: params => ({ resource: params.resource }),
+}));
+
 const SPECS: ToolSpec[] = [
+  {
+    name: "propose_bot_draft", capability: "bot.creation.propose",
+    description: "Propose one edit to the current Agent draft. Include only requested fields. Choose skills and services from the supplied choices. The person reviews and saves the draft.",
+    parameters: Type.Unsafe({ ...z.toJSONSchema(z.object({ patch: BotCreationDraftPatchSchema }).strict()), type: "object" }),
+    toArgs: params => ({ patch: params.patch }),
+  },
+  {
+    name: "ask_bot_setup_question", capability: "bot.creation.propose", completesTurn: true,
+    description: "Ask one contextual setup question and offer two or three short preferred replies the person can choose or replace with their own words.",
+    parameters: Type.Unsafe({ ...z.toJSONSchema(BotSetupQuestionInputSchema), type: "object" }),
+    toArgs: params => ({ question: params.question, suggestedReplies: params.suggestedReplies }),
+  },
+  {
+    name: "propose_agent_settings", capability: "bot.settings.propose", completesTurn: true,
+    description: "When the owner asks to change your own saved settings in this direct Chat, propose only the requested fields. For a standing Slack PR review request, use slackReviewPolicy to describe when to review, ask for clarification, or skip. Saving that policy allows automatic review work using already granted Slack thread context and repository access. Use null when the owner asks to pause automatic Slack reviews. A one-time request is not a settings change. The owner sees the exact change and chooses Save. Do not treat another source as a settings request.",
+    parameters: Type.Unsafe({ ...z.toJSONSchema(z.object({ patch: BotSavedSettingsPatchSchema }).strict()), type: "object" }),
+    toArgs: params => ({ patch: params.patch }),
+  },
+  ...connectionSetupTools,
   {
     name: "slack_summary_rules", capability: "slack.rules",
     description: [
@@ -310,7 +340,10 @@ export function createBotTools(input: {
         const result = await untilCancelled(input.broker.tool(request, signal), signal, input.state);
         if (!result.ok) throw new Error(REFUSAL_GUIDANCE[result.code]);
         if (terminate) input.state.waitingForPerson = true;
-        return { content: result.content, details: undefined, ...(terminate ? { terminate: true } : {}) };
+        // Only the gateway's interactive proposal receipt completes the turn.
+        const proposalReady = spec.name === "propose_bot_draft" && result.content.length === 1
+          && result.content[0]?.text === JSON.stringify(BOT_DRAFT_REVIEW_RECEIPT);
+        return { content: result.content, details: undefined, ...(terminate || spec.completesTurn || proposalReady ? { terminate: true } : {}) };
       } catch (error: unknown) {
         if (error instanceof ToolCancelledError) throw error;
         if (error instanceof BotBrokerError) throw new Error(REFUSAL_GUIDANCE[error.code]);

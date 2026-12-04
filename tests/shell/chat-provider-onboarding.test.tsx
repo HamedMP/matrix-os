@@ -3,7 +3,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { sessionProviderSettingsSnapshotCache } from "@matrix-os/ui";
+import { canonicalChatProviderCatalogPath, sessionProviderSettingsSnapshotCache } from "@matrix-os/ui";
 import { ChatApp } from "../../shell/src/components/ChatApp";
 import { disconnectedSnapshot } from "../ui/chat-provider-settings-fixture";
 import { OPEN_PROVIDER_SETTINGS_EVENT, OPEN_PROVIDER_TERMINAL_EVENT } from "../../shell/src/lib/canonical-provider-setup";
@@ -87,17 +87,25 @@ describe("hosted empty Chat connections", () => {
     expect(screen.queryByRole("button", { name: "Connect Claude Code" })).not.toBeInTheDocument();
   });
   it("refreshes the canonical catalog after manual connection completion", async () => {
-    let snapshot = disconnectedSnapshot(); let catalogReads = 0;
+    let snapshot = disconnectedSnapshot();
+    const catalogReads = vi.fn();
     vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => {
-      if (String(url).includes("provider-settings")) return Response.json(snapshot);
-      catalogReads += 1; return Response.json(catalog);
+      const address = new URL(String(url), window.location.href);
+      if (address.pathname === "/api/ai/provider-settings") return Response.json(snapshot);
+      if (address.pathname === "/api/chat-providers") {
+        catalogReads(address.pathname + address.search);
+        return Response.json(catalog);
+      }
+      return new Response(null, { status: 404 });
     }));
     renderChat(); const check = await screen.findByRole("button", { name: "Check connection" });
-    await waitFor(() => expect(check).toBeEnabled()); expect(catalogReads).toBe(1);
+    await waitFor(() => expect(check).toBeEnabled());
+    expect(catalogReads).toHaveBeenCalledExactlyOnceWith(canonicalChatProviderCatalogPath());
     snapshot = { ...snapshot, harnesses: snapshot.harnesses.map((h) => ({ ...h, authState: "authenticated" as const })) };
     fireEvent.click(check);
     await waitFor(() => expect(screen.queryByText("Connect a coding agent")).not.toBeInTheDocument());
-    await waitFor(() => expect(catalogReads).toBe(2));
+    await waitFor(() => expect(catalogReads).toHaveBeenNthCalledWith(2, canonicalChatProviderCatalogPath(true)));
+    expect(catalogReads).toHaveBeenCalledTimes(2);
   });
   it("contains failed login mutations and allows an explicit retry without losing the draft", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => String(url).includes("/actions")

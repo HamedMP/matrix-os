@@ -1,3 +1,4 @@
+import { acceptsBotSlackReviewPolicy, ChatBotCreationWireVersionSchema, projectChatBotCreationFrame } from "@matrix-os/contracts";
 import { projectChatRecipeSources } from "./recipe-source-wire.js";
 import { ChatMetadataVersionSchema, projectChatMetadata, ChatImportSourceVersionSchema, projectChatImportSource } from "./metadata-wire.js";
 import { projectChatFundingErrors } from "./funding-error-wire.js";
@@ -101,6 +102,9 @@ export function registerCanonicalChatEventHttpRoute(options: {
     if (!readStateVersion.success) return context.json({ error: "Unsupported read-state version" }, 400);
     const eventVersion = ChatEventWireVersionSchema.safeParse(context.req.query("eventVersion"));
     if (!eventVersion.success) return context.json({ error: "Unsupported event version" }, 400);
+    const botCreationVersion = ChatBotCreationWireVersionSchema.safeParse(context.req.query("botCreationVersion"));
+    if (!botCreationVersion.success || (context.req.queries("botCreationVersion")?.length ?? 0) > 1) return context.json({ error: "Unsupported Bot drafting version" }, 400);
+    const includeSlackReviewPolicy = acceptsBotSlackReviewPolicy(context.req.header("Accept"));
     const encoder = new TextEncoder();
     const principal = options.getPrincipal(context);
     const followUpSuggestions = isInteractiveOwnerPrincipal(context, principal) ? followUp.data : undefined;
@@ -141,11 +145,11 @@ export function registerCanonicalChatEventHttpRoute(options: {
       send(frame: CanonicalChatTransportFrame): boolean {
         if (closed || (controller.desiredSize ?? 0) <= 0) return false;
         try {
-          const projected = projectChatMessageFrame(
+          const projected = projectChatBotCreationFrame(projectChatMessageFrame(
             projectChatEventFrame(frame, eventVersion.data),
             messageVersion.data, inputVersion.data, commandPreviewVersion.data, assistantTextVersion.data, questionDescriptionVersion.data, routineReceiptVersion.data,
             followUpSuggestions,
-          );
+          ), botCreationVersion.data, includeSlackReviewPolicy);
           const readProjected = projected.type === "chat.content" ? {
             ...projected, content: projectChatReadStateResponse(projected.content, readStateVersion.data),
           } : projected;
