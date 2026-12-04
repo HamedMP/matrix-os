@@ -44,8 +44,8 @@ export function firstMessageText(task: Pick<ProjectTask, "key" | "title" | "desc
   return [`${task.key}: ${task.title}`, task.description.trim(), message?.trim() ?? ""].filter(Boolean).join("\n\n");
 }
 
-/** A chat text part holds 32,000 characters and 96 KiB; 24,000 characters stay under both. */
-const BRIEF_MAX = 24_000;
+/** A user message holds 24,000 characters of text; the brief takes at most 16,000, leaving room for the message. */
+const BRIEF_MAX = 16_000;
 const BRIEF_SHORTENED = "\n\n[Description shortened. The task on the board has all of it.]";
 
 /** The task's key, title and description, sent ahead of the first message typed in its chat. */

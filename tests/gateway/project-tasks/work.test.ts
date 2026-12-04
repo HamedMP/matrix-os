@@ -689,7 +689,7 @@ describe("project task start work, sessions and pull requests", () => {
     it("keeps a long brief within one chat message", async () => {
       const task = await withChat(await create("Long", { description: "é".repeat(50_000) }));
       const brief = (await work.prepareFirstTurn(OWNER, task.chatId!))!;
-      expect(brief.length).toBeLessThanOrEqual(24_000);
+      expect(brief.length).toBeLessThanOrEqual(16_000);
       expect(brief.startsWith("BD-1: Long\n\néé")).toBe(true);
       expect(brief.endsWith("[Description shortened. The task on the board has all of it.]")).toBe(true);
     });
