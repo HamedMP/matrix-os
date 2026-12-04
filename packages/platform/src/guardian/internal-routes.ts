@@ -299,8 +299,9 @@ export function createGuardianInternalRoutes(options: GuardianInternalRoutesOpti
   });
 
   /**
-   * Routes first, then reserves, then delivers. An owner whose runtime cannot
-   * be reached or is asleep is answered without spending a daily slot. Once
+   * Routes first, then reserves, then delivers. A surface other than the one
+   * central asked for, or a runtime that cannot be reached or is asleep, is
+   * answered without spending a daily slot. Once
    * reserved, a refusal or failed delivery still counts, so a flaky runtime
    * cannot raise the daily limit; a failed delivery answers
    * `vps_delivery_failed`, which central must not retry.
@@ -308,10 +309,15 @@ export function createGuardianInternalRoutes(options: GuardianInternalRoutesOpti
   async function sendGuardianMessage(input: z.infer<typeof GuardianMessageRequestSchema>): Promise<GuardianMessageStatus> {
     const machine = await getActiveUserMachineByClerkId(db, input.clerkUserId);
     const route = resolveGuardianRuntimeRoute(machine, options.substrates);
+    // Central gated automatic send on a surface it derived from the journey
+    // phase; never deliver on a different one (e.g. plan_required with an old
+    // VPS still running). Checked before reserving, so no slot is spent.
+    const routedSurface = route.kind === 'none' ? 'pre_vps' : 'vps';
+    if (routedSurface !== input.surface) return 'surface_mismatch';
     if (route.kind === 'asleep') return 'vps_asleep';
     if (route.kind === 'unreachable') return 'vps_unreachable';
     const reserved = await reserveGuardianMessage(db, {
-      clerkUserId: input.clerkUserId, incidentId: input.incidentId, surface: route.kind === 'upstream' ? 'vps' : 'pre_vps',
+      clerkUserId: input.clerkUserId, incidentId: input.incidentId, surface: routedSurface,
       text: input.text, now: now(),
     });
     if (!reserved.ok) return reserved.reason;

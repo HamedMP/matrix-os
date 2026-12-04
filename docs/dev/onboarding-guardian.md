@@ -244,6 +244,12 @@ pending retries, so user messages stop immediately. Slack cases continue.
   check `pg_stat_activity` for `idle in transaction` sessions.
 - **Health.** `GET /healthz` is reachable only on the docker network (the
   compose healthcheck uses it).
+- **`surface_mismatch` cases.** Central asks the platform to deliver on the
+  surface it gated automatic send on (pre-VPS card or VPS thread, from the
+  journey phase). When the platform would route elsewhere (for example a
+  lapsed plan with the old VPS still running), it answers `surface_mismatch`
+  without spending a daily slot, and the case is final: the Slack case shows
+  that status and no message is sent.
 - **Spend.** Past `GUARDIAN_DAILY_BUDGET_USD` diagnoses stop and cases go to
   Slack with no diagnosis until the next UTC day.
 

@@ -130,10 +130,17 @@ export const GuardianIncidentIdSchema = z.string().min(1).max(128).regex(/^[A-Za
 const GuardianTextSchema = z.string().trim().min(1).max(GUARDIAN_MESSAGE_MAX_CHARS)
   .regex(/^(?:[^\p{Cc}]|\n)+$/u);
 
+/** Where a Guardian message is shown: the pre-VPS help card or the VPS Guardian thread. */
+export const GUARDIAN_MESSAGE_SURFACES = ["pre_vps", "vps"] as const;
+export const GuardianMessageSurfaceSchema = z.enum(GUARDIAN_MESSAGE_SURFACES);
+export type GuardianMessageSurface = z.infer<typeof GuardianMessageSurfaceSchema>;
+
 export const GuardianMessageRequestSchema = z.strictObject({
   clerkUserId: GuardianOwnerIdSchema,
   incidentId: GuardianIncidentIdSchema,
   text: GuardianTextSchema,
+  /** The surface central gated automatic send on; the platform refuses to deliver anywhere else. */
+  surface: GuardianMessageSurfaceSchema,
 });
 
 /** `vps_asleep`/`vps_unreachable` are answered before reserving, so no slot is spent. */
@@ -149,6 +156,8 @@ export const GUARDIAN_MESSAGE_STATUSES = [
   "vps_asleep",
   /** Reserved (slot spent) but the VPS did not take it; final, never retried. */
   "vps_delivery_failed",
+  /** The platform would deliver on another surface than central gated on; not reserved, final for the case. */
+  "surface_mismatch",
 ] as const;
 export type GuardianMessageStatus = (typeof GUARDIAN_MESSAGE_STATUSES)[number];
 export const GuardianMessageResponseSchema = z.object({ status: z.enum(GUARDIAN_MESSAGE_STATUSES) });

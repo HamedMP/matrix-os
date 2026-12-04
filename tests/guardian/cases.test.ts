@@ -115,8 +115,10 @@ describe("handleTriage", () => {
     diagnose.mockResolvedValueOnce(result({ confidence: 0.7 }));
     await handleTriage(item({ clerkUserId: "user_B2" }), deps);
     expect(sendMessage).toHaveBeenCalledTimes(1);
-    const sent = sendMessage.mock.calls[0]![0] as { clerkUserId: string; incidentId: string; text: string };
+    const sent = sendMessage.mock.calls[0]![0] as { clerkUserId: string; incidentId: string; text: string; surface: string };
     expect(sent.clerkUserId).toBe("user_B2");
+    // I1: the platform must deliver on the surface central gated autosend on.
+    expect(sent.surface).toBe("pre_vps");
     expect(sent.text).toBe(TEXT);
     const row = await fixture.db.selectFrom("guardian_cases").selectAll().where("clerk_user_id", "=", "user_B2").executeTakeFirstOrThrow();
     expect(sent.incidentId).toBe(row.id);
@@ -541,6 +543,29 @@ describe("handleTriage", () => {
       const row = await caseRow();
       expect(row.message_status).toBe("retry_expired");
       expect(row.retry_after).toBeNull();
+    });
+
+    it("sends the vps surface for a ready user and records surface_mismatch as final with a Slack note", async () => {
+      deps.lookupUser = () => snapshot({ journey: { phase: "ready" } });
+      sendMessage.mockResolvedValueOnce("surface_mismatch");
+      await handleTriage(item(), deps);
+      expect((sendMessage.mock.calls[0]![0] as { surface: string }).surface).toBe("vps");
+      const row = await caseRow();
+      expect(row.message_status).toBe("surface_mismatch");
+      expect(row.retry_after).toBeNull();
+      expect(slackText()).toContain("surface_mismatch");
+      now = new Date(NOW.getTime() + 11 * 60_000);
+      await retryUndeliveredMessages(deps);
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("retries with the surface the case was gated on", async () => {
+      sendMessage.mockResolvedValueOnce("vps_asleep");
+      await handleTriage(item(), deps);
+      now = new Date(NOW.getTime() + 11 * 60_000);
+      sendMessage.mockResolvedValueOnce("delivered");
+      await retryUndeliveredMessages(deps);
+      expect((sendMessage.mock.calls[1]![0] as { surface: string }).surface).toBe("pre_vps");
     });
 
     it("treats other platform statuses, including vps_delivery_failed, as final", async () => {
