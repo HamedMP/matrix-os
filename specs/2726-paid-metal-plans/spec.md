@@ -86,19 +86,23 @@ Today `memory-admission.ts` reserves the full ceiling plus 256 MiB per awake VMM
 
 **Capacity signal** (platform worker, every 5 min, from `GET /v1/capacity` per host): per host class, free reserve memory, free ceiling room under the ratio, admissible thin-pool bytes, and free vCPU allowance. **Low** = the class cannot fit one more Max-metal plus one Builder-metal (N+1), or less than 20% headroom on any dimension, or the 7-day paid-signup trend reaches the limit within 14 days.
 
-**Pipeline** (rows in a new `metal_host_orders` table; one order in flight at a time):
+**Pipeline** (rows in a new `metal_host_orders` table; one order in flight at a time; every state change is a compare-and-set on the current state):
 
 1. `proposed`: the worker writes the offer, zone, hourly estimate, and reason, and alerts Slack `#tech`.
-2. `approved`: **Hamed (or an allowlisted admin) approves in person**: Clerk session plus admin allowlist, never a machine token. Approval checks the budget guardrails.
-3. `ordering`: a GitHub Actions workflow in a protected environment (`metal-host-add.yml`) calls Scaleway `CreateServer` (offer, zone, `install` with OS id, hostname, SSH key ids, partitioning schema, `user_data` cloud-init that only installs Tailscale with a single-use pre-auth key; tag `matrix-order:<orderId>`). Idempotency: before creating, list servers by that tag.
-4. `delivering`, then `installing`: poll `GetServer` until status `ready` and install `completed` (delivery takes minutes; install takes up to 1 h; timeout 3 h).
-5. `provisioning`: over the tailnet, run `provision-host.sh --data-disks …`, install the host's TLS certificate (DNS record plus ACME), then `build-golden-disk.sh <current version>` and `smoke-host.sh`.
+2. `approved`: **Hamed (or an allowlisted admin) approves in person**: Clerk session plus admin allowlist, never a machine token. Approval checks the budget guardrails. The approver then dispatches `metal-host-add.yml` with the order id; the protected environment's required reviewer is a second gate.
+3. `ordering`: the workflow re-reads the order (must be `approved`), checks stock with `ListOffers`, then moves the order to `ordering` **before** it calls Scaleway `CreateServer` (offer, zone, `install` with OS id, hostname, SSH key ids, partitioning schema, `user_data` cloud-init that only installs Tailscale with a single-use pre-auth key; tag `matrix-order:<orderId>`). An order gets **at most one** `CreateServer` call (see "Uncertain create" below).
+4. `delivering`, then `installing`: the workflow stores the returned server id, then polls `GetServer` until status `ready` and install `completed` (delivery takes minutes; install takes up to 1 h; timeout 3 h).
+5. `provisioning`, over the tailnet, in this order: install the host's TLS certificate and key (DNS record plus ACME), because provisioning's `matrix-hostd-tls` step exits without them; run `provision-host.sh --data-disks …`; then, inside the 10 min firewall window, open a **new** SSH session and run `provision-host.sh --confirm-firewall` (if the new session cannot connect, the timer reverts the firewall and the order fails); only then run `build-golden-disk.sh <current version>` (10–40 min) and `smoke-host.sh`.
 6. `registered`: the workflow calls the new admin route to upsert the `metal_hosts` row as **`draining`** (cannot admit).
-7. `active`: after the smoke passes and an operator confirms the firewall (`--confirm-firewall`), the route sets `active`. Billing switches to monthly through `MigrateServerToMonthlyOffer` only after 7 days in service. It is one-way and charges a commitment fee of one month.
+7. `active`: only after the smoke passes, an operator sets `active` through the status route. Billing switches to monthly through `MigrateServerToMonthlyOffer` only after 7 days in service. It is one-way and charges a commitment fee of one month.
+
+**Uncertain create.** A `CreateServer` call that times out, returns 5xx, or loses the connection moves the order to `create_unknown`, a durable state. Nothing calls `CreateServer` for that order again, and no new order can be approved while one is `create_unknown`. The worker settles it with the read-only key: it lists servers by the order tag every 5 min for 2 h. A match records the server id and resumes at step 4. No match after 2 h marks the order `failed` and alerts; a person checks the Scaleway console and deletes any late server before a new order is approved. A definite refusal (4xx such as `out_of_stock`) marks the order `failed` with no server.
+
+**Wiring.** The fleet worker is built in `createConfiguredMetalRuntime` (`packages/platform/src/substrates/metal-runtime.ts`) next to the sleeper and maintenance pass. It starts only when `shouldEnableMetalBackgroundWorkers` is true and `METAL_FLEET_AUTOMATION_ENABLED=1`, runs under `runAsSingleton` with its own advisory lock, and its config (`METAL_FLEET_*`, the offer/zone allowlist, the read-only Scaleway key from Secret Manager, the Slack webhook) is parsed with Zod at startup; missing config disables the worker and logs once instead of failing startup. The admin routes mount with the other `/internal/metal-*` routes in platform startup. On `SIGTERM`, `metalRuntime.stop()` clears the timer and `metalRuntime.shutdown()` awaits the in-flight tick before the DB pool closes. The order workflow talks to the platform only through the routes in the auth matrix.
 
 **Draining and retiring**: `draining` stops placement. Free VMs move at their next sleep; paid VMs move in scheduled windows with owner notice. When the host is empty, the status becomes `retired` (new enum value), and a person deletes the server in Scaleway. Billing runs until deletion, including while the server is powered off.
 
-**Cost guardrails** (platform config, enforced at proposal and approval): `METAL_FLEET_MAX_HOSTS` (launch 4), `METAL_FLEET_MONTHLY_BUDGET_EUR` (sum of active plus ordered hosts at monthly price), at most one order in flight, a Scaleway billing alert set in the console, and Scaleway organization quotas as the last limit. Every order needs a human approval, per the global rule that spending money needs Hamed.
+**Cost guardrails** (platform config, enforced at proposal and approval): `METAL_FLEET_MAX_HOSTS` (launch 4) and `METAL_FLEET_MONTHLY_BUDGET_EUR`, both counting **every server that still exists**, whatever its state (`active`, `draining`, `retired`, failed installs, `create_unknown` orders), plus the order being approved, at monthly price. The count comes from the `metal_hosts` and `metal_host_orders` rows and the worker's Scaleway project listing, whichever is larger; a server's cost is released only after the worker confirms its deletion in Scaleway. Also: at most one order in flight, a Scaleway billing alert set in the console, and Scaleway organization quotas as the last limit. Every order needs a human approval, per the global rule that spending money needs Hamed.
 
 ## Platform and hostd changes (summary)
 
@@ -124,6 +128,7 @@ Today `memory-admission.ts` reserves the full ceiling plus 256 MiB per awake VMM
 | `GET /internal/metal-fleet/capacity` | operator CLI, worker | platform bearer (`PLATFORM_SECRET`) |
 | `PUT /internal/metal-hosts/:id` (register, upsert as `draining`) | order workflow | platform bearer + workflow OIDC claim for the repo/environment |
 | `POST /internal/metal-hosts/:id/status` (`active`, `draining`, `retired`) | operator | platform bearer + admin Clerk session |
+| `GET /internal/metal-host-orders/:id`, `POST /internal/metal-host-orders/:id/transition` (compare-and-set to the next pipeline state) | order workflow | platform bearer + workflow OIDC claim for the repo/environment |
 | `POST /internal/metal-host-orders/:id/approve` | Hamed / allowlisted admin | admin Clerk session only |
 
 **Input validation**
@@ -139,10 +144,10 @@ Today `memory-admission.ts` reserves the full ceiling plus 256 MiB per awake VMM
 
 | Failure | Handling |
 | --- | --- |
-| Offer `out_of_stock` or stock `empty` | Order stays `approved`; the worker proposes an allowed alternate zone/offer and asks for approval again. |
+| Offer `out_of_stock` or stock `empty` | Checked before `CreateServer`; the order is `failed` with no server, and the worker proposes an allowed alternate zone/offer as a new order that needs approval. |
 | Delivery or install stuck or `error` | 3 h timeout marks the order `failed`, alerts, and leaves the server for a person to reinstall or delete (spend continues: the alert says so). |
 | Provision, golden, or smoke fails | Host stays `draining`; the workflow is idempotent and can be rerun. |
-| Duplicate order (workflow retry) | Tag lookup before `CreateServer`; unique order id in `metal_host_orders`. |
+| Duplicate order (workflow retry or timeout) | At most one `CreateServer` per order, guarded by the `approved` to `ordering` compare-and-set; an uncertain result becomes `create_unknown` and is settled by tag lookup, never retried (see Uncertain create). |
 | Scaleway API down or rate-limited (429) | Exponential backoff with jitter; every call has `AbortSignal.timeout(10_000)`. Placement does not depend on Scaleway. |
 | Checkout paid, but capacity hold lost | Provisioner retries other hosts, then the Hetzner fallback; the owner is never charged without a machine. |
 | Paid upgrade, but no room after moving free VMs off | Upgrade queued with a "preparing" state; the entitlement is active, and the VM stays at its old shape until moved (bounded 24 h, then an operator is paged). |
@@ -166,8 +171,15 @@ Today `memory-admission.ts` reserves the full ceiling plus 256 MiB per awake VMM
 3. On a host filled to the ratio cap, a further paid placement goes to another host or to the Hetzner fallback; no checkout completes without a machine.
 4. A memory-pressure test (paid VMs at their guarantee, free VMs awake) never OOM-kills or suspends a paid VMM.
 5. Restore drill: delete a paid VM's disk on staging and restore it on another host from R2 within the stated RTO.
-6. Fleet: forcing the capacity signal produces a proposal; after approval, the workflow orders (on staging, a small hourly offer), installs, provisions, registers as `draining`, smokes, and activates the host with no manual SSH steps beyond the firewall confirmation.
-7. Guardrails: a proposal that would exceed `METAL_FLEET_MAX_HOSTS` or the budget is refused at approval.
+6. Fleet: forcing the capacity signal produces a proposal; after approval, the workflow orders (on staging, a small hourly offer), installs, provisions, confirms the firewall, registers as `draining`, and smokes with no manual SSH steps; an operator then activates the host.
+7. Guardrails: a proposal that would exceed `METAL_FLEET_MAX_HOSTS` or the budget is refused at approval, counting failed and retired servers that still exist.
+8. A simulated `CreateServer` timeout leaves the order `create_unknown`; a workflow rerun makes no second `CreateServer` call.
+
+## Deliverables
+
+- Implementation PRs (platform, hostd, shell billing UI, order workflow), each with tests and surface evidence.
+- `docs/dev/metal-hosts.md`: fleet automation, order states, and the `create_unknown` runbook.
+- **Public docs**: a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` covering the Builder/Max metal shapes, EU-only metal with the Hetzner fallback, the one restart on upgrade, downgrade and disk rules, and the paid backup RPO.
 
 ## Risks
 
