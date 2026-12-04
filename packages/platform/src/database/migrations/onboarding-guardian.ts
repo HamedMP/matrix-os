@@ -33,17 +33,33 @@ export async function migrateOnboardingGuardian(db: PlatformMigrationExecutor): 
       phase TEXT PRIMARY KEY,
       max_duration_seconds INTEGER NOT NULL
         CONSTRAINT onboarding_stall_rules_duration_check CHECK (max_duration_seconds > 0),
-      severity TEXT NOT NULL
+      severity TEXT NOT NULL,
+      enabled BOOLEAN NOT NULL DEFAULT true
     )
   `.execute(db);
+  // A table seeded by an earlier build predates `enabled`. Adding it is when
+  // ready_without_chat is switched off once; later runs keep operator changes.
+  const enabledColumn = await sql<{ present: boolean }>`
+    SELECT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = current_schema() AND table_name = 'onboarding_stall_rules' AND column_name = 'enabled'
+    ) AS present
+  `.execute(db);
+  const addingEnabled = enabledColumn.rows[0]?.present !== true;
+  await sql`ALTER TABLE onboarding_stall_rules ADD COLUMN IF NOT EXISTS enabled BOOLEAN NOT NULL DEFAULT true`.execute(db);
+  // ready_without_chat stays off until the fleet runs a gateway that reports
+  // first chats (ruling R38); see "Enabling ready_without_chat" in docs/dev/onboarding-guardian.md.
   await sql`
-    INSERT INTO onboarding_stall_rules (phase, max_duration_seconds, severity) VALUES
-      ('payment_settling', 600, 'warning'),
-      ('provisioning', 900, 'warning'),
-      ('first_run', 1800, 'warning'),
-      ('ready_without_chat', 86400, 'info')
+    INSERT INTO onboarding_stall_rules (phase, max_duration_seconds, severity, enabled) VALUES
+      ('payment_settling', 600, 'warning', true),
+      ('provisioning', 900, 'warning', true),
+      ('first_run', 1800, 'warning', true),
+      ('ready_without_chat', 86400, 'info', false)
     ON CONFLICT (phase) DO NOTHING
   `.execute(db);
+  if (addingEnabled) {
+    await sql`UPDATE onboarding_stall_rules SET enabled = false WHERE phase = 'ready_without_chat'`.execute(db);
+  }
 
   await sql`
     CREATE TABLE IF NOT EXISTS onboarding_guardian_incidents (
@@ -104,6 +120,7 @@ export interface OnboardingStallRulesTable {
   phase: string;
   max_duration_seconds: number;
   severity: string;
+  enabled: Generated<boolean>;
 }
 
 export interface OnboardingGuardianIncidentsTable {

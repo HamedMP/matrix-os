@@ -213,6 +213,7 @@ pending retries, so user messages stop immediately. Slack cases continue.
 ### Known limits
 
 - Native Mobile has no Setup tips toggle yet (follow-up).
+- `ready_without_chat` is off until enabled per "Enabling ready_without_chat".
 - Guardian user messages are English and ASCII-only.
 - The `chat_run_failed` and `http_5xx_burst` rules have no log source yet
   (follow-up), so they never fire.
@@ -252,6 +253,26 @@ pending retries, so user messages stop immediately. Slack cases continue.
   that status and no message is sent.
 - **Spend.** Past `GUARDIAN_DAILY_BUDGET_USD` diagnoses stop and cases go to
   Slack with no diagnosis until the next UTC day.
+
+## Enabling ready_without_chat
+
+The `ready_without_chat` stall rule (a `ready` user with no successful first
+chat after 24 h) ships **disabled**. Its input, the gateway's first-chat
+report, only exists in host bundles that include the Guardian gateway layer
+(4b). On an older bundle every ready user would look stalled, so the rule
+stays off until the whole fleet runs a bundle with that reporter.
+
+Enable it only after Hamed confirms the fleet is on such a bundle
+(**Hamed-gated**, platform database):
+
+```sql
+UPDATE onboarding_stall_rules SET enabled = true WHERE phase = 'ready_without_chat';
+```
+
+The central Guardian picks the change up on its next scan (30 s); the
+platform's `/internal/guardian/stall-rules` returns only enabled rules.
+Disable with the same statement and `enabled = false`. Migrations never
+re-disable a rule an operator enabled.
 
 ## Acknowledging a fleet alert
 
