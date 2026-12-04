@@ -197,6 +197,14 @@ export class SlackRepository {
     return row ? { appId, teamId, slackUserId, actorId: row.actor_id, organizationId: row.organization_id } : null;
   }
 
+  async getOwnerLinkCreation(input: { appId: string; teamId: string; ownerSlackId: string; organizationId: string; ownerId: string }) {
+    const row = await this.db.selectFrom("slack_employee_links").select("created_at")
+      .where("app_id", "=", input.appId).where("team_id", "=", input.teamId)
+      .where("slack_user_id", "=", input.ownerSlackId).where("organization_id", "=", input.organizationId)
+      .where("actor_id", "=", input.ownerId).executeTakeFirst();
+    return row ? new Date(row.created_at).toISOString() : null;
+  }
+
   async getLinkedOwnerWorkspace(input: { appId: string; ownerId: string; teamId?: string }) {
     let query = this.db.selectFrom("slack_installations as install")
       .innerJoin("slack_employee_links as link", join => join
@@ -374,9 +382,12 @@ export class SlackRepository {
       .where("team_id", "=", key.teamId).where("event_id", "=", key.eventId).where("state", "!=", "sent").execute();
   }
   /** Bounded recurring sweep: never buffer deleted records/content in memory. */
-  async cleanup(): Promise<void> {
+  async cleanup(appId?: string): Promise<void> {
     for (const table of ["slack_oauth_states", "slack_link_challenges", "slack_event_receipts"] as const) {
-      await sql`DELETE FROM ${sql.table(table)} WHERE ctid IN (SELECT ctid FROM ${sql.table(table)} WHERE expires_at < ${this.now()} LIMIT 1000)`.execute(this.db);
+      const app = appId ? sql`AND app_id = ${appId}` : sql``;
+      await sql`DELETE FROM ${sql.table(table)} WHERE ctid IN (
+        SELECT ctid FROM ${sql.table(table)} WHERE expires_at < ${this.now()} ${app} LIMIT 1000
+      )`.execute(this.db);
     }
   }
 }

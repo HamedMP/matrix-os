@@ -8,6 +8,8 @@ import type { SlackThreadContextOptions } from "./thread-context.js";
 import { encryptSlackToken } from "./security.js";
 import { SlackAppIdSchema, type SlackApi, type SlackAppConfig, type SlackAuthorityDependencies } from "./types.js";
 
+const CLEANUP_INTERVAL_MS = 60_000;
+
 export function loadSlackAppConfig(env: Record<string, string | undefined>): SlackAppConfig | null {
   const names = ["SLACK_APP_ID", "SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET", "SLACK_SIGNING_SECRET", "SLACK_TOKEN_ENCRYPTION_KEY", "SLACK_PUBLIC_BASE_URL"] as const;
   if (names.every((name) => !env[name])) return null;
@@ -21,23 +23,30 @@ export function loadSlackAppConfig(env: Record<string, string | undefined>): Sla
 }
 
 /** The caller owns the shared database. close() drains this component only, never destroys the pool. */
-export async function createSlackApp(options: SlackAuthorityDependencies & SlackThreadContextOptions & Pick<SlackAppRouteOptions, "dispatchWorkspace" | "workspaceRuntimeCurrent" | "privatePreview"> & {
+export async function createSlackApp(options: SlackAuthorityDependencies & SlackThreadContextOptions & Pick<SlackAppRouteOptions,
+  "readOnlyDev" | "devBrowserOAuth" | "agentChannels" | "dispatchRouted" | "dispatchWorkspace" | "workspaceRuntimeCurrent" | "privatePreview"> & {
   db: Kysely<SlackDatabase>; config: SlackAppConfig; api?: SlackApi; fetchImpl?: typeof fetch; now?: () => Date; startCleanup?: boolean; linkTransaction?: SlackLinkTransaction;
 }) {
   await bootstrapSlackDatabase(options.db);
   const repository = new SlackRepository(options.db, { now: options.now, linkTransaction: options.linkTransaction });
   const api = options.api ?? createSlackApi({ clientId: options.config.clientId, clientSecret: options.config.clientSecret,
-    fetchImpl: options.fetchImpl, readOnlyPrivateChannel: options.privatePreview?.channelId });
+    fetchImpl: options.fetchImpl, readOnlyPrivateChannel: options.privatePreview?.channelId, readOnlyDev: options.readOnlyDev,
+    metadataChannels: options.agentChannels?.channels.map(c => c.channelId) });
   const routes = createSlackAppRoutes({ ...options, repository, api });
+  const now = options.now ?? (() => new Date());
   let closed = false;
+  let nextSweepAt = 0;
   let sweeping: Promise<void> | undefined;
   const cleanup = () => {
     if (closed || sweeping) return;
-    sweeping = repository.cleanup().catch((error: unknown) => console.warn("[slack] cleanup failed", error instanceof Error ? error.name : "UnknownError"))
+    nextSweepAt = now().getTime() + CLEANUP_INTERVAL_MS;
+    sweeping = repository.cleanup(options.readOnlyDev || options.privatePreview ? options.config.appId : undefined).catch((error: unknown) => console.warn("[slack] cleanup failed", error instanceof Error ? error.name : "UnknownError"))
       .finally(() => { sweeping = undefined; });
+    return sweeping;
   };
   cleanup();
-  const timer = options.startCleanup === false ? undefined : setInterval(cleanup, 60_000);
+  const timer = options.startCleanup === false ? undefined : setInterval(cleanup, CLEANUP_INTERVAL_MS);
   timer?.unref();
-  return { routes, repository, api, async close() { closed = true; if (timer) clearInterval(timer); await routes.shutdownSlack(); await sweeping; } };
+  return { routes, repository, api, cleanupIfDue: () => now().getTime() >= nextSweepAt ? cleanup() : undefined,
+    async close() { closed = true; if (timer) clearInterval(timer); await routes.shutdownSlack(); await sweeping; } };
 }

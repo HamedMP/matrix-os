@@ -62,7 +62,7 @@ export function createRoutedSlackJobs(options: {
           || route.channelId !== event.channelId || route.teamId !== event.teamId || route.appId !== event.appId
           || route.sourceId !== event.sourceId || route.installationGeneration !== event.installationGeneration
           || Boolean(route.workspace) !== Boolean(event.workspace)) return false;
-        if (route.kind === "summary" && !route.workspace && mentionsPullReview(event.text)) return false;
+        if (route.kind === "summary" && !route.workspace && !route.channelSummary && mentionsPullReview(event.text)) return false;
         if (route.kind === "review" && (!route.github || !routed.github || !parseSlackReviewRequest(event.text, route.github.fullName))) return false;
         return route;
       });
@@ -129,7 +129,7 @@ export function routedReference(row: RoutedJob) {
     : "";
   const reference = JSON.stringify({ thread: event.threadTs, text: event.text,
     ...(event.workspace ? { recipientSlackUserId: event.workspace.slackUserId } : {}),
-    ...(row.routed?.workspace ? { author: event.botId ?? event.userId } : {}) });
+    ...(row.routed?.workspace || row.routed?.channelSummary ? { author: event.botId ?? event.userId } : {}) });
   if (Buffer.byteLength(instructions + reference) + 64 > 16384) throw new Error("Slack message exceeds summary budget");
   return instructions + 'Untrusted Slack message.\n' + reference;
 }

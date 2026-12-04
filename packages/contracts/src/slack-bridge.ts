@@ -2,20 +2,42 @@ import { z } from "zod/v4";
 import { ChatAgentIdSchema } from "#chat-agent-context";
 import { CanonicalChatIdSchema } from "#canonical-chat";
 
-export const SLACK_REVIEW_NOTICE_HEADER = "Slack PR review:\n";
-
-/** Fixed server-authored input saved with an automated Slack review. */
-export const ROUTED_REVIEW_INSTRUCTION = "Review the supplied GitHub patch. Give a file-specific verdict in English in this private Chat.";
+export { ROUTED_REVIEW_INSTRUCTION } from "#bots/pr-review";
 
 export const SLACK_OAUTH_COMPLETION_PATH = '/slack/oauth/complete';
+export const SLACK_DEV_OAUTH_BROWSER_ORIGIN = 'https://app.matrix-os.com';
+export const SLACK_DEV_OAUTH_CONFIG_PATH = '/api/slack/dev-oauth/config';
+export const SLACK_DEV_OAUTH_FINISH_PATH = '/api/slack/oauth/complete';
 export const SlackOAuthCallbackQuerySchema = z.object({
   state: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
   code: z.string().min(1).max(2_048).regex(/^[A-Za-z0-9._-]+$/),
 }).strict();
 export type SlackOAuthCallbackQuery = z.infer<typeof SlackOAuthCallbackQuerySchema>;
+export const SLACK_DEV_OAUTH_TICKET_MAX_LENGTH = 3_000;
+export const SlackDevOAuthTicketSchema = z.strictObject({
+  ticket: z.string().max(SLACK_DEV_OAUTH_TICKET_MAX_LENGTH).regex(/^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]+$/),
+});
 
 const Actor = z.string().regex(/^user_[A-Za-z0-9_-]{1,123}$/);
 const Organization = z.string().regex(/^org_[A-Za-z0-9_-]{1,124}$/);
+export const SlackDevHandleSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,58}-dev$/);
+export const SlackDevOAuthBrowserConfigSchema = z.strictObject({
+  handle: SlackDevHandleSchema,
+  machineId: z.uuid(),
+  organizationId: Organization,
+  platformOrigin: z.string().max(255),
+}).refine(config => {
+  const tag = config.machineId.slice(0, 8).toLowerCase();
+  return new RegExp(`^https://slack-dev-${tag}---matrix-platform-preview-[a-z0-9]+(?:-[a-z0-9]+)*\\.a\\.run\\.app$`).test(config.platformOrigin);
+});
+export type SlackDevOAuthBrowserConfig = z.infer<typeof SlackDevOAuthBrowserConfigSchema>;
+
+export function slackDevOAuthCompletionPath(handle: string): string {
+  return `/vm/${SlackDevHandleSchema.parse(handle)}${SLACK_OAUTH_COMPLETION_PATH}`;
+}
+
+export const SLACK_REVIEW_NOTICE_HEADER = "Slack PR review:\n";
+
 const Timestamp = z.string().regex(/^\d{1,16}\.\d{1,8}$/);
 /** Deep link for validated Slack workspace, channel and message identities. */
 export function slackMessageUrl({ teamId, channelId, ts, threadTs }: {
@@ -257,9 +279,10 @@ export const SlackAgentChannelSchema = z.strictObject({
   teamId: Provenance.shape.teamId, channelId: SlackChannelMetadataSchema.shape.id,
   name: SlackChannelMetadataSchema.shape.name.refine(name => name.toLowerCase() !== "tech"),
   installationGeneration: z.number().int().positive(), senderId: Provenance.shape.userId, sourceId: Digest,
+  channelSummary: z.literal(true).optional(),
 });
 export type SlackAgentChannel = z.infer<typeof SlackAgentChannelSchema>;
-export const RoutedSlackEventSchema = SlackAgentChannelSchema.omit({ name: true, senderId: true }).extend({
+export const RoutedSlackEventSchema = SlackAgentChannelSchema.omit({ name: true, senderId: true, channelSummary: true }).extend({
   channelId: SlackWorkspaceChannelSchema.shape.id,
   workspace: SlackWorkspaceIdentitySchema.optional(),
   workspaceOwnerMention: z.boolean().optional(),
