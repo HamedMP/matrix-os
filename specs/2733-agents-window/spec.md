@@ -150,7 +150,8 @@ Rules:
 2. Sending, streaming, approvals, attachments and stop work the same as the
    agent conversation in Chat today. The conversation is the same canonical
    chat session, so history is identical in every client.
-3. Switching agents keeps each agent's unsent draft.
+3. Switching agents in the same client keeps each agent's unsent draft
+   (FR-008).
 
 ### J3: Create an agent (P1)
 
@@ -169,7 +170,10 @@ Rules:
 1. "Schedules" in the window rail opens `ScheduleCenter` in the right pane.
 2. "New schedule" opens the agent picker in the window, then the selected
    agent's conversation, as today.
-3. A schedule's run history opens in the owning agent's conversation.
+3. A schedule's run history opens where it opens today: in the owning agent's
+   conversation (Agents window) when the run's chat is agent-bound, and in Chat
+   when the link is an ordinary source Chat. A schedule with no owning agent
+   keeps today's behavior.
 
 ### J5: Manage agents (P2)
 
@@ -218,22 +222,37 @@ Rules:
   `schedules`, `library`). It is stored with the window's layout record, the
   same way Terminal stores `terminalLayoutId`. On restore, an unknown,
   malformed or archived agent ID falls back to the list without an error.
-- **FR-008** Unsent drafts are kept per `chatId` through the existing composer
-  draft store. Moving between Chat and Agents never moves a draft.
+- **FR-008** Unsent drafts are kept per `chatId` in memory, as today. They
+  survive switching agents and moving between Chat and Agents in the same
+  client, and Web Desktop ↔ Web Canvas in the same page (one React tree). They
+  do not follow the user between Web and Electron or across reloads; today's
+  composer stores are memory-only in both clients, and this spec does not add
+  a persisted draft store.
 - **FR-009** The Chat sidebar Agents row (J6) uses the existing
   `useBotRailStatuses` data. It is shown only when agents are enabled for the
   current authority.
-- **FR-010** Every host entry point that today calls `onOpenBotChat(chatId)` is
-  rerouted to `openAgents({ agentId, chatId })`. The router resolves the agent
-  through `GET /api/chats/:chatId/bot` when only a chat ID is known.
+- **FR-010** Host entry points that today call `onOpenBotChat(chatId)` go
+  through one `openChatTarget(chatId)` router. `onOpenBotChat` also opens
+  ordinary source Chats (for example from `ScheduleCenter`), so the router
+  never assumes an agent: it resolves the binding through
+  `GET /api/chats/:chatId/bot`. An agent-bound chat opens
+  `openAgents({ agentId, chatId })`; any other chat opens in Chat as today. A
+  lookup failure shows a fixed "Could not open this conversation" error and
+  opens nothing. Call sites that already know the agent ID call `openAgents`
+  directly.
 - **FR-011** If Chat is asked to show an agent-bound chat (stale link, restored
   window, search result), it shows a one-line notice "This conversation is in
   Agents" with an Open button, never the transcript and composer. This keeps
   one place where approvals and agent controls run.
-- **FR-012** Rollout is behind a shell setting `agentsWindow` (default off,
-  then on, then removed). While off, today's in-Chat Agents surface is
-  unchanged. While on, Chat shows only the link (J6). Both paths read the same
-  data, so turning it off loses nothing.
+- **FR-012** Rollout is behind a PostHog feature flag `agents-window`, read on
+  Web and Electron with `useFeatureFlag` from `packages/ui/src/feature-flags.ts`
+  (AGENTS.md: runtime switches use PostHog through the shared helpers). It
+  fails closed: before the flag loads, if PostHog is unavailable, and while it
+  is off, today's in-Chat Agents surface is shown, the `__agents__` launcher
+  entry is hidden, and a restored `__agents__` window shows a one-line "Agents
+  is not available yet" notice with an Open Chat button. While on, Chat shows
+  only the link (J6). Both paths read the same data, so turning it off loses
+  nothing. The flag carries no PII. It is removed after rollout (slice 7).
 - **FR-013** Electron Desktop phase 1 adds tab kind `agents` that renders the
   same `AgentsApp` in the main window with the main window's existing session,
   bearer and IPC. It adds no IPC channel and no preload change.
@@ -267,12 +286,14 @@ Rules:
 - The 1:1 conversation is one canonical chat per agent, stored in the owner's
   Postgres like every chat. There is no second history store and no copy.
 - Chat's main list continues to exclude agent-bound chats (it already does).
-  Chat search may still find them; the result opens Agents (FR-010).
+  Chat search may still find them; the result opens Agents through the FR-010
+  router.
 - Agent conversations count toward the same retention, export and archive rules
   as other chats. Archiving an agent does not delete its chat; its history stays
   readable through export and the agent's Library entry.
-- A schedule's runs appear in the owning agent's conversation (today's
-  `routine-transcript`). Slack-originated turns (#3617, #3866, #3701) appear
+- A schedule's runs appear where they appear today (`routine-transcript`):
+  in the owning agent's conversation when the run's chat is agent-bound, in an
+  ordinary Chat otherwise. Slack-originated turns (#3617, #3866, #3701) appear
   there too, tagged by origin, as the stack defines.
 - Messages that @mention an agent inside an ordinary chat stay in that ordinary
   chat.
@@ -283,7 +304,7 @@ Rules:
 | --- | --- | --- |
 | Agents window open/closed, focus, minimized | Existing layout persistence | Web Desktop and Electron Desktop share database-backed logical placement; Web Canvas keeps its own geometry |
 | Selected agent, active view | Window layout record (FR-007) | Yes |
-| Unsent draft per agent chat | Composer draft store keyed by `chatId` | Yes |
+| Unsent draft per agent chat | In-memory composer state keyed by `chatId` (FR-008) | Web Desktop ↔ Web Canvas in one page only; not across Web ↔ Electron or reloads |
 | Rail collapsed | Local per-presentation preference | Per presentation, like Chat's rail |
 | Conversation, approvals, schedules, agent config | Gateway (Postgres) | Always, it is server state |
 
@@ -342,7 +363,8 @@ never mounts it.
   `focusOrOpen("Agents", "__agents__")` for launcher, dock and palette;
   `DesktopWindow.tsx` and `CanvasWindow.tsx` render `AgentsApp`.
 - **Open requests**: one `openAgents({ agentId?, chatId?, view? })` function
-  per shell, injected where `onOpenBotChat` is called today (ChatApp, WorkRail,
+  per shell, and one `openChatTarget(chatId)` router (FR-010) injected where
+  `onOpenBotChat` is called today (ChatApp, WorkRail, ScheduleCenter,
   notifications, mention controls, Daily Brief navigation). On Web every window
   is in one React tree, so this is a shell-level callback. In Electron phase 1
   it switches to or opens the `agents` tab. In Electron phase 2 it becomes the
@@ -377,7 +399,7 @@ never mounts it.
 | Computer switch or sign-out (authority change) | Every pending action is fenced by `isCurrentAuthority` and the navigation generation, as today; the window resets to the new computer's list. |
 | Same agent chat open in Agents and requested in Chat | Chat shows the FR-011 notice; one live controller per chat per window. |
 | Two open requests at once (link + launcher) | Single-flight open; the last request's agent wins. |
-| Flag turned off with the window open | Window closes; Chat shows the in-Chat Agents surface again. No data change. |
+| Flag turned off, or not yet loaded, with the window open | The window shows the FR-012 notice; Chat shows the in-Chat Agents surface again. No data change. |
 | Electron phase 2: window renderer crashes or reloads | Main keeps the broker token; the window reloads its list. Main window unaffected. |
 | Electron phase 2: token mint 429/5xx | Jittered backoff 1 s to 30 s; window shows a retry state. |
 | Shutdown | Conversation subscriptions closed; no timers left; Electron phase 2 drops the token. |
@@ -403,7 +425,7 @@ for the mint, as in spec 651.
   stack and unchanged here.
 - Electron phase 2: one window, one token, single-flight creation.
 
-## Delivery Slices (one native stack, about 6 PRs)
+## Delivery Slices (one native stack of 6 PRs, plus the site docs PR)
 
 1. **Extract** (no UI change): per-chat conversation controller from
    `useCanonicalChatState`; conversation component out of `ChatApp.tsx`;
@@ -416,7 +438,11 @@ for the mint, as in spec 651.
    classification (FR-016), copy and naming changes (D5).
 4. **Electron Desktop phase 1** tab (FR-013).
 5. **Web Mobile destination** (FR-015) and Native Mobile copy alignment.
-6. **Default on**, then a follow-up PR removes the flag and the in-Chat Agents
+6. **Public docs**: a separate PR in `FinnaAI/matrix-os-site` under
+   `content/docs/` covering the Agents window, where agents moved from Chat,
+   the Chat Agents link, Electron's Agents tab and the Web Mobile destination
+   (constitution: documentation-driven development). It lands with slice 7.
+7. **Default on**, then a follow-up PR removes the flag and the in-Chat Agents
    code path.
 
 Electron phase 2 is a separate stack after a security review and a spec
