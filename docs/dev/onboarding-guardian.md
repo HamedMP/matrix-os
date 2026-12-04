@@ -158,6 +158,65 @@ User messages are **English and ASCII-only at launch** (plus a few
 typographic quotes and dashes). The Guardian drops any message that fails the
 allowlist instead of sending it.
 
+## Turning on automatic send
+
+Every production step here is **Hamed-gated**: do not flip a flag or deploy
+without his go-ahead. The env template (`distro/observability/guardian.env.example`)
+ships both flags at `1` for test environments; production keeps `0` until this
+checklist passes. The service's own default in `packages/guardian/src/config.ts`
+stays `0`.
+
+### Preconditions
+
+- Layers 1-4 are deployed (Hamed-gated).
+- The onboarding notice and the Settings "Setup tips" toggle are live.
+- At least 7 days of Slack-only cases have been reviewed by the team.
+- The confidence threshold is confirmed after that review.
+- The Guardian docker image is built and the `/healthz` smoke passed.
+- The Clerk `user.created` subscription is active.
+
+### Acceptance run (preview platform + test VPS)
+
+Run all five against a preview platform and a disposable test VPS with both
+flags `1` there. Use a throwaway test account.
+
+1. **Provisioning stall.** Force a stall (hold provisioning past the stall
+   threshold). Observe: the in-product help card appears within 2 minutes and a
+   Slack case is posted containing a Cloud Logging link. Pass: both present.
+2. **Gateway crash loop.** Force the test VPS gateway to crash-loop. Observe:
+   a message arrives in the Guardian thread within 2 minutes. Inspect the
+   incident row in the platform database. Pass: message delivered and the row
+   holds no raw log text.
+3. **Central stopped.** Stop the central Guardian while the VPS Guardian keeps
+   producing events. Observe: the VPS queue is capped at 200 entries and no user
+   messages are sent. Pass: cap holds, zero messages. Restart central afterwards.
+4. **Fourth trigger.** Trigger the same user's condition four times within the
+   rate window. Pass: the first three messages send, the fourth does not.
+5. **Mute.** Mute separately from the Slack thread, the help card, and the
+   Settings toggle (re-enable between runs). Pass: after each mute, no further
+   messages or cards appear on either the pre-VPS or VPS side.
+
+Record the results in ENG-700.
+
+### Flip order
+
+1. Set `GUARDIAN_AUTOSEND_PRE_VPS=1` on the ops VPS, restart the guardian, and
+   watch Slack and the platform incident feed (Hamed-gated).
+2. After a clean observation period, set `GUARDIAN_AUTOSEND_VPS=1`, restart,
+   watch again (Hamed-gated). The two flags are independent.
+
+### Kill switch
+
+Set the flag(s) to `0` and restart the guardian. The send gate abandons any
+pending retries, so user messages stop immediately. Slack cases continue.
+
+### Known limits
+
+- Native Mobile has no Setup tips toggle yet (follow-up).
+- Guardian user messages are English and ASCII-only.
+- The `chat_run_failed` and `http_5xx_burst` rules have no log source yet
+  (follow-up), so they never fire.
+
 ## Operating notes
 
 - **Dead-letter queue.** Pub/Sub retries a rejected push (for example a 400
