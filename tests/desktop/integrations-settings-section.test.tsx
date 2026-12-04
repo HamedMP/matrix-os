@@ -13,6 +13,7 @@ import {
   useIntegrations,
 } from "../../desktop/src/renderer/src/features/integrations";
 import { AppError } from "../../desktop/src/shared/app-error";
+import { DesktopPreviewSummarySchema } from "../../desktop/src/shared/preview-pair";
 import { useConnection } from "../../desktop/src/renderer/src/stores/connection";
 import * as providerActions from "../../desktop/src/renderer/src/features/settings/provider-settings-desktop-adapter";
 import { advanceRuntimeGeneration } from "../../desktop/src/renderer/src/stores/runtime-generation";
@@ -101,7 +102,7 @@ describe("desktop integrations settings section", () => {
       value: vi.fn().mockReturnValue({ matches: false }),
     });
     window.operator = {
-      invoke: vi.fn(async () => ({ ok: true })),
+      invoke: vi.fn(async channel => channel === "app:get-preview" ? null : { ok: true }),
       on: vi.fn(() => () => undefined),
     };
     useIntegrations.setState(useIntegrations.getInitialState(), true);
@@ -115,6 +116,62 @@ describe("desktop integrations settings section", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("completes Matrix Calendar consent using the owner inventory", async () => {
+    const platformHost = "https://preview-123.matrix-os.com";
+    const url = `${platformHost}/api/integrations/google-workspace/oauth/authorize?state=${"a".repeat(43)}`;
+    const available = [{ id: "google_calendar", name: "Google Calendar", category: "google", authType: "oauth" }];
+    const api = makeApi({ available, connectUrl: url });
+    let authorized = false;
+    vi.mocked(api.get).mockImplementation((async (path: string) => {
+      if (path === "/api/integrations/available") return available;
+      if (path === "/api/integrations") return authorized
+        ? [{ ...NEW_GMAIL_CONNECTION, service: "google_calendar", account_email: "calendar@example.test" }]
+        : [GMAIL_CONNECTION];
+      throw new AppError("notFound");
+    }) as typeof api.get);
+    useConnection.setState({ api, platformHost });
+    render(<IntegrationsSettingsSection pollIntervals={[20, 50, 100]} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Google Calendar" }));
+    await waitFor(() => expect(window.operator!.invoke).toHaveBeenCalledWith("shell:open-external", { url }));
+    authorized = true;
+    expect(await screen.findByText("calendar@example.test")).toBeTruthy();
+    expect(api.post).not.toHaveBeenCalledWith("/api/integrations/sync", {});
+  });
+
+  const previewApiOrigin = "https://cp-deadbeef-g1-api---matrix-platform-preview-example.run.app";
+  const previewBrowserOrigin = "https://cp-deadbeef-g1-ui---matrix-platform-preview-example.run.app";
+  it.each([
+    [previewBrowserOrigin, true],
+    [previewApiOrigin, false],
+    ["https://unrelated.example.test", false],
+  ])("checks the Drive consent URL at %s against the verified preview browser origin", async (launcherOrigin, allowed) => {
+    const url = `${launcherOrigin}/api/integrations/google-workspace/oauth/authorize?state=${"a".repeat(43)}`;
+    const available = [{ id: "google_drive", name: "Google Drive", category: "google", authType: "oauth" }];
+    const api = makeApi({ available, connectUrl: url });
+    useConnection.setState({ api, platformHost: previewApiOrigin });
+    vi.mocked(window.operator.invoke).mockImplementation(async channel => {
+      if (channel === "app:get-preview") return DesktopPreviewSummarySchema.parse({
+        role: "owner",
+        pr: 3964,
+        sourceSha: "a".repeat(40),
+        handle: "cp-3964-deadbeef-1-a",
+        organizationId: "org_test",
+        browserOrigin: previewBrowserOrigin,
+      });
+      return { ok: true };
+    });
+    render(<IntegrationsSettingsSection pollIntervals={[20, 50, 100]} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Google Drive" }));
+    if (allowed) {
+      await waitFor(() => expect(window.operator.invoke).toHaveBeenCalledWith("shell:open-external", { url }));
+    } else {
+      expect(await screen.findByText("Something went wrong. Please try again.")).toBeTruthy();
+      expect(window.operator.invoke).not.toHaveBeenCalledWith("shell:open-external", expect.anything());
+    }
   });
 
   it("keeps the catalog entry usable when legacy GitHub is unavailable and scopes setup to the selected computer", async () => {

@@ -47,7 +47,7 @@ interface IntegrationsState {
   // Pulls the authoritative account list (POST /sync). "superseded" means the
   // account/computer changed mid-flight -- not a failure, and callers must not
   // show an error for it. Failures leave errorMessage alone; callers decide.
-  syncNow: (apiOverride?: ApiClient | null) => Promise<"ok" | "failed" | "superseded">;
+  syncNow: (apiOverride?: ApiClient | null, mode?: "inventory") => Promise<"ok" | "failed" | "superseded">;
   // Starts the OAuth flow: returns the HTTPS consent URL to open externally,
   // or null after setting a generic errorMessage.
   startConnect: (serviceId: string, apiOverride?: ApiClient | null, connectionMethod?: GmailConnectionMethod, onResponse?: (response: IntegrationConnectResponse) => void) => Promise<string | null>;
@@ -133,7 +133,7 @@ export const useIntegrations = create<IntegrationsState>()((set) => ({
     });
   },
 
-  syncNow: async (apiOverride) => {
+  syncNow: async (apiOverride, mode) => {
     const api = resolveApi(apiOverride);
     if (!api) return "failed";
     // The connect poll holds one ApiClient for ~108s, so identity and ordering
@@ -144,7 +144,7 @@ export const useIntegrations = create<IntegrationsState>()((set) => ({
     const superseded = (): boolean =>
       !isCurrentRuntimeGeneration(runtimeGeneration) || refreshSequence !== sequence;
     try {
-      const raw = await api.post<unknown>(SYNC_PATH, {});
+      const raw = mode === "inventory" ? await api.get<unknown>(BASE_PATH) : await api.post<unknown>(SYNC_PATH, {});
       if (superseded()) return "superseded";
       // Owns the terminal status when it supersedes an in-flight catalog load:
       // that load returns without writing one, so leaving status untouched

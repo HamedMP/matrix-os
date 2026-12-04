@@ -21,6 +21,9 @@ import { PostHog, type PostHogOptions } from 'posthog-node';
 export const PLATFORM_FEATURE_FLAGS = {
   /** Stops legacy Gmail execution for eligible owners in the Matrix OAuth pilot. */
   gmailLegacyConnectorRetired: 'gmail-legacy-connector-retired',
+  /** Exposes Matrix-owned Drive consent and dispatch where its provider client is installed. */
+  googleDriveOAuth: 'google-drive-matrix-oauth',
+  googleDrivePipedreamRetired: 'google-drive-pipedream-retired',
   /** Gates Bedrock preferences and routing for the installed owner cohort. */
   fundedAiBedrockUpstream: 'funded-ai-bedrock-upstream',
   /** Gates new free signups/admission and the Free offer on the signup journey (ENG-520). */

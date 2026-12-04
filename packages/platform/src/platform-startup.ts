@@ -3,6 +3,7 @@ import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/cont
 import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
 import { loadGmailPipedreamAttemptConfig } from "./gmail-pipedream-attempt-config.js";
 import { createConfiguredPlatformGmail, createLegacyGmailRetirement, initializeOwnedIntegrationDb, requiresPlatformGmailRuntime } from './native-gmail-startup.js';
+import { createPlatformGoogleWorkspace, loadGoogleWorkspaceConfig, type GatewayGoogleWorkspaceModule } from './google-workspace-startup.js';
 import { parseIsolatedChatEnvelope } from "@matrix-os/contracts";
 import { z } from 'zod/v4';
 import { createAccountDeletionMutationGuard } from './account-deletion/integration-admission.js';
@@ -252,6 +253,7 @@ interface GatewayIntegrationRoutesModule {
     nativeGmailTransport?: unknown;
     isLegacyGmailRetired?: (userId: string) => Promise<boolean>;
     nativeGmail?: unknown;
+    googleWorkspace?: unknown;
     pipedreamGmailAttempts?: ReturnType<typeof loadGmailPipedreamAttemptConfig>;
     nativeGmailCleanup?: unknown;
     nativeGmailEligible?: (userId: string) => Promise<boolean>;
@@ -654,6 +656,7 @@ async function startPlatformServerWithCleanup(
   }
 
   let deletionPipedream: AccountDeletionAdapterOptions['pipedream'];
+  let deletionWorkspace: AccountDeletionAdapterOptions['googleWorkspace'];
   let deletionNativeGmail: AccountDeletionAdapterOptions['nativeGmail'];
   let deletionCustomMcp: AccountDeletionAdapterOptions['customMcp'];
   let integrationRoutes: Hono | undefined;
@@ -666,8 +669,8 @@ async function startPlatformServerWithCleanup(
   let internalCustomMcpRoutes: Hono | undefined;
   let internalCustomMcpApprovalRoutes: Hono | undefined;
   let externalCoreMcp: ExternalCoreMcp | undefined;
-  // Spec 2691: Connect Apps reach Matrix Core through the same platform-owned Pipedream client.
-  let coreConnectedAppDeps: { db: unknown; pipedream: unknown; isLegacyGmailRetired?: (userId: string) => Promise<boolean> } | undefined;
+  // Core routes Connect Apps through the same platform-owned connections.
+  let coreConnectedAppDeps: { db: unknown; pipedream?: unknown; googleWorkspace?: unknown; isLegacyGmailRetired?: (userId: string) => Promise<boolean> } | undefined;
   let customMcpSweepInterval: NodeJS.Timeout | undefined;
   let customMcpShutdown: (() => Promise<void>) | undefined;
   let managedMcpPresetBroker: ManagedMcpPresetBroker | undefined;
@@ -690,7 +693,8 @@ async function startPlatformServerWithCleanup(
   const pipedreamGmailAttempts = loadGmailPipedreamAttemptConfig(process.env);
   const integrationConfig = resolvePlatformIntegrationConfig(process.env, runtimeConfig.platformDatabaseUrl);
   if (pipedreamGmailAttempts && !integrationConfig) throw new Error('Gmail integration receipts unavailable');
-  if (integrationConfig || requiresPlatformGmailRuntime(process.env)) {
+  const workspaceConfig = loadGoogleWorkspaceConfig(process.env);
+  if (integrationConfig || requiresPlatformGmailRuntime(process.env) || workspaceConfig) {
     const [
       { createIntegrationRoutes, executeIntegrationAction, authorizeInternalJevLabels, createGoogleCollectionAdmissionForPlatform },
       legacyPipedream,
@@ -712,10 +716,28 @@ async function startPlatformServerWithCleanup(
       env: { ...process.env, MATRIX_NATIVE_MOBILE_TARGET: nativeMobileTarget },
       resolveUserId: async c => resolveIntegrationUserId(c.get('platformUserId') as string | undefined, c.get('platformHandle') as string | undefined) });
     const isLegacyGmailRetired = createLegacyGmailRetirement({ flags: serverFlags, gmail, users: trustedPlatformDb });
+    const googleWorkspaceInstall = workspaceConfig ? await createPlatformGoogleWorkspace({
+      config: workspaceConfig,
+      module: await importRuntimeModule<GatewayGoogleWorkspaceModule>('../../gateway/dist/integrations/google-workspace/startup.js'),
+      db, users: trustedPlatformDb, env: process.env, flags: serverFlags, nativeMobileTarget,
+      maintenance: backgroundWorkersEnabled,
+    }) : undefined;
+    if (googleWorkspaceInstall) {
+      const closeDb = integrationShutdown;
+      integrationShutdown = async () => {
+        try { await googleWorkspaceInstall.close(); }
+        finally { await closeDb?.(); }
+      };
+      registerCustomMcpStartupCleanup(googleWorkspaceInstall.close);
+    }
+    const googleWorkspace = googleWorkspaceInstall?.runtime;
     gmailLaunchRoutes = gmail.launchRoutes;
     deletionPipedream = legacyPipedream;
     deletionNativeGmail = gmail.cleanup;
-    if (legacyPipedream) coreConnectedAppDeps = { db: trustedPlatformDb, pipedream: legacyPipedream, isLegacyGmailRetired };
+    deletionWorkspace = googleWorkspace;
+    if (legacyPipedream || googleWorkspace) coreConnectedAppDeps = {
+      db: trustedPlatformDb, pipedream: legacyPipedream, googleWorkspace, isLegacyGmailRetired,
+    };
     const verifiedConnectedWebhook = legacyPipedream && process.env.ACCOUNT_DELETION_SECRET !== undefined
       ? createAccountDeletionIntegrationWebhookAdmission({ db, pipedream: legacyPipedream, env: process.env }) : undefined;
     const webhookSecret = integrationConfig?.pipedreamWebhookSecret ?? '';
@@ -749,6 +771,7 @@ async function startPlatformServerWithCleanup(
       nativeGmailTransport: gmail.nativeGmailTransport,
       isLegacyGmailRetired,
       nativeGmail: gmail.oauth,
+      googleWorkspace,
       pipedreamGmailAttempts,
       nativeGmailCleanup: gmail.cleanup,
       nativeGmailEligible: gmail.isEligible,
@@ -771,6 +794,7 @@ async function startPlatformServerWithCleanup(
       nativeGmailTransport: gmail.nativeGmailTransport,
       isLegacyGmailRetired,
       nativeGmail: gmail.oauth,
+      googleWorkspace,
       pipedreamGmailAttempts,
       nativeGmailCleanup: gmail.cleanup,
       nativeGmailEligible: gmail.isEligible,
@@ -784,8 +808,8 @@ async function startPlatformServerWithCleanup(
       },
       ...(process.env.CUSTOM_MCP_ENABLED === 'true' ? { mcpPresetBroker: managedMcpPresetProxy } : {}),
     });
-    if (legacyPipedream) previewDriveIntegration = createPreviewDriveIntegration({
-      db: trustedPlatformDb, pipedream: legacyPipedream,
+    if (legacyPipedream || googleWorkspace) previewDriveIntegration = createPreviewDriveIntegration({
+      db: trustedPlatformDb, pipedream: legacyPipedream, googleWorkspace,
       resolveUserId: actorId => resolveIntegrationUserId(actorId, undefined),
       getService, getAction, executeAction: executeIntegrationAction,
     });
@@ -1301,7 +1325,8 @@ async function startPlatformServerWithCleanup(
   const legacyContainerRoutingEnabled =
     appEnv.MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED === 'true' && !customerVpsService;
   const accountDeletion = await createConfiguredAccountDeletionRuntime({
-    db, env: appEnv, customerVpsService, backgroundWorkersEnabled, pipedream: deletionPipedream, nativeGmail: deletionNativeGmail, customMcp: deletionCustomMcp,
+    db, env: appEnv, customerVpsService, backgroundWorkersEnabled, pipedream: deletionPipedream, nativeGmail: deletionNativeGmail,
+    googleWorkspace: deletionWorkspace, customMcp: deletionCustomMcp,
   });
   registerCustomMcpStartupCleanup(async () => {
     accountDeletion?.stop();
