@@ -831,6 +831,7 @@ export function createApp(deps: {
       activateManagedFeatures: deps.activateManagedFeatures,
       activatePreviewRuntimeAccess: deps.activatePreviewRuntimeAccess,
       platformSecret,
+      supportPublicKey: appEnv.MATRIX_SUPPORT_SSH_PUBLIC_KEY,
       goldenSnapshotOperatorSecret,
       probeMachineHealth,
       probeMachineRuntime,

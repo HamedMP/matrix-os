@@ -8,6 +8,8 @@ import {
   type CustomerVpsFailureCode,
 } from './customer-vps-errors.js';
 import { bearerTokenMatches } from './customer-vps-auth.js';
+import { validateSupportPublicKey } from './customer-vps-cloud-init.js';
+import { buildPlatformVerificationToken } from './platform-token.js';
 import {
   MachineIdParamSchema,
   PreviewProvisionRequestSchema,
@@ -53,6 +55,8 @@ export interface CustomerVpsRoutesDeps {
   activatePreviewRuntimeAccess?: import('./preview-runtime-activation.js').PreviewRuntimeAccessActivator;
   service: CustomerVpsService;
   platformSecret: string;
+  /** The support login key the platform currently authorizes (MATRIX_SUPPORT_SSH_PUBLIC_KEY). */
+  supportPublicKey?: string;
   goldenSnapshotOperatorSecret?: string;
   assertPrimaryStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
@@ -358,6 +362,39 @@ export function createCustomerVpsRoutes(deps: CustomerVpsRoutesDeps): Hono {
     } catch (err: unknown) {
       return jsonError(c, err, '/vps/:machineId/status');
     }
+  });
+
+  // A VPS repairing its support login asks which key is authorized now, so an
+  // older release can never install a key that was rotated out (ENG-694).
+  // Authenticated by the machine's own handle-derived UPGRADE_TOKEN.
+  app.get('/:machineId/support-key', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const parsed = MachineIdParamSchema.safeParse({ machineId: c.req.param('machineId') });
+    if (!parsed.success) return c.json({ error: 'Invalid request' }, 400);
+    if (!deps.platformSecret) return c.json({ error: 'Service unavailable' }, 503);
+    const auth = c.req.header('authorization');
+    if (!auth?.startsWith('Bearer ')) return c.json({ error: 'Unauthorized' }, 401);
+    let handle: string;
+    try {
+      const machine = await deps.service.status(parsed.data.machineId);
+      if (machine.deletedAt) return c.json({ error: 'Unauthorized' }, 401);
+      handle = machine.handle;
+    } catch (err: unknown) {
+      // Unknown machines look like a wrong credential, so ids cannot be probed.
+      if (err instanceof CustomerVpsError && err.status === 404) return c.json({ error: 'Unauthorized' }, 401);
+      logCustomerVpsError('/vps/:machineId/support-key', err);
+      return c.json({ error: 'Request failed' }, 500);
+    }
+    if (!bearerTokenMatches(auth, buildPlatformVerificationToken(handle, deps.platformSecret))) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+    let publicKey: string | null = null;
+    try {
+      publicKey = validateSupportPublicKey(deps.supportPublicKey ?? '');
+    } catch (err: unknown) {
+      if (deps.supportPublicKey) logCustomerVpsError('configured support key is invalid', err);
+    }
+    return c.json({ publicKey }, 200);
   });
 
   app.delete('/:machineId', async (c) => {

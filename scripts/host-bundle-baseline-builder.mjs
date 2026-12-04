@@ -13,7 +13,7 @@ const artifactFiles = ["matrix-host-bundle.tar.gz", "matrix-host-bundle.tar.gz.s
 const publicEnv = ["NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "NEXT_PUBLIC_CLERK_SIGN_IN_URL", "NEXT_PUBLIC_CLERK_SIGN_UP_URL",
   "NEXT_PUBLIC_POSTHOG_KEY", "NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN", "NEXT_PUBLIC_POSTHOG_HOST", "NEXT_PUBLIC_POSTHOG_API_HOST",
   "HOST_BUNDLE_VERSION", "HOST_BUNDLE_CHANNEL", "HOST_BUNDLE_SEVERITY", "HOST_BUNDLE_UPDATE_TYPE", "HOST_BUNDLE_CHANGELOG",
-  "MATRIX_BUILD_SHA", "MATRIX_BUILD_REF", "MATRIX_BUILD_DATE"];
+  "MATRIX_BUILD_SHA", "MATRIX_BUILD_REF", "MATRIX_BUILD_DATE", "MATRIX_SUPPORT_SSH_PUBLIC_KEY"];
 
 export function isHostBaseline(platform, arch, header) {
   return platform === "linux" && arch === "x64" && header.glibcVersionRuntime === "2.39";
@@ -121,8 +121,10 @@ export async function buildInBaseline({ root = rootDefault, env = process.env, d
   }
   const forwarded = {};
   for (const key of publicEnv) if (env[key] !== undefined) {
-    if (env[key].length > 4096 || /[\0\r\n]/.test(env[key])) throw new Error("Invalid public build metadata");
-    forwarded[key] = env[key];
+    // A support key read from a .pub file ends in a line break; any other break is rejected.
+    const value = key === "MATRIX_SUPPORT_SSH_PUBLIC_KEY" ? env[key].replace(/[\r\n]+$/, "") : env[key];
+    if (value.length > 4096 || /[\0\r\n]/.test(value)) throw new Error("Invalid public build metadata");
+    forwarded[key] = value;
   }
   if (forwarded.HOST_BUNDLE_SEVERITY && !["normal", "security"].includes(forwarded.HOST_BUNDLE_SEVERITY)) throw new Error("Invalid build severity");
   if (forwarded.HOST_BUNDLE_UPDATE_TYPE && !["manual", "auto"].includes(forwarded.HOST_BUNDLE_UPDATE_TYPE)) throw new Error("Invalid build update type");

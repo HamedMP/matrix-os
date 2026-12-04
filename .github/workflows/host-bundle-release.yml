@@ -292,6 +292,8 @@ jobs:
           MATRIX_BUILD_SHA: ${{ github.sha }}
           MATRIX_BUILD_REF: ${{ github.ref_name }}
           MATRIX_BUILD_DATE: ${{ github.event.head_commit.timestamp }}
+          # Public key only. Unset means updates do not repair the support login.
+          MATRIX_SUPPORT_SSH_PUBLIC_KEY: ${{ vars.MATRIX_SUPPORT_SSH_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           ./scripts/build-host-bundle.sh

@@ -174,6 +174,20 @@ chmod 0755 "$STAGE_DIR/bin/matrix-status"
 chmod 0755 "$STAGE_DIR/bin/matrix"
 
 chmod 0755 "$STAGE_DIR/bin/matrix-support-access"
+chmod 0755 "$STAGE_DIR/bin/matrix-ensure-support-login"
+# BEGIN support public key
+# Always staged: an empty file also clears a key that an earlier release left behind.
+# A .pub file ends in a line break; drop trailing ones and stage exactly one.
+# The validator still rejects any embedded line break (a second key).
+support_key="${MATRIX_SUPPORT_SSH_PUBLIC_KEY:-}"
+while [[ "$support_key" == *$'\n' || "$support_key" == *$'\r' ]]; do support_key="${support_key%?}"; done
+if [ -n "$support_key" ]; then
+  printf '%s\n' "$support_key" >"$STAGE_DIR/bin/matrix-support-public-key"
+  bash "$STAGE_DIR/bin/matrix-support-access" --validate-key "$STAGE_DIR/bin/matrix-support-public-key"
+else
+  : >"$STAGE_DIR/bin/matrix-support-public-key"
+fi
+# END support public key
 
 cp -a "$ROOT_DIR/node_modules" "$STAGE_DIR/app/node_modules"
 bash "$ROOT_DIR/scripts/stage-host-pnpm.sh" "$STAGE_DIR"
