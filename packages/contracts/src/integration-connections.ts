@@ -144,9 +144,11 @@ export function parseConnectedIntegrations(value: unknown): ConnectedIntegration
     const connectedAt = asTrimmedString(record.connected_at, 64) ?? "";
     const connectionMethod = parseIntegrationConnectionMethod(service, record.connection_method);
     const outlookConnection = record.outlook_connection;
+    const outlookAuthorizationId = record.outlook_authorization_id;
     out.push({ id, service, accountLabel, accountEmail, status, connectedAt,
       ...(connectionMethod ? { connectionMethod } : {}),
       ...(outlookConnection === "matrix" || outlookConnection === "legacy" ? { outlookConnection } : {}),
+      ...(outlookConnection === "matrix" && isValidConnectionId(outlookAuthorizationId) ? { outlookAuthorizationId } : {}),
     });
   }
   return out;

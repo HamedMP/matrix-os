@@ -1,7 +1,7 @@
 import { createOutlookBrowserRoutes } from "./outlook/browser-routes.js";
 import type { OutlookRuntime } from "./outlook/runtime.js";
 import { isOutlookService } from "./outlook/oauth.js";
-import { isNativeOutlookConnection } from "./outlook/store.js";
+import { isNativeOutlookConnection, outlookConnectionMetadata } from "./outlook/store.js";
 import { OutlookError } from "./outlook/http.js";
 import type { OutlookGraph } from "./outlook/graph.js";
 import { createPostHogConsentRoutes } from "./posthog-consent-routes.js";

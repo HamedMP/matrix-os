@@ -58,6 +58,7 @@ export interface ConnectedServicesTable {
   status: ServiceStatus;
   connected_at: Date;
   last_used_at: Date | null;
+  outlook_authorization_id?: string | null;
 }
 
 export interface UserAppsTable {

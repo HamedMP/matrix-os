@@ -10,10 +10,11 @@ const account = { id: "microsoft-user", email: "owner@example.com" };
 
 describe("Matrix Outlook persistence", () => {
   let db: ReturnType<typeof createPlatformDb>;
+  let instance: Awaited<ReturnType<typeof createTestPGlite>>;
   let ownerId: string;
 
   beforeEach(async () => {
-    const instance = await createTestPGlite();
+    instance = await createTestPGlite();
     db = createPlatformDb({ dialect: instance.dialect });
     await db.migrate();
     await db.outlook.migrate();
@@ -86,6 +87,29 @@ describe("Matrix Outlook persistence", () => {
     expect(claims.flat()).toEqual([{ userId: ownerId, providerAccountId: "ap_legacy" }]);
     await db.outlook.markLegacyCleaned(ownerId, "ap_legacy");
     await expect(db.outlook.claimPendingLegacyCleanup(new Date(sweepTime.getTime() + 120_000))).resolves.toEqual([]);
+  });
+
+  it("keeps the existing default mailbox when an older mailbox is authorized again", async () => {
+    const input = { userId: ownerId, service, account, scopes: ["User.Read", "Mail.ReadWrite"], encrypt: () => "sealed" } as const;
+    const older = await db.outlook.link(input);
+    const newer = await db.outlook.link({ ...input, account: { id: "other-account", email: "other@example.com" } });
+    const olderAt = new Date("2026-11-25T10:00:00Z");
+    const newerAt = new Date("2026-11-26T10:00:00Z");
+    await instance.client.query("UPDATE connected_services SET connected_at = $1 WHERE id = $2", [olderAt.toISOString(), older.id]);
+    await instance.client.query("UPDATE connected_services SET connected_at = $1 WHERE id = $2", [newerAt.toISOString(), newer.id]);
+
+    const reconnected = await db.outlook.link(input);
+    expect(reconnected.id).toBe(older.id);
+    expect(reconnected.connected_at).toEqual(olderAt);
+    expect((await db.listConnectedServices(ownerId)).map(connection => connection.id)).toEqual([newer.id, older.id]);
+    expect(reconnected.outlook_authorization_id).toEqual(expect.any(String));
+    expect(reconnected.outlook_authorization_id).not.toBe(older.outlook_authorization_id);
+    const grant = await db.outlook.getGrant(ownerId, service, older.id);
+    expect(grant).not.toBeNull();
+    await expect(db.outlook.refreshGrant(ownerId, older.id, grant!.revision, "refreshed")).resolves.toBe(true);
+    await expect(db.getConnectedService(older.id)).resolves.toMatchObject({
+      outlook_authorization_id: reconnected.outlook_authorization_id,
+    });
   });
 
   it("fences refresh from concurrent reconnect and disconnect and deletes the credential on disconnect", async () => {
