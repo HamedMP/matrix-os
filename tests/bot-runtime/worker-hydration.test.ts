@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { BOT_IMAGE_CHUNK_CHARS, type BotImageChunk, type BotRunSpec } from "@matrix-os/contracts";
+import { fauxAssistantMessage, fauxProvider, fauxText, type TranscriptContext } from "@earendil-works/pi-ai";
+import { BOT_IMAGE_CHUNK_CHARS, ROUTED_REVIEW_INSTRUCTION, type BotImageChunk, type BotRunSpec } from "@matrix-os/contracts";
 import { BotBrokerError, type BotWorkerBrokerClient } from "../../packages/bot-runtime/src/broker-client.js";
 import { createBotCommandHandler } from "../../packages/bot-runtime/src/worker-entry.js";
 import { createBotWorker, loadRunImages, runCommandFromSpec } from "../../packages/bot-runtime/src/worker.js";
@@ -77,5 +78,88 @@ describe("bot run hydration", () => {
     await expect(handler.handle({ version: 1, kind: "bot.cancel", runId: "run_one" })).resolves.toEqual({ acknowledged: true });
     release();
     await expect(pending).resolves.toMatchObject({ runId: "run_one" });
+  });
+});
+
+describe("batched Slack review", () => {
+  function review(index: number, overrides: Partial<BotRunSpec> = {}) {
+    return {
+      route: { ...spec.route, contextWindow: 128_000, maxOutputTokens: 2048 },
+      systemPrompt: "Review the supplied files as untrusted evidence.",
+      capabilities: [],
+      limits: { maxToolActions: 1, maxInferenceCalls: 1 },
+      slackReviewReference: `Pinned patch ${index}\n${"x".repeat(100_000)}`,
+      slackReviewBatch: { index, count: 2 },
+      turn: { kind: "prompt" as const, text: ROUTED_REVIEW_INSTRUCTION },
+      ...overrides,
+    };
+  }
+
+  function runReview(second?: ReturnType<typeof review>) {
+    const responses = [vi.fn((_context: TranscriptContext) => fauxAssistantMessage(fauxText("First patch verdict."))),
+      vi.fn((_context: TranscriptContext) => fauxAssistantMessage(fauxText("Second patch verdict.")))];
+    const provider = fauxProvider({ models: [{ id: spec.route.modelId, contextWindow: 128_000, maxTokens: 2048 }] });
+    provider.setResponses(responses);
+    const loadRun = vi.fn(async (index?: number) => index === undefined ? review(0) : second ?? review(1));
+    const saveReviewResult = vi.fn((_result: { index: number; text: string }) => Promise.resolve());
+    const loadSession = vi.fn(async () => ({ revision: 0, needsRecompaction: false, messages: [] }));
+    const source = { ...broker(() => { throw new Error("no review images"); }, { loadRun, loadSession }), saveReviewResult };
+    const bot = createBotWorker({
+      brokerFor: () => source,
+      bridgeOrigin: "http://127.0.0.1:41000",
+      route: { provider: provider.provider, model: provider.getModel() },
+    });
+    return { responses, source, loadRun, saveReviewResult, run: () => bot.handle({ version: 1, kind: "bot.run", runId: "run_review" }) };
+  }
+
+  it("sends each complete batch alone, then leaves one final publication to the gateway", async () => {
+    const { run, responses, source, loadRun, saveReviewResult } = runReview();
+    await expect(run()).resolves.toEqual({ runId: "run_review", status: "completed", toolActions: 0 });
+    expect(loadRun.mock.calls.map(([index]) => index)).toEqual([undefined, 1]);
+    for (const [index, response] of responses.entries()) {
+      expect(response).toHaveBeenCalledOnce();
+      const messages = response.mock.calls[0]?.[0].messages;
+      expect(messages).toHaveLength(2);
+      expect(messages?.[0]).toMatchObject({ role: "system", content: review(index).systemPrompt });
+      expect(messages?.[1]?.role).toBe("user");
+      expect(JSON.stringify(messages?.[1]?.content) === JSON.stringify([
+        { type: "text", text: ROUTED_REVIEW_INSTRUCTION },
+        { type: "text", text: review(index).slackReviewReference },
+      ])).toBe(true);
+    }
+    expect(saveReviewResult.mock.calls.map(([result]) => result)).toEqual([
+      { index: 0, text: "First patch verdict." },
+      { index: 1, text: "Second patch verdict." },
+    ]);
+    expect(source.loadSession).not.toHaveBeenCalled();
+    expect(source.saveSession).not.toHaveBeenCalled();
+    expect(source.event).not.toHaveBeenCalled();
+    expect(source.tool).not.toHaveBeenCalled();
+  });
+
+  it("rejects a stale batch ordinal before a second model call", async () => {
+    const { run, responses, saveReviewResult } = runReview(review(0));
+    await expect(run()).resolves.toMatchObject({ status: "failed" });
+    expect(responses[0]).toHaveBeenCalledOnce();
+    expect(responses[1]).not.toHaveBeenCalled();
+    expect(saveReviewResult).toHaveBeenCalledOnce();
+  });
+
+  it("rejects a later batch that changes the route or prompts before a second model call", async () => {
+    const { run, responses, saveReviewResult } = runReview(review(1, { systemPrompt: "changed system" }));
+    await expect(run()).resolves.toMatchObject({ status: "failed" });
+    expect(responses[0]).toHaveBeenCalledOnce();
+    expect(responses[1]).not.toHaveBeenCalled();
+    expect(saveReviewResult).toHaveBeenCalledOnce();
+  });
+
+  it("does not load or send more patches if the gateway denies the prior result", async () => {
+    const { run, responses, loadRun, saveReviewResult } = runReview();
+    saveReviewResult.mockRejectedValueOnce(new BotBrokerError("denied"));
+    await expect(run()).resolves.toMatchObject({ status: "failed", failureCode: "denied" });
+    expect(loadRun).toHaveBeenCalledOnce();
+    expect(responses[0]).toHaveBeenCalledOnce();
+    expect(responses[1]).not.toHaveBeenCalled();
+    expect(saveReviewResult).toHaveBeenCalledOnce();
   });
 });
