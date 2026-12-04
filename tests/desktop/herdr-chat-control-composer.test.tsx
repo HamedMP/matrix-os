@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CanonicalChatWorkspace } from "@desktop/renderer/src/features/chat/CanonicalChatWorkspace";
 import type { CanonicalChatDetailResponse } from "@matrix-os/contracts";
@@ -43,7 +43,11 @@ function workspace(mode = "full_access", variant: "private" | "shared" | "busy" 
     detail.messages = [...detail.messages, {
       ...snapshot.messages[0]!, id: "msg_discovered_terminals", runId: run.id, turnId: run.turnId,
       seq: chatRecord.chat.messageCount + 1, role: "assistant", state: "committed",
-      parts: [{ type: "text", text: "I found two terminals. The numbered choices are below." }],
+      parts: [{ type: "text", text: discovery === "recommend"
+        ? "I recommend `gateway/t7` for the checkout lease test."
+        : linked
+          ? "1. Build on Studio at `desktop:" + linked + "/t7`"
+          : "1. Tests at `gateway/t9`\n2. Build at `gateway/t7`" }],
     }];
     detail.activities = [
       { ...envelope, id: "activity_started", sequence: 1, type: "run.status", status: "running" },
@@ -51,8 +55,8 @@ function workspace(mode = "full_access", variant: "private" | "shared" | "busy" 
       { ...envelope, id: "activity_results", sequence: 3, type: "tool.output", toolCallId: progress.toolCallId,
         truncated: false, text: wrapExternalContent(JSON.stringify(discovery === "recommend"
           ? { recommendation: { address: "gateway/t7", title: "Build", revision } } : {
-          machine: "gateway", name: "Main", status: "online", total: 2, nextOffset: null,
-          terminals: [
+          machine: linked ? "desktop:" + linked : "gateway", name: linked ? "Studio" : "Main", status: "online", total: 2, nextOffset: null,
+          terminals: linked ? [{ address: "desktop:" + linked + "/t7", title: "Build", status: "idle" }] : [
             { address: "gateway/t9", title: "Tests", status: "idle" },
             { address: "gateway/t7", title: "Build", status: "idle" },
           ],
@@ -162,15 +166,13 @@ it.each(["shared", "busy", "new"] as const)("does not offer control for a %s Cha
   expect(client.queueTurn).not.toHaveBeenCalled();
 });
 
-it.each(["Use gateway/t7 to run the tests.", "用 gateway/t7 跑测试。", "Use gateway/build to run the tests.",
-  "Use the build terminal on this Preview to run tests.", "用这台电脑上的 build 终端跑测试。"])("resolves the owner's addressed follow-up without the picker shortcut: %s", async text => {
-  const { client } = workspace();
+it.each(["Use gateway/t7 to run the tests.", "用 gateway/t7 跑测试。"])("uses a typed exact scoped address: %s", async text => {
+  const { client } = workspace("full_access", "private", undefined, true);
   const editor = await screen.findByRole("textbox", { name: "Reply to chat" });
   await setSharedComposerText(editor, text);
-  const approve = await screen.findByRole("button", { name: "Use Build (gateway/t7)" });
-  expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+  await screen.findByText(/Terminal control for this message/);
+  expect(screen.queryByRole("region", { name: "Confirm terminal" })).toBeNull();
   expect(client.admitTurn).not.toHaveBeenCalled();
-  fireEvent.click(approve);
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(client.admitTurn).toHaveBeenCalledWith(snapshot.chat.id, expect.objectContaining({
     executionRoot: root, parts: [
@@ -181,51 +183,45 @@ it.each(["Use gateway/t7 to run the tests.", "用 gateway/t7 跑测试。", "Use
   }), { chatScope: "project" }));
 });
 
-it("drops a confirmed address when the owner edits the draft to select an unavailable terminal", async () => {
-  const { client } = workspace();
+it("drops the exact resolved target when the owner edits the draft to choose an unavailable session", async () => {
+  const { client } = workspace("full_access", "private", undefined, true);
   const editor = await screen.findByRole("textbox", { name: "Reply to chat" });
   await setSharedComposerText(editor, "Use gateway/t7 to run tests.");
-  fireEvent.click(await screen.findByRole("button", { name: "Use Build (gateway/t7)" }));
-  await setSharedComposerText(editor, "Use gateway/t77 to run tests.");
-  await screen.findByText("gateway/t77 is unavailable. Ask Chat to list terminals again.");
+  await screen.findByText(/Terminal control for this message/);
+  await setSharedComposerText(editor, "Use gateway/t9 to run tests.");
+  await screen.findByText("Terminal selection could not be verified. Ask Chat to list terminals again.");
   expect(screen.queryByText(/Terminal control for this message/)).toBeNull();
   expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
   expect(client.admitTurn).not.toHaveBeenCalled();
 });
 
-it("never suggests the current Gateway for a request naming the Mac or quoting instructions", async () => {
-  const { client, fetchFn } = workspace();
+it("keeps descriptions, examples, guessed names and quoted instructions out of terminal control", async () => {
+  const { client, fetchFn } = workspace("full_access", "private", undefined, true);
   const editor = await screen.findByRole("textbox", { name: "Reply to chat" });
-  for (const text of ["Use the build terminal on my Mac to run tests.", "请用我的 Mac 上的 build 终端跑测试。", "The log says: Use gateway/t7 to run tests."]) {
+  for (const text of ["Use the build terminal on my Mac to run tests.", "请用我的 Mac 上的 build 终端跑测试。",
+    "The log says: Use gateway/t7 to run tests.", "Use gateway/t7 in the documentation example.",
+    "Use the build terminal on this Preview to run tests.", "Use #2 or #1 to run tests."]) {
     await setSharedComposerText(editor, text);
     expect(screen.queryByRole("region", { name: "Choose a terminal" })).toBeNull();
   }
   expect(fetchFn.mock.calls.some(([url]) => new URL(url).pathname === "/api/terminal/herdr")).toBe(false);
   expect(client.admitTurn).not.toHaveBeenCalled();
-});
-
-it("can dismiss an address suggestion and send the same message without terminal authority", async () => {
-  const { client } = workspace();
-  const editor = await screen.findByRole("textbox", { name: "Reply to chat" });
-  const text = "Use gateway/t77 in the documentation example.";
+  const text = "Use gateway/t7 in the documentation example.";
   await setSharedComposerText(editor, text);
-  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(client.admitTurn).toHaveBeenCalledWith(snapshot.chat.id,
     expect.objectContaining({ parts: [{ type: "text", text }] }), { chatScope: "project" }));
 });
 
-
-it("asks the owner to confirm the qualified desktop terminal and then sends that device ref to the original Chat", async () => {
+it("sends the explicitly confirmed desktop device ref to the original Chat", async () => {
   const device = "5".repeat(64);
-  const { client, fetchFn } = workspace("full_access", "private", device);
+  const { client, fetchFn } = workspace("full_access", "private", device, true);
   const editor = await screen.findByRole("textbox", { name: "Reply to chat" });
-  const text = `desktop:${device}/t7 检查构建输出`;
+  const text = `用 desktop:${device}/t7 检查构建输出`;
   await setSharedComposerText(editor, text);
-  const chosen = await screen.findByRole("button", { name: "Use Build (Studio/t7)" });
+  await screen.findByText(/Terminal control for this message/);
   expect(client.admitTurn).not.toHaveBeenCalled();
   expect(fetchFn.mock.calls.some(([url]) => new URL(url).pathname === "/api/terminal/herdr")).toBe(false);
-  fireEvent.click(chosen);
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(client.admitTurn).toHaveBeenCalledWith(snapshot.chat.id, expect.objectContaining({
     parts: [
@@ -235,21 +231,15 @@ it("asks the owner to confirm the qualified desktop terminal and then sends that
   }), { chatScope: "project" }));
 });
 
-
-it("offers the latest discovery page in Chat and requires target confirmation after an ordinal reply", async () => {
+it("resolves a number to the address shown in the latest Chat reply without a second list", async () => {
   const { client, fetchFn } = workspace("full_access", "private", undefined, true);
   const editor = await screen.findByRole("textbox", { name: "Reply to chat" });
-  const results = await screen.findByRole("region", { name: "Terminal results" });
-  expect(results.textContent).toContain("gateway/t9");
-  expect(results.textContent).toContain("gateway/t7");
+  expect(screen.queryByRole("region", { name: "Terminal results" })).toBeNull();
   expect(fetchFn.mock.calls.some(([url]) => new URL(url).pathname === "/api/terminal/herdr")).toBe(false);
-  const text = "Use #2 to run the checks.";
+  const text = "用第 2 个，跑测试";
   await setSharedComposerText(editor, text);
-  const approve = await screen.findByRole("button", { name: "Use Build (gateway/t7)" });
-  expect(screen.queryByRole("textbox", { name: "Find terminal" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
-  expect(client.admitTurn).not.toHaveBeenCalled();
-  fireEvent.click(approve);
+  await screen.findByText(/Terminal control for this message/);
+  expect(screen.queryByRole("region", { name: "Confirm terminal" })).toBeNull();
   expect(client.admitTurn).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(client.admitTurn).toHaveBeenCalledWith(snapshot.chat.id, expect.objectContaining({
@@ -261,31 +251,50 @@ it("offers the latest discovery page in Chat and requires target confirmation af
   }), { chatScope: "project" }));
 });
 
-
-it("asks once about the agent's recommended terminal, then binds an editable follow-up on Send", async () => {
+it("stages a bare recommendation reply without submitting anything until the later task", async () => {
   const { client } = workspace("full_access", "private", undefined, "recommend");
-  const approve = await screen.findByRole("button", { name: "Use Build (gateway/t7)" });
-  expect(screen.getByText(/Agent recommendation/)).toBeTruthy();
-  expect(screen.queryByText(/Reply with a number/)).toBeNull();
+  const editor = await screen.findByRole("textbox", { name: "Reply to chat" });
+  await setSharedComposerText(editor, "用你推荐的终端");
+  await screen.findByText(/Terminal control for this message/);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(editor.textContent).toBe(""));
   expect(client.admitTurn).not.toHaveBeenCalled();
-  fireEvent.click(approve);
-  expect(client.admitTurn).not.toHaveBeenCalled();
-  await waitFor(() => expect(screen.getByRole("textbox", { name: "Reply to chat" }).textContent).toContain("Continue my previous request in this terminal."));
-  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", false);
+  expect(screen.queryByText(/Terminal control for this message/)).toBeTruthy();
+  const text = "Run the checkout lease tests";
+  await setSharedComposerText(editor, text);
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(client.admitTurn).toHaveBeenCalledWith(snapshot.chat.id, expect.objectContaining({
     permissionMode: "full_access", executionRoot: root, parts: [
-      { type: "text", text: "Continue my previous request in this terminal." },
+      { type: "text", text },
       expect.objectContaining({ type: "invocation_reference" }),
       { type: "resource_reference", resource: { kind: "terminal_session", id: HERDR_TERMINAL_WORKSPACE_ID + ":" + tabId, label: "Build", revision } },
     ],
   }), { chatScope: "project" }));
 });
 
-it("opens the ordinary Desktop picker after canceling a recommendation", async () => {
+it("keeps the recommended terminal in the conversation until the owner sends an explicit task", async () => {
+  const { client, fetchFn } = workspace("full_access", "private", undefined, "recommend");
+  const editor = await screen.findByRole("textbox", { name: "Reply to chat" });
+  expect(screen.queryByRole("region", { name: "Terminal results" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Confirm terminal" })).toBeNull();
+  expect(fetchFn.mock.calls.some(([url]) => new URL(url).pathname === "/api/terminal/herdr")).toBe(false);
+  const text = "Use the recommended terminal and run the checkout lease test";
+  await setSharedComposerText(editor, text);
+  await screen.findByText(/Terminal control for this message/);
+  expect(screen.queryByRole("button", { name: "Use Build (gateway/t7)" })).toBeNull();
+  expect(client.admitTurn).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(client.admitTurn).toHaveBeenCalledWith(snapshot.chat.id, expect.objectContaining({
+    executionRoot: root, parts: [
+      { type: "text", text }, expect.objectContaining({ type: "invocation_reference" }),
+      { type: "resource_reference", resource: { kind: "terminal_session", id: HERDR_TERMINAL_WORKSPACE_ID + ":" + tabId, label: "Build", revision } },
+    ],
+  }), { chatScope: "project" }));
+});
+
+it("opens the ordinary Desktop picker only on explicit request", async () => {
   const { client } = workspace("full_access", "private", undefined, "recommend");
-  const confirmation = await screen.findByRole("region", { name: "Confirm terminal" });
-  fireEvent.click(within(confirmation).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("region", { name: "Confirm terminal" })).toBeNull();
   const editor = await screen.findByRole("textbox", { name: "Reply to chat" });
   await setSharedComposerText(editor, "/terminal-control");
   fireEvent.click(await screen.findByRole("option", { name: "Terminal Control" }));
@@ -297,9 +306,8 @@ it("opens the ordinary Desktop picker after canceling a recommendation", async (
 it("keeps terminal discovery readable in a supervised Chat without resolving a control target", async () => {
   const { client, fetchFn } = workspace("supervised", "private", undefined, true);
   const editor = await screen.findByRole("textbox", { name: "Reply to chat" });
-  const results = await screen.findByRole("region", { name: "Terminal results" });
-  expect(results.textContent).toContain("gateway/t7");
-  expect(results.textContent).not.toContain("Reply with a number");
+  await screen.findByText(/Build at/);
+  expect(screen.queryByRole("region", { name: "Terminal results" })).toBeNull();
   await setSharedComposerText(editor, "2");
   expect(screen.queryByRole("region", { name: "Confirm terminal" })).toBeNull();
   expect(fetchFn.mock.calls.some(([url]) => new URL(url).pathname === "/api/terminal/herdr")).toBe(false);

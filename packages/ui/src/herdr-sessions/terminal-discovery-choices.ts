@@ -1,6 +1,6 @@
 import type { CanonicalChatDetailResponse } from "@matrix-os/contracts";
 import {
-  HerdrDiscoveryQuerySchema, HerdrSessionIdSchema, HerdrSessionSchema,
+  HerdrCandidateInputSchema, HerdrDiscoveryQuerySchema, HerdrSessionIdSchema, HerdrSessionSchema,
   TERMINAL_CONTROL_MCP_SERVER_NAME, TerminalControlMachineSchema,
 } from "@matrix-os/contracts/herdr-terminals";
 import { z } from "zod/v4";
@@ -17,10 +17,9 @@ export interface TerminalDiscoveryChoice {
 export interface TerminalDiscoveryPage {
   id: string;
   choices: readonly TerminalDiscoveryChoice[];
+  numberedAddresses?: readonly (string | null)[];
   recommendation?: TerminalDiscoveryChoice;
 }
-
-export const TERMINAL_RECOMMENDATION_CONTINUATION = "Continue my previous request in this terminal.";
 
 const RECOMMENDATION_LABEL = `Use ${TERMINAL_CONTROL_MCP_SERVER_NAME}.terminal_recommend`;
 const DISCOVERY_LABEL = `Use ${TERMINAL_CONTROL_MCP_SERVER_NAME}.terminal_discover`;
@@ -96,6 +95,23 @@ function extractChoices(text: string, surface: TerminalDiscoverySurface): Termin
   return [...choices.values()];
 }
 
+function visibleNumberedChoices(text: string, choices: readonly TerminalDiscoveryChoice[], surface: TerminalDiscoverySurface) {
+  // CommonMark renders ordinals consecutively from the first marker. Only a plain
+  // list with consecutive source markers can safely supply the user's visible numbers.
+  if (/^[ \t]*(?:`{3,}|~{3,}|<)/m.test(text)) return;
+  const rows: Array<string | null> = [];
+  const addresses = new Set(choices.map(choice => choice.address));
+  let delimiter: string | undefined;
+  for (const match of text.matchAll(/^([ \t]*)(\d{1,9})([.)])[ \t]+([^\r\n]+)/gm)) {
+    delimiter ??= match[3];
+    if (rows.length === MAX_CHOICES || match[1] || match[2] !== String(rows.length + 1) || match[3] !== delimiter) return;
+    const exact = [...new Set([...match[4]!.matchAll(/`([^`]{1,200})`/g)]
+      .map(token => normalizeAddress(token[1]!, surface)).filter(address => address && addresses.has(address)))];
+    rows.push(exact.length === 1 ? exact[0] ?? null : null);
+  }
+  return rows.some(Boolean) ? rows : undefined;
+}
+
 /** Project choices only from the current private Chat's owner-authorized tool output. */
 export function terminalDiscoveryChoices(
   detail: CanonicalChatDetailResponse | null | undefined,
@@ -134,24 +150,60 @@ export function terminalDiscoveryChoices(
 
   const inventoryOutput = latestOutput(DISCOVERY_LABEL);
   const choices = inventoryOutput ? extractChoices(inventoryOutput.text, surface) : [];
+  const assistantText = message.parts.flatMap(part => part.type === "text" ? [part.text] : []).join("\n");
+  const numberedAddresses = visibleNumberedChoices(assistantText, choices, surface);
   const recommendationOutput = latestOutput(RECOMMENDATION_LABEL);
   const row = recommendationOutput && readTerminalResult(recommendationOutput.text, recommendationResult)?.recommendation;
   const address = row && normalizeAddress(row.address, surface);
   const recommendation = row && address ? { ...row, address } : undefined;
   return choices.length || recommendation ? {
     id: `${run.id}:${inventoryOutput?.id ?? ""}:${recommendationOutput?.id ?? ""}:${message.id}`,
-    choices,
+    choices, numberedAddresses,
     ...(recommendation ? { recommendation } : {}),
   } : undefined;
 }
 
-/** A number proposes a live target for confirmation, with no ability to grant control. */
-export function requestedTerminalChoice(text: string, page?: TerminalDiscoveryPage): string | undefined {
-  if (!page) return;
+export interface TerminalSelectionReply {
+  address: string;
+  choice?: TerminalDiscoveryChoice;
+  selectionOnly: boolean;
+}
+
+const RECOMMENDATION_REPLY = /^(?:(?:please\s+)?(?:use|select|confirm)\s+(?:the\s+)?recommended terminal\b|(?:请\s*)?(?:使用|用|选择|选|确认)\s*(?:你(?:所)?)?推荐(?:的|那个)?\s*终端)/iu;
+const NUMBER_REPLY = /^(?:(?:please\s+)?(?:use|select|confirm)\s+(?:terminal\s+)?#\s*(\d{1,2})|(?:请\s*)?(?:使用|用|选择|选|确认)\s*第\s*(\d{1,2})\s*(?:个|号))/iu;
+const ADDRESS_REPLY = /^(?:(?:please\s+)?(?:use|select|confirm)\s+|(?:请\s*)?(?:使用|用|选择|选|确认)\s*)?(`?)((?:gateway|(?:desktop|machine|herdr|matrix):[^\s`/]{1,128})(?:\/machine:[a-z0-9._-]{1,32})?\/t[0-9]{1,6}[a-z]{0,2})\1(?=$|[\s.:,;，。；：\p{Script=Han}])/iu;
+
+function replySuffix(tail: string): "selection" | "task" | undefined {
+  const suffix = tail.trim();
+  if (!suffix || /^[.!。！]+$/u.test(suffix)) return "selection";
+  // An explicit selector must lead the reply. Prose such as “Use #2 or #3”
+  // and “Use gateway/t1 in the documentation” are ordinary Chat messages.
+  const task = /^(?:and\s+|to\s+|接着|然后|并(?:且)?|[,:;，：；]\s*)/iu.exec(suffix);
+  const instruction = task && suffix.slice(task[0].length).trim();
+  if (instruction && !/^(?:or\b|instead\b|还是|或)/iu.test(instruction)) return "task";
+  if (/^(?:跑|运行|执行|检查|继续|查看|读取|读|看|验证|测试)/u.test(suffix)) return "task";
+}
+
+/** Identify explicit choices without treating ordinary Chat prose as consent. */
+export function terminalSelectionReply(text: string, page: TerminalDiscoveryPage | undefined, surface: TerminalDiscoverySurface): TerminalSelectionReply | undefined {
   const reply = text.trim();
-  const match = /^(?:#\s*)?(\d{1,2})$/.exec(reply)
-    ?? /^(?:please\s+)?(?:use|select)\s+(?:terminal\s+)?#\s*(\d{1,2})(?=$|[\s,;:，。；：])/i.exec(reply)
-    ?? /^第\s*(\d{1,2})\s*(?:个|号)$/u.exec(reply)
-    ?? /^(?:请\s*)?(?:使用|用|选择|选)\s*第\s*(\d{1,2})\s*(?:个|号)/u.exec(reply);
-  return match ? page.choices[Number(match[1]) - 1]?.address : undefined;
+  const recommendation = RECOMMENDATION_REPLY.exec(reply);
+  if (recommendation && page?.recommendation) {
+    const suffix = replySuffix(reply.slice(recommendation[0].length));
+    if (suffix) return { address: page.recommendation.address, choice: page.recommendation, selectionOnly: suffix === "selection" };
+  }
+  const number = /^(?:#\s*)?(\d{1,2})$/.exec(reply) ?? /^第\s*(\d{1,2})\s*(?:个|号)$/u.exec(reply) ?? NUMBER_REPLY.exec(reply);
+  if (number && page) {
+    const suffix = replySuffix(reply.slice(number[0].length));
+    const address = page.numberedAddresses?.[Number(number[1] ?? number[2]) - 1];
+    const choice = page.choices.find(row => row.address === address);
+    if (suffix && choice) return { address: choice.address, choice, selectionOnly: suffix === "selection" };
+  }
+  const exact = ADDRESS_REPLY.exec(reply);
+  if (!exact) return;
+  const address = normalizeAddress(exact[2]!, surface);
+  const suffix = replySuffix(reply.slice(exact[0].length));
+  if (!address || !suffix || !HerdrCandidateInputSchema.shape.address.safeParse(address).success) return;
+  const choice = page?.recommendation?.address === address ? page.recommendation : page?.choices.find(row => row.address === address);
+  if (choice) return { address, choice, selectionOnly: suffix === "selection" };
 }

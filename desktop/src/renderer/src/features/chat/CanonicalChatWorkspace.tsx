@@ -98,8 +98,8 @@ import { useChatCredentialDisclosure } from "./use-chat-credential-disclosure";
 import { ChatCredentialDisclosure } from "./ChatCredentialDisclosure";
 import { chatElectronPreviewWorktree, isChatElectronPreviewDraft, type StageChatWorktreeDraft } from "./ChatElectronPreview";
 import { canSendBackgroundMacCheck, isMacTerminalProbeDraft } from "./ChatMacTerminalProbe";
-import { herdrControlParts, terminalDiscoveryChoices, TERMINAL_RECOMMENDATION_CONTINUATION } from "@matrix-os/ui/herdr-sessions";
-import { requestedHerdrTerminal, type HerdrControlDraft } from "./HerdrChatControlAction";
+import { herdrControlParts, terminalDiscoveryChoices } from "@matrix-os/ui/herdr-sessions";
+import type { HerdrControlDraft } from "./HerdrChatControlAction";
 import { ChatWorktreeActions } from "./ChatWorktreeActions";
 import { isMacVerificationReceiptRun } from "../../../../shared/chat-electron-preview";
 import { MATCHING_MAC_BUILD } from "../../../../shared/chat-electron-preview-ipc";
@@ -527,9 +527,8 @@ function CanonicalChatWorkspaceContent({
     && providerSelectionScopeReady && selectionAvailable && selection?.interactionMode === "default"
     && providerCatalog.instances.find(instance => instance.id === selection.instanceId)?.driverKind === "codex"
     ? {
-      api, authGeneration, runtimeSlot, computerName: computerName ?? undefined, requestedTarget: requestedHerdrTerminal(draft),
+      api, authGeneration, runtimeSlot, computerName: computerName ?? undefined,
       draftText: draft, terminalDiscovery,
-      continuePreviousTask: () => setDraft(current => current.trim() ? current : TERMINAL_RECOMMENDATION_CONTINUATION),
       readOnly: !chatWorktree || mentionPermission.permissionMode !== "full_access" || selection.permissionMode !== "full_access",
       scope: JSON.stringify([admissionIdentity, draftRequestIdentity, chatWorktree?.projectId, chatWorktree?.worktreeId]),
     } : undefined;
@@ -669,6 +668,16 @@ function CanonicalChatWorkspaceContent({
       || uploadingAttachments
       || matrixAttachments.pending
     ) return;
+    if (herdr?.stage) {
+      if (!herdr.isCurrent()) return;
+      if (composerHasContext || submission.invocations.length || submission.projectSkill) {
+        setSubmissionError("Include the terminal task in the message before sending attachments or references.");
+        return;
+      }
+      herdr.stage();
+      updateDraftIfUnchanged(draftRevision, { text: "", referenceTokens: [] });
+      return;
+    }
     const terminalRequest = isMacTerminalProbeDraft(submission.text);
     const previewRequest = isChatElectronPreviewDraft(submission.text);
     if (terminalRequest && (attachments.items.length || referenceTokens.length)) {

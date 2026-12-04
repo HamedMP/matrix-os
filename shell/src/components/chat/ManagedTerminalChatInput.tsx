@@ -5,10 +5,7 @@ import type { CanonicalChatResourceReference } from "@matrix-os/contracts";
 import { Button } from "@matrix-os/ui";
 import {
   HerdrControlPicker,
-  requestedManagedTerminalAddress,
-  requestedTerminalChoice,
-  TERMINAL_RECOMMENDATION_CONTINUATION,
-  TerminalDiscoveryResults,
+  useConversationalTerminalTarget,
   type HerdrSessionsRequest,
   type TerminalDiscoveryPage,
 } from "@matrix-os/ui/herdr-sessions";
@@ -19,7 +16,7 @@ type Props = ComponentProps<typeof ChatInput> & {
   managedTerminalScope?: ManagedTerminalChatScope;
   terminalDiscovery?: TerminalDiscoveryPage;
 };
-type Choice = { key: string; target?: CanonicalChatResourceReference; address?: string; dismissed?: true };
+type Choice = { key: string; bound?: { target: CanonicalChatResourceReference; address: string }; dismissed?: true };
 function matchingScope(scope?: ManagedTerminalChatScope, other?: ManagedTerminalChatScope) {
   return Boolean(scope && other && scope.chatId === other.chatId && scope.projectId === other.projectId && scope.worktreeId === other.worktreeId);
 }
@@ -33,62 +30,62 @@ export function ManagedTerminalChatInput({ managedTerminalScope, terminalDiscove
   const discovery = idle && !props.activeRunId && !recovery ? terminalDiscovery : undefined;
   const scope = managedTerminalScope && request && idle && props.permissionMode === "full_access"
     && (!recovery || matchingScope(managedTerminalScope, recovery)) ? managedTerminalScope : undefined;
-  const explicitTarget = requestedManagedTerminalAddress(props.composer.text);
-  const discoveryAddress = scope && !explicitTarget ? requestedTerminalChoice(props.composer.text, discovery) : undefined;
-  const numberedChoice = discovery?.choices.find(choice => choice.address === discoveryAddress && choice.address.startsWith("matrix:"));
-  const keyFor = (target?: string, page?: string) => scope
-    ? JSON.stringify([props.scope, gatewayUrl, scope, props.composer.permissionIdentity, target, page]) : null;
-  const recommendationKey = discovery?.recommendation ? keyFor(discovery.recommendation.address, discovery.id) : null;
-  const [ignoredRecommendation, setIgnoredRecommendation] = useState<string | null>(null);
-  const recommendation = recommendationKey && recommendationKey !== ignoredRecommendation && !explicitTarget && !numberedChoice
-    ? discovery?.recommendation : undefined;
-  const discoveryChoice = numberedChoice ?? recommendation;
-  const manualTarget = explicitTarget ?? numberedChoice?.address;
-  const manualKey = keyFor(manualTarget, numberedChoice ? discovery?.id : undefined);
-  const requestedTarget = explicitTarget ?? discoveryChoice?.address;
-  const key = recommendation ? recommendationKey : manualKey;
+  const key = scope ? JSON.stringify([props.scope, gatewayUrl, scope, props.composer.permissionIdentity]) : null;
   const [choice, setChoice] = useState<Choice | null>(null);
   const selected = choice?.key === key ? choice : null;
   if (choice && !selected) setChoice(null);
-  const choosing = Boolean(key && (selected || requestedTarget || recovery) && !selected?.target && !selected?.dismissed);
-  const selectionPending = choosing && !recommendation;
-  const needsSelection = Boolean(recovery && !selected?.target);
-  const current = useRef<Choice | null>(null);
+  const conversation = useConversationalTerminalTarget({
+    request: key && !selected && !recovery ? request : undefined, scope: key, text: props.composer.text, page: discovery, surface: "web",
+  });
+  const bound = selected?.bound ?? conversation.bound;
+  const choosing = Boolean(key && (selected || recovery) && !bound && !selected?.dismissed);
+  const selectionPending = choosing || conversation.pending;
+  const needsSelection = Boolean(recovery && !bound);
+  const current = useRef(bound);
   useLayoutEffect(() => {
-    current.current = selected;
-    return () => { current.current = null; };
-  }, [selected]);
-  const dismiss = () => setChoice(key && (requestedTarget || recovery) ? { key, dismissed: true } : null);
+    current.current = bound;
+    return () => { current.current = undefined; };
+  }, [bound]);
+  const dismiss = () => {
+    if (recovery && key) setChoice({ key, dismissed: true });
+    else if (selected) setChoice(null);
+    else conversation.remove();
+  };
+  const openPicker = (pickerKey: string) => {
+    conversation.remove();
+    setChoice({ key: pickerKey });
+  };
   const onSubmit: Props["onSubmit"] = (text, files, options) => {
     if (selectionPending || needsSelection) return Promise.resolve(false);
-    if (!selected?.target || options?.retrySubmission) return props.onSubmit(text, files, options);
-    if (!scope || current.current !== selected || (props.isCurrentAuthority && !props.isCurrentAuthority())) {
+    if (!bound || options?.retrySubmission) return props.onSubmit(text, files, options);
+    if (!scope || current.current !== bound || (props.isCurrentAuthority && !props.isCurrentAuthority())) {
       return Promise.resolve(false);
     }
-    current.current = null;
-    setChoice(null);
+    if (conversation.stage) {
+      if (files?.length || options?.resources?.length || options?.projectSkillProjectId) return Promise.resolve(false);
+      conversation.stage();
+      return Promise.resolve(true);
+    }
+    current.current = undefined;
+    dismiss();
     const attachmentRequestId = recovery?.upload.attachments === props.composer.attachments ? recovery.upload.requestId : undefined;
     return props.onSubmit(text, files, {
       ...options,
-      managedTerminalControl: { ...scope, target: selected.target, ...(attachmentRequestId ? { attachmentRequestId } : {}) },
+      managedTerminalControl: { ...scope, target: bound.target, ...(attachmentRequestId ? { attachmentRequestId } : {}) },
     });
   };
 
   return <>
-    {discovery && (discovery.choices.length > 0 || !scope) && <TerminalDiscoveryResults page={discovery} canChoose={Boolean(scope)} />}
     {key && choosing && request && <HerdrControlPicker key={key} managedOnly request={request}
-      requestedTarget={requestedTarget} discoveryChoice={discoveryChoice} recommended={Boolean(recommendation)} onCancel={dismiss}
-      onSelect={(target, address) => {
-        if (recommendation && !props.composer.text.trim()) props.composer.setText(TERMINAL_RECOMMENDATION_CONTINUATION);
-        setChoice({ key, target, address });
-      }} />}
-    {selected?.target && <div className="flex items-center gap-2 px-2 pb-1 text-sm">
-      <span role="status">Terminal control for this message · {selected.target.label} ({selected.address})</span>
+      onCancel={dismiss} onSelect={(target, address) => setChoice({ key, bound: { target, address } })} />}
+    {conversation.status && <p role="status" className="px-2 text-sm text-muted-foreground">{conversation.status}</p>}
+    {bound && <div className="flex items-center gap-2 px-2 pb-1 text-sm">
+      <span role="status">Terminal control for this message · {bound.target.label} ({bound.address})</span>
       <Button type="button" variant="ghost" size="sm" onClick={dismiss}>Remove</Button>
     </div>}
     {needsSelection && !choosing && <div className="flex items-center gap-2 px-2 text-sm">
       <span role="status">{key ? "Choose a terminal to send this message." : "Terminal control is unavailable for this draft."}</span>
-      {key && <Button type="button" size="sm" variant="secondary" onClick={() => setChoice({ key })}>Choose terminal</Button>}
+      {key && <Button type="button" size="sm" variant="secondary" onClick={() => openPicker(key)}>Choose terminal</Button>}
       <Button type="button" size="sm" variant="ghost" onClick={() => props.composer.clear({
         sentAttachmentIds: props.composer.attachments.map(attachment => attachment.id),
       })}>Discard draft</Button>
@@ -96,9 +93,6 @@ export function ManagedTerminalChatInput({ managedTerminalScope, terminalDiscove
     <ChatInput {...props} matrixGatewayUrl={gatewayUrl} onSubmit={onSubmit}
       terminalControlPending={selectionPending || needsSelection}
       canRestoreTerminalDraft={matchingScope(managedTerminalScope, props.composer.failedSend?.submission?.managedTerminalControl)}
-      onChooseManagedTerminal={manualKey ? () => {
-        setIgnoredRecommendation(recommendationKey);
-        setChoice({ key: manualKey });
-      } : undefined} />
+      onChooseManagedTerminal={key ? () => openPicker(key) : undefined} />
   </>;
 }

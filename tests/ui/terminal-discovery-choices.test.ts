@@ -7,7 +7,7 @@ import {
 import { wrapExternalContent } from "@matrix-os/kernel/security/external-content";
 import { createCanonicalChatFixture } from "../contracts/fixtures/canonical-chat";
 import {
-  requestedTerminalChoice,
+  terminalSelectionReply,
   terminalDiscoveryChoices,
 } from "../../packages/ui/src/herdr-sessions/terminal-discovery-choices";
 
@@ -15,7 +15,7 @@ const LABEL = "Use matrix-terminal.terminal_discover";
 const RECOMMEND = "Use matrix-terminal.terminal_recommend";
 const DEVICE = "a".repeat(64);
 
-function inventoryDetail(result: unknown, label = LABEL): CanonicalChatDetailResponse {
+function inventoryDetail(result: unknown, label = LABEL, body = "Try 2 for desktop:made-up/t2."): CanonicalChatDetailResponse {
   const { snapshot } = createCanonicalChatFixture("completed");
   const run = snapshot.runs[0]!;
   const { project, providerBinding, activeRun: _activeRun, ...chat } = snapshot.chat;
@@ -25,7 +25,7 @@ function inventoryDetail(result: unknown, label = LABEL): CanonicalChatDetailRes
     messages: [...snapshot.messages, {
       id: "msg_discovery", chatId: run.chatId, runId: run.id, turnId: run.turnId,
       seq: 2, role: "assistant", state: "committed", createdAt: run.createdAt,
-      parts: [{ type: "text", text: "Try 2 for desktop:made-up/t2." }],
+      parts: [{ type: "text", text: body }],
     }],
     turns: snapshot.turns,
     runs: snapshot.runs,
@@ -78,19 +78,47 @@ describe("current owner-authorized terminal discovery", () => {
     expect(terminalDiscoveryChoices(detail, "desktop")).toBeUndefined();
   });
 
-  it("uses matching tool output to number each option rather than numbered assistant prose", () => {
-    const page = terminalDiscoveryChoices(inventoryDetail(studio), "web");
+  it("binds numbers to verified addresses in the visible reply even when the agent reorders them", () => {
+    const page = terminalDiscoveryChoices(inventoryDetail(studio, LABEL,
+      "1. Review at `matrix:Build_DEV/t2`\n2. Tests at `matrix:Build_DEV/t1`"), "web");
     expect(page?.choices).toEqual([
       { address: "matrix:Build_DEV/t1", title: "Tests", computer: "Build Preview" },
       { address: "matrix:Build_DEV/t2", title: "Review", computer: "Build Preview" },
     ]);
-    for (const reply of ["2", "Use #2", "Use #2, run the tests", "Use #2 to run the checks.", "用第2个", "用第2个跑测试"]) {
-      expect(requestedTerminalChoice(reply, page)).toBe("matrix:Build_DEV/t2");
+    for (const reply of ["2", "Use #2", "Use #2, run the tests", "Use #2 to run the checks.", "用第2个", "用第 2 个，跑测试", "用第2个跑测试"]) {
+      expect(terminalSelectionReply(reply, page, "web")?.address).toBe("matrix:Build_DEV/t1");
     }
-    for (const reply of ["3", "20", "2 tests failed", "Use 2 factors", "Use #21", "第20个", "第2个例子", "2.5"]) {
-      expect(requestedTerminalChoice(reply, page)).toBeUndefined();
+    for (const reply of ["3", "20", "2 tests failed", "Use 2 factors", "Use #21", "第20个", "第2个例子", "2.5",
+      "Use #2 or #1 to run tests", "Use #2, or #1", "The log says use #2", "yes", "Use matrix:other/t1 to run tests"]) {
+      expect(terminalSelectionReply(reply, page, "web")).toBeUndefined();
     }
-    expect(requestedTerminalChoice("2", undefined)).toBeUndefined();
+    expect(terminalSelectionReply("2", undefined, "web")).toBeUndefined();
+  });
+
+  it("does not bind a number with repeated labels, unknown addresses, or two distinct addresses", () => {
+    const page = terminalDiscoveryChoices(inventoryDetail(studio, LABEL,
+      "1. a `matrix:Build_DEV/t1` or `matrix:Build_DEV/t2`\n2. b `matrix:unknown/t1`\n3. c `matrix:Build_DEV/t1`\n3. d `matrix:Build_DEV/t2`"), "web");
+    for (const text of ["1", "2", "3"]) expect(terminalSelectionReply(text, page, "web")).toBeUndefined();
+    expect(terminalSelectionReply("Use matrix:Build_DEV/t2 to inspect tests", page, "web")?.address).toBe("matrix:Build_DEV/t2");
+  });
+
+  it("declines ordinals when Markdown would show a different list number", () => {
+    const page = terminalDiscoveryChoices(inventoryDetail(studio, LABEL,
+      "1. Overview\n3. Review at `matrix:Build_DEV/t2`\n2. Tests at `matrix:Build_DEV/t1`"), "web");
+    expect(terminalSelectionReply("Use #2 and run the tests", page, "web")).toBeUndefined();
+    expect(terminalSelectionReply("Use matrix:Build_DEV/t2 to inspect tests", page, "web")?.address).toBe("matrix:Build_DEV/t2");
+  });
+
+  it("distinguishes staging a recommendation from confirming it together with a real task", () => {
+    const recommendation = { address: "matrix:Build_DEV/t2", title: "Review", revision: "b".repeat(64) };
+    const page = terminalDiscoveryChoices(inventoryDetail({ recommendation }, RECOMMEND), "web");
+    for (const text of ["Use the recommended terminal", "用你推荐的终端"]) {
+      expect(terminalSelectionReply(text, page, "web")).toEqual({ address: recommendation.address, choice: recommendation, selectionOnly: true });
+    }
+    for (const text of ["Use the recommended terminal and run tests", "用你推荐的终端跑测试"]) {
+      expect(terminalSelectionReply(text, page, "web")?.selectionOnly).toBe(false);
+    }
+    expect(terminalSelectionReply("Use the recommended terminals", page, "web")).toBeUndefined();
   });
 
   it("shows only surface-addressable entries and ignores inventory-only computers", () => {

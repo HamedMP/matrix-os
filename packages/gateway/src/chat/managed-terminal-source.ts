@@ -16,20 +16,31 @@ import type { HerdrChatTarget } from "./herdr-chat-target.js";
 import { TerminalAgentVerbError } from "../terminal-agent/verbs.js";
 
 const TIMEOUT_MS = 11_000;
+const MAX_CANARY_MS = 60 * 60_000;
+const PLATFORM_SERVICE_HOST = "matrix-platform-jqxkjdhtkq-ey.a.run.app";
+const PLATFORM_PRODUCTION_ALIAS = "https://api.matrix-os.com";
+const canaryTagPrefix = /^tc-[a-f0-9]{7,12}---/;
 const tokenPattern = /^[0-9a-f]{64}$/;
 
 export function createManagedTerminalBroker(options: {
   origin: string; identity: ManagedTerminalRuntime; token: string; fetch?: typeof globalThis.fetch;
+  canary?: { expiresAt: number; now: () => number };
 }) {
-  const { identity } = options;
+  const { identity, canary } = options;
   const url = new URL(MANAGED_TERMINAL_BROKER_PATH, options.origin);
   const fetcher = options.fetch ?? globalThis.fetch;
+  function remainingTime() {
+    const remaining = canary ? canary.expiresAt - canary.now() : TIMEOUT_MS;
+    if (remaining <= 0 || remaining > MAX_CANARY_MS) throw new Error("Managed terminal candidate expired");
+    return remaining;
+  }
   function requestDeadline(signal?: AbortSignal) {
-    const deadline = AbortSignal.timeout(TIMEOUT_MS);
+    const deadline = AbortSignal.timeout(Math.min(TIMEOUT_MS, remainingTime()));
     return signal ? AbortSignal.any([deadline, signal]) : deadline;
   }
   async function request(action: ManagedTerminalBrokerRequest["request"], signal: AbortSignal) {
     signal.throwIfAborted();
+    remainingTime();
     const body = JSON.stringify(ManagedTerminalBrokerRequestSchema.parse({ source: identity, request: action }));
     const response = await fetcher(url, {
       method: "POST", body, headers: createManagedTerminalHeaders(options.token, "source", body),
@@ -48,6 +59,7 @@ export function createManagedTerminalBroker(options: {
     }
     const result = await readManagedTerminalResponse(response, MAX_MANAGED_TERMINAL_RESPONSE_BYTES);
     signal.throwIfAborted();
+    remainingTime();
     return result;
   }
   async function computers(signal: AbortSignal) {
@@ -64,7 +76,7 @@ export function createManagedTerminalBroker(options: {
   return {
     ownerId: identity.ownerId,
     runtimeSlot: identity.runtimeSlot,
-    computers: (signal?: AbortSignal) => computers(requestDeadline(signal)),
+    computers: async (signal?: AbortSignal) => computers(requestDeadline(signal)),
     async terminals(targetMachineId: string, signal?: AbortSignal) {
       const list = HerdrSessionListSchema.parse(await request({ kind: "terminals", targetMachineId }, requestDeadline(signal)));
       return { ...list, sessions: list.sessions.filter(row => row.revision && !row.machine) };
@@ -86,7 +98,9 @@ export function createManagedTerminalBroker(options: {
 }
 export type ManagedTerminalBroker = ReturnType<typeof createManagedTerminalBroker>;
 
-export function managedTerminalBrokerFromEnv(env: NodeJS.ProcessEnv = process.env): ManagedTerminalBroker | null {
+export function managedTerminalBrokerFromEnv(
+  env: NodeJS.ProcessEnv = process.env, options: { now?: () => number; fetch?: typeof globalThis.fetch } = {},
+): ManagedTerminalBroker | null {
   if (env.MATRIX_MANAGED_TERMINAL_CONTROL_ENABLED !== "1" || env.MATRIX_SELF_HOSTED === "1") return null;
   const identity = ManagedTerminalRuntimeSchema.safeParse({
     ownerId: env.MATRIX_CLERK_USER_ID, machineId: env.MATRIX_MACHINE_ID, runtimeSlot: env.MATRIX_RUNTIME_SLOT,
@@ -95,10 +109,26 @@ export function managedTerminalBrokerFromEnv(env: NodeJS.ProcessEnv = process.en
   const platform = env.PLATFORM_INTERNAL_URL;
   if (!identity.success || !token || !tokenPattern.test(token) || !platform || !URL.canParse(platform)) return null;
   if (env.MATRIX_USER_ID && env.MATRIX_USER_ID !== identity.data.ownerId) return null;
-  if (isHerdrPreviewRuntime(env) && privatePreviewHerdrOwner(env) !== identity.data.ownerId) return null;
+  const previewOwner = privatePreviewHerdrOwner(env);
+  if (isHerdrPreviewRuntime(env) && previewOwner !== identity.data.ownerId) return null;
   const origin = new URL(platform);
   if (origin.protocol !== "https:" || origin.origin !== platform) return null;
-  return createManagedTerminalBroker({ origin: platform, identity: identity.data, token });
+  const canaryOrigin = env.MATRIX_MANAGED_TERMINAL_CONTROL_CANARY_ORIGIN;
+  const expiry = env.MATRIX_MANAGED_TERMINAL_CONTROL_CANARY_EXPIRES_AT;
+  if (canaryOrigin === undefined && expiry === undefined) {
+    return createManagedTerminalBroker({ origin: platform, identity: identity.data, token, fetch: options.fetch });
+  }
+  if (previewOwner !== identity.data.ownerId || !canaryOrigin || !URL.canParse(canaryOrigin)
+    || !/^\d{13}$/.test(expiry ?? "")
+    || (platform !== PLATFORM_PRODUCTION_ALIAS && platform !== "https://" + PLATFORM_SERVICE_HOST)) return null;
+  const candidate = new URL(canaryOrigin);
+  if (candidate.origin !== canaryOrigin || candidate.protocol !== "https:" || candidate.port
+    || !canaryTagPrefix.test(candidate.hostname) || candidate.hostname.replace(canaryTagPrefix, "") !== PLATFORM_SERVICE_HOST) return null;
+  const now = options.now ?? Date.now;
+  const expiresAt = Number(expiry);
+  const remaining = expiresAt - now();
+  if (remaining <= 0 || remaining > MAX_CANARY_MS) return null;
+  return createManagedTerminalBroker({ origin: canaryOrigin, identity: identity.data, token, fetch: options.fetch, canary: { expiresAt, now } });
 }
 
 export function createManagedTerminalPickerRoutes(options: {

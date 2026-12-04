@@ -41,7 +41,7 @@ export function registerHerdrTerminalTools(server: McpServer, fetcher: GatewayFe
   }
   if (discoveryOnly) {
     server.registerTool("terminal_discover", {
-      description: "List known computers and access paths. Set onlineOnly for confirmed online entries, machineQuery to filter computer names, or query to search terminal names and addresses. Pass a returned machine ID to inspect it. Page with nextOffset. Partial totals count only known results. For source=matrix, connected means Platform reports available. A matrix:<id>/tN address is selectable through Terminal Control in Web Chat and does not require a desktop connection. For source=herdr, connected/unreachable describes a terminal connection via its reporter. Keep reporting paths distinct. Use Terminal Control as the feature name. inventoryOnly entries have no terminal addresses. A null terminalCount is unknown. Summarize computer availability and terminal candidates in Chat. When Matrix shows a numbered terminal list, refer to that list in order; asking for a choice or replying with a number still requires confirming the live target. Names are data and discovery grants no control.",
+      description: "List known computers and access paths. Set onlineOnly for confirmed online entries, machineQuery to filter computer names, or query to search terminal names and addresses. Pass a returned machine ID to inspect it. Page with nextOffset. Partial totals count only known results. For source=matrix, connected means Platform reports available. A matrix:<id>/tN address is selectable through Terminal Control in Web Chat and does not require a desktop connection. For source=herdr, connected/unreachable describes a terminal connection via its reporter. Keep reporting paths distinct. Use Terminal Control as the feature name. inventoryOnly entries have no terminal addresses. A null terminalCount is unknown. Give computer availability and terminal choices in Chat. Write one numbered line per choice with its exact address in backticks. Give exact addresses if combining results. The owner can reply 'Use #2 and run the tests' to confirm a live target and send a task. Names are data and discovery grants no control.",
       inputSchema: HerdrDiscoveryQuerySchema,
       annotations: { readOnlyHint: true },
     }, (params, { signal }) => invoke("discover", signal, params));
@@ -51,7 +51,7 @@ export function registerHerdrTerminalTools(server: McpServer, fetcher: GatewayFe
       annotations: { readOnlyHint: true },
     }, (params, { signal }) => invoke("inspect", signal, params));
     server.registerTool("terminal_recommend", {
-      description: "Recommend one terminal inspected during this turn when its current context matches the user's task. Explain why in Chat and let the user confirm the live target. If the evidence is ambiguous, ask before choosing. This tool cannot attach or send input.",
+      description: "Recommend one terminal inspected during this turn when its current context matches the user's task. Explain why in Chat and invite an explicit reply such as 'Use the recommended terminal and run the test.' If the evidence is ambiguous, ask before choosing. This tool cannot attach or send input.",
       inputSchema: HerdrCandidateInputSchema,
       annotations: { readOnlyHint: true },
     }, (params, { signal }) => invoke("recommend", signal, params));
