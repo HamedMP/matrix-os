@@ -108,10 +108,12 @@ function providerEdge() {
           expect(createHash("sha256").update(String(parsed.code_verifier)).digest("base64url")).toBe(challenges.get(id));
           return tokenPair(0);
         }
-        expect(parsed).toMatchObject({ grant_type: "refresh_token", refresh_token: `refresh-${id}-${current?.rotation}` });
+        expect(parsed?.grant_type).toBe("refresh_token");
+        if (parsed?.refresh_token !== `refresh-${id}-${current?.rotation}`) return reply(400, { error: "invalid_grant" });
         return current?.refreshRevoked ? reply(400, { error: "invalid_grant" }) : tokenPair(current!.rotation + 1);
       }
-      expect(new Headers(init.headers as HeadersInit).get("authorization")).toBe(`Bearer access-${id}-${current?.rotation}`);
+      const authorization = new Headers(init.headers as HeadersInit).get("authorization");
+      if (authorization !== `Bearer access-${id}-${current?.rotation}`) return reply(401, { error: "invalid_token" });
       if (init.method === "DELETE") {
         expect(url.pathname).toBe("/api/v2/oauth/tokens/current.json");
         if (current!.accessRevoked) return reply(401);
@@ -318,6 +320,37 @@ it("updates the exact approved Zendesk ticket once through the real external Cor
     expect((await tool("call_tool", { ...write, approval_id: approvalId })).isError).toBe(true);
     expect(f.calls.filter(call => call.method === "PUT")).toEqual([{ host: "second-support.zendesk.com",
       path: "/api/v2/tickets/42.json", method: "PUT", body: { ticket: { status: "solved", priority: "high" } } }]);
+  } finally { await f.close(); }
+});
+
+it("keeps a rotated Zendesk grant after a transient local save failure", async () => {
+  const f = await fixture();
+  try {
+    const direct = await f.connect(accountIds[0]!, "Work");
+    expect((await f.post(`/${direct}/refresh`, "POST")).status).toBe(200);
+    f.failRotatedRevoke(accountIds[0]!);
+    const saveRotation = vi.spyOn(f.db.googleWorkspaceStore!, "saveRotatedRevocation")
+      .mockRejectedValueOnce(new Error("temporary fixture storage failure"));
+    expect((await f.post(`/${direct}`, "DELETE")).status).toBe(502);
+    expect(saveRotation).toHaveBeenCalledTimes(2);
+    await f.db.raw("UPDATE matrix_google_workspace_credentials SET revoke_lease_until = now() WHERE connection_id = $1", [direct]);
+    expect((await f.post(`/${direct}`, "DELETE")).status).toBe(200);
+    expect(f.tokens.get(accountIds[0]!)).toMatchObject({ rotation: 2, accessRevoked: true, refreshRevoked: true });
+  } finally { await f.close(); }
+});
+
+it("keeps cleanup pending when a stale Zendesk token can't prove revocation", async () => {
+  const f = await fixture();
+  try {
+    const direct = await f.connect(accountIds[0]!, "Work");
+    expect((await f.post(`/${direct}/refresh`, "POST")).status).toBe(200);
+    f.failRotatedRevoke(accountIds[0]!);
+    vi.spyOn(f.db.googleWorkspaceStore!, "saveRotatedRevocation")
+      .mockRejectedValue(new Error("fixture storage failure"));
+    expect((await f.post(`/${direct}`, "DELETE")).status).toBe(502);
+    await f.db.raw("UPDATE matrix_google_workspace_credentials SET revoke_lease_until = now() WHERE connection_id = $1", [direct]);
+    expect((await f.post(`/${direct}`, "DELETE")).status).toBe(502);
+    expect(await f.db.googleWorkspaceStore!.getGrant(f.userId, "zendesk", direct)).toMatchObject({ revoking: true });
   } finally { await f.close(); }
 });
 

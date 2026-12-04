@@ -3,6 +3,7 @@ import { ZENDESK_CONNECT_CALLBACK_PATH } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import { GoogleWorkspaceOAuthError, type WorkspaceCredentials } from "../google-workspace/oauth.js";
 import { discardGoogleWorkspaceBody, readGoogleWorkspaceJson } from "../google-workspace/provider-response.js";
+import { persistRevocationRotation } from "../google-workspace/revocation-rotation.js";
 import { zendeskDeadline, zendeskRequest } from "./http.js";
 import { ZendeskTenant, zendeskOrigin, zendeskTenantOf } from "./tenant.js";
 
@@ -85,6 +86,7 @@ export function createZendeskConnectOAuth(options: {
     });
     discardGoogleWorkspaceBody(response.body);
     if (response.status !== 204 && response.status !== 401) throw new GoogleWorkspaceOAuthError();
+    return response.status === 204;
   }
 
   async function rotateForCleanup(previous: WorkspaceCredentials, signal: AbortSignal) {
@@ -123,16 +125,21 @@ export function createZendeskConnectOAuth(options: {
         throw new GoogleWorkspaceOAuthError("consent_required");
       }
       const signal = zendeskDeadline(caller);
-      if (previous.expiresAt > now()) await revokeCurrent(tenant, previous.accessToken, signal);
+      const revoke = (accessToken: string) => revokeCurrent(tenant, accessToken, signal);
+      const persist = (credential: WorkspaceCredentials) => persistRevocationRotation(
+        credential, persistRotation, () => revokeCurrent(tenant, credential.accessToken, zendeskDeadline()),
+      );
+      const previousRevoked = previous.expiresAt > now() && await revoke(previous.accessToken);
       // The public revoke endpoint documents access token invalidation. Verify
       // the paired refresh token is unusable before removing Matrix's record.
       const rotated = await rotateForCleanup(previous, signal);
-      if (!rotated) return;
-      await persistRotation(rotated);
-      await revokeCurrent(tenant, rotated.accessToken, signal);
+      if (!rotated && previousRevoked) return;
+      if (!rotated) throw new GoogleWorkspaceOAuthError("unavailable");
+      await persist(rotated);
+      const rotatedRevoked = await revoke(rotated.accessToken);
       const stillRefreshable = await rotateForCleanup(rotated, signal);
-      if (!stillRefreshable) return;
-      await persistRotation(stillRefreshable);
+      if (!stillRefreshable && rotatedRevoked) return;
+      if (stillRefreshable) await persist(stillRefreshable);
       throw new GoogleWorkspaceOAuthError("unavailable");
     },
   };
