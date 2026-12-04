@@ -49,6 +49,7 @@
     "#messaging-origin": "./src/messaging-origin.ts",
     "#message-board-schemas": "./src/message-board/schemas.ts",
     "#message-board-tasks": "./src/message-board/tasks.ts",
+    "#message-board-bounded-response": "./src/message-board/bounded-response.ts",
     "#inference-response-limits": "./src/inference-response-limits.ts",
     "#native-mobile-target": "./src/native-mobile-target.ts",
     "#pilot-cohort": "./src/pilot-cohort.ts",
