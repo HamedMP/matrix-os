@@ -112,6 +112,7 @@ interface NativeAppDocumentLifecycle {
 
 interface NativeAppRegistration {
   binding: NativeAppOsLoad["binding"];
+  appOs?: NativeAppOsLoad;
   appIdentity: string; routeSlug: string; gatewayOrigin: string; authGeneration: number;
   controller: AbortController; openWindow: number; openCount: number; dispose?: () => void;
 }
@@ -363,7 +364,7 @@ export class NativeAppBridge {
     this.removeSender(senderId);
     const lifetime = this.options.getSenderLifecycle?.(senderId);
     if (this.options.getSenderLifecycle && (!lifetime || lifetime.isDestroyed())) throw new Error("App document is unavailable");
-    const identity: NativeAppRegistration = { binding: appOs?.binding ?? null, appIdentity, routeSlug, gatewayOrigin: new URL(this.options.gatewayOrigin()).origin, authGeneration: this.options.authGeneration(), controller: new AbortController(), openWindow: 0, openCount: 0 };
+    const identity: NativeAppRegistration = { binding: appOs?.binding ?? null, ...(appOs ? { appOs } : {}), appIdentity, routeSlug, gatewayOrigin: new URL(this.options.gatewayOrigin()).origin, authGeneration: this.options.authGeneration(), controller: new AbortController(), openWindow: 0, openCount: 0 };
     if (lifetime) {
       const navigation = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
         if (!details.isMainFrame || details.isSameDocument) return;
@@ -526,9 +527,14 @@ export class NativeAppBridge {
   /** The sender's registration now, and whether it still is the current one later. */
   private appOsDocument(sender: NativeAppSender): NativeAppOsDocument {
     const identity = this.authorizeCapability(sender);
+    const isCurrent = () => this.senders.get(sender.id) === identity && this.isAuthorized(sender, identity);
     return {
-      identity, viewerId: String(sender.id),
-      isCurrent: () => this.senders.get(sender.id) === identity && this.isAuthorized(sender, identity),
+      identity, viewerId: String(sender.id), isCurrent,
+      onUnbound: () => {
+        if (!identity.appOs || !isCurrent()) return;
+        void this.checkReload(sender.id, identity, identity.appOs)
+          .catch((error: unknown) => console.warn("[native-app-bridge] app view not replaced", error instanceof Error ? error.name : "UnknownError"));
+      },
     };
   }
 
