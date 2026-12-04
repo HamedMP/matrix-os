@@ -1,4 +1,4 @@
-import { getRandomValues } from "expo-crypto";
+import { randomFillSync } from "node:crypto";
 import { createContext, runInContext, type Context } from "node:vm";
 import { TextDecoder } from "node:util";
 import {
@@ -10,7 +10,7 @@ import { buildMobileAppBridgeScript, createMobileAppCapabilityBroker } from "../
 import { createAppOsApprovals } from "../lib/app-os-approvals";
 import { createMobileAppOsHost } from "../lib/app-os-host";
 
-jest.mock("expo-crypto", () => ({ getRandomValues: jest.fn((bytes: Uint8Array) => jest.requireActual("node:crypto").randomFillSync(bytes)) }));
+const randomValues = jest.fn((bytes: Uint8Array) => randomFillSync(bytes));
 
 const runtimeUrl = "https://app.matrix-os.com/vm/fixture/apps/notes/?session=fixture";
 const installation = "c".repeat(64);
@@ -50,7 +50,9 @@ function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: s
     (path === APP_GRANTS_PATH ? AppOsGrantRequestSchema : AppOsCallRequestSchema).parse(JSON.parse(init.body as string)), path,
   ));
   const connection = {
-    computer: "https://app.matrix-os.com/vm/fixture", name: name || undefined, request,
+    computer: "https://app.matrix-os.com/vm/fixture", name: name || undefined,
+    // As the real one: the last thing before a request leaves the phone.
+    request: async (path: string, init: RequestInit, beforeSend?: () => Promise<void>) => { await beforeSend?.(); return request(path, init); },
     openSocket: jest.fn(async (_app: string, _installation: string, _signal: AbortSignal) => {
       const socket = new FakeSocket();
       sockets.push(socket);
@@ -64,7 +66,10 @@ function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: s
   const broker = createMobileAppCapabilityBroker({
     app: "notes", runtimeUrl, launchId: "launch", platform, request: bridgeRequest,
     reply: (script) => { scripts.push(script); if (delivering) runInContext(script, context); else undelivered.push(script); },
-    appOs: () => createMobileAppOsHost({ app: "notes", installation: loaded ?? undefined, launch: "launch", connection: () => connection, approvals }),
+    appOs: {
+      randomValues,
+      createHost: (present) => createMobileAppOsHost({ app: "notes", installation: loaded ?? undefined, launch: "launch", connection: () => connection, approvals, present }),
+    },
   });
   const posted: string[] = [];
   const listeners: Record<string, () => void> = {};
@@ -259,6 +264,52 @@ describe("approval", () => {
     else app.broker.dispose();
     await settle();
     app.answers[0](true);
+    await settle();
+    expect(app.request).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds a grant while Android checks for the asking document, until that document answers", async () => {
+    const app = launch(untilGranted(), installation, "android");
+    const pending = app.run("MatrixOS.terminal.tabs.list()");
+    await settle();
+    app.stall();
+    for (let report = 0; report < 2; report++) app.broker.navigated(runtimeUrl);
+    app.answers[0](true);
+    await settle();
+    expect(app.calls(APP_GRANTS_PATH)).toEqual([]);
+    app.resume();
+    await expect(pending).resolves.toEqual(list);
+    expect(app.calls(APP_GRANTS_PATH)).toEqual([{ app: "notes", scope: "terminal.control", installation }]);
+  });
+
+  it("holds the retry when the check starts while the grant is stored", async () => {
+    const reply = untilGranted();
+    let stored!: () => void;
+    const storing = new Promise<void>((resolve) => { stored = resolve; });
+    const app = launch(async (body, path) => { if (path === APP_GRANTS_PATH) await storing; return reply(body, path); }, installation, "android");
+    const pending = app.run("MatrixOS.terminal.tabs.list()");
+    await settle();
+    app.answers[0](true);
+    await settle();
+    app.stall();
+    app.broker.navigated(runtimeUrl);
+    stored();
+    await settle();
+    expect(app.calls(APP_OS_CALL_PATH)).toHaveLength(1);
+    app.resume();
+    await expect(pending).resolves.toEqual(list);
+  });
+
+  it("drops a held grant, and the retry, when another document took the place of the asking one", async () => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+    const app = launch(untilGranted(), installation, "android");
+    void app.run("MatrixOS.terminal.tabs.list()");
+    await settle();
+    app.leave();
+    app.broker.navigated(runtimeUrl);
+    app.answers[0](true);
+    await settle();
+    jest.advanceTimersByTime(3_000);
     await settle();
     expect(app.request).toHaveBeenCalledTimes(1);
   });
@@ -464,6 +515,22 @@ describe("page boundary", () => {
     expect(socket.closed).toBe(false);
   });
 
+  it.each([
+    { stream: "1", frame: { type: "input", data: "x" } }, { stream: [1], close: true }, { stream: true, close: true }, { stream: "1", close: true },
+    { stream: 1 }, { stream: 1, close: "yes" }, { stream: 1, close: true, frame: {} }, { stream: 1, frame: {}, confirm: 1 }, { stream: 1, frame: {}, more: 1 },
+    { stream: 0, frame: {} }, { confirm: "1" }, { close: true },
+  ])("forwards nothing of the malformed stream message %j", async (message) => {
+    const app = launch();
+    const { socket } = await app.open();
+    await settle();
+    const before = socket.sent.length;
+    await app.broker.receive(JSON.stringify({ type: "matrix:app-stream", launchId: "launch", ...app.identity(), ...message }), runtimeUrl);
+    expect(socket.sent).toHaveLength(before);
+    // The stream goes on, and `null` is a payload.
+    await app.broker.receive(JSON.stringify({ type: "matrix:app-stream", launchId: "launch", ...app.identity(), stream: 1, frame: null }), runtimeUrl);
+    expect(socket.sent.slice(before)).toEqual([{ type: "data", id: "s1", frame: null }]);
+  });
+
   it("gives page code no way to the grant route", async () => {
     const app = launch();
     await settle();
@@ -551,7 +618,7 @@ describe("page boundary", () => {
   });
 
   it("refuses App OS when the phone has no secure random source", async () => {
-    jest.mocked(getRandomValues).mockImplementationOnce(() => { throw new Error("no source"); });
+    randomValues.mockImplementationOnce(() => { throw new Error("no source"); });
     const app = launch();
     await settle();
     expect(keyScripts(app.scripts)).toHaveLength(0);
@@ -683,6 +750,21 @@ describe("streams", () => {
     socket.receive({ type: "event", id, event: { type: "output", seq: 1, data: "late" } });
     await settle();
     expect(app.scripts).toHaveLength(scripts);
+  });
+
+  it("ends the dial of a connection that was given up, and only that one", async () => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+    const app = launch();
+    app.connection.openSocket.mockImplementationOnce(() => new Promise(() => {}));
+    const refused = app.subscribe().catch((error: unknown) => error);
+    await settle();
+    jest.advanceTimersByTime(APP_OS_HOST_TIMEOUT_MS);
+    expect(await refused).toMatchObject({ code: "unavailable" });
+    await app.open();
+    const signals = () => app.connection.openSocket.mock.calls.map(([, , signal]) => signal.aborted);
+    expect(signals()).toEqual([true, false]);
+    app.broker.dispose();
+    expect(signals()).toEqual([true, true]);
   });
 
   it("closes a socket that only connects after the document is gone", async () => {

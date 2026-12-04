@@ -36,6 +36,17 @@ const RequestSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("os.open"), input: OperationInput.extend({ stream: StreamId }) }),
 ]);
 
+/**
+ * Every field of a stream message. JSON has no `undefined`, so a payload is
+ * missing exactly when it is undefined; `null` is one.
+ */
+const envelope = { type: z.literal("matrix:app-stream"), launchId: z.string(), documentId: z.string(), key: z.string() };
+const StreamMessageSchema = z.union([
+  z.strictObject({ ...envelope, confirm: StreamId }),
+  z.strictObject({ ...envelope, stream: StreamId, close: z.literal(true) }),
+  z.strictObject({ ...envelope, stream: StreamId, frame: z.unknown().refine((frame) => frame !== undefined) }),
+]);
+
 export function isAppOsKind(kind: unknown): kind is string {
   return typeof kind === "string" && kind.startsWith("os.");
 }
@@ -60,8 +71,8 @@ interface Lane { target: { reply: number } | { stream: number }; items: Item[]; 
  * waits is dropped for one last `ended` script. Nothing else is queued until
  * the page confirms that one.
  */
-function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
-  inject(batch: object): void; onOverflow(stream: number): void; onStalled(): void; onResumed(): void;
+function createPageQueue({ inject, onOverflow, onStalled, onResumed, onPresent }: {
+  inject(batch: object): void; onOverflow(stream: number): void; onStalled(): void; onResumed(): void; onPresent(): void;
 }) {
   const lanes = new Map<string, Lane>();
   let queuedBytes = 0;
@@ -151,8 +162,12 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
     lanes.delete(key);
   }
 
+  /** The document has not yet answered for the last navigation report. */
+  const checking = () => presenceDue || presenceDeadline;
+
   return {
     drop,
+    checking,
     reply(id: number, body: unknown) { push({ reply: id }, { text: JSON.stringify(body), offset: 0 }); },
     event(stream: number, event: unknown) {
       if (stalled) return;
@@ -171,13 +186,14 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
       if (reason !== "ended" && reason !== "closed") drop(stream);
       push({ stream }, { close: reason });
     },
-    confirm(confirmed: unknown) {
+    confirm(confirmed: number) {
       if (!unconfirmed || confirmed !== unconfirmed) return;
       clearTimeout(check);
       unconfirmed = 0;
       presenceDeadline = false;
       if (stalled) { stalled = false; onResumed(); }
       flush();
+      if (!checking()) onPresent();
     },
     checkPresence() {
       if (stalled) return;
@@ -194,13 +210,18 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
 }
 
 /**
- * Native side of `MatrixOS.os` for one document. `createHost` gives null when
- * the app has no App OS connection. A page that stalls loses its host, and gets
+ * Native side of `MatrixOS.os` for one document. A page that stalls loses its host, and gets
  * a new one once it runs again.
  */
-export function createAppOsPage(createHost: () => MobileAppOsHost | null, inject: (batch: object) => void) {
+export function createAppOsPage(createHost: (present: () => Promise<void>) => MobileAppOsHost, inject: (batch: object) => void) {
   const streams = new Map<number, { send(frame: unknown): void; close(): void } | null>();
-  let host = createHost();
+  /** Hosts that wait for the document to answer. A host that ends stops waiting itself. */
+  let waiting: Array<() => void> = [];
+  function present(): Promise<void> {
+    // Another check can have started by the time one is answered.
+    return queue.checking() ? new Promise<void>((resolve) => { waiting.push(resolve); }).then(present) : Promise.resolve();
+  }
+  let host: MobileAppOsHost | null = createHost(present);
   let active = true;
   let stalled = false;
   let stalls = 0;
@@ -211,12 +232,14 @@ export function createAppOsPage(createHost: () => MobileAppOsHost | null, inject
     streams.clear();
     host?.dispose();
     host = null;
+    waiting = [];
   }
   const queue = createPageQueue({
     inject: (batch) => { if (active) inject(batch); },
     onOverflow: (stream) => finish(stream, "overflow"),
     onStalled: () => { stalled = true; stalls++; endHost(); },
-    onResumed: () => { stalled = false; host = createHost(); },
+    onResumed: () => { stalled = false; host = createHost(present); },
+    onPresent: () => { for (const resolve of waiting.splice(0)) resolve(); },
   });
 
   function finish(stream: number, reason: string): void {
@@ -268,15 +291,17 @@ export function createAppOsPage(createHost: () => MobileAppOsHost | null, inject
       }
       if (active && stalls === before) queue.reply(id, body);
     },
-    /** `{ confirm }`, `{ stream, frame }` or `{ stream, close: true }`. */
-    receive(message: Record<string, unknown>): void {
-      if (message.confirm !== undefined) { queue.confirm(message.confirm); return; }
-      const stream = Number(message.stream);
+    /** `{ confirm }`, `{ stream, frame }` or `{ stream, close: true }` with the envelope. Anything else is dropped. */
+    receive(untrusted: unknown): void {
+      const { data: message } = StreamMessageSchema.safeParse(untrusted);
+      if (!message) { console.warn("[app-os] malformed stream message"); return; }
+      if ("confirm" in message) { queue.confirm(message.confirm); return; }
+      const { stream } = message;
       // What waits may outlive the stream itself.
-      if (message.close === true) queue.drop(stream);
+      if ("close" in message) queue.drop(stream);
       const handle = streams.get(stream);
       if (!handle) return;
-      if (message.close === true) { streams.delete(stream); handle.close(); return; }
+      if ("close" in message) { streams.delete(stream); handle.close(); return; }
       try { handle.send(message.frame); }
       catch (error: unknown) {
         console.warn("[app-os] stream send refused", error instanceof Error ? error.name : "UnknownError");

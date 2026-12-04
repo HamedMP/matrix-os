@@ -18,12 +18,17 @@ The spec states acceptance checks rather than numbered stories. They map to:
 | PR | Branch | Tasks | Depends on |
 | --- | --- | --- | --- |
 | 1 contracts | `app-platform-api` | T001-T005 | `main` |
-| 1b route coverage | `app-os/01b-route-coverage` | T006-T007 | 1 |
-| 2 gateway calls | `app-os/02-gateway-calls` | T008-T015 | 1b |
-| 3 gateway streams | `app-os/03-gateway-streams` | T016-T021 | 2 |
-| 4 web host | `app-os/04-web-host` | T022-T028 | 3 |
-| 5 native hosts | `app-os/05-native-hosts` | T029-T034 | 4 |
-| 6 example and guidance | `app-os/06-example` | T035-T037 | 5 |
+| 2 route coverage | `app-os/01b-route-coverage` | T006-T007 | 1 |
+| 3 gateway calls | `app-os/02-gateway-calls` | T008-T015 | 2 |
+| 4 approval lifecycle and terminal session | `app-os/03a-terminal-session` | T016 | 3 |
+| 5 gateway streams | `app-os/03-gateway-streams` | T017-T021 | 4 |
+| 6 stream limits | `app-os/03b-stream-limits` | T018-T019 follow-up | 5 |
+| 7 web host | `app-os/04-web-host` | T022-T028 | 6 |
+| 8 Electron host | `app-os/05-electron-host` | T029-T031 | 7 |
+| 9 Native Mobile host | `app-os/05-native-hosts` | T032-T034 | 8 |
+| 10 example and guidance | `app-os/07-example` | T035-T037 | 9 |
+
+PR 8 also carries web host fixes, and PR 10 Native Mobile fixes, to stay within the PR size limits.
 
 ## Phase 1: Setup
 
@@ -55,38 +60,38 @@ The spec states acceptance checks rather than numbered stories. They map to:
 
 **Independent test**: attach, run a command, revoke, and the tab survives.
 
-- [ ] T016 [US2] Extract the attach session with existing tests unchanged into `packages/gateway/src/terminal/tab-session.ts` and use it from `packages/gateway/src/server/terminal-ws-routes.ts`
-- [ ] T017 [P] [US2] Write failing snapshot chunk tests in `tests/gateway/app-os/snapshot-chunks.test.ts`
-- [ ] T018 [US2] Write failing socket and stream tests in `tests/gateway/app-os/socket.test.ts` and `tests/gateway/app-os/terminal-stream.test.ts`
-- [ ] T019 [US2] Implement `packages/gateway/src/app-os/socket.ts`, `packages/gateway/src/app-os/terminal-stream.ts` and `packages/gateway/src/app-os/snapshot-chunks.ts`
-- [ ] T020 [US2] Register `/ws/app-os` in `packages/gateway/src/auth.ts` and `packages/gateway/src/server/app-os-routes.ts`
-- [ ] T021 [US2] Add the real-runtime attach test in `tests/gateway/app-os/terminal-attach.integration.test.ts`
+- [x] T016 [US2] Extract the attach session with existing tests unchanged into `packages/gateway/src/terminal/tab-session.ts` and use it from `packages/gateway/src/server/terminal-ws-routes.ts`
+- [x] T017 [P] [US2] Write failing snapshot chunk tests in `tests/gateway/app-os/snapshot-chunks.test.ts`
+- [x] T018 [US2] Write failing socket and stream tests in `tests/gateway/app-os/socket.test.ts` and `tests/gateway/app-os/terminal-stream.test.ts`
+- [x] T019 [US2] Implement `packages/gateway/src/app-os/socket.ts`, `packages/gateway/src/app-os/terminal-stream.ts` and `packages/gateway/src/app-os/snapshot-chunks.ts`
+- [x] T020 [US2] Register `/ws/app-os` in `packages/gateway/src/auth.ts` and `packages/gateway/src/server/app-os-routes.ts`
+- [x] T021 [US2] Add the real-runtime attach test in `tests/gateway/app-os/terminal-attach.integration.ts`
 
 ## Phase 5: US3 - Approve once, revoke any time (P2)
 
 **Independent test**: one prompt, remembered approval, revoke from Settings, on each host.
 
-- [ ] T022 [P] [US3] Write failing approval queue and prompt tests in `tests/ui/app-os-approval.test.tsx`
-- [ ] T023 [US3] Implement the queue, prompt and panel in `packages/ui/src/app-os/`
-- [ ] T024 [P] [US3] Write failing web host tests in `tests/shell/app-os-host.test.ts`
-- [ ] T025 [US3] Implement the web host in `shell/src/lib/app-os-host.ts` and wire `shell/src/components/AppViewer.tsx`
-- [ ] T026 [US3] Write failing tests in `tests/shell/app-os-generate.test.ts`, then gate `generate()` and `navigate()` in `shell/src/lib/os-bridge.ts`
-- [ ] T027 [US3] Block the new routes for `gatewayFetch` with tests in `tests/shell/app-os-host.test.ts` and `shell/src/components/app-viewer-bridge-policy.ts`
-- [ ] T028 [US3] Add the App permissions section in `shell/src/components/Settings.tsx`
-- [ ] T029 [P] [US3] Write failing Electron host tests in `tests/desktop/native-app-os.test.ts`
-- [ ] T030 [US3] Implement the Electron host in `desktop/src/main/embeds/native-app-os.ts`, `desktop/src/shared/native-app-os.ts` and `desktop/src/preload/index.ts`
-- [ ] T031 [US3] Gate Electron `generate()` in `desktop/src/main/embeds/native-app-bridge.ts` and add the panel in `desktop/src/renderer/src/features/settings/SettingsView.tsx`
-- [ ] T032 [P] [US3] Write failing Native Mobile host tests in `apps/mobile/__tests__/app-os-host.test.ts`
-- [ ] T033 [US3] Implement the Native Mobile host in `apps/mobile/lib/app-os-host.ts` and `apps/mobile/components/AppRuntimeFrame.tsx`
-- [ ] T034 [US3] Add the Native Mobile revoke list under `apps/mobile/app/settings-detail/`
+- [x] T022 [P] [US3] Write failing approval queue and prompt tests in `tests/ui/app-os-approval.test.tsx`
+- [x] T023 [US3] Implement the queue, prompt and panel in `packages/ui/src/app-os/`
+- [x] T024 [P] [US3] Write failing web host tests in `tests/shell/app-os-host.test.ts`
+- [x] T025 [US3] Implement the web host in `shell/src/lib/app-os-frame.ts` and `packages/ui/src/app-os/` and wire `shell/src/components/AppViewer.tsx`
+- [x] T026 [US3] Write failing tests in `tests/shell/app-os-generate.test.ts`, then gate `generate()` and `navigate()` in `shell/src/lib/os-bridge.ts`
+- [x] T027 [US3] Block the new routes for `gatewayFetch` with tests in `tests/shell/app-os-host.test.ts` and `shell/src/components/app-viewer-bridge-policy.ts`
+- [x] T028 [US3] Add the App permissions section in `shell/src/components/Settings.tsx`
+- [x] T029 [P] [US3] Write failing Electron host tests in `tests/desktop/native-app-os.test.ts`
+- [x] T030 [US3] Implement the Electron host in `desktop/src/main/embeds/native-app-os.ts`, `desktop/src/shared/native-app-os.ts` and `desktop/src/preload/index.ts`
+- [x] T031 [US3] Gate Electron `generate()` in `desktop/src/main/embeds/native-app-bridge.ts` and add the panel in `desktop/src/renderer/src/features/settings/SettingsView.tsx`
+- [x] T032 [P] [US3] Write failing Native Mobile host tests in `apps/mobile/__tests__/app-os-host.test.ts`
+- [x] T033 [US3] Implement the Native Mobile host in `apps/mobile/lib/app-os-host.ts` and `apps/mobile/components/AppRuntimeFrame.tsx`
+- [x] T034 [US3] Add the Native Mobile revoke list under `apps/mobile/app/settings-detail/`
 
 ## Phase 6: US4 - Example and guidance (P3)
 
 **Independent test**: the example builds and runs against the real client.
 
-- [ ] T035 [P] [US4] Write failing example tests in `tests/default-apps/terminal-lite.test.tsx`
-- [ ] T036 [US4] Build the example in `examples/apps/terminal-lite/`
-- [ ] T037 [P] [US4] Write `docs/dev/app-os-api.md` and update `docs/dev/app-capabilities.md`, `skills/matrix/app-builder/SKILL.md` and `home/agents/knowledge/app-generation.md`
+- [x] T035 [P] [US4] Write failing example tests in `tests/default-apps/terminal-lite.test.tsx`
+- [x] T036 [US4] Build the example in `examples/apps/terminal-lite/`
+- [x] T037 [P] [US4] Write `docs/dev/app-os-api.md` and update `docs/dev/app-capabilities.md`, `skills/matrix/app-builder/SKILL.md` and `home/agents/knowledge/app-generation.md`
 
 ## Phase 7: Polish and release readiness
 
@@ -109,5 +114,5 @@ T031 needs T023. T006-T007 only need T004.
 
 ## Strategy
 
-The smallest useful slice is PRs 1-4: approval, revoke and live Terminal on web.
-PR 5 brings the other hosts level, and PR 6 makes it usable by builders.
+The smallest useful slice is PRs 1-7: approval, revoke and live Terminal on web.
+PRs 8-9 bring the other hosts level, and PR 10 makes it usable by builders.

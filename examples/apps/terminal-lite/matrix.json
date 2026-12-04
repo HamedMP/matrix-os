@@ -1,0 +1,19 @@
+{
+  "name": "Terminal Lite",
+  "description": "A small terminal built on the App OS API.",
+  "slug": "terminal-lite",
+  "version": "1.0.0",
+  "runtime": "vite",
+  "runtimeVersion": "^1.0.0",
+  "listingTrust": "first_party",
+  "scope": "personal",
+  "category": "developer",
+  "icon": "terminal",
+  "permissions": ["terminal.list", "terminal.control"],
+  "build": {
+    "install": "pnpm install --ignore-workspace --prefer-offline",
+    "command": "pnpm build",
+    "output": "dist",
+    "timeout": 120
+  }
+}
