@@ -50,8 +50,13 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     const savedPostHog = savedPostHogAction(requestedService, requestedAction);
     const service = savedPostHog?.service ?? requestedService;
     const action = savedPostHog?.action ?? requestedAction;
-    const rest = selectedPostHogRestAction(service, action, requestedParams, mcpPresetBroker);
-    const params = savedPostHog && !rest ? savedPostHogParams(action, requestedParams) : requestedParams;
+    let rest: Awaited<ReturnType<typeof selectedPostHogRestAction>>;
+    try {
+      rest = await selectedPostHogRestAction(service, action, requestedParams, uid, connectionId, mcpPresetBroker);
+    } catch (error: unknown) {
+      return integrationActionFailure(c, error, service, action);
+    }
+    const params = rest?.params ?? (savedPostHog ? savedPostHogParams(action, requestedParams) : requestedParams);
     if (rest && !connectionId) return c.json(postHogRebindRequired(action, false), 409);
     if (savedPostHog && !rest) {
       // A caller-supplied REST region cannot select or attest to the OAuth grant's region.
@@ -73,7 +78,9 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     }
 
     // Validate action params against the registry definition
-    if (rest && !rest.definition.schema.safeParse(params).success) return c.json({ error: "Invalid action parameters" }, 400);
+    if (rest && (params?.region !== rest.region || !rest.definition.schema.safeParse(params).success)) {
+      return c.json({ error: "Invalid action parameters" }, 400);
+    }
     const paramValidation = rest ? { valid: true as const } : validateActionParams(actionDef, params);
     if (!paramValidation.valid) {
       return c.json({

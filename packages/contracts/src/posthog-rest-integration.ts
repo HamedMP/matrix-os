@@ -19,6 +19,15 @@ export function postHogRestRegionForPreset(preset: string | null) {
   return POSTHOG_REST_REGION.options.find(region => POSTHOG_REST_PRESETS[region].id === preset);
 }
 
+export function bindPostHogRestRegion(
+  region: PostHogRestRegion,
+  params?: Record<string, unknown>,
+): Record<string, unknown> & { region: PostHogRestRegion } {
+  const insightId = params?.insightId;
+  const numericId = typeof insightId === "string" && /^[1-9]\d{0,15}$/.test(insightId) ? Number(insightId) : undefined;
+  return { ...params, region, ...(Number.isSafeInteger(numericId) ? { insightId: numericId } : {}) };
+}
+
 const region = { region: POSTHOG_REST_REGION };
 const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const project = { ...region, projectId: id };
@@ -26,7 +35,7 @@ const item = { ...project, insightId: id };
 const page = { limit: z.number().int().min(1).max(100).optional(), offset: z.number().int().min(0).max(100_000).optional() };
 const name = z.string().min(1).max(255);
 // PostHog stores descriptions in a CharField capped at 400 characters.
-const description = z.string().min(1).max(400).optional();
+const description = z.string().max(400).optional();
 const metadata = z.strictObject({ ...item, name: name.optional(), description })
   .refine(value => value.name !== undefined || value.description !== undefined);
 

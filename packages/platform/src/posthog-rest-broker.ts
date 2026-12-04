@@ -1,5 +1,5 @@
 import { POSTHOG_OAUTH_SERVICE_ID } from "@matrix-os/contracts/integration-marketplace";
-import { POSTHOG_REST_REGION, POSTHOG_REST_PRESETS, postHogRestRegionForPreset } from "@matrix-os/contracts/posthog-rest-integration";
+import { bindPostHogRestRegion, POSTHOG_REST_REGION, POSTHOG_REST_PRESETS, postHogRestRegionForPreset } from "@matrix-os/contracts/posthog-rest-integration";
 import type { PostHogRestConnectChoice } from "./posthog-rest-connect-choice.js";
 import type { ManagedMcpPresetBroker } from "./granola-preset-broker.js";
 import type { PostHogRestOAuth, PostHogRestStore } from "./posthog-rest-oauth.js";
@@ -41,10 +41,16 @@ export function createPostHogRestBroker({ db, oauth, fetcher, assertAllowed, cho
     }
   }
 
+  async function postHogRestRegion(userId: string, connectionId: string) {
+    const row = await db.getCustomMcpServerForBroker(connectionId, userId);
+    return row?.id === connectionId && row.user_id === userId ? postHogRestRegionForPreset(row.preset_id) : undefined;
+  }
+
   function withManaged(managed: ManagedMcpPresetBroker): ManagedMcpPresetBroker {
     return {
       ...managed,
       isPostHogRestAvailable: oauth.configured,
+      postHogRestRegion,
       ...(choice ? { postHogConsent: {
         origin: () => choice.origin,
         render: choice.render,
@@ -84,15 +90,11 @@ export function createPostHogRestBroker({ db, oauth, fetcher, assertAllowed, cho
           return callApproved({ ...input, connectionId });
         }
         if (!connectionId) return managed.call(input);
-        const row = await db.getCustomMcpServerForBroker(connectionId, userId);
-        const region = row?.id === connectionId && row.user_id === userId ? postHogRestRegionForPreset(row.preset_id) : undefined;
+        const region = await postHogRestRegion(userId, connectionId);
         if (!region) return managed.call(input);
         // Gallery and canonical callers may omit the region when they already name the exact regional grant.
         const actionId = input.actionId === "update_insight_metadata" ? "update_insight" : input.actionId;
-        const id = params?.insightId;
-        const numericId = typeof id === "string" && /^[1-9]\d{0,15}$/.test(id) ? Number(id) : undefined;
-        return callApproved({ userId, connectionId, actionId, params: { ...params, region,
-          ...(Number.isSafeInteger(numericId) ? { insightId: numericId } : {}) } });
+        return callApproved({ userId, connectionId, actionId, params: bindPostHogRestRegion(region, params) });
       },
       async refresh(userId, connectionId) {
         const row = await db.getCustomMcpServerForBroker(connectionId, userId);

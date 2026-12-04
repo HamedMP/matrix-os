@@ -1,4 +1,4 @@
-import { POSTHOG_REST_REGION, postHogRestAction, type PostHogRestRegion } from "@matrix-os/contracts/posthog-rest-integration";
+import { bindPostHogRestRegion, POSTHOG_REST_REGION, postHogRestAction, type PostHogRestRegion } from "@matrix-os/contracts/posthog-rest-integration";
 import { POSTHOG_OAUTH_SERVICE_ID } from "@matrix-os/contracts/integration-marketplace";
 
 const actions = {
@@ -39,12 +39,30 @@ export function savedPostHogParams(action: string, params: Record<string, unknow
   return params;
 }
 
-export function selectedPostHogRestAction(service: string, action: string, params: Record<string, unknown> | undefined,
-  broker: { isPostHogRestAvailable?(region: PostHogRestRegion): boolean } | undefined) {
+export interface PostHogRestAccountLookup {
+  isPostHogRestAvailable?(region: PostHogRestRegion): boolean;
+  postHogRestRegion?(userId: string, connectionId: string): Promise<PostHogRestRegion | undefined>;
+}
+
+export async function selectedPostHogRestAction(
+  service: string,
+  action: string,
+  params: Record<string, unknown> | undefined,
+  userId: string,
+  connectionId: string | undefined,
+  broker: PostHogRestAccountLookup | undefined,
+) {
   if (service !== POSTHOG_OAUTH_SERVICE_ID) return undefined;
-  const region = POSTHOG_REST_REGION.safeParse(params?.region);
-  if (!region.success || !broker?.isPostHogRestAvailable?.(region.data)) return undefined;
   const id = action === "update_insight_metadata" ? "update_insight" : action;
   const definition = postHogRestAction(id);
-  return definition ? { id, definition } : undefined;
+  if (!definition) return undefined;
+
+  const accountRegion = connectionId ? await broker?.postHogRestRegion?.(userId, connectionId) : undefined;
+  const requestedRegion = POSTHOG_REST_REGION.safeParse(params?.region);
+  const configuredRegion = requestedRegion.success && broker?.isPostHogRestAvailable?.(requestedRegion.data)
+    ? requestedRegion.data : undefined;
+  const region = accountRegion ?? configuredRegion;
+  if (!region) return undefined;
+  const actionParams = !Object.hasOwn(params ?? {}, "region") ? bindPostHogRestRegion(region, params) : params;
+  return { id, definition, region, params: actionParams };
 }

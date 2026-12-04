@@ -152,6 +152,7 @@ export interface IntegrationRoutesOpts {
   mcpPresetBroker?: {
     isServiceAvailable?(serviceId: string): boolean;
     isPostHogRestAvailable?(region: PostHogRestRegion): boolean;
+    postHogRestRegion?(userId: string, connectionId: string): Promise<PostHogRestRegion | undefined>;
     postHogConsent?: PostHogConsentBroker;
     refresh?(userId: string, connectionId: string): Promise<string | null>;
     rename?(userId: string, connectionId: string, label: string): Promise<string | null>;

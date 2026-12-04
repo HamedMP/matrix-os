@@ -78,12 +78,24 @@ it("retains one PostHog app through regional OAuth, exact Core write approval an
     const { serverId } = await lifecycle.oauth.complete(provider.searchParams.get("state")!, "provider-code");
     expect(oauth.complete).not.toHaveBeenCalled();
     expect(await (await routes.request("/")).json()).toMatchObject([{ id: serverId, service: "posthog_oauth", status: "active" }]);
-    const scoped = await routes.request("/read-call", { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ service: "posthog", action: "list_projects", label: "PostHog EU API", galleryImport: true,
-        accountBinding: { service: "posthog", connectionId: serverId, accountLabel: "PostHog EU API", expectedEmail: null } }) });
-    expect(scoped.status).toBe(200);
-    expect((await scoped.json()).data).toEqual({ count: 1, next: null, previous: null, results: [{ id: 7, organization }] });
-    expect(fixture.mock.calls.at(-1)?.[0].toString()).toBe("https://eu.posthog.com/api/projects/?limit=25&offset=0");
+    const savedPage = { service: "posthog", action: "list_projects", label: "PostHog EU API", params: { limit: 25, offset: 25 } };
+    const savedAccount = { service: "posthog", connectionId: serverId, accountLabel: "PostHog EU API", expectedEmail: null };
+    for (const [path, binding] of [
+      ["/call", { connectionId: serverId }],
+      ["/read-call", { accountBinding: savedAccount, galleryImport: true }],
+    ] as const) {
+      const request = (body: Record<string, unknown>, headers?: Record<string, string>) => routes.request(path, {
+        method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ ...body, ...binding }),
+      });
+      const response = await request(savedPage);
+      expect(response.status, path).toBe(200);
+      expect((await response.json()).data).toEqual({ count: 1, next: null, previous: null, results: [{ id: 7, organization }] });
+      expect(fixture.mock.calls.at(-1)?.[0].toString()).toBe("https://eu.posthog.com/api/projects/?limit=25&offset=25");
+      const providerCalls = fixture.mock.calls.length;
+      expect((await request({ ...savedPage, params: { ...savedPage.params, region: "us" } })).ok).toBe(false);
+      expect((await request(savedPage, { "x-other-owner": "true" })).ok).toBe(false);
+      expect(fixture).toHaveBeenCalledTimes(providerCalls);
+    }
     const service = (await core.serviceSlugs(owner.id)).get(serverId)!;
     const caller = { userId: owner.id, actorId: "clerk_posthog_rest", externalClientId: "test-client", entryPoint: "external_mcp" as const };
     const call = { service, tool: "update_insight", arguments: { region: "eu", projectId: 7, insightId: 11, name: "Exact" } };
@@ -93,7 +105,7 @@ it("retains one PostHog app through regional OAuth, exact Core write approval an
     await db.decideExternalCustomMcpToolApproval({ userId: owner.id, approvalId: pending.approvalId, decision: "approve" });
     await expect(core.callTool(caller, { ...call, arguments: { ...call.arguments, region: "us" }, approvalId: pending.approvalId })).rejects.toThrow();
     await expect(core.callTool(caller, { ...call, arguments: { ...call.arguments, name: "Different" }, approvalId: pending.approvalId })).rejects.toThrow();
-    expect(fixture).toHaveBeenCalledTimes(3);
+    expect(fixture).toHaveBeenCalledTimes(4);
     await expect(core.callTool(caller, { ...call, approvalId: pending.approvalId })).resolves.toMatchObject({ status: "ok" });
     await expect(core.callTool(caller, { ...call, approvalId: pending.approvalId })).rejects.toThrow();
     expect(fixture.mock.calls.filter(([, init]) => init?.method === "PATCH")).toHaveLength(1);

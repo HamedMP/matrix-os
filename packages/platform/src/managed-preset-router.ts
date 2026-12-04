@@ -17,6 +17,7 @@ export function createManagedPresetRouter(brokers: Readonly<Record<string, Manag
   return {
     postHogConsent: brokers[POSTHOG_OAUTH_SERVICE_ID]?.postHogConsent,
     isPostHogRestAvailable: region => brokers[POSTHOG_OAUTH_SERVICE_ID]?.isPostHogRestAvailable?.(region) ?? false,
+    postHogRestRegion: async (userId, connectionId) => brokers[POSTHOG_OAUTH_SERVICE_ID]?.postHogRestRegion?.(userId, connectionId),
     isServiceAvailable: serviceId => brokers[serviceId]?.isServiceAvailable?.(serviceId) ?? true,
     refresh: (userId, connectionId) => updateConnection(broker => broker.refresh?.(userId, connectionId)),
     rename: (userId, connectionId, label) => updateConnection(broker => broker.rename?.(userId, connectionId, label)),

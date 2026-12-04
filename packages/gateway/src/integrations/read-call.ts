@@ -9,9 +9,8 @@ import { resolveIntegrationConnection } from "./connection-selection.js";
 import { validateActionParams } from "./parameter-validation.js";
 import type { PipedreamConnectClient } from "./pipedream.js";
 import { getAction, getService } from "./registry.js";
-import { postHogRebindRequired, savedPostHogAction, savedPostHogParams, selectedPostHogRestAction } from "./posthog-saved-calls.js";
+import { postHogRebindRequired, savedPostHogAction, savedPostHogParams, selectedPostHogRestAction, type PostHogRestAccountLookup } from "./posthog-saved-calls.js";
 import { executeJevBoundRead, validateJevBoundRead, JevBoundReadError, JevReadBindingSchema } from "./jev-bound-read.js";
-import type { PostHogRestRegion } from "@matrix-os/contracts/posthog-rest-integration";
 import type { ServiceDefinition } from "./types.js";
 
 /** Independent from Jev recipe binding; contains identity metadata only, never credentials. */
@@ -40,8 +39,7 @@ export function createIntegrationReadCallRoutes(options: {
   googleCollection?: GoogleCollectionAdmission;
   pipedream?: PipedreamConnectClient;
   resolveUserId: (c: Context) => Promise<string | null>;
-  presetBroker?: {
-    isPostHogRestAvailable?(region: PostHogRestRegion): boolean;
+  presetBroker?: PostHogRestAccountLookup & {
     listConnections(userId: string): Promise<Array<{
       id: string; service: string; account_label: string; account_email?: string | null; status: string;
     }>>;
@@ -75,15 +73,20 @@ export function createIntegrationReadCallRoutes(options: {
     const savedPostHog = savedPostHogAction(requestedService, requestedAction);
     const service = savedPostHog?.service ?? requestedService;
     const action = savedPostHog?.action ?? requestedAction;
-    const rest = selectedPostHogRestAction(service, action, requestedParams, options.presetBroker);
-    const params = savedPostHog && !rest ? savedPostHogParams(action, requestedParams) : requestedParams;
+    const exactConnectionId = accountBinding?.connectionId ?? connectionId;
+    let rest: Awaited<ReturnType<typeof selectedPostHogRestAction>>;
+    try {
+      rest = await selectedPostHogRestAction(service, action, requestedParams, uid, exactConnectionId, options.presetBroker);
+    } catch (error: unknown) {
+      return integrationActionFailure(c, error, service, action);
+    }
+    const params = rest?.params ?? (savedPostHog ? savedPostHogParams(action, requestedParams) : requestedParams);
     const def = getService(service);
     const actionDef = getAction(service, rest?.id === "update_insight" ? "update_insight_metadata" : action);
     if (!def || !actionDef) return c.json({ error: "Unknown integration action" }, 400);
     if ((rest?.definition.risk ?? actionDef.risk) !== "read") {
       return c.json({ error: "Action not permitted" }, 403);
     }
-    const exactConnectionId = accountBinding?.connectionId ?? connectionId;
     if (rest && !exactConnectionId) return c.json(postHogRebindRequired(action, false), 409);
     if (savedPostHog && !rest) {
       const hasRegion = Object.hasOwn(params ?? {}, "region");
@@ -92,7 +95,7 @@ export function createIntegrationReadCallRoutes(options: {
         return c.json({ error: "The saved action requires an explicit project ID." }, 400);
       }
     }
-    if (rest ? !rest.definition.schema.safeParse(params).success : !validateActionParams(actionDef, params).valid) {
+    if (rest ? params?.region !== rest.region || !rest.definition.schema.safeParse(params).success : !validateActionParams(actionDef, params).valid) {
       return c.json({ error: "Invalid action parameters" }, 400);
     }
 

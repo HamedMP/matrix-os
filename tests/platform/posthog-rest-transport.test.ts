@@ -13,6 +13,7 @@ const operations = [
   ["query", { ...regional, query: trends }, "POST", "/api/projects/7/query/", { query: trends, refresh: "blocking" }],
   ["create_insight", { ...regional, name: " Views ", query: insight }, "POST", "/api/projects/7/insights/", { name: " Views ", query: insight }],
   ["update_insight", { ...regional, insightId: 44, description: "Saved" }, "PATCH", "/api/projects/7/insights/44/", { description: "Saved" }],
+  ["update_insight", { ...regional, insightId: 44, description: "" }, "PATCH", "/api/projects/7/insights/44/", { description: "" }],
 ] as const;
 
 describe("PostHog regional REST adapter", () => {
