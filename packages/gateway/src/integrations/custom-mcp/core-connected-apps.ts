@@ -165,6 +165,7 @@ export function createCoreConnectedApps(options: {
       const running = native ?? (async () => {
         const user = await options.db.getUserById(input.userId);
         if (!user?.pipedream_external_id) throw new CoreConnectedAppError("unavailable");
+        input.signal.throwIfAborted();
         return execute({
           pipedream: options.pipedream, externalUserId: user.pipedream_external_id, connection, def, actionDef,
           serviceId: def.id, actionId: input.action, params: input.arguments ?? {},

@@ -31,6 +31,31 @@ function deferred() {
 }
 
 describe("Connect Apps adapter", () => {
+  it("cancels a legacy write before dispatch when the owner lookup is still pending", async () => {
+    const { db, connectionId } = store("figma");
+    const lookupStarted = Promise.withResolvers<void>();
+    const finishLookup = Promise.withResolvers<void>();
+    let dispatched = 0;
+    const apps = createCoreConnectedApps({
+      db: { ...db, getUserById: async () => {
+        lookupStarted.resolve();
+        await finishLookup.promise;
+        return db.getUserById();
+      } },
+      pipedream: {} as PipedreamConnectClient,
+      execute: async () => { dispatched++; return { data: { id: "comment-1" } }; },
+    });
+    const controller = new AbortController();
+    const reason = new DOMException("Caller cancelled while resolving the owner", "AbortError");
+    const call = apps.call({ userId, connectionId, action: "post_comment",
+      arguments: { fileKey: "F", message: "hi" }, signal: controller.signal });
+    await lookupStarted.promise;
+    controller.abort(reason);
+    finishLookup.resolve();
+    await expect(call).rejects.toBe(reason);
+    expect(dispatched).toBe(0);
+  });
+
   it("lets a dispatched write finish and report its real result after the caller cancels", async () => {
     // Fault: Core reports "cancelled" while the provider write still lands, inviting a duplicate retry.
     const { db, connectionId } = store("figma");
