@@ -333,18 +333,19 @@ fleet_vm_samples (
 - **Account deletion** (`packages/platform/src/account-deletion/cleanup-data.ts:195-205`)
   gains one redaction step, run in the deletion transaction. Customer
   identifiers can appear in six places, and every one is cleared.
-  - **Unfinished actions first.** The step takes `pg_advisory_xact_lock` on
-    the owner id, then locks the owner's `prepared` and `executing` action
-    rows (`FOR UPDATE`). `prepared` rows become `expired`; they made no
+  - **Unfinished actions first.** The step runs under the existing exclusive
+    owner fence (`withAccountDeletionOwnerLock`,
+    `packages/platform/src/account-deletion/admission.ts:74`), then locks the
+    owner's `prepared` and `executing` action rows (`FOR UPDATE`). `prepared` rows become `expired`; they made no
     external call. If any row is still `executing`, the step throws
     `fleet_admin_action_pending` and the deletion transaction rolls back, like
     the existing `runtime_cleanup_pending` check. The deletion job retries
     later, after the reconciler has finished or failed the action, so a refund
     keeps its charge id and a credit its customer until recovery is done.
-  - Prepare, and the execute transition from `prepared` to `executing`, take
-    the same advisory lock. They refuse with `conflict` while the owner has a
-    `scheduled` or `processing` row in `account_deletion_jobs`, so no new
-    action can start once deletion has begun.
+  - Prepare, and the execute transition from `prepared` to `executing`, run
+    under the same fence. They refuse with `conflict` when its admission says
+    `newWorkAllowed = false`, so no new action can start once deletion is
+    scheduled.
   - On `fleet_admin_actions` and `fleet_admin_action_events` rows whose
     `target_owner_clerk_user_id` or user-kind `target_id` is the deleted owner:
     - `target_owner_clerk_user_id` becomes `NULL`;
@@ -478,6 +479,14 @@ come from `billing_subscriptions` (same file, lines 15-54).
   `created_by = actor`. This is a database-only action, so the override,
   action transition and audit event commit in one transaction. It is refused
   for a free metal owner (open question Q2).
+  - The override alone does not wake a VPS that billing already suspended,
+    and `vm.start` refuses `billing_suspended`. So when the owner's paid
+    runtime is `billing_suspended`, the same transaction also queues a
+    `resume` through `enqueueBillingRuntimeAction`
+    (`packages/platform/src/billing-runtime-action-store.ts:65`), with a new
+    reason `comp_override` and the owner's last subscription id. The existing
+    billing runtime dispatcher then resumes the machine with its own lease,
+    retries and deletion checks, so a crash after commit still resumes it.
 - **Rejected options.** Pushing `trial_end` would mark the subscription
   `trialing` and collide with trial retention and first-payment logic. Billing
   cycle anchors cannot move forward on update. A 100 % coupon is harder to
@@ -1122,7 +1131,7 @@ stays surface-agnostic, so a later mobile client needs no platform change.
 | 1 | `feat(platform): fleet admin foundation` | Contracts (`fleet-admin.ts` with route schemas, action union, exact-path table, `fleetPermissions`), `fleet-admin` migration (grants, actions, append-only events trigger, app builds, detail views, samples), staff auth (viewer identity, non-guest internal-org membership, grant, flag), app-context verifier (shared launch and owner), `GET /session`, session-middleware passthrough, both operator bootstrap routes, account-deletion redaction, `fva` spike | Auth matrix per caller kind; guest refused; membership staleness; app-context: expired or foreign launch, unapproved build, owner-context actor mismatch; trigger refuses update/delete; deletion retries while an owner action is `executing` and blocks new actions; bootstrap only while empty; flag off returns 403 | ~2,300 |
 | 2 | `feat(hostd): expose host and VM metrics` + sampler | hostd `GET /v1/metrics` with the bounded last-sample map, client `metrics()`, `fleet-metrics-sampler` with advisory lock, retention sweeper | hostd route auth, validation and bounds; sampler single-runner and miss recording against a fake hostd; sweeper batch delete | ~1,400 |
 | 3 | `feat(platform): fleet admin read API` | `fleetStateSql` and `deriveFleetState`, overview, hosts, VM list with keyset and filters, VM detail, panel adapters (Clerk, Stripe read, PostHog, Hetzner metrics, hostd live) with timeouts and LRU, detail-view log, `GET /app-builds` | Fleet state parity between SQL and TS; pagination bounds; role-based masking; per-panel timeout isolation; generic errors | ~2,500 |
-| 4 | `feat(platform): fleet admin actions` | Prepare and execute, the action union (including `app.approve_build` and `app.revoke_build`), the platform-served build approval page at `/fleet-admin/builds` (session-middleware passthrough, step-up, `platform_page` context), lifecycle actions through existing substrate and VPS services, refund, add month, ban, invites, grants, caps, rate limits, reconciler | CAS and idempotency; refund ownership and caps; Stripe idempotency replay after crash; lifecycle conflict; step-up gating; audit event per transition; approving a build revokes the previous one atomically; the approval page works while the app's build is unapproved, and the app context cannot approve builds | ~2,900 |
+| 4 | `feat(platform): fleet admin actions` | Prepare and execute, the action union (including `app.approve_build` and `app.revoke_build`), the platform-served build approval page at `/fleet-admin/builds` (session-middleware passthrough, step-up, `platform_page` context), lifecycle actions through existing substrate and VPS services, refund, add month, ban, invites, grants, caps, rate limits, reconciler | CAS and idempotency; refund ownership and caps; Stripe idempotency replay after crash; `comp_override` on a `billing_suspended` owner queues a billing `resume` in the same transaction; lifecycle conflict; step-up gating; audit event per transition; approving a build revokes the previous one atomically; the approval page works while the app's build is unapproved, and the app context cannot approve builds | ~2,900 |
 | 5 | `feat(collaboration): platform capabilities for shared apps` (the 2689 pieces) | Declaration `platformCapabilities` and readiness validation (gateway); directory projection and `app_platform_capabilities` column; internal-org-only share rule and grant-holder listing filter; `MatrixOS.platform.request` in the shared shim and `os-bridge.ts`; `platform-request` handling and the shell confirmation sheet in `SharedAppViewer` and `AppViewer`; Electron embed allowlist (execute main-frame only) | Declaration and readiness binding to build digest; listing filter (grant holder, non-holder, guest); bridge refuses undeclared capability, off-table path, oversize body, execute from app frame; credentials are the viewer's (web cookie, Electron bearer); Web Mobile refusal; react-doctor | ~2,600 |
 | 6 | `feat(gateway): install Matrix apps from a project repo` | `POST /api/apps/install-from-project` (owner-only: commit export with `git archive`, manifest check, `BuildOrchestrator` build, atomic swap, `.matrix-source.json`), staging sweeper, `matrix app install --project` CLI, source repo and commit in the directory projection and Builds approval sheet, generated `fleet-admin.v1.schema.json` plus its contract test, `docs/dev/fleet-admin.md` (roles, bootstrap, install, build approval, flags, caps, reconciler) | Path and commit validation, working-tree changes ignored, symlink and traversal refusal, failed build leaves the previous app intact, concurrent install on one slug, staging TTL cleanup, schema snapshot test | ~2,000 |
 
