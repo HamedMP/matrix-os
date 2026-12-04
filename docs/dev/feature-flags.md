@@ -103,6 +103,10 @@ Recommended rollout: create all three flags (enabled for nobody, invite
 required for everyone), set the secret and `POSTHOG_SERVER_FLAGS_ENABLED=true`,
 deploy, then target internal Clerk user ids before widening.
 
+## Gmail retirement flag
+
+`gmail-legacy-connector-retired` targets reviewed owners in the existing Matrix Gmail pilot. It blocks legacy Gmail execution and consent only when native Gmail is installed and the owner is already eligible. An unknown or disabled flag preserves mixed-mode behavior. Existing grants remain revocable, and the flag does not extend Google data or pilot access. See the [Gmail retirement spec](../../specs/551-direct-gmail/native-only-retirement.md).
+
 ## Client-side flags
 
 Web and Electron gates use `useFeatureFlag` from `packages/ui/src/feature-flags.ts`.

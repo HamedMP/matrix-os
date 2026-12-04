@@ -6,7 +6,7 @@
 // for confirmation first. The renderer only displays name/category/label/
 // email/status and public app logos — never tokens or upstream error text.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { hasCompletedIntegrationConnection, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt, type IntegrationAttemptStatus, type AvailableIntegration, type ConnectedIntegration } from "@matrix-os/contracts";
+import { INTEGRATION_RECONNECT_REQUIRED, hasCompletedIntegrationConnection, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt, type IntegrationAttemptStatus, type AvailableIntegration, type ConnectedIntegration } from "@matrix-os/contracts";
 import type { GmailConnectionMethod } from "@matrix-os/contracts/integration-marketplace";
 import { fetchGmailConnectionOptions } from "./gmail-connection-request";
 import { diagnosticErrorKind } from "../../lib/errors";
@@ -289,9 +289,11 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
         onConnect={id => { if (id !== GITHUB_DEVELOPER_SERVICE_ID) requestConnect(id); }}
         renderService={service => {
           const isDeveloper = service.id === GITHUB_DEVELOPER_SERVICE_ID;
+          const accounts = isDeveloper ? [] : connections.filter(connection => connection.service === service.id);
+          const connected = isDeveloper ? connectedIds.includes(service.id) : accounts.some(connection => connection.status !== INTEGRATION_RECONNECT_REQUIRED);
           return (
-            <AvailableServiceCard service={service} connected={connectedIds.includes(service.id)}
-              connections={isDeveloper ? [] : connections.filter(connection => connection.service === service.id)}
+            <AvailableServiceCard service={service} connected={connected}
+              connections={accounts}
               connecting={connectingService === service.id}
               disabled={connectingService !== null}
               connectDisabled={connectingService !== null || !available.some(app => app.id === service.id)}

@@ -8,8 +8,9 @@ import type { GmailConnectionMethod } from "./integration-marketplace.js";
 
 export const MAX_AVAILABLE_INTEGRATIONS = 200;
 export const MAX_CONNECTED_INTEGRATIONS = 200;
+export const INTEGRATION_RECONNECT_REQUIRED = "reconnect_required";
+export const GMAIL_LOGO_URL = "https://www.gstatic.com/images/branding/product/2x/gmail_96dp.png";
 const PIPEDREAM_LOGO_SERVICES = new Set([
-  "gmail",
   "google_calendar",
   "google_drive",
   "github",
@@ -46,6 +47,10 @@ export function integrationConnectionMethodLabel(service: string, value: unknown
   if (service !== "gmail") return undefined;
   const method = parseIntegrationConnectionMethod(service, value);
   return method === "matrix" ? "Matrix" : method === "pipedream" ? "Pipedream" : "Method unavailable";
+}
+
+export function integrationConnectionStatusLabel(status: string): string {
+  return status === INTEGRATION_RECONNECT_REQUIRED ? "Reconnect required" : status;
 }
 
 // Service ids are registry slugs (e.g. "gmail", "google_calendar"). Validated
@@ -112,6 +117,7 @@ export function parseAvailableIntegrations(value: unknown): AvailableIntegration
     const description = asTrimmedString(record.description, 180);
     const logoUrl = asHttpsUrl(record.logoUrl)
       ?? asHttpsUrl(record.logo_url)
+      ?? (id === "gmail" ? GMAIL_LOGO_URL : undefined)
       ?? (PIPEDREAM_LOGO_SERVICES.has(id) ? `https://pipedream.com/s.v0/${id}/logo/48` : undefined);
     out.push({
       id,

@@ -7,6 +7,7 @@ import type { PipedreamConnectClient } from "../pipedream.js";
 import type { VerifiedConnectedWebhookAdmission } from "../connected-webhook.js";
 import type { IntegrationBroadcast } from "../routes.js";
 import { nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
+import type { LegacyGmailRetirement } from "../legacy-gmail-retirement.js";
 
 export interface PipedreamGmailAttemptConfig { callbackUrl: string; environment: "production" | "development" }
 const id = z.uuid();
@@ -30,7 +31,7 @@ export function createPipedreamGmailAttemptRoutes(options: {
   db: PlatformDb; pipedream: PipedreamConnectClient; config: PipedreamGmailAttemptConfig;
   resolveUserId(c: Context): Promise<string | null>; admit?: VerifiedConnectedWebhookAdmission; emit: IntegrationBroadcast;
   isEligible(userId: string): Promise<boolean>;
-}) {
+} & LegacyGmailRetirement) {
   const connectSchema = createConnectSchema(options.nativeMobileTarget);
   const app = new Hono(); const store = options.db.pipedreamGmailAttempts;
   if (!store || !options.pipedream.inspectAccount || !options.admit) throw new Error("Gmail connection receipts unavailable");
@@ -98,6 +99,7 @@ export function createPipedreamGmailAttemptRoutes(options: {
       if (user && user.pipedream_external_id !== row.externalUserId) return c.json(unavailable, 403);
       let persisted = false;
       const persist = async () => {
+        if (row.userId && await options.isLegacyGmailRetired?.(row.userId)) return;
         // Platform admission holds the same owner lock as disconnect through
         // provider verification and the atomic receipt/projection commit.
         const metadata = await options.pipedream.inspectAccount!(account.id);
