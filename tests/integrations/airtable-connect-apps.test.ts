@@ -17,6 +17,7 @@ const tokenUrl = "https://airtable.com/oauth2/v1/token";
 const api = "https://api.airtable.com/v0";
 const settings = { clientId: "fixture-airtable-app", clientSecret: "fixture-airtable-secret", redirectUri: origin + callback,
   encryptionKey: Buffer.alloc(32, 24).toString("base64url") };
+const basicAuthorization = "Basic Zml4dHVyZS1haXJ0YWJsZS1hcHA6Zml4dHVyZS1haXJ0YWJsZS1zZWNyZXQ=";
 const scopes = ["schema.bases:read", "data.records:read", "data.records:write", "user.email:read"];
 const providerUser = "usrABCDEFGHIJKLMN";
 const baseId = "appABCDEFGHIJKLMN";
@@ -88,8 +89,7 @@ it("connects two Airtable grants for one provider user, routes all five exact ac
       const form = tokenRequest?.body as URLSearchParams;
       expect(tokenTarget).toBe(tokenUrl);
       expect(tokenRequest).toMatchObject({ method: "POST", redirect: "error", body: expect.any(URLSearchParams) });
-      expect(new Headers(tokenRequest?.headers).get("authorization")).toBe(
-        "Basic " + Buffer.from(settings.clientId + ":" + settings.clientSecret).toString("base64url"));
+      expect(new Headers(tokenRequest?.headers).get("authorization")).toBe(basicAuthorization);
       expect(Object.fromEntries(form)).toEqual({ grant_type: "authorization_code", code: "fixture-code",
         redirect_uri: settings.redirectUri, code_verifier: expect.stringMatching(/^[\w-]{43}$/) });
       expect(createHash("sha256").update(form.get("code_verifier")!).digest("base64url")).toBe(authorize.searchParams.get("code_challenge"));
@@ -196,7 +196,10 @@ it("connects two Airtable grants for one provider user, routes all five exact ac
       release.resolve();
     }
     expect((await rotating).status).toBe(200);
-    expect(String(fetcher.mock.calls.at(-2)?.[1]?.body)).toBe("grant_type=refresh_token&refresh_token=refresh-one");
+    const [refreshTarget, refreshRequest] = fetcher.mock.calls.at(-2)!;
+    expect(refreshTarget).toBe(tokenUrl);
+    expect(String(refreshRequest?.body)).toBe("grant_type=refresh_token&refresh_token=refresh-one");
+    expect(new Headers(refreshRequest?.headers).get("authorization")).toBe(basicAuthorization);
     fetcher.mockResolvedValueOnce(Response.json({ records: [record] }));
     expect((await app.request("/read-call", post(read))).status).toBe(200);
     expect(new Headers(fetcher.mock.lastCall![1]?.headers).get("authorization")).toBe("Bearer access-two");
