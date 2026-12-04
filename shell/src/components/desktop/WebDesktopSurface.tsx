@@ -2,8 +2,9 @@
 
 import { createCatalogAppPathResolver } from "@/lib/app-catalog-launch";
 
-import { useEffect, useLayoutEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { AppEntry, AppWindow } from "@/hooks/useWindowManager";
+import { useWebDesktopTidy } from "./use-web-desktop-tidy";
 import { useDesktopConfigStore, type DesktopIconPlacement } from "@/stores/desktop-config";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { buildWebDesktopIconApps, webGalleryLauncherIconUrl } from "@/lib/web-desktop-app-launch";
@@ -11,6 +12,7 @@ import {
   DEFAULT_OS_VIEW_DESKTOP_APP_PATHS,
   createDefaultOsViewDesktopIcons,
   fitOsViewDesktopIconsToViewport,
+  snapOsViewDesktopIcon,
   normalizeOsViewDesktopAppPath,
   osViewIconUrlForApp,
   osViewFixedAppAppearanceForPath,
@@ -132,6 +134,7 @@ function DesktopDestination({
   placement,
   onMove,
   onRemove,
+  onTidy,
 }: {
   app: AppEntry;
   selected: boolean;
@@ -140,8 +143,26 @@ function DesktopDestination({
   placement: DesktopIconPlacement;
   onMove?: (path: string, x: number, y: number) => void;
   onRemove?: (path: string) => void;
+  onTidy: () => void;
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const closeOnPress = (event: PointerEvent) => {
+      if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
+      setMenu(null);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenu(null);
+    };
+    window.addEventListener("pointerdown", closeOnPress, true);
+    window.addEventListener("keydown", closeOnEscape, true);
+    return () => {
+      window.removeEventListener("pointerdown", closeOnPress, true);
+      window.removeEventListener("keydown", closeOnEscape, true);
+    };
+  }, [menu]);
   return (
     <>
       <button
@@ -159,21 +180,31 @@ function DesktopDestination({
         onPointerDown={(event) => {
           if (event.button !== 0 || !onMove) return;
           const target = event.currentTarget;
+          // Without capture, a pointer that outruns the icon never delivers its drop.
+          target.setPointerCapture?.(event.pointerId);
           const startX = event.clientX;
           const startY = event.clientY;
           const move = (moveEvent: PointerEvent) => {
             target.style.left = `${Math.max(0, placement.x + moveEvent.clientX - startX)}px`;
             target.style.top = `${38 + Math.max(0, placement.y + moveEvent.clientY - startY)}px`;
           };
-          const up = (upEvent: PointerEvent) => {
+          const end = () => {
             target.removeEventListener("pointermove", move);
             target.removeEventListener("pointerup", up);
+            target.removeEventListener("pointercancel", end);
+            // React writes the new position; a drop that changes nothing must not leave the dragged one.
+            target.style.left = `${placement.x}px`;
+            target.style.top = `${placement.y + 38}px`;
+          };
+          const up = (upEvent: PointerEvent) => {
+            end();
             const dx = upEvent.clientX - startX;
             const dy = upEvent.clientY - startY;
             if (Math.abs(dx) + Math.abs(dy) > 3) onMove(placement.path, Math.max(0, placement.x + dx), Math.max(0, placement.y + dy));
           };
           target.addEventListener("pointermove", move);
           target.addEventListener("pointerup", up);
+          target.addEventListener("pointercancel", end);
         }}
         onKeyDown={(event) => {
           if (event.key !== "Enter") return;
@@ -193,7 +224,18 @@ function DesktopDestination({
       </span>
       </button>
       {menu && onRemove ? (
-        <div role="menu" className="pointer-events-auto fixed min-w-48 rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg" style={{ left: menu.x, top: menu.y, zIndex: SHELL_Z_INDEX.launchpad }}>
+        <div ref={menuRef} role="menu" className="pointer-events-auto fixed min-w-48 rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg" style={{ left: menu.x, top: menu.y, zIndex: SHELL_Z_INDEX.launchpad }}>
+          <button
+            type="button"
+            role="menuitem"
+            className="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-accent"
+            onClick={() => {
+              onTidy();
+              setMenu(null);
+            }}
+          >
+            Tidy up
+          </button>
           <button
             type="button"
             role="menuitem"
@@ -292,20 +334,31 @@ export function WebDesktopSurface({
     return () => window.removeEventListener("resize", updateViewport);
   }, []);
   const canonicalPlacements = desktopIcons ?? defaultPlacements;
-  const placements = useMemo(
-    () => fitOsViewDesktopIconsToViewport(canonicalPlacements, viewport),
-    [canonicalPlacements, viewport],
-  );
   const placedApps = useMemo(() => {
     const resolvePath = createCatalogAppPathResolver(apps);
-    return placements.flatMap((placement) => {
+    const appFor = (placement: DesktopIconPlacement) => {
       const path = normalizeOsViewDesktopAppPath(resolvePath(placement.path));
       const app = desktopApps.find((candidate) => (
         normalizeOsViewDesktopAppPath(candidate.path) === path
       )) ?? apps.find((candidate) => normalizeOsViewDesktopAppPath(candidate.path) === path);
-      return app ? [{ app: { ...app, path }, placement }] : [];
+      return app ? { ...app, path } : null;
+    };
+    // An icon whose app is missing is not drawn, so it takes no slot from a visible one.
+    const known = canonicalPlacements.filter((placement) => appFor(placement) !== null);
+    return fitOsViewDesktopIconsToViewport(known, viewport).flatMap((placement) => {
+      const app = appFor(placement);
+      return app ? [{ app, placement }] : [];
     });
-  }, [apps, desktopApps, placements]);
+  }, [apps, canonicalPlacements, desktopApps, viewport]);
+  const placements = useMemo(() => placedApps.map(({ placement }) => placement), [placedApps]);
+  const { tidy, notice: tidyNotice } = useWebDesktopTidy(viewport, placements);
+  // A full desktop has no free slot: the icon stays where it was dropped.
+  const dropIcon = (path: string, x: number, y: number) => {
+    const slot = snapOsViewDesktopIcon(placements, path, { x, y }, viewport) ?? { x, y };
+    const now = placements.find((icon) => icon.path === path);
+    if (now && now.x === slot.x && now.y === slot.y) return;
+    onMoveDesktopIcon?.(path, slot.x, slot.y);
+  };
   const filesApp = apps.find((app) => app.path === "__file-browser__");
   const filesWindow = windows.find((windowRecord) => windowRecord.path === "__file-browser__");
   const otherRunningWindows = windows.filter((windowRecord) => windowRecord.path !== "__file-browser__");
@@ -335,6 +388,7 @@ export function WebDesktopSurface({
       className="pointer-events-none absolute inset-0 overflow-hidden"
       style={surfaceStyle}
     >
+      {tidyNotice}
       <WebDesktopHeader
         windows={windows}
         fullscreenWindowId={fullscreenWindowId}
@@ -357,7 +411,8 @@ export function WebDesktopSurface({
             key={app.path}
             app={app}
             placement={placement}
-            onMove={onMoveDesktopIcon}
+            onMove={onMoveDesktopIcon ? dropIcon : undefined}
+            onTidy={() => void tidy()}
             onRemove={onRemoveDesktopIcon}
             selected={selectedPath === app.path}
             onSelect={() => setSelectedPath(app.path)}

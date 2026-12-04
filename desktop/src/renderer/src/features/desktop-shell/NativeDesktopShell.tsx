@@ -19,6 +19,7 @@ import { useUi } from "../../stores/ui";
 import { useNativeDesktopMode } from "../../stores/native-desktop-mode";
 import DesktopWorkspacePlane from "./DesktopWorkspacePlane";
 import DesktopBackgroundMenu from "./DesktopBackgroundMenu";
+import { useDesktopIconActions } from "./use-desktop-icon-actions";
 import DesktopAppDrawer from "./DesktopAppDrawer";
 import { useDesktopAppDrawer } from "../../stores/desktop-app-drawer";
 import { useConnection } from "../../stores/connection";
@@ -102,7 +103,6 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
   );
   const desktopIcons = useDesktopIcons((state) => state.icons);
   const primeDesktopIcons = useDesktopIcons((state) => state.prime);
-  const moveDesktopIcon = useDesktopIcons((state) => state.move);
   const removeDesktopIcon = useDesktopIcons((state) => state.remove);
   const addDesktopIcon = useDesktopIcons((state) => state.add);
   // Mount on first use, then retain the image nodes so reopening can reuse the
@@ -128,10 +128,6 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
   const canonicalDesktopIcons = desktopIcons.length > 0 || useDesktopIcons.getState().loaded
     ? desktopIcons
     : defaultIconLayout;
-  const effectiveDesktopIcons = useMemo(
-    () => fitOsViewDesktopIconsToViewport(canonicalDesktopIcons, viewport),
-    [canonicalDesktopIcons, viewport],
-  );
   const {
     durableState,
     loadSettled,
@@ -315,6 +311,11 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
     });
     return [...fixed, ...generated];
   }, [installedApps, openRoot, openTab, platformHost, runtimeSlot]);
+  // An icon whose app is missing is not drawn, so it takes no slot from a visible one.
+  const effectiveDesktopIcons = useMemo(() => {
+    const paths = new Set(destinations.map((destination) => destination.path));
+    return fitOsViewDesktopIconsToViewport(canonicalDesktopIcons.filter((icon) => paths.has(icon.path)), viewport);
+  }, [canonicalDesktopIcons, destinations, viewport]);
 
   useNativeChatStartup({
     entryKey, loadSettled, surfacesRestored, modeHydrated: desktopModeHydrated, catalogSettled: !appsLoading,
@@ -334,12 +335,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
     setLauncherOpen(false);
   }, [destinations, setLauncherOpen]);
 
-  const moveIcon = useCallback((path: string, x: number, y: number) => {
-    if (api) {
-      void moveDesktopIcon(path, x, y, api);
-      trackDesktopEvent({ name: "desktop_icon_moved" });
-    }
-  }, [api, moveDesktopIcon]);
+  const { moveIcon, tidyIcons } = useDesktopIconActions({ api, viewport, shown: effectiveDesktopIcons });
 
   const removeIcon = useCallback((path: string) => {
     if (api) {
@@ -382,7 +378,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
       {desktopMode === "desktop" && !tabWorkspaceActive ? (
         <DesktopIconGrid destinations={destinations} placements={effectiveDesktopIcons} onMove={moveIcon} onRemove={removeIcon} />
       ) : null}
-      <DesktopBackgroundMenu>
+      <DesktopBackgroundMenu onTidy={() => void tidyIcons()}>
         <DesktopWorkspacePlane mode={desktopMode} onBackgroundClick={toggleShowDesktop}>
           {desktopMode === "canvas" ? <DesktopIconGrid destinations={destinations} placements={effectiveDesktopIcons} onMove={moveIcon} onRemove={removeIcon} /> : null}
           {displayTabs.map((tab) => {
