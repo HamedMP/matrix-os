@@ -282,7 +282,7 @@ it('keeps Clerk signed in and offers retry when synchronous viewer revocation fa
 it('gives public pages link-preview tags with an escaped title and an absolute preview image', () => {
  const preview = { ...site, title: 'Advent "24" <doors>', description: 'Learn & build', url: 'https://matrix.page/advent' };
  const image = `https://matrix.page/${site.id}/assets/${site.activeVersion}/og-image.png`;
- const dom = new JSDOM(sitePage(preview, { image }));
+ const dom = new JSDOM(sitePage(preview, { title: null, description: null, imagePath: 'og-image.png' }));
  try {
   const meta = (key: string) => dom.window.document.querySelector(`meta[property="${key}"], meta[name="${key}"]`)?.getAttribute('content');
   expect(meta('og:title')).toBe('Advent "24" <doors>');
@@ -304,7 +304,7 @@ it('omits the preview image when the site ships none, and keeps private pages ou
   expect(doc.querySelector('meta[name="twitter:card"]')?.getAttribute('content')).toBe('summary');
  } finally { plain.window.close(); }
  for (const accessMode of ['private_email', 'private_link'] as const) {
-  const html = sitePage({ ...site, accessMode, title: 'Secret plans' }, { image: 'https://matrix.page/x.png' });
+  const html = sitePage({ ...site, accessMode, title: 'Secret plans' }, { title: null, description: null, imagePath: 'x.png' });
   expect(html).not.toContain('og:');
   expect(html).not.toContain('twitter:');
  }
