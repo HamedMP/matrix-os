@@ -182,7 +182,9 @@ flags `1` there. Use a throwaway test account.
 
 1. **Provisioning stall.** Force a stall (hold provisioning past the stall
    threshold). Observe: the in-product help card appears within 2 minutes and a
-   Slack case is posted containing a Cloud Logging link. Pass: both present.
+   Slack case is posted whose evidence line reads `stall_rule: <rule name>` for
+   the forced rule. Pass: both present. (Slack links only PostHog evidence; find
+   the Cloud Run entries yourself in Cloud Logging by `clerkUserId`.)
 2. **Gateway crash loop.** Force the test VPS gateway to crash-loop. Observe:
    a message arrives in the Guardian thread within 2 minutes. Inspect the
    incident row in the platform database. Pass: message delivered and the row
@@ -190,8 +192,12 @@ flags `1` there. Use a throwaway test account.
 3. **Central stopped.** Stop the central Guardian while the VPS Guardian keeps
    producing events. Observe: the VPS queue is capped at 200 entries and no user
    messages are sent. Pass: cap holds, zero messages. Restart central afterwards.
-4. **Fourth trigger.** Trigger the same user's condition four times within the
-   rate window. Pass: the first three messages send, the fourth does not.
+4. **Fourth case.** Repeating one condition within an hour opens only one case
+   (cases are keyed by user, error class and UTC hour, and each VPS rule fires
+   at most once an hour). So open four distinct qualifying cases for the same
+   user within one UTC day: different error classes, or the same class in
+   different UTC hours, each meeting the other send checks. Pass: the first
+   three messages send, the fourth does not.
 5. **Mute.** Mute separately from each user-facing path: the "Stop these
    tips" action on a Guardian tip in Chat, the pre-VPS help card, and the
    Settings "Setup tips" toggle (re-enable between runs). There is no mute
