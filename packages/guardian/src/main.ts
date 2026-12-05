@@ -22,11 +22,15 @@ async function main(): Promise<void> {
   const platform = createPlatformClient({ url: config.platformInternalUrl, token: config.serviceToken });
   const signals = createSignalBuffer();
   let detector: ReturnType<typeof runDetectorLoop> | undefined;
+  let incidentPoller: ReturnType<typeof startIncidentPoller> | undefined;
   // Diagnosis and case handling (Tasks 2.4/2.5) replace this handler.
   const triage = createTriageQueue({
     recentSignals: id => signals.getRecentSignals(id),
-    // A dropped or unsaved stall must stay eligible, or later scans would skip it for good.
-    onDrop: signal => detector?.forget(signal),
+    // Dropped or unsaved items come back: stalls via a later scan, incidents via the poller.
+    onDrop: signal => {
+      detector?.forget(signal);
+      incidentPoller?.redeliver(signal);
+    },
     handler: async item => {
       console.log(`[guardian] triage item ready: ${item.signal.errorClass}`);
     },
@@ -49,7 +53,7 @@ async function main(): Promise<void> {
     },
   });
   const server = serve({ fetch: app.fetch, port: config.port });
-  const incidentPoller = startIncidentPoller(platform, onSignal);
+  incidentPoller = startIncidentPoller(platform, onSignal);
   console.log(`[guardian] listening on :${config.port}`);
 
   let stopping = false;
@@ -66,7 +70,7 @@ async function main(): Promise<void> {
     console.log(`[guardian] ${signal} received, shutting down`);
     runShutdown({
       stopLoops: () => {
-        incidentPoller.stop();
+        incidentPoller?.stop();
         detector?.stop();
         for (const timer of timers) clearInterval(timer);
         timers.clear();

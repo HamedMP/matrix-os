@@ -4,6 +4,7 @@ import { createGuardianApp } from "../../packages/guardian/src/app.js";
 import { createPubsubRoutes, type OidcClaims } from "../../packages/guardian/src/ingest/pubsub-route.js";
 import { createPosthogRoutes } from "../../packages/guardian/src/ingest/posthog-route.js";
 import { startIncidentPoller, type IncidentSource } from "../../packages/guardian/src/ingest/incident-poller.js";
+import { createTriageQueue } from "../../packages/guardian/src/queue.js";
 import { createSignalBuffer, hasServerSignal, sanitizeErrorClass, type GuardianSignal } from "../../packages/guardian/src/signals.js";
 import type { GuardianIncidentRecord } from "@matrix-os/contracts/onboarding-guardian";
 
@@ -363,6 +364,46 @@ describe("startIncidentPoller", () => {
     expect(calls).toHaveLength(1);
     release();
     await first;
+  });
+
+  it("re-offers a dropped VPS incident on a later tick although its cursor moved on", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { source } = fakeSource([{ incidents: [1, 2, 3].map(n => incident(n, recent)), nextCursor: "7:3" }]);
+    const offered: string[] = [];
+    let poller!: ReturnType<typeof startIncidentPoller>;
+    // One running handler that never settles and one waiting slot: incident 3 drops incident 2.
+    const triage = createTriageQueue({
+      recentSignals: () => [], concurrency: 1, maxQueued: 1,
+      onDrop: signal => poller.redeliver(signal), handler: () => new Promise(() => undefined),
+    });
+    poller = startIncidentPoller(source, signal => {
+      const ref = signal.evidence[0]!.ref;
+      offered.push(ref);
+      triage.enqueue({ ...signal, errorClass: ref });
+    }, 60_000, { now: () => now, autoStart: false });
+    stop = poller.stop;
+    await poller.tick();
+    expect(offered).toEqual([incident(1, recent).id, incident(2, recent).id, incident(3, recent).id]);
+    expect(poller.pendingRedeliveries()).toBe(1);
+    await poller.tick();
+    // No page returned incident 2 again, yet it reached the sink once more.
+    expect(offered[3]).toBe(incident(2, recent).id);
+    expect(poller.cursor()).toBe("7:3");
+  });
+
+  it("bounds the redelivery set and gives up on an incident after repeated drops", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const sink = collector();
+    const poller = startIncidentPoller(fakeSource([]).source, sink.onSignal, 60_000, { now: () => now, autoStart: false });
+    stop = poller.stop;
+    const vps = (ref: string): GuardianSignal => ({ ...signalFor(USER), source: "vps", evidence: [{ kind: "guardian_incident", ref }] });
+    for (let i = 0; i < 1005; i += 1) poller.redeliver(vps(`inc_${i}`));
+    poller.redeliver(signalFor(USER)); // not from an incident: not the poller's to replay
+    expect(poller.pendingRedeliveries()).toBe(1000);
+    await poller.tick();
+    expect([sink.signals.length, sink.signals[0]!.evidence[0]!.ref]).toEqual([1000, "inc_5"]);
+    for (let i = 0; i < 30; i += 1) poller.redeliver(vps("stuck"));
+    expect(poller.pendingRedeliveries()).toBe(0);
   });
 
   it("polls on its interval and stops cleanly", async () => {
