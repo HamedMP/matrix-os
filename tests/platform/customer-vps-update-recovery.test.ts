@@ -184,6 +184,37 @@ do_rollback true; echo "status=${'$'}?"
     const up = runNginxHttpsCheck(rollback, { HTTPS: 'up' });
     expect(up.stdout, up.stderr).toContain('committed');
   });
+
+  it('starts an nginx that served HTTPS before the update when the rollback finds it stopped', () => {
+    const rollback = `
+mkdir -p "${'$'}TEST_ROOT/app" "${'$'}TEST_ROOT/app.rollback"
+echo v2 >"${'$'}TEST_ROOT/app/BUNDLE_VERSION"; echo v1 >"${'$'}TEST_ROOT/app.rollback/BUNDLE_VERSION"
+echo '{"version":"v1"}' >"${'$'}TEST_ROOT/release.json"
+[ "${'$'}BEFORE" = up ] && : >"${'$'}TEST_ROOT/staging/update-transaction/nginx-https"
+stop_runtime_services() { :; }
+restore_update_transaction() { :; }
+activate_terminal_runtime_generation() { :; }
+cleanup_terminal_runtime_generations() { :; }
+resume_symphony_after_update() { :; }
+restore_retired_symphony_after_rollback() { :; }
+clear_retired_symphony_rollback_after_rollback() { :; }
+finish_confirmed_update_transaction() { echo committed; }
+sudo() {
+  case "${'$'}1 ${'$'}2 ${'$'}3" in
+    "systemctl start nginx") echo started-nginx; touch "${'$'}TEST_ROOT/https-up" ;;
+    chown*|systemctl*) return 0 ;;
+    *) "${'$'}@" ;;
+  esac
+}
+do_rollback true; echo "status=${'$'}?"
+`;
+    const before = runNginxHttpsCheck(rollback, { BEFORE: 'up' });
+    expect(before.stdout, before.stderr).toContain('started-nginx');
+    expect(before.stdout).toContain('committed');
+    const off = runNginxHttpsCheck(rollback, { BEFORE: 'down' });
+    expect(off.stdout, off.stderr).not.toContain('started-nginx');
+    expect(off.stdout).toContain('committed');
+  });
 });
 
 describe('customer VPS update recovery', () => {
