@@ -8,8 +8,28 @@ Matrix owns sign-in, credential storage, and tool execution for Figma and PostHo
 
 - A user opens Connect Apps and sees one Figma entry and one PostHog entry. On an eligible personal computer, each opens provider consent and shows the direct account after return. A shared preview explains the personal connection restriction.
 - Existing users can identify a legacy Figma or PostHog account and reconnect with the provider. Legacy credentials stay with the old provider until disconnected. New connects and reconnects use Matrix-owned credentials. After the rollout, legacy rows cannot authorize tool calls.
-- PostHog retains its managed scope checks while adding the existing event-query and insight-creation operations. Figma preserves file and node reads and comment reads and writes through the REST API. Writes require the existing Matrix approval path and a provider grant.
+- PostHog retains managed scope checks for event queries and saved insights. Connect Apps and Matrix Core use the same bounded actions and pin analytics requests to the selected project. Core writes require approval for the connection revision and exact arguments. Figma preserves file and node reads and comment reads and writes through the REST API. Writes require the existing Matrix approval path and a provider grant.
 - A user can refresh account status and disconnect. Missing or revoked credentials require explicit reconnection. Both apps use icons hosted by Matrix or the provider.
+
+## Saved PostHog calls using MCP
+
+Reconnect to the intended PostHog account and region. Save the new connection ID with general calls or save the account snapshot with scoped reads. Remove the old REST `region` parameter after confirming the OAuth account's region. Project-specific calls require the saved project ID. The gateway accepts the six existing action names on an explicitly rebound request. `update_insight` reaches `update_insight_metadata` with the same name and description. Core callers select the new OAuth service in Core discovery and obtain a fresh approval for an update.
+
+The native `list_insights` supports `limit` and `offset`. `list_projects` lists authorized projects in the current PostHog organization and takes no REST pagination parameters. PostHog's native insight descriptions are limited to 400 characters. Caller parameters and provider results follow the [PostHog MCP contract](https://posthog.com/docs/model-context-protocol/tools).
+
+## Regional REST OAuth
+
+The PostHog Connect button opens an owner-authenticated browser page with installed cloud regions and the MCP connection option when REST is available. The page returns to the owner after sign-in. PostHog's existing Connect Apps ID also accepts an explicit `region` of `us` or `eu` for API callers starting REST consent. The configured regional client creates a separate grant. The owner selects the regional account and saves its new connection ID or scoped account snapshot. When a caller omits the region, an exact regional connection fixes the target. Previously issued personal keys and MCP grants cannot authorize a regional REST action. Core discovers the regional connection separately and requires fresh, exact write approvals.
+
+The direct calls preserve the two paginated lists, insight read, synchronous trends query, insight create and metadata update. Requests use the selected regional API origin, and project paths use the exact saved ID. Provider access controls and consent scopes apply, with Matrix checking reported project and organization restrictions. The original 4,096-character validation exceeded PostHog's 400-character database limit. Matrix rejects overlong descriptions without altering their contents. [PostHog REST and OAuth](https://posthog.com/docs/api/oauth) · [Insight model](https://github.com/PostHog/posthog/blob/master/products/product_analytics/backend/models/insight.py)
+
+| Endpoint | Authority and failure policy |
+| --- | --- |
+| Connect and OAuth callback | Owner starts PKCE on a configured region. Encrypted state binds owner, regional connection, client and verifier. A revision claim consumes state before exchange. |
+| REST call and scoped read | Existing owner and organization checks. Exact regional row, bounded action schema, scope and project checks precede dispatch. Core writes require a one-use approval for that row revision and argument digest. |
+| Refresh and disconnect | Token refresh is fenced against concurrent refresh or disconnection. Disconnect disables the row before provider revocation and retries from the disabled row if revocation fails. |
+
+Startup adds regional REST grants to the existing owner credential store, OAuth callback and account-deletion path. Install a confidential PostHog OAuth client in each desired region with the existing Matrix OAuth callback. Configure `POSTHOG_REST_US_CLIENT_ID` and `POSTHOG_REST_US_CLIENT_SECRET` for US, or `POSTHOG_REST_EU_CLIENT_ID` and `POSTHOG_REST_EU_CLIENT_SECRET` for EU. Requests use fixed HTTPS origins, reject redirects, and cap response bytes and time. The regional project list follows PostHog's access rules for the token's chosen project or organization scopes. Qualify both configured regions with dedicated live test accounts before rollout. Integration maintainers and owners of saved regional calls should review the reconnect flow.
 
 ## Verification
 

@@ -9,6 +9,7 @@ import { resolveIntegrationConnection } from "./connection-selection.js";
 import { validateActionParams } from "./parameter-validation.js";
 import type { PipedreamConnectClient } from "./pipedream.js";
 import { getAction, getService } from "./registry.js";
+import { postHogRebindRequired, savedPostHogAction, savedPostHogParams, selectedPostHogRestAction, type PostHogRestAccountLookup } from "./posthog-saved-calls.js";
 import { executeJevBoundRead, validateJevBoundRead, JevBoundReadError, JevReadBindingSchema } from "./jev-bound-read.js";
 import type { ServiceDefinition } from "./types.js";
 
@@ -38,7 +39,7 @@ export function createIntegrationReadCallRoutes(options: {
   googleCollection?: GoogleCollectionAdmission;
   pipedream?: PipedreamConnectClient;
   resolveUserId: (c: Context) => Promise<string | null>;
-  presetBroker?: {
+  presetBroker?: PostHogRestAccountLookup & {
     listConnections(userId: string): Promise<Array<{
       id: string; service: string; account_label: string; account_email?: string | null; status: string;
     }>>;
@@ -62,23 +63,39 @@ export function createIntegrationReadCallRoutes(options: {
     }
     const parsed = ReadCallBodySchema.safeParse(body);
     if (!parsed.success) return c.json({ error: "Invalid request body" }, 400);
-    const { service: requestedService, action, label, params, binding, accountBinding, connectionId, galleryImport } = parsed.data;
+    const { service: requestedService, action: requestedAction, label, params: requestedParams, binding, accountBinding, connectionId } = parsed.data;
     if (binding && (requestedService !== "gmail" || label !== binding.accountLabel)) {
       return c.json({ error: "Action not permitted" }, 403);
     }
     if (accountBinding && (requestedService !== accountBinding.service || label !== accountBinding.accountLabel)) {
       return c.json({ error: "Action not permitted" }, 403);
     }
-    // Installed Analytics apps can carry the old definition. Their exact
-    // account snapshot still selects only a current Matrix-owned grant.
-    const service = galleryImport && requestedService === "posthog" ? "posthog_oauth" : requestedService;
+    const savedPostHog = savedPostHogAction(requestedService, requestedAction);
+    const service = savedPostHog?.service ?? requestedService;
+    const action = savedPostHog?.action ?? requestedAction;
+    const exactConnectionId = accountBinding?.connectionId ?? connectionId;
+    let rest: Awaited<ReturnType<typeof selectedPostHogRestAction>>;
+    try {
+      rest = await selectedPostHogRestAction(service, action, requestedParams, uid, exactConnectionId, options.presetBroker);
+    } catch (error: unknown) {
+      return integrationActionFailure(c, error, service, action);
+    }
+    const params = rest?.params ?? (savedPostHog ? savedPostHogParams(action, requestedParams) : requestedParams);
     const def = getService(service);
-    const actionDef = getAction(service, action);
+    const actionDef = getAction(service, rest?.id === "update_insight" ? "update_insight_metadata" : action);
     if (!def || !actionDef) return c.json({ error: "Unknown integration action" }, 400);
-    if (actionDef.risk !== "read") {
+    if ((rest?.definition.risk ?? actionDef.risk) !== "read") {
       return c.json({ error: "Action not permitted" }, 403);
     }
-    if (!validateActionParams(actionDef, params).valid) {
+    if (rest && !exactConnectionId) return c.json(postHogRebindRequired(action, false), 409);
+    if (savedPostHog && !rest) {
+      const hasRegion = Object.hasOwn(params ?? {}, "region");
+      if (!exactConnectionId || hasRegion) return c.json(postHogRebindRequired(action, hasRegion), 409);
+      if (action !== "list_projects" && params?.projectId === undefined) {
+        return c.json({ error: "The saved action requires an explicit project ID." }, 400);
+      }
+    }
+    if (rest ? params?.region !== rest.region || !rest.definition.schema.safeParse(params).success : !validateActionParams(actionDef, params).valid) {
       return c.json({ error: "Invalid action parameters" }, 400);
     }
 
@@ -86,9 +103,13 @@ export function createIntegrationReadCallRoutes(options: {
       if (!options.presetBroker || binding) return c.json({ error: "Integration unavailable" }, 503);
       try {
         const selected = resolveIntegrationConnection(
-          (await options.presetBroker.listConnections(uid)).filter(connection => connection.status === "active"), service, label,
+          (await options.presetBroker.listConnections(uid)).filter(connection =>
+            connection.status === "active" && (!rest || connection.id === exactConnectionId)), service, label,
         );
         if (selected.kind === "ambiguous") return c.json({ error: "Integration account label is ambiguous" }, 409);
+        if ((savedPostHog || rest) && (selected.kind === "missing" || selected.connection.id !== exactConnectionId)) {
+          return c.json(postHogRebindRequired(action, false), 403);
+        }
         if (selected.kind === "missing") return c.json({ error: "Integration account unavailable" }, 400);
         if (accountBinding) {
           const { id, account_email: email } = selected.connection;
@@ -98,9 +119,14 @@ export function createIntegrationReadCallRoutes(options: {
           }
         }
         if (connectionId && selected.connection.id !== connectionId) return c.json({ error: "Action not permitted" }, 403);
-        const data = await options.presetBroker.call({ userId: uid, service: def, actionId: action, params, connectionId: selected.connection.id });
+        const data = await options.presetBroker.call({ userId: uid, service: def, actionId: rest?.id ?? action, params, connectionId: selected.connection.id });
         return c.json({ data, service, action });
-      } catch (err: unknown) { return integrationActionFailure(c, err, service, action); }
+      } catch (err: unknown) {
+        if (rest && err && typeof err === "object" && "code" in err && (err.code === "forbidden" || err.code === "org_policy_denied")) {
+          return c.json({ error: "Action not permitted" }, 403);
+        }
+        return integrationActionFailure(c, err, service, action);
+      }
     }
 
     const pipedream = options.pipedream;

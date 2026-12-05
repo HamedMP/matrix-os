@@ -24,6 +24,7 @@
     "./remote-mcp-catalog": "./src/remote-mcp-catalog.ts",
     "./slack-bridge": "./src/slack-bridge.ts",
     "./figma-integration": "./src/figma-integration.ts",
+    "./posthog-rest-integration": "./src/posthog-rest-integration.ts",
     "./bokio-integration": "./src/bokio-integration.ts",
     "./data-imports": "./src/data-imports.ts",
     "./command-preview-policy": "./src/command-preview-policy.mjs",

@@ -3,7 +3,7 @@ import { z } from "zod/v4";
 import { HOSTED_GATEWAY_URL } from "@/lib/hosted-origin";
 import { assertNativeCallbackTarget, MOBILE_INTEGRATIONS_REDIRECT_URI } from "@/lib/native-callback-target";
 export { MOBILE_INTEGRATIONS_REDIRECT_URI } from "@/lib/native-callback-target";
-import { directIntegrationSyncService, GmailConnectionMethodSchema, GmailConnectionOptionsSchema, POSTHOG_OAUTH_SERVICE_ID, type GmailConnectionMethod, type GmailConnectionOptions } from "@matrix-os/contracts/integration-marketplace";
+import { directIntegrationSyncService, GmailConnectionMethodSchema, GmailConnectionOptionsSchema, POSTHOG_OAUTH_SERVICE_ID, postHogRestChoiceState, type GmailConnectionMethod, type GmailConnectionOptions } from "@matrix-os/contracts/integration-marketplace";
 
 import { buildGatewayRequestUrl, fetchAuthenticatedJson, fetchAuthenticatedResponse, type RequestToken } from "@/lib/requests/http";
 
@@ -79,7 +79,8 @@ function isTrustedConnectUrl(value: string, serviceId: string): boolean {
     const url = new URL(value);
     if (url.protocol !== "https:" || url.username || url.password || url.hash) return false;
     if (serviceId === POSTHOG_OAUTH_SERVICE_ID) {
-      return url.origin === "https://oauth.posthog.com" && url.pathname === "/oauth/authorize/";
+      return (url.origin === "https://oauth.posthog.com" && url.pathname === "/oauth/authorize/")
+        || (url.origin === HOSTED_GATEWAY_URL && postHogRestChoiceState(url) !== null);
     }
     if (serviceId === "figma") return url.origin === "https://www.figma.com" && url.pathname === "/oauth";
     if (url.hostname === "pipedream.com" || url.hostname.endsWith(".pipedream.com")) return true;

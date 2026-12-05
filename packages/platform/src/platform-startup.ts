@@ -94,10 +94,12 @@ import {
 } from './granola-preset-broker.js';
 import { MATRIX_OAUTH_CLIENT_METADATA, MATRIX_OAUTH_CLIENT_METADATA_URL } from './oauth-client-metadata.js';
 import { createManagedOAuthPresetBroker } from './managed-oauth-preset-broker.js';
-import { createManagedPresetRouter } from './managed-preset-router.js';
+import { availableManagedActions, planManagedOAuthAction } from './managed-oauth-presets.js';
+import { createDeferredManagedPresetBroker, createManagedPresetRouter } from './managed-preset-router.js';
 import { BokioOAuthManager, type BokioCredentialCrypto } from './bokio-oauth.js';
 import { createFigmaOAuthManager, type FigmaCredentialStore } from './figma-oauth.js';
 import { createFigmaPresetBroker } from './figma-preset-broker.js';
+import { createPostHogRestStartup } from './posthog-rest-startup.js';
 import { createBokioPresetBroker } from './bokio-preset-broker.js';
 import { createManagedPresetLifecycle } from './managed-preset-lifecycle.js';
 import { logPlatformRouteError } from './platform-route-utils.js';
@@ -201,6 +203,7 @@ interface GatewayCustomMcpModules {
       sweepPending(): Promise<number>;
       shutdown(): Promise<void>;
       getPreset(userId: string, presetId: string): Promise<any>;
+      refreshManagedOAuthPreset(userId: string, serverId: string): Promise<void>;
       ensurePreset(input: { userId: string; presetId: string; name: string; url: string }): Promise<any>;
       activatePreset(input: { userId: string; presetId: string; allowedTools: readonly string[]; requiredTools?: readonly string[]; expectedRevision?: number }): Promise<any>;
       callSelectedTool(input: { userId: string; serverId: string; toolName: string; arguments?: Record<string, unknown>; approvalGranted: boolean }): Promise<unknown>;
@@ -672,28 +675,7 @@ async function startPlatformServerWithCleanup(
   let customMcpSweepInterval: NodeJS.Timeout | undefined;
   let customMcpShutdown: (() => Promise<void>) | undefined;
   let managedMcpPresetBroker: ManagedMcpPresetBroker | undefined;
-  const managedMcpPresetProxy = {
-    isServiceAvailable: (serviceId: string) =>
-      Boolean(managedMcpPresetBroker && (managedMcpPresetBroker.isServiceAvailable?.(serviceId) ?? true)),
-    refresh: (userId: string, connectionId: string) =>
-      managedMcpPresetBroker?.refresh?.(userId, connectionId) ?? Promise.resolve(null),
-    rename: (userId: string, connectionId: string, label: string) =>
-      managedMcpPresetBroker?.rename?.(userId, connectionId, label) ?? Promise.resolve(null),
-    listConnections: (userId: string) => managedMcpPresetBroker?.listConnections(userId) ?? Promise.resolve([]),
-    listAvailableActions: (userId: string, serviceId: string) =>
-      managedMcpPresetBroker?.listAvailableActions(userId, serviceId) ?? Promise.resolve(null),
-    listAvailableActionParams: (userId: string, serviceId: string) =>
-      managedMcpPresetBroker?.listAvailableActionParams(userId, serviceId) ?? Promise.resolve(null),
-    connect: (userId: string, service: any, label?: string) => {
-      if (!managedMcpPresetBroker) throw new Error('Managed MCP preset broker unavailable');
-      return managedMcpPresetBroker.connect(userId, service, label);
-    },
-    call: (input: { userId: string; service: any; actionId: string; params?: Record<string, unknown> }) => {
-      if (!managedMcpPresetBroker) throw new Error('Managed MCP preset broker unavailable');
-      return managedMcpPresetBroker.call(input);
-    },
-    disconnect: (userId: string, connectionId: string) => managedMcpPresetBroker?.disconnect(userId, connectionId) ?? Promise.resolve(false),
-  };
+  const managedMcpPresetProxy = createDeferredManagedPresetBroker(() => managedMcpPresetBroker);
   const pipedreamGmailAttempts = loadGmailPipedreamAttemptConfig(process.env);
   const integrationConfig = resolvePlatformIntegrationConfig(process.env, runtimeConfig.platformDatabaseUrl);
   if ((requiresPlatformGmailRuntime(process.env) || pipedreamGmailAttempts) && !integrationConfig) throw new Error('Gmail integration runtime unavailable');
@@ -887,8 +869,10 @@ async function startPlatformServerWithCleanup(
     const figmaBroker = createFigmaPresetBroker({ db: customDb, oauth: figmaOAuth });
     const orgPresetGate = createOrgMcpPresetGate({ policy: orgMcp.policy,
       resolveActorId: async userId => (await customDb.getUserById(userId))?.clerk_id });
+    const postHogRest = createPostHogRestStartup({ db: customDb, encryptionKey, credentialCrypto: cryptoModule,
+      redirectUri: oauthRedirectUri, assertAllowed: orgPresetGate.assertAllowed, env: process.env });
     const managedLifecycle = createManagedPresetLifecycle({ db: customDb, oauth: oauthManager,
-      bokioOAuth, bokioBroker, figmaOAuth, figmaBroker, activatePreset: input => broker.activatePreset(input), decodeState: state => cryptoModule.decryptCustomMcpOAuthState<{ kind?: unknown; userId?: unknown }>(state, encryptionKey) });
+      bokioOAuth, bokioBroker, figmaOAuth, figmaBroker, postHogRestOAuth: postHogRest.oauth, postHogRestBroker: postHogRest.broker, activatePreset: input => broker.activatePreset(input), decodeState: state => cryptoModule.decryptCustomMcpOAuthState<{ kind?: unknown; userId?: unknown }>(state, encryptionKey) });
     const broker = new brokerModule.CustomMcpBroker({
       db: customDb,
       encryptionKey,
@@ -900,6 +884,8 @@ async function startPlatformServerWithCleanup(
         await orgPresetGate.assertAllowed({ userId: input.userId, serverUrl: FIGMA_REST_PRESET.url, toolName: input.actionId });
         return figmaBroker.callApproved(input, revision);
       } },
+      postHogRest: postHogRest.core,
+      postHogCore: { availableManagedActions, planManagedOAuthAction },
     });
     // Matrix Core MCP (spec 2691): one tool service over this broker; usage rows go to platform Postgres.
     const coreMcp = await createPlatformCoreMcp({ db: db.kysely as never, coreModule: coreToolsModule, broker,
@@ -925,13 +911,11 @@ async function startPlatformServerWithCleanup(
     const granolaBroker = createGranolaPresetBroker({ broker: governedBroker, oauth: oauthManager });
     const managedOAuthBroker = createManagedOAuthPresetBroker({ broker: governedBroker, oauth: {
       start: (userId, serverId, options) => oauthManager.start(userId, serverId, options),
-      refresh: async (userId, serverId) => {
-        const row = await customDb.getCustomMcpServerForBroker(serverId, userId);
-        if (!row || !await oauthManager.resolveAuthorization(userId, row)) throw new Error('Integration account unavailable');
-      },
+      refresh: (userId, serverId) => broker.refreshManagedOAuthPreset(userId, serverId),
     } });
+    const reviewedOAuth = postHogRest.broker.withManaged(managedOAuthBroker);
     managedMcpPresetBroker = createManagedPresetRouter({
-      granola: granolaBroker, posthog_oauth: managedOAuthBroker, loops: managedOAuthBroker, lemlist: managedOAuthBroker,
+      granola: granolaBroker, posthog_oauth: reviewedOAuth, loops: reviewedOAuth, lemlist: reviewedOAuth,
       figma: orgPresetGate.governPresetBroker(figmaBroker, FIGMA_REST_PRESET.url),
       bokio: orgPresetGate.governPresetBroker(bokioBroker, BOKIO_PRESET.url),
     });

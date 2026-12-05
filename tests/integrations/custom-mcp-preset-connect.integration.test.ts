@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { KyselyPGlite } from "kysely-pglite";
 import { hasCompletedIntegrationConnection, parseConnectedIntegrations } from "../../packages/contracts/src/integration-connections.js";
-import { decryptCustomMcpOAuthState } from "../../packages/gateway/src/integrations/custom-mcp/crypto.js";
+import * as credentialCrypto from "../../packages/gateway/src/integrations/custom-mcp/crypto.js";
 import { createIntegrationRoutes } from "../../packages/gateway/src/integrations/routes.js";
+import { availableManagedActions, planManagedOAuthAction } from "../../packages/platform/src/managed-oauth-presets.js";
+import { CoreToolService } from "../../packages/gateway/src/integrations/custom-mcp/core-tools.js";
+import type { CustomMcpServerProjection } from "../../packages/gateway/src/integrations/custom-mcp/types.js";
+import posthogTools from "../platform/fixtures/posthog-mcp-schemas.json";
+import { createFigmaOAuthManager } from "../../packages/platform/src/figma-oauth.js";
+import { createFigmaPresetBroker } from "../../packages/platform/src/figma-preset-broker.js";
 import { createManagedOAuthPresetBroker } from "../../packages/platform/src/managed-oauth-preset-broker.js";
 import { createManagedPresetLifecycle } from "../../packages/platform/src/managed-preset-lifecycle.js";
 import { createPlatformDb, type PlatformDb } from "../../packages/gateway/src/platform-db.js";
@@ -16,6 +22,7 @@ import { RegisteredMcpOAuthClients } from "../../packages/gateway/src/integratio
 // broker and OAuth manager, and fake vendor OAuth + MCP servers complete a
 // preset DCR connect and a Matrix-owned registered-client connect.
 
+const { decryptCustomMcpOAuthState } = credentialCrypto;
 const GITHUB_SECRET = "matrix-github-oauth-app-secret";
 const redirectUri = "https://api.matrix-os.com/api/mcp-servers/oauth/callback";
 const figmaUrl = "https://mcp.figma.com/mcp";
@@ -26,6 +33,8 @@ const validateUrl = async (url: string) => ({ url: new URL(url), address: "93.18
 /** Fake vendors: OAuth endpoints answer the broker's pinned requester; MCP endpoints answer the MCP client. */
 class FakeVendors {
   readonly oauthCalls: string[] = [];
+  readonly tokenOperations: Array<{ grantType?: string; token?: string }> = [];
+  readonly toolCalls: Array<{ url: string; args: unknown }> = [];
   readonly issued = new Map<string, string>();
   private codes = new Map<string, string>();
 
@@ -48,7 +57,7 @@ class FakeVendors {
     if (url.href === `${posthogIssuer}/.well-known/oauth-authorization-server`) {
       return { status: 200, body: { issuer: posthogIssuer, authorization_endpoint: `${posthogIssuer}/oauth/authorize/`,
         token_endpoint: `${posthogIssuer}/oauth/token/`, registration_endpoint: `${posthogIssuer}/oauth/register/`,
-        client_id_metadata_document_supported: true, token_endpoint_auth_methods_supported: ["none"], code_challenge_methods_supported: ["S256"] } };
+        revocation_endpoint: `${posthogIssuer}/oauth/revoke/`, client_id_metadata_document_supported: true, token_endpoint_auth_methods_supported: ["none"], code_challenge_methods_supported: ["S256"] } };
     }
     if (url.href === `${posthogIssuer}/oauth/register/`) {
       expect(JSON.parse(input.body!).redirect_uris).toEqual([redirectUri]);
@@ -72,7 +81,19 @@ class FakeVendors {
       return this.token("github", fields.get("code"));
     }
     if (url.href === `${posthogIssuer}/oauth/token/` && fields.get("client_id") === "dcr-posthog-client") {
+      if (fields.get("grant_type") === "refresh_token" && fields.get("refresh_token") === "posthog-refresh") {
+        this.tokenOperations.push({ grantType: "refresh_token", token: "posthog-refresh" });
+        this.issued.set("posthog", "posthog-rotated-token");
+        return { status: 200, body: { access_token: "posthog-rotated-token", token_type: "Bearer",
+          expires_in: 3600, refresh_token: "posthog-rotated-refresh" } };
+      }
       return this.token("posthog", fields.get("code"));
+    }
+    if (url.href === `${posthogIssuer}/oauth/revoke/` && fields.get("client_id") === "dcr-posthog-client"
+      && fields.get("token") === "posthog-rotated-refresh") {
+      this.tokenOperations.push({ token: "posthog-rotated-refresh" });
+      this.issued.delete("posthog");
+      return { status: 200, body: undefined };
     }
     return { status: 401, body: undefined };
   };
@@ -88,13 +109,21 @@ class FakeVendors {
   mcp = async (request: RemoteMcpRequest) => {
     const url = new URL(request.url);
     const vendor = url.origin === new URL(posthogUrl).origin ? "posthog" : request.url.includes("linear") ? "linear" : "github";
-    const tool = vendor === "posthog" && url.searchParams.has("tools") ? "projects-get" : `${vendor}_list`;
+    const managedPostHog = vendor === "posthog" && url.searchParams.has("tools");
+    const toolsMode = url.searchParams.get("mode") === "tools";
+    const tool = managedPostHog ? toolsMode ? "projects-get" : "exec" : `${vendor}_list`;
     if (request.headers.authorization !== `Bearer ${this.issued.get(vendor)}`) return { status: 401, headers: {}, body: undefined };
-    const body = request.body as { id?: number; method?: string } | undefined;
+    const body = request.body as { id?: number; method?: string; params?: unknown } | undefined;
     if (!body?.id) return { status: 202, headers: {}, body: undefined };
+    if (body.method === "tools/call") {
+      this.toolCalls.push({ url: request.url, args: body.params });
+      return { status: 200, headers: {}, body: { jsonrpc: "2.0", id: body.id,
+        result: { content: [{ type: "text", text: "Saved insight" }] } } };
+    }
     const result = body.method === "initialize"
       ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: vendor, version: "1" } }
-      : { tools: [{ name: tool, description: `List ${vendor} items`, inputSchema: { type: "object" } }] };
+      : { tools: [{ name: tool, description: `List ${vendor} items`, inputSchema: { type: "object" } },
+        ...(managedPostHog && toolsMode ? posthogTools : [])] };
     return { status: 200, headers: {}, body: { jsonrpc: "2.0", id: body.id, result } };
   };
 
@@ -114,6 +143,7 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
   let userId: string;
   let broker: CustomMcpBroker;
   let oauth: CustomMcpOAuthManager;
+  let figmaOAuth: ReturnType<typeof createFigmaOAuthManager>;
   let now: Date;
   const encryptionKey = Buffer.alloc(32, 9);
 
@@ -124,11 +154,27 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
     vendors = new FakeVendors();
     now = new Date();
     const registeredClients = RegisteredMcpOAuthClients.fromEnv({ MCP_OAUTH_GITHUB_CLIENT_ID: "gh-app", MCP_OAUTH_GITHUB_CLIENT_SECRET: GITHUB_SECRET });
-    oauth = new CustomMcpOAuthManager({ db, encryptionKey, redirectUri, request: vendors.oauth, validateUrl, registeredClients });
+    oauth = new CustomMcpOAuthManager({ db, encryptionKey, redirectUri, request: vendors.oauth, validateUrl, registeredClients, now: () => now });
+    const figmaFetch: typeof fetch = async input => {
+      expect(String(input)).toBe("https://api.figma.com/v1/oauth/token");
+      return Response.json({ user_id_string: "999999999999999999", access_token: "figma-access-token",
+        token_type: "Bearer", expires_in: 3600, refresh_token: "figma-refresh" });
+    };
+    figmaOAuth = createFigmaOAuthManager({ db, encryptionKey, credentialCrypto, redirectUri,
+      clientId: "figma-app", clientSecret: "figma-secret", fetcher: figmaFetch });
+    const figma = createFigmaPresetBroker({ db, oauth: figmaOAuth, fetcher: figmaFetch });
+    let savedProjection: CustomMcpServerProjection | null = null;
     broker = new CustomMcpBroker({ db, encryptionKey, validateUrl, now: () => now,
-      projection: { upsert: async () => {}, remove: async () => {} },
+      projection: {
+        upsert: async (_owner, row) => { savedProjection = row; },
+        remove: async () => { savedProjection = null; },
+        read: async (owner, id) => owner === userId && savedProjection?.id === id ? savedProjection : null,
+      },
+      postHogCore: { availableManagedActions, planManagedOAuthAction },
+      figmaRest: { configured: figmaOAuth.configured, call: figma.callApproved },
       client: new RemoteMcpClient({ requester: vendors.mcp }),
-      resolveOAuthAuthorization: (owner, row) => oauth.resolveAuthorization(owner, row) });
+      resolveOAuthAuthorization: (owner, row) => oauth.resolveAuthorization(owner, row),
+      revokeOAuth: credential => oauth.revoke(credential) });
     app = createCustomMcpRoutes({ broker, oauth, catalog: registeredClients, resolveUserId: async () => userId });
   });
   afterEach(async () => {
@@ -207,6 +253,78 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
     expect(second.serverId).toBe(first.serverId);
     const after = parseConnectedIntegrations(await (await routes.request("/")).json());
     expect(hasCompletedIntegrationConnection(before, "posthog_oauth", after)).toBe(true);
+  });
+
+  it("refreshes and revokes the exact managed PostHog grant with Pipedream unavailable", async () => {
+    const connector = createManagedOAuthPresetBroker({ broker, oauth: {
+      start: (owner, serverId, options) => oauth.start(owner, serverId, options),
+      refresh: (owner, serverId) => broker.refreshManagedOAuthPreset(owner, serverId),
+    } });
+    const lifecycle = createManagedPresetLifecycle({
+      db, oauth, bokioOAuth: oauth, bokioBroker: { disconnect: async () => false },
+      activatePreset: input => broker.activatePreset(input),
+      decodeState: state => decryptCustomMcpOAuthState(state, encryptionKey),
+    });
+    const routes = createIntegrationRoutes({ db, webhookSecret: "", resolveUserId: async () => userId, mcpPresetBroker: connector });
+    const consent = await connector.connect(userId, { id: "posthog_oauth" });
+    const { state, code } = vendors.consent(consent.url, "posthog");
+    const { serverId } = await lifecycle.oauth.complete(state, code);
+    now = new Date(now.getTime() + 3_600_000);
+    const refresh = await routes.request(`/${serverId}/refresh`, { method: "POST" });
+    expect(await refresh.json()).toEqual({ id: serverId, status: "active", service: "posthog_oauth" });
+    expect(vendors.tokenOperations).toEqual([{ grantType: "refresh_token", token: "posthog-refresh" }]);
+    expect((await routes.request(`/${serverId}`, { method: "DELETE" })).status).toBe(200);
+    expect(vendors.tokenOperations).toEqual([{ grantType: "refresh_token", token: "posthog-refresh" }, { token: "posthog-rotated-refresh" }]);
+    expect(await (await routes.request("/")).json()).toEqual([]);
+  });
+
+  it("uses the native PostHog account and revision-bound approval for Core analytics actions", async () => {
+    const connector = createManagedOAuthPresetBroker({ broker, oauth });
+    const lifecycle = createManagedPresetLifecycle({
+      db, oauth, bokioOAuth: oauth, bokioBroker: { disconnect: async () => false },
+      activatePreset: input => broker.activatePreset(input),
+      decodeState: state => decryptCustomMcpOAuthState(state, encryptionKey),
+    });
+    const consent = await connector.connect(userId, { id: "posthog_oauth" });
+    const { state, code } = vendors.consent(consent.url, "posthog");
+    const { serverId } = await lifecycle.oauth.complete(state, code);
+    const figmaConsent = new URL(await figmaOAuth.start(userId));
+    const figma = await figmaOAuth.complete(figmaConsent.searchParams.get("state")!, "figma-code");
+    const core = new CoreToolService({ broker, approvals: db });
+    const listed = await core.listServices(userId);
+    expect(listed).toHaveLength(2);
+    expect(listed).toEqual(expect.arrayContaining([
+      expect.objectContaining({ serverId, name: "PostHog", status: "ready" }),
+      expect.objectContaining({ serverId: figma.serverId, name: "Figma", status: "ready" }),
+    ]));
+    const service = listed.find(entry => entry.serverId === serverId)!.service;
+    const ownerRoutes = createCustomMcpRoutes({ broker, ownerApprovals: db, resolveUserId: async () => userId,
+      coreServiceSlugs: owner => core.serviceSlugs(owner) });
+    const caller = { userId, actorId: "member", externalClientId: "analytics-client", entryPoint: "external_mcp" as const };
+    const trends = { kind: "TrendsQuery", dateRange: { date_from: "2026-11-01", date_to: "2026-11-02" },
+      series: [{ kind: "EventsNode", event: "$pageview" }] };
+    const write = { service, tool: "create_insight", arguments: { projectId: 23, name: "Views", query: { kind: "InsightVizNode", source: trends } } };
+    const pending = await core.callTool(caller, write);
+    expect(pending.status).toBe("pending_approval");
+    if (pending.status !== "pending_approval") throw new Error("Expected PostHog write approval");
+    expect(vendors.toolCalls).toEqual([]);
+    const approval = await ownerRoutes.request(`/core/external-approvals/${pending.approvalId}`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approve" }),
+    });
+    expect(await approval.json()).toEqual({ status: "approved" });
+    await expect(core.callTool(caller, { ...write, arguments: { ...write.arguments, projectId: 42 }, approvalId: pending.approvalId })).rejects.toMatchObject({ code: "forbidden" });
+    expect(vendors.toolCalls).toEqual([]);
+    await expect(core.callTool(caller, { ...write, approvalId: pending.approvalId })).resolves.toMatchObject({ status: "ok" });
+    await expect(core.callTool(caller, { ...write, approvalId: pending.approvalId })).rejects.toMatchObject({ code: "forbidden" });
+    expect(vendors.toolCalls).toEqual([{ url: expect.stringContaining("project_id=23"), args: { name: "insight-create",
+      arguments: { name: "Views", query: write.arguments.query } } }]);
+    const stale = await core.callTool(caller, write);
+    if (stale.status !== "pending_approval") throw new Error("Expected PostHog write approval");
+    const reauthorization = await connector.connect(userId, { id: "posthog_oauth" });
+    const replacement = vendors.consent(reauthorization.url, "posthog");
+    expect((await lifecycle.oauth.complete(replacement.state, replacement.code)).serverId).toBe(serverId);
+    expect(await db.decideExternalCustomMcpToolApproval({ userId, approvalId: stale.approvalId, decision: "approve" })).toBe(null);
+    expect(vendors.toolCalls).toHaveLength(1);
   });
 
   it("withholds the Figma preset while Matrix needs provider approval", async () => {
