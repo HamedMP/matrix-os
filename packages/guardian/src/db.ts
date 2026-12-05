@@ -75,6 +75,9 @@ export interface NewGuardianCase {
   dedupKey: string;
   ruleId: string;
   errorClass?: string | null;
+  /** Diagnosis lease: the retry sweep re-handles the case if it is still unfinished then, until giveUpAt. */
+  retryAfter?: Date;
+  giveUpAt?: Date;
 }
 
 export interface GuardianStore {
@@ -146,8 +149,8 @@ export function createGuardianStore(db: Kysely<GuardianDatabase>): GuardianStore
           slack_ts: null,
           user_message: null,
           surface: null,
-          retry_after: null,
-          give_up_at: null,
+          retry_after: input.retryAfter ?? null,
+          give_up_at: input.giveUpAt ?? null,
           slack_report: null,
           slack_retry_after: null,
           slack_give_up_at: null,

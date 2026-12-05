@@ -1,7 +1,7 @@
 import { GuardianJourneyPhaseSchema } from "@matrix-os/contracts/onboarding-guardian";
 import { KNOWN_CLASS_MAX_RUN_USD, type DiagnoseInput, type DiagnoseResult } from "./agent/diagnose.js";
 import type { GuardianToolUser } from "./agent/tools.js";
-import { SLACK_RETRY_MS, type CaseStore } from "./case-store.js";
+import { DIAGNOSIS_LEASE_MS, SLACK_RETRY_MS, type CaseStore } from "./case-store.js";
 import type { GuardianConfig } from "./config.js";
 import type { GuardianCase, GuardianStore } from "./db.js";
 import type { FleetResult, FleetTracker } from "./fleet.js";
@@ -17,6 +17,8 @@ import { formatCaseReport, formatFleetAlert, type CaseReport, type SlackPoster }
 export const SEND_CONFIDENCE_THRESHOLD = 0.7;
 const RETRY_DELAY_MS = 10 * 60_000;
 const RETRY_GIVE_UP_MS = 24 * 3_600_000;
+/** An unfinished case gets at most this long (DIAGNOSIS_LEASE_MS apart) of sweep re-runs. */
+const DIAGNOSIS_GIVE_UP_MS = 2 * 3_600_000;
 const RETRY_BATCH = 20;
 /** Re-arm delay for a due retry whose user has no detector snapshot yet. */
 const SNAPSHOT_WAIT_MS = 60_000;
@@ -34,6 +36,8 @@ export interface CaseDeps {
   diagnose(input: DiagnoseInput, options: { maxRunUsd: number }): Promise<DiagnoseResult>;
   platform: Pick<PlatformClient, "sendMessage">;
   slack: SlackPoster;
+  /** The user's buffered signals, for re-running an unfinished case. */
+  recentSignals?(clerkUserId: string): GuardianSignal[];
   /** The user's latest platform snapshot, when the stall detector has one. */
   lookupUser?(clerkUserId: string): GuardianToolUser | undefined;
   config: Pick<GuardianConfig, "autosendPreVps" | "autosendVps" | "dailyBudgetUsd" | "maxRunUsd">;
@@ -151,12 +155,16 @@ async function send(deps: CaseDeps, row: GuardianCase, text: string, now: Date):
 /** Rejects only when the case could not be saved, so the triage queue releases the item for a retry. */
 export async function handleTriage(item: TriageItem, deps: CaseDeps): Promise<void> {
   // R18: the durable dedup key decides first; an existing case (including one
-  // from before a restart) gets no diagnosis, send or Slack post.
+  // from before a restart) gets no diagnosis, send or Slack post. A new case
+  // carries a lease: if it is still unfinished then, the retry sweep re-runs it.
+  const now = deps.now?.() ?? new Date();
   const upserted = await deps.store.upsertCase({
     clerkUserId: item.clerkUserId,
     dedupKey: item.key,
     ruleId: ruleIdOf(item.signal),
     errorClass: item.signal.errorClass,
+    retryAfter: new Date(now.getTime() + DIAGNOSIS_LEASE_MS),
+    giveUpAt: new Date(now.getTime() + DIAGNOSIS_GIVE_UP_MS),
   });
   if (!upserted.created) return;
   try {
@@ -191,7 +199,7 @@ async function handleCase(item: TriageItem, row: GuardianCase, deps: CaseDeps): 
   const day = now.toISOString().slice(0, 10);
 
   if (!await deps.store.reserveSpend(day, reserved, deps.config.dailyBudgetUsd)) {
-    await attempt("case update", () => deps.cases.update(row.id, { message_status: "budget_exhausted" }));
+    await attempt("case update", () => deps.cases.update(row.id, { message_status: "budget_exhausted", retry_after: null, give_up_at: null }));
     await postCase(deps, row, {
       ...baseReport, diagnosis: "diagnosis unavailable (budget)", confidence: null, sentText: null, messageStatus: "budget_exhausted",
     }, fleet.suppressed, now);
@@ -225,7 +233,8 @@ async function handleCase(item: TriageItem, row: GuardianCase, deps: CaseDeps): 
     message_status: outcome.status,
     user_message: shouldSend ? text : null,
     surface: shouldSend ? surface : null,
-    ...outcome.retry,
+    retry_after: outcome.retry?.retry_after ?? null,
+    give_up_at: outcome.retry?.give_up_at ?? null,
   }));
   await postCase(deps, row, {
     ...baseReport,
@@ -277,6 +286,18 @@ export async function retrySlackCases(deps: Pick<CaseDeps, "cases" | "slack" | "
   }
 }
 
+/** Rebuilds a triage item for an unfinished case; the case already passed R17 when it was created. */
+function caseItem(row: GuardianCase, deps: CaseDeps): TriageItem {
+  const errorClass = row.error_class ?? row.rule_id;
+  const source = errorClass.startsWith("stall:") ? "stall"
+    : row.rule_id === "vps" || row.rule_id === "posthog" ? row.rule_id : "cloudrun";
+  const signal: GuardianSignal = {
+    source, trust: "server", clerkUserId: row.clerk_user_id, errorClass,
+    at: new Date(row.created_at).toISOString(), evidence: [{ kind: "guardian_case", ref: row.id }],
+  };
+  return { key: row.dedup_key, clerkUserId: row.clerk_user_id, signal, signals: [...deps.recentSignals?.(row.clerk_user_id) ?? [], signal] };
+}
+
 /** Why a due retry must not be sent to this snapshot, or null when every send gate still holds. */
 function retryBlocked(row: GuardianCase, snapshot: GuardianToolUser, config: CaseDeps["config"]): string | null {
   if (snapshot.muted) return "muted";
@@ -293,10 +314,7 @@ function retryBlocked(row: GuardianCase, snapshot: GuardianToolUser, config: Cas
  * and flags (the case already met R17); a missing snapshot re-arms the retry instead of failing a gate. Once `stop`
  * aborts, unsent claims are handed back (due now) so a restart retries them. Never throws.
  */
-export async function retryUndeliveredMessages(
-  deps: Pick<CaseDeps, "cases" | "platform" | "slack" | "config" | "lookupUser" | "now">,
-  stop?: AbortSignal,
-): Promise<void> {
+export async function retryUndeliveredMessages(deps: CaseDeps, stop?: AbortSignal): Promise<void> {
   const now = deps.now?.() ?? new Date();
   let due: GuardianCase[];
   try {
@@ -312,6 +330,11 @@ export async function retryUndeliveredMessages(
       return;
     }
     try {
+      if (row.message_status === "pending") {
+        // The claim re-leased it, so a failed or crashed re-run comes back until give_up_at.
+        await handleCase(caseItem(row, deps), row, deps);
+        continue;
+      }
       const snapshot = deps.lookupUser?.(row.clerk_user_id);
       if (row.user_message !== null && !snapshot) {
         // No snapshot yet (e.g. after a restart): not a gate failure nor the retry. Re-arm, unless past give_up_at.
