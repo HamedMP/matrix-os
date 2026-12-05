@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useState, type KeyboardEvent } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { palette as c, lightFg } from "@matrix-os/brand";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,13 @@ type PendingAction = "dismiss" | "mute";
 
 const GUARDIAN_REQUEST_TIMEOUT_MS = 10_000;
 const GUARDIAN_ERROR_COPY = "We couldn't update this tip. Try again.";
+
+// Onboarding screens bind window-level shortcuts (Enter builds the computer,
+// digits toggle tools). Keys pressed on a tip button belong to the tip; Escape
+// still reaches the page so an open panel can close.
+function keepKeysInCard(event: KeyboardEvent<HTMLButtonElement>): void {
+  if (event.key !== "Escape") event.stopPropagation();
+}
 
 async function postGuardian(
   url: string,
@@ -98,6 +105,7 @@ export function GuardianHelpCard({
           size="sm"
           disabled={busy}
           onClick={() => void respond("mute")}
+          onKeyDown={keepKeysInCard}
           className="text-forest/75"
         >
           Stop these tips
@@ -107,6 +115,7 @@ export function GuardianHelpCard({
           size="sm"
           disabled={busy}
           onClick={() => void respond("dismiss")}
+          onKeyDown={keepKeysInCard}
           style={{ backgroundColor: c.deep, color: lightFg }}
         >
           Got it

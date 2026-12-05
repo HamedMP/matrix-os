@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 
 // Mirrors the platform GET /api/journey contract (spec 092). Kept structural so
@@ -65,7 +65,8 @@ const TIP_WAITING_PHASES = new Set<JourneyPhase>([
  * reconciliation polling, slowly on pre-computer waiting screens so a later
  * Guardian tip appears, and stops once the shell takes over. Each poll is
  * scheduled only after the preceding request settles. On a 503 or network
- * failure it reports `unreachable` rather than guessing a phase. The request is
+ * failure it reports `unreachable` rather than guessing a phase, except that a
+ * failed tip poll keeps the last good waiting screen and retries slowly. The request is
  * same-origin (proxied to the platform) and Clerk-bearer authed.
  */
 export function useJourney(options: {
@@ -80,6 +81,10 @@ export function useJourney(options: {
   const [state, setState] = useState<JourneyState | null>(null);
   const [status, setStatus] = useState<JourneyStatus>("loading");
   const [nonce, setNonce] = useState(0);
+  // True while the last good journey is a waiting screen polled only for tips.
+  // A failed poll or refresh there keeps that screen (and its unsaved choices,
+  // e.g. default installs) instead of unmounting it as unreachable.
+  const tipWaitingRef = useRef(false);
 
   // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- identity is consumed by the polling useEffect dependency array below and returned to callers (BootSequence effect deps); a stable refreshJourney keeps the poller from re-subscribing every render.
   const refreshJourney = useCallback(() => setNonce((n) => n + 1), []);
@@ -121,21 +126,23 @@ export function useJourney(options: {
         }
         if (!res.ok) {
           // 5xx/other -> transient; cannot trust a phase, keep retrying.
-          setStatus("unreachable");
-          scheduleNext(ACTIVE_POLL_MS);
+          if (!tipWaitingRef.current) setStatus("unreachable");
+          scheduleNext(tipWaitingRef.current ? TIP_POLL_MS : ACTIVE_POLL_MS);
           return;
         }
         const body = (await res.json()) as JourneyState;
         if (disposed) return;
         setState(body);
         setStatus("ready");
-        if (keepPolling || ACTIVE_PHASES.has(body.phase)) scheduleNext(ACTIVE_POLL_MS);
-        else if (TIP_WAITING_PHASES.has(body.phase)) scheduleNext(TIP_POLL_MS);
+        const active = keepPolling || ACTIVE_PHASES.has(body.phase);
+        tipWaitingRef.current = !active && TIP_WAITING_PHASES.has(body.phase);
+        if (active) scheduleNext(ACTIVE_POLL_MS);
+        else if (tipWaitingRef.current) scheduleNext(TIP_POLL_MS);
       } catch (err: unknown) {
         if (disposed) return;
         // Network/timeout/abort -> unreachable; keep trying while mounted.
         setStatus((prev) => (prev === "ready" ? prev : "unreachable"));
-        scheduleNext(ACTIVE_POLL_MS);
+        scheduleNext(tipWaitingRef.current ? TIP_POLL_MS : ACTIVE_POLL_MS);
       } finally {
         if (inFlightController === controller) inFlightController = undefined;
         window.clearTimeout(timeoutId);

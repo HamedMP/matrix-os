@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const clerkState = vi.hoisted(() => ({
@@ -29,7 +29,7 @@ import {
 } from "../../shell/src/components/onboarding/guardian-notice-preference";
 import { GuardianOnboardingLayer } from "../../shell/src/components/onboarding/GuardianOnboardingLayer";
 import { BootSequence } from "../../shell/src/components/BootSequence";
-import type { JourneyState } from "../../shell/src/hooks/useJourney";
+import { useJourney, type JourneyState } from "../../shell/src/hooks/useJourney";
 
 const MESSAGE_ID = "gmsg_0123456789abcdef0123456789abcdef";
 const DISMISS_URL = `/api/journey/guardian-message/${MESSAGE_ID}/dismiss`;
@@ -99,6 +99,30 @@ describe("GuardianHelpCard", () => {
     expect(init?.credentials).toBe("include");
     expect(init?.signal).toBeInstanceOf(AbortSignal);
     expect(screen.queryByRole("region", { name: "Setup tip from Matrix" })).toBeNull();
+  });
+
+  it("keeps Enter and digit keys on its buttons from reaching page shortcuts such as Build", async () => {
+    const fetchMock = stubFetch(noContent);
+    const pageShortcut = vi.fn();
+    window.addEventListener("keydown", pageShortcut);
+    try {
+      const onResolved = renderCard();
+      for (const name of ["Got it", "Stop these tips"]) {
+        const button = screen.getByRole("button", { name });
+        fireEvent.keyDown(button, { key: "Enter" });
+        fireEvent.keyDown(button, { key: "1" });
+      }
+      expect(pageShortcut).not.toHaveBeenCalled();
+      // Escape still reaches the page so an open panel can close.
+      fireEvent.keyDown(screen.getByRole("button", { name: "Got it" }), { key: "Escape" });
+      expect(pageShortcut).toHaveBeenCalledTimes(1);
+      // The browser turns Enter on a focused button into a click: that dismisses the tip.
+      fireEvent.click(screen.getByRole("button", { name: "Got it" }));
+      await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
+      expect(postedUrls(fetchMock)).toEqual([DISMISS_URL]);
+    } finally {
+      window.removeEventListener("keydown", pageShortcut);
+    }
   });
 
   it("keeps the card and shows a generic error when dismiss fails", async () => {
@@ -445,6 +469,38 @@ describe("BootSequence guardian help", () => {
       });
       const region = await screen.findByRole("region", { name: "Setup tip from Matrix" });
       expect(within(region).getByText(message.text)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the last good screen when a background tip poll or refresh fails, so setup choices survive", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const journey: JourneyState = {
+        phase: "install_choices_required",
+        detail: "Choose default installs",
+        nextAction: { kind: "choose_default_installs" },
+      };
+      let down = false;
+      const fetchMock = stubFetch(() => (down
+        ? unavailable()
+        : new Response(JSON.stringify(journey), { status: 200, headers: { "content-type": "application/json" } })));
+      const { result } = renderHook(() => useJourney());
+      await waitFor(() => expect(result.current.status).toBe("ready"));
+      down = true;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(31_000);
+      });
+      act(() => result.current.refreshJourney());
+      await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(3));
+      expect(result.current).toMatchObject({ status: "ready", state: journey });
+      // Failed background polls retry at the slow interval rather than every few seconds.
+      const callsWhileDown = fetchMock.mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(fetchMock.mock.calls.length).toBe(callsWhileDown);
     } finally {
       vi.useRealTimers();
     }
