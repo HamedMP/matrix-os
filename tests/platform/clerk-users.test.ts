@@ -251,10 +251,10 @@ describe('Clerk user.created starts the onboarding guardian window', () => {
     await destroyTestPlatformDb(db);
   });
 
-  function app(onUserCreated: (id: string, now: Date) => Promise<void>) {
+  function app(onUserCreated: (id: string, now: Date) => Promise<void>, withDeletionService = true) {
     const service = { schedule: vi.fn(), get: vi.fn(), cancel: vi.fn(), reconcile: vi.fn(), isBlocked: vi.fn() };
     return createAccountDeletionRoutes({
-      service: service as never,
+      service: withDeletionService ? service as never : undefined,
       verify: async () => null,
       webhookSecret: 'whsec_' + secret.toString('base64'),
       newRequestsEnabled: true,
@@ -322,6 +322,17 @@ describe('Clerk user.created starts the onboarding guardian window', () => {
     const res = await deliver(app(onUserCreated), 'evt_created_2', Buffer.from('forged').toString('base64'));
     expect(res.status).toBe(401);
     expect(onUserCreated).not.toHaveBeenCalled();
+  });
+
+  it('starts the window when account deletion is not configured', async () => {
+    const target = app((id, now) => ensureGuardianState(db, { clerkUserId: id, now }), false);
+    const res = await deliver(target, 'evt_created_no_deletion');
+    expect(res.status).toBe(200);
+    expect(await getGuardianState(db, owner)).toBeDefined();
+    // Deletion events still need the deletion service, so Clerk keeps retrying them.
+    const deleted = await deliver(target, 'evt_deleted_no_deletion', undefined,
+      { type: 'user.deleted', data: { id: owner, deleted: true } });
+    expect(deleted.status).toBe(503);
   });
 
   it('returns 503 so Clerk retries when the guardian store fails', async () => {
