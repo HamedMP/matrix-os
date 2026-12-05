@@ -1,7 +1,7 @@
 import { GuardianJourneyPhaseSchema } from "@matrix-os/contracts/onboarding-guardian";
 import { KNOWN_CLASS_MAX_RUN_USD, type DiagnoseInput, type DiagnoseResult } from "./agent/diagnose.js";
 import type { GuardianToolUser } from "./agent/tools.js";
-import type { CaseStore } from "./case-store.js";
+import { SLACK_RETRY_MS, type CaseStore } from "./case-store.js";
 import type { GuardianConfig } from "./config.js";
 import type { GuardianCase, GuardianStore } from "./db.js";
 import type { FleetResult, FleetTracker } from "./fleet.js";
@@ -116,10 +116,16 @@ async function postSlack(slack: SlackPoster, text: string, threadTs?: string): P
   }
 }
 
-async function postCase(deps: CaseDeps, row: GuardianCase, report: CaseReport, suppressed: boolean): Promise<void> {
+async function postCase(deps: CaseDeps, row: GuardianCase, report: CaseReport, suppressed: boolean, now: Date): Promise<void> {
   if (suppressed) return;
-  const ts = await postSlack(deps.slack, formatCaseReport(report));
-  if (ts !== null) await attempt("case slack_ts update", () => deps.cases.update(row.id, { slack_ts: ts }));
+  const text = formatCaseReport(report);
+  const ts = await postSlack(deps.slack, text);
+  // R18 blocks any later trigger of this case, so a report Slack did not take is kept for the retry sweep.
+  await attempt("case slack update", () => deps.cases.update(row.id, ts !== null ? { slack_ts: ts } : {
+    slack_report: text,
+    slack_retry_after: new Date(now.getTime() + SLACK_RETRY_MS),
+    slack_give_up_at: new Date(now.getTime() + RETRY_GIVE_UP_MS),
+  }));
 }
 
 interface SendOutcome {
@@ -186,7 +192,7 @@ async function handleCase(item: TriageItem, deps: CaseDeps): Promise<void> {
     await attempt("case update", () => deps.cases.update(row.id, { message_status: "budget_exhausted" }));
     await postCase(deps, row, {
       ...baseReport, diagnosis: "diagnosis unavailable (budget)", confidence: null, sentText: null, messageStatus: "budget_exhausted",
-    }, fleet.suppressed);
+    }, fleet.suppressed, now);
     return;
   }
 
@@ -225,7 +231,7 @@ async function handleCase(item: TriageItem, deps: CaseDeps): Promise<void> {
     confidence: unavailable ? null : result.confidence,
     sentText: shouldSend ? text : null,
     messageStatus: outcome.status,
-  }, fleet.suppressed);
+  }, fleet.suppressed, now);
 
   // A timed-out run reports no cost though it may have spent: keep the whole reservation.
   if (!(unavailable && result.costUsd === 0)) {
@@ -243,6 +249,29 @@ export async function retryFleetAlerts(deps: Pick<CaseDeps, "fleet" | "slack" | 
   for (const alert of pending) {
     if (await postSlack(deps.slack, formatFleetAlert(alert.errorClass, alert.count)) === null) continue;
     await attempt("fleet alert update", () => deps.fleet.markPosted(alert.errorClass, alert.windowStart));
+  }
+}
+
+/** Posts each due case report Slack did not take, until its give-up time; never re-diagnoses or messages. Never throws. */
+export async function retrySlackCases(deps: Pick<CaseDeps, "cases" | "slack" | "now">, stop?: AbortSignal): Promise<void> {
+  const now = deps.now?.() ?? new Date();
+  let due: GuardianCase[];
+  try {
+    const expired = await deps.cases.expireSlackPosts(now);
+    if (expired > 0) console.warn("[guardian] slack case posts given up:", expired);
+    due = await deps.cases.claimDueSlackPosts(now, RETRY_BATCH);
+  } catch (err: unknown) {
+    console.error("[guardian] slack case retry sweep failed:", errorName(err));
+    return;
+  }
+  // An unposted claim keeps its lease, so the next sweep after it lapses tries again.
+  for (const row of due) {
+    if (stop?.aborted || row.slack_report === null) continue;
+    const ts = await postSlack(deps.slack, row.slack_report);
+    if (ts === null) continue;
+    await attempt("case slack update", () => deps.cases.update(row.id, {
+      slack_ts: ts, slack_report: null, slack_retry_after: null, slack_give_up_at: null,
+    }));
   }
 }
 
