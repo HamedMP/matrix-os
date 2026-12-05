@@ -289,13 +289,13 @@ export async function retrySlackCases(deps: Pick<CaseDeps, "cases" | "slack" | "
   }
 }
 
-/** Rebuilds a triage item for an unfinished case; the case already passed R17 when it was created. */
+/** Rebuilds a triage item for an unfinished case; the case already passed R17 and the severity gate when it was created. */
 function caseItem(row: GuardianCase, deps: CaseDeps): TriageItem {
   const errorClass = row.error_class ?? row.rule_id;
   const source = errorClass.startsWith("stall:") ? "stall"
     : row.rule_id === "vps" || row.rule_id === "posthog" ? row.rule_id : "cloudrun";
   const signal: GuardianSignal = {
-    source, trust: "server", clerkUserId: row.clerk_user_id, errorClass,
+    source, trust: "server", severity: "error", clerkUserId: row.clerk_user_id, errorClass,
     at: new Date(row.created_at).toISOString(), evidence: [{ kind: "guardian_case", ref: row.id }],
   };
   return { key: row.dedup_key, clerkUserId: row.clerk_user_id, signal, signals: [...deps.recentSignals?.(row.clerk_user_id) ?? [], signal] };
