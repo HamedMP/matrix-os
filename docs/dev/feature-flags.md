@@ -107,9 +107,9 @@ deploy, then target internal Clerk user ids before widening.
 
 | Flag | Gates | Flag known | Cold start / missing | No key configured |
 | --- | --- | --- | --- | --- |
-| `owned-machines-enrollment` | New owned-computer connections: `enroll/start` (subject `platform:owned-machines-enrollment`) and owner approval (subject: the owner's Clerk id). Connected computers keep heartbeats, routing, credential pickup and removal. | flag | no new connections | open (`MATRIX_OWNED_MACHINES_ENABLED` already installed the feature) |
+| `owned-machines-enrollment` | Kill switch for new owned-computer connections: `enroll/start` and owner approval, both evaluated for the subject `platform:owned-machines-enrollment` (never per owner: anyone may connect a server, D11). Connected computers keep heartbeats, routing, credential pickup and removal. | flag | open | open (`MATRIX_OWNED_MACHINES_ENABLED` already installed the feature) |
 
-Create the flag in PostHog and release it to `platform:owned-machines-enrollment` and the internal cohort before the platform deploy that enables owned computers; otherwise new connections stay closed once flags are configured.
+The flag is optional: without it new connections stay open. Create it and turn it off for `platform:owned-machines-enrollment` only to pause new connections.
 
 ## Client-side flags
 

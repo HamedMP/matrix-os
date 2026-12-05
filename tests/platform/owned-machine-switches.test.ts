@@ -23,7 +23,8 @@ describe('owned machine enrollment switch (spec 2707)', () => {
     expect(await createOwnedEnrollmentSwitch(flags(true, false).client)('user_1')).toBe(false);
   });
 
-  it('closes new enrollment on a cold start or a missing flag', async () => {
-    expect(await createOwnedEnrollmentSwitch(flags(true, undefined).client)('user_1')).toBe(false);
+  // Hamed, 2026-12-04 (D11): anyone may connect a server; the flag only pauses new connections.
+  it('keeps new connections open on a cold start or a missing flag', async () => {
+    expect(await createOwnedEnrollmentSwitch(flags(true, undefined).client)('user_1')).toBe(true);
   });
 });
