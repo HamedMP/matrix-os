@@ -46,6 +46,7 @@ export function applyAppDomainRuntimeAssetCacheHeaders(
   path: string,
   rawUrl: string,
   status: number,
+  upstreamCacheControl: string | null = null,
 ): void {
   const policy = getAppDomainRuntimeAssetCachePolicy(headers, path, rawUrl);
   if (policy === null) return;
@@ -54,6 +55,12 @@ export function applyAppDomainRuntimeAssetCacheHeaders(
   // every reload and turns one transient miss into a permanent ChunkLoadError.
   // A 304 revalidates bytes the browser already holds, so it keeps the policy.
   if (status !== 304 && (status < 200 || status >= 300)) {
+    applyCookieRoutedShellAssetCacheHeaders(headers);
+    return;
+  }
+  // The gateway marks app documents and retired service workers below assets/
+  // as no-store: their security headers depend on the request.
+  if (isViteAppAssetPath(path) && /(?:^|[,\s])no-store(?:$|[,\s])/i.test(upstreamCacheControl ?? '')) {
     applyCookieRoutedShellAssetCacheHeaders(headers);
     return;
   }

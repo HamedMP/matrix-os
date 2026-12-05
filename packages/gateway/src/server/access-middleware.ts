@@ -2,6 +2,7 @@ import type { Hono } from "hono";
 import { cors } from "hono/cors";
 import { authMiddleware } from "../auth.js";
 import { registerRoutineDirectResourceFence } from "../chat/routine-direct-visibility.js";
+import { registerOwnerContentIsolation } from "../security/document-isolation.js";
 import { securityHeadersMiddleware } from "../security/headers.js";
 
 interface GatewayAccessOptions {
@@ -24,6 +25,7 @@ export function registerGatewayAccessMiddleware(app: Hono, options: GatewayAcces
     },
   }));
   app.use("*", securityHeadersMiddleware());
+  registerOwnerContentIsolation(app);
   app.use("*", authMiddleware(options.authToken, options.auth));
   registerRoutineDirectResourceFence(app);
 }

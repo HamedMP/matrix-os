@@ -5539,6 +5539,7 @@ describe("platform proxy routing", () => {
       type FetchHandler = (event: {
         request: Request;
         respondWith(response: Promise<Response>): void;
+        waitUntil(work: Promise<unknown>): void;
       }) => void;
       let fetchHandler: FetchHandler | undefined;
       const cachedResponse = new Response("cached asset");
@@ -5575,6 +5576,7 @@ describe("platform proxy routing", () => {
         fetchHandler!({
           request: new Request(`https://app.matrix-os.com${path}`),
           respondWith,
+          waitUntil: vi.fn(),
         });
         return respondWith;
       };

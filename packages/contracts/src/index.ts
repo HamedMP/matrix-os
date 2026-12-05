@@ -1514,6 +1514,7 @@ export * from "#runtime-substrate";
 export * from "#hostd-api";
 
 export * from "#project-setup";
+export * from "#service-worker-retirement";
 
 export * from '#managed-google-route';
 export * from '#managed-google-route-control';
