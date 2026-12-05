@@ -161,6 +161,8 @@ export function createConfiguredMetalRuntime(input: {
     goldenVersion: metal.goldenVersion,
     ...(metal.poolMaxDataPercent !== undefined ? { poolMaxDataPercent: metal.poolMaxDataPercent } : {}),
     ...(metal.poolMaxMetadataPercent !== undefined ? { poolMaxMetadataPercent: metal.poolMaxMetadataPercent } : {}),
+    ...(metal.previewMaxActive !== undefined ? { previewMaxActive: metal.previewMaxActive } : {}),
+    ...(metal.previewHeadroomReserveMiB !== undefined ? { previewHeadroomReserveMiB: metal.previewHeadroomReserveMiB } : {}),
     config: input.customerVps.config,
     publicAppOrigin: appOrigin(input.env),
     drainMachineDeletions: (machineId, signal) => drainer.drainMachine(machineId, signal),

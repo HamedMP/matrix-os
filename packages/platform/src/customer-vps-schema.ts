@@ -59,7 +59,12 @@ export const PreviewProvisionRequestSchema = z.object({
   developerTools: DeveloperToolsSchema.optional(),
   testSnapshotId: z.uuid().optional(),
   bundleVersion: HostBundleVersionSchema.optional(),
+  /** Spec 2712: where a new preview runs. An existing preview keeps its substrate. */
+  substrate: z.enum(['metal', 'hetzner']).default('hetzner'),
 }).strict()
+  .refine((request) => !(request.substrate === 'metal' && request.testSnapshotId), {
+    message: 'Test snapshots are Hetzner-only',
+  })
   .refine((request) => request.handle === request.runtimeSlot, {
     message: 'Preview handle and runtime slot must match',
   })
