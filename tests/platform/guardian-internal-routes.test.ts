@@ -183,6 +183,22 @@ describe('platform/guardian internal routes', () => {
       expect((await central(app, '/internal/guardian/incidents?after=abc')).status).toBe(422);
     });
 
+    it("lists the owner's current computer handle when signup stored none", async () => {
+      await ensureGuardianState(db, { clerkUserId: USER, now: NOW });
+      await ensureGuardianState(db, { clerkUserId: OTHER, now: NOW });
+      await insertUserMachine(db, {
+        machineId: 'machine-alice', clerkUserId: USER, handle: 'alice', status: 'running', runtimeSlot: 'primary',
+        provisionedAt: NOW.toISOString(),
+      });
+      const res = await central(routes(), '/internal/guardian/users');
+      expect(res.status).toBe(200);
+      const body = await res.json() as { users: Array<{ clerkUserId: string; handle: string | null }> };
+      expect(body.users.map(({ clerkUserId, handle }) => ({ clerkUserId, handle }))).toEqual([
+        { clerkUserId: USER, handle: 'alice' },
+        { clerkUserId: OTHER, handle: null },
+      ]);
+    });
+
     it('lists users with journey, phase start and a day-correct message count', async () => {
       await ensureGuardianState(db, { clerkUserId: USER, now: NOW, handle: 'alice' });
       await db.executor.updateTable('onboarding_guardian_state')
