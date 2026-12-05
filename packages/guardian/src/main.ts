@@ -4,7 +4,7 @@ import { toolSourcesFromConfig } from "./agent/sources.js";
 import { createGuardianToolHandlers } from "./agent/tools.js";
 import { createGuardianApp } from "./app.js";
 import { createCaseStore } from "./case-store.js";
-import { handleTriage, retryUndeliveredMessages, type CaseDeps } from "./cases.js";
+import { handleTriage, retryFleetAlerts, retryUndeliveredMessages, type CaseDeps } from "./cases.js";
 import { GuardianConfigError, loadGuardianConfig } from "./config.js";
 import { createGuardianDb, createGuardianStore } from "./db.js";
 import { runDetectorLoop } from "./detector.js";
@@ -57,11 +57,13 @@ async function main(): Promise<void> {
       incidentPoller?.redeliver(signal);
     },
   });
-  let retrySweeping = false;
+  // Shutdown aborts the sweep and awaits it, so claimed retries are handed back before the pool closes.
+  const sweepStop = new AbortController();
+  let sweep: Promise<void> | null = null;
   const retryTimer = setInterval(() => {
-    if (retrySweeping) return;
-    retrySweeping = true;
-    void retryUndeliveredMessages(caseDeps).finally(() => { retrySweeping = false; });
+    if (sweep) return;
+    sweep = retryFleetAlerts(caseDeps).then(() => retryUndeliveredMessages(caseDeps, sweepStop.signal))
+      .finally(() => { sweep = null; });
   }, RETRY_SWEEP_MS);
   retryTimer.unref();
   timers.add(retryTimer);
@@ -106,7 +108,11 @@ async function main(): Promise<void> {
         for (const timer of timers) clearInterval(timer);
         timers.clear();
       },
-      drainTriage: timeoutMs => triage.stop(timeoutMs),
+      drainTriage: async (timeoutMs) => {
+        sweepStop.abort();
+        const budget = AbortSignal.timeout(timeoutMs);
+        await Promise.all([triage.stop(timeoutMs), Promise.race([sweep, new Promise(resolve => budget.addEventListener("abort", resolve))])]);
+      },
       closeServer: callback => server.close(callback),
       closeAllConnections: () => {
         if ("closeAllConnections" in server) server.closeAllConnections();

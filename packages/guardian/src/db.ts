@@ -40,6 +40,8 @@ export interface GuardianFleetAlertsTable {
   count: Generated<number>;
   acked_at: Date | string | null;
   alerted_at: Date | string | null;
+  /** When Slack confirmed the alert; only a posted alert suppresses per-user cases. */
+  posted_at: Date | string | null;
 }
 
 export interface GuardianFleetUsersTable {
@@ -85,9 +87,10 @@ export interface GuardianStore {
   /**
    * Writes a user's memory notes (capped at 8192 UTF-8 bytes), session and
    * resume count. The count is required: defaulting it would reset the
-   * resume cap and let one session grow forever.
+   * resume cap and let one session grow forever. With `expectedVersion` (from getMemory)
+   * it applies only if the row is unchanged since that read, on any worker; false if not.
    */
-  saveMemory(clerkUserId: string, notes: string, sessionId: string | null, resumeCount: number): Promise<void>;
+  saveMemory(clerkUserId: string, notes: string, sessionId: string | null, resumeCount: number, expectedVersion?: string | null): Promise<boolean>;
   /** A user's memory; empty notes, no session and zero resumes when none is stored. */
   getMemory(clerkUserId: string): Promise<GuardianMemory>;
 }
@@ -96,6 +99,8 @@ export interface GuardianMemory {
   notes: string;
   sessionId: string | null;
   resumeCount: number;
+  /** Row version (`xmin`) for a conditional save; null when no row exists. */
+  version?: string | null;
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -173,28 +178,32 @@ export function createGuardianStore(db: Kysely<GuardianDatabase>): GuardianStore
       return Number(result.rows[0]?.usd ?? 0);
     },
 
-    async saveMemory(clerkUserId, notes, sessionId, resumeCount) {
+    async saveMemory(clerkUserId, notes, sessionId, resumeCount, expectedVersion) {
       if (Buffer.byteLength(notes, "utf8") > GUARDIAN_MEMORY_NOTES_MAX_BYTES) {
         throw new RangeError(`guardian memory notes exceed ${GUARDIAN_MEMORY_NOTES_MAX_BYTES} bytes`);
       }
       if (!Number.isInteger(resumeCount) || resumeCount < 0) {
         throw new RangeError("guardian memory resume count must be a non-negative integer");
       }
-      await db.insertInto("guardian_memory")
+      const saved = await db.insertInto("guardian_memory")
         .values({ clerk_user_id: clerkUserId, notes, session_id: sessionId, resume_count: resumeCount })
         .onConflict(oc => oc.column("clerk_user_id").doUpdateSet({
           notes, session_id: sessionId, resume_count: resumeCount, updated_at: sql`now()`,
-        }))
-        .execute();
+        }).where(sql<boolean>`${expectedVersion === undefined}
+          OR guardian_memory.xmin::text IS NOT DISTINCT FROM ${expectedVersion ?? null}`))
+        .returning("clerk_user_id")
+        .executeTakeFirst();
+      return saved !== undefined;
     },
 
     async getMemory(clerkUserId) {
-      const row = await db.selectFrom("guardian_memory").select(["notes", "session_id", "resume_count"])
+      const row = await db.selectFrom("guardian_memory")
+        .select(["notes", "session_id", "resume_count", sql<string>`xmin::text`.as("version")])
         .where("clerk_user_id", "=", clerkUserId)
         .executeTakeFirst();
       return row
-        ? { notes: row.notes, sessionId: row.session_id, resumeCount: row.resume_count }
-        : { notes: "", sessionId: null, resumeCount: 0 };
+        ? { notes: row.notes, sessionId: row.session_id, resumeCount: row.resume_count, version: row.version }
+        : { notes: "", sessionId: null, resumeCount: 0, version: null };
     },
   };
 }
