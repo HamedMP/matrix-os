@@ -109,7 +109,7 @@ describe("guardian rules: thresholds", () => {
 
   it("repeated_action_failure fires on the 3rd failure of the same known action inside 5 minutes", () => {
     const state = createRuleState(identity);
-    const fail = (path: string) => JSON.stringify({ errorId: "mx-1", source: "error-boundary", path, message: "boom secret" });
+    const fail = (path: string) => JSON.stringify({ errorId: "mx-1", source: "shell-error-boundary", path, message: "boom secret" });
     expect(feed(state, [
       { message: fail("/api/files/a"), at: T0 },
       { message: fail("/api/apps/x"), at: T0 + SEC },
@@ -117,6 +117,19 @@ describe("guardian rules: thresholds", () => {
     ])).toHaveLength(0);
     expect(evaluateLine(state, { unit: "matrix-gateway", message: fail("/api/files/c"), at: T0 + 5 * MIN }))
       .toMatchObject({ ruleId: "repeated_action_failure", action: "api/files", count: 3 });
+  });
+
+  it("repeated_action_failure groups the shell's real error-boundary reports, which carry browser paths", () => {
+    for (const [source, action] of [
+      ["shell-error-boundary", "shell/error-boundary"],
+      ["shell-global-error-boundary", "shell/global-error"],
+    ] as const) {
+      const state = createRuleState(identity);
+      const fail = (path: string) => JSON.stringify({ errorId: "mx-1", source, path, message: "boom secret" });
+      expect(feed(state, [{ message: fail("/"), at: T0 }, { message: fail("/settings"), at: T0 + SEC }])).toHaveLength(0);
+      expect(evaluateLine(state, { unit: "matrix-gateway", message: fail("/apps/notes"), at: T0 + 2 * SEC }))
+        .toMatchObject({ ruleId: "repeated_action_failure", action, count: 3 });
+    }
   });
 
   it("repeated_action_failure does not group unknown actions or failures older than 5 minutes", () => {
@@ -216,7 +229,9 @@ describe("guardian rules: summary privacy", () => {
     expect(extractAction({ route: "/api/../../etc/passwd" })).toBe("unknown");
     expect(extractAction({ action: "chat" })).toBe("chat");
     expect(extractAction({ action: "delete /home/matrix" })).toBe("unknown");
-    expect(extractAction({ source: "error-boundary" })).toBe("shell/error-boundary");
+    expect(extractAction({ source: "shell-error-boundary" })).toBe("shell/error-boundary");
+    expect(extractAction({ source: "shell-global-error-boundary" })).toBe("shell/global-error");
+    expect(extractAction({ source: "error-boundary" })).toBe("unknown");
     expect(extractAction({})).toBe("unknown");
     expect(extractAction({ path: 42 })).toBe("unknown");
   });

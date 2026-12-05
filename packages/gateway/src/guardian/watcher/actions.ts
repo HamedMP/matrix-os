@@ -21,8 +21,15 @@ const FEATURES = new Set([
   "onboarding", "sync", "integrations", "voice", "cron", "heartbeat",
 ]);
 
-/** Shell client-error `source` values, reported as `shell/<source>`. */
-const SHELL_SOURCES = new Set(["error-boundary", "global-error", "unhandled-rejection", "window-error"]);
+/**
+ * `source` values the shell's error boundaries send with client-error reports
+ * (shell/src/app/error.tsx, shell/src/app/global-error.tsx). Their `path` is a
+ * browser route, so the source is the only thing that names the failure.
+ */
+const SHELL_SOURCES = new Map([
+  ["shell-error-boundary", "shell/error-boundary"],
+  ["shell-global-error-boundary", "shell/global-error"],
+]);
 
 const SEGMENT = /^[a-z][a-z0-9-]{0,39}$/;
 
@@ -46,6 +53,5 @@ export function extractAction(fields: Record<string, unknown>): string {
     }
   }
   const source = fields.source;
-  if (typeof source === "string" && SHELL_SOURCES.has(source)) return `shell/${source}`;
-  return "unknown";
+  return (typeof source === "string" && SHELL_SOURCES.get(source)) || "unknown";
 }
