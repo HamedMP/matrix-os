@@ -204,13 +204,47 @@ describe("triage queue", () => {
     expect(queue.enqueue(signal({ at: "2026-12-03T13:00:00.000Z" }))).toBe("queued");
     expect(queue.enqueue(signal({ errorClass: "stall:provisioning" }))).toBe("queued");
     expect(queue.enqueue(signal({ clerkUserId: "user_bob" }))).toBe("queued");
+    for (let i = 0; i < 20 && queue.stats().queued + queue.stats().running > 0; i += 1) await flush();
     await queue.stop();
-    expect(items.map(item => item.key)).toEqual([
+    expect(items.map(item => item.key).sort()).toEqual([
       "user_alice:checkout:failed:2026-12-03T12",
       "user_alice:checkout:failed:2026-12-03T13",
       "user_alice:stall:provisioning:2026-12-03T12",
       "user_bob:checkout:failed:2026-12-03T12",
     ]);
+  });
+
+  it("runs one handler per user at a time while other users run in parallel", async () => {
+    const gate = deferred();
+    const active = new Map<string, number>();
+    let overlap = false;
+    const started: string[] = [];
+    const queue = createTriageQueue({
+      recentSignals: () => [],
+      handler: async (item) => {
+        const count = (active.get(item.clerkUserId) ?? 0) + 1;
+        if (count > 1) overlap = true;
+        active.set(item.clerkUserId, count);
+        started.push(item.key);
+        await gate.promise;
+        active.set(item.clerkUserId, (active.get(item.clerkUserId) ?? 1) - 1);
+      },
+    });
+    queue.enqueue(signal({ errorClass: "stall:provisioning" }));
+    queue.enqueue(signal({ errorClass: "vps:incident" }));
+    queue.enqueue(signal({ clerkUserId: "user_bob" }));
+    await flush();
+    // Alice's second diagnosis waits for her first; Bob is not blocked by Alice.
+    expect(started).toEqual([
+      "user_alice:stall:provisioning:2026-12-03T12",
+      "user_bob:checkout:failed:2026-12-03T12",
+    ]);
+    expect(queue.stats()).toEqual({ running: 2, queued: 1 });
+    gate.resolve();
+    for (let i = 0; i < 20 && queue.stats().queued + queue.stats().running > 0; i += 1) await flush();
+    await queue.stop();
+    expect(started).toHaveLength(3);
+    expect(overlap).toBe(false);
   });
 
   it("caps dedup memory and evicts the oldest keys", async () => {

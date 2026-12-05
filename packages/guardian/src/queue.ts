@@ -3,6 +3,8 @@ import { hasServerSignal, type GuardianSignal } from "./signals.js";
 // Bounded, deduplicated per-user triage work. Diagnosis and case handling
 // plug in as the handler. A user is triaged only when a server-observed signal
 // backs it (R17): client (PostHog) signals alone never create an item.
+// At most one handler runs per user, because the handler reads and rewrites
+// that user's saved memory; different users still run in parallel.
 
 const STOP_TIMEOUT_MS = 30_000;
 
@@ -51,6 +53,8 @@ export function createTriageQueue(options: TriageQueueOptions): TriageQueue {
   const pending: TriageItem[] = [];
   // Insertion-ordered; the oldest key is evicted past the cap.
   const seen = new Set<string>();
+  // Users with a handler in flight; bounded by `concurrency`.
+  const activeUsers = new Set<string>();
   let running = 0;
   let stopped = false;
   let idle: (() => void) | null = null;
@@ -72,6 +76,7 @@ export function createTriageQueue(options: TriageQueueOptions): TriageQueue {
     } catch (err: unknown) {
       console.error("[guardian] triage handler failed:", errorLabel(err));
     } finally {
+      activeUsers.delete(item.clerkUserId);
       running -= 1;
       if (running === 0 && idle) idle();
       pump();
@@ -79,8 +84,14 @@ export function createTriageQueue(options: TriageQueueOptions): TriageQueue {
   }
 
   function pump(): void {
-    while (!stopped && running < concurrency && pending.length > 0) {
-      const item = pending.shift()!;
+    for (let i = 0; !stopped && running < concurrency && i < pending.length; ) {
+      const item = pending[i]!;
+      if (activeUsers.has(item.clerkUserId)) {
+        i += 1;
+        continue;
+      }
+      pending.splice(i, 1);
+      activeUsers.add(item.clerkUserId);
       running += 1;
       void run(item);
     }
