@@ -181,7 +181,7 @@ export function createBotBrokerActions(deps: {
   }
 
   async function reauthorize(binding: PiRuntimeBinding, childSignal?: AbortSignal, finalDelivery = false): Promise<void> {
-    if (!isManagedPiBinding(binding) && binding.requestClass === "background") {
+    if (!isManagedPiBinding(binding) && (binding.requestClass === "background" || binding.readonlySummary)) {
       const signal = AbortSignal.any([deps.inference.lifetime, AbortSignal.timeout(AUTHORIZATION_TIMEOUT_MS), ...(childSignal ? [childSignal] : [])]);
       if (signal.aborted || !deps.inference.revalidateBinding
         || !await untilAborted(Promise.resolve(deps.inference.revalidateBinding(binding)), signal)) {
@@ -337,7 +337,7 @@ export function createBotBrokerActions(deps: {
           case "bot.input.image":
             return success(request.requestId, BotImageChunkSchema.parse(await deps.runs.readImageChunk(binding, request.image)));
           case "bot.session.load": {
-            if (setupDraft) return success(request.requestId, { revision: 0, messages: [], needsRecompaction: false });
+            if (setupDraft || binding.readonlySummary) return success(request.requestId, { revision: 0, messages: [], needsRecompaction: false });
             const snapshot = isManagedPiBinding(binding) ? await deps.managedSessions!.load(key) : await deps.sessions.load({ ...key, botId: binding.botId });
             return success(request.requestId, { revision: snapshot.revision, messages: snapshot.messages, needsRecompaction: snapshot.needsRecompaction });
           }
@@ -349,6 +349,7 @@ export function createBotBrokerActions(deps: {
               if (request.session.compactedThroughSeq !== undefined || request.session.recompactionHandled) return refusal(request.requestId, "invalid_arguments");
               return success(request.requestId, { revision: 1 });
             }
+            if (binding.readonlySummary) return success(request.requestId, { revision: request.session.baseRevision + 1 });
             const fields = {
               ...key,
               baseRevision: request.session.baseRevision,

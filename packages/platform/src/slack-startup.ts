@@ -10,6 +10,8 @@ import type { PlatformCollaborationComposition } from "./collaboration/wiring.js
 import { createSlackApp, loadSlackAppConfig } from "./slack/wiring.js";
 import type { SlackDatabase } from "./slack/database.js";
 import { loadSlackThreadContextGrant } from "./slack/thread-context.js";
+import { loadSlackMentionSummaryRule } from "./slack/mention-summary.js";
+import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type ServerFeatureFlags } from "./feature-flags/server-flags.js";
 import { createSlackHomeTransport, type SlackHome } from "./slack-home-transport.js";
 import { createSlackMachineResolver, isSlackMachineAvailable, loadSlackPreviewHandle } from "./slack/home-resolver.js";
 
@@ -20,13 +22,14 @@ function unavailable() {
   return {routes,async close(){}};
 }
 export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:PlatformDB;platformSecret:string;platformJwtSecret:string;
-  clerkAuth?:ClerkAuth;collaboration?:PlatformCollaborationComposition;customerVpsProxyDispatcher?:Agent;fetchImpl?:typeof fetch;startCleanup?:boolean}) {
+  clerkAuth?:ClerkAuth;collaboration?:PlatformCollaborationComposition;customerVpsProxyDispatcher?:Agent;fetchImpl?:typeof fetch;startCleanup?:boolean;featureFlags?:ServerFeatureFlags}) {
   let config:ReturnType<typeof loadSlackAppConfig>;
   let previewHandle:string|undefined;
   let contextGrant: ReturnType<typeof loadSlackThreadContextGrant>;
   try {config=loadSlackAppConfig(options.env);previewHandle=loadSlackPreviewHandle(options.env);}catch(error:unknown){console.warn("[slack] app configuration unavailable",error instanceof Error?error.name:"UnknownError");return unavailable();}
   try { contextGrant=loadSlackThreadContextGrant(options.env,previewHandle); }
   catch (error) { console.warn("[slack] thread context configuration unavailable",error instanceof Error?error.name:"UnknownError"); }
+  const mentionSummaryRule = loadSlackMentionSummaryRule(options.env, contextGrant, previewHandle);
   const collaboration=options.collaboration;
   if(!config || !collaboration || !("organizations" in collaboration) || !collaboration.organizations || !options.platformSecret) return unavailable();
   const organizations=collaboration.organizations;
@@ -48,7 +51,10 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
     fetchImpl:options.fetchImpl,startCleanup:options.startCleanup,
     linkTransaction: (actorId, work) => withAccountDeletionAdmission(options.db, actorId,
       trx => work(trx.executor as unknown as Kysely<SlackDatabase>), options.env),
-    contextGrant,
+    contextGrant, mentionSummaryRule,
+    isMentionSummaryEnabled: ownerId => resolveRuntimeSwitch(options.featureFlags, {
+      flag: PLATFORM_FEATURE_FLAGS.slackMentionSummary, whenUnconfigured: false, whenUnknown: false,
+    }, { distinctId: ownerId }),
     dispatchContext: async (envelope, signal) => {
       const home = await homeFor(envelope.ownerId);
       if (home.ownerId !== envelope.ownerId || home.runtimeId !== envelope.runtimeId) throw new Error("Slack destination changed");
