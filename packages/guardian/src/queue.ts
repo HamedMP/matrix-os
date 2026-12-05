@@ -17,6 +17,7 @@ export interface TriageItem {
   signals: GuardianSignal[];
 }
 
+/** Resolves once the item's case is saved; rejects when nothing was saved, so the item can be offered again. */
 export type TriageHandler = (item: TriageItem) => Promise<void>;
 export type EnqueueResult = "queued" | "duplicate" | "client_only" | "stopped";
 
@@ -26,7 +27,7 @@ export interface TriageQueueOptions {
   concurrency?: number;
   maxQueued?: number;
   dedupCap?: number;
-  /** Called with the signal of an item dropped because the queue was full, so its producer can offer it again. */
+  /** Called with the signal of an item dropped (queue full) or whose handler failed, so its producer can offer it again. */
   onDrop?: (signal: GuardianSignal) => void;
 }
 
@@ -70,6 +71,16 @@ export function createTriageQueue(options: TriageQueueOptions): TriageQueue {
     }
   }
 
+  // Forgets the item's key and tells its producer, so a later signal can create the item again.
+  function release(item: TriageItem): void {
+    seen.delete(item.key);
+    try {
+      options.onDrop?.(item.signal);
+    } catch (err: unknown) {
+      console.error("[guardian] triage drop handler failed:", errorLabel(err));
+    }
+  }
+
   async function run(item: TriageItem): Promise<void> {
     try {
       const signals = options.recentSignals(item.clerkUserId);
@@ -77,6 +88,7 @@ export function createTriageQueue(options: TriageQueueOptions): TriageQueue {
       await options.handler({ ...item, signals });
     } catch (err: unknown) {
       console.error("[guardian] triage handler failed:", errorLabel(err));
+      release(item);
     } finally {
       activeUsers.delete(item.clerkUserId);
       running -= 1;
@@ -108,14 +120,8 @@ export function createTriageQueue(options: TriageQueueOptions): TriageQueue {
       remember(key);
       pending.push({ key, clerkUserId: signal.clerkUserId, signal, signals: [] });
       if (pending.length > maxQueued) {
-        const dropped = pending.shift()!;
-        seen.delete(dropped.key);
         console.warn("[guardian] triage queue full, dropped the oldest item");
-        try {
-          options.onDrop?.(dropped.signal);
-        } catch (err: unknown) {
-          console.error("[guardian] triage drop handler failed:", errorLabel(err));
-        }
+        release(pending.shift()!);
       }
       pump();
       return "queued";

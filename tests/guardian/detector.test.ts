@@ -308,6 +308,25 @@ describe("triage queue", () => {
     expect(error).toHaveBeenCalledWith("[guardian] triage handler failed:", "Error");
   });
 
+  it("releases a failed item's key and reports it through onDrop, so the same signal can queue again", async () => {
+    const dropped: GuardianSignal[] = [];
+    let fail = true;
+    const queue = createTriageQueue({
+      recentSignals: () => [],
+      handler: async () => { if (fail) throw new Error("case not saved"); },
+      onDrop: s => dropped.push(s),
+    });
+    expect(queue.enqueue(signal())).toBe("queued");
+    await flush();
+    expect(dropped.map(s => s.clerkUserId)).toEqual(["user_alice"]);
+    fail = false;
+    expect(queue.enqueue(signal())).toBe("queued");
+    await flush();
+    expect(queue.enqueue(signal())).toBe("duplicate");
+    expect(dropped).toHaveLength(1);
+    await queue.stop();
+  });
+
   it("stop starts nothing new and resolves after in-flight handlers, or after 30 s", async () => {
     vi.useFakeTimers();
     try {
@@ -483,6 +502,26 @@ describe("runDetectorLoop", () => {
     await loop.tick();
     expect(emitted).toHaveLength(2);
     loop.stop();
+  });
+
+  it("a stall whose triage failed to save is triaged again on a later scan", async () => {
+    const saved: string[] = [];
+    let detector: ReturnType<typeof runDetectorLoop> | undefined;
+    let attempts = 0;
+    const queue = createTriageQueue({
+      recentSignals: () => [],
+      handler: async (item) => { attempts += 1; if (attempts === 1) throw new Error("db down"); saved.push(item.clerkUserId); },
+      onDrop: s => detector?.forget(s),
+    });
+    const source = platform({ start: page([user({ clerkUserId: "user_a", enteredSecondsAgo: 901 })], null) });
+    detector = runDetectorLoop({ platform: source, sink: s => { queue.enqueue(s); }, now: () => NOW, autoStart: false });
+    await detector.tick();
+    await flush();
+    await detector.tick();
+    await flush();
+    expect(saved).toEqual(["user_a"]);
+    detector.stop();
+    await queue.stop();
   });
 
   it("a stall dropped by a full triage queue is triaged on a later scan", async () => {
