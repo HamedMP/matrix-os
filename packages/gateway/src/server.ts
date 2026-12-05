@@ -1930,7 +1930,7 @@ export async function createGateway(config: GatewayConfig) {
       drainReconnectableAbortEntries(reconnectableAbortControllers);
       if (canvasCleanupTimer) clearInterval(canvasCleanupTimer);
       await ownerDatabaseServices?.backgroundRepairs?.stop();
-      canvasSubscriptionHub?.close();
+      canvasSubscriptionHub?.close(); ownerDatabaseServices?.messageBoard?.close();
       systemActivityCandidates.clear();
       await channelManager.stop();
       browserLab.close();
