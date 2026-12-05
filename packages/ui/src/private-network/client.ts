@@ -16,7 +16,7 @@ export const PRIVATE_NETWORK_BASE_PATH = "/api/system/private-network";
 export const PRIVATE_NETWORK_CONNECT_TIMEOUT_MS = 50_000;
 export const PRIVATE_NETWORK_DISCONNECT_TIMEOUT_MS = 30_000;
 
-export type PrivateNetworkAccessMode = "tailscale" | "headscale" | "public";
+export type PrivateNetworkAccessMode = "tailscale" | "headscale" | "public" | "tunnel";
 
 export type PrivateNetworkState =
   /** This computer is not a self-hosted Matrix install. Hide the panel. */

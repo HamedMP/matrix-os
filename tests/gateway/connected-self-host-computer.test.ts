@@ -63,3 +63,19 @@ describe("collaboration on a connected computer", () => {
     expect(loadGatewayCollaborationConfig({ ...env, MATRIX_SUBSTRATE: "vps" })).not.toBeNull();
   });
 });
+
+// A public install that connected is recorded as `tunnel` (installer, spec 2707 D15).
+describe("tunnel access on a connected computer", () => {
+  it("reports tunnel access, not public, and sets up no private-network pairing", async () => {
+    const { readPrivateNetworkConfig } = await import("../../packages/gateway/src/private-network/config.js");
+    const { createPrivateNetworkRuntime } = await import("../../packages/gateway/src/server/private-network-runtime.js");
+    const env = { ...connected, MATRIX_ACCESS_MODE: "tunnel" };
+    expect(readPrivateNetworkConfig(env).accessMode).toBe("tunnel");
+    // Any use of the owner database would mean pairing tables were being created.
+    const touched: string[] = [];
+    const db = new Proxy({}, { get: (_target, key) => { touched.push(String(key)); throw new Error("database touched"); } });
+    const runtime = await createPrivateNetworkRuntime({ env, homePath: "/nonexistent", db: db as never });
+    runtime.close();
+    expect(touched).toEqual([]);
+  });
+});
