@@ -20,7 +20,7 @@ export function ConnectAppsCatalog({ available, connected, isPending, isError, c
   const { theme } = useUnistyles();
   const [query, setQuery] = useState("");
   const [oauthOnly, setOauthOnly] = useState(false);
-  const [expandedSections, setExpandedSections] = useState<string[]>([]);
+  const [expandedSections, setExpandedSections] = useState<ReadonlySet<string>>(() => new Set());
   const [connectedOnly, setConnectedOnly] = useState(false);
   const [showPostHogApiKey, setShowPostHogApiKey] = useState(false);
   const connectedIds = connected.map(connection => connection.service);
@@ -73,11 +73,11 @@ export function ConnectAppsCatalog({ available, connected, isPending, isError, c
               <Spacer size="xl" />
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
                 <Text style={styles.sectionLabel}>{section.title}</Text>
-                {!query.trim() && !connectedOnly && !oauthOnly && !expandedSections.includes(section.title) && section.services.length > 4 ? <Pressable accessibilityRole="button" accessibilityLabel={`View all ${section.title} apps`} onPress={() => setExpandedSections(previous => [...previous, section.title])}><Text style={styles.statusText}>View all</Text></Pressable> : null}
+                {!query.trim() && !connectedOnly && !oauthOnly && !expandedSections.has(section.title) && section.services.length > 4 ? <Pressable accessibilityRole="button" accessibilityLabel={`View all ${section.title} apps`} onPress={() => setExpandedSections(previous => new Set([...previous, section.title]))}><Text style={styles.statusText}>View all</Text></Pressable> : null}
               </View>
               <Spacer size="md" />
               <ListRowStack>
-                {(query.trim() || connectedOnly || oauthOnly || expandedSections.includes(section.title) ? section.services : section.services.slice(0, 4)).map(service => {
+                {(query.trim() || connectedOnly || oauthOnly || expandedSections.has(section.title) ? section.services : section.services.slice(0, 4)).map(service => {
                   const apiKey = service.id === POSTHOG_OAUTH_SERVICE_ID && !oauthOnly ? catalog.postHogApiKey : undefined;
                   if (!apiKey) return <Fragment key={service.id}>{renderService(service)}</Fragment>;
                   return (

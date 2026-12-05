@@ -1,0 +1,76 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createIntegrationRoutes } from "../../packages/gateway/src/integrations/routes.js";
+import type { PipedreamConnectClient } from "../../packages/gateway/src/integrations/pipedream.js";
+import type { PlatformDb } from "../../packages/gateway/src/platform-db.js";
+import { createTestIntegrationDb } from "./native-integration-db-test-helper.js";
+
+const WEBHOOK_SECRET = "whsec_managed_test";
+
+describe("Matrix-owned connection lifecycle", () => {
+    let db: PlatformDb;
+    let userId: string;
+    beforeEach(async () => {
+      ({ db } = await createTestIntegrationDb());
+      userId = (await db.createUser({
+        clerkId: "clerk_direct", handle: "direct", displayName: "Direct",
+        email: "direct@example.test", containerId: "container_direct",
+      })).id;
+    });
+    afterEach(async () => { await db.destroy(); });
+    const connectionId = "d9bfe57c-9fb3-42d3-b186-40b792c1e999";
+    function managedBroker() {
+      return {
+        listConnections: vi.fn().mockResolvedValue([{
+          id: connectionId, service: "posthog_oauth", account_label: "PostHog",
+          account_email: null, scopes: ["project:read"], status: "active",
+          connected_at: "2026-11-30T10:00:00Z", last_used_at: null,
+        }]),
+        connect: vi.fn().mockResolvedValue({ url: "https://oauth.posthog.com/oauth/authorize/" }),
+        call: vi.fn().mockResolvedValue({ projects: [] }),
+        disconnect: vi.fn().mockResolvedValue(true),
+      };
+    }
+
+    it("starts, lists, refreshes, and disconnects a direct account without a legacy client", async () => {
+      const broker = managedBroker();
+      const routes = createIntegrationRoutes({
+        db, webhookSecret: "", resolveUserId: async () => userId, mcpPresetBroker: broker,
+      });
+      expect(await (await routes.request("/available")).json()).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: "posthog_oauth" }),
+      ]));
+      expect(await (await routes.request("/available")).json()).not.toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: "posthog" }),
+      ]));
+      const connect = (service: string) => routes.request("/connect", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ service }),
+      });
+      expect(await (await connect("posthog_oauth")).json()).toMatchObject({ url: "https://oauth.posthog.com/oauth/authorize/" });
+      expect((await connect("posthog")).status).toBe(503);
+      expect(await (await routes.request("/sync", { method: "POST" })).json()).toMatchObject({
+        synced: 0, services: [{ id: connectionId, service: "posthog_oauth" }],
+      });
+      expect(await (await routes.request(`/${connectionId}/status`)).json()).toMatchObject({ service: "posthog_oauth", status: "active" });
+      expect((await routes.request(`/${connectionId}`, { method: "DELETE" })).status).toBe(200);
+      expect(broker.disconnect).toHaveBeenCalledWith(userId, connectionId);
+    });
+
+    it.each(["posthog_oauth&service=gmail", "%2Funknown", "__proto__"])("rejects ambiguous or invalid reconciliation service %s", async query => {
+      const routes = createIntegrationRoutes({
+        db, webhookSecret: "", resolveUserId: async () => userId, mcpPresetBroker: managedBroker(),
+      });
+      expect((await routes.request(`/sync?service=${query}`, { method: "POST" })).status).toBe(400);
+    });
+
+    it("skips legacy reconciliation for a direct sign-in even on mixed runtimes", async () => {
+      const legacy = { getAppInfo: vi.fn().mockResolvedValue(null), listAccounts: vi.fn().mockRejectedValue(new Error("Legacy is offline")) } as unknown as PipedreamConnectClient;
+      const routes = createIntegrationRoutes({
+        db, pipedream: legacy, webhookSecret: WEBHOOK_SECRET,
+        resolveUserId: async () => userId, mcpPresetBroker: managedBroker(),
+      });
+      const response = await routes.request("/sync?service=posthog_oauth", { method: "POST" });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ synced: 0, services: [{ id: connectionId }] });
+      expect(legacy.listAccounts).not.toHaveBeenCalled();
+    });
+});
