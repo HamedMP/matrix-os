@@ -64,6 +64,29 @@ function isFailureRecord(fields: Record<string, unknown>): boolean {
   return (typeof error === "string" && error.length > 0) || (typeof error === "object" && error !== null);
 }
 
+// Structured fields that describe a failure. User content (prompt, message,
+// chat text) is never matched, so a prompt that mentions an error is not one.
+const STRUCTURED_TEXT_FIELDS = ["event", "type", "level", "severity", "msg", "errorName", "errorCode", "code", "result", "status", "outcome"];
+const ERROR_TEXT_FIELDS = ["name", "code", "type", "message"];
+
+/** The text a structured record's free-text rules may match: its failure fields only, none for a successful record. */
+function structuredText(fields: Record<string, unknown>): string {
+  if (fields.result === "ok") return "";
+  const parts: string[] = [];
+  for (const key of STRUCTURED_TEXT_FIELDS) {
+    if (typeof fields[key] === "string") parts.push(fields[key]);
+  }
+  const error = fields.error;
+  if (typeof error === "string") parts.push(error);
+  else if (typeof error === "object" && error !== null) {
+    for (const key of ERROR_TEXT_FIELDS) {
+      const value = (error as Record<string, unknown>)[key];
+      if (typeof value === "string") parts.push(value);
+    }
+  }
+  return parts.join(" ");
+}
+
 function chatCategory(fields: Record<string, unknown> | null, message: string): string {
   const raw = fields ? fields.category : CHAT_CATEGORY.exec(message)?.[1];
   return typeof raw === "string" && CHAT_FAILURE_CATEGORIES.has(raw) ? raw : "unknown";
@@ -71,10 +94,11 @@ function chatCategory(fields: Record<string, unknown> | null, message: string): 
 
 export function classifyLine(message: string): LineSignals {
   const fields = parseFields(message);
+  const text = fields ? structuredText(fields) : message;
   let kinds = 0;
-  if (PROCESS_EXIT.test(message)) kinds |= SIGNAL.processExit;
-  if (PROVIDER_AUTH.test(message)) kinds |= SIGNAL.providerAuth;
-  if (APP_BUILD_FAILED.test(message)) kinds |= SIGNAL.appBuildFailed;
+  if (PROCESS_EXIT.test(text)) kinds |= SIGNAL.processExit;
+  if (PROVIDER_AUTH.test(text)) kinds |= SIGNAL.providerAuth;
+  if (APP_BUILD_FAILED.test(text)) kinds |= SIGNAL.appBuildFailed;
   const chatFailed = fields
     ? fields.type === "run.completed" && fields.outcome === "failed"
     : CHAT_RUN_FAILED.test(message);
