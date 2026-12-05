@@ -6,6 +6,7 @@ import { createHerdrAdapter } from "../../packages/gateway/src/herdr/adapter.js"
 import { herdrTerminalRef } from "../../packages/gateway/src/herdr/refs.js";
 import { createTerminalInputActivity } from "../../packages/gateway/src/terminal-agent/input-activity.js";
 import { discoverChatTerminals } from "../../packages/gateway/src/chat/herdr-discovery.js";
+import { createHerdrCandidateInspection } from "../../packages/gateway/src/chat/herdr-candidate-inspection.js";
 import { readHerdrChatRemoteWorktrees } from "../../packages/gateway/src/herdr/chat-remote.js";
 import { createFakeHerdrCore } from "./fixtures/fake-herdr-core-server.js";
 
@@ -103,7 +104,7 @@ async function remoteSetup() {
   core.machines.set("unconfigured", { id: "d".repeat(32), state: "connected" });
   const remoteRoot = "/checkout/isolated";
   const identity = { pid: 12, created_ms: 113, cwd: remoteRoot };
-  core.add("devbox/t2", { identity, screen: "HEL1 output" });
+  core.add("devbox/t2", { identity, screen: "HEL1 output", status: { state: "working", msg: "Building test workspace" } });
   core.add("devbox/t3", { identity: { ...identity, pid: 13, cwd: "/home/operator" } });
   core.add("unconfigured/t4", { identity, title: "An unrelated open terminal" });
   core.add("t2", { screen: "Main output" });
@@ -123,6 +124,29 @@ async function remoteSetup() {
 }
 
 describe("direct remote terminal selection from Chat", () => {
+  it("limits direct candidate context to a mapped worktree and watches without sending input", async () => {
+    const { adapter, core, root } = await remoteSetup();
+    const inspect = createHerdrCandidateInspection({ adapter, inputActivity: createTerminalInputActivity() });
+    const lookup = { action: "inspect", address: "machine:devbox/t2" } as const;
+    const caller = new AbortController().signal;
+    expect(await inspect(lookup, new AbortController().signal, caller)).toMatchObject({
+      candidate: { context: "Building test workspace" }, inspection: { state: "unavailable" },
+    });
+    expect(await inspect(lookup, new AbortController().signal, caller, { worktreeId: "wt_abcdef012345", executionRoot: tmpdir() }))
+      .toMatchObject({ inspection: { state: "unavailable" } });
+    expect(core.calls.some(call => call.method === "terminal.attach")).toBe(false);
+    const scope = new AbortController();
+    expect(await inspect(lookup, scope.signal, caller, { worktreeId: "wt_abcdef012345", executionRoot: root }))
+      .toMatchObject({ inspection: { state: "read", excerpt: "HEL1 output" } });
+    expect(core.calls.filter(call => call.method === "terminal.attach")).toEqual([
+      expect.objectContaining({ params: expect.objectContaining({ observe: true, history: 8, terminal: "devbox/t2" }) }),
+    ]);
+    expect(await inspect({ ...lookup, address: "machine:unconfigured/t4" }, scope.signal, caller)).toBeNull();
+    expect(core.terminals.get("devbox/t2")?.input).toEqual([]);
+    expect(core.terminals.get("devbox/t2")?.resizes).toEqual([]);
+    expect(core.viewers).toHaveLength(0);
+  });
+
   it("lists the exact configured remote process only in the Chat picker and sends to it without a linked desktop", async () => {
     const { adapter, core, ref, selected, picker, bind } = await remoteSetup();
     expect(selected).toMatchObject({ id: "t2", machine: "devbox", revision: expect.stringMatching(/^[a-f0-9]{64}$/) });

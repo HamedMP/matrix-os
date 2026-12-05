@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod/v4";
 import { HerdrDiscoveryQuerySchema } from "@matrix-os/contracts/herdr-terminals";
 import type { DiscoveredMachine } from "@matrix-os/herdr-core-client/sessions";
@@ -236,9 +237,13 @@ export async function discoverChatTerminals(
   );
   matching.sort((a, b) => addressOrder.compare(a.address, b.address));
   const result = page(matching, offset);
+  const scope = createHash("sha256").update(JSON.stringify([
+    selected?.id ?? null, machineQuery ?? "", query, input.onlineOnly === true,
+  ])).digest("hex");
   return {
     ...(partial || (!selected && filtered.some(machine => machine.inventoryOnly)) ? { partial: true } : {}),
     ...(selected ? { machine: selected.id, name: nameOf(selected), status: "online" } : {}),
+    pagination: { scope, offset },
     total: result.total, nextOffset: result.nextOffset, terminals: result.items,
   };
 }

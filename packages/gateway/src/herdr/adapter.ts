@@ -296,6 +296,7 @@ export function createHerdrAdapter(options: {
         return {
           id: terminal.id.slice(separator + 1), machine: terminal.id.slice(0, separator),
           tabId: enrolledChatRefs.remember(terminal.id).tabId, title: terminal.title, status: terminal.status,
+          ...(terminal.statusMessage ? { statusMessage: terminal.statusMessage } : {}),
           revision: process.selectionRevision!,
         };
       });
@@ -320,7 +321,8 @@ export function createHerdrAdapter(options: {
         const terminal = process.terminal;
         const ref = remember ? remoteChatRefs.remember(terminal.id) : herdrTerminalRef(terminal.id);
         sessions.push({ id: terminal.id.slice(route.machine.length + 1), machine: route.machine,
-          tabId: ref.tabId, title: terminal.title, status: terminal.status, revision });
+          tabId: ref.tabId, title: terminal.title, status: terminal.status,
+          ...(terminal.statusMessage ? { statusMessage: terminal.statusMessage } : {}), revision });
       }
     }
     return sessions;
