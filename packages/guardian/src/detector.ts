@@ -85,6 +85,8 @@ export interface DetectorLoop {
   tick(): Promise<void>;
   /** Re-evaluates only the signal's user, from the last scan; never calls the platform. */
   onSignal(signal: GuardianSignal): void;
+  /** Lets a stall signal emitted earlier be emitted again, e.g. after the triage queue dropped it. */
+  forget(signal: GuardianSignal): void;
   stop(): void;
 }
 
@@ -115,14 +117,18 @@ export function runDetectorLoop(options: DetectorLoopOptions): DetectorLoop {
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
 
+  const keyOf = (signal: GuardianSignal) => `${signal.clerkUserId}:${signal.errorClass}:${signal.at}`;
+
   function emit(users: readonly GuardianUser[]): void {
     for (const signal of evaluateStalls(users, rules, now())) {
-      const key = `${signal.clerkUserId}:${signal.errorClass}:${signal.at}`;
+      const key = keyOf(signal);
       if (emitted.has(key)) continue;
       setCapped(emitted, key, true, MAX_TRACKED);
       try {
         options.sink(signal);
       } catch (err: unknown) {
+        // Not delivered, so the next scan offers it again.
+        emitted.delete(key);
         console.error("[guardian] stall signal handler failed:", errorLabel(err));
       }
     }
@@ -172,6 +178,9 @@ export function runDetectorLoop(options: DetectorLoopOptions): DetectorLoop {
       if (stopped || signal.source === "stall") return;
       const snapshot = snapshots.get(signal.clerkUserId);
       if (snapshot) emit([snapshot]);
+    },
+    forget(signal) {
+      if (signal.source === "stall") emitted.delete(keyOf(signal));
     },
     stop() {
       stopped = true;

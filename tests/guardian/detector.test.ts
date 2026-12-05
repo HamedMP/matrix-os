@@ -196,6 +196,25 @@ describe("triage queue", () => {
     expect(handled).toContain("user_q500");
   });
 
+  it("reports each dropped item's signal through onDrop", async () => {
+    const gate = deferred();
+    const dropped: GuardianSignal[] = [];
+    const queue = createTriageQueue({
+      concurrency: 1,
+      maxQueued: 1,
+      recentSignals: () => [],
+      handler: () => gate.promise,
+      onDrop: s => dropped.push(s),
+    });
+    queue.enqueue(signal({ clerkUserId: "user_running" }));
+    await flush();
+    queue.enqueue(signal({ clerkUserId: "user_first" }));
+    queue.enqueue(signal({ clerkUserId: "user_second" }));
+    expect(dropped.map(s => s.clerkUserId)).toEqual(["user_first"]);
+    gate.resolve();
+    await queue.stop();
+  });
+
   it("dedups by user, error class and UTC hour of the signal", async () => {
     const items: TriageItem[] = [];
     const queue = createTriageQueue({ recentSignals: () => [], handler: async (item) => { items.push(item); } });
@@ -439,5 +458,63 @@ describe("runDetectorLoop", () => {
     expect(source.calls).toEqual([null]);
     expect(emitted.map(s => s.clerkUserId)).toEqual(["user_a"]);
     loop.stop();
+  });
+
+  it("re-emits a stall after forget, and after a sink that throws", async () => {
+    const source = platform({ start: page([user({ clerkUserId: "user_a", enteredSecondsAgo: 901 })], null) });
+    const emitted: GuardianSignal[] = [];
+    let fail = true;
+    const loop = runDetectorLoop({
+      platform: source,
+      sink: (s) => {
+        if (fail) { fail = false; throw new Error("boom"); }
+        emitted.push(s);
+      },
+      now: () => NOW,
+      autoStart: false,
+    });
+    await loop.tick();
+    expect(emitted).toEqual([]);
+    await loop.tick();
+    expect(emitted).toHaveLength(1);
+    await loop.tick();
+    expect(emitted).toHaveLength(1);
+    loop.forget(emitted[0]!);
+    await loop.tick();
+    expect(emitted).toHaveLength(2);
+    loop.stop();
+  });
+
+  it("a stall dropped by a full triage queue is triaged on a later scan", async () => {
+    // Same wiring as main.ts: the queue's onDrop makes the detector forget the stall.
+    const gate = deferred();
+    const handled: string[] = [];
+    let detector: ReturnType<typeof runDetectorLoop> | undefined;
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const queue = createTriageQueue({
+      concurrency: 1,
+      maxQueued: 1,
+      recentSignals: () => [],
+      handler: async (item) => { handled.push(item.clerkUserId); await gate.promise; },
+      onDrop: s => detector?.forget(s),
+    });
+    const source = platform({
+      start: page([
+        user({ clerkUserId: "user_a", enteredSecondsAgo: 901 }),
+        user({ clerkUserId: "user_b", enteredSecondsAgo: 901 }),
+        user({ clerkUserId: "user_c", enteredSecondsAgo: 901 }),
+      ], null),
+    });
+    detector = runDetectorLoop({ platform: source, sink: s => { queue.enqueue(s); }, now: () => NOW, autoStart: false });
+    await detector.tick();
+    await flush();
+    gate.resolve();
+    for (let i = 0; i < 5; i += 1) {
+      await detector.tick();
+      for (let j = 0; j < 10; j += 1) await flush();
+    }
+    expect([...handled].sort()).toEqual(["user_a", "user_b", "user_c"]);
+    detector.stop();
+    await queue.stop();
   });
 });
