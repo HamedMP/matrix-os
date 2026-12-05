@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  CreateTaskBodySchema, ListTasksQuerySchema, MoveTaskBodySchema, TaskRankSchema, TaskSessionRefSchema, UpdateTaskBodySchema,
+  CreateTaskBodySchema, ListTasksQuerySchema, TASK_LIMITS, TaskTitleSchema, MoveTaskBodySchema, TaskRankSchema, TaskSessionRefSchema, UpdateTaskBodySchema,
   formatTaskKey, rankBetween, spreadRanks,
 } from "../../packages/contracts/src/project-tasks.js";
 
@@ -68,5 +68,13 @@ describe("request schemas", () => {
 
   it("formats display keys", () => {
     expect(formatTaskKey("MOS", 42)).toBe("MOS-42");
+  });
+
+  // Fault detected: tightening the title limit to the chat limit made boards with older,
+  // longer titles fail to load.
+  it("reads titles up to the stored limit but takes new titles only up to the chat limit", () => {
+    expect(TaskTitleSchema.safeParse("x".repeat(TASK_LIMITS.chatTitle)).success).toBe(true);
+    expect(TaskTitleSchema.safeParse("x".repeat(TASK_LIMITS.chatTitle + 1)).success).toBe(false);
+    expect(TASK_LIMITS.title).toBeGreaterThanOrEqual(300);
   });
 });
