@@ -17,6 +17,7 @@ import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 
 import { DefaultInstallsStep } from "@/components/onboarding/DefaultInstallsStep";
+import { guardianBottomInsetPadding } from "@/components/onboarding/guardian-bottom-inset";
 import type { DeveloperToolId } from "@/components/onboarding/developer-tools";
 import { Settings } from "@/components/Settings";
 import type { ComputerSetupSelection } from "@/components/settings/sections/BillingPanel";
@@ -626,7 +627,8 @@ export function RuntimeManager({
         className="pointer-events-none fixed left-1/2 top-1/2 z-[2] w-[min(156vw,68rem)] -translate-x-1/2 -translate-y-1/2 select-none opacity-[0.045] blur-[0.4px]"
       />
       <div className="relative z-10 mx-auto flex min-h-full w-full max-w-6xl flex-col px-5 py-5 sm:px-8 sm:py-7 lg:px-10">
-        <section className="flex flex-1 flex-col pb-28 pt-4 sm:pt-2">
+        {/* 7rem clears the fixed account controls; the inset also clears a bottom Guardian tip. */}
+        <section className="flex flex-1 flex-col pt-4 sm:pt-2" style={{ paddingBottom: guardianBottomInsetPadding("7rem") }}>
           {step === "list" ? (
             <ComputerInventory overview={overview} onRetry={() => setOverviewRefresh((value) => value + 1)} onAdd={beginAddComputer} />
           ) : null}
@@ -719,7 +721,7 @@ export function RuntimeManager({
         </section>
 
         <section
-          className="fixed bottom-4 left-4 mt-0 flex w-fit max-w-[calc(100vw-2rem)] min-w-0 flex-row items-center gap-3 rounded-2xl border border-white/70 bg-white/55 p-2 shadow-[0_18px_55px_rgba(50,53,46,0.08)] backdrop-blur-xl md:bottom-7 md:left-7"
+          className="fixed bottom-[calc(1rem+var(--guardian-bottom-inset,0px))] left-4 mt-0 flex w-fit max-w-[calc(100vw-2rem)] min-w-0 flex-row items-center gap-3 rounded-2xl border border-white/70 bg-white/55 p-2 shadow-[0_18px_55px_rgba(50,53,46,0.08)] backdrop-blur-xl md:bottom-[calc(1.75rem+var(--guardian-bottom-inset,0px))] md:left-7"
           aria-label="Account"
         >
           <div className="flex min-w-0 items-center gap-3 px-1 sm:px-0">
