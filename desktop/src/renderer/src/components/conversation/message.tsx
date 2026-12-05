@@ -1,5 +1,5 @@
 import { resolveChatMessageLink } from "@matrix-os/contracts";
-import { AttachmentImage, ChatMessageFileLink } from "@matrix-os/ui";
+import { AttachmentImage, ChatMessageFileLink, FilePreviewActions } from "@matrix-os/ui";
 import { Check, Copy, FileText, Folder, WrapText } from "@renderer/lib/hugeicons";
 import * as React from "react";
 import ReactMarkdown from "react-markdown";
@@ -9,6 +9,7 @@ import { invoke } from "../../lib/operator";
 import type { ConversationPresentationCallbacks } from "./presentation";
 import { normalizeDesktopEditorPath } from "../../features/editor/desktop-editor-store";
 import { MermaidDiagram } from "../markdown/MermaidDiagram";
+import { DESKTOP_Z_INDEX } from "../../design/layering";
 
 function MessageGroup({ className, ...props }: React.ComponentProps<"div">) {
   return <div data-slot="message-group" className={cn("flex min-w-0 flex-col gap-2", className)} {...props} />;
@@ -191,9 +192,14 @@ async function openImageInSystemBrowser(url: string): Promise<void> {
   await invoke("shell:open-external", { url });
 }
 
+function withoutLineLocation(path: string): string {
+  return path.replace(/#L\d+(?:-L?\d+)?$/, "").replace(/:\d+(?::\d+)?$/, "");
+}
+
 function pathPresentation(value: string): { kind: "file" | "folder"; label: string } | null {
-  const normalized = value.trim();
-  if (!normalized || /\s/.test(normalized)) return null;
+  const trimmed = value.trim();
+  if (!trimmed || /\s/.test(trimmed)) return null;
+  const normalized = withoutLineLocation(trimmed);
   const looksLikePath = normalized.startsWith("/")
     || normalized.startsWith("~/")
     || normalized.startsWith("./")
@@ -404,6 +410,7 @@ export function MessageResponse({
   children,
   copyText,
   openFile,
+  fileActions,
   openWebLink,
   loadFileImage,
   fileImageKey,
@@ -416,6 +423,7 @@ export function MessageResponse({
   children: string;
   copyText: ConversationPresentationCallbacks["copyText"];
   openFile?: ConversationPresentationCallbacks["openFile"];
+  fileActions?: (path: string, kind: "file" | "directory") => ReturnType<NonNullable<ConversationPresentationCallbacks["fileActions"]>>;
   openWebLink?: ConversationPresentationCallbacks["openWebLink"];
   loadFileImage?: (path: string) => Promise<Blob>;
   fileImageKey?: ConversationPresentationCallbacks["fileImageKey"];
@@ -425,16 +433,24 @@ export function MessageResponse({
   renderCredentialMarker?: (offset: number, marker: string, number: number) => React.ReactNode;
   className?: string;
 }) {
-  const callbacks = React.useRef({ copyText, openFile, openWebLink, loadFileImage, resolveApp, openApp });
+  const callbacks = React.useRef({ copyText, openFile, fileActions, openWebLink, loadFileImage, resolveApp, openApp });
   const credentialMarkerRef = React.useRef(renderCredentialMarker);
   const markdownSourceRef = React.useRef(children);
   credentialMarkerRef.current = renderCredentialMarker;
   markdownSourceRef.current = children;
   React.useLayoutEffect(() => {
-    callbacks.current = { copyText, openFile, openWebLink, loadFileImage, resolveApp, openApp };
-  }, [copyText, openFile, openWebLink, loadFileImage, resolveApp, openApp]);
+    callbacks.current = { copyText, openFile, fileActions, openWebLink, loadFileImage, resolveApp, openApp };
+  }, [copyText, openFile, fileActions, openWebLink, loadFileImage, resolveApp, openApp]);
   const copy = React.useCallback((text: string) => callbacks.current.copyText(text), []);
   const hasFileNavigation = Boolean(openFile);
+  const hasFileActions = Boolean(fileActions);
+  const withFileActions = React.useCallback((path: string, kind: "file" | "directory", element: React.ReactElement) => {
+    const actions = callbacks.current.fileActions?.(withoutLineLocation(path), kind);
+    if (!actions) return element;
+    const { name, ...handlers } = actions;
+    // Radix needs a DOM trigger; components like ChatMessageFileLink do not forward refs.
+    return <FilePreviewActions name={name} zIndex={DESKTOP_Z_INDEX.popover} {...handlers}><span className="inline">{element}</span></FilePreviewActions>;
+  }, []);
   const hasWebNavigation = Boolean(openWebLink);
   const loadLocalImage = React.useCallback((path: string) => callbacks.current.loadFileImage!(path), []);
   const openLocalFile = React.useCallback((path: string) => callbacks.current.openFile?.(path), []);
@@ -453,13 +469,14 @@ export function MessageResponse({
       if (editorPath && hasImageLoader && IMAGE_FILE_PATTERN.test(editorPath)) {
         return <ChatFileImage src={href!} label={String(props.children ?? editorPath.split("/").at(-1))} path={href!} loadImage={loadLocalImage} open={hasFileNavigation ? openLocalFile : undefined} inline />;
       }
-      return <a {...props} href={href} {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})} {...(editorPath && hasFileNavigation ? { onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {
+      const anchor = <a {...props} href={href} {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})} {...(editorPath && hasFileNavigation ? { onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {
         event.preventDefault();
         callbacks.current.openFile?.(href!);
       } } : {})} {...(external && hasWebNavigation ? { onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {
         event.preventDefault();
         callbacks.current.openWebLink?.(href!);
       } } : {})} />;
+      return editorPath && hasFileActions ? withFileActions(href!, pathPresentation(editorPath)?.kind === "folder" ? "directory" : "file", anchor) : anchor;
     }
     return {
     span: ({ node: _node, ...props }: React.ComponentProps<"span"> & { node?: unknown }) => {
@@ -519,11 +536,12 @@ export function MessageResponse({
         return <ChatFileImage src={value} label={path!.label} path={value} loadImage={loadLocalImage} open={hasFileNavigation ? openLocalFile : undefined} inline />;
       }
       if (path && editorPath && hasFileNavigation) {
-        return <ChatMessageFileLink path={value} label={path.label} onOpen={() => callbacks.current.openFile?.(value)}/>;
+        const link = <ChatMessageFileLink path={value} label={path.label} onOpen={() => callbacks.current.openFile?.(value)}/>;
+        return hasFileActions ? withFileActions(value, "file", link) : link;
       }
       if (path) {
         const Icon = path.kind === "file" ? FileText : Folder;
-        return (
+        const chip = (
           <code
             {...props}
             aria-label={`${path.kind === "file" ? "File" : "Folder"} path: ${path.label}`}
@@ -534,6 +552,7 @@ export function MessageResponse({
             <span className="truncate">{path.label}</span>
           </code>
         );
+        return hasFileActions && hasFileNavigation ? withFileActions(value, path.kind === "folder" ? "directory" : "file", chip) : chip;
       }
       return <code {...props} className={cn(className, "border border-[var(--border-subtle)]")}>{codeChildren}</code>;
     },
@@ -552,7 +571,7 @@ export function MessageResponse({
       <MarkdownTable {...props} copyText={copy} />
     ),
     };
-  }, [copy, hasFileNavigation, hasWebNavigation, hasImageLoader, loadLocalImage, openLocalFile, resolveApp, openApp]);
+  }, [copy, hasFileNavigation, hasFileActions, withFileActions, hasWebNavigation, hasImageLoader, loadLocalImage, openLocalFile, resolveApp, openApp]);
 
   return (
     <div
