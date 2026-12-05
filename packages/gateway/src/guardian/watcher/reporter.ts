@@ -8,7 +8,7 @@ import { createIncidentQueue } from "./queue.js";
 /** Sends incident summaries to the platform with the gateway's per-handle token. */
 
 const REQUEST_TIMEOUT_MS = 10_000;
-const MAX_RESPONSE_CHARS = 4_096;
+const MAX_RESPONSE_BYTES = 4_096;
 
 export interface GuardianReporterOptions {
   baseUrl: string;
@@ -36,9 +36,31 @@ export function createGuardianReporter(options: GuardianReporterOptions) {
     ...(json ? { "content-type": "application/json" } : {}),
   });
 
+  /** Reads at most MAX_RESPONSE_BYTES and cancels the rest; null when the body is too large. */
+  async function readBoundedText(response: Response): Promise<string | null> {
+    if (!response.body) return "";
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let bytes = 0;
+    let text = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return text + decoder.decode();
+      bytes += value.byteLength;
+      if (bytes > MAX_RESPONSE_BYTES) {
+        void reader.cancel().catch((err: unknown) => {
+          options.log(`response cancel failed: ${err instanceof Error ? err.name : "UnknownError"}`);
+        });
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  }
+
+  /** Parsed JSON, or null when the body is too large or not JSON. Rejects when the body read fails. */
   async function readBody(response: Response): Promise<unknown> {
-    const text = await response.text();
-    if (text.length > MAX_RESPONSE_CHARS) return null;
+    const text = await readBoundedText(response);
+    if (text === null) return null;
     try {
       return JSON.parse(text) as unknown;
     } catch (err: unknown) {
@@ -69,7 +91,15 @@ export function createGuardianReporter(options: GuardianReporterOptions) {
       options.log(`incident rejected: HTTP ${response.status}`);
       return "drop";
     }
-    const parsed = GuardianIncidentResponseSchema.safeParse(await readBody(response));
+    let body: unknown;
+    try {
+      body = await readBody(response);
+    } catch (err: unknown) {
+      // The platform dedupes incidents, so resending one whose answer was lost is safe.
+      options.log(`incident response unreadable: ${err instanceof Error ? err.name : "UnknownError"}`);
+      return "retry";
+    }
+    const parsed = GuardianIncidentResponseSchema.safeParse(body);
     if (!parsed.success) {
       options.log("incident response invalid");
       return "sent";
