@@ -61,8 +61,9 @@ multi-machine pairing come later.
    Connect.
 4. **Ready.** Within 60 s the installer prints "Connected. Open
    app.matrix-os.com". The computer is listed in `/runtime` and in
-   Settings → Computers with status Online. The first owned computer with no
-   hosted runtime becomes the default.
+   Settings → Computers with status Online. An owner with a cloud computer
+   keeps it as the default and opens the owned one from the switcher (D14);
+   an owner with only owned computers lands on their owned computer.
 5. **Use.** Chat, Terminal, Files and apps work through `app.matrix-os.com`
    and `/vm/<handle>` exactly as on a VPS.
 6. **Offline.** If the machine is off, the owner sees "Your computer is
@@ -96,9 +97,26 @@ and the stack. Hamed decided to fix them in the existing layers (D12):
 | G3 | Web Mobile and Native Mobile never listed owned computers | Mobile requests `include=owned`, shows the name and availability, and opens it like any other computer | PR 5 |
 | G4 | One CLI profile holds one computer | v1: one profile per computer, `matrix login --profile homelab`, then pick it at `/auth/device`. A `matrix computers` switcher is a later change | Docs only |
 | G5 | Servers installed before `--connect` existed | Re-run the installer with `--connect`; it keeps the access mode, data and Herdr setup. Covered by an installer test for an existing `--access tailscale` install | PR 4 |
+| G6 | A public install kept its Basic Auth port after connecting | Once the computer is connected, the installer closes the public port (D15). See "Self-host install and access modes" | PR 4 |
 
 Older released clients keep the strict list, because owned rows stay opt-in
 (`include=owned`).
+
+### Self-host install and access modes
+
+- `--access tailscale` or `headscale`: unchanged by connecting. The computer
+  is reachable through the owner's private network and through the tunnel.
+- `--access public`: once `--connect` has connected the computer, the
+  installer closes the public port. It re-renders the nginx site to listen on
+  127.0.0.1 only, records `MATRIX_ACCESS_MODE=tunnel`, restarts the gateway,
+  checks that ports 80, 3000, 4000 and 8788 listen on loopback only, and
+  prints one line: the public port is closed, Matrix is reached through the
+  owner's Matrix account, and `--access tailscale` adds private-network
+  access. Data and Basic Auth (for local use) stay. If the connection does not
+  finish (code expired, platform unreachable), the public port stays open, so
+  the owner is never locked out.
+- `tunnel` is kept on reruns and never installs Tailscale. Rerunning with
+  `--access tailscale` adds the private network.
 
 ## Connectivity: options
 
@@ -396,8 +414,9 @@ platform-rendered shares and bucket-served sites (see Sharing).
   and shows the reported details. Codes expire in 15 min and are single use.
 - **Abuse.** Up to 3 free owned machines per account, 5 enrollments per
   account per day, a cap on pending codes, a configurable global owned-machine
-  ceiling (waitlist past it), and the free-tier invite gate and verified email
-  during beta to limit multi-account farming of tunnels. Cloudflare API calls only after approval, through a
+  ceiling (waitlist past it). There is no invite gate: anyone may connect a
+  server (D11). The `owned-machines-enrollment` flag is a platform-wide kill
+  switch that stays open unless it is turned off. Cloudflare API calls only after approval, through a
   bounded queue. Owned machines get no public hostname, so they cannot host
   public content on our domains.
 - **Errors.** Clients never see Cloudflare, Headscale or tunnel ids,
@@ -535,22 +554,16 @@ Decided by Hamed on 2026-11-21 unless marked proposed.
 | D8 | Free container and owned machine at once | Proposed, not yet confirmed | Yes; separate runtime slots |
 | D9 | Auto-apply security updates | Decided | On by default, opt-out in Settings |
 | D10 | Budget beyond 1,000 included tunnels ($4.50 each per month) | Proposed, not yet confirmed | Accept for beta; revisit with a reverse relay if volume grows |
-| D11 | Invite gate for owned-machine signup | Proposed, not yet confirmed | Same invite gate as the free tier during beta |
+| D11 | Invite gate for owned-machine signup | Decided 2026-12-04 | No invite gate: anyone may connect a server from day one. The PostHog flag is only a platform kill switch, open by default |
 | D12 | Self-hosted account link (2734 gap review) | Decided 2026-12-04 | Fold G1 to G5 into this spec and the existing stack layers; no separate 2734 spec |
 | D13 | Owned computers on Web Mobile and Native Mobile | Decided 2026-12-04 | In v1: list and open; no add-computer flow on mobile |
+| D14 | Default computer when an owner has a cloud computer and an owned server | Decided 2026-12-04 | The cloud computer stays the default; the owned one is opened from the switcher |
+| D15 | Public-mode installs that connect | Decided 2026-12-04 | Connecting closes the public port automatically (see "Self-host install and access modes") |
 
-### Open questions for Hamed (ranked)
+### Open questions for Hamed
 
-1. **Default computer.** When an owner has both a cloud computer and an
-   owned server, does the cloud computer stay the default (proposed), or
-   does the last-opened computer become the default?
-2. **D11 invite gate.** Can any owner connect a server, or only invited
-   ones?
-3. **D8.** Can a free container and an owned machine run at the same time?
-4. **D10.** Budget beyond 1,000 included tunnels.
-5. **Public-mode installs.** A server installed with `--access public` keeps
-   its Basic Auth port after it connects. Keep it (owner's choice), or
-   recommend switching to `tailscale` on connect?
+1. **D8.** Can a free container and an owned machine run at the same time?
+2. **D10.** Budget beyond 1,000 included tunnels.
 
 ## Risks and open questions
 
