@@ -36,14 +36,16 @@ RUN mkdir -p /manifests \
 
 FROM base AS deps
 
-# 1. Download every locked package from the lockfile alone (cacheable).
-COPY pnpm-lock.yaml pnpm-workspace.yaml ./
+# 1. Download every locked package from the lockfile (cacheable). The root
+#    manifest declares pnpm.patchedDependencies and the lockfile pins the
+#    patched versions, so pnpm needs both it and the patch files from here on.
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+COPY patches patches
 RUN pnpm fetch --config.enableGlobalVirtualStore=false
 
 # 2. Link only the guardian's closure, offline, against all manifests.
 #    The global virtual store is off so node_modules is self-contained.
 COPY --from=manifests /manifests/ ./
-COPY patches patches
 RUN pnpm install --offline --frozen-lockfile --ignore-scripts \
     --config.enableGlobalVirtualStore=false \
     --filter '@matrix-os/guardian...'

@@ -109,6 +109,9 @@ services:
 
   guardian-db:
     image: postgres:16-alpine
+    # Opt-in: only `--profile guardian` (or naming the service) starts it, so
+    # the observability stack alone never needs the Guardian env files.
+    profiles: ["guardian"]
     # The Guardian's own case store. Internal network only, no host port.
     # Copy guardian-db.env.example to /opt/matrix-observability/guardian-db.env.
     env_file:
@@ -129,6 +132,8 @@ services:
     # Central Onboarding Guardian (docs/dev/onboarding-guardian.md). Public
     # traffic reaches it only through logs-edge (POST /ingest/pubsub,
     # /ingest/posthog, /fleet/:errorClass/ack). No host port on purpose.
+    # Opt-in like guardian-db: see docs/dev/onboarding-guardian.md.
+    profiles: ["guardian"]
     build:
       context: ..
       dockerfile: packages/guardian/Dockerfile

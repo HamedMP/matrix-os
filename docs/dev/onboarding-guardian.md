@@ -91,8 +91,13 @@ platform deploy. Agents prepare them; a human with access runs them.
 2. **Hamed-gated:** deploy the platform (see the `release-platform` skill).
 3. On the ops VPS, write `guardian.env` and `guardian-db.env` from the
    templates, then from the checkout's `distro/` directory:
-   `docker compose -f docker-compose.platform.yml -f observability/docker-compose.observability.yml up -d --build guardian-db guardian logs-edge`.
-   Check `docker compose ps guardian` reports healthy.
+   `docker compose --profile guardian -f docker-compose.platform.yml -f observability/docker-compose.observability.yml up -d --build guardian-db guardian logs-edge`.
+   Check `docker compose --profile guardian -f docker-compose.platform.yml -f observability/docker-compose.observability.yml ps guardian` reports healthy.
+   `guardian` and `guardian-db` are in the compose profile `guardian`, so the
+   observability stack started without `--profile guardian` (or
+   `COMPOSE_PROFILES=guardian`) neither starts them nor needs `guardian.env`
+   or `guardian-db.env`. Keep passing the profile for later `up`, `logs` and
+   `ps` commands that should include the Guardian.
 4. **Hamed-gated:** create the log sink and Pub/Sub wiring. Review a dry run
    first, then run without `--dry-run`:
 
@@ -152,7 +157,7 @@ allowlist instead of sending it.
   Quick check without consuming anything (messages are not acked, so they
   return after the ack deadline):
   `gcloud pubsub subscriptions pull guardian-onboarding-dlq-sub --project=<id> --limit=100 --format='value(message.messageId)' | wc -l`.
-  What to do: check `docker compose logs guardian` and the edge for 401
+  What to do: check `docker compose --profile guardian logs guardian` and the edge for 401
   (audience or service account mismatch), 400 (payload shape) or 413 (entry
   larger than the 256 KiB edge/app cap); fix the cause; then ack the dead
   letters with `--auto-ack`. Replaying is rarely worth it: the stall detector
