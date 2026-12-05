@@ -51,7 +51,7 @@ describe("Pipedream integration expansion verification", () => {
   });
 
   it.each([
-    ["figma", "get_file"],
+    ["google_docs", "get_document"],
     ["jira", "list_projects"],
   ])("leaves reviewed direct API action %s.%s unchanged", (serviceId, actionId) => {
     const action = getAction(serviceId, actionId)!;

@@ -10,6 +10,7 @@ export function isScopedReadCatalogRequest(c: Context): boolean {
 }
 
 interface CatalogPresetBroker {
+  isServiceAvailable?(serviceId: string): boolean;
   listActionCapabilities?(userId: string, serviceId: string): Promise<Record<string, readonly string[]> | null>;
   listAvailableActions?(userId: string, serviceId: string): Promise<readonly string[] | null>;
   listAvailableActionParams?(userId: string, serviceId: string): Promise<Record<string, readonly string[]> | null>;
@@ -27,7 +28,7 @@ export async function projectIntegrationCatalog(options: {
 }): Promise<ServiceDefinition[]> {
   const { services, uid, capabilityIdentityFailed, authoritative, readOnly, presetBroker, logoUrl } = options;
   const managed = (service: ServiceDefinition) => service.connectorKind === "mcp_preset" || service.connectorKind === "managed_oauth";
-  const eligible = services.filter(service => !managed(service) || Boolean(presetBroker));
+  const eligible = services.filter(service => !managed(service) || (presetBroker && presetBroker.isServiceAvailable?.(service.id) !== false));
   return Promise.all(eligible.map(async (service) => {
     let actions = readOnly
       ? Object.fromEntries(Object.entries(service.actions).filter(([, action]) => action.risk === "read"))

@@ -82,6 +82,7 @@ import { createPlatformCoreMcp, type GatewayCoreConnectedAppsModule, type Gatewa
 import type { ExternalCoreMcp } from './mcp-core-tools.js';
 import { createPlatformOrgMcp } from './org-mcp/startup.js';
 import { createOrgMcpPresetGate } from './org-mcp/preset-gate.js';
+import { FIGMA_REST_PRESET } from '@matrix-os/contracts/figma-integration';
 import { BOKIO_PRESET } from './bokio-integration.js';
 import { createCoreRepoMachineAuthenticator, createPlatformCoreRepo } from './core-repo/startup.js';
 import { createJourneyUserResolver } from './journey-routes.js';
@@ -94,7 +95,9 @@ import {
 import { MATRIX_OAUTH_CLIENT_METADATA, MATRIX_OAUTH_CLIENT_METADATA_URL } from './oauth-client-metadata.js';
 import { createManagedOAuthPresetBroker } from './managed-oauth-preset-broker.js';
 import { createManagedPresetRouter } from './managed-preset-router.js';
-import { BokioOAuthManager, type BokioCredentialStore, type BokioCredentialCrypto } from './bokio-oauth.js';
+import { BokioOAuthManager, type BokioCredentialCrypto } from './bokio-oauth.js';
+import { createFigmaOAuthManager, type FigmaCredentialStore } from './figma-oauth.js';
+import { createFigmaPresetBroker } from './figma-preset-broker.js';
 import { createBokioPresetBroker } from './bokio-preset-broker.js';
 import { createManagedPresetLifecycle } from './managed-preset-lifecycle.js';
 import { logPlatformRouteError } from './platform-route-utils.js';
@@ -174,7 +177,7 @@ export function parseGoldenSnapshotReconciliationInterval(raw: string | undefine
   return value;
 }
 
-interface GatewayPlatformDb extends BokioCredentialStore {
+interface GatewayPlatformDb extends FigmaCredentialStore {
   migrate(): Promise<void>;
   destroy(): Promise<void>;
   sweepCustomMcpApprovals(now: Date): Promise<number>;
@@ -670,14 +673,20 @@ async function startPlatformServerWithCleanup(
   let customMcpShutdown: (() => Promise<void>) | undefined;
   let managedMcpPresetBroker: ManagedMcpPresetBroker | undefined;
   const managedMcpPresetProxy = {
+    isServiceAvailable: (serviceId: string) =>
+      Boolean(managedMcpPresetBroker && (managedMcpPresetBroker.isServiceAvailable?.(serviceId) ?? true)),
+    refresh: (userId: string, connectionId: string) =>
+      managedMcpPresetBroker?.refresh?.(userId, connectionId) ?? Promise.resolve(null),
+    rename: (userId: string, connectionId: string, label: string) =>
+      managedMcpPresetBroker?.rename?.(userId, connectionId, label) ?? Promise.resolve(null),
     listConnections: (userId: string) => managedMcpPresetBroker?.listConnections(userId) ?? Promise.resolve([]),
     listAvailableActions: (userId: string, serviceId: string) =>
       managedMcpPresetBroker?.listAvailableActions(userId, serviceId) ?? Promise.resolve(null),
     listAvailableActionParams: (userId: string, serviceId: string) =>
       managedMcpPresetBroker?.listAvailableActionParams(userId, serviceId) ?? Promise.resolve(null),
-    connect: (userId: string, service: any) => {
+    connect: (userId: string, service: any, label?: string) => {
       if (!managedMcpPresetBroker) throw new Error('Managed MCP preset broker unavailable');
-      return managedMcpPresetBroker.connect(userId, service);
+      return managedMcpPresetBroker.connect(userId, service, label);
     },
     call: (input: { userId: string; service: any; actionId: string; params?: Record<string, unknown> }) => {
       if (!managedMcpPresetBroker) throw new Error('Managed MCP preset broker unavailable');
@@ -872,8 +881,14 @@ async function startPlatformServerWithCleanup(
       clientId: process.env.BOKIO_CLIENT_ID, clientSecret: process.env.BOKIO_CLIENT_SECRET,
       redirectUri: process.env.BOKIO_OAUTH_REDIRECT_URI ?? oauthRedirectUri });
     const bokioBroker = createBokioPresetBroker({ db: customDb, oauth: bokioOAuth });
+    const figmaOAuth = createFigmaOAuthManager({ db: customDb, encryptionKey, credentialCrypto: cryptoModule,
+      clientId: process.env.FIGMA_OAUTH_CLIENT_ID, clientSecret: process.env.FIGMA_OAUTH_CLIENT_SECRET,
+      redirectUri: oauthRedirectUri });
+    const figmaBroker = createFigmaPresetBroker({ db: customDb, oauth: figmaOAuth });
+    const orgPresetGate = createOrgMcpPresetGate({ policy: orgMcp.policy,
+      resolveActorId: async userId => (await customDb.getUserById(userId))?.clerk_id });
     const managedLifecycle = createManagedPresetLifecycle({ db: customDb, oauth: oauthManager,
-      bokioOAuth, bokioBroker, activatePreset: input => broker.activatePreset(input), decodeState: state => cryptoModule.decryptCustomMcpOAuthState<{ kind?: unknown; userId?: unknown }>(state, encryptionKey) });
+      bokioOAuth, bokioBroker, figmaOAuth, figmaBroker, activatePreset: input => broker.activatePreset(input), decodeState: state => cryptoModule.decryptCustomMcpOAuthState<{ kind?: unknown; userId?: unknown }>(state, encryptionKey) });
     const broker = new brokerModule.CustomMcpBroker({
       db: customDb,
       encryptionKey,
@@ -881,6 +896,10 @@ async function startPlatformServerWithCleanup(
       resolveOAuthAuthorization: (userId: string, row: unknown) => oauthManager.resolveAuthorization(userId, row),
       revokeOAuth: (credential: unknown) => oauthManager.revoke(credential),
       removeManagedPreset: managedLifecycle.removeManagedPreset,
+      figmaRest: { configured: figmaOAuth.configured, call: async (input: Parameters<typeof figmaBroker.callApproved>[0], revision: number) => {
+        await orgPresetGate.assertAllowed({ userId: input.userId, serverUrl: FIGMA_REST_PRESET.url, toolName: input.actionId });
+        return figmaBroker.callApproved(input, revision);
+      } },
     });
     // Matrix Core MCP (spec 2691): one tool service over this broker; usage rows go to platform Postgres.
     const coreMcp = await createPlatformCoreMcp({ db: db.kysely as never, coreModule: coreToolsModule, broker,
@@ -902,13 +921,18 @@ async function startPlatformServerWithCleanup(
     registerCustomMcpStartupCleanup(customMcpShutdown);
     deletionCustomMcp = { remove: (userId,serverId) => broker.removeForAccountDeletion(userId,serverId) };
     // Spec 2691: org policy also governs preset calls made through Integrations, which bypass the Core tool service.
-    const orgPresetGate = createOrgMcpPresetGate({ policy: orgMcp.policy,
-      resolveActorId: async userId => (await customDb.getUserById(userId))?.clerk_id });
     const governedBroker = orgPresetGate.governBroker(broker);
     const granolaBroker = createGranolaPresetBroker({ broker: governedBroker, oauth: oauthManager });
-    const managedOAuthBroker = createManagedOAuthPresetBroker({ broker: governedBroker, oauth: oauthManager });
+    const managedOAuthBroker = createManagedOAuthPresetBroker({ broker: governedBroker, oauth: {
+      start: (userId, serverId, options) => oauthManager.start(userId, serverId, options),
+      refresh: async (userId, serverId) => {
+        const row = await customDb.getCustomMcpServerForBroker(serverId, userId);
+        if (!row || !await oauthManager.resolveAuthorization(userId, row)) throw new Error('Integration account unavailable');
+      },
+    } });
     managedMcpPresetBroker = createManagedPresetRouter({
       granola: granolaBroker, posthog_oauth: managedOAuthBroker, loops: managedOAuthBroker, lemlist: managedOAuthBroker,
+      figma: orgPresetGate.governPresetBroker(figmaBroker, FIGMA_REST_PRESET.url),
       bokio: orgPresetGate.governPresetBroker(bokioBroker, BOKIO_PRESET.url),
     });
     const managedOAuthFlow = managedLifecycle.oauth;

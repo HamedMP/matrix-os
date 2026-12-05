@@ -167,6 +167,9 @@ describe("integration requests", () => {
     ["posthog_oauth", "https://oauth.posthog.com.example.net/oauth/authorize/", false],
     ["posthog_oauth", "https://oauth.posthog.com/another-path", false],
     ["github", "https://oauth.posthog.com/oauth/authorize/", false],
+    ["figma", "https://www.figma.com/oauth?state=example", true],
+    ["figma", "https://www.figma.com.example.net/oauth", false],
+    ["figma", "https://www.figma.com/another-path", false],
   ])("checks the managed consent target for %s at %s", async (service, url, accepted) => {
     jest.spyOn(global, "fetch").mockResolvedValue({
       ok: true,

@@ -178,6 +178,8 @@ export interface UpdateCustomMcpServerInput {
   status?: CustomMcpStatus;
   tools?: CustomMcpTool[];
   encryptedCredentials?: string | null;
+  /** When supplied, fence a policy write against simultaneous credential rotation. */
+  expectedEncryptedCredentials?: string | null;
   pendingExpiresAt?: Date | null;
   actionRequiredReason?: string | null;
   discoveredAt?: Date;
@@ -857,14 +859,17 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
       if (update.actionRequiredReason !== undefined) values.action_required_reason = update.actionRequiredReason;
       if (update.discoveredAt !== undefined) values.discovered_at = update.discoveredAt;
 
-      const row = await kysely
+      let query = kysely
         .updateTable("custom_mcp_servers")
         .set(values as never)
         .where("id", "=", id)
         .where("user_id", "=", userId)
-        .where("revision", "=", revision)
-        .returningAll()
-        .executeTakeFirst();
+        .where("revision", "=", revision);
+      if (update.expectedEncryptedCredentials !== undefined) {
+        const encrypted = update.expectedEncryptedCredentials;
+        query = query.where("encrypted_credentials", encrypted === null ? "is" : "=", encrypted);
+      }
+      const row = await query.returningAll().executeTakeFirst();
       return row ? publicCustomMcpServer(row) : null;
     },
 
