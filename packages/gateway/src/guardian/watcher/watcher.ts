@@ -131,7 +131,7 @@ export async function runWatcher(deps: WatcherDeps): Promise<{ stop(): void } | 
     const summary = evaluateLine(state, line);
     if (!summary) return;
     reporter.enqueue(summary);
-    void reporter.flush();
+    reporter.flush().catch((err: unknown) => deps.log(`report failed: ${err instanceof Error ? err.name : "UnknownError"}`));
   };
 
   follower = startJournalFollower({ spawn: deps.spawn, onLine, log: deps.log, now: deps.now });

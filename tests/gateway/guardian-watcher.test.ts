@@ -4,6 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// Real fs, with `rename` wrapped so one test can make a window write fail after its temp file exists.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, rename: vi.fn(actual.rename) };
+});
 import type { IncidentSummary } from "@matrix-os/contracts/onboarding-guardian";
 import {
   JOURNAL_ARGS,
@@ -220,6 +226,34 @@ describe("platform reporter", () => {
     const failing = createGuardianReporter({ baseUrl: "https://platform.example", handle: "alice", token: "t", fetchImpl: okFetch({ windowEndsAt: "nope" }), onWindow: vi.fn(), log: () => {} });
     await expect(failing.fetchWindow()).resolves.toEqual({ ok: false });
   });
+
+  it("keeps a summary queued, without rejecting, when the body read fails after the headers arrive", async () => {
+    const broken = () => new Response(new ReadableStream({ start(controller) { controller.error(new TypeError("terminated")); } }), { status: 200 });
+    const fetchImpl = vi.fn(async () => broken());
+    const onWindow = vi.fn();
+    const reporter = createGuardianReporter({ baseUrl: "https://platform.example", handle: "alice", token: "t", fetchImpl, onWindow, log: () => {} });
+    reporter.enqueue(summary);
+    await expect(reporter.flush()).resolves.toBeUndefined();
+    expect(reporter.queued()).toBe(1);
+    expect(onWindow).not.toHaveBeenCalled();
+    await expect(reporter.fetchWindow()).resolves.toEqual({ ok: false });
+  });
+
+  it("stops reading and cancels a response body larger than 4 KiB", async () => {
+    const pulls = { count: 0, cancelled: false };
+    const huge = () => new Response(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls.count += 1;
+        if (pulls.count > 1_000) controller.close();
+        else controller.enqueue(new Uint8Array(1_024).fill(0x20));
+      },
+      cancel() { pulls.cancelled = true; },
+    }), { status: 200 });
+    const reporter = createGuardianReporter({ baseUrl: "https://platform.example", handle: "alice", token: "t", fetchImpl: vi.fn(async () => huge()), onWindow: vi.fn(), log: () => {} });
+    await expect(reporter.fetchWindow()).resolves.toEqual({ ok: false });
+    expect(pulls.cancelled).toBe(true);
+    expect(pulls.count).toBeLessThan(20);
+  });
 });
 
 describe("guardian window", () => {
@@ -253,6 +287,12 @@ describe("guardian window", () => {
     await symlink(realDir, linkedDir);
     await expect(writeWindowFile(join(linkedDir, "window.json"), "2026-12-18T00:00:00.000Z")).rejects.toThrow();
     expect(await readdir(realDir)).toEqual([]);
+  });
+
+  it("deletes its temp file when a window write fails, so no leftover waits for the next start", async () => {
+    vi.mocked(rename).mockRejectedValueOnce(Object.assign(new Error("disk full"), { code: "ENOSPC" }));
+    await expect(writeWindowFile(join(dir, "window.json"), "2026-12-18T00:00:00.000Z")).rejects.toThrow("disk full");
+    expect(await readdir(dir)).toEqual([]);
   });
 
   it("removes only its own stale temp files, without following symlinks", async () => {

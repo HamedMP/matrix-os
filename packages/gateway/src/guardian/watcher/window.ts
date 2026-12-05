@@ -57,17 +57,25 @@ export async function writeWindowFile(path: string, endsAt: string): Promise<voi
   } catch (err: unknown) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
   }
-  // "wx" never follows or reuses an existing path, so the temp file is always new.
-  const handle = await open(tmp, "wx", 0o640);
   try {
-    await handle.writeFile(`${JSON.stringify({ endsAt })}\n`);
-    await handle.chmod(0o640);
-    await handle.sync();
-  } finally {
-    await handle.close();
+    // "wx" never follows or reuses an existing path, so the temp file is always new.
+    const handle = await open(tmp, "wx", 0o640);
+    try {
+      await handle.writeFile(`${JSON.stringify({ endsAt })}\n`);
+      await handle.chmod(0o640);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    // rename replaces the directory entry itself; it never writes through a link.
+    await rename(tmp, path);
+  } catch (err: unknown) {
+    // Cleanup policy: a failed write deletes its own temp file; startup sweeps crashed writes.
+    await unlink(tmp).catch((cleanupErr: unknown) => {
+      if ((cleanupErr as NodeJS.ErrnoException).code !== "ENOENT") throw cleanupErr;
+    });
+    throw err;
   }
-  // rename replaces the directory entry itself; it never writes through a link.
-  await rename(tmp, path);
 }
 
 /** Window end in epoch ms, or null when the file is missing, a symlink, or unreadable as a window. */
