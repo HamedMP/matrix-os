@@ -506,6 +506,33 @@ describe("BootSequence guardian help", () => {
     }
   });
 
+  it("retries failed polls every few seconds once a build starts from a tip-waiting screen, keeping the screen", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const journey: JourneyState = {
+        phase: "install_choices_required",
+        detail: "Choose default installs",
+        nextAction: { kind: "choose_default_installs" },
+      };
+      let down = false;
+      const fetchMock = stubFetch(() => (down
+        ? unavailable()
+        : new Response(JSON.stringify(journey), { status: 200, headers: { "content-type": "application/json" } })));
+      const { result, rerender } = renderHook(({ keepPolling }) => useJourney({ keepPolling }), { initialProps: { keepPolling: false } });
+      await waitFor(() => expect(result.current.status).toBe("ready"));
+      down = true;
+      rerender({ keepPolling: true }); // the owner pressed Build
+      await waitFor(() => expect(fetchMock.mock.calls.length).toBe(2));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(9_000);
+      });
+      expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(4);
+      expect(result.current).toMatchObject({ status: "ready", state: journey });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("pads the onboarding screen by the guardian inset so its actions scroll above the card", async () => {
     stubFetch(() => new Response(JSON.stringify({
       phase: "provisioning_failed",
