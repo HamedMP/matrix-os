@@ -43,17 +43,17 @@ export interface RunBotTurnInput {
   onAgent?(agent: Agent): void;
 }
 
-function textOf(message: AgentMessage): string {
+function textOf(message: AgentMessage, separator = "\n"): string {
   if (message.role !== "assistant") return "";
-  return message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
+  return message.content.filter((part) => part.type === "text").map((part) => part.text).join(separator);
 }
 
 /** A private verdict must finish normally and fit without cutting its text. */
-export function completedReviewText(message: AssistantMessage): string | undefined {
+export function completedReviewText(message: AssistantMessage, format: "single" | "batch"): string | undefined {
   if (message.stopReason !== "stop" || message.rawStopReason === "pause_turn"
     || message.content.some(part => part.type === "toolCall")) return;
-  const text = textOf(message).trim();
-  if (text && botOutputEncodedBytes(text) <= BOT_OUTPUT_MAX_ENCODED_BYTES) return text;
+  const text = format === "single" ? textOf(message, "") : textOf(message).trim();
+  if (text.trim() && botOutputEncodedBytes(text) <= BOT_OUTPUT_MAX_ENCODED_BYTES) return text;
 }
 
 function outcome(
@@ -301,7 +301,7 @@ export async function runBotTurn(input: RunBotTurnInput): Promise<BotRunOutcome>
     project.close();
   }
   const reviewReply = reviewReference ? agent.state.messages.findLast(message => message.role === "assistant") : undefined;
-  const reviewText = reviewReply && completedReviewText(reviewReply);
+  const reviewText = reviewReply && completedReviewText(reviewReply, "single");
   // Text still buffered or a timed flush that failed is settled before the outcome is decided.
   try {
     await project.drain();
