@@ -886,6 +886,7 @@ export async function createGateway(config: GatewayConfig) {
     ownerAudioTranscriber: speechRuntime.ownerAudioTranscriber,
     terminalTools: terminalAgents.kernelTools,
     documentTools: officeDocuments.routes,
+    boardTools: ownerDatabaseServices?.messageBoardKernelTools ?? undefined,
   });
 
   const { syncR2, syncPeerRegistry, syncDeps } = await initializeSyncInfrastructure(kyselyInstance);
@@ -1788,7 +1789,7 @@ export async function createGateway(config: GatewayConfig) {
 
   registerDataFeatureRoutes({
     app, upgradeWebSocket, messagingRepository, canvasService, canvasSubscriptionHub, gatewayCollaboration, logUnexpectedWsSendFailure,
-    messageBoard: ownerDatabaseServices?.messageBoard ?? null, ownerName: process.env.MATRIX_HANDLE,
+    messageBoard: ownerDatabaseServices?.messageBoard ?? null, ownerName: process.env.MATRIX_HANDLE, resolveTerminalCaller: terminalAgents.agents.resolveCaller,
   });
 
   const socialRoutes = await registerGatewaySyncAndSocialRoutes({
