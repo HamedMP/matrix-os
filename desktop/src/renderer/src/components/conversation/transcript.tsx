@@ -270,12 +270,14 @@ function PresentationItem({
   showMetadata = false,
   streaming = false,
   animateOnMount = false,
+  bubble,
 }: {
   item: ConversationWorkPresentation;
   callbacks: ConversationPresentationCallbacks;
   showMetadata?: boolean;
   streaming?: boolean;
   animateOnMount?: boolean;
+  bubble?: boolean;
 }) {
   if (item.kind === "activity-group") {
     return (
@@ -293,6 +295,7 @@ function PresentationItem({
       showMetadata={showMetadata}
       streaming={streaming}
       animateOnMount={animateOnMount}
+      bubble={bubble}
     />
   );
 }
@@ -335,7 +338,6 @@ function ConversationTurn({
     ...(callbacks.resolveApp ? { resolveApp: resolveRunApp } : {}),
     ...(callbacks.openApp ? { openApp: openRunApp } : {}),
   };
-  const { showWork, visibleWork, visibleTimeline, pendingRequestIds, partialCopyMessageId } = visibility;
   if(turn.routineReceipt)return <RoutineReceipt {...turn.routineReceipt} sourceChatId={callbacks.browserChatId} onOpenChat={callbacks.openChat}/>;
   const hasWork = turn.work.length > 0;
   const timeline = turn.timeline;
@@ -345,12 +347,19 @@ function ConversationTurn({
   const compactReply = setupReply?.controls && setupReply.compactReply && !scheduledEvents.length
     && turn.final?.kind === "message" && turn.final.role === "assistant" && turn.final.id === setupReply.messageId
     ? turn.final.markdown : undefined;
+  const summaryReply = turn.automaticSlackSummary && !turn.active && turn.final?.kind === "message";
+  const replyOnly = summaryReply && !turn.userFollowups?.length
+    && !turn.work.some(item => item.kind === "request" || item.kind === "notice");
+  const turnVisibility = replyOnly ? conversationTurnVisibility(turn, false) : visibility;
+  const { showWork, visibleWork, visibleTimeline, pendingRequestIds, partialCopyMessageId } = turnVisibility;
   return (
     <>
-      {turn.user ? <UserMessage message={turn.user} callbacks={scopedCallbacks} scheduled={scheduled}/> : null}
+      {turn.user?.scheduledMessage ? null : scheduled && scheduled.fire.attempts > 0 ? (
+        scheduled.fire.status === "completed" ? null : <RoutineOccurrenceMessage occurrence={scheduled}/>
+      ) : turn.user ? <UserMessage message={turn.user} callbacks={scopedCallbacks} /> : null}
       <ChatContextReceipt context={turn.runContext} />
       <div data-agent-message-body={turn.id} className="min-w-0">
-      {hasWork || turn.active || (turn.final && (!projectSetup || !!turn.runIds?.length)) ? (
+      {!replyOnly && (hasWork || turn.active || (turn.final && (!projectSetup || !!turn.runIds?.length))) ? (
         <TurnReceipt
           startedAt={turn.startedAt}
           endedAt={turn.endedAt}
@@ -360,7 +369,7 @@ function ConversationTurn({
           onToggle={onToggle}
         />
       ) : null}
-      {scheduledEvents.length?<ScheduledTurnContent turn={turn} callbacks={scopedCallbacks} visibility={visibility} occurrences={scheduledEvents} initialFinalIds={initialFinalIds}/>:<>{timeline ? (
+      {scheduledEvents.length?<ScheduledTurnContent turn={turn} callbacks={scopedCallbacks} visibility={turnVisibility} occurrences={scheduledEvents} initialFinalIds={initialFinalIds} bubble={summaryReply}/>:<>{timeline ? (
         visibleTimeline && visibleTimeline.length > 0 ? (
           <div data-turn-timeline className="flex min-w-0 flex-col gap-0.5">
             {visibleTimeline.map((entry) => entry.kind === "user-followup"
@@ -385,6 +394,7 @@ function ConversationTurn({
         <PresentationItem
           item={turn.final}
           callbacks={scopedCallbacks}
+          bubble={summaryReply}
           showMetadata={!turn.active && !setupReply}
           streaming={turn.active}
           animateOnMount={
@@ -403,7 +413,7 @@ function ConversationTurn({
 }
 
 /** Interleave neutral saved events within a long turn without changing its ordinary rendering path. */
-function ScheduledTurnContent({turn,callbacks,visibility,occurrences,initialFinalIds}:{turn:ConversationTurnPresentation;callbacks:ConversationPresentationCallbacks;visibility:ReturnType<typeof conversationTurnVisibility>;occurrences:RoutineOccurrence[];initialFinalIds:ReadonlySet<string>}){
+function ScheduledTurnContent({turn,callbacks,visibility,occurrences,initialFinalIds,bubble}:{turn:ConversationTurnPresentation;callbacks:ConversationPresentationCallbacks;visibility:ReturnType<typeof conversationTurnVisibility>;occurrences:RoutineOccurrence[];initialFinalIds:ReadonlySet<string>;bubble?:boolean}){
   const {visibleWork,visibleTimeline,partialCopyMessageId}=visibility;
   const body:Array<ConversationTurnTimelinePresentation&{final?:boolean}>=turn.timeline?visibleTimeline??[]:[
     ...visibleWork.map(item=>({kind:"work" as const,item})),...(turn.userFollowups??[]).map(message=>({kind:"user-followup" as const,message})),
@@ -414,7 +424,7 @@ function ScheduledTurnContent({turn,callbacks,visibility,occurrences,initialFina
     const entry=row.value;
     return entry.kind==="user-followup"?<UserMessage key={entry.message.id} message={entry.message} callbacks={callbacks}/>
       :<PresentationItem key={entry.item.id} item={entry.item} callbacks={callbacks} showMetadata={entry.final?!turn.active:entry.item.id===partialCopyMessageId}
-        streaming={entry.final&&turn.active} animateOnMount={Boolean(entry.final&&turn.active&&!initialFinalIds.has(entry.item.id)&&!(entry.item.kind==="message"&&entry.item.wasStreamed))}/>;
+        bubble={entry.final&&bubble} streaming={entry.final&&turn.active} animateOnMount={Boolean(entry.final&&turn.active&&!initialFinalIds.has(entry.item.id)&&!(entry.item.kind==="message"&&entry.item.wasStreamed))}/>;
   })}</>;
 }
 
@@ -452,6 +462,7 @@ export function ConversationTranscript({
   const nested:RoutineOccurrence[][]=visibleTurns.map(()=>[]);
   const rows=routineMessageTimeline(visibleTurns,routines?.occurrences??[],row=>row.turn.user?row.turn.routineRequestId:undefined,row=>row.turn.user?.timestamp??row.turn.startedAt).filter(row=>{
     if(row.kind!=="occurrence")return true;
+    if (row.occurrence.fire.status === "completed") return false;
     const at=Date.parse(row.occurrence.fire.scheduledFor);
     const index=visibleTurns.findIndex(({turn})=>(turn.user?.timestamp??turn.startedAt)<=at&&at<=(turn.active?Date.now():turn.endedAt));
     if(index<0)return true;
