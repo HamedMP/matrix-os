@@ -251,7 +251,7 @@ Branch `hamed-eng-700-guardian-2-central`. This adds a new package `packages/gua
 
 **Files:**
 - Create: `packages/guardian/src/agent/diagnose.ts`, `src/agent/tools.ts`, `src/agent/prompt.ts`
-- Test: `tests/guardian/diagnose.test.ts` (unit, with the SDK mocked), `tests/integration/guardian-diagnose.test.ts` (haiku, `ANTHROPIC_API_KEY`)
+- Test: `tests/guardian/diagnose.test.ts` (unit, with the SDK mocked), `tests/integration/guardian-diagnose.integration.ts` (haiku, `ANTHROPIC_API_KEY`)
 
 **Interfaces:**
 - `diagnose(input: { user: GuardianUser; signals: GuardianSignal[]; memory: string; knownClass: boolean }, deps): Promise<{ diagnosis: string; confidence: number; userMessage: string | null; memoryUpdate: string }>`
