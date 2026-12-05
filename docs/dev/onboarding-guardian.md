@@ -177,7 +177,7 @@ stays `0`.
 
 ### Acceptance run (preview platform + test VPS)
 
-Run all five against a preview platform and a disposable test VPS with both
+Run all six against a preview platform and a disposable test VPS with both
 flags `1` there. Use a throwaway test account.
 
 1. **Provisioning stall.** Force a stall (hold provisioning past the stall
@@ -190,15 +190,42 @@ flags `1` there. Use a throwaway test account.
    incident row in the platform database. Pass: message delivered and the row
    holds no raw log text.
 3. **Central stopped.** Stop the central Guardian while the VPS Guardian keeps
-   producing events. Observe: the VPS queue is capped at 200 entries and no user
-   messages are sent. Pass: cap holds, zero messages. Restart central afterwards.
-4. **Fourth case.** Repeating one condition within an hour opens only one case
+   producing events. The platform still accepts incidents, so the VPS queue
+   keeps draining; this step does not test the queue cap (step 4 does).
+   Observe: incident rows arrive in the platform database and no user messages
+   are sent. Pass: zero messages. Restart central afterwards.
+4. **VPS queue cap (preview test VPS only, never a customer VPS).** The live
+   watcher sends at most 10 summaries an hour, so filling its 200-entry queue
+   through real log lines would take a 20-hour outage. Instead drive the
+   shipped reporter, with its real queue, against an incident endpoint that
+   refuses connections (a closed local port stands in for the platform, so
+   nothing reaches it), and enqueue 250 summaries:
+
+   ```bash
+   sudo bash -c 'set -a; . /opt/matrix/env/host.env; set +a; cd /opt/matrix/app &&
+     /opt/matrix/runtime/node/bin/node --disable-warning=ExperimentalWarning --input-type=module -e "
+       const { createGuardianReporter } = await import(\"/opt/matrix/app/packages/gateway/dist/guardian/watcher/reporter.js\");
+       const reporter = createGuardianReporter({ baseUrl: \"http://127.0.0.1:9\", handle: process.env.MATRIX_HANDLE,
+         token: process.env.UPGRADE_TOKEN, log: () => {}, onWindow: () => {} });
+       for (let i = 0; i < 250; i += 1) reporter.enqueue({ handle: process.env.MATRIX_HANDLE,
+         clerkUserId: process.env.MATRIX_CLERK_USER_ID, ruleId: \"queue_cap_check\", errorClass: \"queue_cap_check\",
+         phase: \"ready\", service: \"matrix-gateway\", action: \"acceptance\", count: 1,
+         fingerprint: i.toString(16).padStart(16, \"0\"), at: new Date().toISOString() });
+       await reporter.flush();
+       console.log(\"queued\", reporter.queued());
+     "'
+   ```
+
+   Pass: it prints `queued 200` (the 50 oldest were dropped) and the platform
+   database has no `queue_cap_check` incident. The harness keeps its queue in
+   memory only and exits; the running `matrix-guardian` is untouched.
+5. **Fourth case.** Repeating one condition within an hour opens only one case
    (cases are keyed by user, error class and UTC hour, and each VPS rule fires
    at most once an hour). So open four distinct qualifying cases for the same
    user within one UTC day: different error classes, or the same class in
    different UTC hours, each meeting the other send checks. Pass: the first
    three messages send, the fourth does not.
-5. **Mute.** Mute separately from each user-facing path: the "Stop these
+6. **Mute.** Mute separately from each user-facing path: the "Stop these
    tips" action on a Guardian tip in Chat, the pre-VPS help card, and the
    Settings "Setup tips" toggle (re-enable between runs). There is no mute
    from Slack. Pass: after each mute, no further
