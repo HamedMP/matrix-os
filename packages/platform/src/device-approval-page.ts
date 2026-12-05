@@ -204,7 +204,7 @@ export function approvalPage(
 
     async function loadComputers(token) {
       try {
-        var response = await fetchWithTimeout('/api/auth/computers', {
+        var response = await fetchWithTimeout('/api/auth/computers?include=owned', {
           headers: { Authorization: \`Bearer \${token}\` },
           credentials: 'same-origin',
         });

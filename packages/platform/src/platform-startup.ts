@@ -150,6 +150,7 @@ import { createConfiguredWhatsAppRuntime } from './whatsapp/startup.js';
 import { createAccountDeletionIntegrationWebhookAdmission } from './account-deletion/integration-webhook.js';
 import { appOrigin } from './origins.js';
 import { createOwnedMachinesRuntime, type OwnedMachinesRuntime } from './owned-machines/runtime.js';
+import { loadOwnedMachinesConfig } from './owned-machines/config.js';
 import { selectProvisionIdentityForClerkUser } from './provisioning-identity.js';
 import { createPreviewPairRuntimeOnlyService } from './preview-pair/candidate-runtime.js';
 import { createPlatformGoogleCollectionAdmission, type InternalGoogleCollectionAdmission } from './google-collection-admission.js';
@@ -245,7 +246,7 @@ interface GatewayPipedreamModule {
 }
 
 interface GatewayIntegrationRoutesModule {
-  createGoogleCollectionAdmissionForPlatform(input: { db: GatewayPlatformDb; machineTokenForHandle(handle: string): string }): InternalGoogleCollectionAdmission;
+  createGoogleCollectionAdmissionForPlatform(input: { db: GatewayPlatformDb; machineTokenForHandle(handle: string, context: Context): string }): InternalGoogleCollectionAdmission;
   authorizeInternalJevLabels(c: Context): Promise<boolean>;
   createIntegrationRoutes(opts: {
     nativeMobileTarget?: NativeMobileTarget;
@@ -1024,11 +1025,22 @@ async function startPlatformServerWithCleanup(
   // the hook stays a no-op.
   let activateResumedRuntime: ManagedFeatureResumeTrigger | undefined;
   // Built before the activator, which reaches metal runtimes through their host ingress.
+  // Spec 2707: owned machines are reached through tunnels named by env-only settings, so their
+  // substrate is known here; the enrollment routes below get the hosted VPS base when it exists.
+  const ownedFallbackBase = {
+    publicUrl: appOrigin(), platformInternalUrl: appOrigin(), platformSecret,
+    fundedAiEnabled: false, fundedAiRelayUrl: '', platformSpeechEnabled: false,
+  };
+  const ownedSubstrateConfig = loadOwnedMachinesConfig(process.env, ownedFallbackBase);
+  const ownedConfig = ownedSubstrateConfig.status === 'ready' ? ownedSubstrateConfig.config : null;
   const substrateRegistry = createPlatformSubstrateRegistry(db, process.env, {
     onMetalResumed: (ref, info) => {
       activateResumedRuntime?.(ref);
       if (info) ownerTelemetry.lifecycle.woke({ machineId: ref.machineId, ...info });
     },
+    ...(ownedConfig ? {
+      owned: { hostSuffix: ownedConfig.hostSuffix, hostPrefix: ownedConfig.hostPrefix, access: ownedConfig.access },
+    } : {}),
   });
   let activatePreviewRuntimeAccess: PreviewRuntimeAccessActivator | undefined;
   let goldenSnapshotService: GoldenSnapshotService | undefined;
@@ -1343,10 +1355,7 @@ async function startPlatformServerWithCleanup(
     ...(freeOwnerBilling.afterAdmitted ? { afterAdmitted: freeOwnerBilling.afterAdmitted } : {}) });
   ownedMachines = createOwnedMachinesRuntime({
     db, env: process.env, clerkAuth, platformJwtSecret: process.env.PLATFORM_JWT_SECRET ?? '',
-    base: ownedBase ?? {
-      publicUrl: appOrigin(), platformInternalUrl: appOrigin(), platformSecret,
-      fundedAiEnabled: false, fundedAiRelayUrl: '', platformSpeechEnabled: false,
-    },
+    base: ownedBase ?? ownedFallbackBase,
     backgroundWorkersEnabled,
     featureFlags: serverFlags,
     resolveHandle: async (clerkUserId) =>

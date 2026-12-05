@@ -2,6 +2,7 @@ export * from "#notifications";
 export * from "#messaging-origin";
 export * from "#preview-pair";
 import { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
+import { OwnedMachineDisplayNameSchema } from "#owned-machine";
 export * from "#browser-chat-approval";
 export { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
 export { APP_CAPABILITY_CHANNEL, APP_CAPABILITY_TIMEOUT_MS, MAX_APP_CAPABILITY_BYTES, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_RESPONSE_CHUNKS, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, MAX_APP_KV_REQUEST_BYTES, APP_BRIDGE_STORED_VALUE_PREFIX, appRuntimeSlugFromIdentity, appIntegrationReplyBytes, appCapabilityReplyBytes, AppIdentitySchema, AppCapabilityInputSchema, AppCapabilityRequestSchema, AppConnectedServiceSchema, AppCapabilitiesSchema, AppServiceDescriptionSchema, createAppCapabilityClient, settleAppCapabilityClient, appCapabilityFailureReply, AppCapabilityRequestError, APP_CAPABILITY_ERROR_KEY, APP_CAPABILITY_FAILURE_STATUSES } from "#app-capabilities";
@@ -335,8 +336,8 @@ export const AgentProfileSummarySchema = z.object({
 export type AgentProfileSummary = z.infer<typeof AgentProfileSummarySchema>;
 
 export const MatrixComputerAvailabilitySchema = z.enum(["available", "starting", "unavailable"]);
-export const MatrixComputerKindSchema = z.enum(["customer", "preview"]);
-export const MatrixComputerLabelSchema = z.enum(["Main Computer", "Preview Computer", "Additional Computer"]);
+export const MatrixComputerKindSchema = z.enum(["customer", "preview", "owned"]);
+export const MatrixComputerLabelSchema = z.enum(["Main Computer", "Preview Computer", "Additional Computer", "Own Computer"]);
 export const MatrixComputerVersionLabelSchema = z.preprocess((value) => {
   if (typeof value !== "string" || value.length > 128) return value;
   const legacyChannel = value.match(/^matrix-os-host-(stable|dev|canary|beta)$/)?.[1];
@@ -367,13 +368,17 @@ export const MatrixComputerCapabilityIdSchema = z.string()
 export const MatrixComputerSchema = z.object({
   handle: MatrixComputerHandleSchema,
   runtimeSlot: MatrixComputerRuntimeSlotSchema,
-  label: MatrixComputerLabelSchema,
+  /** Fixed for hosted computers; an owned computer carries its owner-given name (spec 2707 G2). */
+  label: z.union([MatrixComputerLabelSchema, OwnedMachineDisplayNameSchema]),
   availability: MatrixComputerAvailabilitySchema,
   kind: MatrixComputerKindSchema,
   versionLabel: MatrixComputerVersionLabelSchema.optional(),
   gatewayPath: z.string().min(6).max(108),
   capabilities: z.array(MatrixComputerCapabilityIdSchema).max(64),
 }).strict().superRefine((computer, ctx) => {
+  if (computer.kind !== "owned" && !MatrixComputerLabelSchema.safeParse(computer.label).success) {
+    ctx.addIssue({ code: "custom", message: "Only owned computers carry a custom label", path: ["label"] });
+  }
   const expectedGatewayPath = computer.runtimeSlot === "primary"
     ? `/vm/${computer.handle}`
     : `/vm/${computer.handle}?runtime=${computer.runtimeSlot}`;

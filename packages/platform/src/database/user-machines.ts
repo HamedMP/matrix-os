@@ -117,6 +117,29 @@ export async function getActiveUserMachineByHandle(
   return row ? mapUserMachine(row) : undefined;
 }
 
+/** The running machine an integration bearer belongs to: exactly the owned machine it matched, or a hosted one. */
+export async function getRunningUserMachineForBearer(
+  db: PlatformDB,
+  handle: string,
+  ownedMachineId: string | null,
+): Promise<UserMachineRecord | undefined> {
+  await db.ready;
+  let query = db.executor
+    .selectFrom('user_machines')
+    .selectAll()
+    .where('handle', '=', handle)
+    .where('status', '=', 'running')
+    .where('activation_state', '=', 'authorized')
+    .where('deleted_at', 'is', null);
+  query = ownedMachineId
+    ? query.where('substrate', '=', 'owned').where('machine_id', '=', ownedMachineId)
+    : query.where('substrate', '!=', 'owned')
+      .orderBy(sql`CASE WHEN runtime_slot = 'primary' THEN 0 ELSE 1 END`)
+      .orderBy('provisioned_at', 'desc');
+  const row = await query.executeTakeFirst();
+  return row ? mapUserMachine(row) : undefined;
+}
+
 export async function getRunningUserMachineByHandle(
   db: PlatformDB,
   handle: string,
