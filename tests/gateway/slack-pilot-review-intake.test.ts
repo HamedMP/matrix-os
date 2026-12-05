@@ -71,11 +71,13 @@ it("wires the worker's numbered review batch and result through production Bot s
 });
 it.each([
   { fileCount: 5, rejectSecondBatch: false, revokeAtPublication: false },
+  { fileCount: 5, rejectSecondBatch: false, revokeAtPublication: false, truncated: true },
   { fileCount: 81, rejectSecondBatch: false, revokeAtPublication: false },
   { fileCount: 81, rejectSecondBatch: true, revokeAtPublication: false },
   { fileCount: 81, rejectSecondBatch: false, revokeAtPublication: true },
   { fileCount: 38, rejectSecondBatch: false, revokeAtPublication: false, contextual: true },
-])("routes a signed Slack review for $fileCount files without partial output (reject batch: $rejectSecondBatch, revoke: $revokeAtPublication, contextual: $contextual)", async ({ fileCount, rejectSecondBatch, revokeAtPublication, contextual }) => {
+  { fileCount: 38, rejectSecondBatch: false, revokeAtPublication: false, contextual: true, truncated: true },
+])("routes a signed Slack review for $fileCount files without partial output (reject batch: $rejectSecondBatch, revoke: $revokeAtPublication, contextual: $contextual, truncated: $truncated)", async ({ fileCount, rejectSecondBatch, revokeAtPublication, contextual, truncated }) => {
   const { db, destroy } = await createRealBotStateDatabase();
   cleanup.push(destroy);
   const chatDb = db as unknown as Kysely<ChatDatabase>;
@@ -241,11 +243,12 @@ it.each([
     const file = payload.files[0]!;
     const code = file.patch.split("\n").find(line => line.startsWith("+"))!.slice(1);
     const citation = `In ${file.filename} the exact change adds "${code}".`;
+    if (truncated) return citation + "\n| Risk | Incomplete";
     return payload.batch && !rejectSecondBatch
       ? `${citation}\n${"Finding detail. ".repeat(440)}Final finding from batch ${payload.batch}.` : citation;
   },
     undefined, { api: "openai-completions", modelId: MATRIX_PI_BEDROCK_GPT_OSS_120B_ID, input: ["text"],
-      contextWindow: MATRIX_PI_BEDROCK_CONTEXT_WINDOW, maxOutputTokens: 8192 });
+      contextWindow: MATRIX_PI_BEDROCK_CONTEXT_WINDOW, maxOutputTokens: 8192 }, truncated ? "length" : "stop");
   cleanup.push(run.close);
   if (revokeAtPublication) {
     const resultWithCurrentAuthority = worker.routedResult;
@@ -255,15 +258,20 @@ it.each([
       return result;
     };
   }
-  const denied = rejectSecondBatch || revokeAtPublication;
+  const denied = rejectSecondBatch || revokeAtPublication || truncated;
+  const warn = truncated && vi.spyOn(console, "warn");
+  if (warn) cleanup.push(async () => { warn.mockRestore(); });
   await worker.drain();
   await vi.waitFor(async () => expect((await db.selectFrom("chat_runs").select("status").where("chat_id", "=", reviewerChat).execute())[0]?.status)
     .toBe(denied ? "failed" : "completed"), { timeout: 15000 });
-  if (batched) expect(run.modelRequests.length).toBeGreaterThan(1);
+  if (batched && !truncated) expect(run.modelRequests.length).toBeGreaterThan(1);
   else expect(run.modelRequests).toHaveLength(1);
+  if (warn) expect(warn).toHaveBeenCalledWith("[slack-agent-review] Worker failed",
+    expect.objectContaining({ runId: expect.any(String), code: "budget_exhausted" }));
   for (const request of run.modelRequests) {
     expect(request.model).toBe(MATRIX_PI_BEDROCK_GPT_OSS_120B_ID);
     expect(request.tools ?? []).toEqual([]);
+    expect(JSON.stringify(request.messages)).toContain("with no tables or code blocks");
     expect(Buffer.byteLength(JSON.stringify(request))).toBeLessThanOrEqual(48 * 1024);
   }
   expect(revalidateSlackSource).toHaveBeenCalled();
@@ -273,7 +281,7 @@ it.each([
   for (const [index, reference] of references.entries()) {
     expect(reference).toMatchObject({ head, base, digest, ...(batched ? { batch: index + 1 } : {}) });
   }
-  if (!rejectSecondBatch) expect(references.flatMap(reference => reference.files)).toEqual(expectedFiles);
+  if (!rejectSecondBatch && !(batched && truncated)) expect(references.flatMap(reference => reference.files)).toEqual(expectedFiles);
   let findings: string[] = [];
   if (batched) {
     const { rows: [sourceJob] } = await sql`SELECT review_patch IS NULL AS legacy_patch_absent
@@ -282,10 +290,12 @@ it.each([
     const receipts = (await sql<{ position: number; inference_at: Date | null; result: string | null }>`
       SELECT position,inference_at,result FROM slack_review_patch_batches ORDER BY position`.execute(db)).rows;
     expect(receipts).toHaveLength(references[0]!.count!);
-    expect(receipts[0]).toMatchObject({ position: 0, inference_at: expect.any(Date), result: expect.stringContaining("guide.md") });
-    if (rejectSecondBatch) {
-      expect(receipts[1]).toMatchObject({ position: 1, inference_at: expect.any(Date), result: null });
-      expect(receipts.slice(2).every(receipt => receipt.inference_at === null)).toBe(true);
+    expect(receipts[0]).toMatchObject({ position: 0, inference_at: expect.any(Date),
+      result: truncated ? null : expect.stringContaining("guide.md") });
+    if (truncated || rejectSecondBatch) {
+      const failedIndex = truncated ? 0 : 1;
+      expect(receipts[failedIndex]).toMatchObject({ position: failedIndex, inference_at: expect.any(Date), result: null });
+      expect(receipts.slice(failedIndex + 1).every(receipt => receipt.inference_at === null)).toBe(true);
     } else {
       expect(receipts.every(receipt => receipt.inference_at && receipt.result)).toBe(true);
       findings = receipts.map(receipt => receipt.result!);
@@ -293,7 +303,7 @@ it.each([
     }
     const { rows: [job] } = await sql<{ request_id: string }>`SELECT request_id FROM slack_mention_summary_jobs
       WHERE bot_id=${reviewer} AND routed->>'kind'='review'`.execute(db);
-    expect(Boolean((await lockSlackReviewPublication(db, ownerId, reviewerChat, job!.request_id))?.batch)).toBe(!rejectSecondBatch);
+    expect(Boolean((await lockSlackReviewPublication(db, ownerId, reviewerChat, job!.request_id))?.batch)).toBe(!rejectSecondBatch && !truncated);
     expect(await lockSlackReviewPublication(db, ownerId, reviewerChat, "req_slack_summary_missing")).toBeNull();
   }
   expect((await sql`SELECT inference_at, COALESCE(review_patch, review_batch_plan)->>'digest' AS digest FROM slack_mention_summary_jobs

@@ -16,7 +16,7 @@ import {
 } from "@matrix-os/contracts";
 import { ScopeRuntimeBotCommandSchema } from "@matrix-os/scope-runtime";
 import { BotBrokerError, type BotWorkerBrokerClient } from "./broker-client.js";
-import { runBotTurn, type BotTurnControl, type RunBotTurnInput } from "./loop.js";
+import { completedReviewText, runBotTurn, type BotTurnControl, type RunBotTurnInput } from "./loop.js";
 import { BROKER_PLACEHOLDER_KEY, createBridgeModel } from "./providers.js";
 
 /** Enough chunk reads for the largest image, plus one for a short final chunk. */
@@ -135,10 +135,9 @@ async function runBatchedReview(input: RunBotTurnInput & {
         signal, apiKey: BROKER_PLACEHOLDER_KEY, maxTokens: command.route.maxOutputTokens, maxRetries: 0,
       }).result();
       signal.throwIfAborted();
-      if (reply.stopReason !== "stop" || reply.content.some(part => part.type === "toolCall")) {
-        return { ...outcome, status: "failed", failureCode: "unavailable" };
-      }
-      const text = reply.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n").trim();
+      const text = completedReviewText(reply);
+      if (!text) return { ...outcome, status: "failed",
+        failureCode: reply.stopReason === "length" ? "budget_exhausted" : "unavailable" };
       const result = BotReviewBatchResultSchema.safeParse({ index, text });
       if (!result.success) return { ...outcome, status: "failed", failureCode: "unavailable" };
       await broker.saveReviewResult(result.data, signal);
