@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { sql } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { createBillingRoutes, type StripeBillingClient } from '../../packages/platform/src/billing-routes.js';
 import { createJourneyRoutes } from '../../packages/platform/src/journey-routes.js';
@@ -101,6 +102,54 @@ describe('onboarding log attribution', () => {
     expect(line).toMatchObject({ severity: 'ERROR', clerkUserId: 'user_123', stripeEventType: 'checkout.session.completed' });
     expect(line).not.toHaveProperty('errorMessage');
     expectNoRawText();
+  });
+
+  it('a failing invoice webhook without Clerk metadata logs the owner already stored for its subscription', async () => {
+    const stripe = stripeClient();
+    const at = (iso: string) => Date.parse(iso) / 1000;
+    vi.mocked(stripe.constructWebhookEvent)
+      .mockReturnValueOnce({
+        id: 'evt_trial', type: 'customer.subscription.updated', created: at('2026-05-23T00:00:00.000Z'),
+        data: {
+          object: {
+            id: 'sub_trial', customer: 'cus_123', status: 'trialing', current_period_end: at('2026-05-30T00:00:00.000Z'),
+            trial_start: at('2026-05-23T00:00:00.000Z'), trial_end: at('2026-05-30T00:00:00.000Z'),
+            metadata: { clerk_user_id: 'user_123', matrix_region_slug: 'region_fsn1', matrix_runtime_slot: 'primary' },
+            items: {
+              data: [{
+                price: { id: 'price_builder_monthly', unit_amount: 20000, currency: 'usd', recurring: { interval: 'month', interval_count: 1 } },
+                quantity: 1,
+              }],
+            },
+          },
+        },
+      })
+      .mockReturnValueOnce({
+        id: 'evt_invoice_fail', type: 'invoice.payment_failed', created: at('2026-05-30T00:00:00.000Z'),
+        data: {
+          object: {
+            id: 'in_fail', created: at('2026-05-30T00:00:00.000Z'), billing_reason: 'subscription_cycle',
+            amount_due: 0, amount_paid: 0, currency: 'usd',
+            parent: { subscription_details: { subscription: 'sub_trial' } },
+          },
+        },
+      });
+    const app = new Hono();
+    app.route('/billing', createBillingRoutes({
+      db, stripe, env, resolveClerkUserId: () => Promise.resolve(null),
+      now: () => new Date('2026-05-30T00:00:00.000Z'),
+    }));
+    const post = () => app.request('/billing/webhooks/stripe', {
+      method: 'POST', headers: { 'stripe-signature': 'valid' }, body: '{}',
+    });
+
+    expect((await post()).status).toBe(200);
+    // Break the write after the stored-owner lookup, so only the database knows the owner.
+    await sql`DROP TABLE billing_runtime_actions CASCADE`.execute(db.executor);
+    expect((await post()).status).toBe(500);
+
+    const line = only('billing.stripe_webhook_processing_failed');
+    expect(line).toMatchObject({ severity: 'ERROR', clerkUserId: 'user_123', stripeEventType: 'invoice.payment_failed' });
   });
 
   it('a checkout creation failure logs the owner without the provider message', async () => {

@@ -146,6 +146,8 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
     // Owners whose stored entitlement this event wrote: after the commit their plan reaches Clerk
     // and PostHog person properties (ENG-520), so a rolled-back plan is never published.
     const entitlementOwners = new Set<string>();
+    // The owner this event resolved from stored billing rows, so a later failure still names them.
+    let storedOwner: string | undefined;
     const persistEntitlement: typeof persistStoredEntitlement = async (trx, record) => {
       await persistStoredEntitlement(trx, record);
       entitlementOwners.add(record.clerkUserId);
@@ -275,6 +277,7 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
           if (!invoice) return { received: true, ignored: true };
           const subscription = await getBillingSubscriptionByStripeId(trx, invoice.stripeSubscriptionId);
           if (!subscription) return { received: true, ignored: true };
+          storedOwner = subscription.clerkUserId;
           emitTelemetry(
             event.type === 'invoice.paid'
               ? BILLING_INVOICE_PAID_EVENT
@@ -367,6 +370,7 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
 
         const projection = await projectSubscription(trx, event.data.object, webhookProcessedAt);
         if (!projection) return { received: true, ignored: true };
+        storedOwner = projection.clerkUserId;
         // A subscription from a blocked free checkout is never projected (no paid
         // entitlement on the free VM); its checkout's compensation cancels it.
         if (await blockedCheckoutHoldsSubscription(trx, {
@@ -553,7 +557,7 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
       return c.json(result, 200);
     } catch (err: unknown) {
       logEvent('ERROR', 'billing.stripe_webhook_processing_failed', {
-        clerkUserId: readClerkUserIdFromStripeEventObject(event.data.object) ?? undefined,
+        clerkUserId: storedOwner ?? readClerkUserIdFromStripeEventObject(event.data.object) ?? undefined,
         stripeEventType: event.type, errorName: errorNameOf(err), errorCode: errorCodeOf(err),
       });
       emitTelemetry(MATRIX_TELEMETRY_EVENTS.BILLING_WEBHOOK_FAILED, {
