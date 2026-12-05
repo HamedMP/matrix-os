@@ -49,10 +49,19 @@ is not interpolated). The `env_file` `format: raw` key needs **Docker Compose
 | `PUBSUB_AUDIENCE` | no | Must equal the sink script's `--audience`. |
 | `PUBSUB_SERVICE_ACCOUNT_EMAIL` | no | Must equal `--push-service-account`; push tokens from any other account are rejected. |
 | `POSTHOG_APP_HOST` | no | Default `eu.posthog.com`; person/replay links must use it. |
-| `POSTHOG_PROJECT_ID`, `GCP_PROJECT_ID` | no | Enable the PostHog and Cloud Logging agent tools. |
+| `POSTHOG_PROJECT_ID`, `GCP_PROJECT_ID` | no | Enable the PostHog and Cloud Logging agent tools. Cloud Logging also needs the credentials below. |
 | `GUARDIAN_DAILY_BUDGET_USD` | no | Default 20. Past it, cases are Slack-only. |
 | `GUARDIAN_MAX_RUN_USD` | no | Default 0.50 per diagnosis. |
 | `GUARDIAN_AUTOSEND_PRE_VPS`, `GUARDIAN_AUTOSEND_VPS` | no | `0`/`1`, **default `0`**. See rollout below. |
+
+Cloud Logging credentials: compose mounts `/opt/matrix-observability/guardian-gcp/`
+read-only at `/run/secrets/guardian-gcp/` and sets
+`GOOGLE_APPLICATION_CREDENTIALS=/run/secrets/guardian-gcp/credentials.json`
+(Application Default Credentials). Put a service-account key with only
+`roles/logging.viewer` there as `credentials.json`, owned by the container
+user (uid 1001) with mode `0400`; the directory itself can stay root-owned
+(`0755`). Without that file the Guardian still starts and the `cloud_logs`
+tool answers "unavailable", so diagnoses lack platform log details.
 
 `/opt/matrix-observability/guardian-db.env` (template
 `distro/observability/guardian-db.env.example`): `POSTGRES_USER`,
@@ -128,6 +137,13 @@ platform deploy. Agents prepare them; a human with access runs them.
    `MATRIX_USER_ID`/`MATRIX_CLERK_USER_ID`, but falls back to the handle (or
    `matrix-gateway`) when that is unset. Those fallback events are dropped by
    the Guardian, which accepts only Clerk user ids.
+6. **Hamed-gated (optional, for `cloud_logs`):** create a service account
+   (for example `guardian-logs-reader`) with only `roles/logging.viewer` on
+   the platform project, create a JSON key for it, and copy the key to the ops
+   VPS as `/opt/matrix-observability/guardian-gcp/credentials.json`
+   (`chown 1001 credentials.json && chmod 0400 credentials.json`), then
+   restart `guardian`. Never commit the key; rotate it by replacing the file
+   and restarting. Skip this step and Cloud Logging lookups stay "unavailable".
 
 ## Rollout order
 

@@ -143,10 +143,16 @@ services:
     environment:
       LOKI_URL: http://loki:3100
       PORT: "8790"
+      # Application Default Credentials for the cloud_logs tool. Without a key
+      # in the mounted directory the tool answers "unavailable".
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/guardian-gcp/credentials.json
     volumes:
       # HOME: Agent SDK resume transcripts live under ~/.claude and must
       # survive restarts.
       - guardian-home:/home/guardian
+      # Optional read-only service-account key (roles/logging.viewer) at
+      # guardian-gcp/credentials.json; see docs/dev/onboarding-guardian.md.
+      - /opt/matrix-observability/guardian-gcp:/run/secrets/guardian-gcp:ro
     init: true
     # The shutdown path drains triage for up to 15 s before exit (R19).
     stop_grace_period: 20s
