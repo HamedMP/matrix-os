@@ -2327,13 +2327,18 @@ connect_machine() {
 # other line (the connector's keys included) and the file's owner and mode.
 set_env_value() {
   local file="$1" key="$2" value="$3" next
-  next="$(mktemp "${file}.XXXXXX")"
-  awk -v key="$key" -v value="$value" -F= 'BEGIN { done = 0 }
-    $1 == key { print key "=" value; done = 1; next } { print }
-    END { if (!done) print key "=" value }' "$file" >"$next" || { rm -f "$next"; return 1; }
-  chmod --reference="$file" "$next" 2>/dev/null || chmod 0640 "$next"
-  chown --reference="$file" "$next" 2>/dev/null || true
-  mv -f "$next" "$file"
+  next="$(mktemp "${file}.XXXXXX")" || return 1
+  # The copy holds host.env's secrets, so any failed step removes it.
+  if awk -v key="$key" -v value="$value" -F= 'BEGIN { done = 0 }
+      $1 == key { print key "=" value; done = 1; next } { print }
+      END { if (!done) print key "=" value }' "$file" >"$next" \
+    && { chmod --reference="$file" "$next" 2>/dev/null || chmod 0640 "$next"; } \
+    && { chown --reference="$file" "$next" 2>/dev/null || true; } \
+    && mv -f "$next" "$file"; then
+    return 0
+  fi
+  rm -f "$next"
+  return 1
 }
 
 # close_public_port: a computer connected to a Matrix account is reached through
@@ -2343,13 +2348,16 @@ set_env_value() {
 close_public_port() {
   local host_env="${MATRIX_HOST_ENV_FILE:-/opt/matrix/env/host.env}"
   [ "$OPT_ACCESS" = "public" ] || return 0
-  if [ ! -f "${MATRIX_CONNECT_MACHINE_ENV:-/etc/matrix/owned-machine.env}" ]; then
+  # Saved credentials are not enough: the connector and its tunnel must be running.
+  if [ ! -f "${MATRIX_CONNECT_MACHINE_ENV:-/etc/matrix/owned-machine.env}" ] \
+    || ! systemctl is-active --quiet matrix-connect.service matrix-cloudflared.service; then
     warn "this computer is not connected yet, so its public port stays open; run the installer with --connect again to finish"
     return 0
   fi
   OPT_ACCESS=tunnel
   configure_nginx
-  run_required "reloading nginx" systemctl reload-or-restart nginx
+  # A reload cannot replace nginx's wildcard listener with an overlapping loopback one.
+  run_required "restarting nginx" systemctl restart nginx
   set_env_value "$host_env" MATRIX_ACCESS_MODE tunnel || fail "could not record the access mode in ${host_env}"
   restart_required_service matrix-gateway
   verify_loopback_listeners

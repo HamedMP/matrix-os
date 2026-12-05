@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -33,7 +33,7 @@ describe("connecting closes the public port", () => {
   afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
   // Records what the install steps were asked to do instead of touching the system.
-  function connectRun(connected: boolean) {
+  function connectRun(connected: boolean, tunnelActive = true) {
     const hostEnv = join(dir, "host.env");
     writeFileSync(hostEnv, "MATRIX_SELF_HOSTED=1\nMATRIX_ACCESS_MODE=public\nSHELL_ORIGIN=http://203.0.113.7\nUPGRADE_TOKEN=owned-token\n");
     const calls = join(dir, "calls");
@@ -43,6 +43,7 @@ configure_nginx() { echo "nginx $OPT_ACCESS" >>'${calls}'; }
 run_required() { echo "run $1" >>'${calls}'; }
 restart_required_service() { echo "restart $1" >>'${calls}'; }
 verify_loopback_listeners() { echo "verify-loopback" >>'${calls}'; }
+systemctl() { [ "$1" = is-active ] && { echo "is-active $*" >>'${calls}'; return ${tunnelActive ? 0 : 3}; }; echo "systemctl $*" >>'${calls}'; }
 parse_args --connect
 MATRIX_HOST_ENV_FILE='${hostEnv}' restore_saved_access_mode >/dev/null
 MATRIX_HOST_ENV_FILE='${hostEnv}' MATRIX_INSTALL_LOG=/dev/null MATRIX_CONNECT_SETUP="$d/setup" MATRIX_CONNECT_MACHINE_ENV="$d/owned-machine.env" connect_machine
@@ -60,7 +61,8 @@ printf 'access=%s\\n' "$OPT_ACCESS"`);
     // The connector's keys and every other line stay.
     expect(hostEnv).toContain("UPGRADE_TOKEN=owned-token\n");
     expect(hostEnv).toContain("SHELL_ORIGIN=http://203.0.113.7\n");
-    expect(log.split("\n")).toEqual(expect.arrayContaining(["nginx tunnel", "restart matrix-gateway", "verify-loopback"]));
+    // A reload cannot swap nginx's wildcard listener for a loopback one; it must restart.
+    expect(log.split("\n")).toEqual(expect.arrayContaining(["nginx tunnel", "run restarting nginx", "restart matrix-gateway", "verify-loopback"]));
     expect(result.stdout).toContain("access=tunnel");
     expect(result.stdout).toContain("Closed the public port");
     expect(result.stdout).toContain("--access tailscale");
@@ -72,6 +74,25 @@ printf 'access=%s\\n' "$OPT_ACCESS"`);
     expect(hostEnv).toContain("MATRIX_ACCESS_MODE=public\n");
     expect(log).toBe("");
     expect(result.stdout + result.stderr).toContain("public port stays open");
+  });
+
+  // Greptile P1 (#3563 at d2df18ad7c): saved credentials alone do not prove the tunnel runs.
+  it("keeps the public port when the connector or tunnel did not start", () => {
+    const { result, hostEnv, log } = connectRun(true, false);
+    expect(result.status, result.stderr).toBe(0);
+    expect(hostEnv).toContain("MATRIX_ACCESS_MODE=public\n");
+    expect(log).not.toContain("nginx tunnel");
+    expect(result.stdout + result.stderr).toContain("public port stays open");
+  });
+
+  it("leaves no copy of host.env behind when replacing a value fails", () => {
+    const hostEnv = join(dir, "host.env");
+    writeFileSync(hostEnv, "MATRIX_ACCESS_MODE=public\nUPGRADE_TOKEN=secret\n");
+    const result = run(`mv() { return 1; }
+if set_env_value '${hostEnv}' MATRIX_ACCESS_MODE tunnel; then echo replaced; else echo failed; fi`);
+    expect(result.stdout.trim()).toBe("failed");
+    expect(readdirSync(dir)).toEqual(["host.env"]);
+    expect(readFileSync(hostEnv, "utf8")).toContain("MATRIX_ACCESS_MODE=public");
   });
 
   it("renders a tunnel-only site that listens on loopback only and keeps Basic Auth", () => {
