@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { snapOsViewDesktopIcon, type OsViewDesktopBounds } from "@matrix-os/contracts";
 import { trackDesktopEvent } from "../../lib/desktop-analytics";
 import type { ApiClient } from "../../lib/api";
+import { useConnection } from "../../stores/connection";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
 import { useDesktopIcons, type DesktopIconPlacement } from "../../stores/desktop-icons";
 
@@ -31,12 +32,16 @@ export function useDesktopIconActions({ api, viewport, shown }: {
     if (!api) return;
     // The toast outlives a computer switch; its Undo belongs to this computer's icons only.
     const generation = captureRuntimeGeneration();
-    const result = await tidy(api, viewport, new Set(shown.map((icon) => icon.path)));
+    // Every request of this Tidy and its Undo, conflict retries included, stays on this computer:
+    // the trusted core cancels them if another computer is selected meanwhile.
+    const { authGeneration, runtimeSlot } = useConnection.getState();
+    const computer = api.forSession({ authGeneration, runtimeSlot });
+    const result = await tidy(computer, viewport, new Set(shown.map((icon) => icon.path)));
     if (!isCurrentRuntimeGeneration(generation)) return;
     if (!result) { toast.error("Could not tidy icons. Try again."); return; }
     toast("Icons tidied", { action: { label: "Undo", onClick: () => {
       if (!isCurrentRuntimeGeneration(generation)) return;
-      void restore(result.previous, result.tidied, api).then((restored) => {
+      void restore(result.previous, result.tidied, computer).then((restored) => {
         if (!restored) toast.error("Could not undo. Try again.");
       });
     } } });
