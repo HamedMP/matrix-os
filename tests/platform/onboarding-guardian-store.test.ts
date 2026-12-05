@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPlatformDb, type PlatformDB } from '../../packages/platform/src/db.js';
 import {
   dismissGuardianMessage,
@@ -16,6 +16,7 @@ import {
   setGuardianMuted,
 } from '../../packages/platform/src/db.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './platform-db-test-helper.js';
+import { AccountDeletionRepository } from '../../packages/platform/src/account-deletion/repository.js';
 
 const DAY_MS = 86_400_000;
 const T0 = new Date('2026-12-01T10:00:00.000Z');
@@ -119,6 +120,19 @@ describe('onboarding guardian store', () => {
     await ensureGuardianState(db, { clerkUserId: USER, now: T0 });
     expect(await reserve(db, 'ginc_late', at(14 * DAY_MS))).toEqual({ ok: false, reason: 'inactive' });
     expect(await db.executor.selectFrom('onboarding_guardian_messages').selectAll().execute()).toEqual([]);
+  });
+
+  it('refuses new messages once the owner has scheduled account deletion', async () => {
+    const secret = 'guardian-deletion-secret-with-32-bytes!';
+    vi.stubEnv('ACCOUNT_DELETION_SECRET', secret);
+    try {
+      await ensureGuardianState(db, { clerkUserId: USER, now: T0 });
+      await new AccountDeletionRepository(db.kysely, { secret, now: () => T0 })
+        .accept({ clerkUserId: USER, appleTokens: [] }, false);
+      expect(await reserve(db, 'ginc_deleting')).toEqual({ ok: false, reason: 'inactive' });
+      expect(await db.executor.selectFrom('onboarding_guardian_messages').selectAll().execute()).toEqual([]);
+      expect((await getGuardianState(db, USER))?.messagesToday).toBe(0);
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it('rejects message text over 600 characters', async () => {

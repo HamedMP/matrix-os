@@ -149,6 +149,7 @@ export async function setGuardianMuted(db: PlatformDB, clerkUserId: string, mute
  * against the stored day, so out-of-order reserves near midnight cannot exceed
  * the limit. A refused reserve removes its message
  * in the same transaction, which also holds when called inside an outer one.
+ * An owner with account deletion pending is refused as `inactive`.
  */
 export async function reserveGuardianMessage(
   db: PlatformDB,
@@ -161,7 +162,9 @@ export async function reserveGuardianMessage(
   const nowIso = input.now.toISOString();
   const day = utcDay(nowIso);
   const id = newId('gmsg');
-  return db.transaction(async (trx) => {
+  // The owner lock serializes with account deletion; a scheduled deletion admits no new messages.
+  return withAccountDeletionOwnerLock(db, input.clerkUserId, async (trx, admission) => {
+    if (!admission.newWorkAllowed) return { ok: false, reason: 'inactive' } as const;
     const inserted = await trx.executor.insertInto('onboarding_guardian_messages').values({
       id,
       clerk_user_id: input.clerkUserId,
