@@ -287,6 +287,16 @@ describe("GuardianOnboardingLayer", () => {
     expect(screen.queryByTestId("shell-notification-stack")).toBeNull();
   });
 
+  it("caps the bottom slot height and scrolls inside it, so a long tip cannot cover a short screen", () => {
+    stubViewport(true);
+    const long = { ...message, text: Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n") };
+    render(<GuardianOnboardingLayer state={{ ...base, guardianMessage: long }} onResolved={vi.fn()} />);
+    const slot = screen.getByTestId("guardian-bottom-slot");
+    expect(slot.className).toContain("max-h-[min(40dvh,24rem)]");
+    expect(slot.className).toContain("overflow-y-auto");
+    expect(slot.className).toContain("overscroll-contain");
+  });
+
   it("publishes the bottom slot height as --guardian-bottom-inset and clears it on unmount", () => {
     stubViewport(true);
     const observers: Array<{ callback: ResizeObserverCallback; target: Element | null; disconnected: boolean }> = [];
