@@ -295,6 +295,21 @@ describe("guardian window", () => {
     expect(await readdir(dir)).toEqual([]);
   });
 
+  it("rejects an oversized window.json without reading it as a window", async () => {
+    const file = join(dir, "window.json");
+    await writeFile(file, JSON.stringify({ endsAt: "2026-12-18T00:00:00.000Z", pad: "x".repeat(8_192) }));
+    await expect(readWindowFile(file)).resolves.toBeNull();
+  });
+
+  it("keeps the latest of concurrent window writes and leaves no temp files", async () => {
+    const file = join(dir, "window.json");
+    const writes = ["2026-12-18T00:00:00.000Z", "2026-12-19T00:00:00.000Z", "2026-12-20T00:00:00.000Z"]
+      .map((endsAt) => writeWindowFile(file, endsAt));
+    await expect(Promise.all(writes)).resolves.toBeDefined();
+    await expect(readWindowFile(file)).resolves.toBe(Date.parse("2026-12-20T00:00:00.000Z"));
+    expect(await readdir(dir)).toEqual(["window.json"]);
+  });
+
   it("removes only its own stale temp files, without following symlinks", async () => {
     const outside = join(dir, "outside.txt");
     await writeFile(outside, "keep");
