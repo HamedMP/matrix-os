@@ -661,3 +661,62 @@ describe('review fixes (Greptile, layer 5, round 4)', () => {
     expect(await statuses()).toEqual([{ id: 'bra-cancel', status: 'canceled' }, { id: 'bra-limit', status: 'failed' }]);
   });
 });
+
+/**
+ * Lock order (Greptile, layer 5, round 5): subscription webhooks take the
+ * owner's billing lock, then lock billing runtime action rows. Comp work must
+ * take them in the same order, billing lock first, or the two can deadlock.
+ * A trigger records, at every update of an action row, whether this session
+ * already holds that owner's billing lock.
+ */
+describe('comp work takes the owner billing lock before action rows', () => {
+  async function auditLockOrder() {
+    await sql.raw(`CREATE TABLE lock_audit (action_id TEXT, held BOOLEAN)`).execute(db.executor);
+    await sql.raw(`CREATE OR REPLACE FUNCTION audit_lock_order() RETURNS trigger AS $$
+      DECLARE owner TEXT; k BIGINT; held BOOLEAN;
+      BEGIN
+        SELECT clerk_user_id INTO owner FROM user_machines WHERE machine_id = NEW.machine_id;
+        k := hashtextextended('billing-owner:' || owner, 0);
+        SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
+          AND classid = ((k >> 32) & 4294967295)::oid AND objid = (k & 4294967295)::oid) INTO held;
+        INSERT INTO lock_audit VALUES (NEW.id, held);
+        RETURN NEW;
+      END $$ LANGUAGE plpgsql`).execute(db.executor);
+    await sql.raw('CREATE TRIGGER audit_lock_order BEFORE UPDATE ON billing_runtime_actions FOR EACH ROW EXECUTE FUNCTION audit_lock_order()').execute(db.executor);
+    return async () => (await sql<{ held: boolean }>`SELECT held FROM lock_audit`.execute(db.executor)).rows.map((r) => r.held);
+  }
+  async function owner(status: string) {
+    await sql`INSERT INTO billing_entitlements (clerk_user_id, source, plan_slug, status, max_runtime_slots, included_runtime_slots,
+      addon_runtime_slots, default_server_type, allowed_server_types, effective_from, updated_at)
+      VALUES (${OWNER}, 'stripe', 'builder', 'canceled', 1, 1, 0, 'cpx22', '["cpx22"]', ${NOW.toISOString()}, ${NOW.toISOString()})`.execute(db.executor);
+    await db.executor.insertInto('user_machines').values({
+      machine_id: 'mach-1', clerk_user_id: OWNER, handle: 'alice', provisioned_at: NOW.toISOString(), status, substrate: 'vps',
+    } as never).execute();
+  }
+  const running = (id: string, extra: Record<string, unknown> = {}) => db.executor.insertInto('billing_runtime_actions').values({
+    id, machine_id: 'mach-1', stripe_subscription_id: 'sub_old', action: 'resume', reason: 'comp_repaid', status: 'running',
+    execute_after: NOW.toISOString(), attempts: 1, lease_expires_at: new Date(NOW.getTime() + 60_000).toISOString(),
+    created_at: NOW.toISOString(), updated_at: NOW.toISOString(), ...extra,
+  } as never).execute();
+
+  it('finishing a cancelled comp resume', async () => {
+    const { finishCompRuntimeAction } = await import('../../packages/platform/src/fleet-admin/comp-expiry.js');
+    await owner('resuming');
+    await running('bra-r');
+    const audit = await auditLockOrder();
+    await finishCompRuntimeAction(db, { id: 'bra-r', machineId: 'mach-1', action: 'resume', stripeSubscriptionId: 'sub_old' }, NOW, true);
+    const held = await audit();
+    expect(held.length).toBeGreaterThan(0);
+    expect(held.every(Boolean)).toBe(true);
+  });
+
+  it('repairing a machine whose comp action died on its last attempt', async () => {
+    await owner('resuming');
+    await running('bra-r', { attempts: 5, lease_expires_at: new Date(NOW.getTime() - 60_000).toISOString() });
+    const audit = await auditLockOrder();
+    expect(await reconcileCompRuntimeActions(db, NOW)).toBe(1);
+    const held = await audit();
+    expect(held.length).toBeGreaterThan(0);
+    expect(held.every(Boolean)).toBe(true);
+  });
+});
