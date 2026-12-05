@@ -70,8 +70,10 @@ function trackBottomSlot(slot: HTMLDivElement | null): (() => void) | undefined 
  * shared top-right notification stack. Narrow viewports anchor to the bottom
  * edge so the screen's top navigation and back controls stay reachable. Both
  * paths portal to <body> when needed, because onboarding may sit behind a
- * blurred, inert billing layer. The bottom slot publishes its height as
- * `--guardian-bottom-inset` so onboarding screens can pad past it.
+ * blurred, inert billing layer. The bottom slot is capped at 40% of the
+ * viewport and scrolls inside, so a long tip cannot cover a short screen.
+ * It publishes its height as `--guardian-bottom-inset` so onboarding screens
+ * can pad past it.
  *
  * Neither path renders during SSR or hydration (`useDocumentBody` and the
  * notification host are null then), which is what lets GuardianNotice read
@@ -109,7 +111,7 @@ export function GuardianOnboardingLayer({
       ref={trackBottomSlot}
       data-testid="guardian-bottom-slot"
       data-placement="bottom"
-      className="pointer-events-none fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] flex flex-col items-center gap-2"
+      className="pointer-events-none fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] flex max-h-[min(40dvh,24rem)] flex-col items-center gap-2 overflow-y-auto overscroll-contain [&>*]:shrink-0"
       style={{ zIndex: SHELL_Z_INDEX.notifications }}
     >
       {content}
