@@ -3,19 +3,25 @@
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import { useRef, useEffect, useState, type ReactElement } from "react";
 
+export type FileActionHandlers = {
+  onOpenInSidebar?: () => void;
+  onOpenInEditor?: () => Promise<void> | void;
+  onOpenInFiles?: () => Promise<void> | void;
+  onCopyFullPath?: () => Promise<void>;
+  onCopyPath?: () => Promise<void>;
+  onCopyImage?: () => Promise<void>;
+  onDownload?: () => Promise<void> | void;
+  onMoveToTrash?: () => void;
+};
+
 /** File actions belong to the preview's context menu, keeping the image clear. */
-export function FilePreviewActions({ name, children, onDownload, onCopyImage, onCopyPath, onOpenInFiles, onMoveToTrash, pending = false, zIndex = 100 }: {
+export function FilePreviewActions({ name, children, onOpenInSidebar, onOpenInEditor, onDownload, onCopyImage, onCopyFullPath, onCopyPath, onOpenInFiles, onMoveToTrash, pending = false, zIndex = 100 }: FileActionHandlers & {
   name: string;
   children: ReactElement;
-  onDownload?: () => Promise<void> | void;
-  onCopyImage?: () => Promise<void>;
-  onCopyPath?: () => Promise<void>;
-  onOpenInFiles?: () => Promise<void> | void;
-  onMoveToTrash?: () => void;
   pending?: boolean;
   zIndex?: number;
 }) {
-  type Action = "download" | "copy" | "path" | "files";
+  type Action = "editor" | "download" | "copy" | "fullPath" | "path" | "files";
   const [state, setState] = useState<{ busy?: Action; error?: string; copied?: string }>({});
   const active = useRef(true);
   const inFlight = useRef(false);
@@ -25,17 +31,19 @@ export function FilePreviewActions({ name, children, onDownload, onCopyImage, on
     inFlight.current = true;
     setState({ busy: kind });
     try {
-      await ({ copy: onCopyImage, download: onDownload, path: onCopyPath, files: onOpenInFiles }[kind]?.());
-      if (active.current) setState({ copied: kind === "copy" ? "Image copied" : kind === "path" ? "Path copied" : undefined });
+      await ({ editor: onOpenInEditor, copy: onCopyImage, download: onDownload, fullPath: onCopyFullPath, path: onCopyPath, files: onOpenInFiles }[kind]?.());
+      if (active.current) setState({ copied: kind === "copy" ? "Image copied" : kind === "path" || kind === "fullPath" ? "Path copied" : undefined });
     } catch (error: unknown) {
       console.warn("[file-preview] action failed", error instanceof Error ? error.name : "UnknownError");
-      if (active.current) setState({ error: { copy: "Could not copy image. Try again.", download: "Could not download file. Try again.", path: "Could not copy path. Try again.", files: "Could not open Files. Try again." }[kind] });
+      if (active.current) setState({ error: { editor: "Could not open Editor. Try again.", copy: "Could not copy image. Try again.", download: "Could not download file. Try again.", fullPath: "Could not copy path. Try again.", path: "Could not copy path. Try again.", files: "Could not open Files. Try again." }[kind] });
     } finally { inFlight.current = false; }
   };
-  if (!onDownload && !onCopyImage && !onCopyPath && !onOpenInFiles && !onMoveToTrash) return children;
+  if (!onOpenInSidebar && !onOpenInEditor && !onDownload && !onCopyImage && !onCopyFullPath && !onCopyPath && !onOpenInFiles && !onMoveToTrash) return children;
   const actions: Array<{ kind: Action; label: string; busyLabel?: string; available: boolean }> = [
+    { kind: "editor", label: "Open in Editor", available: Boolean(onOpenInEditor) },
     { kind: "files", label: "Open in Files", available: Boolean(onOpenInFiles) },
-    { kind: "path", label: "Copy path", available: Boolean(onCopyPath) },
+    { kind: "fullPath", label: "Copy full path", available: Boolean(onCopyFullPath) },
+    { kind: "path", label: onCopyFullPath ? "Copy relative path" : "Copy path", available: Boolean(onCopyPath) },
     { kind: "copy", label: "Copy image", busyLabel: "Copying…", available: Boolean(onCopyImage) },
     { kind: "download", label: "Download", busyLabel: "Downloading…", available: Boolean(onDownload) },
   ];
@@ -46,6 +54,8 @@ export function FilePreviewActions({ name, children, onDownload, onCopyImage, on
       <ContextMenu.Content aria-label={`File actions for ${name}`} className="min-w-[180px] rounded-xl border p-1 shadow-lg" style={{
         zIndex, background: "var(--bg-overlay, var(--popover))", color: "var(--text-primary, var(--popover-foreground))", borderColor: "var(--border-default, var(--border))",
       }}>
+        {onOpenInSidebar ? <ContextMenu.Item aria-label={`Open in sidebar ${name}`} disabled={Boolean(state.busy)}
+          className={itemClass} onSelect={onOpenInSidebar}>Open in sidebar</ContextMenu.Item> : null}
         {actions.filter((action) => action.available).map((action) => <ContextMenu.Item key={action.kind}
           aria-label={`${action.label} ${name}`} disabled={pending || Boolean(state.busy)} className={itemClass}
           onSelect={(event) => { event.preventDefault(); void run(action.kind); }}>
