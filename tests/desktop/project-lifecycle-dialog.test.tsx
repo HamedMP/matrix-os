@@ -74,4 +74,24 @@ describe("ProjectLifecycleDialog", () => {
     }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
+
+  it("shows the project name as a selectable chip outside the input label", () => {
+    render(<ProjectLifecycleDialog open project={folderProject} onClose={vi.fn()} />);
+
+    const chip = screen.getByTestId("project-delete-name");
+    expect(chip.textContent).toBe("Customer app");
+    expect(chip.className).toContain("select-all");
+    expect(chip.closest("label")).toBeNull();
+  });
+
+  it("copies the project name", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+
+    render(<ProjectLifecycleDialog open project={folderProject} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy project name" }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("Customer app"));
+    expect((await screen.findByRole("status")).textContent).toBe("Copied");
+  });
 });
