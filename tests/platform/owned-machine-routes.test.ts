@@ -221,13 +221,14 @@ describe('owned machine enrollment and machine routes', () => {
     expect(big.status).toBe(413);
   });
 
-  it('stops new enrollments and approvals when the rollout switch closes, but keeps connected machines working', async () => {
+  // Hamed, 2026-12-04 (D11): anyone may connect a server; the switch is a platform kill switch, never a per-owner invite gate.
+  it('stops new enrollments and approvals when the kill switch closes, but keeps connected machines working', async () => {
     let open = true;
     const asked: string[] = [];
     const cf = fakeCloudflare();
     const app = buildApp(db, cf.client, CONFIG, async (distinctId) => { asked.push(distinctId); return open; });
     const { deviceCode } = await enrollAndApprove(app);
-    expect(asked).toEqual(['platform:owned-machines-enrollment', 'user_1']);
+    expect(asked).toEqual(['platform:owned-machines-enrollment', 'platform:owned-machines-enrollment']);
 
     const pending = await (await app.request('/api/machines/enroll/start', json(REPORT))).json() as { userCode: string };
     open = false;

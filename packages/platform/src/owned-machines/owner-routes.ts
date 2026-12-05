@@ -1,4 +1,4 @@
-import type { OwnedEnrollmentSwitch } from './switches.js';
+import { OWNED_ENROLLMENT_PLATFORM_SUBJECT, type OwnedEnrollmentSwitch } from './switches.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -145,7 +145,8 @@ export function createOwnedOwnerRoutes(deps: OwnedOwnerRoutesDeps): Hono {
     const parsed = OwnedEnrollApproveRequestSchema.safeParse(await readOwnedJson(c));
     if (!parsed.success) return c.json({ error: 'Invalid request', code: 'not_found' }, 400);
     try {
-      if (deps.enrollmentOpen && !(await deps.enrollmentOpen(userId))) {
+      // A platform kill switch, not a per-owner rollout: anyone may connect a server (D11).
+      if (deps.enrollmentOpen && !(await deps.enrollmentOpen(OWNED_ENROLLMENT_PLATFORM_SUBJECT))) {
         return c.json({ error: 'Owned computers unavailable', code: 'unavailable' }, 503);
       }
       // The handle lookup may call Clerk; it stays outside the approval transaction.
