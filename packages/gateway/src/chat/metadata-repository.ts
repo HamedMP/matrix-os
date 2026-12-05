@@ -1,3 +1,4 @@
+import { projectChatChanged, projectChatSnapshot, type ProjectChatHook } from "./project-chat-hook.js";
 import { publicChatIdPredicate } from "./routine-direct-visibility.js";
 import { chatImportHarnessSql, chatImportSource } from "./import-source.js";
 import { CanonicalChatIdSchema, CanonicalChatModelSelectionSchema, CanonicalOwnerScopeSchema, CanonicalUpdateChatTitleRequestSchema, type CanonicalUpdateChatTitleRequest } from "@matrix-os/contracts";
@@ -16,6 +17,15 @@ interface MetadataDependencies {
   toPrincipalRecord(executor: Executor, owner: ChatOwner, row: Selectable<ChatsTable>, collaborationProjection?: undefined, knownImportSource?: ChatRecord["importSource"] | null): Promise<ChatRecord>;
   activeRunQuery(executor: Executor, chatId: string): Promise<Selectable<ChatRunsTable> | undefined>;
   appendOutbox(executor: Executor, owner: ChatOwner, chatId: string, revision: number, type: ChatOutboxEventType): Promise<void>;
+  projectChatHook?: ProjectChatHook | null;
+}
+
+async function notifyProjectChat(deps: MetadataDependencies, trx: Executor, owner: ChatOwner, before: Selectable<ChatsTable>, after: Selectable<ChatsTable>): Promise<void> {
+  // Chats outside a project reach the hook too: one taken out of its project keeps its archived task, whose title still follows it.
+  if (!deps.projectChatHook) return;
+  const previous = projectChatSnapshot(before);
+  const next = projectChatSnapshot(after);
+  if (projectChatChanged(previous, next)) await deps.projectChatHook.updated(trx, owner, previous, next);
 }
 const validateOwner = (owner: ChatOwner) => CanonicalOwnerScopeSchema.parse(owner);
 const requireSafeRef = (value: string) => z.string().min(1).max(200).regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/).parse(value);
@@ -68,7 +78,7 @@ export async function archiveProjectChats(deps: MetadataDependencies, ownerInput
   const owner = validateOwner(ownerInput);
   const projectId = requireSafeRef(projectIdInput);
   return deps.transact(async (trx) => {
-    const rows = await trx.selectFrom("chats").select(["id", "revision"])
+    const rows = await trx.selectFrom("chats").selectAll()
       .where("owner_type", "=", owner.type).where("owner_id", "=", owner.ownerId)
       .where("project_id", "=", projectId).where("lifecycle", "=", "active")
       .where(publicChatIdPredicate(sql.ref("chats.id")))
@@ -87,8 +97,10 @@ export async function archiveProjectChats(deps: MetadataDependencies, ownerInput
         revision: sql<number>`revision + 1`, updated_at: sql<Date>`now()`,
       }).where("id", "=", row.id).where("owner_type", "=", owner.type)
         .where("owner_id", "=", owner.ownerId).where("revision", "=", row.revision)
-        .where("lifecycle", "=", "active").returning("revision").executeTakeFirst();
+        .where("lifecycle", "=", "active").returningAll().executeTakeFirst();
       if (!updated) throw new ChatConflictError(row.id, Number(row.revision));
+      // Every task is a chat: the board archives each chat's task in this same transaction.
+      await notifyProjectChat(deps, trx, owner, row, updated);
       await deps.appendOutbox(trx, owner, row.id, Number(updated.revision), "chat.updated");
       archivedIds.push(row.id);
       archived.push({ chatId: row.id, revision: Number(updated.revision) });
@@ -175,6 +187,7 @@ export async function updateChat(deps: MetadataDependencies, ownerInput: ChatOwn
         .where("revision", "=", input.baseRevision)
         .returningAll().executeTakeFirst();
       if (!updated) throw new ChatConflictError(chatId, Number(current.revision));
+      await notifyProjectChat(deps, trx, owner, current, updated);
       const record = await deps.toPrincipalRecord(trx, owner, updated);
       await deps.appendOutbox(trx, owner, chatId, record.chat.revision, "chat.updated");
       return record;
@@ -189,6 +202,7 @@ export async function renameChat(deps: MetadataDependencies, ownerInput: ChatOwn
   CanonicalChatIdSchema.parse(chatId);
   const request = CanonicalUpdateChatTitleRequestSchema.parse(input);
   return deps.transact(async (trx) => {
+    const before = deps.projectChatHook ? await deps.selectOwnedChat(trx, owner, chatId, true) : undefined;
     let update = trx.updateTable("chats").set({
       title: request.title,
       title_version: sql<number>`title_version + 1`,
@@ -205,6 +219,7 @@ export async function renameChat(deps: MetadataDependencies, ownerInput: ChatOwn
       if (automatic) return deps.toPrincipalRecord(trx, owner, current);
       throw new ChatConflictError(chatId, Number(current.revision));
     }
+    if (before) await notifyProjectChat(deps, trx, owner, before, updated);
     const record = await deps.toPrincipalRecord(trx, owner, updated);
     await deps.appendOutbox(trx, owner, chatId, record.chat.revision, "chat.updated");
     return record;

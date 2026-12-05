@@ -14,6 +14,7 @@ import { ProjectIdSchema, TaskIdSchema, type TaskAgentStatus, type TaskPullReque
 import { clearChatExecutionDefault, writeChatExecutionDefault } from "../chat/execution-defaults.js";
 import type { ChatRepository } from "../chat/repository.js";
 import type { ChatProviderCatalogService } from "../chat/provider-catalog.js";
+import type { ProjectTaskTrx } from "../project-tasks/database.js";
 import type { CanonicalChatRouteService } from "../chat/routes.js";
 import { githubOwnerEnvironment } from "../github-owner-environment.js";
 import type { createProjectManager } from "../project-manager.js";
@@ -133,7 +134,7 @@ export interface TaskSessionPortOptions {
    * `catalog` is the provider catalog admission validates against; without it first turns go to the composer.
    */
   chats: {
-    service: Pick<CanonicalChatRouteService, "admitTurn">;
+    service: Pick<CanonicalChatRouteService, "create" | "admitTurn">;
     repository: ChatRepository;
     catalog?: Pick<ChatProviderCatalogService, "getCatalog">;
   } | null;
@@ -162,15 +163,52 @@ export function createTaskSessionPorts(options: TaskSessionPortOptions): TaskSes
     },
   };
 
+  /** True only when git answers that no ref has a commit; any failure is false. */
+  async function hasNoCommits(cwd: string): Promise<boolean> {
+    try {
+      return (await run("git", ["rev-list", "-n", "1", "--all"], { cwd, timeout: TASK_COMMAND_TIMEOUTS.git, env })).stdout.trim() === "";
+    } catch (error: unknown) {
+      console.warn("[project-tasks] commit lookup failed", error instanceof Error ? error.name : typeof error);
+      return false;
+    }
+  }
+
   const projectRoot: ProjectRootPort = {
     async resolve(project, ownerScope) {
       const path = await options.projectManager.resolveProjectWorkingDirectory(project);
       if (!path) return null;
       const metadata = await options.projectManager.getCodeMetadata(project.slug, ownerScope);
+      // Nothing to branch from yet: a repository without a commit works like a plain folder.
+      if (!metadata.ok && await hasNoCommits(path)) return { path, git: false };
       if (!metadata.ok) throw new TaskPortUnavailableError("projectRoot", metadata.error.code);
       return { path, git: metadata.isGitRepository };
     },
   };
+
+  /** `main` or `master` when the repository has one, else the branch its main checkout is on; null when none has a commit. */
+  async function localDefaultBranch(cwd: string): Promise<string | null> {
+    const exists = async (ref: string) => {
+      try {
+        await run("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { cwd, timeout: TASK_COMMAND_TIMEOUTS.git, env });
+        return true;
+      } catch (error: unknown) {
+        console.info("[project-tasks] base branch not present", error instanceof Error ? error.name : typeof error);
+        return false;
+      }
+    };
+    for (const branch of ["main", "master"]) {
+      if (await exists(`refs/heads/${branch}`) || await exists(`refs/remotes/origin/${branch}`)) return branch;
+    }
+    try {
+      // The first entry is the main checkout, so a task's own worktree never answers with the task's branch.
+      const list = await run("git", ["worktree", "list", "--porcelain"], { cwd, timeout: TASK_COMMAND_TIMEOUTS.git, env });
+      const branch = /^branch refs\/heads\/(.+)$/m.exec(list.stdout.split("\n\n")[0] ?? "")?.[1];
+      return branch && await exists(`refs/heads/${branch}`) ? branch : null;
+    } catch (error: unknown) {
+      console.info("[project-tasks] local default branch unavailable", error instanceof Error ? error.name : typeof error);
+      return null;
+    }
+  }
 
   const git: GitPort = {
     async summary({ cwd, defaultBranch }) {
@@ -198,9 +236,9 @@ export function createTaskSessionPorts(options: TaskSessionPortOptions): TaskSes
         const ref = (await run("git", ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], { cwd, timeout: TASK_COMMAND_TIMEOUTS.git, env })).stdout.trim();
         return ref.startsWith("origin/") && ref.length > "origin/".length ? ref.slice("origin/".length) : null;
       } catch (error: unknown) {
-        // No remote, or a clone that never recorded origin/HEAD: the caller keeps its fallback.
+        // No remote, or a clone that never recorded origin/HEAD.
         console.info("[project-tasks] remote default branch unavailable", error instanceof Error ? error.name : typeof error);
-        return null;
+        return localDefaultBranch(cwd);
       }
     },
   };
@@ -251,6 +289,46 @@ export function createTaskSessionPorts(options: TaskSessionPortOptions): TaskSes
     return options.chats;
   };
   const chats: ChatPort = {
+    async create(ownerScope, input) {
+      const { ticket, ...request } = input;
+      const record = await requireChats().service.create(chatOwner(ownerScope), request, { ticket });
+      return { id: record.chat.id, revision: record.chat.revision };
+    },
+    async transaction(run) {
+      return requireChats().repository.withTransaction(async (scoped) => {
+        const trx = scoped.kysely;
+        const current = async (ownerScope: OwnerScope, chatId: string) => {
+          const row = await trx.selectFrom("chats").select(["revision", "title_version", "lifecycle", "title", "project_id"])
+            .where("id", "=", chatId).where("owner_type", "=", "personal").where("owner_id", "=", chatOwner(ownerScope).ownerId)
+            .forUpdate().executeTakeFirst();
+          if (!row) throw new TaskPortUnavailableError("chats", "chat_not_found");
+          return row;
+        };
+        return run({
+          board: trx as unknown as ProjectTaskTrx,
+          async lock(ownerScope, chatId) { await current(ownerScope, chatId); },
+          async rename(ownerScope, chatId, title) {
+            const row = await current(ownerScope, chatId);
+            if (row.title === title) return;
+            await scoped.rename(chatOwner(ownerScope), chatId, { title, expectedTitleVersion: Number(row.title_version) });
+          },
+          async setArchived(ownerScope, chatId, archived, projectId) {
+            const row = await current(ownerScope, chatId);
+            const lifecycle = archived ? "archived" : "active";
+            const reattach = !archived && projectId !== undefined && row.project_id !== projectId;
+            if (row.lifecycle === lifecycle && !reattach) return;
+            await scoped.update(chatOwner(ownerScope), chatId, {
+              baseRevision: Number(row.revision), lifecycle, ...(reattach ? { projectId } : {}),
+            });
+          },
+          async detach(ownerScope, chatId) {
+            const row = await current(ownerScope, chatId);
+            if (row.project_id === null) return;
+            await scoped.update(chatOwner(ownerScope), chatId, { baseRevision: Number(row.revision), projectId: null });
+          },
+        });
+      });
+    },
     async bindWorktree(ownerScope, chatId, input) {
       await writeChatExecutionDefault(requireChats().repository.kysely, chatOwner(ownerScope), chatId, input);
     },

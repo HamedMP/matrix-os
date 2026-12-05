@@ -1,6 +1,7 @@
 import { CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
 import { appendProjectSetupTranscript, type SetupTranscriptMessage } from "./project-setup-transcript.js";
 import { lockRunCollaborationScope } from "./run-scope-lock.js";
+import { projectChatChanged, projectChatSnapshot, type ProjectChatHook } from "./project-chat-hook.js";
 import { assertPrivateRoutineTurn } from "./private-routine-authority.js";
 import { publicChatIdPredicate } from "./routine-direct-visibility.js";
 import { appendRoutineReceiptWithin, type AppendRoutineReceiptInput } from "./routine-receipt-repository.js";
@@ -165,6 +166,8 @@ export interface CreateChatInput {
   currentSelection?: CanonicalChatModelSelection;
   /** Server-only: the worktree turns without a root run in (see execution-defaults.ts). Requires `projectId`. */
   defaultWorktreeId?: string;
+  /** Server-only: the board's task seed for a project chat, passed to the project chat hook. */
+  ticket?: unknown;
 }
 
 export interface UpdateChatInput {
@@ -437,6 +440,9 @@ export interface ChatRepositoryOptions extends ChatCreationOptions {
   contentProjectionMode?: ChatContentProjectionMode;
 }
 
+/** Prepares a project chat's first turn; returns text for the agent to read before the message, or null. */
+export type FirstTurnPreparer = (owner: ChatOwner, chatId: string, options: { worktree: boolean }) => Promise<string | null>;
+
 export class ChatRepository {
   readonly kysely: Kysely<ChatDatabase>;
   private readonly transactionScoped: boolean;
@@ -446,6 +452,41 @@ export class ChatRepository {
   private readonly queue: ChatQueueRepository;
   private readonly steering: ChatSteeringRepository;
   private readonly outboxDelivery: ChatOutboxDelivery;
+  private projectChatHook: ProjectChatHook | null = null;
+  private firstTurnPreparer: FirstTurnPreparer | null = null;
+
+  /**
+   * Installed by the project board: gives a task chat its worktree before its first turn picks a root
+   * (only when `worktree` is true), and returns the task's brief for that turn, or null.
+   */
+  setFirstTurnPreparer(prepare: FirstTurnPreparer | null): void {
+    this.firstTurnPreparer = prepare;
+  }
+
+  async prepareFirstTurn(owner: ChatOwner, chatId: string, options: { worktree: boolean }): Promise<string | null> {
+    return await this.firstTurnPreparer?.(owner, chatId, options) ?? null;
+  }
+
+  /** Installed by the project board at startup; runs inside every project chat write (spec 2699). */
+  setProjectChatHook(hook: ProjectChatHook | null): void {
+    this.projectChatHook = hook;
+  }
+
+  /**
+   * Chat writes made outside this repository (the collaboration lifecycle) report them here, in
+   * their transaction, so the project board sees them as it sees this repository's own writes.
+   */
+  async projectChatUpdated(owner: ChatOwner, before: Selectable<ChatsTable>, after: Selectable<ChatsTable>): Promise<void> {
+    if (!this.projectChatHook) return;
+    const previous = projectChatSnapshot(before);
+    const next = projectChatSnapshot(after);
+    if (projectChatChanged(previous, next)) await this.projectChatHook.updated(this.kysely, owner, previous, next);
+  }
+
+  /** A chat about to be deleted by a write outside this repository (see `projectChatUpdated`). */
+  async projectChatDeleted(owner: ChatOwner, chatId: string): Promise<void> {
+    await this.projectChatHook?.deleted(this.kysely, owner, chatId);
+  }
 
   /** Installed by the collaboration runtime before accepting shared requests. */
   setSharedAuthorizer(authorize: import("../collaboration/shared-chat-authority.js").SharedChatAuthorizer): void {
@@ -553,6 +594,11 @@ export class ChatRepository {
     return this.outboxDelivery.registerSink(sink);
   }
 
+  /** A committed-event observer beside the event-stream sink (see ChatOutboxDelivery.addObserver). */
+  addOutboxObserver(observer: ChatOutboxSink): { dispose(): void } {
+    return this.outboxDelivery.addObserver(observer);
+  }
+
   /** Deliver an event written by another owner-database transaction after its commit. */
   publishCommittedExternalOutbox(owner: ChatOwner, event: ChatOutboxEvent): void {
     this.outboxDelivery.flush([{ owner, event: this.repositoryOptions.contentProjectionMode === "metadata-only"
@@ -563,8 +609,13 @@ export class ChatRepository {
   readonly withContextTransaction: import('./assistant-delta-repository.js').AssistantDeltaTransact =
     (work, beforeRelease) => this.transact(work, beforeRelease);
 
+  /** Run `fn` with a repository bound to one transaction; events go out after it commits. */
   async withTransaction<T>(fn: (repository: ChatRepository) => Promise<T>): Promise<T> {
-    return this.transact((trx) => fn(new ChatRepository(trx, true, this.outboxDelivery, this.repositoryOptions)));
+    return this.transact((trx) => {
+      const scoped = new ChatRepository(trx, true, this.outboxDelivery, this.repositoryOptions);
+      scoped.projectChatHook = this.projectChatHook;
+      return fn(scoped);
+    });
   }
 
   /** Known setup transitions append within the same owner-database transaction. */
@@ -707,6 +758,7 @@ export class ChatRepository {
       transact: (fn) => this.transact(fn), hydrateRecord, toPrincipalRecord,
       appendOutbox: (tx, owner, chatId, revision, event) => this.appendOutbox(tx, owner, chatId, revision, event),
       ...this.repositoryOptions,
+      projectChatHook: this.projectChatHook,
     }, ownerInput, input);
   }
 
@@ -898,6 +950,7 @@ export class ChatRepository {
       transact: <T>(fn: (trx: Executor) => Promise<T>) => this.transact(fn),
       selectOwnedChat, toPrincipalRecord, activeRunQuery,
       appendOutbox: this.appendOutbox.bind(this),
+      projectChatHook: this.projectChatHook,
     };
   }
 
@@ -1740,6 +1793,8 @@ export class ChatRepository {
         throw new ChatConflictError(input.chatId, Number(chat.revision));
       }
       if (await activeRunQuery(trx, input.chatId)) throw new ChatBusyError(input.chatId);
+      // A chat taken out of its project still has its (archived) task; the hook finds it by chat id.
+      await this.projectChatHook?.deleted(trx, owner, input.chatId);
       const deletion = await trx.insertInto("chat_deletions").values({
         owner_type: owner.type,
         owner_id: owner.ownerId,

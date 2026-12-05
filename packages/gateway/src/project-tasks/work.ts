@@ -18,11 +18,16 @@ import { DEFAULT_AUTOMATION, type TaskRow } from "./repository.js";
 import type { ProjectTaskService, TaskCaller, BoardContext } from "./service.js";
 import { toTaskSession } from "./service.js";
 import { TaskPortUnavailableError, type PullRequestLookup, type TaskSessionPorts, type TaskWorktree } from "./session-ports.js";
-import type { ProjectTaskSessionRepository, SessionLinkInput } from "./sessions.js";
+import type { OwnerScope } from "../state-ops.js";
+import { AUTOMATION_ACTOR, type ProjectTaskSessionRepository, type SessionLinkInput } from "./sessions.js";
 
 type StartTaskBody = z.output<typeof StartTaskBodySchema>;
 /** Runs one board write behind the shared-project fence. */
 export type WriteAdmission = <T>(run: () => Promise<T>) => Promise<T>;
+/** The same for callers without a route: the caller and project are named. */
+type ProjectWriteAdmission = <T>(caller: TaskCaller, projectId: string, run: () => Promise<T>) => Promise<T>;
+/** Tasks that came from a chat, not from the board: their chats keep running in the project folder and need no brief. */
+const NO_WORKTREE_CREATORS: ReadonlySet<string> = new Set(["system:chat", "system:backfill"]);
 const BRANCH_MAX = 60;
 const ATTACHABLE_MAX = 200;
 const SUPPORTED_HARNESSES = new Set(["claude", "codex", "opencode", "pi"]);
@@ -37,6 +42,17 @@ export function taskBranchName(key: string, title: string): string {
 /** The first message: key, title and description, then the caller's own text. */
 export function firstMessageText(task: Pick<ProjectTask, "key" | "title" | "description">, message?: string): string {
   return [`${task.key}: ${task.title}`, task.description.trim(), message?.trim() ?? ""].filter(Boolean).join("\n\n");
+}
+
+/** A user message holds 24,000 characters of text; the brief takes at most 16,000, leaving room for the message. */
+const BRIEF_MAX = 16_000;
+const BRIEF_SHORTENED = "\n\n[Description shortened. The task on the board has all of it.]";
+
+/** The task's key, title and description, sent ahead of the first message typed in its chat. */
+export function taskBrief(task: Pick<ProjectTask, "key" | "title" | "description">): string {
+  const brief = firstMessageText(task);
+  if (brief.length <= BRIEF_MAX) return brief;
+  return `${brief.slice(0, BRIEF_MAX - BRIEF_SHORTENED.length).replace(/[\uD800-\uDBFF]$/, "")}${BRIEF_SHORTENED}`;
 }
 
 function digest(...parts: string[]): string {
@@ -105,15 +121,7 @@ export class ProjectTaskWork {
       if (!worktree && body.worktree === "existing") throw new ProjectTaskError("invalid_request");
       // An imported task can carry a worktree without its branch; PR work needs the branch.
       if (worktree && !row.branch) row = await this.recordBranch(context, row, worktree);
-      if (!worktree) {
-        const branch = row.branch ?? taskBranchName(view.key, view.title);
-        const baseRef = await this.defaultBranch(context, root.path);
-        const ensured = await this.port(() => this.options.ports.worktrees.ensure({ projectSlug: slug, ownerScope: caller.ownerScope, branch, baseRef }));
-        row = await sessions.recordWorktree(context.scope, taskId, ensured.id, ensured.branch, row.worktree_id);
-        worktree = row.worktree_id === ensured.id ? ensured : await this.port(() => this.options.ports.worktrees.get({
-          projectSlug: slug, ownerScope: caller.ownerScope, worktreeId: row.worktree_id!,
-        })) ?? ensured;
-      }
+      if (!worktree) ({ row, worktree } = await this.createWorktree(context, caller, row, view, root.path));
     }
     const cwd = worktree?.path ?? root.path;
     const title = `${view.key} ${view.title}`.slice(0, 160);
@@ -127,6 +135,8 @@ export class ProjectTaskWork {
       await this.port(() => bound
         ? this.options.ports.chats.bindWorktree(caller.ownerScope, chatId, { projectId: context.project.id, worktreeId: bound.id })
         : this.options.ports.chats.clearWorktree(caller.ownerScope, chatId));
+      // This start chose where the chat runs; its first message does not choose again.
+      await sessions.decideRoot(context.scope, taskId);
       if (body.selection && principal) {
         try {
           const revision = await this.port(() => this.options.ports.chats.revision(caller.ownerScope, chatId));
@@ -166,6 +176,49 @@ export class ProjectTaskWork {
       ? task.sessions.find((candidate) => candidate.ref === link!.session_ref) ?? toTaskSession(link, "idle")
       : null;
     return { task, session, ...(sent ? {} : { firstMessage: text }) };
+  }
+
+  /**
+   * Before a task chat's first message: a task created on the board (or by an agent or the CLI) gets its
+   * worktree and branch, and its chat runs there. Chats started directly stay in the project folder, as does
+   * a task whose start already chose a root. A failure is thrown and the message is refused: running it in the
+   * project folder would use up the only attempt and leave the task without a branch. Sending again retries.
+   *
+   * Returns the task's brief for the agent, or null when the chat needs none: a start already sent it, or the
+   * chat is not a board task. `worktree: false` (a Provider without worktrees, or a turn naming its root)
+   * only returns the brief.
+   */
+  async prepareFirstTurn(
+    ownerScope: OwnerScope, chatId: string,
+    admitWrite: ProjectWriteAdmission = (_caller, _projectId, run) => run(),
+    { worktree: prepareWorktree = true }: { worktree?: boolean } = {},
+  ): Promise<string | null> {
+    const { tasks, sessions, ports } = this.options;
+    const found = await tasks.forChat(ownerScope, chatId);
+    if (!found || NO_WORKTREE_CREATORS.has(found.row.created_by) || await sessions.rootDecided(found.scope, found.row.id)) return null;
+    const caller: TaskCaller = { ownerScope, actor: AUTOMATION_ACTOR };
+    if (prepareWorktree) {
+      const decided = await admitWrite(caller, found.scope.projectId, async () => {
+        // A start may have chosen the root, and sent the brief, while this waited for admission.
+        if (await sessions.rootDecided(found.scope, found.row.id)) return true;
+        const context = await tasks.open(caller, found.slug);
+        let row = await tasks.requireRow(context, found.row.id);
+        const root = await this.port(() => ports.projectRoot.resolve(context.project, ownerScope));
+        if (!root?.git) return false;
+        let worktree = row.worktree_id
+          ? await this.port(() => ports.worktrees.get({ projectSlug: found.slug, ownerScope, worktreeId: row.worktree_id! }))
+          : null;
+        if (worktree && !row.branch) row = await this.recordBranch(context, row, worktree);
+        if (!worktree) ({ row, worktree } = await this.createWorktree(context, caller, row, await tasks.task(context, row), root.path));
+        const bound = worktree;
+        await this.port(() => ports.chats.bindWorktree(ownerScope, chatId, { projectId: context.project.id, worktreeId: bound.id }));
+        await this.changed(context, row.id);
+        return false;
+      });
+      if (decided) return null;
+    }
+    const context = await tasks.open(caller, found.slug);
+    return taskBrief(await tasks.task(context, await tasks.requireRow(context, found.row.id)));
   }
 
   /** Attach a terminal tab of the project; a task's chat is the task itself, so chats are never attached. */
@@ -319,13 +372,28 @@ export class ProjectTaskWork {
     return root?.git ? { path: root.path, own: !row.worktree_id && !row.branch } : null;
   }
 
+  /** Create (or find) the task's worktree on its own branch and record both; a concurrent start's worktree wins. */
+  private async createWorktree(
+    context: BoardContext, caller: TaskCaller, current: TaskRow, view: ProjectTask, rootPath: string,
+  ): Promise<{ row: TaskRow; worktree: TaskWorktree }> {
+    const { ownerScope } = caller;
+    const branch = current.branch ?? taskBranchName(view.key, view.title);
+    const baseRef = await this.defaultBranch(context, rootPath);
+    const ensured = await this.port(() => this.options.ports.worktrees.ensure({ projectSlug: context.slug, ownerScope, branch, baseRef }));
+    const row = await this.options.sessions.recordWorktree(context.scope, current.id, ensured.id, ensured.branch, current.worktree_id);
+    const worktree = row.worktree_id === ensured.id ? ensured : await this.port(() => this.options.ports.worktrees.get({
+      projectSlug: context.slug, ownerScope, worktreeId: row.worktree_id!,
+    })) ?? ensured;
+    return { row, worktree };
+  }
+
   /** Save the branch of the task's existing worktree; a branch the board cannot use is left unset. */
   private async recordBranch(context: BoardContext, row: TaskRow, worktree: TaskWorktree): Promise<TaskRow> {
     if (!TaskBranchSchema.safeParse(worktree.branch).success) return row;
     return this.options.sessions.recordWorktree(context.scope, row.id, worktree.id, worktree.branch);
   }
 
-  /** The project's configured default branch, else the remote's (`origin/HEAD`), else `main`. */
+  /** The project's configured default branch, else the repository's (remote, then local), else `main`. */
   private async defaultBranch(context: BoardContext, cwd: string): Promise<string> {
     let configured = context.project.defaultBranch;
     if (!configured) {
