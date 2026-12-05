@@ -90,6 +90,17 @@ describe("guardian rules: thresholds", () => {
       .toMatchObject({ ruleId: "provider_auth_failed", errorClass: "provider_auth" });
   });
 
+  it("never reads user prompts in structured records, only their failure fields", () => {
+    const state = createRuleState(identity);
+    const ok = { source: "web", prompt: "explain authentication_error and build_failed", result: "ok", durationMs: 12 };
+    expect(evaluateLine(state, { unit: "matrix-gateway", message: JSON.stringify(ok), at: T0 })).toBeNull();
+    const failedPrompt = { ...ok, result: "error", error: { name: "TimeoutError", message: "timed out" } };
+    expect(evaluateLine(state, { unit: "matrix-gateway", message: JSON.stringify(failedPrompt), at: T0 })).toBeNull();
+    const authFailure = { ...ok, prompt: "hello", result: "error", error: { name: "Error", message: "401 authentication_error: invalid x-api-key" } };
+    expect(evaluateLine(state, { unit: "matrix-gateway", message: JSON.stringify(authFailure), at: T0 }))
+      .toMatchObject({ ruleId: "provider_auth_failed", errorClass: "provider_auth" });
+  });
+
   it("chat_run_failed fires on a run.completed outcome=failed diagnostic, in text or JSON", () => {
     const text = createRuleState(identity);
     expect(evaluateLine(text, { unit: "matrix-gateway", message: "[chat/orchestrator] run.completed outcome=aborted", at: T0 })).toBeNull();
