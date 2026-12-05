@@ -228,6 +228,23 @@ describe("GuardianNotice", () => {
     expect(screen.queryByRole("note")).toBeNull();
   });
 
+  it("keeps Enter on its dismiss button from reaching page shortcuts such as Build", () => {
+    const pageShortcut = vi.fn();
+    window.addEventListener("keydown", pageShortcut);
+    try {
+      render(<GuardianNotice />);
+      const button = screen.getByRole("button", { name: "Dismiss setup tips notice" });
+      fireEvent.keyDown(button, { key: "Enter" });
+      expect(pageShortcut).not.toHaveBeenCalled();
+      fireEvent.keyDown(button, { key: "Escape" });
+      expect(pageShortcut).toHaveBeenCalledTimes(1);
+      fireEvent.click(button);
+      expect(screen.queryByRole("note")).toBeNull();
+    } finally {
+      window.removeEventListener("keydown", pageShortcut);
+    }
+  });
+
   it("remembers the close in memory when localStorage throws", () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new DOMException("blocked", "SecurityError");
