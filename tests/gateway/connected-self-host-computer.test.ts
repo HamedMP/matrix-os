@@ -48,3 +48,18 @@ describe("connected self-hosted computer", () => {
     }
   });
 });
+
+// Live preview test (2026-12-05): an owned computer retried collaboration registration
+// every ~40 s and the platform answered 401 each time. Spec 2707 keeps owned computers
+// out of collaboration homes for v1, so their gateway never registers.
+describe("collaboration on a connected computer", () => {
+  const platform = { PLATFORM_INTERNAL_URL: "https://app.matrix-os.com", UPGRADE_TOKEN: "u".repeat(64), DATABASE_URL: "postgres://matrix@127.0.0.1/matrix" };
+
+  it("stays off without registering, and says why", async () => {
+    const { loadGatewayCollaborationConfig, describeGatewayCollaborationConfiguration } = await import("../../packages/gateway/src/collaboration/config.js");
+    const env = { ...connected, ...platform };
+    expect(loadGatewayCollaborationConfig(env)).toBeNull();
+    expect(describeGatewayCollaborationConfiguration(env)).toEqual({ configured: false, reason: "disabled_for_machine" });
+    expect(loadGatewayCollaborationConfig({ ...env, MATRIX_SUBSTRATE: "vps" })).not.toBeNull();
+  });
+});
