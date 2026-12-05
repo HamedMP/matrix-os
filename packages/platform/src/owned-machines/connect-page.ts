@@ -89,8 +89,11 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
             body: JSON.stringify(body) });
         }).finally(function () { clearTimeout(timer); });
       }
+      // A preview or self-run platform names itself, so a new code is requested from this platform.
+      var enrollCommand = 'sudo matrix-connect enroll'
+        + (window.location.origin === 'https://app.matrix-os.com' ? '' : ' --platform ' + window.location.origin);
       var messages = {
-        not_found: 'That code is not valid or has expired. Start again on your computer.',
+        not_found: 'This code has expired or is not valid. On the computer, run ' + enrollCommand + ' to get a new code, then enter it here.',
         machine_limit: 'You already have 3 computers connected. Remove one in Settings first.',
         daily_limit: 'Too many computers connected today. Try again tomorrow.',
         handle_unavailable: 'Matrix could not set up your account name. Contact support.',
