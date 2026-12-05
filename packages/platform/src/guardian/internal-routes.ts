@@ -226,9 +226,11 @@ export function createGuardianInternalRoutes(options: GuardianInternalRoutesOpti
         // loadJourney records a phase change first, so the latest event marks when the current phase began.
         const journey = await loadJourneyState(state.clerkUserId);
         const latest = await getLatestJourneyEvent(db, state.clerkUserId);
+        // Signup stores no handle; the owner's active computer supplies it once one exists.
+        const machine = await getActiveUserMachineByClerkId(db, state.clerkUserId);
         return {
           clerkUserId: state.clerkUserId,
-          handle: state.handle,
+          handle: machine?.handle ?? state.handle,
           journey,
           phaseEnteredAt: latest?.at ?? state.phaseEnteredAt,
           stalledSince: state.stalledSince,
