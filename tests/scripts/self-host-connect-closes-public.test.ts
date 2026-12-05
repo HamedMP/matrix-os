@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -48,8 +48,7 @@ parse_args --connect
 MATRIX_HOST_ENV_FILE='${hostEnv}' restore_saved_access_mode >/dev/null
 MATRIX_HOST_ENV_FILE='${hostEnv}' MATRIX_INSTALL_LOG=/dev/null MATRIX_CONNECT_SETUP="$d/setup" MATRIX_CONNECT_MACHINE_ENV="$d/owned-machine.env" connect_machine
 printf 'access=%s\\n' "$OPT_ACCESS"`);
-    let log = "";
-    try { log = readFileSync(calls, "utf8"); } catch { log = ""; }
+    const log = existsSync(calls) ? readFileSync(calls, "utf8") : "";
     return { result, hostEnv: readFileSync(hostEnv, "utf8"), log };
   }
 
