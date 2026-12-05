@@ -35,14 +35,14 @@ function owned(overrides: Partial<NewUserMachine> = {}): NewUserMachine {
   };
 }
 
-function app(db: PlatformDB) {
+function app(db: PlatformDB, entitlement = 'missing') {
   return createApp({
     db,
     orchestrator: stubOrchestrator(),
     clerkAuth: createClerkAuth({ verifyToken: vi.fn().mockResolvedValue({ sub: 'user_alice' }) }),
     platformSecret: SECRET,
     substrateRegistry: createPlatformSubstrateRegistry(db, {}, { owned: OWNED }),
-    env: { ...process.env, MATRIX_PAID_BETA_ENTITLEMENT_STATUS: 'missing' },
+    env: { ...process.env, MATRIX_PAID_BETA_ENTITLEMENT_STATUS: entitlement },
   });
 }
 
@@ -127,6 +127,27 @@ describe('session routing to owned machines', () => {
     const unreachable = await app(db).request(`/vm/alice/~runtime/${SLOT}/`, { headers: CLERK_SESSION });
     expect(unreachable.status).toBe(503);
     expect(await unreachable.text()).toContain('Your computer is offline');
+  });
+
+  // Hamed, 2026-12-04: with a cloud computer and an owned server, the cloud computer stays the default.
+  it('keeps the cloud computer as the default and reaches an owned-only owner\'s server', async () => {
+    await insertUserMachine(db, owned());
+    const onlyOwned = await app(db).request('/api/projects', { headers: CLERK_SESSION });
+    expect(onlyOwned.status).toBe(200);
+    expect((fetchMock.mock.calls.at(-1) as [string])[0]).toBe(`https://${HOST}/api/projects`);
+
+    fetchMock.mockClear();
+    await insertUserMachine(db, {
+      machineId: '7f7c2d1e-5a6b-4c3d-8e9f-0a1b2c3d4e5f', clerkUserId: 'user_alice', handle: 'alice',
+      runtimeSlot: 'primary', status: 'running', publicIPv4: '203.0.113.10',
+      provisionedAt: '2026-12-01T00:00:00.000Z',
+    });
+    const cloud = await app(db, 'active').request('/api/projects', { headers: CLERK_SESSION });
+    expect(cloud.status).toBe(200);
+    expect(fetchMock.mock.calls.map((call) => new URL(String(call[0])).hostname)).toEqual(['203.0.113.10']);
+    const explicit = await app(db, 'active').request(`/vm/alice/~runtime/${SLOT}/api/projects`, { headers: CLERK_SESSION });
+    expect(explicit.status).toBe(200);
+    expect((fetchMock.mock.calls.at(-1) as [string])[0]).toBe(`https://${HOST}/api/projects`);
   });
 
   it('lists owned computers only for clients that ask for them, by their owner-given names', async () => {
