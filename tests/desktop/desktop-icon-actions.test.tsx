@@ -11,6 +11,9 @@ import DesktopBackgroundMenu from "@desktop/renderer/src/features/desktop-shell/
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { advanceRuntimeGeneration } from "@desktop/renderer/src/stores/runtime-generation";
 import { resetDesktopIconsRuntime, useDesktopIcons } from "@desktop/renderer/src/stores/desktop-icons";
+import { loadNativeOsViewState } from "@desktop/renderer/src/lib/os-view-state-client";
+import { createApiClient } from "@desktop/renderer/src/lib/api";
+import { createDefaultOsViewDocument } from "@matrix-os/contracts";
 
 const VIEWPORT = { width: 1280, height: 640 };
 const CHAT = { path: "__chat__", x: 20, y: 20 };
@@ -155,3 +158,32 @@ it("keeps every Tidy and Undo request on the computer that was showing when Tidy
   expect(unbound.patch).not.toHaveBeenCalled();
   expect(unbound.get).not.toHaveBeenCalled();
 });
+
+it("saves Tidy's positions on a computer whose saved state is past its first revision", async () => {
+  const messy = [{ ...CHAT, x: 33 }, { ...FILES, x: 9, y: 150 }];
+  const document = createDefaultOsViewDocument();
+  document.desktop.icons = messy;
+  const server = { revision: 5, document, updatedAt: new Date(0).toISOString() };
+  const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  // A gateway that refuses a write based on an old revision, as /api/os-view-state does.
+  const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
+    if (!init?.method || init.method === "GET") return reply(200, server);
+    const body = JSON.parse(String(init.body)) as { baseRevision: number; patch: { desktop?: { icons?: typeof messy } } };
+    if (body.baseRevision !== server.revision) return reply(409, { error: "os_view_state_conflict", latestRevision: server.revision });
+    if (body.patch.desktop?.icons) server.document.desktop.icons = body.patch.desktop.icons;
+    server.revision += 1;
+    return reply(200, server);
+  });
+  const api = createApiClient({ baseUrl: "https://app.test", getRuntimeSlot: () => "primary", fetchFn });
+  await loadNativeOsViewState(api);
+  await useDesktopIcons.getState().load(api, messy);
+  const { result } = renderHook(() => useDesktopIconActions({ api, viewport: VIEWPORT, shown: messy }));
+  await act(async () => { await result.current.tidyIcons(); });
+  expect(server.document.desktop.icons).toEqual([CHAT, FILES]);
+  // Tidy's write was based on the loaded revision: no conflict was needed to save it.
+  expect(fetchMethods(fetchFn)).toEqual(["GET", "GET", "PATCH"]);
+});
+
+function fetchMethods(fetchFn: ReturnType<typeof vi.fn>): string[] {
+  return fetchFn.mock.calls.map(([, init]) => (init as RequestInit | undefined)?.method ?? "GET");
+}

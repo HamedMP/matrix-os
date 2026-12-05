@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createDefaultOsViewDocument } from "@matrix-os/contracts";
 import { AppError } from "../../desktop/src/shared/app-error";
+import { advanceRuntimeGeneration } from "@desktop/renderer/src/stores/runtime-generation";
 import {
+  loadNativeOsViewState,
   importNativeLegacyDesktopConfig,
   patchNativeOsViewState,
   resetNativeOsViewStateClientForTests,
@@ -131,5 +133,21 @@ describe("Electron Desktop OS-view state client", () => {
     await patchNativeOsViewState(api as never, { desktop: { icons: [] } });
 
     expect(api.patch.mock.calls[4][1].baseRevision).toBe(8);
+  });
+
+  it("does not base the next computer's writes on a state that arrived after a switch", async () => {
+    let answer!: (state: typeof latest) => void;
+    const api = {
+      computer: {},
+      get: vi.fn(() => new Promise<typeof latest>((resolve) => { answer = resolve; })),
+      patch: vi.fn(async () => ({ ...latest, revision: 2 })),
+    };
+    const loading = loadNativeOsViewState(api as never);
+    advanceRuntimeGeneration();
+    answer(latest);
+    await loading;
+    await patchNativeOsViewState(api as never, { pinnedApps: [] });
+    // The late revision 6 belongs to the previous computer; this write starts from scratch.
+    expect(api.patch).toHaveBeenCalledWith("/api/os-view-state", expect.objectContaining({ baseRevision: 1 }));
   });
 });
