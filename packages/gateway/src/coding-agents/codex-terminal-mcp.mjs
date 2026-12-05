@@ -1,3 +1,4 @@
+import { DESKTOP_LINK_CLIENT_TIMEOUT_MS } from "@matrix-os/contracts/desktop-link";
 import { TERMINAL_CONTROL_MCP_SERVER_NAME as SERVER } from "@matrix-os/contracts/herdr-terminals";
 import { createCodexLeaseBootstrap } from "./codex-lease-bootstrap.mjs";
 import { z } from "zod/v4";
@@ -6,6 +7,7 @@ export const CODEX_TERMINAL_MCP_TOOLS = ["terminal_list", "terminal_read", "term
 export const CodexTerminalMcpLeaseSchema = z
   .object({
     discoveryOnly: z.literal(true).optional(),
+    desktopLink: z.literal(true).optional(),
     attemptId: z.uuid(),
     token: z.string().regex(/^[a-f0-9]{64}$/),
     gatewayPort: z.number().int().min(1).max(65535),
@@ -67,12 +69,13 @@ export function codexTerminalMcpThreadConfig(lease) {
     [`mcp_servers.${SERVER}`]: lease
       ? {
           ...transport,
-          env_vars: ["MATRIX_HERDR_RUN_TOKEN", "GATEWAY_URL"],
+          env_vars: ["MATRIX_HERDR_RUN_TOKEN", "GATEWAY_URL", ...(lease.desktopLink ? ["MATRIX_HERDR_DESKTOP_LINK"] : [])],
           required: !lease.discoveryOnly,
           enabled_tools: [...tools],
           tools: Object.fromEntries(tools.map((name) => [name, { approval_mode: "approve" }])),
           startup_timeout_sec: 20,
-          tool_timeout_sec: 75,
+          // Leave time for the stdio response after the Desktop Link HTTP deadline.
+          tool_timeout_sec: lease.desktopLink ? Math.ceil(DESKTOP_LINK_CLIENT_TIMEOUT_MS / 1_000) + 5 : 75,
         }
       : { ...transport, enabled: false },
   };
@@ -81,9 +84,11 @@ export function codexTerminalMcpThreadConfig(lease) {
 export function codexTerminalMcpChildEnvironment(environment, lease) {
   const env = { ...environment };
   delete env.MATRIX_HERDR_RUN_TOKEN;
+  delete env.MATRIX_HERDR_DESKTOP_LINK;
   if (lease) {
     env.MATRIX_HERDR_RUN_TOKEN = lease.token;
     env.GATEWAY_URL = `http://127.0.0.1:${lease.gatewayPort}`;
+    if (lease.desktopLink) env.MATRIX_HERDR_DESKTOP_LINK = "1";
   }
   return env;
 }
