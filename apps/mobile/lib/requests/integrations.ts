@@ -1,4 +1,5 @@
 import { parseIntegrationAttemptStatus, parseIntegrationConnectionMethod, type IntegrationAttemptStatus } from "@matrix-os/contracts";
+import { FIGMA_DISCONNECT_REQUIRED, FIGMA_SERVICE_ID, FigmaConnectionError } from "@matrix-os/contracts/figma-integration";
 import { z } from "zod/v4";
 import { HOSTED_GATEWAY_URL } from "@/lib/hosted-origin";
 import { assertNativeCallbackTarget, MOBILE_INTEGRATIONS_REDIRECT_URI } from "@/lib/native-callback-target";
@@ -183,11 +184,10 @@ export async function createIntegrationConnectUrl(
   if (options.connectionMethod && (serviceId !== "gmail" || !GmailConnectionMethodSchema.safeParse(options.connectionMethod).success)) throw new Error(INTEGRATION_CONNECT_ERROR);
   const label = options.label?.trim();
   if (label && label.length > 100) throw new Error(INTEGRATION_CONNECT_ERROR);
-  const response = await fetchAuthenticatedJson({
+  const response = await fetchAuthenticatedResponse({
     url: integrationUrl(computerGatewayUrl, "/api/integrations/connect"),
     token: clerkToken,
-    schema: ConnectIntegrationResponseSchema.refine(response =>
-      response.service === serviceId && isTrustedConnectUrl(response.url, serviceId)),
+    expectedStatuses: serviceId === FIGMA_SERVICE_ID ? [409] : undefined,
     errorMessage: INTEGRATION_CONNECT_ERROR,
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -197,7 +197,16 @@ export async function createIntegrationConnectUrl(
       ...(options.connectionMethod ? { connectionMethod: options.connectionMethod } : {}),
       ...(label ? { label } : {}),
     }),
+  }, async (result) => {
+    const data: unknown = await result.json();
+    if (result.status === 409 && z.object({ code: z.literal(FIGMA_DISCONNECT_REQUIRED) }).safeParse(data).success) {
+      return FIGMA_DISCONNECT_REQUIRED;
+    }
+    if (!result.ok) throw new Error(INTEGRATION_CONNECT_ERROR);
+    return ConnectIntegrationResponseSchema.refine(response =>
+      response.service === serviceId && isTrustedConnectUrl(response.url, serviceId)).parse(data);
   });
+  if (response === FIGMA_DISCONNECT_REQUIRED) throw new FigmaConnectionError(FIGMA_DISCONNECT_REQUIRED);
   if (response.attemptId) options.onAttempt?.(response.attemptId);
   return response.url;
 }

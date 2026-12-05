@@ -1,6 +1,7 @@
 import { createPostHogConsentRoutes } from "./posthog-consent-routes.js";
 import { POSTHOG_REST_REGION, type PostHogConsentBroker, type PostHogRestRegion } from "@matrix-os/contracts/posthog-rest-integration";
 import { POSTHOG_OAUTH_SERVICE_ID } from "@matrix-os/contracts/integration-marketplace";
+import { FIGMA_DISCONNECT_MESSAGE, FIGMA_DISCONNECT_REQUIRED, FIGMA_SERVICE_ID, FigmaConnectionError } from "@matrix-os/contracts/figma-integration";
 import { nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
 import type { GoogleManagedRouteResolver } from '../google-data/runtime/profile-resolution.js';
 import { createPipedreamGmailAttemptRoutes, type PipedreamGmailAttemptConfig } from "./pipedream-attempts/routes.js";
@@ -568,6 +569,9 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
           : await mcpPresetBroker.connect(uid, def, label);
         return c.json({ url: result.url, service });
       } catch (err) {
+        if (service === FIGMA_SERVICE_ID && err instanceof FigmaConnectionError && err.code === FIGMA_DISCONNECT_REQUIRED) {
+          return c.json({ error: FIGMA_DISCONNECT_MESSAGE, code: FIGMA_DISCONNECT_REQUIRED }, 409);
+        }
         console.error("[integrations] MCP preset connect failed:", err instanceof Error ? err.message : String(err));
         return c.json({ error: "Failed to initiate connection. Please try again." }, 502);
       }

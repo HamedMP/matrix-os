@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Hono } from "hono";
 import { hasCompletedIntegrationConnection, parseConnectedIntegrations } from "../../packages/contracts/src/integration-connections.js";
 import { createIntegrationRoutes } from "../../packages/gateway/src/integrations/routes.js";
 import { createCustomMcpApprovalRoutes } from "../../packages/gateway/src/integrations/custom-mcp/approval-routes.js";
 import { CustomMcpBroker } from "../../packages/gateway/src/integrations/custom-mcp/broker.js";
+import { registerCoreMcpRoutes } from "../../packages/gateway/src/integrations/custom-mcp/core-routes.js";
 import { CoreToolService } from "../../packages/gateway/src/integrations/custom-mcp/core-tools.js";
 import * as crypto from "../../packages/gateway/src/integrations/custom-mcp/crypto.js";
 import { createFigmaOAuthManager } from "../../packages/platform/src/figma-oauth.js";
@@ -11,6 +13,7 @@ import type { PlatformDb } from "../../packages/gateway/src/platform-db.js";
 import { createTestIntegrationDb } from "./native-integration-db-test-helper.js";
 
 const json = (value: unknown) => Response.json(value);
+const figmaUserId = "999999999999999999";
 const callback = "https://app.example.test/api/mcp-servers/oauth/callback";
 
 describe("Matrix-owned Figma", () => {
@@ -60,7 +63,7 @@ describe("Matrix-owned Figma", () => {
     await expect(oauth.complete(state + "x", "test-code")).rejects.toThrow();
     expect(fetcher).not.toHaveBeenCalled();
 
-    fetcher.mockResolvedValueOnce(json({ access_token: "access-token", refresh_token: "refresh-token", expires_in: 60, token_type: "bearer" }));
+    fetcher.mockResolvedValueOnce(json({ user_id_string: figmaUserId, access_token: "access-token", refresh_token: "refresh-token", expires_in: 60, token_type: "bearer" }));
     const { serverId } = await oauth.complete(state, "test-code");
     const token = fetcher.mock.calls[0];
     expect(String(token[0])).toBe("https://api.figma.com/v1/oauth/token");
@@ -91,7 +94,7 @@ describe("Matrix-owned Figma", () => {
     const { oauth, connect, routes } = fixture();
     const authorize = async () => {
       const consent = new URL((await (await connect()).json()).url);
-      fetcher.mockResolvedValueOnce(json({ access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
+      fetcher.mockResolvedValueOnce(json({ user_id_string: figmaUserId, access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
       return oauth.complete(consent.searchParams.get("state")!, "test-code");
     };
     const { serverId } = await authorize();
@@ -109,13 +112,171 @@ describe("Matrix-owned Figma", () => {
     expect(hasCompletedIntegrationConnection(after, "figma", afterRefresh)).toBe(false);
   });
 
+  it("keeps the existing Figma grant usable while reconnect consent is pending or abandoned", async () => {
+    const { oauth, routes, connect } = fixture();
+    const startConsent = async () => new URL((await (await connect()).json()).url).searchParams.get("state")!;
+    const grant = (accessToken: string) => json({ user_id_string: figmaUserId, access_token: accessToken,
+      refresh_token: "refresh-token", expires_in: 3600, token_type: "bearer" });
+    const initial = await startConsent();
+    fetcher.mockResolvedValueOnce(grant("original-token"));
+    const { serverId } = await oauth.complete(initial, "original-code");
+    const pending = await startConsent();
+
+    fetcher.mockResolvedValueOnce(json({ name: "File while reconnecting" }));
+    const read = () => routes.request("/read-call", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ service: "figma", action: "get_file", label: "Figma", connectionId: serverId, params: { fileKey: "design_1" } }) });
+    expect(await (await read()).json()).toMatchObject({ data: { name: "File while reconnecting" } });
+    expect(new Headers(fetcher.mock.calls.at(-1)?.[1]?.headers).get("authorization")).toBe("Bearer original-token");
+
+    fetcher.mockResolvedValueOnce(json({ access_token: "refreshed-token", expires_in: 3600, token_type: "bearer" }));
+    expect((await routes.request(`/${serverId}/refresh`, { method: "POST" })).status).toBe(200);
+    fetcher.mockResolvedValueOnce(grant("reauthorized-token"));
+    expect(await oauth.complete(pending, "reconnect-code")).toEqual({ serverId });
+
+    const abandoned = await startConsent();
+    now = new Date(now.getTime() + 11 * 60 * 1000);
+    await expect(oauth.complete(abandoned, "abandoned-code")).rejects.toMatchObject({ code: "invalid" });
+    fetcher.mockResolvedValueOnce(json({ name: "File after abandoned reconnect" }));
+    expect(await (await read()).json()).toMatchObject({ data: { name: "File after abandoned reconnect" } });
+    expect(new Headers(fetcher.mock.calls.at(-1)?.[1]?.headers).get("authorization")).toBe("Bearer reauthorized-token");
+    expect(fetcher).toHaveBeenCalledTimes(5);
+  });
+
+  it("keeps the original Figma grant when the reconnect token exchange fails", async () => {
+    const { oauth, routes, connect } = fixture();
+    const consent = async () => new URL((await (await connect()).json()).url).searchParams.get("state")!;
+    const initial = await consent();
+    fetcher.mockResolvedValueOnce(json({ user_id_string: figmaUserId, access_token: "original-token",
+      refresh_token: "original-refresh", expires_in: 3600, token_type: "bearer" }));
+    const { serverId } = await oauth.complete(initial, "original-code");
+    const inventory = async () => parseConnectedIntegrations(await (await routes.request("/")).json());
+    const before = await inventory();
+    const reconnect = await consent();
+
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await expect(oauth.complete(reconnect, "reconnect-code")).rejects.toMatchObject({ code: "provider" });
+    expect(await inventory()).toEqual(before);
+    await expect(oauth.complete(reconnect, "reconnect-code")).rejects.toMatchObject({ code: "invalid" });
+
+    fetcher.mockResolvedValueOnce(json({ name: "File after failed reconnect" }));
+    const result = await routes.request("/read-call", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ service: "figma", action: "get_file", label: "Figma", connectionId: serverId, params: { fileKey: "design_1" } }) });
+    expect(await result.json()).toMatchObject({ data: { name: "File after failed reconnect" } });
+    expect(new Headers(fetcher.mock.calls.at(-1)?.[1]?.headers).get("authorization")).toBe("Bearer original-token");
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([false, true])("preserves the account binding across a switched-provider reconnect (prior rejection: %s)", async (rejected) => {
+    const { oauth, broker, connect, routes } = fixture();
+    const authorize = async (providerId: string, accessToken: string) => {
+      const consent = new URL((await (await connect()).json()).url);
+      fetcher.mockResolvedValueOnce(json({ user_id_string: providerId, access_token: accessToken,
+        refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
+      return oauth.complete(consent.searchParams.get("state")!, "test-code");
+    };
+    const { serverId } = await authorize(figmaUserId, "original-token");
+    const action = { userId, connectionId: serverId, actionId: "get_file", params: { fileKey: "design_1" } };
+    if (rejected) {
+      fetcher.mockResolvedValueOnce(new Response(null, { status: 401 }));
+      await expect(broker.callApproved(action)).rejects.toMatchObject({ code: "expired" });
+    }
+    const before = parseConnectedIntegrations(await (await routes.request("/")).json());
+
+    await expect(authorize("999999999999999998", "different-user-token")).rejects.toMatchObject({ code: "account_mismatch" });
+    const after = parseConnectedIntegrations(await (await routes.request("/")).json());
+    expect(after).toEqual(before);
+
+    if (!rejected) {
+      fetcher.mockResolvedValueOnce(json({ name: "Original account file" }));
+      await expect(broker.callApproved(action)).resolves.toEqual({ name: "Original account file" });
+      expect(new Headers(fetcher.mock.calls.at(-1)?.[1]?.headers).get("authorization")).toBe("Bearer original-token");
+    }
+    await expect(authorize(figmaUserId, "replacement-token")).resolves.toEqual({ serverId });
+  });
+
+  it("keeps a legacy grant usable and refuses to replace it without the original Figma identity", async () => {
+    const { oauth, broker, routes, connect } = fixture();
+    const consent = async () => new URL((await (await connect()).json()).url).searchParams.get("state")!;
+    const original = await consent();
+    fetcher.mockResolvedValueOnce(json({ user_id_string: figmaUserId, access_token: "original-token",
+      refresh_token: "original-refresh", expires_in: 3600, token_type: "bearer" }));
+    const { serverId } = await oauth.complete(original, "original-code");
+    const reconnect = await consent();
+    const row = await db.getCustomMcpServerForBroker(serverId, userId);
+    if (!row?.encrypted_credentials) throw new Error("Missing Figma fixture grant");
+    const binding = { userId, serverId };
+    const key = Buffer.alloc(32, 42);
+    const credential = crypto.decryptCustomMcpCredential<Record<string, unknown>>(row.encrypted_credentials, key, binding);
+    delete credential.providerUserId;
+    expect(await db.updateCustomMcpServer(serverId, userId, row.revision, {
+      expectedEncryptedCredentials: row.encrypted_credentials,
+      encryptedCredentials: crypto.encryptCustomMcpCredential(credential, key, binding),
+    })).not.toBeNull();
+
+    fetcher.mockResolvedValueOnce(json({ user_id_string: "999999999999999998", access_token: "other-token",
+      refresh_token: "other-refresh", expires_in: 3600, token_type: "bearer" }));
+    const refusedReconnect = await connect();
+    expect(refusedReconnect.status).toBe(409);
+    expect(await refusedReconnect.json()).toMatchObject({ code: "figma_disconnect_required" });
+    await expect(oauth.complete(reconnect, "different-account-code")).rejects.toMatchObject({ code: "figma_disconnect_required" });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    fetcher.mockReset().mockResolvedValueOnce(json({ name: "File from the original account" }));
+    await expect(broker.callApproved({ userId, connectionId: serverId, actionId: "get_file", params: { fileKey: "design_1" } }))
+      .resolves.toEqual({ name: "File from the original account" });
+    expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer original-token");
+
+    expect((await routes.request(`/${serverId}`, { method: "DELETE" })).status).toBe(200);
+    const replacement = await consent();
+    fetcher.mockResolvedValueOnce(json({ user_id_string: "999999999999999998", access_token: "other-token",
+      refresh_token: "other-refresh", expires_in: 3600, token_type: "bearer" }));
+    expect((await oauth.complete(replacement, "new-connection-code")).serverId).not.toBe(serverId);
+  });
+
+  it.each(["/call", "/read-call", "/core/call"])("keeps file permissions and throttling actionable through %s", async (path) => {
+    const { oauth, broker, connect, routes } = fixture();
+    const consent = new URL((await (await connect()).json()).url);
+    fetcher.mockResolvedValueOnce(json({ user_id_string: figmaUserId, access_token: "access-token",
+      refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
+    const { serverId } = await oauth.complete(consent.searchParams.get("state")!, "test-code");
+    const file = { fileKey: "design_1" };
+    let requestRoutes = routes;
+    let requestBody = JSON.stringify({ service: "figma", action: "get_file", label: "Figma", connectionId: serverId, params: file });
+    if (path === "/core/call") {
+      const projection = { upsert: vi.fn(), remove: vi.fn(), read: vi.fn().mockResolvedValue(null) };
+      const raw = new CustomMcpBroker({ db, encryptionKey: Buffer.alloc(32, 42), projection,
+        figmaRest: { configured: oauth.configured, call: broker.callApproved } });
+      const core = new CoreToolService({ broker: raw, approvals: db });
+      requestRoutes = new Hono();
+      registerCoreMcpRoutes(requestRoutes, { core, requireUser: async () => userId, allowToolCalls: true });
+      const service = (await core.serviceSlugs(userId)).get(serverId)!;
+      requestBody = JSON.stringify({ service, tool: "get_file", approvalGranted: false, arguments: file });
+    }
+    const read = () => requestRoutes.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: requestBody });
+
+    fetcher.mockResolvedValueOnce(Response.json({ privateProviderBody: "internal provider diagnostics" }, { status: 403 }));
+    const permission = await read();
+    fetcher.mockResolvedValueOnce(Response.json({ privateProviderBody: "internal provider diagnostics" },
+      { status: 429, headers: { "retry-after": "73", "x-figma-plan-tier": "pro" } }));
+    const throttled = await read();
+
+    expect([permission.status, throttled.status]).toEqual([403, 429]);
+    expect(await permission.json()).toEqual({ error: "File access was denied. Check the connected account's permissions." });
+    expect(throttled.headers.get("retry-after")).toBe("73");
+    expect(throttled.headers.has("x-figma-plan-tier")).toBe(false);
+    expect(await throttled.json()).toEqual({ error: "Rate limited by provider. Please try again later.", retry_after: 73 });
+
+    expect(await (await routes.request("/")).json()).toMatchObject([{ id: serverId, status: "active" }]);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
   it.each([
     ["get_file", { fileKey: "design_1" }, "GET"],
     ["post_comment", { fileKey: "design_1", message: "Review please" }, "POST"],
   ] as const)("requires reconnection after Figma rejects %s without replaying the request", async (actionId, params, method) => {
     const { oauth, broker, connect, routes } = fixture();
     const consent = new URL((await (await connect()).json()).url);
-    fetcher.mockResolvedValueOnce(json({ access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
+    fetcher.mockResolvedValueOnce(json({ user_id_string: figmaUserId, access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
     const { serverId } = await oauth.complete(consent.searchParams.get("state")!, "test-code");
     fetcher.mockResolvedValueOnce(new Response(null, { status: 401 }));
     const action = { userId, actionId, params, connectionId: serverId };
@@ -129,7 +290,7 @@ describe("Matrix-owned Figma", () => {
   it("keeps a newer Figma token when an earlier request returns a late rejection", async () => {
     const { oauth, broker, connect, routes } = fixture();
     const consent = new URL((await (await connect()).json()).url);
-    fetcher.mockResolvedValueOnce(json({ access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
+    fetcher.mockResolvedValueOnce(json({ user_id_string: figmaUserId, access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
     const { serverId } = await oauth.complete(consent.searchParams.get("state")!, "test-code");
     const dispatched = Promise.withResolvers<void>();
     const late = Promise.withResolvers<Response>();
@@ -156,7 +317,7 @@ describe("Matrix-owned Figma", () => {
   it("exposes the native account to Matrix Core and preserves pending comment approval across token refresh", async () => {
     const { oauth, broker, connect, routes } = fixture();
     const consent = new URL((await (await connect()).json()).url);
-    fetcher.mockResolvedValueOnce(json({ access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
+    fetcher.mockResolvedValueOnce(json({ user_id_string: figmaUserId, access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
     const { serverId } = await oauth.complete(consent.searchParams.get("state")!, "test-code");
     const projection = { upsert: vi.fn(), remove: vi.fn(), read: vi.fn().mockResolvedValue(null) };
     const raw = new CustomMcpBroker({ db, encryptionKey: Buffer.alloc(32, 42), projection,
