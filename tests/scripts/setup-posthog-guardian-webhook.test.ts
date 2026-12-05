@@ -93,7 +93,10 @@ describe("guardian destination payload", () => {
       person: { url: "https://eu.posthog.com/project/123/person/user_2abcDEF123" },
       replayUrl: null,
     });
-    // HMAC-SHA256(key = inputs.secret, data = body), hex: what sha256HmacChainHex([secret, body]) is meant to yield.
+    // HMAC-SHA256(key = inputs.secret, data = body), hex: PostHog's hogvm
+    // implements sha256HmacChainHex([key, data]) as createHmac("sha256", key).update(data).
+    // The template itself cannot run here: Hog compiles to bytecode only in
+    // PostHog's server-side compiler, and @posthog/hogvm executes bytecode only.
     const signals: Array<{ clerkUserId: string }> = [];
     const route = createPosthogRoutes({ secret: WEBHOOK.secret, appHost: "eu.posthog.com", onSignal: s => signals.push(s) });
     const response = await route.request("/ingest/posthog", {

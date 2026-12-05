@@ -15,6 +15,7 @@ interface Service {
   networks?: string[];
   env_file?: Array<string | { path: string }>;
   restart?: string;
+  profiles?: string[];
   healthcheck?: { test: string | string[] };
   build?: { context: string; dockerfile: string };
   environment?: Record<string, string>;
@@ -30,6 +31,18 @@ async function compose() {
 }
 
 describe("guardian ops compose wiring", () => {
+  it("keeps guardian and guardian-db behind the guardian profile so observability alone needs no Guardian env files", async () => {
+    // Fault: the documented observability startup fails on a missing
+    // guardian.env / guardian-db.env for operators who never set up Guardian.
+    const { services } = await compose();
+    for (const [name, service] of Object.entries(services)) {
+      const usesGuardianEnv = JSON.stringify(service.env_file ?? []).includes("guardian");
+      if (name.startsWith("guardian") || usesGuardianEnv) expect(service.profiles, name).toEqual(["guardian"]);
+      else expect(service.profiles, name).toBeUndefined();
+    }
+    expect(Object.keys(services)).toEqual(expect.arrayContaining(["guardian", "guardian-db"]));
+  });
+
   it("keeps guardian-db on an internal network with no published ports", async () => {
     const { services, networks } = await compose();
     const db = services["guardian-db"]!;
@@ -77,5 +90,20 @@ describe("guardian ops compose wiring", () => {
     expect(docker).toMatch(/RUN pnpm fetch /);
     expect(docker).toMatch(/pnpm install --offline --frozen-lockfile[^\n]*\\\n[^\n]*\n\s*--filter '@matrix-os\/guardian\.\.\.'/);
     expect(docker).toMatch(/^USER guardian$/m);
+  });
+
+  it("gives pnpm fetch the root manifest and every patch file the lockfile references", async () => {
+    // Fault: the lockfile pins patched packages; without their patch files
+    // (and the root manifest that declares them) the frozen install fails.
+    const docker = await readFile("packages/guardian/Dockerfile", "utf8");
+    const root = JSON.parse(await readFile("package.json", "utf8")) as { pnpm?: { patchedDependencies?: Record<string, string> } };
+    const patches = Object.values(root.pnpm?.patchedDependencies ?? {});
+    expect(patches.length).toBeGreaterThan(0);
+    const fetchAt = docker.indexOf("RUN pnpm fetch");
+    const before = docker.slice(0, fetchAt);
+    const deps = before.slice(before.indexOf("AS deps"));
+    expect(deps).toMatch(/^COPY [^\n]*\bpackage\.json\b[^\n]*\.\/\s*$/m);
+    const dirs = new Set(patches.map(path => path.split("/")[0]));
+    for (const dir of dirs) expect(deps).toMatch(new RegExp(`^COPY ${dir} ${dir}\\s*$`, "m"));
   });
 });
