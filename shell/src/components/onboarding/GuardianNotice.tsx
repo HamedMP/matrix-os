@@ -1,9 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type KeyboardEvent } from "react";
 import { XIcon } from "@/lib/hugeicons";
 import { Button } from "@/components/ui/button";
 import { readNoticeDismissed, rememberNoticeDismissed } from "./guardian-notice-preference";
+
+// Enter on the focused dismiss button must not reach page-level shortcuts such
+// as the default-installs Build shortcut. Escape still reaches the page.
+function keepKeysInNotice(event: KeyboardEvent<HTMLButtonElement>): void {
+  if (event.key !== "Escape") event.stopPropagation();
+}
 
 export const GUARDIAN_NOTICE_COPY =
   "Matrix watches for setup problems and may send you tips. You can turn this off in Settings.";
@@ -35,6 +41,7 @@ export function GuardianNotice() {
           rememberNoticeDismissed();
           setDismissed(true);
         }}
+        onKeyDown={keepKeysInNotice}
         className="shrink-0 text-forest/60"
       >
         <XIcon aria-hidden="true" />
