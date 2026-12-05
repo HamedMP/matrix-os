@@ -1,10 +1,12 @@
 interface MatrixOSDb {
   find(table: string, opts?: {
     where?: Record<string, unknown>;
+    columns?: readonly string[];
     orderBy?: Record<string, "asc" | "desc">;
     limit?: number;
     offset?: number;
   }): Promise<Record<string, unknown>[]>;
+  saveWhiteboardScene?(input: Record<string, unknown>): Promise<{ ok: boolean }>;
   findOne(table: string, id: string): Promise<Record<string, unknown> | null>;
   insert(table: string, data: Record<string, unknown>): Promise<{ id: string }>;
   update(table: string, id: string, data: Record<string, unknown>): Promise<{ ok: boolean }>;

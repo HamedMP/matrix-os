@@ -1,0 +1,92 @@
+.wb-studio {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  block-size: 100dvh;
+  min-inline-size: 0;
+  color: var(--app-fg);
+  background: var(--app-bg);
+}
+.wb-studio__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 56px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--app-border);
+  background: var(--app-card);
+}
+.wb-studio__board {
+  min-inline-size: 0;
+  max-inline-size: 45%;
+}
+.wb-studio__board span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-studio__actions, .wb-studio__dialog-actions {
+  display: flex;
+  gap: 4px;
+}
+.wb-studio__actions .wb-tool { min-inline-size: 40px; min-block-size: 40px; }
+.wb-studio__status {
+  margin-inline-start: auto;
+  font-size: 12px;
+  color: var(--app-muted-fg);
+}
+.wb-studio__boards, .wb-studio__error {
+  position: absolute;
+  z-index: 20;
+  inset-inline-start: 10px;
+  display: flex;
+  gap: 6px;
+  max-inline-size: calc(100% - 20px);
+  background: var(--app-card);
+  border: 1px solid var(--app-border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.wb-studio__boards {
+  inset-block-start: 54px;
+  inline-size: 270px;
+  max-block-size: 55%;
+  overflow: auto;
+  flex-direction: column;
+  padding: 8px;
+}
+.wb-studio__boards button {
+  padding: 8px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+}
+.wb-studio__boards button:focus-visible, .wb-studio__boards button[aria-current] { background: var(--app-muted); }
+.wb-studio__error {
+  bottom: 62px;
+  padding: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.wb-editor { position: relative; flex: 1; min-block-size: 0; }
+.wb-studio__empty { display: grid; flex: 1; place-items: center; }
+.wb-studio__dialog {
+  padding: 20px;
+  border: 1px solid var(--app-border);
+  border-radius: 14px;
+  background: var(--app-card);
+  color: var(--app-fg);
+  max-inline-size: calc(100% - 32px);
+}
+.wb-studio__dialog::backdrop { background: rgb(0 0 0 / 45%); }
+.wb-studio__dialog input { max-inline-size: 100%; }
+.wb-studio__dialog-actions { margin-block-start: 14px; justify-content: flex-end; }
+@media (max-width: 480px) {
+  .wb-studio__bar { flex-wrap: wrap; }
+  .wb-studio__status { max-inline-size: 100%; }
+}

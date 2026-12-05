@@ -100,6 +100,7 @@ export function registerBridgeDataRoutes(app: Hono, options: BridgeDataRouteOpti
         case "find":
           return c.json(await queryEngine.find(appSlug, safeTable, {
             filter: body.filter,
+            columns: body.columns,
             orderBy: body.orderBy,
             limit: body.limit,
             offset: body.offset,
@@ -128,6 +129,11 @@ export function registerBridgeDataRoutes(app: Hono, options: BridgeDataRouteOpti
         case "compareAndSwap": {
           const result = await queryEngine.compareAndSwap(appSlug, safeTable, body.id, body.expectedPayload, body.data);
           if (result.ok) broadcast({ type: "data:change", app: appSlug, key: safeTable });
+          return c.json(result);
+        }
+        case "saveWhiteboardScene": {
+          const result = await queryEngine.saveWhiteboardScene(body.input);
+          if (result.ok) broadcast({ type: "data:change", app: appSlug, key: "scenes" });
           return c.json(result);
         }
         case "bulkUpdate": {
