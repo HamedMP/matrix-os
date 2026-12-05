@@ -13,6 +13,8 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 const report: CaseReport = {
+  clerkUserId: "user_A1",
+  caseId: "case-1",
   handle: "alice",
   phase: "provisioning",
   errorClass: "stall:provisioning",
@@ -52,6 +54,12 @@ describe("formatCaseReport", () => {
     expect(text).toContain("0.82");
     expect(text).toContain("Your computer is starting.");
     expect(text).toContain("delivered");
+  });
+
+  it("names the user and case, escaped, even without a handle", () => {
+    const text = formatCaseReport({ ...report, handle: null, clerkUserId: "user_<!here>" });
+    expect(text).toContain("*Handle:* (none)");
+    expect(text).toContain("*User:* user_&lt;!here&gt; · *Case:* case-1");
   });
 
   it("escapes model text and caps the diagnosis at 1500 characters", () => {
