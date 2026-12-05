@@ -30,14 +30,14 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
     main { width: 100%; max-width: 440px; }
     h1 { font-size: 24px; margin: 0 0 8px; }
     p { color: ${desktopPalette.textMuted}; line-height: 1.5; margin: 0 0 16px; }
-    .card { border: 1px solid rgba(0,0,0,0.12); border-radius: 14px; padding: 16px; margin-bottom: 16px; background: #fff; }
+    .card { border: 1px solid rgba(0,0,0,0.12); border-radius: 14px; padding: 16px; margin-bottom: 16px; background: ${desktopPalette.paper}; }
     dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; font-size: 14px; }
     dt { color: ${desktopPalette.textMuted}; }
     dd { margin: 0; overflow-wrap: anywhere; }
     label { display: block; font-size: 14px; margin-bottom: 6px; }
     input { width: 100%; font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(0,0,0,0.2); margin-bottom: 12px; }
     button { width: 100%; font: inherit; font-weight: 600; padding: 12px; border: 0; border-radius: 10px;
-      background: ${desktopPalette.forest}; color: #fff; cursor: pointer; }
+      background: ${desktopPalette.forest}; color: ${desktopPalette.paper}; cursor: pointer; }
     button:disabled { opacity: 0.6; cursor: default; }
     .note { font-size: 13px; }
     [hidden] { display: none !important; }
