@@ -66,6 +66,16 @@ describe("guardian ops compose wiring", () => {
     expect(guardian.build?.dockerfile).toBe("packages/guardian/Dockerfile");
   });
 
+  it("gives guardian Google credentials from an optional read-only host directory", async () => {
+    // Fault: GCP_PROJECT_ID enables cloud_logs, but without Application Default
+    // Credentials every Cloud Logging lookup fails. A short-syntax directory
+    // mount keeps the profile startable when the operator provides no key.
+    const { services } = await compose();
+    const guardian = services.guardian!;
+    expect(guardian.volumes).toContain("/opt/matrix-observability/guardian-gcp:/run/secrets/guardian-gcp:ro");
+    expect(guardian.environment?.GOOGLE_APPLICATION_CREDENTIALS).toBe("/run/secrets/guardian-gcp/credentials.json");
+  });
+
   it("exposes only the three guardian POST routes through logs-edge", async () => {
     const caddy = await readFile("distro/observability/logs-edge/Caddyfile", "utf8");
     expect(PUBSUB_BODY_LIMIT).toBe(256 * 1024);
