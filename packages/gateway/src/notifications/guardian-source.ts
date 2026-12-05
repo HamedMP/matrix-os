@@ -30,14 +30,20 @@ export function guardianTipNotification(input: {
   };
 }
 
-/** Pending while the Guardian chat is active and the tip is unread; undefined once it no longer needs a push. */
+/**
+ * Pending while the Guardian chat is active and the tip is unread; undefined once it no longer needs a push.
+ * Muted when either the chat is muted or Setup tips is off (guardian_local_state, read at send time so a tip
+ * waiting out the phone reply delay is suppressed if the owner turns tips off meanwhile).
+ */
 export function createGuardianTipSource(db: Kysely<NotificationDatabase>, ownerId: string) {
   return async function pendingGuardianTip(event: NotificationEvent): Promise<GuardianTipNotification | undefined> {
     if (!event.chat_id || event.message_seq === null) return undefined;
     const { rows: [row] } = await sql<{ read: boolean; muted: boolean }>`
-      SELECT COALESCE(s.read_through_seq >= ${event.message_seq}, false) AS read, COALESCE(s.muted, false) AS muted
+      SELECT COALESCE(s.read_through_seq >= ${event.message_seq}, false) AS read,
+        (COALESCE(s.muted, false) OR COALESCE(g.muted, false)) AS muted
       FROM chats c
       LEFT JOIN chat_user_state s ON s.chat_id=c.id AND s.principal_id=${ownerId}
+      LEFT JOIN guardian_local_state g ON g.owner_id=${ownerId}
       WHERE c.id=${event.chat_id} AND c.owner_type='personal' AND c.owner_id=${ownerId} AND c.lifecycle='active'
     `.execute(db);
     if (!row) return undefined;

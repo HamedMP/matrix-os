@@ -401,6 +401,25 @@ describe("guardian gateway routes", () => {
       }
     });
 
+    it("does not push a tip waiting out the reply delay once Setup tips is turned off", async () => {
+      expect((await postMessage(nextMessage())).status).toBe(204);
+      const send = vi.fn().mockResolvedValue(undefined);
+      let clock = now.getTime() + 20_000;
+      const router = createNotificationRouter({ db: db(), ownerId: OWNER, transport: { send }, now: () => clock,
+        preferences: async () => DEFAULT_NOTIFICATION_PREFERENCES });
+      try {
+        await router.tick();
+        expect(send).not.toHaveBeenCalled();
+        expect((await ownerRequest("/mute", { method: "POST", body: JSON.stringify({ muted: true }) })).status).toBe(200);
+        clock = now.getTime() + 61_000;
+        await router.tick();
+        expect(send).not.toHaveBeenCalled();
+        expect((await notifications()).map((row) => row.state)).toEqual(["suppressed"]);
+      } finally {
+        await router.close();
+      }
+    });
+
     it("pushes an unread tip and resolves it once the Guardian chat is read", async () => {
       expect((await postMessage(nextMessage())).status).toBe(204);
       const send = vi.fn().mockResolvedValue(undefined);
