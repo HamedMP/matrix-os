@@ -27,14 +27,20 @@ inspector.
    - Open in sidebar
    - Open in Editor (Electron Desktop only; the web Chat has no Editor)
    - Open in Files
-   - Copy full path (`/home/matrix/home/...` for home files; the project's
-     absolute root for project files when known, otherwise omitted)
+   - Copy full path (`/home/matrix/home/...` for home files; project files use
+     the project's files location; omitted for worktree files)
    - Copy relative path
    - Download
    - Move to Trash (sidebar tree only, as today)
 
    The file menu takes precedence over the transcript menu (Copy selected text,
-   Copy chat ID) when the right-click lands on a path.
+   Copy chat ID) when the right-click lands on a path. Inline paths with a line
+   suffix (`src/a.ts:42`) become file chips and act on the file itself.
+
+   **Web limitation:** markdown file links (`[x](path)`) in the web Chat keep
+   Streamdown's default link renderer, whose link-safety confirm is on by
+   default; replacing it would drop that confirm for every web link. On web the
+   menu covers inline path chips, tree rows and the preview header.
 3. **Reveal in the tree.** Opening a file from Chat expands every folder on its
    path and scrolls the file to the centre of the tree, selected. The gateway
    hides dot-folders from listings (`files-tree.ts`), so when the opened file

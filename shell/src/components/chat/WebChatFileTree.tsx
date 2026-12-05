@@ -1,8 +1,9 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { ChevronRight, FileCode2, Folder, FolderOpen } from "lucide-react";
 import { revealedHiddenChild } from "@matrix-os/contracts";
-import { ChatInspectorFileRoot } from "@matrix-os/ui";
+import { ChatInspectorFileRoot, FilePreviewActions } from "@matrix-os/ui";
+import { ChatFileActionsContext } from "./web-chat-file-actions";
 import { z } from "zod/v4";
 import { WebChatFileSearch } from "./WebChatFileSearch";
 import { loadWorktreeFileEntries, type WorktreeFileScope } from "./web-chat-worktree-files";
@@ -52,6 +53,13 @@ function FileBranch({
   const offset = page.query === query && page.selection === selectedPath && page.request === revealKey ? page.start : undefined;
   const [retry, setRetry] = useState(0);
   const selectedRow = useRef<HTMLButtonElement>(null);
+  const fileActions = useContext(ChatFileActionsContext);
+  const withRowActions = (fullPath: string, kind: "file" | "directory", row: ReactElement) => {
+    const actions = fileActions?.forResource(worktree ? { kind: "project", projectId: worktree.projectId, worktreeId: worktree.worktreeId, path: fullPath } : { kind: "home", path: fullPath }, kind);
+    if (!actions) return row;
+    const { name, ...handlers } = actions;
+    return <FilePreviewActions name={name} {...handlers}>{row}</FilePreviewActions>;
+  };
   useEffect(() => {
     if (status === "ready") selectedRow.current?.scrollIntoView?.({ block: "center" });
   }, [status, selectedPath, revealKey]);
@@ -119,7 +127,7 @@ function FileBranch({
           const directory = entry.type === "directory";
           return (
             <div key={entry.name}>
-              <button
+              {withRowActions(fullPath, directory ? "directory" : "file", <button
                 type="button"
                 role="treeitem"
                 aria-label={entry.name}
@@ -146,7 +154,7 @@ function FileBranch({
                   <FileCode2 size={14} aria-hidden />
                 )}
                 <span className="truncate">{entry.name}</span>
-              </button>
+              </button>)}
               {directory && open && depth < 12 ? (
                 <FileBranch
                   gatewayUrl={gatewayUrl}

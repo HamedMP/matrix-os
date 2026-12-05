@@ -1,7 +1,8 @@
 "use client";
 
 import { createContext, useContext, type ComponentProps } from "react";
-import { ChatMessageFileLink } from "@matrix-os/ui";
+import { ChatMessageFileLink, FilePreviewActions } from "@matrix-os/ui";
+import { ChatFileActionsContext } from "@/components/chat/web-chat-file-actions";
 import { resolveChatMessageLink } from "@matrix-os/contracts";
 import { parseContentSegments, type UICardData, type UIOptionData } from "@/lib/ui-blocks";
 import { MessageResponse } from "@/components/ai-elements/message";
@@ -74,7 +75,15 @@ function ChatInlineCode({ children, className, node: _node, ...props }: Componen
   const openFile=useContext(ChatFileOpenContext);
   const value=String(children);
   const target=/[\\/]/.test(value) ? resolveChatMessageLink(value) : null;
-  if(openFile && target?.kind === "file") return <ChatMessageFileLink path={value} label={target.path.split("/").at(-1)!} onOpen={()=>openFile(value)}/>;
+  const fileActions=useContext(ChatFileActionsContext);
+  if(openFile && target?.kind === "file") {
+    const link=<ChatMessageFileLink path={value} label={target.path.split("/").at(-1)!} onOpen={()=>openFile(value)}/>;
+    const actions=fileActions?.forMessagePath(value, "file");
+    if(!actions) return link;
+    const { name, ...handlers }=actions;
+    // Radix needs a DOM trigger; ChatMessageFileLink does not forward refs.
+    return <FilePreviewActions name={name} {...handlers}><span className="inline">{link}</span></FilePreviewActions>;
+  }
   return <code {...props} className={className ?? "rounded bg-muted px-1.5 py-0.5 font-mono text-sm"}>{children}</code>;
 }
 const chatMarkdownComponents={inlineCode:ChatInlineCode};
