@@ -204,6 +204,8 @@ Every person who signs up for Matrix should finish onboarding without getting st
 4. VPS Guardian: the host-bundle unit and migration, the gateway `/api/guardian/message` endpoint, the Guardian thread and the notification.
 5. Turn on automatic send, after the team reviews a week of Slack-only cases.
 
+Public docs: a separate PR in the private `FinnaAI/matrix-os-site` repository adds a user page under `content/docs/`. It ships before automatic send is turned on (layer 5) and covers what the Guardian watches, what a user sees (help card, Guardian thread, notification), the 3-per-day limit and the 14-day window, and how to mute it. It names no internal hosts, rules or vendors. The internal runbook `docs/dev/onboarding-guardian.md` does not replace it.
+
 Later: a separate spec to package the central Guardian for other companies.
 
 ## Acceptance checks
