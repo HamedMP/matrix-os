@@ -9,6 +9,7 @@ interface GranolaPresetRow {
   id: string;
   status: string;
   created_at: Date | string;
+  discovered_at?: Date | string | null;
   tools: Array<{ name: string; inputSchema?: unknown }>;
 }
 

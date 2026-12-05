@@ -263,11 +263,16 @@ export class CustomMcpBroker {
       tools.some((tool) => tool.name === name))) {
       throw new CustomMcpBrokerError("upstream", "Curated MCP tool contract is unavailable");
     }
+    const now = this.options.now?.() ?? new Date();
+    // OAuth reauthorization keeps the row ID, so the catalog activation time
+    // also lets Settings distinguish a completed reconnect from its snapshot.
+    const previousDiscovery = row.discovered_at?.getTime() ?? 0;
+    const discoveredAt = new Date(Math.max(now.getTime(), previousDiscovery + 1));
     const updated = await this.options.db.updateCustomMcpServer(row.id, input.userId, row.revision, {
       tools,
       enabled: true,
       status: "ready",
-      discoveredAt: this.options.now?.() ?? new Date(),
+      discoveredAt,
     });
     if (!updated) throw new CustomMcpBrokerError("conflict");
     await this.options.projection.upsert(input.userId, toProjection(updated));
@@ -439,7 +444,7 @@ export class CustomMcpBroker {
     userId: string; serverId: string; toolName: string;
     arguments?: Record<string, unknown>; localProjection: CustomMcpServerProjection | null;
     approvalGranted?: boolean; approvalReceipt?: string; externalApprovalId?: string; actorId?: string; runId?: string;
-  }, managedPresetId?: string): Promise<unknown> {
+  }, managedPresetId?: string, projectId?: number): Promise<unknown> {
     if (input.approvalGranted === true) throw new CustomMcpBrokerError("forbidden");
     const row = await this.requirePrivate(input.userId, input.serverId);
     // Managed meta-tools may reach write APIs. Only the reviewed action planner
@@ -449,14 +454,14 @@ export class CustomMcpBroker {
     }
     if (!row.enabled || row.status !== "ready") throw new CustomMcpBrokerError("forbidden");
     const requirements = managedPresetId ? managedToolWriteRequirements(managedPresetId, input.toolName, input.arguments) : { write: false, requiredScopes: [] };
-    const enforceWriteGrant = (snapshot: typeof row) => {
-      if (!requirements.write || !managedPresetId) return;
+    const enforceGrant = (snapshot: typeof row) => {
+      if (!managedPresetId || (!requirements.write && requirements.requiredScopes.length === 0)) return;
       const grant = this.presetWriteAuthorization(input.userId, snapshot, managedPresetId);
-      if (!grant.enabled || !requirements.requiredScopes.every(scope => grant.scopes.includes(scope))) {
+      if ((requirements.write && !grant.enabled) || !requirements.requiredScopes.every(scope => grant.scopes.includes(scope))) {
         throw new CustomMcpBrokerError("forbidden");
       }
     };
-    enforceWriteGrant(row);
+    enforceGrant(row);
     const tool = row.enforcement_projection.find((candidate) => candidate.name === input.toolName);
     const localTool = input.localProjection?.tools.find((candidate) => candidate.name === input.toolName);
     if (!tool?.enabled
@@ -489,11 +494,19 @@ export class CustomMcpBroker {
     if (current.revision !== row.revision || !current.enabled || current.status !== "ready") {
       throw new CustomMcpBrokerError("forbidden");
     }
-    enforceWriteGrant(current);
+    enforceGrant(current);
     input.signal?.throwIfAborted();
+    let targetUrl = row.url;
+    if (projectId !== undefined) {
+      const url = new URL(targetUrl);
+      if (managedPresetId !== "posthog_oauth" || !Number.isSafeInteger(projectId) || projectId < 1
+        || url.origin !== "https://mcp.posthog.com" || url.pathname !== "/mcp") throw new CustomMcpBrokerError("forbidden");
+      url.searchParams.set("project_id", String(projectId));
+      targetUrl = url.href;
+    }
     return this.client.callTool({
       serverId: row.id,
-      url: row.url,
+      url: targetUrl,
       authorization,
       toolName: input.toolName,
       arguments: input.arguments,
@@ -522,12 +535,14 @@ export class CustomMcpBroker {
   }
 
   async callManagedPresetTool(input: {
-    userId: string; serverId: string; presetId: string; toolName: string;
+    userId: string; serverId: string; presetId: string; toolName: string; projectId?: number;
     arguments?: Record<string, unknown>;
   }): Promise<unknown> {
+    if (input.presetId === "posthog_oauth" && (input.toolName === "query-trends" || input.toolName === "insight-create")
+      && input.projectId === undefined) throw new CustomMcpBrokerError("forbidden");
     const localProjection = this.options.projection.read
       ? await this.options.projection.read(input.userId, input.serverId) : null;
-    return this.executeTool({ ...input, localProjection }, input.presetId);
+    return this.executeTool({ ...input, localProjection }, input.presetId, input.projectId);
   }
 
   async prepareToolApproval(input: {

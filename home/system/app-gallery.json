@@ -1763,7 +1763,7 @@
       ],
       "services": [
         {
-          "id": "posthog",
+          "id": "posthog_oauth",
           "name": "PostHog",
           "actions": [
             "list_projects",
