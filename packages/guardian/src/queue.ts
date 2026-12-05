@@ -26,6 +26,8 @@ export interface TriageQueueOptions {
   concurrency?: number;
   maxQueued?: number;
   dedupCap?: number;
+  /** Called with the signal of an item dropped because the queue was full, so its producer can offer it again. */
+  onDrop?: (signal: GuardianSignal) => void;
 }
 
 export interface TriageQueue {
@@ -109,6 +111,11 @@ export function createTriageQueue(options: TriageQueueOptions): TriageQueue {
         const dropped = pending.shift()!;
         seen.delete(dropped.key);
         console.warn("[guardian] triage queue full, dropped the oldest item");
+        try {
+          options.onDrop?.(dropped.signal);
+        } catch (err: unknown) {
+          console.error("[guardian] triage drop handler failed:", errorLabel(err));
+        }
       }
       pump();
       return "queued";
