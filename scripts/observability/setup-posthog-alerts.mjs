@@ -223,6 +223,10 @@ const GUARDIAN_EVENT_FILTER = [
 // id, from MATRIX_CLERK_USER_ID) but falls back to the handle, or
 // "matrix-gateway", when that is unset and sends no clerkUserId property; the
 // Guardian drops events whose id is not a Clerk user id.
+//
+// errorCode: VPS provision failures send failure_code and gateway onboarding
+// failures send reason_kind; the first non-empty of errorCode, failure_code,
+// reason_kind is forwarded as errorCode (the Guardian sanitizes it to a slug).
 const GUARDIAN_HOG = `let name := event.event
 if (name = 'gateway_product' and event.properties.event = 'onboarding_failed') {
   name := 'onboarding_failed'
@@ -231,9 +235,16 @@ let owner := event.distinct_id
 if (notEmpty(event.properties.clerkUserId)) {
   owner := event.properties.clerkUserId
 }
+let errorCode := event.properties.errorCode
+if (not notEmpty(errorCode)) {
+  errorCode := event.properties.failure_code
+}
+if (not notEmpty(errorCode)) {
+  errorCode := event.properties.reason_kind
+}
 let props := {
   'clerkUserId': event.properties.clerkUserId,
-  'errorCode': event.properties.errorCode,
+  'errorCode': errorCode,
   'handle': event.properties.handle,
   'phase': event.properties.phase,
   '$exception_type': event.properties.$exception_type,

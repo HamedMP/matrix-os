@@ -82,6 +82,28 @@ describe("guardian destination payload", () => {
     expect(payload.hog).toMatch(/if \(notEmpty\(event\.properties\.clerkUserId\)\) \{\s*owner := event\.properties\.clerkUserId/);
   });
 
+  it("forwards the producers' failure reason as errorCode: errorCode, then failure_code, then reason_kind", () => {
+    expect(payload.hog).toMatch(/let errorCode := event\.properties\.errorCode\s+if \(not notEmpty\(errorCode\)\) \{\s*errorCode := event\.properties\.failure_code\s*\}\s+if \(not notEmpty\(errorCode\)\) \{\s*errorCode := event\.properties\.reason_kind\s*\}/);
+    expect(payload.hog).toContain("'errorCode': errorCode,");
+    expect(payload.hog).not.toContain("'errorCode': event.properties.errorCode");
+  });
+
+  it("keeps different forwarded failure reasons in different error classes", async () => {
+    const classes: string[] = [];
+    const route = createPosthogRoutes({ secret: WEBHOOK.secret, appHost: "eu.posthog.com", onSignal: s => classes.push(s.errorClass) });
+    for (const errorCode of ["server_create_failed", "dns_timeout"]) {
+      const body = JSON.stringify({ event: { event: "matrix_vps_provision_failed", distinct_id: "user_2abcDEF123", properties: { errorCode } } });
+      await route.request("/ingest/posthog", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-posthog-signature": createHmac("sha256", WEBHOOK.secret).update(body).digest("hex") },
+        body,
+      });
+    }
+    expect(classes).toHaveLength(2);
+    expect(classes[0]).toContain("server_create_failed");
+    expect(classes[1]).toContain("dns_timeout");
+  });
+
   it("sends the body shape and signature the Guardian route accepts", async () => {
     // Mirror of the Hog template's output for a gateway_product onboarding failure.
     for (const key of ["'event': {", "'event': name", "'distinct_id': owner", "'timestamp': event.timestamp",
