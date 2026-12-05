@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createFleetRoutes, createFleetTracker, type FleetTracker } from "../../packages/guardian/src/fleet.js";
-import { createPgliteGuardianDb, createPostgresGuardianDb, type GuardianTestDb } from "./store-fixture.js";
+import { createPgliteGuardianDb, createPostgresGuardianDb, resetGuardianDb, type GuardianTestDb } from "./store-fixture.js";
 
 const TOKEN = "s".repeat(40);
 const at = (iso: string) => new Date(iso);
@@ -8,11 +8,12 @@ const at = (iso: string) => new Date(iso);
 describe("fleet tracker (PGlite)", () => {
   let fixture: GuardianTestDb;
   let fleet: FleetTracker;
+  beforeAll(async () => { fixture = await createPgliteGuardianDb(); });
+  afterAll(async () => { await fixture?.destroy(); });
   beforeEach(async () => {
-    fixture = await createPgliteGuardianDb();
+    await resetGuardianDb(fixture.db);
     fleet = createFleetTracker(fixture.db);
   });
-  afterEach(async () => { await fixture.destroy(); });
 
   it("alerts once on the third distinct user in an hour and suppresses later per-user cases", async () => {
     const now = at("2026-12-03T10:15:00.000Z");
