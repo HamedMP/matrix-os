@@ -257,13 +257,14 @@ function jsonCustomerVpsError(c: import('hono').Context, err: unknown, context: 
   return c.json({ error: 'Provisioning failed', code: 'provisioning_failed' }, 503);
 }
 
-function getGatewayUrlForHandle(handle: string): string {
+/** The gateway CLI logins and `/api/me` hand out: this platform's own app origin (a preview stays on the preview). */
+export function getGatewayUrlForHandle(handle: string): string {
   const safeHandle = requireValidHandle(handle);
   const tmpl = process.env.GATEWAY_URL_TEMPLATE;
   if (tmpl) {
     return tmpl.replace('{handle}', safeHandle);
   }
-  return 'https://app.matrix-os.com';
+  return appOrigin();
 }
 
 export function createApp(deps: {
