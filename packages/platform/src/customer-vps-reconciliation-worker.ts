@@ -114,7 +114,8 @@ export async function runCustomerVpsReconciliationPass(deps: {
         try {
           body = (await res.json()) as { complete?: unknown };
         } catch (parseErr: unknown) {
-          logEvent('WARNING', 'journey.first_run_backfill_parse_failed', {
+          // INFO: retried on the next pass, so it must not open a Guardian case.
+          logEvent('INFO', 'journey.first_run_backfill_parse_failed', {
             clerkUserId: machine.clerkUserId, handle: machine.handle, machineId: machine.machineId,
             errorName: errorNameOf(parseErr),
           });

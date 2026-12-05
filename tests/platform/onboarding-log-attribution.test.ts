@@ -3,8 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { createBillingRoutes, type StripeBillingClient } from '../../packages/platform/src/billing-routes.js';
 import { createJourneyRoutes } from '../../packages/platform/src/journey-routes.js';
 import { CustomerVpsError, logCustomerVpsError } from '../../packages/platform/src/customer-vps-errors.js';
-import type { PlatformDB } from '../../packages/platform/src/db.js';
+import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
+import { backfillFirstRunRecords, loadJourney } from '../../packages/platform/src/journey.js';
+import { runCustomerVpsReconciliationPass } from '../../packages/platform/src/customer-vps-reconciliation-worker.js';
+import type { CustomerVpsService } from '../../packages/platform/src/customer-vps-types.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './native-platform-db-test-helper.js';
+import {
+  createTestPlatformDb as createPGliteDb,
+  destroyTestPlatformDb as destroyPGliteDb,
+} from './platform-db-test-helper.js';
 
 // The Guardian sink keeps lines with jsonPayload.clerkUserId, so every
 // onboarding failure must name its user and never carry raw provider text.
@@ -149,5 +156,52 @@ describe('onboarding log attribution', () => {
     expectNoRawText();
     // Operators still get the raw text, on a plain line the sink never matches.
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining('sk_live_leak'));
+  });
+
+  it('overlapping journey reads record and log one phase change', async () => {
+    // The real driver runs the reads in parallel; the WASM fallback shares one SQL
+    // session, so it models the overlap with transactions serialized like a size-one pool.
+    const real = process.env.MATRIX_PLATFORM_FIXTURE_POSTGRES_URL !== undefined;
+    const raceDb = real ? db : (await createPGliteDb({ serializeTransactions: true })).db;
+    try {
+      const deps = { db: raceDb, now: () => new Date('2026-06-11T12:00:00.000Z'), maxProvisionAttempts: 3, appOrigin: 'https://app.matrix-os.com' };
+      await Promise.all(Array.from({ length: 6 }, () => loadJourney('user_race', deps)));
+
+      expect(jsonLines().filter((line) => line.event === 'journey.phase')).toHaveLength(1);
+      const events = await raceDb.executor.selectFrom('onboarding_journey_events').select('to_phase')
+        .where('clerk_user_id', '=', 'user_race').execute();
+      expect(events).toEqual([{ to_phase: 'plan_required' }]);
+    } finally {
+      if (!real) await destroyPGliteDb(raceDb);
+    }
+  });
+
+  it('a retryable first-run backfill probe failure logs INFO, so it cannot open a Guardian case', async () => {
+    await insertUserMachine(db, {
+      machineId: 'm-flaky', clerkUserId: 'user_flaky', handle: 'flaky', status: 'running', hetznerServerId: 1,
+      publicIPv4: '203.0.113.9', provisionedAt: '2026-06-11T10:00:00.000Z',
+    });
+    await backfillFirstRunRecords(db, { probe: async () => { throw new Error(RAW); } });
+
+    expect(only('journey.first_run_backfill_probe_failed')).toMatchObject({ severity: 'INFO', clerkUserId: 'user_flaky' });
+    expectNoRawText();
+  });
+
+  it('an unreadable first-run backfill response logs INFO, so it cannot open a Guardian case', async () => {
+    await insertUserMachine(db, {
+      machineId: 'm-garbled', clerkUserId: 'user_garbled', handle: 'garbled', status: 'running', hetznerServerId: 2,
+      publicIPv4: '203.0.113.10', provisionedAt: '2026-06-11T10:00:00.000Z',
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('not json', { status: 200 })));
+    try {
+      await runCustomerVpsReconciliationPass({
+        db,
+        customerVpsService: { reconcileProvisioning: async () => ({ checked: 0, running: 0, failed: 0 }) } as unknown as CustomerVpsService,
+        platformSecret: 'platform-secret-for-backfill-tests-0123',
+        getBillingRuntimeCaptureEvent: () => undefined,
+      });
+    } finally { vi.unstubAllGlobals(); }
+
+    expect(only('journey.first_run_backfill_parse_failed')).toMatchObject({ severity: 'INFO', clerkUserId: 'user_garbled' });
   });
 });

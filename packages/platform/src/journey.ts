@@ -2,7 +2,7 @@ import { neverRegistered } from './substrates/metal-registration-window.js';
 import { takesOnDemandPath } from './substrates/substrate-wake.js';
 import { randomUUID } from 'node:crypto';
 import {
-  appendJourneyEvent,
+  appendJourneyTransition,
   getActiveUserMachineByClerkId,
   getSettlingCheckoutAttempt,
   getLatestJourneyEvent,
@@ -351,7 +351,8 @@ export async function backfillFirstRunRecords(
     } catch (err: unknown) {
       // Unreachable / transient probe failure — log so systematic failures are
       // visible, then skip and retry on a later reconciler pass.
-      logEvent('WARNING', 'journey.first_run_backfill_probe_failed', {
+      // INFO: the next pass retries, so a brief outage must not open a Guardian case.
+      logEvent('INFO', 'journey.first_run_backfill_probe_failed', {
         clerkUserId: machine.clerkUserId,
         handle: machine.handle,
         machineId: machine.machineId,
@@ -378,21 +379,21 @@ export async function recordJourneyTransition(
   state: JourneyState,
   now: Date,
 ): Promise<void> {
+  // Unlocked fast path for the common unchanged read; the locked recheck below is authoritative.
   const last = await getLatestJourneyEvent(db, clerkUserId);
   if (last && last.toPhase === state.phase) return;
   const detail = state.settling?.delayed ? 'confirmation_delayed' : state.failure ? `attempt_${state.failure.attempt}` : null;
-  const appended = await appendJourneyEvent(db, {
+  const accepted = await appendJourneyTransition(db, {
     id: randomUUID(),
     clerkUserId,
-    fromPhase: last?.toPhase ?? null,
     toPhase: state.phase,
     detail,
     at: now.toISOString(),
   });
-  if (!appended) return;
+  if (!accepted) return;
   logEvent('INFO', 'journey.phase', {
     clerkUserId,
-    from: last?.toPhase ?? undefined,
+    from: accepted.fromPhase ?? undefined,
     to: state.phase,
     phase: state.phase,
     detail: detail ?? undefined,

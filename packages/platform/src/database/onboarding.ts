@@ -155,3 +155,34 @@ export async function appendJourneyEvent(
     return true;
   });
 }
+
+/**
+ * Appends a journey event only when `toPhase` differs from the latest recorded
+ * phase. The recheck and insert run under the owner lock, so overlapping
+ * readers record one change. Returns the accepted change, or null when the
+ * phase is unchanged or account deletion blocks new work.
+ */
+export async function appendJourneyTransition(
+  db: PlatformDB,
+  record: { id: string; clerkUserId: string; toPhase: string; detail: string | null; at: string },
+): Promise<{ fromPhase: string | null } | null> {
+  await db.ready;
+  return withAccountDeletionOwnerLock(db, record.clerkUserId, async (trx, admission) => {
+    if (!admission.newWorkAllowed) return null;
+    const last = await getLatestJourneyEvent(trx, record.clerkUserId);
+    if (last && last.toPhase === record.toPhase) return null;
+    const fromPhase = last?.toPhase ?? null;
+    await trx.executor
+      .insertInto('onboarding_journey_events')
+      .values({
+        id: record.id,
+        clerk_user_id: record.clerkUserId,
+        from_phase: fromPhase,
+        to_phase: record.toPhase,
+        detail: record.detail,
+        at: record.at,
+      })
+      .execute();
+    return { fromPhase };
+  });
+}
