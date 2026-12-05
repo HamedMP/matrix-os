@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Runs the onboarding guardian (spec 2711) only inside the owner's window.
+# matrix-sync-agent calls this at startup ("start") and after installing a
+# bundle's units ("restart"). Every step logs WARN on failure and the script
+# always exits 0, so it can never fail an install or the agent. Tests source
+# it to reach guardian_window_over.
+set -uo pipefail
+
+GUARDIAN_WINDOW_FILE="${GUARDIAN_WINDOW_FILE:-/home/matrix/home/system/guardian/window.json}"
+GUARDIAN_UNIT_FILE="${GUARDIAN_UNIT_FILE:-/etc/systemd/system/matrix-guardian.service}"
+
+guardian_log() { echo "matrix-guardian-reconcile: $(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
+
+# True only when the guardian's window.json holds an endsAt in the past.
+# A missing, unreadable or malformed file keeps the guardian enabled.
+guardian_window_over() {
+  local now ends_at ends_epoch
+  now="${1:-$(date +%s)}"
+  [ -r "$GUARDIAN_WINDOW_FILE" ] || return 1
+  ends_at="$(sed -n 's/^.*"endsAt"[[:space:]]*:[[:space:]]*"\([0-9T:.Z+-]\{1,40\}\)".*$/\1/p' "$GUARDIAN_WINDOW_FILE" 2>/dev/null | head -n 1 || true)"
+  [ -n "$ends_at" ] || return 1
+  ends_epoch="$(date -u -d "$ends_at" +%s 2>/dev/null)" || return 1
+  [ "$ends_epoch" -le "$now" ]
+}
+
+reconcile_guardian_service() {
+  local start_verb="${1:-start}"
+  case "$start_verb" in
+    start|restart) ;;
+    *) guardian_log "WARN: unknown guardian reconcile verb"; return 0 ;;
+  esac
+  [ -f "$GUARDIAN_UNIT_FILE" ] || return 0
+  if guardian_window_over; then
+    if sudo systemctl disable --now matrix-guardian.service; then
+      guardian_log "Guardian window over; guardian service disabled"
+    else
+      guardian_log "WARN: failed to disable matrix-guardian.service"
+    fi
+    return 0
+  fi
+  if ! sudo systemctl enable matrix-guardian.service; then
+    guardian_log "WARN: failed to enable matrix-guardian.service"
+    return 0
+  fi
+  if ! sudo systemctl "$start_verb" --no-block matrix-guardian.service; then
+    guardian_log "WARN: failed to start matrix-guardian.service"
+    return 0
+  fi
+  guardian_log "Guardian service enabled"
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  reconcile_guardian_service "${1:-start}"
+  exit 0
+fi
