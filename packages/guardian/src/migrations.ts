@@ -43,6 +43,11 @@ const STATEMENTS = [
   sql`ALTER TABLE guardian_cases ADD COLUMN IF NOT EXISTS retry_after TIMESTAMPTZ`,
   sql`ALTER TABLE guardian_cases ADD COLUMN IF NOT EXISTS give_up_at TIMESTAMPTZ`,
   sql`CREATE INDEX IF NOT EXISTS guardian_cases_retry_idx ON guardian_cases (retry_after) WHERE retry_after IS NOT NULL`,
+  // A case report Slack did not take, re-posted by the sweep until slack_give_up_at.
+  sql`ALTER TABLE guardian_cases ADD COLUMN IF NOT EXISTS slack_report TEXT`,
+  sql`ALTER TABLE guardian_cases ADD COLUMN IF NOT EXISTS slack_retry_after TIMESTAMPTZ`,
+  sql`ALTER TABLE guardian_cases ADD COLUMN IF NOT EXISTS slack_give_up_at TIMESTAMPTZ`,
+  sql`CREATE INDEX IF NOT EXISTS guardian_cases_slack_retry_idx ON guardian_cases (slack_retry_after) WHERE slack_retry_after IS NOT NULL`,
   // A fleet window posts at most one alert; alerted_at records it.
   sql`ALTER TABLE guardian_fleet_alerts ADD COLUMN IF NOT EXISTS alerted_at TIMESTAMPTZ`,
   sql`CREATE INDEX IF NOT EXISTS guardian_fleet_alerts_open_idx ON guardian_fleet_alerts (error_class)

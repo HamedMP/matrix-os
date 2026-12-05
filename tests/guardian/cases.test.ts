@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DiagnoseInput, DiagnoseResult } from "../../packages/guardian/src/agent/diagnose.js";
 import type { GuardianToolUser } from "../../packages/guardian/src/agent/tools.js";
 import { createCaseStore } from "../../packages/guardian/src/case-store.js";
-import { handleTriage, retryFleetAlerts, retryUndeliveredMessages, type CaseDeps } from "../../packages/guardian/src/cases.js";
+import { handleTriage, retryFleetAlerts, retrySlackCases, retryUndeliveredMessages, type CaseDeps } from "../../packages/guardian/src/cases.js";
 import { createGuardianStore, type GuardianStore } from "../../packages/guardian/src/db.js";
 import { createFleetTracker } from "../../packages/guardian/src/fleet.js";
 import { PlatformClientError } from "../../packages/guardian/src/platform-client.js";
@@ -294,6 +294,40 @@ describe("handleTriage", () => {
     expect(error.mock.calls.some(call => call.includes("SlackPostError"))).toBe(true);
   });
 
+  it("keeps a case Slack failed to take and posts it on a later sweep without diagnosing or messaging again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    slackPost.mockRejectedValueOnce(Object.assign(new Error("boom"), { name: "SlackPostError" }));
+    await handleTriage(item(), deps);
+    expect((await caseRow()).slack_ts).toBeNull();
+    const report = slackText();
+    await retrySlackCases(deps);
+    expect(slackPost).toHaveBeenCalledTimes(1);
+    now = new Date(NOW.getTime() + 5 * 60_000);
+    slackPost.mockRejectedValueOnce(Object.assign(new Error("boom"), { name: "SlackPostError" }));
+    await retrySlackCases(deps);
+    expect(slackPost).toHaveBeenCalledTimes(2);
+    now = new Date(NOW.getTime() + 10 * 60_000);
+    await retrySlackCases(deps);
+    await retrySlackCases(deps);
+    expect(slackPost).toHaveBeenCalledTimes(3);
+    expect(slackText(2)).toBe(report);
+    expect((await caseRow()).slack_ts).toBe("1700000000.000100");
+    expect(diagnose).toHaveBeenCalledTimes(1);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives up a pending Slack case after 24 hours and logs it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    slackPost.mockRejectedValue(Object.assign(new Error("boom"), { name: "SlackPostError" }));
+    await handleTriage(item(), deps);
+    now = new Date(NOW.getTime() + 24 * 3_600_000 + 1000);
+    await retrySlackCases(deps);
+    expect(slackPost).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("[guardian] slack case posts given up:", 1);
+    expect(await caseRow()).toMatchObject({ slack_ts: null, slack_retry_after: null });
+  });
+
   it("catches and logs an unexpected error by name only", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(store, "getMemory").mockRejectedValueOnce(Object.assign(new Error("secret detail"), { name: "DbDown" }));
@@ -516,6 +550,17 @@ describe.skipIf(!postgresUrl)("message retry claims (real Postgres)", () => {
       retry_after: new Date(NOW.getTime() - 1000), give_up_at: new Date(NOW.getTime() + 3_600_000),
     });
     const claims = await Promise.all(Array.from({ length: 8 }, () => cases.claimDueRetries(NOW, 20)));
+    expect(claims.flat().map(claimed => claimed.id)).toEqual([row.id]);
+  });
+
+  it("concurrent sweeps claim a pending Slack case exactly once", async () => {
+    const store = createGuardianStore(fixture.db);
+    const cases = createCaseStore(fixture.db);
+    const { case: row } = await store.upsertCase({ clerkUserId: "user_A1", dedupKey: "k1", ruleId: "provisioning" });
+    await cases.update(row.id, {
+      slack_report: "report", slack_retry_after: new Date(NOW.getTime() - 1000), slack_give_up_at: new Date(NOW.getTime() + 3_600_000),
+    });
+    const claims = await Promise.all(Array.from({ length: 8 }, () => cases.claimDueSlackPosts(NOW, 20)));
     expect(claims.flat().map(claimed => claimed.id)).toEqual([row.id]);
   });
 });

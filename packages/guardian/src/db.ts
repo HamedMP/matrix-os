@@ -24,6 +24,10 @@ export interface GuardianCasesTable {
   surface: string | null;
   retry_after: Date | string | null;
   give_up_at: Date | string | null;
+  /** A case report Slack has not confirmed yet, with its retry schedule. */
+  slack_report: string | null;
+  slack_retry_after: Date | string | null;
+  slack_give_up_at: Date | string | null;
 }
 
 export interface GuardianMemoryTable {
@@ -144,6 +148,9 @@ export function createGuardianStore(db: Kysely<GuardianDatabase>): GuardianStore
           surface: null,
           retry_after: null,
           give_up_at: null,
+          slack_report: null,
+          slack_retry_after: null,
+          slack_give_up_at: null,
         })
         .onConflict(oc => oc.column("dedup_key").doNothing())
         .returningAll()

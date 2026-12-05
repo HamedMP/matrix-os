@@ -4,7 +4,7 @@ import { toolSourcesFromConfig } from "./agent/sources.js";
 import { createGuardianToolHandlers } from "./agent/tools.js";
 import { createGuardianApp } from "./app.js";
 import { createCaseStore } from "./case-store.js";
-import { handleTriage, retryFleetAlerts, retryUndeliveredMessages, type CaseDeps } from "./cases.js";
+import { handleTriage, retryFleetAlerts, retrySlackCases, retryUndeliveredMessages, type CaseDeps } from "./cases.js";
 import { GuardianConfigError, loadGuardianConfig } from "./config.js";
 import { createGuardianDb, createGuardianStore } from "./db.js";
 import { runDetectorLoop } from "./detector.js";
@@ -62,7 +62,9 @@ async function main(): Promise<void> {
   let sweep: Promise<void> | null = null;
   const retryTimer = setInterval(() => {
     if (sweep) return;
-    sweep = retryFleetAlerts(caseDeps).then(() => retryUndeliveredMessages(caseDeps, sweepStop.signal))
+    sweep = retryFleetAlerts(caseDeps)
+      .then(() => retrySlackCases(caseDeps, sweepStop.signal))
+      .then(() => retryUndeliveredMessages(caseDeps, sweepStop.signal))
       .finally(() => { sweep = null; });
   }, RETRY_SWEEP_MS);
   retryTimer.unref();
