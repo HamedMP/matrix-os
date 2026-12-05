@@ -27,7 +27,7 @@ import { inOrder } from "./SidebarSpaces";
 import { useTerminalMachines } from "./use-terminal-machines";
 import { useTerminalWindowKeys } from "./use-terminal-window-keys";
 import {
-  computerMachineId, localMachine, localRowKey, sshMachineId, terminalRowTarget, useTerminalStatus, type LocalTerminalFactsState,
+  computerMachineId, localMachine, localRowKey, sshMachineId, terminalRenameTarget, terminalRowTarget, useTerminalStatus, type LocalTerminalFactsState,
 } from "./use-terminal-status";
 
 const CLOCK_MS = 30_000;
@@ -174,7 +174,7 @@ export function useTerminalWindow() {
   }, [create]);
 
   const rename = useCallback((key: string, name: string) => {
-    const target = terminalRowTarget(key);
+    const target = terminalRenameTarget(key);
     if (!target) return;
     if (target.kind === "local") {
       void local.rename(target.id, name).then((renamed) => {
@@ -416,7 +416,9 @@ export function useTerminalWindow() {
       case "next-tab": setOverviewOpen(false); stepTab(1); return;
       case "previous-tab": setOverviewOpen(false); stepTab(-1); return;
       case "rename":
-        if (selectedRow) setRenaming({ key: selectedRow.key, name: selectedRow.name });
+        if (selectedRow && terminalRenameTarget(selectedRow.key)) {
+          setRenaming({ key: selectedRow.key, name: selectedRow.name });
+        }
         return;
       case "toggle-sidebar": sidebar.toggleRail(); return;
       case "picker": setPickerOpen(true); return;
