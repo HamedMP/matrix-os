@@ -337,6 +337,20 @@ describe("handleTriage", () => {
     expect(logged).not.toContain("secret detail");
   });
 
+  it("rejects when the case cannot be saved, so the triage queue releases the item for a retry", async () => {
+    vi.spyOn(store, "upsertCase").mockRejectedValueOnce(new Error("db down"));
+    await expect(handleTriage(item(), deps)).rejects.toThrow("db down");
+    expect(diagnose).not.toHaveBeenCalled();
+    expect(slackPost).not.toHaveBeenCalled();
+  });
+
+  it("names the user and case in the Slack case when the user has no handle yet", async () => {
+    await handleTriage(item(), deps);
+    const row = await caseRow();
+    expect(slackText()).toContain("*Handle:* (none)");
+    expect(slackText()).toContain(`*User:* ${row.clerk_user_id} · *Case:* ${row.id}`);
+  });
+
   it("never sends for an unknown or unparseable phase", async () => {
     await handleTriage(item({ phase: "weird_phase" }), deps);
     await handleTriage(item({ clerkUserId: "user_B2", phase: undefined }), deps);

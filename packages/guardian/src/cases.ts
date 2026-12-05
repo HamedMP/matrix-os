@@ -148,28 +148,28 @@ async function send(deps: CaseDeps, row: GuardianCase, text: string, now: Date):
   }
 }
 
+/** Rejects only when the case could not be saved, so the triage queue releases the item for a retry. */
 export async function handleTriage(item: TriageItem, deps: CaseDeps): Promise<void> {
-  try {
-    await handleCase(item, deps);
-  } catch (err: unknown) {
-    console.error("[guardian] case handling failed:", errorName(err));
-  }
-}
-
-async function handleCase(item: TriageItem, deps: CaseDeps): Promise<void> {
-  const now = deps.now?.() ?? new Date();
-  const signals = item.signals.includes(item.signal) ? [...item.signals] : [...item.signals, item.signal];
-  const { signal } = item;
   // R18: the durable dedup key decides first; an existing case (including one
   // from before a restart) gets no diagnosis, send or Slack post.
   const upserted = await deps.store.upsertCase({
     clerkUserId: item.clerkUserId,
     dedupKey: item.key,
-    ruleId: ruleIdOf(signal),
-    errorClass: signal.errorClass,
+    ruleId: ruleIdOf(item.signal),
+    errorClass: item.signal.errorClass,
   });
   if (!upserted.created) return;
-  const row = upserted.case;
+  try {
+    await handleCase(item, upserted.case, deps);
+  } catch (err: unknown) {
+    console.error("[guardian] case handling failed:", errorName(err));
+  }
+}
+
+async function handleCase(item: TriageItem, row: GuardianCase, deps: CaseDeps): Promise<void> {
+  const now = deps.now?.() ?? new Date();
+  const signals = item.signals.includes(item.signal) ? [...item.signals] : [...item.signals, item.signal];
+  const { signal } = item;
 
   const fleet = await recordFleet(deps, signal, now);
   if (fleet.alert && await postSlack(deps.slack, formatFleetAlert(signal.errorClass, fleet.distinctUsers)) !== null) {
@@ -179,6 +179,8 @@ async function handleCase(item: TriageItem, deps: CaseDeps): Promise<void> {
   const user = resolveUser(item, signals, deps);
   const phase = user.journey.phase;
   const baseReport = {
+    clerkUserId: item.clerkUserId,
+    caseId: row.id,
     handle: user.handle,
     phase,
     errorClass: signal.errorClass,

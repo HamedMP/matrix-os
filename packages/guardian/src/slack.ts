@@ -47,6 +47,9 @@ function blockModelText(text: string): string {
 }
 
 export interface CaseReport {
+  /** Identifies the signup in the internal ops channel even before a computer (handle) exists. */
+  clerkUserId: string;
+  caseId: string;
   handle: string | null;
   phase: string | null;
   errorClass: string;
@@ -70,6 +73,7 @@ export function formatCaseReport(report: CaseReport): string {
   const lines = [
     `*Guardian case* \`${escapeSlack(report.errorClass)}\``,
     `*Handle:* ${report.handle === null ? "(none)" : escapeSlack(report.handle)}`,
+    `*User:* ${escapeSlack(report.clerkUserId)} · *Case:* ${escapeSlack(report.caseId)}`,
     `*Phase:* ${report.phase === null ? "(unknown)" : escapeSlack(report.phase)}`,
     `*Diagnosis:* ${inlineModelText(report.diagnosis.slice(0, DIAGNOSIS_MAX_CHARS))}`,
     `*Confidence:* ${report.confidence === null ? "n/a" : report.confidence.toFixed(2)}`,
