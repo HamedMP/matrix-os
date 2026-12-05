@@ -48,7 +48,7 @@ multi-machine pairing come later.
 ## User journey
 
 1. **Install.** On Matrix's site the owner copies one line:
-   `curl -fsSL https://get.matrix-os.com/install | sudo bash`. It checks
+   `curl -fsSL https://matrix-os.com/install-server.sh | sudo bash -s -- --connect`. It checks
    requirements, asks the 2701 questions (run account, browser use), installs
    the host bundle and local Postgres, and continues without questions on a
    non-TTY.
@@ -564,6 +564,42 @@ Decided by Hamed on 2026-11-21 unless marked proposed.
 
 1. **D8.** Can a free container and an owned machine run at the same time?
 2. **D10.** Budget beyond 1,000 included tunnels.
+
+## Implementation notes (stack, 2026-11-22)
+
+Where the build differs from the design above, or defers part of it:
+
+- **Updates and backups are deferred.** v1 has no update job or backup job on
+  owned computers. Signed automatic updates (D9) are ENG-633 and backups are
+  ENG-634; Settings shows neither switch until they exist. Owners update by
+  running the install command again.
+- **Credentials are derived, not stored.** Every machine token is an HMAC
+  of machine id, slot and `runtime_token_epoch`, like VPS runtime tokens.
+  Revocation bumps the epoch in the unpair transaction. A scheduled
+  rotation endpoint is deferred; rotation today is re-enrollment.
+- **Routing state lives on `user_machines`.** The tunnel hostname is mirrored
+  into `private_address` only while the tunnel is ready, and the heartbeat into
+  `last_seen_at`, so the substrate's `resolveUpstream` stays synchronous.
+- **Origin hostnames are one label.** Universal SSL covers only
+  `*.<zone>`, so origins are `<prefix><16 hex>.<zone>` rather than a nested
+  `m.<zone>` subdomain. Tunnel names carry the same prefix per environment.
+- **Access is optional.** Zero Trust is not enabled on the account, so the
+  service-token header is sent only when configured. The machine's nginx and
+  gateway already require its epoch-bound bearer on every tunnel request.
+- **Owned rows are opt-in for clients.** `/api/auth/computers` returns them
+  only with `?include=owned`, because released clients parse a strict list.
+- **Backups (D4).** The opt-in gate is enforced on the sync routes. The
+  cumulative 1 GB quota needs byte accounting the broker does not have yet:
+  follow-up.
+- **Sharing (D7).** Chat shares and site form submissions go through the
+  tunnel; sites keep serving from storage while offline; unpair unpublishes
+  the machine's sites in the revoke transaction. Owned machines as
+  collaboration homes are deferred: the relay and direct sessions still
+  address homes by public IPv4 and fail closed for owned machines.
+- **Fail-closed routes.** Custom MCP, journey, routine proofs, Slack, browser
+  approvals and the code-editor domain still use the handle-wide token or a
+  public address, so they are unavailable on owned machines until migrated to
+  `matchRuntimeBearerForHandle` / the substrate registry.
 
 ## Risks and open questions
 
