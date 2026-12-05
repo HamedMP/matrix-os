@@ -378,6 +378,24 @@ describe("handleTriage", () => {
     expect(await caseRow()).toMatchObject({ message_status: "retry_expired", retry_after: null });
   });
 
+  it("claims each unfinished case just before its run, so a slow run cannot let another worker take a later one", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(store, "reserveSpend").mockRejectedValueOnce(new Error("db blip")).mockRejectedValueOnce(new Error("db blip"));
+    deps.recentSignals = (clerkUserId) => [signal({ clerkUserId })];
+    await handleTriage(item(), deps);
+    await handleTriage(item({ clerkUserId: "user_B2" }), deps);
+    let otherWorker: string[] = [];
+    diagnose.mockImplementationOnce(async () => {
+      now = new Date(NOW.getTime() + 32 * 60_000); // the first run outlasts a claim made at sweep start
+      otherWorker = (await deps.cases.claimDueRetries(now, 20)).map(claimed => claimed.clerk_user_id);
+      return result();
+    });
+    now = new Date(NOW.getTime() + 16 * 60_000);
+    await retryUndeliveredMessages(deps);
+    expect(otherWorker).toContain("user_B2");
+    expect(diagnose).toHaveBeenCalledTimes(1);
+  });
+
   it("names the user and case in the Slack case when the user has no handle yet", async () => {
     await handleTriage(item(), deps);
     const row = await caseRow();

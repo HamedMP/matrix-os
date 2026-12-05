@@ -311,24 +311,28 @@ function retryBlocked(row: GuardianCase, snapshot: GuardianToolUser, config: Cas
 
 /**
  * One sweep of due message retries, at most one per case. Send gates are re-checked against the current snapshot
- * and flags (the case already met R17); a missing snapshot re-arms the retry instead of failing a gate. Once `stop`
- * aborts, unsent claims are handed back (due now) so a restart retries them. Never throws.
+ * and flags (the case already met R17); a missing snapshot re-arms the retry instead of failing a gate. Cases are
+ * claimed one at a time, right before each is handled, so an unfinished case's lease starts when its run does and a
+ * slow run cannot let another worker take a case this sweep still plans to run. Stops claiming once `stop` aborts.
+ * Never throws.
  */
 export async function retryUndeliveredMessages(deps: CaseDeps, stop?: AbortSignal): Promise<void> {
-  const now = deps.now?.() ?? new Date();
-  let due: GuardianCase[];
   try {
-    await deps.cases.expireRetries(now);
-    due = await deps.cases.claimDueRetries(now, RETRY_BATCH);
+    await deps.cases.expireRetries(deps.now?.() ?? new Date());
   } catch (err: unknown) {
     console.error("[guardian] message retry sweep failed:", errorName(err));
     return;
   }
-  for (const [index, row] of due.entries()) {
-    if (stop?.aborted) {
-      for (const rest of due.slice(index)) await attempt("retry release", () => deps.cases.update(rest.id, { retry_after: now }));
+  for (let claimed = 0; claimed < RETRY_BATCH && !stop?.aborted; claimed++) {
+    const now = deps.now?.() ?? new Date();
+    let row: GuardianCase | undefined;
+    try {
+      [row] = await deps.cases.claimDueRetries(now, 1);
+    } catch (err: unknown) {
+      console.error("[guardian] message retry sweep failed:", errorName(err));
       return;
     }
+    if (!row) return;
     try {
       if (row.message_status === "pending") {
         // The claim re-leased it, so a failed or crashed re-run comes back until give_up_at.
