@@ -6,6 +6,8 @@ import type { GuardianCase, GuardianDatabase } from "./db.js";
 
 /** Delay between attempts to post a case report Slack did not take; also the claim lease. */
 export const SLACK_RETRY_MS = 5 * 60_000;
+/** Lease on an unfinished ('pending') case: past it, the retry sweep runs its diagnosis again. */
+export const DIAGNOSIS_LEASE_MS = 15 * 60_000;
 
 export interface CasePatch {
   diagnosis?: string | null;
@@ -25,8 +27,8 @@ export interface CaseStore {
   update(id: string, patch: CasePatch): Promise<void>;
   /**
    * Claims up to `limit` cases whose retry is due and not yet abandoned. A
-   * claim clears retry_after in the same statement, so each case is retried
-   * at most once, even by concurrent sweeps.
+   * claim clears retry_after in the same statement, so each message is retried
+   * at most once, even by concurrent sweeps; an unfinished case is re-leased instead.
    */
   claimDueRetries(now: Date, limit: number): Promise<GuardianCase[]>;
   /** Abandons retries past give_up_at; returns how many. */
@@ -46,14 +48,15 @@ export function createCaseStore(db: Kysely<GuardianDatabase>): CaseStore {
 
     async claimDueRetries(now, limit) {
       const result = await sql<GuardianCase>`
-        UPDATE guardian_cases SET retry_after = NULL
+        UPDATE guardian_cases
+        SET retry_after = CASE WHEN message_status = 'pending' THEN ${new Date(now.getTime() + DIAGNOSIS_LEASE_MS)}::timestamptz END
         WHERE id IN (
           SELECT id FROM guardian_cases
           WHERE retry_after IS NOT NULL AND retry_after <= ${now} AND give_up_at > ${now}
           ORDER BY retry_after
           LIMIT ${limit}
           FOR UPDATE SKIP LOCKED
-        ) AND retry_after IS NOT NULL
+        ) AND retry_after <= ${now}
         RETURNING *`.execute(db);
       return result.rows;
     },

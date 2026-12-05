@@ -344,6 +344,40 @@ describe("handleTriage", () => {
     expect(slackPost).not.toHaveBeenCalled();
   });
 
+  it("keeps a case whose spend reservation failed and diagnoses it on a later sweep, once", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(store, "reserveSpend").mockRejectedValueOnce(new Error("db blip"));
+    deps.recentSignals = () => [signal()]; // the re-run reads the phase from the buffered signals
+    await handleTriage(item(), deps);
+    expect(diagnose).not.toHaveBeenCalled();
+    expect(new Date((await caseRow()).retry_after!).getTime()).toBe(NOW.getTime() + 15 * 60_000);
+    // A later trigger of the same case still stops at R18; the sweep owns recovery.
+    await handleTriage(item(), deps);
+    now = new Date(NOW.getTime() + 5 * 60_000);
+    await retryUndeliveredMessages(deps);
+    expect(diagnose).not.toHaveBeenCalled();
+    now = new Date(NOW.getTime() + 16 * 60_000);
+    await retryUndeliveredMessages(deps);
+    expect(diagnose).toHaveBeenCalledTimes(1);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(await caseRow()).toMatchObject({ message_status: "delivered", retry_after: null, give_up_at: null });
+    now = new Date(NOW.getTime() + 60 * 60_000);
+    await retryUndeliveredMessages(deps);
+    expect(diagnose).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives up an unfinished case after 2 hours without diagnosing it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(store, "reserveSpend").mockRejectedValue(new Error("db down"));
+    await handleTriage(item(), deps);
+    now = new Date(NOW.getTime() + 16 * 60_000);
+    await retryUndeliveredMessages(deps);
+    now = new Date(NOW.getTime() + 3 * 3_600_000);
+    await retryUndeliveredMessages(deps);
+    expect(diagnose).not.toHaveBeenCalled();
+    expect(await caseRow()).toMatchObject({ message_status: "retry_expired", retry_after: null });
+  });
+
   it("names the user and case in the Slack case when the user has no handle yet", async () => {
     await handleTriage(item(), deps);
     const row = await caseRow();
@@ -565,6 +599,19 @@ describe.skipIf(!postgresUrl)("message retry claims (real Postgres)", () => {
     });
     const claims = await Promise.all(Array.from({ length: 8 }, () => cases.claimDueRetries(NOW, 20)));
     expect(claims.flat().map(claimed => claimed.id)).toEqual([row.id]);
+  });
+
+  it("concurrent sweeps claim an unfinished case exactly once and re-lease it", async () => {
+    const store = createGuardianStore(fixture.db);
+    const cases = createCaseStore(fixture.db);
+    const { case: row } = await store.upsertCase({
+      clerkUserId: "user_A1", dedupKey: "k1", ruleId: "provisioning",
+      retryAfter: new Date(NOW.getTime() - 1000), giveUpAt: new Date(NOW.getTime() + 3_600_000),
+    });
+    const claims = await Promise.all(Array.from({ length: 8 }, () => cases.claimDueRetries(NOW, 20)));
+    expect(claims.flat().map(claimed => claimed.id)).toEqual([row.id]);
+    const leased = await fixture.db.selectFrom("guardian_cases").select("retry_after").executeTakeFirstOrThrow();
+    expect(new Date(leased.retry_after!).getTime()).toBe(NOW.getTime() + 15 * 60_000);
   });
 
   it("concurrent sweeps claim a pending Slack case exactly once", async () => {

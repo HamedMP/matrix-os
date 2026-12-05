@@ -46,6 +46,7 @@ async function main(): Promise<void> {
     platform,
     slack: createSlackClient({ token: config.slackBotToken, channelId: config.slackChannelId }),
     lookupUser: id => detector?.user(id),
+    recentSignals: id => signals.getRecentSignals(id),
     config,
   };
   const triage = createTriageQueue({
