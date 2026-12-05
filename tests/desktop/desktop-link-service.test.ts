@@ -195,6 +195,8 @@ describe("Desktop link service", () => {
     await service.enable("primary", "matrix-demo");
     await until(() => registry.online(keys.key.deviceId));
     await until(() => service.statuses()[0]?.state === "on");
+    // Its own views can now leave this device out of the computer's desktop list.
+    expect(service.deviceIds()).toEqual([keys.key.deviceId]);
     expect(states).toContain("connecting");
 
     const listed = await registry.adapter(keys.key.deviceId)!.list();
@@ -239,6 +241,26 @@ describe("Desktop link service", () => {
     await until(() => registry.online(first.keys.key.deviceId));
   });
 
+  it("records this device when reconnecting a choice saved before device IDs", async () => {
+    const { origin, registry } = await computer();
+    const { service, pairing, userData } = mac(origin);
+    const revision = await pairing.pair();
+    const preferences = createDesktopLinkPreferenceStore(userData, () => {});
+    const saved = { enabled: true, computerName: "matrix-demo", machineId: MACHINE, revision };
+    await preferences.save({ computers: { primary: saved } });
+
+    await service.start();
+    await until(() => service.statuses()[0]?.state === "on");
+
+    expect(registry.online(pairing.key.deviceId)).toBe(true);
+    expect(service.deviceIds()).toEqual([pairing.key.deviceId]);
+    await vi.waitFor(async () => {
+      expect(await preferences.load()).toEqual({
+        computers: { primary: { ...saved, deviceId: pairing.key.deviceId } },
+      });
+    });
+  });
+
   // Fault detected (review): every `open` the computer sent started a new connection to
   // the core, with no limit.
   it("closes the link when the computer opens streams faster than ten in ten seconds", async () => {
@@ -280,6 +302,33 @@ describe("Desktop link service", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(sockets).toHaveLength(0);
     expect(registry.online(keys.key.deviceId)).toBe(false);
+  });
+
+  it("cancels the first pending enable when all computers are stopped", async () => {
+    const { origin, registry } = await computer();
+    const { service, keys, pairing, sockets, userData } = mac(origin);
+    await service.start();
+    await pairing.pair();
+    const readStarted = Promise.withResolvers<void>();
+    const finishRead = Promise.withResolvers<void>();
+    const read = pairing.linkIdentity.getMockImplementation()!;
+    pairing.linkIdentity.mockImplementationOnce(async (signal) => {
+      readStarted.resolve();
+      await finishRead.promise;
+      return read(signal);
+    });
+
+    const enabling = service.enable("primary", "matrix-demo");
+    await readStarted.promise;
+    expect(service.statuses()).toEqual([]);
+    await service.disableAll();
+    finishRead.resolve();
+    await enabling;
+
+    expect(service.statuses()).toEqual([]);
+    expect(sockets).toHaveLength(0);
+    expect(registry.online(keys.key.deviceId)).toBe(false);
+    expect(await createDesktopLinkPreferenceStore(userData, () => {}).load()).toEqual({ computers: {} });
   });
 
   // Fault detected (review): a connection that dropped before `ready` was never given up,
