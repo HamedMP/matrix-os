@@ -1,6 +1,7 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, FileCode2, Folder, FolderOpen } from "lucide-react";
+import { revealedHiddenChild } from "@matrix-os/contracts";
 import { ChatInspectorFileRoot } from "@matrix-os/ui";
 import { z } from "zod/v4";
 import { WebChatFileSearch } from "./WebChatFileSearch";
@@ -50,6 +51,10 @@ function FileBranch({
   const [page, setPage] = useState<{ query: string; start: number; selection?: string; request?: object }>({ query: "", start: 0 });
   const offset = page.query === query && page.selection === selectedPath && page.request === revealKey ? page.start : undefined;
   const [retry, setRetry] = useState(0);
+  const selectedRow = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (status === "ready") selectedRow.current?.scrollIntoView?.({ block: "center" });
+  }, [status, selectedPath, revealKey]);
   useEffect(() => {
     const controller = new AbortController();
     setStatus("loading");
@@ -63,7 +68,10 @@ function FileBranch({
       });
     void request.then((data) => {
         if (controller.signal.aborted) return;
-        const all = Array.isArray(data) ? data : data.entries;
+        const listed = Array.isArray(data) ? data : data.entries;
+        // Listings hide dot entries; add back only the one on the selected file's path.
+        const hidden = query ? null : revealedHiddenChild(path, selectedPath);
+        const all = hidden && !listed.some(entry => entry.name === hidden.name) ? [...listed, { name: hidden.name, type: hidden.kind }] : listed;
         // The existing endpoint returns the directory. Retain only one window, filtering before slicing.
         const matching = all.filter(entry => entry.type === "directory" || entry.name.toLowerCase().includes(query.toLowerCase()))
           .sort((a,b) => a.type === b.type ? a.name.localeCompare(b.name) : a.type === "directory" ? -1 : 1);
@@ -117,7 +125,9 @@ function FileBranch({
                 aria-label={entry.name}
                 aria-expanded={directory ? open : undefined}
                 aria-selected={!directory ? selectedPath === fullPath : undefined}
-                className="flex h-7 w-full min-w-0 items-center gap-2 rounded-md pr-3 text-left text-sm hover:bg-accent aria-selected:bg-accent"
+                ref={!directory && selectedPath === fullPath ? selectedRow : undefined}
+                data-hidden-entry={entry.name.startsWith(".") ? "true" : undefined}
+                className={`flex h-7 w-full min-w-0 items-center gap-2 rounded-md pr-3 text-left text-sm hover:bg-accent aria-selected:bg-accent ${entry.name.startsWith(".") ? "opacity-70" : ""}`}
                 style={{ paddingLeft: 12 + depth * 16 }}
                 onClick={() => (directory ? toggle(fullPath) : onOpenFile(fullPath))}
               >
