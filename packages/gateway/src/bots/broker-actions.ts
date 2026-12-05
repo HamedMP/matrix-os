@@ -17,6 +17,7 @@ import {
   type BotEvent,
   type BotImageChunk,
   type BotImageChunkRequest,
+  type BotReviewBatchResult,
   type BotRunSpec,
   type BotToolErrorCode,
   type BotToolRequest,
@@ -57,8 +58,9 @@ export class BotBrokerToolEffectUnknownError extends Error {
 
 /** The run the gateway admitted, and its input images. Implemented by the orchestrator (L8). */
 export interface BotRunSource {
-  loadRunSpec(binding: PiRuntimeBinding): Promise<BotRunSpec>;
+  loadRunSpec(binding: PiRuntimeBinding, reviewBatch?: number): Promise<BotRunSpec>;
   readImageChunk(binding: PiRuntimeBinding, request: BotImageChunkRequest): Promise<BotImageChunk>;
+  saveReviewResult?(binding: PiRuntimeBinding, result: BotReviewBatchResult): Promise<boolean>;
 }
 
 /** Receives ordered events for projection into canonical Chat (L8). */
@@ -321,6 +323,9 @@ export function createBotBrokerActions(deps: {
       const request = parsed.data;
       const binding = deps.registry.lookupRun(request);
       if (!binding) return refusal(request.requestId, "stale_generation");
+      if (binding.readonlyReviewBatched && request.action !== "bot.run.load" && request.action !== "bot.review.result") {
+        return refusal(request.requestId, "denied");
+      }
       const setupDraft = isManagedPiBinding(binding) && binding.projectSetupDraft !== undefined;
       const sessions = isManagedPiBinding(binding) ? deps.managedSessions : deps.sessions;
       if (!sessions && !setupDraft) return refusal(request.requestId, "not_granted");
@@ -329,14 +334,26 @@ export function createBotBrokerActions(deps: {
       const key = { ownerId: binding.ownerId, ...(!isManagedPiBinding(binding) ? { botId: binding.botId } : {}), chatId: binding.chatId,
         ...(binding.group ? { contextRunId: binding.runId, contextGeneration: createHash("sha256").update(`group:${binding.group.scopeId}:${binding.group.sessionGeneration}:${binding.rootFingerprint}:${binding.runId}`).digest("hex") } : {}) };
       if (binding.group && !binding.group.sessionGeneration && ["bot.session.load", "bot.session.save"].includes(request.action)) return refusal(request.requestId, "denied");
+      const reviewActive = () => !transportSignal?.aborted && deps.registry.inferenceSignal(binding)?.aborted === false;
       try {
         await reauthorize(binding, undefined, request.action === "bot.event" || request.action === "bot.session.save");
         switch (request.action) {
+          case "bot.run.load": {
+            if (request.reviewBatch !== undefined && !binding.readonlyReviewBatched) return refusal(request.requestId, "denied");
+            if (binding.readonlyReviewBatched && !reviewActive()) return refusal(request.requestId, "stale_generation");
+            const spec = BotRunSpecSchema.parse(await deps.runs.loadRunSpec(binding, request.reviewBatch));
+            if (binding.readonlyReviewBatched) {
+              if (!reviewActive()) return refusal(request.requestId, "stale_generation");
+              if (spec.slackReviewBatch?.index !== (request.reviewBatch ?? 0)) return refusal(request.requestId, "denied");
+            } else if (spec.slackReviewBatch) return refusal(request.requestId, "denied");
+            return success(request.requestId, spec);
+          }
           case "bot.review.result":
-            return refusal(request.requestId, "denied");
-          case "bot.run.load":
-            if (request.reviewBatch !== undefined) return refusal(request.requestId, "denied");
-            return success(request.requestId, BotRunSpecSchema.parse(await deps.runs.loadRunSpec(binding)));
+            if (!binding.readonlyReviewBatched || !deps.runs.saveReviewResult) return refusal(request.requestId, "denied");
+            if (!reviewActive()) return refusal(request.requestId, "stale_generation");
+            if (!await deps.runs.saveReviewResult(binding, request.reviewResult)) return refusal(request.requestId, "denied");
+            if (!reviewActive()) return refusal(request.requestId, "stale_generation");
+            return success(request.requestId, { accepted: true });
           case "bot.input.image":
             return success(request.requestId, BotImageChunkSchema.parse(await deps.runs.readImageChunk(binding, request.image)));
           case "bot.session.load": {

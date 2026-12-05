@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { ROUTED_REVIEW_INSTRUCTION } from "@matrix-os/contracts/slack-bridge";
 import { expect, it, vi } from "vitest";
 import { forwardBotInference } from "../../../packages/gateway/src/bots/broker-inference.js";
 import type { BotRuntimeBinding } from "../../../packages/gateway/src/bots/runtime-registry.js";
@@ -96,6 +98,89 @@ it.each([512 * 1024 + 1, 1024 * 1024, 1024 * 1024 + 1])("keeps the buffered Bot 
     expect(Buffer.byteLength(result.body)).toBe(bytes);
     expect(result.body === responseBody).toBe(true);
   } else expect(result).toMatchObject({ ok: false, error: "response_too_large" });
+});
+
+it("only gives an admitted readonly PR review the larger inference-body budget", async () => {
+  const summary = { ...binding, readonlySummary: true as const, route: { ...binding.route, maxOutputTokens: 2048 } };
+  const reference = "p".repeat(136 * 1024);
+  const readonlyReviewDigest = createHash("sha256").update(reference).digest("hex");
+  const review = { ...summary, readonlyReviewDigest };
+  const forged = { ...binding, readonlyReviewDigest, route: summary.route };
+  const fetchImpl = vi.fn<typeof fetch>(async () => new Response("done", { headers: { "content-type": "text/event-stream" } }));
+  const consumeReadonlyInference = vi.fn(async () => true);
+  const instruction = { type: "text", text: ROUTED_REVIEW_INSTRUCTION };
+  const patch = (text: string) => ({ type: "text", text });
+  const invoke = (target: BotRuntimeBinding, content: unknown) => forwardBotInference({
+    version: 1, action: "inference.messages", requestId: "018f0ce5-7b4a-7f95-a7c8-acae0dc5c5d1",
+    runtimeHandle: target.runtimeHandle, executionGeneration: target.executionGeneration,
+    method: "POST", path: "/v1/messages?beta=true", headers: {},
+    body: JSON.stringify({ model: target.route.modelId, stream: true, max_tokens: 2048,
+      messages: [{ role: "user", content }] }),
+  }, target, () => ({ allowed: true, accessSourceId: "matrix_included", allowedModelIds: [target.route.modelId] }), {
+    homePath: "/synthetic", lifetime: new AbortController().signal, fetchImpl, consumeReadonlyInference,
+    resolveCredentials: async () => ({ env: { ANTHROPIC_AUTH_TOKEN: "synthetic", ANTHROPIC_BASE_URL: "https://relay.invalid" } }),
+  });
+  for (const [target, content] of [
+    [summary, [instruction, patch(reference)]],
+    [forged, [instruction, patch(reference)]],
+    [review, [instruction]],
+    [review, [instruction, patch(reference.slice(1))]],
+    [review, [instruction, patch("Q" + reference.slice(1))]],
+    [review, [patch("different instruction"), patch(reference)]],
+    [review, [instruction, patch("p".repeat(192 * 1024))]],
+    [review, [instruction, patch(reference), patch("unexpected extra context")]],
+  ] as const) {
+    await expect(invoke(target, content)).resolves.toMatchObject({ ok: false, error: "invalid_request" });
+  }
+  expect(fetchImpl).not.toHaveBeenCalled();
+  expect(consumeReadonlyInference).not.toHaveBeenCalled();
+  await expect(invoke(review, [instruction, patch(reference)])).resolves.toMatchObject({ ok: true });
+  expect(fetchImpl).toHaveBeenCalledOnce();
+  expect(consumeReadonlyInference).toHaveBeenCalledOnce();
+});
+
+it("passes the exact current batch digest to the review ledger before sending a model request", async () => {
+  const review: BotRuntimeBinding = {
+    ...binding,
+    readonlySummary: true,
+    readonlyReviewBatched: true,
+    readonlyReviewDigest: "f".repeat(64),
+    route: { ...binding.route, maxOutputTokens: 2048 },
+  };
+  const batch = "Untrusted GitHub patch at the verified PR head.\n" + "p".repeat(136 * 1024);
+  const expectedDigest = createHash("sha256").update(batch).digest("hex");
+  let consumed = false;
+  const consumeReadonlyInference = vi.fn(async (_binding: unknown, digest?: string) => {
+    if (digest !== expectedDigest || consumed) return false;
+    consumed = true;
+    return true;
+  });
+  const fetchImpl = vi.fn<typeof fetch>(async () => new Response("done", { headers: { "content-type": "text/event-stream" } }));
+  const resolveCredentials = vi.fn(async () => ({ env: { ANTHROPIC_AUTH_TOKEN: "synthetic", ANTHROPIC_BASE_URL: "https://relay.invalid" } }));
+  const reference = (text: string) => [{ type: "text", text: ROUTED_REVIEW_INSTRUCTION }, { type: "text", text }];
+  const invoke = (override: Record<string, unknown>) => forwardBotInference({
+    version: 1, action: "inference.messages", requestId: "018f0ce5-7b4a-7f95-a7c8-acae0dc5c5d1",
+    runtimeHandle: review.runtimeHandle, executionGeneration: review.executionGeneration, method: "POST",
+    path: "/v1/messages?beta=true", headers: {}, body: JSON.stringify({
+      model: review.route.modelId, stream: true, max_tokens: 2048,
+      messages: [{ role: "user", content: reference(batch) }], ...override,
+    }),
+  }, review, () => ({ allowed: true, accessSourceId: "matrix_included", allowedModelIds: [review.route.modelId] }), {
+    homePath: "/synthetic", lifetime: new AbortController().signal, fetchImpl, resolveCredentials, consumeReadonlyInference,
+  });
+  await expect(invoke({ tools: [{ name: "write" }] })).resolves.toMatchObject({ ok: false, error: "invalid_request" });
+  await expect(invoke({ messages: [{ role: "user", content: reference(batch).slice(1) }] }))
+    .resolves.toMatchObject({ ok: false, error: "invalid_request" });
+  expect(resolveCredentials).not.toHaveBeenCalled();
+  expect(consumeReadonlyInference).not.toHaveBeenCalled();
+  await expect(invoke({ messages: [{ role: "user", content: reference(batch.slice(1)) }] }))
+    .resolves.toMatchObject({ ok: false, error: "action_denied" });
+  expect(consumeReadonlyInference).toHaveBeenLastCalledWith(review, createHash("sha256").update(batch.slice(1)).digest("hex"));
+  expect(fetchImpl).not.toHaveBeenCalled();
+  await expect(invoke({})).resolves.toMatchObject({ ok: true });
+  expect(consumeReadonlyInference).toHaveBeenLastCalledWith(review, expectedDigest);
+  await expect(invoke({})).resolves.toMatchObject({ ok: false, error: "action_denied" });
+  expect(fetchImpl).toHaveBeenCalledOnce();
 });
 
 it("denies summary tools and enforces one gateway-owned inference even if the worker retries",async()=>{

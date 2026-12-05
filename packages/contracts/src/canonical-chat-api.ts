@@ -395,10 +395,12 @@ export const CanonicalChatListResponseSchema = z.object({
   nextCursor: CanonicalChatApiCursorSchema.optional(),
 }).strict();
 
+export const CANONICAL_CHAT_DETAIL_TURN_LIMIT = 100;
+
 export const CanonicalChatDetailResponseSchema = z.object({
   record: CanonicalChatRecordSchema,
   messages: z.array(CanonicalChatMessageSchema).max(200),
-  turns: z.array(CanonicalChatTurnSchema).max(100),
+  turns: z.array(CanonicalChatTurnSchema).max(CANONICAL_CHAT_DETAIL_TURN_LIMIT),
   runs: z.array(CanonicalChatRunSchema).max(100),
   activities: z.array(CanonicalChatRunActivitySchema).max(500),
   queuedTurns: z.array(CanonicalChatQueuedTurnSchema).max(20).optional(),

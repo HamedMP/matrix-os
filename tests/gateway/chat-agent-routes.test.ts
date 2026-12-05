@@ -15,7 +15,7 @@ import { issueHermesIntegrationCapability, resolveHermesIntegrationCapability } 
 import { createChatAgentRoutes } from "../../packages/gateway/src/chat/agent-routes.js";
 import { createChatAgentRecipeResolver } from "../../packages/gateway/src/chat/agent-recipe.js";
 import { MissingRequestPrincipalError } from "../../packages/gateway/src/request-principal.js";
-import { ChatRunContextSchema } from "@matrix-os/contracts";
+import { BOT_SLACK_REVIEW_POLICY_ACCEPT, ChatRunContextSchema } from "@matrix-os/contracts";
 import { createCanonicalProviderCatalogFixture } from "../contracts/fixtures/canonical-chat";
 
 const owner = { type: "personal" as const, ownerId: "owner_agent_routes" };
@@ -357,6 +357,24 @@ describe("Chat Agent HTTP boundary", () => {
     user = "someone_else";
     expect(await (await app.request("/api/chat-agents")).json()).toEqual({ enabled: true, agents: [] });
     expect((await app.request(`/api/chat-agents/${agent.id}`, json("PATCH", { baseRevision: 2, archived: true }))).status).toBe(404);
+  });
+
+  it("round-trips a saved Slack review policy only for clients that can read it", async () => {
+    const agent = await (await app.request("/api/chat-agents", json("POST", fields))).json();
+    const slackReviewPolicy = "Review PR requests in authorized Slack threads.";
+    const headers = { accept: BOT_SLACK_REVIEW_POLICY_ACCEPT, "content-type": "application/json" };
+    const updated = await app.request(`/api/chat-agents/${agent.id}`, {
+      method: "PATCH", headers, body: JSON.stringify({ baseRevision: agent.revision, slackReviewPolicy }),
+    });
+    expect(updated.status).toBe(200);
+    expect(await updated.json()).toMatchObject({ slackReviewPolicy });
+    const legacy = await app.request("/api/chat-agents");
+    expect(legacy.headers.get("vary")).toContain("Accept");
+    expect((await legacy.json()).agents[0]).not.toHaveProperty("slackReviewPolicy");
+    const current = await app.request("/api/chat-agents", { headers });
+    expect((await current.json()).agents[0]).toMatchObject({ slackReviewPolicy });
+    const stale = await app.request(`/api/chat-agents/${agent.id}`, json("PATCH", { baseRevision: agent.revision, slackReviewPolicy: null }));
+    expect(stale.status).toBe(409);
   });
 
   it("creates an Agent using an available Codex model", async () => {

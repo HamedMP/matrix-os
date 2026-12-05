@@ -1,8 +1,14 @@
+import { collectReviewBatches, reviewBatchReference } from "../../packages/gateway/src/slack/review-batches.js";
+import { Hono } from "hono";
 import { createHash } from "node:crypto";
+import { createIntegrationReadCallRoutes } from "../../packages/gateway/src/integrations/read-call.js";
+import type { PlatformDb } from "../../packages/gateway/src/platform-db.js";
+import type { PipedreamConnectClient } from "../../packages/gateway/src/integrations/pipedream.js";
+import { requireRequestPrincipal } from "../../packages/gateway/src/request-principal.js";
 import { describe, expect, it, vi } from "vitest";
 import { SLACK_PR_REVIEW_FILES_PER_PAGE } from "@matrix-os/contracts";
-import { createBotIntegrationClient, type BotIntegrationClient, type BotIntegrationTransport } from "../../packages/gateway/src/bots/integration-client.js";
-import { reviewedPatchResult } from "../../packages/gateway/src/slack/agent-route-jobs.js";
+import { createBotIntegrationClient, createLocalIntegrationTransport, type BotIntegrationClient, type BotIntegrationTransport } from "../../packages/gateway/src/bots/integration-client.js";
+import { reviewCitesPatch, reviewedPatchResult } from "../../packages/gateway/src/slack/agent-route-jobs.js";
 import { mentionsPullReview, parsePilotSlackReviewRequest, parseSlackReviewRequest, readRoutedReviewPatch } from "../../packages/gateway/src/slack/review-patch.js";
 
 const head = "a".repeat(40);
@@ -277,6 +283,38 @@ it("rechecks local authority before every external access and stops immediately 
 });
 
 
+it("uses the general read-call registry to fetch both pages on the assigned provider account", async () => {
+  const account = { id: scope.connectionId, service: "github", account_label: "dev", status: "active", pipedream_account_id: "provider-account" };
+  const proxyGet = vi.fn<PipedreamConnectClient["proxyGet"]>(async ({ url, params }) => {
+    if (!url.endsWith("/files")) return multiplePagePull;
+    if (params?.page === "1") return firstPage;
+    if (params?.page === "2") return lastPage;
+    throw new Error("Unexpected provider page");
+  });
+  const db = {
+    listConnectedServices: async () => [account], getUserById: async () => ({ pipedream_external_id: "provider-owner" }),
+    touchServiceUsage: async () => undefined
+  };
+  const api = new Hono();
+  api.get("/", c => c.json([account]));
+  api.route("/", createIntegrationReadCallRoutes({
+    db: db as unknown as PlatformDb, pipedream: { proxyGet } as unknown as PipedreamConnectClient,
+    resolveUserId: async c => requireRequestPrincipal(c).userId
+  }));
+  const result = await readRoutedReviewPatch({
+    client: createBotIntegrationClient(createLocalIntegrationTransport(api)), ownerId: "user_owner",
+    scope, request: req, signal: AbortSignal.timeout(5000), current: async () => true
+  });
+  expect(result.files).toEqual(multiplePageFiles.map(({ filename, patch }) => ({ filename, patch })));
+  const pageSize = String(SLACK_PR_REVIEW_FILES_PER_PAGE);
+  expect(proxyGet.mock.calls.map(([request]) => [request.accountId, request.url, request.params])).toEqual([
+    ["provider-account", "https://api.github.com/repos/test/sample/pulls/6", undefined],
+    ["provider-account", "https://api.github.com/repos/test/sample/pulls/6/files", { page: "1", per_page: pageSize }],
+    ["provider-account", "https://api.github.com/repos/test/sample/pulls/6/files", { page: "2", per_page: pageSize }],
+    ["provider-account", "https://api.github.com/repos/test/sample/pulls/6", undefined],
+  ]);
+});
+
 it("accepts an explicitly assigned public repository with the same immutable identity checks", async () => {
   const publicRepo = { ...repo, private: false };
   const publicPull = { ...pull, head: { sha:head, repo:publicRepo }, base:{ sha:base, repo:publicRepo } };
@@ -295,4 +333,62 @@ it("accepts a file-specific verdict quoting part of a long changed line, withhol
   const proof = await harness([pull, [{ ...file, patch }], pull]).run();
   expect(reviewedPatchResult(proof, 'docs/sample.md now says "reopen the owner consent flow". This addresses the expired-access case.')).toContain(head);
   expect(reviewedPatchResult(proof, 'docs/sample.md now says "publish all records".')).toBeNull();
+});
+
+it("requires a changed line when a batch has one and allows exact short code quotes", () => {
+  const filename = "src/flags.ts";
+  const files = [{ filename, patch: "@@ -1,2 +1,2 @@\n this stays the same\n-0\n+1" }];
+  expect(reviewCitesPatch(files, 'src/flags.ts now contains "1".', true)).toBe(true);
+  expect(reviewCitesPatch(files, 'src/flags.ts looks good because "this stays the same".', true)).toBe(false);
+  expect(reviewCitesPatch([{ filename, patch: " this stays the same" }],
+    'src/flags.ts continues with "this stays the same".', true)).toBe(true);
+});
+
+describe("complete Slack review batches", () => {
+  const metadata = {
+    url: "https://github.com/example/project/pull/42", repositoryId: "42",
+    head: "a".repeat(40), base: "b".repeat(40), digest: "c".repeat(64),
+  };
+
+  it("retains the one-call path for a small verified diff", async () => {
+    const write = vi.fn();
+    const collector = collectReviewBatches(write);
+    const file = { filename: "src/a.ts", patch: "+changed" };
+    await collector.add(file);
+    await expect(collector.finish(metadata)).resolves.toEqual({ patch: { ...metadata, files: [file] } });
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("fits the 32K-context worker while preserving the full Unicode and escaped patch", async () => {
+    const files = [
+      { filename: "src/a.ts", patch: '+const x = "🌐";\n'.repeat(9500) },
+      { filename: "src/b.ts", patch: "+second change\n".repeat(1200) },
+      { filename: "src/escaped.txt", patch: "+" + "\\".repeat(20_000) + "🌐\n" },
+    ];
+    const batches: Array<typeof files> = [];
+    const collector = collectReviewBatches(async (source, position) => { batches[position] = source; });
+    for (const file of files) await collector.add(file);
+    expect(batches.length).toBeGreaterThan(0);
+    await expect(collector.finish(metadata)).resolves.toMatchObject({ fileCount: files.length });
+    expect(batches.length).toBeGreaterThan(1);
+    const reconstructed: Record<string, string> = {};
+    for (const [index, batch] of batches.entries()) {
+      const reference = reviewBatchReference(metadata, batch, index, batches.length);
+      // The worker admits 48 KiB on the 32K route. Leave 16 KiB for its trusted envelope.
+      expect(Buffer.byteLength(JSON.stringify(reference))).toBeLessThanOrEqual(32 * 1024);
+      const payload = JSON.parse(reference.slice(reference.indexOf("\n") + 1));
+      expect(payload).toMatchObject({ head: metadata.head, batch: index + 1, count: batches.length });
+      for (const file of payload.files) {
+        reconstructed[file.filename] = (reconstructed[file.filename] ?? "") + file.patch;
+      }
+    }
+    expect(reconstructed).toEqual(Object.fromEntries(files.map(file => [file.filename, file.patch])));
+
+    const continuedEscape = batches.find(batch => batch.every(file => file.filename === "src/escaped.txt")
+      && batch.some(file => file.patch.startsWith("\\")));
+    expect(continuedEscape).toBeDefined();
+    expect(reviewCitesPatch(continuedEscape!, 'src/escaped.txt contains "' + "\\".repeat(12) + '".', true)).toBe(true);
+    expect(reviewCitesPatch([{ filename: "src/escaped.txt", patch: "\\ No newline at end of file" }],
+      'src/escaped.txt says "No newline at end of file".', true)).toBe(false);
+  });
 });
