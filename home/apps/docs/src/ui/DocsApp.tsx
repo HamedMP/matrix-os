@@ -103,7 +103,7 @@ function DocsHome({ handles, files, author, folderMemory }: { handles: SessionHa
     [setPickerTitle, settlePicker],
   );
 
-  const { openPath, openLocalFile } = actions;
+  const { openPath, openLocalFile, claim, openCopy } = actions;
   const openWithPicker = useCallback(async () => {
     const path = await pickDocument();
     if (path !== null) await openPath(path);
@@ -123,13 +123,14 @@ function DocsHome({ handles, files, author, folderMemory }: { handles: SessionHa
   const importFile = useCallback(
     (file: LocalFileInput) =>
       importLocalFile(files, { name: downloadName(file.name), bytes: file.bytes }, {
+        claim,
         check: async (local) => void (await openDocx(local.bytes)),
-        openPath,
+        openPath: openCopy,
         openLocal: openLocalFile,
         notify: (options) => void toast.show(options),
         log: (message, error) => console.warn(`[docs] ${message}`, error instanceof Error ? error.name : error),
       }),
-    [files, openPath, openLocalFile, toast],
+    [files, claim, openCopy, openLocalFile, toast],
   );
   const openFromComputer = useCallback(async () => {
     try {

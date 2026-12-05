@@ -71,11 +71,25 @@ export async function saveLocalCopy(files: LocalCopyFiles, name: string, bytes: 
   return { status: "failed", error: lastError };
 }
 
+/**
+ * How the app's open of the saved copy ended. `kept`: the current document
+ * stays, because the owner was asked about its unsaved edits or kept it;
+ * `superseded`: a newer action took the window. Neither is a failure, so
+ * neither falls back to the in-memory open.
+ */
+export type OpenPathResult = "opened" | "failed" | "kept" | "superseded";
+
 export interface ImportLocalFileSteps {
+  /**
+   * Registers this import as the newest action, before any wait. The returned
+   * function stays true until the owner starts another action (another open,
+   * a new document, Home); then the import gives way and opens nothing.
+   */
+  claim(): () => boolean;
   /** Resolves when the app's engine opens these bytes; rejects when it refuses them. Nothing is shown. */
   check(file: { name: string; bytes: Uint8Array }): Promise<void>;
-  /** The app's normal open of a Matrix file, which records it in the recent list. */
-  openPath(path: string): Promise<void> | void;
+  /** The app's normal open of a Matrix file, which records it in the recent list. Shows no error of its own for `failed`. */
+  openPath(path: string): Promise<OpenPathResult>;
   /** The in-memory open of a local file: the fallback, and how a refused file reports why. */
   openLocal(file: { name: string; bytes: Uint8Array }): Promise<void> | void;
   notify(toast: ToastOptions): void;
@@ -83,32 +97,48 @@ export interface ImportLocalFileSteps {
   log(message: string, error: unknown): void;
 }
 
-/** `matrix`: the copy opened by path; `local`: opened in memory without a copy; `refused`: the app cannot open the file. */
-export type ImportOutcome = "matrix" | "local" | "refused";
+/**
+ * `matrix`: the copy opened by path; `local`: opened in memory; `refused`: the
+ * app cannot open the file; `kept`: the current document stayed (see
+ * {@link OpenPathResult}); `superseded`: a newer action took over.
+ */
+export type ImportOutcome = "matrix" | "local" | "refused" | "kept" | "superseded";
 
 /**
  * Opens a file from this computer as a Matrix file: checks it, saves a copy
  * to `Documents`, then opens the copy by its path. A file the app cannot
  * open writes nothing and goes to the in-memory open, which shows the app's
- * usual error. When the copy cannot be written the file opens in memory and
- * the owner gets a generic notice.
+ * usual error. When the copy cannot be written, or written but not opened,
+ * the checked bytes open in memory and the owner gets a generic notice.
+ * Once a newer action has started, the import opens nothing at all.
  */
 export async function importLocalFile(files: LocalCopyFiles, file: { name: string; bytes: Uint8Array }, steps: ImportLocalFileSteps): Promise<ImportOutcome> {
+  const current = steps.claim();
   try {
     await steps.check(file);
   } catch (error: unknown) {
     steps.log("local file refused before saving a copy", error);
+    if (!current()) return "superseded";
     await steps.openLocal(file);
     return "refused";
   }
+  if (!current()) return "superseded";
   const copy = await saveLocalCopy(files, file.name, file.bytes);
   if (copy.status === "failed") {
     steps.log("saving a copy of a local file failed", copy.error);
+    if (!current()) return "superseded";
     steps.notify({ title: "The copy could not be saved to Matrix", description: "The file is open from this computer only. Use Save a copy to Matrix to keep it.", tone: "warning" });
     await steps.openLocal(file);
     return "local";
   }
+  // The copy exists whatever happens next: say where it is.
   steps.notify({ title: `Saved a copy to ${copy.path}`, tone: "success" });
-  await steps.openPath(copy.path);
-  return "matrix";
+  if (!current()) return "superseded";
+  const opened = await steps.openPath(copy.path);
+  if (opened === "opened") return "matrix";
+  if (opened !== "failed") return opened;
+  if (!current()) return "superseded";
+  steps.notify({ title: "The copy could not be opened", description: "The file is open from this computer only. Its copy stays in Documents.", tone: "warning" });
+  await steps.openLocal(file);
+  return "local";
 }

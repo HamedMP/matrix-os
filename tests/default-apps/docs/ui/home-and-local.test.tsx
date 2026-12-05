@@ -180,6 +180,55 @@ describe("Docs documents from this computer saved to Matrix", () => {
     expect(screen.queryByRole("textbox", { name: "Document" })).toBeNull();
   });
 
+  it("does not replace a document opened while the copy was uploading", async () => {
+    const bridge = installBridge({ "Documents/other.docx": await docxFromParagraphs(["Other"]) });
+    renderApp();
+    const release = bridge.files.holdWrites();
+    chooseOnNextPicker(await localFile("Report.docx", ["From disk"]));
+    fireEvent.click(await screen.findByRole("button", { name: "Choose a file…" }));
+    await waitFor(() => expect(bridge.files.writes.map((write) => write.path)).toEqual(["Documents/Report.docx"]));
+    act(() => bridge.sendOpenRequest("Documents/other.docx"));
+    await waitFor(async () => expect((await findSurface()).textContent).toBe("Other"));
+    release();
+    await waitFor(() => expect(toastTitles()).toContain("Saved a copy to Documents/Report.docx"));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(titleText()).toBe("other.docx");
+    expect((await findSurface()).textContent).toBe("Other");
+  });
+
+  it("opens the checked file from this computer when the saved copy cannot be read", async () => {
+    const bridge = installBridge({});
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    bridge.files.failNext("read", "unavailable");
+    renderApp();
+    chooseOnNextPicker(await localFile("Report.docx", ["From disk"]));
+    fireEvent.click(await screen.findByRole("button", { name: "Choose a file…" }));
+    await waitFor(() => expect(screen.getByText("From this computer")).toBeTruthy());
+    expect((await findSurface()).textContent).toBe("From disk");
+    expect(toastTitles()).toContain("The copy could not be opened");
+    expect(bridge.files.has("Documents/Report.docx")).toBe(true);
+  });
+
+  it("keeps the current document when the owner cancels the unsaved-changes question", async () => {
+    installBridge({});
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: /^Blank document/ }));
+    const surface = await findSurface();
+    act(() => typeInto(surface, "Draft"));
+    chooseOnNextPicker(await localFile("Report.docx", ["From disk"]));
+    fileMenu("Open from this computer…");
+    const dialog = await screen.findByRole("alertdialog", { name: /Save changes/ });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect((await findSurface()).textContent).toBe("Draft");
+    expect(screen.queryByText("From this computer")).toBeNull();
+  });
+
   it("opens the file from this computer with a notice when the copy cannot be saved", async () => {
     const bridge = installBridge({});
     vi.spyOn(console, "warn").mockImplementation(() => undefined);

@@ -14,6 +14,7 @@ import {
   saveLocalCopy,
   type ImportLocalFileSteps,
   type LocalCopyFiles,
+  type OpenPathResult,
 } from "../../../home/apps/_shared/office-ui";
 
 function bridgeError(code: string): Error {
@@ -117,8 +118,12 @@ function steps(overrides: Partial<ImportLocalFileSteps> = {}) {
   const calls: string[] = [];
   const toasts: Array<{ title: string; description?: string; tone?: string }> = [];
   const value: ImportLocalFileSteps = {
+    claim: () => () => true,
     check: vi.fn(async () => undefined),
-    openPath: vi.fn(async (path: string) => void calls.push(`path ${path}`)),
+    openPath: vi.fn(async (path: string): Promise<OpenPathResult> => {
+      calls.push(`path ${path}`);
+      return "opened";
+    }),
     openLocal: vi.fn(async (file: { name: string }) => void calls.push(`local ${file.name}`)),
     notify: (toast) => void toasts.push(toast),
     log: vi.fn(),
@@ -158,5 +163,85 @@ describe("importLocalFile", () => {
     expect(run.toasts[0]).toMatchObject({ title: "The copy could not be saved to Matrix", tone: "warning" });
     expect(JSON.stringify(run.toasts)).not.toMatch(/too_large|bridge/);
     expect(run.value.log).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ code: "too_large" }));
+  });
+
+  it("writes nothing and opens nothing when a newer action takes over during the check", async () => {
+    const fake = fakeFiles();
+    let live = true;
+    const run = steps({
+      claim: () => () => live,
+      check: vi.fn(async () => {
+        live = false;
+      }),
+    });
+    const outcome = await importLocalFile(fake.files, { name: "Budget.xlsx", bytes: BYTES }, run.value);
+    expect(outcome).toBe("superseded");
+    expect(fake.writes).toEqual([]);
+    expect(run.calls).toEqual([]);
+  });
+
+  it("keeps the copy but does not open it when a newer action takes over during the upload", async () => {
+    const fake = fakeFiles();
+    let live = true;
+    const write = fake.files.write.bind(fake.files);
+    fake.files.write = async (path, bytes, options) => {
+      const result = await write(path, bytes, options);
+      live = false;
+      return result;
+    };
+    const run = steps({ claim: () => () => live });
+    const outcome = await importLocalFile(fake.files, { name: "Budget.xlsx", bytes: BYTES }, run.value);
+    expect(outcome).toBe("superseded");
+    expect(fake.store.has("Documents/Budget.xlsx")).toBe(true);
+    expect(run.calls).toEqual([]);
+    expect(run.toasts.map((toast) => toast.title)).toEqual(["Saved a copy to Documents/Budget.xlsx"]);
+  });
+
+  it("does not fall back when a newer action takes over while the copy fails to upload", async () => {
+    const fake = fakeFiles();
+    let live = true;
+    fake.files.write = async () => {
+      live = false;
+      throw bridgeError("unavailable");
+    };
+    const run = steps({ claim: () => () => live });
+    expect(await importLocalFile(fake.files, { name: "Budget.xlsx", bytes: BYTES }, run.value)).toBe("superseded");
+    expect(run.calls).toEqual([]);
+  });
+
+  it("opens the checked bytes in memory when the saved copy cannot be opened", async () => {
+    const fake = fakeFiles();
+    const run = steps({
+      openPath: vi.fn(async (path: string): Promise<OpenPathResult> => {
+        run.calls.push(`path ${path}`);
+        return "failed";
+      }),
+    });
+    const outcome = await importLocalFile(fake.files, { name: "Budget.xlsx", bytes: BYTES }, run.value);
+    expect(outcome).toBe("local");
+    expect(run.calls).toEqual(["path Documents/Budget.xlsx", "local Budget.xlsx"]);
+    expect(run.value.openLocal).toHaveBeenCalledWith({ name: "Budget.xlsx", bytes: BYTES });
+    expect(run.toasts.map((toast) => toast.tone)).toEqual(["success", "warning"]);
+  });
+
+  it.each([["kept"], ["superseded"]] as const)("never falls back over an open that answered %s", async (answer) => {
+    const fake = fakeFiles();
+    const run = steps({ openPath: vi.fn(async (): Promise<OpenPathResult> => answer) });
+    expect(await importLocalFile(fake.files, { name: "Budget.xlsx", bytes: BYTES }, run.value)).toBe(answer);
+    expect(run.value.openLocal).not.toHaveBeenCalled();
+  });
+
+  it("does not fall back over a newer action that started while the copy was being opened", async () => {
+    const fake = fakeFiles();
+    let live = true;
+    const run = steps({
+      claim: () => () => live,
+      openPath: vi.fn(async (): Promise<OpenPathResult> => {
+        live = false;
+        return "failed";
+      }),
+    });
+    expect(await importLocalFile(fake.files, { name: "Budget.xlsx", bytes: BYTES }, run.value)).toBe("superseded");
+    expect(run.value.openLocal).not.toHaveBeenCalled();
   });
 });

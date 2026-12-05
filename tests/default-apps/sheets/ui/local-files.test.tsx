@@ -10,6 +10,7 @@
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openXlsx } from "../../../../home/apps/_shared/office-engine/index";
+import { bridgeError } from "../session/fakes";
 import { flush, renderApp, renderWithWorkbook, workbookBytes } from "./harness";
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -113,6 +114,58 @@ describe("a workbook from this computer saved to Matrix", () => {
     expect(app.bridge.fileStore.writes).toEqual([]);
     expect(app.host.session).toBeNull();
     expect(document.querySelector(".oui-toast--danger .oui-toast__title")?.textContent).toBe("latin.csv could not be opened");
+  });
+
+  it("does not replace a workbook opened while the copy was uploading", async () => {
+    const app = await renderApp(async (bridge) => {
+      bridge.fileStore.put("Reports/Other.xlsx", await workbookBytes());
+    });
+    let release: () => void = () => undefined;
+    app.bridge.fileStore.gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    chooseOnComputer(new File([(await workbookBytes()) as BlobPart], "Budget.xlsx"));
+    fireEvent.click(screen.getByRole("button", { name: "Choose a file…" }));
+    await flush();
+    act(() => app.bridge.requestOpen("Reports/Other.xlsx"));
+    await flush();
+    release();
+    await flush();
+    await flush();
+    expect(app.bridge.fileStore.store.has("Documents/Budget.xlsx")).toBe(true);
+    expect(app.session().getState().path).toBe("Reports/Other.xlsx");
+  });
+
+  it("opens the checked file from this computer when the saved copy cannot be read", async () => {
+    const app = await renderApp();
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(app.bridge.fileStore, "read").mockRejectedValueOnce(bridgeError("unavailable"));
+    chooseOnComputer(new File([(await workbookBytes()) as BlobPart], "Budget.xlsx"));
+    fireEvent.click(screen.getByRole("button", { name: "Choose a file…" }));
+    await flush();
+    await flush();
+    await flush();
+    expect(app.session().getState()).toMatchObject({ source: "local", path: null, name: "Budget.xlsx" });
+    expect(toastTitles()).toContain("The copy could not be opened");
+    expect(app.bridge.fileStore.store.has("Documents/Budget.xlsx")).toBe(true);
+  });
+
+  it("keeps the current workbook when the owner cancels the unsaved-edits question", async () => {
+    const app = await renderApp();
+    fireEvent.click(screen.getByRole("button", { name: /^Blank workbook/ }));
+    await flush();
+    act(() => {
+      app.session().setCellInput(app.session().getState().activeSheetId, { row: 0, col: 0 }, "7");
+    });
+    const blank = app.session();
+    chooseOnComputer(new File([(await workbookBytes()) as BlobPart], "Budget.xlsx"));
+    openBackstageItem("Open from this computer");
+    await flush();
+    await flush();
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
+    await flush();
+    expect(app.session()).toBe(blank);
+    expect(app.session().getState()).toMatchObject({ source: "matrix", path: null });
   });
 
   it("opens the file from this computer with a notice when the copy cannot be saved", async () => {

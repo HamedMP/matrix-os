@@ -102,6 +102,7 @@ export {
   type ImportOutcome,
   type LocalCopyFiles,
   type LocalCopyResult,
+  type OpenPathResult,
 } from "./local-copy";
 export { FileDropZone, type FileDropZoneProps } from "./FileDropZone";
 export { cx } from "./internal";
