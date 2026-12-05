@@ -1119,7 +1119,7 @@ MATRIX_INSTALL_LOG=/dev/null stop_matrix_tailscale_serve`);
       serve({ "box.ts.net:443": matrix });
       expect(readFileSync(calls, "utf8")).toBe("tailscale serve --https=443 off\n");
       const main = readFileSync(script, "utf8").split("\nmain() {")[1]!;
-      expect(main).toContain('[ "$OPT_ACCESS" != "public" ] || stop_matrix_tailscale_serve');
+      expect(main).toContain('! without_private_network || stop_matrix_tailscale_serve');
       expect(main.indexOf("stop_matrix_tailscale_serve")).toBeLessThan(main.indexOf("configure_nginx"));
       const restore = readFileSync(script, "utf8").split("\nrestore_previous_listener() {")[1]!.split("\n}\n")[0]!;
       // Found live: a reload cannot trade private nginx's 127.0.0.1:80 for 0.0.0.0:80.
