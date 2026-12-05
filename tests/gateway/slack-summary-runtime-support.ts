@@ -30,11 +30,11 @@ const sse = (text: string) => [
   ["message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 30 } }],
   ["message_stop", { type: "message_stop" }],
 ].map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join("");
-const chatCompletionsSse = (text: string, model: string) => {
+const chatCompletionsSse = (text: string, model: string, finishReason: "stop" | "length") => {
   const chunk = { id: "chatcmpl_synthetic", object: "chat.completion.chunk", created: 1, model };
   return [
     { ...chunk, choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }] },
-    { ...chunk, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+    { ...chunk, choices: [{ index: 0, delta: {}, finish_reason: finishReason }] },
     { ...chunk, choices: [], usage: { prompt_tokens: 500, completion_tokens: 30, total_tokens: 530 } },
   ].map(value => `data: ${JSON.stringify(value)}\n\n`).join("") + "data: [DONE]\n\n";
 };
@@ -42,7 +42,7 @@ const chatCompletionsSse = (text: string, model: string) => {
 export async function summaryRuntime(db: Kysely<OwnerBotDatabase>, summaries: SlackMentionSummaries, ownerId: string, botId: string,
   reply: string | ((request: Record<string, unknown>) => string) = SUMMARY_REPLY,
   savedDefinition?: Pick<Parameters<typeof createBotProcedureResolver>[0], "agents" | "customRecipes">,
-  route: BotModelRoute = { api: "anthropic-messages", modelId: "claude-sonnet-5", input: ["text"], contextWindow: 200000, maxOutputTokens: 8192 }) {
+  route: BotModelRoute = { api: "anthropic-messages", modelId: "claude-sonnet-5", input: ["text"], contextWindow: 200000, maxOutputTokens: 8192 }, finishReason: "stop" | "length" = "stop") {
   const repository = new ChatRepository(db as unknown as Kysely<ChatDatabase>);
   const registry = new BotRuntimeRegistry();
   const recipes = createBotRecipeCatalog();
@@ -70,7 +70,7 @@ export async function summaryRuntime(db: Kysely<OwnerBotDatabase>, summaries: Sl
         const payload = JSON.parse(String(init?.body)) as Record<string, unknown>;
         modelRequests.push(payload);
         const text = typeof reply === "function" ? reply(payload) : reply;
-        return new Response(chatCompletions ? chatCompletionsSse(text, route.modelId) : sse(text),
+        return new Response(chatCompletions ? chatCompletionsSse(text, route.modelId, finishReason) : sse(text),
           { headers: { "content-type": "text/event-stream" } });
       } },
   });

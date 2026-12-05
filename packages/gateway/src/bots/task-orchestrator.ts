@@ -565,6 +565,9 @@ export function createBotTaskOrchestrator(deps: {
       if (run.stopping === "lease_lost" || reply === null) return await settle(task, "failed");
       const outcome = reply.ok ? BotRunOutcomeSchema.safeParse(reply.reply) : undefined;
       if (!outcome?.success || outcome.data.runId !== input.runId) return await settle(task, "failed");
+      if (input.readonlyReviewDigest && outcome.data.status === "failed") {
+        console.warn("[slack-agent-review] Worker failed", { runId: input.runId, code: outcome.data.failureCode ?? "unknown" });
+      }
       if (await deps.routineProposals?.recover({ ownerId: task.ownerId, taskId: task.taskId, chatId: task.chatId, runId: input.runId })) return { status: "waiting_person" };
       if (run.routedOutput !== undefined && outcome.data.status === "completed") {
         const output = await deps.slackSummaries?.routedResult?.(binding,run.routedOutput);
@@ -606,17 +609,20 @@ export function createBotTaskOrchestrator(deps: {
         || run.runtime?.runtimeHandle !== binding.runtimeHandle || run.runtime.executionGeneration !== binding.executionGeneration) throw new BotBrokerActionError("stale_generation");
       if (binding.readonlySummary) {
         if (!deps.slackSummaries || !await deps.slackSummaries.assertAuthorized(binding)) throw new BotBrokerActionError("denied");
+        const systemPrompt = binding.readonlyReviewDigest
+          ? spec.systemPrompt + " Use a short paragraph or up to three short bullets, with no tables or code blocks. Prioritize the highest-impact finding and keep its exact quote short."
+          : spec.systemPrompt;
         if (binding.readonlyReviewBatched) {
           const batch = await deps.slackSummaries.reviewBatch?.(binding, reviewBatch ?? 0, run.signal);
           if (!batch || run.stopping || run.finished || run.signal.aborted || active.get(binding.runId) !== run)
             throw new BotBrokerActionError("denied");
           return BotRunSpecSchema.parse({ ...spec,
-            systemPrompt: spec.systemPrompt + " Review only this numbered part of the complete diff. A file or hunk may continue in another part. If this part has no changed line, quote exact file context. Give your part's findings without claiming coverage of the whole pull request.",
+            systemPrompt: systemPrompt + " Review only this numbered part of the complete diff. A file or hunk may continue in another part. If this part has no changed line, quote exact file context. Give your part's findings without claiming coverage of the whole pull request.",
             slackReviewReference: batch.reference, slackReviewBatch: { index: batch.index, count: batch.count } });
         }
         const reference = await deps.slackSummaries.prompt(binding, run.signal);
         if (run.stopping || run.finished || run.signal.aborted || active.get(binding.runId) !== run) throw new BotBrokerActionError("stale_generation");
-        return BotRunSpecSchema.parse({ ...spec, ...(binding.readonlyReviewDigest
+        return BotRunSpecSchema.parse({ ...spec, systemPrompt, ...(binding.readonlyReviewDigest
           ? { slackReviewReference: reference } : { slackThreadReference: reference }) });
       }
       if (!isManagedPiBinding(binding) && !binding.group && binding.requestClass === "background" && deps.routineExecution) {

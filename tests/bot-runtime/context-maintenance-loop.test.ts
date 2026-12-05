@@ -190,9 +190,33 @@ it.each([64_000, 128_000])('keeps a complete review patch transient and only sen
   } else {
     expect(result).toMatchObject({ status: 'completed', toolActions: 0 });
     expect(references).toEqual([true]);
+    expect(b.events.flatMap(event => event.event.type === 'assistant_delta' ? [event.event.text] : []).join('')).toBe('READY');
   }
   expect(b.saves).toHaveLength(1);
   expect(JSON.stringify(b.saves)).not.toContain('PATCH-START-');
+});
+
+it.each([
+  { stopReason: 'length', rawStopReason: undefined, failureCode: 'budget_exhausted' },
+  { stopReason: 'toolUse', rawStopReason: undefined, failureCode: 'unavailable' },
+  { stopReason: 'stop', rawStopReason: 'pause_turn', failureCode: 'unavailable' },
+] as const)('withholds a private verdict when inference ends with $stopReason ($rawStopReason)', async ({ stopReason, rawStopReason, failureCode }) => {
+  const provider = fauxProvider({ models: [{ id: 'faux-context', contextWindow: 16_384, maxTokens: 1_024 }] });
+  const c = command(), b = broker();
+  c.turn = { kind: 'prompt', text: ROUTED_REVIEW_INSTRUCTION };
+  c.capabilities = [];
+  c.limits = { maxToolActions: 1, maxInferenceCalls: 1 };
+  c.slackReviewReference = 'Verified patch for src/release.ts: +return allowed;';
+  let calls = 0;
+  provider.setResponses([() => {
+    calls += 1;
+    return { ...fauxAssistantMessage(fauxText("src/release.ts quotes 'return allowed;'.\n| Incomplete verdict"), { stopReason }), rawStopReason };
+  }]);
+  const result = await runBotTurn({ command: c, broker: b.client,
+    route: { provider: provider.provider, model: provider.getModel() }, bridgeOrigin: 'http://127.0.0.1:41000' });
+  expect(result).toMatchObject({ status: 'failed', failureCode });
+  expect(calls).toBe(1);
+  expect(b.events.some(event => event.event.type === 'assistant_delta')).toBe(false);
 });
 
 it('keeps the active prompt image across a pressured tool boundary and accepted correction', async () => {

@@ -426,7 +426,10 @@ export async function createSlackMentionSummaries(options: {
         const parsed = JSON.parse(batch.reference.slice(batch.reference.indexOf("\n") + 1)) as {
           files: { filename: string; patch: string }[];
         };
-        if (!reviewCitesPatch(parsed.files, result.text, true)) return false;
+        if (!reviewCitesPatch(parsed.files, result.text, true)) {
+          console.warn("[slack-agent-review] Batch citation did not match", { runId: identity.runId, batch: result.index + 1 });
+          return false;
+        }
         const saved = await sql`UPDATE slack_review_patch_batches SET result=${result.text.trim()}
           WHERE job_id=${row.id} AND position=${result.index} AND result IS NULL RETURNING position`.execute(tx);
         return saved.rows.length === 1;
