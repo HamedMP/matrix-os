@@ -1,5 +1,5 @@
 "use client";
-import { useContext, useMemo, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { z } from "zod/v4";
 import type { FileResourceRef } from "@matrix-os/contracts";
 import { filePreviewContentUrl, savePreviewBlob } from "@matrix-os/ui";
@@ -26,6 +26,9 @@ export function WebChatFileActionsProvider(props: Props) {
 
 function ScopedProvider({ gatewayUrl, project, resolveMessagePath, openInSidebar, identity, children }: Props & { identity: string }) {
   const navigation = useContext(WebProjectAgentContextNavigation);
+  // ChatApp passes fresh closures every render; keep the latest without changing the context value.
+  const latest = useRef({ resolveMessagePath, openInSidebar });
+  useLayoutEffect(() => { latest.current = { resolveMessagePath, openInSidebar }; });
   const value = useMemo<WebChatFileActions>(() => {
     const deps: WebChatFileActionDeps = {
       copy: (text) => navigator.clipboard.writeText(text),
@@ -48,11 +51,11 @@ function ScopedProvider({ gatewayUrl, project, resolveMessagePath, openInSidebar
     };
     return {
       forMessagePath: (rawPath, kind) => {
-        const resource = resolveMessagePath(rawPath);
-        return resource ? webChatFileActions(deps, resource, kind, () => openInSidebar(rawPath)) : null;
+        const resource = latest.current.resolveMessagePath(rawPath);
+        return resource ? webChatFileActions(deps, resource, kind, kind === "file" ? () => latest.current.openInSidebar(rawPath) : undefined) : null;
       },
       forResource: (resource, kind) => webChatFileActions(deps, resource, kind),
     };
-  }, [gatewayUrl, project, resolveMessagePath, openInSidebar, identity, navigation]);
+  }, [gatewayUrl, project, identity, navigation]);
   return <ChatFileActionsContext.Provider value={value}>{children}</ChatFileActionsContext.Provider>;
 }

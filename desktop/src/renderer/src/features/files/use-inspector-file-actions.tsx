@@ -19,7 +19,7 @@ export function useInspectorFileActions(
     const moveToTrash = scope.kind === "home" && requestMoveToTrash && canMoveFileToTrash(entry.path)
       ? () => requestMoveToTrash(entry.path, entry.kind) : undefined;
     return <FilePreviewActions name={label} pending={download.pending} zIndex={DESKTOP_Z_INDEX.popover}
-      {...actionsFor(target, entry.kind, { moveToTrash })}>
+      {...actionsFor(target, entry.kind, { moveToTrash, allowDirectoryDownload: true })}>
       {button}
     </FilePreviewActions>;
   };

@@ -96,3 +96,18 @@ it("offers file actions on the web preview header", async () => {
   fireEvent.click(await screen.findByRole("menuitem", { name: "Copy full path todo.md" }));
   await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Path copied"));
 });
+
+vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ userId: "user_1", sessionId: "sess_1" }) }));
+
+it("keeps the web file-actions context stable across parent renders and uses the latest resolver", async () => {
+  const { WebChatFileActionsProvider } = await import("../../shell/src/components/chat/WebChatFileActionsProvider");
+  const seen: unknown[] = [];
+  function Probe() { seen.push(React.useContext(ChatFileActionsContext)); return null; }
+  const tree = (resolved: string) => <WebChatFileActionsProvider gatewayUrl="https://gw.test"
+    resolveMessagePath={() => ({ kind: "home", path: resolved })} openInSidebar={() => {}}><Probe /></WebChatFileActionsProvider>;
+  const { rerender } = render(tree("first.md"));
+  rerender(tree("second.md"));
+  expect(seen.length).toBeGreaterThanOrEqual(2);
+  expect(seen.at(-1)).toBe(seen[0]);
+  expect((seen.at(-1) as WebChatFileActions).forMessagePath("x", "file")?.name).toBe("second.md");
+});

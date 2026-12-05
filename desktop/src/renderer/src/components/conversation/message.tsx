@@ -445,9 +445,16 @@ export function MessageResponse({
   const hasFileNavigation = Boolean(openFile);
   const hasFileActions = Boolean(fileActions);
   const withFileActions = React.useCallback((path: string, kind: "file" | "directory", element: React.ReactElement) => {
-    const actions = callbacks.current.fileActions?.(withoutLineLocation(path), kind);
+    const target = withoutLineLocation(path);
+    const actions = callbacks.current.fileActions?.(target, kind);
     if (!actions) return element;
-    const { name, ...handlers } = actions;
+    const { name, ...available } = actions;
+    // Render decides which items show; a click runs the latest callbacks, which may be rebound after a reconnect.
+    const handlers = Object.fromEntries(Object.entries(available).filter(([, handler]) => handler).map(([key]) => [key, () => {
+      const latest = callbacks.current.fileActions?.(target, kind)?.[key as keyof typeof available];
+      if (!latest) throw new Error("FileActionUnavailable");
+      return latest();
+    }])) as typeof available;
     // Radix needs a DOM trigger; components like ChatMessageFileLink do not forward refs.
     return <FilePreviewActions name={name} zIndex={DESKTOP_Z_INDEX.popover} {...handlers}><span className="inline">{element}</span></FilePreviewActions>;
   }, []);

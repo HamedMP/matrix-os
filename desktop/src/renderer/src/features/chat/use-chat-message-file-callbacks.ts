@@ -26,11 +26,13 @@ export function useChatMessageFileCallbacks(
       return true;
     },
     fileActions: (rawPath, kind, executionRoot) => {
-      const resolved = resolve(rawPath, executionRoot);
+      // Folders are usually written with a trailing slash, which path resolution rejects.
+      const resolved = resolve(kind === "directory" ? rawPath.replace(/\/+$/, "") : rawPath, executionRoot);
       if (!resolved || !fileNavigation) return null;
       return {
         name: resolved.target.label,
-        ...actionsFor(resolved.target, kind, { openInSidebar: () => fileNavigation.open(resolved) }),
+        // The sidebar previews files only.
+        ...actionsFor(resolved.target, kind, kind === "file" ? { openInSidebar: () => fileNavigation.open(resolved) } : {}),
       };
     },
   };

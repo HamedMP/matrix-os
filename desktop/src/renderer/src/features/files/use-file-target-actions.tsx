@@ -12,7 +12,7 @@ import { canOpenInEditor, fileTargetFullPath } from "./file-target-actions";
 
 const MAX_FILE_DOWNLOAD_BYTES = 50 * 1024 * 1024;
 
-export type FileTargetActionOptions = { openInSidebar?: () => void; moveToTrash?: () => void };
+export type FileTargetActionOptions = { openInSidebar?: () => void; moveToTrash?: () => void; allowDirectoryDownload?: boolean };
 
 /** Right-click actions for a file or folder on the current computer, shared by the Chat sidebar tree, preview and messages. */
 export function useFileTargetActions() {
@@ -71,7 +71,7 @@ export function useFileTargetActions() {
         await navigator.clipboard.writeText(fullPath);
       } : undefined,
       onCopyPath: async () => { assertCurrent(); await navigator.clipboard.writeText(target.path); },
-      onDownload: async () => {
+      onDownload: kind === "directory" && !options.allowDirectoryDownload ? undefined : async () => {
         assertCurrent();
         if (kind === "file" && target.kind === "home") { download.download(target.path); return; }
         if (archiveController.current) throw new Error("DownloadBusy");

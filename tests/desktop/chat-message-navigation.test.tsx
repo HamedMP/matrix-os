@@ -240,3 +240,16 @@ it("offers folder actions without Editor or Download on a folder chip", async ()
   expect(screen.queryByRole("menuitem", { name: /Open in Editor/ })).toBeNull();
   expect(screen.queryByRole("menuitem", { name: /Download/ })).toBeNull();
 });
+
+it("runs the latest file actions when a menu item is chosen after the callbacks change", async () => {
+  const first = vi.fn(async () => {});
+  const second = vi.fn(async () => {});
+  const actions = (copy: () => Promise<void>) => vi.fn((path: string) => ({ name: path.split("/").at(-1) ?? path, onCopyPath: copy }));
+  const markdown = "See `apps/notes/todo.md`.";
+  const { rerender } = render(<MessageResponse copyText={vi.fn()} openFile={vi.fn(() => true)} fileActions={actions(first)}>{markdown}</MessageResponse>);
+  rerender(<MessageResponse copyText={vi.fn()} openFile={vi.fn(() => true)} fileActions={actions(second)}>{markdown}</MessageResponse>);
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Open todo.md" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Copy path todo.md" }));
+  await vi.waitFor(() => expect(second).toHaveBeenCalled());
+  expect(first).not.toHaveBeenCalled();
+});
