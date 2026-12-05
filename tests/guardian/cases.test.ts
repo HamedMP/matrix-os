@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DiagnoseInput, DiagnoseResult } from "../../packages/guardian/src/agent/diagnose.js";
 import type { GuardianToolUser } from "../../packages/guardian/src/agent/tools.js";
 import { createCaseStore } from "../../packages/guardian/src/case-store.js";
-import { handleTriage, retryUndeliveredMessages, type CaseDeps } from "../../packages/guardian/src/cases.js";
+import { handleTriage, retryFleetAlerts, retryUndeliveredMessages, type CaseDeps } from "../../packages/guardian/src/cases.js";
 import { createGuardianStore, type GuardianStore } from "../../packages/guardian/src/db.js";
 import { createFleetTracker } from "../../packages/guardian/src/fleet.js";
 import { PlatformClientError } from "../../packages/guardian/src/platform-client.js";
@@ -100,7 +100,6 @@ describe("handleTriage", () => {
     expect(sendMessage).not.toHaveBeenCalled();
     expect(slackPost).toHaveBeenCalledTimes(1);
     expect(slackText()).toContain("VPS boot timed out");
-    expect(slackText()).toContain("alice");
     const row = await caseRow();
     expect(row.message_status).toBe("not_sent");
     expect(row.diagnosis).toBe("VPS boot timed out");
@@ -225,7 +224,19 @@ describe("handleTriage", () => {
     await store.saveMemory("user_A1", "notes v1", "sess-8", 2);
     await handleTriage(item(), deps);
     expect(diagnose.mock.calls[0]![0].memory).toEqual({ notes: "notes v1", sessionId: "sess-8", resumeCount: 2 });
-    expect(await store.getMemory("user_A1")).toEqual({ notes: "notes v2", sessionId: "sess-9", resumeCount: 3 });
+    expect(await store.getMemory("user_A1")).toMatchObject({ notes: "notes v2", sessionId: "sess-9", resumeCount: 3 });
+  });
+
+  it("does not overwrite memory another worker saved during the diagnosis", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    diagnose.mockImplementationOnce(async () => { await store.saveMemory("user_A1", "other run", null, 0); return result(); });
+    await handleTriage(item(), deps);
+    expect(await store.getMemory("user_A1")).toMatchObject({ notes: "other run" });
+  });
+
+  it("never scopes log reads to a handle claimed by a signal", async () => {
+    await handleTriage(item({ handle: "bob" }), deps);
+    expect(diagnose.mock.calls[0]![0].user.handle).toBeNull();
   });
 
   it("escapes model text in the Slack case", async () => {
@@ -236,6 +247,7 @@ describe("handleTriage", () => {
   });
 
   it("posts one fleet alert on the 3rd distinct user and no Slack case for the 4th, while still messaging them", async () => {
+    deps.lookupUser = id => snapshot({ clerkUserId: id, handle: `handle-${id.slice(5)}` });
     for (const n of [1, 2, 3, 4]) {
       await handleTriage(item({ clerkUserId: `user_${n}`, handle: `handle-${n}`, errorClass: "provision_failed:e42", source: "cloudrun" }), deps);
     }
@@ -249,6 +261,21 @@ describe("handleTriage", () => {
     const row = await fixture.db.selectFrom("guardian_cases").selectAll().where("clerk_user_id", "=", "user_4").executeTakeFirstOrThrow();
     expect(row.slack_ts).toBeNull();
     expect(row.message_status).toBe("delivered");
+  });
+
+  it("keeps per-user cases and retries the fleet alert until Slack confirms it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const fleetPosts = () => slackPost.mock.calls.filter(call => String(call[0]).includes("Fleet pattern")).length;
+    slackPost.mockImplementation(async (text: string) => { if (text.includes("Fleet pattern")) throw new Error("down"); return "1.1"; });
+    const run = (n: number) => handleTriage(item({ clerkUserId: `user_${n}`, errorClass: "provision_failed:e42", source: "cloudrun" }), deps);
+    for (const n of [1, 2, 3, 4]) await run(n);
+    expect(slackPost.mock.calls.length - fleetPosts()).toBe(4);
+    slackPost.mockImplementation(async () => "1.2");
+    now = new Date(NOW.getTime() + 5 * 60_000);
+    for (const _ of [1, 2]) await retryFleetAlerts(deps);
+    expect(fleetPosts()).toBe(2);
+    await run(5);
+    expect(slackPost).toHaveBeenCalledTimes(6);
   });
 
   it("marks the case and posts Slack only when the platform is unreachable", async () => {
@@ -447,6 +474,18 @@ describe("handleTriage", () => {
       const row = await caseRow();
       expect(row.message_status).toBe("retry_expired");
       expect(row.retry_after).toBeNull();
+    });
+
+    it("hands unsent claims back when shutdown stops the sweep", async () => {
+      sendMessage.mockResolvedValue("vps_asleep");
+      await handleTriage(item(), deps);
+      await handleTriage(item({ clerkUserId: "user_B2" }), deps);
+      const stop = new AbortController();
+      sendMessage.mockImplementationOnce(async () => { stop.abort(); return "delivered"; });
+      now = new Date(NOW.getTime() + 11 * 60_000);
+      await retryUndeliveredMessages(deps, stop.signal);
+      expect(sendMessage).toHaveBeenCalledTimes(3);
+      expect(await fixture.db.selectFrom("guardian_cases").select("id").where("retry_after", "is not", null).execute()).toHaveLength(1);
     });
 
     it("derives the surface from the current phase when the case has none recorded", async () => {

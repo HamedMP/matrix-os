@@ -47,6 +47,7 @@ const STATEMENTS = [
   sql`ALTER TABLE guardian_fleet_alerts ADD COLUMN IF NOT EXISTS alerted_at TIMESTAMPTZ`,
   sql`CREATE INDEX IF NOT EXISTS guardian_fleet_alerts_open_idx ON guardian_fleet_alerts (error_class)
     WHERE alerted_at IS NOT NULL AND acked_at IS NULL`,
+  sql`ALTER TABLE guardian_fleet_alerts ADD COLUMN IF NOT EXISTS posted_at TIMESTAMPTZ`,
   // Distinct users per error class and window; pruned after two days.
   sql`CREATE TABLE IF NOT EXISTS guardian_fleet_users (
     error_class TEXT NOT NULL,

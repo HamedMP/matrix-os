@@ -29,7 +29,7 @@ const UNAVAILABLE = "unavailable";
 export interface CaseDeps {
   store: Pick<GuardianStore, "upsertCase" | "reserveSpend" | "settleSpend" | "getMemory" | "saveMemory">;
   cases: CaseStore;
-  fleet: Pick<FleetTracker, "recordFleetSignal">;
+  fleet: Pick<FleetTracker, "recordFleetSignal" | "markPosted" | "claimUnposted">;
   /** Runs one diagnosis; main binds the user's read-only tools. */
   diagnose(input: DiagnoseInput, options: { maxRunUsd: number }): Promise<DiagnoseResult>;
   platform: Pick<PlatformClient, "sendMessage">;
@@ -66,7 +66,8 @@ function resolveUser(item: TriageItem, signals: readonly GuardianSignal[], deps:
   if (snapshot) return snapshot;
   return {
     clerkUserId: item.clerkUserId,
-    handle: item.signal.handle ?? latest(signals, signal => signal.handle) ?? null,
+    // Only platform data binds a handle (it scopes log reads); a signal's claim never does.
+    handle: null,
     journey: { phase: item.signal.phase ?? latest(signals, signal => signal.phase) ?? "unknown" },
     phaseEnteredAt: item.signal.at,
     stalledSince: null,
@@ -165,7 +166,9 @@ async function handleCase(item: TriageItem, deps: CaseDeps): Promise<void> {
   const row = upserted.case;
 
   const fleet = await recordFleet(deps, signal, now);
-  if (fleet.alert) await postSlack(deps.slack, formatFleetAlert(signal.errorClass, fleet.distinctUsers));
+  if (fleet.alert && await postSlack(deps.slack, formatFleetAlert(signal.errorClass, fleet.distinctUsers)) !== null) {
+    await attempt("fleet alert update", () => deps.fleet.markPosted(signal.errorClass, now));
+  }
 
   const user = resolveUser(item, signals, deps);
   const phase = user.journey.phase;
@@ -190,8 +193,8 @@ async function handleCase(item: TriageItem, deps: CaseDeps): Promise<void> {
   // From here on a diagnosis result always reaches the send decision and
   // Slack: R18 blocks any later attempt at this case, so a store blip must not
   // abort it. Store steps are logged and skipped instead.
-  const memory = await attempt("memory read", () => deps.store.getMemory(item.clerkUserId))
-    ?? { notes: "", sessionId: null, resumeCount: 0 };
+  const { version, ...memory } = await attempt("memory read", () => deps.store.getMemory(item.clerkUserId))
+    ?? { notes: "", sessionId: null, resumeCount: 0, version: null };
   const result = await deps.diagnose({ user, signals, memory, knownClass }, { maxRunUsd: deps.config.maxRunUsd });
   const unavailable = result.diagnosis === UNAVAILABLE;
 
@@ -228,7 +231,19 @@ async function handleCase(item: TriageItem, deps: CaseDeps): Promise<void> {
   if (!(unavailable && result.costUsd === 0)) {
     await attempt("spend settlement", () => deps.store.settleSpend(day, result.costUsd - reserved));
   }
-  await attempt("memory save", () => deps.store.saveMemory(item.clerkUserId, result.memoryUpdate, result.sessionId, result.resumeCount));
+  const saved = await attempt("memory save", () => deps.store.saveMemory(
+    item.clerkUserId, result.memoryUpdate, result.sessionId, result.resumeCount, version ?? null,
+  ));
+  if (saved === false) console.warn("[guardian] memory save skipped: changed by a concurrent diagnosis");
+}
+
+/** Posts each fleet alert Slack never confirmed once more; suppression starts only after a confirmed post. Never throws. */
+export async function retryFleetAlerts(deps: Pick<CaseDeps, "fleet" | "slack" | "now">): Promise<void> {
+  const pending = await attempt("fleet alert claim", () => deps.fleet.claimUnposted(deps.now?.() ?? new Date())) ?? [];
+  for (const alert of pending) {
+    if (await postSlack(deps.slack, formatFleetAlert(alert.errorClass, alert.count)) === null) continue;
+    await attempt("fleet alert update", () => deps.fleet.markPosted(alert.errorClass, alert.windowStart));
+  }
 }
 
 /** Why a due retry must not be sent to this snapshot, or null when every send gate still holds. */
@@ -243,13 +258,13 @@ function retryBlocked(row: GuardianCase, snapshot: GuardianToolUser, config: Cas
 }
 
 /**
- * One sweep of due message retries; each case is sent at most one retry. The
- * send gates are checked again against the current snapshot and flags (the
- * original case already met R17); a missing snapshot re-arms the retry
- * instead of failing a gate. Never throws.
+ * One sweep of due message retries, at most one per case. Send gates are re-checked against the current snapshot
+ * and flags (the case already met R17); a missing snapshot re-arms the retry instead of failing a gate. Once `stop`
+ * aborts, unsent claims are handed back (due now) so a restart retries them. Never throws.
  */
 export async function retryUndeliveredMessages(
   deps: Pick<CaseDeps, "cases" | "platform" | "slack" | "config" | "lookupUser" | "now">,
+  stop?: AbortSignal,
 ): Promise<void> {
   const now = deps.now?.() ?? new Date();
   let due: GuardianCase[];
@@ -260,19 +275,18 @@ export async function retryUndeliveredMessages(
     console.error("[guardian] message retry sweep failed:", errorName(err));
     return;
   }
-  for (const row of due) {
+  for (const [index, row] of due.entries()) {
+    if (stop?.aborted) {
+      for (const rest of due.slice(index)) await attempt("retry release", () => deps.cases.update(rest.id, { retry_after: now }));
+      return;
+    }
     try {
       const snapshot = deps.lookupUser?.(row.clerk_user_id);
       if (row.user_message !== null && !snapshot) {
-        // No snapshot yet (e.g. just after a restart): not a gate failure and
-        // not the retry. Re-arm shortly, unless that passes give_up_at.
+        // No snapshot yet (e.g. after a restart): not a gate failure nor the retry. Re-arm, unless past give_up_at.
         const rearm = new Date(now.getTime() + SNAPSHOT_WAIT_MS);
-        const giveUp = row.give_up_at === null ? null : new Date(row.give_up_at);
-        if (giveUp !== null && rearm.getTime() > giveUp.getTime()) {
-          await deps.cases.update(row.id, { message_status: "retry_expired" });
-        } else {
-          await deps.cases.update(row.id, { retry_after: rearm });
-        }
+        const expired = row.give_up_at !== null && rearm.getTime() > new Date(row.give_up_at).getTime();
+        await deps.cases.update(row.id, expired ? { message_status: "retry_expired" } : { retry_after: rearm });
         continue;
       }
       const blocked = row.user_message === null || !snapshot ? "no_message" : retryBlocked(row, snapshot, deps.config);
