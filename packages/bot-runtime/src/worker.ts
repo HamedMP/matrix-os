@@ -135,7 +135,7 @@ async function runBatchedReview(input: RunBotTurnInput & {
         signal, apiKey: BROKER_PLACEHOLDER_KEY, maxTokens: command.route.maxOutputTokens, maxRetries: 0,
       }).result();
       signal.throwIfAborted();
-      const text = completedReviewText(reply);
+      const text = completedReviewText(reply, "batch");
       if (!text) return { ...outcome, status: "failed",
         failureCode: reply.stopReason === "length" ? "budget_exhausted" : "unavailable" };
       const result = BotReviewBatchResultSchema.safeParse({ index, text });
