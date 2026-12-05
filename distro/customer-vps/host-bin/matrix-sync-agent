@@ -48,44 +48,6 @@ readonly TERMINAL_RUNTIME_MAX_GENERATIONS="${MATRIX_TERMINAL_RUNTIME_MAX_GENERAT
 log() { echo "matrix-sync-agent: $(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
 current_version() { cat "$VERSION_FILE" 2>/dev/null || echo "unknown"; }
 platform_url() { echo "${MATRIX_UPDATE_MANIFEST_BASE_URL:-${PLATFORM_INTERNAL_URL:-https://app.matrix-os.com}}"; }
-GUARDIAN_WINDOW_FILE="/home/matrix/home/system/guardian/window.json"
-GUARDIAN_UNIT_FILE="/etc/systemd/system/matrix-guardian.service"
-# True only when the guardian's window.json holds an endsAt in the past.
-# A missing, unreadable or malformed file keeps the guardian enabled.
-guardian_window_over() {
-  local now ends_at ends_epoch
-  now="${1:-$(date +%s)}"
-  [ -r "$GUARDIAN_WINDOW_FILE" ] || return 1
-  ends_at="$(sed -n 's/^.*"endsAt"[[:space:]]*:[[:space:]]*"\([0-9T:.Z+-]\{1,40\}\)".*$/\1/p' "$GUARDIAN_WINDOW_FILE" 2>/dev/null | head -n 1 || true)"
-  [ -n "$ends_at" ] || return 1
-  ends_epoch="$(date -u -d "$ends_at" +%s 2>/dev/null)" || return 1
-  [ "$ends_epoch" -le "$now" ]
-}
-# Runs the onboarding guardian only inside the owner's window (spec 2711).
-# New VPSes get it at sync-agent startup; bundle installs restart it. Every
-# step logs WARN on failure and the function always succeeds, so it can never
-# fail an install or the agent.
-reconcile_guardian_service() {
-  local start_verb="${1:-start}"
-  [ -f "$GUARDIAN_UNIT_FILE" ] || return 0
-  if guardian_window_over; then
-    if sudo systemctl disable --now matrix-guardian.service; then
-      log "Guardian window over; guardian service disabled"
-    else
-      log "WARN: failed to disable matrix-guardian.service"
-    fi
-    return 0
-  fi
-  if ! sudo systemctl enable matrix-guardian.service; then
-    log "WARN: failed to enable matrix-guardian.service"
-    return 0
-  fi
-  if ! sudo systemctl "$start_verb" --no-block matrix-guardian.service; then
-    log "WARN: failed to start matrix-guardian.service"
-    return 0
-  fi
-  log "Guardian service enabled"
-}
 staged_release_metadata=""
 
 # The transaction records activity before stopping services. Enablement alone
@@ -1645,7 +1607,7 @@ apply_update() {
     fi
     if [ -f "$extract_dir/systemd/matrix-guardian.service" ]; then
       # Restart so a running watcher picks up the new release.
-      reconcile_guardian_service restart
+      "$BIN_DIR/matrix-guardian-reconcile" restart || log "WARN: guardian reconciliation deferred"
     fi
     if [ -f "$extract_dir/systemd/matrix-vps-registration.service" ]; then
       sudo systemctl enable matrix-vps-registration.service
@@ -2011,7 +1973,7 @@ if [[ "$funded_installed_version" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] && [ 
 fi
 reconcile_browser_host_bootstrap || log "WARN: Browser first-upgrade bootstrap deferred"
 reconcile_postgres_root_service || log "WARN: PostgreSQL root service reconciliation failed"
-reconcile_guardian_service start || log "WARN: guardian reconciliation deferred"
+"$BIN_DIR/matrix-guardian-reconcile" start || log "WARN: guardian reconciliation deferred"
 maybe_retire_legacy_symphony || log "WARN: legacy Symphony retirement will retry"
 maybe_reconcile_hermes_release || log "WARN: Hermes release reconciliation retry failed"
 last_legacy_r2_reconcile="$(date +%s)"

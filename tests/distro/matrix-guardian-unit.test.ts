@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 const execFileAsync = promisify(execFile);
 const UNIT = "distro/customer-vps/systemd/matrix-guardian.service";
 const WRAPPER = "distro/customer-vps/host-bin/matrix-guardian";
+const RECONCILE = "distro/customer-vps/host-bin/matrix-guardian-reconcile";
 
 function directives(unit: string): Map<string, string[]> {
   const out = new Map<string, string[]>();
@@ -92,12 +93,6 @@ describe("matrix-guardian wrapper", () => {
   });
 });
 
-function shellFunction(script: string, name: string): string {
-  const start = script.indexOf(`${name}() {`);
-  expect(start).toBeGreaterThan(-1);
-  return script.slice(start, script.indexOf("\n}\n", start) + 3);
-}
-
 async function bash(program: string): Promise<string> {
   return (await execFileAsync("bash", ["-c", program])).stdout.trim();
 }
@@ -112,33 +107,41 @@ async function withTempDir<T>(run: (dir: string) => Promise<T>): Promise<T> {
 }
 
 describe("matrix-sync-agent guardian enablement", () => {
-  it("reconciles the guardian at agent startup and restarts it after installing units", async () => {
+  it("keeps the guardian logic out of the oversized sync agent and calls the shipped helper", async () => {
     const script = await readFile("distro/customer-vps/host-bin/matrix-sync-agent", "utf8");
-    const install = script.indexOf('if [ -f "$extract_dir/systemd/matrix-guardian.service" ]; then\n      # Restart so a running watcher picks up the new release.\n      reconcile_guardian_service restart\n    fi\n');
+    const build = await readFile("scripts/build-host-bundle.sh", "utf8");
+    expect(script).not.toContain("guardian_window_over");
+    expect(script).not.toContain("reconcile_guardian_service");
+    expect(build).toContain('"$STAGE_DIR/bin/matrix-guardian-reconcile"');
+    const install = script.indexOf('if [ -f "$extract_dir/systemd/matrix-guardian.service" ]; then\n      # Restart so a running watcher picks up the new release.\n      "$BIN_DIR/matrix-guardian-reconcile" restart || log "WARN: guardian reconciliation deferred"\n    fi\n');
     expect(install).toBeGreaterThan(script.indexOf('sudo systemctl start --no-block matrix-developer-tools.service || true'));
     expect(install).toBeGreaterThan(script.indexOf("Installed systemd units"));
-    const startupCall = script.indexOf('\nreconcile_guardian_service start || log "WARN');
+    const startupCall = script.indexOf('\n"$BIN_DIR/matrix-guardian-reconcile" start || log "WARN: guardian reconciliation deferred"\n');
     expect(startupCall).toBeGreaterThan(script.indexOf("\nrecover_interrupted_update\n"));
     expect(startupCall).toBeLessThan(script.indexOf("\nwhile true; do\n"));
   });
 
+  it("runs as an executable that a missing helper cannot turn into a sync-agent failure", async () => {
+    const helper = await readFile(RECONCILE, "utf8");
+    expect(helper.startsWith("#!/usr/bin/env bash\n")).toBe(true);
+    expect((await stat(RECONCILE)).mode & 0o111).not.toBe(0);
+    // `set -e` in the sync agent: a missing or failing helper is caught by `|| log`.
+    const out = await bash(`set -euo pipefail\nlog() { echo "log: $*"; }\n/nonexistent/matrix-guardian-reconcile start || log "WARN: guardian reconciliation deferred"\necho status=$?`);
+    expect(out).toContain("log: WARN: guardian reconciliation deferred");
+    expect(out).toContain("status=0");
+  });
+
   async function reconcile(options: { unit: boolean; window: string | null; fail?: string; verb: string }) {
-    const script = await readFile("distro/customer-vps/host-bin/matrix-sync-agent", "utf8");
-    const functions = `${shellFunction(script, "guardian_window_over")}${shellFunction(script, "reconcile_guardian_service")}`;
     return withTempDir(async (dir) => {
       if (options.unit) await writeFile(join(dir, "matrix-guardian.service"), "[Unit]\n");
       if (options.window) await writeFile(join(dir, "window.json"), options.window);
-      const program = [
-        "set -euo pipefail",
-        `log() { echo "log: $*"; }`,
-        `sudo() { echo "sudo: $*"; if [ "$2" = "${options.fail ?? "none"}" ]; then return 1; fi; }`,
-        `GUARDIAN_WINDOW_FILE=${dir}/window.json`,
-        `GUARDIAN_UNIT_FILE=${dir}/matrix-guardian.service`,
-        functions,
-        `reconcile_guardian_service ${options.verb}`,
-        "echo status=$?",
-      ].join("\n");
-      return bash(program);
+      const bin = join(dir, "bin");
+      await mkdir(bin);
+      await writeFile(join(bin, "sudo"), `#!/usr/bin/env bash\necho "sudo: $*"\nif [ "$2" = "${options.fail ?? "none"}" ]; then exit 1; fi\n`, { mode: 0o755 });
+      const { stdout } = await execFileAsync("bash", ["-c", `"$0" ${options.verb}; echo status=$?`, RECONCILE], {
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GUARDIAN_WINDOW_FILE: join(dir, "window.json"), GUARDIAN_UNIT_FILE: join(dir, "matrix-guardian.service") },
+      });
+      return stdout.trim();
     });
   }
 
@@ -159,23 +162,24 @@ describe("matrix-sync-agent guardian enablement", () => {
     expect(out).toContain("status=0");
   });
 
-  it("does nothing without the unit and never fails the caller when systemctl fails", async () => {
+  it("does nothing without the unit, rejects unknown verbs, and never fails the caller when systemctl fails", async () => {
     expect(await reconcile({ unit: false, window: null, verb: "start" })).toBe("status=0");
+    const bad = await reconcile({ unit: true, window: null, verb: "stop" });
+    expect(bad).not.toContain("sudo:");
+    expect(bad).toContain("status=0");
     for (const fail of ["enable", "start", "disable"]) {
       const window = fail === "disable" ? '{"endsAt":"2020-01-01T00:00:00.000Z"}' : null;
       const out = await reconcile({ unit: true, window, fail, verb: "start" });
-      expect(out).toContain("log: WARN: failed to");
+      expect(out).toContain("WARN: failed to");
       expect(out).toContain("status=0");
     }
   });
 
   it("guardian_window_over reads only endsAt and treats unreadable files as not over", async () => {
-    const script = await readFile("distro/customer-vps/host-bin/matrix-sync-agent", "utf8");
-    const fn = shellFunction(script, "guardian_window_over");
     const now = String(Date.parse("2026-12-04T10:00:00Z") / 1000);
     const run = (content: string | null) => withTempDir(async (dir) => {
       if (content !== null) await writeFile(join(dir, "window.json"), content);
-      return bash(`${fn}\nGUARDIAN_WINDOW_FILE=${dir}/window.json\nif guardian_window_over ${now}; then echo over; else echo active; fi`);
+      return bash(`GUARDIAN_WINDOW_FILE=${dir}/window.json\nsource ${RECONCILE}\nif guardian_window_over ${now}; then echo over; else echo active; fi`);
     });
     expect(await run('{"endsAt":"2026-12-01T00:00:00.000Z"}')).toBe("over");
     expect(await run('{"endsAt":"2026-12-04T10:00:00.000Z"}')).toBe("over");
