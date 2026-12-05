@@ -1655,14 +1655,16 @@ apply_update() {
   sudo systemctl start --no-block matrix-vps-registration.service || true
   log "Running health check..."
   write_update_phase health || return 1
-  local healthy=false gateway_reached=false gateway_version_matched=false observed_running_version=""
+  local healthy=false gateway_reached=false gateway_version_matched=false observed_running_version="" https_failed=false
   for _ in $(seq 1 18); do
     if observed_running_version="$(running_gateway_version)"; then
       gateway_reached=true
       if [ "$observed_running_version" = "$version" ]; then
         gateway_version_matched=true
-        if terminal_runtime_is_healthy && nginx_https_is_healthy; then
-          healthy=true; break
+        https_failed=false
+        if terminal_runtime_is_healthy; then
+          nginx_https_is_healthy && { healthy=true; break; }
+          https_failed=true
         fi
       fi
     fi
@@ -1720,7 +1722,11 @@ apply_update() {
     fi
   else
     local verification_error_code verification_error_message
-    if [ "$gateway_version_matched" = true ]; then
+    if [ "$https_failed" = true ]; then
+      log "ERROR: nginx stopped serving HTTPS after the update — rolling back"
+      verification_error_code="post_install_health_failed"
+      verification_error_message="Customer HTTPS stopped answering after the update and the previous release was restored."
+    elif [ "$gateway_version_matched" = true ]; then
       log "ERROR: terminal runtime health check failed — rolling back"
       verification_error_code="post_install_terminal_health_failed"
       verification_error_message="The updated terminal runtime failed its health check and the previous release was restored."

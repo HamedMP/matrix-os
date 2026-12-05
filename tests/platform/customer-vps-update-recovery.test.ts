@@ -157,7 +157,11 @@ if nginx_https_is_healthy; then echo healthy; else echo unhealthy; fi
   it('requires HTTPS in the update health check', () => {
     const syncAgent = readFileSync(join(process.cwd(), SYNC_AGENT_PATH), 'utf8');
     expect(syncAgent).toMatch(/record_nginx_https_baseline \|\| return 1/);
-    expect(syncAgent).toContain('if terminal_runtime_is_healthy && nginx_https_is_healthy; then');
+    const loop = syncAgent.match(/https_failed=false\n\s+if terminal_runtime_is_healthy; then\n\s+nginx_https_is_healthy && \{ healthy=true; break; \}\n\s+https_failed=true/);
+    expect(loop).not.toBeNull();
+    // An HTTPS failure is reported as one, not as a terminal runtime failure.
+    expect(syncAgent.indexOf('if [ "$https_failed" = true ]; then')).toBeGreaterThan(-1);
+    expect(syncAgent.indexOf('if [ "$https_failed" = true ]; then')).toBeLessThan(syncAgent.indexOf('log "ERROR: terminal runtime health check failed'));
   });
 
   it('does not report a rollback healthy while HTTPS stays down', () => {
