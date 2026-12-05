@@ -171,3 +171,38 @@ describe.skipIf(!freeTierPostgresUrl)('fleet comp expiry racing a resize across 
     expect(result.suspended + (comp.revoked_at === null ? 1 : 0)).toBeGreaterThanOrEqual(1);
   });
 });
+
+describe.skipIf(!freeTierPostgresUrl)('comp runtime work and subscription webhooks across real connections', () => {
+  let scoped: ScopedPlatformDbs;
+  beforeAll(async () => { scoped = await createScopedPlatformDbs('fleet_comp_lock_order', 2); });
+  afterAll(async () => { await scoped?.close(); });
+
+  it('finishing a cancelled comp resume never deadlocks with a webhook holding the owner billing lock', async () => {
+    const { finishCompRuntimeAction } = await import('../../packages/platform/src/fleet-admin/comp-expiry.js');
+    const { withAccountDeletionOwnerLock } = await import('../../packages/platform/src/account-deletion/admission.js');
+    const { cancelOutstandingBillingRuntimeActions } = await import('../../packages/platform/src/billing-runtime-action-store.js');
+    const [compDb, webhookDb] = scoped.pools as [PlatformDB, PlatformDB];
+    const owner = 'user_lockorder1';
+    const t0 = new Date();
+    await compDb.executor.insertInto('user_machines').values({
+      machine_id: 'mach-lock', clerk_user_id: owner, handle: 'locker', provisioned_at: t0.toISOString(), status: 'resuming', substrate: 'vps',
+    } as never).execute();
+    await compDb.executor.insertInto('billing_runtime_actions').values({
+      id: 'bra-lock', machine_id: 'mach-lock', stripe_subscription_id: 'sub_lock', action: 'resume', reason: 'comp_repaid', status: 'running',
+      execute_after: t0.toISOString(), attempts: 1, lease_expires_at: new Date(t0.getTime() + 60_000).toISOString(),
+      created_at: t0.toISOString(), updated_at: t0.toISOString(),
+    } as never).execute();
+    let holding!: () => void;
+    const held = new Promise<void>((resolve) => { holding = resolve; });
+    let finish: Promise<unknown> | undefined;
+    // The webhook takes the owner billing lock, the comp finish starts, then the webhook locks the action row.
+    const webhook = withAccountDeletionOwnerLock(webhookDb, owner, async (trx) => {
+      holding();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return cancelOutstandingBillingRuntimeActions(trx, 'sub_lock', 'resume', new Date().toISOString());
+    });
+    await held;
+    finish = finishCompRuntimeAction(compDb, { id: 'bra-lock', machineId: 'mach-lock', action: 'resume', stripeSubscriptionId: 'sub_lock' }, new Date(), true);
+    await expect(Promise.all([webhook, finish])).resolves.toBeDefined();
+  });
+});

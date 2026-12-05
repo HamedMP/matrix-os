@@ -6,6 +6,7 @@ import {
   settleStaleBillingRuntimeActions,
   type BillingRuntimeActionFinalStatus,
 } from '../billing-runtime-action-store.js';
+import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
 import type { PlatformDB } from '../db.js';
 
 /**
@@ -70,46 +71,50 @@ export async function suspendExpiredComps(
   let handled = 0;
   let suspended = 0;
   for (const comp of expired) {
-    const queued = await db.transaction(async (trx) => {
-      await lockAddMonthScope(trx, comp.clerk_user_id);
-      // One read of the owner's computers, row-locked, decides everything
-      // below (Nima, review): a resize, recovery or provisioning claim on
-      // another connection waits for this transaction instead of slipping in
-      // between two reads. A computer already changing state would come back
-      // `running` after this pass and be missed, so the comp stays pending.
-      const machines = await trx.executor.selectFrom('user_machines').select(['runtime_slot', 'status'])
-        .where('clerk_user_id', '=', comp.clerk_user_id).where('provisioning_class', '=', 'customer')
-        .where('substrate', '!=', 'metal').where('deleted_at', 'is', null)
-        .orderBy('machine_id').forUpdate().execute();
-      const changing = machines.some((m) => (CHANGING_STATES as readonly string[]).includes(m.status));
-      if (changing && !(await hasPaidAccess(trx, comp.clerk_user_id, nowIso))) return null;
-      // Claim the expired comp; a concurrent pass that already did is skipped.
-      const claimed = await trx.executor.updateTable('billing_entitlement_overrides')
-        .set({ revoked_at: nowIso }).where('id', '=', comp.id).where('revoked_at', 'is', null)
-        .returning('id').executeTakeFirst();
-      if (!claimed) return null;
-      if (await hasPaidAccess(trx, comp.clerk_user_id, nowIso)) return 0;
-      await options.afterAccessCheck?.(comp.clerk_user_id, trx);
-      let count = 0;
-      for (const machine of machines.filter((m) => m.status === 'running' || m.status === 'resuming')) {
-        const subscription = await trx.executor.selectFrom('billing_subscriptions').select('stripe_subscription_id')
-          .where('clerk_user_id', '=', comp.clerk_user_id).where('runtime_slot', '=', machine.runtime_slot)
-          .orderBy('latest_event_created_at', 'desc').executeTakeFirst();
-        // Queued, not run: the dispatcher rechecks paid access (compExpirySuspensionStillDue) before and during the suspend, see billing-runtime-actions.ts.
-        const action = await enqueueBillingRuntimeAction(trx, {
-          clerkUserId: comp.clerk_user_id,
-          runtimeSlot: machine.runtime_slot,
-          // A lapsed owner normally keeps their subscription row; the comp id
-          // stands in only when none exists, so the action stays traceable.
-          stripeSubscriptionId: subscription?.stripe_subscription_id ?? `fleet-comp-expiry:${comp.id}`,
-          action: 'suspend',
-          reason: 'comp_expired',
-          executeAfter: nowIso,
-          createdAt: nowIso,
-        });
-        if (action) count += 1;
-      }
-      return count;
+    const queued = await db.transaction(async (outer) => {
+      // Lock order everywhere in comp work: add-month (as comp grants), then
+      // the owner's billing lock (as subscription webhooks), then rows.
+      await lockAddMonthScope(outer, comp.clerk_user_id);
+      return withAccountDeletionOwnerLock(outer, comp.clerk_user_id, async (trx) => {
+        // One read of the owner's computers, row-locked, decides everything
+        // below (Nima, review): a resize, recovery or provisioning claim on
+        // another connection waits for this transaction instead of slipping in
+        // between two reads. A computer already changing state would come back
+        // `running` after this pass and be missed, so the comp stays pending.
+        const machines = await trx.executor.selectFrom('user_machines').select(['runtime_slot', 'status'])
+          .where('clerk_user_id', '=', comp.clerk_user_id).where('provisioning_class', '=', 'customer')
+          .where('substrate', '!=', 'metal').where('deleted_at', 'is', null)
+          .orderBy('machine_id').forUpdate().execute();
+        const changing = machines.some((m) => (CHANGING_STATES as readonly string[]).includes(m.status));
+        if (changing && !(await hasPaidAccess(trx, comp.clerk_user_id, nowIso))) return null;
+        // Claim the expired comp; a concurrent pass that already did is skipped.
+        const claimed = await trx.executor.updateTable('billing_entitlement_overrides')
+          .set({ revoked_at: nowIso }).where('id', '=', comp.id).where('revoked_at', 'is', null)
+          .returning('id').executeTakeFirst();
+        if (!claimed) return null;
+        if (await hasPaidAccess(trx, comp.clerk_user_id, nowIso)) return 0;
+        await options.afterAccessCheck?.(comp.clerk_user_id, trx);
+        let count = 0;
+        for (const machine of machines.filter((m) => m.status === 'running' || m.status === 'resuming')) {
+          const subscription = await trx.executor.selectFrom('billing_subscriptions').select('stripe_subscription_id')
+            .where('clerk_user_id', '=', comp.clerk_user_id).where('runtime_slot', '=', machine.runtime_slot)
+            .orderBy('latest_event_created_at', 'desc').executeTakeFirst();
+          // Queued, not run: the dispatcher rechecks paid access (compExpirySuspensionStillDue) before and during the suspend, see billing-runtime-actions.ts.
+          const action = await enqueueBillingRuntimeAction(trx, {
+            clerkUserId: comp.clerk_user_id,
+            runtimeSlot: machine.runtime_slot,
+            // A lapsed owner normally keeps their subscription row; the comp id
+            // stands in only when none exists, so the action stays traceable.
+            stripeSubscriptionId: subscription?.stripe_subscription_id ?? `fleet-comp-expiry:${comp.id}`,
+            action: 'suspend',
+            reason: 'comp_expired',
+            executeAfter: nowIso,
+            createdAt: nowIso,
+          });
+          if (action) count += 1;
+        }
+        return count;
+      });
     });
     if (queued === null) continue;
     handled += 1;
@@ -179,7 +184,15 @@ export async function finishCompRuntimeAction(
   cancel: boolean,
 ): Promise<BillingRuntimeActionFinalStatus | undefined> {
   const nowIso = now.toISOString();
-  return db.transaction(async (trx) => {
+  // Lock order (same as subscription webhooks): the owner's billing lock
+  // first, then the action row. Taking the row first and the billing lock in
+  // the compensating enqueue could deadlock with a webhook.
+  const machine = await db.executor.selectFrom('user_machines').select('clerk_user_id')
+    .where('machine_id', '=', action.machineId).executeTakeFirst();
+  const inOwnerLock = <T>(work: (trx: PlatformDB) => Promise<T>) => (machine
+    ? withAccountDeletionOwnerLock(db, machine.clerk_user_id, (trx) => work(trx))
+    : db.transaction(work));
+  return inOwnerLock(async (trx) => {
     if (cancel) {
       await trx.executor.updateTable('billing_runtime_actions')
         .set({ cancel_requested_at: nowIso, updated_at: nowIso })
@@ -302,24 +315,28 @@ export async function reconcileCompRuntimeActions(db: PlatformDB, now: Date): Pr
   let queued = 0;
   for (const candidate of candidates.rows) {
     try {
-      const done = await db.transaction(async (trx) => {
-        await lockAddMonthScope(trx, candidate.clerk_user_id);
-        await settleStaleBillingRuntimeActions(trx, nowIso, candidate.machine_id);
-        const again = (await reconcileCandidates(trx.executor, nowIso, BILLING_RUNTIME_ACTION_MAX_ATTEMPTS, candidate.machine_id)).rows[0];
-        if (!again) return false;
-        const subscription = await trx.executor.selectFrom('billing_subscriptions').select('stripe_subscription_id')
-          .where('clerk_user_id', '=', again.clerk_user_id).where('runtime_slot', '=', again.runtime_slot)
-          .where('status', 'in', ['active', 'trialing', 'past_due'])
-          .orderBy('latest_event_created_at', 'desc').executeTakeFirst();
-        const action = await enqueueBillingRuntimeAction(trx, {
-          clerkUserId: again.clerk_user_id, runtimeSlot: again.runtime_slot,
-          stripeSubscriptionId: subscription?.stripe_subscription_id ?? again.stripe_subscription_id,
-          action: again.direction,
-          // The comp reasons make the dispatcher recheck paid access before and during the work.
-          reason: again.direction === 'resume' ? 'comp_repaid' : 'comp_expired',
-          executeAfter: nowIso, createdAt: nowIso,
+      const done = await db.transaction(async (outer) => {
+        // Lock order: add-month (as comp grants), then billing owner (as
+        // webhooks), then action rows.
+        await lockAddMonthScope(outer, candidate.clerk_user_id);
+        return withAccountDeletionOwnerLock(outer, candidate.clerk_user_id, async (trx) => {
+          await settleStaleBillingRuntimeActions(trx, nowIso, candidate.machine_id);
+          const again = (await reconcileCandidates(trx.executor, nowIso, BILLING_RUNTIME_ACTION_MAX_ATTEMPTS, candidate.machine_id)).rows[0];
+          if (!again) return false;
+          const subscription = await trx.executor.selectFrom('billing_subscriptions').select('stripe_subscription_id')
+            .where('clerk_user_id', '=', again.clerk_user_id).where('runtime_slot', '=', again.runtime_slot)
+            .where('status', 'in', ['active', 'trialing', 'past_due'])
+            .orderBy('latest_event_created_at', 'desc').executeTakeFirst();
+          const action = await enqueueBillingRuntimeAction(trx, {
+            clerkUserId: again.clerk_user_id, runtimeSlot: again.runtime_slot,
+            stripeSubscriptionId: subscription?.stripe_subscription_id ?? again.stripe_subscription_id,
+            action: again.direction,
+            // The comp reasons make the dispatcher recheck paid access before and during the work.
+            reason: again.direction === 'resume' ? 'comp_repaid' : 'comp_expired',
+            executeAfter: nowIso, createdAt: nowIso,
+          });
+          return Boolean(action);
         });
-        return Boolean(action);
       });
       if (done) queued += 1;
     } catch (err: unknown) {
