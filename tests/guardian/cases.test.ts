@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DiagnoseInput, DiagnoseResult } from "../../packages/guardian/src/agent/diagnose.js";
 import type { GuardianToolUser } from "../../packages/guardian/src/agent/tools.js";
 import { createCaseStore } from "../../packages/guardian/src/case-store.js";
@@ -8,7 +8,7 @@ import { createFleetTracker } from "../../packages/guardian/src/fleet.js";
 import { PlatformClientError } from "../../packages/guardian/src/platform-client.js";
 import { triageKey, type TriageItem } from "../../packages/guardian/src/queue.js";
 import type { GuardianSignal } from "../../packages/guardian/src/signals.js";
-import { createPgliteGuardianDb, createPostgresGuardianDb, type GuardianTestDb } from "./store-fixture.js";
+import { createPgliteGuardianDb, createPostgresGuardianDb, resetGuardianDb, type GuardianTestDb } from "./store-fixture.js";
 
 const NOW = new Date("2026-12-03T10:15:00.000Z");
 const DAY = "2026-12-03";
@@ -62,8 +62,11 @@ describe("handleTriage", () => {
   let slackPost: ReturnType<typeof vi.fn>;
   let now: Date;
 
+  // One migrated PGlite per file: booting one per test took over a second each.
+  beforeAll(async () => { fixture = await createPgliteGuardianDb(); });
+  afterAll(async () => { await fixture?.destroy(); });
   beforeEach(async () => {
-    fixture = await createPgliteGuardianDb();
+    await resetGuardianDb(fixture.db);
     store = createGuardianStore(fixture.db);
     now = NOW;
     diagnose = vi.fn(async () => result());
@@ -80,10 +83,7 @@ describe("handleTriage", () => {
       now: () => now,
     };
   });
-  afterEach(async () => {
-    vi.restoreAllMocks();
-    await fixture.destroy();
-  });
+  afterEach(() => { vi.restoreAllMocks(); });
 
   async function caseRow() {
     return fixture.db.selectFrom("guardian_cases").selectAll().executeTakeFirstOrThrow();
