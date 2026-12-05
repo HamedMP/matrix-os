@@ -25,7 +25,7 @@ async function main(): Promise<void> {
   // Diagnosis and case handling (Tasks 2.4/2.5) replace this handler.
   const triage = createTriageQueue({
     recentSignals: id => signals.getRecentSignals(id),
-    // A dropped stall must stay eligible, or later scans would skip it for good.
+    // A dropped or unsaved stall must stay eligible, or later scans would skip it for good.
     onDrop: signal => detector?.forget(signal),
     handler: async item => {
       console.log(`[guardian] triage item ready: ${item.signal.errorClass}`);
