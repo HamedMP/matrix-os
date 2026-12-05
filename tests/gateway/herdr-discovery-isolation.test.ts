@@ -14,6 +14,19 @@ async function linked(herdrInventory = false) {
 
 const local = { id: "gateway", name: "Gateway", online: true, terminals: [{ id: "t7", title: "build", status: null }] };
 
+it("keeps the discovered process identity on both ordinary inventory views", async () => {
+  const revision = "a".repeat(64);
+  const adapter = { discoverTerminals: async () => ({ machines: [{
+    ...local, terminals: [{ ...local.terminals[0]!, revision }],
+  }] }) };
+  expect(await discoverChatTerminals(adapter, { action: "discover" })).toMatchObject({
+    machines: [{ id: "gateway", terminals: [{ address: "gateway/t7", revision }] }],
+  });
+  expect(await discoverChatTerminals(adapter, { action: "discover", machine: "gateway" })).toMatchObject({
+    terminals: [{ address: "gateway/t7", revision }],
+  });
+});
+
 it("continues discovering gateway terminals when desktop pairing storage is unavailable", async () => {
   const { computer } = await linked();
   vi.spyOn(computer.registry!, "chatLease").mockRejectedValue(new Error("pairing temporarily unavailable"));
@@ -24,7 +37,7 @@ it("continues discovering gateway terminals when desktop pairing storage is unav
 
 it("returns healthy inventory before the caller expires when a linked desktop never answers", async () => {
   const { computer, desktop } = await linked();
-  const stalled = vi.spyOn(computer.registry!.adapter(desktop.deviceId)!, "list")
+  const stalled = vi.spyOn(computer.registry!.adapter(desktop.deviceId)!, "listForLinkedChatControl")
     .mockImplementation(() => new Promise(() => {}));
   vi.useFakeTimers();
   try {

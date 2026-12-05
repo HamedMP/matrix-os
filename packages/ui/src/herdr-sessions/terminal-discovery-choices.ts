@@ -34,7 +34,9 @@ const MAX_DISCOVERY_CALLS = 12;
 const MAX_DISCOVERED_TERMINALS = MAX_CHOICES * MAX_CHOICES;
 
 const terminalTitle = HerdrSessionSchema.shape.title;
-const terminalRow = z.object({ address: z.string().max(200), title: terminalTitle });
+const terminalRow = z.object({
+  address: z.string().max(200), title: terminalTitle, revision: HerdrSessionSchema.shape.revision,
+});
 const recommendationResult = z.strictObject({
   recommendation: terminalRow.extend({ revision: HerdrSessionSchema.shape.revision.unwrap() }).strict(),
 });
@@ -99,7 +101,10 @@ function normalizeMachine(machine: string, surface: TerminalDiscoverySurface): s
 function verifiedRows(rows: readonly z.infer<typeof terminalRow>[], surface: TerminalDiscoverySurface, group?: { id: string; name?: string }) {
   const choices = rows.flatMap(terminal => {
     const address = normalizeAddress(terminal.address, surface, group?.id);
-    return address ? [{ address, title: terminal.title, ...(group?.name ? { computer: group.name } : {}) }] : [];
+    return address ? [{
+      address, title: terminal.title, ...(terminal.revision ? { revision: terminal.revision } : {}),
+      ...(group?.name ? { computer: group.name } : {}),
+    }] : [];
   });
   // A repeated address in the same tool page has no unique displayed choice.
   return choices.filter((choice, _, all) => all.filter(other => other.address === choice.address).length === 1);

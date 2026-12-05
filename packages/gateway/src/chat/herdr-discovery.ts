@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod/v4";
-import { HerdrDiscoveryQuerySchema } from "@matrix-os/contracts/herdr-terminals";
+import { HerdrDiscoveryQuerySchema, type HerdrSession } from "@matrix-os/contracts/herdr-terminals";
 import type { DiscoveredMachine } from "@matrix-os/herdr-core-client/sessions";
 import type { DesktopLinkRegistry } from "../desktop-link/registry.js";
 import type { HerdrAdapter } from "../herdr/adapter.js";
@@ -33,6 +33,11 @@ function page<T>(rows: T[], offset: number) {
 }
 const empty = (): Inventory => ({ machines: [] });
 
+function discoveryTerminal(machine: string, terminal: Machine["terminals"][number]) {
+  return { address: machine + "/" + terminal.id, title: terminal.title,
+    ...(terminal.revision ? { revision: terminal.revision } : {}) };
+}
+
 function viaDesktop(deviceId: string, machine: string) {
   return "desktop:" + deviceId + "/machine:" + machine;
 }
@@ -60,28 +65,21 @@ async function managedInventory(broker: ManagedTerminalBroker, input: Query, sig
   });
 }
 
-async function enrolledInventory(desktop: Desktop, input: Query, ref: { id: string; name: string }): Promise<Machine[]> {
-  if (input.machine && !input.machine.startsWith(ref.id + "/machine:")) return [];
+function enrolledInventory(desktop: Desktop, input: Query, ref: { id: string; name: string }, sessions: HerdrSession[]): Machine[] {
   const machineQuery = input.machineQuery?.toLowerCase();
-  try {
-    const listed = await desktop.adapter.listForLinkedChatControl();
-    const groups = new Map<string, Machine>();
-    for (const row of listed.sessions) {
-      const alias = row.machine;
-      if (!alias || !row.revision || (machineQuery && !alias.includes(machineQuery))) continue;
-      let machine = groups.get(alias);
-      if (!machine) {
-        machine = { id: viaDesktop(desktop.deviceId, alias), name: alias, online: true,
-          state: "connected", source: "herdr", core: "private", via: ref, terminals: [] };
-        groups.set(alias, machine);
-      }
-      machine.terminals.push({ id: row.id, title: row.title, status: row.status });
+  const groups = new Map<string, Machine>();
+  for (const row of sessions) {
+    const alias = row.machine;
+    if (!alias || !row.revision || (machineQuery && !alias.includes(machineQuery))) continue;
+    let machine = groups.get(alias);
+    if (!machine) {
+      machine = { id: viaDesktop(desktop.deviceId, alias), name: alias, online: true,
+        state: "connected", source: "herdr", core: "private", via: ref, terminals: [] };
+      groups.set(alias, machine);
     }
-    return [...groups.values()];
-  } catch (error: unknown) {
-    console.warn("[terminal-control] Enrolled routes unavailable", error instanceof Error ? error.name : "unknown_error");
-    return [];
+    machine.terminals.push({ id: row.id, title: row.title, status: row.status, revision: row.revision });
   }
+  return [...groups.values()];
 }
 
 async function desktopInventory(registry: DesktopLinkRegistry, desktop: Desktop, input: Query): Promise<() => Inventory> {
@@ -89,19 +87,24 @@ async function desktopInventory(registry: DesktopLinkRegistry, desktop: Desktop,
   const lease = await registry.chatLease(desktop.deviceId);
   if (!lease) return empty;
   const machine: Machine = { id, name: lease.name, online: true, terminalInventory: "unknown", terminals: [] };
-  const listsLocalTerminals = input.machine === id || (!input.machine && input.query);
-  if (listsLocalTerminals && (!input.machineQuery || machine.name.toLowerCase().includes(input.machineQuery.toLowerCase()))) {
+  const listsLocalTerminals = (input.machine === id || (!input.machine && input.query)) &&
+    (!input.machineQuery || machine.name.toLowerCase().includes(input.machineQuery.toLowerCase()));
+  const listsEnrolledTerminals = !input.machine || input.machine.startsWith(id + "/machine:");
+  let enrolled: Machine[] = [];
+  if (listsLocalTerminals || listsEnrolledTerminals) {
     try {
-      const list = await desktop.adapter.list();
-      machine.terminalInventory = list.available ? undefined : "unavailable";
-      machine.terminals = list.sessions;
+      const list = await desktop.adapter.listForLinkedChatControl();
+      if (listsLocalTerminals) {
+        machine.terminalInventory = list.available ? undefined : "unavailable";
+        machine.terminals = list.sessions.filter(row => !row.machine);
+      }
+      if (listsEnrolledTerminals) enrolled = enrolledInventory(desktop, input, { id, name: lease.name }, list.sessions);
     } catch (error: unknown) {
       console.warn("[chat-herdr] Desktop terminals unavailable", error instanceof Error ? error.name : "unknown_error");
-      machine.terminalInventory = "unavailable";
+      if (listsLocalTerminals) machine.terminalInventory = "unavailable";
     }
   }
-  const enrolled = await enrolledInventory(desktop, input, { id, name: lease.name });
-  if (enrolled.length > 0 && !await lease.validate()) return empty;
+  if ((machine.terminals.length > 0 || enrolled.length > 0) && !await lease.validate()) return empty;
   const enrolledAliases = new Set(enrolled.map(remote => remote.name));
   // Read the snapshot at response time. Replacement, expiry and revocation during
   // another source's lookup must not leak the old connection's inventory.
@@ -220,7 +223,7 @@ export async function discoverChatTerminals(
         ...(machine.core ? { core: machine.core } : {}),
         terminalCount: machine.online && !machine.terminalInventory && !machine.inventoryOnly ? machine.terminals.length : null,
         ...(machine.online && machine.terminals.length > 0 && machine.terminals.length <= 3
-          ? { terminals: machine.terminals.map(t => ({ address: machine.id + "/" + t.id, title: t.title })) } : {}),
+          ? { terminals: machine.terminals.map(t => discoveryTerminal(machine.id, t)) } : {}),
       })),
     };
   }
@@ -233,7 +236,7 @@ export async function discoverChatTerminals(
   const query = input.query?.toLowerCase() ?? "";
   const matching = (selected ? [selected] : filtered).filter(m => m.online && !m.inventoryOnly).flatMap(m =>
     m.terminals.filter(t => t.title.toLowerCase().includes(query) || (m.id + "/" + t.id).includes(query))
-      .map(t => ({ address: m.id + "/" + t.id, title: t.title, status: t.status })),
+      .map(t => ({ ...discoveryTerminal(m.id, t), status: t.status })),
   );
   matching.sort((a, b) => addressOrder.compare(a.address, b.address));
   const result = page(matching, offset);

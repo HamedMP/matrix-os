@@ -56,9 +56,9 @@ function workspace(mode = "full_access", variant: "private" | "shared" | "busy" 
         truncated: false, text: wrapExternalContent(JSON.stringify(discovery === "recommend"
           ? { recommendation: { address: "gateway/t7", title: "Build", revision } } : {
           machine: linked ? "desktop:" + linked : "gateway", name: linked ? "Studio" : "Main", status: "online", total: 2, nextOffset: null,
-          terminals: linked ? [{ address: "desktop:" + linked + "/t7", title: "Build", status: "idle" }] : [
-            { address: "gateway/t9", title: "Tests", status: "idle" },
-            { address: "gateway/t7", title: "Build", status: "idle" },
+          terminals: linked ? [{ address: "desktop:" + linked + "/t7", title: "Build", status: "idle", revision }] : [
+            { address: "gateway/t9", title: "Tests", status: "idle", revision },
+            { address: "gateway/t7", title: "Build", status: "idle", revision },
           ],
         }), { source: "terminal" }) },
       { ...envelope, ...progress, id: "activity_found", sequence: 4, status: "completed" },

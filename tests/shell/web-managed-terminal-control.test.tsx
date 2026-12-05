@@ -335,7 +335,8 @@ it.each([false, true])("keeps the worktree from discovery through the Web Chat t
 });
 
 
-it("projects discovery choices from the completed Web Chat and sends only the confirmed destination", async () => {
+it.each(["用第 2 个，跑测试", "Use matrix:dest/t2 and run tests"])(
+  "sends only the confirmed process from the completed Web Chat discovery (%s)", async text => {
   const { snapshot } = createCanonicalChatFixture("completed");
   const run = { ...snapshot.runs[0]!, executionRoot: { kind: "worktree" as const, projectId: source.projectId, worktreeId: source.worktreeId } };
   const envelope = { chatId: snapshot.chat.id, runId: run.id, occurredAt: run.updatedAt };
@@ -355,8 +356,8 @@ it("projects discovery choices from the completed Web Chat and sends only the co
         truncated: false, text: wrapExternalContent(JSON.stringify({
           machine: "matrix:dest", name: "Build Preview", status: "online", total: 2, nextOffset: null,
           terminals: [
-            { address: "matrix:dest/t1", title: "Tests", status: "idle" },
-            { address: "matrix:dest/t2", title: "Build", status: "idle" },
+            { address: "matrix:dest/t1", title: "Tests", status: "idle", revision },
+            { address: "matrix:dest/t2", title: "Build", status: "idle", revision },
           ],
         }), { source: "terminal" }) },
       { ...envelope, ...progress, id: "activity_found", sequence: 4, status: "completed" },
@@ -364,14 +365,16 @@ it("projects discovery choices from the completed Web Chat and sends only the co
     ],
   };
   const terminalDiscovery = projectCanonicalTranscript(detail).findLast(message => message.role === "assistant")?.terminalDiscovery;
-  expect(terminalDiscovery?.choices.map(choice => choice.address)).toEqual(["matrix:dest/t1", "matrix:dest/t2"]);
+  expect(terminalDiscovery?.choices).toEqual([
+    expect.objectContaining({ address: "matrix:dest/t1", revision }),
+    expect.objectContaining({ address: "matrix:dest/t2", revision }),
+  ]);
   const fetchFn = vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 }));
   vi.stubGlobal("fetch", fetchFn);
   const submit = vi.fn(() => true);
   render(<Harness submit={submit} terminalDiscovery={terminalDiscovery} />);
   expect(screen.queryByRole("region", { name: "Terminal results" })).toBeNull();
   expect(fetchFn).not.toHaveBeenCalled();
-  const text = "用第 2 个，跑测试";
   const editor = screen.getByRole("textbox", { name: "Message chat" });
   fireEvent.change(editor, { target: { value: text } });
   await screen.findByText(/Terminal control for this message/);
@@ -387,7 +390,7 @@ it("projects discovery choices from the completed Web Chat and sends only the co
 it("clears a numbered selection when the discovery page changes, even for the same address", async () => {
   vi.stubGlobal("fetch", vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 })));
   const submit = vi.fn(() => true);
-  const terminalDiscovery = { id: "page_a", choices: [{ address: "matrix:dest/t1", title: "Tests" }], numberedAddresses: ["matrix:dest/t1"] };
+  const terminalDiscovery = { id: "page_a", choices: [{ address: "matrix:dest/t1", title: "Tests", revision }], numberedAddresses: ["matrix:dest/t1"] };
   const view = render(<Harness submit={submit} terminalDiscovery={terminalDiscovery} />);
   fireEvent.change(screen.getByRole("textbox", { name: "Message chat" }), { target: { value: "Use #1" } });
   await screen.findByText(/Terminal control for this message/);
@@ -398,10 +401,28 @@ it("clears a numbered selection when the discovery page changes, even for the sa
   expect(submit).not.toHaveBeenCalled();
 });
 
+it.each([
+  ["Use #1", undefined],
+  ["Use matrix:dest/t1 and run the checkout lease test", undefined],
+  ["Use #1", "e".repeat(64)],
+  ["Use matrix:dest/t1 and run the checkout lease test", "e".repeat(64)],
+])("blocks a directed terminal reply unless discovery proved the live process (%s, %s)", async (text, discoveredRevision) => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 })));
+  const submit = vi.fn(() => true);
+  render(<Harness submit={submit} terminalDiscovery={{ id: "page_a", choices: [{
+    address: "matrix:dest/t1", title: "Tests", revision: discoveredRevision,
+  }], numberedAddresses: ["matrix:dest/t1"] }} />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Message chat" }), { target: { value: text } });
+  await screen.findByText("Terminal selection could not be verified. Ask Chat to list terminals again.");
+  expect(screen.queryByRole("button", { name: "Use Tests (Build Preview/t1)" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  expect(submit).not.toHaveBeenCalled();
+});
+
 it("declines a numbered terminal when live inventory reports a different title at its address", async () => {
   vi.stubGlobal("fetch", vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 })));
   const submit = vi.fn(() => true);
-  render(<Harness submit={submit} terminalDiscovery={{ id: "page_a", choices: [{ address: "matrix:dest/t1", title: "Previous terminal" }], numberedAddresses: ["matrix:dest/t1"] }} />);
+  render(<Harness submit={submit} terminalDiscovery={{ id: "page_a", choices: [{ address: "matrix:dest/t1", title: "Previous terminal", revision }], numberedAddresses: ["matrix:dest/t1"] }} />);
   fireEvent.change(screen.getByRole("textbox", { name: "Message chat" }), { target: { value: "1" } });
   await screen.findByText("Terminal selection could not be verified. Ask Chat to list terminals again.");
   expect(screen.queryByRole("button", { name: "Use Tests (Build Preview/t1)" })).toBeNull();

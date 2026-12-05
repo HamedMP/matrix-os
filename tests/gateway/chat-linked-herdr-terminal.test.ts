@@ -114,7 +114,15 @@ it("discovers and uses only the explicitly approved terminal on a paired Mac's e
   chat.route("/", createHerdrChatTerminalRoute(null, createTerminalInputActivity(), computer.registry));
   const call = (body: unknown) => chat.request("/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const address = "desktop:" + desktop.deviceId + "/machine:devstack-hel1";
-  expect(await (await call({ action: "discover", machine: address })).json()).toMatchObject({ terminals: [{ address: address + "/t2" }] });
+  expect(await (await call({ action: "discover", machine: address })).json()).toMatchObject({
+    terminals: [{ address: address + "/t2", revision: remote.revision }],
+  });
+  const mac = picked.sessions.find(row => !row.machine)!;
+  expect(mac.revision).toMatch(/^[a-f0-9]{64}$/);
+  const macId = "desktop:" + desktop.deviceId;
+  expect(await (await call({ action: "discover", machine: macId })).json()).toMatchObject({
+    terminals: [{ address: macId + "/t2", revision: mac.revision }],
+  });
   const inspection = await (await call({ action: "inspect", address: address + "/t2" })).json();
   expect(inspection).toMatchObject({ inspection: { state: "unavailable" }, candidate: { revision: remote.revision, context: "Checking checkout tests" } });
   expect(JSON.stringify(inspection)).not.toContain("HEL1-READ");

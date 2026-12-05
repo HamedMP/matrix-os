@@ -11,7 +11,7 @@ import { loadTerminalInventory } from "./useManagedTerminalInventory.js";
 type BoundTerminal = { target: CanonicalChatResourceReference; address: string };
 const MANAGED_PATH = "/api/terminal/herdr/managed";
 
-async function lookupTerminal(request: HerdrSessionsRequest, address: string, title: string | undefined, revision: string | undefined, signal: AbortSignal): Promise<BoundTerminal | null> {
+async function lookupTerminal(request: HerdrSessionsRequest, address: string, title: string | undefined, revision: string, signal: AbortSignal): Promise<BoundTerminal | null> {
   const [authority = "", machineOrTerminal, enrolledTerminal] = address.split("/");
   const id = enrolledTerminal ?? machineOrTerminal;
   const scopedRequest: HerdrSessionsRequest = (path, init) => request(path, { ...init, signal: AbortSignal.any([signal, init.signal]) });
@@ -47,7 +47,7 @@ async function lookupTerminal(request: HerdrSessionsRequest, address: string, ti
   const matches = sessions.filter(row => row.id === id && row.machine === machine && row.revision);
   const row = matches[0];
   if (matches.length !== 1 || !row?.revision || (title !== undefined && row.title !== title)
-    || (revision !== undefined && row.revision !== revision)) return null;
+    || row.revision !== revision) return null;
   return { address, target: { kind: "terminal_session", id: workspaceId + ":" + row.tabId, label: row.title, revision: row.revision } };
 }
 
@@ -67,7 +67,7 @@ export function useConversationalTerminalTarget({ request, scope, text, page, su
   const title = reply?.choice?.title;
   const revision = reply?.choice?.revision;
   const pageId = page?.id;
-  const lookup = useMemo(() => request && scope && address ? { request, scope, address, title, revision, pageId } : null,
+  const lookup = useMemo(() => request && scope && address && revision ? { request, scope, address, title, revision, pageId } : null,
     [request, scope, address, title, revision, pageId]);
   const [dismissed, setDismissed] = useState<typeof lookup>(null);
   const [resolved, setResolved] = useState<{ lookup: NonNullable<typeof lookup>; bound: BoundTerminal | null } | null>(null);
@@ -98,7 +98,7 @@ export function useConversationalTerminalTarget({ request, scope, text, page, su
   const stage = active && bound && reply?.selectionOnly ? () => {
     setStaged({ request: active.request, scope: active.scope, pageId: active.pageId, bound });
   } : undefined;
-  const unresolved = Boolean(request && scope && reply && !reply.choice);
+  const unresolved = Boolean(request && scope && reply && !reply.choice?.revision);
   const pending = unresolved || Boolean(lookup && lookup !== dismissed && !bound);
   return {
     bound, stage,

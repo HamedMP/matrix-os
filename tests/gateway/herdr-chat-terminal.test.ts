@@ -52,6 +52,22 @@ describe("private Chat's selected Herdr terminal", () => {
     await expect(handle!.send("Verify the model picker, then report the result")).resolves.toMatchObject({ sent: true });
     expect(target.input).toEqual(["\x1b[200~Verify the model picker, then report the result\x1b[201~\r"]);
   });
+  it("discovers the same process revision as the picker and changes it when the process is replaced", async () => {
+    const { target, adapter, root, revision } = await setup();
+    const input = { action: "discover", machine: "gateway" } as const;
+    expect(await discoverChatTerminals(adapter, input)).toMatchObject({
+      terminals: [{ address: "gateway/t1", revision }],
+    });
+
+    target.identity = { pid: 7, created_ms: 52, cwd: root };
+    const picker = await adapter.listForChatControl();
+    const replacementRevision = picker.sessions[0]?.revision;
+    expect(replacementRevision).toMatch(/^[a-f0-9]{64}$/);
+    expect(replacementRevision).not.toBe(revision);
+    expect(await discoverChatTerminals(adapter, input)).toMatchObject({
+      terminals: [{ address: "gateway/t1", revision: replacementRevision }],
+    });
+  });
   it("rejects another worktree, replacement process or missing identity", async () => {
     const { bind, target, adapter, root } = await setup();
     expect(await bind(tmpdir())).toBeNull();
