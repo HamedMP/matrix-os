@@ -371,7 +371,7 @@ describe("BootSequence guardian help", () => {
     });
   });
 
-  it("drops a card whose dismiss 404s once the refreshed journey omits it, in a phase that does not poll", async () => {
+  it("drops a card whose dismiss 404s once the refreshed journey omits it, before the next slow poll", async () => {
     let journey: JourneyState = {
       phase: "provisioning_failed",
       detail: "Setup needs attention",
@@ -414,6 +414,30 @@ describe("BootSequence guardian help", () => {
       expect(fetchMock.mock.calls.filter(([input]) => String(input) === "/api/journey").length).toBe(2);
     });
     expect(screen.getByRole("region", { name: "Setup tip from Matrix" })).toBeTruthy();
+  });
+
+  it("shows a tip that arrives after the first journey response on a screen that does not otherwise poll", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let journey: JourneyState = {
+        phase: "provisioning_failed",
+        detail: "Setup needs attention",
+        nextAction: { kind: "contact_support" },
+        failure: { retryable: false, attempt: 1 },
+      };
+      stubFetch(() => new Response(JSON.stringify(journey), { status: 200, headers: { "content-type": "application/json" } }));
+      render(<BootSequence><div data-testid="shell">SHELL</div></BootSequence>);
+      await screen.findByRole("heading", { name: "Setup needs attention" });
+      expect(screen.queryByRole("region", { name: "Setup tip from Matrix" })).toBeNull();
+      journey = { ...journey, guardianMessage: message };
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(31_000);
+      });
+      const region = await screen.findByRole("region", { name: "Setup tip from Matrix" });
+      expect(within(region).getByText(message.text)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("pads the onboarding screen by the guardian inset so its actions scroll above the card", async () => {

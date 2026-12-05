@@ -49,11 +49,21 @@ const JOURNEY_TIMEOUT_MS = 10_000;
 const ACTIVE_POLL_MS = 4_000;
 // Phases that are still moving on the server — poll until they settle.
 const ACTIVE_PHASES = new Set<JourneyPhase>(["payment_settling", "provisioning"]);
+// Screens where the owner waits before a computer exists. A Guardian tip can
+// arrive at any time, so these keep a slow poll to show it.
+const TIP_POLL_MS = 30_000;
+const TIP_WAITING_PHASES = new Set<JourneyPhase>([
+  "account_required",
+  "plan_required",
+  "install_choices_required",
+  "provisioning_failed",
+]);
 
 /**
- * Polls GET /api/journey for the signed-in user. Polls only while the phase is
- * still moving (settling/provisioning), or while a caller explicitly requests
- * reconciliation polling, and stops in terminal phases otherwise. Each poll is
+ * Polls GET /api/journey for the signed-in user. Polls every few seconds while
+ * the phase is still moving (settling/provisioning) or a caller requests
+ * reconciliation polling, slowly on pre-computer waiting screens so a later
+ * Guardian tip appears, and stops once the shell takes over. Each poll is
  * scheduled only after the preceding request settles. On a 503 or network
  * failure it reports `unreachable` rather than guessing a phase. The request is
  * same-origin (proxied to the platform) and Clerk-bearer authed.
@@ -74,7 +84,7 @@ export function useJourney(options: {
   // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- identity is consumed by the polling useEffect dependency array below and returned to callers (BootSequence effect deps); a stable refreshJourney keeps the poller from re-subscribing every render.
   const refreshJourney = useCallback(() => setNonce((n) => n + 1), []);
 
-  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- this hook IS the journey poller; there is no data-fetching library in the shell. Races/leaks are guarded by a per-effect disposed flag + AbortController + single-timer scheduling, and it self-stops in terminal phases.
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- this hook IS the journey poller; there is no data-fetching library in the shell. Races/leaks are guarded by a per-effect disposed flag + AbortController + single-timer scheduling, and it self-stops once the shell takes over.
   useEffect(() => {
     if (!enabled || !isLoaded || !isSignedIn) return;
     let disposed = false;
@@ -120,6 +130,7 @@ export function useJourney(options: {
         setState(body);
         setStatus("ready");
         if (keepPolling || ACTIVE_PHASES.has(body.phase)) scheduleNext(ACTIVE_POLL_MS);
+        else if (TIP_WAITING_PHASES.has(body.phase)) scheduleNext(TIP_POLL_MS);
       } catch (err: unknown) {
         if (disposed) return;
         // Network/timeout/abort -> unreachable; keep trying while mounted.
