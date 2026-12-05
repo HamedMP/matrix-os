@@ -127,7 +127,7 @@ export function useJourney(options: {
         if (!res.ok) {
           // 5xx/other -> transient; cannot trust a phase, keep retrying.
           if (!tipWaitingRef.current) setStatus("unreachable");
-          scheduleNext(tipWaitingRef.current ? TIP_POLL_MS : ACTIVE_POLL_MS);
+          scheduleNext(retryDelayMs());
           return;
         }
         const body = (await res.json()) as JourneyState;
@@ -141,12 +141,20 @@ export function useJourney(options: {
       } catch (err: unknown) {
         if (disposed) return;
         // Network/timeout/abort -> unreachable; keep trying while mounted.
+        console.warn("[journey] poll failed:", err instanceof Error ? err.name : "unknown");
         setStatus((prev) => (prev === "ready" ? prev : "unreachable"));
-        scheduleNext(tipWaitingRef.current ? TIP_POLL_MS : ACTIVE_POLL_MS);
+        scheduleNext(retryDelayMs());
       } finally {
         if (inFlightController === controller) inFlightController = undefined;
         window.clearTimeout(timeoutId);
       }
+    }
+
+    // Cadence comes from the current options, not the last good screen: once a
+    // caller asks for reconciliation polling (e.g. a build started from a tip
+    // waiting screen), failed retries keep the fast pace too.
+    function retryDelayMs(): number {
+      return !keepPolling && tipWaitingRef.current ? TIP_POLL_MS : ACTIVE_POLL_MS;
     }
 
     function scheduleNext(delayMs: number): void {
