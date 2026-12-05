@@ -1,4 +1,5 @@
-import { lstat, open, readFile, readdir, rename, unlink } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, readdir, rename, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 /**
@@ -10,7 +11,15 @@ import { basename, dirname, join } from "node:path";
 /** Longest a watcher runs without the platform confirming its window. */
 export const WINDOW_CAP_MS = 15 * 86_400_000;
 
-const TEMP_FILE = /^window\.json\.\d{1,10}\.tmp$/;
+/** A valid window.json is ~40 bytes; anything past this is not read. */
+export const WINDOW_FILE_MAX_BYTES = 4_096;
+
+const TEMP_FILE = /^window\.json\.\d{1,10}(?:\.\d{1,10})?\.tmp$/;
+
+// Window writes in this process run one at a time, in call order, so the last
+// requested window is the one left on disk; each also gets its own temp name.
+let writeChain: Promise<void> = Promise.resolve();
+let tempCounter = 0;
 
 export class GuardianPathError extends Error {
   constructor(message: string) {
@@ -47,19 +56,27 @@ export async function cleanStaleWindowTemps(dir: string): Promise<void> {
   }
 }
 
-export async function writeWindowFile(path: string, endsAt: string): Promise<void> {
+/** Atomically replaces window.json. Concurrent calls are serialized; the last call's value wins. */
+export function writeWindowFile(path: string, endsAt: string): Promise<void> {
+  const run = writeChain.then(() => writeWindowFileNow(path, endsAt));
+  // The chain only orders writes; each caller still sees its own failure through `run`.
+  writeChain = run.catch((err: unknown) => {
+    if (!(err instanceof Error)) console.warn("[guardian] window write rejected with a non-error value");
+  });
+  return run;
+}
+
+async function writeWindowFileNow(path: string, endsAt: string): Promise<void> {
   await assertRealDirectory(dirname(path));
   const existing = await lstatOrNull(path);
   if (existing && !existing.isFile()) throw new GuardianPathError("window.json is not a regular file");
-  const tmp = join(dirname(path), `${basename(path)}.${process.pid}.tmp`);
-  try {
-    await unlink(tmp);
-  } catch (err: unknown) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-  }
+  tempCounter = (tempCounter + 1) % 1_000_000_000;
+  const tmp = join(dirname(path), `${basename(path)}.${process.pid}.${tempCounter}.tmp`);
+  let created = false;
   try {
     // "wx" never follows or reuses an existing path, so the temp file is always new.
     const handle = await open(tmp, "wx", 0o640);
+    created = true;
     try {
       await handle.writeFile(`${JSON.stringify({ endsAt })}\n`);
       await handle.chmod(0o640);
@@ -70,10 +87,12 @@ export async function writeWindowFile(path: string, endsAt: string): Promise<voi
     // rename replaces the directory entry itself; it never writes through a link.
     await rename(tmp, path);
   } catch (err: unknown) {
-    // Cleanup policy: a failed write deletes its own temp file; startup sweeps crashed writes.
-    await unlink(tmp).catch((cleanupErr: unknown) => {
-      if ((cleanupErr as NodeJS.ErrnoException).code !== "ENOENT") throw cleanupErr;
-    });
+    // Cleanup policy: a failed write deletes only the temp file it created; startup sweeps crashed writes.
+    if (created) {
+      await unlink(tmp).catch((cleanupErr: unknown) => {
+        if ((cleanupErr as NodeJS.ErrnoException).code !== "ENOENT") throw cleanupErr;
+      });
+    }
     throw err;
   }
 }
@@ -81,12 +100,23 @@ export async function writeWindowFile(path: string, endsAt: string): Promise<voi
 /** Window end in epoch ms, or null when the file is missing, a symlink, or unreadable as a window. */
 export async function readWindowFile(path: string): Promise<number | null> {
   const info = await lstatOrNull(path);
-  if (!info || !info.isFile()) return null;
+  if (!info || !info.isFile() || info.size > WINDOW_FILE_MAX_BYTES) return null;
   let text: string;
   try {
-    text = await readFile(path, "utf8");
+    // O_NOFOLLOW: a symlink swapped in after the lstat is refused, not followed.
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      // One byte past the cap tells a file that grew after the lstat from one that fits.
+      const buffer = Buffer.alloc(WINDOW_FILE_MAX_BYTES + 1);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      if (bytesRead > WINDOW_FILE_MAX_BYTES) return null;
+      text = buffer.toString("utf8", 0, bytesRead);
+    } finally {
+      await handle.close();
+    }
   } catch (err: unknown) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ELOOP") return null;
     throw err;
   }
   let value: unknown;
