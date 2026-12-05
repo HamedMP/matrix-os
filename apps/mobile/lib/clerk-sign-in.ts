@@ -233,6 +233,7 @@ export async function signInWithPassword(
 export async function requestEmailCode(
   signIn: SignInResourceLike,
   identifier: string,
+  describeError = describeClerkError,
 ): Promise<{ attempt: SignInAttemptLike; maskedIdentifier: string }> {
   const normalized = normalizeSignInIdentifier(identifier);
   if (normalized.length === 0) {
@@ -244,7 +245,7 @@ export async function requestEmailCode(
     attempt = await signIn.create({ identifier: normalized });
   } catch (error: unknown) {
     throw new EmailCodeSignInError(
-      describeClerkError(error, "We could not start sign-in. Check the address and try again."),
+      describeError(error, "We could not start sign-in. Check the address and try again."),
     );
   }
 
@@ -262,7 +263,7 @@ export async function requestEmailCode(
     });
   } catch (error: unknown) {
     throw new EmailCodeSignInError(
-      describeClerkError(error, "We could not send the code. Try again in a moment."),
+      describeError(error, "We could not send the code. Try again in a moment."),
     );
   }
 
@@ -272,6 +273,7 @@ export async function requestEmailCode(
 export async function submitEmailCode(
   attempt: SignInAttemptLike,
   code: string,
+  describeError = describeClerkError,
 ): Promise<string> {
   if (!isValidVerificationCode(code)) {
     throw new EmailCodeSignInError(`Enter the ${CODE_LENGTH}-digit code from your email.`);
@@ -285,7 +287,7 @@ export async function submitEmailCode(
     });
   } catch (error: unknown) {
     throw new EmailCodeSignInError(
-      describeClerkError(error, "That code did not work. Request a new one and try again."),
+      describeError(error, "That code did not work. Request a new one and try again."),
     );
   }
 
@@ -298,6 +300,6 @@ export async function submitEmailCode(
   return result.createdSessionId;
 }
 
-function stripCodeSpacing(code: string): string {
+export function stripCodeSpacing(code: string): string {
   return code.replace(/\s/g, "");
 }

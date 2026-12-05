@@ -324,9 +324,12 @@ email code when Clerk reports the account has none. Apple App Review requires
 demo credentials that work, so the review account **must have a password set**;
 an OAuth-only account cannot log in with a username and password.
 
-Sign-**up** by email is deliberately not implemented on mobile: the instance
-requires a username and legal consent at signup. New users go through Apple,
-Google, GitHub or the web.
+Mobile email sign-up asks for an email address and a six-digit verification
+code. The verification screen links the Terms of Service and Privacy Policy.
+After the user confirms and the code verifies, the app generates a unique
+Clerk username, records legal acceptance, and opens the hosted journey.
+An existing address uses the account's email-code sign-in. The Platform
+offers in-app free computer setup to eligible accounts.
 
 ### First-time provider accounts
 
@@ -341,7 +344,6 @@ activates the session, so the tap does not end in nothing:
 - **Username** starts as the part of the email before the `@`, reduced to what a
   Matrix OS handle allows (lowercase letters, digits, hyphens, a leading letter,
   31 characters). A taken or too-short name gets a random six-character suffix.
-  It is a starting value; the user can change it before a computer exists.
 - Anything else Clerk still asks for (an unverified address, a phone number)
   cannot be supplied from the app, and the user is told to finish on the web.
 - These paths and Sign in with Apple never show Clerk's own error text.

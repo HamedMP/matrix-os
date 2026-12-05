@@ -12,6 +12,11 @@ export interface TextFieldProps
     TextInputProps,
     | "placeholder"
     | "autoFocus"
+    | "autoCapitalize"
+    | "autoComplete"
+    | "autoCorrect"
+    | "keyboardType"
+    | "textContentType"
     | "onSubmitEditing"
     | "returnKeyType"
     | "maxLength"
@@ -24,6 +29,7 @@ export interface TextFieldProps
   onChangeText: (value: string) => void;
   /** Shows a clear button while there is a value. */
   clearable?: boolean;
+  invalid?: boolean;
 }
 
 const CLEAR_ICON_SIZE = 18;
@@ -34,6 +40,7 @@ export function TextField({
   value,
   onChangeText,
   clearable = false,
+  invalid = false,
   placeholder,
   editable,
   accessibilityLabel,
@@ -48,7 +55,7 @@ export function TextField({
   return (
     <View
       testID={testID ? `${testID}-container` : undefined}
-      style={[styles.field, focused && styles.fieldFocused]}
+      style={[styles.field, focused && styles.fieldFocused, invalid && styles.fieldInvalid]}
     >
       <TextInput
         {...inputProps}
@@ -95,6 +102,9 @@ const styles = StyleSheet.create((theme) => ({
   },
   fieldFocused: {
     borderColor: theme.v2.colors.textDefault,
+  },
+  fieldInvalid: {
+    borderColor: theme.v2.colors.danger,
   },
   // A one-line input centres its own text; a line height would only offset it
   // and stretch the caret.

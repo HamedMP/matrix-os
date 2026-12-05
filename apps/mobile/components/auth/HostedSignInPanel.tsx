@@ -4,6 +4,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { AppleSignInButton } from "./AppleSignInButton";
 import { EmailCodeForm } from "./EmailCodeForm";
 import { isLikelyEmail } from "@/lib/clerk-sign-in";
+import { Button } from "@/components/ui/Button";
 
 /** Provider routes the hosted Clerk instance accepts. */
 export type HostedAuthProvider = "google" | "github" | "apple";
@@ -30,6 +31,7 @@ type HostedSignInPanelProps = {
   onSendCode: () => void;
   onVerify: () => void;
   onUseDifferentEmail: () => void;
+  onCreateAccount: () => void;
 };
 
 export function HostedSignInPanel({
@@ -53,6 +55,7 @@ export function HostedSignInPanel({
   onSendCode,
   onVerify,
   onUseDifferentEmail,
+  onCreateAccount,
 }: HostedSignInPanelProps) {
   const busy = loadingProvider !== null || signingInWithPassword || sendingCode || verifyingCode;
   const emailReady = isLikelyEmail(email);
@@ -75,6 +78,10 @@ export function HostedSignInPanel({
         onVerify={onVerify}
         onUseDifferentEmail={onUseDifferentEmail}
       />
+
+      {codeSentTo === null ? (
+        <Button label="Create an account" variant="text" fullWidth disabled={busy} onPress={onCreateAccount} />
+      ) : null}
 
       {/* The native Apple flow exists on iOS only; other platforms keep the
           providers below. */}

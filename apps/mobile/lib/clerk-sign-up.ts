@@ -4,9 +4,8 @@
  * The Clerk instance requires a username and accepted legal terms at sign-up, so
  * a first-time Apple, Google or GitHub user comes back as `missing_requirements`
  * with no session. The sign-in screen states that continuing accepts the terms,
- * and the username is only a starting handle the user can change before a
- * computer is provisioned, so both are supplied here instead of asked for. Like
- * `clerk-sign-in`, this stays free of React and `@clerk/clerk-expo`.
+ * and the app generates a username from the email, so both are supplied here.
+ * Email sign-up calls the same completion logic after verifying the address.
  */
 import { getRandomValues } from "expo-crypto";
 import {
