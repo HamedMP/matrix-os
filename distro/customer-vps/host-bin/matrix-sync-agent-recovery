@@ -276,6 +276,10 @@ do_rollback() {
     log "ERROR: update transaction artifact restore failed"
     return 1
   }
+  # nginx served HTTPS before the update; a candidate may have stopped it.
+  if [ -f "$UPDATE_TRANSACTION_DIR/nginx-https" ] && ! nginx_serves_https; then
+    sudo systemctl start nginx || log "WARN: nginx did not start after the rollback"
+  fi
   if [ -n "$funded_target" ] && ! funded_host_bootstrap recovery-preflight >/dev/null; then
     log "ERROR: restored funded runtime could not be verified; retaining recovery evidence"
     return 1
