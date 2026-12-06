@@ -50,7 +50,8 @@
     "./terminal-launch": "./src/terminal/agent-launch.ts",
     "./routine-origin": "./src/chat/routine-origin.ts",
     "./random-uuid": "./src/random-uuid.ts",
-    "./message-board": "./src/message-board/index.ts"
+    "./message-board": "./src/message-board/index.ts",
+    "./switch": "./src/switch/Switch.tsx"
   },
   "dependencies": {
     "@hugeicons/core-free-icons": "^4.3.0",
@@ -64,6 +65,7 @@
     "@radix-ui/react-dropdown-menu": "^2.1.16",
     "@radix-ui/react-popover": "^1.1.15",
     "@radix-ui/react-select": "2.2.6",
+    "@radix-ui/react-switch": "^1.2.6",
     "@radix-ui/react-tabs": "1.1.13",
     "lucide-react": "^0.563.0",
     "react-markdown": "^10.1.0",
