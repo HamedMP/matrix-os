@@ -30,23 +30,8 @@ const OpenRequestReadReplySchema = z.strictObject({ value: z.unknown() });
 /** How often a visible app with open-request listeners checks for a new request. */
 export const OPEN_REQUEST_POLL_MS = 5_000;
 
-/** The key-value envelope used by the web bridge, so both hosts read each other's values. */
-const STORED_VALUE_PREFIX = "__matrix_os_value_v1__:";
-export function encodeNativeAppStoredValue(value: unknown): string {
-  return `${STORED_VALUE_PREFIX}${JSON.stringify(value === undefined ? { undefined: true } : { value })}`;
-}
-export function decodeNativeAppStoredValue(stored: unknown): unknown {
-  if (typeof stored !== "string" || !stored.startsWith(STORED_VALUE_PREFIX)) return stored;
-  try {
-    const envelope: unknown = JSON.parse(stored.slice(STORED_VALUE_PREFIX.length));
-    if (!envelope || typeof envelope !== "object") return stored;
-    if ((envelope as { undefined?: unknown }).undefined === true) return undefined;
-    if (Object.hasOwn(envelope, "value")) return (envelope as { value: unknown }).value;
-  } catch (error: unknown) {
-    console.warn("[native-app-files] stored value is not an envelope", error instanceof Error ? error.name : "UnknownError");
-  }
-  return stored;
-}
+/** The key-value envelope shared with the web bridge, so both hosts read each other's values. */
+export { encodeAppDataValue as encodeNativeAppStoredValue, decodeAppDataValue as decodeNativeAppStoredValue } from "@matrix-os/contracts/app-data";
 
 /**
  * `contextBridge` copies a thrown error without its `name` and `code`, so the
