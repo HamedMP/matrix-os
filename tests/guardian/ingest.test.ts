@@ -5,7 +5,7 @@ import { createPubsubRoutes, type OidcClaims } from "../../packages/guardian/src
 import { createPosthogRoutes } from "../../packages/guardian/src/ingest/posthog-route.js";
 import { startIncidentPoller, type IncidentSource } from "../../packages/guardian/src/ingest/incident-poller.js";
 import { createTriageQueue } from "../../packages/guardian/src/queue.js";
-import { createSignalBuffer, hasServerSignal, sanitizeErrorClass, type GuardianSignal } from "../../packages/guardian/src/signals.js";
+import { createSignalBuffer, hasServerSignal, isTriageSignal, sanitizeErrorClass, type GuardianSignal } from "../../packages/guardian/src/signals.js";
 import type { GuardianIncidentRecord } from "@matrix-os/contracts/onboarding-guardian";
 
 const USER = "user_2abcDEF123";
@@ -20,7 +20,7 @@ function collector() {
 
 // ---- Pub/Sub ----
 
-function pubsubApp(verify: (token: string, audience: string) => Promise<OidcClaims>, serviceAccountEmail?: string) {
+function pubsubApp(verify: (token: string, audience: string) => Promise<OidcClaims>, serviceAccountEmail = SA) {
   const sink = collector();
   const app = createPubsubRoutes({ audience: AUDIENCE, serviceAccountEmail, verifyIdToken: verify, onSignal: sink.onSignal });
   return { app, ...sink };
@@ -64,6 +64,11 @@ describe("POST /ingest/pubsub", () => {
     expect(signals).toEqual([]);
   });
 
+  it("refuses to start without a pinned push service account", () => {
+    expect(() => createPubsubRoutes({ audience: AUDIENCE, serviceAccountEmail: "", verifyIdToken: goodClaims, onSignal: () => undefined }))
+      .toThrow(/service account/);
+  });
+
   it("rejects tokens with an unverified or unexpected service account email", async () => {
     const unverified = pubsubApp(async () => ({ email: SA, email_verified: false }), SA);
     expect((await pushPubsub(unverified.app, envelope(logEntry))).status).toBe(401);
@@ -81,11 +86,72 @@ describe("POST /ingest/pubsub", () => {
       clerkUserId: USER,
       handle: "alice",
       errorClass: "provision.failed:quota_exceeded",
+      severity: "error",
       phase: "provisioning",
       at: "2026-12-03T10:00:00.000Z",
       evidence: [{ kind: "cloudrun_log", ref: "abc123XYZ" }, { kind: "request", ref: "req_1" }],
     }]);
   });
+
+  it.each([
+    ["EMERGENCY", "error"], ["ALERT", "error"], ["CRITICAL", "error"], ["ERROR", "error"],
+    ["WARNING", "warning"], ["NOTICE", "info"], ["INFO", "info"], ["DEBUG", "info"], ["DEFAULT", "info"],
+    [undefined, "info"], ["bogus", "info"],
+  ])("maps Cloud Run severity %s to signal severity %s", async (severity, expected) => {
+    const { app, signals } = pubsubApp(goodClaims, SA);
+    const entry = { ...logEntry, severity, jsonPayload: { ...logEntry.jsonPayload, severity: undefined } };
+    expect((await pushPubsub(app, envelope(entry))).status).toBe(200);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]!.severity).toBe(expected);
+  });
+
+  it("maps a healthy journey.phase INFO entry to an info signal that cannot start triage", async () => {
+    const { app, signals } = pubsubApp(goodClaims, SA);
+    const entry = {
+      insertId: "phase1", timestamp: "2026-12-03T10:00:00.000Z", severity: "INFO",
+      jsonPayload: { severity: "INFO", event: "journey.phase", clerkUserId: USER, phase: "provisioning" },
+    };
+    expect((await pushPubsub(app, envelope(entry))).status).toBe(200);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]).toMatchObject({ severity: "info", trust: "server", errorClass: "journey.phase" });
+    expect(isTriageSignal(signals[0]!)).toBe(false);
+  });
+
+  it("maps a journey.phase INFO entry that reaches provisioning_failed to a triage-eligible warning", async () => {
+    // Some provisioning failure paths log no owner-attributed WARNING/ERROR; this phase event is the only signal.
+    const { app, signals } = pubsubApp(goodClaims, SA);
+    const entry = {
+      insertId: "phase2", timestamp: "2026-12-03T10:00:00.000Z", severity: "INFO",
+      jsonPayload: { severity: "INFO", event: "journey.phase", clerkUserId: USER, from: "provisioning", to: "provisioning_failed", phase: "provisioning_failed" },
+    };
+    expect((await pushPubsub(app, envelope(entry))).status).toBe(200);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]).toMatchObject({
+      severity: "warning", trust: "server", errorClass: "journey:provisioning_failed", phase: "provisioning_failed",
+    });
+    expect(isTriageSignal(signals[0]!)).toBe(true);
+  });
+
+  it("keeps a journey.phase INFO entry that reaches ready as context only", async () => {
+    const { app, signals } = pubsubApp(goodClaims, SA);
+    const entry = {
+      insertId: "phase3", timestamp: "2026-12-03T10:00:00.000Z", severity: "INFO",
+      jsonPayload: { severity: "INFO", event: "journey.phase", clerkUserId: USER, from: "provisioning", to: "ready", phase: "ready" },
+    };
+    expect((await pushPubsub(app, envelope(entry))).status).toBe(200);
+    expect(signals[0]).toMatchObject({ severity: "info", errorClass: "journey.phase" });
+    expect(isTriageSignal(signals[0]!)).toBe(false);
+  });
+
+  it.each(["guardian.route_failed", "guardian.vps_delivery_failed", "journey.guardian_mute_failed", "journey.guardian_milestone_failed"])(
+    "drops the Guardian's own failure log %s instead of opening a case from it",
+    async (event) => {
+      const { app, signals } = pubsubApp(goodClaims, SA);
+      const entry = { ...logEntry, jsonPayload: { ...logEntry.jsonPayload, event } };
+      expect((await pushPubsub(app, envelope(entry))).status).toBe(200);
+      expect(signals).toEqual([]);
+    },
+  );
 
   it("drops entries without a valid clerkUserId but acknowledges them", async () => {
     const { app, signals } = pubsubApp(goodClaims);
@@ -187,6 +253,7 @@ describe("POST /ingest/posthog", () => {
       trust: "client",
       clerkUserId: USER,
       errorClass: "exception:typeerror",
+      severity: "error",
       phase: "first_run",
       at: "2026-12-03T11:00:00.000Z",
       evidence: [
@@ -266,7 +333,7 @@ describe("guardian app ingest wiring", () => {
     const sink = collector();
     const app = createGuardianApp({
       ingest: {
-        pubsub: { audience: AUDIENCE, verifyIdToken: goodClaims, onSignal: sink.onSignal },
+        pubsub: { audience: AUDIENCE, serviceAccountEmail: SA, verifyIdToken: goodClaims, onSignal: sink.onSignal },
         posthog: { secret: SECRET, appHost: "eu.posthog.com", onSignal: sink.onSignal },
       },
     });
@@ -324,8 +391,8 @@ describe("startIncidentPoller", () => {
     await poller.tick();
     expect(calls).toEqual([null, "10:1"]);
     expect(sink.signals).toEqual([{
-      source: "vps", trust: "server", clerkUserId: USER, handle: "alice", errorClass: "gateway-crash", phase: "first_run",
-      at: recent, evidence: [{ kind: "guardian_incident", ref: incident(2, recent).id }],
+      source: "vps", trust: "server", clerkUserId: USER, handle: "alice", errorClass: "gateway-crash", severity: "warning",
+      phase: "first_run", at: recent, evidence: [{ kind: "guardian_incident", ref: incident(2, recent).id }],
     }]);
     // After the catch-up, every new incident is emitted regardless of age.
     await poller.tick();
@@ -433,7 +500,7 @@ describe("startIncidentPoller", () => {
 // ---- Signal buffer ----
 
 function signalFor(clerkUserId: string, n = 0): GuardianSignal {
-  return { source: "cloudrun", trust: "server", clerkUserId, errorClass: `e${n}`, at: "2026-12-03T10:00:00.000Z", evidence: [] };
+  return { source: "cloudrun", trust: "server", clerkUserId, errorClass: `e${n}`, severity: "error", at: "2026-12-03T10:00:00.000Z", evidence: [] };
 }
 
 describe("signal buffer", () => {
@@ -465,6 +532,15 @@ describe("hasServerSignal", () => {
     expect(hasServerSignal([])).toBe(false);
     expect(hasServerSignal([client])).toBe(false);
     expect(hasServerSignal([client, signalFor(USER)])).toBe(true);
+  });
+});
+
+describe("isTriageSignal", () => {
+  it("is true only for server-observed warnings and errors", () => {
+    expect(isTriageSignal(signalFor(USER))).toBe(true);
+    expect(isTriageSignal({ ...signalFor(USER), severity: "warning" })).toBe(true);
+    expect(isTriageSignal({ ...signalFor(USER), severity: "info" })).toBe(false);
+    expect(isTriageSignal({ ...signalFor(USER), trust: "client" })).toBe(false);
   });
 });
 

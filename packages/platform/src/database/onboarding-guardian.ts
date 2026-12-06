@@ -294,10 +294,11 @@ export interface GuardianStallRule {
   severity: string;
 }
 
+/** Enabled rules only; a disabled rule (e.g. ready_without_chat before its reporter ships) never reaches the detector. */
 export async function listGuardianStallRules(db: PlatformDB): Promise<GuardianStallRule[]> {
   await db.ready;
   const rows = await db.executor.selectFrom('onboarding_stall_rules')
-    .select(['phase', 'max_duration_seconds', 'severity']).orderBy('phase').execute();
+    .select(['phase', 'max_duration_seconds', 'severity']).where('enabled', '=', true).orderBy('phase').execute();
   return rows.map(row => ({ phase: row.phase, maxDurationSeconds: Number(row.max_duration_seconds), severity: row.severity }));
 }
 
