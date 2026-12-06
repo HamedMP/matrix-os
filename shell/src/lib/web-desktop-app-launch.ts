@@ -16,8 +16,9 @@ import {
 /** Enter Web Desktop from Canvas, then toggle its temporary window visibility. */
 export function showWebDesktop(): void {
   const mode = useDesktopMode.getState();
-  if (mode.mode !== "desktop") mode.setMode("desktop");
-  useWindowManager.getState().toggleShowDesktop();
+  const enteringDesktop = mode.mode !== "desktop";
+  if (enteringDesktop) mode.setMode("desktop");
+  useWindowManager.getState().toggleShowDesktop({ revealOnly: enteringDesktop });
 }
 
 /** Canonical window-manager opening reveals the destination in one state change. */

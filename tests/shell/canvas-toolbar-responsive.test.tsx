@@ -38,6 +38,7 @@ function resetStores() {
     appLaunchTimes: {},
     fullscreenWindowId: null,
     canvasFullscreenWindowId: null,
+    desktopMaximizedWindowIds: [],
     desktopHiddenWindowIds: [],
     desktopRestoreTabId: null,
   });
@@ -89,6 +90,29 @@ describe("responsive CanvasToolbar", () => {
     expect(useWindowManager.getState().desktopHiddenWindowIds).toEqual(windows.map(w => w.id));
     expect(useWindowManager.getState().canvasFullscreenWindowId).toBe(windows[0].id);
     expect(useWindowManager.getState().windows).toBe(windows);
+  });
+
+  it("reenters an already revealed Web Desktop from Canvas without restoring the saved tab", () => {
+    vi.stubGlobal("PointerEvent", MouseEvent);
+    const mode = useDesktopMode.getState();
+    mode.setMode("desktop");
+    const manager = useWindowManager.getState();
+    manager.openWindow("Chat", "__chat__", 0);
+    const chat = useWindowManager.getState().windows[0]!;
+    manager.toggleFullscreen(chat.id);
+    manager.toggleShowDesktop();
+    mode.setMode("canvas");
+
+    render(<CanvasToolbar />);
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Workspace view" }), { button: 0, ctrlKey: false });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Show desktop" }));
+    expect(useDesktopMode.getState().mode).toBe("desktop");
+    expect(useWindowManager.getState()).toMatchObject({
+      fullscreenWindowId: null, desktopRestoreTabId: chat.id,
+    });
+
+    manager.toggleShowDesktop();
+    expect(useWindowManager.getState().fullscreenWindowId).toBe(chat.id);
   });
 
   it("exposes and invokes every compact action with current toggle checked states", async () => {

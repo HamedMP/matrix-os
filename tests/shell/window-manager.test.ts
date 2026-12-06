@@ -96,6 +96,35 @@ describe("Window Manager Store", () => {
       expect(fetchSpy).not.toHaveBeenCalled();
     });
 
+    it("reveals a floating destination when an app link focuses it from the maximized workspace", () => {
+      const { manager, chat, files } = openWorkspace();
+      manager.toggleFullscreen(chat.id);
+      manager.toggleShowDesktop();
+      manager.restoreAndFocusWindow(chat.id);
+      expect(useWindowManager.getState().desktopHiddenWindowIds).toContain(files.id);
+
+      manager.restoreWindow(files.id);
+      manager.focusWindow(files.id);
+      expect(useWindowManager.getState()).toMatchObject({
+        fullscreenWindowId: null, desktopHiddenWindowIds: [],
+      });
+      expect(manager.getFocusedWindow()?.id).toBe(files.id);
+    });
+
+    it("targets the visible Canvas fullscreen window after focusing another app in Web Desktop", () => {
+      const { manager, chat, files } = openWorkspace();
+      useDesktopMode.getState().setMode("canvas");
+      manager.toggleFullscreen(chat.id);
+      useDesktopMode.getState().setMode("desktop");
+      manager.restoreAndFocusWindow(files.id);
+      expect(manager.getFocusedWindow()?.id).toBe(files.id);
+
+      useDesktopMode.getState().setMode("canvas");
+      expect(manager.getFocusedWindow()?.id).toBe(chat.id);
+      manager.exitFullscreen();
+      expect(manager.getFocusedWindow()?.id).toBe(chat.id);
+    });
+
     it("keeps the Web Canvas fullscreen selection separate and clears presentation state on a new runtime", () => {
       const { manager, chat, files } = openWorkspace();
       manager.bindWorkspaceScope("runtime-one");

@@ -175,7 +175,7 @@ interface WindowManagerActions {
   cascadeWindows: (startX: number, startY: number, gap: number) => void;
   toggleFullscreen: (id: string) => void;
   exitFullscreen: () => void;
-  toggleShowDesktop: () => void;
+  toggleShowDesktop: (options?: { revealOnly?: boolean }) => void;
   bindWorkspaceScope: (scope: string) => void;
 }
 
@@ -665,6 +665,8 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
     focusWindow: (id) => {
       markUserLayoutMutation();
       set((state) => {
+        const windowRecord = state.windows.find((w) => w.id === id);
+        if (!windowRecord) return state;
         const zState = normalizeWindowZOrder(state.windows, state.nextZ);
         return {
           windows: zState.windows.map((w) =>
@@ -672,6 +674,9 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
           ),
           nextZ: zState.nextZ + 1,
           focusedWindowId: id,
+          ...(useDesktopMode.getState().mode === "desktop" && !windowRecord.minimized
+            ? desktopActivation(state, id)
+            : {}),
         };
       });
     },
@@ -688,7 +693,7 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
     getFocusedWindow: () => {
       const state = get();
       const desktop = useDesktopMode.getState().mode === "desktop";
-      const fullscreenId = desktop ? state.fullscreenWindowId : null;
+      const fullscreenId = desktop ? state.fullscreenWindowId : state.canvasFullscreenWindowId;
       const id = fullscreenId ?? state.focusedWindowId;
       if (desktop && id !== null && (state.desktopHiddenWindowIds.includes(id)
         || (state.desktopMaximizedWindowIds.includes(id) && fullscreenId !== id))) return undefined;
@@ -809,15 +814,19 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
 
     exitFullscreen: () => {
       if (useDesktopMode.getState().mode === "canvas") {
-        set({ canvasFullscreenWindowId: null });
+        const { canvasFullscreenWindowId } = get();
+        if (canvasFullscreenWindowId) {
+          set({ canvasFullscreenWindowId: null, focusedWindowId: canvasFullscreenWindowId });
+        }
       } else {
         const { fullscreenWindowId, toggleFullscreen } = get();
         if (fullscreenWindowId) toggleFullscreen(fullscreenWindowId);
       }
     },
 
-    toggleShowDesktop: () => set((state) => {
+    toggleShowDesktop: ({ revealOnly = false } = {}) => set((state) => {
       if (state.desktopHiddenWindowIds.length > 0 || state.desktopRestoreTabId !== null) {
+        if (revealOnly) return state;
         return {
           fullscreenWindowId: state.desktopRestoreTabId,
           ...(state.desktopRestoreTabId ? { focusedWindowId: state.desktopRestoreTabId } : {}),
