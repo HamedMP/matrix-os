@@ -95,8 +95,8 @@ describe('platform/journey-routes', () => {
       expect((await res.json()).error).toBe('journey_unavailable');
     });
 
-    it('returns the identical contract for a sync-JWT bearer caller (CLI / native macOS path)', async () => {
-      // The native macOS app and CLI present a platform sync JWT, not a Clerk
+    it('returns the identical contract for a sync-JWT bearer caller (CLI / native desktop path)', async () => {
+      // The desktop app and CLI present a platform sync JWT, not a Clerk
       // session. The resolver must resolve it to the same clerkUserId, yielding
       // an identical journey contract.
       const { token } = await issueSyncJwt({
