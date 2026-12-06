@@ -17,7 +17,6 @@ the central Loki on the ops VPS, queryable through one script.
 | Onboarding flows | Preview VPS (virgin by construction) | ~20 min | same |
 | Platform changes | Cloud Run preview revision | ~10 min | Cloud Run free-tier-ish |
 | Personal Integrations / Custom MCP against a PR | Private Preview | ~20 min | 1 Hetzner `cx23` VPS for at most 72h |
-| macOS app | CI artifact + preview VPS runtime | n/a | none extra |
 | CLI beta x shell | npm dist-tag + preview VPS profile | minutes | none extra |
 
 New preview machines (shared `pr-<N>`, collaboration pairs, and Private
