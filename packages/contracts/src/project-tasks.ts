@@ -4,6 +4,7 @@
  * `matrix tasks` CLI and the agent tools read responses through them.
  */
 import { z } from "zod/v4";
+import { CanonicalChatModelSelectionSchema } from "#canonical-chat";
 
 export const TASK_STATUSES = ["backlog", "todo", "in_progress", "in_review", "done", "canceled"] as const;
 export const TaskStatusSchema = z.enum(TASK_STATUSES);
@@ -24,7 +25,10 @@ export type TaskAgentStatus = z.infer<typeof TaskAgentStatusSchema>;
 // Identifiers and bounds.
 
 export const TASK_LIMITS = {
+  /** Stored and returned titles; tasks from before every task was a chat may be this long. */
   title: 300,
+  /** New and edited titles, which are chat titles too. */
+  chatTitle: 160,
   description: 50_000,
   comment: 10_000,
   labels: 20,
@@ -63,7 +67,7 @@ export const TaskRankSchema = z.string().min(1).max(TASK_LIMITS.rank).regex(/^[0
 export const TaskLabelSchema = z.string().trim().min(1).max(TASK_LIMITS.label)
   .regex(/^[^\u0000-\u001f\u007f,]+$/, "labels cannot contain control characters or commas");
 
-export const TaskTitleSchema = z.string().trim().min(1).max(TASK_LIMITS.title);
+export const TaskTitleSchema = z.string().trim().min(1).max(TASK_LIMITS.chatTitle);
 export const TaskDescriptionSchema = z.string().max(TASK_LIMITS.description);
 export const IsoDateTimeSchema = z.iso.datetime({ offset: true });
 
@@ -76,11 +80,14 @@ export const TaskBranchSchema = z.string().min(1).max(200)
 
 export const TaskSessionSchema = z.object({
   ref: TaskSessionRefSchema,
-  kind: z.enum(["chat", "terminal"]),
+  /** A task's chat is the task itself; sessions are the terminals attached to it. */
+  kind: z.enum(["terminal"]),
   title: z.string().min(1).max(200),
   role: z.enum(["main", "extra"]),
   agentStatus: TaskAgentStatusSchema,
   harness: z.string().min(1).max(80).optional(),
+  /** The chat was deleted or archived, or the terminal tab closed; the link stays until it is detached or replaced. */
+  unavailable: z.boolean().optional(),
 });
 export type TaskSession = z.infer<typeof TaskSessionSchema>;
 
@@ -124,6 +131,11 @@ export const ProjectTaskSchema = z.object({
   branch: TaskBranchSchema.nullable(),
   pullRequest: TaskPullRequestSchema.nullable(),
   externalLink: TaskExternalLinkSchema.nullable(),
+  /** The task's chat (every task is a chat); null only for a task the backfill has not linked yet. */
+  chatId: z.string().regex(/^chat_[A-Za-z0-9_-]{1,128}$/).nullable(),
+  /** Agent status of the task's own chat. */
+  chatStatus: TaskAgentStatusSchema,
+  /** Terminals attached to the task. */
   sessions: z.array(TaskSessionSchema).max(TASK_LIMITS.sessions),
   commentCount: z.number().int().min(0),
   createdBy: ActorRefSchema,
@@ -200,7 +212,7 @@ export type TaskGitSummary = z.infer<typeof TaskGitSummarySchema>;
 /** A chat or terminal tab in the project that no task owns yet. */
 export const AttachableSessionSchema = z.object({
   ref: TaskSessionRefSchema,
-  kind: z.enum(["chat", "terminal"]),
+  kind: z.enum(["terminal"]),
   title: z.string().min(1).max(200),
 });
 export type AttachableSession = z.infer<typeof AttachableSessionSchema>;
@@ -264,10 +276,17 @@ export const StartTaskBodySchema = z.object({
   harness: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/).optional(),
   worktree: z.enum(["new", "existing", "none"]).default("new"),
   message: z.string().max(TASK_LIMITS.comment).optional(),
+  /** With a model selection the server sends the first chat turn; without one it returns `firstMessage` for the composer. */
+  selection: CanonicalChatModelSelectionSchema.optional(),
+  /** Retrying with the same id resumes the same start instead of creating another session. */
+  clientRequestId: TaskClientRequestIdSchema.optional(),
 }).strict();
 export type StartTaskBody = z.input<typeof StartTaskBodySchema>;
 
 export const AttachSessionBodySchema = z.object({ ref: TaskSessionRefSchema }).strict();
+
+/** Pushes the task's branch and opens a pull request titled after the task. */
+export const CreatePullRequestBodySchema = z.object({ draft: z.boolean().optional() }).strict();
 
 export const UpdateBoardSettingsBodySchema = z.object({
   taskKey: TaskKeyPrefixSchema.optional(),
@@ -284,8 +303,15 @@ export const TaskResponseSchema = z.object({ task: ProjectTaskSchema });
 export const ListCommentsResponseSchema = z.object({ comments: z.array(TaskCommentSchema), nextCursor: z.string().nullable() });
 export const CommentResponseSchema = z.object({ comment: TaskCommentSchema });
 export const ListActivityResponseSchema = z.object({ activity: z.array(TaskActivitySchema), nextCursor: z.string().nullable() });
-export const StartTaskResponseSchema = z.object({ task: ProjectTaskSchema, session: TaskSessionSchema });
+export const StartTaskResponseSchema = z.object({
+  task: ProjectTaskSchema,
+  /** The attached terminal; null for a chat start, whose chat is `task.chatId`. */
+  session: TaskSessionSchema.nullable(),
+  /** The first message, when the server did not send it (no model selection, or a terminal session). */
+  firstMessage: z.string().min(1).max(TASK_LIMITS.description + TASK_LIMITS.comment + 1_000).optional(),
+});
 export const TaskGitResponseSchema = z.object({ git: TaskGitSummarySchema });
+export const TaskPullRequestResponseSchema = z.object({ task: ProjectTaskSchema, git: TaskGitSummarySchema });
 export const BoardSettingsResponseSchema = z.object({ settings: BoardSettingsSchema });
 export const BoardMembersResponseSchema = z.object({ members: z.array(BoardMemberSchema) });
 export const AttachableSessionsResponseSchema = z.object({ sessions: z.array(AttachableSessionSchema) });
@@ -294,7 +320,7 @@ export const AttachableSessionsResponseSchema = z.object({ sessions: z.array(Att
 export const PROJECT_TASK_ERROR_CODES = [
   "invalid_request", "project_not_found", "task_not_found", "comment_not_found", "task_revision_conflict",
   "task_agent_working", "task_limit_reached", "task_relation_invalid", "task_forbidden", "board_unavailable",
-  "board_sync_unavailable", "task_session_unavailable",
+  "board_sync_unavailable", "task_session_unavailable", "task_session_not_found", "task_session_taken",
 ] as const;
 export type ProjectTaskErrorCode = (typeof PROJECT_TASK_ERROR_CODES)[number];
 export const ProjectTaskErrorSchema = z.object({
