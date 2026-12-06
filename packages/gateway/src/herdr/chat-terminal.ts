@@ -41,7 +41,7 @@ interface ChatTerminalSource {
   inspect(): Promise<ListedProcesses>;
   current(generation: number): boolean;
   workspace(): Promise<TerminalWorkspace | null>;
-  screen(id: string, lines: number): Promise<HerdrScreen>;
+  screen(id: string, lines: number): Promise<HerdrScreen & { bracketedPasteMode?: boolean }>;
   writer(id: string): Promise<HerdrAttachment>;
 }
 
@@ -151,7 +151,10 @@ export async function bindHerdrChatTerminal(
       await check();
       return result;
     },
-    send: (text: string) => verbs.send(ref, { text, maxHoldMs: 0, deferWhileTyping: true, signal }),
+    send: (text: string) => verbs.send(ref, {
+      text, maxHoldMs: 0, deferWhileTyping: true, signal,
+      usesBracketedPaste: async () => (await source.screen(id, 0)).bracketedPasteMode === true,
+    }),
     interrupt: () => verbs.interrupt(ref, { signal }),
     close: () => controller.abort(),
   };
