@@ -122,6 +122,8 @@ export async function createTlsHost(options: {
     front = undefined;
     try {
       if (selected() === nginx.cannotStart) throw new Error('crashed');
+      // Only apt's nginx is checked against `configurationInvalid`, as `nginx -t` below.
+      if (nginx.configurationInvalid && selected() === 'usr/sbin/nginx') throw new Error('invalid configuration');
       await mkdir(join(root, 'proc/42'), { recursive: true });
       await rm(join(root, 'proc/42/exe'), { force: true });
       await symlink(join(root, selected()), join(root, 'proc/42/exe'));

@@ -150,6 +150,26 @@ describe('matrix-nginx-switch', () => {
     expect(existsSync(join(host.root, pending))).toBe(false);
   });
 
+  it('restores the bundled binary a rollback brings back when apt rejects the configuration', async () => {
+    const host = await managedHost();
+    await act(host);
+    host.nginx.configurationInvalid = true;
+    // The candidate passes its test, then does not start; apt cannot serve this configuration.
+    await script(join(host.root, source), '# candidate\nexit 0');
+    host.nginx.cannotStart = bundled;
+    expect((await act(host)).status).toBe(1);
+    expect(existsSync(join(host.root, pending))).toBe(true);
+    expect(host.nginx.state).toBe('failed');
+
+    await script(join(host.root, source), '# restored\nexit 0');
+    host.nginx.cannotStart = '';
+    expect((await act(host, 'fallback')).status).not.toBe(0);
+    expect((await act(host)).status).toBe(0);
+    await runs(host, bundled);
+    expect(await readFile(join(host.root, bundled), 'utf8')).toContain('restored');
+    expect([pending, dropIn, fallbackUnit].filter((file) => existsSync(join(host.root, file)))).toEqual([dropIn, fallbackUnit]);
+  });
+
   it('waits for a running switch, and systemd retries a fallback that fails', async () => {
     const host = await managedHost();
     await act(host);
