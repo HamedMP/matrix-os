@@ -70,37 +70,11 @@ const THEME_VAR_ALIASES: Record<string, string> = {
 
 export type ThemeVars = Record<string, string>;
 
-const BRIDGE_STORED_VALUE_PREFIX = APP_BRIDGE_STORED_VALUE_PREFIX;
-
 /**
- * Persist bridge values in an explicit envelope. This preserves ordinary
- * strings (including JSON-looking strings) while allowing structured values
- * to round-trip through the string-backed app KV endpoint.
+ * Values are stored in the envelope shared with Electron Desktop
+ * (`@matrix-os/contracts/app-data`), so either host reads the other's writes.
  */
-export function encodeBridgeStoredValue(value: unknown): string {
-  const envelope = value === undefined ? { undefined: true } : { value };
-  return `${BRIDGE_STORED_VALUE_PREFIX}${JSON.stringify(envelope)}`;
-}
-
-export function decodeBridgeStoredValue(stored: unknown): unknown {
-  if (typeof stored !== "string" || !stored.startsWith(BRIDGE_STORED_VALUE_PREFIX)) return stored;
-  try {
-    const envelope = JSON.parse(stored.slice(BRIDGE_STORED_VALUE_PREFIX.length)) as unknown;
-    if (!envelope || typeof envelope !== "object") return stored;
-    if ((envelope as { undefined?: unknown }).undefined === true) return undefined;
-    if (Object.prototype.hasOwnProperty.call(envelope, "value")) {
-      return (envelope as { value: unknown }).value;
-    }
-  } catch (err: unknown) {
-    // A malformed or legacy value that happens to share the prefix remains a
-    // string. The bridge must never corrupt persisted data while decoding it.
-    console.warn(
-      "[os-bridge] stored value envelope could not be decoded:",
-      err instanceof Error ? err.message : String(err),
-    );
-  }
-  return stored;
-}
+export { encodeAppDataValue as encodeBridgeStoredValue, decodeAppDataValue as decodeBridgeStoredValue } from "@matrix-os/contracts/app-data";
 
 function replyToDataRequest(event: MessageEvent, request: () => unknown | Promise<unknown>): void {
   const port = event.ports[0];
@@ -264,7 +238,7 @@ export function buildBridgeScript(
   var app = ${JSON.stringify(appName)};
   var currentTheme = ${themeJson};
   var currentDesign = ${JSON.stringify(designId)};
-  var storedValuePrefix = ${JSON.stringify(BRIDGE_STORED_VALUE_PREFIX)};
+  var storedValuePrefix = ${JSON.stringify(APP_BRIDGE_STORED_VALUE_PREFIX)};
 
   var pendingFetches = [];
   window.addEventListener("pagehide", function() { pendingFetches.slice().forEach(function(cancel) { cancel(); }); post("os:bridge-dispose", {}); });
