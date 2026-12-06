@@ -889,6 +889,11 @@ export interface PlatformDatabase {
   billing_google_purchases: GooglePurchaseTable;
   billing_google_checkout_attribution: GoogleCheckoutAttributionTable;
   preview_drive_grants: PreviewDriveGrantsTable;
+  fleet_admin_grants: import('./fleet-admin/types.js').FleetAdminGrantsTable;
+  fleet_admin_app_builds: import('./fleet-admin/types.js').FleetAdminAppBuildsTable;
+  fleet_admin_actions: import('./fleet-admin/types.js').FleetAdminActionsTable;
+  fleet_admin_action_events: import('./fleet-admin/types.js').FleetAdminActionEventsTable;
+  fleet_admin_detail_views: import('./fleet-admin/types.js').FleetAdminDetailViewsTable;
   public_sites: import('./sites/types.js').SitesTable;
   public_site_versions: import('./sites/types.js').SiteVersionsTable;
   public_site_aliases: import('./sites/types.js').SiteAliasesTable;
