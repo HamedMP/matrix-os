@@ -175,6 +175,7 @@ chmod 0755 "$STAGE_DIR/bin/matrix"
 
 chmod 0755 "$STAGE_DIR/bin/matrix-support-access"
 chmod 0755 "$STAGE_DIR/bin/matrix-ensure-support-login"
+chmod 0755 "$STAGE_DIR/bin/matrix-tls-identity"
 # BEGIN support public key
 # Always staged: an empty file also clears a key that an earlier release left behind.
 # A .pub file ends in a line break; drop trailing ones and stage exactly one.
