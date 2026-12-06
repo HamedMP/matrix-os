@@ -59,10 +59,11 @@ export function AssistantMessage({ message, chatId, results, renderComputerPhoto
     );
     return { markdownNodes, attachments: [...photos, ...(message.attachments ?? [])] };
   }, [reveal.text, reveal.fades, theme, renderComputerPhoto, message.attachments]);
+  const hasText = Boolean(message.text && markdownNodes.length);
 
   return (
     <View testID="assistant-message" style={styles.message}>
-      {message.text && markdownNodes.length ? (
+      {hasText ? (
         // A long press lifts the text alone, not the steps and results under
         // it. The text is offered once the reply has finished.
         <ChatContextMenu
@@ -76,7 +77,12 @@ export function AssistantMessage({ message, chatId, results, renderComputerPhoto
         </ChatContextMenu>
       ) : null}
       {attachments.length ? (
-        <MessageAttachments attachments={attachments} renderComputerPhoto={renderComputerPhoto} variant="reply" />
+        <MessageAttachments
+          attachments={attachments}
+          renderComputerPhoto={renderComputerPhoto}
+          variant="reply"
+          onLayout={hasText ? undefined : onTextLayout}
+        />
       ) : null}
       <StepsBlock message={message} />
       {results}

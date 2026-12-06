@@ -14,8 +14,6 @@ import { drawnTestIds } from "./chat-test-utils";
 import { CONTEXT_MENU_TEST_IDS, menuAround, menuItem, menuItemLabels } from "./context-menu-test-utils";
 import { flat, resetReduceMotion } from "./ui-test-utils";
 
-jest.mock("micromark", () => ({ micromark: jest.fn() }));
-jest.mock("micromark-extension-gfm", () => ({ gfm: jest.fn(), gfmHtml: jest.fn() }));
 // Jest resolves the iOS files, so each message sits in a native context menu.
 jest.mock("@expo/ui/swift-ui", () => mockContextMenu.swiftUiContextMenuModule());
 
@@ -122,6 +120,24 @@ describe("MessageList", () => {
     fireEvent(screen.getByTestId("assistant-text"), "layout", textLayout);
 
     expect(scrollToIndex).toHaveBeenCalledTimes(1);
+    expect(scrollToIndex).toHaveBeenCalledWith({ index: 0, viewPosition: 1, animated: false });
+    expect(screen.UNSAFE_getByType(FlatList).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 1 });
+  });
+
+  it.each([
+    { text: "![Boat](~/data/images/boat.png)" },
+    { text: "", attachments: [{ id: "image", label: "Boat", kind: "image" as const, path: "data/images/boat.png" }] },
+  ])("anchors a completed image-only reply from its attachment layout", (imageReply) => {
+    const scrollToIndex = jest.spyOn(FlatList.prototype, "scrollToIndex").mockImplementation(() => {});
+    const placeholder = { ...reply, id: "run-placeholder-1", text: "", isRunning: true };
+    const renderComputerPhoto = () => <View testID="reply-image" />;
+    const view = render(<MessageList messages={[placeholder, question]} chatId="chat_1" renderComputerPhoto={renderComputerPhoto} />);
+    expect(scrollToIndex).not.toHaveBeenCalled();
+
+    view.rerender(<MessageList messages={[{ ...reply, ...imageReply }, question]} chatId="chat_1" renderComputerPhoto={renderComputerPhoto} />);
+    expect(screen.queryByTestId("assistant-text")).toBeNull();
+    fireEvent(screen.getByTestId("message-attachments"), "layout", textLayout);
+
     expect(scrollToIndex).toHaveBeenCalledWith({ index: 0, viewPosition: 1, animated: false });
     expect(screen.UNSAFE_getByType(FlatList).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 1 });
   });
@@ -272,6 +288,26 @@ describe("MessageList", () => {
     expect(screen.getByText("Here it is.")).toBeTruthy();
     expect(screen.getByText("The full image.")).toBeTruthy();
     expect(screen.queryByText("!" + label)).toBeNull();
+  });
+
+  it.each([
+    "Here is the boat: ![Boat](~/data/images/boat.png)",
+    "- Here is the boat: ![Boat](~/data/images/boat.png)",
+    "> Here is the boat: ![Boat](~/data/images/boat.png)",
+    "| Caption | Image |\n| --- | --- |\n| Here is the boat: | ![Boat](~/data/images/boat.png) |",
+  ])("displays an image referenced in reply text: %s", (text) => {
+    const renderComputerPhoto = jest.fn(({ label }: ComputerPhotoRequest) => <View accessibilityLabel={label} />);
+    render(
+      <MessageList
+        messages={[message({ id: "msg_reference", role: "assistant", text })]}
+        chatId="chat_1"
+        renderComputerPhoto={renderComputerPhoto}
+      />,
+    );
+
+    expect(screen.getByLabelText("Boat")).toBeTruthy();
+    expect(screen.getByText(/Here is the boat:/)).toBeTruthy();
+    expect(screen.queryByText("Boat")).toBeNull();
   });
 
   it("keeps image syntax in a code block or outside the computer scope out of the photo loader", () => {
