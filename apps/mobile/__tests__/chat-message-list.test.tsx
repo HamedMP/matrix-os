@@ -250,6 +250,54 @@ describe("MessageList", () => {
     expect(flat(screen.getByTestId("message-attachments"))).toMatchObject({ maxWidth: "100%", justifyContent: "flex-start" });
   });
 
+  it.each([
+    ["Matrix Dawn wallpaper", "~/system/wallpapers/matrix-dawn.webp", "system/wallpapers/matrix-dawn.webp"],
+    ["Generated boat", "/home/matrix/home/data/images/blue%20boat.png", "data/images/blue boat.png"],
+  ])("draws %s from a Markdown image reference in an agent reply", (label, source, path) => {
+    const renderComputerPhoto = jest.fn(({ label: photoLabel }: ComputerPhotoRequest) => (
+      <View accessibilityLabel={photoLabel} testID="inline-reply-photo" />
+    ));
+    render(
+      <MessageList
+        messages={[message({ id: "msg_reference", role: "assistant", text: "Here it is.\n\n![" + label + "](" + source + ")\n\nThe full image." })]}
+        chatId="chat_1"
+        renderComputerPhoto={renderComputerPhoto}
+      />,
+    );
+
+    const photo = screen.getByTestId("inline-reply-photo");
+    expect(photo.props.accessibilityLabel).toBe(label);
+    expect(within(screen.getByTestId("assistant-text")).queryByTestId("inline-reply-photo")).toBeNull();
+    expect(renderComputerPhoto).toHaveBeenCalledWith(expect.objectContaining({ path, label, fit: "contain" }));
+    expect(screen.getByText("Here it is.")).toBeTruthy();
+    expect(screen.getByText("The full image.")).toBeTruthy();
+    expect(screen.queryByText("!" + label)).toBeNull();
+  });
+
+  it("keeps image syntax in a code block or outside the computer scope out of the photo loader", () => {
+    const renderComputerPhoto = jest.fn(() => null);
+    render(
+      <MessageList
+        messages={[message({
+          id: "msg_example",
+          role: "assistant",
+          text: [
+            "```md", "![Sample](~/data/sample.png)", "```",
+            "`![Inline example](~/data/example.png)`",
+            "![Private file](file:///Users/alice/private.png)",
+            "![Traversal](~/data/../sample.png)",
+            "![Remote](https://external.invalid/remote.png)",
+          ].join("\n"),
+        })]}
+        chatId="chat_1"
+        renderComputerPhoto={renderComputerPhoto}
+      />,
+    );
+
+    expect(renderComputerPhoto).not.toHaveBeenCalled();
+    expect(screen.getByText("![Sample](~/data/sample.png)")).toBeTruthy();
+  });
+
   it("writes system and tool messages in the subtle 13pt style, system ones centred", () => {
     render(
       <MessageList

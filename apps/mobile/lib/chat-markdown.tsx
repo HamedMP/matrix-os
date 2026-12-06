@@ -159,6 +159,7 @@ const ORDERED_RE = /^(\s*)(\d+)\.\s+(.*)/;
 const UNORDERED_RE = /^(\s*)[-*+]\s+(.*)/;
 const BLOCKQUOTE_RE = /^>\s?(.*)/;
 const RULE_RE = /^(?:-{3,}|\*{3,}|_{3,})$/;
+const IMAGE_BLOCK_RE = /^ {0,3}!\[([^\]\n]{0,280})\]\((?:<([^>\n]{1,4096})>|([^)\s\n]{1,4096}))(?:[ \t]+"[^"\n]*")?\)[ \t]*$/;
 const FENCE_RE = /^(```|~~~)(\S*)/;
 
 const HEADING_SIZE: Record<number, number> = { 1: 22, 2: 19, 3: 17, 4: 15, 5: 14, 6: 13 };
@@ -267,12 +268,19 @@ function codeBlock(
  * Block-level markdown -> RN nodes: fenced code blocks (```/~~~, including an
  * unclosed trailing fence mid-stream -- everything after it renders as code
  * until a close arrives), headings, blockquotes, ordered/unordered lists,
- * horizontal rules, tables, and paragraphs of inline spans.
+ * horizontal rules, tables, and paragraphs of inline spans. The caller can
+ * collect a standalone image block to present alongside the text.
  *
  * `fades` marks the chunks of a streaming reply that are still fading in (see
  * `useStreamedTextReveal`); a settled message passes none.
  */
-export function renderChatMarkdown(text: string, theme: ChatMarkdownTheme, fades: TextFade[] = [], renderDiagram?: (source: string, key: string) => ReactNode): ReactNode[] {
+export function renderChatMarkdown(
+  text: string,
+  theme: ChatMarkdownTheme,
+  fades: TextFade[] = [],
+  renderDiagram?: (source: string, key: string) => ReactNode,
+  collectImage?: (source: string, label: string) => boolean,
+): ReactNode[] {
   const lines = text.split(/\r\n?|\n/);
   const tables = readChatMarkdownTables(text, lines);
   // Where each line starts in `text`, to translate positions back to message offsets.
@@ -396,6 +404,12 @@ export function renderChatMarkdown(text: string, theme: ChatMarkdownTheme, fades
     if (table) {
       blocks.push(<ChatMarkdownTableBlock key={`table-${blockKey++}`} table={table} theme={theme} fades={fades} />);
       index = table.endLine;
+      continue;
+    }
+
+    const image = collectImage ? line.match(IMAGE_BLOCK_RE) : null;
+    if (image && collectImage?.(image[2] ?? image[3]!, image[1]!)) {
+      index += 1;
       continue;
     }
 
