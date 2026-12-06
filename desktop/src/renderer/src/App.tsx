@@ -18,6 +18,7 @@ import { DesktopDefaultOrganization } from "./features/collaboration/DesktopDefa
 import { useAppearance } from "./stores/appearance";
 import { useShortcuts } from "./stores/shortcuts";
 import { useConnection, wireConnectionEvents } from "./stores/connection";
+import { wireDesktopNotificationRouting } from "./lib/notification-routing";
 import { wireNativeAppOpening } from "./lib/native-app-opening";
 import { SharedAppDeepLinkOpener, wireSharedAppDeepLinks } from "./features/collaboration/shared-app-deep-links";
 
@@ -30,6 +31,7 @@ export default function App() {
 
   useEffect(() => wireNativeAppOpening(), []);
   useEffect(() => wireSharedAppDeepLinks(), []);
+  useEffect(() => { if (status === "signed-in") return wireDesktopNotificationRouting(); }, [scope, status]);
   useEffect(() => startDesktopProviderCatalogCoordinator(), []);
 
   useEffect(() => {

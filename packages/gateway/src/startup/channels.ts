@@ -203,7 +203,7 @@ export function initializeGatewayChannels(options: GatewayChannelStartupOptions)
   const notificationServices = options.notificationServices;
   const notificationRouter = notificationServices && initializeCanonicalNotifications({
     db: notificationServices.kyselyInstance, push: pushAdapter, preferences: codingAgentNotificationPreferenceStore.preferences,
-    threads: codingAgentThreadStore,
+    threads: codingAgentThreadStore, presence: notificationServices.notificationPresence,
   });
   if (notificationServices) notificationServices.notificationRouter = notificationRouter ?? undefined;
   const codingAgentAttentionNotifications = codingAgentThreadStore

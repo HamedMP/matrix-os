@@ -25,6 +25,7 @@ export function createNotificationEventRoutes(options: {
   db: Kysely<NotificationDatabase> | null;
   env: NodeJS.ProcessEnv;
   now?: () => number;
+  onOpened?(id: string): void;
 }): Hono {
   const app = new Hono();
   const { db, env, now = Date.now } = options;
@@ -69,7 +70,7 @@ export function createNotificationEventRoutes(options: {
     withOwner(async (c, status) => {
       const id = NotificationIdSchema.safeParse(c.req.param("id"));
       if (!id.success || (c.req.raw.body && await c.req.text())) return invalid(c);
-      await status.opened(id.data, now());
+      if (await status.opened(id.data, now())) options.onOpened?.(id.data);
       return c.body(null, 204);
     }));
   return app;
