@@ -41,6 +41,7 @@ export function useFilesActions(
   // Let an admitted transfer finish and reconcile those listings, but require
   // a fresh clipboard entry before starting any transfer on returning.
   useLayoutEffect(() => {
+    // react-doctor-disable-next-line react-doctor/no-adjust-state-on-prop-change -- Leaving personal Files revokes the clipboard before a retained tab can use it again.
     if (!enabled) setClipboard(null);
   }, [enabled]);
 
@@ -111,6 +112,7 @@ export function useFilesActions(
       if (request.current === controller) {
         request.current = null;
         if (isCurrent()) {
+          // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- The finally block only settles state for its live authority.
           setPending(false);
           onSettled(source, destination, move && ok);
         }

@@ -123,7 +123,7 @@ keep working.
 
 | Starting state | Action and result | Authority and validation |
 | --- | --- | --- |
-| Owner Files with two folder tabs | Copy or Cut an entry and Paste in the other tab. Both listings refresh. A confirmed Cut consumes the entry. A failed transfer keeps the clipboard and refreshes the listings so the owner can check for partial results. | One personal runtime. Electron component regression and local filesystem fixture. |
+| Owner Files with two folder tabs | Copy or Cut an entry and Paste in the other tab. Both listings refresh. A confirmed Cut consumes the entry and tabs inside a moved folder reopen at the new location. A failed transfer keeps the clipboard and refreshes the listings so the owner can check for partial results. | One personal runtime. Electron component regression and local filesystem fixture. |
 | Owner Files with a file or folder row | Open navigates or opens the file, Quick Look previews it without opening, Duplicate adds a sibling, and Copy Path writes the exact path. | Electron component regression and live comparison with Web Desktop and Web Canvas. |
 | Owner changes computers, sessions, or Files scopes | The old clipboard is cleared. Results from a previous computer or session are discarded. Protected entries cannot be copied, cut, or duplicated and protected folders cannot accept paste. | Electron component regression for stale authority and permissions. |
 
@@ -139,6 +139,14 @@ retry occurs after an uncertain transfer.
 
 Stakeholder review is recommended for runtime-relative Copy Path and
 compatibility with the flagged Files redesign.
+
+Public docs deliverable: publish a separate Files guide under `content/docs/`
+in [FinnaAI/matrix-os-site](https://github.com/FinnaAI/matrix-os-site), linked
+from [ENG-724](https://linear.app/matrix-os/issue/ENG-724/bring-web-files-actions-to-electron-desktop).
+Cover opening and previewing files, copy or move across folder tabs, duplicate
+names, Copy Path, and what to check after an uncertain transfer. Link the
+public-docs PR before merging. The connected GitHub account currently cannot
+access the site repository.
 
 ## Preview Window
 

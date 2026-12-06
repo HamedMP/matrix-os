@@ -355,6 +355,54 @@ describe("Files workspace", () => {
     expect(await screen.findByText("This folder is empty.")).toBeTruthy();
   });
 
+  it("keeps a retained tab usable when another tab moves its parent folder", async () => {
+    let moved = false;
+    api.get.mockImplementation(async (route) => {
+      if (moved) {
+        if (route.startsWith("/api/files/list?path=workspaces%2Fmatrix-os")) {
+          throw new AppError("server", { httpStatus: 404 });
+        }
+        if (route === "/api/files/list?path=workspaces") {
+          return { entries: LIST[route]!.entries.filter((entry) => entry.name !== "matrix-os") };
+        }
+        if (route === "/api/files/list?path=empty") return { entries: [{ name: "matrix-os", type: "directory" }] };
+        if (route.startsWith("/api/files/list?path=empty%2Fmatrix-os")) {
+          return LIST[route.replace("empty%2Fmatrix-os", "workspaces%2Fmatrix-os")] ?? { entries: [] };
+        }
+      }
+      return LIST[route] ?? { entries: [] };
+    });
+    api.post.mockImplementation(async (route, body) => {
+      expect(route).toBe("/api/files/rename");
+      expect(body).toEqual({ from: "workspaces/matrix-os", to: "empty/matrix-os" });
+      moved = true;
+      return { ok: true };
+    });
+
+    render(<Tooltip.Provider><FilesWorkspace /></Tooltip.Provider>);
+    await chooseFileAction(await screen.findByRole("button", { name: "Open workspaces" }), "Open in new tab");
+    await chooseFileAction(await screen.findByRole("button", { name: "Open matrix-os" }), "Open in new tab");
+    fireEvent.doubleClick(await screen.findByRole("button", { name: "Open packages" }));
+    await screen.findByRole("button", { name: "Open gateway" });
+
+    fireEvent.click(screen.getByRole("tab", { name: "workspaces" }));
+    await chooseFileAction(await screen.findByRole("button", { name: "Open matrix-os" }), "Cut");
+    fireEvent.click(screen.getByRole("tab", { name: "Matrix home" }));
+    await chooseFileAction(await screen.findByRole("button", { name: "Open empty" }), "Open in new tab");
+    const emptyFolder = await screen.findByText("This folder is empty.");
+    await chooseFileAction(emptyFolder, "Paste");
+    await screen.findByRole("button", { name: "Open matrix-os" });
+
+    fireEvent.click(screen.getByRole("tab", { name: "packages" }));
+    expect(await screen.findByRole("button", { name: "Open gateway" })).toBeTruthy();
+    expect(api.get).toHaveBeenCalledWith("/api/files/list?path=empty%2Fmatrix-os%2Fpackages");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "workspaces" }));
+    expect(await screen.findByRole("button", { name: "Open app.ts" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open matrix-os" })).toBeNull();
+  });
+
   it("keeps managed items read-only and discards a personal clipboard after visiting Organization drives", async () => {
     api.get.mockResolvedValueOnce({ entries: [
       { name: "README.md", type: "file" },

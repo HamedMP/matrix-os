@@ -78,13 +78,25 @@ export default function FilesWorkspace() {
     const contains = (target: string) => target === source || target.startsWith(source + "/");
     const parent = source.split("/").slice(0, -1).join("/");
     const destinationParent = destination?.split("/").slice(0, -1).join("/");
-    const isAffected = (tab: FileTab) => !tab.project && (
+    const movedTo = (tab: FileTab) => removed && destination !== null && !tab.project && contains(tab.path)
+      ? destination + tab.path.slice(source.length)
+      : null;
+    const needsRefresh = (tab: FileTab) => !tab.project && movedTo(tab) === null && (
       tab.path === parent || tab.path === destinationParent || contains(tab.path)
       || (destination !== null && (tab.path === destination || tab.path.startsWith(destination + "/")))
     );
-    setRefreshes((current) => Object.fromEntries(currentTabs.current.map((tab) => [
-      tab.id, (current[tab.id] ?? 0) + (isAffected(tab) ? 1 : 0),
+    const settledTabs = currentTabs.current;
+    setRefreshes((current) => Object.fromEntries(settledTabs.map((tab) => [
+      tab.id, (current[tab.id] ?? 0) + (needsRefresh(tab) ? 1 : 0),
     ])));
+    if (removed && destination !== null) {
+      // A new seed loads the relocated directory. Refreshing its old listing
+      // in the same commit would issue a second request to the missing path.
+      setTabs((current) => current.map((tab) => {
+        const path = movedTo(tab);
+        return path === null ? tab : { ...tab, path, initialPath: path, title: pathTitle(path) };
+      }));
+    }
     if (removed) setSelections((current) => Object.fromEntries(
       Object.entries(current).map(([tabId, selection]) => [tabId, selection && contains(selection.path) ? null : selection]),
     ));
