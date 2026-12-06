@@ -119,6 +119,7 @@ export function isValidTerminalSessionName(value: string): boolean {
 export function fetchTerminalSessions(
   clerkToken: RequestToken,
   computerGatewayUrl: string,
+  signal?: AbortSignal,
 ): Promise<TerminalSession[]> {
   let url: string;
   try {
@@ -132,6 +133,7 @@ export function fetchTerminalSessions(
     token: clerkToken,
     schema: TerminalWorkspacesResponseSchema,
     errorMessage: TERMINALS_UNAVAILABLE_ERROR,
+    signal,
   }).then((response) => toTerminalSessions(response.workspaces));
 }
 

@@ -20,6 +20,7 @@ export async function fetchThreadTerminalSession(
   computerGatewayUrl: string,
   threadId: string,
   timeoutMs?: number,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   const parsedThreadId = ThreadIdSchema.safeParse(threadId);
   if (!parsedThreadId.success) throw new Error(THREAD_UNAVAILABLE_ERROR);
@@ -29,6 +30,7 @@ export async function fetchThreadTerminalSession(
     schema: ThreadTerminalResponseSchema,
     errorMessage: THREAD_UNAVAILABLE_ERROR,
     timeoutMs,
+    signal,
   });
   return thread.terminalRef ? `${thread.terminalRef.workspaceId}:${thread.terminalRef.tabId}` : null;
 }
