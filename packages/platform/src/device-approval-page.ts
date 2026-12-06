@@ -14,6 +14,20 @@ function escapeHtmlAttr(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
+/**
+ * What a failed approval tells the person. The page runs this exact function
+ * (embedded with toString), so an expired code says how to get a new one.
+ */
+export function deviceApprovalFailureMessage(status: number, code: unknown): string {
+  if (status === 410 || code === 'expired_token' || code === 'invalid_user_code') {
+    return 'This code has expired. Run matrix login again on your computer to get a new code.';
+  }
+  if (code === 'computer_unavailable') {
+    return 'That computer is offline or unavailable. Choose another computer, or start it and try again.';
+  }
+  return 'Could not authorize this device. Refresh and try again.';
+}
+
 export function approvalPage(
   userCode: string,
   csrf: string,
@@ -43,6 +57,7 @@ export function approvalPage(
   const clerkScript = publishableKey
     ? `
   <script nonce="${scriptNonce}">
+    ${deviceApprovalFailureMessage.toString()}
     var userCode = "${escapedCode}";
     var csrf = "${escapedCsrf}";
     var approvalUrl = window.location.href;
@@ -204,7 +219,7 @@ export function approvalPage(
 
     async function loadComputers(token) {
       try {
-        var response = await fetchWithTimeout('/api/auth/computers', {
+        var response = await fetchWithTimeout('/api/auth/computers?include=owned', {
           headers: { Authorization: \`Bearer \${token}\` },
           credentials: 'same-origin',
         });
@@ -412,7 +427,8 @@ export function approvalPage(
           return;
         }
 
-        setStatus('Could not authorize this device. Refresh and try again.');
+        var failure = await res.json().catch(function() { return null; });
+        setStatus(deviceApprovalFailureMessage(res.status, failure && failure.error));
       } catch (err) {
         console.error('[matrix] Device approval failed', err instanceof Error ? err.message : String(err));
         setStatus('Could not authorize this device. Refresh and try again.');

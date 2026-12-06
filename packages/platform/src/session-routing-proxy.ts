@@ -32,6 +32,9 @@ const SENSITIVE_PROXY_HEADERS = new Set([
   'x-matrix-google-owner-authorization',
   GMAIL_HOSTED_REVOCATION_PROOF_HEADER,
   GMAIL_HOSTED_GRANT_PROOF_HEADER,
+  // Spec 2707: owned-machine origin credentials are platform-only.
+  'cf-access-client-id',
+  'cf-access-client-secret',
 ]);
 
 export function applyCookieRoutedShellAssetCacheHeaders(headers: Headers): void {
