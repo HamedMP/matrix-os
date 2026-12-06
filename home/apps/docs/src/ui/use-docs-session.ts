@@ -5,11 +5,11 @@
  * when the session refuses to leave the current one, or before closing.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { MatrixOSBridge } from "../../../_shared/matrix-os";
 import { createDocxFromMarkdown } from "../../../_shared/office-engine/docx/index";
 import { isOfficeError } from "../../../_shared/office-engine/index";
-import { useToast, watchLeave } from "../../../_shared/office-ui";
+import { type OpenPathResult, useToast, watchLeave } from "../../../_shared/office-ui";
 import { DocumentSession, type LocalFileInput, type OpenResult, type RecentFile, RecentFilesStore } from "../session/index";
 import { isDocxPath } from "./file-picker-model";
 import { useDocumentBound } from "./document-bound";
@@ -116,6 +116,10 @@ export interface DocumentActions {
   openPath(path: string): Promise<void>;
   /** Opens a file from the computer as a local document. */
   openLocalFile(file: LocalFileInput): Promise<void>;
+  /** Marks a new move that is not run yet (an import still saving its copy); the function stays true until another move starts. */
+  claim(): () => boolean;
+  /** Opens a saved copy without counting as a new move; a failed read is left unreported for the caller's fallback. */
+  openCopy(path: string): Promise<OpenPathResult>;
   newBlank(): Promise<void>;
   newFromMarkdown(markdown: string): Promise<void>;
   /** Starts a document from a start-screen template. */
@@ -189,9 +193,17 @@ export function useDocumentActions(handles: SessionHandles | null, author: strin
     [session, recents, toast, setPending],
   );
 
+  // Bumped by every move; an import from this computer opens its copy only while it is still the newest.
+  const generation = useRef(0);
+  const claim = useCallback(() => {
+    const ticket = ++generation.current;
+    return () => generation.current === ticket;
+  }, []);
+
   /** Runs an attempt and settles its answer. A throw (e.g. Markdown the engine refuses) is logged and shown as a fixed message. */
   const attemptAndSettle = useCallback(
     async (attempt: Attempt, path: string | null, failure: FailureOf, discardChanges: boolean): Promise<void> => {
+      generation.current++;
       let result: OpenResult;
       try {
         result = await attempt(discardChanges);
@@ -222,6 +234,27 @@ export function useDocumentActions(handles: SessionHandles | null, author: strin
       await run((discardChanges) => session!.open(path, { discardChanges }), path, openFailure);
     },
     [run, session, toast],
+  );
+
+  const openCopy = useCallback(
+    async (path: string): Promise<OpenPathResult> => {
+      if (session === null) return "superseded";
+      const attempt: Attempt = (discardChanges) => session.open(path, { discardChanges });
+      let result: OpenResult;
+      try {
+        result = await attempt(false);
+      } catch (error) {
+        console.warn("[docs] opening the saved copy failed", error instanceof Error ? error.name : error);
+        return "failed";
+      }
+      if (result.status === "opened") return "opened";
+      if (result.status === "superseded") return "superseded";
+      if (result.status === "error") return "failed";
+      // Blocked: the owner is asked about the current document, and the answer opens the copy or keeps it.
+      settle(attempt, path, openFailure, result);
+      return "kept";
+    },
+    [session, settle],
   );
 
   const openLocalFile = useCallback((file: LocalFileInput) => run((discardChanges) => session!.openLocal(file, { discardChanges }), null, openFailure), [run, session]);
@@ -295,5 +328,5 @@ export function useDocumentActions(handles: SessionHandles | null, author: strin
   const cancelPending = useCallback(() => setPending(null), [setPending]);
 
   const publicPending: PendingLeave | null = pending === null ? null : { reason: pending.reason, name: pending.name, local: pending.local, busy: pending.busy, error: pending.error };
-  return { openPath, openLocalFile, newBlank, newFromMarkdown, newFromTemplate, closeDocument, pending: publicPending, savePending, discardPending, cancelPending };
+  return { openPath, openLocalFile, claim, openCopy, newBlank, newFromMarkdown, newFromTemplate, closeDocument, pending: publicPending, savePending, discardPending, cancelPending };
 }
