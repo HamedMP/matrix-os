@@ -12,6 +12,7 @@ import type { BotExecutor } from "../bots/repositories/shared.js";
 import type { ResolvedBotRoute } from "../bots/route-resolver.js";
 import type { ChatExecutionRootResolver } from "./execution-root.js";
 import { resolveManagedPiPlan, resolveManagedPiAnthropic, resolveManagedPiOpenAi, sameManagedPiRoute } from "./managed-pi-route.js";
+import { hasNonPrivateChatScope } from "./private-routine-authority.js";
 import { managedPiWorkspace } from "./managed-pi-workspace.js";
 import { projectSetupWorkspaceFingerprint } from "./project-setup-workspace.js";
 
@@ -40,7 +41,11 @@ export function createManagedPiAdmission(deps: {
     const contextValue: unknown = typeof row.context_snapshot === "string" ? JSON.parse(row.context_snapshot) : row.context_snapshot;
     const context = contextValue == null ? null : ChatRunContextSchema.safeParse(contextValue);
     if (context && !context.success) throw new BotAdmissionError("not_found");
-    return { ...row, setupDraft: context?.success ? context.data.projectSetupDraft : undefined };
+    const parsedContext = context?.success ? context.data : undefined;
+    if (parsedContext?.botCreation && (row.instance_id !== "matrix_pi_default" || row.project_id || row.execution_root
+      || parsedContext.projectSetupDraft || parsedContext.agent || parsedContext.chats.length || parsedContext.drives?.length
+      || await hasNonPrivateChatScope(deps.db, { type: "personal", ownerId: input.ownerId }, input.chatId))) throw new BotAdmissionError("not_found");
+    return { ...row, botCreation: parsedContext?.botCreation, setupDraft: context?.success ? context.data.projectSetupDraft : undefined };
 
   }
   async function setupAuthority(row: Awaited<ReturnType<typeof authority>>, input: { ownerId: string; chatId: string; runId: string }, root: { path: string; fingerprint: string }) {
@@ -89,6 +94,7 @@ export function createManagedPiAdmission(deps: {
     if (!owned || !isManagedPiBinding(owned) || owned.ownerId !== binding.ownerId || owned.chatId !== binding.chatId) throw new BotAdmissionError("not_found");
     const row = await authority(binding, true);
     assertActive();
+    if (!isDeepStrictEqual(row.botCreation, owned.botCreation)) throw new BotAdmissionError("not_found");
     if (!sameManagedPiRoute(owned, binding)) throw new BotAdmissionError("not_found");
     if (owned.rootFingerprint !== binding.rootFingerprint || !isDeepStrictEqual(owned.workspace, binding.workspace)) throw new BotAdmissionError("root_changed");
     if ("kind" in owned.workspace) {
@@ -167,7 +173,7 @@ export function createManagedPiAdmission(deps: {
       if (!owned || owned.ownerId !== binding.ownerId || owned.chatId !== binding.chatId) throw new BotAdmissionError("not_found");
       const row = await authority(binding, true);
       await workspace(binding);
-      return { permissionMode: row.permission_mode };
+      return { permissionMode: row.permission_mode, ...(row.botCreation ? { botCreation: row.botCreation } : {}) };
     },
     async admit(input: { ownerId: string; chatId: string; runId: string; resolved: ResolvedBotRoute }): Promise<ManagedPiRuntimeBinding> {
       if (!deps.host.available) throw new BotAdmissionError("unavailable");
@@ -191,17 +197,17 @@ export function createManagedPiAdmission(deps: {
         workspaceRef = { kind: "chat_workspace" };
       }
       const setupDraft = await setupAuthority(row, input, root);
-      const capabilities: BotToolCapability[] = setupDraft ? [] : row.permission_mode === "full_access" ? ["artifact.read", "artifact.write"] : row.permission_mode === "supervised" ? ["artifact.read"] : [];
-      if (capabilities.length) capabilities.push(...(deps.toolCapabilities ?? []).filter(capability =>
+      const capabilities: BotToolCapability[] = setupDraft ? [] : row.botCreation ? ["bot.creation.propose"] : row.permission_mode === "full_access" ? ["artifact.read", "artifact.write"] : row.permission_mode === "supervised" ? ["artifact.read"] : [];
+      if (!row.botCreation && capabilities.length) capabilities.push(...(deps.toolCapabilities ?? []).filter(capability =>
         row.permission_mode === "full_access"
         || (capability !== "github.developer" && capability !== "mcp.call" && (capability !== "browser.action" || deps.supervisedBrowser?.(input) === true))));
       if (!capabilities.length && !setupDraft) throw new BotAdmissionError("not_found");
       const scopeHandle = `scope_${createHash("sha256").update(`managed-chat:${input.ownerId}:${input.chatId}`).digest("hex").slice(0, 32)}`;
       const runtime = await deps.host.client.createRuntime({ scopeHandle, profileId: SCOPE_RUNTIME_MANAGED_PI_PROFILE_ID, workload: "bot_agent",
         adapterId: SCOPE_RUNTIME_BOT_ADAPTER_ID, harnessVersion: SCOPE_RUNTIME_BOT_HARNESS_VERSION,
-        sandbox: { version: 1, scopeHandle, actorId: input.ownerId, ...(registeredProject ? { registeredProject } : {}), worktree: { hostPath: root.path, mode: !setupDraft && row.permission_mode === "full_access" ? "rw" : "ro", fingerprint: root.fingerprint }, network: "broker_only" } });
+        sandbox: { version: 1, scopeHandle, actorId: input.ownerId, ...(registeredProject ? { registeredProject } : {}), worktree: { hostPath: root.path, mode: !setupDraft && !row.botCreation && row.permission_mode === "full_access" ? "rw" : "ro", fingerprint: root.fingerprint }, network: "broker_only" } });
       const binding: ManagedPiRuntimeBinding = { runtimeHandle: runtime.runtimeHandle, executionGeneration: runtime.executionGeneration,
-        kind: "managed_chat", ownerId: input.ownerId, chatId: input.chatId, ...(setupDraft ? { projectSetupDraft: setupDraft } : {}),
+        kind: "managed_chat", ...(row.botCreation ? { botCreation: row.botCreation } : {}), ownerId: input.ownerId, chatId: input.chatId, ...(setupDraft ? { projectSetupDraft: setupDraft } : {}),
         runId: input.runId, workspace: workspaceRef, rootFingerprint: root.fingerprint, route: input.resolved.route,
         accessSourceId: input.resolved.accessSourceId, ...(input.resolved.subscription ? { subscription: input.resolved.subscription } : {}), ...(input.resolved.anthropicApi ? { anthropicApi: input.resolved.anthropicApi } : {}), ...(input.resolved.openaiApi ? { openaiApi: input.resolved.openaiApi } : {}), capabilities, requestClass: "interactive" };
       try { deps.registry.bind(binding); if (setupDraft) await workspace(binding); }
