@@ -107,14 +107,82 @@ services:
       - observability
       - matrixos-net
 
+  guardian-db:
+    image: postgres:16-alpine
+    # Opt-in: only `--profile guardian` (or naming the service) starts it, so
+    # the observability stack alone never needs the Guardian env files.
+    profiles: ["guardian"]
+    # The Guardian's own case store. Internal network only, no host port.
+    # Copy guardian-db.env.example to /opt/matrix-observability/guardian-db.env.
+    env_file:
+      - path: /opt/matrix-observability/guardian-db.env
+        format: raw
+    volumes:
+      - guardian-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+    restart: unless-stopped
+    networks:
+      - guardian-internal
+
+  guardian:
+    # Central Onboarding Guardian (docs/dev/onboarding-guardian.md). Public
+    # traffic reaches it only through logs-edge (POST /ingest/pubsub,
+    # /ingest/posthog, /fleet/:errorClass/ack). No host port on purpose.
+    # Opt-in like guardian-db: see docs/dev/onboarding-guardian.md.
+    profiles: ["guardian"]
+    build:
+      context: ..
+      dockerfile: packages/guardian/Dockerfile
+    env_file:
+      - path: /opt/matrix-observability/guardian.env
+        format: raw
+    environment:
+      LOKI_URL: http://loki:3100
+      PORT: "8790"
+      # Application Default Credentials for the cloud_logs tool. Without a key
+      # in the mounted directory the tool answers "unavailable".
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/guardian-gcp/credentials.json
+    volumes:
+      # HOME: Agent SDK resume transcripts live under ~/.claude and must
+      # survive restarts.
+      - guardian-home:/home/guardian
+      # Optional read-only service-account key (roles/logging.viewer) at
+      # guardian-gcp/credentials.json; see docs/dev/onboarding-guardian.md.
+      - /opt/matrix-observability/guardian-gcp:/run/secrets/guardian-gcp:ro
+    init: true
+    # The shutdown path drains triage for up to 15 s before exit (R19).
+    stop_grace_period: 20s
+    depends_on:
+      guardian-db:
+        condition: service_healthy
+      loki:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8790/healthz',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+    restart: unless-stopped
+    networks:
+      - observability
+      - guardian-internal
+
 volumes:
   prometheus-data:
   loki-data:
   grafana-data:
+  guardian-db-data:
+  guardian-home:
 
 networks:
   observability:
     name: observability
+  guardian-internal:
+    internal: true
   matrixos-net:
     external: true
     name: matrixos-net
