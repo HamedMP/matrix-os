@@ -31,6 +31,8 @@ export interface HandlerContext {
   openExternal: (url: string) => Promise<void>;
   setBadgeCount: (count: number) => void;
   notify: (input: { threadId: string; title: string; body: string; kind: string }) => void;
+  /** Delivers a gateway key-value change to the open app views of that app. */
+  publishAppDataChange: (change: InvokeRequest<"app:data-changed">) => void;
   onRuntimeChanged: (slot: string) => void;
   checkUpdate: () => Promise<DesktopUpdateSnapshot>;
   getUpdateSnapshot: () => DesktopUpdateSnapshot;
@@ -413,6 +415,11 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
 
   handle("badge:set", ({ count }) => {
     ctx.setBadgeCount(count);
+    return { ok: true };
+  });
+
+  handle("app:data-changed", (change) => {
+    ctx.publishAppDataChange(change);
     return { ok: true };
   });
 

@@ -13,6 +13,7 @@ import { LOCAL_CHAT_IMPORT_INVOKE, LOCAL_CHAT_IMPORT_EVENTS } from "./local-chat
 import { CHAT_ELECTRON_PREVIEW_INVOKE } from "./chat-electron-preview-ipc";
 import { MAC_TERMINAL_PROBE_INVOKE } from "./mac-terminal-probe-ipc";
 import { NativeAppOpenEventSchema } from "./native-app-open";
+import { AppDataChangeSchema } from "@matrix-os/contracts/app-data";
 import { SHARED_APP_DEEP_LINK_EVENTS, SHARED_APP_DEEP_LINK_INVOKE } from "./shared-app-deep-link-ipc";
 import { NativeAppChatCancellationSchema, NativeAppChatCompletionSchema, NativeAppOpenChatEventSchema } from "./native-app-chat";
 import {
@@ -502,6 +503,11 @@ export const INVOKE_CHANNELS = {
         kind: z.enum(["done", "failed", "attention", "connection"]),
       })
       .strict(),
+    response: Ok,
+  },
+  // A gateway `data:change` from the kernel socket, for open app views of that app.
+  "app:data-changed": {
+    request: AppDataChangeSchema,
     response: Ok,
   },
   "badge:set": {

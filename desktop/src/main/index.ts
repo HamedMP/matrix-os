@@ -848,6 +848,7 @@ if (!gotLock) {
         setBadgeCount: (count) => {
           app.setBadgeCount(count);
         },
+        publishAppDataChange: (change) => nativeAppBridge.publishDataChange(change),
         notify: ({ threadId, title, body }) => {
           showDesktopNotification(Notification, { title, body }, {
             onClick: () => {

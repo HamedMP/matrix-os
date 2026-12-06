@@ -2,6 +2,8 @@ import { APP_GENERATE_CHANNEL, AppGenerateContextSchema, APP_AI_CHANNEL, Collabo
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import { registerNativeAppCapabilityIpc } from "./native-app-capabilities";
 import { registerNativeAppFilesIpc, type NativeAppFilesRequester } from "./native-app-files";
+import { registerNativeAppDataIpc, type NativeAppDataRequester } from "./native-app-data";
+import { APP_DATA_CHANGE_CHANNEL, AppDataChangeSchema, isAppDataChangeForIdentity } from "@matrix-os/contracts/app-data";
 export { createNativeAppAiRequester } from "./native-app-ai";
 import { z } from "zod/v4";
 import { nativeBrowserProduct } from "../../shared/browser-products";
@@ -77,6 +79,7 @@ interface NativeAppBridgeOptions {
   capabilityRequest?: (app: string, input: AppCapabilityInput, signal?: AbortSignal) => Promise<unknown>;
   aiRoutesRequest?: (app: string, signal?: AbortSignal) => Promise<unknown>;
   filesRequest?: NativeAppFilesRequester;
+  dataRequest?: NativeAppDataRequester;
   request: (slug: string, query: NativeAppQuery) => Promise<unknown>;
   collaborationRequest?: (slug: string, request: NativeAppCollaborationRequest) => Promise<unknown>;
   gatewayRequest: (slug: string, request: NativeAppGatewayRequest, routeSlug?: string) => Promise<unknown>;
@@ -90,6 +93,7 @@ interface NativeAppBridgeOptions {
 
 interface NativeAppDocumentLifecycle {
   isDestroyed(): boolean;
+  send?(channel: string, payload: unknown): void;
   on(event: "did-start-navigation", listener: (details: { isMainFrame: boolean; isSameDocument: boolean }) => void): unknown;
   on(event: "destroyed", listener: () => void): unknown;
   removeListener(event: "did-start-navigation", listener: (details: { isMainFrame: boolean; isSameDocument: boolean }) => void): unknown;
@@ -368,6 +372,28 @@ export class NativeAppBridge {
     for (const senderId of this.senders.keys()) this.unregister(senderId);
   }
 
+  /**
+   * Sends a gateway `data:change` to every current view of the changed app,
+   * named by its own identity as the web shell does. One failed view does not
+   * stop delivery to the rest.
+   */
+  publishDataChange(rawChange: unknown): void {
+    const change = AppDataChangeSchema.safeParse(rawChange);
+    if (!change.success) return;
+    const generation = this.options.authGeneration();
+    const origin = new URL(this.options.gatewayOrigin()).origin;
+    for (const [senderId, identity] of this.senders) {
+      if (identity.authGeneration !== generation || identity.gatewayOrigin !== origin) continue;
+      if (!isAppDataChangeForIdentity(identity.appIdentity, change.data.app)) continue;
+      const view = this.options.getSenderLifecycle?.(senderId);
+      if (!view?.send || view.isDestroyed()) continue;
+      try { view.send(APP_DATA_CHANGE_CHANNEL, { app: identity.appIdentity, key: change.data.key }); }
+      catch (error: unknown) {
+        console.warn("[native-app-bridge] data change delivery failed", error instanceof Error ? error.name : "UnknownError");
+      }
+    }
+  }
+
   async query(sender: NativeAppSender, rawQuery: unknown): Promise<unknown> {
     const identity = this.senders.get(sender.id);
     if (!identity || identity.authGeneration !== this.options.authGeneration() || !isSenderAtApp(sender, this.options.gatewayOrigin(), identity.routeSlug)) {
@@ -532,6 +558,7 @@ export class NativeAppBridge {
       });
     }
     if (this.options.filesRequest) registerNativeAppFilesIpc(ipcMain, this.options.filesRequest, (sender) => this.authorizeCapability(sender));
+    if (this.options.dataRequest) registerNativeAppDataIpc(ipcMain, this.options.dataRequest, (sender) => this.authorizeCapability(sender));
     if (this.options.resolveApp || this.options.openApp) {
       if (!this.options.resolveApp || !this.options.openApp) throw new Error("App launch dependencies are required");
       ipcMain.handle(NATIVE_APP_OPEN_CHANNEL, async (event: IpcMainInvokeEvent, rawRequest: unknown) => {
