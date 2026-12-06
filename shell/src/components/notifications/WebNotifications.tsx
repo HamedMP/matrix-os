@@ -69,7 +69,8 @@ function useNotificationClient(gatewayUrl: string, authority: string, isMobile: 
   return { cards, connection, clearPermissionPrompt };
 }
 
-function useOpenedNotificationEntry(gatewayUrl: string, isMobile: boolean) {
+function useOpenedNotificationEntry(gatewayUrl: string, authority: string, isMobile: boolean) {
+  const presence = use(NotificationChatPresenceContext);
   const onOpenThread = useEffectEvent(async (threadId: string, signal: AbortSignal) => {
     if (isMobile) return false;
     const terminal = await notificationThreadTerminal(gatewayUrl, threadId, signal);
@@ -83,23 +84,44 @@ function useOpenedNotificationEntry(gatewayUrl: string, isMobile: boolean) {
     const handoff = readBrowserNotificationHandoff(url.searchParams);
     if (!handoff) return;
     const scope = new AbortController();
-    const open = async () => {
-      // The ShellHome Chat entry already selects the validated ?chat= target.
-      if (handoff.target.type === "thread" && !(await onOpenThread(handoff.target.threadId, scope.signal))) return;
+    const isCurrent = () => !scope.signal.aborted && location.href === url.href;
+    const confirmOpen = async () => {
+      if (!isCurrent()) return;
       const confirmed = await acknowledgeOpenedNotification(gatewayUrl, handoff.id, scope.signal);
-      if (!confirmed || scope.signal.aborted || location.href !== url.href) return;
+      if (!confirmed || !isCurrent()) return;
       url.searchParams.delete("notification");
       url.searchParams.delete("thread");
       window.history.replaceState(window.history.state, "", url);
     };
-    void open();
-    return () => scope.abort();
-  }, [gatewayUrl]);
+
+    const { target } = handoff;
+    if (target.type === "thread") {
+      void onOpenThread(target.threadId, scope.signal).then(opened => { if (opened) void confirmOpen(); });
+      return () => scope.abort();
+    }
+
+    let visibleChatId: string | undefined;
+    let submitted = false;
+    const unsubscribe = presence?.subscribe(view => {
+      visibleChatId = view?.chatId;
+      if (visibleChatId !== target.chatId || submitted) return;
+      // Let the committed view and owner cleanup settle before ending a reminder.
+      queueMicrotask(() => {
+        if (submitted || visibleChatId !== target.chatId || !isCurrent()) return;
+        submitted = true;
+        void confirmOpen();
+      });
+    }, "handoff");
+    return () => {
+      scope.abort();
+      unsubscribe?.();
+    };
+  }, [gatewayUrl, authority, presence]);
 }
 
 function WebNotifications({ gatewayUrl, authority, isMobile }: { gatewayUrl: string; authority: string; isMobile: boolean }) {
   const { cards, connection, clearPermissionPrompt } = useNotificationClient(gatewayUrl, authority, isMobile);
-  useOpenedNotificationEntry(gatewayUrl, isMobile);
+  useOpenedNotificationEntry(gatewayUrl, authority, isMobile);
   if (!cards.length) return null;
 
   return (

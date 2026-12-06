@@ -7,24 +7,29 @@ import type { NotificationChatView } from "@/lib/web-notification-client";
 export function createNotificationChatPresence() {
   let view: NotificationChatView = null;
   let current: symbol | null = null;
-  let listener: ((view: NotificationChatView) => void) | null = null;
+  type Listener = (view: NotificationChatView) => void;
+  const listeners: Record<"socket" | "handoff", Listener | null> = { socket: null, handoff: null };
+  function emit() {
+    listeners.socket?.(view);
+    listeners.handoff?.(view);
+  }
   return {
     select(next: NonNullable<NotificationChatView>) {
       const selection = Symbol("visible Chat");
       current = selection;
       view = next;
-      listener?.(view);
+      emit();
       return () => {
         if (current !== selection) return;
         current = null;
         view = null;
-        listener?.(view);
+        emit();
       };
     },
-    subscribe(next: (view: NotificationChatView) => void) {
-      listener = next;
+    subscribe(next: Listener, channel: keyof typeof listeners = "socket") {
+      listeners[channel] = next;
       next(view);
-      return () => { if (listener === next) listener = null; };
+      return () => { if (listeners[channel] === next) listeners[channel] = null; };
     },
   };
 }
