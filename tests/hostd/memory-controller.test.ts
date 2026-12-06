@@ -189,6 +189,28 @@ function harness(fixtures: VmFixture[], overrides: Partial<MemoryControllerDeps>
   return { deps, resizes, closes, logs, inFlight };
 }
 
+describe("memory controller metrics samples (spec 2731)", () => {
+  it("drops a guest reading outside the metrics contract and keeps the host's other samples", async () => {
+    const { createVmSampleCache } = await import("../../packages/hostd/src/metrics.js");
+    const samples = createVmSampleCache();
+    // A tampered guest agent reports pressure above 100%.
+    const tampered: GuestStats = { psiSome10: 101, availableMiB: 100, anonMiB: 100 };
+    const fixtures: VmFixture[] = [
+      { record: record("vm_bad"), actualMiB: 2048, stats: IDLE },
+      { record: record("vm_good"), actualMiB: 2048, stats: IDLE },
+    ];
+    const h = harness(fixtures, { samples });
+    await createMemoryController(h.deps).tick();
+    expect(samples.get("vm_bad")?.psiSome10).toBe(0);
+    fixtures[0]!.stats = tampered;
+    await createMemoryController(h.deps).tick();
+    // The bad reading is not cached, and the older good one is not reported as current either.
+    expect(samples.get("vm_bad")).toBeNull();
+    expect(samples.get("vm_good")?.psiSome10).toBe(0);
+    expect(h.logs.some((l) => l.event === "memory.sample_invalid" && l.fields.id === "vm_bad")).toBe(true);
+  });
+});
+
 describe("memory controller loop", () => {
   it("resizes a pressured running VM by one step and skips VMs that are not running", async () => {
     const h = harness([
