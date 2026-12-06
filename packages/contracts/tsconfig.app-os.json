@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": true, "declaration": false, "lib": ["ES2022", "DOM", "DOM.Iterable"], "types": [] },
+  "include": ["src/app-os/**/*.ts"]
+}
