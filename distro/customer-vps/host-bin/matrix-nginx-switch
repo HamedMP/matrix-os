@@ -219,15 +219,15 @@ def install_recovery(host):
     return changed
 
 
-def use_bundled(host, binary, recovering=False):
-    """`recovering`: an unfinished return to apt, which apt cannot complete, left nginx down."""
+def use_bundled(host, binary, recovering=lambda: False):
+    """`recovering`: nginx is down through a failed switch, so HTTPS has nothing to lose."""
     if binary == read_file(host.path(BUNDLED), MAX_BYTES, host.production) and host.running(BUNDLED) \
             and read_file(host.path(DROP_IN), 64 * 1024, host.production) == DROP_IN_TEXT.encode():
         if install_recovery(host):
             host.systemctl("daemon-reload")
         remove(host.path(PENDING))
         return
-    if not recovering and not host.serves_https():
+    if not host.serves_https() and not recovering():
         # Nothing to compare the new binary with, and possibly an operator's choice.
         log("switch skipped: nginx does not serve HTTPS")
         return
@@ -261,23 +261,26 @@ def main(action, host):
     held = lock(host, 200 if action == "fallback" else 0)
     try:
         selected = os.path.lexists(host.path(DROP_IN))
-        if os.path.lexists(host.path(PENDING)):
+        binary = read_file(host.path(SOURCE), MAX_BYTES, host.production) if action == "update" else None
+        pending = os.path.lexists(host.path(PENDING))
+
+        def recovering():
+            # Down through a failure of ours, not an operator's stop or mask (those leave it inactive).
+            return pending or (selected and host.systemctl("is-active", "nginx", accepted=None) == "failed")
+
+        if pending:
             # An earlier return to apt did not finish.
-            binary = read_file(host.path(SOURCE), MAX_BYTES, host.production) if action == "update" else None
             try:
                 host.test(APT)
+                use_apt(host)
+                selected = pending = False
             except (SwitchError, OSError, subprocess.SubprocessError):
                 if binary is None:
                     raise
-                # apt's nginx cannot serve this configuration; the installed bundle's may.
-                use_bundled(host, binary, recovering=True)
-                return
-            use_apt(host)
-            selected = False
+                log("apt nginx did not take over; trying the installed bundle's nginx")
         if action == "update":
-            binary = read_file(host.path(SOURCE), MAX_BYTES, host.production)
             if binary is not None:
-                use_bundled(host, binary)
+                use_bundled(host, binary, recovering)
             elif selected:
                 # A rollback to a bundle without nginx keeps the binary that serves
                 # HTTPS until apt's nginx accepts the configuration.

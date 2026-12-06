@@ -170,6 +170,39 @@ describe('matrix-nginx-switch', () => {
     expect([pending, dropIn, fallbackUnit].filter((file) => existsSync(join(host.root, file)))).toEqual([dropIn, fallbackUnit]);
   });
 
+  it('restores the bundled binary a rollback brings back when apt accepts the configuration but does not start', async () => {
+    const host = await managedHost();
+    await act(host);
+    await script(join(host.root, source), '# candidate\nexit 0');
+    host.nginx.cannotStart = [bundled, 'usr/sbin/nginx'];
+    expect((await act(host)).status).toBe(1);
+    expect(existsSync(join(host.root, pending))).toBe(true);
+
+    await script(join(host.root, source), '# restored\nexit 0');
+    host.nginx.cannotStart = 'usr/sbin/nginx';
+    expect((await act(host)).status).toBe(0);
+    await runs(host, bundled);
+    expect(await readFile(join(host.root, bundled), 'utf8')).toContain('restored');
+    expect(existsSync(join(host.root, pending))).toBe(false);
+  });
+
+  it('replaces a bundled binary that crashed later with the one a rollback brings back', async () => {
+    const host = await managedHost();
+    await script(join(host.root, source), '# candidate\nexit 0');
+    await act(host);
+    host.nginx.cannotStart = bundled;
+    host.nginx.configurationInvalid = true;
+    await host.restart();
+    expect((await act(host, 'fallback')).status).toBe(1);
+    expect(existsSync(join(host.root, pending))).toBe(false);
+
+    await script(join(host.root, source), '# restored\nexit 0');
+    host.nginx.cannotStart = '';
+    expect((await act(host)).status).toBe(0);
+    await runs(host, bundled);
+    expect(await readFile(join(host.root, bundled), 'utf8')).toContain('restored');
+  });
+
   it('waits for a running switch, and systemd retries a fallback that fails', async () => {
     const host = await managedHost();
     await act(host);

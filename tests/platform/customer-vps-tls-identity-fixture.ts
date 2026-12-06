@@ -109,8 +109,8 @@ export async function createTlsHost(options: {
   }
 
   const pair = async () => ({ key: await readFile(join(tls, 'key.pem')), cert: await readFile(join(tls, 'cert.pem')) });
-  // `cannotStart` names a binary that passes its configuration test and then fails.
-  const nginx = { state: 'inactive', enablement: 'enabled', configurationInvalid: false, cannotStart: '', commands: [] as string[] };
+  // `cannotStart` names the binaries that pass their configuration test and then fail.
+  const nginx = { state: 'inactive', enablement: 'enabled', configurationInvalid: false, cannotStart: '' as string | string[], commands: [] as string[] };
   const selected = () => (existsSync(join(root, 'etc/systemd/system/nginx.service.d/matrix-nginx.conf'))
     ? 'usr/local/libexec/matrix-nginx/nginx' : 'usr/sbin/nginx');
   let front: ReturnType<typeof createHttpsServer> | undefined;
@@ -121,7 +121,7 @@ export async function createTlsHost(options: {
     if (front) await closeServer(front);
     front = undefined;
     try {
-      if (selected() === nginx.cannotStart) throw new Error('crashed');
+      if ([nginx.cannotStart].flat().includes(selected())) throw new Error('crashed');
       // Only apt's nginx is checked against `configurationInvalid`, as `nginx -t` below.
       if (nginx.configurationInvalid && selected() === 'usr/sbin/nginx') throw new Error('invalid configuration');
       await mkdir(join(root, 'proc/42'), { recursive: true });
