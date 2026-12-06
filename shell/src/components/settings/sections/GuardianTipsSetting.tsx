@@ -1,8 +1,7 @@
 "use client";
 import { useId, useMemo } from "react";
-import { GUARDIAN_TIPS_COPY, useGuardianTipsSetting } from "@matrix-os/ui/guardian-tips";
+import { GUARDIAN_TIPS_COPY, SetupTipsSwitch, useGuardianTipsSetting } from "@matrix-os/ui/guardian-tips";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Switch } from "@/components/ui/switch";
 import { getGatewayUrl } from "@/lib/gateway";
 import { createShellGuardianTipsClient } from "@/lib/guardian-tips-client";
 import { Bell } from "@/lib/hugeicons";
@@ -28,7 +27,11 @@ export function GuardianTipsSetting() {
             <p className="text-sm font-medium">{GUARDIAN_TIPS_COPY.label}</p>
             <p id={descriptionId} className="text-xs text-muted-foreground">{GUARDIAN_TIPS_COPY.description}</p>
           </div>
-          <Switch
+          <SetupTipsSwitch
+            className="shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            checkedColor="var(--primary)"
+            uncheckedColor="var(--input)"
+            thumbColor="var(--background)"
             aria-label={GUARDIAN_TIPS_COPY.label}
             aria-describedby={descriptionId}
             checked={model.enabled}

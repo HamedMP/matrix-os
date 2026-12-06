@@ -34,6 +34,10 @@ describe("Electron Desktop Guardian setup tips setting", () => {
     expect(forRuntime).toHaveBeenCalledWith("primary");
     expect(runtime.get).toHaveBeenCalledWith("/api/guardian/state", { signal: expect.any(AbortSignal), cache: "no-store" });
     expect(toggle().getAttribute("aria-checked")).toBe("true");
+    // The shared @matrix-os/ui switch, not a desktop-only copy: a focusable button that the web setting renders too.
+    expect(toggle().getAttribute("data-slot")).toBe("setup-tips-switch");
+    expect(toggle().tagName).toBe("BUTTON");
+    expect(toggle().className).toContain("no-drag");
     fireEvent.click(toggle());
     expect(toggle().getAttribute("aria-checked")).toBe("false");
     await act(async () => {});
