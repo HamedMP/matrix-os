@@ -188,6 +188,19 @@ change signals. Clients refetch what changed.
 > model is selected); `kind: "terminal"` attaches a terminal as below. Attach
 > and detach accept terminal tabs only. The rest of this section describes the
 > terminal path.
+>
+> Amended 2026-12-03: in a git project, a task created on the board, by an agent
+> or by the CLI gets its worktree and branch just before its chat's first
+> message runs, unless a start already chose where the chat runs. Chats started
+> directly in Chat keep running in the project folder. If the worktree cannot be
+> made, the message is refused with a retryable error and sending it again retries.
+>
+> Amended 2026-12-04: when such a task's first message is typed in its chat
+> rather than sent by Start work, the gateway stores the task key, title and
+> description as a separate text part ahead of it, so the agent knows the task.
+> This also applies to Providers without worktrees. The brief is at most
+> 16,000 characters and is shortened further, with a note, to fit the message's
+> 24,000-character text limit beside what the person typed.
 
 **Start work** (`POST …/start` with `{kind: "chat" | "terminal", harness?,
 template?, worktree: "new" | "existing" | "none", message?}`):

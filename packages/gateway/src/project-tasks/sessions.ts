@@ -4,6 +4,7 @@
  * the change and its activity row, and bumps the revision in one transaction.
  * A session belongs to one task: `UNIQUE (owner_id, session_ref)`.
  */
+import { createHash } from "node:crypto";
 import { sql, type Selectable } from "kysely";
 import {
   TASK_LIMITS,
@@ -33,6 +34,10 @@ export interface SessionLinkInput {
 /** Statuses a PR transition may move a task out of; automation only moves forward. */
 const OPENED_FROM: readonly TaskStatus[] = ["in_progress"];
 const MERGED_FROM: readonly TaskStatus[] = ["backlog", "todo", "in_progress", "in_review"];
+
+function rootKey(scope: TaskScope, taskId: string): string {
+  return createHash("sha256").update(`${scope.ownerId}\u0000${taskId}`).digest("hex");
+}
 
 function clip(value: string, max: number): string {
   return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
@@ -82,41 +87,59 @@ export class ProjectTaskSessionRepository {
    * no-op; a session owned by another task, or a task at the session limit, is refused.
    */
   async link(scope: TaskScope, taskId: string, input: SessionLinkInput, actor: ActorRef, kind: TaskActivityKind): Promise<{ row: SessionRow; created: boolean }> {
-    return this.db.transaction().execute(async (trx) => {
-      await this.lockTask(trx, scope, taskId);
-      const existing = await trx.selectFrom("project_task_sessions").selectAll()
-        .where("owner_id", "=", scope.ownerId).where("session_ref", "=", input.ref).executeTakeFirst();
-      if (existing) {
-        if (existing.task_id !== taskId) throw new ProjectTaskError("task_session_taken");
-        return { row: existing, created: false };
-      }
-      const at = this.now();
-      const countLinks = async () => Number((await trx.selectFrom("project_task_sessions").select(sql<string>`count(*)`.as("count"))
-        .where("owner_id", "=", scope.ownerId).where("task_id", "=", taskId).executeTakeFirstOrThrow()).count);
-      let count = await countLinks();
-      const prune = (input.prune ?? []).filter((ref) => ref !== input.ref).slice(0, TASK_LIMITS.sessions);
-      if (count >= TASK_LIMITS.sessions && prune.length > 0) {
-        await this.pruneInside(trx, scope, taskId, prune, at);
-        count = await countLinks();
-      }
-      if (count >= TASK_LIMITS.sessions) throw new ProjectTaskError("task_limit_reached");
-      // Two tasks taking the same free session lock different task rows; the unique index decides the winner.
-      const row = await trx.insertInto("project_task_sessions").values({
-        owner_id: scope.ownerId, task_id: taskId, session_ref: input.ref, kind: input.kind, title: clip(input.title, 200),
-        role: count === 0 ? "main" : "extra", harness: input.harness ?? null,
-        start_request_id: input.startRequestId ?? null, created_by: actor, created_at: at,
-      }).onConflict((conflict) => conflict.columns(["owner_id", "session_ref"]).doNothing()).returningAll().executeTakeFirst();
-      if (!row) {
-        const winner = await trx.selectFrom("project_task_sessions").selectAll()
-          .where("owner_id", "=", scope.ownerId).where("session_ref", "=", input.ref).executeTakeFirst();
-        if (!winner || winner.task_id !== taskId) throw new ProjectTaskError("task_session_taken");
-        return { row: winner, created: false };
-      }
-      await this.touch(trx, scope, taskId, at);
-      await this.log(trx, scope, taskId, actor, kind,
-        `${kind === "session_started" ? "Started" : "Attached"} a terminal: ${clip(input.title, 200)}`, at);
-      return { row, created: true };
+    return this.db.transaction().execute((trx) => this.linkInside(trx, scope, taskId, input, actor, kind));
+  }
+
+  /** Link a session and move its task from `from` to `to`: both are saved, or neither. */
+  async linkAndAdvance(
+    scope: TaskScope, taskId: string, input: SessionLinkInput, actor: ActorRef, kind: TaskActivityKind,
+    from: readonly TaskStatus[], to: TaskStatus,
+  ): Promise<void> {
+    await this.db.transaction().execute(async (trx) => {
+      // Board before task, as in `advance`.
+      await this.lockBoardFor(trx, scope);
+      await this.linkInside(trx, scope, taskId, input, actor, kind);
+      const current = await this.lockTask(trx, scope, taskId);
+      if (from.includes(current.status as TaskStatus)) await this.moveInside(trx, scope, current, to);
     });
+  }
+
+  private async linkInside(
+    trx: ProjectTaskTrx, scope: TaskScope, taskId: string, input: SessionLinkInput, actor: ActorRef, kind: TaskActivityKind,
+  ): Promise<{ row: SessionRow; created: boolean }> {
+    await this.lockTask(trx, scope, taskId);
+    const existing = await trx.selectFrom("project_task_sessions").selectAll()
+      .where("owner_id", "=", scope.ownerId).where("session_ref", "=", input.ref).executeTakeFirst();
+    if (existing) {
+      if (existing.task_id !== taskId) throw new ProjectTaskError("task_session_taken");
+      return { row: existing, created: false };
+    }
+    const at = this.now();
+    const countLinks = async () => Number((await trx.selectFrom("project_task_sessions").select(sql<string>`count(*)`.as("count"))
+      .where("owner_id", "=", scope.ownerId).where("task_id", "=", taskId).executeTakeFirstOrThrow()).count);
+    let count = await countLinks();
+    const prune = (input.prune ?? []).filter((ref) => ref !== input.ref).slice(0, TASK_LIMITS.sessions);
+    if (count >= TASK_LIMITS.sessions && prune.length > 0) {
+      await this.pruneInside(trx, scope, taskId, prune, at);
+      count = await countLinks();
+    }
+    if (count >= TASK_LIMITS.sessions) throw new ProjectTaskError("task_limit_reached");
+    // Two tasks taking the same free session lock different task rows; the unique index decides the winner.
+    const row = await trx.insertInto("project_task_sessions").values({
+      owner_id: scope.ownerId, task_id: taskId, session_ref: input.ref, kind: input.kind, title: clip(input.title, 200),
+      role: count === 0 ? "main" : "extra", harness: input.harness ?? null,
+      start_request_id: input.startRequestId ?? null, created_by: actor, created_at: at,
+    }).onConflict((conflict) => conflict.columns(["owner_id", "session_ref"]).doNothing()).returningAll().executeTakeFirst();
+    if (!row) {
+      const winner = await trx.selectFrom("project_task_sessions").selectAll()
+        .where("owner_id", "=", scope.ownerId).where("session_ref", "=", input.ref).executeTakeFirst();
+      if (!winner || winner.task_id !== taskId) throw new ProjectTaskError("task_session_taken");
+      return { row: winner, created: false };
+    }
+    await this.touch(trx, scope, taskId, at);
+    await this.log(trx, scope, taskId, actor, kind,
+      `${kind === "session_started" ? "Started" : "Attached"} a terminal: ${clip(input.title, 200)}`, at);
+    return { row, created: true };
   }
 
   /** Remove a link; the session keeps running. The oldest extra session becomes main when main leaves. */
@@ -147,14 +170,31 @@ export class ProjectTaskSessionRepository {
     });
   }
 
+  /** Remember that a start chose where the task's chat runs (worktree or project folder). */
+  async decideRoot(scope: TaskScope, taskId: string): Promise<void> {
+    const key = rootKey(scope, taskId);
+    await this.db.insertInto("project_task_operations").values({
+      owner_id: scope.ownerId, client_request_id: `req_root_${key}`, project_id: scope.projectId,
+      payload_hash: key, task_id: taskId, created_at: this.now(),
+    }).onConflict((conflict) => conflict.columns(["owner_id", "client_request_id"]).doNothing()).execute();
+  }
+
+  async rootDecided(scope: TaskScope, taskId: string): Promise<boolean> {
+    const row = await this.db.selectFrom("project_task_operations").select("task_id")
+      .where("owner_id", "=", scope.ownerId).where("client_request_id", "=", `req_root_${rootKey(scope, taskId)}`).executeTakeFirst();
+    return row !== undefined;
+  }
+
   /**
    * Automation move: only from one of `from`, to the top of `to`. Returns null when the task was elsewhere.
    * With `options.onceKey` (a hex digest naming one start request) the move is decided at most once: the
    * marker commits with the move, so a retry of a finished start never overrules a later person
    * move, while a start that failed before this step still moves on its retry.
+   * With `options.once`, a task automation already moved is left where it is, so a person's later move wins.
    */
   async advance(
-    scope: TaskScope, taskId: string, from: readonly TaskStatus[], to: TaskStatus, options: { onceKey?: string } = {},
+    scope: TaskScope, taskId: string, from: readonly TaskStatus[], to: TaskStatus,
+    options: { onceKey?: string; once?: boolean } = {},
   ): Promise<TaskRow | null> {
     const { onceKey } = options;
     return this.db.transaction().execute(async (trx) => {
@@ -170,7 +210,14 @@ export class ProjectTaskSessionRepository {
           .returning("client_request_id").executeTakeFirst();
         if (!reserved) return null;
       }
-      return from.includes(current.status as TaskStatus) ? this.moveInside(trx, scope, current, to) : null;
+      if (!from.includes(current.status as TaskStatus)) return null;
+      if (options.once) {
+        const moved = await trx.selectFrom("project_task_activity").select("seq")
+          .where("owner_id", "=", scope.ownerId).where("task_id", "=", taskId)
+          .where("kind", "=", "moved").where("actor", "=", AUTOMATION_ACTOR).limit(1).executeTakeFirst();
+        if (moved) return null;
+      }
+      return this.moveInside(trx, scope, current, to);
     });
   }
 
