@@ -7,7 +7,7 @@ scopes, eligibility and error codes. Where this spec is silent, spec 2732's
 shared rules apply.
 
 Status: draft for review. Implementation starts after the App OS foundation
-merges. Items marked **(call)** need a decision in review.
+merges.
 
 ## Goal
 
@@ -32,7 +32,9 @@ An owner-built Matrix app can:
   `ai.*` bridge alone.
 - The list apps see is the Chat picker's list. Routes that cannot give a
   one-shot reply are listed as unavailable with a reason. Add one-shot
-  support for Bedrock (Matrix AI) and OpenCode.
+  support for Bedrock (Matrix AI). OpenCode is skipped and stays unavailable.
+- Native Mobile ships with the rest, including app-recorded audio. Amin
+  reviews the Native Mobile PR ([ENG-730](https://linear.app/matrix-os/issue/ENG-730/review-the-native-mobile-pr-for-app-ai-models-and-speech-to-text)).
 - Speech: both a Matrix-owned recorder and audio the app records.
 - Access: every eligible (owner-built) app may use these without a prompt,
   including the microphone. Imported and Gallery apps are refused until App OS
@@ -104,8 +106,7 @@ is out of scope.
 | Own Anthropic key, Claude profile, ChatGPT plan | Yes | Unchanged |
 | Hermes (anthropic, openai-api, openai-codex, openrouter) | Yes | Unchanged |
 | Pi (SDK) | Yes | Unchanged |
-| OpenCode | Refused | **Add**: a single model call through the route's provider credentials, with no tools **(call: OpenCode's own headless mode, or the credentials directly, whichever the builder can verify without tools)** |
-| Codex, OpenClaw | Refused | Unchanged: `one_shot_unsupported` |
+| OpenCode, Codex, OpenClaw | Refused | Unchanged: `one_shot_unsupported` |
 
 - A reply never runs tools, reads files or starts an agent session. Routes
   that can only answer through an agent stay unavailable.
@@ -225,7 +226,7 @@ not a spending control, so it does not fall under "never available to apps".
 | Web Desktop | Yes | Yes | Yes |
 | Electron Desktop | Yes | Yes | Yes |
 | Web Mobile | Yes | Yes | Yes |
-| Native Mobile | Yes | Yes | **(call)** later: WebView microphone permission needs native work; listed as unavailable until then |
+| Native Mobile | Yes | Yes | Yes: the app WebView grants the microphone only to apps that declare `speech.microphone` |
 
 Each surface needs live evidence (screenshots and a recording) in the
 implementing PRs.
@@ -235,18 +236,19 @@ implementing PRs.
 | Layer | Scope |
 | --- | --- |
 | 1 | Contracts: operations, scopes, `AppModel`, speech schemas |
-| 2 | Gateway: catalog projection, `ai.models.list` and `ai.generate` on the registry, existing `ai.*` moved onto the projection |
-| 3 | Gateway: Bedrock and OpenCode one-shot adapters |
-| 4 | Gateway: speech operations and the upload route |
-| 5 | Hosts: shared recorder, web host (including the microphone allow), Electron and Native Mobile |
+| 2 | Gateway: catalog projection, `ai.models.list` and `ai.generate` on the registry, existing `ai.*` moved onto the projection, Bedrock one-shot adapter |
+| 3 | Gateway: speech operations and the upload route |
+| 4 | Hosts: shared recorder, web host (including the microphone allow) and Electron |
+| 5 | Native Mobile host: recorder and app microphone in the app WebView; reviewed by Amin (ENG-730) |
 | 6 | Example app, `matrix-os.d.ts`, builder skill and docs |
 
 ## Acceptance checks
 
 - An owner-built app lists the same models, in the same groups, as the Chat
-  picker. Codex and OpenClaw show as unavailable with `one_shot_unsupported`.
-- The app gets a reply from a Matrix AI model, a Bedrock model, an OpenCode
-  route and an own-account model.
+  picker. OpenCode, Codex and OpenClaw show as unavailable with
+  `one_shot_unsupported`.
+- The app gets a reply from a Matrix AI model, a Bedrock model and an
+  own-account model.
 - `speech.record` returns the spoken text, and cancel returns `cancelled`.
 - An app that declares `speech.microphone` records and transcribes its own
   audio. An app that does not declare it cannot open the microphone on any host.
@@ -260,12 +262,12 @@ implementing PRs.
 - Text-to-speech and live voice (`/ws/vocal`).
 - Sharing to imported and Gallery apps (App OS project 6).
 - Retiring `system/app-ai.json`.
+- One-shot replies for OpenCode.
 
 ## Risks
 
-- Bedrock and OpenCode one-shot paths may not be possible without new
-  credentials handling. If either is not verified, it ships as unavailable
-  with a reason instead of blocking the rest.
+- The Bedrock one-shot path may need new credentials handling. If it is not
+  verified, it ships as unavailable with a reason instead of blocking the rest.
 - App-recorded audio adds a privacy surface, and it needs no prompt. The
   recording indicator, the declaration in `matrix.json`, eligibility and
   revocation are the controls.
