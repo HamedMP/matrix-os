@@ -439,25 +439,6 @@ describe("kernel wiring", () => {
     cleanup();
   });
 
-  it("forwards gateway app data changes to the trusted core for open app views", async () => {
-    const cleanup = wireKernel();
-    const invoke = window.operator.invoke as ReturnType<typeof vi.fn>;
-    invoke.mockClear();
-    const handleMessage = kernelSocketMocks.instances[0]?.subscribe.mock.calls[0]?.[0] as (msg: unknown) => void;
-
-    handleMessage({ type: "data:change", app: "win-sticky-notes", key: "notes" });
-    handleMessage({ type: "data:change", app: 7, key: "notes" });
-
-    expect(invoke.mock.calls.filter(([channel]) => channel === "app:data-changed")).toEqual([
-      ["app:data-changed", { app: "win-sticky-notes", key: "notes" }],
-    ]);
-    invoke.mockRejectedValueOnce(new Error("main gone"));
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    handleMessage({ type: "data:change", app: "win-sticky-notes", key: "notes" });
-    await vi.waitFor(() => expect(console.warn).toHaveBeenCalled());
-    cleanup();
-  });
-
   it("does not let legacy task attention overwrite the Chat Dock badge", () => {
     const cleanup = wireKernel();
     const invoke = window.operator.invoke as ReturnType<typeof vi.fn>;

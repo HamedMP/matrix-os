@@ -138,16 +138,6 @@ describe("registerIpcHandlers", () => {
     );
   });
 
-  it("hands a gateway data change to the app bridge and refuses malformed ones", async () => {
-    const publishAppDataChange = vi.fn();
-    const harness = makeHarness({ publishAppDataChange });
-    await expect(harness.invoke("app:data-changed", { app: "win-sticky-notes", key: "notes" })).resolves.toEqual({ ok: true });
-    expect(publishAppDataChange).toHaveBeenCalledWith({ app: "win-sticky-notes", key: "notes" });
-    await expect(harness.invoke("app:data-changed", { app: "win-sticky-notes", key: "" })).rejects.toBeTruthy();
-    await expect(harness.invoke("app:data-changed", { app: "x".repeat(257), key: "notes" })).rejects.toBeTruthy();
-    expect(publishAppDataChange).toHaveBeenCalledTimes(1);
-  });
-
   it("returns the trusted native app version", async () => {
     const getAppVersion = vi.fn(() => "1.4.0-canary.2");
     const harness = makeHarness({ getAppVersion });

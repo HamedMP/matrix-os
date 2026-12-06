@@ -4,7 +4,6 @@ import { RUNTIME_RECONNECTED_EVENT } from "./runtime-compatibility";
 import { invoke, onEvent } from "./operator";
 import { KernelSocket, type KernelServerMessage } from "./kernel-socket";
 import { createDefaultOsViewDesktopIcons } from "@matrix-os/contracts";
-import { AppDataChangeSchema } from "@matrix-os/contracts/app-data";
 import { useDesktopIcons } from "../stores/desktop-icons";
 import type { ChatEvent } from "./chat";
 import {
@@ -97,15 +96,6 @@ export function switchKernelSession(
   return true;
 }
 
-/** App views get `onDataChange` events through the trusted core, which knows which views show the app. */
-function forwardAppDataChange(msg: KernelServerMessage): void {
-  const change = AppDataChangeSchema.safeParse({ app: msg.app, key: msg.key });
-  if (!change.success) return;
-  void invoke("app:data-changed", change.data).catch((err: unknown) => {
-    console.warn("[kernel-wiring] app data change forward failed:", err instanceof Error ? err.message : String(err));
-  });
-}
-
 export function wireKernel(): () => void {
   const { platformHost, runtimeSlot, authGeneration } = useConnection.getState();
   if (cleanupKernel) {
@@ -123,7 +113,6 @@ export function wireKernel(): () => void {
       const api = useConnection.getState().api;
       if (api) void useDesktopIcons.getState().load(api, createDefaultOsViewDesktopIcons());
     }
-    if (msg.type === "data:change") forwardAppDataChange(msg);
     // A kernel thread is "focused" only when the Work Chat route (where ThreadView
     // renders) is active and it's the selected thread; otherwise completions
     // raise a notification.

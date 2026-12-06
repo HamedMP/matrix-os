@@ -3,6 +3,7 @@ import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import { registerNativeAppCapabilityIpc } from "./native-app-capabilities";
 import { registerNativeAppFilesIpc, type NativeAppFilesRequester } from "./native-app-files";
 import { registerNativeAppDataIpc, type NativeAppDataRequester } from "./native-app-data";
+import type { NativeAppDataChangeStream } from "./native-app-data-changes";
 import { APP_DATA_CHANGE_CHANNEL, AppDataChangeSchema, isAppDataChangeForIdentity } from "@matrix-os/contracts/app-data";
 export { createNativeAppAiRequester } from "./native-app-ai";
 import { z } from "zod/v4";
@@ -80,6 +81,8 @@ interface NativeAppBridgeOptions {
   aiRoutesRequest?: (app: string, signal?: AbortSignal) => Promise<unknown>;
   filesRequest?: NativeAppFilesRequester;
   dataRequest?: NativeAppDataRequester;
+  /** The gateway `data:change` subscription, held open while any app view is registered. */
+  dataChanges?: NativeAppDataChangeStream;
   request: (slug: string, query: NativeAppQuery) => Promise<unknown>;
   collaborationRequest?: (slug: string, request: NativeAppCollaborationRequest) => Promise<unknown>;
   gatewayRequest: (slug: string, request: NativeAppGatewayRequest, routeSlug?: string) => Promise<unknown>;
@@ -330,7 +333,7 @@ export class NativeAppBridge {
     ) {
       throw new Error("invalid app bridge identity");
     }
-    this.unregister(senderId);
+    this.removeSender(senderId);
     const lifetime = this.options.getSenderLifecycle?.(senderId);
     if (this.options.getSenderLifecycle && (!lifetime || lifetime.isDestroyed())) throw new Error("App document is unavailable");
     const identity: NativeAppRegistration = { appIdentity, routeSlug, gatewayOrigin: new URL(this.options.gatewayOrigin()).origin, authGeneration: this.options.authGeneration(), controller: new AbortController(), openWindow: 0, openCount: 0 };
@@ -357,19 +360,32 @@ export class NativeAppBridge {
     while (this.senders.size > this.maxSenders) {
       const oldest = this.senders.keys().next().value as number | undefined;
       if (oldest === undefined) break;
-      this.unregister(oldest);
+      this.removeSender(oldest);
     }
+    this.syncDataChanges();
   }
 
   unregister(senderId: number): void {
+    this.removeSender(senderId);
+    this.syncDataChanges();
+  }
+
+  clear(): void {
+    for (const senderId of this.senders.keys()) this.removeSender(senderId);
+    this.syncDataChanges();
+  }
+
+  private removeSender(senderId: number): void {
     const identity = this.senders.get(senderId);
     identity?.controller.abort();
     identity?.dispose?.();
     this.senders.delete(senderId);
   }
 
-  clear(): void {
-    for (const senderId of this.senders.keys()) this.unregister(senderId);
+  /** Keeps the change subscription open, for the current sign-in, exactly while app views exist. */
+  private syncDataChanges(): void {
+    const session = this.senders.size > 0 ? `${this.options.authGeneration()}|${this.options.gatewayOrigin()}` : null;
+    this.options.dataChanges?.update(session, (change) => this.publishDataChange(change));
   }
 
   /**
