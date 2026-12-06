@@ -750,9 +750,6 @@ describe("ProjectChatsView", () => {
       summary: null,
       error: null,
       runtimeScope: null,
-      notificationPreferencesStatus: "idle",
-      notificationPreferences: null,
-      notificationPreferencesError: null,
       reviewsStatus: "idle",
       reviews: null,
       reviewsError: null,
@@ -1644,30 +1641,18 @@ describe("ProjectChatsView", () => {
   });
 
   it("keeps runtime-wide notification preferences out of project activity", async () => {
-    let preferenceReads = 0;
-    window.operator.invoke = vi.fn((channel: string, payload?: unknown) => {
+    window.operator.invoke = vi.fn((channel: string) => {
       if (channel === "runtime:get-summary") return Promise.resolve(summaryFixture());
       if (channel === "runtime:get-reviews") return Promise.resolve(reviewsFixture());
-      if (channel === "runtime:get-notification-preferences") {
-        preferenceReads += 1;
-        return Promise.resolve(preferenceReads === 1
-          ? { attentionPush: { approval: true, input: true, failed: false, completed: true } }
-          : { attentionPush: { approval: false, input: true, failed: false, completed: true } });
-      }
-      if (channel === "runtime:update-notification-preferences") {
-        return Promise.resolve({ attentionPush: { approval: false, input: true, failed: true, completed: true } });
-      }
       return Promise.reject(new Error(`unexpected channel ${channel}`));
     });
 
     render(<ProjectChatsView projectId="matrix-os" active />);
-
     await selectInspectorTab("Activity");
 
     expect(screen.queryByRole("checkbox", { name: "Failed run alerts" })).toBeNull();
     expect(window.operator.invoke).not.toHaveBeenCalledWith(
-      "runtime:update-notification-preferences",
-      expect.anything(),
+      "runtime:get-notification-preferences", expect.anything(),
     );
     expect(screen.queryByText(/token|bearer|secret|\/home\/matrix/i)).toBeNull();
   });

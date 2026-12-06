@@ -439,3 +439,5 @@ export { useProjectSetupMarkdownEdits, type ProjectSetupMarkdownState } from "./
 
 export { GmailConnectionChoice } from "./integrations/GmailConnectionChoice.js";
 export { useGmailConnectionChoice } from "./integrations/use-gmail-connection-choice.js";
+
+export { NotificationSettingsPanel } from "./notifications/NotificationSettingsPanel.js";

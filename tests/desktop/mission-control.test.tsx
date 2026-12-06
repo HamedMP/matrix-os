@@ -242,7 +242,6 @@ describe("MissionControl", () => {
     useCodingAgentWorkspace.setState({
       ensureRuntimeScope,
       refresh,
-      notificationPreferencesStatus: "ready",
     });
     useBoard.setState({ loadProjects: vi.fn(async () => undefined) });
     useConnection.setState({
