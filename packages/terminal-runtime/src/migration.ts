@@ -51,7 +51,7 @@ const LegacySessionSchema = z.object({
   }).passthrough()).max(1_000).optional(),
   placement: z.enum(["active", "background"]).optional(),
   lastSeenSeq: z.number().int().min(0).nullable().optional(),
-  agent: z.enum(["claude", "codex", "opencode", "pi"]).optional(),
+  agent: z.enum(["claude", "codex", "opencode", "pi", "antigravity"]).optional(),
 }).passthrough();
 const LegacyRegistrySchema = z.object({
   sessions: z.record(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/), LegacySessionSchema),

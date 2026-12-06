@@ -4,6 +4,7 @@ import {
   TERMINAL_AGENT_OPTIONS,
   parseTerminalAgentStatuses,
   resolveTerminalAgentMenuState,
+  terminalAgentCanInstall,
   terminalAgentInstallCommand,
   terminalAgentVisibleInstallCommand,
 } from "../../shell/src/components/terminal/terminal-agent-options.js";
@@ -82,9 +83,23 @@ describe("terminal agent options", () => {
 
 });
 
-it("offers the same five fixed native entries in Web Canvas/Web Desktop and Electron Desktop, including Hermes without a fake npm installer", () => {
+it("offers the same six fixed native entries in Web Canvas/Web Desktop and Electron Desktop, including Hermes without a fake npm installer", () => {
   for (const options of [TERMINAL_AGENT_OPTIONS, DESKTOP_TERMINAL_AGENT_OPTIONS]) {
-    expect(options.map(option => option.id).sort()).toEqual(["claude", "codex", "hermes", "opencode", "pi"]);
-    expect(options.find(option => option.id === "hermes")).toMatchObject({ launchCommand: "hermes", installPackage: null });
+    expect(options.map(option => option.id).sort()).toEqual(["antigravity", "claude", "codex", "hermes", "opencode", "pi"]);
+    const hermes = options.find(option => option.id === "hermes");
+    expect(hermes).toMatchObject({ launchCommand: "hermes", installPackage: null });
+    expect(terminalAgentCanInstall(hermes!)).toBe(false);
   }
+});
+
+it("installs Antigravity with Google's official installer into the runtime prefix, visibly", () => {
+  const antigravity = TERMINAL_AGENT_OPTIONS.find(option => option.id === "antigravity");
+  expect(antigravity).toMatchObject({ label: "Antigravity", launchCommand: "agy", installPackage: null, logoSrc: "/agent-logos/antigravity.svg" });
+  expect(terminalAgentCanInstall(antigravity!)).toBe(true);
+  const command = terminalAgentInstallCommand(antigravity!);
+  expect(command).toContain('export MATRIX_NODE_PREFIX="${MATRIX_NODE_PREFIX:-/opt/matrix/runtime/node}"');
+  expect(command).toContain('curl -fsSL --connect-timeout 10 --max-time 120 https://antigravity.google/cli/install.sh | bash -s -- --dir "$MATRIX_NODE_PREFIX/bin"');
+  expect(command).not.toMatch(/npm install/);
+  expect(terminalAgentVisibleInstallCommand(antigravity!)).toMatch(/^sh -lc .*printf /);
+  expect(parseTerminalAgentStatuses({ agents: [{ id: "antigravity", installState: "missing" }] })).toEqual([{ id: "antigravity", installState: "missing" }]);
 });
