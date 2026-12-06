@@ -1,11 +1,19 @@
 import { sql } from 'kysely';
 import type { PlatformDB } from '../db.js';
 
-/** Pins accepted for an address. An address that is not exactly one active machine has none. */
+/**
+ * Pins accepted for an address. An address that is not exactly one active machine has none.
+ * A recovery routes to the old machine (profile-routing.ts), whose key the row keeps until
+ * the replacement registers.
+ */
 export async function loadCustomerVpsPins(db: PlatformDB, publicIPv4: string): Promise<string[]> {
   await db.ready;
   const rows = await db.executor.selectFrom('user_machines').select(['tls_spki_sha256', 'tls_spki_next_sha256'])
-    .where('public_ipv4', '=', publicIPv4).where('deleted_at', 'is', null).limit(2).execute();
+    .where('deleted_at', 'is', null)
+    .where((eb) => eb.or([
+      eb.and([eb('status', '!=', 'recovering'), eb('public_ipv4', '=', publicIPv4)]),
+      eb.and([eb('status', '=', 'recovering'), eb('recovery_old_server_id', 'is not', null), eb('recovery_old_public_ipv4', '=', publicIPv4)]),
+    ])).limit(2).execute();
   if (rows.length !== 1) return [];
   return [rows[0]!.tls_spki_sha256, rows[0]!.tls_spki_next_sha256].filter((pin): pin is string => pin !== null);
 }

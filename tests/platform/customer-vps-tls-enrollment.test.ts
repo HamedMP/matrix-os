@@ -82,6 +82,19 @@ describe('customer VPS TLS pin enrollment', () => {
     expect(await loadCustomerVpsPins(db, ip)).toEqual([]);
   });
 
+  it('keeps accepting the old machine\'s key at its address while a recovery routes there', async () => {
+    const replacementIp = '9.9.9.9';
+    await insert(); await put('enroll', A);
+    // As the recovery leaves the row: routed to the old address, the replacement not yet registered.
+    await db.executor.updateTable('user_machines').set({
+      status: 'recovering', recovery_old_server_id: 41, recovery_old_public_ipv4: ip, public_ipv4: replacementIp,
+    }).where('machine_id', '=', id).execute();
+    expect(await loadCustomerVpsPins(db, ip)).toEqual([A]);
+    expect(await loadCustomerVpsPins(db, replacementIp)).toEqual([]);
+    await db.executor.updateTable('user_machines').set({ recovery_old_server_id: null }).where('machine_id', '=', id).execute();
+    expect(await loadCustomerVpsPins(db, ip)).toEqual([]);
+  });
+
   describe('operator reset', () => {
     afterEach(() => { vi.restoreAllMocks(); });
     const reset = async (body: string, token = secret, machineId = id, platformSecret = secret) =>

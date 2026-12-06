@@ -63,6 +63,25 @@ describe('matrix-nginx-switch', () => {
     await expectApt(host);
   });
 
+  it('keeps the bundled binary when the bundle has none and apt rejects the configuration', async () => {
+    const host = await managedHost();
+    await act(host);
+    await rm(join(host.root, source));
+    host.nginx.configurationInvalid = true;
+    host.nginx.commands.length = 0;
+    const kept = await act(host);
+    expect(kept.status).toBe(1);
+    expect(kept.stderr).toContain('apt nginx rejects this configuration');
+    expect(host.nginx.commands).not.toContain('systemctl restart nginx');
+    expect(existsSync(join(host.root, pending))).toBe(false);
+    await runs(host, bundled);
+    expect(existsSync(join(host.root, dropIn))).toBe(true);
+
+    host.nginx.configurationInvalid = false;
+    expect((await act(host)).status).toBe(0);
+    await expectApt(host);
+  });
+
   it('leaves nginx untouched when the bundled binary rejects the configuration', async () => {
     const host = await managedHost();
     await script(join(host.root, source), 'exit 1');
