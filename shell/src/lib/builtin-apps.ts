@@ -7,6 +7,7 @@ import { openWebAppBridgeWindow, resolveWebDesktopBuiltInLaunch } from "./web-de
 const BUILT_IN_APP_VALUES = [
   "__terminal__",
   "__file-browser__",
+  "__editor__",
   "__chat__",
   "__activity-monitor__",
   "__browser__",
@@ -49,6 +50,7 @@ const BUILT_IN_APP_TITLES = new Map<string, string>([
   ["__cloud-desktop__", "Cloud desktop"],
   ["__terminal__", "Terminal"],
   ["__file-browser__", "Files"],
+  ["__editor__", "Editor"],
   ["__chat__", "Chat"],
   ["__activity-monitor__", "Activity Monitor"],
 ]);

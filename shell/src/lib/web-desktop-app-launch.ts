@@ -45,7 +45,7 @@ export function resolveWebDesktopBuiltInLaunch(path: string): WebDesktopBuiltInL
     return { kind: "external-code" };
   }
   if (path === "__editor__") {
-    return { kind: "app", name: "Files", path: "__file-browser__" };
+    return { kind: "app", name: "Editor", path: "__editor__" };
   }
   if (path === OS_VIEW_DESTINATION_PATHS.canvas) {
     return { kind: "os-view", mode: "canvas" };

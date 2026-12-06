@@ -1,0 +1,182 @@
+import { FilePathSchema } from "@matrix-os/contracts";
+import { create } from "zustand";
+import { getGatewayUrl } from "@/lib/gateway";
+import { editorFileBody, editorFileErrorMessage, editorText, readEditorFile, writeEditorFile } from "./web-editor-file";
+
+const MAX_EDITOR_TABS = 16;
+
+interface EditorDocument {
+  baseline: string;
+  savedContent: string;
+  content: string;
+}
+
+export interface WebEditorTab {
+  path: string;
+  status: "loading" | "ready" | "saving" | "saved" | "conflict" | "error";
+  document?: EditorDocument;
+  error?: string;
+}
+
+export function isDirtyEditorTab(tab: WebEditorTab): boolean {
+  return !!tab.document && tab.document.content !== tab.document.savedContent;
+}
+
+interface EditorScope {
+  identity: string;
+  gatewayUrl: string;
+}
+
+interface WebEditorState {
+  scope: EditorScope | null;
+  tabs: WebEditorTab[];
+  activePath: string | null;
+  error: string | null;
+  setScope(identity: string | null, gatewayUrl: string): void;
+  openFile(path: string, identity: string): Promise<void>;
+  selectFile(path: string): void;
+  loadFile(path: string): Promise<void>;
+  changeFile(path: string, content: string): void;
+  saveFile(path: string, options?: { overwrite: boolean }): Promise<void>;
+  closeFile(path: string): void;
+  clearError(): void;
+}
+
+export const useWebEditor = create<WebEditorState>()((set, get) => {
+  // At most one request per open tab. Closing, evicting, or changing authority aborts it.
+  const requests = new Map<string, AbortController>();
+
+  function cancelRequest(path: string) {
+    requests.get(path)?.abort();
+    requests.delete(path);
+  }
+
+  function currentScope(): EditorScope | null {
+    const scope = get().scope;
+    return scope?.gatewayUrl === getGatewayUrl() ? scope : null;
+  }
+
+  function updateTab(path: string, update: (tab: WebEditorTab) => WebEditorTab) {
+    set(state => ({ tabs: state.tabs.map(tab => tab.path === path ? update(tab) : tab) }));
+  }
+
+  return {
+    scope: null,
+    tabs: [],
+    activePath: null,
+    error: null,
+
+    setScope(identity, gatewayUrl) {
+      const current = get().scope;
+      if (current?.identity === identity && current.gatewayUrl === gatewayUrl) return;
+      for (const controller of requests.values()) controller.abort();
+      requests.clear();
+      set({ scope: identity === null ? null : { identity, gatewayUrl }, tabs: [], activePath: null, error: null });
+    },
+
+    async openFile(path, identity) {
+      if (currentScope()?.identity !== identity) return;
+      if (path !== path.trim() || path.includes("\\") || !FilePathSchema.safeParse(path).success) {
+        set({ error: "That file path is outside Matrix home." });
+        return;
+      }
+      const { tabs, activePath } = get();
+      if (tabs.some(tab => tab.path === path)) {
+        get().selectFile(path);
+        return;
+      }
+
+      let remaining = tabs;
+      if (tabs.length >= MAX_EDITOR_TABS) {
+        const evicted = tabs.find(tab => tab.path !== activePath && !isDirtyEditorTab(tab) && tab.status !== "saving");
+        if (!evicted) {
+          set({ error: "Save or close a file before opening another editor tab." });
+          return;
+        }
+        cancelRequest(evicted.path);
+        remaining = tabs.filter(tab => tab !== evicted);
+      }
+      set({ tabs: [...remaining, { path, status: "loading" }], activePath: path, error: null });
+      await get().loadFile(path);
+    },
+
+    selectFile(path) {
+      if (get().tabs.some(tab => tab.path === path)) set({ activePath: path, error: null });
+    },
+
+    async loadFile(path) {
+      const scope = currentScope();
+      if (!scope || requests.has(path) || !get().tabs.some(tab => tab.path === path)) return;
+      const controller = new AbortController();
+      requests.set(path, controller);
+      updateTab(path, tab => ({ ...tab, status: "loading", error: undefined }));
+      try {
+        const baseline = await readEditorFile(path, scope.gatewayUrl, controller.signal);
+        if (controller.signal.aborted || currentScope() !== scope) return;
+        const content = editorText(baseline);
+        updateTab(path, () => ({ path, status: "ready", document: { baseline, savedContent: content, content } }));
+      } catch (error: unknown) {
+        if (controller.signal.aborted || currentScope() !== scope) return;
+        const message = editorFileErrorMessage(error, "Could not open this file.");
+        updateTab(path, tab => ({ ...tab, status: tab.status === "loading" && tab.document ? "conflict" : "error", error: message }));
+      } finally {
+        if (requests.get(path) === controller) requests.delete(path);
+      }
+    },
+
+    changeFile(path, content) {
+      updateTab(path, tab => {
+        if (!tab.document || tab.status === "loading" || content === tab.document.content) return tab;
+        return { ...tab, status: tab.status === "saved" ? "ready" : tab.status, document: { ...tab.document, content } };
+      });
+    },
+
+    async saveFile(path, options) {
+      const scope = currentScope();
+      const tab = get().tabs.find(file => file.path === path);
+      if (!scope || !tab?.document || !isDirtyEditorTab(tab) || requests.has(path)) return;
+      const overwrite = options?.overwrite === true && tab.status === "conflict";
+      if (tab.status === "conflict" && !overwrite) return;
+
+      const controller = new AbortController();
+      requests.set(path, controller);
+      updateTab(path, file => ({ ...file, status: "saving", error: undefined }));
+      const { baseline, content } = tab.document;
+      const body = editorFileBody(content, baseline);
+      try {
+        if (!overwrite) {
+          const diskContent = await readEditorFile(path, scope.gatewayUrl, controller.signal);
+          if (controller.signal.aborted || currentScope() !== scope) return;
+          if (diskContent !== baseline) {
+            updateTab(path, file => ({ ...file, status: "conflict" }));
+            return;
+          }
+        }
+        await writeEditorFile(path, scope.gatewayUrl, body, controller.signal);
+        if (controller.signal.aborted || currentScope() !== scope) return;
+        updateTab(path, file => ({
+          path,
+          status: file.document?.content === content ? "saved" : "ready",
+          document: { baseline: body, savedContent: content, content: file.document?.content ?? content },
+        }));
+      } catch (error: unknown) {
+        if (controller.signal.aborted || currentScope() !== scope) return;
+        const message = editorFileErrorMessage(error, "Could not save this file. Your changes are still here.");
+        updateTab(path, file => ({ ...file, status: overwrite ? "conflict" : "error", error: message }));
+      } finally {
+        if (requests.get(path) === controller) requests.delete(path);
+      }
+    },
+
+    closeFile(path) {
+      const { tabs, activePath } = get();
+      const index = tabs.findIndex(tab => tab.path === path);
+      if (index < 0 || tabs[index].status === "saving") return;
+      cancelRequest(path);
+      const remaining = tabs.filter(tab => tab.path !== path);
+      set({ tabs: remaining, activePath: activePath === path ? remaining[Math.max(0, index - 1)]?.path ?? null : activePath, error: null });
+    },
+
+    clearError: () => set({ error: null }),
+  };
+});

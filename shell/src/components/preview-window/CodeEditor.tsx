@@ -52,9 +52,10 @@ interface CodeEditorProps {
   filename: string;
   onChange?: (value: string) => void;
   readOnly?: boolean;
+  ariaLabel?: string;
 }
 
-export function CodeEditor({ content, filename, onChange, readOnly = false }: CodeEditorProps) {
+export function CodeEditor({ content, filename, onChange, readOnly = false, ariaLabel }: CodeEditorProps) {
   const theme = useTheme();
   const [themeCompartment] = useState(() => new Compartment());
   const containerRef = useRef<HTMLDivElement>(null);
@@ -73,7 +74,7 @@ export function CodeEditor({ content, filename, onChange, readOnly = false }: Co
         lineNumbers(),
         EditorState.readOnly.of(readOnly),
         EditorView.editable.of(!readOnly),
-        EditorView.contentAttributes.of(readOnly ? { "aria-label": `Preview ${filename}`, "aria-readonly": "true" } : {}),
+        EditorView.contentAttributes.of(readOnly ? { "aria-label": `Preview ${filename}`, "aria-readonly": "true" } : ariaLabel ? { "aria-label": ariaLabel } : {}),
         highlightActiveLine(),
         highlightSelectionMatches(),
         history(),
@@ -100,7 +101,7 @@ export function CodeEditor({ content, filename, onChange, readOnly = false }: Co
       viewRef.current = null;
     };
     // react-doctor-disable-next-line react-doctor/exhaustive-deps -- `content` is intentionally omitted: it only seeds the editor's initial `doc` on (re)creation. Ongoing external content changes are applied in-place by the separate effect below; adding `content` here would destroy and rebuild the editor on every keystroke, dropping cursor/scroll/undo state.
-  }, [filename, readOnly]); // Re-create editor when filename changes
+  }, [filename, readOnly, ariaLabel]); // Re-create editor when filename changes
 
   useEffect(() => {
     const view = viewRef.current;
