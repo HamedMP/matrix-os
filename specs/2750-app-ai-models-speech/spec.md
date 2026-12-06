@@ -34,8 +34,9 @@ An owner-built Matrix app can:
   one-shot reply are listed as unavailable with a reason. Add one-shot
   support for Bedrock (Matrix AI) and OpenCode.
 - Speech: both a Matrix-owned recorder and audio the app records.
-- Access: every eligible (owner-built) app may use these without a prompt.
-  Imported and Gallery apps are refused until App OS project 6 (sharing).
+- Access: every eligible (owner-built) app may use these without a prompt,
+  including the microphone. Imported and Gallery apps are refused until App OS
+  project 6 (sharing).
 
 ## What exists today
 
@@ -140,11 +141,10 @@ is out of scope.
   - The browser's own microphone prompt is not enough: the shell origin has
     usually already granted the microphone for Chat dictation, so an app frame
     would get it silently.
-- **(call)** `speech.microphone` tier. Recommendation: **Risky**, so one
-  approval prompt per app, because it lets an app listen at any time. The
-  ticket decision makes it Ordinary (no prompt) for owner-built apps.
-  Either way the host shows a recording indicator while an app holds the
-  microphone.
+- `speech.microphone` is Ordinary: no approval prompt (Hamed, 2026-12-06).
+  Because it lets an app listen at any time, the host shows a recording
+  indicator with the app's installed name while the app holds the microphone,
+  and revoking the scope in Settings releases it.
 
 ## Scopes
 
@@ -152,7 +152,7 @@ is out of scope.
 | --- | --- | --- |
 | `ai.use` | Ordinary | `ai.models.list`, `ai.generate`; spends the owner's AI credit or uses their own accounts |
 | `speech.transcribe` | Ordinary | `speech.capabilities`, `speech.record`, `speech.transcribe` |
-| `speech.microphone` | **(call)** see above | Microphone access in the app frame |
+| `speech.microphone` | Ordinary | Microphone access in the app frame, with a recording indicator |
 
 Eligibility, declaration in `matrix.json` `permissions`, revocation and
 installation binding follow spec 2732. AI spend uses existing budgets and is
@@ -266,5 +266,6 @@ implementing PRs.
 - Bedrock and OpenCode one-shot paths may not be possible without new
   credentials handling. If either is not verified, it ships as unavailable
   with a reason instead of blocking the rest.
-- App-recorded audio adds a privacy surface. The recording indicator and the
-  microphone tier decision are the main controls.
+- App-recorded audio adds a privacy surface, and it needs no prompt. The
+  recording indicator, the declaration in `matrix.json`, eligibility and
+  revocation are the controls.
