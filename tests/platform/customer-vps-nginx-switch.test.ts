@@ -182,15 +182,59 @@ describe('matrix-nginx-switch', () => {
 });
 
 describe('host update', () => {
-  it('follows the bundle, continues when the switch fails, and never runs for a golden snapshot', async () => {
+  // Answers for each HTTPS probe, in order: 0 serves, 7 refuses. The last answer repeats.
+  const selectNginx = async (switchExit: number, answers: number[]) => {
     const prerequisites = await readFile(join(bin, 'matrix-prepare-host-prerequisites'), 'utf8');
-    const select = prerequisites.match(/^select_nginx\(\) \{[\s\S]*?^\}/m)![0];
+    const functions = ['nginx_serves_https', 'select_nginx']
+      .map((name) => prerequisites.match(new RegExp(`^${name}\\(\\) \\{[\\s\\S]*?^\\}`, 'm'))![0]).join('\n');
     const host = await managedHost();
-    await writeFile(join(host.root, 'opt/matrix/bin/matrix-nginx-switch'), 'import sys; print(sys.argv[1:]); sys.exit(1)');
-    const result = await run('bash', ['-c', `set -euo pipefail\nroot="$1"; matrix_dir="$1/opt/matrix"\n${select}\nselect_nginx\necho continued`, 'bash', host.root]);
-    expect(result).toMatchObject({ status: 0, stdout: `['update', '--root', '${host.root}']\ncontinued\n` });
+    const stubs = join(host.root, 'stubs');
+    await mkdir(stubs, { recursive: true });
+    await writeFile(join(host.root, 'opt/matrix/bin/matrix-nginx-switch'), `import sys; print(sys.argv[1:]); sys.exit(${switchExit})`);
+    await writeFile(join(host.root, 'answers'), answers.join('\n') + '\n');
+    await script(join(stubs, 'curl'), [
+      `echo "$*" >>"${host.root}/probes"`,
+      `answer=$(head -n 1 "${host.root}/answers")`,
+      `[ "$(wc -l <"${host.root}/answers")" -gt 1 ] && sed -i 1d "${host.root}/answers"`,
+      'exit "$answer"',
+    ].join('\n'));
+    await script(join(stubs, 'sleep'), 'exit 0');
+    const result = await run('bash', ['-c', `set -euo pipefail\nroot="$1"; matrix_dir="$1/opt/matrix"\n${functions}\nstatus=0\nselect_nginx || status=$?\necho "status $status"`, 'bash', host.root],
+      { ...process.env, PATH: `${stubs}:${process.env.PATH}` });
+    const probes = (await readFile(join(host.root, 'probes'), 'utf8')).trim().split('\n');
+    return { result, probes, root: host.root };
+  };
+
+  it('fails the update when the switch takes HTTPS away and it does not come back', async () => {
+    const { result, probes, root } = await selectNginx(1, [0, 7]);
+    expect(result.stdout).toBe(`['update', '--root', '${root}']\nstatus 1\n`);
+    expect(result.stderr).toContain('nginx stopped serving HTTPS');
+    expect(probes).toHaveLength(7);
+    expect(probes[0]).toContain('https://127.0.0.1/health');
+  });
+
+  it('fails the update when the switch reports success but HTTPS is gone', async () => {
+    expect((await selectNginx(0, [0, 7])).result.stdout).toMatch(/status 1\n$/);
+  });
+
+  it('continues when HTTPS comes back after a failed switch', async () => {
+    const { result, probes } = await selectNginx(1, [0, 7, 7, 0]);
+    expect(result.stdout).toMatch(/status 0\n$/);
+    expect(probes).toHaveLength(4);
+  });
+
+  it('continues when nginx was not serving HTTPS before the switch', async () => {
+    const { result, probes } = await selectNginx(1, [7]);
+    expect(result.stdout).toMatch(/status 0\n$/);
+    expect(probes).toHaveLength(1);
+  });
+
+  it('runs the support login before reporting the failure, and never runs for a golden snapshot', async () => {
+    const prerequisites = await readFile(join(bin, 'matrix-prepare-host-prerequisites'), 'utf8');
     expect(prerequisites.match(/^if \[ "\$mode" = --certify-only \]; then\n[\s\S]*?^fi/m)?.[0]).not.toContain('select_nginx');
-    expect(prerequisites.match(/^\s*select_nginx$/gm)).toHaveLength(2);
+    const calls = prerequisites.match(/^( *)nginx_status=0\n\1select_nginx \|\| nginx_status=\$\?\n\1ensure_support_login\n\1exit "\$nginx_status"$/gm);
+    expect(calls).toHaveLength(2);
+    expect(prerequisites.match(/select_nginx/g)).toHaveLength(3);
   });
 });
 
