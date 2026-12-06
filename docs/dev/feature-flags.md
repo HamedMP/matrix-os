@@ -46,6 +46,15 @@ limits, email addresses or other personal data in a flag.
 A key with an invalid companion setting fails closed (every flag unknown) and
 logs the setting name only.
 
+### Managed Terminal Control (ENG-495)
+
+`MATRIX_MANAGED_TERMINAL_CONTROL_ENABLED=1` installs the capability on Platform
+and the qualifying Gateways. Platform also requires the `managed-terminal-control`
+flag to be on for the authenticated owner before serving discovery or actions or
+minting a Chat selection grant. The feature stays off if the flag client is
+unconfigured, the flag is missing, or evaluation is unknown. Authorized Stop
+still revokes an existing grant when the rollout is paused.
+
 ### Using a switch
 
 ```ts
