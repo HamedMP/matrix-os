@@ -75,3 +75,27 @@ export interface FleetAdminDetailViewsTable {
   panel: 'clerk' | 'stripe' | 'posthog';
   at: Timestamp;
 }
+
+export interface FleetHostSamplesTable {
+  metal_host_id: string;
+  sampled_at: Timestamp;
+  cpu_percent: number | null;
+  load1: number | null;
+  mem_total_mib: number | null;
+  mem_available_mib: number | null;
+  pool_free_bytes: ColumnType<string | null, number | null, number | null>;
+  thin_data_percent: number | null;
+  thin_meta_percent: number | null;
+  running_vms: number;
+  suspended_vms: number;
+}
+
+export interface FleetVmSamplesTable {
+  machine_id: string;
+  metal_host_id: string;
+  sampled_at: Timestamp;
+  state: string;
+  actual_mib: number | null;
+  available_mib: number | null;
+  psi_some10: number | null;
+}

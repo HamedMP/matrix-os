@@ -16,4 +16,8 @@ export type PlatformApp = Hono<{
   ): void;
   shutdownPostHog(): Promise<void>;
   shutdownBrowserApprovals?(): Promise<void>;
+  /** Stops fleet admin workers and closes their resources (spec 2731). */
+  shutdownFleetAdmin?(): Promise<void>;
+  /** Starts fleet admin background workers; worker role only (spec 2731). */
+  startFleetAdminWorkers?(): void;
 };

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createPlatformDb, type PlatformDB } from '../../packages/platform/src/db.js';
 import { migratePlatformSchema } from '../../packages/platform/src/database/migrate.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './platform-db-test-helper.js';
+import { migrateFleetAdmin } from '../../packages/platform/src/fleet-admin/migration.js';
 
 const databaseUrl = process.env.MATRIX_TEST_POSTGRES_URL;
 
@@ -105,6 +106,9 @@ async function downgradeToPreMetal(db: PlatformDB): Promise<void> {
   await sql`ALTER TABLE user_machines DROP CONSTRAINT IF EXISTS user_machines_metal_host_check`.execute(db.kysely);
   await sql`ALTER TABLE user_machines DROP COLUMN IF EXISTS metal_host_id, DROP COLUMN IF EXISTS metal_vm_id`.execute(db.kysely);
   await sql`DROP TABLE IF EXISTS metal_vm_deletions`.execute(db.kysely);
+  // Spec 2731 samples reference metal_hosts. A pre-metal database has neither;
+  // the fleet-admin scope recreates its table after the core migration below.
+  await sql`DROP TABLE IF EXISTS fleet_host_samples`.execute(db.kysely);
   await sql`DROP TABLE IF EXISTS metal_hosts`.execute(db.kysely);
   await sql`ALTER TABLE user_machines DROP CONSTRAINT user_machines_substrate_check`.execute(db.kysely);
   await sql`
@@ -150,6 +154,10 @@ for (const [label, target] of targets) {
       await migratePlatformSchema(db.executor);
       await migratePlatformSchema(db.executor);
       expect(await captureMetalSchema(db)).toEqual(fresh);
+      // The fleet-admin scope restores its metal_hosts dependency on the upgraded schema.
+      await migrateFleetAdmin(db.executor);
+      const samples = await sql<{ n: string }>`SELECT count(*)::text AS n FROM fleet_host_samples`.execute(db.kysely);
+      expect(samples.rows[0]?.n).toBe('0');
     });
 
     it('rejects a metal machine without a host', async () => {

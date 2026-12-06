@@ -10,13 +10,21 @@ import { createFleetAdminAuth, createFleetViewerResolver, type FleetFlagReader }
 import { createFleetAdminOperatorRoutes } from './operator-routes.js';
 import { createFleetAdminRoutes } from './routes.js';
 import { getActiveFleetGrant } from './store.js';
+import { startFleetRetentionWorker, sweepFleetRetention, type FleetMetricsWorker } from './metrics-sampler.js';
+import { runAsSingleton } from '../substrates/metal-singleton.js';
 
 /**
  * Spec 2731 §9 (ENG-623): composes the fleet admin API from existing platform
  * pieces. Must be registered before personal session routing so the routes are
  * platform-served on the app domain and never proxied to a customer VPS.
  */
-export function registerFleetAdminRoutes(app: Hono<any>, options: {
+export type FleetAdminHost = Hono<any> & {
+  shutdownFleetAdmin?: () => Promise<void>;
+  /** Starts fleet admin background workers; the platform calls it only on the worker role. */
+  startFleetAdminWorkers?: () => void;
+};
+
+export function registerFleetAdminRoutes(app: FleetAdminHost, options: {
   db: PlatformDB;
   env: NodeJS.ProcessEnv;
   clerkAuth?: Pick<ClerkAuth, 'extractToken' | 'verify'>;
@@ -52,6 +60,19 @@ export function registerFleetAdminRoutes(app: Hono<any>, options: {
       ...(options.resolveSharedLaunch ? { resolveSharedLaunch: options.resolveSharedLaunch } : {}),
     }),
   });
+  // Retention (samples and the PII access log) runs on the worker role, independent of metal.
+  let retention: FleetMetricsWorker | undefined;
+  app.startFleetAdminWorkers = () => {
+    retention ??= startFleetRetentionWorker({
+      sweep: () => sweepFleetRetention(options.db, new Date()),
+      singleton: (key, run) => runAsSingleton(options.db, key, run),
+      log: (event, fields) => options.logError(`[fleet-admin] ${event}`, fields),
+    });
+  };
+  app.shutdownFleetAdmin = async () => {
+    retention?.stop();
+    await retention?.drain();
+  };
   app.route('/api/admin/fleet', createFleetAdminRoutes({
     auth,
     allowedOrigins: [appOrigin(options.env)],

@@ -36,8 +36,9 @@ describe('metal runtime shutdown wiring', () => {
     const runtime = await readFile('packages/platform/src/substrates/metal-runtime.ts', 'utf8');
     const stop = runtime.slice(runtime.indexOf('    stop() {'), runtime.indexOf('    shutdown() {'));
     expect(stop).toContain('sleeper?.stop();');
+    expect(stop).toContain('fleetMetrics?.stop();');
     const shutdown = runtime.slice(runtime.indexOf('    shutdown() {'));
-    const drain = shutdown.indexOf('await Promise.all([worker?.drain(), sleeper?.drain(), provisioner.drain()]);');
+    const drain = shutdown.indexOf('await Promise.all([worker?.drain(), sleeper?.drain(), fleetMetrics?.drain(), provisioner.drain()]);');
     expect(drain).toBeGreaterThan(shutdown.indexOf('sleeper?.stop();'));
     expect(drain).toBeLessThan(shutdown.indexOf('await dispatcher.close();'));
   });

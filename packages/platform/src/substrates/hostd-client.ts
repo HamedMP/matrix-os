@@ -8,6 +8,7 @@ import {
   HostdCreateVmResponseSchema,
   HostdErrorBodySchema,
   HostdListVmsResponseSchema,
+  HostdMetricsResponseSchema,
   HostdPolicyRequestSchema,
   HostdResumeRequestSchema,
   HostdResumeResponseSchema,
@@ -20,6 +21,7 @@ import {
   type HostdCreateVmRequest,
   type HostdCreateVmResponse,
   type HostdErrorCode,
+  type HostdMetricsResponse,
   type HostdPolicyRequest,
   type HostdResumeResponse,
   type HostdStopResponse,
@@ -49,6 +51,8 @@ export const HOSTD_RESPONSE_LIMIT_BYTES = 64 * 1024;
 // The contract permits 4096 VM records. Give the inventory enough room for
 // each record while keeping the smaller bound on every other response.
 const HOSTD_INVENTORY_RESPONSE_LIMIT_BYTES = 4 * 1024 * 1024;
+/** 512 VM samples of about 300 bytes each; the default 64 KiB cannot hold a busy host's answer (spec 2731). */
+export const HOSTD_METRICS_RESPONSE_LIMIT_BYTES = 1024 * 1024;
 const MIN_TOKEN_LENGTH = 32;
 
 export type HostdClientErrorCode = HostdErrorCode | 'timeout' | 'unreachable' | 'invalid_response';
@@ -87,6 +91,8 @@ export interface HostdClient {
   destroy(vmId: string, signal?: AbortSignal): Promise<void>;
   setPolicy(vmId: string, policy: HostdPolicyRequest, signal?: AbortSignal): Promise<HostdVm>;
   capacity(signal?: AbortSignal): Promise<HostdCapacityResponse>;
+  /** Spec 2731: host and per-VM performance; 404 (`not_found`) from hosts that predate it. */
+  metrics(signal?: AbortSignal): Promise<HostdMetricsResponse>;
 }
 
 /**
@@ -239,6 +245,9 @@ export function createHostdClient(
     },
     async capacity(signal) {
       return call('GET', '/v1/capacity', HostdCapacityResponseSchema, { signal });
+    },
+    async metrics(signal) {
+      return call('GET', '/v1/metrics', HostdMetricsResponseSchema, { signal, responseLimit: HOSTD_METRICS_RESPONSE_LIMIT_BYTES });
     },
   };
 }
