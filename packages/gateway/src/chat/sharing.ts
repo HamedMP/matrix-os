@@ -5,7 +5,7 @@ import type { ChatDatabase } from "./database.js";
 import { type ChatOwner, visibleChatMessagePredicate } from "./records.js";
 import { redactAssistantParts, redactSharedAssistantText } from "./safe-activity-projection.js";
 import { hasGoogleContextMarker, lockGoogleContexts } from "../google-data/runtime/contexts-schema.js";
-import { hasCompanyDriveMaterial } from "./drive-sharing-guard.js";
+import { hasAudienceRestrictedChatMaterial } from "./drive-sharing-guard.js";
 
 export { ShareSnapshotSchema, ShareTokenSchema } from "@matrix-os/contracts";
 import { ShareSnapshotSchema, ShareTokenSchema, type ShareSnapshot } from "@matrix-os/contracts";
@@ -36,7 +36,7 @@ function tokenHash(token: string) {
 
 async function hasRestrictedMaterial(trx: Kysely<ChatDatabase>, owner: ChatOwner, chatId: string) {
   return (owner.type === "personal" && await hasGoogleContextMarker(trx, owner.ownerId, chatId))
-    || await hasCompanyDriveMaterial(trx, chatId);
+    || await hasAudienceRestrictedChatMaterial(trx, chatId);
 }
 
 async function readSnapshot(trx: Kysely<ChatDatabase>, owner: ChatOwner, chatId: string, title: string) {

@@ -1,8 +1,13 @@
+import { normalizeContext } from "@earendil-works/pi-ai";
+import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import {
   BOT_IMAGE_CHUNK_CHARS,
   BOT_IMAGE_MAX_BASE64_CHARS,
   BotImageInputSchema,
+  BotReviewBatchResultSchema,
   BotWorkerCommandSchema,
+  ROUTED_REVIEW_INSTRUCTION,
+  SLACK_PR_REVIEW_MAX_INFERENCE_BYTES,
   type BotImageInput,
   type BotRunCommand,
   type BotRunOutcome,
@@ -12,6 +17,7 @@ import {
 import { ScopeRuntimeBotCommandSchema } from "@matrix-os/scope-runtime";
 import { BotBrokerError, type BotWorkerBrokerClient } from "./broker-client.js";
 import { runBotTurn, type BotTurnControl, type RunBotTurnInput } from "./loop.js";
+import { BROKER_PLACEHOLDER_KEY, createBridgeModel } from "./providers.js";
 
 /** Enough chunk reads for the largest image, plus one for a short final chunk. */
 const MAX_IMAGE_CHUNK_READS = Math.ceil(BOT_IMAGE_MAX_BASE64_CHARS / BOT_IMAGE_CHUNK_CHARS) + 1;
@@ -71,7 +77,10 @@ export function runCommandFromSpec(runId: string, spec: BotRunSpec, images: read
     capabilities: spec.capabilities,
     limits: spec.limits,
     ...(spec.isolatedTurn ? { isolatedTurn: spec.isolatedTurn } : {}),
+    ...(spec.selectedChatReference ? { selectedChatReference: spec.selectedChatReference } : {}),
     ...(spec.slackThreadReference ? { slackThreadReference: spec.slackThreadReference } : {}),
+    ...(spec.slackReviewReference ? { slackReviewReference: spec.slackReviewReference } : {}),
+    ...(spec.slackReviewBatch ? { slackReviewBatch: spec.slackReviewBatch } : {}),
     turn,
   });
   if (!command.success || command.data.kind !== "bot.run") throw new BotRunInputError();
@@ -82,6 +91,66 @@ async function loadRunCommand(broker: BotWorkerBrokerClient, runId: string): Pro
   const spec = await broker.loadRun();
   const imageCount = spec.turn.kind === "prompt" ? spec.turn.imageCount ?? 0 : 0;
   return runCommandFromSpec(runId, spec, await loadRunImages(broker, imageCount));
+}
+
+/** Each Gateway-pinned result is acknowledged before the next patch is loaded. */
+async function runBatchedReview(input: RunBotTurnInput & {
+  broker: BotWorkerBrokerClient;
+  signal: AbortSignal;
+  now(): number;
+}): Promise<BotRunOutcome> {
+  const { broker, command, signal } = input;
+  const outcome = { runId: command.runId, toolActions: 0 };
+  if (signal.aborted) return { ...outcome, status: "cancelled" };
+  const firstBatch = command.slackReviewBatch;
+  if (!firstBatch || firstBatch.index !== 0 || !broker.saveReviewResult) {
+    return { ...outcome, status: "failed", failureCode: "invalid_arguments" };
+  }
+  try {
+    const { provider, model } = input.route ?? createBridgeModel(command.route, input.bridgeOrigin, input.bridgeSocket);
+    const pinnedRoute = JSON.stringify(command.route);
+    const contextBytes = Math.floor((command.route.contextWindow - command.route.maxOutputTokens) * 2 * 0.8);
+    for (let index = 0; index < firstBatch.count; index += 1) {
+      signal.throwIfAborted();
+      const batch = index === 0 ? command
+        : runCommandFromSpec(command.runId, await broker.loadRun(index, signal), []);
+      const reference = batch.slackReviewReference;
+      if (!reference || batch.slackReviewBatch?.index !== index || batch.slackReviewBatch.count !== firstBatch.count
+        || JSON.stringify(batch.route) !== pinnedRoute || batch.systemPrompt !== command.systemPrompt) {
+        throw new BotRunInputError();
+      }
+      signal.throwIfAborted();
+      const context = normalizeContext({
+        systemPrompt: command.systemPrompt,
+        messages: [{ role: "user", timestamp: input.now(), content: [
+          { type: "text", text: ROUTED_REVIEW_INSTRUCTION },
+          { type: "text", text: reference },
+        ] }],
+      });
+      if (Buffer.byteLength(JSON.stringify(context)) > Math.min(contextBytes, SLACK_PR_REVIEW_MAX_INFERENCE_BYTES)
+        || estimateContextTokens(context.messages).tokens > command.route.contextWindow * 0.8) {
+        throw new BotRunInputError();
+      }
+      const reply = await provider.streamSimple(model, context, {
+        signal, apiKey: BROKER_PLACEHOLDER_KEY, maxTokens: command.route.maxOutputTokens, maxRetries: 0,
+      }).result();
+      signal.throwIfAborted();
+      if (reply.stopReason !== "stop" || reply.content.some(part => part.type === "toolCall")) {
+        return { ...outcome, status: "failed", failureCode: "unavailable" };
+      }
+      const text = reply.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n").trim();
+      const result = BotReviewBatchResultSchema.safeParse({ index, text });
+      if (!result.success) return { ...outcome, status: "failed", failureCode: "unavailable" };
+      await broker.saveReviewResult(result.data, signal);
+    }
+    return { ...outcome, status: signal.aborted ? "cancelled" : "completed" };
+  } catch (error: unknown) {
+    if (signal.aborted) return { ...outcome, status: "cancelled" };
+    if (error instanceof BotBrokerError) return { ...outcome, status: "failed", failureCode: error.code };
+    if (error instanceof BotRunInputError) return { ...outcome, status: "failed", failureCode: "invalid_arguments" };
+    console.warn("[bot-runtime] review batch failed:", error instanceof Error ? error.name : "UnknownError");
+    return { ...outcome, status: "failed", failureCode: "unavailable" };
+  }
 }
 
 interface ActiveRun {
@@ -119,7 +188,7 @@ export function createBotWorker(deps: {
       }
       return { runId: runState.runId, status: "failed", failureCode, toolActions: 0 };
     }
-    return runBotTurn({
+    const input = {
       command,
       broker,
       bridgeOrigin: deps.bridgeOrigin,
@@ -127,8 +196,9 @@ export function createBotWorker(deps: {
       ...(deps.route ? { route: deps.route } : {}),
       signal: runState.controller.signal,
       now,
-      onControl: (control) => { runState.control = control; },
-    });
+    };
+    if (command.slackReviewBatch) return runBatchedReview(input);
+    return runBotTurn({ ...input, onControl: (control) => { runState.control = control; } });
   }
 
   return {
