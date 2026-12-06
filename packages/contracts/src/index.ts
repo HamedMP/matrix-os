@@ -1524,3 +1524,6 @@ export * from '#pilot-cohort';
 export * from "#native-mobile-target";
 
 export * from "#matrix-openai-connection";
+
+export * from "#bot-creation-draft";
+export * from "#bot-creation-wire";

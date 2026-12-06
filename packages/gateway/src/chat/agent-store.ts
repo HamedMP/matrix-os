@@ -8,10 +8,12 @@ import { sql, type Kysely, type Transaction } from "kysely";
 import { z } from "zod/v4";
 import {
   CanonicalOwnerScopeSchema, ChatAgentIdSchema, ChatAgentSchema,
-  MANAGED_CUSTOM_BOT_RECIPE_REF, isAutomaticBotSelection, isManagedCustomBot,
+  MANAGED_CUSTOM_BOT_RECIPE_REF, BotSlackReviewPolicySchema, isAutomaticBotSelection, isManagedCustomBot,
   CreateChatAgentRequestSchema, UpdateChatAgentRequestSchema,
   type BotRecipeRef, type ChatAgent, type CreateChatAgentRequest, type UpdateChatAgentRequest, type StoredChatAgentRecipe,
 } from "@matrix-os/contracts";
+import { fenceArchivedAgentRoute } from "./archive-agent-route.js";
+import { fenceSlackPilotReviewPolicyChange } from "../slack/pilot-review-policy-authority.js";
 import { lockChatAgentOwner } from "./agent-owner-lock.js";
 import { resolveWithinHome } from "../path-security.js";
 import type { ChatDatabase } from "./database.js";
@@ -19,13 +21,25 @@ import type { ChatOwner } from "./records.js";
 
 const MAX_AGENTS = 100;
 const MAX_ROUTINE_BOTS = 64;
-const MAX_DEFINITION_DIRECTORY_ENTRIES = MAX_AGENTS + MAX_ROUTINE_BOTS + 128;
+// Each ordinary Agent can add one private policy sidecar. Routine definitions do not.
+const MAX_DEFINITION_DIRECTORY_ENTRIES = 2 * MAX_AGENTS + MAX_ROUTINE_BOTS + 128;
 const MAX_FILE_BYTES = 40 * 1024;
+const MAX_REVIEW_POLICY_BYTES = 26 * 1024;
 const TEMP_TTL_MS = 15 * 60_000;
-const AgentMetadataSchema = ChatAgentSchema.omit({ instructions: true }).extend({
+const AgentMetadataSchema = ChatAgentSchema.omit({ instructions: true, slackReviewPolicy: true }).extend({
   createHash: z.string().regex(/^[a-f0-9]{64}$/),
 }).strict();
-type StoredAgent = { agent: ChatAgent; createHash: string };
+const SlackReviewPolicyFileSchema = z.strictObject({
+  createHash: AgentMetadataSchema.shape.createHash,
+  createdAt: ChatAgentSchema.shape.createdAt,
+  committed: BotSlackReviewPolicySchema.optional(),
+  prepared: z.strictObject({
+    revision: ChatAgentSchema.shape.revision,
+    updatedAt: ChatAgentSchema.shape.updatedAt,
+    policy: BotSlackReviewPolicySchema,
+  }).optional(),
+});
+type StoredAgent = { agent: ChatAgent; createHash: string; preparedReviewPolicy?: true };
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 function isCode(error: unknown, code: string): boolean {
   return error instanceof Error && "code" in error && error.code === code;
@@ -45,7 +59,7 @@ function assertRoutineDefinition(agent: ChatAgent): void {
   if (reserved !== (agent.recipeRef?.recipeId === recipe.recipeId) || reserved && (
     agent.recipeRef?.version !== recipe.version || agent.recipe || agent.archived || agent.revision !== 1
     || !isAutomaticBotSelection(agent.selection) || agent.name !== recipe.name
-    || agent.description !== recipe.description || agent.instructions !== recipe.instructions
+    || agent.description !== recipe.description || agent.instructions !== recipe.instructions || agent.slackReviewPolicy !== undefined
   )) throw new ChatAgentStoreError("agent_unavailable");
 }
 
@@ -100,15 +114,15 @@ export class ChatAgentStore {
     return current;
   }
 
-  private async withOwnerLock<T>(owner: ChatOwner, action: () => Promise<T>): Promise<T> {
+  private async withOwnerLock<T>(owner: ChatOwner, action: (trx: Transaction<ChatDatabase>) => Promise<T>): Promise<T> {
     this.ownerKey(owner);
     return this.options.db.transaction().execute(async (trx) => {
       await lockChatAgentOwner(trx, owner);
-      return action();
+      return action(trx);
     });
   }
 
-  private async read(path: string): Promise<StoredAgent | null> {
+  private async readText(path: string, maxBytes: number): Promise<string | null> {
     let file;
     try { file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch (error: unknown) {
       if (isCode(error, "ENOENT")) return null;
@@ -117,30 +131,55 @@ export class ChatAgentStore {
     }
     try {
       const info = await file.stat();
-      if (!info.isFile() || info.size > MAX_FILE_BYTES) throw new ChatAgentStoreError("agent_unavailable");
-      const buffer = Buffer.alloc(MAX_FILE_BYTES + 1);
+      if (!info.isFile() || info.size > maxBytes) throw new ChatAgentStoreError("agent_unavailable");
+      const buffer = Buffer.alloc(maxBytes + 1);
       const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
-      if (bytesRead > MAX_FILE_BYTES) throw new ChatAgentStoreError("agent_unavailable");
-      const text = buffer.subarray(0, bytesRead).toString("utf8");
+      if (bytesRead > maxBytes) throw new ChatAgentStoreError("agent_unavailable");
+      return buffer.subarray(0, bytesRead).toString("utf8");
+    } finally { await file.close(); }
+  }
+
+  private async read(path: string): Promise<StoredAgent | null> {
+    const text = await this.readText(path, MAX_FILE_BYTES);
+    if (text === null) return null;
+    try {
       const match = /^---\n([^\n]+)\n---\n([\s\S]*)$/.exec(text);
       if (!match) throw new ChatAgentStoreError("agent_unavailable");
       const metadata = AgentMetadataSchema.parse(JSON.parse(match[1]!));
       const { createHash, ...fields } = metadata;
       const instructions = match[2]!.endsWith("\n") ? match[2]!.slice(0, -1) : match[2]!;
-      const agent = ChatAgentSchema.parse({ ...fields, instructions });
+      const rawPolicy = isRoutineDirectBotId(fields.id) ? null : await this.readText(path.replace(/\.md$/, ".slack-review.json"), MAX_REVIEW_POLICY_BYTES);
+      const policy = rawPolicy === null ? undefined : SlackReviewPolicyFileSchema.parse(JSON.parse(rawPolicy));
+      const ownedPolicy = policy?.createHash === createHash && policy.createdAt === fields.createdAt ? policy : undefined;
+      const prepared = ownedPolicy?.prepared;
+      const matches = prepared?.revision === fields.revision && prepared.updatedAt === fields.updatedAt;
+      const slackReviewPolicy = matches ? prepared.policy : ownedPolicy?.committed;
+      const agent = ChatAgentSchema.parse({ ...fields, instructions, ...(slackReviewPolicy !== undefined ? { slackReviewPolicy } : {}) });
       assertRoutineDefinition(agent);
-      return { agent, createHash };
+      return { agent, createHash, ...(matches ? { preparedReviewPolicy: true } : {}) };
     } catch (error: unknown) {
       if (error instanceof SyntaxError || error instanceof z.ZodError) throw new ChatAgentStoreError("agent_unavailable");
       throw error;
-    } finally { await file.close(); }
+    }
   }
 
   private async write(directory: string, value: StoredAgent, exclusive: boolean): Promise<void> {
-    const { instructions, ...metadata } = value.agent;
+    // Older runtimes still parse the original Markdown schema strictly.
+    const { instructions, slackReviewPolicy: _policy, ...metadata } = value.agent;
     const text = `---\n${JSON.stringify({ ...metadata, createHash: value.createHash })}\n---\n${instructions}\n`;
     if (Buffer.byteLength(text) > MAX_FILE_BYTES) throw new ChatAgentStoreError("agent_unavailable");
-    const path = join(directory, `${value.agent.id}.md`);
+    await this.writeText(directory, `${value.agent.id}.md`, text, exclusive);
+  }
+
+  private async writePolicy(directory: string, stored: StoredAgent, prepared?: z.infer<typeof SlackReviewPolicyFileSchema>["prepared"]) {
+    const { id, createdAt, slackReviewPolicy: committed } = stored.agent;
+    const text = JSON.stringify(SlackReviewPolicyFileSchema.parse({ createHash: stored.createHash, createdAt, committed, prepared }));
+    if (Buffer.byteLength(text) > MAX_REVIEW_POLICY_BYTES) throw new ChatAgentStoreError("agent_unavailable");
+    await this.writeText(directory, `${id}.slack-review.json`, text, false);
+  }
+
+  private async writeText(directory: string, name: string, text: string, exclusive: boolean) {
+    const path = join(directory, name);
     const temporary = join(directory, `.${randomUUID()}.tmp`);
     await writeFile(temporary, text, { flag: "wx", mode: 0o600 });
     try {
@@ -194,6 +233,7 @@ export class ChatAgentStore {
     const agent = ChatAgentSchema.parse({ ...current, recipeRef: MANAGED_CUSTOM_BOT_RECIPE_REF,
       revision: current.revision + 1, updatedAt: (this.options.now?.() ?? new Date()).toISOString() });
     const directory = (await this.directory([this.ownerKey(owner)]))!;
+    if (stored.preparedReviewPolicy) await this.writePolicy(directory, stored);
     await this.write(directory, { agent, createHash: stored.createHash }, false);
     return agent;
   }
@@ -315,7 +355,7 @@ export class ChatAgentStore {
     const id = ChatAgentIdSchema.parse(agentId);
     if (isRoutineDirectBotId(id)) throw new ChatAgentStoreError("agent_not_found");
     const { baseRevision, recipe, ...patch } = UpdateChatAgentRequestSchema.parse(inputValue);
-    return this.withOwnerLock(owner, async () => {
+    const update = (mayFence: boolean) => this.withOwnerLock(owner, async (trx) => {
       const directory = await this.directory([this.ownerKey(owner)]);
       const existing = directory ? await this.read(join(directory, `${id}.md`)) : null;
       if (!existing) throw new ChatAgentStoreError("agent_not_found");
@@ -328,9 +368,31 @@ export class ChatAgentStore {
         ...(recipe && { recipe: resolvedRecipe ?? recipe }),
         revision: baseRevision + 1,
         updatedAt: (this.options.now?.() ?? new Date()).toISOString() });
+      if (patch.archived && await fenceArchivedAgentRoute(trx, owner.ownerId, id, agent.updatedAt)) {
+        // The second owner lock also protects against a replacement grant between phases.
+        if (!mayFence) throw new ChatAgentStoreError("agent_conflict");
+        return null;
+      }
+      const policy = agent.slackReviewPolicy;
+      const changedPolicy = policy !== undefined && policy !== existing.agent.slackReviewPolicy;
+      if (patch.slackReviewPolicy !== undefined) {
+        await fenceSlackPilotReviewPolicyChange(trx, owner, id, patch.slackReviewPolicy, agent.updatedAt);
+      }
+      if (changedPolicy) {
+        // If the Markdown rename is interrupted, the old revision sees the prior policy.
+        await this.writePolicy(directory!, existing, { policy, revision: agent.revision, updatedAt: agent.updatedAt });
+      } else if (existing.preparedReviewPolicy) {
+        await this.writePolicy(directory!, existing);
+      }
       await this.write(directory!, { agent, createHash: existing.createHash }, false);
+      if (changedPolicy) await this.writePolicy(directory!, { agent, createHash: existing.createHash });
       return agent;
     });
+    // Commit withdrawal before archiving the Markdown definition. An interrupted file
+    // save leaves the route withdrawn, so a pending job cannot publish to an archived Agent.
+    const result = await update(true) ?? await update(false);
+    if (!result) throw new ChatAgentStoreError("agent_conflict");
+    return result;
   }
 
   private async closeSweepDirectories(): Promise<void> {
