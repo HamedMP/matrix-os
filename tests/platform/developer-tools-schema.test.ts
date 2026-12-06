@@ -6,6 +6,7 @@ import {
   DEFAULT_DEVELOPER_TOOLS,
   DeveloperToolsSchema,
   defaultDeveloperToolsForServerType,
+  developerToolsShellList,
   developerToolsAllowedForServerType,
   parseDeveloperToolsJson,
   resolveProvisioningDeveloperTools,
@@ -20,6 +21,14 @@ describe('developer tool selection schema', () => {
       'opencode',
       'pi',
     ]);
+  });
+
+  it('offers Antigravity as an opt-in tool that is never preinstalled by default', () => {
+    expect(DeveloperToolsSchema.parse(['antigravity', 'codex'])).toEqual(['codex', 'antigravity']);
+    expect(DEFAULT_DEVELOPER_TOOLS).toEqual(['codex', 'claude-code', 'opencode', 'pi']);
+    expect(parseDeveloperToolsJson(null)).not.toContain('antigravity');
+    expect(defaultDeveloperToolsForServerType('cpx42')).not.toContain('antigravity');
+    expect(developerToolsShellList(['antigravity', 'pi'])).toBe('pi antigravity');
   });
 
   it('rejects unknown developer tool ids', () => {
