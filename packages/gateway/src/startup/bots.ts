@@ -1,5 +1,7 @@
 import { canProposeBotSettings } from "../chat/bot-settings-authority.js";
 import { createBotSelectedChatReader } from "../chat/bot-selected-chat.js";
+import { createSlackAgentRouteLane } from "./slack-agent-route-lane.js";
+import { createSlackWorkspaceRouteResolver } from "../slack/agent-routes.js";
 import type { SlackBotPlatform } from "./slack-platform.js";
 import { retireRevokedSlackJobs } from "../slack/rule-revocation.js";
 import { createSlackRuleTools, type SlackRuleTools } from "../slack/rule-tools.js";
@@ -27,13 +29,14 @@ import { createGoogleQualifiedCredentialManager } from '../google-data/managed/c
 import type { FundedAiRuntimeConfig } from '../funded-ai-credential-manager.js';
 import { createBotInputHistoryReader } from "../bots/historical-input.js";
 import { createPrivateSlackThreadContext, type PrivateSlackThreadContext } from "../slack/private-thread-context.js";
-import { createSlackOwnerClient } from "./slack-owner-client.js";
+import { createPilotChannelReader, createSlackOwnerClient } from "./slack-owner-client.js";
 import { createSharedAttachmentSource } from "../bots/shared-integration-attachment.js";
 import { createGoogleBrokerRuntime } from './google-data.js';
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { getGithubDeveloperStatus } from "../github-developer-status.js";
+import { createGithubDeveloperReviewClient } from "../bots/github-developer-review.js";
 import { createGithubDeveloperService } from "../bots/github-developer-service.js";
 import { createBotGithubDeveloperTools } from "../bots/github-developer-tools.js";
 import { parseIsolatedChatEnvelope } from "@matrix-os/contracts";
@@ -316,11 +319,17 @@ export async function startBots(options: {
   const transact = createBotStateTransactions(options.repository);
   const routineApprovals=createBotRoutineApprovals({db,transact,source:chatgptPlanPeers,now:options.now,definitionRevision:async(ownerId,botId)=>{const agent=await options.agents.get({type:"personal",ownerId},botId);if(!agent?.recipeRef || agent.archived) throw new BotStateError("not_found");return agent.revision;}});
   const routines=createBotRoutineExecution({db,transact,approvals:routineApprovals,available:()=>Boolean(options.host?.available),now:options.now});
-  const enrolledPlatform = options.slackPlatform === undefined ? options.routineActionPlatform : options.slackPlatform;
-  const enrolledPreview = enrolledPlatform && options.runtimeOwnerId && /^pr-[1-9][0-9]{0,8}$/.test(enrolledPlatform.runtimeSlot) && enrolledPlatform.handle === enrolledPlatform.runtimeSlot;
+  const enrolledPlatform: SlackBotPlatform | null | undefined = options.slackPlatform === undefined
+    ? options.routineActionPlatform : options.slackPlatform;
+  const devTarget = enrolledPlatform?.devTarget;
+  const enrolledSlackEnabled = enrolledPlatform && (devTarget
+    ? enrolledPlatform.runtimeSlot === "dev" && enrolledPlatform.handle === devTarget.handle
+      && enrolledPlatform.machineId === devTarget.machineId && options.runtimeOwnerId === devTarget.ownerId
+      && options.computerId === devTarget.handle
+    : /^pr-[1-9][0-9]{0,8}$/.test(enrolledPlatform.runtimeSlot) && enrolledPlatform.handle === enrolledPlatform.runtimeSlot);
   const corePlatform = options.routineActionPlatform;
   const corePreview = corePlatform && options.runtimeOwnerId && /^pr-[1-9][0-9]{0,8}$/.test(corePlatform.runtimeSlot) && corePlatform.handle === corePlatform.runtimeSlot;
-  const integrationClient = options.integrations || corePreview || enrolledPreview
+  const integrationClient = options.integrations || corePreview || (enrolledSlackEnabled && options.runtimeOwnerId)
     ? createBotIntegrationClient(options.integrations ?? (async () => new Response(null, {status:503}))) : undefined;
   let enrolledSlack: EnrolledSlackReadSource | undefined;
   const integrationTools = integrationClient
@@ -345,9 +354,26 @@ export async function startBots(options: {
   startupCleanup.push(stopConnections);
   const memory = createBotMemoryService({ transact });
   const grants = createBotGrantService({ transact });
+  const githubDeveloperStatus = (signal: AbortSignal) => getGithubDeveloperStatus({ homePath: options.homePath,
+    runCommand: (command, args, commandOptions) => promisify(execFile)(command, args, { ...commandOptions,
+      encoding: "utf8", killSignal: "SIGKILL", signal: AbortSignal.any([signal, lifetime.signal, AbortSignal.timeout(commandOptions.timeout)]) }) });
+  const githubReview = readBotResourceGitHubReviewConfig(process.env);
+  const githubReviewClient = enrolledSlackEnabled && devTarget?.agentRoutes && options.runtimeOwnerId && githubReview
+    ? createGithubDeveloperReviewClient({ homePath: options.homePath, ownerId: options.runtimeOwnerId, repository: githubReview,
+      async status(signal) {
+        const status = await githubDeveloperStatus(signal);
+        return { user: status.user, ready: status.authenticated && status.gitProtocol === "ssh" && status.sshStatus === "verified" };
+      },
+    }) : undefined;
+  const slackAgentRoutes = createSlackAgentRouteLane({
+    platform: enrolledPlatform, ownerId: options.runtimeOwnerId, computerId: options.computerId,
+    transact, isActiveManagedAgent, repository: githubReview,
+    github: githubReviewClient,
+  });
   const resourceGrants = createBotResourceGrantService({ transact, now, isActiveManagedAgent, providers: createBotResourceCandidates({
-    client: options.integrations ? integrationClient : undefined,
-    githubReview: readBotResourceGitHubReviewConfig(process.env), runtimeOwnerId: options.runtimeOwnerId,
+    client: githubReviewClient,
+    githubReview, runtimeOwnerId: options.runtimeOwnerId, slackRouteChannels: slackAgentRoutes?.listChannels,
+    readPilotChannel: enrolledPlatform && devTarget && enrolledSlackEnabled ? createPilotChannelReader(enrolledPlatform) : undefined,
   }) });
   const stopSweep = startBotInteractionSweeper({ intervalMs: INTERACTION_SWEEP_MS, expire: () => interactions.expireAllDue() });
   startupCleanup.push(stopSweep);
@@ -486,9 +512,7 @@ export async function startBots(options: {
     ...(options.sharedBrowser ? { sharedBrowser: options.sharedBrowser } : {}),
     ...(integrationClient ? { integrations: integrationClient } : {}),
     ...(options.managedMcp ? { mcp: options.managedMcp.client, approvals: options.managedMcp.approvals } : {}) });
-  const githubDeveloperService = createGithubDeveloperService({ homePath: options.homePath, status: signal => getGithubDeveloperStatus({ homePath: options.homePath,
-      runCommand: (command, args, commandOptions) => promisify(execFile)(command, args, { ...commandOptions,
-        encoding: "utf8", killSignal: "SIGKILL", signal: AbortSignal.any([signal, lifetime.signal, AbortSignal.timeout(commandOptions.timeout)]) }) }) });
+  const githubDeveloperService = createGithubDeveloperService({ homePath: options.homePath, status: githubDeveloperStatus });
   const githubDeveloper = createBotGithubDeveloperTools({ transact, now: options.now, service: githubDeveloperService,
     authorizeManaged: (binding, request, plan, signal) => ownerTools.authorizeGithub(binding, request, plan, signal),
   });
@@ -498,27 +522,34 @@ export async function startBots(options: {
   let slackMentionSummaries: SlackMentionSummaries | undefined;
   let slackRules: SlackRuleTools | undefined;
   const platform = enrolledPlatform;
-  if (platform && options.runtimeOwnerId && /^pr-[1-9][0-9]{0,8}$/.test(platform.runtimeSlot) && platform.handle === platform.runtimeSlot) {
+  if (platform && options.runtimeOwnerId && enrolledSlackEnabled) {
     try {
       const slackClient = createSlackOwnerClient(platform);
       const botAvailable = async (target: {ownerId:string;botId:string;chatId:string}) => {
+        if (devTarget && (target.ownerId !== devTarget.ownerId || target.botId !== devTarget.botId || target.chatId !== devTarget.chatId)) return false;
         const bot = await options.agents.get({ type: "personal", ownerId: target.ownerId }, target.botId);
         return Boolean(bot?.recipeRef && !bot.archived);
       };
-      slackMentionSummaries = await createSlackMentionSummaries({ db, ownerId: options.runtimeOwnerId, runtimeId: platform.machineId, authorize: slackClient.readThreadContextAccess, readThread: slackClient.readSummaryThread, botAvailable });
+      const routed = devTarget ? slackAgentRoutes?.worker : createSlackWorkspaceRouteResolver({
+        ownerId: options.runtimeOwnerId, runtimeId: platform.machineId, transact,
+        verifyChannel: slackClient.verifyWorkspaceChannel,
+        async isActiveManagedAgent(ownerId, agentId) {
+          const agent = await options.agents.get({ type: "personal", ownerId }, agentId);
+          return Boolean(agent?.recipeRef && !agent.archived);
+        },
+      });
+      slackMentionSummaries = await createSlackMentionSummaries({ db, ownerId: options.runtimeOwnerId, runtimeId: platform.machineId,
+        authorize: slackClient.readThreadContextAccess, readThread: slackClient.readSummaryThread, botAvailable, routed });
       slackThreadContext = await createPrivateSlackThreadContext({
         db, ownerId: options.runtimeOwnerId, runtimeId: platform.machineId, authorize: slackClient.readThreadContextAccess,
         discoverEnrollment: slackClient.discoverThreadEnrollment,
         onReceive: slackMentionSummaries.receive,
-        botAvailable: async target => {
-          const bot = await options.agents.get({ type: "personal", ownerId: target.ownerId }, target.botId);
-          return Boolean(bot?.recipeRef && !bot.archived);
-        },
+        botAvailable,
       });
       slackRules = createSlackRuleTools({
         db, ownerId: options.runtimeOwnerId, runtimeId: platform.machineId, context: slackThreadContext,
-        workspaceSource: slackClient.discoverWorkspaceSource,
-        registerWorkspaceSource: slackClient.registerWorkspaceSource,
+        workspaceSource: devTarget ? undefined : slackClient.discoverWorkspaceSource,
+        registerWorkspaceSource: devTarget ? undefined : slackClient.registerWorkspaceSource,
         afterCommit: chatId => retireRevokedSlackJobs(db, options.runtimeOwnerId!, chatId, runId => orchestrator.cancel(runId)),
       });
       enrolledSlack = createEnrolledSlackReadSource({ context: slackThreadContext, read: slackClient.readEnrolledContext });

@@ -33,6 +33,7 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/gateway/jev-inbox-batch-postgres.test.ts',
   'tests/gateway/jev-repository-postgres.test.ts',
   'tests/gateway/sites-bootstrap-postgres.test.ts',
+  'tests/gateway/slack-agent-route-intake.test.ts',
   'tests/gateway/slack-agent-route-jobs.test.ts',
   'tests/gateway/slack-enrollment.test.ts',
   'tests/gateway/slack-mention-summary-integration.test.ts',
