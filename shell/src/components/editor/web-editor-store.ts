@@ -154,6 +154,7 @@ export const useWebEditor = create<WebEditorState>()((set, get) => {
       updateTab(path, file => ({ ...file, status: "saving", error: undefined }));
       const { baseline, body, content } = tab.document;
       try {
+        if (editorText(body) !== content) throw new Error("EditorTextMismatch");
         if (!overwrite) {
           const diskContent = await readEditorFile(path, scope.gatewayUrl, controller.signal);
           if (controller.signal.aborted || currentScope() !== scope) return;

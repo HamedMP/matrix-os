@@ -58,6 +58,21 @@ describe("Web Editor workspace controls", () => {
     await waitFor(() => expect(writes).toEqual(["Alpha\r\nBravo\nGamma\r", "First\r\nHeading\r\nBravo\nGamma\r"]));
   });
 
+  it.each([
+    { name: "deleting between two breaks", initial: "Alpha\rMiddle\nOmega", from: 6, to: 12, insert: "", body: "Alpha\r\r\nOmega" },
+    { name: "replacing a region with a blank line", initial: "Alpha\rMiddle\nOmega", from: 0, to: 18, insert: "First\n\nLast", body: "First\r\r\nLast" },
+    { name: "deleting after consecutive CR breaks", initial: "Alpha\r\rMiddle\nOmega", from: 7, to: 13, insert: "", body: "Alpha\r\r\r\nOmega" },
+  ])("keeps adjacent CR and LF breaks distinct when $name", async ({ initial, from, to, insert, body }) => {
+    disk = initial;
+    const { view } = await openFile();
+
+    act(() => view.dispatch({ changes: { from, to, insert } }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(writes).toEqual([body]));
+    expect(disk.replace(/\r\n?/g, "\n")).toBe(view.state.doc.toString());
+  });
+
   it("keeps a dirty draft on Cancel and drops it only after Discard", async () => {
     const { view } = await openFile();
     act(() => view.dispatch({ changes: { from: 0, to: 5, insert: "Draft" } }));

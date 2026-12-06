@@ -27,16 +27,25 @@ export function applyEditorChanges(body: string, changes: ChangeSet): string {
     return offset + extraCharacters;
   }
 
+  function append(part: string) {
+    if (!part) return;
+    const previous = parts.at(-1);
+    // Joining a lone CR directly to an LF would turn two editor lines into one.
+    parts.push(previous?.endsWith("\r") && part.startsWith("\n") ? "\r" + part : part);
+  }
+
   changes.iterChanges((from, to, _newFrom, _newTo, text) => {
     const start = bodyOffset(from);
     const end = bodyOffset(to);
     const replacedSeparators = body.slice(start, end).match(/\r\n|\r|\n/g) ?? [];
-    let index = 0;
-    const insert = text.toString().replaceAll("\n", () => replacedSeparators[index++] ?? defaultSeparator);
-    parts.push(body.slice(cursor, start), insert);
+    append(body.slice(cursor, start));
+    text.toString().split("\n").forEach((line, index) => {
+      if (index > 0) append(replacedSeparators[index - 1] ?? defaultSeparator);
+      append(line);
+    });
     cursor = end;
   });
-  parts.push(body.slice(cursor));
+  append(body.slice(cursor));
   return parts.join("");
 }
 
