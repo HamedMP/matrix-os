@@ -59,6 +59,7 @@ export function UserMessage({
                   className="[&_p:first-child]:mt-0 [&_p:last-child]:mb-0"
                   copyText={callbacks.copyText}
                   openFile={callbacks.openFile}
+                  fileActions={callbacks.fileActions}
                   openWebLink={callbacks.openWebLink}
                   renderReferenceLink={(href) => {
                     const segment = inlineReferences.get(href);

@@ -1,5 +1,5 @@
-import { Trash2 } from "@renderer/lib/hugeicons";
-import { useEffect, useState } from "react";
+import { Copy, Trash2 } from "@renderer/lib/hugeicons";
+import { useEffect, useRef, useState } from "react";
 import type { Project } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
 import { useProjectLifecycle } from "../../stores/project-lifecycle";
@@ -20,6 +20,19 @@ export default function ProjectLifecycleDialog({
   const clearError = useProjectLifecycle((state) => state.clearError);
   const deleteProject = useProjectLifecycle((state) => state.deleteProject);
   const [confirmation, setConfirmation] = useState("");
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (copiedTimer.current) clearTimeout(copiedTimer.current); }, []);
+  const copyName = async () => {
+    try {
+      await navigator.clipboard.writeText(project.name);
+      setCopied(true);
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+      copiedTimer.current = setTimeout(() => setCopied(false), 2000);
+    } catch (error: unknown) {
+      console.warn("[project-lifecycle] copy name failed", error instanceof Error ? error.name : "UnknownError");
+    }
+  };
   const pending = pendingProjectSlug === project.slug;
 
   useEffect(() => {
@@ -74,8 +87,22 @@ export default function ProjectLifecycleDialog({
         <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
           This will stop project tasks and terminal sessions and delete all associated chats and sessions.
         </p>
-        <label className="block text-sm font-medium" style={{ color: "var(--text-primary)" }}>
-          Type {project.name} to confirm
+        <div className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
+          <p className="flex flex-wrap items-center gap-1.5">
+            Type
+            <code
+              data-testid="project-delete-name"
+              className="select-all rounded px-1.5 py-0.5 font-mono text-[13px]"
+              style={{ background: "var(--bg-sunken)", color: "var(--text-primary)" }}
+            >
+              {project.name}
+            </code>
+            <Button variant="ghost" aria-label="Copy project name" title="Copy project name" className="h-6 px-1.5" onClick={() => void copyName()}>
+              <Copy size={13} aria-hidden />
+            </Button>
+            to confirm
+            {copied ? <span role="status" className="text-xs font-normal" style={{ color: "var(--text-tertiary)" }}>Copied</span> : null}
+          </p>
           <input
             aria-label={`Type ${project.name} to confirm`}
             autoComplete="off"
@@ -84,7 +111,7 @@ export default function ProjectLifecycleDialog({
             className="mt-2 h-9 w-full rounded-md border px-3 text-sm outline-none focus:border-[var(--accent)]"
             style={{ background: "var(--bg-surface)", borderColor: "var(--border-default)", color: "var(--text-primary)" }}
           />
-        </label>
+        </div>
         {error ? <p role="alert" className="text-sm" style={{ color: "var(--danger-text)" }}>{error}</p> : null}
       </div>
 

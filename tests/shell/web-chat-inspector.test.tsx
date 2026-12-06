@@ -52,6 +52,18 @@ it('reveals a selected file through an ancestor beyond the first directory windo
  render(<WebChatInspector {...inspectorProps({filePath:'folder_1001/preview.txt'})}/>);
  expect((await screen.findByRole('treeitem',{name:'preview.txt'})).getAttribute('aria-selected')).toBe('true');
 });
+it('reveals a selected file under a hidden home folder and centres it', async () => {
+ const scrollIntoView=vi.fn(); Element.prototype.scrollIntoView=scrollIntoView;
+ // The Gateway listing never returns dot entries.
+ const listings:Record<string,Array<{name:string;type:string}>>={'':[{name:'apps',type:'directory'}],'.config':[{name:'stripe',type:'directory'}],'.config/stripe':[{name:'credentials.json',type:'file'}]};
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json({entries:listings[new URL(url).searchParams.get('path')??'']??[]})));
+ render(<WebChatInspector {...inspectorProps({filePath:'.config/stripe/credentials.json'})}/>);
+ const file=await screen.findByRole('treeitem',{name:'credentials.json'});
+ expect(file.getAttribute('aria-selected')).toBe('true');
+ expect(screen.getByRole('treeitem',{name:'.config'}).getAttribute('data-hidden-entry')).toBe('true');
+ expect(screen.getByRole('treeitem',{name:'stripe'})).toBeTruthy();
+ await waitFor(()=>expect(scrollIntoView).toHaveBeenCalledWith({block:'center'}));
+});
 it('searches unopened project folders through the bounded Gateway file search', async () => {
  const homePath=await realpath(await mkdtemp(join(tmpdir(),'eng461-file-search-')));
  try {

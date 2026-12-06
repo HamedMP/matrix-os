@@ -194,3 +194,62 @@ it("preserves a bot workspace root when resolving and opening its app artifact",
   expect(resolveApp).toHaveBeenCalledWith("apps/chart", root);
   expect(openApp).toHaveBeenCalledWith("apps/chart", root);
 });
+
+function fileActionsMock() {
+  return vi.fn((path: string, kind: "file" | "directory") => ({
+    name: path.split("/").filter(Boolean).at(-1) ?? path,
+    onOpenInSidebar: vi.fn(),
+    ...(kind === "directory" ? {} : { onOpenInEditor: vi.fn(), onDownload: vi.fn() }),
+    onOpenInFiles: vi.fn(),
+    onCopyFullPath: vi.fn(async () => {}),
+    onCopyPath: vi.fn(async () => {}),
+  }));
+}
+
+it("offers file actions when a message path chip is right-clicked", async () => {
+  const fileActions = fileActionsMock();
+  render(<MessageResponse copyText={vi.fn()} openFile={vi.fn(() => true)} fileActions={fileActions}>
+    {"Saved in `~/.config/stripe/credentials.json`."}
+  </MessageResponse>);
+  fireEvent.contextMenu(screen.getByRole("button", { name: /credentials\.json/ }));
+  await screen.findByRole("menu");
+  expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    "Open in sidebar", "Open in Editor", "Open in Files", "Copy full path", "Copy relative path", "Download",
+  ]);
+  expect(fileActions).toHaveBeenCalledWith("~/.config/stripe/credentials.json", "file");
+});
+
+it("offers file actions on a markdown file link", async () => {
+  render(<MessageResponse copyText={vi.fn()} openFile={vi.fn(() => true)} fileActions={fileActionsMock()}>
+    {"See [creds](~/.config/stripe/credentials.json)."}
+  </MessageResponse>);
+  fireEvent.contextMenu(screen.getByRole("link", { name: "creds" }));
+  expect(await screen.findByRole("menuitem", { name: "Copy full path credentials.json" })).toBeTruthy();
+});
+
+it("drops a line suffix before resolving a path's file actions", () => {
+  const fileActions = fileActionsMock();
+  render(<MessageResponse copyText={vi.fn()} openFile={vi.fn(() => true)} fileActions={fileActions}>{"Look at `src/a.ts:42`."}</MessageResponse>);
+  expect(fileActions).toHaveBeenCalledWith("src/a.ts", "file");
+});
+
+it("offers folder actions without Editor or Download on a folder chip", async () => {
+  render(<MessageResponse copyText={vi.fn()} openFile={vi.fn(() => true)} fileActions={fileActionsMock()}>{"Everything is in `apps/notes/`."}</MessageResponse>);
+  fireEvent.contextMenu(screen.getByLabelText(/Folder path: notes/));
+  expect(await screen.findByRole("menuitem", { name: "Open in Files notes" })).toBeTruthy();
+  expect(screen.queryByRole("menuitem", { name: /Open in Editor/ })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: /Download/ })).toBeNull();
+});
+
+it("runs the latest file actions when a menu item is chosen after the callbacks change", async () => {
+  const first = vi.fn(async () => {});
+  const second = vi.fn(async () => {});
+  const actions = (copy: () => Promise<void>) => vi.fn((path: string) => ({ name: path.split("/").at(-1) ?? path, onCopyPath: copy }));
+  const markdown = "See `apps/notes/todo.md`.";
+  const { rerender } = render(<MessageResponse copyText={vi.fn()} openFile={vi.fn(() => true)} fileActions={actions(first)}>{markdown}</MessageResponse>);
+  rerender(<MessageResponse copyText={vi.fn()} openFile={vi.fn(() => true)} fileActions={actions(second)}>{markdown}</MessageResponse>);
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Open todo.md" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Copy path todo.md" }));
+  await vi.waitFor(() => expect(second).toHaveBeenCalled());
+  expect(first).not.toHaveBeenCalled();
+});

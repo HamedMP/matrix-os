@@ -1,4 +1,4 @@
-import type { BrowserPermissionClient } from "@matrix-os/ui";
+import type { BrowserPermissionClient, FileActionHandlers } from "@matrix-os/ui";
 import type { BrowserPermissionChoice, CanonicalChatApprovalView } from "@matrix-os/contracts";
 import type { ChatSubagent, CanonicalChatApprovalDecision, ImportedChatAssetRef } from "@matrix-os/contracts";
 import type { ChatRunContext, CanonicalChatExecutionRootRef, CanonicalChatInputView, CanonicalSubmitChatInputRequest } from "@matrix-os/contracts";
@@ -166,6 +166,8 @@ export interface ConversationPresentationCallbacks {
   onPermissionMode?: (mode: "supervised" | "full_access") => void;
   onTryAgain?: (prompt: string) => void;
   openFile?: (path: string, executionRoot?: CanonicalChatExecutionRootRef) => boolean;
+  /** Right-click actions for a path in a message; null when the path cannot be resolved. */
+  fileActions?: (path: string, kind: "file" | "directory", executionRoot?: CanonicalChatExecutionRootRef) => (FileActionHandlers & { name: string }) | null;
   openImportedAsset?: (asset: ImportedChatAssetRef) => Promise<void>;
   openAttachment?: (path: string) => boolean;
   openWebLink?: (url: string) => boolean;

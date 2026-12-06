@@ -10,7 +10,8 @@ import { useConnection } from "../../desktop/src/renderer/src/stores/connection"
 import FilesWorkspace from "../../desktop/src/renderer/src/features/files/FilesWorkspace";
 import { inspectorFileViewKey, useInspectorFileViews, useFilesNavigation } from "../../desktop/src/renderer/src/stores/files-navigation";
 
-const { download, save } = vi.hoisted(() => ({ download: vi.fn(), save: vi.fn() }));
+const { download, save, openInEditor } = vi.hoisted(() => ({ download: vi.fn(), save: vi.fn(), openInEditor: vi.fn(async () => true) }));
+vi.mock("@desktop/renderer/src/features/editor/desktop-editor-store", async (importOriginal) => ({ ...(await importOriginal<object>()), openResourceInDesktopEditor: openInEditor }));
 vi.mock("@desktop/renderer/src/features/files/use-file-download", () => ({ useDesktopFileDownload: () => ({ download, pending: false }) }));
 vi.mock("../../packages/ui/src/files/file-image-actions", () => ({ savePreviewBlob: save, copyFileImage: vi.fn() }));
 
@@ -555,7 +556,7 @@ it.each(["README.md", "notes"])("offers Files, copy path and download on the %s 
   const navigate = vi.spyOn(useFilesNavigation.getState(), "navigate");
   render(<InspectorFilesPanel scope={{ kind: "home", chatId: "chat" }} browserOnly />);
   fireEvent.contextMenu(await screen.findByRole("button", { name: path === "notes" ? "Expand folder notes" : "Open file README.md" }));
-  fireEvent.click(await screen.findByRole("menuitem", { name: `Copy path ${path}` }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: `Copy relative path ${path}` }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(path));
   await waitFor(() => expect(screen.getByRole("menuitem", { name: `Open in Files ${path}` }).hasAttribute("data-disabled")).toBe(false));
   fireEvent.click(screen.getByRole("menuitem", { name: `Open in Files ${path}` }));
@@ -564,6 +565,25 @@ it.each(["README.md", "notes"])("offers Files, copy path and download on the %s 
   fireEvent.click(screen.getByRole("menuitem", { name: `Download ${path}` }));
   if (path === "notes") await waitFor(() => expect(save).toHaveBeenCalledWith(expect.any(Blob), "notes.zip"));
   else expect(download).toHaveBeenCalledWith(path);
+});
+
+it("offers Editor and the full path on a home file row", async () => {
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  render(<InspectorFilesPanel scope={{ kind: "home", chatId: "chat" }} browserOnly />);
+  fireEvent.contextMenu(await screen.findByRole("button", { name: "Open file README.md" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Copy full path README.md" }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith("/home/matrix/home/README.md"));
+  await waitFor(() => expect(screen.getByRole("menuitem", { name: "Open in Editor README.md" }).hasAttribute("data-disabled")).toBe(false));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open in Editor README.md" }));
+  await waitFor(() => expect(openInEditor).toHaveBeenCalledWith({ kind: "home", path: "README.md" }, expect.any(Function)));
+});
+
+it("does not offer Editor on a folder row", async () => {
+  render(<InspectorFilesPanel scope={{ kind: "home", chatId: "chat" }} browserOnly />);
+  fireEvent.contextMenu(await screen.findByRole("button", { name: "Expand folder notes" }));
+  await screen.findByRole("menuitem", { name: "Open in Files notes" });
+  expect(screen.queryByRole("menuitem", { name: "Open in Editor notes" })).toBeNull();
 });
 
 it("searches filenames beyond expanded folders and opens a matching file", async () => {
