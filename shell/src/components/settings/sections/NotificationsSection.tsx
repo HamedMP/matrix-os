@@ -6,7 +6,7 @@ import { NotificationSettingsPanel } from "@matrix-os/ui";
 import { getGatewayUrl } from "@/lib/gateway";
 import { useShellAuthIdentity } from "@/lib/shell-auth-identity";
 
-export function NotificationsSection() {
+export function NotificationsSection({ mobile }: { mobile: boolean }) {
   const gateway = getGatewayUrl();
   const { isLoaded, userId, sessionId } = useShellAuthIdentity();
   const client = useMemo(() => createNotificationSettingsClient((path, request) => {
@@ -15,12 +15,12 @@ export function NotificationsSection() {
     return fetch(`${gateway}${path}`, { ...request, credentials: "same-origin", redirect: "error",
       signal: request.signal ? AbortSignal.any([request.signal, timeout]) : timeout });
   }), [gateway, userId, sessionId]);
-  return <section className="space-y-5" aria-label="Notifications">
-    <div>
-      <h2 className="text-lg font-medium text-foreground">Notifications</h2>
+  return <section className="mx-auto w-full max-w-2xl space-y-6 px-5 py-5 md:p-6" aria-label="Notifications">
+    <div className="space-y-1">
+      {mobile ? null : <h2 className="text-lg font-semibold text-foreground">Notifications</h2>}
       <p className="text-sm text-muted-foreground">Manage alerts for this Matrix computer.</p>
     </div>
-    {isLoaded && userId ? <NotificationSettingsPanel key={`${userId}:${sessionId}:${gateway}`} client={client} />
+    {isLoaded && userId ? <NotificationSettingsPanel key={`${userId}:${sessionId}:${gateway}`} client={client} groupHeading={mobile ? "h2" : "h3"} />
       : <p className="text-sm text-muted-foreground">Connect to a Matrix computer to manage notifications.</p>}
   </section>;
 }

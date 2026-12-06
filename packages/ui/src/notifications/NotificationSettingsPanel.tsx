@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { NotificationDevice, NotificationPreferences, NotificationSettingsClient } from "@matrix-os/contracts/notifications";
 import { Button } from "../Button.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
@@ -17,22 +17,32 @@ const AWAY_AFTER = [[60, "1 minute"], [180, "3 minutes"], [300, "5 minutes"], [6
 const PHONE_MODE = [["when_away", "When away"], ["always", "Always"], ["never", "Never"]] as const;
 const PERMISSION_LABELS = { granted: "Allowed", denied: "Blocked in system settings", default: "Permission not granted" };
 
-function Group({ title, children }: { title: string; children: ReactNode }) {
-  return <section className="space-y-2" aria-label={title}>
-    <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-    <div className="divide-y divide-border rounded-lg border border-border px-3">{children}</div>
+const ROW = "flex min-h-11 min-w-0 items-center justify-between gap-3 py-2 text-sm text-[var(--text-primary)]";
+const HELP_TEXT = "text-sm text-[var(--text-secondary)]";
+const ACTION = "max-w-full focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[var(--ring,var(--text-primary))] max-md:min-h-11";
+
+type GroupHeading = "h2" | "h3" | "h4";
+
+function Group({ title, heading: Heading, children }: { title: string; heading: GroupHeading; children: ReactNode }) {
+  const headingId = useId();
+  return <section className="min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 pb-1 pt-3" aria-labelledby={headingId}>
+    <Heading id={headingId} className="mb-1 text-sm font-medium leading-5 text-[var(--text-primary)]">{title}</Heading>
+    <div className="divide-y divide-[var(--border-subtle)]">{children}</div>
   </section>;
 }
 
 function Check({ label, hint, ariaLabel, checked, onChange, disabled }: {
   label: string; hint?: string; ariaLabel?: string; checked: boolean; onChange(value: boolean): void; disabled?: boolean;
 }) {
-  return <label className="flex min-h-11 items-center justify-between gap-3 py-2 text-sm text-foreground">
-    <span>
-      <span className="block">{label}</span>
-      {hint ? <span className="block text-xs text-muted-foreground">{hint}</span> : null}
+  const labelId = useId();
+  const hintId = `${labelId}-hint`;
+  return <label className={`${ROW} cursor-pointer has-disabled:cursor-default`}>
+    <span className="min-w-0 wrap-break-word">
+      <span id={labelId} className="block">{label}</span>
+      {hint ? <span id={hintId} className="mt-0.5 block text-xs text-[var(--text-secondary)]">{hint}</span> : null}
     </span>
-    <input className="size-4 shrink-0 accent-primary" type="checkbox" aria-label={ariaLabel}
+    <input className="size-4 shrink-0 accent-[var(--primary,var(--text-primary))] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring,var(--text-primary))] disabled:opacity-50"
+      type="checkbox" aria-label={ariaLabel} aria-labelledby={ariaLabel ? undefined : labelId} aria-describedby={hint ? hintId : undefined}
       checked={checked} disabled={disabled} onChange={(event) => onChange(event.currentTarget.checked)} />
   </label>;
 }
@@ -40,13 +50,13 @@ function Check({ label, hint, ariaLabel, checked, onChange, disabled }: {
 function Choice<T extends string | number>({ label, value, options, onChange, disabled }: {
   label: string; value: T; options: ReadonlyArray<readonly [T, string]>; onChange(value: T): void; disabled?: boolean;
 }) {
-  return <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-2 text-sm">
-    <span>{label}</span>
+  return <div className={`${ROW} flex-wrap`}>
+    <span className="min-w-0 flex-[1_1_10rem] wrap-break-word">{label}</span>
     <Select disabled={disabled} value={String(value)} onValueChange={(selected) => {
       const match = options.find(([option]) => String(option) === selected);
       if (match) onChange(match[0]);
     }}>
-      <SelectTrigger aria-label={label} size="sm"><SelectValue /></SelectTrigger>
+      <SelectTrigger aria-label={label} size="sm" className="max-w-full shrink-0 max-md:min-h-11"><SelectValue /></SelectTrigger>
       <SelectContent position="popper">
         {options.map(([option, name]) => <SelectItem key={option} value={String(option)}>{name}</SelectItem>)}
       </SelectContent>
@@ -59,7 +69,7 @@ function applyEdits<T extends object>(previous: T, draft: T, latest: T): T {
   return { ...latest, ...Object.fromEntries(edits) };
 }
 
-export function NotificationSettingsPanel({ client }: { client: NotificationSettingsClient }) {
+export function NotificationSettingsPanel({ client, groupHeading = "h3" }: { client: NotificationSettingsClient; groupHeading?: GroupHeading }) {
   const lifetime = useRef<AbortController | null>(null);
   const preferenceWrite = useRef(false);
   const deviceAction = useRef(false);
@@ -188,20 +198,20 @@ export function NotificationSettingsPanel({ client }: { client: NotificationSett
 
   const dirty = Boolean(base && draft && JSON.stringify(base) !== JSON.stringify(draft));
   const controlsDisabled = saving || conflict;
-  return <div className="grid gap-5">
-    {base === undefined ? <p role="status" className="text-sm text-muted-foreground">Loading notification settings…</p> : null}
-    {base === null ? <div className="space-y-2"><p role="alert">Notification settings are unavailable.</p>
-      <Button variant="secondary" onClick={() => {
+  return <div className="grid min-w-0 gap-4">
+    {base === undefined ? <p role="status" className={HELP_TEXT}>Loading notification settings…</p> : null}
+    {base === null ? <div className="space-y-2"><p role="alert" className={HELP_TEXT}>Notification settings are unavailable.</p>
+      <Button className={ACTION} variant="secondary" onClick={() => {
         if (lifetime.current) void refreshPreferences(lifetime.current.signal);
       }}>Reload notification settings</Button></div> : null}
     {draft ? <>
-      <Group title="Notify me when">
+      <Group heading={groupHeading} title="Notify me when">
         {EVENT_LABELS.map(([key, label]) => <Check key={key} label={label} checked={draft.events[key]} disabled={controlsDisabled}
           onChange={value => edit("events", key, value)} />)}
         <Choice label="Minimum reply duration" value={draft.events.minReplySeconds} options={REPLY_DURATION}
           disabled={controlsDisabled} onChange={value => edit("events", "minReplySeconds", value)} />
       </Group>
-      <Group title="Phone">
+      <Group heading={groupHeading} title="Phone">
         <Choice label="Send to phone" value={draft.phone.mode} options={PHONE_MODE}
           disabled={controlsDisabled} onChange={value => edit("phone", "mode", value)} />
         <Choice label="Count me as away after" value={draft.phone.awayAfterSeconds} options={AWAY_AFTER}
@@ -209,38 +219,40 @@ export function NotificationSettingsPanel({ client }: { client: NotificationSett
         <Choice label="Send replies if still unread after" value={draft.phone.replyDelaySeconds} options={PHONE_DELAY}
           disabled={controlsDisabled} onChange={value => edit("phone", "replyDelaySeconds", value)} />
       </Group>
-      <Group title="Content">
+      <Group heading={groupHeading} title="Content">
         <Check label="Show previews" hint="Include chat titles and text in notifications" checked={draft.content.showPreview}
           disabled={controlsDisabled} onChange={value => edit("content", "showPreview", value)} />
         <Check label="Sound" checked={draft.content.sound} disabled={controlsDisabled} onChange={value => edit("content", "sound", value)} />
       </Group>
       {conflict ? <div className="space-y-2">
-        <p role="alert" className="text-sm">Settings changed elsewhere. Your edits are still here.</p>
+        <p role="alert" className={HELP_TEXT}>Settings changed elsewhere. Your edits are still here.</p>
         <div className="flex flex-wrap gap-2">
-          {latest ? <><Button variant="secondary" onClick={() => resolveConflict(true)}>Keep my changes</Button>
-            <Button variant="ghost" onClick={() => resolveConflict(false)}>Use latest</Button></>
-            : <Button variant="secondary" disabled={saving} onClick={() => {
+          {latest ? <><Button className={ACTION} variant="secondary" onClick={() => resolveConflict(true)}>Keep my changes</Button>
+            <Button className={ACTION} variant="ghost" onClick={() => resolveConflict(false)}>Use latest</Button></>
+            : <Button className={ACTION} variant="secondary" disabled={saving} onClick={() => {
               if (lifetime.current) void loadConflict(lifetime.current.signal);
             }}>Reload latest settings</Button>}
         </div>
       </div> : null}
-      {preferencesMessage ? <p role={preferencesMessage.error ? "alert" : "status"} className="text-sm">{preferencesMessage.text}</p> : null}
-      <div><Button disabled={!dirty || controlsDisabled} onClick={() => void save()}>{saving ? "Saving…" : "Save"}</Button></div>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button className={ACTION} disabled={!dirty || controlsDisabled} onClick={() => void save()}>{saving ? "Saving…" : "Save"}</Button>
+        {preferencesMessage ? <p role={preferencesMessage.error ? "alert" : "status"} className={HELP_TEXT}>{preferencesMessage.text}</p> : null}
+      </div>
     </> : null}
-    <Group title="Your devices">
-      {devices === undefined ? <p role="status" className="py-2 text-sm text-muted-foreground">Loading devices…</p> : null}
-      {devices === null ? <div className="space-y-2 py-2"><p role="alert">Device settings are unavailable.</p>
-        <Button variant="secondary" onClick={() => {
+    <Group heading={groupHeading} title="Your devices">
+      {devices === undefined ? <p role="status" className={`${HELP_TEXT} py-2`}>Loading devices…</p> : null}
+      {devices === null ? <div className="space-y-2 py-2"><p role="alert" className={HELP_TEXT}>Device settings are unavailable.</p>
+        <Button className={ACTION} variant="secondary" onClick={() => {
           if (lifetime.current) void refreshDevices(lifetime.current.signal);
         }}>Reload devices</Button></div> : null}
-      {devices?.length === 0 ? <p className="py-2 text-sm text-muted-foreground">No devices registered for this computer.</p> : null}
-      {devices?.map(device => <div key={device.deviceId} className="pb-2">
+      {devices?.length === 0 ? <p className={`${HELP_TEXT} py-2`}>No devices registered for this computer.</p> : null}
+      {devices?.map(device => <div key={device.deviceId} className="pb-2.5">
         <Check label={device.label} hint={PERMISSION_LABELS[device.permission]} ariaLabel={`Enable alerts on ${device.label}`}
           checked={device.enabled} disabled={pendingDevice !== null} onChange={enabled => void actOnDevice(device.deviceId, enabled)} />
-        {device.surface !== "mobile" ? <Button size="sm" variant="secondary" disabled={!device.enabled || pendingDevice !== null}
+        {device.surface !== "mobile" ? <Button className={`${ACTION} whitespace-normal text-left`} size="sm" variant="secondary" disabled={!device.enabled || pendingDevice !== null}
           onClick={() => void actOnDevice(device.deviceId)}>Send a test notification</Button> : null}
       </div>)}
-      {deviceMessage ? <p role={deviceMessage.error ? "alert" : "status"} className="py-2 text-sm">{deviceMessage.text}</p> : null}
+      {deviceMessage ? <p role={deviceMessage.error ? "alert" : "status"} className={`${HELP_TEXT} py-2`}>{deviceMessage.text}</p> : null}
     </Group>
   </div>;
 }

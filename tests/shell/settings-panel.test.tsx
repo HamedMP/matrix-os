@@ -14,7 +14,10 @@ vi.mock("@/hooks/useMobileViewport", () => ({
   useMobileViewport: () => billingState.mobile,
 }));
 
-vi.mock("@clerk/nextjs", () => ({ useUser: () => ({ user: { id: "user_owner" }, isLoaded: true }) }));
+vi.mock("@clerk/nextjs", () => ({
+  useUser: () => ({ user: { id: "user_owner" }, isLoaded: true }),
+  useAuth: () => ({ isLoaded: true, userId: null, sessionId: null, getToken: async () => null }),
+}));
 vi.mock("@/hooks/useMatrixBillingAccess", () => ({
   useMatrixBillingAccess: () => ({
     active: billingState.active,
@@ -86,6 +89,17 @@ describe("Settings panel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to settings" }));
     expect(billing.closest("main")?.hidden).toBe(true);
     expect(screen.getByRole("button", { name: "Billing" })).toBeTruthy();
+  });
+
+  it.each([false, true])("gives Notifications one visible title in Settings (mobile=%s)", async (mobile) => {
+    billingState.mobile = mobile;
+    const { Settings } = await import("../../shell/src/components/Settings.js");
+    render(<Settings open defaultSection="notifications" onOpenChange={() => {}} />);
+
+    const title = await screen.findByRole("heading", { name: "Notifications", level: mobile ? 1 : 2 });
+    expect(screen.getAllByRole("heading", { name: "Notifications" })).toEqual([title]);
+    const panel = screen.getByRole("region", { name: "Notifications" });
+    expect(within(panel).getByText("Manage alerts for this Matrix computer.")).toBeTruthy();
   });
 
   it("renders the Clerk account button in the settings navigation footer", async () => {

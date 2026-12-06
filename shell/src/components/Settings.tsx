@@ -404,7 +404,7 @@ function SettingsFrame({
             </aside>
 
             <main hidden={mobile && !mobileDetail} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
-              {activeSection === "notifications" && <NotificationsSection />}
+              {activeSection === "notifications" && <NotificationsSection mobile={mobile} />}
               {activeSection === "appearance" && <AppearanceSection />}
               {showBillingSection && activeSection === "organization" && <OrganizationSection />}
               {activeSection === "agents-providers" && (

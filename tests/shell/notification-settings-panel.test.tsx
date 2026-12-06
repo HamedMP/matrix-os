@@ -41,6 +41,20 @@ describe("computer notification settings", () => {
     expect(await screen.findByText("Changes saved.")).toBeTruthy();
   });
 
+  it("exposes row descriptions separately from the control labels", async () => {
+    const { api } = fixture();
+    render(<NotificationSettingsPanel client={api} />);
+
+    const previews = await screen.findByRole("checkbox", {
+      name: "Show previews", description: "Include chat titles and text in notifications", exact: true,
+    });
+    const deviceAlerts = await screen.findByRole("checkbox", {
+      name: "Enable alerts on Office Mac", description: "Allowed", exact: true,
+    });
+    expect((previews as HTMLInputElement).checked).toBe(false);
+    expect((deviceAlerts as HTMLInputElement).checked).toBe(true);
+  });
+
   it("displays device permission and an acknowledged test before accepting the separate enablement patch", async () => {
     const { api } = fixture();
     render(<NotificationSettingsPanel client={api} />);

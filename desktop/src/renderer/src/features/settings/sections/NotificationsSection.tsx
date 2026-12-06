@@ -27,7 +27,7 @@ export default function NotificationsSection() {
   }, [runtimeSlot, authGeneration]);
   return <>
     <SettingsSectionHeader title="Notifications" description="Manage alerts for this Matrix computer." />
-    {connected ? <NotificationSettingsPanel key={`${runtimeSlot}:${authGeneration}`} client={client} />
+    {connected ? <NotificationSettingsPanel key={`${runtimeSlot}:${authGeneration}`} client={client} groupHeading="h4" />
       : <p className="text-sm text-muted-foreground">Connect to a Matrix computer to manage notifications.</p>}
   </>;
 }
