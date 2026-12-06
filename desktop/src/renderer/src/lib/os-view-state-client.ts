@@ -11,9 +11,24 @@ import {
 } from "@matrix-os/contracts";
 import { AppError } from "../../../shared/app-error";
 import type { ApiClient } from "./api";
+import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../stores/runtime-generation";
 import { loadNativeDesktopConfig } from "./desktop-config-client";
 
-let cached: { api: ApiClient; state: OsViewStateResponse } | null = null;
+let cached: { computer: object; generation: number; state: OsViewStateResponse } | null = null;
+
+/** A client and its session-bound copies reach the same computer and share its saved state. */
+function computerOf(api: ApiClient): object {
+  return api.computer ?? api;
+}
+
+function remember(api: ApiClient, state: OsViewStateResponse, generation = captureRuntimeGeneration()): void {
+  // A reply that arrives after a computer switch must not seed the next computer's writes.
+  if (isCurrentRuntimeGeneration(generation)) cached = { computer: computerOf(api), generation, state };
+}
+
+function rememberedFor(api: ApiClient): OsViewStateResponse | null {
+  return cached && cached.computer === computerOf(api) && isCurrentRuntimeGeneration(cached.generation) ? cached.state : null;
+}
 let mutationQueue: Promise<void> = Promise.resolve();
 const MAX_CONFLICT_REBASE_ATTEMPTS = 3;
 
@@ -29,8 +44,9 @@ function mutationId(): string {
 }
 
 export async function loadNativeOsViewState(api: ApiClient): Promise<OsViewStateResponse> {
+  const generation = captureRuntimeGeneration();
   const state = OsViewStateResponseSchema.parse(await api.get("/api/os-view-state"));
-  cached = { api, state };
+  remember(api, state, generation);
   return state;
 }
 
@@ -39,10 +55,11 @@ export async function importNativeLegacyDesktopConfig(
   input: LegacyDesktopImport,
 ): Promise<OsViewStateResponse> {
   const legacy = LegacyDesktopImportSchema.parse(input);
+  const generation = captureRuntimeGeneration();
   const state = OsViewStateResponseSchema.parse(
     await api.post("/api/os-view-state/import-legacy-desktop", legacy),
   );
-  cached = { api, state };
+  remember(api, state, generation);
   return state;
 }
 
@@ -60,7 +77,7 @@ export async function loadNativeOsViewStateWithLegacyImport(
 }
 
 export function primeNativeOsViewState(api: ApiClient, state: OsViewStateResponse): void {
-  cached = { api, state };
+  remember(api, state);
 }
 
 async function sendPatch(
@@ -85,7 +102,8 @@ async function sendPatch(
 export function patchNativeOsViewState(api: ApiClient, patch: OsViewStatePatch): Promise<void> {
   const id = mutationId();
   const write = async () => {
-    let base = cached?.api === api ? cached.state : {
+    const generation = captureRuntimeGeneration();
+    let base = rememberedFor(api) ?? {
       revision: 1,
       document: createDefaultOsViewDocument(),
       updatedAt: new Date(0).toISOString(),
@@ -94,7 +112,7 @@ export function patchNativeOsViewState(api: ApiClient, patch: OsViewStatePatch):
     let conflictRebaseAttempts = 0;
     while (true) {
       try {
-        cached = { api, state: await sendPatch(api, base, pendingPatch, id) };
+        remember(api, await sendPatch(api, base, pendingPatch, id), generation);
         return;
       } catch (error: unknown) {
         if (!(error instanceof AppError && error.detail === "os_view_state_conflict")) throw error;

@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { getGatewayUrl } from "@/lib/gateway";
 import {
   OsViewStateConflictExhaustedError,
+  confirmedWebOsViewDesktopIcons,
   patchWebOsViewState,
   resetWebOsViewStateClientForTests,
 } from "@/lib/os-view-state-client";
@@ -107,7 +108,7 @@ function copyDesktopIcons(icons: readonly DesktopIconPlacement[] | undefined): D
   return icons ? normalizeOsViewDesktopIcons(icons) : undefined;
 }
 
-function persistDesktopPatch(patch: Record<string, unknown>): Promise<void> {
+function persistDesktopPatch(patch: Record<string, unknown>, desktopIconsMadeFrom?: DesktopIconPlacement[]): Promise<void> {
   const gatewayUrl = getGatewayUrl();
   const osViewPatch = {
     ...(Array.isArray(patch.pinnedApps) ? { pinnedApps: patch.pinnedApps as string[] } : {}),
@@ -116,7 +117,7 @@ function persistDesktopPatch(patch: Record<string, unknown>): Promise<void> {
     } : {}),
   };
   if (Object.keys(osViewPatch).length > 0) {
-    return patchWebOsViewState(gatewayUrl, osViewPatch);
+    return patchWebOsViewState(gatewayUrl, osViewPatch, desktopIconsMadeFrom);
   }
   const url = `${gatewayUrl}/api/settings/desktop`;
   const snapshot = JSON.stringify(patch);
@@ -186,8 +187,22 @@ function applyDesktopIconMutation(
   desktopIconHydrationRevision += 1;
   set({ desktopIcons: snapshot });
   let restoredPendingHydration = false;
-  return persistDesktopPatch({ desktopIcons: snapshot }).then(() => {
-    if (epoch === desktopIconStateEpoch && sequence <= desktopIconMutationSequence) {
+  const gatewayUrl = getGatewayUrl();
+  return persistDesktopPatch({ desktopIcons: snapshot }, rollbackIcons).then(() => {
+    // A conflict rebases the write onto other clients' changes, so the gateway may have saved
+    // more than this snapshot. With no newer local change pending, show what was saved:
+    // a later Undo then starts from it instead of dropping another client's shortcut.
+    const saved = getGatewayUrl() === gatewayUrl ? confirmedWebOsViewDesktopIcons(gatewayUrl) : null;
+    if (saved && epoch === desktopIconStateEpoch && sequence === desktopIconMutationSequence) {
+      const desktopIcons = copyDesktopIcons(saved) ?? [];
+      if (JSON.stringify(desktopIcons) !== JSON.stringify(snapshot)) set({ desktopIcons });
+      confirmedDesktopIcons = copyDesktopIcons(desktopIcons);
+      hasConfirmedDesktopIcons = true;
+      unconfirmedDesktopHydrationRevision = null;
+      unconfirmedDesktopRollbackIcons = null;
+      deferredDesktopHydration = null;
+      replayableDesktopHydrationRange = null;
+    } else if (epoch === desktopIconStateEpoch && sequence <= desktopIconMutationSequence) {
       confirmedDesktopIcons = copyDesktopIcons(snapshot);
       hasConfirmedDesktopIcons = true;
       unconfirmedDesktopHydrationRevision = null;
