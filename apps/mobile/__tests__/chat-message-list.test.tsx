@@ -269,6 +269,7 @@ describe("MessageList", () => {
   it.each([
     ["Matrix Dawn wallpaper", "~/system/wallpapers/matrix-dawn.webp", "system/wallpapers/matrix-dawn.webp"],
     ["Generated boat", "/home/matrix/home/data/images/blue%20boat.png", "data/images/blue boat.png"],
+    ["Versioned boat", "~/data/images/blue(boat(1)).png", "data/images/blue(boat(1)).png"],
   ])("draws %s from a Markdown image reference in an agent reply", (label, source, path) => {
     const renderComputerPhoto = jest.fn(({ label: photoLabel }: ComputerPhotoRequest) => (
       <View accessibilityLabel={photoLabel} testID="inline-reply-photo" />

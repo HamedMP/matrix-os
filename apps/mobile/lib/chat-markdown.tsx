@@ -4,6 +4,7 @@ import { Linking, ScrollView, Text, View, type TextStyle } from "react-native";
 import { ChatCodeBlock, CODE_COPY_FAILED } from "@/lib/chat-code-block";
 import { copyToClipboard } from "@/lib/copy-to-clipboard";
 import { FadeInText } from "@/lib/chat-fade-in-text";
+import { collectChatMarkdownImages, type CollectChatImage } from "@/lib/chat-markdown-images";
 import { readChatMarkdownTables, type ChatMarkdownTable, type ChatTableCell } from "@/lib/chat-markdown-table";
 import type { TextFade } from "@/lib/chat-text-fade";
 import { borderWidth, radius, space } from "@/lib/theme-v2";
@@ -20,10 +21,6 @@ export interface ChatMarkdownTheme {
 }
 
 const INLINE_RE = /(\*\*(.+?)\*\*|~~(.+?)~~|\*(.+?)\*|`([^`]+)`|\[([^\]]+)\]\(([^)]+)\))/g;
-
-const INLINE_IMAGE_RE = /!\[([^\]\n]{0,280})\]\((?:<([^>\n]{1,4096})>|([^)\s\n]{1,4096}))(?:[ \t]+"[^"\n]*")?\)/;
-const INLINE_WITH_IMAGES_RE = new RegExp(INLINE_RE.source + "|" + INLINE_IMAGE_RE.source, "g");
-type CollectChatImage = (source: string, label: string) => boolean;
 
 export function isSafeChatLink(value: string): boolean {
   try {
@@ -78,24 +75,22 @@ function inlineNodes(
   fades: TextFade[],
   collectImage?: CollectChatImage,
 ): ReactNode[] {
+  const { text: visible, fades: visibleFades } = collectImage
+    ? collectChatMarkdownImages(text, offset, fades, collectImage)
+    : { text, fades };
   const elements: ReactNode[] = [];
-  /** The visible text starting at `index` in `text`, with its still-fading parts wrapped. */
-  const piece = (value: string, index: number) => fadeInSpans(value, offset + index, fades);
+  /** The visible text starting at `index`, with its still-fading parts wrapped. */
+  const piece = (value: string, index: number) => fadeInSpans(value, offset + index, visibleFades);
   let lastIndex = 0;
-  for (const match of text.matchAll(collectImage ? INLINE_WITH_IMAGES_RE : INLINE_RE)) {
+  for (const match of visible.matchAll(INLINE_RE)) {
     if (match.index > lastIndex) {
       elements.push(
         <Text key={`${keyPrefix}-pre${lastIndex}`} style={theme.textStyle}>
-          {piece(text.slice(lastIndex, match.index), lastIndex)}
+          {piece(visible.slice(lastIndex, match.index), lastIndex)}
         </Text>,
       );
     }
-    if (match[8] !== undefined) {
-      const source = match[9] ?? match[10]!;
-      if (text[match.index - 1] === "\\" || !collectImage?.(source, match[8])) {
-        elements.push(...inlineNodes(match[0], `${keyPrefix}-image${match.index}`, theme, offset + match.index, fades));
-      }
-    } else if (match[2] !== undefined) {
+    if (match[2] !== undefined) {
       elements.push(
         <Text key={`${keyPrefix}-tok${match.index}`} style={[theme.textStyle, { fontFamily: theme.boldFontFamily }]}>
           {piece(match[2], match.index + 2)}
@@ -152,10 +147,10 @@ function inlineNodes(
     lastIndex = match.index + match[0].length;
   }
 
-  if (lastIndex < text.length) {
+  if (lastIndex < visible.length) {
     elements.push(
       <Text key={`${keyPrefix}-tail${lastIndex}`} style={theme.textStyle}>
-        {piece(text.slice(lastIndex), lastIndex)}
+        {piece(visible.slice(lastIndex), lastIndex)}
       </Text>,
     );
   }
