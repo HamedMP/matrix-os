@@ -2,9 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import type { CanonicalChatResourceReference } from "@matrix-os/contracts";
 import { LEGACY_TERMINAL_CONTROL_COMMAND, TERMINAL_CONTROL_COMMAND } from "@matrix-os/contracts/herdr-terminals";
 import { Button } from "@matrix-os/ui";
-import {
-  HerdrControlPicker, requestedTerminalChoice, TerminalDiscoveryResults, type TerminalDiscoveryPage,
-} from "@matrix-os/ui/herdr-sessions";
+import { HerdrControlPicker, useConversationalTerminalTarget, type TerminalDiscoveryPage } from "@matrix-os/ui/herdr-sessions";
 import type { ApiClient } from "../../lib/api";
 import { herdrSessionsRequest } from "../terminal/herdr-desktop-session";
 import type { ComposerMentionAction } from "./ComposerMentionActions";
@@ -14,7 +12,6 @@ export interface HerdrControlContext {
   scope: string;
   authGeneration: number;
   runtimeSlot: string;
-  requestedTarget?: string;
   computerName?: string;
   readOnly?: boolean;
   draftText?: string;
@@ -24,25 +21,8 @@ export interface HerdrControlContext {
 export interface HerdrControlDraft {
   target: CanonicalChatResourceReference;
   isCurrent(): boolean;
+  stage?(): void;
   accepted(): void;
-}
-
-// The address returned by discovery is an untrusted suggestion until the owner
-// selects its freshly resolved process for this one message.
-export function requestedHerdrTerminal(text: string): string | undefined {
-  const draft = text.trimStart();
-  // A pasted address also works without an English command or a display-name guess.
-  const desktop = /^(?:(?:please\s+)?(?:use\s+|select\s+)|(?:请)?(?:使用|用)\s*)?`?(desktop:[a-f0-9]{64}\/(?:machine:[a-z0-9][a-z0-9._-]{0,31}\/)?t[0-9]{1,6}[a-z]{0,2})`?(?=$|[\s,.:，。、：])/iu.exec(draft);
-  if (desktop) return desktop[1]!.toLowerCase();
-  const machine = /^(?:(?:please\s+)?(?:use\s+|select\s+)|(?:请)?(?:使用|用)\s*)?`?((?:machine:|herdr:)[a-z0-9][a-z0-9._-]{0,31}\/t[0-9]{1,6}[a-z]{0,2})`?(?=$|[\s,.:，。、：])/iu.exec(draft);
-  if (machine) return machine[1]!.toLowerCase();
-  const explicit = /^(?:please\s+)?(?:use\s+|select\s+|(?:请)?(?:使用|用)\s*)`?gateway\/([\p{L}\p{N}_-]{1,64})`?(?=$|[\s,.:，。、：])/iu.exec(draft);
-  if (explicit) return explicit[1];
-  // Match a short, explicit selection on *this* computer. Other phrasing is
-  // handled by the agent's read-only discovery tools, which return addresses.
-  const named = /^(?:please\s+)?use (?:the )?([\p{L}\p{N}_-][\p{L}\p{N} _.-]{0,63}?) terminal on this (?:computer|preview)\b/iu.exec(draft)
-    ?? /^(?:请)?(?:使用|用)\s*(?:这台电脑|当前电脑|当前预览)上的\s*([\p{L}\p{N}_-][\p{L}\p{N} _.-]{0,63}?)\s*终端/u.exec(draft);
-  return named?.[1]?.trim();
 }
 
 /** Keep the editor mounted when settings change, while discarding the previous terminal choice. */
@@ -57,50 +37,53 @@ export function HerdrChatControlAction({ control, children }: {
   const readOnly = control?.readOnly;
   const request = useMemo(() => api && generation !== undefined && slot && !readOnly
     ? herdrSessionsRequest(api.forSession({ authGeneration: generation, runtimeSlot: slot })) : null, [api, generation, slot, readOnly]);
-  const discovery = control?.terminalDiscovery;
-  const discoveryAddress = !readOnly && !control?.requestedTarget
-    ? requestedTerminalChoice(control?.draftText ?? "", discovery) : undefined;
-  const discoveryChoice = discovery?.choices.find(choice => choice.address === discoveryAddress);
-  const discoveryId = discoveryChoice ? discovery?.id : undefined;
-  const identity = useMemo(() => request && scope && !readOnly ? { request, scope, discoveryId } : null,
-    [request, scope, readOnly, discoveryId]);
-  const requestedTarget = control?.requestedTarget ?? discoveryChoice?.address.replace(/^gateway\//, "");
-  const [choice, setChoice] = useState<{
+  const identity = useMemo(() => request && scope ? { request, scope } : null, [request, scope]);
+  const [manual, setManual] = useState<{
     identity: NonNullable<typeof identity>;
-    target: CanonicalChatResourceReference | null;
-    requestedTarget?: string;
+    target?: CanonicalChatResourceReference;
     address?: string;
-    dismissed?: boolean;
   } | null>(null);
-  const currentChoice = choice && choice.identity === identity && choice.requestedTarget === requestedTarget ? choice : null;
-  if (choice && !currentChoice) setChoice(null);
-  const target = currentChoice?.target ?? null;
+  const selected = manual?.identity === identity ? manual : null;
+  if (manual && !selected) setManual(null);
+  const conversation = useConversationalTerminalTarget({
+    request: selected ? null : request, scope, text: control?.draftText ?? "",
+    page: control?.terminalDiscovery, surface: "desktop",
+  });
+  const target = selected?.target ?? conversation.bound?.target;
   const current = useRef(target);
   useLayoutEffect(() => {
     current.current = target;
-    return () => { current.current = null; };
+    return () => { current.current = undefined; };
   }, [target]);
+
+  const dismiss = () => {
+    if (selected) setManual(null);
+    else conversation.remove();
+  };
   const action: ComposerMentionAction = {
     kind: "herdr", label: "Terminal Control", keywords: "control terminal computer",
     slashCommand: TERMINAL_CONTROL_COMMAND.descriptorId, consumeTrigger: true,
     legacySlashCommand: LEGACY_TERMINAL_CONTROL_COMMAND.descriptorId,
-    select: () => { if (identity) setChoice({ identity, target: null, requestedTarget }); },
+    select: () => {
+      if (!identity) return;
+      conversation.remove();
+      setManual({ identity });
+    },
   };
-  const choosing = Boolean(identity && (currentChoice || requestedTarget) && !target && !currentChoice?.dismissed);
-  const dismiss = () => setChoice(identity && requestedTarget ? { identity, requestedTarget, target: null, dismissed: true } : null);
+  const picking = Boolean(selected && !selected.target);
+  const address = selected?.address ?? conversation.bound?.address;
   return <>
-    {discovery && <TerminalDiscoveryResults page={discovery} canChoose={Boolean(identity)} />}
-    {identity && choosing && <HerdrControlPicker key={JSON.stringify([identity.scope, discoveryId, requestedTarget])}
-      request={identity.request} requestedTarget={requestedTarget} computerName={control?.computerName} discoveryChoice={discoveryChoice}
-      onCancel={dismiss}
-      onSelect={(value, address) => setChoice({ identity, target: value, requestedTarget, address })} />}
+    {picking && identity && <HerdrControlPicker key={identity.scope}
+      request={identity.request} computerName={control?.computerName} onCancel={dismiss}
+      onSelect={(value, selectedAddress) => setManual({ identity, target: value, address: selectedAddress })} />}
+    {conversation.status && <p role="status" className="px-2 text-sm text-muted-foreground">{conversation.status}</p>}
     {target && <div className="flex items-center gap-2 px-2 pb-1 text-sm">
-      <span role="status">Terminal control for this message · {target.label}{currentChoice?.address ? ` (${currentChoice.address})` : ""}</span>
+      <span role="status">Terminal control for this message · {target.label}{address ? ` (${address})` : ""}</span>
       <Button type="button" variant="ghost" size="sm" onClick={dismiss}>Remove</Button>
     </div>}
     {children(identity ? action : undefined, target ? {
-      target, isCurrent: () => current.current === target,
-      accepted: () => setChoice(selected => selected?.target === target ? null : selected),
-    } : undefined, choosing)}
+      target, isCurrent: () => current.current === target, stage: conversation.stage,
+      accepted: () => { if (current.current === target) dismiss(); },
+    } : undefined, picking || conversation.pending)}
   </>;
 }

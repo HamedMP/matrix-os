@@ -14,6 +14,19 @@ async function linked(herdrInventory = false) {
 
 const local = { id: "gateway", name: "Gateway", online: true, terminals: [{ id: "t7", title: "build", status: null }] };
 
+it("keeps the discovered process identity on both ordinary inventory views", async () => {
+  const revision = "a".repeat(64);
+  const adapter = { discoverTerminals: async () => ({ machines: [{
+    ...local, terminals: [{ ...local.terminals[0]!, revision }],
+  }] }) };
+  expect(await discoverChatTerminals(adapter, { action: "discover" })).toMatchObject({
+    machines: [{ id: "gateway", terminals: [{ address: "gateway/t7", revision }] }],
+  });
+  expect(await discoverChatTerminals(adapter, { action: "discover", machine: "gateway" })).toMatchObject({
+    terminals: [{ address: "gateway/t7", revision }],
+  });
+});
+
 it("continues discovering gateway terminals when desktop pairing storage is unavailable", async () => {
   const { computer } = await linked();
   vi.spyOn(computer.registry!, "chatLease").mockRejectedValue(new Error("pairing temporarily unavailable"));
@@ -24,7 +37,7 @@ it("continues discovering gateway terminals when desktop pairing storage is unav
 
 it("returns healthy inventory before the caller expires when a linked desktop never answers", async () => {
   const { computer, desktop } = await linked();
-  const stalled = vi.spyOn(computer.registry!.adapter(desktop.deviceId)!, "list")
+  const stalled = vi.spyOn(computer.registry!.adapter(desktop.deviceId)!, "listForLinkedChatControl")
     .mockImplementation(() => new Promise(() => {}));
   vi.useFakeTimers();
   try {
@@ -60,6 +73,26 @@ it("reports the reachable Matrix host even when its terminal service has no inve
   expect(overview).toMatchObject({ machines: [{ id: "gateway", online: true, terminalCount: null }] });
   expect(await discoverChatTerminals(adapter, { action: "discover", machine: "gateway" }))
     .toMatchObject({ status: "terminal_inventory_unavailable" });
+});
+
+it("identifies successive terminal pages from the same Computer and query", async () => {
+  const adapter = { discoverTerminals: async () => ({ machines: [{ ...local, terminals: Array.from({ length: 6 }, (_, index) => ({
+    id: `t${index + 1}`, title: `Build ${index + 1}`, status: null,
+  })) }] }) };
+  const input = { action: "discover", machine: "gateway", query: "BUILD" } as const;
+  const first = await discoverChatTerminals(adapter, input);
+  const second = await discoverChatTerminals(adapter, { ...input, offset: 5 });
+  const alternate = await discoverChatTerminals(adapter, { ...input, query: "Build 1" });
+
+  expect(first).toMatchObject({ total: 6, nextOffset: 5, pagination: { scope: expect.stringMatching(/^[a-f0-9]{64}$/), offset: 0 } });
+  if (!("pagination" in first) || !first.pagination) throw new Error("Expected a scoped discovery page");
+  expect(second).toMatchObject({ total: 6, nextOffset: null, pagination: { scope: first.pagination.scope, offset: 5 },
+    terminals: [{ address: "gateway/t6" }] });
+  expect(alternate).toMatchObject({ total: 1, nextOffset: null, pagination: { scope: expect.not.stringMatching(first.pagination.scope), offset: 0 } });
+  expect(await discoverChatTerminals(adapter, { action: "discover", query: "BUILD", offset: 5 })).toMatchObject({
+    total: 6, nextOffset: null, pagination: { scope: expect.not.stringMatching(first.pagination.scope), offset: 5 },
+    terminals: [{ address: "gateway/t6" }],
+  });
 });
 
 it("searches and pages machines reported by the owner's current Mac without fabricating terminal addresses", async () => {
