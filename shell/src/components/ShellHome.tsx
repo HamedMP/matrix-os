@@ -233,6 +233,7 @@ function ShellHomeBody({
                 sharedTerminalScopeId={sharedTerminalScopeId}
                 onOpenCommandPalette={() => setPaletteOpen(true)}
                 chat={chat}
+                sessionId={sessionId}
                 cacheScope={cacheScope}
               />
             )}

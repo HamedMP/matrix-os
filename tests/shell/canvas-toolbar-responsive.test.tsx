@@ -37,6 +37,9 @@ function resetStores() {
     focusedWindowId: null,
     appLaunchTimes: {},
     fullscreenWindowId: null,
+    canvasFullscreenWindowId: null,
+    desktopHiddenWindowIds: [],
+    desktopRestoreTabId: null,
   });
 }
 
@@ -70,7 +73,7 @@ describe("responsive CanvasToolbar", () => {
     expect(screen.getByTestId("compact-canvas-actions").className).toContain("lg:hidden");
   });
 
-  it("shows the desktop by leaving fullscreen and minimizing every open window without closing it", () => {
+  it("shows the desktop from Canvas without minimizing either window", () => {
     vi.stubGlobal("PointerEvent", MouseEvent);
     useDesktopMode.setState({ mode: "canvas" });
     const manager = useWindowManager.getState();
@@ -83,7 +86,9 @@ describe("responsive CanvasToolbar", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Show desktop" }));
     expect(useDesktopMode.getState().mode).toBe("desktop");
     expect(useWindowManager.getState().fullscreenWindowId).toBeNull();
-    expect(useWindowManager.getState().windows.map(w => [w.id, w.minimized])).toEqual(windows.map(w => [w.id, true]));
+    expect(useWindowManager.getState().desktopHiddenWindowIds).toEqual(windows.map(w => w.id));
+    expect(useWindowManager.getState().canvasFullscreenWindowId).toBe(windows[0].id);
+    expect(useWindowManager.getState().windows).toBe(windows);
   });
 
   it("exposes and invokes every compact action with current toggle checked states", async () => {

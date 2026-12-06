@@ -40,6 +40,7 @@ interface WebDesktopSurfaceProps {
   apps: AppEntry[];
   windows: AppWindow[];
   fullscreenWindowId: string | null;
+  desktopMaximizedWindowIds?: readonly string[];
   launcherOpen: boolean;
   onOpenApp: (path: string, name?: string) => void;
   onOpenLauncher: () => void;
@@ -296,6 +297,7 @@ export function WebDesktopSurface({
   apps,
   windows,
   fullscreenWindowId,
+  desktopMaximizedWindowIds = [],
   launcherOpen,
   onOpenApp,
   onOpenLauncher,
@@ -392,6 +394,7 @@ export function WebDesktopSurface({
       <WebDesktopHeader
         windows={windows}
         fullscreenWindowId={fullscreenWindowId}
+        desktopMaximizedWindowIds={desktopMaximizedWindowIds}
         renderWindowIcon={renderWindowIcon}
         onActivateWindow={onActivateWindow}
         onCloseWindow={onCloseWindow}

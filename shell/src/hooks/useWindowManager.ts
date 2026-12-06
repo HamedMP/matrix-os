@@ -136,7 +136,13 @@ interface WindowManagerState {
       default sort when the user hasn't manually reordered. In-memory only
       for now -- survives navigation but not full reload. */
   appLaunchTimes: Record<string, number>;
+  /** Active Web Desktop tab. Other maximized windows stay in the tab strip. */
   fullscreenWindowId: string | null;
+  canvasFullscreenWindowId: string | null;
+  desktopMaximizedWindowIds: string[];
+  desktopHiddenWindowIds: string[];
+  desktopRestoreTabId: string | null;
+  workspaceScope: string | null;
 }
 
 interface WindowOpenOptions {
@@ -169,6 +175,8 @@ interface WindowManagerActions {
   cascadeWindows: (startX: number, startY: number, gap: number) => void;
   toggleFullscreen: (id: string) => void;
   exitFullscreen: () => void;
+  toggleShowDesktop: () => void;
+  bindWorkspaceScope: (scope: string) => void;
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -354,6 +362,46 @@ function normalizeWindowZOrder(
   };
 }
 
+function desktopActivation(state: WindowManagerState, id: string, maximized = state.desktopMaximizedWindowIds.includes(id)) {
+  return {
+    fullscreenWindowId: maximized ? id : null,
+    desktopRestoreTabId: null,
+    desktopHiddenWindowIds: state.desktopHiddenWindowIds.filter((hiddenId) => hiddenId !== id),
+  };
+}
+
+function windowActivation(state: WindowManagerState, windowRecord: AppWindow) {
+  if (useDesktopMode.getState().mode === "desktop") return desktopActivation(state, windowRecord.id);
+  return { canvasFullscreenWindowId: state.canvasFullscreenWindowId === windowRecord.id ? windowRecord.id : null };
+}
+
+function focusedAfterRemoval(state: WindowManagerState, desktopFallbackId: string | null, id: string): string | null {
+  if (state.focusedWindowId !== id) return state.focusedWindowId;
+  return useDesktopMode.getState().mode === "desktop" ? desktopFallbackId : null;
+}
+
+function reconcilePresentation(state: WindowManagerState, windows: AppWindow[]) {
+  // These lookups contain at most one entry per live window and are discarded after reconciliation.
+  const windowIds = new Set(windows.map((windowRecord) => windowRecord.id));
+  const visibleIds = new Set(windows.filter((windowRecord) => !windowRecord.minimized).map((windowRecord) => windowRecord.id));
+  const available = (id: string | null) => id !== null && visibleIds.has(id);
+  let fullscreenWindowId = state.fullscreenWindowId;
+  if (fullscreenWindowId !== null && !available(fullscreenWindowId)) {
+    const maximizedIds = new Set(state.desktopMaximizedWindowIds);
+    fullscreenWindowId = windows.reduce<AppWindow | undefined>((topmost, windowRecord) => (
+      maximizedIds.has(windowRecord.id) && !windowRecord.minimized && (!topmost || windowRecord.zIndex > topmost.zIndex)
+        ? windowRecord : topmost
+    ), undefined)?.id ?? null;
+  }
+  return {
+    fullscreenWindowId,
+    canvasFullscreenWindowId: available(state.canvasFullscreenWindowId) ? state.canvasFullscreenWindowId : null,
+    desktopMaximizedWindowIds: state.desktopMaximizedWindowIds.filter((id) => windowIds.has(id)),
+    desktopRestoreTabId: available(state.desktopRestoreTabId) ? state.desktopRestoreTabId : null,
+    desktopHiddenWindowIds: state.desktopHiddenWindowIds.filter(available),
+  };
+}
+
 export const useWindowManager = create<WindowManagerState & WindowManagerActions>()(
   subscribeWithSelector((set, get) => ({
     windows: [],
@@ -363,6 +411,11 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
     focusedWindowId: null,
     appLaunchTimes: {},
     fullscreenWindowId: null,
+    canvasFullscreenWindowId: null,
+    desktopMaximizedWindowIds: [],
+    desktopHiddenWindowIds: [],
+    desktopRestoreTabId: null,
+    workspaceScope: null,
 
     openWindow: (name, path, dockXOffset, options = {}) => {
       markUserLayoutMutation();
@@ -391,7 +444,7 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
             ),
             nextZ: zState.nextZ + 1,
             focusedWindowId: existing.id,
-            fullscreenWindowId: state.fullscreenWindowId === existing.id ? existing.id : null,
+            ...windowActivation(state, existing),
             appLaunchTimes: launchTimes,
           };
         }
@@ -431,7 +484,7 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
           windows: [...zState.windows, nextWindow],
           nextZ: zState.nextZ + 1,
           focusedWindowId: nextWindow.id,
-          fullscreenWindowId: null,
+          ...windowActivation(state, nextWindow),
           appLaunchTimes: launchTimes,
         };
       });
@@ -450,12 +503,14 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
 
         const existing = withMinimized.find((w) => w.path === path);
         if (existing) {
+          const windows = withMinimized.map((w) =>
+            w.path === path ? { ...w, minimized: false, zIndex: zState.nextZ } : w,
+          );
+          const presentation = reconcilePresentation(state, windows);
           return {
-            windows: withMinimized.map((w) =>
-              w.path === path
-                ? { ...w, minimized: false, zIndex: zState.nextZ }
-                : w,
-            ),
+            windows,
+            ...presentation,
+            ...windowActivation({ ...state, ...presentation }, existing),
             nextZ: zState.nextZ + 1,
             focusedWindowId: existing.id,
           };
@@ -471,8 +526,12 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
           exclusivePos.x,
           exclusivePos.y,
         );
+        const windows = [...withMinimized, nextWindow];
+        const presentation = reconcilePresentation(state, windows);
         return {
-          windows: [...withMinimized, nextWindow],
+          windows,
+          ...presentation,
+          ...windowActivation({ ...state, ...presentation }, nextWindow),
           nextZ: zState.nextZ + 1,
           focusedWindowId: nextWindow.id,
         };
@@ -502,25 +561,29 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
           newClosed.delete(oldest);
           newLayouts.delete(oldest);
         }
+        const windows = state.windows.filter((w) => w.id !== id);
+        const presentation = reconcilePresentation(state, windows);
         return {
-          windows: state.windows.filter((w) => w.id !== id),
+          windows,
+          ...presentation,
           closedPaths: newClosed,
           closedLayouts: newLayouts,
-          focusedWindowId: state.focusedWindowId === id ? null : state.focusedWindowId,
-          fullscreenWindowId: state.fullscreenWindowId === id ? null : state.fullscreenWindowId,
+          focusedWindowId: focusedAfterRemoval(state, presentation.fullscreenWindowId, id),
         };
       });
     },
 
     minimizeWindow: (id) => {
       markUserLayoutMutation();
-      set((state) => ({
-        windows: state.windows.map((w) =>
-          w.id === id ? { ...w, minimized: true } : w,
-        ),
-        focusedWindowId: state.focusedWindowId === id ? null : state.focusedWindowId,
-        fullscreenWindowId: state.fullscreenWindowId === id ? null : state.fullscreenWindowId,
-      }));
+      set((state) => {
+        const windows = state.windows.map((w) => w.id === id ? { ...w, minimized: true } : w);
+        const presentation = reconcilePresentation(state, windows);
+        return {
+          windows,
+          ...presentation,
+          focusedWindowId: focusedAfterRemoval(state, presentation.fullscreenWindowId, id),
+        };
+      });
     },
 
     restoreWindow: (id) => {
@@ -535,7 +598,8 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
     restoreAndFocusWindow: (id) => {
       markUserLayoutMutation();
       set((state) => {
-        if (!state.windows.some(window => window.id === id)) return state;
+        const windowRecord = state.windows.find((w) => w.id === id);
+        if (!windowRecord) return state;
         const zState = normalizeWindowZOrder(state.windows, state.nextZ);
         return {
           windows: zState.windows.map((w) =>
@@ -543,7 +607,7 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
           ),
           nextZ: zState.nextZ + 1,
           focusedWindowId: id,
-          fullscreenWindowId: state.fullscreenWindowId === id ? id : null,
+          ...windowActivation(state, windowRecord),
         };
       });
     },
@@ -622,9 +686,13 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
     },
 
     getFocusedWindow: () => {
-      const { focusedWindowId, windows } = get();
-      if (!focusedWindowId) return undefined;
-      return windows.find((w) => w.id === focusedWindowId && !w.minimized);
+      const state = get();
+      const desktop = useDesktopMode.getState().mode === "desktop";
+      const fullscreenId = desktop ? state.fullscreenWindowId : null;
+      const id = fullscreenId ?? state.focusedWindowId;
+      if (desktop && id !== null && (state.desktopHiddenWindowIds.includes(id)
+        || (state.desktopMaximizedWindowIds.includes(id) && fullscreenId !== id))) return undefined;
+      return state.windows.find((w) => w.id === id && !w.minimized);
     },
 
     loadLayout: (saved) => {
@@ -680,6 +748,7 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
 
         return {
           windows,
+          ...reconcilePresentation(state, windows),
           nextZ: z,
           closedPaths: newClosed,
           closedLayouts: newLayouts,
@@ -697,6 +766,7 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
           : null;
         return {
           windows,
+          ...reconcilePresentation(state, windows),
           focusedWindowId: focusedWindow ? state.focusedWindowId : null,
         };
       });
@@ -714,17 +784,69 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
     },
 
     toggleFullscreen: (id) => {
-      markUserLayoutMutation();
-      set((state) => ({
-        fullscreenWindowId: state.fullscreenWindowId === id ? null : id,
-        focusedWindowId: id,
-      }));
+      set((state) => {
+        const windowRecord = state.windows.find((w) => w.id === id && !w.minimized);
+        if (!windowRecord) return state;
+        if (useDesktopMode.getState().mode === "canvas") {
+          return {
+            canvasFullscreenWindowId: state.canvasFullscreenWindowId === id ? null : id,
+            focusedWindowId: id,
+          };
+        }
+        const desktopMaximized = !(state.desktopMaximizedWindowIds.includes(id) || state.fullscreenWindowId === id);
+        const zState = normalizeWindowZOrder(state.windows, state.nextZ);
+        return {
+          windows: zState.windows.map((w) => w.id === id ? { ...w, zIndex: zState.nextZ } : w),
+          nextZ: zState.nextZ + 1,
+          focusedWindowId: id,
+          ...desktopActivation(state, id, desktopMaximized),
+          desktopMaximizedWindowIds: desktopMaximized
+            ? [...state.desktopMaximizedWindowIds, id]
+            : state.desktopMaximizedWindowIds.filter((tabId) => tabId !== id),
+        };
+      });
     },
 
     exitFullscreen: () => {
-      markUserLayoutMutation();
-      set({ fullscreenWindowId: null });
+      if (useDesktopMode.getState().mode === "canvas") {
+        set({ canvasFullscreenWindowId: null });
+      } else {
+        const { fullscreenWindowId, toggleFullscreen } = get();
+        if (fullscreenWindowId) toggleFullscreen(fullscreenWindowId);
+      }
     },
+
+    toggleShowDesktop: () => set((state) => {
+      if (state.desktopHiddenWindowIds.length > 0 || state.desktopRestoreTabId !== null) {
+        return {
+          fullscreenWindowId: state.desktopRestoreTabId,
+          ...(state.desktopRestoreTabId ? { focusedWindowId: state.desktopRestoreTabId } : {}),
+          desktopHiddenWindowIds: [],
+          desktopRestoreTabId: null,
+        };
+      }
+      const maximizedIds = new Set(state.desktopMaximizedWindowIds);
+      return {
+        fullscreenWindowId: null,
+        desktopRestoreTabId: state.fullscreenWindowId,
+        desktopHiddenWindowIds: state.windows
+          .filter((w) => !w.minimized && !maximizedIds.has(w.id) && w.id !== state.fullscreenWindowId)
+          .map((w) => w.id),
+      };
+    }),
+
+    bindWorkspaceScope: (scope) => set((state) => {
+      if (state.workspaceScope === scope) return state;
+      if (state.workspaceScope === null) return { workspaceScope: scope };
+      return {
+        workspaceScope: scope,
+        fullscreenWindowId: null,
+        canvasFullscreenWindowId: null,
+        desktopMaximizedWindowIds: [],
+        desktopHiddenWindowIds: [],
+        desktopRestoreTabId: null,
+      };
+    }),
   })),
 );
 

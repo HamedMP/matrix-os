@@ -1,10 +1,9 @@
 import { useUi } from "../../stores/ui";
-import { DesktopViewMenu } from "@matrix-os/ui";
+import { DesktopTab, DesktopViewMenu } from "@matrix-os/ui";
 import { useNativeDesktopMode } from "../../stores/native-desktop-mode";
 import { PanelLeft } from "@renderer/lib/hugeicons";
 import type { DesktopSurface } from "../../stores/desktop-surfaces";
 import type { Tab } from "../../stores/tabs";
-import DesktopTab from "./DesktopTab";
 import DesktopTabGroup from "./DesktopTabGroup";
 import SurfaceIcon from "./SurfaceIcon";
 

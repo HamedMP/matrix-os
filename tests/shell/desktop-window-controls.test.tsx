@@ -19,7 +19,11 @@ import {
 
 const viewerProps=vi.hoisted(()=>({current: null as null | {onOpenApp: unknown;visible?: boolean}}));
 const publishingProps=vi.hoisted(()=>({current: null as null | {appSlug: string;portalContainer?: HTMLElement | null;portalContainerRef?: React.RefObject<HTMLElement | null>}}));
-vi.mock("@/components/ChatApp", () => ({ ChatApp: ({ windowControls }: { windowControls?: React.ReactNode }) => <section aria-label="Chat content">{windowControls}</section> }));
+vi.mock("@/components/ChatApp", () => ({
+  ChatApp: ({ windowControls, active, visible }: { windowControls?: React.ReactNode; active: boolean; visible: boolean }) => (
+    <section aria-label="Chat content" data-active={active} data-visible={visible}>{windowControls}</section>
+  ),
+}));
 vi.mock("@/components/AppViewer", () => ({
   AppViewer: (props: {onOpenApp: unknown;visible?: boolean}) => { viewerProps.current=props; return <div data-testid="app-viewer" />; },
 }));
@@ -31,6 +35,26 @@ vi.mock("@/components/app-sites/AppSiteButton", () => ({
 }));
 
 describe("web desktop window controls", () => {
+  it("disables Chat activity while Show desktop hides its mounted surface", () => {
+    const win: AppWindow = { id: "chat-hidden", title: "Chat", path: "__chat__", x: 20, y: 20, width: 640, height: 480, minimized: false, zIndex: 10 };
+    useWindowManager.setState({ focusedWindowId: win.id });
+    const noop = vi.fn();
+    const props = { win, chat: {} as never, dockPosition: "bottom" as const, fullscreenWindowId: null,
+      interacting: false, minimizingIds: new Set<string>(), onAnimateMinimize: noop, onCloseWindow: noop,
+      onDragEnd: noop, onDragMove: noop, onDragStart: noop, onFocusWindow: noop, onOpenWindow: noop,
+      onResizeInteractionChange: noop, onToggleFullscreen: noop };
+    const view = render(<DesktopWindow {...props} />);
+    const chat = screen.getByRole("region", { name: "Chat content" });
+    expect(chat.dataset).toMatchObject({ active: "true", visible: "true" });
+
+    view.rerender(<DesktopWindow {...props} workspaceHidden />);
+    expect(chat.dataset).toMatchObject({ active: "false", visible: "false" });
+
+    view.rerender(<DesktopWindow {...props} />);
+    expect(screen.getByRole("region", { name: "Chat content" })).toBe(chat);
+    expect(chat.dataset).toMatchObject({ active: "true", visible: "true" });
+  });
+
   it("keeps pointer close, minimize and restore controls in maximized Chat", () => {
     const win: AppWindow={id:"chat-controls",title:"Chat",path:"__chat__",x:20,y:20,width:640,height:480,minimized:false,zIndex:10};
     const close=vi.fn(),minimize=vi.fn(),restore=vi.fn(),noop=vi.fn();

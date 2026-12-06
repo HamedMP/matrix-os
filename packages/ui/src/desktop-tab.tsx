@@ -1,5 +1,7 @@
+"use client";
+
 import { cloneElement, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
-import { Minimize2, X } from "@renderer/lib/hugeicons";
+import { Minimize2, X } from "lucide-react";
 
 export type DesktopTabProps = {
   mode: "full" | "iconOnly";
@@ -16,8 +18,8 @@ export type DesktopTabProps = {
 };
 
 const tabBorderStyle = (isLast: boolean) => ({
-  borderLeft: "1px solid var(--border-default, #F3F2F2)",
-  ...(isLast ? { borderRight: "1px solid var(--border-default, #F3F2F2)" } : {}),
+  borderLeft: "1px solid var(--border-default, var(--border, #F3F2F2))",
+  ...(isLast ? { borderRight: "1px solid var(--border-default, var(--border, #F3F2F2))" } : {}),
 });
 
 function activateFromKeyboard(event: KeyboardEvent<HTMLElement>, onClick: () => void) {
@@ -27,7 +29,7 @@ function activateFromKeyboard(event: KeyboardEvent<HTMLElement>, onClick: () => 
   }
 }
 
-export default function DesktopTab({
+export function DesktopTab({
   mode,
   label,
   icon,
@@ -42,8 +44,8 @@ export default function DesktopTab({
 }: DesktopTabProps) {
   const iconElement = cloneElement(icon, { size: 14 });
   const colors = {
-    background: selected ? "var(--bg-app)" : "transparent",
-    color: selected ? "var(--text-primary)" : "var(--text-secondary)",
+    background: selected ? "var(--bg-app, var(--card))" : "transparent",
+    color: selected ? "var(--text-primary, var(--foreground))" : "var(--text-secondary, var(--muted-foreground))",
   };
 
   if (mode === "iconOnly") {
@@ -55,8 +57,8 @@ export default function DesktopTab({
         aria-selected={selected}
         title={label}
         data-desktop-tab
-        className="no-drag flex h-full shrink-0 items-center justify-center border-l p-3 outline-none transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-        style={{ ...tabBorderStyle(isLast), ...colors, height: "var(--titlebar-height)" }}
+        className="no-drag flex h-full shrink-0 items-center justify-center border-l p-3 outline-none transition-colors motion-reduce:transition-none hover:bg-[var(--bg-hover,var(--muted))] hover:text-[var(--text-primary)]"
+        style={{ ...tabBorderStyle(isLast), ...colors, height: "var(--titlebar-height, 38px)" }}
         onClick={onClick}
         onDoubleClick={onDoubleClick}
       >
@@ -68,15 +70,15 @@ export default function DesktopTab({
   return (
     <div
       data-desktop-tab
-      className="titlebar-drag group flex h-full min-w-[132px] max-w-[220px] shrink-0 items-center gap-2 border-l px-3 text-xs outline-none transition-colors hover:bg-[var(--bg-hover)]"
-      style={{ ...tabBorderStyle(isLast), ...colors, height: "var(--titlebar-height)" }}
+      className="titlebar-drag group flex h-full min-w-[132px] max-w-[220px] shrink-0 items-center gap-2 border-l px-3 text-xs outline-none transition-colors motion-reduce:transition-none hover:bg-[var(--bg-hover,var(--muted))]"
+      style={{ ...tabBorderStyle(isLast), ...colors, height: "var(--titlebar-height, 38px)" }}
     >
       <button
         type="button"
         role="tab"
         aria-label={label}
         aria-selected={selected}
-        className="no-drag flex min-w-0 flex-1 items-center gap-2 text-left outline-none"
+        className="no-drag flex min-w-0 flex-1 items-center gap-2 text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
         onClick={onClick}
         onDoubleClick={onDoubleClick}
         onKeyDown={(event) => activateFromKeyboard(event, onClick)}
@@ -89,7 +91,7 @@ export default function DesktopTab({
           type="button"
           aria-label={`Restore ${label} as window`}
           title={`Restore ${label} as window`}
-          className="no-drag flex size-5 shrink-0 items-center justify-center rounded opacity-60 hover:bg-[var(--bg-hover)] hover:opacity-100"
+          className="no-drag flex size-5 shrink-0 items-center justify-center rounded opacity-60 hover:bg-[var(--bg-hover,var(--muted))] hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-current"
           onClick={(event) => {
             event.stopPropagation();
             onRestore();
@@ -103,7 +105,7 @@ export default function DesktopTab({
           type="button"
           aria-label={`Close ${label}`}
           title={`Close ${label}`}
-          className="no-drag flex size-5 shrink-0 items-center justify-center rounded opacity-60 hover:bg-[var(--bg-hover)] hover:opacity-100"
+          className="no-drag flex size-5 shrink-0 items-center justify-center rounded opacity-60 hover:bg-[var(--bg-hover,var(--muted))] hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-current"
           onClick={(event) => {
             event.stopPropagation();
             onClose();
