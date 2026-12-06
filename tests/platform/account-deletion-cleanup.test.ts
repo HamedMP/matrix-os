@@ -1,4 +1,5 @@
 import { migrateGooglePurchases } from '../../packages/platform/src/billing/google-tracking-migration.js';
+import { migrateFleetAdmin } from '../../packages/platform/src/fleet-admin/migration.js';
 import { Kysely, sql } from 'kysely';
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 import { describe, expect, it } from 'vitest';
@@ -15,6 +16,7 @@ async function fixture() {
   const kysely = new Kysely<PlatformDatabase>({ dialect: instance.dialect });
   await migratePlatformSchema(kysely);
   await migrateGooglePurchases(kysely);
+  await migrateFleetAdmin(kysely);
   await bootstrapPlatformCollaborationDatabase(kysely as never);
   await bootstrapPlatformOrganizationDatabase(kysely as never);
   const wrap = (executor: PlatformDB['executor']): PlatformDB => ({ kysely, executor, ready: Promise.resolve(),
