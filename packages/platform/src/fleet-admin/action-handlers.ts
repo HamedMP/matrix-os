@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import type { FleetAction, FleetActionType } from '@matrix-os/contracts/fleet-admin';
+import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
 import type { PlatformDB } from '../db.js';
 import { FleetAdminError } from './errors.js';
 import { ResizeMachineRequestSchema } from '../customer-vps-schema.js';
@@ -336,6 +337,11 @@ export const FLEET_ACTION_HANDLERS: HandlerMap = {
       // Two credits prepared together must not both be sent: the cooldown is
       // re-checked under a per-owner lock as the action is claimed.
       await lockAddMonthScope(trx, a.clerkUserId);
+      // Lock order, as billing webhooks: the owner's billing lock before any
+      // entitlement or runtime action row, so a comp grant (which locks the
+      // entitlement, cancels suspensions and queues resumes) cannot deadlock
+      // with a webhook. The advisory lock lasts until this transaction ends.
+      await withAccountDeletionOwnerLock(trx, a.clerkUserId, async () => undefined);
       if (a.mode === 'comp_override') return (await compBlocked(trx, a.clerkUserId)) ? 'conflict' : null;
       const since = new Date(deps.now().getTime() - STRIPE_CREDIT_COOLDOWN_DAYS * DAY_MS);
       return (await recentCredit(trx, a.clerkUserId, since, record.actionId)) ? 'limit' : null;

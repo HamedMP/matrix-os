@@ -781,3 +781,43 @@ describe('review fixes (Greptile, layer 4, round 11)', () => {
       .rejects.toMatchObject({ code: 'limit' });
   });
 });
+
+/**
+ * Lock order (Greptile, layer 4, round 12): billing webhooks take the owner
+ * billing lock, then entitlement and action rows. A comp grant must do the
+ * same, billing lock first, or the two can deadlock. Triggers record, at
+ * every write the grant makes, whether this session already holds the
+ * owner's billing lock.
+ */
+describe('a comp grant takes the owner billing lock before billing rows', () => {
+  it('holds the billing lock at every entitlement and action write', async () => {
+    await sql`INSERT INTO billing_entitlements (clerk_user_id, source, plan_slug, status, max_runtime_slots, included_runtime_slots,
+      addon_runtime_slots, default_server_type, allowed_server_types, stripe_subscription_id, effective_from, updated_at)
+      VALUES (${OWNER}, 'stripe', 'builder', 'canceled', 1, 1, 0, 'cpx22', '["cpx22"]', 'sub_old', ${NOW.toISOString()}, ${NOW.toISOString()})`.execute(db.executor);
+    await db.executor.insertInto('user_machines').values({
+      machine_id: 'mach-run', clerk_user_id: OWNER, handle: 'alice', provisioned_at: NOW.toISOString(), status: 'running', substrate: 'vps',
+    } as never).execute();
+    await db.executor.insertInto('billing_runtime_actions').values({
+      id: 'bra-1', machine_id: 'mach-run', stripe_subscription_id: 'sub_old', action: 'suspend', reason: 'trial_ended_unpaid',
+      status: 'queued', execute_after: NOW.toISOString(), attempts: 0, created_at: NOW.toISOString(), updated_at: NOW.toISOString(),
+    } as never).execute();
+    await sql.raw(`CREATE TABLE lock_audit (tbl TEXT, held BOOLEAN)`).execute(db.executor);
+    await sql.raw(`CREATE OR REPLACE FUNCTION audit_lock_order() RETURNS trigger AS $$
+      DECLARE k BIGINT := hashtextextended('billing-owner:${OWNER}', 0); held BOOLEAN;
+      BEGIN
+        SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
+          AND classid = ((k >> 32) & 4294967295)::oid AND objid = (k & 4294967295)::oid) INTO held;
+        INSERT INTO lock_audit VALUES (TG_TABLE_NAME, held);
+        RETURN NEW;
+      END $$ LANGUAGE plpgsql`).execute(db.executor);
+    for (const table of ['billing_runtime_actions', 'billing_entitlement_overrides', 'billing_entitlements']) {
+      await sql.raw(`CREATE TRIGGER audit_lock_order BEFORE INSERT OR UPDATE ON ${table} FOR EACH ROW EXECUTE FUNCTION audit_lock_order()`).execute(db.executor);
+    }
+    const svc = service();
+    const prepared = await svc.prepare(actor('billing'), { action: { type: 'billing.add_month', clerkUserId: OWNER, mode: 'comp_override' }, reasonCode: 'billing_error', reason: 'x' });
+    expect(await svc.execute(actor('billing'), prepared.actionId, { idempotencyKey: KEY })).toMatchObject({ status: 'succeeded' });
+    const audit = (await sql<{ tbl: string; held: boolean }>`SELECT tbl, held FROM lock_audit`.execute(db.executor)).rows;
+    expect(audit.map((r) => r.tbl)).toEqual(expect.arrayContaining(['billing_entitlement_overrides', 'billing_runtime_actions']));
+    expect(audit.filter((r) => !r.held)).toEqual([]);
+  });
+});
