@@ -366,3 +366,102 @@ export function maskEmail(email: string | null): string | null {
   if (at <= 0) return "***";
   return `${email[0]}***${email.slice(at)}`;
 }
+
+// ---------------------------------------------------------------------------
+// Actions (spec 2731 §5.2)
+
+export const FleetReasonCodeSchema = z.enum([
+  "customer_request",
+  "support_incident",
+  "billing_error",
+  "abuse",
+  "capacity",
+  "maintenance",
+  "other",
+]);
+
+// Control characters are rejected rather than stripped so the audit keeps exactly what was confirmed.
+const ReasonTextSchema = z.string().trim().min(1).max(500).refine((value) => !/\p{Cc}/u.test(value));
+const MachineTarget = { machineId: FleetMachineIdSchema };
+const UserTarget = { clerkUserId: ClerkUserIdSchema };
+const ServerTypeSchema = z.string().regex(/^[a-z0-9]{2,16}$/);
+
+export const FleetActionSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("vm.wake"), ...MachineTarget }),
+  z.strictObject({ type: z.literal("vm.sleep"), ...MachineTarget }),
+  z.strictObject({ type: z.literal("vm.resize"), ...MachineTarget, serverType: ServerTypeSchema }),
+  z.strictObject({ type: z.literal("vm.destroy"), ...MachineTarget }),
+  z.strictObject({ type: z.literal("billing.add_month"), ...UserTarget, mode: z.enum(["stripe_credit", "comp_override"]) }),
+  z.strictObject({
+    type: z.literal("billing.refund"),
+    ...UserTarget,
+    chargeId: z.string().regex(/^ch_[A-Za-z0-9]{1,255}$/),
+    amountMinor: z.number().int().positive().max(10_000_000),
+    stripeReason: z.enum(["requested_by_customer", "duplicate", "fraudulent"]),
+  }),
+  z.strictObject({ type: z.literal("user.ban"), ...UserTarget }),
+  z.strictObject({ type: z.literal("user.unban"), ...UserTarget }),
+  z.strictObject({ type: z.literal("free.invite_add"), ...UserTarget }),
+  z.strictObject({ type: z.literal("free.invite_remove"), ...UserTarget }),
+  z.strictObject({ type: z.literal("staff.grant"), ...UserTarget, role: FleetRoleSchema }),
+  z.strictObject({ type: z.literal("staff.revoke"), ...UserTarget }),
+  z.strictObject({ type: z.literal("app.approve_build"), ownerClerkUserId: ClerkUserIdSchema, appId: FleetAppIdSchema, buildId: FleetBuildIdSchema }),
+  z.strictObject({ type: z.literal("app.revoke_build"), ownerClerkUserId: ClerkUserIdSchema, appId: FleetAppIdSchema, buildId: FleetBuildIdSchema }),
+]);
+export type FleetAction = z.infer<typeof FleetActionSchema>;
+export type FleetActionType = FleetAction["type"];
+
+export const FleetPrepareRequestSchema = z.strictObject({
+  action: FleetActionSchema,
+  reasonCode: FleetReasonCodeSchema,
+  reason: ReasonTextSchema,
+});
+export type FleetPrepareRequest = z.infer<typeof FleetPrepareRequestSchema>;
+
+export const FleetActionSummaryLineSchema = z.strictObject({
+  title: z.string().max(200),
+  lines: z.array(z.string().max(300)).max(12),
+});
+
+export const FleetPrepareResponseSchema = z.strictObject({
+  actionId: z.string().max(80),
+  summary: FleetActionSummaryLineSchema,
+  expiresAt: IsoSchema,
+  requiresStepUp: z.boolean(),
+  confirmText: z.string().max(160).nullable(),
+});
+
+export const FleetExecuteRequestSchema = z.strictObject({
+  idempotencyKey: z.uuid(),
+  confirmText: z.string().max(160).optional(),
+});
+
+export const FleetExecuteResponseSchema = z.strictObject({
+  actionId: z.string().max(80),
+  status: z.enum(["executing", "succeeded", "failed", "refused", "expired"]),
+  resultCode: z.string().max(64).nullable(),
+});
+
+/** Minimum role per action type (spec 2731 §5.2). */
+export const FLEET_ACTION_MIN_ROLE: Readonly<Record<FleetActionType, FleetRole>> = Object.freeze({
+  "vm.wake": "operator",
+  "vm.sleep": "operator",
+  "vm.resize": "operator",
+  "vm.destroy": "owner",
+  "billing.add_month": "billing",
+  "billing.refund": "billing",
+  "user.ban": "owner",
+  "user.unban": "owner",
+  "free.invite_add": "operator",
+  "free.invite_remove": "operator",
+  "staff.grant": "owner",
+  "staff.revoke": "owner",
+  "app.approve_build": "owner",
+  "app.revoke_build": "owner",
+});
+
+/** Actions that need a fresh Clerk reverification at execute (decision Q3). */
+export const FLEET_STEP_UP_ACTIONS: ReadonlySet<FleetActionType> = new Set<FleetActionType>([
+  "vm.destroy", "billing.add_month", "billing.refund", "user.ban", "user.unban",
+  "staff.grant", "staff.revoke", "app.approve_build", "app.revoke_build",
+]);

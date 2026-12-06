@@ -37,3 +37,46 @@ describe.skipIf(!freeTierPostgresUrl)('fleet admin bootstrap across real connect
     expect(outcomes.filter((o) => o === 'created')).toHaveLength(1);
   });
 });
+
+describe.skipIf(!freeTierPostgresUrl)('fleet admin build approval across real connections', () => {
+  let scoped: ScopedPlatformDbs;
+  beforeAll(async () => { scoped = await createScopedPlatformDbs('fleet_admin_builds', 2); });
+  afterAll(async () => { await scoped?.close(); });
+
+  it('keeps build approval disabled through the API on every instance', async () => {
+    const { createFleetActionService } = await import('../../packages/platform/src/fleet-admin/actions.js');
+    const pools = scoped.pools as PlatformDB[];
+    await bootstrapFleetOwner(pools[0]!, { clerkUserId: 'user_owner1', now: new Date() });
+    const services = pools.map((db) => createFleetActionService({
+      db, now: () => new Date(), isStaffCandidate: async () => true, refundMaxMinor: 1, refundDailyMaxMinor: 1, log: () => {},
+    }));
+    for (const appContext of [{ kind: 'platform_page' as const }, { kind: 'owner' as const, appId: 'matrix-fleet-admin', buildId: 'a'.repeat(64) }]) {
+      const actor = {
+        actorId: 'user_owner1', provenance: 'clerk-browser' as const, factorAgeMinutes: 1, role: 'owner' as const,
+        permissions: [], appContext, features: { panel: true, money: false },
+      };
+      const results = await Promise.allSettled(services.map((svc) => svc.prepare(actor, {
+        action: { type: 'app.approve_build', ownerClerkUserId: 'user_owner1', appId: 'matrix-fleet-admin', buildId: 'b'.repeat(64) },
+        reasonCode: 'other', reason: 'release',
+      })));
+      for (const r of results) expect(r.status === 'rejected' && (r.reason as { code?: string }).code).toBe('forbidden');
+    }
+  });
+
+  it('serializes the underlying approval write so one live build remains', async () => {
+    // The write the approval page will use, run concurrently across instances.
+    const { FLEET_ACTION_HANDLERS } = await import('../../packages/platform/src/fleet-admin/action-handlers.js');
+    const pools = scoped.pools as PlatformDB[];
+    const deps = { db: pools[0]!, now: () => new Date(), isStaffCandidate: async () => true, refundMaxMinor: 1, refundDailyMaxMinor: 1 };
+    const results = await Promise.allSettled(['c', 'd', 'e', 'f'].map((x, i) => {
+      const action = { type: 'app.approve_build' as const, ownerClerkUserId: 'user_owner2', appId: 'matrix-fleet-admin', buildId: x.repeat(64) };
+      const plan = FLEET_ACTION_HANDLERS['app.approve_build'].execute(action, deps);
+      if (plan.kind !== 'db') throw new Error('expected a database plan');
+      return pools[i % 2]!.transaction((trx) => plan.run(trx, { actorClerkUserId: 'user_owner2' } as never));
+    }));
+    for (const r of results) expect(r.status).toBe('fulfilled');
+    const live = await pools[0]!.executor.selectFrom('fleet_admin_app_builds').select('build_id')
+      .where('owner_clerk_user_id', '=', 'user_owner2').where('app_id', '=', 'matrix-fleet-admin').where('revoked_at', 'is', null).execute();
+    expect(live).toHaveLength(1);
+  });
+});
