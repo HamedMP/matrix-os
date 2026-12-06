@@ -1,5 +1,5 @@
 import type { Context } from "hono";
-import type { SlackChannelMetadata } from "@matrix-os/contracts/slack-bridge";
+import type { SlackChannelMetadata, SlackWorkspaceChannel } from "@matrix-os/contracts/slack-bridge";
 import { z } from "zod/v4";
 
 export const SlackAppIdSchema = z.string().regex(/^A[A-Z0-9]{2,63}$/);
@@ -30,11 +30,16 @@ export interface SlackApi {
   postMessage(input: { token: string; channelId: string; text: string; threadTs?: string; signal?: AbortSignal }): Promise<{ ts: string }>;
   replies(input: { token: string; channelId: string; ts: string; cursor?: string; signal?: AbortSignal }): Promise<SlackMessagePage>;
   history(input: { token: string; channelId: string; cursor?: string; signal?: AbortSignal }): Promise<SlackMessagePage>;
-  conversationInfo(input: { token: string; channelId: string; signal?: AbortSignal }): Promise<{ isExternalShared: boolean; canAccess: boolean; channelMetadata?: SlackChannelMetadata }>;
+  conversationInfo(input: { token: string; channelId: string; signal?: AbortSignal }): Promise<{
+    isExternalShared: boolean; canAccess: boolean; channelMetadata?: SlackChannelMetadata; workspaceChannel?: SlackWorkspaceChannel;
+  }>;
+  listWorkspaceChannels?(input: { token: string; cursor?: string; signal: AbortSignal }): Promise<{
+    channels: SlackWorkspaceChannel[]; nextCursor?: string;
+  }>;
   hasChannelMember?(input: { token: string; channelId: string; userId: string; signal?: AbortSignal }): Promise<boolean>;
   addReaction(input: { token: string; channelId: string; ts: string; name: string; signal?: AbortSignal }): Promise<void>;
 }
-export interface SlackMessagePage { messages: Array<{ user?: string; text?: string; ts: string; thread_ts?: string }>; nextCursor?: string; hasMore: boolean }
+export interface SlackMessagePage { messages: Array<{ user?: string; text?: string; ts: string; thread_ts?: string; reply_count?: number; latest_reply?: string }>; nextCursor?: string; hasMore: boolean }
 export interface SlackRuntimeIdentity { ownerId: string; runtimeId: string }
 export interface SlackAuthorityDependencies {
   resolveActor(c: Context): Promise<string | null>;
