@@ -720,6 +720,8 @@ export function createApp(deps: {
     ...(deps.collaboration && 'organizations' in deps.collaboration && deps.collaboration.organizations
       ? { organizations: deps.collaboration.organizations } : {}),
     ...(deps.serverFlags ? { flags: deps.serverFlags } : {}),
+    ...(deps.substrateRegistry ? { substrates: deps.substrateRegistry } : {}),
+    ...(deps.customerVpsService ? { customerVps: deps.customerVpsService } : {}),
   });
 
   registerSiteRoutesIfConfigured(app, { db, platformSecret, storage: deps.sitesObjectStore,
