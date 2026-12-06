@@ -108,6 +108,8 @@ import { createPrivatePreviewSweep } from './private-preview-sweep.js';
 import { createFundedHostActivationRoutes, fundedPlatformOrigin } from './funded-host-activation.js';
 import { createManagedFeatureActivator, createManagedFeatureReconciliationPass, createManagedFeatureResumeTrigger, type ManagedFeatureActivator, type ManagedFeatureResumeTrigger } from './managed-feature-activation.js';
 import { registerPlatformWebSocketUpgradeHandler } from './platform-websocket-upgrade.js';
+import type { createCustomerVpsTlsPolicy } from './customer-vps-tls.js';
+import { loadCustomerVpsPins } from './database/user-machine-tls.js';
 import { createAiFundedPolicyRepository, type AiFundedPolicyRepository } from './ai-funded-policy-repository.js';
 import { cleanupExpiredReservations } from './ai-funded-reservation-cleanup.js';
 import { createAiFundedReservationCleanupWorker } from './ai-funded-reservation-cleanup-worker.js';
@@ -332,6 +334,7 @@ export interface StartPlatformServerOptions {
   codeServerPort: number;
   containerProxyDispatcher: Agent;
   customerVpsProxyDispatcher: Agent;
+  customerVpsTls: ReturnType<typeof createCustomerVpsTlsPolicy>;
   createApp: CreatePlatformApp;
   checkUnsafeDefaultSecrets(): string[];
   checkCustomerVpsPrimaryStorageEnv(): string[];
@@ -372,6 +375,7 @@ async function startPlatformServerWithCleanup(
     platformJwtSecret,
     codeServerPort,
     containerProxyDispatcher,
+    customerVpsTls,
     customerVpsProxyDispatcher,
     createApp: createPlatformApp,
     checkUnsafeDefaultSecrets,
@@ -419,6 +423,7 @@ async function startPlatformServerWithCleanup(
 
   const atsDatabaseUrl = resolveAtsDatabaseUrl(process.env);
   const db = createPlatformDb(runtimeConfig.platformDatabaseUrl);
+  customerVpsTls.bind((host) => loadCustomerVpsPins(db, host));
   let primaryDbClosing: Promise<void> | undefined;
   const closePrimaryDb = () => primaryDbClosing ??= db.destroy();
   registerCustomMcpStartupCleanup(closePrimaryDb);
@@ -1483,6 +1488,7 @@ async function startPlatformServerWithCleanup(
     refuseAllWebSocketUpgrades(server as Server);
   } else {
     registerPlatformWebSocketUpgradeHandler({
+      customerVpsTls,
       server: server as Server,
       app,
       db,
