@@ -10,6 +10,7 @@ import { attentionPush, NotificationDeferredError, type NotificationTransport } 
 import { resolveChatNotifications } from "./chat-resolution.js";
 import { createCanonicalRunSource, isTerminalNotification, runDeliveryTime } from "./run-source.js";
 import { createThreadNotificationSource } from "./thread-source.js";
+import { createGuardianTipSource } from "./guardian-source.js";
 import { createNotificationDismissalWorker } from "./dismissal-worker.js";
 import { createNotificationEventStatus } from "./event-status.js";
 
@@ -22,6 +23,7 @@ export interface NotificationRouterOptions {
 export function createNotificationRouter(options: NotificationRouterOptions) {
   const source = createAttentionRequestSource(options.db, options.ownerId);
   const runSource = createCanonicalRunSource(options.db, options.ownerId);
+  const guardianTipSource = createGuardianTipSource(options.db, options.ownerId);
   const repository = createNotificationRepository(options.db, options.ownerId);
   const eventStatus = createNotificationEventStatus(options.db, options.ownerId);
   const threadSource = options.threads && createThreadNotificationSource(options.db, options.threads, options.ownerId);
@@ -164,6 +166,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
   }
   async function pendingNotification(event: NotificationEvent, showPreview: boolean) {
     if (event.source === "coding_agent") return threadSource?.pending(event, now(), showPreview);
+    if (event.kind === "guardian_tip") return guardianTipSource(event);
     if (isTerminalNotification(event.kind) && event.chat_id && event.run_id) {
       return runSource(event.chat_id, event.run_id, event.kind, showPreview);
     }
@@ -197,7 +200,8 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
         warn(error);
         throw new NotificationDeferredError(now() + 30_000);
       });
-      const enabledKind = kind === "reply_finished" ? preferences.events.replyFinished
+      // Guardian tips have no event toggle of their own: their mute lives in the Guardian settings.
+      const enabledKind = kind === "guardian_tip" ? true : kind === "reply_finished" ? preferences.events.replyFinished
         : kind === "run_failed" ? preferences.events.runFailed : preferences.events[kind];
       if (!enabledKind || preferences.phone.mode === "never") {
         await repository.finish(event, "suppressed", now()); return;
@@ -205,6 +209,12 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
       const terminal = isTerminalNotification(kind);
       const pending = await pendingNotification(event, preferences.content.showPreview);
       if (!pending) { await repository.finish(event, "resolved", now()); return; }
+      if (kind === "guardian_tip" && "muted" in pending) {
+        if (pending.read || pending.muted) { await repository.finish(event, pending.read ? "resolved" : "suppressed", now()); return; }
+        // Same phone delivery-time preference as replies: "always" sends now, otherwise wait the reply delay.
+        const due = runDeliveryTime(pending.createdAt, preferences);
+        if (due > now()) { await repository.defer(event, due); return; }
+      }
       if (terminal) {
         if ("read" in pending && pending.read) { await repository.finish(event, "resolved", now()); return; }
         const durationMs = "durationMs" in pending ? pending.durationMs : undefined;
