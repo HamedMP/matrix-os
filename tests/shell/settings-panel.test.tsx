@@ -236,6 +236,30 @@ describe("Settings panel", () => {
     expect(accountRegion.className).toContain("sm:static");
   });
 
+  it("lifts the Web Mobile onboarding account footer above the Guardian tip only during setup", async () => {
+    billingState.mobile = true;
+    const { Settings } = await import("../../shell/src/components/Settings.js");
+
+    const { unmount } = render(
+      <Settings
+        open
+        onOpenChange={() => {}}
+        closeDisabled
+        billingActiveOverride
+        onboardingDefaultInstalls={{ onBuild: vi.fn(), loading: false, error: null }}
+      />,
+    );
+    const onboardingFooter = screen.getByRole("region", { name: "Account" });
+    expect(onboardingFooter.closest("main, aside")).toBeNull();
+    expect(onboardingFooter.getAttribute("style")).toContain("var(--guardian-bottom-inset, 0px)");
+    unmount();
+
+    render(<Settings open onOpenChange={() => {}} closeDisabled />);
+    const settingsFooter = screen.getByRole("region", { name: "Account" });
+    expect(settingsFooter.closest("main, aside")).toBeNull();
+    expect(settingsFooter.getAttribute("style") ?? "").not.toContain("--guardian-bottom-inset");
+  });
+
   it("renders above fullscreen app windows while staying below hard gates and shell notifications", async () => {
     const { Settings } = await import("../../shell/src/components/Settings.js");
 

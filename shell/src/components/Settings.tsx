@@ -1,7 +1,7 @@
 "use client";
 
 import { useGettingStartedBlocker } from "@matrix-os/ui";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useState, type CSSProperties } from "react";
 import Image from "next/image";
 import {
   Bell,
@@ -139,10 +139,11 @@ function TrafficLights({ onClose, closeDisabled = false }: { onClose: () => void
   );
 }
 
-function SettingsAccountFooter() {
+function SettingsAccountFooter({ style }: { style?: CSSProperties }) {
   return (
     <section
       aria-label="Account"
+      style={style}
       className="sticky bottom-0 z-10 mt-2 flex shrink-0 items-center border-t border-border/40 bg-card/95 px-2 py-2 backdrop-blur sm:static sm:mt-auto sm:bg-transparent sm:px-0 sm:pt-3 sm:backdrop-blur-none"
     >
       <AccountButton variant="settings" />
@@ -444,7 +445,10 @@ function SettingsFrame({
               {activeSection === "computers" && <ComputersSection />}
               {activeSection === "system" && <SystemSection billingActive={billingActive !== false} />}
             </main>
-            {showMobileAccountFooter && <SettingsAccountFooter />}
+            {showMobileAccountFooter && (
+              // Outside the padded scroll areas, so lift it above the Guardian tip itself.
+              <SettingsAccountFooter style={setupBackdrop ? { marginBottom: guardianBottomInsetPadding() } : undefined} />
+            )}
           </div>
         </div>
       </div>
