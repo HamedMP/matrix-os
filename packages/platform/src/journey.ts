@@ -60,6 +60,8 @@ export interface JourneyState {
   failure?: { retryable: boolean; attempt: number };
   settling?: { since: string; delayed: boolean };
   readiness?: JourneyReadinessAnnotation;
+  /** The pre-VPS Guardian help card; only `GET /api/journey` sets it. */
+  guardianMessage?: { id: string; text: string; createdAt: string; dismissible: true };
 }
 
 export interface JourneyDerivationInputs {
