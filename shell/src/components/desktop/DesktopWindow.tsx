@@ -247,6 +247,7 @@ export function DesktopWindow({
                 onUpdateReadState={chat.updateReadState}
                 messages={chat.messages}
                 sessionId={chat.sessionId}
+                loadedChatId={chat.loadedChatId}
                 busy={chat.busy}
                 activeRunId={chat.activeRunId}
                 onAbortCurrent={chat.abortCurrent}

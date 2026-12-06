@@ -322,7 +322,22 @@ A11 implementation notes (ENG-453):
 
 **B3 · Web reports activity and shows banners** (`shell/`): the `useNotificationClient` hook at the shell root, `notificationclick` in `shell/public/service-worker.js` (bump `VERSION`), the Electron embed marker, in-app cards when OS permission is missing, and the title badge. Evidence: Web Desktop, Web Canvas, Web Mobile.
 
-**B4 · Notifications section on computers**: the same section in shell Settings and Electron Settings, through main-process IPC. Electron's `AgentWorkspacePanels` toggles move here, and the legacy preference route is removed. Evidence: Web Desktop, Web Canvas, Electron Desktop.
+
+#### B3 implementation notes (ENG-453)
+
+- Web Desktop, Web Canvas and Web Mobile share one owner/runtime socket above the
+  presentation switch. The hosted Electron Home tab skips it. Chat presence uses
+  the same foreground Chat eligibility as read acknowledgements.
+- The VPS and application-domain service workers both validate notification IDs,
+  targets and computer/slot routing before opening the same-origin shell. The
+  application-domain worker ships with Platform. Until the active worker reports
+  click support, a focused tab can show an in-app card and a hidden tab reports
+  unavailable. Browser permission is requested from the card's action only.
+- Legacy coding-agent thread notifications can open a bound Terminal on Web
+  Desktop or Web Canvas. When no Web target exists, delivery continues through
+  the router's other eligible surfaces and phone policy.
+
+**B4 · Notifications section on computers**: the same section in shell Settings and Electron Settings, through main-process IPC. Electron's `AgentWorkspacePanels` toggles move here, and the legacy preference route is removed. In Your devices, the test action sends generic copy to the selected enabled computer. It reports success only after that live connection acknowledges display. Evidence: Web Desktop, Web Canvas, Electron Desktop.
 
 **B5 · The open phone app counts as active** (`apps/mobile`): connect the socket on `AppState` `active`, report `attended:true` and the chat on screen, show an in-app banner for `show`, and close the socket on `background`. Evidence: Native Mobile.
 
@@ -507,6 +522,7 @@ export const NotificationViewSchema = z.object({
 - **Auth:** browsers use the query token from `/api/auth/ws-token`, and the path is added to `WS_QUERY_TOKEN_PATHS`. Electron's main process and Native Mobile send `Authorization: Bearer`. The owner comes only from the verified principal, and a non-owner principal is refused at upgrade.
 - **Handshake:** the first frame must be `hello`, within 5 s. The gateway awaits the device upsert before sending `ready`. Any other first frame, or a timeout, closes the socket.
 - **Per-connection state:** each socket's state is allocated in the upgrade handler, never in a shared closure. A second socket with the same `deviceId` replaces the older one, which receives `closing` and close code 4009. Clients can reconnect after a gateway restart (1001) and stop retrying a replaced connection (4009).
+- **Test notification (B4):** `{ type: "test", id }` targets the selected computer and uses the same bounded acknowledgement wait as `show`. It carries no conversation target and creates no notification event or phone push.
 - **Sending:** `show` targets one socket. `resolve` and `badge` go to every socket of the owner. Each send is isolated, and a socket whose send fails is evicted after the loop.
 - **Copy:** built only from safe fields: the chat title, the first 180 characters of committed assistant text with markdown stripped, the approval `title` or `safeDescription`, and the input `title`. Tool arguments, file paths and provider errors are never included. With `showPreview: false`, the title is "Matrix OS" and the body is generic ("Your agent finished a reply").
 - **Closing banners:** Electron keeps `Notification` objects in a Map capped at 50 so `resolve` can call `.close()`. The web client uses `tag = id` and closes through `registration.getNotifications({tag})`.
@@ -665,7 +681,7 @@ There are no inbound webhooks. Expo receipts are polled.
 | Generic file routes targeting notification config or its migration directory | A4 hardening | File clients | Reserved for every caller; owners use notification API | Deny content, search/archive disclosure and direct/recursive mutation, including resolved aliases |
 | `WS /ws/notifications` | B1 | Shell, Electron main, Native Mobile | Owner principal; query token allowed for browsers | Frame schemas, 4 KiB, 10 frames/s, 64 sockets per owner (oldest evicted) |
 | `GET /api/notifications/devices`, `PATCH /api/notifications/devices/:deviceId` | B1 | Settings | Owner principal | `bodyLimit` 1 KiB; device id regex; strict `{ enabled?, label? }` |
-| `POST /api/notifications/test` | B4 | Settings | Owner principal | `bodyLimit` 1 KiB; 3 per minute per owner; returns `{ delivered, channel }` only |
+| `POST /api/notifications/test` | B4 | Settings | Owner principal | `bodyLimit` 1 KiB; strict `{ deviceId }`; 3 per minute per owner; returns `{ delivered, channel }` only |
 | `POST/GET/DELETE /api/push/devices` (platform) | C1 | Native Mobile; C7 browsers | Clerk session | `bodyLimit` 4 KiB (1 KiB on DELETE); Expo token regex `^ExponentPushToken\[[A-Za-z0-9_-]{16,64}\]$`; 16 active devices per user; 30 registrations per hour |
 | `POST /internal/containers/:handle/notifications/push` and `/dismiss` (platform) | C3 | VPS gateway | Bearer `HMAC(platformSecret, handle)` through the existing internal guard | `SAFE_SLUG` handle; strict body; 60 pushes per hour and 10 per minute per handle; `eventIds` ≤ 50; returns `202 {accepted}` |
 | Expo Push API (outbound) | A2 direct from the VPS; C4 from the platform | Gateway, then platform | None until C5; `EXPO_ACCESS_TOKEN` from C5 | `AbortSignal.timeout(10_000)`, chunks of 100, receipts ≤ 1,000 per call |

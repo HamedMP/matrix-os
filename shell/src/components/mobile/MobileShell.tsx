@@ -675,6 +675,7 @@ function MobileAppFrame({
         mobile
         messages={chat.messages}
         sessionId={chat.sessionId}
+        loadedChatId={chat.loadedChatId}
         busy={chat.busy}
         activeRunId={chat.activeRunId}
         onAbortCurrent={chat.abortCurrent}

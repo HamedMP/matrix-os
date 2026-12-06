@@ -5,7 +5,7 @@ describe("shell service worker", () => {
   it("moves clients off the executable-asset cache generation that could strand stale bundles", async () => {
     const source = await readFile("shell/public/service-worker.js", "utf8");
 
-    expect(source).toContain('const VERSION = "v3"');
+    expect(source).toContain('const VERSION = "v4"');
   });
 
   it("turns uncached static fetch failures into a response instead of rejecting the FetchEvent", async () => {
