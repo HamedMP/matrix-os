@@ -137,6 +137,12 @@ export async function createTlsHost(options: {
       nginx.state = 'failed';
     }
   };
+  /** An operator's `systemctl stop nginx`. */
+  const stop = async () => {
+    if (front) await closeServer(front);
+    front = undefined;
+    nginx.state = 'inactive';
+  };
   const control = createHttpServer(async (request, response) => {
     const command = decodeURIComponent(request.url!.slice(1));
     nginx.commands.push(command);
@@ -165,7 +171,7 @@ export async function createTlsHost(options: {
   }
 
   return {
-    root, tls, nginx, restart,
+    root, tls, nginx, restart, stop,
     script: (file: string, action: string) => run('/usr/bin/python3', ['-I', file, action, '--root', root, '--https-port', String(port || 1)]),
     helper: (action: string) => run('/usr/bin/python3', ['-I', TLS_IDENTITY_HELPER, action, '--root', root, '--https-port', String(port || 1)]),
     python: (source: string, args: string[]) => run('/usr/bin/python3', ['-I', '-c', source, TLS_IDENTITY_HELPER, ...args, '--root', root, '--https-port', String(port || 1)]),

@@ -282,6 +282,9 @@ def main(action, host):
             if binary is not None:
                 use_bundled(host, binary, recovering)
             elif selected:
+                if not host.serves_https() and not recovering():
+                    log("return to apt deferred: nginx is off")
+                    return
                 # A rollback to a bundle without nginx keeps the binary that serves
                 # HTTPS until apt's nginx accepts the configuration.
                 try:

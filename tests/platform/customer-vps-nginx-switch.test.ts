@@ -251,6 +251,18 @@ describe('matrix-nginx-switch', () => {
     expect(host.nginx.state).toBe('inactive');
     expect(existsSync(join(host.root, dropIn))).toBe(false);
   });
+
+  it('does not start a stopped nginx when the bundle no longer has one', async () => {
+    const host = await managedHost();
+    await act(host);
+    await host.stop();
+    await rm(join(host.root, source));
+    host.nginx.commands.length = 0;
+    expect((await act(host)).status).toBe(0);
+    expect(host.nginx.state).toBe('inactive');
+    expect(host.nginx.commands).not.toContain('systemctl restart nginx');
+    expect(existsSync(join(host.root, dropIn))).toBe(true);
+  });
 });
 
 describe('host update', () => {
