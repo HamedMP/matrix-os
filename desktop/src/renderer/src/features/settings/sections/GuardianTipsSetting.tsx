@@ -1,6 +1,5 @@
 import { useId, useMemo } from "react";
-import { GUARDIAN_TIPS_COPY, useGuardianTipsSetting, type GuardianTipsClient } from "@matrix-os/ui/guardian-tips";
-import { Switch } from "../../../design/primitives";
+import { GUARDIAN_TIPS_COPY, SetupTipsSwitch, useGuardianTipsSetting, type GuardianTipsClient } from "@matrix-os/ui/guardian-tips";
 import { createDesktopGuardianTipsClient } from "../../../lib/guardian-tips-client";
 import { useConnection } from "../../../stores/connection";
 import { Card } from "./section-kit";
@@ -27,7 +26,10 @@ function SetupTips({ client }: { client: GuardianTipsClient }) {
           <span className="text-sm" style={{ color: "var(--text-primary)" }}>{GUARDIAN_TIPS_COPY.label}</span>
           <span id={descriptionId} className="text-xs" style={{ color: "var(--text-secondary)" }}>{GUARDIAN_TIPS_COPY.description}</span>
         </div>
-        <Switch
+        <SetupTipsSwitch
+          className="no-drag focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          checkedColor="var(--accent)"
+          uncheckedColor="var(--border-subtle)"
           aria-label={GUARDIAN_TIPS_COPY.label}
           aria-describedby={descriptionId}
           checked={model.enabled}

@@ -49,6 +49,10 @@ describe("Guardian setup tips setting", () => {
     expect(await screen.findByText("Matrix may send tips when setup gets stuck.")).toBeTruthy();
     await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("true"));
     expect(toggle().hasAttribute("disabled")).toBe(false);
+    // The shared @matrix-os/ui switch that Electron Desktop renders too, on the shell's focus ring.
+    expect(toggle().getAttribute("data-slot")).toBe("setup-tips-switch");
+    expect(toggle().tagName).toBe("BUTTON");
+    expect(toggle().className).toContain("focus-visible:ring-ring");
     cleanup();
 
     stubGateway({ state: () => json({ muted: true, messagesToday: 0 }) });
