@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Spec 2707: the account-connection step of install-server.sh. Installs the
+# connector, then enrolls this computer, or keeps an existing connection on a
+# reinstall. Runs as root from the bundle the installer just verified.
+set -Eeuo pipefail
+
+MACHINE_ENV="${MATRIX_CONNECT_MACHINE_ENV:-/etc/matrix/owned-machine.env}"
+INSTALLER="${MATRIX_CONNECT_INSTALLER:-/opt/matrix/bin/matrix-install-connect}"
+CONNECT="${MATRIX_CONNECT_WRAPPER:-/usr/local/bin/matrix-connect}"
+LOG="${MATRIX_INSTALL_LOG:-/dev/null}"
+
+fail() { printf 'matrix-connect-setup: %s\n' "$1" >&2; exit 1; }
+
+[ "$#" -eq 2 ] && [ "$1" = "--platform" ] && [ -n "$2" ] || fail "usage: matrix-connect-setup --platform <https origin>"
+platform="$2"
+
+"$INSTALLER" >>"$LOG" 2>&1 || fail "installing the Matrix connector failed"
+
+if [ -f "$MACHINE_ENV" ]; then
+  "$CONNECT" refresh >>"$LOG" 2>&1 || fail "refreshing the Matrix connection failed"
+  printf 'OK  Kept your Matrix account connection\n'
+  exit 0
+fi
+
+# The approval link and code must reach the terminal, so enroll is not logged.
+status=0
+"$CONNECT" enroll --platform "$platform" || status=$?
+case "$status" in
+  0) printf 'OK  Connected to your Matrix account\n' ;;
+  2) printf 'WARN  this computer was not connected before the code expired; run: sudo matrix-connect enroll\n' >&2 ;;
+  *) printf 'WARN  could not reach Matrix; run later: sudo matrix-connect enroll\n' >&2 ;;
+esac

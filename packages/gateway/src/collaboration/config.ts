@@ -87,6 +87,9 @@ function describeRuntimeConfiguration(env: NodeJS.ProcessEnv): GatewayCollaborat
   // Spec 537: the platform writes this for Private Previews, which only their
   // owner may reach. The platform refuses their registration regardless.
   if (env.MATRIX_COLLABORATION_DISABLED?.trim() === "1") return { configured: false, reason: "disabled_for_machine" };
+  // Spec 2707: owned computers are not collaboration homes in v1 (the relay addresses
+  // homes by public IPv4), so they never register instead of being refused every retry.
+  if (env.MATRIX_SUBSTRATE?.trim() === "owned") return { configured: false, reason: "disabled_for_machine" };
   const configuredRuntimeId = env.MATRIX_RUNTIME_ID?.trim();
   const machineId = env.MATRIX_MACHINE_ID?.trim();
   const runtimeId = configuredRuntimeId
