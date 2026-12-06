@@ -137,7 +137,7 @@ function EditorDocumentPane({ tab, onConfirm }: { tab: WebEditorTab; onConfirm(a
       {document && <div className="min-h-0 flex-1" hidden={loading}>
         <Suspense fallback={<p role="status" className="p-3 text-sm text-muted-foreground">Loading editor…</p>}>
           <CodeEditor filename={name} ariaLabel={"Edit " + name} content={document.content}
-            onChange={content => useWebEditor.getState().changeFile(path, content)} />
+            onChange={(content, changes) => useWebEditor.getState().changeFile(path, content, changes)} />
         </Suspense>
       </div>}
     </>

@@ -1,3 +1,4 @@
+import type { ChangeSet } from "@codemirror/state";
 import { fileBlobUrl } from "@/lib/file-blob";
 import { readBoundedFileBlob } from "@/lib/read-bounded-file-blob";
 
@@ -7,10 +8,36 @@ export function editorText(content: string): string {
   return content.replace(/\r\n?/g, "\n");
 }
 
-export function editorFileBody(content: string, baseline: string): string {
-  const hasCrlf = baseline.includes("\r\n");
-  const usesCrlf = hasCrlf && !/[\r\n]/.test(baseline.replaceAll("\r\n", ""));
-  return usesCrlf ? content.replaceAll("\n", "\r\n") : content;
+// CodeMirror offsets count each line separator as one character. Copy untouched
+// spans from the original body and map only the ranges edited in this transaction.
+export function applyEditorChanges(body: string, changes: ChangeSet): string {
+  const defaultSeparator = body.match(/\r\n|\r|\n/)?.[0] ?? "\n";
+  const crlf = /\r\n/g;
+  let nextCrLf = crlf.exec(body);
+  let extraCharacters = 0;
+  let cursor = 0;
+  const parts: string[] = [];
+
+  // ChangeSet visits ranges in increasing order, so one scan can translate them.
+  function bodyOffset(offset: number): number {
+    while (nextCrLf && nextCrLf.index - extraCharacters < offset) {
+      extraCharacters += 1;
+      nextCrLf = crlf.exec(body);
+    }
+    return offset + extraCharacters;
+  }
+
+  changes.iterChanges((from, to, _newFrom, _newTo, text) => {
+    const start = bodyOffset(from);
+    const end = bodyOffset(to);
+    const replacedSeparators = body.slice(start, end).match(/\r\n|\r|\n/g) ?? [];
+    let index = 0;
+    const insert = text.toString().replaceAll("\n", () => replacedSeparators[index++] ?? defaultSeparator);
+    parts.push(body.slice(cursor, start), insert);
+    cursor = end;
+  });
+  parts.push(body.slice(cursor));
+  return parts.join("");
 }
 
 export function editorFileErrorMessage(error: unknown, fallback: string): string {

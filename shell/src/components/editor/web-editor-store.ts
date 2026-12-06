@@ -1,12 +1,14 @@
+import type { ChangeSet } from "@codemirror/state";
 import { FilePathSchema } from "@matrix-os/contracts";
 import { create } from "zustand";
 import { getGatewayUrl } from "@/lib/gateway";
-import { editorFileBody, editorFileErrorMessage, editorText, readEditorFile, writeEditorFile } from "./web-editor-file";
+import { applyEditorChanges, editorFileErrorMessage, editorText, readEditorFile, writeEditorFile } from "./web-editor-file";
 
 const MAX_EDITOR_TABS = 16;
 
 interface EditorDocument {
   baseline: string;
+  body: string;
   savedContent: string;
   content: string;
 }
@@ -36,7 +38,7 @@ interface WebEditorState {
   openFile(path: string, identity: string): Promise<void>;
   selectFile(path: string): void;
   loadFile(path: string): Promise<void>;
-  changeFile(path: string, content: string): void;
+  changeFile(path: string, content: string, changes: ChangeSet): void;
   saveFile(path: string, options?: { overwrite: boolean }): Promise<void>;
   closeFile(path: string): void;
   clearError(): void;
@@ -114,7 +116,7 @@ export const useWebEditor = create<WebEditorState>()((set, get) => {
         const baseline = await readEditorFile(path, scope.gatewayUrl, controller.signal);
         if (controller.signal.aborted || currentScope() !== scope) return;
         const content = editorText(baseline);
-        updateTab(path, () => ({ path, status: "ready", document: { baseline, savedContent: content, content } }));
+        updateTab(path, () => ({ path, status: "ready", document: { baseline, body: baseline, savedContent: content, content } }));
       } catch (error: unknown) {
         if (controller.signal.aborted || currentScope() !== scope) return;
         const message = editorFileErrorMessage(error, "Could not open this file.");
@@ -124,10 +126,19 @@ export const useWebEditor = create<WebEditorState>()((set, get) => {
       }
     },
 
-    changeFile(path, content) {
+    changeFile(path, content, changes) {
       updateTab(path, tab => {
         if (!tab.document || tab.status === "loading" || content === tab.document.content) return tab;
-        return { ...tab, status: tab.status === "saved" ? "ready" : tab.status, document: { ...tab.document, content } };
+        const { baseline, body, savedContent } = tab.document;
+        return {
+          ...tab,
+          status: tab.status === "saved" ? "ready" : tab.status,
+          document: {
+            ...tab.document,
+            content,
+            body: content === savedContent ? baseline : applyEditorChanges(body, changes),
+          },
+        };
       });
     },
 
@@ -141,8 +152,7 @@ export const useWebEditor = create<WebEditorState>()((set, get) => {
       const controller = new AbortController();
       requests.set(path, controller);
       updateTab(path, file => ({ ...file, status: "saving", error: undefined }));
-      const { baseline, content } = tab.document;
-      const body = editorFileBody(content, baseline);
+      const { baseline, body, content } = tab.document;
       try {
         if (!overwrite) {
           const diskContent = await readEditorFile(path, scope.gatewayUrl, controller.signal);
@@ -154,11 +164,16 @@ export const useWebEditor = create<WebEditorState>()((set, get) => {
         }
         await writeEditorFile(path, scope.gatewayUrl, body, controller.signal);
         if (controller.signal.aborted || currentScope() !== scope) return;
-        updateTab(path, file => ({
-          path,
-          status: file.document?.content === content ? "saved" : "ready",
-          document: { baseline: body, savedContent: content, content: file.document?.content ?? content },
-        }));
+        updateTab(path, file => {
+          const draft = file.document;
+          if (!draft) return file;
+          const saved = draft.content === content;
+          return {
+            path,
+            status: saved ? "saved" : "ready",
+            document: { baseline: body, body: saved ? body : draft.body, savedContent: content, content: draft.content },
+          };
+        });
       } catch (error: unknown) {
         if (controller.signal.aborted || currentScope() !== scope) return;
         const message = editorFileErrorMessage(error, "Could not save this file. Your changes are still here.");
