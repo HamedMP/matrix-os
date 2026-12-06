@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BotSettingsProposalInput } from "@matrix-os/contracts";
 import type { BotSelectedChatReader, SelectedBotChats } from "../chat/bot-selected-chat.js";
-import { isRoutedSlackInstruction, readonlySlackSystemPrompt, type SlackSummaryRunAuthority } from "./slack-summary-run.js";
+import { isRoutedSlackInstruction, readonlySlackSystemPrompt, ROUTED_REVIEW_INSTRUCTION, type SlackSummaryRunAuthority } from "./slack-summary-run.js";
 import type { BotInputHistoryReader } from "./historical-input.js";
 import { createBotWorkerDrain } from "./worker-drain.js";
 import { BOT_FUNDED_IMAGE_TOTAL_MAX_BYTES } from "@matrix-os/contracts";
@@ -122,7 +122,7 @@ export class BotTurnError extends Error {
 
 export function createBotTaskOrchestrator(deps: {
   homePath?: string; expectedOwnerId?: string | null; inputHistory?: BotInputHistoryReader;
-  slackSummaries?: SlackSummaryRunAuthority;
+  slackSummaries?: SlackSummaryRunAuthority & Partial<Pick<import("../slack/mention-summary.js").SlackMentionSummaries, "reviewBatch" | "saveReviewResult">>;
   selectedChatReader?: BotSelectedChatReader;
   slackThreadContext?(input: { ownerId: string; botId: string; chatId: string; signal: AbortSignal }): Promise<string | undefined>;
   assertSource?(binding: import("./runtime-registry.js").PiRuntimeBinding, signal: AbortSignal): Promise<void>;
@@ -289,7 +289,7 @@ export function createBotTaskOrchestrator(deps: {
     return { status: "failed" };
   }
 
-  async function execute(input: { ownerId: string; chatId: string; runId: string; text: string; parts?: readonly import("@matrix-os/contracts").CanonicalChatMessagePart[]; selection?: import("@matrix-os/contracts").CanonicalChatModelSelection; signal: AbortSignal; backgroundTaskId?: string; readonlySummary?: true }, run: ActiveRun): Promise<BotTurnResult> {
+  async function execute(input: { ownerId: string; chatId: string; runId: string; text: string; parts?: readonly import("@matrix-os/contracts").CanonicalChatMessagePart[]; selection?: import("@matrix-os/contracts").CanonicalChatModelSelection; signal: AbortSignal; backgroundTaskId?: string; readonlySummary?: true; readonlyReviewDigest?: string; readonlyReviewBatched?: true }, run: ActiveRun): Promise<BotTurnResult> {
     const owner = { type: "personal" as const, ownerId: input.ownerId };
     const setup = <T>(operation: () => Promise<T>, onLateSuccess?: (value: T) => void | Promise<void>) =>
       runBotSetupStep(operation, run.setupAbort.signal, onLateSuccess);
@@ -502,6 +502,8 @@ export function createBotTaskOrchestrator(deps: {
       runtime = await setup(() => deps.admission.admit({
         ownerId: input.ownerId, botId, chatId: input.chatId, taskId: task.taskId, runId: input.runId,
         ...(input.readonlySummary ? { readonlySummary: true as const } : {}),
+        ...(input.readonlyReviewDigest ? { readonlyReviewDigest: input.readonlyReviewDigest } : {}),
+        ...(input.readonlyReviewBatched ? { readonlyReviewBatched: true as const } : {}),
         ...(isolatedModel ? { recipeRef: agent.recipeRef } : {}),
         ...(isManagedCustomBot(agent) ? { managedDefinitionRevision: agent.revision } : {}),
         route: resolved.route, accessSourceId: resolved.accessSourceId, ...(resolved.subscription ? { subscription: resolved.subscription } : {}), ...(resolved.anthropicApi ? { anthropicApi: resolved.anthropicApi } : {}), ...(resolved.openaiApi ? { openaiApi: resolved.openaiApi } : {}), capabilities, requestClass: input.backgroundTaskId ? "background" : "interactive",
@@ -563,11 +565,14 @@ export function createBotTaskOrchestrator(deps: {
       if (run.stopping === "lease_lost" || reply === null) return await settle(task, "failed");
       const outcome = reply.ok ? BotRunOutcomeSchema.safeParse(reply.reply) : undefined;
       if (!outcome?.success || outcome.data.runId !== input.runId) return await settle(task, "failed");
+      if (input.readonlyReviewDigest && outcome.data.status === "failed") {
+        console.warn("[slack-agent-review] Worker failed", { runId: input.runId, code: outcome.data.failureCode ?? "unknown" });
+      }
       if (await deps.routineProposals?.recover({ ownerId: task.ownerId, taskId: task.taskId, chatId: task.chatId, runId: input.runId })) return { status: "waiting_person" };
       if (run.routedOutput !== undefined && outcome.data.status === "completed") {
         const output = await deps.slackSummaries?.routedResult?.(binding,run.routedOutput);
         if (!output || run.stopping || run.signal.aborted) return await settle(task, "failed");
-        run.queue.push({ kind: "event", event: { type:"assistant_delta", text:output } });
+        if (typeof output === "string") run.queue.push({ kind: "event", event: { type:"assistant_delta", text:output } });
       }
       return await settle(task, outcome.data.status, outcome.data.blockedReason);
     } catch (error: unknown) {
@@ -597,16 +602,28 @@ export function createBotTaskOrchestrator(deps: {
   }
 
   const runSource: BotRunSource = {
-    async loadRunSpec(binding) {
+    async loadRunSpec(binding, reviewBatch) {
       const run = active.get(binding.runId);
       const spec = run?.spec;
       if (!spec || run.stopping || run.finished || run.ownerId !== binding.ownerId || run.chatId !== binding.chatId
         || run.runtime?.runtimeHandle !== binding.runtimeHandle || run.runtime.executionGeneration !== binding.executionGeneration) throw new BotBrokerActionError("stale_generation");
       if (binding.readonlySummary) {
         if (!deps.slackSummaries || !await deps.slackSummaries.assertAuthorized(binding)) throw new BotBrokerActionError("denied");
+        const systemPrompt = binding.readonlyReviewDigest
+          ? spec.systemPrompt + " Use a short paragraph or up to three short bullets, with no tables or code blocks. Prioritize the highest-impact finding and keep its exact quote short."
+          : spec.systemPrompt;
+        if (binding.readonlyReviewBatched) {
+          const batch = await deps.slackSummaries.reviewBatch?.(binding, reviewBatch ?? 0, run.signal);
+          if (!batch || run.stopping || run.finished || run.signal.aborted || active.get(binding.runId) !== run)
+            throw new BotBrokerActionError("denied");
+          return BotRunSpecSchema.parse({ ...spec,
+            systemPrompt: systemPrompt + " Review only this numbered part of the complete diff. A file or hunk may continue in another part. If this part has no changed line, quote exact file context. Give your part's findings without claiming coverage of the whole pull request.",
+            slackReviewReference: batch.reference, slackReviewBatch: { index: batch.index, count: batch.count } });
+        }
         const reference = await deps.slackSummaries.prompt(binding, run.signal);
         if (run.stopping || run.finished || run.signal.aborted || active.get(binding.runId) !== run) throw new BotBrokerActionError("stale_generation");
-        return BotRunSpecSchema.parse({ ...spec, slackThreadReference: reference });
+        return BotRunSpecSchema.parse({ ...spec, systemPrompt, ...(binding.readonlyReviewDigest
+          ? { slackReviewReference: reference } : { slackThreadReference: reference }) });
       }
       if (!isManagedPiBinding(binding) && !binding.group && binding.requestClass === "background" && deps.routineExecution) {
         // Recheck at delivery, rather than caching a phase from prepareRun before queue/admission.
@@ -639,6 +656,13 @@ export function createBotTaskOrchestrator(deps: {
         console.warn("[bots] Slack thread context unavailable", error instanceof Error ? error.name : "UnknownError");
       }
       return prepared;
+    },
+    async saveReviewResult(binding, result) {
+      const run = active.get(binding.runId);
+      if (!run || run.stopping || run.finished || run.signal.aborted || !binding.readonlyReviewBatched
+        || run.ownerId !== binding.ownerId || run.chatId !== binding.chatId
+        || run.runtime?.runtimeHandle !== binding.runtimeHandle || run.runtime.executionGeneration !== binding.executionGeneration) return false;
+      return Boolean(await deps.slackSummaries?.saveReviewResult?.(binding, result, run.signal));
     },
     async readImageChunk(binding, request) {
       const run = active.get(binding.runId);
@@ -709,11 +733,13 @@ export function createBotTaskOrchestrator(deps: {
       return result;
     },
     /** Starts one turn. Events stream until the run's outcome is known. */
-    start(input: { selectedChats?: SelectedBotChats; ownerId: string; chatId: string; runId: string; text: string; parts?: readonly import("@matrix-os/contracts").CanonicalChatMessagePart[]; selection?: import("@matrix-os/contracts").CanonicalChatModelSelection; signal: AbortSignal; backgroundTaskId?: string; readonlySummary?: true }): BotTurnHandle {
+    start(input: { selectedChats?: SelectedBotChats; ownerId: string; chatId: string; runId: string; text: string; parts?: readonly import("@matrix-os/contracts").CanonicalChatMessagePart[]; selection?: import("@matrix-os/contracts").CanonicalChatModelSelection; signal: AbortSignal; backgroundTaskId?: string; readonlySummary?: true; readonlyReviewDigest?: string; readonlyReviewBatched?: true }): BotTurnHandle {
       if (!input.text.trim() && !input.parts?.some(part => part.type === "attachment_reference")) throw new BotTurnError("invalid_request");
       if (active.has(input.runId) || active.size >= BOT_RUNTIME_REGISTRY_CAPACITY) throw new BotTurnError("capacity_exceeded");
       const prelaunch = new AbortController();
       if (input.selectedChats && (input.readonlySummary || input.backgroundTaskId || isRoutineDirectChatId(input.chatId))) throw new BotTurnError("invalid_request");
+      if (input.readonlyReviewDigest && (!input.readonlySummary || input.text !== ROUTED_REVIEW_INSTRUCTION)) throw new BotTurnError("invalid_request");
+      if (input.readonlyReviewBatched && !input.readonlyReviewDigest) throw new BotTurnError("invalid_request");
       const run: ActiveRun = { ...(input.selectedChats ? { selectedChats: input.selectedChats } : {}), ...(input.readonlySummary ? { readonlySummary: true as const } : {}), ownerId: input.ownerId, chatId: input.chatId, prelaunch, signal: AbortSignal.any([input.signal, prelaunch.signal]), setupAbort: prelaunch, queue: createCanonicalCliEventQueue<BotTurnEvent>(MAX_QUEUED_EVENTS) };
       if (input.readonlySummary && isRoutedSlackInstruction(input.text)) run.routedOutput = "";
       active.set(input.runId, run);

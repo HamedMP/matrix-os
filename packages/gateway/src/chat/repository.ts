@@ -1484,6 +1484,7 @@ export class ChatRepository {
   async getDetailPage(ownerInput: ChatOwner, chatId: string, input: {
     beforeSeq?: number;
     limit: number;
+    turnLimit?: number;
   }): Promise<ChatDetailPage | null> {
     return this.detail.getDetailPage(ownerInput, chatId, input);
   }
@@ -1671,7 +1672,7 @@ export class ChatRepository {
         .orderBy("occurred_at").orderBy("run_id").orderBy("run_seq").orderBy("id").execute(),
       this.kysely.selectFrom("chat_attachments").selectAll().where("chat_id", "=", chatId).orderBy("created_at").execute(),
     ]);
-    const content = { record: chat, messages: messages.map(toMessage), activities: toActivities(activities) };
+    const content = { record: chat, messages: messages.map(toMessage), activities: toActivities(activities, chat) };
     const projected = chat.chat.collaboration?.mode === "shared"
       ? createOwnerToolOutputProjection(undefined, [])(owner, content)
       : content;
