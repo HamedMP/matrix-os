@@ -10,6 +10,7 @@ import {
   CollaborationHumanMessageSchema,
   CollaborationUserStatePatchSchema,
   CollaborationUserStateSchema,
+  chatMessageContentParts,
   type CanonicalChatMessage,
   type CanonicalChatMessagePart,
   type CollaborationHumanMessage,
@@ -557,8 +558,9 @@ function canonicalMessage(row: {
   });
 }
 
-function sanitizeParts(parts: CanonicalChatMessagePart[], role: SharedChatMessage["role"]): CanonicalChatMessagePart[] {
-  const source = role === "assistant" ? redactAssistantParts(parts) : parts;
+function sanitizeParts(parts: CanonicalChatMessage["parts"], role: SharedChatMessage["role"]): CanonicalChatMessagePart[] {
+  const source = role === "assistant" ? redactAssistantParts(parts)
+    : chatMessageContentParts(parts);
   return source.map((part) => {
     if (part.type === "attachment_reference") {
       const { ownerReference: _ownerReference, ...safe } = part;
