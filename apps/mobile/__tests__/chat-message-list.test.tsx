@@ -311,6 +311,21 @@ describe("MessageList", () => {
     expect(screen.queryByText("Boat")).toBeNull();
   });
 
+  it.each(["*", "**", "***", "~~"])("removes %s wrappers that would be empty after displaying a reply image", (mark) => {
+    const renderComputerPhoto = jest.fn(({ label }: ComputerPhotoRequest) => <View accessibilityLabel={label} />);
+    const text = `See ${mark}![Boat](~/data/images/boat.png)${mark} for details.`;
+    render(
+      <MessageList
+        messages={[message({ id: "msg_reference", role: "assistant", text })]}
+        chatId="chat_1"
+        renderComputerPhoto={renderComputerPhoto}
+      />,
+    );
+
+    expect(screen.getByLabelText("Boat")).toBeTruthy();
+    expect(screen.getByText("See for details.")).toBeTruthy();
+  });
+
   it("keeps image syntax in a code block or outside the computer scope out of the photo loader", () => {
     const renderComputerPhoto = jest.fn(() => null);
     render(
