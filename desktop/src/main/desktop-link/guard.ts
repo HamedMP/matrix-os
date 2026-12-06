@@ -12,7 +12,7 @@
 import { realpath, stat } from "node:fs/promises";
 import * as nodePath from "node:path";
 import { z } from "zod/v4";
-import { DESKTOP_LINK_METHODS } from "@matrix-os/contracts/desktop-link";
+import { DESKTOP_LINK_CALL_TIMEOUT_MS, DESKTOP_LINK_METHODS } from "@matrix-os/contracts/desktop-link";
 import { encodeCredit, encodeFrame, encodeResize, HC_FRAME, HC_MAX_PAYLOAD, HcFrameDecoder } from "@matrix-os/herdr-core-client/protocol";
 import { safeTerminalTitle, TERMINAL_TITLE_LABEL } from "@matrix-os/herdr-core-client/sessions";
 import { describeRun, renderVisible, type DesktopLinkConsent } from "./consent";
@@ -84,6 +84,7 @@ const RunParams = z.strictObject({
   no_parent: z.literal(true).optional(),
   no_notify: z.literal(true).optional(),
   wait: z.literal(false).optional(),
+  start_deadline_ms: z.number().int().positive().optional(),
 }).refine((params) => !(params.argv && params.line), { message: "one program" });
 const ListParams = z.strictObject({});
 const AttachParams = z.strictObject({
@@ -274,7 +275,7 @@ export function createDesktopLinkGuard(options: DesktopLinkGuardOptions) {
     helloAnswered = true;
     const { version, generation, features, methods } = coreHello;
     return Buffer.from(`${JSON.stringify({ jsonrpc: "2.0", id: computerHelloId, result: {
-      version, generation, framed: true, features: [...features],
+      version, generation, framed: true, features: [...features], matrix_start_deadline: true,
       methods: (methods ?? []).filter((method) => ALLOWED_METHODS.has(method)),
     } })}\n`);
   }
@@ -363,9 +364,20 @@ export function createDesktopLinkGuard(options: DesktopLinkGuardOptions) {
   }
 
   const refused = (callerId: string | number): Decided => ({ forwarded: [], toComputer: [denial(callerId)] });
+  const startTimedOut = (callerId: string | number): Decided => ({
+    forwarded: [], toComputer: [failure(callerId, "deadline_exceeded")],
+  });
 
   async function run(callerId: string | number, params: z.infer<typeof RunParams>): Promise<Decided> {
     const { argv, line, name, size, env } = params;
+    const now = Date.now();
+    const deadline = params.start_deadline_ms === undefined
+      ? undefined
+      : Math.min(params.start_deadline_ms, now + DESKTOP_LINK_CALL_TIMEOUT_MS);
+    if (deadline !== undefined && deadline <= now) return startTimedOut(callerId);
+    const timeout = deadline === undefined ? null : AbortSignal.timeout(deadline - now);
+    const approvalSignal = timeout ? AbortSignal.any([ended.signal, timeout]) : ended.signal;
+    const expired = () => timeout?.aborted || (deadline !== undefined && Date.now() >= deadline);
     const cwd = await folderUnderHome(params.cwd);
     if (cwd === null) return refused(callerId);
     if (options.consent) {
@@ -375,8 +387,12 @@ export function createDesktopLinkGuard(options: DesktopLinkGuardOptions) {
       if (argv && !(await plainProgram(argv))) return refused(callerId);
       // A batch file's arguments are read again by cmd.exe, which would run more than is shown.
       if (options.platform === "win32" && argv && !plainOnWindows(argv)) return refused(callerId);
-      if (!(await options.consent.run({ command, cwd: folder }, ended.signal))) return refused(callerId);
+      if (expired()) return startTimedOut(callerId);
+      const allowed = await options.consent.run({ command, cwd: folder }, approvalSignal);
+      if (expired()) return startTimedOut(callerId);
+      if (!allowed) return refused(callerId);
     }
+    if (expired()) return startTimedOut(callerId);
     // Rebuilt from what was checked. Fixed: never replaced by a shell when it ends, never
     // tied to or reporting into another terminal, and labelled with the computer's name.
     return forward("run", callerId, {

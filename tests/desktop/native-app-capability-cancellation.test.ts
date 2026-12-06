@@ -39,6 +39,7 @@ function authHooks(cancelChatElectronPreview?: () => void, cancelChatMacTerminal
   return new Function("navigationCache", "chatgptPlan", "fileDownloads", "organizationDriveTransfers", "localChatImports", "localUsage",
     "nativeAppChatNavigation", "sendEvent", "cancelChatElectronPreview", "cancelChatMacTerminal", "refreshMacActivity", "cancelDesktopPairing", "installedApps", `
     let invalidateAppCapabilities;
+    const desktopLink = null;
     const onAuthChanged = ${callback};
     return { nativeAppChatNavigation, refreshMacActivity, cancelDesktopPairing, installedApps, onAuthChanged, bind(nativeAppBridge) { ${binding}; } };
   `)(undefined, undefined, undefined, undefined, undefined, undefined, nativeAppChatNavigation, vi.fn(),
