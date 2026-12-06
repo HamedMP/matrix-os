@@ -7,6 +7,7 @@
     "./native-mobile-target": "./src/native-mobile-target.ts",
     ".": "./src/index.ts",
     "./notifications": "./src/notifications.ts",
+    "./message-board": "./src/message-board/index.ts",
     "./chat-subagent": "./src/chat-subagent.ts",
     "./collaboration": "./src/collaboration.ts",
     "./collaboration-direct": "./src/collaboration-direct.ts",
@@ -47,6 +48,7 @@
   "imports": {
     "#notifications": "./src/notifications.ts",
     "#messaging-origin": "./src/messaging-origin.ts",
+    "#message-board-schemas": "./src/message-board/schemas.ts",
     "#inference-response-limits": "./src/inference-response-limits.ts",
     "#native-mobile-target": "./src/native-mobile-target.ts",
     "#pilot-cohort": "./src/pilot-cohort.ts",
