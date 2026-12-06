@@ -244,7 +244,7 @@ export function nextUtcDay(now: Date): { at: string; afterSeconds: number } {
  * never frees spending already made. The created_at index bounds the scan to
  * today's reservations.
  */
-export async function readDailyFundedSpend(executor: Executor, now: Date): Promise<number> {
+export async function readDailyFundedSpend(executor: Executor, now: Date, ownerId?: string): Promise<number> {
   const result = await sql<{ spent: string | number }>`
     SELECT COALESCE(SUM(CASE
       WHEN r.status = 'settled' THEN COALESCE(r.actual_microusd, r.reserved_microusd)
@@ -254,6 +254,7 @@ export async function readDailyFundedSpend(executor: Executor, now: Date): Promi
     END), 0) AS spent
     FROM ai_funded_usage_reservations r
     WHERE r.created_at >= ${utcDayStart(now)} AND r.free_funded
+      ${ownerId === undefined ? sql`` : sql`AND r.owner_id = ${ownerId}`}
   `.execute(executor);
   return Number(result.rows[0]?.spent ?? 0);
 }
