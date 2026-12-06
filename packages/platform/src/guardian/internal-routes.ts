@@ -245,6 +245,8 @@ export function createGuardianInternalRoutes(options: GuardianInternalRoutesOpti
           stalledSince: state.stalledSince,
           muted: state.muted,
           messagesToday: state.messagesToday,
+          firstChatOkAt: state.firstChatOkAt,
+          windowEndsAt: state.windowEndsAt,
         };
       });
       return c.json({ users, nextCursor: page.nextCursor });

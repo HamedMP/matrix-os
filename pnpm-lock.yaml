@@ -916,6 +916,55 @@ importers:
         specifier: ^4.49.1
         version: 4.95.0(@cloudflare/workers-types@4.20260530.1)(bufferutil@4.1.0)(utf-8-validate@6.0.6)
 
+  packages/guardian:
+    dependencies:
+      '@anthropic-ai/claude-agent-sdk':
+        specifier: 0.3.301
+        version: 0.3.301(@anthropic-ai/sdk@0.120.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.0(zod@4.6.7))(zod@4.6.7)
+      '@anthropic-ai/sdk':
+        specifier: 0.120.0
+        version: 0.120.0(zod@4.6.7)
+      '@hono/node-server':
+        specifier: ^1.19.15
+        version: 1.19.17(hono@4.13.13)
+      '@matrix-os/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      google-auth-library:
+        specifier: 10.9.1
+        version: 10.9.1
+      hono:
+        specifier: ^4.13.11
+        version: 4.13.13
+      kysely:
+        specifier: ^0.28.17
+        version: 0.28.18
+      pg:
+        specifier: ^8.21.0
+        version: 8.21.0
+      zod:
+        specifier: ^4.6.6
+        version: 4.6.7
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: ^0.4.0
+        version: 0.4.1
+      '@types/node':
+        specifier: ^25.2.3
+        version: 25.5.0
+      '@types/pg':
+        specifier: ^8.18.0
+        version: 8.20.0
+      kysely-pglite:
+        specifier: ^0.6.1
+        version: 0.6.1(@electric-sql/pglite@0.4.1)(better-sqlite3@12.10.0)(kysely@0.28.18)(pg@8.21.0)
+      tsx:
+        specifier: ^4.21.0
+        version: 4.21.0
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
   packages/herdr-core-client:
     dependencies:
       zod:
