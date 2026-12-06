@@ -12,6 +12,7 @@ import type { MatrixDB } from "./db.js";
 import { createIpcServer } from "./ipc-server.js";
 import type { OsViewAgentTools } from "./ipc-server.js";
 import { TERMINAL_AGENT_IPC_TOOL_NAMES, type TerminalAgentKernelTools } from "./tools/terminal-agents.js";
+import { MESSAGE_BOARD_IPC_TOOL_NAMES, type MessageBoardKernelTools } from "./tools/message-board.js";
 import type { OwnerAudioTranscriber } from "./tools/transcribe-audio.js";
 import { DOCUMENT_APPROVAL_IPC_TOOL_NAMES, DOCUMENT_IPC_TOOL_NAMES, type DocumentKernelTools } from "./tools/documents.js";
 import { getCoreAgents, loadCustomAgents, loadCustomAgentMcpAllowlists } from "./agents.js";
@@ -251,6 +252,8 @@ export interface KernelConfig {
   terminalTools?: TerminalAgentKernelTools;
   /** Document and sheet tools over the gateway document service, provided by the gateway. */
   documentTools?: DocumentKernelTools;
+  /** Message board tools (spec 2700), provided by the gateway with a fixed actor. */
+  boardTools?: MessageBoardKernelTools;
 }
 
 export async function kernelOptions(config: KernelConfig) {
@@ -274,6 +277,7 @@ export async function kernelOptions(config: KernelConfig) {
     config.ownerAudioTranscriber,
     config.terminalTools,
     config.documentTools,
+    config.boardTools,
   );
   const coreAgents = getCoreAgents(homePath);
   const customAgents = loadCustomAgents(`${homePath}/agents/custom`, homePath);
@@ -323,6 +327,7 @@ export async function kernelOptions(config: KernelConfig) {
       ...(config.osViewTools ? OS_VIEW_IPC_TOOL_NAMES : []),
       ...(config.terminalTools ? TERMINAL_AGENT_IPC_TOOL_NAMES : []),
       ...(config.documentTools ? DOCUMENT_IPC_TOOL_NAMES : []),
+      ...(config.boardTools ? MESSAGE_BOARD_IPC_TOOL_NAMES : []),
       ...browserToolNames,
     ],
     skills: "all" as const,

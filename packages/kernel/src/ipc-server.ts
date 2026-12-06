@@ -1,4 +1,5 @@
 import { terminalAgentToolDefinitions, type TerminalAgentKernelTools } from "./tools/terminal-agents.js";
+import { messageBoardToolDefinitions, type MessageBoardKernelTools } from "./tools/message-board.js";
 import { ownerDataImportToolDefinitions } from "./tools/data-imports.js";
 import { documentToolDefinitions, type DocumentKernelTools } from "./tools/documents.js";
 import { z } from "zod/v4";
@@ -76,6 +77,7 @@ export async function createIpcServer(
   ownerAudioTranscriber?: OwnerAudioTranscriber,
   terminalTools?: TerminalAgentKernelTools,
   documentTools?: DocumentKernelTools,
+  boardTools?: MessageBoardKernelTools,
 ) {
   const { createSdkMcpServer, tool } = await import("@anthropic-ai/claude-agent-sdk");
   const transcribeOwnerAudio = homePath && ownerAudioTranscriber
@@ -91,6 +93,9 @@ export async function createIpcServer(
         definition.name, definition.description, definition.schema.shape, definition.handler,
       )) : []),
       ...(documentTools ? (await documentToolDefinitions(documentTools)).map(definition => tool(
+        definition.name, definition.description, definition.schema.shape, definition.handler,
+      )) : []),
+      ...(boardTools ? messageBoardToolDefinitions(boardTools).map(definition => tool(
         definition.name, definition.description, definition.schema.shape, definition.handler,
       )) : []),
       tool(
