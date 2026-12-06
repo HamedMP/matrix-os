@@ -302,7 +302,8 @@ export function createGuardianInternalRoutes(options: GuardianInternalRoutesOpti
    * Routes first, then reserves, then delivers. An owner whose runtime cannot
    * be reached or is asleep is answered without spending a daily slot. Once
    * reserved, a refusal or failed delivery still counts, so a flaky runtime
-   * cannot raise the daily limit.
+   * cannot raise the daily limit; a failed delivery answers
+   * `vps_delivery_failed`, which central must not retry.
    */
   async function sendGuardianMessage(input: z.infer<typeof GuardianMessageRequestSchema>): Promise<GuardianMessageStatus> {
     const machine = await getActiveUserMachineByClerkId(db, input.clerkUserId);
@@ -321,8 +322,8 @@ export function createGuardianInternalRoutes(options: GuardianInternalRoutesOpti
       fetchImpl: options.fetchImpl, dispatcher: options.vpsDispatcher,
     });
     if (result === 'refused') return 'vps_refused';
-    if (result === 'asleep') return 'vps_asleep';
-    if (result === 'unreachable') return 'vps_unreachable';
+    // The slot is spent: a retry with this incidentId could only be a duplicate.
+    if (result === 'asleep' || result === 'unreachable') return 'vps_delivery_failed';
     await markGuardianMessageDelivered(db, reserved.id, now());
     return 'delivered';
   }

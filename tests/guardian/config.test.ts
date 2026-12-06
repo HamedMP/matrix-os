@@ -84,6 +84,34 @@ describe("loadGuardianConfig", () => {
     expect(configErrorOf({ ...validEnv, GUARDIAN_DAILY_BUDGET_USD: " " }).keys).toEqual(["GUARDIAN_DAILY_BUDGET_USD"]);
   });
 
+  it("leaves the diagnosis data sources optional and validates them when set", () => {
+    const config = loadGuardianConfig(validEnv);
+    expect(config.posthogPersonalApiKey).toBeUndefined();
+    expect(config.posthogProjectId).toBeUndefined();
+    expect(config.gcpProjectId).toBeUndefined();
+    expect(config.loki).toBeUndefined();
+    const full = loadGuardianConfig({
+      ...validEnv, POSTHOG_PERSONAL_API_KEY: "phx_secret", POSTHOG_PROJECT_ID: "12345", GCP_PROJECT_ID: "matrix-prod",
+      LOKI_URL: "https://loki.example", LOKI_USER: "guardian", LOKI_PASSWORD: "loki-secret",
+    });
+    expect(full).toMatchObject({
+      posthogPersonalApiKey: "phx_secret", posthogProjectId: "12345", gcpProjectId: "matrix-prod",
+      loki: { url: "https://loki.example", user: "guardian", password: "loki-secret" },
+    });
+    expect(configErrorOf({ ...validEnv, POSTHOG_PROJECT_ID: "12a" }).keys).toEqual(["POSTHOG_PROJECT_ID"]);
+    expect(configErrorOf({ ...validEnv, GCP_PROJECT_ID: "Bad_Project" }).keys).toEqual(["GCP_PROJECT_ID"]);
+    expect(configErrorOf({ ...validEnv, LOKI_URL: "file:///etc/passwd" }).keys).toEqual(["LOKI_URL"]);
+    expect(configErrorOf({ ...validEnv, LOKI_URL: "https://loki.example", LOKI_USER: "only-user" }).keys).toEqual(["LOKI_PASSWORD"]);
+  });
+
+  it("defaults the per-run diagnosis cap to $0.50 and validates it", () => {
+    expect(loadGuardianConfig(validEnv).maxRunUsd).toBe(0.5);
+    expect(loadGuardianConfig({ ...validEnv, GUARDIAN_MAX_RUN_USD: "0.25" }).maxRunUsd).toBe(0.25);
+    expect(configErrorOf({ ...validEnv, GUARDIAN_MAX_RUN_USD: "0" }).keys).toEqual(["GUARDIAN_MAX_RUN_USD"]);
+    expect(configErrorOf({ ...validEnv, GUARDIAN_MAX_RUN_USD: "" }).keys).toEqual(["GUARDIAN_MAX_RUN_USD"]);
+    expect(configErrorOf({ ...validEnv, GUARDIAN_MAX_RUN_USD: "50" }).keys).toEqual(["GUARDIAN_MAX_RUN_USD"]);
+  });
+
   it("rejects a non-URL platform address", () => {
     expect(configErrorOf({ ...validEnv, PLATFORM_INTERNAL_URL: "not a url" }).keys).toEqual(["PLATFORM_INTERNAL_URL"]);
   });
