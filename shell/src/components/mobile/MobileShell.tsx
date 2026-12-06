@@ -680,7 +680,7 @@ function MobileAppFrame({
         onAbortCurrent={chat.abortCurrent}
         connected={chat.connected}
         conversations={chat.conversations}
-        onNewChat={() => void chat.newChat()}
+        onNewChat={(projectId) => void chat.newChat(projectId)}
         onSwitchConversation={chat.switchConversation}
         activeConversationTitle={chat.activeConversationTitle}
         onRenameConversation={chat.renameConversation}
@@ -688,6 +688,7 @@ function MobileAppFrame({
               agentClient={chat.agentClient} agentSummaryClient={chat.agentSummaryClient} authorityKey={chat.authorityKey} gatewayUrl={chat.gatewayUrl} composerIdentity={chat.composerIdentity} isCurrentAuthority={chat.isCurrentAuthority} navigationFresh={chat.navigationFresh} navigationClassifications={chat.navigationClassifications} botEventRevision={chat.botEventRevision} routineOriginChat={chat.routineOriginChat} routineOriginEvents={chat.routineOriginEvents} queuedTurns={chat.queuedTurns} onCancelQueuedTurn={chat.cancelQueuedTurn} onSteerQueuedTurn={chat.steerQueuedTurn} canSteerQueuedTurns={chat.canSteerQueuedTurns} chatProjectId={chat.chatProjectId} chatFileScope={chat.chatFileScope} onSetChatProject={chat.setChatProject} navigationTruncated={chat.navigationTruncated} chatChangeRevision={chat.chatChangeRevision} chatReadStateUpdates={chat.chatReadStateUpdates} chatRunStatusChange={chat.chatRunStatusChange}
               loadNavigationPage={chat.navigationPage} searchConversations={chat.searchConversations} navigationUpdatedAt={chat.navigationUpdatedAt}
         onSubmitApproval={chat.submitApproval}
+        onRetryTurn={chat.retryTurn}
                 browserPermissions={chat.browserPermissions}
         onSubmitInput={chat.submitInput}
         providerSelection={chat.providerSelection}
