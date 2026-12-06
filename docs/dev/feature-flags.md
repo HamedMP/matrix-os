@@ -38,7 +38,7 @@ limits, email addresses or other personal data in a flag.
 
 | Name | Kind | Purpose |
 | --- | --- | --- |
-| `POSTHOG_FEATURE_FLAGS_SECURE_API_KEY` | Secret Manager `posthog-feature-flags-secure-api-key` | Feature-flags secure API key (`phs_...`). Unset: flags are unconfigured and every switch keeps its env behavior. |
+| `POSTHOG_FEATURE_FLAGS_SECURE_API_KEY` | Secret Manager `posthog-feature-flags-secure-api-key` | Feature-flags secure API key (`phs_...`). When unset, each switch uses its declared unconfigured behavior. |
 | `POSTHOG_PROJECT_TOKEN` (or `POSTHOG_TOKEN`) | existing secret | Public project token the definitions request names. |
 | `POSTHOG_FEATURE_FLAGS_HOST` | optional env | Private API host for definitions. Defaults to `POSTHOG_API_HOST`, then `POSTHOG_HOST`, then `https://eu.i.posthog.com`. Must be an absolute `https` origin (never the `/relay` client path). |
 | `POSTHOG_SERVER_FLAGS_ENABLED` | GitHub variable for `platform-cloud-run.yml` | `true` preflights and binds the secret on the Cloud Run service (and the worker, whose manifest is copied from it). Default `false`. |
@@ -60,6 +60,14 @@ const enabled = await resolveRuntimeSwitch(flags, {
 
 Keep the env capability gate in front: compose the feature only when its env
 capability is on, then ask the switch.
+
+### Desktop Link rollout (ENG-495)
+
+`desktop-link` allows the verified owner to open a link to their primary Matrix
+Computer. The Gateway needs both Desktop Link and pairing capabilities installed.
+Platform checks the flag on each upgrade, signs the admission for the exact owner
+and machine, and closes that owner's link when an updated flag disables access.
+Missing definitions and an unconfigured evaluator both keep this feature off.
 
 ### Matrix AI Bedrock rollout (ENG-297)
 

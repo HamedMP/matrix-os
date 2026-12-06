@@ -27,6 +27,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   freeTierSleep: 'free-tier-sleep',
   /** When on, free admission requires an invite (spec 2691 decision D4). */
   freeTierInviteRequired: 'free-tier-invite-required',
+  /** Allows verified owners to connect a paired desktop to their primary runtime. */
+  desktopLink: 'desktop-link',
 } as const;
 
 export type PlatformFeatureFlag = (typeof PLATFORM_FEATURE_FLAGS)[keyof typeof PLATFORM_FEATURE_FLAGS];
