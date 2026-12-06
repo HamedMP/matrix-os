@@ -1,3 +1,4 @@
+import type { AppRemoval } from "../app-os/grant-store.js";
 import { createNotificationPreferenceRoutes } from "../notifications/routes.js";
 import { createNotificationEventRoutes } from "../notifications/event-routes.js";
 import type { NotificationDatabase } from "../notifications/schema.js";
@@ -55,6 +56,7 @@ interface ProjectFileOptions {
   projectOperationAdmission?: LegacyProjectOperationAdmission;
   /** The document service the kernel tools use; mounted as-is so both share one per-path lock. */
   officeDocumentRoutes?: Hono;
+  appRemoval?: AppRemoval;
 }
 
 /**
@@ -104,6 +106,7 @@ export function registerGatewayProjectFileRoutes(app: Hono, options: ProjectFile
     homePath,
     filePreviewService,
     projectExecutionRoots: executionRoots,
+    ...(options.appRemoval ? { appRemoval: options.appRemoval } : {}),
     getPrincipal: requireRequestPrincipal,
     ...(projectPathAdmission ? {
       getOwnerId: c => requireRequestPrincipal(c).userId,
