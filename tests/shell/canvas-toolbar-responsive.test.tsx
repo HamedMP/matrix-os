@@ -102,13 +102,15 @@ describe("responsive CanvasToolbar", () => {
     manager.toggleFullscreen(chat.id);
     manager.toggleShowDesktop();
     mode.setMode("canvas");
+    manager.openWindow("Files", "__file-browser__", 0);
+    const files = useWindowManager.getState().windows.find((win) => win.path === "__file-browser__")!;
 
     render(<CanvasToolbar />);
     fireEvent.pointerDown(screen.getByRole("button", { name: "Workspace view" }), { button: 0, ctrlKey: false });
     fireEvent.click(screen.getByRole("menuitem", { name: "Show desktop" }));
     expect(useDesktopMode.getState().mode).toBe("desktop");
     expect(useWindowManager.getState()).toMatchObject({
-      fullscreenWindowId: null, desktopRestoreTabId: chat.id,
+      fullscreenWindowId: null, desktopRestoreTabId: chat.id, desktopHiddenWindowIds: [files.id],
     });
 
     manager.toggleShowDesktop();

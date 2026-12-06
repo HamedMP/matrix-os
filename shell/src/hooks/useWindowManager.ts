@@ -362,6 +362,15 @@ function normalizeWindowZOrder(
   };
 }
 
+function raiseWindow(state: WindowManagerState, id: string) {
+  const { windows, nextZ } = normalizeWindowZOrder(state.windows, state.nextZ);
+  return {
+    windows: windows.map((w) => w.id === id ? { ...w, zIndex: nextZ } : w),
+    nextZ: nextZ + 1,
+    focusedWindowId: id,
+  };
+}
+
 function desktopActivation(state: WindowManagerState, id: string, maximized = state.desktopMaximizedWindowIds.includes(id)) {
   return {
     fullscreenWindowId: maximized ? id : null,
@@ -667,13 +676,8 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
       set((state) => {
         const windowRecord = state.windows.find((w) => w.id === id);
         if (!windowRecord) return state;
-        const zState = normalizeWindowZOrder(state.windows, state.nextZ);
         return {
-          windows: zState.windows.map((w) =>
-            w.id === id ? { ...w, zIndex: zState.nextZ } : w,
-          ),
-          nextZ: zState.nextZ + 1,
-          focusedWindowId: id,
+          ...raiseWindow(state, id),
           ...(useDesktopMode.getState().mode === "desktop" && !windowRecord.minimized
             ? desktopActivation(state, id)
             : {}),
@@ -790,20 +794,16 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
 
     toggleFullscreen: (id) => {
       set((state) => {
-        const windowRecord = state.windows.find((w) => w.id === id && !w.minimized);
-        if (!windowRecord) return state;
+        if (!state.windows.some((w) => w.id === id && !w.minimized)) return state;
         if (useDesktopMode.getState().mode === "canvas") {
-          return {
-            canvasFullscreenWindowId: state.canvasFullscreenWindowId === id ? null : id,
-            focusedWindowId: id,
-          };
+          if (state.canvasFullscreenWindowId === id) {
+            return { ...raiseWindow(state, id), canvasFullscreenWindowId: null };
+          }
+          return { canvasFullscreenWindowId: id, focusedWindowId: id };
         }
         const desktopMaximized = !(state.desktopMaximizedWindowIds.includes(id) || state.fullscreenWindowId === id);
-        const zState = normalizeWindowZOrder(state.windows, state.nextZ);
         return {
-          windows: zState.windows.map((w) => w.id === id ? { ...w, zIndex: zState.nextZ } : w),
-          nextZ: zState.nextZ + 1,
-          focusedWindowId: id,
+          ...raiseWindow(state, id),
           ...desktopActivation(state, id, desktopMaximized),
           desktopMaximizedWindowIds: desktopMaximized
             ? [...state.desktopMaximizedWindowIds, id]
@@ -813,20 +813,13 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
     },
 
     exitFullscreen: () => {
-      if (useDesktopMode.getState().mode === "canvas") {
-        const { canvasFullscreenWindowId } = get();
-        if (canvasFullscreenWindowId) {
-          set({ canvasFullscreenWindowId: null, focusedWindowId: canvasFullscreenWindowId });
-        }
-      } else {
-        const { fullscreenWindowId, toggleFullscreen } = get();
-        if (fullscreenWindowId) toggleFullscreen(fullscreenWindowId);
-      }
+      const state = get();
+      const id = useDesktopMode.getState().mode === "canvas" ? state.canvasFullscreenWindowId : state.fullscreenWindowId;
+      if (id) state.toggleFullscreen(id);
     },
 
     toggleShowDesktop: ({ revealOnly = false } = {}) => set((state) => {
-      if (state.desktopHiddenWindowIds.length > 0 || state.desktopRestoreTabId !== null) {
-        if (revealOnly) return state;
+      if (!revealOnly && (state.desktopHiddenWindowIds.length > 0 || state.desktopRestoreTabId !== null)) {
         return {
           fullscreenWindowId: state.desktopRestoreTabId,
           ...(state.desktopRestoreTabId ? { focusedWindowId: state.desktopRestoreTabId } : {}),
@@ -837,7 +830,7 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
       const maximizedIds = new Set(state.desktopMaximizedWindowIds);
       return {
         fullscreenWindowId: null,
-        desktopRestoreTabId: state.fullscreenWindowId,
+        desktopRestoreTabId: state.fullscreenWindowId ?? state.desktopRestoreTabId,
         desktopHiddenWindowIds: state.windows
           .filter((w) => !w.minimized && !maximizedIds.has(w.id) && w.id !== state.fullscreenWindowId)
           .map((w) => w.id),

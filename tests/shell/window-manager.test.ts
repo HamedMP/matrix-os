@@ -111,8 +111,9 @@ describe("Window Manager Store", () => {
       expect(manager.getFocusedWindow()?.id).toBe(files.id);
     });
 
-    it("targets the visible Canvas fullscreen window after focusing another app in Web Desktop", () => {
+    it("targets and raises the visible Canvas window when restoring from fullscreen", () => {
       const { manager, chat, files } = openWorkspace();
+      manager.moveWindow(files.id, chat.x, chat.y);
       useDesktopMode.getState().setMode("canvas");
       manager.toggleFullscreen(chat.id);
       useDesktopMode.getState().setMode("desktop");
@@ -123,6 +124,7 @@ describe("Window Manager Store", () => {
       expect(manager.getFocusedWindow()?.id).toBe(chat.id);
       manager.exitFullscreen();
       expect(manager.getFocusedWindow()?.id).toBe(chat.id);
+      expect(manager.getWindow(chat.id)!.zIndex).toBeGreaterThan(manager.getWindow(files.id)!.zIndex);
     });
 
     it("keeps the Web Canvas fullscreen selection separate and clears presentation state on a new runtime", () => {
