@@ -18,7 +18,7 @@ describe("owner message board startup", () => {
   it("answers 503 board_unavailable, without internals, when the board is not running", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const app = new Hono();
-    registerMessageBoardGatewayRoutes({ app, service: null });
+    registerMessageBoardGatewayRoutes({ app, runtime: null });
     const response = await app.request("/api/board/boards");
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({ reason: "board_unavailable" });
