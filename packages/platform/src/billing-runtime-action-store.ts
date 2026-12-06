@@ -11,7 +11,7 @@ export interface BillingRuntimeActionRecord {
   machineId: string;
   stripeSubscriptionId: string;
   action: BillingRuntimeAction;
-  reason: 'trial_payment_failed' | 'trial_ended_unpaid' | 'payment_recovered' | 'billing_recovered';
+  reason: 'trial_payment_failed' | 'trial_ended_unpaid' | 'payment_recovered' | 'billing_recovered' | 'comp_expired' | 'comp_repaid';
   status: BillingRuntimeActionStatus;
   executeAfter: string;
   attempts: number;
@@ -60,6 +60,38 @@ function mapBillingRuntimeAction(row: BillingRuntimeActionRow): BillingRuntimeAc
     updatedAt: row.updated_at,
     completedAt: row.completed_at,
   };
+}
+
+/** Claims per action; the dispatcher stops retrying an action after this many. */
+export const BILLING_RUNTIME_ACTION_MAX_ATTEMPTS = 5;
+
+/**
+ * Ends `running` actions whose lease expired and that can never be claimed
+ * again: one with a cancellation mark becomes `canceled`, and one that used
+ * its last attempt becomes `failed` (`lease_expired`). Without this, a
+ * worker that died on the last attempt leaves a `running` row that blocks
+ * every later action for the machine. Runs on its own or inside a caller's
+ * transaction.
+ */
+export async function settleStaleBillingRuntimeActions(db: PlatformDB, nowIso: string, machineId?: string): Promise<void> {
+  // One statement, so both kinds of stale row settle together or not at all.
+  await db.executor
+    .updateTable('billing_runtime_actions')
+    .set({
+      status: sql<string>`CASE WHEN cancel_requested_at IS NOT NULL THEN 'canceled' ELSE 'failed' END`,
+      last_error_code: sql<string | null>`CASE WHEN cancel_requested_at IS NOT NULL THEN last_error_code ELSE 'lease_expired' END`,
+      updated_at: nowIso,
+      completed_at: nowIso,
+      lease_expires_at: null,
+    })
+    .where('status', '=', 'running')
+    .where('lease_expires_at', '<=', nowIso)
+    .where((eb) => eb.or([
+      eb('cancel_requested_at', 'is not', null),
+      eb('attempts', '>=', BILLING_RUNTIME_ACTION_MAX_ATTEMPTS),
+    ]))
+    .$if(machineId !== undefined, (query) => query.where('machine_id', '=', machineId ?? ''))
+    .execute();
 }
 
 export async function enqueueBillingRuntimeAction(
@@ -230,14 +262,7 @@ async function listDispatchableBillingRuntimeActionsInternal(
 ): Promise<BillingRuntimeActionRecord[]> {
   await db.ready;
   const boundedLimit = Math.max(1, Math.min(100, Math.trunc(limit)));
-  await db.executor
-    .updateTable('billing_runtime_actions')
-    .set({ status: 'canceled', updated_at: nowIso, completed_at: nowIso, lease_expires_at: null })
-    .where('status', '=', 'running')
-    .where('cancel_requested_at', 'is not', null)
-    .where('lease_expires_at', '<=', nowIso)
-    .$if(machineId !== undefined, (query) => query.where('machine_id', '=', machineId ?? ''))
-    .execute();
+  await settleStaleBillingRuntimeActions(db, nowIso, machineId);
   const rows = await db.executor
     .selectFrom('billing_runtime_actions')
     .selectAll()

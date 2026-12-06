@@ -7,9 +7,14 @@ import {
   retryBillingRuntimeAction,
   type PlatformDB,
 } from './db.js';
+import { BILLING_RUNTIME_ACTION_MAX_ATTEMPTS } from './billing-runtime-action-store.js';
+import {
+  compExpirySuspensionStillDue,
+  compRepaidResumeStillDue,
+  finishCompRuntimeAction,
+} from './fleet-admin/comp-expiry.js';
 
 const BILLING_RUNTIME_ACTION_LEASE_MS = 5 * 60 * 1000;
-const BILLING_RUNTIME_ACTION_MAX_ATTEMPTS = 5;
 const BILLING_RUNTIME_ACTION_BATCH_SIZE = 20;
 const BILLING_RUNTIME_ACTION_RETRY_DELAYS_MS = [
   60 * 1000,
@@ -88,24 +93,53 @@ export async function dispatchBillingRuntimeActions(input: {
       BILLING_RUNTIME_ACTION_MAX_ATTEMPTS,
     );
     if (!claimed) continue;
-    if (!(await isBillingRuntimeActionRunnable(input.db, claimed.id))) {
-      const finalStatus = await finalizeBillingRuntimeAction(
-        input.db,
-        claimed.id,
-        now().toISOString(),
-      );
+    // Spec 2731: a suspension queued because a fleet comp expired is wanted
+    // only while the owner still has no paid access, and a resume queued
+    // because they paid again only while they still have it. Both are
+    // re-checked here and between steps. The decision to cancel is only
+    // remembered here; finishing writes the cancellation, the final status
+    // and any undo of a started change in one transaction.
+    const compSuspend = claimed.action === 'suspend' && claimed.reason === 'comp_expired';
+    const compResume = claimed.action === 'resume' && claimed.reason === 'comp_repaid';
+    const compAction = compSuspend || compResume;
+    let compCancelled = false;
+    const stillDue = compAction
+      ? async () => {
+        if (compCancelled) return false;
+        const due = compSuspend
+          ? await compExpirySuspensionStillDue(input.db, claimed.machineId, now())
+          : await compRepaidResumeStillDue(input.db, claimed.machineId, now());
+        if (!due) compCancelled = true;
+        return due;
+      }
+      : async () => true;
+    const finish = () => (compAction
+      ? finishCompRuntimeAction(input.db, claimed, now(), compCancelled)
+      : finalizeBillingRuntimeAction(input.db, claimed.id, now().toISOString()));
+    if (!(await isBillingRuntimeActionRunnable(input.db, claimed.id)) || !(await stillDue())) {
+      let finalStatus: Awaited<ReturnType<typeof finish>>;
+      try {
+        finalStatus = await finish();
+      } catch (err: unknown) {
+        // Nothing was written; the lease lapses and a later pass decides again.
+        console.error(
+          `[billing-runtime] finishing ${claimed.action} failed actionId=${claimed.id}:`,
+          err instanceof Error ? err.name : typeof err,
+        );
+        continue;
+      }
       if (finalStatus === 'canceled') await appendDueCompensation(claimed.machineId);
       continue;
     }
 
     try {
-      const shouldContinue = () => isBillingRuntimeActionRunnable(input.db, claimed.id);
+      const shouldContinue = async () => (await isBillingRuntimeActionRunnable(input.db, claimed.id)) && (await stillDue());
       if (claimed.action === 'suspend') {
         await input.customerVpsService.suspendForBilling(claimed.machineId, shouldContinue);
       } else {
         await input.customerVpsService.resumeForBilling(claimed.machineId, shouldContinue);
       }
-      const finalStatus = await finalizeBillingRuntimeAction(input.db, claimed.id, now().toISOString());
+      const finalStatus = await finish();
       if (finalStatus === 'completed') {
         completed += 1;
         try {
@@ -145,11 +179,8 @@ export async function dispatchBillingRuntimeActions(input: {
         if (exhausted) failed += 1;
         else retried += 1;
       } else {
-        const finalStatus = await finalizeBillingRuntimeAction(
-          input.db,
-          claimed.id,
-          failedAt.toISOString(),
-        );
+        // Cancelled while it failed; a comp action also undoes a started change, atomically.
+        const finalStatus = await finish();
         if (finalStatus === 'canceled') await appendDueCompensation(claimed.machineId);
       }
     }
