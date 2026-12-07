@@ -14,16 +14,17 @@ const metadata = z.object({
   number: z.number().int().positive(), changed_files: z.number().int().positive(),
   additions: count, deletions: count, head: revision, base: revision
 });
+const filenameSchema = z.string().min(1).max(512).regex(/^[^\x00-\x1f\x7f]+$/);
 const fileSchema = z.object({
-  filename: z.string().min(1).max(512).regex(/^[^\x00-\x1f\x7f]+$/),
+  filename: filenameSchema, previous_filename: filenameSchema.optional(),
   status: z.enum(["modified", "added", "removed", "renamed"]), additions: count, deletions: count, changes: count,
-  contents_url: z.string().max(4096), patch: z.string().min(1).max(SLACK_PR_REVIEW_GITHUB_PAGE_BYTES)
+  contents_url: z.string().max(4096), patch: z.string().min(1).max(SLACK_PR_REVIEW_GITHUB_PAGE_BYTES).optional()
 });
 const filesPage = z.array(fileSchema).min(1).max(SLACK_PR_REVIEW_FILES_PER_PAGE);
 
 export type ReviewRequest = { pullNumber: number; expectedHead?: string };
 type ReviewScope = { repositoryId: string; fullName: string; connectionId: string };
-type ReviewFile = { filename: string; patch: string };
+type ReviewFile = { filename: string; patch: string; previousFilename?: string };
 export type ReviewPatch = Awaited<ReturnType<typeof readRoutedReviewPatch>>;
 
 export class RoutedPatchUnavailable extends Error {
@@ -112,10 +113,10 @@ export function parsePilotSlackReviewRequest(text: string, fullName: string): Re
 }
 
 /** GitHub can omit or truncate a patch. Require complete hunk and file totals before considering it usable. */
-function completeHunks(file: z.infer<typeof fileSchema>): boolean {
+function completeHunks(file: z.infer<typeof fileSchema>, patch: string): boolean {
   if (file.status === "removed" && file.additions !== 0) return false;
   let oldRemaining = 0, newRemaining = 0, added = 0, deleted = 0, hunks = 0;
-  for (const line of file.patch.replace(/\n$/, "").split("\n")) {
+  for (const line of patch.replace(/\n$/, "").split("\n")) {
     const header = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@(?:.*)$/.exec(line);
     if (header) {
       if (oldRemaining || newRemaining) return false;
@@ -133,11 +134,23 @@ function completeHunks(file: z.infer<typeof fileSchema>): boolean {
     && added + deleted === file.changes && file.changes > 0;
 }
 
+function hasValidPathSegments(filename: string) {
+  return filename.split("/").every(segment => segment && segment !== "." && segment !== "..");
+}
+
+function verifiedFile(file: z.infer<typeof fileSchema>): ReviewFile | undefined {
+  const { filename, previous_filename, patch } = file;
+  if (patch !== undefined) return completeHunks(file, patch) ? { filename, patch } : undefined;
+  if (file.status !== "renamed" || file.additions || file.deletions || file.changes
+    || !previous_filename || previous_filename === filename || !hasValidPathSegments(previous_filename)) return undefined;
+  // GitHub omits hunks for unchanged renames. Keep both paths in the source proof.
+  return { filename, patch: "", previousFilename: previous_filename };
+}
+
 function hasPinnedFileUrl(file: z.infer<typeof fileSchema>, fullName: string, revision: string) {
   const url = URL.parse(file.contents_url);
   if (!url || url.origin !== "https://api.github.com" || url.username || url.password || url.hash || url.search !== '?ref=' + revision) return false;
-  const segments = file.filename.split("/");
-  if (segments.some(segment => !segment || segment === "." || segment === "..")) return false;
+  if (!hasValidPathSegments(file.filename)) return false;
   const prefix = '/repos/' + fullName + '/contents/';
   const path = decodeURIComponent(url.pathname);
   return path.slice(0, prefix.length).toLowerCase() === prefix.toLowerCase() && path.slice(prefix.length) === file.filename;
@@ -197,13 +210,13 @@ export async function readRoutedReviewPatch(input: {
     if (page.data.length !== expected) throw new RoutedPatchUnavailable("provider_file_coverage");
     let encodedBytes = 2; // JSON array brackets
     for (const [index, file] of page.data.entries()) {
-      const { filename, patch } = file;
+      const { filename } = file;
+      const entry = verifiedFile(file);
       // GitHub pins deleted paths to the base and renamed paths to their new name at the head.
       const fileRevision = file.status === "removed" ? before.base.sha : before.head.sha;
-      if (seen.has(filename) || !completeHunks(file) || !hasPinnedFileUrl(file, scope.fullName, fileRevision)) {
+      if (seen.has(filename) || !entry || !hasPinnedFileUrl(file, scope.fullName, fileRevision)) {
         throw new RoutedPatchUnavailable();
       }
-      const entry = { filename, patch };
       const encoded = JSON.stringify(entry);
       encodedBytes += Buffer.byteLength(encoded) + (index > 0 ? 1 : 0);
       if (encodedBytes > SLACK_PR_REVIEW_GITHUB_PAGE_BYTES) throw new RoutedPatchUnavailable();

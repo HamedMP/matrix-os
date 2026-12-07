@@ -224,6 +224,26 @@ const renamedFile = {
   patch: "@@ -1,2 +1,2 @@\n Existing title\n-old text\n+new text",
 };
 const removedPull = { ...pull, additions: 0, deletions: 2 };
+const unchangedRename = {
+  filename: renamedFile.filename, previous_filename: renamedFile.previous_filename, status: "renamed",
+  additions: 0, deletions: 0, changes: 0, contents_url: renamedFile.contents_url,
+};
+
+it("includes a verified unchanged rename alongside every textual patch in the exact-head proof", async () => {
+  const changedFile = { ...file, filename: "src/code.ts", contents_url: file.contents_url.replace(file.filename, "src/code.ts") };
+  const metadata = { ...pull, changed_files: 2 };
+  const { run } = harness([metadata, [unchangedRename, changedFile], metadata]);
+  const files = [
+    { filename: unchangedRename.filename, patch: "", previousFilename: unchangedRename.previous_filename },
+    { filename: changedFile.filename, patch: changedFile.patch },
+  ];
+  const stage = vi.fn(async () => undefined);
+  await expect(run(stage)).resolves.toEqual({
+    repositoryId: scope.repositoryId, head, base, url, files: [],
+    digest: createHash("sha256").update(JSON.stringify(files)).digest("hex"),
+  });
+  expect(stage.mock.calls).toEqual(files.map(entry => [entry]));
+});
 
 it.each([
   ["deleted", removedFile, removedPull],
@@ -245,6 +265,12 @@ it.each([
   ["renamed file pinned to its previous path", { ...renamedFile, contents_url: file.contents_url }, pull],
   ["renamed file pinned to the base", { ...renamedFile, contents_url: renamedFile.contents_url.replace(head, base) }, pull],
   ["renamed file with no text patch", { ...renamedFile, patch: undefined }, pull],
+  ["unchanged rename with no previous path", { ...unchangedRename, previous_filename: undefined }, { ...pull, additions: 0, deletions: 0 }],
+  ["unchanged rename to its own path", { ...unchangedRename, previous_filename: unchangedRename.filename }, { ...pull, additions: 0, deletions: 0 }],
+  ["unchanged rename with an invalid previous path", { ...unchangedRename, previous_filename: "../sample.md" }, { ...pull, additions: 0, deletions: 0 }],
+  ["unchanged rename unpinned from the head", { ...unchangedRename, contents_url: unchangedRename.contents_url.replace(head, base) }, { ...pull, additions: 0, deletions: 0 }],
+  ["unchanged rename with inconsistent change count", { ...unchangedRename, changes: 1 }, { ...pull, additions: 0, deletions: 0 }],
+  ["unchanged non-rename with no patch", { ...unchangedRename, status: "modified" }, { ...pull, additions: 0, deletions: 0 }],
 ] as const)("declines a %s before staging model input", async (_, changedFile, metadata) => {
   const { run } = harness([metadata, [changedFile], metadata]);
   const stage = vi.fn(async () => undefined);
