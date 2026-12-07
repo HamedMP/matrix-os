@@ -329,6 +329,47 @@ describe("messaging bridge sync service", () => {
     await expect(store.getSyncPosition(ownerId)).resolves.toBe("s2");
   });
 
+  it("keeps filling a gap past an empty history page whose continuation token advances", async () => {
+    homeserver.syncQueue.push(syncResponse("s1", { join: { [portal]: { state: { events: portalState("whatsapp") }, timeline: { events: [] } } } }));
+    const sync = service();
+    await sync.syncOnce();
+    // The homeserver may filter a whole page (e.g. redacted or hidden events) and still hand back `end`.
+    homeserver.historyPages[portal] = [
+      { chunk: [], start: "t_prev", end: "t_empty" },
+      { chunk: [textEvent("$b", ghost, "two", "2026-11-22T10:01:00.000Z")], start: "t_empty", end: "t_older" },
+    ];
+    homeserver.syncQueue.push(syncResponse("s2", { join: { [portal]: {
+      timeline: { events: [textEvent("$d", ghost, "four", "2026-11-22T10:03:00.000Z")], limited: true, prev_batch: "t_prev" },
+    } } }));
+    await sync.syncOnce();
+    expect(homeserver.historyCalls.map((call) => call.from)).toEqual(["t_prev", "t_empty", "t_older"]);
+    expect((await store.listMessages(ownerId, portal, { limit: 50 })).items.map((item) => item.eventId)).toEqual(["$d", "$b"]);
+    await expect(store.getSyncPosition(ownerId)).resolves.toBe("s2");
+  });
+
+  it("imports a batch whose relayed text contains NUL characters instead of stalling on it", async () => {
+    const other = `!other:${bridgeServer}`;
+    homeserver.syncQueue.push(syncResponse("s1", { join: {
+      [portal]: {
+        state: { events: portalState("whatsapp", [
+          { type: "m.room.name", state_key: "", sender: ghost, content: { name: "Sa\u0000ra" } },
+          { type: "m.room.member", state_key: ghost, sender: ghost, content: { membership: "join", displayname: "Sa\u0000ra" } },
+        ]) },
+        timeline: { events: [textEvent("$nul", ghost, "bad\u0000body", "2026-11-22T10:00:00.000Z")] },
+      },
+      [other]: {
+        state: { events: portalState("whatsapp") },
+        timeline: { events: [textEvent("$ok", ghost, "fine", "2026-11-22T10:01:00.000Z")] },
+      },
+    } }));
+    await service().syncOnce();
+    await expect(store.getSyncPosition(ownerId)).resolves.toBe("s1");
+    const [stored] = (await store.listMessages(ownerId, portal, { limit: 50 })).items;
+    expect(stored).toMatchObject({ eventId: "$nul", body: "bad\uFFFDbody", senderName: "Sa\uFFFDra" });
+    expect((await store.listMessages(ownerId, other, { limit: 50 })).items.map((item) => item.eventId)).toEqual(["$ok"]);
+    expect(JSON.stringify((await store.listConversations(ownerId, { limit: 50 })).items)).not.toContain("\\u0000");
+  });
+
   it("keeps a known room on its account when an incremental batch carries no receiver", async () => {
     const work = await store.recordLinkedAccount({ ownerId, network: "whatsapp", loginId: "login_wa_work" });
     const personal = (await store.listBridgeAccounts(ownerId)).find((account) => account.loginId === "login_wa")!;

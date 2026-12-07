@@ -175,6 +175,11 @@ function pickAccount(
   return forNetwork[0]?.id ?? null;
 }
 
+/** Postgres `TEXT` cannot hold NUL; one relayed NUL must not roll back the owner's whole batch. */
+function storableText(value: string): string {
+  return value.replaceAll("\u0000", "\uFFFD");
+}
+
 function inviterOf(events: MatrixClientEvent[], ownUserId: string): string | null {
   const invite = events.find((event) => event.type === "m.room.member" && event.state_key === ownUserId
     && event.content?.membership === "invite");
@@ -248,7 +253,8 @@ export function createBridgeSyncService(options: BridgeSyncServiceOptions): Brid
       }
       events.push(...result.chunk);
       state.push(...result.state);
-      token = result.chunk.length > 0 && result.end && result.end !== pageFrom ? result.end : undefined;
+      // `end` is omitted at the start of the visible history; a filtered page can be empty and still continue.
+      token = result.end && result.end !== pageFrom ? result.end : undefined;
     }
     if (token) console.warn("[messages/bridge-sync] history gap larger than the backfill cap; older events skipped", BACKFILL_MAX_PAGES * BACKFILL_PAGE_LIMIT);
     // Pages run newest first.
@@ -301,7 +307,7 @@ export function createBridgeSyncService(options: BridgeSyncServiceOptions): Brid
         return result ? [result] : [];
       });
       const renamed = stateEvents.some((event) => event.type === "m.room.name");
-      const displayName = !existing || renamed ? roomDisplayName(stateEvents, session.userId) : existing.displayName;
+      const displayName = !existing || renamed ? storableText(roomDisplayName(stateEvents, session.userId)) : existing.displayName;
       if (!existing || existing.network !== network || existing.accountId !== accountId || existing.displayName !== displayName) {
         conversations.push({ roomId, network, accountId, displayName });
       }
@@ -311,9 +317,9 @@ export function createBridgeSyncService(options: BridgeSyncServiceOptions): Brid
           roomId,
           eventId: event.eventId,
           direction: event.direction,
-          senderName: event.direction === "outgoing" ? "You" : names.get(event.sender) ?? displayName,
+          senderName: event.direction === "outgoing" ? "You" : storableText(names.get(event.sender) ?? displayName),
           kind: event.kind,
-          body: event.body,
+          body: storableText(event.body),
           occurredAt: event.occurredAt,
           ...(event.transactionId ? { transactionId: event.transactionId } : {}),
         });
