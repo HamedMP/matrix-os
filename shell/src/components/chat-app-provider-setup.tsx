@@ -7,6 +7,7 @@ import { rabbitMarkSvg } from "@matrix-os/brand/marks";
 import {
   CanonicalProviderCatalogSchema,
   canonicalChatTurnModes,
+  canonicalProviderNeedsProject,
   type CanonicalChatExecutionControls,
   FUNDED_AI_READINESS_TIMEOUTS,
   isChatgptPlanChatRoute,
@@ -105,7 +106,11 @@ function applySavedSelection(
 export function useChatProviderState(
   currentSelection?: CanonicalChatModelSelection,
   boundInstanceId?: string,
-  context?: { chatId?: string; scopeKey?: string; executionControls?: CanonicalChatExecutionControls },
+  context?: {
+    chatId?: string; scopeKey?: string; executionControls?: CanonicalChatExecutionControls;
+    /** The Chat, or the new Chat, is in a Project. Left out, routes that need one are not held back. */
+    hasProject?: boolean;
+  },
 ) {
   const [catalog, setCatalog] = useState<CanonicalProviderCatalog | null>(null);
   const [savedChoice, setSavedChoice] = useState(readSavedChoice);
@@ -353,11 +358,14 @@ export function useChatProviderState(
   const displayModelLabel = selected?.modelLabel
     ?? activeInstance?.models.find(model => model.id === displaySelection?.modelId)?.displayName
     ?? currentSelection?.model;
+  const hasProject = context?.hasProject ?? true;
   const selectionAvailable = Boolean(catalog && selected && canonicalComposerSelectionIsAvailable(catalog, {
     instanceId: selected.instanceId, model: selected.modelId, options: selected.selectedOptions,
     interactionMode: selected.interactionMode, permissionMode: selected.permissionMode,
-  }));
-  const selectionStatus = displaySelection && !selectionAvailable ? canonicalProviderUnavailableSelectionLabel(activeInstance, displaySelection.modelId) : null;
+  }, { hasProject }));
+  const selectionStatus = displaySelection && !selectionAvailable ? canonicalProviderUnavailableSelectionLabel(activeInstance, displaySelection.modelId, { hasProject }) : null;
+  /** The chosen route runs only inside a Project and this Chat has none; sending waits for one. */
+  const needsProject = Boolean(selected && canonicalProviderNeedsProject(activeInstance, hasProject));
   return {
     catalog,
     choices,
@@ -375,6 +383,7 @@ export function useChatProviderState(
     displaySelection,
     displayModelLabel,
     selectionStatus,
+    needsProject,
   };
 }
 

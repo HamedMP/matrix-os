@@ -173,6 +173,8 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
             onSelectionChange={chooseSelection}
             permissionMode={permissionMode}
             onPermissionModeChange={choosePermissionMode}
+            hasProject={composer.hasProject}
+            onChooseProject={openSidePanel}
           />
         ),
       }}

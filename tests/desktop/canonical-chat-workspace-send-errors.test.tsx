@@ -178,4 +178,21 @@ describe("CanonicalChatWorkspace send failures", () => {
     );
     warn.mockRestore();
   });
+  it("asks for a Project instead of creating a Chat with a model that runs only inside one", async () => {
+    const routeClient = client(); vi.mocked(routeClient.list).mockResolvedValue({ items: [] });
+    const catalog = { ...providerCatalog, instances: providerCatalog.instances.map(instance => ({ ...instance, workspaceRequirement: "project_required" as const })) };
+    const view = render(<CanonicalChatWorkspace api={{} as never} client={routeClient} projectId={null} active catalog={catalog}/>);
+    await setSharedComposerText(await screen.findByRole("textbox", { name: "Start a chat" }), "Explain this repo");
+
+    const picker = screen.getByRole("button", { name: "Choose model and provider" });
+    await waitFor(() => expect(picker.textContent).toContain("Project required"));
+    expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(routeClient.create).not.toHaveBeenCalled();
+
+    view.rerender(<CanonicalChatWorkspace api={{} as never} client={routeClient} projectId="matrix-os" projectLabel="Matrix OS" active catalog={catalog}/>);
+    await setSharedComposerText(await screen.findByRole("textbox", { name: "Start a chat" }), "Explain this repo");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", false));
+    expect(screen.getByRole("button", { name: "Choose model and provider" }).textContent).not.toContain("Project required");
+  });
 });

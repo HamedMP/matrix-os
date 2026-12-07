@@ -10,7 +10,7 @@ import { openProviderSettings } from "../settings/open-provider-settings";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 
 export function ProviderModelPicker({ catalog, selection, instanceLocked, disabled = false, loading = false,
-  unavailableProviderLabel, menuSide = "top", onSetupAction, onNewChat, openRequest, onChange,
+  unavailableProviderLabel, menuSide = "top", onSetupAction, onNewChat, openRequest, onChange, hasProject = true,
 }: {
   catalog: CanonicalProviderCatalog;
   selection: CanonicalComposerSelection | null;
@@ -23,12 +23,14 @@ export function ProviderModelPicker({ catalog, selection, instanceLocked, disabl
   onNewChat?: () => void;
   openRequest?: number;
   onChange: (selection: CanonicalComposerSelection) => void;
+  /** The Chat the next message goes to is in a Project; some routes run only inside one. */
+  hasProject?: boolean;
 }) {
   const selectedInstance = catalog.instances.find((instance) => instance.id === selection?.instanceId);
   const selectedModel = selectedInstance?.models.find((model) => model.id === selection?.model);
-  const unavailable = Boolean(selection && !canonicalComposerSelectionIsAvailable(catalog, selection));
+  const unavailable = Boolean(selection && !canonicalComposerSelectionIsAvailable(catalog, selection, { hasProject }));
   const routeLabel = canonicalProviderModelRouteLabel(selectedInstance, selectedModel?.displayName ?? selection?.model ?? unavailableProviderLabel ?? "Choose model");
-  const unavailableLabel = canonicalProviderUnavailableSelectionLabel(selectedInstance, selection?.model);
+  const unavailableLabel = canonicalProviderUnavailableSelectionLabel(selectedInstance, selection?.model, { hasProject });
   const showUnavailable = unavailable && (!loading || unavailableLabel === "Credit reserved");
   return <ChatModelPicker catalog={catalog} choices={deriveCanonicalProviderChoices(catalog, { allowUnavailableManagedModels: true })}
     selected={selection ? { instanceId: selection.instanceId, modelId: selection.model } : null}

@@ -21,6 +21,7 @@ import {
   type ComposerAttachment,
   type SentAttachmentUris,
 } from "@/lib/chat-attachments";
+import { selectionNeedsProject } from "@/components/chat/model-choices";
 import { chatAttachmentSubmissionError } from "@/lib/chat-attachment-policy";
 import { chatDraftKey, moveChatDraft, writeChatDraft, type ChatDrafts } from "@/lib/chat-drafts";
 import { tapHaptic, warningHaptic } from "@/lib/haptics";
@@ -393,10 +394,17 @@ export function useChatComposer({
     });
   }, [draftKey]);
 
+  // A route that runs only inside a Project is refused for a Chat without
+  // one, after a new Chat would already have been created. An open Chat
+  // whose detail is not read yet is left to the computer to check.
+  const hasProject = activeChatId === null ? projectId !== null
+    : detail?.record.chat.id === activeChatId ? Boolean(detail.record.projectId) : true;
+  const needsProject = selectionNeedsProject(catalog, selection, hasProject);
+
   // One send at a time: the composer stays editable while a send is in
   // flight, and a second one would go out against the same stale revision
   // -- or, from a draft, create a second chat.
-  const sendHeldBack = disabled || !selection || !turnModes || isSending;
+  const sendHeldBack = disabled || !selection || !turnModes || isSending || needsProject;
 
   const dispatch = useCallback((outgoing: Outgoing, fromComposer: boolean) => {
     if (!selection || !turnModes || attachmentErrorIn(outgoing.attachments)) return;
@@ -581,6 +589,13 @@ export function useChatComposer({
     attachmentNotice,
     /** Where attachments sent from here still are on the phone, by their place on the computer. */
     sentAttachments: state.sentAttachments,
+    /** The Chat the next message goes to is in a Project, or is not read yet. */
+    hasProject,
+    /**
+     * The chosen route runs only inside a Project and this Chat has none.
+     * Nothing is sent until one is chosen; the model control says so.
+     */
+    needsProject,
     /**
      * There is something to send and it can be sent now: nothing holds sends
      * back, no send is on its way, and the model reads what is attached.

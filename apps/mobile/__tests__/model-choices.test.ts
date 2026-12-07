@@ -7,6 +7,7 @@ import {
   modelTrigger,
   openingEngineId,
   selectionCanRun,
+  selectionNeedsProject,
 } from "../components/chat/model-choices";
 
 import {
@@ -116,6 +117,31 @@ describe("the engines of the model sheet", () => {
 
     expect(engine).toMatchObject({ id: "antigravity_default", label: "Antigravity", logo: "antigravity" });
     expect(engine!.models[0]).toMatchObject({ name: "Gemini 4 Neon (High)", detail: "Antigravity account · Antigravity", logo: "antigravity" });
+  });
+
+  it("marks Antigravity as needing a Project in a Chat without one, while it can still be chosen", () => {
+    const antigravity = engineInstance("antigravity_default", "antigravity", "Antigravity",
+      [["antigravity:gemini-4-neon-high", "Gemini 4 Neon (High)"]], { connectionLabel: "Antigravity account", workspaceRequirement: "project_required" });
+    const selection = { instanceId: "antigravity_default", model: "antigravity:gemini-4-neon-high" };
+    const catalog = catalogOf(matrixInstance(), antigravity);
+
+    const [, outside] = modelEngines(catalog, selection, { hasProject: false });
+    expect(outside).toMatchObject({ id: "antigravity_default", note: "Project required" });
+    expect(outside!.models[0]).toMatchObject({
+      detail: "Antigravity account · Antigravity · Project required", available: false, selectable: true, selected: true,
+    });
+    expect(modelNotices(catalog, selection, false, { hasProject: false }).project)
+      .toBe("Choose a Project before sending this message.");
+    expect(selectionNeedsProject(catalog, selection, false)).toBe(true);
+
+    const [, inside] = modelEngines(catalog, selection, { hasProject: true });
+    expect(inside).toMatchObject({ note: null });
+    expect(inside!.models[0]).toMatchObject({ detail: "Antigravity account · Antigravity", available: true });
+    expect(modelNotices(catalog, selection, false, { hasProject: true }).project).toBeNull();
+    expect(selectionNeedsProject(catalog, selection, true)).toBe(false);
+    // Engines that run without a Project are unaffected.
+    expect(modelEngines(catalog, selection, { hasProject: false })[0]!.models.every((model) => model.available)).toBe(true);
+    expect(selectionNeedsProject(catalog, SONNET, false)).toBe(false);
   });
 
   it("checks the selection's model and no other", () => {
@@ -266,7 +292,7 @@ describe("the model trigger's state", () => {
 describe("the notices under the model trigger", () => {
   it("has none for a selection that can run", () => {
     expect(modelNotices(catalogOf(matrixInstance()), SONNET, false))
-      .toEqual({ reserved: [], recovery: null });
+      .toEqual({ reserved: [], recovery: null, project: null });
   });
 
   it("lists the models whose credit is held", () => {
@@ -277,7 +303,7 @@ describe("the notices under the model trigger", () => {
   it("has none for a model that is not chosen and cannot run", () => {
     const catalog = catalogOf(matrixInstance([[SONNET.model, "Sonnet 5"], [GLM.model, "GLM Flash", "unavailable"]]));
 
-    expect(modelNotices(catalog, SONNET, false)).toEqual({ reserved: [], recovery: null });
+    expect(modelNotices(catalog, SONNET, false)).toEqual({ reserved: [], recovery: null, project: null });
   });
 
   it("asks for another model when the chosen one cannot run", () => {

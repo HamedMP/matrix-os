@@ -1,4 +1,4 @@
-import { canonicalProviderModelCanBeSelected, isLegacyMatrixSdkProvider } from "@matrix-os/contracts";
+import { canonicalProviderModelCanBeSelected, canonicalProviderNeedsProject, isLegacyMatrixSdkProvider } from "@matrix-os/contracts";
 import type {
   CanonicalChatSummary,
   CanonicalProviderCatalog,
@@ -68,12 +68,19 @@ function selectionForInstance(
   };
 }
 
+/** Where the next message runs. Left out, the Chat is assumed to satisfy the route's workspace requirement. */
+export interface CanonicalComposerSelectionContext {
+  hasProject?: boolean;
+}
+
 export function canonicalComposerSelectionIsAvailable(
   catalog: CanonicalProviderCatalog,
   selection: CanonicalComposerSelection | null,
+  { hasProject = true }: CanonicalComposerSelectionContext = {},
 ): boolean {
   const instance = catalog.instances.find((candidate) => candidate.id === selection?.instanceId);
   return instance?.availability === "available" && !isLegacyMatrixSdkProvider(instance)
+    && !canonicalProviderNeedsProject(instance, hasProject)
     && canonicalChatSubscriptionSelectionMatches(instance, selection?.options)
     && instance.models.some((model) => model.id === selection?.model && model.availability === "available");
 }

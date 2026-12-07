@@ -7,7 +7,7 @@ import { ModelPicker } from "@/components/ModelPicker";
 import { createCanonicalProviderCatalogFixture } from "../../../tests/contracts/fixtures/canonical-chat";
 
 import { models, openSheet, renderPicker, trigger, triggerValue } from "./model-picker-test-utils";
-import { GLM, GPT, SONNET, catalogOf, codexInstance, matrixInstance, unavailableMatrixInstance } from "./model-test-catalog";
+import { GLM, GPT, SONNET, catalogOf, codexInstance, engineInstance, matrixInstance, unavailableMatrixInstance } from "./model-test-catalog";
 import { flat } from "./ui-test-utils";
 
 jest.mock("micromark", () => ({ micromark: jest.fn() }));
@@ -177,6 +177,30 @@ describe("the notices under the trigger", () => {
 
     openSheet();
     expect(models().getByRole("button", { name: "GLM Flash, Matrix AI · Model unavailable" })).toBeTruthy();
+  });
+
+  describe("a model that runs only inside a Project", () => {
+    const antigravity = { instanceId: "antigravity_default", model: "antigravity:gemini-4-neon-high" };
+    const catalog = () => catalogOf(matrixInstance(), engineInstance("antigravity_default", "antigravity", "Antigravity",
+      [[antigravity.model, "Gemini 4 Neon (High)"]], { workspaceRequirement: "project_required" }));
+
+    it("asks for a Project in a Chat without one and offers the way to choose it", () => {
+      const chooseProject = jest.fn();
+      renderPicker(catalog(), antigravity, { hasProject: false, onChooseProject: chooseProject });
+
+      expect(screen.getByRole("alert").props.children).toBe("Choose a Project before sending this message.");
+      fireEvent.press(screen.getByRole("button", { name: "Choose a Project" }));
+      expect(chooseProject).toHaveBeenCalledTimes(1);
+      openSheet();
+      expect(models().getByRole("button", { name: /^Gemini 4 Neon \(High\), .*Project required/ })).toBeTruthy();
+    });
+
+    it("says nothing about Projects inside one", () => {
+      renderPicker(catalog(), antigravity, { hasProject: true, onChooseProject: jest.fn() });
+
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Choose a Project" })).toBeNull();
+    });
   });
 
   it("says so when the chosen model is the one that cannot run", () => {

@@ -1,5 +1,5 @@
 import { MATRIX_PI_OPENAI_API_INSTANCE_ID, MATRIX_OPENAI_API_INSTANCE_ID, matrixOpenAiSelectionBinding, isMatrixOpenAiChatRoute, isMatrixOpenAiBotRoute } from "@matrix-os/contracts";
-import { canonicalProviderModelCanBeSelected, canonicalProviderAvailabilityReasonLabel, canonicalProviderFundingState, isLegacyMatrixSdkProvider, isChatgptPlanBotRoute, isChatgptPlanChatRoute, isMatrixAnthropicChatRoute, isMatrixAnthropicBotRoute, MATRIX_PI_ANTHROPIC_API_INSTANCE_ID, MATRIX_ANTHROPIC_API_INSTANCE_ID, sameMatrixAnthropicSelectionBinding, MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID, sameChatgptPlanSelectionBinding } from "@matrix-os/contracts";
+import { CANONICAL_PROVIDER_PROJECT_REQUIRED_LABEL, canonicalProviderNeedsProject, canonicalProviderModelCanBeSelected, canonicalProviderAvailabilityReasonLabel, canonicalProviderFundingState, isLegacyMatrixSdkProvider, isChatgptPlanBotRoute, isChatgptPlanChatRoute, isMatrixAnthropicChatRoute, isMatrixAnthropicBotRoute, MATRIX_PI_ANTHROPIC_API_INSTANCE_ID, MATRIX_ANTHROPIC_API_INSTANCE_ID, sameMatrixAnthropicSelectionBinding, MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID, sameChatgptPlanSelectionBinding } from "@matrix-os/contracts";
 import { chatHarnessLabel } from "./chat/project-conversations.js";
 import type {
   CanonicalChatRun,
@@ -116,12 +116,14 @@ export function canonicalProviderAvailabilityLabel(instance: CanonicalProviderIn
 }
 
 /** Preserve a bound route while reporting why it cannot execute. */
-export function canonicalProviderUnavailableSelectionLabel(instance?: CanonicalProviderInstanceDescriptor | null, modelId?: string): string {
+export function canonicalProviderUnavailableSelectionLabel(instance?: CanonicalProviderInstanceDescriptor | null, modelId?: string,
+  { hasProject = true }: { hasProject?: boolean } = {}): string {
   if (!instance || isLegacyMatrixSdkProvider(instance) || !instance.models.some(model => model.id === modelId)) return "Unavailable";
   if (instance.observationState === "checking") return "Checking Codex access…";
   const fundingState = canonicalProviderFundingState(instance);
   if (fundingState === "credit_reserved") return "Credit reserved";
   if (fundingState === "budget_exceeded") return "Monthly budget reached";
+  if (instance.availability === "available" && canonicalProviderNeedsProject(instance, hasProject)) return CANONICAL_PROVIDER_PROJECT_REQUIRED_LABEL;
   return "Unavailable";
 }
 

@@ -138,6 +138,7 @@ export function SharedChatComposer({
   focusRequestId,
   maxLength,
   unavailableProviderLabel,
+  hasProject = true,
   menuSide = "top",
   layout = "default",
   speech,
@@ -188,6 +189,8 @@ export function SharedChatComposer({
   focusRequestId?: number;
   maxLength?: number;
   unavailableProviderLabel?: string;
+  /** The Chat the next message goes to is in a Project; some routes run only inside one. */
+  hasProject?: boolean;
   menuSide?: "top" | "bottom";
   layout?: "default" | "narrow";
   speech?: { scopeKey: string; onDraft: (text: string) => void };
@@ -574,6 +577,7 @@ export function SharedChatComposer({
               disabled={disabled}
               loading={providerCatalogLoading}
               unavailableProviderLabel={unavailableProviderLabel}
+              hasProject={hasProject}
               menuSide={menuSide}
               onSetupAction={onProviderSetup}
               onNewChat={onNewChat}

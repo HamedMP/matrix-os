@@ -122,6 +122,7 @@ const mockCatalog = {
     supports: { rootChat: true, interactionModes: ["default"], permissionModes: ["supervised"], attachments: [] as string[] },
     skills: [] as { id: string; displayName: string; description: string; invocation: string }[],
     commands: [],
+    workspaceRequirement: "project_optional",
   }],
 };
 
@@ -180,6 +181,7 @@ afterEach(() => {
   mockPickPhotos.mockReset();
   mockCatalog.instances[0]!.supports.attachments = [];
   mockCatalog.instances[0]!.skills = [];
+  mockCatalog.instances[0]!.workspaceRequirement = "project_optional";
   mockCancelRun.mockReset();
   mockStartDraftChat.mockReset();
   mockPush.mockReset();
@@ -366,6 +368,18 @@ describe("chat screen: new chat", () => {
       selection: { instanceId: "matrix_pi_default", model: "sonnet" },
       interactionMode: "default", permissionMode: "supervised",
     }), expect.anything());
+  });
+
+  it("asks for a Project instead of sending a new chat to a model that runs only inside one", () => {
+    mockCatalog.instances[0]!.workspaceRequirement = "project_required";
+    render(<ChatScreen />);
+    fireEvent.changeText(screen.getByLabelText("Message Matrix"), "Explain this repo");
+
+    expect(screen.getByRole("button", { name: "Send message" }).props.accessibilityState).toMatchObject({ disabled: true });
+    expect(screen.getByText("Choose a Project before sending this message.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Choose a Project" })).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Send message" }));
+    expect(mockSendMessage).not.toHaveBeenCalled();
   });
 
   it("offers photos and files only when the selected model reads them", () => {

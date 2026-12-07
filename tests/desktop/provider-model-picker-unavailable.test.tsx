@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { ProviderModelPicker } from "@desktop/renderer/src/features/chat/ProviderModelPicker";
 import { providerCatalog } from "./canonical-chat-workspace-test-utils";
+import { canonicalComposerSelectionIsAvailable } from "../../packages/ui/src/canonical-composer-selection.js";
 afterEach(cleanup);
 it.each(["model_missing", "model_disabled", "instance_disabled", "instance_missing"] as const)("explains retained unavailable selection in the closed picker (%s)", (reason) => {
   const instance = providerCatalog.instances[0]!;
@@ -31,4 +32,18 @@ it("does not label an available selection or no selection unavailable", () => {
   expect(available.querySelector('[data-slot="provider-model-unavailable-indicator"]')).toBeNull();
   expect(available.title).toBe("GPT-5.6-Sol · Codex fixture");
   expect(available).toHaveAccessibleDescription(available.title);
+});
+it("says a model that runs only inside a Project needs one in a Chat without a Project, and nothing inside one", () => {
+  const instance = { ...providerCatalog.instances[0]!, workspaceRequirement: "project_required" as const };
+  const catalog = { ...providerCatalog, instances: [instance] };
+  const selection = { instanceId: instance.id, model: "gpt-5.6-sol", options: [], interactionMode: "default", permissionMode: "supervised" };
+  const view = render(<ProviderModelPicker catalog={catalog} selection={selection} instanceLocked={false} hasProject={false} onChange={vi.fn()} />);
+  const button = screen.getByRole("button", { name: "Choose model and provider" });
+  expect(button.textContent).toContain("Project required");
+  expect(button.querySelector('[data-slot="provider-model-unavailable-indicator"]')).not.toBeNull();
+  expect(canonicalComposerSelectionIsAvailable(catalog, selection, { hasProject: false })).toBe(false);
+
+  view.rerender(<ProviderModelPicker catalog={catalog} selection={selection} instanceLocked={false} hasProject onChange={vi.fn()} />);
+  expect(screen.getByRole("button", { name: "Choose model and provider" }).textContent).not.toContain("Project required");
+  expect(canonicalComposerSelectionIsAvailable(catalog, selection, { hasProject: true })).toBe(true);
 });
