@@ -27,7 +27,7 @@ the production shape.
 | Inbound messages | Custom ingest endpoint, event id only | Gateway syncs as a Matrix client and stores messages |
 | Outbound | Reply stops at `sending` | Reply is sent through the homeserver |
 
-## Constitution deviation (needs sign-off before any non-allowlisted owner)
+## Constitution deviation (signed off for phase 0)
 
 Principle I says no data lives outside the owner's control. A shared bridge host holds, on
 platform infrastructure:
@@ -48,7 +48,9 @@ Phase 0 accepts this for allowlisted owners who opt in, with these limits:
 - Unlinking an account logs it out at the bridge and deletes the bridge session.
 - An owner can export and delete their messaging data from their own Postgres at any time.
 
-Recommended reviewers before widening access: product owner and security owner. A per-VPS or
+**Sign-off**: Hamed signed off this Principle I exception on 2026-12-07, for allowlisted,
+opted-in owners in phase 0 with the limits above. Widening access beyond the allowlist needs a
+new sign-off; recommended reviewers are the product owner and the security owner. A per-VPS or
 per-owner-isolated bridge tier remains the long-term option for owners who require it.
 
 ## Architecture
@@ -354,3 +356,4 @@ Follow-up deliverable outside this stack:
 8. Public documentation PR in `FinnaAI/matrix-os-site` under `content/docs/`, covering
    account linking, what the shared host stores, and the phase 0 limits (allowlist,
    supported apps, account-ban risk). It ships before phase 0 opens beyond the allowlist.
+   Tracked in [ENG-734](https://linear.app/matrix-os/issue/ENG-734).
