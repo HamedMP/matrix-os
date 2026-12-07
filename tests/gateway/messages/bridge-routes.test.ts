@@ -119,6 +119,8 @@ describe("messaging bridge owner routes", () => {
       platformUrl: "http://platform:9000",
       machineToken,
       handle: "owner",
+      machineId: "machine_1",
+      runtimeSlot: "primary",
       fetchImpl: platform.fetchImpl,
     });
     const sessions = createBridgeSessionProvider({ ownerId, store: sessionStore, platform: platformClient });
