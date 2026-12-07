@@ -5,7 +5,7 @@ import { NATIVE_SCHEDULED_INPUT_TEXT, nativeScheduledRequestHash, nativeSchedule
 import { associateAdmittedDriveChat } from "./drive-project-database.js";
 import { chatContextRequestHash } from "./agent-context.js";
 import {
-  CanonicalChatIdSchema, CanonicalChatMessageSchema, CanonicalChatRunSchema,
+  chatMessageContentParts, CanonicalChatIdSchema, CanonicalChatMessageSchema, CanonicalChatRunSchema,
   CanonicalChatTurnSchema, CanonicalOwnerScopeSchema,
   type CanonicalChatMessage, type CanonicalChatTurn,
 } from "@matrix-os/contracts";
@@ -89,9 +89,9 @@ async function admitOwnedChatTurn(deps: TurnAdmissionDependencies, ownerInput: C
         const accepted = await deps.hydrateAdmission(trx, owner, toTurn(duplicate));
         const original = await trx.selectFrom("chat_runs").selectAll()
           .where("turn_id", "=", duplicate.id).orderBy("attempt", "asc").executeTakeFirstOrThrow();
-        const requestHash = input.requestHash ?? run.context?.requestHash ?? chatContextRequestHash({ ...run, parts: message.parts });
+        const requestHash = input.requestHash ?? run.context?.requestHash ?? chatContextRequestHash({ ...run, parts: chatMessageContentParts(message.parts) });
         if ((original.request_hash ?? accepted.run.context?.requestHash
-          ?? chatContextRequestHash({ ...accepted.run, parts: accepted.message.parts })) !== requestHash) {
+          ?? chatContextRequestHash({ ...accepted.run, parts: chatMessageContentParts(accepted.message.parts) })) !== requestHash) {
           throw new ChatConflictError(input.chatId, Number(current.revision));
         }
         return accepted;
@@ -175,7 +175,7 @@ async function admitOwnedChatTurn(deps: TurnAdmissionDependencies, ownerInput: C
         completed_at: run.completedAt ?? null,
         history_boundary_seq: run.historyBoundarySeq,
         context_snapshot: run.context ? jsonb(run.context) : null,
-        request_hash: input.requestHash ?? run.context?.requestHash ?? chatContextRequestHash({ ...run, parts: message.parts }),
+        request_hash: input.requestHash ?? run.context?.requestHash ?? chatContextRequestHash({ ...run, parts: chatMessageContentParts(message.parts) }),
         capability_snapshot: jsonb(run.capabilitySnapshot),
         created_at: run.createdAt,
         updated_at: run.updatedAt,

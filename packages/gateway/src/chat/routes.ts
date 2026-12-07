@@ -17,6 +17,7 @@ import {
   ChatQuestionDescriptionWireVersionSchema,
   ChatMessageWireVersionSchema,
   ChatRoutineReceiptWireVersionSchema,
+  ChatFollowUpSuggestionsVersionSchema,
   projectChatMessageResponse,
   CanonicalAcknowledgeChatCompletionRequestSchema,
   CanonicalCancelChatRunRequestSchema,
@@ -85,6 +86,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import {
+  isInteractiveOwnerPrincipal,
   isRequestPrincipalError,
   mapRequestPrincipalError,
   type RequestPrincipal,
@@ -346,6 +348,8 @@ export function createCanonicalChatRoutes(options: {
       || (context.req.queries("questionDescriptionVersion")?.length ?? 0) > 1
       || !ChatRoutineReceiptWireVersionSchema.safeParse(context.req.query("routineReceiptVersion")).success
       || (context.req.queries("routineReceiptVersion")?.length ?? 0) > 1
+      || !ChatFollowUpSuggestionsVersionSchema.safeParse(context.req.query("followUpSuggestions")).success
+      || (context.req.queries("followUpSuggestions")?.length ?? 0) > 1
       || !ChatInputWireVersionSchema.safeParse(context.req.query("inputVersion")).success
       || !ChatCommandPreviewWireVersionSchema.safeParse(context.req.query("commandPreviewVersion")).success
       || (context.req.queries("commandPreviewVersion")?.length ?? 0) > 1
@@ -635,8 +639,9 @@ export function createCanonicalChatRoutes(options: {
         cursor: context.req.query("cursor"),
       });
       if (!parsed.success) return validationError(context);
+      const principal = options.getPrincipal(context);
       const result = await options.service.getDetail(
-        ownerFromPrincipal(options.getPrincipal(context)),
+        ownerFromPrincipal(principal),
         chatId,
         parsed.data,
       );
@@ -649,6 +654,9 @@ export function createCanonicalChatRoutes(options: {
         ChatAssistantTextWireVersionSchema.parse(context.req.query("assistantTextVersion")),
         ChatQuestionDescriptionWireVersionSchema.parse(context.req.query("questionDescriptionVersion")),
         ChatRoutineReceiptWireVersionSchema.parse(context.req.query("routineReceiptVersion")),
+        result.record.chat.ownerScope.type === "personal" && result.record.chat.collaboration?.mode !== "shared"
+          && isInteractiveOwnerPrincipal(context, principal)
+          ? ChatFollowUpSuggestionsVersionSchema.parse(context.req.query("followUpSuggestions")) : undefined,
       ));
     } catch (error: unknown) {
       return handleError(context, error);
@@ -682,6 +690,7 @@ export function createCanonicalChatRoutes(options: {
   routes.post("/api/chats/:chatId/turns", turnBodyLimit, async (context) => {
     try {
       const chatId = CanonicalChatIdSchema.parse(context.req.param("chatId"));
+      const followUp = ChatFollowUpSuggestionsVersionSchema.parse(context.req.query("followUpSuggestions"));
       const parsed = CanonicalCreateChatTurnRequestSchema.safeParse(await context.req.json());
       if (!parsed.success) return validationError(context);
       const principal = options.getPrincipal(context);
@@ -692,7 +701,8 @@ export function createCanonicalChatRoutes(options: {
         parsed.data,
         { routineCreationProof: context.req.header(ROUTINE_CREATION_PROOF_HEADER),
           previewTurnProof: context.req.header("x-matrix-preview-drive-turn-proof"),
-          routineFullAccessProof: context.req.header(ROUTINE_FULL_ACCESS_PROOF_HEADER) },
+          routineFullAccessProof: context.req.header(ROUTINE_FULL_ACCESS_PROOF_HEADER),
+          ...(followUp && isInteractiveOwnerPrincipal(context, principal) ? { followUpSuggestions: true } : {}) },
       );
       return chatJson(context, projectChatMessageResponse(
         CanonicalChatTurnAdmissionResponseSchema.parse(result),

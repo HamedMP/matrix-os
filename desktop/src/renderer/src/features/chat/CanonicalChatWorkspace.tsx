@@ -6,7 +6,7 @@ import { createComposerAcknowledgement } from "./composer-acknowledgement";
 import { useComposerSendHandoff } from "./use-composer-send-handoff";
 import { useChatSubmissionError } from "./use-chat-submission-error";
 import { BrowserPermissionReviewProvider, BrowserPermissionReminder, canonicalChatRunHarnessLabel } from "@matrix-os/ui";
-import { canonicalChatExecutionControls } from "@matrix-os/contracts";
+import { canonicalChatExecutionControls, canonicalChatFollowUp } from "@matrix-os/contracts";
 import { chatAttachmentComposerPolicy } from "@matrix-os/ui";
 import { openChatProviderSettings } from "./open-chat-provider-settings";
 import { openProviderSettings } from "../settings/open-provider-settings";
@@ -518,6 +518,11 @@ function CanonicalChatWorkspaceContent({
   const setupMessageId = projectSetup.draft ? projectSetupControlsMessageId(projectSetup.draft, transcript.flatMap(turn =>
     turn.final?.kind === "message" ? [{ id: turn.final.id, role: turn.final.role, runId: turn.runIds?.at(-1) }] : [])) : undefined;
   const pendingTool = pendingSupervisedTool(transcript);
+  const followUp = globalView === "conversation" && !explicitSharedRoute && !directBotId
+    && !editingQueuedTurn && !pendingTool && !sendHandoff.visibleAttachments.length
+    && slashRecord && controller.detail
+    ? canonicalChatFollowUp(controller.detail)
+    : undefined;
   const privateOwner = controller.detail?.record.chat.ownerScope;
   const existingFilesScope = slashRecord && controller.detail ? resolveWorkFilesScope(controller.detail, projects) : null;
   const draftAttachmentProject = !routedComposerChatId
@@ -1072,6 +1077,7 @@ function CanonicalChatWorkspaceContent({
         value={draft}
         onChange={setDraft}
         draftScopeKey={draftScope}
+        followUp={matrixAttachments.pending ? undefined : followUp}
         projectSlashScope={projectSlashScope}
         projectSkillSubmitEnabled={selectionAvailable && !uploadingAttachments}
         setupAnswer={projectSetup.active || projectSetup.introductionVisible}

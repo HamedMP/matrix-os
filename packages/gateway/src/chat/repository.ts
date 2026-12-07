@@ -34,6 +34,8 @@ import {
   CanonicalChatRunActivitySchema,
   CanonicalChatIdSchema,
   CanonicalChatMessageSchema,
+  CanonicalChatMessageIdSchema,
+  ChatFollowUpSuggestionPartSchema,
   CanonicalChatModelSelectionSchema,
   CanonicalChatRequestIdSchema,
   CanonicalChatRunIdSchema,
@@ -80,6 +82,7 @@ import {
   toRun,
   toTurn,
   visibleChatMessagePredicate,
+  withChatFollowUpSuggestion,
   type ChatExport,
   type ChatLegacyImportRecord,
   type ChatMigrationRecord,
@@ -631,7 +634,7 @@ export class ChatRepository {
     chatId: string,
     revision: number,
     eventType: ChatOutboxEventType,
-    payload: Record<string, unknown> = {},
+    { followUpSuggestion, ...payload }: Record<string, unknown> = {},
     collaborationProjection?: CanonicalChatCollaboration,
     committedContent?: Pick<CanonicalChatContent, "messages" | "turns">,
   ): Promise<void> {
@@ -699,7 +702,18 @@ export class ChatRepository {
       ...metadata, ...(streamContent ? { streamContent } : {}),
       ...(failureTelemetry ? { failureTelemetry } : {}),
     });
-    this.outboxDelivery.capture(executor, { owner, event });
+    const draft = eventType === "run.completed" && followUpSuggestion !== undefined
+      ? z.object({ messageId: CanonicalChatMessageIdSchema, text: ChatFollowUpSuggestionPartSchema.shape.text }).safeParse(followUpSuggestion)
+      : undefined;
+    // Replay already refetches via current owner authorization. Only the
+    // post-commit live frame needs the draft in its in-memory snapshot.
+    const liveContent = draft?.success && streamContent?.messages ? {
+      ...streamContent,
+      messages: streamContent.messages.map(message => message.id === draft.data.messageId
+        ? withChatFollowUpSuggestion(message, draft.data.text) : message),
+    } : undefined;
+    this.outboxDelivery.capture(executor, { owner, event: liveContent
+      ? { ...event, payload: { ...event.payload, streamContent: liveContent } } : event });
   }
 
   async create(ownerInput: ChatOwner, input: CreateChatInput): Promise<ChatRecord> {
@@ -1499,7 +1513,8 @@ export class ChatRepository {
     runId: string;
     driverKind: string;
     instanceId: string;
-  }): Promise<{ schemaVersion: number; state: unknown } | null> {
+    includeFollowUpFiltering?: true;
+  }): Promise<{ schemaVersion: number; state: unknown; followUpFiltering?: boolean } | null> {
     return this.runLifecycle.getAdapterState(ownerInput, input);
   }
 
@@ -1538,6 +1553,7 @@ export class ChatRepository {
     chatId: string;
     runId: string;
     startedAt: string;
+    followUpFiltering?: true;
   }): Promise<CanonicalChatRun> {
     return this.runLifecycle.markRunRunning(ownerInput, input);
   }
@@ -1594,6 +1610,7 @@ export class ChatRepository {
     completedAt: string;
     diagnostic?: ChatRunFailureDiagnostic;
     output?: CanonicalChatMessage;
+    followUpSuggestion?: { messageId: string; text: string };
   }, signal?: AbortSignal): Promise<{ run: CanonicalChatRun; transitioned: boolean }> {
     return this.runLifecycle.finishRun(ownerInput, input, signal);
   }

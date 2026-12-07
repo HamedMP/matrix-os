@@ -178,7 +178,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
   const [draftSession, setDraftSession] = useState(0);
   const draftSessionRef = useRef(0);
   const [gatewayUrl] = useState(getGatewayUrl);
-  const client = useMemo(() => createCanonicalShellChatClient({ gatewayUrl }), [gatewayUrl]);
+  const client = useMemo(() => createCanonicalShellChatClient({ gatewayUrl, followUpSuggestions: true }), [gatewayUrl]);
   const eventSource = useMemo(() => createSharedCanonicalChatEventSource({
     openStream: (input) => client.openEventStream(input),
   }), [client]);

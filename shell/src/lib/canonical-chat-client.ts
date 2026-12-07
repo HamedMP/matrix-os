@@ -6,7 +6,7 @@ import { markChatNavigation, chatImportSourceVersionUrl } from "@matrix-os/ui";
 import { MAX_AGENT_ATTACHMENT_BYTES, CanonicalChatNavigationResponseSchema, CanonicalChatNavigationPageQuerySchema, CanonicalChatNavigationPageResponseSchema, CanonicalSideChatSnapshotSchema, CanonicalSideChatTurnRequestSchema, canonicalAssistantOutputMessages, type CanonicalChatNavigationResponse, type CanonicalChatNavigationPageQuery, type CanonicalChatNavigationPageResponse, type CanonicalSideChatSnapshot, type CanonicalSideChatTurnRequest } from "@matrix-os/contracts";
 import { CanonicalUpdateChatReadStateRequestSchema, type CanonicalUpdateChatReadStateRequest } from "@matrix-os/contracts";
 import { createChatAgentClient, filePreviewContentUrl, type ChatAgentClient } from "@matrix-os/ui";
-import { botRoutineOriginReadAccept, chatEventVersionUrl, chatFundingVersionUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
+import { botRoutineOriginReadAccept, chatFollowUpSuggestionsUrl, chatEventVersionUrl, chatFundingVersionUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
 import {
   CanonicalChatQueueAdmissionResponseSchema, CanonicalChatQueueCancellationResponseSchema,
   CanonicalQueueChatTurnRequestSchema, CanonicalCancelQueuedChatTurnRequestSchema, CanonicalChatQueuedTurnIdSchema,
@@ -213,6 +213,7 @@ export function createCanonicalShellChatClient(options: {
   gatewayUrl: string;
   fetchFn?: typeof fetch;
   createId?: () => string;
+  followUpSuggestions?: boolean;
 }): CanonicalShellChatClient {
   const fetchFn = options.fetchFn ?? fetch;
   const request = (path: string, init: RequestInit = {}, requestOptions?: { timeoutMs?: number; signal?: AbortSignal }) => {
@@ -237,7 +238,8 @@ export function createCanonicalShellChatClient(options: {
       }, requestOptions);
     }),
     async openEventStream({ cursor, signal }) {
-      const response = await fetchFn(chatImportSourceVersionUrl(chatFundingVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatMessageVersionUrl(`${options.gatewayUrl}/api/chats/events`, true))))), {
+      const path = chatFollowUpSuggestionsUrl(`${options.gatewayUrl}/api/chats/events`, options.followUpSuggestions === true);
+      const response = await fetchFn(chatImportSourceVersionUrl(chatFundingVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatMessageVersionUrl(path, true))))), {
         method: "GET",
         headers: {
           Accept: "text/event-stream",
@@ -292,7 +294,8 @@ export function createCanonicalShellChatClient(options: {
       const id = CanonicalChatIdSchema.parse(chatId);
       const query = new URLSearchParams({ limit: "200" });
       if (cursor !== undefined) query.set("cursor", CanonicalChatApiCursorSchema.parse(cursor));
-      return CanonicalChatDetailResponseSchema.parse(await request(chatMessageVersionUrl(`/api/chats/${encodeURIComponent(id)}?${query}`, true)));
+      const path = chatFollowUpSuggestionsUrl(`/api/chats/${encodeURIComponent(id)}?${query}`, options.followUpSuggestions === true);
+      return CanonicalChatDetailResponseSchema.parse(await request(chatMessageVersionUrl(path, true)));
     },
     async updateReadState(chatId, input) {
       const id = CanonicalChatIdSchema.parse(chatId);
@@ -377,8 +380,9 @@ export function createCanonicalShellChatClient(options: {
     async admitTurn(chatId, input) {
       const id = CanonicalChatIdSchema.parse(chatId);
       const body = CanonicalCreateChatTurnRequestSchema.parse(input);
+      const path = chatFollowUpSuggestionsUrl(`/api/chats/${encodeURIComponent(id)}/turns`, options.followUpSuggestions === true);
       try {
-        return CanonicalChatTurnAdmissionResponseSchema.parse(await request(chatMessageVersionUrl(`/api/chats/${encodeURIComponent(id)}/turns`, true), {
+        return CanonicalChatTurnAdmissionResponseSchema.parse(await request(chatMessageVersionUrl(path, true), {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
         }));
       } catch (error: unknown) {

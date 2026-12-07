@@ -2,11 +2,12 @@ import {CompanyDriveContextControl} from "./CompanyDriveContextControl";
 import { chatResourceKey, canAddChatMention, isChatMention, orderChatResources, chatSlashStatusMessage, filterCanonicalSlashEntries, matchChatSlashToken, ProjectSkillDraftChips, useProjectChatSlashSkills, useProjectSkillDraft, type ProjectChatSlashScope } from "@matrix-os/ui";
 import type {
   CanonicalChatResourceReference,
+  ChatFollowUpDraft,
   CanonicalProviderCatalog,
   CanonicalProviderInstanceDescriptor,
   CanonicalProviderSetupAction,
 } from "@matrix-os/contracts";
-import { ChatComposerAttachButton, ChatComposerOptionControls, ChatSpeechInputButton, ChatSpeechQuotaStatus, chatPermissionModeLabel, platformSpeechControlState, type ChatComposerOptionControl } from "@matrix-os/ui";
+import { ChatFollowUpEditor, useChatFollowUpDraft, ChatComposerAttachButton, ChatComposerOptionControls, ChatSpeechInputButton, ChatSpeechQuotaStatus, chatPermissionModeLabel, platformSpeechControlState, type ChatComposerOptionControl } from "@matrix-os/ui";
 import * as Popover from "@radix-ui/react-popover";
 import { Box, SquareTerminal } from "@renderer/lib/hugeicons";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -101,6 +102,7 @@ export function SharedChatComposer({
   value,
   onChange,
   draftScopeKey,
+  followUp,
   projectSlashScope,
   projectSkillSubmitEnabled = true,
   setupAnswer = false,
@@ -146,6 +148,7 @@ export function SharedChatComposer({
   value: string;
   onChange: (value: string) => void;
   draftScopeKey?: string;
+  followUp?: ChatFollowUpDraft;
   projectSlashScope?: ProjectChatSlashScope;
   projectSkillSubmitEnabled?: boolean;
   setupAnswer?: boolean;
@@ -214,6 +217,11 @@ export function SharedChatComposer({
   const resourceQuery = resourceMatch?.[1]?.toLocaleLowerCase() ?? null;
   const skillBinding = JSON.stringify([draftScopeKey, projectSlashScope?.scope, projectSlashScope?.projectId, Boolean(projectSlashScope?.read), instance?.id]);
   const projectSkillDraft = useProjectSkillDraft(skillBinding);
+  const suggestion = useChatFollowUpDraft(followUp, draftScopeKey ?? "",
+    !disabled && !busy && !setupAnswer && !waitingForProvider && !speechActive
+      && !value && !referenceTokens.length && !projectSkillDraft.paths.length
+      && (maxLength === undefined || (followUp?.text.length ?? 0) <= maxLength),
+    text => editorRef.current?.insertTextIfEmpty(text) ?? false);
   const suggestionKey = slashQuery !== null
     ? `slash:${skillBinding}:${slashMatch?.start ?? 0}:${slashMatch?.token ?? ""}`
     : resourceQuery !== null
@@ -518,24 +526,26 @@ export function SharedChatComposer({
         placeholder={placeholder}
         ariaLabel={ariaLabel}
         editor={(
-          <ComposerPromptEditor
-            ref={editorRef}
-            value={value}
-            tokens={referenceTokens}
-            onChange={(nextValue, nextTokens, nextCursor) => {
-              lastEditorValueRef.current = nextValue;
-              setCursor(nextCursor);
-              onChange(nextValue);
-              onReferenceTokensChange?.(nextTokens);
-            }}
-            onKeyDown={onSuggestionKeyDown}
-            placeholder={placeholder}
-            ariaLabel={ariaLabel}
-            disabled={disabled}
-            maxLength={maxLength}
-            autoFocus={autoFocus}
-            focusRequestId={focusRequestId}
-          />
+          <ChatFollowUpEditor suggestion={suggestion}>
+            <ComposerPromptEditor
+              ref={editorRef}
+              value={value}
+              tokens={referenceTokens}
+              onChange={(nextValue, nextTokens, nextCursor) => {
+                lastEditorValueRef.current = nextValue;
+                setCursor(nextCursor);
+                onChange(nextValue);
+                onReferenceTokensChange?.(nextTokens);
+              }}
+              onKeyDown={onSuggestionKeyDown}
+              placeholder={suggestion ? "" : placeholder}
+              ariaLabel={ariaLabel}
+              disabled={disabled}
+              maxLength={maxLength}
+              autoFocus={autoFocus}
+              focusRequestId={focusRequestId}
+            />
+          </ChatFollowUpEditor>
         )}
         attachments={attachments || projectSkillDraft.paths.length ? (
           <>
