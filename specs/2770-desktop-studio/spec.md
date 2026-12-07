@@ -142,6 +142,13 @@ Designs: Figma "Desktop app" file, page "🧪 Studio · Orca core". The style ru
 - **Team** has its own rail item: people and AI employees, with tickets from Linear, GitHub, GitLab and Jira.
 - **Master chats** (global, per computer, per project) are pinned at the top of the sidebar.
 - **Warm/cold tab state** is internal and not shown to users.
+- **One Browser app, routed per computer (Hamed, 2026-12-07).**
+  - Each tab picks the computer it browses from. The page renders locally as real HTML, and its network traffic goes through that computer, so the site sees that computer's IP. The tab can reach the computer's localhost and private network, and a file view opens the computer's files.
+  - Each computer has its own browser profile.
+  - Agents open and drive tabs as their computer, and the user can watch live.
+  - A streamed (VNC/WebRTC) browser running on the computer is the fallback when the browser must keep running there.
+  - Precedent: t3code's loopback tunnel through `/api/preview/tunnel`.
+  - Security: the tunnel is owner-only, authenticated by a short-lived ticket, never offered to collaborators, and never falls back silently to the local network when a route fails.
 
 ## Phase 2 (separate spec, ENG-733)
 
