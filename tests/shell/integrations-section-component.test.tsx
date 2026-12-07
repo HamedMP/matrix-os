@@ -197,6 +197,33 @@ describe("Connect Apps consent window", () => {
     await waitFor(() => expect(popup.location.href).toBe("https://pipedream.com/connect/test"));
     expect(popup.opener).toBeNull();
   });
+  it("completes Matrix Calendar consent by polling the owner inventory instead of legacy sync", async () => {
+    buildAuthenticatedWebSocketUrl.mockReturnValue(new Promise(() => {}));
+    const url = `https://app.matrix-os.com/api/integrations/google-workspace/oauth/authorize?state=${"a".repeat(43)}`;
+    const prior = { id: "old-gmail", service: "gmail", account_label: "Inbox", account_email: "owner@example.test", status: "active" };
+    const current = [{ id: "new-calendar", service: "google_calendar", account_label: "Calendar", account_email: "calendar@example.test", status: "active" }];
+    let authorized = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const path = String(input);
+      if (path.endsWith("/api/integrations/connect")) return Response.json({ url, service: "google_calendar" });
+      if (path.endsWith("/api/integrations/available")) {
+        return Response.json([{ id: "google_calendar", name: "Google Calendar", category: "google", authType: "oauth" }]);
+      }
+      if (path.endsWith("/api/integrations")) return Response.json({ connections: authorized ? [prior, ...current] : [prior] });
+      if (path.endsWith("/api/integrations/sync")) return new Response(null, { status: 503 });
+      return Response.json([]);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const popup = { location: { href: "about:blank" }, opener: {}, close: vi.fn() };
+    vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+    render(<IntegrationsSection />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Google Calendar" }));
+    await waitFor(() => expect(popup.location.href).toBe(url));
+    authorized = true;
+    expect(await screen.findByText("calendar@example.test", {}, { timeout: 3500 })).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([target]) => String(target).endsWith("/api/integrations/sync"))).toBe(false);
+  });
   it("reports a blocked popup and allows retry without issuing a connect token", async () => {
     const { fetchMock } = prepare();
     vi.spyOn(window, "open").mockReturnValue(null);

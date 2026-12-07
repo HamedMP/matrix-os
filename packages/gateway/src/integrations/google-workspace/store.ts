@@ -1,0 +1,147 @@
+import { randomUUID } from "node:crypto";
+import { sql, type Kysely, type Transaction } from "kysely";
+import type { ConnectedServicesTable, PlatformDatabase } from "../../platform-db.js";
+import { googleWorkspaceAccountId, type GoogleWorkspaceService } from "./types.js";
+
+interface PendingConsent { owner: string; encrypted: string }
+interface WorkspaceGrant {
+  subject: string; encrypted: string; revision: string;
+  status: ConnectedServicesTable["status"]; revoking: boolean;
+}
+interface ConsentInput {
+  owner: string; service: GoogleWorkspaceService; subject: string; email: string; label?: string;
+  scopes: readonly string[]; encrypt(connectionId: string): string;
+}
+
+async function lockOwner(tx: Transaction<PlatformDatabase>, owner: string) {
+  const row = await tx.selectFrom("users").select("id").where("id", "=", owner).where("status", "=", "active")
+    .forUpdate().executeTakeFirst();
+  if (!row) throw new Error("Integration owner unavailable");
+}
+
+export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
+  return {
+    async migrate() {
+      await db.transaction().execute(async tx => {
+        await sql`SELECT pg_advisory_xact_lock(731111105)`.execute(tx);
+        await sql`CREATE TABLE IF NOT EXISTS matrix_google_workspace_consent (
+          state_hash TEXT PRIMARY KEY, user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          encrypted TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL, expires_at TIMESTAMPTZ NOT NULL
+        )`.execute(tx);
+        await sql`CREATE INDEX IF NOT EXISTS matrix_google_workspace_owner_consent
+          ON matrix_google_workspace_consent(user_id, created_at DESC)`.execute(tx);
+        await sql`CREATE INDEX IF NOT EXISTS matrix_google_workspace_consent_expiry
+          ON matrix_google_workspace_consent(expires_at)`.execute(tx);
+        await sql`CREATE TABLE IF NOT EXISTS matrix_google_workspace_credentials (
+          connection_id UUID PRIMARY KEY REFERENCES connected_services(id) ON DELETE CASCADE,
+          user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          service TEXT NOT NULL CHECK (service IN ('google_drive', 'google_calendar')),
+          subject TEXT NOT NULL, encrypted TEXT NOT NULL, revision UUID NOT NULL,
+          revoking BOOLEAN NOT NULL DEFAULT FALSE,
+          UNIQUE(user_id, service, subject)
+        )`.execute(tx);
+        await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS revoke_lease_until TIMESTAMPTZ`.execute(tx);
+        // Google revokes a subject's entire project grant. Different owners must never share it.
+        await sql`CREATE UNIQUE INDEX IF NOT EXISTS matrix_google_workspace_subject_grant
+          ON matrix_google_workspace_credentials(service, subject)`.execute(tx);
+      });
+    },
+    async saveConsent(input: PendingConsent & { hash: string; now: Date; expiresAt: Date }) {
+      await db.transaction().execute(async tx => {
+        await lockOwner(tx, input.owner);
+        await sql`DELETE FROM matrix_google_workspace_consent WHERE user_id = ${input.owner} AND (
+          expires_at <= ${input.now} OR state_hash IN (
+            SELECT state_hash FROM matrix_google_workspace_consent WHERE user_id = ${input.owner}
+            ORDER BY created_at DESC, state_hash DESC OFFSET 7
+          )
+        )`.execute(tx);
+        await sql`INSERT INTO matrix_google_workspace_consent (state_hash,user_id,encrypted,created_at,expires_at)
+          VALUES (${input.hash},${input.owner},${input.encrypted},${input.now},${input.expiresAt})`.execute(tx);
+      });
+    },
+    async inspectConsent(hash: string, owner: string, now: Date) {
+      const rows = await sql<PendingConsent>`SELECT user_id AS owner, encrypted FROM matrix_google_workspace_consent
+        WHERE state_hash=${hash} AND user_id=${owner} AND expires_at>${now}`.execute(db);
+      return rows.rows[0] ?? null;
+    },
+    async consumeConsent(hash: string, now: Date) {
+      const rows = await sql<PendingConsent>`DELETE FROM matrix_google_workspace_consent
+        WHERE state_hash=${hash} AND expires_at>${now} RETURNING user_id AS owner, encrypted`.execute(db);
+      return rows.rows[0] ?? null;
+    },
+    async sweepConsent(now: Date) {
+      await sql`DELETE FROM matrix_google_workspace_consent WHERE state_hash IN (
+        SELECT state_hash FROM matrix_google_workspace_consent WHERE expires_at <= ${now} ORDER BY expires_at LIMIT 500
+      )`.execute(db);
+    },
+    async connect(input: ConsentInput): Promise<ConnectedServicesTable> {
+      return db.transaction().execute(async tx => {
+        await lockOwner(tx, input.owner);
+        const current = await sql<{ id: string; revoking: boolean }>`SELECT connection_id AS id, revoking
+          FROM matrix_google_workspace_credentials WHERE user_id = ${input.owner} AND service = ${input.service}
+            AND subject = ${input.subject} FOR UPDATE`.execute(tx);
+        const prior = current.rows[0];
+        if (prior?.revoking) throw new Error("Integration disconnect pending");
+        const id = prior?.id ?? randomUUID();
+        const changes = {
+          account_email: input.email, scopes: [...input.scopes], status: "active" as const, connected_at: sql<Date>`now()`,
+          ...(input.label !== undefined ? { account_label: input.label } : {}),
+        };
+        const row = prior
+          ? await tx.updateTable("connected_services").set(changes).where("id", "=", id).where("user_id", "=", input.owner)
+            .where("pipedream_account_id", "=", googleWorkspaceAccountId(id)).where("service", "=", input.service).returningAll().executeTakeFirstOrThrow()
+          : await tx.insertInto("connected_services").values({ ...changes, account_label: input.label ?? input.email,
+            id, user_id: input.owner, service: input.service, pipedream_account_id: googleWorkspaceAccountId(id), last_used_at: null,
+          }).returningAll().executeTakeFirstOrThrow();
+        await sql`INSERT INTO matrix_google_workspace_credentials (connection_id,user_id,service,subject,encrypted,revision)
+          VALUES (${id},${input.owner},${input.service},${input.subject},${input.encrypt(id)},${randomUUID()})
+          ON CONFLICT (connection_id) DO UPDATE SET encrypted=EXCLUDED.encrypted, revision=EXCLUDED.revision`.execute(tx);
+        return row;
+      });
+    },
+    async getGrant(owner: string, service: GoogleWorkspaceService, id: string) {
+      const result = await sql<WorkspaceGrant>`SELECT w.subject, w.encrypted, w.revision, w.revoking, c.status
+        FROM matrix_google_workspace_credentials w JOIN connected_services c ON c.id=w.connection_id
+          AND c.service=w.service AND c.user_id=w.user_id
+        WHERE w.user_id=${owner} AND w.service=${service} AND c.id=${id}
+          AND c.pipedream_account_id=${googleWorkspaceAccountId(id)}`.execute(db);
+      return result.rows[0] ?? null;
+    },
+    async refresh(owner: string, id: string, revision: string, encrypted: string) {
+      const result = await sql`UPDATE matrix_google_workspace_credentials
+        SET encrypted=${encrypted}, revision=${randomUUID()} WHERE connection_id=${id} AND user_id=${owner}
+          AND revision=${revision} AND NOT revoking RETURNING connection_id`.execute(db);
+      return result.rows.length === 1;
+    },
+    async markExpired(owner: string, id: string, revision: string) {
+      await db.transaction().execute(async tx => {
+        const result = await sql`SELECT connection_id FROM matrix_google_workspace_credentials
+          WHERE connection_id=${id} AND user_id=${owner} AND revision=${revision} AND NOT revoking FOR UPDATE`.execute(tx);
+        if (!result.rows.length) return;
+        await tx.updateTable("connected_services").set({ status: "expired" }).where("id", "=", id).where("user_id", "=", owner)
+          .where("pipedream_account_id", "=", googleWorkspaceAccountId(id)).where("status", "=", "active").execute();
+      });
+    },
+    async beginRevoke(owner: string, id: string, revision: string) {
+      const claimRevision = randomUUID();
+      const result = await sql`UPDATE matrix_google_workspace_credentials
+        SET revoking=TRUE, revision=${claimRevision}, revoke_lease_until=clock_timestamp() + interval '30 seconds'
+        WHERE connection_id=${id} AND user_id=${owner} AND revision=${revision}
+          AND (revoke_lease_until IS NULL OR revoke_lease_until <= clock_timestamp()) RETURNING connection_id`.execute(db);
+      return result.rows.length === 1 ? claimRevision : null;
+    },
+    async remove(owner: string, id: string, revision: string) {
+      return db.transaction().execute(async tx => {
+        const result = await sql`DELETE FROM matrix_google_workspace_credentials WHERE connection_id=${id}
+          AND user_id=${owner} AND revision=${revision} AND revoking RETURNING connection_id`.execute(tx);
+        if (!result.rows.length) return false;
+        const row = await tx.deleteFrom("connected_services").where("id", "=", id).where("user_id", "=", owner)
+          .where("pipedream_account_id", "=", googleWorkspaceAccountId(id)).returning("id").executeTakeFirst();
+        if (!row) throw new Error("Integration cleanup unavailable");
+        return true;
+      });
+    },
+  };
+}
+
+export type GoogleWorkspaceStore = ReturnType<typeof createGoogleWorkspaceStore>;

@@ -9,6 +9,9 @@ import { resolveIntegrationConnection } from "./connection-selection.js";
 import { validateActionParams } from "./parameter-validation.js";
 import { selectIntegrationActionTransport, type IntegrationActionTransports } from "./action-transport.js";
 import { isLegacyGmailConnection, isNativeGmailConnection, LEGACY_GMAIL_RECONNECT, type LegacyGmailRetirement } from "./legacy-gmail-retirement.js";
+import type { GoogleWorkspaceRuntime } from "./google-workspace/runtime.js";
+import { filterRetiredWorkspaceConnections, WORKSPACE_RECONNECT } from "./google-workspace/legacy.js";
+import { isWorkspaceAccountId } from "./google-workspace/types.js";
 import { getAction, getService } from "./registry.js";
 import { executeJevBoundRead, validateJevBoundRead, JevBoundReadError, JevReadBindingSchema } from "./jev-bound-read.js";
 import type { ServiceDefinition } from "./types.js";
@@ -35,6 +38,7 @@ const ReadCallBodySchema = z.strictObject({
 
 /** The dedicated scoped route never syncs, chooses an account, or calls a preset without exact selection. */
 export function createIntegrationReadCallRoutes(options: {
+  googleWorkspace?: GoogleWorkspaceRuntime;
   db: PlatformDb;
   googleCollection?: GoogleCollectionAdmission;
   resolveUserId: (c: Context) => Promise<string | null>;
@@ -91,7 +95,10 @@ export function createIntegrationReadCallRoutes(options: {
       } catch (err: unknown) { return integrationActionFailure(c, err, service, action); }
     }
 
-    const selected = resolveIntegrationConnection(await options.db.listConnectedServices(uid), service, label);
+    const workspace = await filterRetiredWorkspaceConnections(options.googleWorkspace, uid, service,
+      await options.db.listConnectedServices(uid), label, connectionId ?? accountBinding?.connectionId);
+    if (workspace.reconnect) return c.json(WORKSPACE_RECONNECT, 409);
+    const selected = resolveIntegrationConnection(workspace.rows, service, label);
     if (selected.kind === "ambiguous") return c.json({ error: "Integration account label is ambiguous" }, 409);
     if (selected.kind === "missing") return c.json({ error: "Integration account unavailable" }, 400);
     if (accountBinding && (
@@ -101,6 +108,13 @@ export function createIntegrationReadCallRoutes(options: {
     )) return c.json({ error: "Integration account changed. Select the account again." }, 403);
     if (connectionId && selected.connection.id !== connectionId) return c.json({ error: "Action not permitted" }, 403);
     if (isLegacyGmailConnection(selected.connection) && await options.isLegacyGmailRetired?.(uid)) return c.json(LEGACY_GMAIL_RECONNECT, 409);
+    if (isWorkspaceAccountId(selected.connection.pipedream_account_id)) {
+      if (!options.googleWorkspace) return c.json({ error: "Integration unavailable" }, 503);
+      try {
+        const { data, summary } = await options.googleWorkspace.execute(uid, selected.connection, { actionId: action, params, signal: c.req.raw.signal });
+        return await integrationActionSuccess(c, { db: options.db, connectionId: selected.connection.id, service, action, data, summary, risk: actionDef.risk });
+      } catch (error: unknown) { return integrationActionFailure(c, error, service, action); }
+    }
     const transport = selectIntegrationActionTransport(options, selected.connection);
     if (!transport) return c.json({ error: "Integration unavailable" }, 503);
     const user = await options.db.getUserById(uid);

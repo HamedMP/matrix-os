@@ -1,7 +1,7 @@
-import { randomBytes } from "node:crypto";
 import { z } from "zod/v4";
 import { DRIVE_UPLOAD_ACTION, JIRA_ACTIONS, POSTHOG_ACTIONS } from "./missing-managed-actions.js";
 import type { ServiceAction } from "./types.js";
+import { buildDriveMultipart } from "./drive-upload.js";
 
 import { createBoundedIntegrationProxy, BoundedIntegrationProxyError as BoundedManagedActionError } from "./bounded-proxy-transport.js";
 export { BoundedIntegrationProxyError as BoundedManagedActionError } from "./bounded-proxy-transport.js";
@@ -48,12 +48,8 @@ export function createBoundedManagedAction(options: {
       const query = api.mapParams?.(params);
       if (query) target += `${target.includes("?") ? "&" : "?"}${new URLSearchParams(query)}`;
       if (input.serviceId === "google_drive") {
-        const boundary = `matrix_${randomBytes(24).toString("hex")}`;
-        const metadata = JSON.stringify({ name: params.name, ...(params.folderId ? { parents: [params.folderId] } : {}) });
-        // Regenerate a boundary would also work, but a collision fails closed.
-        if (String(params.content).includes(boundary) || metadata.includes(boundary)) throw new BoundedManagedActionError();
-        const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n--${boundary}\r\nContent-Type: ${params.mimeType ?? "text/plain"}\r\n\r\n${params.content}\r\n--${boundary}--\r\n`;
-        return await request(target, "POST", body, `multipart/related; boundary=${boundary}`);
+        const upload = buildDriveMultipart(params);
+        return await request(target, "POST", upload.body, upload.contentType);
       }
       const body = api.mapBody ? JSON.stringify(api.mapBody(params)) : undefined;
       return await request(target, api.method, body);

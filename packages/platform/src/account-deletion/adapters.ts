@@ -1,3 +1,4 @@
+import { isWorkspaceProviderAccount, type PlatformGoogleWorkspace } from '../google-workspace-startup.js';
 import { z } from 'zod/v4';
 import { eraseOwnerSites } from '../sites/account-lifecycle.js';
 import { sql, type Transaction } from 'kysely';
@@ -29,6 +30,7 @@ export interface AccountDeletionAdapterOptions {
   matrixHomeserverUrl?: string;
   apple?: AppleDeletionConfig;
   nativeGmail?: { revoke(input: { userId: string; connectionId: string }): Promise<boolean> };
+  googleWorkspace?: Pick<PlatformGoogleWorkspace, 'revoke'>;
   pipedream?: { listAccounts(externalUserId: string): Promise<Array<{ id: string }>>; revokeAccount(id: string): Promise<void> };
   customMcp?: { remove(userId: string, serverId: string): Promise<void> };
   twilio?: { accountSid: string; authToken: string; publicBaseUrl: string };
@@ -251,7 +253,7 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
       if(!servicesPresent && users.some((user)=>user.pipedream_external_id)) throw new Error('Integration inventory unavailable');
       if (servicesPresent) {
         for (const user of users) {
-          const services = await sql<{ id: string; pipedream_account_id: string }>`SELECT id, pipedream_account_id FROM connected_services
+          const services = await sql<{ id: string; service: string; pipedream_account_id: string }>`SELECT id, service, pipedream_account_id FROM connected_services
             WHERE user_id = ${user.id} AND (status <> 'revoked' OR left(pipedream_account_id,6) = 'gmail_') LIMIT 1001`.execute(db.executor);
           if (services.rows.length > 1000) throw new Error('Integration cleanup capacity exceeded');
           const native = services.rows.filter(row => row.pipedream_account_id.startsWith('gmail_'));
@@ -259,7 +261,14 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
           for (const row of native) {
             if (!await options.nativeGmail!.revoke({ userId: user.id, connectionId: row.id })) throw new Error('Gmail cleanup unavailable');
           }
-          if ((services.rows.length !== native.length || user.pipedream_external_id) && !options.pipedream) throw new Error('Integration cleanup configuration unavailable');
+          const workspace = services.rows.filter(row => isWorkspaceProviderAccount(row.pipedream_account_id));
+          for (const row of workspace) {
+            if (!options.googleWorkspace || (row.service !== 'google_drive' && row.service !== 'google_calendar')
+              || !await options.googleWorkspace.revoke(user.id, row.service, row.id)) throw new Error('Workspace cleanup unavailable');
+          }
+          if ((services.rows.length !== native.length + workspace.length || user.pipedream_external_id) && !options.pipedream) {
+            throw new Error('Integration cleanup configuration unavailable');
+          }
           if (options.pipedream) {
             const accounts = await options.pipedream.listAccounts(user.pipedream_external_id ?? user.id);
             if (accounts.length > 1000) throw new Error('Integration cleanup capacity exceeded');

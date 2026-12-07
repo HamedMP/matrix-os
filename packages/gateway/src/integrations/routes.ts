@@ -3,6 +3,11 @@ import type { GoogleManagedRouteResolver } from '../google-data/runtime/profile-
 import { createPipedreamGmailAttemptRoutes, type PipedreamGmailAttemptConfig } from "./pipedream-attempts/routes.js";
 import { registerGoogleDataOwnerRoutes } from "../google-data/register-owner-routes.js";
 import { isNativeGmailAccount } from "./native-gmail/request.js";
+import { createGoogleWorkspaceOAuthRoutes } from "./google-workspace/routes.js";
+import { GoogleWorkspaceOAuthError } from "./google-workspace/oauth.js";
+import type { GoogleWorkspaceRuntime } from "./google-workspace/runtime.js";
+import { retiredWorkspaceServices, WORKSPACE_RECONNECT } from "./google-workspace/legacy.js";
+import { isGoogleWorkspaceService, isWorkspaceAccountId } from "./google-workspace/types.js";
 import { createNativeGmailConnectionRoutes } from "./native-gmail/connection-routes.js";
 import { createNativeGmailDisconnectRoutes } from "./native-gmail/disconnect-routes.js";
 import { createNativeGmailRoutes, type NativeGmailLifecycle } from "./native-gmail/routes.js";
@@ -133,6 +138,7 @@ export interface IntegrationBroadcast {
 }
 
 export interface IntegrationRoutesOpts extends IntegrationActionTransports, LegacyGmailRetirement {
+  googleWorkspace?: GoogleWorkspaceRuntime;
   nativeMobileTarget?: NativeMobileTarget;
   resolveManagedRoute?: GoogleManagedRouteResolver;
   googleCollection?: GoogleCollectionAdmission;
@@ -250,7 +256,7 @@ function createPendingLabelQueue() {
 
 export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   const ConnectBodySchema = connectBodySchema(opts.nativeMobileTarget);
-  const { db, pipedream, nativeGmailTransport, webhookSecret, resolveUserId, broadcast, mcpPresetBroker, isLegacyGmailRetired } = opts;
+  const { db, pipedream, nativeGmailTransport, googleWorkspace, webhookSecret, resolveUserId, broadcast, mcpPresetBroker, isLegacyGmailRetired } = opts;
   const legacyAvailable = async (userId: string) => Boolean(pipedream) && !await isLegacyGmailRetired?.(userId);
   const emit = broadcast ?? (() => {});
   const app = new Hono();
@@ -263,7 +269,8 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   if (pipedream && opts.pipedreamGmailAttempts) app.route("/", createPipedreamGmailAttemptRoutes({ db, pipedream,
     isEligible: opts.nativeGmailEligible ?? (async () => false),
     config: opts.pipedreamGmailAttempts, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, admit: opts.verifiedConnectedWebhook, emit, isLegacyGmailRetired }));
-  app.route("/", createIntegrationReadCallRoutes({ db, pipedream, nativeGmailTransport, resolveUserId, isLegacyGmailRetired, presetBroker: mcpPresetBroker, googleCollection: opts.googleCollection }));
+  if (googleWorkspace) app.route("/", createGoogleWorkspaceOAuthRoutes({ runtime: googleWorkspace, resolveUserId, broadcast }));
+  app.route("/", createIntegrationReadCallRoutes({ db, pipedream, nativeGmailTransport, googleWorkspace, resolveUserId, isLegacyGmailRetired, presetBroker: mcpPresetBroker, googleCollection: opts.googleCollection }));
   app.route("/", createJevLabelCallRoutes({ db, pipedream, nativeGmailTransport, resolveUserId, isLegacyGmailRetired, authorizeInternal: opts.authorizeJevLabelCall }));
 
   const { enqueuePendingLabel, consumePendingLabel } = createPendingLabelQueue();
@@ -331,6 +338,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
         services.filter(
           (service) => service.connectorKind === "pipedream"
             && service.pipedreamApp
+            && !googleWorkspace?.supports(service.id)
             && service.logoUrl.startsWith("https://pipedream.com/"),
         ).map(async (s) => {
           const info = await pipedream.getAppInfo(s.pipedreamApp!);
@@ -374,14 +382,18 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   ) {
     const showNativeGmail = !pipedream && Boolean(opts.nativeGmail && nativeGmailTransport)
       && (!authoritative || Boolean(uid && await opts.nativeGmailEligible?.(uid)));
+    const candidates = listServices();
+    const visible = await Promise.all(candidates.map(async service => Boolean(pipedream || service.connectorKind !== "pipedream"
+      || (service.id === "gmail" && showNativeGmail)
+      || (googleWorkspace?.supports(service.id) && (!authoritative || (uid && await googleWorkspace.eligible(uid, service.id)))))));
     const services = await projectIntegrationCatalog({
-      services: listServices().filter(service => pipedream || service.connectorKind !== "pipedream" || (service.id === "gmail" && showNativeGmail)),
+      services: candidates.filter((_service, index) => visible[index]),
       uid,
       capabilityIdentityFailed,
       authoritative,
       readOnly,
       presetBroker: mcpPresetBroker,
-      logoUrl: (service) => logoCache.get(service.id) || service.logoUrl,
+      logoUrl: (service) => googleWorkspace?.supports(service.id) ? "" : logoCache.get(service.id) || service.logoUrl,
     });
     return c.json(services);
   }
@@ -422,9 +434,14 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   // -----------------------------------------------------------------------
 
   async function savedAccounts(userId: string) {
-    const saved = await db.listConnectedServices(userId);
-    const retired = saved.some(isLegacyGmailConnection) && !await legacyAvailable(userId);
-    return retired ? saved.map(account => ({ ...account, status: integrationStatusAfterGmailRetirement(account, true) })) : saved;
+    const [saved, retiredWorkspace] = await Promise.all([
+      db.listConnectedServices(userId), retiredWorkspaceServices(googleWorkspace, userId),
+    ]);
+    const retiredGmail = saved.some(isLegacyGmailConnection) && !await legacyAvailable(userId);
+    return saved.map(account => ({ ...account,
+      status: account.status !== "revoked" && retiredWorkspace.includes(account.service) && !isWorkspaceAccountId(account.pipedream_account_id)
+        ? INTEGRATION_RECONNECT_REQUIRED : integrationStatusAfterGmailRetirement(account, retiredGmail),
+    }));
   }
 
   async function connectedAccounts(userId: string) {
@@ -460,9 +477,11 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       const existing = await db.listConnectedServices(uid);
       const existingPdIds = new Set(existing.map((s) => s.pipedream_account_id));
 
+      const retired = await retiredWorkspaceServices(googleWorkspace, uid);
       const newAccounts = pdAccounts.flatMap(acc => {
         const service = getServiceByPipedreamApp(acc.app);
         return !existingPdIds.has(acc.id) && service && !(skipLegacyGmail && service.id === "gmail")
+          && !retired.includes(service.id)
           ? [{ ...acc, serviceId: service.id }] : [];
       });
 
@@ -508,7 +527,8 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
 
       // Consent polling must stay credit-free for existing accounts. Backfill
       // only actual emails from the management inventory, never paid profiles.
-      const missingEmail = existing.filter((s) => !s.account_email && !(skipLegacyGmail && isLegacyGmailConnection(s)));
+      const missingEmail = existing.filter((s) => !s.account_email && !(skipLegacyGmail && isLegacyGmailConnection(s))
+        && !retired.includes(s.service) && !isWorkspaceAccountId(s.pipedream_account_id));
       await Promise.all(
         missingEmail.map(async (s) => {
           const conn = pdAccounts.find((a) => a.id === s.pipedream_account_id);
@@ -553,6 +573,15 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       return c.json({ error: `Unknown service: ${service}` }, 400);
     }
 
+    if (googleWorkspace && isGoogleWorkspaceService(service) && await googleWorkspace.eligible(uid, service)) {
+      try {
+        return c.json({ url: await googleWorkspace.start(uid, service, label, redirectUri), service });
+      } catch (error: unknown) {
+        console.warn("[integrations] Workspace connect failed", error instanceof Error ? error.name : "UnknownError");
+        return c.json({ error: "Connection unavailable" }, 503);
+      }
+    }
+
     if (def.connectorKind === "mcp_preset" || def.connectorKind === "managed_oauth") {
       if (!mcpPresetBroker) return c.json({ error: "Service connection unavailable" }, 503);
       try {
@@ -594,6 +623,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
 
   if (pipedream) registerConnectedIntegrationWebhook(app, { db, pipedream, webhookSecret, emit,
     verifiedConnectedWebhook: opts.verifiedConnectedWebhook, consumePendingLabel, applyExplicitReconnectLabel, isLegacyGmailRetired,
+    isLegacyWorkspaceRetired: googleWorkspace?.legacyRetired,
     resolveAccountEmail: (externalUserId,accountId,service) => resolveAccountEmail(pipedream,externalUserId,accountId,service),
   });
 
@@ -602,7 +632,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   // -----------------------------------------------------------------------
 
   app.post("/call", bodyLimit({ maxSize: 65536 }), createIntegrationCallHandler({
-    db, pipedream, nativeGmailTransport, requireUser, mcpPresetBroker, getOrCreateExternalId, consumePendingLabel,
+    db, pipedream, nativeGmailTransport, googleWorkspace, requireUser, mcpPresetBroker, getOrCreateExternalId, consumePendingLabel,
     applyExplicitReconnectLabel, resolveAccountEmail, emit, isLegacyGmailRetired, googleCollection: opts.googleCollection,
   }));
 
@@ -621,11 +651,13 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     if (result === "forbidden") return c.json({ error: "Forbidden" }, 403);
 
     const connectionMethod = connectedAccountMethod(result);
-    const retired = isLegacyGmailConnection(result) && !await legacyAvailable(uid);
+    const retiredGmail = isLegacyGmailConnection(result) && !await legacyAvailable(uid);
+    const retiredWorkspace = result.status !== "revoked" && !isWorkspaceAccountId(result.pipedream_account_id)
+      && await googleWorkspace?.legacyRetired(uid, result.service);
     return c.json({
       id: result.id,
       service: result.service,
-      status: integrationStatusAfterGmailRetirement(result, retired),
+      status: retiredWorkspace ? INTEGRATION_RECONNECT_REQUIRED : integrationStatusAfterGmailRetirement(result, retiredGmail),
       account_label: result.account_label,
       connected_at: result.connected_at,
       last_used_at: result.last_used_at,
@@ -661,6 +693,18 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       return c.json({ error: "Not found" }, 404);
     }
 
+    if (isWorkspaceAccountId(result.pipedream_account_id)) {
+      try {
+        if (!googleWorkspace || !isGoogleWorkspaceService(result.service) || !await googleWorkspace.revoke(uid, result.service, id)) {
+          return c.json({ error: "Integration unavailable" }, 503);
+        }
+        emit({ type: "integration:disconnected", service: result.service, id });
+        return c.json({ ok: true });
+      } catch (error: unknown) {
+        console.warn("[integrations] Workspace disconnect failed", error instanceof Error ? error.name : "UnknownError");
+        return c.json({ error: "Failed to revoke with provider" }, 502);
+      }
+    }
     if (!pipedream || isNativeGmailAccount(result.pipedream_account_id)) return c.json({ error: "Integration unavailable" }, 503);
     try {
       await pipedream.revokeAccount(result.pipedream_account_id);
@@ -738,7 +782,23 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     if (result.status === "revoked") return c.json({ error: "Not found" }, 404);
     if (isLegacyGmailConnection(result) && await isLegacyGmailRetired?.(uid)) return c.json(LEGACY_GMAIL_RECONNECT, 409);
 
+    // Keep retired legacy grants available only for explicit owner revocation.
+    if (!isWorkspaceAccountId(result.pipedream_account_id) && await googleWorkspace?.legacyRetired(uid, result.service)) {
+      return c.json(WORKSPACE_RECONNECT, 409);
+    }
+
     // Enabled native refresh is handled above; rollback must not report a fake refresh.
+    if (isWorkspaceAccountId(result.pipedream_account_id)) {
+      if (!googleWorkspace || !isGoogleWorkspaceService(result.service)) return c.json({ error: "Connection unavailable" }, 503);
+      try {
+        await googleWorkspace.refresh(uid, result.service, id, c.req.raw.signal);
+        return c.json({ id, status: "active", service: result.service });
+      } catch (error: unknown) {
+        if (error instanceof GoogleWorkspaceOAuthError && error.code === "consent_required") return c.json(WORKSPACE_RECONNECT, 409);
+        console.warn("[integrations] Workspace refresh failed", error instanceof Error ? error.name : "UnknownError");
+        return c.json({ error: "Connection unavailable" }, 502);
+      }
+    }
     if (!pipedream || isNativeGmailAccount(result.pipedream_account_id)) return c.json({ error: "Connection unavailable" }, 503);
 
     // Pipedream handles token refresh automatically.

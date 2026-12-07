@@ -905,7 +905,8 @@ if (!gotLock) {
           await store.acknowledgeDesktopUpdateRelease(version);
         },
         getPreviewContext: () => previewContext ? { role: previewContext.role, pr: previewContext.pr,
-          sourceSha: previewContext.sourceSha, handle: previewContext.handle, organizationId: previewContext.organizationId } : null,
+          sourceSha: previewContext.sourceSha, handle: previewContext.handle, organizationId: previewContext.organizationId,
+          browserOrigin: previewContext.browserOrigin } : null,
         getDevRunSummary: () => devRunSummary ?? Promise.resolve(null),
         getAppVersion: () => app.getVersion(),
         desktopChannel: channelIdentity.channel,

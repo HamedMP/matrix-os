@@ -119,6 +119,14 @@ export function useComputerIntegrations() {
     },
     startConnection: (serviceId: string, options?: IntegrationConnectOptions) => startConnectionMutation.mutateAsync({ serviceId, options }),
     syncConnections: () => syncMutation.mutateAsync(),
+    refreshConnectedInventory: async () => {
+      if (!computer) throw new Error("Integrations unavailable. Try again.");
+      const connected = await fetchConnectedIntegrations(getToken, `${HOSTED_GATEWAY_URL}${computer.gatewayPath}`);
+      // Discard any older combined catalog/inventory read before publishing this inventory.
+      await queryClient.cancelQueries({ queryKey: integrationQueryKey, exact: true });
+      queryClient.setQueryData<typeof integrations.data>(integrationQueryKey,
+        previous => previous && { ...previous, connected });
+    },
     isMutating: refreshMutation.isPending || deleteMutation.isPending,
     refreshingConnectionId: refreshMutation.isPending ? refreshMutation.variables : null,
     deletingConnectionId: deleteMutation.isPending ? deleteMutation.variables : null,
