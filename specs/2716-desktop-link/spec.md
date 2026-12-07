@@ -305,8 +305,14 @@ A terminal started from the Desktops group opens at once.
 
 Terminals on a desktop use their own workspace id per desktop in every `TerminalRef`:
 `tws_000000000064736b` + the first 16 hex digits of the device id. Two desktops
-never collide, and every OS view picks the `/ws/desktop-link/terminal` socket by
-the id alone.
+never collide. A linked `tabId` identifies the selected terminal instance, is
+stable across reconnects to the same pairing and process, and changes when the
+terminal is replaced. Web and Electron reuse this saved ref on
+`/ws/desktop-link/terminal-v2`. The desktop verifies the current signed process
+revision before admitting a viewer and before ending a terminal. Refresh the
+list and select a terminal again after an old ref becomes unavailable. Ending a
+kept terminal from the linked client requires a supported instance-safe Core
+operation. Use the local Terminal for that action on the pinned Core.
 
 ## Architecture
 
@@ -477,14 +483,14 @@ as a link proof and the reverse.
 | `GET /api/desktop-link/machines` | Owner shells, CLI, agents | Owner principal or local terminal token | Name, state, last seen, this computer's id; never keys |
 | `GET /api/desktop-link/machines/:deviceId/terminals` | Owner shells, CLI, agents | Owner principal or local terminal token | |
 | `POST /api/desktop-link/machines/:deviceId/terminals` | Owner shells, CLI, agents | Same | `bodyLimit` 96 KiB; `{cols, rows, agent? \| argv?, cwd?, name?}`; 10 per minute per desktop |
-| `DELETE /api/desktop-link/machines/:deviceId/terminals/:address` | Owner shells, CLI, agents | Same | `bodyLimit` 1 KiB |
+| `DELETE /api/desktop-link/machines/:deviceId/terminals/:address/selected?tabId=` | Owner shells, CLI, agents | Same | Requires the exact selected linked ref. `bodyLimit` 1 KiB |
 | `GET /api/desktop-link/machines/:deviceId/terminals/:address/screen?lines=` | CLI, agents | Same | ≤ 2,000 lines |
 | `POST /api/desktop-link/machines/:deviceId/terminals/:address/input` | CLI, agents | Same | `bodyLimit` 96 KiB, ≤ 64 KiB of input |
 | `POST /api/desktop-link/machines/:deviceId/terminals/:address/keys` | CLI, agents, Chat | Same | `bodyLimit` 1 KiB; named keys only |
 | `POST /api/desktop-link/machines/:deviceId/terminals/:address/interrupt` | CLI, agents, Chat | Same | `bodyLimit` 1 KiB |
 | `POST /api/desktop-link/machines/:deviceId/terminals/:address/wait` | CLI, agents, Chat | Same | `bodyLimit` 1 KiB; `{output?, timeoutMs?}` bounded by the terminal-wait maximum |
 | `POST /api/desktop-link/machines/:deviceId/screenshot` | CLI, agents, Chat | Same | `bodyLimit` 1 KiB; 6 per minute per desktop; JPEG ≤ 8 MiB; owner approval or Full Access on the desktop |
-| `GET /ws/desktop-link/terminal?workspaceId=&tabId=\|id=&lease=` | Owner shells | Owner principal; path added to `WS_QUERY_TOKEN_PATHS` | 2701's Herdr viewer socket per desktop; observe by default; write lease as `/ws/terminal/tab` |
+| `GET /ws/desktop-link/terminal-v2?workspaceId=&tabId=&lease=` | Owner shells | Owner principal; path added to `WS_QUERY_TOKEN_PATHS` | 2701's Herdr viewer socket per desktop; observe by default; write lease as `/ws/terminal/tab` |
 
 Who can open a terminal on the desktop:
 
@@ -675,7 +681,7 @@ their link. No temp files.
    call, `cwd` outside home and a framed `hello` are all refused by the desktop
    guard against the real pinned herdr-core.
 7. An org member or collaborator principal gets `403` on every `desktop-link`
-   route and cannot open `/ws/desktop-link/terminal`.
+   route and cannot open `/ws/desktop-link/terminal-v2`.
 8. A fresh Claude on the test computer, asked "do you see my desktop?", runs
    `matrix shell machine ls`, opens a page on the desktop and takes a screenshot
    it then describes. Without Screen Recording permission it asks the person

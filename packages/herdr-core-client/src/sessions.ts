@@ -146,18 +146,25 @@ export function createHcSessions(options: {
     return attachment != null;
   }
 
-  async function start(params: Record<string, unknown>, requireLinkedRef: boolean): Promise<z.infer<typeof RanSchema> | null> {
+  async function start(params: Record<string, unknown>, deadline: number | undefined, requireLinkedRef = false): Promise<z.infer<typeof RanSchema> | null> {
+    // Starts run one at a time; one that waited past its caller's deadline is never sent,
+    // and the core gets only the time it has left.
+    const left = deadline === undefined ? undefined : deadline - now();
+    if (left !== undefined && left <= 0) throw new Error("terminal start expired");
     const core = await options.ensure();
     if (requireLinkedRef && !core.linkedTerminalRefs) throw new Error("linked terminal refs unavailable");
     const time = now();
     creates = creates.filter((started) => time - started < CREATE_WINDOW_MS);
     if (creates.length >= MAX_CREATES_PER_WINDOW) return null;
     creates.push(time);
-    return RanSchema.parse(await core.call("terminal.run", params));
+    const remaining = deadline === undefined ? undefined : deadline - now();
+    if (remaining !== undefined && remaining <= 0) throw new Error("terminal start expired");
+    return RanSchema.parse(await core.call("terminal.run", params, remaining));
   }
 
-  function runWithIdentity(params: Record<string, unknown>, requireLinkedRef = false) {
-    const next = creation.then(() => start(params, requireLinkedRef));
+  function runWithIdentity(params: Record<string, unknown>, timing: { deadlineMs?: number; requireLinkedRef?: boolean } = {}) {
+    const deadline = timing.deadlineMs === undefined ? undefined : now() + timing.deadlineMs;
+    const next = creation.then(() => start(params, deadline, timing.requireLinkedRef));
     // The chain itself never rejects; each caller sees and handles its own outcome.
     creation = next.then(() => undefined, (error: unknown) => { void error; });
     return next;
@@ -201,8 +208,8 @@ export function createHcSessions(options: {
     },
 
     /** Starts a terminal with these `terminal.run` params. Returns null when too many were started just now. */
-    run(params: Record<string, unknown>): Promise<string | null> {
-      return runWithIdentity(params).then((started) => started?.address ?? null);
+    run(params: Record<string, unknown>, timing: { deadlineMs?: number } = {}): Promise<string | null> {
+      return runWithIdentity(params, timing).then((started) => started?.address ?? null);
     },
     runWithIdentity,
 

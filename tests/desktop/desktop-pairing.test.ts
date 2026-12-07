@@ -2,7 +2,7 @@ import { createHash, createPublicKey, randomBytes, randomUUID, verify } from "no
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it, vi, afterEach } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AuthStatus } from "@desktop/main/auth/auth-service";
 import { createDesktopPairing } from "@desktop/main/desktop-pairing";
 
@@ -16,7 +16,8 @@ const dirs: string[] = [];
 const pairings: ReturnType<typeof createDesktopPairing>[] = [];
 
 function createPairing(options: Parameters<typeof createDesktopPairing>[0]) {
-  const pairing = createDesktopPairing(options);
+  // These cases are the macOS dialogs; other platforms are covered below.
+  const pairing = createDesktopPairing({ platform: "darwin", ...options });
   pairings.push(pairing);
   return pairing;
 }
@@ -34,15 +35,17 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })));
 });
 
-async function setup() {
-  const userData = await mkdtemp(join(tmpdir(), "matrix-test-pair-"));
-  dirs.push(userData);
+async function setup(scope: { ownerId?: string; origin?: string; userData?: string } = {}) {
+  const userData = scope.userData ?? await mkdtemp(join(tmpdir(), "matrix-test-pair-"));
+  if (!scope.userData) dirs.push(userData);
+  const testOwner = scope.ownerId ?? ownerId;
+  const testOrigin = scope.origin ?? origin;
 
   const authStatus = vi.fn<() => AuthStatus>(() => ({
-    signedIn: true, userId: ownerId, platformHost: origin, handle: "primary",
+    signedIn: true, userId: testOwner, platformHost: testOrigin, handle: "primary",
     runtimeSlot: "primary", authGeneration: 0,
   }));
-  const auth = { getStatus: authStatus, getToken: () => "test-bearer", getGatewayOrigin: () => origin };
+  const auth = { getStatus: authStatus, getToken: () => "test-bearer", getGatewayOrigin: () => testOrigin };
   const state = { machineId, revision: 0, deviceId: null as string | null };
   const nonce = randomBytes(32).toString("base64url");
   let challengedDevice: string | undefined;
@@ -50,7 +53,7 @@ async function setup() {
   let actionNonce: string | undefined;
   const fetchFn = vi.fn<typeof fetch>(async (input, init) => {
     const url = new URL(input.toString());
-    expect(url.origin).toBe(origin);
+    expect(url.origin).toBe(testOrigin);
     const headers = new Headers(init?.headers);
     expect(headers.get("authorization")).toBe("Bearer test-bearer");
     expect(init?.redirect).toBe("error");
@@ -70,7 +73,7 @@ async function setup() {
       const deviceId = createHash("sha256").update(publicBytes).digest("hex");
       expect(deviceId).toBe(challengedDevice);
       expect(body.nonce).toBe(nonce);
-      const proof = JSON.stringify(["matrix-desktop-pairing-v1", ownerId, machineId, deviceId, state.revision, nonce]);
+      const proof = JSON.stringify(["matrix-desktop-pairing-v1", testOwner, machineId, deviceId, state.revision, nonce]);
       expect(verify(null, Buffer.from(proof), publicKey, Buffer.from(body.signature, "base64url"))).toBe(true);
       enrolledPublicKey = publicKey;
       state.deviceId = deviceId;
@@ -88,7 +91,7 @@ async function setup() {
       expect(Object.keys(body).sort()).toEqual(["nonce", "signature"]);
       expect(body.nonce).toBe(actionNonce);
       actionNonce = undefined;
-      const proof = JSON.stringify(["matrix-desktop-pairing-action-v1", ownerId, machineId, state.deviceId, state.revision, body.nonce]);
+      const proof = JSON.stringify(["matrix-desktop-pairing-action-v1", testOwner, machineId, state.deviceId, state.revision, body.nonce]);
       expect(verify(null, Buffer.from(proof), enrolledPublicKey!, Buffer.from(body.signature, "base64url"))).toBe(true);
       return Response.json(state);
     }
@@ -188,7 +191,7 @@ it("persists pair identity across a client restart and disconnects only after ex
   prompt.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 });
   await create().open();
   expect(prompt.mock.calls[0]?.[1]).toMatchObject({
-    buttons: ["Done", "Disconnect This Mac", "Allow Chat Full Access"], defaultId: 0, cancelId: 0,
+    buttons: ["Done", "Disconnect This Mac", "Allow Chat Full Access", "Allow Desktop Link Full Access"], defaultId: 0, cancelId: 0,
   });
   expect(state).toEqual({ machineId, revision: 2, deviceId: null });
   expect(fetchFn.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(1);
@@ -568,7 +571,7 @@ it("keeps existing pairings supervised until the owner expressly allows Chat Ful
   await pairing.open();
   expect(prompt.mock.calls[0]?.[1]).toMatchObject({
     detail: expect.stringContaining("Mac Verification"),
-    buttons: ["Done", "Disconnect This Mac", "Allow Chat Full Access"],
+    buttons: ["Done", "Disconnect This Mac", "Allow Chat Full Access", "Allow Desktop Link Full Access"],
   });
   expect(state.revision).toBe(1);
   expect(fetchFn.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
@@ -613,7 +616,7 @@ it("revokes permission and stops an active Full Access lease without disconnecti
   fetchFn.mockClear();
   prompt.mockResolvedValueOnce({ response: 2 }).mockResolvedValueOnce({ response: 0 });
   await pairing.open();
-  expect(prompt.mock.calls[0]?.[1].buttons).toEqual(["Done", "Disconnect This Mac", "Revoke Chat Full Access"]);
+  expect(prompt.mock.calls[0]?.[1].buttons).toEqual(["Done", "Disconnect This Mac", "Revoke Chat Full Access", "Allow Desktop Link Full Access"]);
   expect(operation.signal.reason).toBe("revoked");
   expect(await lease?.check()).toBe(false);
   expect(state.revision).toBe(1);
@@ -718,7 +721,121 @@ it("keeps Full Access blocked after a disk error and offers a durable revocation
   prompt.mockClear();
   prompt.mockResolvedValueOnce({ response: 2 }).mockResolvedValueOnce({ response: 0 });
   await pairing.open();
-  expect(prompt.mock.calls[0]?.[1].buttons).toEqual(["Done", "Disconnect This Mac", "Retry Chat Full Access Revocation"]);
+  expect(prompt.mock.calls[0]?.[1].buttons).toEqual(["Done", "Disconnect This Mac", "Retry Chat Full Access Revocation", "Allow Desktop Link Full Access"]);
   expect(prompt.mock.calls.at(-1)?.[1].message).toBe("Chat Full Access is revoked.");
   expect(await create().acquireFullAccessPairing(new AbortController())).toBeNull();
+});
+
+// Spec 2716: pairing is the desktop link's identity, on macOS, Windows and Linux.
+describe("pairing for the desktop link", () => {
+  it("pairs a Windows PC in its own words, without Mac Verification's Full Access choice", async () => {
+    const { deps, state } = await setup();
+    const pairing = createPairing({ ...deps, platform: "win32" });
+    prompt.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 });
+    await pairing.open();
+    expect(prompt.mock.calls[0]?.[1]).toMatchObject({ message: "Pair this PC?", buttons: ["Cancel", "Pair This PC"] });
+    expect(prompt.mock.calls.at(-1)?.[1].message).toBe("This PC is paired.");
+    expect(state.revision).toBe(1);
+    prompt.mockResolvedValueOnce({ response: 0 });
+    await pairing.open();
+    expect(prompt.mock.calls.at(-1)?.[1]).toMatchObject({ message: "This PC is paired.", buttons: ["Done", "Disconnect This PC", "Allow Desktop Link Full Access"] });
+  });
+
+  it("gives the link this device's key only while it is the paired device at the current revision", async () => {
+    const { deps, state } = await setup();
+    const pairing = createPairing({ ...deps, platform: "linux" });
+    expect(await pairing.linkIdentity(AbortSignal.timeout(5_000))).toBeNull();
+    prompt.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 });
+    await pairing.open();
+    const identity = await pairing.linkIdentity(AbortSignal.timeout(5_000));
+    expect(identity).toMatchObject({ origin, ownerId, machineId, deviceId: state.deviceId, revision: 1 });
+    expect(identity?.privateKey.asymmetricKeyType).toBe("ed25519");
+    // Paired elsewhere (another device's id at a newer revision): no identity here.
+    state.deviceId = "f".repeat(64);
+    state.revision = 3;
+    expect(await pairing.linkIdentity(AbortSignal.timeout(5_000))).toBeNull();
+  });
+
+  // Fault detected: a desktop link opened by an earlier pairing kept running
+  // through Disconnect until the revocation request came back.
+  it("tells the link as pairing commits, and before the disconnect request is sent", async () => {
+    const { deps, fetchFn } = await setup();
+    const order: string[] = [];
+    const pairing = createPairing({
+      ...deps, platform: "linux", onPaired: () => order.push("paired"), onDisconnecting: () => order.push("disconnecting"),
+    });
+    const transport = fetchFn.getMockImplementation()!;
+    fetchFn.mockImplementation(async (input, init) => {
+      order.push(`${init?.method ?? "GET"} ${new URL(input.toString()).pathname}`);
+      return transport(input, init);
+    });
+    prompt.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 });
+    await pairing.open();
+    expect(order.at(-1)).toBe("paired");
+    order.length = 0;
+    prompt.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 });
+    await pairing.open();
+    expect(order.indexOf("disconnecting")).toBeGreaterThan(-1);
+    expect(order.indexOf("disconnecting")).toBeLessThan(order.findIndex((entry) => entry.startsWith("DELETE")));
+    expect(await pairing.linkIdentity(AbortSignal.timeout(5_000))).toBeNull();
+  });
+});
+
+describe("desktop link Full Access (spec 2716, D2)", () => {
+  it("is allowed and revoked in the pairing dialog, and holds only for the pairing it was given under", async () => {
+    const { deps, state } = await setup();
+    const revoke = vi.fn();
+    const pairing = createPairing({ ...deps, platform: "win32", onLinkFullAccessRevoking: revoke });
+    prompt.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 });
+    await pairing.open();
+    const identity = (await pairing.linkIdentity(AbortSignal.timeout(5_000)))!;
+    expect(await pairing.linkFullAccess(identity)).toBe(false);
+    // Paired dialog: Done, Disconnect, Allow Desktop Link Full Access.
+    prompt.mockResolvedValueOnce({ response: 2 }).mockResolvedValueOnce({ response: 0 });
+    await pairing.open();
+    expect(prompt.mock.calls.at(-2)?.[1].buttons).toEqual(["Done", "Disconnect This PC", "Allow Desktop Link Full Access"]);
+    expect(prompt.mock.calls.at(-1)?.[1].message).toBe("Desktop Link Full Access is allowed.");
+    expect(await pairing.linkFullAccess(identity)).toBe(true);
+    // A newer pairing revision never inherits it.
+    expect(await pairing.linkFullAccess({ ...identity, revision: identity.revision + 1 })).toBe(false);
+    prompt.mockResolvedValueOnce({ response: 2 }).mockResolvedValueOnce({ response: 0 });
+    await pairing.open();
+    expect(prompt.mock.calls.at(-2)?.[1].buttons).toContain("Revoke Desktop Link Full Access");
+    expect(revoke).toHaveBeenCalledOnce();
+    expect(revoke).toHaveBeenCalledWith({ origin: identity.origin, ownerId: identity.ownerId });
+    expect(await pairing.linkFullAccess(identity)).toBe(false);
+    expect(state.revision).toBe(1);
+  });
+
+  it("closes permission immediately and offers retry when removing the saved grant fails", async () => {
+    const { deps, userData } = await setup();
+    const revoke = vi.fn();
+    const pairing = createPairing({ ...deps, platform: "win32", onLinkFullAccessRevoking: revoke });
+    prompt.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 });
+    await pairing.open();
+    const identity = (await pairing.linkIdentity(AbortSignal.timeout(5_000)))!;
+    prompt.mockResolvedValueOnce({ response: 2 }).mockResolvedValueOnce({ response: 0 });
+    await pairing.open();
+    expect(await pairing.linkFullAccess(identity)).toBe(true);
+    const directory = join(userData, "desktop-pairing");
+    const record = join(directory, (await readdir(directory)).find(file => file.startsWith("desktop-link-full-access-"))!);
+    const held = join(userData, "old-link-consent");
+    prompt.mockImplementationOnce(async () => {
+      await rename(record, held);
+      await mkdir(record);
+      return { response: 2 };
+    }).mockResolvedValueOnce({ response: 0 });
+    await pairing.open();
+    expect(revoke).toHaveBeenCalledOnce();
+    expect(prompt.mock.calls.at(-1)?.[1].message).toBe("Desktop Link Full Access could not be revoked.");
+
+    await rm(record, { recursive: true });
+    await rename(held, record);
+    expect(await pairing.linkFullAccess(identity)).toBe(false);
+    prompt.mockResolvedValueOnce({ response: 2 }).mockResolvedValueOnce({ response: 0 });
+    await pairing.open();
+    expect(prompt.mock.calls.at(-2)?.[1].buttons).toContain("Revoke Desktop Link Full Access");
+    expect(prompt.mock.calls.at(-1)?.[1].message).toBe("Desktop Link Full Access is revoked.");
+    expect(await pairing.linkFullAccess(identity)).toBe(false);
+  });
 });
