@@ -226,10 +226,11 @@ export function createProvisioningAdapter(options: {
       });
     },
 
-    /** Best-effort cancel of an abandoned login process; a gone process (404) counts as cancelled. */
-    async cancelLogin(network: MessagingBridgeNetwork, userId: string, processId: string): Promise<void> {
+    /** True when the bridge stopped the process; false when it was already gone (404), e.g. because its login committed. */
+    async cancelLogin(network: MessagingBridgeNetwork, userId: string, processId: string): Promise<boolean> {
       const response = await provision(network, "login_cancel", userId, { method: "POST", path: `/login/cancel/${segment(processId)}` });
       if (response.status !== 200 && response.status !== 404) throw requestFailure("login_cancel", response, network);
+      return response.status === 200;
     },
 
     async logout(network: MessagingBridgeNetwork, userId: string, loginId: string): Promise<void> {

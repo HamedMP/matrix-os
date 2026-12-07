@@ -154,7 +154,7 @@ describe("messaging bridge platform routes: pending logins shared across instanc
     expect(await store.advance("tg1", { ...base, ownerId: "user_bob", pending: step("x") }, current.revision, at + 4)).toBe(false);
 
     // A cancel wins over a step still waiting at the bridge: the row is not recreated.
-    await store.delete("tg1", "user_alice", "telegram");
+    expect(await store.cancel("tg1", "user_alice", "telegram", at + 5)).toMatchObject({ processId: "tg1" });
     expect(await store.advance("tg1", { ...base, pending: step("password") }, current.revision, at + 5)).toBe(false);
     expect(await store.get("tg1", "user_alice", "telegram", at + 6)).toEqual({});
   });
@@ -231,7 +231,8 @@ describe("messaging bridge platform routes: pending logins shared across instanc
     expect(late.status).toBe(409);
     expect(late.body.error.code).toBe("conflict");
     expect(host.requests.filter((request) => request.url.pathname.endsWith("/logout/777"))).toHaveLength(logouts);
-    const rows = await sql<{ count: string }>`SELECT count(*)::text AS count FROM messaging_bridge_logins`.execute(db.kysely);
-    expect(rows.rows[0]!.count).toBe("0");
+    // Only the cancel marker stays, so a later completion of this process is still logged out.
+    const rows = await sql<{ state: string }>`SELECT state FROM messaging_bridge_logins`.execute(db.kysely);
+    expect(rows.rows).toEqual([{ state: "cancelled" }]);
   });
 });

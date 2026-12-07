@@ -84,6 +84,7 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
     ? startLoginSweeper(async () => {
       try {
         cancelAbandoned(await logins.sweep(now()));
+        for (const login of await logins.unconfirmedCancels(now())) await finishCancel(login.network, login.ownerId, login.processId, login.userId);
       } catch (error: unknown) {
         log.warn("[messaging-bridge] login sweep failed", describeForLog(error));
       }
@@ -162,40 +163,68 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
   }
 
   /**
-   * Stores a pending step (`revision` absent: a new process from start) or ends the flow.
-   * A step that lost a race with a cancel, another step or expiry is refused, never recreated.
+   * Stores a pending step (`revision` absent: a new process from start) or ends the flow. A step that lost
+   * a race with a cancel, another step or expiry is refused, never recreated; a cancel wins over a completion.
    */
-  async function record(processId: string, ownerId: string, network: MessagingBridgeNetwork, userId: string, result: NormalizedStep, revision?: number): Promise<MessagingBridgeLoginStep> {
-    if (result.kind === "pending") {
+  async function record(processId: string, ownerId: string, network: MessagingBridgeNetwork, userId: string,
+    result: NormalizedStep | "vanished", revision?: number, priorLoginIds?: string[]): Promise<MessagingBridgeLoginStep> {
+    if (result !== "vanished" && result.kind === "pending") {
       const next = { ownerId, network, userId, pending: result.pending };
-      if (revision === undefined) cancelAbandoned(await logins!.create(processId, next, now()));
+      if (revision === undefined) cancelAbandoned(await logins!.create(processId, { ...next, priorLoginIds }, now()));
       else if (!(await logins!.advance(processId, next, revision, now()))) {
         throw new MessagingBridgeHttpError("conflict", { stage: "login_step", network, write: "stale" });
       }
       return result.pending.step;
     }
-    const removed = await logins!.delete(processId, ownerId, network);
-    if (revision !== undefined && !removed && result.step.type === "complete") {
-      // A cancel ended this login while the bridge finished it: the cancel wins and the account must not stay linked.
-      await adapter!.logout(network, userId, result.step.loginId).catch((error: unknown) => {
-        log.warn("[messaging-bridge] logout of a cancelled login failed", { network, ...describeForLog(error) });
-      });
-      throw new MessagingBridgeHttpError("conflict", { stage: "login_step", network, write: "cancelled" });
+    let ended = result === "vanished" ? undefined : result;
+    if (revision !== undefined) {
+      // bridgev2 forgets a process once its login commits, so a vanished one is matched against the owner's logins.
+      const evidence = !ended ? { candidates: await linkedLoginIds(network, userId) ?? [] } : ended.step.type === "complete" ? { loginId: ended.step.loginId } : {};
+      const settled = await logins!.settle(processId, ownerId, network, now(), revision, evidence);
+      if (settled.outcome === "cancelled") {
+        await logoutCancelled(network, userId, settled.logout);
+        throw new MessagingBridgeHttpError("conflict", { stage: "login_step", network, write: "cancelled" });
+      }
+      if (settled.outcome === "stale") throw new MessagingBridgeHttpError("conflict", { stage: "login_step", network, write: "stale" });
+      ended ??= settled.loginId !== undefined
+        ? { kind: "terminal", step: { type: "complete", loginId: settled.loginId } }
+        : { kind: "terminal", step: { type: "failed", reason: "expired" }, reason: "404:M_NOT_FOUND" };
     }
-    if (result.step.type === "failed") log.warn("[messaging-bridge] login flow ended", { network, reason: result.reason ?? result.step.reason });
-    return result.step;
+    if (!ended) throw new MessagingBridgeHttpError("bridge_unavailable", { stage: "login_step", network });
+    if (ended.step.type === "failed") log.warn("[messaging-bridge] login flow ended", { network, reason: ended.reason ?? ended.step.reason });
+    return ended.step;
   }
 
-  /** A process the bridge forgot may have committed its login between polls: a linked login is the completion, else it expired. */
-  async function vanishedProcessResult(network: MessagingBridgeNetwork, userId: string): Promise<NormalizedStep> {
+  /** The owner's connected logins on a network; undefined when the bridge cannot list them. */
+  async function linkedLoginIds(network: MessagingBridgeNetwork, userId: string): Promise<string[] | undefined> {
     try {
-      const linked = (await adapter!.listLogins(network, userId)).find(login => login.state === "connected" || login.state === "connecting");
-      if (linked) return { kind: "terminal", step: { type: "complete", loginId: linked.loginId } };
+      return (await adapter!.listLogins(network, userId)).filter(login => login.state === "connected" || login.state === "connecting").map(login => login.loginId);
     } catch (error: unknown) {
       if (!(error instanceof MessagingBridgeHttpError)) throw error;
-      log.warn("[messaging-bridge] login lookup after a vanished process failed", { network, ...describeForLog(error) });
+      log.warn("[messaging-bridge] login lookup failed", { network, ...describeForLog(error) });
+      return undefined;
     }
-    return { kind: "terminal", step: { type: "failed", reason: "expired" }, reason: "404:M_NOT_FOUND" };
+  }
+
+  async function logoutCancelled(network: MessagingBridgeNetwork, userId: string, loginId: string | undefined) {
+    if (loginId === undefined) return;
+    await adapter!.logout(network, userId, loginId).catch((error: unknown) => {
+      log.warn("[messaging-bridge] logout of a cancelled login failed", { network, ...describeForLog(error) });
+    });
+  }
+
+  /** Stops a cancelled process and logs out the login it produced; an unconfirmed one stays for the sweeper. */
+  async function finishCancel(network: MessagingBridgeNetwork, ownerId: string, processId: string, userId: string) {
+    try {
+      const stopped = await adapter!.cancelLogin(network, userId, processId);
+      const candidates = stopped ? [] : await linkedLoginIds(network, userId);
+      if (candidates === undefined) return;
+      const settled = await logins!.settle(processId, ownerId, network, now(), "cancel", { candidates });
+      if (settled.outcome === "cancelled") await logoutCancelled(network, userId, settled.logout);
+    } catch (error: unknown) {
+      if (!(error instanceof MessagingBridgeHttpError)) throw error;
+      log.warn("[messaging-bridge] login cancel failed", { network, ...describeForLog(error) });
+    }
   }
 
   function checkFields(pending: PendingNativeStep, fields: Record<string, string> | undefined) {
@@ -244,9 +273,9 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
     const flowId = body.flowId ?? (await adapter!.listFlows(network, userId))[0]?.id;
     if (!flowId) throw new MessagingBridgeHttpError("bridge_unavailable", { stage: "login_start", network, flows: 0 });
     // max_logins is 1 per network: an existing login (e.g. after BAD_CREDENTIALS) is re-linked in place.
-    const [existingLoginId] = await adapter!.listLoginIds(network, userId);
-    const started = await adapter!.startLogin(network, userId, flowId, existingLoginId);
-    return c.json(ProgressInput(started.processId, await record(started.processId, ownerId, network, userId, started.result)));
+    const priorLoginIds = await adapter!.listLoginIds(network, userId);
+    const started = await adapter!.startLogin(network, userId, flowId, priorLoginIds[0]);
+    return c.json(ProgressInput(started.processId, await record(started.processId, ownerId, network, userId, started.result, undefined, priorLoginIds)));
   }));
 
   app.post("/:network/login/step", stepLimit, guarded("login_step", async (c, hostConfig) => {
@@ -258,7 +287,7 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
     if (!process) throw new MessagingBridgeHttpError("not_found", { stage: "login_step", network });
     if (process.pending.stepId !== body.stepId) throw new MessagingBridgeHttpError("conflict", { stage: "login_step", network });
     checkFields(process.pending, body.fields);
-    // Lease the step while it is at the bridge: an overlapping retry is refused, so a row missing afterwards means a cancel.
+    // Lease the step while it is at the bridge: an overlapping retry is refused and the end is fenced by the lease revision.
     const idle = { ...process, pending: { ...process.pending, inFlightUntil: undefined } };
     if ((process.pending.inFlightUntil ?? 0) > now()
       || !(await logins!.advance(body.loginProcessId, { ...idle, pending: { ...idle.pending, inFlightUntil: now() + BRIDGE_LONG_POLL_TIMEOUT_MS + 5_000 } }, process.revision, now()))) {
@@ -276,22 +305,17 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
       }
       return c.json(ProgressInput(body.loginProcessId, process.pending.step));
     }
-    const result = outcome.kind === "process_gone" ? await vanishedProcessResult(network, process.userId) : outcome.result;
+    const result = outcome.kind === "process_gone" ? "vanished" : outcome.result;
     return c.json(ProgressInput(body.loginProcessId, await record(body.loginProcessId, ownerId, network, process.userId, result, process.revision + 1)));
   }));
 
-  /** Best-effort and idempotent: only the caller's own process is cancelled, on any instance. */
+  /** Idempotent: only the caller's own process is cancelled, on any instance; a completed one is logged out. */
   app.post("/:network/login/cancel", smallLimit, guarded("login_cancel", async (c, hostConfig) => {
     const network = networkParam(c, hostConfig);
     const body = await readBody(c, MessagingBridgeLoginCancelRequestSchema);
-    const process = await logins!.delete(body.loginProcessId, c.get("messagingBridgeOwner"), network);
-    if (process) {
-      try {
-        await adapter!.cancelLogin(network, process.userId, body.loginProcessId);
-      } catch (error: unknown) {
-        log.warn("[messaging-bridge] login cancel failed", { network, ...describeForLog(error) });
-      }
-    }
+    const ownerId = c.get("messagingBridgeOwner");
+    const process = await logins!.cancel(body.loginProcessId, ownerId, network, now());
+    if (process) await finishCancel(network, ownerId, body.loginProcessId, process.userId);
     return c.json({ ok: true as const });
   }));
 

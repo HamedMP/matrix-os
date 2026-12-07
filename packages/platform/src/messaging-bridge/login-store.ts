@@ -8,13 +8,17 @@ import type { PendingNativeStep } from "./step-normalizer.js";
  * Pending bridge logins and the per-owner start limit, shared by every platform instance (spec 2701).
  * A row records the starting owner (a process id alone is never trusted) and the next step, which can
  * hold a QR or pairing code, so it is AES-256-GCM encrypted and bound to its row; field values are never
- * stored. Rows are capped per owner, expire 10 minutes after their last step, and are deleted when the
- * flow ends; expired rows are claimed and cancelled at the bridge by the first instance to see them.
+ * stored. Rows are capped per owner, expire 10 minutes after their last step, and are claimed and
+ * cancelled at the bridge by the first instance to see them once expired. An ended flow leaves a marker
+ * (`completed` with its login, or `cancelling`/`cancelled`) for the bridge's process lifetime, so a login
+ * is attributed to, or logged out for, only the exact process that produced it (spec 2701).
  */
 export const LOGIN_PROCESS_TTL_MS = 10 * 60_000;
 export const LOGIN_PROCESS_CAP_PER_OWNER = 16;
 export const LOGIN_START_LIMIT = 5;
 export const LOGIN_START_WINDOW_MS = 10 * 60_000;
+/** bridgev2 ends a login process 30 minutes after it starts. */
+export const LOGIN_MARKER_TTL_MS = 35 * 60_000;
 const SWEEP_INTERVAL_MS = 60_000;
 const SWEEP_BATCH = 100;
 const MAX_PENDING_BYTES = 65_536;
@@ -28,7 +32,15 @@ export interface MessagingBridgeLoginsTable {
   expires_at: ColumnType<Date, Date | string, Date | string>;
   /** Bumped on every step write; updates and expiry deletes are conditional on the value read. */
   revision: ColumnType<number, number | undefined, number>;
+  state: ColumnType<LoginState, LoginState | undefined, LoginState>;
+  /** JSON array of keyed hashes of the owner's login ids on this network when the process started. */
+  prior_refs: ColumnType<string, string | undefined, string>;
+  /** The login the process produced, or that was logged out for its cancel; other processes never claim it. */
+  login_ref: string | null;
 }
+
+/** `cancelling`: the bridge has not yet confirmed the process stopped; the sweeper retries it. */
+export type LoginState = "pending" | "cancelling" | "cancelled" | "completed";
 
 export interface MessagingBridgeLoginStartsTable {
   id: ColumnType<number, never, never>;
@@ -51,10 +63,16 @@ export async function createMessagingBridgeLoginTables(db: Kysely<any>): Promise
       pending_step TEXT NOT NULL CHECK (char_length(pending_step) <= 131072),
       expires_at TIMESTAMPTZ NOT NULL,
       revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+      state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'cancelling', 'cancelled', 'completed')),
+      prior_refs TEXT NOT NULL DEFAULT '[]' CHECK (char_length(prior_refs) <= 4096),
+      login_ref TEXT CHECK (char_length(login_ref) <= 64),
       PRIMARY KEY (network, process_id)
     )
   `.execute(db);
   await sql`ALTER TABLE messaging_bridge_logins ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 1`.execute(db);
+  await sql`ALTER TABLE messaging_bridge_logins ADD COLUMN IF NOT EXISTS state TEXT NOT NULL DEFAULT 'pending'`.execute(db);
+  await sql`ALTER TABLE messaging_bridge_logins ADD COLUMN IF NOT EXISTS prior_refs TEXT NOT NULL DEFAULT '[]'`.execute(db);
+  await sql`ALTER TABLE messaging_bridge_logins ADD COLUMN IF NOT EXISTS login_ref TEXT`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS messaging_bridge_logins_owner_idx ON messaging_bridge_logins (owner_id, expires_at)`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS messaging_bridge_logins_expiry_idx ON messaging_bridge_logins (expires_at)`.execute(db);
   await sql`
@@ -74,6 +92,8 @@ export interface LoginProcessRecord {
   /** The owner's homeserver user the bridge process acts for. */
   userId: string;
   pending: PendingNativeStep;
+  /** On create: the owner's login ids on this network before the process started. */
+  priorLoginIds?: string[];
 }
 
 /** A process removed by expiry or the per-owner cap; cancel it at the bridge. */
@@ -166,6 +186,11 @@ export interface StoredLoginProcess extends LoginProcessRecord {
   revision: number;
 }
 
+/** What the bridge said a process ended with: its own completion, or the owner's linked logins after it vanished. */
+export type LoginEvidence = { loginId?: string; candidates?: string[] };
+export type SettledLogin = { outcome: "stale" } | { outcome: "done"; loginId?: string } | { outcome: "cancelled"; logout?: string };
+export interface UnconfirmedCancel extends AbandonedLogin { ownerId: string }
+
 export interface MessagingBridgeLoginStore {
   /** Counts the attempt and returns false when the owner is over the start limit. */
   tryStart(ownerId: string, at: number): Promise<boolean>;
@@ -179,14 +204,25 @@ export interface MessagingBridgeLoginStore {
   advance(processId: string, record: LoginProcessRecord, revision: number, at: number): Promise<boolean>;
   /** The process only if it is live and was started by this owner on this network; an expired one is claimed. */
   get(processId: string, ownerId: string, network: MessagingBridgeNetwork, at: number): Promise<{ record?: StoredLoginProcess; abandoned?: AbandonedLogin }>;
-  /** Removes the owner's process; returns it when one existed. */
-  delete(processId: string, ownerId: string, network: MessagingBridgeNetwork): Promise<AbandonedLogin | undefined>;
+  /** Marks the owner's pending, completed or unconfirmed process cancelled; returns it when there is one to clean up. */
+  cancel(processId: string, ownerId: string, network: MessagingBridgeNetwork, at: number): Promise<AbandonedLogin | undefined>;
+  /**
+   * Ends a process: `fence` is the lease revision of a step, or "cancel" once the bridge stopped it.
+   * A vanished process is credited a login only when exactly one is new since it started, unclaimed
+   * by another process, and no other process of the owner on the network is still running.
+   * A cancelled process yields the login to log out, never one that predates it or another process claimed.
+   */
+  settle(processId: string, ownerId: string, network: MessagingBridgeNetwork, at: number, fence: number | "cancel", evidence: LoginEvidence): Promise<SettledLogin>;
+  /** Cancels the bridge has not confirmed yet, for the sweeper to retry. */
+  unconfirmedCancels(at: number): Promise<UnconfirmedCancel[]>;
   /** Claims a bounded batch of expired processes and prunes old start records. */
   sweep(at: number): Promise<AbandonedLogin[]>;
 }
 
 export function createMessagingBridgeLoginStore(db: Kysely<MessagingBridgeLoginDatabase>, secret: string): MessagingBridgeLoginStore {
   const cipher = new PendingStepCipher(secret);
+  const refKey = createHmac("sha256", secret).update("messaging-bridge-login-ref-v1").digest();
+  const refOf = (network: string, loginId: string) => createHmac("sha256", refKey).update(`${network}\0${loginId}`).digest("base64url");
 
   return {
     async tryStart(ownerId, at) {
@@ -220,6 +256,7 @@ export function createMessagingBridgeLoginStore(db: Kysely<MessagingBridgeLoginD
             matrix_user_id: record.userId,
             pending_step: sealed,
             expires_at: new Date(at + LOGIN_PROCESS_TTL_MS),
+            prior_refs: JSON.stringify((record.priorLoginIds ?? []).slice(0, 64).map(id => refOf(record.network, id))),
           })
           // A start is authoritative for its new process id; a retried start for the same id
           // replaces the step and bumps the revision so older in-flight writes lose.
@@ -270,6 +307,7 @@ export function createMessagingBridgeLoginStore(db: Kysely<MessagingBridgeLoginD
         .where("network", "=", network)
         .where("process_id", "=", processId)
         .where("owner_id", "=", ownerId)
+        .where("state", "=", "pending")
         .executeTakeFirst();
       if (!row) return {};
       const expired = new Date(row.expires_at).getTime() <= at;
@@ -288,14 +326,79 @@ export function createMessagingBridgeLoginStore(db: Kysely<MessagingBridgeLoginD
       return gone ? { abandoned: gone } : {};
     },
 
-    async delete(processId, ownerId, network) {
-      const rows = await db.deleteFrom("messaging_bridge_logins")
-        .where("network", "=", network)
-        .where("process_id", "=", processId)
-        .where("owner_id", "=", ownerId)
-        .returning(["network", "process_id", "matrix_user_id"])
+    async cancel(processId, ownerId, network, at) {
+      return db.transaction().execute(async (trx) => {
+        await lockOwner(trx, ownerId);
+        const rows = await trx.updateTable("messaging_bridge_logins")
+          .set({
+            state: "cancelling",
+            revision: sql<number>`revision + 1`,
+            expires_at: sql<Date>`CASE WHEN state = 'cancelling' THEN expires_at ELSE ${new Date(at + LOGIN_MARKER_TTL_MS)} END`,
+          })
+          .where("network", "=", network)
+          .where("process_id", "=", processId)
+          .where("owner_id", "=", ownerId)
+          .where("state", "!=", "cancelled")
+          .returning(["network", "process_id", "matrix_user_id"])
+          .execute();
+        return abandoned(rows)[0];
+      });
+    },
+
+    async settle(processId, ownerId, network, at, fence, evidence) {
+      return db.transaction().execute(async (trx): Promise<SettledLogin> => {
+        await lockOwner(trx, ownerId);
+        const rows = await trx.selectFrom("messaging_bridge_logins")
+          .select(["process_id", "state", "revision", "prior_refs", "login_ref"])
+          .where("owner_id", "=", ownerId)
+          .where("network", "=", network)
+          .execute();
+        const own = rows.find(row => row.process_id === processId);
+        const cancelled = own?.state === "cancelling" || own?.state === "cancelled";
+        if (!own || (!cancelled && (fence === "cancel" || own.state !== "pending" || Number(own.revision) !== fence))) return { outcome: "stale" };
+        const others = rows.filter(row => row !== own);
+        const excluded = new Set<string>([...(JSON.parse(own.prior_refs) as string[]), ...others.flatMap(row => row.login_ref ? [row.login_ref] : [])]);
+        let loginId = evidence.loginId;
+        if (loginId === undefined && evidence.candidates && own.state !== "cancelled") {
+          if (own.login_ref) loginId = evidence.candidates.find(id => refOf(network, id) === own.login_ref);
+          else {
+            const fresh = evidence.candidates.filter(id => !excluded.has(refOf(network, id)));
+            const running = others.some(row => row.state === "pending" || row.state === "cancelling");
+            if (fresh.length === 1 && !running) loginId = fresh[0];
+          }
+        }
+        const ref = loginId === undefined ? null : refOf(network, loginId);
+        // The newest process to produce or log out a login owns it; older claims on it lapse.
+        const claim = async (loginRef: string) => trx.updateTable("messaging_bridge_logins").set({ login_ref: null })
+          .where("owner_id", "=", ownerId).where("network", "=", network).where("login_ref", "=", loginRef).where("process_id", "!=", processId).execute();
+        const update = trx.updateTable("messaging_bridge_logins")
+          .where("network", "=", network)
+          .where("process_id", "=", processId)
+          .where("revision", "=", Number(own.revision));
+        if (!cancelled && ref === null) {
+          await trx.deleteFrom("messaging_bridge_logins").where("network", "=", network).where("process_id", "=", processId).where("revision", "=", Number(own.revision)).execute();
+          return { outcome: "done" };
+        }
+        if (!cancelled) {
+          await claim(ref!);
+          await update.set({ state: "completed", login_ref: ref, revision: sql<number>`revision + 1`, expires_at: new Date(at + LOGIN_MARKER_TTL_MS) }).execute();
+          return { outcome: "done", loginId: loginId! };
+        }
+        const logout = ref !== null && !excluded.has(ref) && !(own.state === "cancelled" && own.login_ref === ref) ? loginId : undefined;
+        if (logout !== undefined) await claim(ref!);
+        await update.set({ state: "cancelled", login_ref: logout !== undefined ? ref : own.login_ref, revision: sql<number>`revision + 1` }).execute();
+        return { outcome: "cancelled", ...(logout !== undefined ? { logout } : {}) };
+      });
+    },
+
+    async unconfirmedCancels(at) {
+      const rows = await db.selectFrom("messaging_bridge_logins")
+        .select(["network", "process_id", "matrix_user_id", "owner_id"])
+        .where("state", "=", "cancelling")
+        .where("expires_at", ">", new Date(at))
+        .limit(SWEEP_BATCH)
         .execute();
-      return abandoned(rows)[0];
+      return rows.flatMap(row => abandoned([row]).map(login => ({ ...login, ownerId: row.owner_id })));
     },
 
     async sweep(at) {
@@ -310,12 +413,13 @@ export function createMessagingBridgeLoginStore(db: Kysely<MessagingBridgeLoginD
             .where("expires_at", "<=", now)
             .limit(SWEEP_BATCH)
             .$asTuple("network", "process_id")))
-        .returning(["network", "process_id", "matrix_user_id"])
+        .returning(["network", "process_id", "matrix_user_id", "state"])
         .execute();
       await db.deleteFrom("messaging_bridge_login_starts")
         .where("started_at", "<=", new Date(at - LOGIN_START_WINDOW_MS))
         .execute();
-      return abandoned(claimed);
+      // Only a process that may still run is cancelled; an expired marker just ends.
+      return abandoned(claimed.filter(row => row.state === "pending" || row.state === "cancelling"));
     },
   };
 }
