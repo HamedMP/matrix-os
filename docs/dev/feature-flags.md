@@ -61,13 +61,17 @@ const enabled = await resolveRuntimeSwitch(flags, {
 Keep the env capability gate in front: compose the feature only when its env
 capability is on, then ask the switch.
 
-### Google Drive into Matrix OAuth
+### Google Workspace rollout
 
-`google-drive-matrix-oauth` admits owner consent and direct Drive actions only
-when the dedicated Google client is installed. `google-drive-pipedream-retired`
-blocks existing Pipedream Drive use and import for those same owners after
-reconnection has been verified. Owners can still disconnect the old grant.
-Both switches default off. See the [Workspace rollout spec](../../specs/2734-matrix-google-workspace/spec.md).
+| Connector | Matrix consent and execution | Legacy retirement |
+| --- | --- | --- |
+| Google Calendar | `google-calendar-matrix-oauth` | `google-calendar-pipedream-retired` |
+| Google Drive | `google-drive-matrix-oauth` | `google-drive-pipedream-retired` |
+
+Each consent flag applies to owners after the connector's dedicated Google
+credentials are installed. After owners reconnect, its retirement flag stops
+legacy routing for the selected owners. Owners can still disconnect legacy
+grants. Each flag defaults to off, including with no server flag configuration.
 
 ### Matrix AI Bedrock rollout (ENG-297)
 

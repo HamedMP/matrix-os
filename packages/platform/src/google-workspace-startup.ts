@@ -2,22 +2,35 @@ import { z } from 'zod/v4';
 import type { NativeMobileTarget } from '@matrix-os/contracts';
 import type { PlatformDB } from './db.js';
 import { withAccountDeletionOwnerLock } from './account-deletion/admission.js';
-import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type ServerFeatureFlags } from './feature-flags/server-flags.js';
+import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type PlatformFeatureFlag, type ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { appOrigin } from './origins.js';
 
 export const isWorkspaceProviderAccount = (accountId: string) => accountId.startsWith('matrix_google_workspace_');
 
-const config = z.strictObject({ clientId: z.string().max(512).regex(/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/),
-  clientSecret: z.string().min(1).max(4096).regex(/^[^\s\x00-\x1f\x7f]+$/), redirectUri: z.url(), encryptionKey: z.string().min(43).max(64) });
+const clientId = z.string().max(512).regex(/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/).optional();
+const clientSecret = z.string().min(1).max(4096).regex(/^[^\s\x00-\x1f\x7f]+$/).optional();
+const config = z.strictObject({ clientId, clientSecret, calendarClientId: clientId, calendarClientSecret: clientSecret,
+  redirectUri: z.url(), encryptionKey: z.string().min(43).max(64) }).refine(value =>
+  !!value.clientId === !!value.clientSecret && !!value.calendarClientId === !!value.calendarClientSecret);
+
 export function loadGoogleWorkspaceConfig(env: NodeJS.ProcessEnv) {
-  if (![env.GOOGLE_DRIVE_OAUTH_CLIENT_ID, env.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET].some(Boolean)) return undefined;
-  const value = config.safeParse({ clientId: env.GOOGLE_DRIVE_OAUTH_CLIENT_ID, clientSecret: env.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET,
+  const credentials = {
+    clientId: env.GOOGLE_DRIVE_OAUTH_CLIENT_ID || undefined,
+    clientSecret: env.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET || undefined,
+    calendarClientId: env.GOOGLE_CALENDAR_OAUTH_CLIENT_ID || undefined,
+    calendarClientSecret: env.GOOGLE_CALENDAR_OAUTH_CLIENT_SECRET || undefined,
+  };
+  if (!Object.values(credentials).some(Boolean)) return undefined;
+  // Google revocation invalidates every grant across the project's OAuth clients.
+  const projects = [credentials.clientId, credentials.calendarClientId, env.GMAIL_OAUTH_CLIENT_ID]
+    .flatMap(id => id ? [id.split('-', 1)[0]] : []);
+  const value = config.safeParse({ ...credentials,
     redirectUri: env.GOOGLE_WORKSPACE_OAUTH_CALLBACK_URL, encryptionKey: env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY });
   if (!value.success || value.data.redirectUri !== `${appOrigin(env)}/api/integrations/google-workspace/oauth/callback`
     || [env.GMAIL_CREDENTIAL_ENCRYPTION_KEY, env.MCP_CREDENTIAL_ENCRYPTION_KEY, env.PIPEDREAM_CLIENT_SECRET,
-    env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET, env.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET]
+    env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET, credentials.clientSecret, credentials.calendarClientSecret]
     .some(secret => secret && secret === env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY)
-    || (env.GMAIL_OAUTH_CLIENT_ID && value.data.clientId.split('-', 1)[0] === env.GMAIL_OAUTH_CLIENT_ID.split('-', 1)[0])) {
+    || projects.some((project, index) => projects.indexOf(project) !== index)) {
     throw new Error('Workspace integration configuration unavailable');
   }
   return value.data;
@@ -46,19 +59,25 @@ export async function createPlatformGoogleWorkspace(options: {
   env: NodeJS.ProcessEnv; flags: ServerFeatureFlags; nativeMobileTarget?: NativeMobileTarget; maintenance: boolean;
 }) {
   const { config, module, db, users, env, flags, nativeMobileTarget, maintenance } = options;
+  const installed = {
+    google_drive: config.clientId ? {
+      consent: PLATFORM_FEATURE_FLAGS.googleDriveOAuth,
+      retirePipedream: PLATFORM_FEATURE_FLAGS.googleDrivePipedreamRetired,
+    } : undefined,
+    google_calendar: config.calendarClientId ? {
+      consent: PLATFORM_FEATURE_FLAGS.googleCalendarOAuth,
+      retirePipedream: PLATFORM_FEATURE_FLAGS.googleCalendarPipedreamRetired,
+    } : undefined,
+  };
+  const flagForOwner = async (id: string, flag: PlatformFeatureFlag | undefined) => {
+    if (!flag) return false;
+    const owner = await users.getUserById(id);
+    if (!owner) return false;
+    return resolveRuntimeSwitch(flags, { flag, whenUnknown: false, whenUnconfigured: false }, { distinctId: owner.clerk_id });
+  };
   return module.createConfiguredGoogleWorkspace({ ...config, db: users, nativeMobileTarget, maintenance,
-    isEnabled: async (id, service) => {
-      const owner = await users.getUserById(id);
-      if (!owner || service !== 'google_drive') return false;
-      return resolveRuntimeSwitch(flags, { flag: PLATFORM_FEATURE_FLAGS.googleDriveOAuth, whenUnknown: false, whenUnconfigured: false },
-        { distinctId: owner.clerk_id });
-    },
-    isLegacyRetired: async (id, service) => {
-      const owner = await users.getUserById(id);
-      if (!owner || service !== 'google_drive') return false;
-      return resolveRuntimeSwitch(flags, { flag: PLATFORM_FEATURE_FLAGS.googleDrivePipedreamRetired, whenUnknown: false, whenUnconfigured: false },
-        { distinctId: owner.clerk_id });
-    },
+    isEnabled: (id, service) => flagForOwner(id, installed[service]?.consent),
+    isLegacyRetired: (id, service) => flagForOwner(id, installed[service]?.retirePipedream),
     admit: async (id, work) => {
       const owner = await users.getUserById(id);
       if (!owner) throw new Error('Integration owner unavailable');
