@@ -7,7 +7,7 @@
 //     WebSocket upgrades, anything cross-origin we don't serve.
 // On version bump, old caches are pruned during activate.
 
-const VERSION = "v3";
+const VERSION = "v4";
 const CACHE_STATIC = `matrix-os-static-${VERSION}`;
 const CACHE_HTML = `matrix-os-html-${VERSION}`;
 const PRECACHE = [
@@ -150,4 +150,54 @@ async function cacheFirst(req) {
 
 self.addEventListener("message", (event) => {
   if (event.data === "skipWaiting") self.skipWaiting();
+});
+
+
+self.addEventListener("message", (event) => {
+  if (event.data === "matrix:notification-click-v1") event.ports[0]?.postMessage(true);
+});
+
+// Keep the VPS and application-domain workers in sync. Notification data is
+// untrusted across the worker boundary. Build a route from IDs, never a URL.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const data = event.notification.data;
+  if (!data || typeof data.id !== "string"
+    || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.id)) return;
+
+  const url = new URL("/", self.location.origin);
+  const local = data.handle === null && data.runtimeSlot === null;
+  if (!local) {
+    if (typeof data.handle !== "string" || !/^[a-z0-9][a-z0-9-]{1,62}$/.test(data.handle)
+      || typeof data.runtimeSlot !== "string" || !/^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(data.runtimeSlot)) return;
+    url.pathname = "/vm/" + data.handle;
+    url.searchParams.set("runtime", data.runtimeSlot);
+  }
+  const runtime = url.searchParams.get("runtime");
+  const target = data.target;
+  if (target?.type === "chat" && typeof target.chatId === "string" && /^chat_[A-Za-z0-9_-]{1,128}$/.test(target.chatId)) {
+    url.searchParams.set("chat", target.chatId);
+  } else if (target?.type === "thread" && typeof target.threadId === "string" && /^thread_[A-Za-z0-9_-]{1,128}$/.test(target.threadId)) {
+    url.searchParams.set("thread", target.threadId);
+  } else {
+    return;
+  }
+  url.searchParams.set("notification", data.id);
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const sameRuntime = windows.find((client) => {
+      const current = new URL(client.url);
+      return current.origin === url.origin && current.pathname === url.pathname
+        && current.searchParams.get("runtime") === runtime && current.searchParams.get("embed") !== "electron";
+    });
+    if (sameRuntime) {
+      try {
+        const tab = await sameRuntime.navigate(url.href);
+        if (tab) return await tab.focus();
+      } catch (error) {
+        console.warn("[sw] could not focus notification tab:", error?.name);
+      }
+    }
+    return self.clients.openWindow(url.href);
+  })());
 });

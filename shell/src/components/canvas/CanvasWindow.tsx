@@ -528,6 +528,7 @@ export function CanvasWindow({ win, iconUrl, hidden = false, deferAppContent = f
                 onUpdateReadState={chatState.updateReadState}
               messages={chatState.messages}
               sessionId={chatState.sessionId}
+              loadedChatId={chatState.loadedChatId}
               busy={chatState.busy}
               activeRunId={chatState.activeRunId}
               onAbortCurrent={chatState.abortCurrent}
