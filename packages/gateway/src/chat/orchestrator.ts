@@ -217,7 +217,7 @@ export class CanonicalChatOrchestrator {
       | "getTurnRunContext"
       | "admitRetry"
       | "listActiveRunContexts"
-    > & Partial<Pick<ChatRepository, "getNativeScheduledSource" | "admitNativeScheduledTurn" | "getExecutionDefault">>;
+    > & Partial<Pick<ChatRepository, "getNativeScheduledSource" | "admitNativeScheduledTurn" | "getExecutionDefault" | "prepareFirstTurn">>;
     catalog: Pick<ChatProviderCatalogService, "getCatalog">;
     adapters: CanonicalChatProviderRegistry;
     browserApprovals?: BrowserApprovalControl;

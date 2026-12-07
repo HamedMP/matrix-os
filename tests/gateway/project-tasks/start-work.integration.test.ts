@@ -38,6 +38,8 @@ describe("start work against a real git repository and the real worktree manager
   let repo: string;
   let db: Kysely<ProjectTaskDatabase>;
   let app: Hono;
+  let work: ProjectTaskWork;
+  const bound: string[] = [];
   const tabs: Array<{ cwd: string; command?: string[] }> = [];
 
   beforeEach(async () => {
@@ -68,6 +70,7 @@ describe("start work against a real git repository and the real worktree manager
         listAgentStatuses: async () => [],
       },
     });
+    ports.chats.bindWorktree = async (_owner, _chatId, root) => { bound.push(root.worktreeId); };
     const sessions = new ProjectTaskSessionRepository(db);
     const tasks = new ProjectTaskService({
       repository: new ProjectTaskRepository(db),
@@ -79,14 +82,16 @@ describe("start work against a real git repository and the real worktree manager
       sessions,
       agentStatus: { terminals: ports.terminals },
     });
+    work = new ProjectTaskWork({ tasks, sessions, ports });
     app = new Hono();
-    app.route("/", createProjectTaskRoutes({ service: tasks, work: new ProjectTaskWork({ tasks, sessions, ports }), getOwnerScope: () => OWNER }));
+    app.route("/", createProjectTaskRoutes({ service: tasks, work, getOwnerScope: () => OWNER }));
   });
 
   afterEach(async () => {
     await db.destroy();
     await rm(home, { recursive: true, force: true });
     tabs.length = 0;
+    bound.length = 0;
   });
 
   function call(method: string, path: string, body?: unknown) {
@@ -123,5 +128,57 @@ describe("start work against a real git repository and the real worktree manager
     expect(summary).toMatchObject({ branch: "task/bd-1-add-login-page", dirty: true, changedFiles: 1, ahead: 0, behind: 0 });
     // No remote and no signed-in gh in this home: PR state is unavailable, not an error.
     expect(summary.prStatus).toBe("unavailable");
+  }, 30_000);
+
+  // Fault detected: a folder project with only `master` and no remote could not start a task
+  // (`fatal: invalid reference: main`).
+  it("starts from a local branch when the project has no remote default and no main", async () => {
+    await git(repo, "branch", "-m", "main", "master");
+    await atomicWriteJson(createProjectRegistry({ homePath: home }).configPath(SLUG), {
+      id: "proj_demo", slug: SLUG, name: "Board demo", kind: "folder", localPath: repo,
+      addedAt: "2026-11-01T00:00:00.000Z", updatedAt: "2026-11-01T00:00:00.000Z", ownerScope: OWNER,
+    });
+    const created = TaskResponseSchema.parse(await (await call("POST", "/tasks", { title: "Local only", clientRequestId: "req_local" })).json()).task;
+    const response = await call("POST", `/tasks/${created.id}/start`, { kind: "terminal", clientRequestId: "req_start_local" });
+    expect(response.status).toBe(201);
+    const { task } = StartTaskResponseSchema.parse(await response.json());
+    const checkout = join(home, "worktrees", SLUG, task.worktreeId!);
+    expect((await git(checkout, "rev-parse", "HEAD")).trim()).toBe((await git(repo, "rev-parse", "master")).trim());
+    // Seen from the task's own checkout the base is still master, so the task's commits count as ahead.
+    await writeFile(join(checkout, "page.ts"), "export {};\n");
+    await git(checkout, "add", "page.ts");
+    await git(checkout, "commit", "-q", "-m", "work");
+    const summary = TaskGitResponseSchema.parse(await (await call("GET", `/tasks/${created.id}/git`)).json()).git;
+    expect(summary).toMatchObject({ branch: "task/bd-1-local-only", ahead: 1, behind: 0 });
+  }, 30_000);
+
+  async function boardChat(title: string) {
+    const created = TaskResponseSchema.parse(await (await call("POST", "/tasks", { title, clientRequestId: "req_chat_task" })).json()).task;
+    await db.updateTable("project_tasks").set({ chat_id: "chat_board" }).where("id", "=", created.id).execute();
+    return async () => TaskResponseSchema.parse(await (await call("GET", `/tasks/${created.id}`)).json()).task;
+  }
+
+  // Fault detected: with its base branch missing, a task's first message ran in the project folder for good.
+  it("refuses a first message while the base branch is missing and uses the task branch once it is back", async () => {
+    const task = await boardChat("Missing base");
+    await git(repo, "checkout", "-q", "-b", "other");
+    await git(repo, "branch", "-m", "main", "parked");
+    await expect(work.prepareFirstTurn(OWNER, "chat_board")).rejects.toMatchObject({ code: "task_session_unavailable" });
+    expect(bound).toEqual([]);
+    await git(repo, "branch", "-m", "parked", "main");
+    await work.prepareFirstTurn(OWNER, "chat_board");
+    const after = await task();
+    expect(after.branch).toBe("task/bd-1-missing-base");
+    expect(bound).toEqual([after.worktreeId]);
+    expect((await git(join(home, "worktrees", SLUG, after.worktreeId!), "rev-parse", "--abbrev-ref", "HEAD")).trim()).toBe(after.branch);
+  }, 30_000);
+
+  it("leaves a repository without commits in the project folder", async () => {
+    await rm(join(repo, ".git"), { recursive: true });
+    await git(repo, "init", "-q", "-b", "main");
+    const task = await boardChat("Empty repository");
+    await work.prepareFirstTurn(OWNER, "chat_board");
+    expect(bound).toEqual([]);
+    expect((await task()).worktreeId).toBeNull();
   }, 30_000);
 });

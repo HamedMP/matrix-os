@@ -2,6 +2,7 @@ import { ROUTINE_DIRECT_DISPATCH, type RoutineDirectDispatch } from "./routine-d
 import { routineCreationContext } from "./routine-creation-policy.js";
 import { chatFollowUpPromptOverride, type ChatProviderPromptOverride } from "./chat-follow-up-prompt.js";
 import { prepareChatSessionContext } from "./session-history.js";
+import { withFirstTurnBrief } from "./first-turn-brief.js";
 import { chatContextRequestHash, type ChatAgentContext } from "./agent-context.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -30,7 +31,7 @@ import type { GoogleModelHistoryReader } from "../google-data/runtime/model-hist
 
 export interface TurnAdmissionOptions {
   repository: Pick<ChatRepository, "get" | "getDetailPage" | "findTurnAdmission" | "getLatestAdapterStateForChat" | "admitTurn" | "finishRun">
-    & Partial<Pick<ChatRepository, "getExecutionDefault">>;
+    & Partial<Pick<ChatRepository, "getExecutionDefault" | "prepareFirstTurn">>;
   catalog: Pick<ChatProviderCatalogService, "getCatalog">;
   adapters: CanonicalChatProviderRegistry;
   executionRoots?: ChatExecutionRootResolver;
@@ -180,6 +181,22 @@ async function admitTimedTurn(
         400,
       );
     }
+    // A board task's chat gets its worktree here, before its first turn picks a root, and the agent gets the task's brief.
+    let brief: string | null = null;
+    if (!setup && record.projectId && record.chat.messageCount === 0 && deps.repository.prepareFirstTurn) {
+      try {
+        brief = await deps.repository.prepareFirstTurn(owner, chatId, {
+          worktree: !input.executionRoot && validated.instance.supports.worktrees !== "none",
+        });
+      } catch (error: unknown) {
+        // Nothing is admitted, so the chat is still empty and sending again prepares it again.
+        console.warn("[chat/orchestrator] First turn preparation failed:", error instanceof Error ? error.name : "UnknownError");
+        throw new CanonicalChatOrchestrationError(
+          safeError("project_unavailable", "The task's worktree could not be prepared. Try again.", true, ["retry"]),
+          503,
+        );
+      }
+    }
     // A turn that names no root runs where the Chat was set up to run: its default worktree, else its Project.
     const rootRef = input.executionRoot ?? chatDefaultExecutionRoot(
       record,
@@ -256,7 +273,8 @@ async function admitTimedTurn(
       actorId: principal.userId,
       purpose: "ai_request",
       turnId,
-      parts: input.parts,
+      // The brief is its own part, ahead of what the person typed, shortened to the room their parts leave.
+      parts: withFirstTurnBrief(input.parts, brief),
       createdAt: timestamp,
     });
     const turn = CanonicalChatTurnSchema.parse({

@@ -104,6 +104,7 @@ describe("project task start work, sessions and pull requests", () => {
   let app: Hono;
   let fake: ReturnType<typeof fakePorts>;
   let sessions: ProjectTaskSessionRepository;
+  let work: ProjectTaskWork;
   let clock = 0;
   let fenceClosed = false;
   const fenced: string[] = [];
@@ -124,14 +125,15 @@ describe("project task start work, sessions and pull requests", () => {
       members: async () => [],
       projects: { getProject: async (slug: string) => (slug === PROJECT.slug
         ? { ok: true as const, project: { ...PROJECT, name: "Board demo", kind: "github" } as never }
-        : { ok: false as const, status: 404, error: { code: "not_found", message: "Project was not found" } }) },
+        : { ok: false as const, status: 404, error: { code: "not_found", message: "Project was not found" } }),
+        getProjectById: async () => ({ ok: true as const, project: { ...PROJECT, name: "Board demo", kind: "github" } as never }) },
       legacyTasks: { listTasks: async () => ({ ok: true as const, tasks: [], nextCursor: null }) },
       publish: async () => {},
       sessions,
       agentStatus: { terminals: fake.ports.terminals },
     });
     clock = 1_000_000;
-    const work = new ProjectTaskWork({ tasks, sessions, ports: fake.ports, cache: new PullRequestCache(500, 60_000, () => clock), now: () => new Date(clock) });
+    work = new ProjectTaskWork({ tasks, sessions, ports: fake.ports, cache: new PullRequestCache(500, 60_000, () => clock), now: () => new Date(clock) });
     app = new Hono();
     fenceClosed = false;
     fenced.length = 0;
@@ -608,5 +610,99 @@ describe("project task start work, sessions and pull requests", () => {
     await start(task, { kind: "terminal", clientRequestId: "req_flaky_source" });
     fake.ports.terminals.existingRefs = async () => { throw new Error("terminal runtime down"); };
     expect((await get(task)).sessions.map((session) => session.unavailable)).toEqual([undefined]);
+  });
+
+  describe("before a task chat's first message", () => {
+    // Fault detected: the board opens the chat directly, so a fresh task never got its worktree or branch.
+    it("gives a board-created task its worktree and branch and binds the chat to it", async () => {
+      const task = await withChat(await create("Fresh card"));
+      await work.prepareFirstTurn(OWNER, task.chatId!);
+      const after = await get(task);
+      expect(after).toMatchObject({ branch: "task/bd-1-fresh-card", status: "backlog" });
+      expect(fake.state.bound.get(task.chatId!)).toBe(after.worktreeId);
+      await work.prepareFirstTurn(OWNER, task.chatId!);
+      expect(fake.state.worktrees.size).toBe(1);
+    });
+
+    it("leaves chats started directly, backfilled chats and chats without a task in the project folder", async () => {
+      for (const createdBy of ["system:chat", "system:backfill"]) {
+        const task = await withChat(await create(`By ${createdBy}`));
+        await db.updateTable("project_tasks").set({ created_by: createdBy }).where("id", "=", task.id).execute();
+        await work.prepareFirstTurn(OWNER, task.chatId!);
+      }
+      await work.prepareFirstTurn(OWNER, "chat_unknown");
+      expect(fake.state.worktrees.size).toBe(0);
+      expect(fake.state.bound.size).toBe(0);
+    });
+
+    it("keeps a start that asked for no worktree in the project folder", async () => {
+      const task = await withChat(await create("In place"));
+      expect((await start(task, { kind: "chat", worktree: "none", clientRequestId: "req_none" })).status).toBe(201);
+      await work.prepareFirstTurn(OWNER, task.chatId!);
+      expect(fake.state.worktrees.size).toBe(0);
+    });
+
+    it("skips projects that are not git repositories", async () => {
+      const task = await withChat(await create("No git"));
+      fake.state.git = false;
+      await work.prepareFirstTurn(OWNER, task.chatId!);
+      expect(fake.state.bound.size).toBe(0);
+      expect((await get(task)).worktreeId).toBeNull();
+    });
+
+    // Fault detected: a failed checkout let the message run in the project folder and used up the only attempt.
+    it("refuses the message when the worktree fails, and prepares it on the retry", async () => {
+      const task = await withChat(await create("Flaky checkout"));
+      const ensure = fake.ports.worktrees.ensure;
+      fake.ports.worktrees.ensure = async () => { throw new Error("checkout failed"); };
+      await expect(work.prepareFirstTurn(OWNER, task.chatId!)).rejects.toMatchObject({ code: "task_session_unavailable" });
+      expect(fake.state.bound.size).toBe(0);
+      fake.ports.worktrees.ensure = ensure;
+      await work.prepareFirstTurn(OWNER, task.chatId!);
+      const after = await get(task);
+      expect(after.branch).toBe("task/bd-1-flaky-checkout");
+      expect(fake.state.bound.get(task.chatId!)).toBe(after.worktreeId);
+    });
+
+    // Fault detected: a message typed in a board task's chat reached the agent without the task's title or description.
+    it("returns the task's brief for its first message, also when the turn runs without a worktree", async () => {
+      const task = await withChat(await create("Fix login", { description: "Users get logged out." }));
+      expect(await work.prepareFirstTurn(OWNER, task.chatId!)).toBe("BD-1: Fix login\n\nUsers get logged out.");
+      const other = await withChat(await create("No worktree"));
+      expect(await work.prepareFirstTurn(OWNER, other.chatId!, undefined, { worktree: false })).toBe("BD-2: No worktree");
+      expect((await get(other)).worktreeId).toBeNull();
+      fake.state.git = false;
+      const plain = await withChat(await create("Plain folder"));
+      expect(await work.prepareFirstTurn(OWNER, plain.chatId!)).toBe("BD-3: Plain folder");
+    });
+
+    it("gives no brief to chats started directly, chats without a task or a task whose start already sent it", async () => {
+      const direct = await withChat(await create("Direct"));
+      await db.updateTable("project_tasks").set({ created_by: "system:chat" }).where("id", "=", direct.id).execute();
+      expect(await work.prepareFirstTurn(OWNER, direct.chatId!)).toBeNull();
+      expect(await work.prepareFirstTurn(OWNER, "chat_unknown")).toBeNull();
+      const started = await withChat(await create("Started"));
+      expect((await start(started, { kind: "chat", clientRequestId: "req_brief_start" })).status).toBe(201);
+      expect(await work.prepareFirstTurn(OWNER, started.chatId!)).toBeNull();
+    });
+
+    it("keeps a long brief within one chat message", async () => {
+      const task = await withChat(await create("Long", { description: "é".repeat(50_000) }));
+      const brief = (await work.prepareFirstTurn(OWNER, task.chatId!))!;
+      expect(brief.length).toBeLessThanOrEqual(16_000);
+      expect(brief.startsWith("BD-1: Long\n\néé")).toBe(true);
+      expect(brief.endsWith("[Description shortened. The task on the board has all of it.]")).toBe(true);
+    });
+
+    // Fault detected: a start that chose the project folder while preparation waited for the fence was overruled.
+    it("keeps a root chosen while it waited for the project's write admission", async () => {
+      const task = await withChat(await create("Raced start"));
+      expect(await work.prepareFirstTurn(OWNER, task.chatId!, async (_caller, _projectId, run) => {
+        expect((await start(task, { kind: "chat", worktree: "none", clientRequestId: "req_raced" })).status).toBe(201);
+        return run();
+      })).toBeNull();
+      expect(fake.state.worktrees.size).toBe(0);
+      expect(fake.state.bound.size).toBe(0);
+    });
   });
 });
