@@ -37,7 +37,8 @@ const IGNORED_ROOM_CAP = 256;
 /**
  * A portal can arrive before the link handler records its account (the bridge
  * creates portals as soon as the login completes). Sync keeps its position and
- * refetches the batch for at most this long, then skips the room as before.
+ * refetches the batch for at most this long per position, however many portals
+ * it holds, then skips those rooms and does not hold for them again.
  */
 export const SYNC_UNMATCHED_PORTAL_HOLD_MS = 120_000;
 export const SYNC_HOLD_RETRY_MS = 2_000;
@@ -204,36 +205,23 @@ export function createBridgeSyncService(options: BridgeSyncServiceOptions): Brid
   const lockRetryMs = options.lockRetryMs ?? SYNC_LOCK_RETRY_MS;
   // Rooms confirmed not to be portals (bridge bot management rooms); capped, oldest evicted.
   const ignoredRooms = new Set<string>();
-  // Portals first seen without a linked account, and when; capped, oldest evicted.
-  const unmatchedPortals = new Map<string, number>();
+  // Portals whose hold ran out without an account: skipped at once from then on. Capped, oldest evicted.
+  const expiredPortals = new Set<string>();
+  // When sync first held at this position: one deadline for the whole batch.
+  let held: { since: string | null; at: number } | null = null;
   const now = options.now ?? Date.now;
   let controller: AbortController | null = null;
   let loop: Promise<void> | null = null;
   let health: BridgeSyncHealth = "idle";
 
-  function rememberIgnored(roomId: string): void {
-    ignoredRooms.delete(roomId);
-    ignoredRooms.add(roomId);
-    while (ignoredRooms.size > IGNORED_ROOM_CAP) {
-      const oldest = ignoredRooms.values().next().value;
+  function remember(rooms: Set<string>, roomId: string): void {
+    rooms.delete(roomId);
+    rooms.add(roomId);
+    while (rooms.size > IGNORED_ROOM_CAP) {
+      const oldest = rooms.values().next().value;
       if (oldest === undefined) break;
-      ignoredRooms.delete(oldest);
+      rooms.delete(oldest);
     }
-  }
-
-  /** True while a portal without an account is still within its hold window. */
-  function holdForAccount(roomId: string): boolean {
-    let firstSeen = unmatchedPortals.get(roomId);
-    if (firstSeen === undefined) {
-      firstSeen = now();
-      unmatchedPortals.set(roomId, firstSeen);
-      while (unmatchedPortals.size > IGNORED_ROOM_CAP) {
-        const oldest = unmatchedPortals.keys().next().value;
-        if (oldest === undefined) break;
-        unmatchedPortals.delete(oldest);
-      }
-    }
-    return now() - firstSeen <= SYNC_UNMATCHED_PORTAL_HOLD_MS;
   }
 
   async function acceptInvites(session: MessagingBridgeSession, response: MatrixSyncResponse, signal?: AbortSignal): Promise<void> {
@@ -306,7 +294,7 @@ export function createBridgeSyncService(options: BridgeSyncServiceOptions): Brid
     const accounts = await options.store.listBridgeAccounts(options.ownerId);
     const conversations: BridgeConversationUpsert[] = [];
     const messages: BridgeMessageInsert[] = [];
-    let hold = false;
+    const waiting: string[] = [];
 
     for (const [roomId, room] of joined) {
       const timeline = room.timeline?.events ?? [];
@@ -322,17 +310,17 @@ export function createBridgeSyncService(options: BridgeSyncServiceOptions): Brid
         stateEvents = await options.sessions.withSession((current) => options.matrix.getRoomState(current, roomId, signal));
         detected = detectBridgeNetwork(stateEvents);
         if (!detected) {
-          rememberIgnored(roomId);
+          remember(ignoredRooms, roomId);
           continue;
         }
       }
       const network = detected?.network ?? existing!.network;
       const accountId = pickAccount(accounts, network, detected?.receiver, existing);
       if (!accountId) {
-        if (holdForAccount(roomId)) hold = true;
+        if (!expiredPortals.has(roomId)) waiting.push(roomId);
         continue;
       }
-      unmatchedPortals.delete(roomId);
+      expiredPortals.delete(roomId);
       const gap = since && room.timeline?.limited && room.timeline.prev_batch
         ? await backfill(roomId, room.timeline.prev_batch, since, signal)
         : { events: [], state: [] };
@@ -360,7 +348,12 @@ export function createBridgeSyncService(options: BridgeSyncServiceOptions): Brid
       }
     }
 
-    if (hold) throw new BridgeSyncHoldError();
+    if (waiting.length > 0) {
+      if (held?.since !== since) held = { since, at: now() };
+      if (now() - held.at <= SYNC_UNMATCHED_PORTAL_HOLD_MS) throw new BridgeSyncHoldError();
+      for (const roomId of waiting) remember(expiredPortals, roomId);
+    }
+    held = null;
     const result = await options.store.applySyncBatch({
       ownerId: options.ownerId,
       previousBatch: since,

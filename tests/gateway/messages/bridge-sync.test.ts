@@ -412,6 +412,30 @@ describe("messaging bridge sync service", () => {
     await expect(store.getSyncPosition(ownerId)).resolves.toBe("s4");
   });
 
+  it("holds a batch of more unmatched portals than it remembers for one bounded wait, then saves the rest", async () => {
+    const rooms = Array.from({ length: 300 }, (_, index) => `!li${index}:${bridgeServer}`);
+    const batch = () => syncResponse("s1", { join: {
+      [portal]: { state: { events: portalState("whatsapp") }, timeline: { events: [textEvent("$wa1", ghost, "still syncing", "2026-11-22T10:00:00.000Z")] } },
+      ...Object.fromEntries(rooms.map((roomId, index) => [roomId, {
+        state: { events: portalState("linkedin") },
+        timeline: { events: [textEvent(`$li${index}`, `@linkedin_${index}:${bridgeServer}`, "hello", "2026-11-22T10:00:00.000Z")] },
+      }])),
+    } });
+    let clock = Date.parse("2026-11-22T10:00:00.000Z");
+    const sync = service({ now: () => clock });
+
+    homeserver.syncQueue.push(batch());
+    await expect(sync.syncOnce()).rejects.toBeInstanceOf(BridgeSyncHoldError);
+    clock += SYNC_UNMATCHED_PORTAL_HOLD_MS / 2;
+    homeserver.syncQueue.push(batch());
+    await expect(sync.syncOnce()).rejects.toBeInstanceOf(BridgeSyncHoldError);
+    clock += SYNC_UNMATCHED_PORTAL_HOLD_MS / 2 + 1;
+    homeserver.syncQueue.push(batch());
+    await sync.syncOnce();
+    await expect(store.getSyncPosition(ownerId)).resolves.toBe("s1");
+    expect((await store.listMessages(ownerId, portal, { limit: 50 })).items.map((item) => item.eventId)).toEqual(["$wa1"]);
+  });
+
   it("keeps a known room on its account when an incremental batch carries no receiver", async () => {
     const work = await store.recordLinkedAccount({ ownerId, network: "whatsapp", loginId: "login_wa_work" });
     const personal = (await store.listBridgeAccounts(ownerId)).find((account) => account.loginId === "login_wa")!;
