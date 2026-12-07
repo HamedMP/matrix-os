@@ -33,8 +33,8 @@ function bridge(deliver: MessagingBridgeService["deliver"]): MessagingBridgeServ
   return { ownerId, deliver } as unknown as MessagingBridgeService;
 }
 
-async function approve(app: ReturnType<typeof createMessagingTestApp>) {
-  const res = await app.request(`/api/messages/drafts/${replyId}/approve`, {
+async function approve(app: ReturnType<typeof createMessagingTestApp>, id = replyId) {
+  const res = await app.request(`/api/messages/drafts/${id}/approve`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ baseStatus: "approval_required" }),
@@ -167,6 +167,44 @@ describe("retrying an approved reply that failed to deliver", () => {
       expect(deliver.mock.calls.map((call) => call[2].clientTxnId)).toEqual([created.id, created.id]);
       await expect(repository.getReply({ ownerId, replyId: created.id })).resolves.toMatchObject({ status: "sent", failureCode: undefined });
       expect((await post("failed")).status).toBe(404);
+    } finally {
+      await repository.destroy();
+    }
+  });
+});
+
+describe("approved replies in serverless bridge rooms", () => {
+  it("lets the owner enable replies and deliver an approved draft in a room id without a server part", async () => {
+    // Room versions 12+ (the deployed homeserver) mint room ids with no `:server` suffix.
+    const serverless = "!Xh0vAq3c9V_7f-kZQe2rTnYbLmP4sWdUoJ1iGy5aE8";
+    const pglite = await KyselyPGlite.create();
+    const repository = new MessagingKyselyRepository(pglite.dialect);
+    await repository.bootstrap();
+    try {
+      const account = await linkTestAccount(repository, { ownerId, loginId: "wa_v12" });
+      await repository.upsertConversation({ ownerId, roomId: serverless, networkSlug: "whatsapp", accountId: account.id, displayName: "Sara" });
+      const deliver = vi.fn(async (_owner: string, _room: string, body: { body: string; clientTxnId: string }) => ({
+        eventId: "$Fq1Zr0serverlessEventId", clientTxnId: body.clientTxnId, direction: "outgoing" as const, senderName: "You",
+        kind: "text" as const, body: body.body, occurredAt: now, delivery: "sent" as const,
+      }));
+      const app = createMessagingTestApp(repository, ownerId, { bridge: bridge(deliver) });
+
+      const enabled = await app.request(`/api/messages/conversations/${encodeURIComponent(serverless)}/permissions`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ baseRevision: 1, readEnabled: true, replyEnabled: true, automationEnabled: false, mentionOnly: false }),
+      });
+      expect(enabled.status).toBe(200);
+      const created = await repository.createReply({
+        ownerId, roomId: serverless, source: "hermes", status: "approval_required", body: "On my way",
+        permissionRevision: 2, clientTxnId: "txn_v12",
+      });
+      const drafts = await app.request(`/api/messages/drafts?roomId=${encodeURIComponent(serverless)}`);
+      expect(drafts.status).toBe(200);
+      expect(await approve(app, created.id)).toEqual({
+        status: 202, body: { replyId: created.id, status: "sent", matrixEventId: "$Fq1Zr0serverlessEventId" },
+      });
+      expect(deliver).toHaveBeenCalledWith(ownerId, serverless, { body: "On my way", clientTxnId: created.id });
     } finally {
       await repository.destroy();
     }

@@ -1,5 +1,9 @@
 import { z } from "zod/v4";
 import {
+  MatrixEventIdSchema as BridgeMatrixEventIdSchema,
+  MatrixRoomIdSchema as BridgeMatrixRoomIdSchema,
+} from "@matrix-os/contracts/messaging-bridge";
+import {
   MESSAGING_IDEMPOTENCY_RETENTION_MS,
   MESSAGING_MEDIA_CAPS,
   MESSAGING_QUEUE_CAPS,
@@ -20,8 +24,9 @@ export const MessagingMappingIdSchema = z.string().trim().regex(/^map_[A-Za-z0-9
 export const MessagingEventIdSchema = z.string().trim().min(1).max(512);
 export const MessagingReplyIdSchema = z.string().trim().regex(/^reply_[A-Za-z0-9_-]{12,96}$/);
 export const HermesWorkItemIdSchema = z.string().trim().regex(/^work_[A-Za-z0-9_-]{12,96}$/);
-export const MatrixRoomIdSchema = z.string().trim().regex(/^![A-Za-z0-9_-]+:[A-Za-z0-9.-]+$/);
-export const MatrixEventIdSchema = z.string().trim().regex(/^\$[A-Za-z0-9_./=+-]+:[A-Za-z0-9.-]+$/);
+// Shared with the bridge: room versions 3+ / 12+ mint event and room ids without a `:server` part.
+export const MatrixRoomIdSchema = z.string().trim().pipe(BridgeMatrixRoomIdSchema);
+export const MatrixEventIdSchema = z.string().trim().pipe(BridgeMatrixEventIdSchema);
 export const MatrixUserIdSchema = z.string().trim().regex(/^@[A-Za-z0-9_.=/-]+:[A-Za-z0-9.-]+$/);
 export const CursorSchema = z.string().trim().min(1).max(256);
 export const ClientTxnIdSchema = z.string().trim().min(1).max(128);
