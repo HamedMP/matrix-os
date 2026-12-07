@@ -1,5 +1,6 @@
 import { useUi } from "../../stores/ui";
 import { DesktopViewMenu } from "@matrix-os/ui";
+import { useStudioSpike } from "../../stores/studio-spike";
 import { useNativeDesktopMode } from "../../stores/native-desktop-mode";
 import { PanelLeft } from "@renderer/lib/hugeicons";
 import type { DesktopSurface } from "../../stores/desktop-surfaces";
@@ -48,7 +49,7 @@ export default function DesktopTabStrip({
         selected={sidebarOpen}
         onClick={onToggleSidebar}
       />
-      <DesktopViewMenu overlay={menuOverlay} tab mode={mode} selected={workspaceView === "desktop"} onShowDesktop={onShowDesktop} onModeChange={setMode} />
+      <DesktopViewMenu overlay={menuOverlay} tab mode={mode} selected={workspaceView === "desktop"} onShowDesktop={onShowDesktop} onModeChange={setMode} onStudio={() => useStudioSpike.getState().setEnabled(true)} />
       {tabbed.map((tab) => {
         const active = workspaceView === "tabs" && tab.id === activeTabId;
         return (

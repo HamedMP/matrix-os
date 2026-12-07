@@ -166,7 +166,9 @@ export default function SettingsView({
   return (
     <div className="flex min-h-0 flex-1">
       {controlledSection === undefined ? (
-        <SettingsSidebar section={section} onSectionChange={selectSection} />
+        <div className="w-[232px] shrink-0 border-r" style={{ borderColor: "var(--border-subtle)" }}>
+          <SettingsSidebar section={section} onSectionChange={selectSection} />
+        </div>
       ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-[780px] px-8 py-7">

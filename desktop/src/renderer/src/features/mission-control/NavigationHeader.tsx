@@ -4,7 +4,6 @@ import { desktopPlatform } from "../../lib/desktop-platform";
 import { titlebarLayout } from "../../lib/titlebar-chrome";
 import DesktopHeaderTabs from "../desktop-shell/DesktopHeaderTabs";
 import DesktopModeControls from "../desktop-shell/DesktopModeControls";
-import { useStudioSpike } from "../../stores/studio-spike";
 
 export default function NavigationHeader() {
   const layout = titlebarLayout(desktopPlatform());
@@ -31,8 +30,6 @@ export default function NavigationHeader() {
       {layout.reservesLeftControls && <div aria-hidden="true" />}
       <div className="flex h-full min-w-0 items-center gap-0 pr-2">
         <DesktopHeaderTabs />
-        {/* SPIKE (ENG-732): entry to the Studio prototype. */}
-        <button type="button" className="ml-1 h-6 rounded-md px-2 text-[12px] hover:bg-[var(--bg-hover)]" style={{ color: "var(--text-secondary)" }} onClick={() => useStudioSpike.getState().setEnabled(true)}>Studio</button>
         <DesktopModeControls />
       </div>
     </header>
