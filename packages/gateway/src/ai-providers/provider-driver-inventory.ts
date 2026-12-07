@@ -70,11 +70,11 @@ function antigravityDriver(result: AntigravityProbeResult | null): Driver {
     capabilities: ["tools", "resume", "reasoning", "cancellation"] };
 }
 
-async function boundedAntigravityProbe(probe: AntigravityCliProbe): Promise<AntigravityProbeResult | null> {
+async function boundedAntigravityProbe(probe: AntigravityCliProbe, refresh: boolean): Promise<AntigravityProbeResult | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      probe(),
+      probe({ refresh }),
       new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ANTIGRAVITY_INVENTORY_BUDGET_MS); }),
     ]);
   } catch (error) {
@@ -87,19 +87,21 @@ export function createProviderDriverInventoryReader(options: {
   detectAgentInstallations: () => Promise<{ agents: AgentStatus[] }>;
   runtimeSource: AgentRuntimeSource;
   antigravityProbe?: AntigravityCliProbe;
-}): (signal: AbortSignal) => Promise<AiProviderSnapshotV3["drivers"]> {
+}): (signal: AbortSignal, options?: { refresh?: boolean }) => Promise<AiProviderSnapshotV3["drivers"]> {
   if (typeof options.detectAgentInstallations !== "function") {
     throw new Error("Agent installation inventory is required");
   }
   if (typeof options.runtimeSource !== "function") {
     throw new Error("Agent runtime inventory is required");
   }
-  return async (signal) => {
+  // A Settings refresh reaches the probe too; it is single-flight, so the driver
+  // and native catalog read one shared verdict.
+  return async (signal, { refresh = false } = {}) => {
     signal.throwIfAborted();
     const [runtime, installations, antigravity] = await Promise.all([
       options.runtimeSource(signal),
       options.detectAgentInstallations(),
-      options.antigravityProbe ? boundedAntigravityProbe(options.antigravityProbe) : undefined,
+      options.antigravityProbe ? boundedAntigravityProbe(options.antigravityProbe, refresh) : undefined,
     ]);
     signal.throwIfAborted();
     return [

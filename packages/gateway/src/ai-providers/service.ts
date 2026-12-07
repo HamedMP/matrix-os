@@ -77,7 +77,7 @@ interface AiProviderServiceOptions {
   healthProbe?: AiProviderHealthProbe;
   healthCache?: ProviderHealthCache<AiProviderReadiness>;
   healthTimeoutMs?: number;
-  driverInventory?: (signal: AbortSignal) => Promise<AiProviderSnapshotV3["drivers"]>;
+  driverInventory?: (signal: AbortSignal, options?: { refresh?: boolean }) => Promise<AiProviderSnapshotV3["drivers"]>;
   fundedCredentialProvider?: MatrixFundedCredentialProvider;
   fundedReadinessReader?: FundedAiReadinessReader;
   codexNativeKeyReadiness?: () => Promise<AiProviderReadiness | null>;
@@ -304,7 +304,7 @@ export class AiProviderService implements AiProviderSnapshotReader {
     } finally { if (onAbort) signal.removeEventListener("abort", onAbort); }
   }
 
-  async #drivers(managedMatrixOnly = false): Promise<AiProviderSnapshotV3["drivers"]> {
+  async #drivers(managedMatrixOnly = false, refresh = false): Promise<AiProviderSnapshotV3["drivers"]> {
     const kernel = AiProviderDriverViewSchema.parse({
       id: "kernel",
       displayName: "Claude SDK",
@@ -325,7 +325,7 @@ export class AiProviderService implements AiProviderSnapshotReader {
         }, 6_000);
       });
       const discovered = AiProviderDriverViewSchema.array().max(19).parse(
-        await Promise.race([this.#driverInventory(controller.signal), deadline]),
+        await Promise.race([this.#driverInventory(controller.signal, { refresh }), deadline]),
       );
       const seen = new Set([kernel.id]);
       const unique = discovered.filter((driver) => {
@@ -425,7 +425,7 @@ export class AiProviderService implements AiProviderSnapshotReader {
     // These observations are independent. A slow CLI must not serialize the
     // funding and credential checks behind its bounded inventory deadline.
     const [drivers, funded, apiKeyReadiness, profileReadiness, observedNativeCatalog] = await Promise.all([
-      this.#drivers(managedMatrixOnly),
+      this.#drivers(managedMatrixOnly, options.refresh === true),
       !options.suppressFundedProbes && credentials.matrixIncluded.state === "ready" && this.#fundedReadiness
         ? this.#fundedReadiness.read()
         : undefined,

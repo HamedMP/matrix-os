@@ -61,6 +61,14 @@ describe("provider settings driver inventory", () => {
         capabilities: ["tools", "resume", "reasoning", "cancellation"], ...expected }]);
     });
 
+    it("forwards a Settings refresh to the probe so the driver and catalog share one fresh verdict", async () => {
+      const probe = vi.fn(async () => ready);
+      const read = createProviderDriverInventoryReader({ detectAgentInstallations: noAgents, runtimeSource: emptyRuntime, antigravityProbe: probe });
+      await read(AbortSignal.timeout(1_000), { refresh: true });
+      await read(AbortSignal.timeout(1_000));
+      expect(probe.mock.calls).toEqual([[{ refresh: true }], [{ refresh: false }]]);
+    });
+
     it("keeps every other driver when the probe outlives its budget", async () => {
       vi.useFakeTimers();
       try {

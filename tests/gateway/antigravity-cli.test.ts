@@ -102,6 +102,8 @@ describe("createAntigravityCliProbe", () => {
     ["output over 256 KiB", "head -c 300000 /dev/zero | tr '\\0' 'a'", "error"],
     ["a failing exit without models", "echo boom >&2; exit 3", "error"],
     ["no recognizable models", "echo 'Fetching available models...'", "invalid_output"],
+    // A partial list before a failing exit is not proof that the account works.
+    ["model lines followed by a failing exit", "printf 'gemini-4-neon-high\\tGemini 4 Neon (High)\\n'; exit 2", "error"],
   ] as const)("fails closed on %s", async (_label, script, reason) => {
     const { home, executable } = await fakeAgy(script);
     const probe = createAntigravityCliProbe({ homePath: home, resolveExecutable: async () => executable });

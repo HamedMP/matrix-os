@@ -91,8 +91,10 @@ function verdict(run: AntigravityRunResult, now: Date): AntigravityProbeResult {
   if (run.status === "error") return { state: "unavailable", reason: "error" };
   // agy 1.5.x prints sign-in guidance, sometimes with exit 0.
   if (/Please sign in/i.test(run.stdout) || /Please sign in/i.test(run.stderr)) return { state: "signed_out" };
+  // Only a clean exit proves the list is complete and the account works.
+  if (run.code !== 0) return { state: "unavailable", reason: "error" };
   const models = parseAntigravityModels(run.stdout);
-  if (models.length === 0) return { state: "unavailable", reason: run.code === 0 ? "invalid_output" : "error" };
+  if (models.length === 0) return { state: "unavailable", reason: "invalid_output" };
   return {
     state: "ready", models, defaultModelId: models[0]!.id, checkedAt: now.toISOString(),
     staleAfter: new Date(now.getTime() + READY_TTL_MS).toISOString(),
