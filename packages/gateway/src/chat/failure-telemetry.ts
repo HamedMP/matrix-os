@@ -17,7 +17,7 @@ const ERROR_REASONS: Record<string, string> = {
   run_unavailable: "Agent run state unavailable",
   run_failed: "Agent execution failed; detailed reason unavailable",
 };
-const ProviderSchema = z.enum(["codex", "claude_code", "kernel", "pi", "opencode", "openclaw", "hermes", "other"]);
+const ProviderSchema = z.enum(["codex", "claude_code", "kernel", "pi", "opencode", "openclaw", "hermes", "antigravity", "other"]);
 const FailureMetadataSchema = z.object({
   provider: ProviderSchema,
   errorCode: CanonicalChatSafeErrorSchema.shape.code,

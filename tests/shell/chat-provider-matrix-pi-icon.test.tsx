@@ -77,3 +77,13 @@ describe("reserved general Matrix AI Chat artwork", () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 });
+
+describe("Web Chat Antigravity artwork", () => {
+  it.each([false, true])("uses the shipped Antigravity mark on a white tile with a hairline edge (small=%s)", (small) => {
+    const { container } = render(<WebProviderDriverIcon kind="antigravity" small={small} />);
+    const tile = container.querySelector(".matrix-ap-agent-logo") as HTMLElement | null;
+    expect(tile).toHaveStyle({ background: "#FFFFFF" });
+    expect(tile?.style.boxShadow).toBe("inset 0 0 0 1px rgb(0 0 0 / 0.12)");
+    expect(tile?.querySelector("img")?.getAttribute("src")).toMatch(/\/agent-logos\/antigravity\.svg$/);
+  });
+});

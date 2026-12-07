@@ -50,7 +50,7 @@ const ADAPTER_VERSION = "1.0.0";
 type SystemDriverKind = typeof SYSTEM_DRIVERS[number];
 const MAX_EFFORTS = 4;
 const MAX_SKILLS = 64;
-const CODING_SETUP: Record<CodingDriverKind, {
+const CODING_SETUP: Record<Exclude<CodingDriverKind, "antigravity">, {
   command: string;
   installPackage: string;
   installFlags?: string;
@@ -73,6 +73,13 @@ const CODING_SETUP: Record<CodingDriverKind, {
     installFlags: "--ignore-scripts",
   },
 };
+/** Google's installer command exceeds the 280-character setup-command wire bound,
+ * so install and Google sign-in both run from the Agents & providers workflows. */
+const ANTIGRAVITY_SETTINGS_ACTION = {
+  id: "antigravity_settings",
+  kind: "open_settings",
+  label: "Agents & providers",
+} satisfies CanonicalProviderSetupAction;
 
 type InstanceDraft = Omit<CanonicalProviderInstanceDescriptor, "catalogRevision">;
 type CodingDriverKind = typeof CODING_DRIVERS[number];
@@ -122,6 +129,7 @@ function codingDriverKind(provider: AgentProviderSummary): CodingDriverKind | nu
   if (provider.kind === "codex" || provider.id === "codex") return "codex";
   if (provider.kind === "opencode" || provider.id === "opencode") return "opencode";
   if (provider.kind === "pi" || provider.id === "pi") return "pi";
+  if (provider.id === "antigravity") return "antigravity";
   return null;
 }
 
@@ -139,6 +147,16 @@ function codingSupports(
   supportedModes: string[],
 ): CanonicalProviderSupport {
   const isCodex = driverKind === "codex";
+  if (driverKind === "antigravity") {
+    // Read-only bubblewrap turns: approvals answer agy's permission requests once;
+    // there is no steering, structured input, or Matrix tool bridge.
+    return {
+      rootChat: true, resume: true, cancellation: true, steering: "none",
+      attachments: ["file", "structured_ref"], tools: [], approvals: true, userInput: false,
+      worktrees: "optional", resources: ["file", "folder", "project", "task", "app", "terminal_session"],
+      interactionModes: ["default"], permissionModes: ["supervised"],
+    };
+  }
   return {
     rootChat: true,
     resume: true,
@@ -245,8 +263,10 @@ function codingInstance(
     driverKind,
     displayName: provider.displayName,
     ...(driverKind === "claude_code" ? { connectionLabel: "Claude subscription" } : {}),
+    ...(driverKind === "antigravity" ? { connectionLabel: "Antigravity account" } : {}),
     availability,
-    workspaceRequirement: "project_optional",
+    // Antigravity's sandbox mounts a project read-only; the owner home is never a workspace.
+    workspaceRequirement: driverKind === "antigravity" ? "project_required" : "project_optional",
     models: visibleModels,
     options: availability !== "available" ? [] : options.map((option) => (
       modelSpeedTiers && option.id === CODEX_CHAT_SPEED_OPTION
@@ -285,6 +305,7 @@ function visibleSetupCommand(command: string): string {
 function missingCodingSetupActions(
   driverKind: CodingDriverKind,
 ): CanonicalProviderSetupAction[] {
+  if (driverKind === "antigravity") return [ANTIGRAVITY_SETTINGS_ACTION];
   const actionId = driverKind === "claude_code" ? "claude" : driverKind;
   const displayName = driverDisplayName(driverKind);
   const setup = CODING_SETUP[driverKind];
@@ -653,10 +674,12 @@ export function createChatProviderCatalogService(options: {
         skills,
       });
     });
-    const completeCodingInstances = scope.coding.map((kind) =>
-      codingInstances.find((instance) => instance.driverKind === kind)
-        ?? unavailableCodingInstance(kind, skills, codingResult.status === "fulfilled")
-    );
+    // Antigravity exists only where the gateway registered its confined adapter.
+    const completeCodingInstances = scope.coding.flatMap((kind) => {
+      const found = codingInstances.find((instance) => instance.driverKind === kind);
+      if (found) return [found];
+      return kind === "antigravity" ? [] : [unavailableCodingInstance(kind, skills, codingResult.status === "fulfilled")];
+    });
     const aiSnapshot = aiProviderResult.status === "fulfilled"
       ? aiProviderResult.value
       : undefined;
@@ -691,7 +714,7 @@ export function createChatProviderCatalogService(options: {
       ...(instances.some((instance) => instance.driverKind === "kernel") ? ["kernel" as const] : []),
       ...(instances.some((instance) => instance.driverKind === "matrix_pi") ? ["matrix_pi" as const] : []),
       ...SYSTEM_DRIVERS,
-      ...CODING_DRIVERS,
+      ...CODING_DRIVERS.filter((kind) => kind !== "antigravity" || instances.some((instance) => instance.driverKind === kind)),
     ];
     const drivers = driverKinds.filter(scope.acceptsDriver).map((kind) => ({
       kind,

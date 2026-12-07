@@ -1484,6 +1484,7 @@ export async function createGateway(config: GatewayConfig) {
     harnessSettingsSource: providerSettingsStore,
     executableDriverKinds: canonicalExecutableDriverKinds,
     credentialedDriverKinds: ["pi", "opencode"],
+    antigravityProbe,
     driveContextReady: () => chatDriveContext.service !== null,
   });
   let canonicalChatProviderCatalog = baseCanonicalChatProviderCatalog;

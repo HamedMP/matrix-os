@@ -1,5 +1,5 @@
 import type { CodexCatalogObservation } from "../ai-providers/codex-native-observation.js";
-import { isRunnableGenericHarnessCredentialRoute, isLocallyObservedNativeHarnessRoute, isSupportedGenericHarnessCredentialRoute,
+import { isAntigravityNativeRoute, isRunnableGenericHarnessCredentialRoute, isLocallyObservedNativeHarnessRoute, isSupportedGenericHarnessCredentialRoute,
   type AiProviderSnapshotV3, type CanonicalProviderDriverKind, type CanonicalProviderInstanceDescriptor, type CanonicalProviderSetupAction,
   type ProviderAccessSource, type ProviderHarnessInstance, type ProviderHarnessKind, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { hermesNativeModelId } from "../ai-providers/hermes-native-catalog.js";
@@ -80,8 +80,8 @@ export function applyHarnessSettings(input: {
   aiSnapshot?: AiProviderSnapshotV3;
 }): InstanceDraft[] {
   const projected = input.instances.map((instance) => {
-    if (instance.driverKind === "codex" || instance.driverKind === "claude_code") {
-      const harnessKind = instance.driverKind === "codex" ? "codex" : "claude";
+    if (instance.driverKind === "codex" || instance.driverKind === "claude_code" || instance.driverKind === "antigravity") {
+      const harnessKind = instance.driverKind === "codex" ? "codex" : instance.driverKind === "antigravity" ? "antigravity" : "claude";
       if (input.executableDriverKinds !== undefined && !input.executableDriverKinds.includes(instance.driverKind)) {
         return unavailableInstance(instance, "runtime_not_runnable");
       }
@@ -93,6 +93,14 @@ export function applyHarnessSettings(input: {
       const enabled = saved.filter((harness) => harness.configuredEnabled ?? harness.enabled);
       if (input.settingsAvailable && saved.length > 0 && enabled.length === 0) {
         return unavailableInstance(instance, "disabled_in_settings");
+      }
+      if (instance.driverKind === "antigravity") {
+        // Signed-out or missing agy keeps its own setup action; a runnable one
+        // needs exactly the fixed route paid through the owner's Antigravity account.
+        if (instance.availability !== "available" || !input.settingsAvailable || saved.length === 0) return instance;
+        const source = input.settings?.accessSources.find((candidate) => candidate.id === enabled[0]?.accessSourceId);
+        return enabled.length === 1 && isAntigravityNativeRoute(enabled[0]!, source)
+          ? instance : unavailableInstance(instance, "runtime_not_runnable");
       }
       // Native Claude runs only on an explicitly selected owner credential:
       // the Claude subscription or the owner's own Anthropic API key, never Matrix AI.

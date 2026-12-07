@@ -3,7 +3,7 @@ import { MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID } from "@matrix-os/contracts";
 import { MANAGED_PI_INSTANCE_ID } from "../bots/route-resolver.js";
 
 export const CHAT_SYSTEM_DRIVERS = ["hermes", "openclaw"] as const;
-export const CHAT_CODING_DRIVERS = ["codex", "claude_code", "opencode", "pi"] as const;
+export const CHAT_CODING_DRIVERS = ["codex", "claude_code", "opencode", "pi", "antigravity"] as const;
 
 /** Only registered canonical instance IDs may choose an admission discovery scope. */
 export function chatCatalogDiscoveryScope(selection?: CanonicalChatModelSelection, observationScope?: "canonical_matrix") {

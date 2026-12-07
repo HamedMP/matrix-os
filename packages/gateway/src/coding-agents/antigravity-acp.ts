@@ -52,11 +52,22 @@ export interface AntigravityPermissionRequest {
   /** agy's id for the tool call; matches the `tool_call` session update. */
   toolCallId: string;
   kind?: string;
+  /** agy offered an `allow_once` option, so the action can be allowed one time. */
+  allowOnce: boolean;
+  /** agy's `rawInput.CommandLine`, only when it is a string within the command-preview bound; owner content, never shown raw. */
+  commandLine?: string;
 }
 /** A policy can grant or refuse one action at a time; standing grants are never selected. */
 export type AntigravityPermissionDecision = "allow_once" | "reject_once" | "cancelled";
+/** Matches the shared command-preview policy's input bound; longer or non-string input is dropped. */
+const MAX_COMMAND_LINE_CHARS = 4_000;
+function commandLineOf(rawInput: unknown): string | undefined {
+  if (!rawInput || typeof rawInput !== "object" || !Object.hasOwn(rawInput, "CommandLine")) return undefined;
+  const value = (rawInput as { CommandLine?: unknown }).CommandLine;
+  return typeof value === "string" && value.length <= MAX_COMMAND_LINE_CHARS ? value : undefined;
+}
 export type AntigravityPermissionPolicy = (request: AntigravityPermissionRequest, signal: AbortSignal) => Promise<AntigravityPermissionDecision>;
-/** Read-only Chat: every permission request is refused. */
+/** Refuses every permission request; used when no owner can be asked. */
 export const denyAntigravityPermissions: AntigravityPermissionPolicy = async () => "reject_once";
 
 export interface AntigravityAcpClientOptions {
@@ -134,10 +145,13 @@ export function createAntigravityAcpClient(options: AntigravityAcpClientOptions)
     const controller = new AbortController();
     permissions.set(id, controller);
     const { sessionId, toolCall, options: offered } = parsed.data;
+    const commandLine = commandLineOf(toolCall.rawInput);
     let decision: AntigravityPermissionDecision;
     try {
       decision = await Promise.race([
-        options.permissionPolicy({ sessionId, toolCallId: toolCall.toolCallId, ...(toolCall.kind ? { kind: toolCall.kind } : {}) }, controller.signal),
+        options.permissionPolicy({ sessionId, toolCallId: toolCall.toolCallId, ...(toolCall.kind ? { kind: toolCall.kind } : {}),
+          allowOnce: offered.some(option => option.kind === "allow_once"),
+          ...(commandLine === undefined ? {} : { commandLine }) }, controller.signal),
         new Promise<"cancelled">(resolve => controller.signal.addEventListener("abort", () => resolve("cancelled"), { once: true })),
       ]);
     } catch (error: unknown) {
@@ -146,9 +160,9 @@ export function createAntigravityAcpClient(options: AntigravityAcpClientOptions)
     }
     if (controller.signal.aborted) decision = "cancelled";
     if (permissions.get(id) === controller) permissions.delete(id);
-    const choice = decision === "allow_once" ? offered.find(option => option.kind === "allow_once")
-      : decision === "reject_once" ? offered.find(option => option.kind === "reject_once") ?? offered.find(option => option.kind === "reject_always")
-      : undefined;
+    // Standing options are never selected: allow_always grants too much, and
+    // reject_always would silence every later approval card in the session.
+    const choice = decision === "cancelled" ? undefined : offered.find(option => option.kind === decision);
     respond(id, { result: { outcome: choice ? { outcome: "selected", optionId: choice.optionId } : { outcome: "cancelled" } } });
   }
 
@@ -205,8 +219,10 @@ export function createAntigravityAcpClient(options: AntigravityAcpClientOptions)
           if (line.trim()) onFrame(line);
         });
       } catch (error: unknown) {
-        if (!(error instanceof RangeError)) throw error;
-        fatal("Antigravity sent an oversized frame");
+        // This runs inside agy's stdout listener: nothing may escape to the
+        // process. Any failure ends this turn only.
+        if (error instanceof RangeError) fatal("Antigravity sent an oversized frame");
+        else { console.warn("[antigravity] ACP frame handling failed:", error instanceof Error ? error.name : "UnknownError"); fatal("Antigravity frame handling failed"); }
       }
     },
     /** Flushes a final unterminated frame when agy's stdout ends. */
@@ -216,8 +232,8 @@ export function createAntigravityAcpClient(options: AntigravityAcpClientOptions)
         const tail = buffer.finish();
         if (tail.trim()) onFrame(tail);
       } catch (error: unknown) {
-        if (!(error instanceof RangeError)) throw error;
-        fatal("Antigravity sent an oversized frame");
+        if (error instanceof RangeError) fatal("Antigravity sent an oversized frame");
+        else { console.warn("[antigravity] ACP frame handling failed:", error instanceof Error ? error.name : "UnknownError"); fatal("Antigravity frame handling failed"); }
       }
     },
     request<T>(method: string, params: unknown, schema: z.ZodType<T>, requestOptions: { timeoutMs?: number } = {}): Promise<T> {

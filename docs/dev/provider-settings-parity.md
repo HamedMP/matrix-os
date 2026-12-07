@@ -13,7 +13,7 @@ copy:
 
 | Term | Meaning | Examples |
 |---|---|---|
-| **Harness** | The executable agent runtime that plans and performs a turn. A harness can be installed, enabled, disabled, healthy, or unavailable. | Hermes, OpenClaw, Pi, OpenCode, Codex, Claude |
+| **Harness** | The executable agent runtime that plans and performs a turn. A harness can be installed, enabled, disabled, healthy, or unavailable. | Hermes, OpenClaw, Pi, OpenCode, Codex, Claude, Antigravity |
 | **Model provider** | The inference service that serves a model. A model provider is not an agent runtime or managed gateway. | Anthropic, OpenAI, OpenRouter, Baseten |
 | **Account** | An owner-scoped authenticated identity or API-key profile for a harness or model provider. More than one account may exist for the same provider. | Personal Anthropic, Work OpenRouter, Codex subscription |
 | **Access source** | The exact credential and funding path selected for one run. It answers who supplies access and who is charged. | Matrix included credit, Matrix add-on credit, owner API key, owner subscription |
@@ -157,6 +157,20 @@ required manual order for user-visible changes is:
 Automated tests must exercise the shared derivations and actions. Each frontend
 PR must also include current screenshot or recording evidence for all affected
 surfaces.
+
+Antigravity is a fixed-route harness: Google serves every model, the account
+is the owner's own Google sign-in inside `agy`, and the access source is
+labelled **Antigravity account**. It is not a model provider and has no
+Matrix AI route.
+
+### Antigravity Chat surface matrix
+
+| Surface | UI | Behavior | Recovery | Automated tests |
+|---|---|---|---|---|
+| Web Canvas / Web Desktop | Canonical picker with `WebProviderDriverIcon` (white tile, hairline edge). | Same `/api/chat-providers?includeAntigravity=true` instance; supervised only; approvals use the generic canonical approval card. | Signed out or missing opens Agents & providers; off in Settings is `disabled_in_settings`. | `tests/shell/chat-provider-matrix-pi-icon.test.tsx`, `tests/gateway/chat-antigravity.test.ts` |
+| Electron Desktop | `ProviderDriverGlyph` with the same tile. | Same catalog path through `canonicalChatProviderCatalogPath`. | Same. | `tests/desktop/provider-driver-glyph.test.tsx` |
+| Web Mobile | Same responsive web Chat. | Same. | Same. | Web tests above |
+| Native Mobile | `ProviderLogo` draws the colorful mark in its own colours. | `fetchChatProviderCatalog` sends `includeAntigravity=true`. | Settings management is on Web/Electron. | `apps/mobile/__tests__/model-choices.test.ts`, `apps/mobile/__tests__/ProviderLogo.test.tsx` |
 
 ## Generic catalog delivery surface matrix
 

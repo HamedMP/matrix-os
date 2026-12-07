@@ -31,7 +31,7 @@ export function resolveLegacyThreadOwner(db: Kysely<ChatDatabase>, ownerId: stri
       FROM chat_runs run JOIN chats chat ON chat.id=run.chat_id
       LEFT JOIN chat_run_adapter_state adapter ON adapter.run_id=run.id
       WHERE chat.owner_type='personal' AND chat.owner_id=${ownerId}
-        AND run.driver_kind IN ('claude_code','codex','opencode','pi')
+        AND run.driver_kind IN ('claude_code','codex','opencode','pi','antigravity')
         AND (run.id=${runId} OR adapter.state->>'conversationId'=${threadId})
       ORDER BY exact_turn DESC, active DESC, run.id LIMIT 2
     `.execute(trx);

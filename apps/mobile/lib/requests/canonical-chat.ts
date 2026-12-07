@@ -387,7 +387,7 @@ export function fetchChatProviderCatalog(
   let url: string;
   try {
     url = buildGatewayRequestUrl(computerGatewayUrl, "/api/chat-providers", {
-      includeConnectionLabels: "true", includeConnectionState: "true", includeFundingState: "true", includeChatFunding: "true", includeObservationState: "true",
+      includeConnectionLabels: "true", includeConnectionState: "true", includeFundingState: "true", includeChatFunding: "true", includeObservationState: "true", includeAntigravity: "true",
     });
   } catch {
     return Promise.reject(new Error(PROVIDER_CATALOG_ERROR));

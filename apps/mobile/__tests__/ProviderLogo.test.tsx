@@ -12,6 +12,7 @@ const LOGOS: Record<Exclude<Provider, "matrix">, unknown> = {
   openclaw: require("../../../shell/public/agent-logos/openclaw.svg"),
   opencode: require("../../../shell/public/agent-logos/opencode-white.png"),
   pi: require("../../../shell/public/agent-logos/pi-coding-agent.png"),
+  antigravity: require("../../../shell/public/agent-logos/antigravity.svg"),
 };
 
 function imageProps(): Omit<ImageProps, "style"> & { style: ImageStyle } {
@@ -29,7 +30,7 @@ describe("ProviderLogo", () => {
     expect(imageProps().tintColor).toBe("#242323");
   });
 
-  it.each<Exclude<Provider, "matrix">>(["claude", "codex", "hermes", "openclaw", "opencode", "pi"])(
+  it.each<Exclude<Provider, "matrix">>(["claude", "codex", "hermes", "openclaw", "opencode", "pi", "antigravity"])(
     "draws the shipped %s artwork in an 18pt box",
     (provider) => {
       render(<ProviderLogo provider={provider} />);
@@ -57,7 +58,7 @@ describe("ProviderLogo", () => {
     expect(imageProps().tintColor).toBe("#FFFFFF");
   });
 
-  it.each<Provider>(["hermes", "openclaw"])("leaves the %s artwork in its own colours", (provider) => {
+  it.each<Provider>(["hermes", "openclaw", "antigravity"])("leaves the %s artwork in its own colours", (provider) => {
     render(<ProviderLogo provider={provider} color="#FFFFFF" />);
 
     expect(imageProps().tintColor).toBeUndefined();

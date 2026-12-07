@@ -65,15 +65,17 @@ function fakeAgy(script: string[], options: { exitOnStdinEnd?: boolean; exitOnKi
       stdout.emit("end");
       exitListeners.forEach(listener => listener(code));
     };
+    const answered = (frame: Frame) => frame.method === undefined || frame.id === undefined
+      || received.some(message => message.id === frame.id && message.method === undefined);
     const pump = () => {
       while (!exited && cursor < script.length) {
+        // agy's own request stays outstanding until the client answers it.
+        if (cursor > 0 && !answered(JSON.parse(script[cursor - 1]!) as Frame)) return;
         const frame = JSON.parse(script[cursor]!) as Frame;
         const isResponse = frame.id !== undefined && frame.method === undefined;
         if (isResponse && !received.some(message => message.id === frame.id && message.method !== undefined)) return;
         stdout.emit("data", Buffer.from(`${script[cursor]}\n`));
         cursor += 1;
-        if (frame.method !== undefined && frame.id !== undefined
-          && !received.some(message => message.id === frame.id && message.method === undefined)) return;
       }
       if (!exited && cursor >= script.length && options.exitAfterScript) setTimeout(() => exit(0), 1);
     };
@@ -191,7 +193,10 @@ describe("Antigravity coding-agent provider (ACP inside bubblewrap)", () => {
     expect(assistantText(result.events)).toContain(ANTIGRAVITY_COMMAND_REFUSED_NOTICE);
     expect(assistantText(result.events)).toContain(ANTIGRAVITY_WRITE_REFUSED_NOTICE);
     expect(completion(result.events)).toMatchObject({ outcome: "completed" });
-    const serialized = JSON.stringify(result.events);
+    // The command reaches clients only as the policy-checked Codex command preview on its activity row.
+    expect(result.events.find(event => event.type === "tool.started" && event.kind === "command"))
+      .toMatchObject({ preview: "ls -la", previewKind: "command" });
+    const serialized = JSON.stringify(result.events.map(event => event.type === "tool.started" ? { ...event, preview: undefined } : event));
     for (const raw of ["ls -la", "CommandLine", "read-only file system", "/workspace", "note.txt", "call_", "permission check failed"]) {
       expect(serialized).not.toContain(raw);
     }
@@ -378,5 +383,123 @@ describe("Antigravity coding-agent provider (ACP inside bubblewrap)", () => {
     const result = await start(provider(fake.spawnFn, { turnTimeoutMs: 40 }).adapter);
     expect(fake.kills[0]).toBe("SIGTERM");
     expect(errorOf(result.events)).toMatchObject({ error: { code: "agent_execution_timeout" } });
+  });
+});
+
+const toolUpdate = (status: string, command = "ls", update = "tool_call") => JSON.stringify({ jsonrpc: "2.0", method: "session/update",
+  params: { sessionId: NEW_SID, update: { sessionUpdate: update, toolCallId: "call_1", kind: "execute", status, title: command, rawInput: { CommandLine: command } } } });
+const PERMISSION = JSON.stringify({ jsonrpc: "2.0", id: "p1", method: "session/request_permission", params: {
+  sessionId: NEW_SID, toolCall: { toolCallId: "call_1", kind: "execute", title: "ls", rawInput: { CommandLine: "ls" } },
+  options: [{ optionId: "allow", kind: "allow_once" }, { optionId: "always", kind: "allow_always" }, { optionId: "deny", kind: "reject_once" }] } });
+const approvalTurn = (...after: string[]) => [INIT, NEW, response(3, {}), toolUpdate("in_progress"), PERMISSION, ...after];
+const approvalsIn = (batches: CodingAgentProviderEventBatch[]) =>
+  batches.flatMap(batch => batch.events.flatMap(event => event.type === "approval.requested" ? [event.approval] : []));
+const resolutionsIn = (batches: CodingAgentProviderEventBatch[]) =>
+  batches.flatMap(batch => batch.events.flatMap(event => event.type === "approval.resolved" ? [event.decision] : []));
+const permissionAnswers = (received: Frame[]) => answers(received).filter(message => message.id === "p1").map(message => message.result);
+
+describe("Antigravity provider summary", () => {
+  it.each([
+    [READY, "available", "installed"],
+    [{ state: "signed_out" }, "auth_required", "installed"],
+    [{ state: "missing" }, "setup_required", "missing"],
+    [{ state: "unavailable", reason: "timeout" }, "unavailable", "unknown"],
+  ] as const)("maps the shared probe to Chat availability (%j)", async (probeResult, availability, installStatus) => {
+    const { adapter } = provider(fakeAgy([]).spawnFn, { probe: async () => probeResult as AntigravityProbeResult });
+    expect(await adapter.getSummary!({ principal, now, signal: new AbortController().signal }))
+      .toMatchObject({ id: "antigravity", kind: "custom", availability, installStatus });
+  });
+});
+
+describe("Antigravity approvals in Chat", () => {
+  async function decide(adapter: ReturnType<typeof provider>["adapter"], batches: CodingAgentProviderEventBatch[], decision: "approve" | "decline") {
+    await vi.waitFor(() => expect(approvalsIn(batches)).toHaveLength(1));
+    const approval = approvalsIn(batches)[0]!;
+    return adapter.submitApproval!({ principal, thread: thread(), approvalId: approval.approvalId, now, nextEventId: ids(),
+      request: { decision, clientRequestId: "req_decide_1", correlationId: approval.correlationId } });
+  }
+
+  it("asks the owner before a command runs, then allows it once inside the sandbox", async () => {
+    const fake = fakeAgy(approvalTurn(toolUpdate("completed", "ls", "tool_call_update"), text("a.txt b.txt"), response(4, { stopReason: "end_turn" })));
+    const { adapter } = provider(fake.spawnFn);
+    const batches: CodingAgentProviderEventBatch[] = [];
+    const running = start(adapter, {}, { batches });
+
+    const recorded = await decide(adapter, batches, "approve");
+    const result = await running;
+
+    expect(approvalsIn(batches)[0]).toMatchObject({ title: "Run command", actionKind: "command", allowedDecisions: ["approve", "decline"] });
+    expect(approvalsIn(batches)[0]!.safeDescription).toMatch(/read-only: it can read files but cannot change them/);
+    // The card names the command agy asked to run, matching its tool activity's preview.
+    expect(approvalsIn(batches)[0]).toMatchObject({ safeDescription: expect.stringContaining("this command: ls "), preview: { body: "ls" } });
+    expect(recorded[0]).toMatchObject({ type: "approval.resolved", decision: "approve" });
+    expect(permissionAnswers(fake.received)).toEqual([{ outcome: { outcome: "selected", optionId: "allow" } }]);
+    const events = [...batches.flatMap(batch => batch.events), ...result.events];
+    expect(events.find(event => event.type === "tool.started")).toMatchObject({ displayName: "Run command", preview: "ls", previewKind: "command" });
+    expect(assistantText(events)).toBe("a.txt b.txt");
+    expect(completion(events)).toMatchObject({ outcome: "completed" });
+  });
+
+  it("refuses the command once when the owner declines", async () => {
+    const fake = fakeAgy(approvalTurn(toolUpdate("failed", "ls", "tool_call_update"), text("Not run."), response(4, { stopReason: "end_turn" })));
+    const { adapter } = provider(fake.spawnFn);
+    const batches: CodingAgentProviderEventBatch[] = [];
+    const running = start(adapter, {}, { batches });
+
+    expect((await decide(adapter, batches, "decline"))[0]).toMatchObject({ decision: "decline" });
+    const result = await running;
+    expect(permissionAnswers(fake.received)).toEqual([{ outcome: { outcome: "selected", optionId: "deny" } }]);
+    expect(completion(result.events)).toMatchObject({ outcome: "completed" });
+    expect(assistantText([...batches.flatMap(batch => batch.events), ...result.events])).not.toContain("Read-only Chat refused");
+  });
+
+  it("refuses and records the approval as cancelled when nobody answers in time", async () => {
+    const fake = fakeAgy(approvalTurn(text("Skipped."), response(4, { stopReason: "end_turn" })));
+    const { adapter } = provider(fake.spawnFn, { approvalTimeoutMs: 30 });
+    const batches: CodingAgentProviderEventBatch[] = [];
+    const result = await start(adapter, {}, { batches });
+
+    expect(permissionAnswers(fake.received)).toEqual([{ outcome: { outcome: "selected", optionId: "deny" } }]);
+    expect(resolutionsIn(batches)).toEqual(["cancel"]);
+    expect(completion(result.events)).toMatchObject({ outcome: "completed" });
+    const approval = approvalsIn(batches)[0]!;
+    expect(() => adapter.submitApproval!({ principal, thread: thread(), approvalId: approval.approvalId, now, nextEventId: ids(),
+      request: { decision: "approve", clientRequestId: "req_late_1", correlationId: approval.correlationId } })).toThrow();
+  });
+
+  it("withdraws a pending approval when the turn hits its limit", async () => {
+    const fake = fakeAgy(approvalTurn(), { exitOnStdinEnd: false });
+    const batches: CodingAgentProviderEventBatch[] = [];
+    const result = await start(provider(fake.spawnFn, { turnTimeoutMs: 60 }).adapter, {}, { batches });
+
+    expect(permissionAnswers(fake.received)).toEqual([{ outcome: { outcome: "cancelled" } }]);
+    expect(resolutionsIn(batches)).toEqual(["cancel"]);
+    expect(errorOf(result.events)).toMatchObject({ error: { code: "agent_execution_timeout" } });
+  });
+
+  it("withdraws a pending approval when the owner stops the turn", async () => {
+    const fake = fakeAgy(approvalTurn(), { exitOnStdinEnd: false });
+    const controller = new AbortController();
+    const batches: CodingAgentProviderEventBatch[] = [];
+    const running = start(provider(fake.spawnFn).adapter, {}, { signal: controller.signal, batches });
+    await vi.waitFor(() => expect(approvalsIn(batches)).toHaveLength(1));
+    controller.abort();
+    const result = await running;
+
+    expect(permissionAnswers(fake.received)).toEqual([{ outcome: { outcome: "cancelled" } }]);
+    expect(completion(result.events)).toMatchObject({ outcome: "aborted" });
+  });
+
+  it("refuses an approval for another thread", async () => {
+    const fake = fakeAgy(approvalTurn(text("ok"), response(4, { stopReason: "end_turn" })));
+    const { adapter } = provider(fake.spawnFn, { approvalTimeoutMs: 200 });
+    const batches: CodingAgentProviderEventBatch[] = [];
+    const running = start(adapter, {}, { batches });
+    await vi.waitFor(() => expect(approvalsIn(batches)).toHaveLength(1));
+    const approval = approvalsIn(batches)[0]!;
+    expect(() => adapter.submitApproval!({ principal, thread: { ...thread(), id: "thread_019f8e9c1e8c7bedbd12eda826ffff" }, approvalId: approval.approvalId,
+      now, nextEventId: ids(), request: { decision: "approve", clientRequestId: "req_other_1", correlationId: approval.correlationId } })).toThrow();
+    await running;
+    expect(permissionAnswers(fake.received)).toEqual([{ outcome: { outcome: "selected", optionId: "deny" } }]);
   });
 });

@@ -559,8 +559,7 @@ export function createWorkspaceCodingAgentProviderSet(
   options: WorkspaceCodingAgentProviderSetOptions,
 ): WorkspaceCodingAgentProviderSet {
   const providers = WorkspaceProviderIdSchema.array().max(5).parse(options.agents);
-  // Antigravity runs as a confined ACP adapter. It executes Chat turns but is not
-  // advertised in provider summaries or Chat catalogs until its client layer ships.
+  // Antigravity runs as a confined ACP adapter, listed only when configured.
   const antigravity = providers.includes("antigravity") ? (() => {
     if (!options.antigravity?.probe) throw new Error("Antigravity readiness probe is required");
     return createAntigravityCodingAgentProvider({ homePath: options.homePath ?? defaultMatrixHome(), ...options.antigravity });
@@ -599,9 +598,10 @@ export function createWorkspaceCodingAgentProviderSet(
     backgroundRuntime: agent === "codex" ? options.backgroundRuntime : undefined,
     });
   });
+  const listed = antigravity ? [...registryProviders, antigravity] : registryProviders;
   return {
-    registryProviders,
-    executionProviders: antigravity ? [...registryProviders, antigravity] : registryProviders,
+    registryProviders: listed,
+    executionProviders: listed,
     approvalsEnabled: agents.includes("codex") && Boolean(options.codexControl),
   };
 }

@@ -60,4 +60,22 @@ describe("Chat provider presentation negotiation", () => {
   it("rejects an invalid funding-state capability", async () => {
     expect((await routes.request("/api/chat-providers?includeFundingState=yes")).status).toBe(400);
   });
+
+  it("keeps Antigravity out of older strict clients and serves it only on opt-in", async () => {
+    const antigravity = { ...instance, id: "antigravity_default", driverKind: "antigravity" as const, connectionLabel: "Antigravity account" };
+    const withAntigravity: CanonicalProviderCatalog = { ...catalog,
+      drivers: [...catalog.drivers, { kind: "antigravity", displayName: "Antigravity", adapterVersion: "1.0.0", capabilityClass: "coding_agent" }],
+      instances: [instance, antigravity] };
+    const server = createChatProviderRoutes({ catalog: { getCatalog: async () => withAntigravity, refresh: async () => withAntigravity },
+      getPrincipal: () => ({ userId: "owner", source: "jwt" }) });
+
+    const legacy = await (await server.request("/api/chat-providers?includeConnectionLabels=true")).json();
+    expect(legacy.drivers.map((driver: { kind: string }) => driver.kind)).toEqual(["kernel"]);
+    expect(legacy.instances.map((candidate: { id: string }) => candidate.id)).toEqual(["kernel_matrix_included"]);
+
+    const current = await (await server.request("/api/chat-providers?includeConnectionLabels=true&includeAntigravity=true")).json();
+    expect(current.drivers.map((driver: { kind: string }) => driver.kind)).toEqual(["kernel", "antigravity"]);
+    expect(current.instances[1]).toMatchObject({ id: "antigravity_default", connectionLabel: "Antigravity account" });
+    expect((await server.request("/api/chat-providers?includeAntigravity=yes")).status).toBe(400);
+  });
 });
