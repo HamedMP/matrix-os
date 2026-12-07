@@ -977,9 +977,26 @@ export class MessagingKyselyRepository implements MessagingRepository {
     return this.updateReplyStatus(input.ownerId, input.replyId, { status: "sending" });
   }
 
-  /** Only a `sending` reply becomes sent; a reply cancelled meanwhile stays cancelled and is returned as is. */
+  /**
+   * A `sending` reply, or one recovery failed as `interrupted` while its delivery was still running,
+   * becomes sent; a reply cancelled meanwhile stays cancelled and is returned as is.
+   */
   async markReplySent(input: { ownerId: string; replyId: string; matrixEventId: string }): Promise<OutgoingReply> {
-    return this.updateReplyStatus(input.ownerId, input.replyId, { status: "sent", matrix_event_id: input.matrixEventId }, "sending");
+    const row = await this.kysely
+      .updateTable("messaging_outgoing_replies")
+      .set({ status: "sent", matrix_event_id: input.matrixEventId, failure_code: null, updated_at: new Date().toISOString() })
+      .where("owner_id", "=", input.ownerId)
+      .where("id", "=", input.replyId)
+      .where((eb) => eb.or([
+        eb("status", "=", "sending"),
+        eb.and([eb("status", "=", "failed"), eb("failure_code", "=", "interrupted")]),
+      ]))
+      .returningAll()
+      .executeTakeFirst();
+    if (row) return toReply(row);
+    const current = await this.getReply({ ownerId: input.ownerId, replyId: input.replyId });
+    if (!current) throw new MessagingError("not_found", "reply not found", 404);
+    return current;
   }
 
   /** Only a `sending` reply becomes failed; a reply cancelled meanwhile stays cancelled and is returned as is. */

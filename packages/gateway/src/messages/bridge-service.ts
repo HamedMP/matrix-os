@@ -23,7 +23,11 @@ import type { BridgeSyncService } from "./bridge-sync.js";
 export const LINK_START_LIMIT = { limit: 5, windowMs: 10 * 60 * 1000 } as const;
 export const SEND_LIMIT = { limit: 30, windowMs: 60 * 1000 } as const;
 const IN_FLIGHT_SEND_CAP = 256;
-/** Longer than any one delivery (homeserver send, session refresh, retry); older `sending` rows were interrupted. */
+/**
+ * Longer than any one delivery (rollout check, homeserver send, session refresh, retry: each bounded
+ * by a 10s timeout), so an older `sending` row was interrupted. Measured from the claim, never from
+ * process start: another gateway on the same owner database may be delivering a fresh row.
+ */
 export const INTERRUPTED_SEND_AFTER_MS = 2 * 60 * 1000;
 /**
  * The owner's rollout (allowlist and `messaging-bridge` flag) is enforced by the platform, but sync
@@ -107,8 +111,6 @@ export function createMessagingBridgeService(options: {
   // Sends this process is currently delivering; capped so a stuck send cannot grow it unbounded.
   const inFlight = new Set<string>();
   const now = options.now ?? Date.now;
-  // Anything still `sending` from before this process started cannot be in flight here.
-  const startedAt = now();
   let recovering: Promise<void> | null = null;
   let authorizedAt: number | null = null;
   let authorizing: Promise<Authorization> | null = null;
@@ -145,7 +147,7 @@ export function createMessagingBridgeService(options: {
   function recoverInterruptedSends(): Promise<void> {
     recovering ??= (async () => {
       try {
-        const cutoff = new Date(Math.max(startedAt, now() - INTERRUPTED_SEND_AFTER_MS)).toISOString();
+        const cutoff = new Date(now() - INTERRUPTED_SEND_AFTER_MS).toISOString();
         const { roomIds } = await options.store.failInterruptedSends(options.ownerId, cutoff);
         for (const roomId of roomIds) changed(options.ownerId, "messages", roomId);
         if (roomIds.length > 0) changed(options.ownerId, "conversations");
