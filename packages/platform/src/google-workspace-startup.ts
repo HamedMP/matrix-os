@@ -10,10 +10,10 @@ export const isWorkspaceProviderAccount = (accountId: string) => accountId.start
 const clientId = z.string().max(512).regex(/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/).optional();
 const clientSecret = z.string().min(1).max(4096).regex(/^[^\s\x00-\x1f\x7f]+$/).optional();
 const config = z.strictObject({ clientId, clientSecret, calendarClientId: clientId, calendarClientSecret: clientSecret,
-  docsClientId: clientId, docsClientSecret: clientSecret,
+  docsClientId: clientId, docsClientSecret: clientSecret, sheetsClientId: clientId, sheetsClientSecret: clientSecret,
   redirectUri: z.url(), encryptionKey: z.string().min(43).max(64) }).refine(value =>
   !!value.clientId === !!value.clientSecret && !!value.calendarClientId === !!value.calendarClientSecret
-  && !!value.docsClientId === !!value.docsClientSecret);
+  && !!value.docsClientId === !!value.docsClientSecret && !!value.sheetsClientId === !!value.sheetsClientSecret);
 
 export function loadGoogleWorkspaceConfig(env: NodeJS.ProcessEnv) {
   const credentials = {
@@ -23,16 +23,19 @@ export function loadGoogleWorkspaceConfig(env: NodeJS.ProcessEnv) {
     calendarClientSecret: env.GOOGLE_CALENDAR_OAUTH_CLIENT_SECRET || undefined,
     docsClientId: env.GOOGLE_DOCS_OAUTH_CLIENT_ID || undefined,
     docsClientSecret: env.GOOGLE_DOCS_OAUTH_CLIENT_SECRET || undefined,
+    sheetsClientId: env.GOOGLE_SHEETS_OAUTH_CLIENT_ID || undefined,
+    sheetsClientSecret: env.GOOGLE_SHEETS_OAUTH_CLIENT_SECRET || undefined,
   };
   if (!Object.values(credentials).some(Boolean)) return undefined;
   // Google revocation invalidates every grant across the project's OAuth clients.
-  const projects = [credentials.clientId, credentials.calendarClientId, credentials.docsClientId, env.GMAIL_OAUTH_CLIENT_ID]
+  const projects = [credentials.clientId, credentials.calendarClientId, credentials.docsClientId, credentials.sheetsClientId, env.GMAIL_OAUTH_CLIENT_ID]
     .flatMap(id => id ? [id.split('-', 1)[0]] : []);
   const value = config.safeParse({ ...credentials,
     redirectUri: env.GOOGLE_WORKSPACE_OAUTH_CALLBACK_URL, encryptionKey: env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY });
   if (!value.success || value.data.redirectUri !== `${appOrigin(env)}/api/integrations/google-workspace/oauth/callback`
     || [env.GMAIL_CREDENTIAL_ENCRYPTION_KEY, env.MCP_CREDENTIAL_ENCRYPTION_KEY, env.PIPEDREAM_CLIENT_SECRET,
-    env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET, credentials.clientSecret, credentials.calendarClientSecret, credentials.docsClientSecret]
+    env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET, credentials.clientSecret, credentials.calendarClientSecret,
+    credentials.docsClientSecret, credentials.sheetsClientSecret]
     .some(secret => secret && secret === env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY)
     || projects.some((project, index) => projects.indexOf(project) !== index)) {
     throw new Error('Workspace integration configuration unavailable');
@@ -75,6 +78,10 @@ export async function createPlatformGoogleWorkspace(options: {
     google_docs: config.docsClientId ? {
       consent: PLATFORM_FEATURE_FLAGS.googleDocsOAuth,
       retirePipedream: PLATFORM_FEATURE_FLAGS.googleDocsPipedreamRetired,
+    } : undefined,
+    google_sheets: config.sheetsClientId ? {
+      consent: PLATFORM_FEATURE_FLAGS.googleSheetsOAuth,
+      retirePipedream: PLATFORM_FEATURE_FLAGS.googleSheetsPipedreamRetired,
     } : undefined,
   };
   const flagForOwner = async (id: string, flag: PlatformFeatureFlag | undefined) => {
