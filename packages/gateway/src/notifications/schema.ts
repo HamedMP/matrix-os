@@ -3,7 +3,7 @@
  * adds the tables it first needs as a new version: A2 adds push tokens.
  */
 import { sql, type ColumnType, type Kysely, type Transaction } from "kysely";
-import { addCanonicalRunNotifications, addCodingAgentNotifications, createAttentionTables, type NotificationEventsTable, type NotificationAttemptsTable } from "./events-schema.js";
+import { addCanonicalRunNotifications, addCodingAgentNotifications, addComputerNotificationDelivery, createAttentionTables, type NotificationEventsTable, type NotificationAttemptsTable } from "./events-schema.js";
 import { createPushConsentSchema, reconcileLegacyPushTokens } from "./push-consent-schema.js";
 import { addNotificationDismissalColumns } from "./dismissal-worker.js";
 import { createNotificationDevicesTable, type NotificationDevicesTable } from "./device-store.js";
@@ -96,6 +96,12 @@ const NOTIFICATION_MIGRATIONS: readonly NotificationMigration[] = [
   { version: 6, name: "coding_agent_notifications", up: addCodingAgentNotifications },
   { version: 7, name: "notification_dismissals", up: addNotificationDismissalColumns },
   { version: 8, name: "notification_devices", up: createNotificationDevicesTable },
+  { version: 9, name: "computer_delivery", up: addComputerNotificationDelivery },
+  { version: 10, name: "rollback_compatible_delivery", async up(trx) {
+    // Match the state understood by older claim, resolution and expiry code.
+    // Keep both the existing deadline (including null) and banner receipts.
+    await trx.updateTable("notification_events").set({ state: "open" }).where("state", "=", "delivered").execute();
+  } },
 ];
 
 /**

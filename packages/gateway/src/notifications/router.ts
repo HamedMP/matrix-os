@@ -12,11 +12,13 @@ import { createCanonicalRunSource, isTerminalNotification, runDeliveryTime } fro
 import { createThreadNotificationSource } from "./thread-source.js";
 import { createNotificationDismissalWorker } from "./dismissal-worker.js";
 import { createNotificationEventStatus } from "./event-status.js";
+import { createComputerDelivery } from "./computer-delivery.js";
+import type { NotificationPresenceRegistry } from "./presence-registry.js";
 
 export interface NotificationRouterOptions {
   db: Kysely<NotificationDatabase>; ownerId: string;
   preferences(): Promise<NotificationPreferences>; transport: NotificationTransport;
-  threads?: CodingAgentThreadStore;
+  threads?: CodingAgentThreadStore; presence?: NotificationPresenceRegistry;
   now?: () => number; enabled?: () => boolean; logger?: Pick<Console, "warn">;
 }
 export function createNotificationRouter(options: NotificationRouterOptions) {
@@ -26,6 +28,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
   const eventStatus = createNotificationEventStatus(options.db, options.ownerId);
   const threadSource = options.threads && createThreadNotificationSource(options.db, options.threads, options.ownerId);
   const now = options.now ?? Date.now;
+  const startedAt = now();
   const enabled = () => !closed && (options.enabled?.() ?? true);
   type ChatWork = { chatId: string; eventType: ChatOutboxEventType; refs?: string[]; runId?: string; interactionId?: string; resolve: boolean };
   type Work = ChatWork | { threadId: string; refs: string[] };
@@ -33,11 +36,20 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
   const spills = new Set<Promise<void>>(); // At most four direct overflow writes; removed when settled and drained on close.
   let closed = false, storageOpen = true, closing: Promise<void> | undefined;
   let worker: Promise<void> | undefined, ticking: Promise<void> | undefined, reconciling: Promise<void> | undefined;
-  let overflow = false;
+  let overflow = false, started = false, tickRequested = false;
   let droppedTerminalEvents = 0, nextDropReportAt = 0;
   let deliveredCursor: string | undefined;
   const timers: ReturnType<typeof setInterval>[] = []; // Exactly three, cleared on close.
   const warn = (error: unknown) => (options.logger ?? console).warn(`[notifications] Delivery unavailable: ${error instanceof Error ? error.name : "UnknownError"}`);
+  const computer = options.presence && createComputerDelivery({ db: options.db, ownerId: options.ownerId,
+    registry: options.presence, now, enabled, warn, wake: wakeTick });
+
+  function wakeTick() {
+    if (!started || !enabled()) return;
+    if (ticking) { tickRequested = true; return; }
+    void tick().catch(warn);
+  }
+  function resolved(rows: Array<{ id: string }>) { computer?.resolve(rows.map(row => row.id)); }
   const dismiss = options.transport.dismiss && createNotificationDismissalWorker({
     db: options.db, ownerId: options.ownerId, now, send: options.transport.dismiss, warn,
   });
@@ -51,7 +63,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
 
   async function ingestChat(work?: ChatWork) {
     if (work) {
-      if (work.resolve) await resolveChatNotifications(options.db, options.ownerId, work.chatId, now(), work.interactionId);
+      if (work.resolve) resolved(await resolveChatNotifications(options.db, options.ownerId, work.chatId, now(), work.interactionId));
       if (work.eventType === "run.completed" || work.eventType === "run.failed") {
         if (!work.runId) return;
         const kind = work.eventType === "run.completed" ? "reply_finished" : "run_failed";
@@ -59,7 +71,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
         if (!run || closed) return;
         // The first claim evaluates policy and schedules the actual deadline. A settings read cannot lose the committed alert.
         await repository.insert(run, run.createdAt.getTime());
-        await resolveChatNotifications(options.db, options.ownerId, work.chatId, now());
+        resolved(await resolveChatNotifications(options.db, options.ownerId, work.chatId, now()));
         return;
       }
       if (work.eventType !== "interaction.requested" && (work.eventType !== "run.activity" || !work.refs?.length)) return;
@@ -86,7 +98,8 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
       const activeRefs = new Set(active.map(event => event.ref)); // At most the thread store's 500 retained events.
       const resolved = candidates.filter(event => resolveAll
         || (!isTerminalNotification(event.kind) && !activeRefs.has(event.source_ref)));
-      await repository.resolveThread(work.threadId, resolved.map(event => event.id), now());
+      const settled = await repository.resolveThread(work.threadId, resolved.map(event => event.id), now());
+      computer?.resolve(settled.map(row => row.id));
       for (const event of newEvents) {
         if (!enabled()) return;
         const dueAt = isTerminalNotification(event.kind) ? event.createdAt.getTime() : undefined;
@@ -106,6 +119,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
       worker = undefined;
       reportTerminalDrops();
       if (queue.length && !closed) void flush().catch(warn);
+      if (computer && !closed) { wakeTick(); void computer.badge().catch(warn); }
     });
     return worker;
   }
@@ -180,7 +194,9 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
         if (event.source === "coding_agent" && !threadSource) return;
         try {
           const pending = await pendingNotification(event, false);
-          if (enabled() && (!pending || ("read" in pending && pending.read))) await eventStatus.opened(event.id, now());
+          if (enabled() && (!pending || ("read" in pending && pending.read)) && await eventStatus.opened(event.id, now())) {
+            computer?.resolve([event.id]);
+          }
         } catch (error: unknown) {
           warn(error);
         }
@@ -188,7 +204,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
     }
   }
 
-  async function deliver(event: NotificationEvent) {
+  async function deliver(event: Awaited<ReturnType<typeof repository.claim>>[number]) {
     if (!enabled()) return;
     try {
       const { kind } = event;
@@ -199,28 +215,68 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
       });
       const enabledKind = kind === "reply_finished" ? preferences.events.replyFinished
         : kind === "run_failed" ? preferences.events.runFailed : preferences.events[kind];
-      if (!enabledKind || preferences.phone.mode === "never") {
+      if (!enabledKind || (!computer && preferences.phone.mode === "never")) {
         await repository.finish(event, "suppressed", now()); return;
       }
       const terminal = isTerminalNotification(kind);
       const pending = await pendingNotification(event, preferences.content.showPreview);
       if (!pending) { await repository.finish(event, "resolved", now()); return; }
       if (terminal) {
-        if ("read" in pending && pending.read) { await repository.finish(event, "resolved", now()); return; }
         const durationMs = "durationMs" in pending ? pending.durationMs : undefined;
         const minimumMs = preferences.events.minReplySeconds * 1000;
         if (("muted" in pending && pending.muted)
           || (pending.kind === "reply_finished" && minimumMs > 0 && (durationMs === undefined || durationMs < minimumMs))) {
           await repository.finish(event, "suppressed", now()); return;
         }
-        const due = runDeliveryTime(pending.createdAt, preferences);
-        if (due > now()) { await repository.defer(event, due); return; }
       }
+      if (computer?.watched(event)) {
+        if (await repository.finishWatched(event, now())) computer.resolve([event.id]);
+        return;
+      }
+      if (terminal && "read" in pending && pending.read) { await repository.finish(event, "resolved", now()); return; }
       // A submitted answer may still fail delivery and reopen this same request.
       if ("answerInFlight" in pending && pending.answerInFlight) { await repository.defer(event, now() + 2000); return; }
       if (!enabled() || !await repository.stillClaimed(event)) return;
       const canSend = async () => enabled() && await repository.stillClaimed(event);
-      const dispatched = await options.transport.send(attentionPush(event, pending, preferences), canSend);
+      const copy = attentionPush(event, pending, preferences);
+      const push = () => options.transport.send(copy, canSend);
+      const mode = preferences.phone.mode;
+      if (computer && mode === "always" && !event.previouslyPushed) {
+        // Fan-out is opt-in. Hold the claim until the two independent deliveries settle.
+        const [phone, banner] = await Promise.allSettled([push(), computer.banner(event, copy)]);
+        if (banner.status === "rejected") warn(banner.reason);
+        if (!storageOpen) return;
+        if (phone.status === "rejected") throw phone.reason;
+        if (phone.value === false) await repository.defer(event, now() + 2000);
+        else await repository.finish(event, "pushed", now());
+        return;
+      }
+      const banner = computer && await computer.banner(event, copy);
+      if (!storageOpen) return;
+      if (banner?.outcome === "inline" || computer?.watched(event)) {
+        if (await repository.finishWatched(event, now())) computer?.resolve([event.id]);
+        return;
+      }
+      if (event.previouslyPushed) {
+        await repository.finishComputer(event, "pushed", null, banner?.deviceId);
+        return;
+      }
+      if (banner?.outcome === "displayed") {
+        const displayedAt = banner.at;
+        const escalation = mode === "never" || terminal ? null
+          : displayedAt + Math.min(120_000, Math.floor((new Date(event.expires_at).getTime() - displayedAt) / 2));
+        // Older gateways claim only open rows with a deadline. The displayed
+        // attempt and delivered_device retain the banner without spending it twice.
+        await repository.finishComputer(event, "open", escalation, banner.deviceId);
+        return;
+      }
+      if (mode === "never") { await repository.finishComputer(event, "open", null); return; }
+      const originalDue = event.phone_send_after?.getTime() ?? now();
+      const waitUntil = terminal ? Math.max(runDeliveryTime(pending.createdAt, preferences), computer ? startedAt + 30_000 : 0,
+        event.firstEvaluation || !computer ? 0 : originalDue)
+        : (mode === "always" || computer?.away() && !event.delivered_device && event.push_attempts === 0 ? now() : originalDue);
+      if (waitUntil > now()) { await repository.defer(event, waitUntil); return; }
+      const dispatched = await push();
       if (!storageOpen) return;
       if (dispatched === false) await repository.defer(event, now() + 2000);
       else await repository.finish(event, "pushed", now());
@@ -235,10 +291,16 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
     if (ticking) return ticking;
     if (!enabled()) return Promise.resolve();
     ticking = (async () => {
-      const due = await repository.claim(now());
+      resolved(await repository.expire(now()));
+      const due = await repository.claim(now(), computer && {
+        devices: computer.eligibleDevices().map(record => record.deviceId), away: computer.away(),
+      });
       for (let offset = 0; offset < due.length && !closed; offset += 4) await Promise.all(due.slice(offset, offset + 4).map(deliver));
       if (!closed && dismiss) await dismiss();
-    })().finally(() => { ticking = undefined; });
+    })().finally(() => {
+      ticking = undefined;
+      if (tickRequested) { tickRequested = false; wakeTick(); }
+    });
     return ticking;
   }
   function reconcile(): Promise<void> {
@@ -251,8 +313,10 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
     return reconciling;
   }
   return { onChatEvent, reserveLegacyThreadPush, flush, tick, reconcile,
+    onOpened(id: string) { computer?.resolve([id]); },
     start() {
       if (closed || timers.length) return;
+      started = true;
       void reconcile().catch(warn);
       for (const [work, interval] of [[tick, 2000], [reconcile, 30_000], [() => repository.sweep(now()), 3_600_000]] as const) {
         const timer = setInterval(() => { void work().catch(warn); }, interval); timer.unref?.(); timers.push(timer);
@@ -261,10 +325,12 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
     close(): Promise<void> {
       if (closing) return closing;
       threadSubscription?.dispose();
-      closed = true; for (const timer of timers.splice(0)) clearInterval(timer); queue.length = 0;
+      closed = true;
+      const computerClosed = computer?.close();
+      for (const timer of timers.splice(0)) clearInterval(timer); queue.length = 0;
       closing = (async () => {
         let timer: ReturnType<typeof setTimeout> | undefined;
-        try { await Promise.race([Promise.allSettled([worker, ticking, reconciling, ...spills]), new Promise<void>(resolve => { timer = setTimeout(resolve, 2000); })]); }
+        try { await Promise.race([Promise.allSettled([worker, ticking, reconciling, computerClosed, ...spills]), new Promise<void>(resolve => { timer = setTimeout(resolve, 2000); })]); }
         finally { storageOpen = false; if (timer) clearTimeout(timer); }
       })();
       return closing;

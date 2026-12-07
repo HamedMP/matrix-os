@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { createDesktopDeepLinkRouter } from "@desktop/main/deep-links/router";
+import { createDesktopNotificationLinks } from "@desktop/main/notification-links";
 import { resolveDesktopChannelIdentity } from "@desktop/shared/channel-identity";
 
 const ID = "6f1c2a4e-2b7d-4c1a-9f3e-1a2b3c4d5e6f";
 const SCOPE = "0b6f7c8d-1e2f-4a3b-8c4d-5e6f7a8b9c0d";
 
-function setup(hasMainWindow = true) {
+function setup(hasMainWindow = true, handleNotificationLink?: (url: string) => boolean) {
   const calls = { focus: vi.fn(), reopen: vi.fn(), send: vi.fn(() => true) };
   const router = createDesktopDeepLinkRouter({
     identity: resolveDesktopChannelIdentity("stable"),
@@ -13,6 +14,7 @@ function setup(hasMainWindow = true) {
     focusMainWindow: calls.focus,
     reopenMainWindow: calls.reopen,
     sendSharedAppLink: calls.send,
+    handleNotificationLink,
   });
   return { router, calls };
 }
@@ -48,6 +50,22 @@ describe("desktop deep-link router", () => {
     const open = vi.fn();
     router.installedApps.ready(open);
     expect(open).toHaveBeenCalledWith(ID);
+  });
+
+  it("queues chat links for the renderer on cold start and when reopening the main window", () => {
+    const identity = resolveDesktopChannelIdentity("stable");
+    const links = createDesktopNotificationLinks({ schemes: identity.deepLinkSchemes, send: () => false });
+    const { router, calls } = setup(false, links.handle);
+    const chatId = "chat_notification_target";
+    const url = `matrixos://chat/${chatId}`;
+
+    router.coldStart(["matrix-os", url]);
+    expect(links.take()).toEqual({ target: { type: "chat", chatId } });
+    expect(calls.reopen).not.toHaveBeenCalled();
+
+    expect(router.routeArgv(["matrix-os", url])).toBe(true);
+    expect(calls.reopen).toHaveBeenCalledOnce();
+    expect(links.take()).toEqual({ target: { type: "chat", chatId } });
   });
 
   it("reports whether a second instance's argv carried a link of this channel", () => {
