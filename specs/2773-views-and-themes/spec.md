@@ -23,7 +23,7 @@ This is the constitution's "Headless core, multi-shell" principle, applied to th
   - t3code themes are data-only: `canvas` + `accent` generate the full palette, with an optional background image.
   - Herdr mods are unsandboxed; Matrix declined to port them in spec 2692. Herdr's board is a full view that talks only to the public RPC.
 
-## Decisions (proposed; Hamed to confirm)
+## Decisions (approved by Hamed, 2026-12-07)
 
 1. **One client API for every view.**
    - `@matrix-os/client` is a typed SDK generated from the Zod contracts, plus a published OpenAPI document generated from the same schemas. It covers computers, projects, terminals (herdr-core), chats, agents, files, apps, browser, settings, theme, usage and the view state.
@@ -35,7 +35,16 @@ This is the constitution's "Headless core, multi-shell" principle, applied to th
    - A view is an app whose `matrix.json` declares `contributes.views: [{ id, title, icon }]`.
    - It runs in the existing app sandbox. On Electron this is a partitioned webview, as in Orca: no network except the bridge, CSP enforced.
    - It gets the same SDK surface over the bridge, gated by permissions the user grants at install, for example `terminals:read`, `terminals:send`, `chats:read`, `windows:open`, `views:state`.
-   - Every mutation is audit-logged with the view id. No unsandboxed third-party code, per spec 2692.
+   - Every mutation is audit-logged with the view id.
+   - **Trusted tier (Hamed, 2026-12-07):** views from verified publishers may run in-process for speed and full UI power. They use the same `@matrix-os/client` SDK and the same import-boundary rules as first-party views. This deliberately relaxes spec 2692's "no unsandboxed extensions" rule for verified publishers only. It requires:
+     - publisher verification;
+     - signed releases pinned by hash;
+     - an explicit "Runs with full access to this app" install warning that lists the declared capabilities;
+     - per-view disable and uninstall;
+     - catalog kill-list enforcement at launch;
+     - audit logging of every mutation, as above.
+
+     Unverified views always run sandboxed.
 4. **The view registry is open.**
    - View ids become strings: the built-ins `desktop`, `canvas` and `studio`, and plugins as `view:<publisher>.<id>`. The picker lists built-ins first, then installed views.
    - View state gets one bounded, opaque slot per view (≤ 256 KB, schema-validated by the view).
@@ -59,6 +68,6 @@ This is the constitution's "Headless core, multi-shell" principle, applied to th
 - An XP view and a Win11 view work on Web and Electron and show the same chats and terminals as Studio.
 - A theme JSON file dropped in `~/system/themes/` appears in Appearance within 2 s.
 
-## Open for Hamed
+## Resolved
 
-- Should third-party views ever run in-process (faster, trusted publishers only), or always sandboxed? Recommendation: always sandboxed.
+- Third-party views run sandboxed. Verified publishers may opt into the trusted in-process tier (decision 3).
