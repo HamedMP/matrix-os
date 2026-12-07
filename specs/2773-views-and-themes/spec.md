@@ -55,6 +55,12 @@ This is the constitution's "Headless core, multi-shell" principle, applied to th
    - **Skins** such as XP and Win11 become view plugins (first-party at first), because they need their own chrome (taskbar, title bars) and not only colors. The hard-coded Web-only XP/Win11 components move into those views, so Electron gets them too.
 6. **Distribution:** a catalog (gallery) with Git sources, publisher identity, auto-update with approval, and a kill list, following the Orca model. "Build your own view" opens a Matrix agent chat that scaffolds a view app.
 
+7. **The same API controls Matrix from outside (Hamed, 2026-12-07).**
+   - `@matrix-os/client` is also exposed as an MCP server (extending spec 120, Remote Computer MCP, and spec 2691, Matrix Core MCP) and as REST with OpenAPI. A local agent such as Claude Code on a Mac can list computers, open terminals on any computer, start agents, read results, and manage apps and settings.
+   - Access uses scoped, expiring, revocable tokens.
+   - Every external action is attributed to its token in the activity log.
+   - Customer fleets for forward-deployed engineers (provisioning 3–100 computers for a customer org from the main account) use this same API. They get their own spec.
+
 ## Security and resources
 
 - Bridge verbs are allowlisted and their schemas validated. Permissions are shown at install and can be revoked. Collaborators never inherit another owner's view permissions.
