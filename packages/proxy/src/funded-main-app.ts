@@ -11,7 +11,7 @@ import {
 import { FUNDED_SONNET, probeFundedModel } from "./funded-relay-readiness.js";
 import { fundedModelPriceValidThrough, isFundedModelPriceCurrent } from "./funded-relay-model.js";
 import { createBedrockRouteRegistry } from "./funded-bedrock-route-registry.js";
-import { isBedrockPricingCurrent, priceBedrockUsageMicrousd } from "./funded-bedrock-route.js";
+import { FUNDED_BEDROCK_ERGO_ID, isBedrockPricingCurrent, priceBedrockUsageMicrousd } from "./funded-bedrock-route.js";
 import { RELAY_SHUTDOWN_TIMEOUT_MS, waitForRelayWork } from "./funded-relay-lifecycle.js";
 import { createManagedRouteControl } from './managed-route-control.js';
 import { parseManagedRouteControlConfig, readManagedRouteControlConfig, snapshotFundedRelayConfig,
@@ -98,8 +98,9 @@ export function createFundedRelayService(input: FundedRelayServiceConfig, option
       const { route: bedrockRoute, upstream: bedrockUpstream } = entry;
       const priceValidThrough = bedrockRoute.pricing.validThrough;
       try {
-        // Bedrock rejects Kimi K3.1 requests with fewer than 16 output tokens.
-        const probeOutputTokens = bedrockRoute.canonicalModelId === "bedrock/moonshotai.kimi-k3.1" ? 16 : 1;
+        // Both models reject the one-token request and accept a bounded 16-token probe.
+        const probeOutputTokens = bedrockRoute.canonicalModelId === "bedrock/moonshotai.kimi-k3.1"
+          || bedrockRoute.canonicalModelId === FUNDED_BEDROCK_ERGO_ID ? 16 : 1;
         const request = serializeFundedOpenAiRequest({ model: bedrockRoute.clientModelId,
           messages: [{ role: "user", content: "ping" }], max_tokens: probeOutputTokens, stream: true },
         new Set([bedrockRoute.clientModelId])).request;

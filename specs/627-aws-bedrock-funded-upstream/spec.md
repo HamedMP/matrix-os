@@ -82,6 +82,9 @@ request and ordinary output budget inside its reviewed 128K provider window.
   with the production role before opening the route to customers. The route
   requires a reviewed 30-minute cache-write rate. That rate participates in
   the reservation estimate, exact settlement, and signed route fingerprint.
+  AWS may report only the aggregate cache writes for Ergo's single 30-minute
+  tier. Use that known tier for the aggregate and reject inconsistent explicit
+  details. The live readiness check allows 16 output tokens.
 - Exact settlement stores only content-free evidence: upstream kind, route ID,
   resolved model, inference profile, region, pricing version, and provider
   request ID. Prompts, tool arguments, generated content, credentials, raw AWS
