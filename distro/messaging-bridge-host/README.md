@@ -276,14 +276,24 @@ secrets that bootstrap renders into configs:
 3. Run `bootstrap.sh`. It keeps the restored secrets, creates the roles and
    databases, and starts the stack on empty databases. It skips the admin
    step because `secrets/admin-access-token` was restored.
-4. Stop everything except Postgres and restore each database:
+4. Stop everything except Postgres and restore each database. Each
+   database restores in one transaction, so a damaged dump changes nothing
+   in that database, and the loop stops at the first failure:
    ```sh
    C="docker compose --env-file /var/lib/matrix-bridge-host/compose.env -f /opt/matrix-bridge-host/docker-compose.yml"
    $C stop caddy mautrix-whatsapp mautrix-telegram mautrix-linkedin synapse
-   for db in synapse whatsapp telegram linkedin; do
-     $C exec -T postgres pg_restore -U postgres -d "$db" --clean --if-exists --no-owner --role="$db" < "<backup>/$db.dump"
-   done
+   (
+     set -e
+     for db in synapse whatsapp telegram linkedin; do
+       $C exec -T postgres pg_restore -U postgres -d "$db" --clean --if-exists --no-owner --role="$db" \
+         --single-transaction < "<backup>/$db.dump"
+     done
+     echo "all databases restored"
+   )
    ```
+   Continue only if it printed `all databases restored`. Otherwise leave the
+   stack stopped, fix the cause (or pick another backup) and run the whole
+   block again; already restored databases are restored again cleanly.
 5. Run `bootstrap.sh` again to start everything. `platform.env` is unchanged,
    so the platform needs no update.
 6. Verify. WhatsApp sessions older than about 24 hours may be rejected by

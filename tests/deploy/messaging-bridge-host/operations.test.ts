@@ -258,3 +258,62 @@ describe("backup systemd units", () => {
     expect(service).toContain("UMask=0077");
   });
 });
+
+describe("README restore runbook", () => {
+  /** The shell block of the database-restore step, exactly as an operator pastes it. */
+  function restoreSnippet(): string {
+    const readme = readFileSync(join(BUNDLE_DIR, "README.md"), "utf8");
+    const section = readme.slice(readme.indexOf("## Restore"), readme.indexOf("\n## ", readme.indexOf("## Restore") + 1));
+    const match = section.match(/```sh\n([\s\S]*?)\n\s*```/);
+    if (!match) throw new Error("restore snippet not found");
+    return match[1].replace(/^ {3}/gm, "");
+  }
+
+  function runRestore(failDatabase: string | null): { status: number | null; calls: string[]; stdout: string } {
+    const work = makeStateDir();
+    try {
+      const bin = join(work, "bin");
+      const backup = join(work, "backup");
+      mkdirSync(bin);
+      mkdirSync(backup);
+      for (const db of ["synapse", "whatsapp", "telegram", "linkedin"]) writeFileSync(join(backup, `${db}.dump`), db);
+      const log = join(work, "docker.log");
+      writeFileSync(
+        join(bin, "docker"),
+        [
+          "#!/usr/bin/env bash",
+          `printf '%s\\n' "$*" >> "${log}"`,
+          'case " $* " in *" pg_restore "*" -d $FAIL_DB "*) exit 1 ;; esac',
+          "exit 0",
+          "",
+        ].join("\n"),
+      );
+      chmodSync(join(bin, "docker"), 0o755);
+      const script = restoreSnippet().replaceAll("<backup>", backup);
+      const run = spawnSync("bash", ["-c", script], {
+        encoding: "utf8",
+        env: { PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`, FAIL_DB: failDatabase ?? "none" },
+      });
+      const calls = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+      return { status: run.status, calls, stdout: run.stdout };
+    } finally {
+      removeDir(work);
+    }
+  }
+
+  it("restores every database in its own transaction and confirms success", () => {
+    const run = runRestore(null);
+    expect(run.status).toBe(0);
+    const restores = run.calls.filter((call) => call.includes(" pg_restore "));
+    expect(restores).toHaveLength(4);
+    for (const call of restores) expect(call).toContain("--single-transaction");
+    expect(run.stdout).toContain("all databases restored");
+  });
+
+  it("stops at the first failed restore and never reports success", () => {
+    const run = runRestore("synapse");
+    expect(run.status).not.toBe(0);
+    expect(run.calls.filter((call) => call.includes(" pg_restore "))).toHaveLength(1);
+    expect(run.stdout).not.toContain("all databases restored");
+  });
+});
