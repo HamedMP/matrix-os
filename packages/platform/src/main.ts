@@ -316,6 +316,8 @@ export function createApp(deps: {
   freeTier?: FreeTierRuntime;
   /** Writes owners' plans to Clerk metadata and PostHog after entitlement writes commit (ENG-520). */
   ownerPlanSync?: Pick<OwnerPlanSync, 'schedule'>;
+  /** Spec 2707: owned machine enrollment, machine and owner routes. */
+  ownedMachineRoutes?: Hono;
   env?: NodeJS.ProcessEnv;
 }) {
   const { db, docker, orchestrator, matrixProvisioner } = deps;
@@ -538,6 +540,7 @@ export function createApp(deps: {
     logRouteError: logPlatformRouteError,
     getGatewayUrlForHandle,
   }));
+  if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);
 
   const prebilling = deps.customerVpsService
     ? createPrebillingProvisioningCoordinator({
