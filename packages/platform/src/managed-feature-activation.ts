@@ -5,11 +5,10 @@ import { ZodError } from 'zod/v4';
 import type { Dispatcher } from 'undici';
 import { iterateRunningUserMachinePages, type PlatformDB, type UserMachineRecord } from './db.js';
 import { isAdmittedFundedOriginPair, readFundedHostActivation } from './funded-host-activation.js';
-import { buildPlatformRuntimeVerificationToken, buildPlatformVerificationToken } from './platform-token.js';
+import { buildPlatformRuntimeVerificationToken } from './platform-token.js';
 import { readBoundedHostJson } from './speech/host-readiness.js';
 import type { SubstrateRegistry } from './substrates/registry.js';
-import { readRuntimeAsleep } from './substrates/runtime-asleep.js';
-import { applyUpstreamCredentials, needsVerifiedTransport, verifiedDispatcher } from './substrates/upstream-transport.js';
+import { runtimeHostChannel } from './substrates/runtime-host-channel.js';
 
 const FUNDED_CONFIG_PATH = '/api/internal/platform-funded-ai/config';
 
@@ -61,35 +60,11 @@ export function createManagedFeatureActivator(options: {
    * activation cannot wake a VM. Neither path stamps owner activity.
    */
   function hostChannel(machine: UserMachineRecord, signal: AbortSignal): HostSend | null {
-    const timed = () => AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
-    const bearer = () => `Bearer ${buildPlatformVerificationToken(machine.handle, options.platformSecret)}`;
-    if (machine.substrate === 'vps') {
-      if (!machine.publicIPv4) return null;
-      const path = `https://${machine.publicIPv4}:443${FUNDED_CONFIG_PATH}`;
-      const requestOptions = () => ({ headers: { authorization: bearer() },
-        signal: timed(), redirect: 'error' as const,
-        ...(options.fetchDispatcher ? { dispatcher: options.fetchDispatcher } : {}) }) as RequestInit & { dispatcher?: Dispatcher };
-      return async (method, body) => {
-        const base = requestOptions();
-        const init = body === undefined ? { ...base, method }
-          : { ...base, method, headers: { ...base.headers, 'content-type': 'application/json' }, body };
-        return { asleep: false, response: await fetchImpl(path, init) };
-      };
-    }
-    const resolution = options.substrates?.resolveUpstream(machine, { path: FUNDED_CONFIG_PATH });
-    if (!resolution || resolution.kind !== 'upstream') return null;
-    const { upstream } = resolution;
-    return async (method, body) => {
-      const headers = new Headers({ authorization: bearer() });
-      if (body !== undefined) headers.set('content-type', 'application/json');
-      applyUpstreamCredentials(headers, upstream);
-      const response = await fetchImpl(upstream.url, { method, headers, signal: timed(), redirect: 'error',
-        ...(body === undefined ? {} : { body }),
-        ...(needsVerifiedTransport(upstream) ? { dispatcher: verifiedDispatcher(upstream) } : {}),
-      } as RequestInit);
-      const peeked = await readRuntimeAsleep(response);
-      return peeked.asleep ? { asleep: true } : { asleep: false, response: peeked.response };
-    };
+    const send = runtimeHostChannel({ platformSecret: options.platformSecret, substrates: options.substrates,
+      fetchImpl, fetchDispatcher: options.fetchDispatcher }, machine);
+    if (!send) return null;
+    return (method, body) => send({ method, path: FUNDED_CONFIG_PATH, timeoutMs: 10_000, signal,
+      ...(body === undefined ? {} : { body }) });
   }
   async function activateFunded(machine: UserMachineRecord, signal: AbortSignal): Promise<'ready' | 'skipped' | 'failed'> {
     signal.throwIfAborted();

@@ -59,7 +59,12 @@ export const PreviewProvisionRequestSchema = z.object({
   developerTools: DeveloperToolsSchema.optional(),
   testSnapshotId: z.uuid().optional(),
   bundleVersion: HostBundleVersionSchema.optional(),
+  /** Spec 2712: where a new preview runs. An existing preview keeps its substrate. */
+  substrate: z.enum(['metal', 'hetzner']).default('hetzner'),
 }).strict()
+  .refine((request) => !(request.substrate === 'metal' && request.testSnapshotId), {
+    message: 'Test snapshots are Hetzner-only',
+  })
   .refine((request) => request.handle === request.runtimeSlot, {
     message: 'Preview handle and runtime slot must match',
   })
@@ -80,6 +85,7 @@ const RegisterCommonFields = {
   imageVersion: z.string().min(1).max(128),
   bundleSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   healthy: z.boolean().optional(),
+  tlsSpkiSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 };
 
 /** Hetzner guests. `provider` is optional because already-shipped bundles never send it. */

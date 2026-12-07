@@ -60,6 +60,11 @@ export async function activatePlatformSpeechFleet(options: {
   verificationAttempts?: number;
   concurrency?: number;
   signal?: AbortSignal;
+  /**
+   * Reaches one runtime's gateway instead of its public IPv4 (a metal preview
+   * through its host ingress, spec 2712). Adds the platform bearer itself.
+   */
+  hostFetch?: (request: { method: 'GET' | 'POST'; path: string; body?: string; signal: AbortSignal }) => Promise<Response>;
 }): Promise<SpeechFleetActivationResult> {
   const machines = z.array(MachineSchema).max(500).parse(options.machines);
   const origin = new URL(options.platformOrigin);
@@ -80,7 +85,7 @@ export async function activatePlatformSpeechFleet(options: {
 
   const activate = async (machine: z.output<typeof MachineSchema>) => {
     const base = machine.publicIPv4 ? `https://${machine.publicIPv4}:443` : null;
-    if (!base) {
+    if (!base && !options.hostFetch) {
       return { machineId: machine.machineId, handle: machine.handle, status: "failed" as const, error: "no IP" };
     }
     const authorization = `Bearer ${buildPlatformVerificationToken(machine.handle, options.platformSecret)}`;
@@ -98,26 +103,30 @@ export async function activatePlatformSpeechFleet(options: {
       redirect: "error" as const,
       ...(options.fetchDispatcher ? { dispatcher: options.fetchDispatcher } : {}),
     }) as RequestInit & { dispatcher?: import("undici").Dispatcher };
+    const call = (method: "GET" | "POST", path: string, body?: string): Promise<Response> => {
+      if (options.hostFetch) {
+        const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000);
+        return options.hostFetch({ method, path, signal, ...(body === undefined ? {} : { body }) });
+      }
+      return body === undefined
+        ? fetchImpl(`${base}${path}`, { ...requestOptions(), method })
+        : fetchImpl(`${base}${path}`, { ...requestOptions(), method, headers: { authorization, "content-type": "application/json" }, body });
+    };
     try {
       options.signal?.throwIfAborted();
-      const response = await fetchImpl(`${base}/api/internal/platform-speech/config`, {
-        ...requestOptions(),
-        method: "POST",
-        headers: { authorization, "content-type": "application/json" },
-        body: JSON.stringify({
-          machineId: machine.machineId,
-          runtimeSlot: machine.runtimeSlot,
-          enabled: true,
-          origin: origin.origin,
-          runtimeToken,
-        }),
-      });
+      const response = await call("POST", "/api/internal/platform-speech/config", JSON.stringify({
+        machineId: machine.machineId,
+        runtimeSlot: machine.runtimeSlot,
+        enabled: true,
+        origin: origin.origin,
+        runtimeToken,
+      }));
       if (!response.ok) {
         const rejectedStatus = response.status;
         await response.body?.cancel();
         if (rejectedStatus === 400 && await isMachineSpeechReady({
           machine,
-          get: (path) => fetchImpl(`${base}${path}`, { ...requestOptions(), method: "GET" }),
+          get: (path) => call("GET", path),
         })) {
           return { machineId: machine.machineId, handle: machine.handle, status: "activated" as const };
         }
@@ -129,10 +138,7 @@ export async function activatePlatformSpeechFleet(options: {
         await wait(1_000);
         options.signal?.throwIfAborted();
         try {
-          const status = await fetchImpl(`${base}/api/internal/platform-speech/config`, {
-            ...requestOptions(),
-            method: "GET",
-          });
+          const status = await call("GET", "/api/internal/platform-speech/config");
           if (await configured(status, expectedRevision)) {
             return { machineId: machine.machineId, handle: machine.handle, status: "activated" as const };
           }

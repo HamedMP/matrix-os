@@ -65,6 +65,47 @@ Ed25519 public key in protected platform configuration. See
 [Customer VPS support SSH access](support-vps-access.md) for login, owner-runtime
 access, rotation, and failure recovery.
 
+#### Customer VPS TLS identity
+
+The platform recognizes a VPS by the SHA-256 of its public key. On each managed
+VPS, the root-owned `matrix-tls-identity` helper keeps the key in
+`/opt/matrix/tls`, renews the certificate with the same key, and enrolls the key.
+It runs during host updates (local work only) and from the daily
+`matrix-tls-identity.timer`, which also enrolls about five minutes after an update.
+Self-hosted machines and golden snapshot builders are skipped.
+`matrix-tls-repair.service` runs before every nginx start and reissues a certificate
+left unmatched by a power loss. Every check also starts or reloads an enabled nginx
+that is not serving HTTPS.
+
+- Check or enroll now: `sudo /usr/local/libexec/matrix-tls-identity run`
+- Rotate the key (manual only): `sudo /usr/local/libexec/matrix-tls-identity rotate`.
+  If it is interrupted or reports an error, fix the cause and run it again: it
+  resumes with the same saved key, and the platform accepts both keys meanwhile.
+- `the platform expects a different TLS key` means a rotation is unfinished or the
+  key changed outside the helper. Investigate before resetting the platform pin.
+
+#### Bundled nginx
+
+Managed VPSes run an nginx built with a static OpenSSL 3.5, which negotiates
+`X25519MLKEM768`. Ubuntu 24.04's own nginx cannot. The apt package stays installed
+and owns the unit and configuration. Self-hosted installs keep the apt binary.
+
+- `scripts/host-nginx-pins.json` pins the sources and `scripts/build-host-nginx.sh`
+  builds them and tests both handshakes. `release.json` records both versions.
+- apt does not update this binary. When the daily `Host nginx Pins` workflow fails,
+  verify the upstream signatures, update the pins and release a host bundle
+  (`severity=security` for a security fix).
+- Host updates run `matrix-nginx-switch update`. It tests the configuration, switches
+  with a systemd drop-in and checks local HTTPS. Any failure, then or later, returns to
+  the apt binary until the next host update.
+- Return to apt by hand: `sudo /usr/local/libexec/matrix-nginx-switch apt`
+- Validate the configuration with `/usr/local/libexec/matrix-nginx/nginx -t` when that
+  file exists. It exists only while nginx runs it.
+- The binary has only the modules the managed site needs. A configuration that needs
+  another module stays on, or returns to, the apt binary.
+- A rollback by an updater that predates this feature leaves the bundled nginx running.
+  It keeps working, but gets no updates until the next newer bundle.
+
 ### Archived Legacy Shared-Container Mode
 
 This section is historical context for old deployments only. Do not use it for new production work.

@@ -444,12 +444,10 @@ jobs:
           node-version: 20
           cache: pnpm
 
+      # This Node 20 package lane never launches Electron. Electron 42+ has no
+      # install-time download, so the install stays binary-free by default.
       - run: pnpm install --frozen-lockfile
         if: needs.changes.outputs.should_run == 'true'
-        env:
-          # This Node 20 package lane never launches Electron. Keep desktop
-          # download availability out of the CLI's compatibility boundary.
-          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
 
       - name: Build sync client
         if: needs.changes.outputs.should_run == 'true'
@@ -660,6 +658,12 @@ jobs:
           set -euo pipefail
           : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
           pnpm exec vitest run tests/platform/metal-singleton.test.ts --maxWorkers=1 --no-file-parallelism
+
+      - name: Metal preview admission PostgreSQL races
+        run: |
+          set -euo pipefail
+          : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
+          pnpm exec vitest run tests/platform/metal-preview-admission-postgres.test.ts --maxWorkers=1 --no-file-parallelism
 
       - name: Qualify remaining real PostgreSQL suites
         run: node scripts/ci/remaining-postgres.mjs
@@ -962,6 +966,13 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ runner.arch }}-node24-pnpm10.33.4-${{ hashFiles('pnpm-lock.yaml') }}
 
+      # Electron 42+ downloads its binary on first launch instead of in
+      # postinstall. Fetch it once here so parallel E2E files do not race the
+      # lazy download and a download failure is reported as its own step.
+      - name: Install Electron binary
+        if: needs.changes.outputs.should_run == 'true'
+        run: pnpm --dir desktop exec install-electron --no
+
       - name: Run E2E tests
         if: needs.changes.outputs.should_run == 'true' && matrix.lane == 'general'
         run: bun run test:e2e:run -- --exclude tests/e2e/desktop/chat-archive-feedback.e2e.test.ts
@@ -1012,6 +1023,18 @@ jobs:
         env:
           MATRIX_DESKTOP_E2E_REQUIRED: "1"
         run: xvfb-run --auto-servernum bun run test:e2e:run -- tests/e2e/desktop/app-org-sharing.e2e.test.ts
+
+      - name: Run required Desktop installed app windows
+        if: needs.changes.outputs.should_run == 'true' && matrix.lane == 'electron'
+        env:
+          MATRIX_DESKTOP_E2E_REQUIRED: "1"
+        run: xvfb-run --auto-servernum bun run test:e2e:run -- tests/e2e/desktop/installed-app-window.e2e.test.ts
+
+      - name: Run required Desktop installed app install
+        if: needs.changes.outputs.should_run == 'true' && matrix.lane == 'electron'
+        env:
+          MATRIX_DESKTOP_E2E_REQUIRED: "1"
+        run: xvfb-run --auto-servernum bun run test:e2e:run -- tests/e2e/desktop/installed-app-install.e2e.test.ts
 
       - name: Run required collaboration preview pair
         if: needs.changes.outputs.should_run == 'true' && matrix.lane == 'electron'
@@ -1222,6 +1245,8 @@ jobs:
             --env MATRIX_FUNDED_REPAIR_EXPECT_ARCH=x64 \
             --mount "type=bind,src=$PWD,dst=/work,readonly" \
             "$image" node /work/tests/deploy/customer-vps/funded-config-linux.mjs
+      - name: Execute support login repair scenarios without skipped cases
+        run: timeout --kill-after=10s 120s scripts/ci/run-support-login-repair-tests.sh sudo -n unshare -m
 
   native-stdout-linux:
     name: Native Stdout Linux

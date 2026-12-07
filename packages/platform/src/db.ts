@@ -116,6 +116,9 @@ export interface UserMachinesTable {
   idle_guard_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   sleep_checked_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   wake_failures: Generated<number>;
+  tls_spki_sha256: Generated<string | null>;
+  tls_spki_next_sha256: Generated<string | null>;
+  tls_pin_updated_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
 export interface AiFundedGlobalPolicyTable {
@@ -909,6 +912,8 @@ export interface PlatformDatabase {
   free_tier_invites: import('./free-tier/invites.js').FreeTierInvitesTable;
   free_tier_admission_refusals: import('./free-tier/admission-refusals.js').FreeTierAdmissionRefusalsTable;
   billing_free_owner_compensations: import('./free-tier/free-owner-compensation.js').FreeOwnerCompensationsTable;
+  owned_machine_links: import('./owned-machines/types.js').OwnedMachineLinksTable;
+  owned_machine_enrollments: import('./owned-machines/types.js').OwnedMachineEnrollmentsTable;
   ai_funded_global_policy: AiFundedGlobalPolicyTable;
   ai_funded_global_upstream_audit: AiFundedGlobalUpstreamAuditTable;
   ai_funded_upstream_preferences: AiFundedUpstreamPreferencesTable;

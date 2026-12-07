@@ -6,6 +6,7 @@ import { BrowserPermissionReviewProvider, BrowserPermissionReminder } from "@mat
 import { shellChatAttachmentPolicy } from "./chat/attachment-policy";
 import { useWebChatRailOrder } from "./chat/useWebChatRailOrder";
 import { WebChatRailControls } from "./chat/WebChatRailControls";
+import { WebChatRailHeader, WEB_CHAT_RAIL_INSET } from "./chat/WebChatRailRows";
 import { ChatRailOrderContext, ChatRailOrderItem, ChatImportSourceFilter, filterChatsByImportSource, type ChatImportSourceFilterValue } from "@matrix-os/ui";
 import { WebChatLifecycleGroups, webChatLifecycleGroup } from "./chat/WebChatLifecycleGroups";
 import { ArchivedChatsPage, ChatRailSection, type ChatArchiveClient } from "@matrix-os/ui";
@@ -28,6 +29,8 @@ import { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, typ
 import { WebChatQueuedTurns } from "./chat/WebChatQueuedTurns";
 import { WebChatProjectPicker } from "./chat/WebChatProjectPicker";
 import { WebChatComposerControls } from "./chat/WebChatComposerControls";
+import { CanonicalChatFailureMessage } from "./chat/CanonicalChatFailureMessage";
+import { canonicalFailureInput } from "@/lib/canonical-chat-terminal-notices";
 import { ChatContextReceipt } from "@matrix-os/ui";
 import { ChatRunContextSchema, type CanonicalChatQueuedTurn } from "@matrix-os/contracts";
 import { ChatInput } from "./chat/ChatInput";
@@ -99,7 +102,6 @@ import {
 import { DeleteChatDialog, useDeleteChatDialog } from "./chat/DeleteChatDialog";
 import {
   PlusIcon,
-  PanelLeftIcon,
   PanelLeftOpenIcon,
   PanelLeftCloseIcon,
   SearchIcon,
@@ -226,6 +228,8 @@ interface ChatAppProps {
     decision: CanonicalChatApprovalDecision,
     browserChoice?: BrowserPermissionChoice,
   ) => Promise<boolean>;
+  /** Retries a failed turn; resolves false when the retry was not admitted. */
+  onRetryTurn?: (turnId: string) => Promise<boolean>;
   composerDraftRequest?: ChatAgentDraftRequest | null;
   onComposerDraftConsumed?: (id: number) => void;
   onProviderSetupAction?: (
@@ -266,6 +270,7 @@ function ChatAppContent({
   boundProviderInstanceId,
   browserPermissions, agentClient, agentSummaryClient, authorityKey, gatewayUrl, sideChatClient, terminalSessionIds = [], composerIdentity, isCurrentAuthority, botEventRevision,routineOriginEvents,routineOriginChat,navigationTruncated,chatChangeRevision,chatReadStateUpdates,chatRunStatusChange,navigationClassifications,navigationFresh,loadNavigationPage,searchConversations,navigationUpdatedAt, queuedTurns = [], onCancelQueuedTurn, onSteerQueuedTurn, canSteerQueuedTurns = false, chatProjectId, chatFileScope, projectSkillRootAvailable, onSetChatProject,
   onSubmitApproval,
+  onRetryTurn,
   onSubmitInput,
   composerDraftRequest,
   onComposerDraftConsumed,
@@ -432,6 +437,7 @@ function ChatAppContent({
   };
   // Bumped by approval cards to open the composer's Permission mode picker, as on Electron Desktop.
   const [permissionModeRequest, setPermissionModeRequest] = useState(0);
+  const [modelPickerRequest, setModelPickerRequest] = useState(0);
   // react-doctor-disable-next-line react-hooks-js/refs -- lazy initializer performs one bounded localStorage read.
   const [channels] = useState(() => new Set(getInitialHermesSetup().channels));
   const providerState = useChatProviderState(providerSelection, boundProviderInstanceId, { chatId: sessionId, scopeKey: authorityKey, executionControls });
@@ -634,7 +640,7 @@ function ChatAppContent({
   };
 
   const composerToolbar = !collaborationView && !botIdentityUnknown && !directBotId
-    ? <WebChatComposerControls providerState={providerState} lockedInstanceId={boundProviderInstanceId} permissionModeRequest={permissionModeRequest}
+    ? <WebChatComposerControls providerState={providerState} lockedInstanceId={boundProviderInstanceId} permissionModeRequest={permissionModeRequest} modelPickerRequest={modelPickerRequest}
       onSetupAction={(instance, action) => { void runProviderSetupAction(instance, action); }} />
     : undefined;
   // Electron Desktop's pane toggle at the top-left of the Chat pane; the phone drawer has its own close button.
@@ -682,28 +688,7 @@ function ChatAppContent({
             : "w-0 overflow-hidden"
         }`}
       >
-        <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between bg-background p-3 pb-2">
-          {/* The phone drawer closes from inside; wider layouts toggle from the Chat pane, like Electron. */}
-          {mobile ? (
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Close Chat sidebar"
-              className={`${touchIcon} text-muted-foreground hover:text-foreground`}
-              onClick={() => setSidebarOpen(false)}
-            >
-              <PanelLeftIcon className="size-4" />
-            </Button>
-          ) : null}
-          <Button
-            variant="ghost"
-            className="flex flex-1 justify-start gap-2 text-sm"
-            onClick={onNewChat}
-            title="New chat"
-          >
-            <PlusIcon className="size-4" />New chat
-          </Button>
-        </div>
+        <WebChatRailHeader mobile={mobile} touchIcon={touchIcon} onClose={() => setSidebarOpen(false)} onNewChat={onNewChat} />
 
         {/* Search remains reachable while the conversation list scrolls. */}
         {!mobile ? <WebChatRailControls active={active} onSearch={revealSearch} sourceFilter={sourceFilter} onSourceFilter={setSourceFilter}/> : <div className="px-3 pb-2">
@@ -731,7 +716,7 @@ function ChatAppContent({
           onOpenSharedHome();
           if (mobile) setSidebarOpen(false);
         }} /> : null}
-        <div className="px-2 pb-2" hidden={Boolean(focusedProject)}><ChatAgentsRailSection visible={visible && sidebarOpen} activeChatId={sessionId} activeAgentId={directBotId} menuZIndex={SHELL_Z_INDEX.popover} client={agentClient} summaryClient={summaryClient} isCurrent={isCurrentAuthority} onOpenBotChat={onSwitchConversation} onStartChat={startAgentChat} onOpen={() => { setArchivesOpen(false); if (mobile) setSidebarOpen(false); }} onSetup={openProviderSettings} /></div>
+        <div className={`pb-2 ${WEB_CHAT_RAIL_INSET}`} hidden={Boolean(focusedProject)}><ChatAgentsRailSection visible={visible && sidebarOpen} activeChatId={sessionId} activeAgentId={directBotId} menuZIndex={SHELL_Z_INDEX.popover} client={agentClient} summaryClient={summaryClient} isCurrent={isCurrentAuthority} onOpenBotChat={onSwitchConversation} onStartChat={startAgentChat} onOpen={() => { setArchivesOpen(false); if (mobile) setSidebarOpen(false); }} onSetup={openProviderSettings} /></div>
         {mobile ? <div className="flex gap-2 px-3 pb-2 text-xs">
           <Button variant="ghost" size="sm" className="aria-pressed:bg-accent" aria-pressed={!unreadOnly} onClick={() => { setUnreadOnly(false); onUnreadFilterChange?.(false); }}>All</Button>
           <Button variant="ghost" size="sm" className="aria-pressed:bg-accent" aria-pressed={unreadOnly} onClick={() => { setUnreadOnly(true); onUnreadFilterChange?.(true); }}>Unread</Button>
@@ -943,7 +928,14 @@ function ChatAppContent({
                             return onSubmitInput ? onSubmitInput(request.runId, request.requestId, input) : false;
                           }}
                         />
-                      ) : directBotId && msg.role === "system" && msg.metadata?.canonicalFailureCode === "model_unavailable" ? <BotModelFailureNotice/> : msg.role === "system" ? (
+                      ) : directBotId && msg.role === "system" && msg.metadata?.canonicalFailureCode === "model_unavailable" ? <BotModelFailureNotice/> : msg.role === "system" && canonicalFailureInput(msg) ? (
+                        <CanonicalChatFailureMessage failure={canonicalFailureInput(msg)!} catalog={providerState.catalog} handlers={{
+                          retry: onRetryTurn ? async (turnId) => { if (!await onRetryTurn(turnId)) throw new Error("RetryUnavailable"); } : undefined,
+                          open_setup_terminal: collaborationView ? undefined : openProviderSettings,
+                          select_provider: composerToolbar ? () => setModelPickerRequest((request) => request + 1) : undefined,
+                          start_new_chat: () => startNewChat(chatProjectId ?? (mobile ? undefined : focusedProject?.id)),
+                        }} />
+                      ) : msg.role === "system" ? (
                         <CanonicalApprovalMessage
                           chatId={sessionId}
                           message={msg}

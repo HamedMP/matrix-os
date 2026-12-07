@@ -40,11 +40,13 @@ describe("Electron main wiring of the app file bridge", () => {
     const frame = {};
     const event = { senderFrame: frame, sender: { id: 7, mainFrame: frame, getURL: () => "https://gateway.test/apps/docs/", isDestroyed: () => false } };
     await expect(handlers.get(APP_FILES_CHANNEL)!(event, { kind: "files.stat", path: "Documents/plan.docx" })).resolves.toEqual(STAT);
-    expect(fetchFn).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("https://gateway.test/api/bridge/files");
+    const calls = fetchFn.mock.calls as unknown as Array<[string, RequestInit]>;
+    // The registered view also opens the owner's `data:change` subscription for `onDataChange`.
+    expect(calls.map(([url]) => url).sort()).toEqual(["https://gateway.test/api/auth/ws-token", "https://gateway.test/api/bridge/files"]);
+    const [, init] = calls.find(([url]) => url.endsWith("/api/bridge/files"))!;
     expect(new Headers(init.headers).get("authorization")).toBe("Bearer owner-token");
     expect(JSON.parse(init.body as string)).toEqual({ app: "docs", input: { kind: "files.stat", path: "Documents/plan.docx" } });
+    bridge.clear();
   });
 
   it("is what the main process passes to the bridge", () => {

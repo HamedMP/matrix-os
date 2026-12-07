@@ -91,7 +91,7 @@ describe("device routes", () => {
       });
     });
 
-    it("includes a validated native callback for the macOS client", async () => {
+    it("no longer signs a native callback for the retired macOS client", async () => {
       const res = await app.request("/api/auth/device/code", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -104,10 +104,8 @@ describe("device routes", () => {
       expect(res.status).toBe(200);
       const body = await res.json();
       const verificationUri = new URL(body.verificationUri);
-      expect(verificationUri.searchParams.get("redirect_uri")).toBe(
-        "matrixos://auth?status=approved",
-      );
-      expect(verificationUri.searchParams.get("redirect_sig")).toEqual(expect.any(String));
+      expect(verificationUri.searchParams.has("redirect_uri")).toBe(false);
+      expect(verificationUri.searchParams.has("redirect_sig")).toBe(false);
     });
 
     it("includes a signed canonical native callback for the Electron desktop client", async () => {
@@ -216,7 +214,7 @@ describe("device routes", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          clientId: "matrix-os-macos",
+          clientId: "matrix-os-desktop",
           redirectUri: "matrixos://auth?status=approved",
         }),
       });
@@ -245,7 +243,7 @@ describe("device routes", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          clientId: "matrix-os-macos",
+          clientId: "matrix-os-desktop",
           redirectUri: "https://evil.example/callback",
         }),
       });
@@ -1153,12 +1151,12 @@ describe("device routes", () => {
       expect(html).not.toContain("showRuntimeSetupState()");
     });
 
-    it("renders native macOS approval copy with a signed app redirect", async () => {
+    it("renders native desktop approval copy with a signed app redirect", async () => {
       const codeRes = await app.request("/api/auth/device/code", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          clientId: "matrix-os-macos",
+          clientId: "matrix-os-desktop",
           redirectUri: "matrixos://auth?status=approved",
         }),
       });

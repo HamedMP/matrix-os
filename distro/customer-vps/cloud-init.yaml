@@ -449,7 +449,7 @@ write_files:
 runcmd:
   - |
     set -eu
-    rm -f /var/lib/matrix/golden-snapshot-sanitized
+    rm -rf /var/lib/matrix/golden-snapshot-sanitized /opt/matrix/tls
     systemd-machine-id-setup
     ssh-keygen -A
     . /opt/matrix/env/host.env
@@ -690,9 +690,7 @@ runcmd:
     if [ -x /opt/matrix/bin/zellij ]; then
       ln -sf /opt/matrix/bin/zellij /usr/local/bin/zellij
     fi
-    openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=customer-vps.matrix-os.local" -keyout /opt/matrix/tls/key.pem -out /opt/matrix/tls/cert.pem
-    chown root:matrix /opt/matrix/tls/key.pem /opt/matrix/tls/cert.pem
-    chmod 0640 /opt/matrix/tls/key.pem
+    [ -s /opt/matrix/tls/cert.pem ] || openssl req -x509 -newkey rsa:3072 -nodes -days 30 -subj "/CN=customer-vps.matrix-os.local" -keyout /opt/matrix/tls/key.pem -out /opt/matrix/tls/cert.pem
     rm -f /etc/nginx/sites-enabled/default
     ln -sf /etc/nginx/sites-available/matrix /etc/nginx/sites-enabled/matrix
     nginx -t
@@ -751,4 +749,5 @@ runcmd:
       echo "matrix-host: messaging runtimes not installed; units installed but not enabled" >&2
     fi
     systemctl restart nginx
+    /opt/matrix/bin/matrix-nginx-switch update || :
     systemctl start matrix-db-backup.timer

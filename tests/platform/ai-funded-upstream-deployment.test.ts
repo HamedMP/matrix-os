@@ -31,8 +31,10 @@ const productionBedrockModelIds = [
   "bedrock/openai.gpt-oss-120b-1:0",
   "bedrock/nvidia.nemotron-super-3-120b",
   "bedrock/qwen.qwen3-next-80b-a3b",
+  "bedrock/amazon.ergo-1.0",
   "bedrock/openai.gpt-oss-20b-1:0",
   "bedrock/moonshotai.kimi-k2.5",
+  "bedrock/moonshotai.kimi-k3.1",
   "bedrock/deepseek.v3.2",
 ];
 

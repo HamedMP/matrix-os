@@ -401,6 +401,9 @@ ${script}
   it("keeps production promotion separate from candidate rebuild and binds distinct upstream secrets", () => {
     const workflow = readFileSync(join(root, ".github/workflows/ai-relay-cloud-run.yml"), "utf8");
     expect(workflow).toContain("actions: read");
+    expect(workflow).toContain(
+      "vars.MATRIX_FUNDED_AI_RELAY_PRICING_REGISTRY_ENABLED || (inputs.environment == 'production' && 'true')",
+    );
     expect(workflow).toContain("MATRIX_FUNDED_AI_ACCEPTANCE_RUN_ID");
     expect(workflow).toContain("scripts/verify-funded-relay-evidence.py configuration");
     expect(workflow).toContain("scripts/verify-funded-relay-evidence.py promotion");

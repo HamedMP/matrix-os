@@ -119,13 +119,16 @@ import {
 import {
   probeCustomerVpsRelease,
   probeCustomerVpsRuntime,
+  createFleetRuntimeProbe,
   releaseVersionFromProbe,
 } from './runtime-probes.js';
 import { createPlatformMetricsRoutes } from './platform-metrics-routes.js';
+import { createPreviewTerminalRunRelay } from './customer-vps-preview-relay.js';
 import { createAtsRoutes } from './ats-routes.js';
 import { ATS_OPEN_ROLE_SLUGS } from './ats-roles.js';
 import type { AtsDB } from './ats-db.js';
-import { shouldVerifyCustomerVpsTls } from './customer-vps-tls.js';
+import { createCustomerVpsTlsPolicy, resolveCustomerVpsTlsMode } from './customer-vps-tls.js';
+import { createCustomerVpsTlsRoutes } from './customer-vps-tls-routes.js';
 import {
   APP_SESSION_COOKIE,
   readCookie,
@@ -197,7 +200,8 @@ const containerProxyDispatcher = new Agent({
 
 // Customer VPS origins are stable per machine, so this pool keeps warm TLS
 // connections; see customer-vps-dispatcher.ts for the stale-socket policy.
-const customerVpsProxyDispatcher = createCustomerVpsProxyDispatcher({ verifyTls: shouldVerifyCustomerVpsTls() });
+const customerVpsTls = createCustomerVpsTlsPolicy(resolveCustomerVpsTlsMode());
+const customerVpsProxyDispatcher = createCustomerVpsProxyDispatcher({ tls: customerVpsTls });
 const WS_TOKEN_EXPIRES_IN_SEC = 5 * 60;
 
 const SocialSendBodySchema = z.object({
@@ -806,9 +810,10 @@ export function createApp(deps: {
     });
   });
   if (deps.customerVpsService) {
-    async function probeMachineRuntime(machine: { machineId: string; handle: string; publicIPv4: string | null }) {
-      return probeCustomerVpsRuntime(machine, platformSecret, customerVpsProxyDispatcher);
-    }
+    // VPS runtimes on their public IPv4; metal previews through the ingress (spec 2712).
+    const probeMachineRuntime = createFleetRuntimeProbe({
+      db, platformSecret, substrates, dispatcher: customerVpsProxyDispatcher,
+    });
 
     async function probeMachineHealth(machine: { machineId: string; handle: string; publicIPv4: string | null }): Promise<boolean> {
       if (!machine.publicIPv4) return false;
@@ -826,14 +831,17 @@ export function createApp(deps: {
       }
     }
 
+    app.route('/vps', createCustomerVpsTlsRoutes({ db, platformSecret }));
     app.route('/vps', createCustomerVpsRoutes({
       service: deps.customerVpsService,
       activateManagedFeatures: deps.activateManagedFeatures,
       activatePreviewRuntimeAccess: deps.activatePreviewRuntimeAccess,
       platformSecret,
+      supportPublicKey: appEnv.MATRIX_SUPPORT_SSH_PUBLIC_KEY,
       goldenSnapshotOperatorSecret,
       probeMachineHealth,
       probeMachineRuntime,
+      relayPreviewTerminalRun: createPreviewTerminalRunRelay({ db, platformSecret, substrates }),
       recordRuntimeMetrics: platformMetricsRoutes.recordRuntimeMetrics,
       captureEvent: captureFunnelEvent,
       assertPrimaryStorageReady: deps.assertPrimaryStorageReady,
@@ -1040,6 +1048,7 @@ if (process.argv[1]?.endsWith('main.ts') || process.argv[1]?.endsWith('main.js')
     codeServerPort: CODE_SERVER_PORT,
     containerProxyDispatcher,
     customerVpsProxyDispatcher,
+    customerVpsTls,
     createApp,
     checkUnsafeDefaultSecrets,
     checkCustomerVpsPrimaryStorageEnv,

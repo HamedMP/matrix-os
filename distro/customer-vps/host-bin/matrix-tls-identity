@@ -1,0 +1,529 @@
+#!/usr/bin/python3 -I
+"""Keep this managed VPS's TLS key and tell the platform which key to expect.
+
+The platform identifies a VPS by the SHA-256 of its public key (ENG-694), so the
+certificate is renewed with the same key and only `rotate` changes the key.
+"""
+import argparse
+import base64
+import fcntl
+import grp
+import hashlib
+import json
+import os
+import re
+import secrets
+import socket
+import ssl
+import stat
+import subprocess
+import sys
+import time
+
+KEY, CERT, NEXT_KEY = "key.pem", "cert.pem", "next-key.pem"
+TEMPORARY = ".matrix-tls-"
+CERT_DAYS, RENEW_SECONDS = 90, 14 * 86400
+MAX_BYTES = 64 * 1024
+REQUEST_SECONDS, RETRY_DELAYS = 10, (2, 4)
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"}
+UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+ORIGIN = re.compile(r"https://[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?/?")
+DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+# Updaters copy only matrix-*.service, so the helper installs its own timer. The
+# same files ship in the bundle's systemd/ directory, which is what makes every
+# updater record them and remove or restore them on rollback.
+UNITS = {
+    "matrix-tls-identity.service": """\
+[Unit]
+Description=Renew and enroll the Matrix OS customer VPS TLS identity
+After=network-online.target nginx.service
+Wants=network-online.target
+ConditionPathExists=/usr/local/libexec/matrix-tls-identity
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/matrix-tls-identity run
+TimeoutStartSec=180
+""",
+    "matrix-tls-identity.timer": """\
+[Unit]
+Description=Check the Matrix OS customer VPS TLS identity daily
+
+[Timer]
+OnActiveSec=5min
+OnUnitActiveSec=1d
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target
+""",
+    # The certificate and key are two files, so a power loss between replacing them
+    # leaves a pair nginx refuses. A failed or slow repair never holds nginx back:
+    # nginx only wants this unit, and a busy lock (75) means the helper is at work.
+    "matrix-tls-repair.service": """\
+[Unit]
+Description=Repair an interrupted Matrix OS TLS certificate replacement
+Before=nginx.service
+ConditionPathExists=/usr/local/libexec/matrix-tls-identity
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/matrix-tls-identity repair
+SuccessExitStatus=75
+TimeoutStartSec=20
+
+[Install]
+WantedBy=nginx.service
+""",
+}
+
+
+class IdentityError(Exception):
+    """A safe, non-secret message and the exit status to report."""
+
+    def __init__(self, message, status=1):
+        super().__init__(message)
+        self.status = status
+
+
+def log(message):
+    print("matrix-tls-identity: " + message, file=sys.stderr, flush=True)
+
+
+def command(arguments, accepted=(0,), data=None, timeout=30):
+    result = subprocess.run(arguments, env=ENV, input=data, stdin=subprocess.DEVNULL if data is None else None,
+                            capture_output=True, timeout=timeout, check=False)
+    if accepted is not None and result.returncode not in accepted:
+        raise IdentityError(os.path.basename(arguments[0]) + " " + arguments[1] + " failed")
+    return result
+
+
+def spki_sha256(pem):
+    """SHA-256 of the DER SubjectPublicKeyInfo of a PEM private key or certificate, or None."""
+    for arguments in (["pkey", "-pubout"], ["x509", "-noout", "-pubkey"]):
+        # An empty passphrase makes an encrypted key fail instead of prompting.
+        extra = ["-passin", "pass:"] if arguments[0] == "pkey" else []
+        result = command(["/usr/bin/openssl", *arguments, *extra], accepted=None, data=pem)
+        match = re.search(rb"-----BEGIN PUBLIC KEY-----(.+?)-----END PUBLIC KEY-----", result.stdout, re.DOTALL)
+        if result.returncode == 0 and match:
+            return hashlib.sha256(base64.b64decode(match[1])).hexdigest()
+    return None
+
+
+def new_key():
+    return command(["/usr/bin/openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:3072"]).stdout
+
+
+def new_certificate(key):
+    return command(["/usr/bin/openssl", "req", "-x509", "-new", "-key", "/dev/stdin", "-sha256", "-days", str(CERT_DAYS),
+                    "-subj", "/CN=customer-vps.matrix-os.local"], data=key).stdout
+
+
+def read_regular(fd, name, production):
+    """Bytes of a bounded regular file, None when missing. Links and foreign owners are refused."""
+    try:
+        source = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(source, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES or (production and info.st_uid != 0):
+            raise IdentityError("unsafe file: " + name)
+        return stream.read(MAX_BYTES + 1)
+
+
+class Host:
+    def __init__(self, root, port):
+        self.root, self.port, self.production = root.rstrip("/"), port, root == "/"
+
+    def path(self, absolute):
+        return self.root + absolute
+
+    def open_directory(self, absolute):
+        fd = os.open("/", DIRECTORY)
+        for component in filter(None, self.path(absolute).split("/")):
+            try:
+                child = os.open(component, DIRECTORY, dir_fd=fd)
+            finally:
+                os.close(fd)
+            fd = child
+        return fd
+
+    def settings(self):
+        """host.env of a platform-managed machine, or None when this machine is not one."""
+        try:
+            fd = self.open_directory("/opt/matrix/env")
+        except FileNotFoundError:
+            return None
+        try:
+            data = read_regular(fd, "host.env", self.production)
+        finally:
+            os.close(fd)
+        # A later assignment wins, as it does for the shell and systemd.
+        values = dict(re.findall(r"""(?m)^([A-Z][A-Z0-9_]*)=["']?([^"'\n]*)["']?$""", (data or b"").decode("utf-8", "replace")))
+        if (values.get("MATRIX_SELF_HOSTED", "0") not in ("", "0") or not UUID.fullmatch(values.get("MATRIX_MACHINE_ID", ""))
+                or os.path.lexists(self.path("/etc/matrix/golden-snapshot-builder"))):
+            return None
+        return values
+
+    def nginx(self, *arguments):
+        # Present only while matrix-nginx-switch has nginx.service run it.
+        bundled = self.path("/usr/local/libexec/matrix-nginx/nginx")
+        binary = bundled if os.path.exists(bundled) else self.path("/usr/sbin/nginx")
+        return command([binary, *arguments, "-p", self.root or "/",
+                        "-c", self.path("/etc/nginx/nginx.conf")])
+
+    def systemctl(self, *arguments, accepted=(0,)):
+        return command([self.path("/usr/bin/systemctl"), *arguments], accepted=accepted)
+
+    def validate_and_reload(self):
+        self.nginx("-t")
+        state = self.systemctl("is-active", "nginx", accepted=None).stdout.strip()
+        if state == b"active":
+            self.systemctl("reload", "nginx")
+        elif state in (b"failed", b"inactive") \
+                and self.systemctl("is-enabled", "nginx", accepted=None).stdout.strip() == b"enabled":
+            # An interrupted replacement can leave a pair nginx refused to start with.
+            self.systemctl("start", "nginx")
+
+    def served_certificate(self):
+        """PEM certificate nginx serves to a client without SNI, as the platform connects. None when it is down."""
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        try:
+            with socket.create_connection(("127.0.0.1", self.port), timeout=5) as plain:
+                with context.wrap_socket(plain) as secure:
+                    return ssl.DER_cert_to_PEM_cert(secure.getpeercert(binary_form=True)).encode()
+        except OSError:
+            return None
+
+
+class Identity:
+    """The /opt/matrix/tls directory, pinned and locked for the lifetime of a command."""
+
+    def __init__(self, host):
+        self.host = host
+        parent = host.open_directory("/opt/matrix")
+        try:
+            try:
+                os.mkdir("tls", 0o750, dir_fd=parent)
+                created = True
+            except FileExistsError:
+                created = False
+            self.fd = os.open("tls", DIRECTORY, dir_fd=parent)
+        finally:
+            os.close(parent)
+        if created and host.production:
+            os.fchown(self.fd, 0, self.group())
+        info = os.fstat(self.fd)
+        if host.production and info.st_uid != 0:
+            raise IdentityError("the TLS directory is not owned by root")
+        if created or info.st_mode & 0o022:
+            os.fchmod(self.fd, 0o750)
+        try:
+            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise IdentityError("another TLS identity command is running", 75) from None
+        self.sweep()
+
+    @staticmethod
+    def group():
+        try:
+            return grp.getgrnam("matrix").gr_gid
+        except KeyError:
+            return 0
+
+    def sweep(self):
+        for name in os.listdir(self.fd):
+            if name.startswith(TEMPORARY) and stat.S_ISREG(os.lstat(name, dir_fd=self.fd).st_mode):
+                os.unlink(name, dir_fd=self.fd)
+
+    def read(self, name):
+        return read_regular(self.fd, name, self.host.production)
+
+    def write(self, name, data, mode):
+        temporary = TEMPORARY + secrets.token_hex(12)
+        out = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=self.fd)
+        try:
+            with os.fdopen(out, "wb") as stream:
+                if self.host.production:
+                    os.fchown(stream.fileno(), 0, 0)
+                os.fchmod(stream.fileno(), mode)
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, name, src_dir_fd=self.fd, dst_dir_fd=self.fd)
+        except BaseException:
+            os.unlink(temporary, dir_fd=self.fd)
+            raise
+        os.fsync(self.fd)
+
+    def key(self):
+        key = self.read(KEY)
+        if key is None:
+            return None, None
+        pin = spki_sha256(key)
+        if pin is None:
+            raise IdentityError("the TLS key cannot be read; leaving it unchanged")
+        return key, pin
+
+    def install(self, key, certificate):
+        """Replace the served pair and reload. key.pem is written last: it decides which key is ours."""
+        before_key, before_certificate = self.read(KEY), self.read(CERT)
+        usable = None not in (before_key, before_certificate) and spki_sha256(before_key) == spki_sha256(before_certificate)
+        try:
+            self.write(CERT, certificate, 0o644)
+            if key != before_key:
+                self.write(KEY, key, 0o600)
+            self.host.validate_and_reload()
+        except (IdentityError, OSError, subprocess.SubprocessError):
+            if usable:
+                self.write(CERT, before_certificate, 0o644)
+                if key != before_key:
+                    self.write(KEY, before_key, 0o600)
+            raise
+
+    def ensure(self):
+        key, pin = self.key()
+        certificate = self.read(CERT)
+        if key is None:
+            key = new_key()
+            self.write(KEY, key, 0o600)
+            self.install(key, new_certificate(key))
+            log("created a TLS key")
+        elif certificate is None or spki_sha256(certificate) != pin:
+            self.install(key, new_certificate(key))
+            log("issued a certificate for the existing TLS key")
+        elif command(["/usr/bin/openssl", "x509", "-noout", "-checkend", str(RENEW_SECONDS)],
+                     accepted=None, data=certificate).returncode != 0:
+            self.install(key, new_certificate(key))
+            log("renewed the TLS certificate with the same key")
+        else:
+            served = self.host.served_certificate()
+            if served is None:
+                # An earlier run may have repaired the pair and stopped before starting nginx.
+                try:
+                    self.host.validate_and_reload()
+                except (IdentityError, OSError, subprocess.SubprocessError):
+                    log("nginx is not serving HTTPS and could not be started; the timer retries")
+            # Finish a renewal interrupted before its reload. Never switch keys here.
+            elif spki_sha256(served) == pin \
+                    and ssl.PEM_cert_to_DER_cert(served.decode()) != first_certificate(certificate):
+                self.host.validate_and_reload()
+
+    def repair(self):
+        """Make the pair on disk loadable before nginx starts. The key stays; nginx is not called."""
+        key, pin = self.key()
+        if key is not None and spki_sha256(self.read(CERT) or b"") != pin:
+            self.write(CERT, new_certificate(key), 0o644)
+            log("repaired an interrupted certificate replacement")
+
+    def wait_until_served(self, pin):
+        for _ in range(20):
+            served = self.host.served_certificate()
+            if served is not None and spki_sha256(served) == pin:
+                return
+            time.sleep(0.5)
+        raise IdentityError("nginx does not serve the new key; both keys stay accepted. Fix nginx and run rotate again")
+
+    def rotate(self, platform):
+        key, pin = self.key()
+        if key is None:
+            raise IdentityError("there is no TLS key to rotate; run ensure first")
+        upcoming = self.read(NEXT_KEY)
+        if upcoming is None:
+            # Saved before the platform hears of it, so an interrupted rotation resumes with the same key.
+            upcoming = new_key()
+            self.write(NEXT_KEY, upcoming, 0o600)
+        next_pin = spki_sha256(upcoming)
+        if next_pin is None:
+            raise IdentityError("the pending TLS key cannot be read")
+        if pin != next_pin:
+            platform.require("enroll", pin)
+            platform.require("stage", next_pin)
+            self.install(upcoming, new_certificate(upcoming))
+        else:
+            self.host.validate_and_reload()
+        self.wait_until_served(next_pin)
+        platform.require("promote", next_pin)
+        os.unlink(NEXT_KEY, dir_fd=self.fd)
+        os.fsync(self.fd)
+        log("rotated the TLS key")
+
+
+def first_certificate(pem):
+    match = re.search(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", pem.decode("ascii", "replace"), re.DOTALL)
+    return ssl.PEM_cert_to_DER_cert(match[0]) if match else None
+
+
+class Platform:
+    """PUT /vps/<machineId>/tls-pin with the sync runtime token, which the platform never sends to a VPS."""
+
+    def __init__(self, host, values):
+        self.host, self.token = host, values.get("MATRIX_SYNC_RUNTIME_TOKEN", "")
+        self.origin = values.get("PLATFORM_INTERNAL_URL", "")
+        self.machine_id = values["MATRIX_MACHINE_ID"]
+
+    def problem(self):
+        if not re.fullmatch(r"[a-f0-9]{64}", self.token):
+            return "no sync runtime token"
+        return None if ORIGIN.fullmatch(self.origin) else "no HTTPS platform URL"
+
+    def put(self, phase, pin):
+        """HTTP status, or 0 when the platform cannot be reached."""
+        # The token travels in curl's stdin, never in arguments, the environment or logs.
+        result = command([
+            "/usr/bin/curl", "--disable", "--config", "-", "--silent", "--proto", "=https", "--max-time", str(REQUEST_SECONDS),
+            "--max-filesize", "65536", "--cacert", self.host.path("/etc/ssl/certs/ca-certificates.crt"),
+            "--request", "PUT", "--header", "content-type: application/json",
+            "--data-binary", json.dumps({"phase": phase, "spkiSha256": pin}), "--write-out", "\n%{http_code}",
+            self.origin.rstrip("/") + "/vps/" + self.machine_id + "/tls-pin",
+        ], accepted=None, data=('header = "authorization: Bearer ' + self.token + '"\n').encode(), timeout=REQUEST_SECONDS + 5)
+        body, _, status = result.stdout.rpartition(b"\n")
+        if result.returncode != 0 or not status.isdigit():
+            return 0
+        if status != b"200":
+            return int(status)
+        try:
+            return 200 if json.loads(body) == {"ok": True} else 404
+        except ValueError:
+            # Something other than the pin route answered.
+            return 404
+
+    def send(self, phase, pin):
+        for delay in (*RETRY_DELAYS, None):
+            status = self.put(phase, pin)
+            if delay is None or not (status in (0, 408, 429) or status >= 500):
+                return status
+            time.sleep(delay)
+
+    def require(self, phase, pin):
+        problem = self.problem()
+        status = None if problem else self.send(phase, pin)
+        if status != 200:
+            raise IdentityError("the platform did not accept " + phase + ": " + (problem or "HTTP " + str(status)))
+
+
+def enroll(host, platform, pin):
+    problem = platform.problem()
+    if problem:
+        log("enrollment skipped: " + problem)
+        return 0
+    served = host.served_certificate()
+    if served is None or spki_sha256(served) != pin:
+        # The platform must learn the key it will meet, not one nginx has not loaded.
+        log("enrollment skipped: nginx does not serve the installed key")
+        return 0 if served is None else 1
+    status = platform.send("enroll", pin)
+    if status == 200:
+        log("the platform has this machine's TLS key")
+        return 0
+    if status == 404:
+        log("enrollment skipped: the platform does not support TLS keys yet")
+        return 0
+    if status == 409:
+        log("the platform expects a different TLS key: finish a pending rotation, or ask an operator to reset it")
+        return 1
+    log("enrollment failed: HTTP " + str(status) + "; the timer retries")
+    return 75
+
+
+def write_system_file(host, directory, name, data, mode):
+    fd = host.open_directory(directory)
+    temporary = "." + name + "." + secrets.token_hex(12)
+    try:
+        out = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+        try:
+            with os.fdopen(out, "wb") as stream:
+                os.fchmod(stream.fileno(), mode)
+                stream.write(data)
+            os.replace(temporary, name, src_dir_fd=fd, dst_dir_fd=fd)
+        except BaseException:
+            os.unlink(temporary, dir_fd=fd)
+            raise
+    finally:
+        os.close(fd)
+
+
+def install_timer(host):
+    os.makedirs(host.path("/usr/local/libexec"), 0o755, exist_ok=True)
+    with open(os.path.abspath(__file__), "rb") as source:
+        write_system_file(host, "/usr/local/libexec", "matrix-tls-identity", source.read(), 0o755)
+    for name, text in UNITS.items():
+        write_system_file(host, "/etc/systemd/system", name, text.encode(), 0o644)
+    host.systemctl("daemon-reload")
+    host.systemctl("enable", "matrix-tls-identity.timer", "matrix-tls-repair.service")
+    # A restart re-arms OnActiveSec: enrollment runs 5 minutes after every update and boot, not during
+    # the update. OnBootSec would fire at once here on a machine that has been up longer than that.
+    host.systemctl("restart", "matrix-tls-identity.timer")
+
+
+def fingerprint(host):
+    """Unprivileged: registration runs as the matrix user and only needs the public certificate."""
+    fd = host.open_directory("/opt/matrix/tls")
+    try:
+        pin = spki_sha256(read_regular(fd, CERT, host.production) or b"")
+    finally:
+        os.close(fd)
+    if pin is None:
+        raise IdentityError("there is no TLS certificate")
+    print(pin)
+    return 0
+
+
+def main(action, host):
+    if action == "fingerprint":
+        return fingerprint(host)
+    if host.production and os.geteuid() != 0:
+        raise IdentityError("root is required", 64)
+    values = host.settings()
+    if values is None:
+        log("skipped: not a platform-managed machine")
+        return 64 if action == "rotate" else 0
+    platform = Platform(host, values)
+    if action == "update":
+        try:
+            Identity(host).ensure()
+        finally:
+            install_timer(host)
+        return 0
+    identity = Identity(host)
+    if action == "repair":
+        identity.repair()
+        return 0
+    if action == "rotate":
+        identity.rotate(platform)
+        return 0
+    if action in ("ensure", "run"):
+        identity.ensure()
+    if action == "ensure":
+        return 0
+    _, pin = identity.key()
+    if pin is None:
+        raise IdentityError("there is no TLS key")
+    return enroll(host, platform, pin)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("fingerprint", "ensure", "enroll", "repair", "run", "update", "rotate"))
+    parser.add_argument("--root", default="/")
+    parser.add_argument("--https-port", type=int, default=443)
+    options = parser.parse_args()
+    try:
+        if not os.path.isabs(options.root):
+            raise IdentityError("--root must be absolute", 64)
+        sys.exit(main(options.action, Host(options.root, options.https_port)))
+    except IdentityError as error:
+        log(str(error))
+        sys.exit(error.status)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        # Type only: messages from subprocesses can carry their input.
+        log("failed: " + type(error).__name__)
+        sys.exit(1)

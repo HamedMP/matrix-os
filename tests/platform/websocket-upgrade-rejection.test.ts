@@ -7,18 +7,20 @@
  * only a relay that has already passed upstream bytes to the client may be closed bare.
  */
 import { EventEmitter } from "node:events";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import type { IncomingMessage, Server } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlatformDB } from "../../packages/platform/src/db.js";
 import { insertUserMachine } from "../../packages/platform/src/db.js";
 import { registerPlatformWebSocketUpgradeHandler } from "../../packages/platform/src/platform-websocket-upgrade.js";
+import type { CustomerVpsTlsPolicy } from "../../packages/platform/src/customer-vps-tls.js";
 import { rejectWebSocketUpgrade } from "../../packages/platform/src/websocket-upgrade-rejection.js";
 import { createCollaborationControlUpgradeHandler } from "../../packages/platform/src/collaboration/control-upgrade.js";
 import { handleInternalGeminiLiveProxyUpgrade } from "../../packages/platform/src/gemini-live-proxy.js";
 import { issueSyncJwt } from "../../packages/platform/src/sync-jwt.js";
 import { JWT_SECRET, setupProxyRoutingTest, cleanupProxyRoutingTest } from "./proxy-routing-test-utils.js";
 
-const tls = vi.hoisted(() => ({ upstreams: [] as Array<EventEmitter & { writes: string[]; destroyed: boolean }> }));
+const tls = vi.hoisted(() => ({ upstreams: [] as Array<EventEmitter & { writes: string[]; destroyed: boolean }>, peerKey: undefined as unknown }));
 vi.mock("node:tls", async () => {
   const { EventEmitter: Emitter } = await import("node:events");
   class Upstream extends Emitter {
@@ -26,7 +28,11 @@ vi.mock("node:tls", async () => {
     destroyed = false;
     write(value: string) { this.writes.push(value); return true; }
     pipe() { return this; }
-    destroy() { if (!this.destroyed) { this.destroyed = true; this.emit("close"); } return this; }
+    getPeerX509Certificate() { return { publicKey: tls.peerKey }; }
+    destroy(error?: Error) {
+      if (!this.destroyed) { this.destroyed = true; if (error) this.emit("error", error); this.emit("close"); }
+      return this;
+    }
   }
   return {
     connect: (_options: unknown, onConnect: () => void) => {
@@ -61,10 +67,11 @@ let db: PlatformDB;
 beforeEach(async () => { db = await setupProxyRoutingTest(); tls.upstreams.length = 0; });
 afterEach(async () => { await cleanupProxyRoutingTest(db); });
 
-function listen(overrides: { runtimeProxyAllowed?: boolean; env?: Record<string, string> } = {}) {
+function listen(overrides: { runtimeProxyAllowed?: boolean; env?: Record<string, string>; customerVpsTls?: CustomerVpsTlsPolicy } = {}) {
   const server = new EventEmitter();
   const decision = { runtimeProxyAllowed: overrides.runtimeProxyAllowed ?? true } as never;
   registerPlatformWebSocketUpgradeHandler({
+    customerVpsTls: overrides.customerVpsTls,
     server: server as Server, app: { capturePlatformEvent: vi.fn() }, db,
     env: overrides.env ?? {}, platformSecret: "platform-secret-upgrade-rejection", platformJwtSecret: JWT_SECRET, legacyContainerRoutingEnabled: false,
     codeServerPort: 8080, getRuntimeEntitlementDecision: () => decision, getRuntimeEntitlementDecisionForUser: async () => decision,
@@ -194,6 +201,59 @@ describe("platform WebSocket upgrade refusals", () => {
     expect(socket.writes).toEqual([]);
     expect(socket.ended).toEqual([]);
     expect(socket.destroyed).toBe(true);
+  });
+});
+
+describe("enforced VPS key check on upgrades", () => {
+  const { publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const pin = createHash("sha256").update(publicKey.export({ type: "spki", format: "der" })).digest("hex");
+  const open = async (resolvePins: CustomerVpsTlsPolicy["resolvePins"]) => {
+    tls.peerKey = publicKey;
+    await seedRunningMachine();
+    return upgrade(listen({ customerVpsTls: { mode: "enforce", resolvePins } }), {
+      url: "/ws", headers: { host: "app.matrix-os.com", upgrade: "websocket", authorization: `Bearer ${await ownerToken()}` },
+    });
+  };
+
+  it("forwards the session only after the enrolled key is confirmed", async () => {
+    let confirm!: (pins: string[]) => void;
+    const socket = await open(() => new Promise((resolve) => { confirm = resolve; }));
+    await vi.waitFor(() => expect(confirm).toBeTypeOf("function"));
+    expect(tls.upstreams[0]!.writes).toEqual([]);
+    confirm([pin]);
+    await vi.waitFor(() => expect(tls.upstreams[0]!.writes.length).toBeGreaterThan(0));
+    socket.destroy();
+  });
+
+  it("writes nothing to an unknown key and answers the client with 502", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const socket = await open(async () => ["a".repeat(64)]);
+    await vi.waitFor(() => expect(statusLine(socket)).toBe("HTTP/1.1 502 Bad Gateway"));
+    expect(tls.upstreams[0]!.writes).toEqual([]);
+    expect(tls.upstreams[0]!.destroyed).toBe(true);
+    vi.restoreAllMocks();
+  });
+
+  it("answers 502 when the home closes while its key is being checked", async () => {
+    let confirm!: (pins: string[]) => void;
+    const socket = await open(() => new Promise((resolve) => { confirm = resolve; }));
+    await vi.waitFor(() => expect(confirm).toBeTypeOf("function"));
+    (tls.upstreams[0] as unknown as { destroy(): void }).destroy();
+    confirm([pin]);
+    await vi.waitFor(() => expect(statusLine(socket)).toBe("HTTP/1.1 502 Bad Gateway"));
+    expect(tls.upstreams[0]!.writes).toEqual([]);
+  });
+
+  it("answers 502 when the home closes and its key check then fails", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let fail!: (error: Error) => void;
+    const socket = await open(() => new Promise((_resolve, reject) => { fail = reject; }));
+    await vi.waitFor(() => expect(fail).toBeTypeOf("function"));
+    (tls.upstreams[0] as unknown as { destroy(): void }).destroy();
+    fail(new Error("database unavailable"));
+    await vi.waitFor(() => expect(statusLine(socket)).toBe("HTTP/1.1 502 Bad Gateway"));
+    expect(tls.upstreams[0]!.writes).toEqual([]);
+    vi.restoreAllMocks();
   });
 });
 
