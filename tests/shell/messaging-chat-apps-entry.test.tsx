@@ -84,6 +84,43 @@ it("Web Desktop and Web Canvas under /vm/<handle> send Your chat apps requests t
   }
 });
 
+it("Web Desktop and Web Canvas at /?runtime=<slot> send every Your chat apps request to that computer", async () => {
+  const fetcher = gatewayFetch();
+  window.history.pushState({}, "", "/?runtime=review");
+  try {
+    const { MessagingSection } = await import("../../shell/src/components/settings/sections/MessagingSection");
+    render(<MessagingSection />);
+    expect(await screen.findByText("Not available yet")).toBeTruthy();
+    const bridgeUrls = fetcher.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/api/messages/"));
+    expect(bridgeUrls.length).toBeGreaterThan(0);
+    for (const url of bridgeUrls) {
+      const parsed = new URL(url);
+      expect(parsed.pathname.startsWith("/api/messages/")).toBe(true);
+      expect(parsed.searchParams.getAll("runtime")).toEqual(["review"]);
+    }
+  } finally {
+    window.history.pushState({}, "", "/");
+  }
+});
+
+it("Web Desktop and Web Canvas refetch Your chat apps for the newly selected runtime", async () => {
+  const fetcher = gatewayFetch();
+  window.history.pushState({}, "", "/?runtime=review");
+  try {
+    const { MessagingSection } = await import("../../shell/src/components/settings/sections/MessagingSection");
+    const view = render(<MessagingSection />);
+    expect(await screen.findByText("Not available yet")).toBeTruthy();
+    window.history.pushState({}, "", "/?runtime=staging");
+    view.rerender(<MessagingSection />);
+    await waitFor(() => {
+      const statusUrls = fetcher.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/api/messages/bridge/status"));
+      expect(statusUrls.some((url) => new URL(url).searchParams.get("runtime") === "staging")).toBe(true);
+    });
+  } finally {
+    window.history.pushState({}, "", "/");
+  }
+});
+
 it("Electron Desktop Settings mount Your chat apps against the selected runtime and the kernel socket", async () => {
   const fetcher = gatewayFetch();
   const { default: MessagingSection } = await import("../../desktop/src/renderer/src/features/settings/sections/MessagingSection");
