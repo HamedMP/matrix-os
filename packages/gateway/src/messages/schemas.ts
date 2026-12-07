@@ -198,7 +198,7 @@ export const OutgoingReplySchema = z.object({
   permissionRevision: z.number().int().min(1),
   clientTxnId: ClientTxnIdSchema,
   matrixEventId: MatrixEventIdSchema.optional(),
-  failureCode: z.enum(["permission_denied", "send_failed", "stale_room_mapping"]).optional(),
+  failureCode: z.enum(["permission_denied", "send_failed", "stale_room_mapping", "interrupted"]).optional(),
   cancelReason: z.enum(["user_cancelled", "permission_revoked", "send_failed", "stale_room_mapping"]).optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),

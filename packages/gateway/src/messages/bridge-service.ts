@@ -23,6 +23,8 @@ import type { BridgeSyncService } from "./bridge-sync.js";
 export const LINK_START_LIMIT = { limit: 5, windowMs: 10 * 60 * 1000 } as const;
 export const SEND_LIMIT = { limit: 30, windowMs: 60 * 1000 } as const;
 const IN_FLIGHT_SEND_CAP = 256;
+/** Longer than any one delivery (homeserver send, session refresh, retry); older `sending` rows were interrupted. */
+export const INTERRUPTED_SEND_AFTER_MS = 2 * 60 * 1000;
 
 export class MessagingBridgeServiceError extends Error {
   constructor(readonly code: MessagingBridgeErrorCode) {
@@ -96,6 +98,10 @@ export function createMessagingBridgeService(options: {
   const sendLimiter = new OwnerRateLimiter(SEND_LIMIT.limit, SEND_LIMIT.windowMs, 1_024, options.now);
   // Sends this process is currently delivering; capped so a stuck send cannot grow it unbounded.
   const inFlight = new Set<string>();
+  const now = options.now ?? Date.now;
+  // Anything still `sending` from before this process started cannot be in flight here.
+  const startedAt = now();
+  let recovering: Promise<void> | null = null;
 
   function changed(ownerId: string, scope: MessagingBridgeChangedEvent["scope"], roomId?: string): void {
     options.broadcast(ownerId, {
@@ -122,6 +128,22 @@ export function createMessagingBridgeService(options: {
     } catch (err: unknown) {
       console.warn("[messages/bridge-service] logout of an abandoned login not confirmed", errorName(err));
     }
+  }
+
+  function recoverInterruptedSends(): Promise<void> {
+    recovering ??= (async () => {
+      try {
+        const cutoff = new Date(Math.max(startedAt, now() - INTERRUPTED_SEND_AFTER_MS)).toISOString();
+        const { roomIds } = await options.store.failInterruptedSends(options.ownerId, cutoff);
+        for (const roomId of roomIds) changed(options.ownerId, "messages", roomId);
+        if (roomIds.length > 0) changed(options.ownerId, "conversations");
+      } catch (err: unknown) {
+        console.warn("[messages/bridge-service] interrupted send recovery failed", errorName(err));
+      } finally {
+        recovering = null;
+      }
+    })();
+    return recovering;
   }
 
   async function ensureSyncWhenLinked(ownerId: string): Promise<void> {
@@ -366,6 +388,7 @@ export function createMessagingBridgeService(options: {
     deliver: (ownerId, roomId, body) => guard(() => deliverInternal(ownerId, roomId, body)),
 
     async resume() {
+      await recoverInterruptedSends();
       try {
         await ensureSyncWhenLinked(options.ownerId);
       } catch (err: unknown) {
@@ -375,9 +398,11 @@ export function createMessagingBridgeService(options: {
 
     sweep() {
       links.sweep();
+      void recoverInterruptedSends();
     },
 
     async close() {
+      await recovering;
       links.clear();
       linkLimiter.clear();
       sendLimiter.clear();
