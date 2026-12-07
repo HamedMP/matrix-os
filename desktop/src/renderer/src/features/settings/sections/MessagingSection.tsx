@@ -6,6 +6,7 @@ import { invoke } from "../../../lib/operator";
 import { buildGatewayUrl } from "../../../lib/api";
 import { getKernelSocket } from "../../../lib/kernel-wiring";
 import { RUNTIME_RECONNECTED_EVENT } from "../../../lib/runtime-compatibility";
+import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey } from "../../../../../shared/request-session";
 import { useSyncExternalStore } from "react";
 
 // The trusted core injects the gateway Authorization header at the network
@@ -57,8 +58,14 @@ export default function MessagingSection() {
   const open = async (url: string) => {
     await invoke("shell:open-external", { url });
   };
+  // The session fence makes the trusted core cancel a request that dispatches after an account or computer switch.
+  const requestSession = desktopRequestSessionKey({ authGeneration: generation, runtimeSlot });
   const bridgeFetch: MessagingBridgeFetch | null = api
-    ? (path, init) => fetch(buildGatewayUrl(api.baseUrl, path, runtimeSlot), init)
+    ? (path, init) => {
+        const headers = new Headers(init.headers);
+        headers.set(DESKTOP_REQUEST_SESSION_HEADER, requestSession);
+        return fetch(buildGatewayUrl(api.baseUrl, path, runtimeSlot), { ...init, headers, redirect: "error" });
+      }
     : null;
   return (
     <>

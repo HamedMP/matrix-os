@@ -131,6 +131,45 @@ it("Electron Desktop Settings mount Your chat apps against the selected runtime 
   );
 });
 
+it("Electron Desktop cancels a queued Your chat apps request once the trusted core switches computers", async () => {
+  const { installHeaderInjection } = await import("../../desktop/src/main/auth/header-injection");
+  let current = { authGeneration: state.authGeneration, runtimeSlot: state.runtimeSlot };
+  type Listener = (details: { url: string; requestHeaders: Record<string, string> }, callback: (decision: { requestHeaders: Record<string, string>; cancel?: boolean }) => void) => void;
+  let listener!: Listener;
+  installHeaderInjection(
+    { webRequest: { onBeforeSendHeaders: (value: Listener) => { listener = value; }, onHeadersReceived: () => {} } },
+    () => `fixture-owner-${current.authGeneration}`,
+    () => state.api.baseUrl,
+    "null",
+    () => current,
+  );
+  const forwarded: Array<{ url: string; authorization?: string }> = [];
+  const canceled: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    let decision!: { requestHeaders: Record<string, string>; cancel?: boolean };
+    listener({ url, requestHeaders: Object.fromEntries(new Headers(init?.headers)) }, (result) => { decision = result; });
+    if (decision.cancel) {
+      canceled.push(url);
+      throw new DOMException("Canceled", "AbortError");
+    }
+    forwarded.push({ url, authorization: decision.requestHeaders.authorization ?? decision.requestHeaders.Authorization });
+    return Response.json(url.includes("/api/messages/bridge/status") ? ready : { items: [] });
+  }));
+  const { default: MessagingSection } = await import("../../desktop/src/renderer/src/features/settings/sections/MessagingSection");
+  render(<MessagingSection />);
+  expect(await screen.findByRole("button", { name: "Connect WhatsApp" })).toBeTruthy();
+  expect(forwarded.find(({ url }) => url.includes("/api/messages/bridge/status"))?.authorization).toBe("Bearer fixture-owner-2");
+
+  // The trusted core switched to another computer before this view re-rendered with the new session.
+  current = { authGeneration: 3, runtimeSlot: "other" };
+  const before = forwarded.length;
+  act(() => {
+    for (const listen of owner.listeners) listen({ type: "messages:changed", scope: "accounts", updatedAt: "2026-11-22T10:00:00.000Z" });
+  });
+  await waitFor(() => expect(canceled.some((url) => url.includes("/api/messages/bridge/status"))).toBe(true));
+  expect(forwarded.slice(before).filter(({ url }) => url.includes("/api/messages/"))).toEqual([]);
+});
+
 function statusReads(fetcher: ReturnType<typeof gatewayFetch>) {
   return fetcher.mock.calls.filter(([url]) => String(url).includes("/api/messages/bridge/status")).length;
 }
