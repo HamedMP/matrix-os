@@ -35,6 +35,13 @@ export const SYNC_LOCK_RETRY_MS = 30_000;
 export const SYNC_LOCK_HEARTBEAT_MS = 15_000;
 const IGNORED_ROOM_CAP = 256;
 /**
+ * A portal can arrive before the link handler records its account (the bridge
+ * creates portals as soon as the login completes). Sync keeps its position and
+ * refetches the batch for at most this long, then skips the room as before.
+ */
+export const SYNC_UNMATCHED_PORTAL_HOLD_MS = 120_000;
+export const SYNC_HOLD_RETRY_MS = 2_000;
+/**
  * A limited timeline left events out between the stored position and this
  * batch. Sync fills that gap from `prev_batch` back to the stored position
  * before advancing it, at most this many pages of this many events per room
@@ -111,6 +118,14 @@ export function createPostgresAdvisoryLock(
   };
 }
 
+/** The batch holds a portal whose account is not recorded yet; it is fetched again shortly. */
+export class BridgeSyncHoldError extends Error {
+  constructor() {
+    super("Messaging bridge sync is waiting for a linked account");
+    this.name = "BridgeSyncHoldError";
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Sync service                                                        */
 /* ------------------------------------------------------------------ */
@@ -139,6 +154,7 @@ export interface BridgeSyncServiceOptions {
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   longPollMs?: number;
   lockRetryMs?: number;
+  now?: () => number;
 }
 
 export function syncBackoffMs(failures: number, random: () => number): number {
@@ -193,6 +209,9 @@ export function createBridgeSyncService(options: BridgeSyncServiceOptions): Brid
   const lockRetryMs = options.lockRetryMs ?? SYNC_LOCK_RETRY_MS;
   // Rooms confirmed not to be portals (bridge bot management rooms); capped, oldest evicted.
   const ignoredRooms = new Set<string>();
+  // Portals first seen without a linked account, and when; capped, oldest evicted.
+  const unmatchedPortals = new Map<string, number>();
+  const now = options.now ?? Date.now;
   let controller: AbortController | null = null;
   let loop: Promise<void> | null = null;
   let health: BridgeSyncHealth = "idle";
@@ -205,6 +224,21 @@ export function createBridgeSyncService(options: BridgeSyncServiceOptions): Brid
       if (oldest === undefined) break;
       ignoredRooms.delete(oldest);
     }
+  }
+
+  /** True while a portal without an account is still within its hold window. */
+  function holdForAccount(roomId: string): boolean {
+    let firstSeen = unmatchedPortals.get(roomId);
+    if (firstSeen === undefined) {
+      firstSeen = now();
+      unmatchedPortals.set(roomId, firstSeen);
+      while (unmatchedPortals.size > IGNORED_ROOM_CAP) {
+        const oldest = unmatchedPortals.keys().next().value;
+        if (oldest === undefined) break;
+        unmatchedPortals.delete(oldest);
+      }
+    }
+    return now() - firstSeen <= SYNC_UNMATCHED_PORTAL_HOLD_MS;
   }
 
   async function acceptInvites(session: MessagingBridgeSession, response: MatrixSyncResponse, signal?: AbortSignal): Promise<void> {
@@ -277,6 +311,7 @@ export function createBridgeSyncService(options: BridgeSyncServiceOptions): Brid
     const accounts = await options.store.listBridgeAccounts(options.ownerId);
     const conversations: BridgeConversationUpsert[] = [];
     const messages: BridgeMessageInsert[] = [];
+    let hold = false;
 
     for (const [roomId, room] of joined) {
       const timeline = room.timeline?.events ?? [];
@@ -298,7 +333,11 @@ export function createBridgeSyncService(options: BridgeSyncServiceOptions): Brid
       }
       const network = detected?.network ?? existing!.network;
       const accountId = pickAccount(accounts, network, detected?.receiver, existing);
-      if (!accountId) continue;
+      if (!accountId) {
+        if (holdForAccount(roomId)) hold = true;
+        continue;
+      }
+      unmatchedPortals.delete(roomId);
       const gap = since && room.timeline?.limited && room.timeline.prev_batch
         ? await backfill(roomId, room.timeline.prev_batch, since, signal)
         : { events: [], state: [] };
@@ -326,6 +365,7 @@ export function createBridgeSyncService(options: BridgeSyncServiceOptions): Brid
       }
     }
 
+    if (hold) throw new BridgeSyncHoldError();
     const result = await options.store.applySyncBatch({
       ownerId: options.ownerId,
       previousBatch: since,
@@ -353,6 +393,10 @@ export function createBridgeSyncService(options: BridgeSyncServiceOptions): Brid
       } catch (err: unknown) {
         if (cycle.aborted) return;
         if (err instanceof BridgeSyncPositionConflictError) continue;
+        if (err instanceof BridgeSyncHoldError) {
+          await sleep(SYNC_HOLD_RETRY_MS, cycle);
+          continue;
+        }
         failures += 1;
         health = "unavailable";
         const wait = syncBackoffMs(failures, random);

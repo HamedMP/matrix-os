@@ -7,6 +7,8 @@ import { MessagingBridgeStore, type MessagingBridgeDatabase } from "../../../pac
 import { createBridgeMatrixClient } from "../../../packages/gateway/src/messages/bridge-matrix-client.js";
 import { createBridgeSessionProvider } from "../../../packages/gateway/src/messages/bridge-session.js";
 import {
+  BridgeSyncHoldError,
+  SYNC_UNMATCHED_PORTAL_HOLD_MS,
   createBridgeSyncService,
   createPostgresAdvisoryLock,
   syncBackoffMs,
@@ -368,6 +370,46 @@ describe("messaging bridge sync service", () => {
     expect(stored).toMatchObject({ eventId: "$nul", body: "bad\uFFFDbody", senderName: "Sa\uFFFDra" });
     expect((await store.listMessages(ownerId, other, { limit: 50 })).items.map((item) => item.eventId)).toEqual(["$ok"]);
     expect(JSON.stringify((await store.listConversations(ownerId, { limit: 50 })).items)).not.toContain("\\u0000");
+  });
+
+  it("holds the position while a new network's portal arrives before its link is recorded, then imports it", async () => {
+    const telegramPortal = `!tgportal:${bridgeServer}`;
+    const tgGhost = `@telegram_100200:${bridgeServer}`;
+    homeserver.syncQueue.push(syncResponse("s1", { join: { [portal]: { state: { events: portalState("whatsapp") }, timeline: { events: [] } } } }));
+    let clock = Date.parse("2026-11-22T10:00:00.000Z");
+    const sync = service({ now: () => clock });
+    await sync.syncOnce();
+    const telegramBatch = () => syncResponse("s2", { join: { [telegramPortal]: {
+      state: { events: portalState("telegram") },
+      timeline: { events: [textEvent("$tg1", tgGhost, "first telegram message", "2026-11-22T10:00:01.000Z")] },
+    } } });
+
+    // The bridge created the Telegram portal before the link handler recorded the account.
+    homeserver.syncQueue.push(telegramBatch());
+    await expect(sync.syncOnce()).rejects.toBeInstanceOf(BridgeSyncHoldError);
+    await expect(store.getSyncPosition(ownerId)).resolves.toBe("s1");
+
+    await store.recordLinkedAccount({ ownerId, network: "telegram", loginId: "login_tg" });
+    homeserver.syncQueue.push(telegramBatch());
+    await sync.syncOnce();
+    expect((await store.listMessages(ownerId, telegramPortal, { limit: 50 })).items.map((item) => item.eventId)).toEqual(["$tg1"]);
+    await expect(store.getSyncPosition(ownerId)).resolves.toBe("s2");
+
+    // A portal whose account never appears stops holding sync after the bounded wait.
+    const orphan = `!linkedin:${bridgeServer}`;
+    const orphanBatch = (next: string) => syncResponse(next, { join: { [orphan]: {
+      state: { events: portalState("linkedin") },
+      timeline: { events: [textEvent(`$li_${next}`, `@linkedin_1:${bridgeServer}`, "hello", "2026-11-22T10:05:00.000Z")] },
+    } } });
+    homeserver.syncQueue.push(orphanBatch("s3"));
+    await expect(sync.syncOnce()).rejects.toBeInstanceOf(BridgeSyncHoldError);
+    clock += SYNC_UNMATCHED_PORTAL_HOLD_MS + 1;
+    homeserver.syncQueue.push(orphanBatch("s3"));
+    await sync.syncOnce();
+    await expect(store.getSyncPosition(ownerId)).resolves.toBe("s3");
+    homeserver.syncQueue.push(orphanBatch("s4"));
+    await sync.syncOnce();
+    await expect(store.getSyncPosition(ownerId)).resolves.toBe("s4");
   });
 
   it("keeps a known room on its account when an incremental batch carries no receiver", async () => {
