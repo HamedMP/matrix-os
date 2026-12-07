@@ -21,14 +21,14 @@ import { PostHog, type PostHogOptions } from 'posthog-node';
 export const PLATFORM_FEATURE_FLAGS = {
   /** Gates Bedrock preferences and routing for the installed owner cohort. */
   fundedAiBedrockUpstream: 'funded-ai-bedrock-upstream',
+  /** Gates creating and accepting preview Slack owner-mention summary proofs. */
+  slackMentionSummary: 'slack-mention-summary',
   /** Gates new free signups/admission and the Free offer on the signup journey (ENG-520). */
   freeTierEnabled: 'free-tier-enabled',
   /** Gates the idle sleeper's suspends; scheduled wakes keep running (ENG-520 P6). */
   freeTierSleep: 'free-tier-sleep',
   /** When on, free admission requires an invite (spec 2691 decision D4). */
   freeTierInviteRequired: 'free-tier-invite-required',
-  /** Gates creating and accepting preview Slack owner-mention summary proofs. */
-  slackMentionSummary: 'slack-mention-summary',
   /** Gates new owned-computer enrollments and approvals; connected computers keep working (spec 2707). */
   ownedMachinesEnrollment: 'owned-machines-enrollment',
 } as const;
