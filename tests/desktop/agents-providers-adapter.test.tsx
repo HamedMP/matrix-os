@@ -327,6 +327,32 @@ describe("desktop shared agents and providers adapter", () => {
     expect(kind === "open_terminal" ? browser : terminal).not.toHaveBeenCalled();
   });
 
+  it("routes Antigravity Sign in with Google through the pinned runtime and opens its exact Terminal tab", async () => {
+    const terminal = vi.spyOn(providerActions, "openExistingProviderTerminalSession").mockResolvedValue(true);
+    const google = { id: "google_terminal", providerId: "google", authKind: "subscription", method: "terminal",
+      billingKind: "subscription", executionKind: "native", availability: "available" };
+    const receipt = { id: "workflow_antigravity", harnessInstanceId: "harness_antigravity", kind: "login", state: "running",
+      expiresAt: "2026-12-07T12:10:00.000Z", terminalSessionId: "tws_11111111111111111111111111111111:tt_11111111111111111111111111111111",
+      deviceCode: null, authorizationUrl: null, safeFailure: null, connectionOption: google };
+    const pinned = { get: vi.fn().mockResolvedValue([{ harnessInstanceId: "harness_antigravity", harness: "antigravity", displayName: "Antigravity",
+      installState: "installed", loginMethods: ["terminal"], apiKeyProviders: [], install: false, uninstall: false, logs: true, connectionOptions: [google] }]),
+    post: vi.fn().mockResolvedValue(receipt) };
+    useConnection.setState({ api: { forRuntime: vi.fn(() => pinned) } as never });
+    render(<AgentsProvidersAdapter />);
+    const props = mocks.view.mock.calls.at(-1)![0] as unknown as {
+      workflowClient: import("../../packages/ui/src/agents-providers/types.js").ProviderWorkflowClient;
+      onOpenTerminal: (sessionId: string) => void;
+    };
+    const signal = new AbortController().signal;
+    await expect(props.workflowClient.capabilities(signal)).resolves.toEqual([expect.objectContaining({ harness: "antigravity" })]);
+    expect(pinned.get).toHaveBeenCalledWith("/api/ai/provider-settings/workflows/v2/capabilities?includeAntigravity=true", expect.anything());
+    const started = await props.workflowClient.startConnection!({ harnessInstanceId: "harness_antigravity", optionId: "google_terminal", idempotencyKey: "attempt" }, signal);
+    expect(pinned.post).toHaveBeenCalledWith("/api/ai/provider-settings/workflows/v2/start",
+      { harnessInstanceId: "harness_antigravity", optionId: "google_terminal", idempotencyKey: "attempt" }, expect.anything());
+    act(() => props.onOpenTerminal(started.terminalSessionId!));
+    expect(terminal).toHaveBeenCalledWith(pinned, receipt.terminalSessionId, expect.any(Function));
+  });
+
   it("drops delayed sign-in actions after the credential generation changes", async () => {
     const terminal = vi.spyOn(providerActions, "openExistingProviderTerminalSession").mockResolvedValue(true);
     let deliver: (action: unknown) => void = () => {};

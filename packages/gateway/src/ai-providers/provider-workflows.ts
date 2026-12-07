@@ -214,7 +214,8 @@ export function createProviderWorkflowService(options: {
   const service = {
     async capabilities(owner: string, legacy = false): Promise<ProviderWorkflowCapability[]> {
       authorize(owner);
-      return (await registered()).map(({ harnessInstanceId, harness, displayName, installState, loginMethods, apiKeyProviders, install, uninstall }) => {
+      // Historical capability routes predate Antigravity; strict clients reject its enum value.
+      return (await registered()).filter(adapter => adapter.harness !== 'antigravity').map(({ harnessInstanceId, harness, displayName, installState, loginMethods, apiKeyProviders, install, uninstall }) => {
         const active = [...entries.values()].find(entry => entry.operation.harnessInstanceId === harnessInstanceId && protectedEntry(entry)
           && !(harness === 'codex' && entry.method === 'existing_codex')
           && (!legacy || entry.operation.kind !== 'login' || entry.method === 'device_code' || entry.method === 'terminal'));
@@ -223,9 +224,10 @@ export function createProviderWorkflowService(options: {
           apiKeyProviders, install, uninstall, logs: true, ...(active ? { activeOperationId: active.operation.id } : {}) };
       });
     },
-    async capabilitiesV2(owner: string): Promise<ProviderWorkflowCapabilityV2[]> {
+    async capabilitiesV2(owner: string, options: { includeAntigravity?: boolean } = {}): Promise<ProviderWorkflowCapabilityV2[]> {
       authorize(owner);
-      const adapters = await registered();
+      // Older Electron/shell clients parse V2 rows strictly; Antigravity is opt-in.
+      const adapters = (await registered()).filter(adapter => options.includeAntigravity === true || adapter.harness !== 'antigravity');
       return adapters.map(adapter => {
         const active = [...entries.values()].find(entry => entry.operation.harnessInstanceId === adapter.harnessInstanceId && protectedEntry(entry));
         const { harnessInstanceId, harness, displayName, installState, loginMethods, apiKeyProviders, install, uninstall } = adapter;
@@ -294,7 +296,7 @@ export function createProviderWorkflowService(options: {
         let key: ProviderWorkflowKey;
         if ('optionId' in input) {
           const option = qualifiedConnectionOptions(adapter).find(option => option.id === input.optionId);
-          if (!option || option.availability !== 'available' || option.authKind !== 'api_key') throw new ProviderWorkflowError('unavailable');
+          if (!option || option.availability !== 'available' || option.authKind !== 'api_key' || option.providerId === 'google') throw new ProviderWorkflowError('unavailable');
           key = { harnessInstanceId: input.harnessInstanceId, providerId: option.providerId, apiKey: input.apiKey };
         } else key = input;
         if (!adapter.verifyKey || !adapter.apiKeyProviders.includes(key.providerId))
