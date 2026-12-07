@@ -2,7 +2,7 @@ import { MessagesSquare } from "lucide-react";
 import type { MessagingBridgeConversation, MessagingBridgeNetwork } from "@matrix-os/contracts/messaging-bridge";
 import { Badge } from "../Badge.js";
 import { Button } from "../Button.js";
-import { filterConversations, formatMessageTime, networkLabel, type ConversationFilter } from "./bridge-view.js";
+import { conversationFilterOptions, filterConversations, formatMessageTime, networkLabel, type ConversationFilter } from "./bridge-view.js";
 import { chatAppsStyles as s } from "./chat-apps-styles.js";
 
 export interface ConversationListState {
@@ -28,11 +28,12 @@ export interface ConversationListProps {
 export function ConversationList({ networks, filter, list, onFilter, onOpen, onRetry, onMore, hasAccounts = true }: ConversationListProps) {
   const visible = filterConversations(list.items, filter);
   const filterLabel = filter === "all" ? "" : `${networkLabel(filter)} `;
+  const options = conversationFilterOptions(networks, filter);
   return (
     <div className="ph-no-capture" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      {networks.length > 1 ? (
+      {options.length > 0 ? (
         <div role="group" aria-label="Filter conversations by app" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          {(["all", ...networks] as ConversationFilter[]).map((option) => (
+          {options.map((option) => (
             <Button key={option} size="sm" variant={option === filter ? "primary" : "secondary"} aria-pressed={option === filter} onClick={() => onFilter(option)}>
               {option === "all" ? "All" : networkLabel(option)}
             </Button>

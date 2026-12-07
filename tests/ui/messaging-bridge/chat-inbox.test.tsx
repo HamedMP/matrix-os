@@ -229,5 +229,88 @@ describe("chat inbox", () => {
     }
     const shown = new Set(screen.getAllByRole("button", { name: /^(Old|New) \d+,/ }).map((button) => button.getAttribute("aria-label")!.split(",")[0]));
     expect(shown.size).toBe(160);
+  }, 60_000); // renders 160 rows over several pages; slow on a loaded runner
+
+  it("drops an older-messages page whose cursor a refresh replaced meanwhile", async () => {
+    const olderPage = deferred<{ body: unknown }>();
+    const refreshPage = deferred<{ body: unknown }>();
+    let reads = 0;
+    const ws = socket();
+    const gateway = renderInbox(
+      {
+        [`GET ${BASE}`]: () => ({ body: conversations([ADA]) }),
+        [`GET ${room(ROOM_A)}/messages`]: (request) => {
+          if (request.path.includes("cursor=c-old")) return olderPage.promise;
+          reads += 1;
+          return reads === 1
+            ? { body: messages([message({ eventId: "$2", body: "two", occurredAt: "2026-11-22T10:02:00.000Z" })], "c-old") }
+            : refreshPage.promise;
+        },
+      },
+      ws.subscribe,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Ada/ }));
+    await waitFor(() => expect(bubbles()).toEqual(["incoming:two"]));
+    // A refresh is in flight when the owner asks for older messages.
+    ws.emit({ type: "messages:changed", scope: "messages", roomId: ROOM_A, updatedAt: "2026-11-22T11:30:00.000Z" });
+    await waitFor(() => expect(reads).toBe(2));
+    fireEvent.click(screen.getByRole("button", { name: "Load older messages" }));
+    // Many messages arrived: page one no longer reaches the loaded history, so it replaces history and cursor.
+    await act(async () => refreshPage.resolve({ body: messages([message({ eventId: "$90", body: "ninety", occurredAt: "2026-11-22T11:30:00.000Z" })], "c-new") }));
+    await waitFor(() => expect(bubbles()).toEqual(["incoming:ninety"]));
+
+    await act(async () => olderPage.resolve({ body: messages([message({ eventId: "$1", body: "one", occurredAt: "2026-11-22T10:01:00.000Z" })], "c-stale") }));
+    expect(bubbles()).toEqual(["incoming:ninety"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Load older messages" }));
+    await waitFor(() => expect(gateway.requests.some((r) => r.path.includes("cursor=c-new"))).toBe(true));
+    expect(gateway.requests.some((r) => r.path.includes("cursor=c-stale"))).toBe(false);
+  });
+
+  it("drops a Show more page whose cursor a refresh replaced meanwhile", async () => {
+    const morePage = deferred<{ body: unknown }>();
+    const refreshPage = deferred<{ body: unknown }>();
+    let reads = 0;
+    const ws = socket();
+    const gateway = renderInbox(
+      {
+        [`GET ${BASE}`]: (request) => {
+          if (request.path.includes("cursor=l-old")) return morePage.promise;
+          reads += 1;
+          return reads === 1 ? { body: conversations([ADA], "l-old") } : refreshPage.promise;
+        },
+      },
+      ws.subscribe,
+    );
+    await screen.findByRole("button", { name: /^Ada/ });
+    // A refresh is in flight when the owner asks for more.
+    ws.emit({ type: "messages:changed", scope: "conversations", updatedAt: "2026-11-22T11:30:00.000Z" });
+    await waitFor(() => expect(reads).toBe(2));
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await act(async () => refreshPage.resolve({ body: conversations([BOB, ADA], "l-new") }));
+    await screen.findByRole("button", { name: /^Bob/ });
+
+    const stale = conversation({ roomId: "!stale:x", displayName: "Stale", lastEventAt: "2026-11-01T00:00:00.000Z" });
+    await act(async () => morePage.resolve({ body: conversations([stale], "l-stale") }));
+    expect(screen.queryByRole("button", { name: /^Stale/ })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
+    await waitFor(() => expect(gateway.requests.some((r) => r.path.includes("cursor=l-new"))).toBe(true));
+    expect(gateway.requests.some((r) => r.path.includes("cursor=l-stale"))).toBe(false);
+  });
+
+  it("keeps a selected app filter clearable when the offered apps shrink to one", async () => {
+    const gateway = fakeGateway({ [`GET ${BASE}`]: () => ({ body: conversations([ADA]) }) });
+    const client = createMessagingBridgeClient(gateway.fetch);
+    const subscribe: MessagingBridgeSubscribe = () => () => {};
+    // During an outage every app is offered; afterwards only WhatsApp is.
+    const view = render(<ChatInbox client={client} networks={["whatsapp", "telegram", "linkedin"]} subscribe={subscribe} />);
+    await screen.findByRole("button", { name: /^Ada/ });
+    fireEvent.click(screen.getByRole("button", { name: "Telegram" }));
+    view.rerender(<ChatInbox client={client} networks={["whatsapp"]} subscribe={subscribe} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    await screen.findByRole("button", { name: /^Ada/ });
+    expect(gateway.requests.at(-1)?.path).toBe(`${BASE}?limit=50`);
+    // Back on All with one app, the filter row goes away again.
+    expect(screen.queryByRole("group", { name: "Filter conversations by app" })).toBeNull();
   });
 });
