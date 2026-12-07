@@ -250,7 +250,7 @@ it.each([
       : `In ${file.filename} the exact change adds "${code}".`;
     if (truncated) return citation + "\n| Risk | Incomplete";
     return payload.batch && !rejectSecondBatch
-      ? `${citation}\n${"Finding detail. ".repeat(440)}Final finding from batch ${payload.batch}.` : citation;
+      ? `${citation}\n${fileCount === 38 && payload.batch === 2 ? "界".repeat(2690) : "Finding detail. ".repeat(440)}Final finding from batch ${payload.batch}.` : citation;
   },
     undefined, { api: "openai-completions", modelId: MATRIX_PI_BEDROCK_GPT_OSS_120B_ID, input: ["text"],
       contextWindow: MATRIX_PI_BEDROCK_CONTEXT_WINDOW, maxOutputTokens: 8192 }, truncated ? "length" : "stop");
@@ -308,7 +308,7 @@ it.each([
     } else {
       expect(receipts.every(receipt => receipt.inference_at && receipt.result)).toBe(true);
       findings = receipts.map(receipt => receipt.result!);
-      if (fileCount === 38) expect(findings[1]).toContain("Verified patch evidence [E1]");
+      if (fileCount === 38) expect(findings[1]).toMatch(/界{2690}Final finding from batch 2\.\n\nVerified patch evidence \[E1\]/u);
       if (fileCount === 2) expect(findings.slice(1)).toEqual(Array(findings.length - 1).fill("Verified whitespace-only patch segment."));
       else expect(Buffer.byteLength(findings.join(""))).toBeGreaterThan(14_000);
     }

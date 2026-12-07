@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import {
-  MATRIX_PI_BEDROCK_CONTEXT_WINDOW, SLACK_PR_REVIEW_MAX_INFERENCE_BYTES,
+  BotReviewBatchResultSchema, BoundedTextSchema, MATRIX_PI_BEDROCK_CONTEXT_WINDOW, SLACK_PR_REVIEW_MAX_INFERENCE_BYTES,
   SLACK_PR_REVIEW_MAX_PATCH_BYTES, SLACK_PR_REVIEW_MAX_REFERENCE_BYTES,
 } from "@matrix-os/contracts";
 import type { ReviewPatch } from "./review-patch.js";
@@ -18,6 +18,8 @@ const referenceFits = (reference: string) => Buffer.byteLength(reference) <= SLA
 export const reviewReferenceHash = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export const reviewPatchReference = (patch: ReviewPatch) => HEADER + JSON.stringify(patch);
+// An 8 KiB broker reply can gain one JSON-escaped 512-unit path and a 120-unit excerpt.
+export const SlackReviewBatchReceiptSchema = BotReviewBatchResultSchema.extend({ text: BoundedTextSchema(12 * 1024, 12 * 1024) });
 
 function reviewBatchEvidence(files: ReviewPatch["files"]) {
   const evidence: Array<{ marker: string; file: number; excerpt: string }> = [];

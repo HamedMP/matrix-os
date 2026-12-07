@@ -1,9 +1,10 @@
 import { isProjectSetupInterview } from "./project-setup-interview-context.js";
 import { assertPrivateRoutineRun } from "./private-routine-authority.js";
 import { lockSlackReviewPublication, slackSummarySourceFooter } from "../slack/summary-source-footer.js";
+import { SlackReviewBatchReceiptSchema } from "../slack/review-batches.js";
 import { ownerSharedProjection } from "./owner-shared-projection.js";
 import { assistantMessageId } from "./assistant-credential-crypto.js";
-import { BotReviewBatchResultSchema, CanonicalChatIdSchema, CanonicalChatMessageSchema, CanonicalOwnerScopeSchema, canonicalAssistantOutputRootId, chatMessageContentParts, type CanonicalChatMessage, type CanonicalChatRun } from "@matrix-os/contracts";
+import { CanonicalChatIdSchema, CanonicalChatMessageSchema, CanonicalOwnerScopeSchema, canonicalAssistantOutputRootId, chatMessageContentParts, type CanonicalChatMessage, type CanonicalChatRun } from "@matrix-os/contracts";
 import { sql } from "kysely";
 import type { AssistantDeltaDependencies, AssistantDeltaExecutor } from "./assistant-delta-repository.js";
 import { ChatConflictError, ChatNotFoundError, ChatRunNotActiveError, ChatBusyError } from "./errors.js";
@@ -84,8 +85,7 @@ export async function finishRun(deps: AssistantDeltaDependencies, ownerInput: Ch
           .where("chat_id", "=", input.chatId).executeTakeFirst();
         const { count, fileCount } = batchReview.plan.batchPlan;
         const baseSeq = Number(latest?.seq ?? 0);
-        // The locked source job prevents receipt changes or expiry until the Chat commit.
-        // A receipt is capped by the broker at 8 KiB. Read fixed pages in this transaction.
+        // Read bounded receipt pages while the source job lock protects them through commit.
         const pageSize = 32;
         for (let offset = 0; offset < count; offset += pageSize) {
           const { rows } = await sql<{ position: number; result: string }>`
@@ -93,7 +93,7 @@ export async function finishRun(deps: AssistantDeltaDependencies, ownerInput: Ch
             AND position>=${offset} ORDER BY position LIMIT ${pageSize}`.execute(trx);
           if (rows.length !== Math.min(pageSize, count - offset)) throw new ChatConflictError(input.chatId, Number(chat.revision));
           const messages = rows.map(({ position, result }) => {
-            const { text } = BotReviewBatchResultSchema.parse({ index: position, text: result });
+            const { text } = SlackReviewBatchReceiptSchema.parse({ index: position, text: result });
             const heading = position === 0 ? `Reviewed all ${fileCount} changed files in ${count} batches.\n\n` : "";
             const source = position === count - 1
               ? `\n\n[Reviewed pull request](${batchReview.plan.url}) · \`${batchReview.plan.head}\`${footer ?? ""}` : "";

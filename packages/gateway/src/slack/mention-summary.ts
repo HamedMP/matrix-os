@@ -1,13 +1,13 @@
 import { ROUTED_REVIEW_INSTRUCTION, ROUTED_SUMMARY_INSTRUCTION, WORKSPACE_SUMMARY_INSTRUCTION } from "../bots/slack-summary-run.js";
 import { createRoutedSlackJobs, reviewCitesPatch, routedReference, reviewedPatchResult, SLACK_REVIEW_DECISION_TIMEOUT_MS, SLACK_REVIEW_PREPARE_TIMEOUT_MS, type RoutedJob, type RoutedReviewPreparationFailure, type RoutedSlackDependencies } from "./agent-route-jobs.js";
-import { verifiedBatchCitation, whitespaceBatchReceipt } from "./review-batches.js";
+import { SlackReviewBatchReceiptSchema, verifiedBatchCitation, whitespaceBatchReceipt } from "./review-batches.js";
 import { RoutedPatchUnavailable, type ReviewPatch } from "./review-patch.js";
 import { SlackReviewDecisionUnavailable } from "./pilot-review-decision.js";
 import { RULE_SUMMARY_INSTRUCTION, parseRulePolicy, currentRulePolicy, receiveRuleJob } from "./rule-jobs.js";
 import { lockSlackRuleChat, type SlackRule } from "./rules.js";
 import { createHash, randomUUID } from "node:crypto";
 import { sql, type Kysely, type ColumnType, type Transaction } from "kysely";
-import { BotReviewBatchResultSchema, CanonicalChatMessageSchema, MATRIX_BOT_SELECTION, MATRIX_BOT_INSTANCE_ID, type BotReviewBatchResult, type CanonicalCreateChatTurnRequest } from "@matrix-os/contracts";
+import { CanonicalChatMessageSchema, MATRIX_BOT_SELECTION, MATRIX_BOT_INSTANCE_ID, type BotReviewBatchResult, type CanonicalCreateChatTurnRequest } from "@matrix-os/contracts";
 import { SlackEnrolledEventSourceSchema, SlackThreadContextEnvelopeSchema, type SlackThreadContextEnvelope, type SlackThreadContextAccessResponse, type SlackPrivateThreadContextRequest, type SlackPrivateThreadContextResponse } from "@matrix-os/contracts/slack-bridge";
 import type { OwnerBotDatabase } from "../bots/database.js";
 import type { CanonicalProviderRunInput } from "../chat/provider-adapter.js";
@@ -431,7 +431,7 @@ export async function createSlackMentionSummaries(options: {
           files: ReviewPatch["files"]; evidence?: unknown;
         };
         const anchored = Array.isArray(evidence) ? verifiedBatchCitation(files, result.text) : null;
-        const text = whitespaceBatchReceipt(files) ?? (anchored && BotReviewBatchResultSchema.shape.text.safeParse(anchored).success
+        const text = whitespaceBatchReceipt(files) ?? (anchored && SlackReviewBatchReceiptSchema.shape.text.safeParse(anchored).success
           ? anchored : reviewCitesPatch(files, result.text, true) ? result.text.trim() : null);
         if (!text) {
           console.warn("[slack-agent-review] Batch citation did not match", { runId: identity.runId, batch: result.index + 1 });
