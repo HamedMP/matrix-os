@@ -54,7 +54,7 @@ describe('free capacity monitor', () => {
   }
 
   it('summarizes counts and committed host memory without owner data', async () => {
-    await addHost('metal-ams-1', 20480);
+    await addHost('metal-ams-1', 32768);
     await addVm({ machineId: 'm1', owner: 'user_a', host: 'metal-ams-1', status: 'running' });
     await addVm({ machineId: 'm2', owner: 'user_b', host: 'metal-ams-1', status: 'suspended' });
     await addVm({ machineId: 'm3', owner: 'user_c', host: 'metal-ams-1', status: 'provisioning' });
@@ -64,20 +64,25 @@ describe('free capacity monitor', () => {
     await addVm({ machineId: 'm6', owner: 'user_paid', host: 'metal-ams-1', status: 'running', free: false });
     await addVm({ machineId: 'm7', owner: 'user_pr-1', host: 'metal-ams-1', status: 'running', preview: true });
 
+    // A VM left mid-transition (a failed hostd call) still holds its memory.
+    await addVm({ machineId: 'm8', owner: 'user_f', host: 'metal-ams-1', status: 'suspending' });
+    await addVm({ machineId: 'm9', owner: 'user_g', host: 'metal-ams-1', status: 'resuming' });
+
     const summary = await readFreeCapacitySummary(db, { config: CONFIG, hosts: hosts(), now: NOW });
     expect(summary).toEqual({
       maxRuntimes: 300,
-      countedOwners: 3,
+      // Live VMs (five) plus the retryable failed build and the recent deleted one: both still pending (ENG-735).
+      countedOwners: 7,
       running: 2,
       suspended: 1,
       previewsRunning: 1,
       hosts: [{
-        name: 'metal-ams-1', status: 'active', memoryCapacityMib: 36864, admissionCeilingMib: 20480,
-        // Floors: four customer VMs at 2048 MiB and one preview at 4096 MiB.
-        committedMib: 4 * 2048 + 4096,
+        name: 'metal-ams-1', status: 'active', memoryCapacityMib: 49152, admissionCeilingMib: 32768,
+        // Floors: six customer VMs at 2048 MiB and one preview at 4096 MiB.
+        committedMib: 6 * 2048 + 4096,
       }],
-      committedMib: 12288,
-      admissionCeilingMib: 20480,
+      committedMib: 16384,
+      admissionCeilingMib: 32768,
       secondHostThreshold: SECOND_HOST_THRESHOLD,
       secondHostRecommended: false,
     });

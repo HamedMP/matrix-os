@@ -82,9 +82,17 @@ describe("free capacity app", () => {
   });
 
   it("shows setup steps when the monitor is not configured on this computer", async () => {
-    installProxy(async () => { throw new Error("url not allowed"); });
+    // The real bridge rejects with a generic message and the gateway's status.
+    installProxy(async () => { throw Object.assign(new Error("MatrixOS bridge fetch failed"), { status: 403 }); });
     render(<App />);
     expect(await screen.findByText(/free-capacity-monitor.json/)).toBeTruthy();
+  });
+
+  it("shows a generic error, not setup steps, when the platform refuses", async () => {
+    installProxy(async () => { throw Object.assign(new Error("MatrixOS bridge fetch failed"), { status: 502 }); });
+    render(<App />);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Capacity data is unavailable."));
+    expect(screen.queryByText(/free-capacity-monitor.json/)).toBeNull();
   });
 
   it("shows a generic error for a failed or malformed answer", async () => {

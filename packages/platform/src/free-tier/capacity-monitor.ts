@@ -18,15 +18,16 @@ import { readFreeTierCapacity } from './invites.js';
  * platform operator secret and database credentials never leave the platform.
  *
  * Committed memory is each live metal VM's floor (its boot memory: what it
- * holds even when idle) on that host: provisioning, running and suspended
- * VMs count; failed and deleted ones do not. When committed memory across the
+ * holds even when idle) on that host: every state but failed and deleted
+ * counts, including a VM stuck mid-transition (suspending, resuming). When committed memory across the
  * active hosts reaches `SECOND_HOST_THRESHOLD` of their admission ceilings,
  * another host is recommended.
  */
 
 export const SECOND_HOST_THRESHOLD = 0.7;
 const MIN_TOKEN_LENGTH = 32;
-const LIVE_STATUSES = ['provisioning', 'running', 'suspended'] as const;
+// Every state whose VM may hold memory: all but failed and deleted (suspending, resuming, recovering, resizing included).
+const RELEASED_STATUSES = ['failed', 'deleted'] as const;
 const EmptyQuerySchema = z.strictObject({});
 
 export interface FreeCapacityHost {
@@ -75,7 +76,7 @@ export async function readFreeCapacitySummary(db: PlatformDB, input: {
     ])
     .where('substrate', '=', 'metal')
     .where('deleted_at', 'is', null)
-    .where('status', 'in', LIVE_STATUSES)
+    .where('status', 'not in', RELEASED_STATUSES)
     .groupBy('metal_host_id')
     .execute();
   const committedByHost = new Map(committedRows.map((row) => [row.metal_host_id, Number(row.mib)]));

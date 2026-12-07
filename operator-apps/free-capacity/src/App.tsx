@@ -9,7 +9,7 @@ import {
 } from "./capacity";
 
 const SAFE_ERROR = "Capacity data is unavailable.";
-const NOT_CONFIGURED = "url not allowed";
+const NOT_CONFIGURED_STATUS = 403;
 
 type LoadState =
   | { kind: "loading" }
@@ -23,8 +23,9 @@ async function loadSummary(): Promise<CapacitySummary | "setup" | null> {
   try {
     return parseCapacitySummary(await bridge.proxyFetch(CAPACITY_SUMMARY_URL));
   } catch (err: unknown) {
-    // The gateway refuses the URL until this computer holds the monitor token.
-    if (err instanceof Error && err.message === NOT_CONFIGURED) return "setup";
+    // The gateway refuses the URL (403) until this computer holds the monitor token;
+    // the app bridge rejects with that status, not the gateway's body.
+    if (err instanceof Error && (err as Error & { status?: unknown }).status === NOT_CONFIGURED_STATUS) return "setup";
     console.warn("[free-capacity] summary request failed", err instanceof Error ? err.name : typeof err);
     return null;
   }
