@@ -151,6 +151,7 @@
 .studio-main {
   grid-column: 3; grid-row: 1 / 3; min-width: 0; min-height: 0; display: flex; flex-direction: column;
   background: var(--studio-background); border-left: 1px solid var(--studio-border);
+  border-bottom: 1px solid var(--studio-border); border-bottom-left-radius: var(--studio-radius-md);
 }
 .studio-root[data-sidebar="closed"] .studio-main { border-top-left-radius: var(--studio-radius-md); border-top: 1px solid var(--studio-border); }
 .studio-tabbar { height: 36px; flex: 0 0 36px; display: flex; align-items: center; min-width: 0; border-bottom: 1px solid var(--studio-border); }
@@ -200,7 +201,7 @@
 .studio-empty-hint { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; padding: 0 10px; font-size: 12px; color: var(--studio-muted-foreground); }
 
 /* Right sidebar (Orca RightSidebar + file explorer header) */
-.studio-right { grid-column: 4; grid-row: 1 / 3; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--studio-frame); border-left: 1px solid var(--studio-border); }
+.studio-right { grid-column: 4; grid-row: 1 / 3; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--studio-frame); border-left: 1px solid var(--studio-border); border-bottom: 1px solid var(--studio-border); }
 .studio-right-header { height: 36px; min-height: 36px; display: flex; align-items: center; border-bottom: 1px solid var(--studio-border); }
 .studio-right-activity { display: flex; flex: 1; min-width: 0; align-items: center; align-self: stretch; padding-left: 8px; }
 .studio-activity-tile { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: var(--studio-muted-foreground); }
@@ -220,7 +221,8 @@
 }
 .studio-status-group { display: flex; align-items: center; gap: 12px; }
 .studio-status-spacer { flex: 1; }
-.studio-status-segment { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; border-radius: 4px; color: var(--studio-muted-foreground); font-size: 12px; }
+.studio-status-segment { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; border-radius: 4px; color: var(--studio-foreground); font-size: 12px; }
+.studio-status-segment > svg { color: var(--studio-muted-foreground); }
 button.studio-status-segment:hover { background: color-mix(in srgb, var(--studio-accent) 70%, transparent); color: var(--studio-foreground); }
 .studio-status-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--studio-danger); }
 .studio-status-dot[data-online="true"] { background: var(--studio-done); }
