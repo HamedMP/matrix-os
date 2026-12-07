@@ -106,7 +106,20 @@ export function createAntigravityApprovalBroker(options: {
       const correlationId = id("corr_agy_");
       const kindCopy = (input.kind && Object.hasOwn(COPY_BY_KIND, input.kind) ? COPY_BY_KIND[input.kind] : undefined) ?? OTHER;
       const preview = kindCopy === COMMAND ? commandPreview(input.commandLine) : undefined;
-      const copy = preview ? commandCopy(preview) : kindCopy;
+      const card = (copy: Copy) => AgentThreadEventSchema.safeParse({
+        type: "approval.requested", eventId: input.nextEventId(), threadId: input.threadId, occurredAt: input.now().toISOString(),
+        approval: {
+          approvalId, threadId: input.threadId, ...copy, risk: "medium",
+          allowedDecisions: input.allowOnce ? ["approve", "decline"] : ["decline"],
+          expiresAt: new Date(input.now().getTime() + ttlMs).toISOString(),
+          correlationId,
+        },
+      });
+      // The command filter and the contract differ (e.g. `./tmp/` paths): a preview
+      // the contract refuses falls back to the generic card rather than throwing.
+      const named = preview ? card(commandCopy(preview)) : undefined;
+      const requested = named?.success ? named : card(kindCopy);
+      if (!requested.success) return Promise.resolve("reject_once");
       return new Promise<AntigravityPermissionDecision>((resolve) => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const onAbort = () => withdraw("cancelled");
@@ -127,15 +140,7 @@ export function createAntigravityApprovalBroker(options: {
         timer = setTimeout(() => withdraw("reject_once"), ttlMs);
         timer.unref?.();
         input.signal.addEventListener("abort", onAbort, { once: true });
-        input.emit([AgentThreadEventSchema.parse({
-          type: "approval.requested", eventId: input.nextEventId(), threadId: input.threadId, occurredAt: input.now().toISOString(),
-          approval: {
-            approvalId, threadId: input.threadId, ...copy, risk: "medium",
-            allowedDecisions: input.allowOnce ? ["approve", "decline"] : ["decline"],
-            expiresAt: new Date(input.now().getTime() + ttlMs).toISOString(),
-            correlationId,
-          },
-        })]);
+        input.emit([requested.data]);
       });
     },
     /** Applies the owner's decision and returns the events the thread store records. */

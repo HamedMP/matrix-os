@@ -5,6 +5,8 @@ import {
   createAntigravityAcpClient,
   type AntigravityPermissionPolicy,
 } from "../../packages/gateway/src/coding-agents/antigravity-acp.js";
+import { createAntigravityAcpNormalizer } from "../../packages/gateway/src/coding-agents/antigravity-acp-events.js";
+import { createAntigravityApprovalBroker } from "../../packages/gateway/src/coding-agents/antigravity-approvals.js";
 
 const SID = "69055a28-70c4-4049-aeae-06db9f929db7";
 /** Shapes captured from agy 1.5.25 `agy acp` (paths neutralized). */
@@ -206,5 +208,46 @@ describe("Antigravity ACP client", () => {
     });
     await expect(client.request("initialize", {}, z.object({}))).rejects.toMatchObject({ kind: "closed" });
     expect(client.pendingCount).toBe(0);
+  });
+});
+
+
+// Fault: a normal command such as `ls ./tmp/cache` passed the command-preview
+// filter but failed the stricter contract preview schema, and the throw escaped
+// agy's stdout listener into the gateway's uncaught-exception handler.
+const previewClock = { now: () => new Date("2026-12-07T12:00:00.000Z"), nextEventId: (() => { let n = 0; return () => `evt_${++n}`; })() };
+
+describe("Antigravity command previews the contract rejects", () => {
+  it("shows the tool without a preview instead of throwing", () => {
+    const normalizer = createAntigravityAcpNormalizer({ threadId: "thread_1", scope: "turn_1", ...previewClock });
+    const pushed = normalizer.push({ sessionUpdate: "tool_call", toolCallId: "call_1", status: "pending", kind: "execute",
+      rawInput: { CommandLine: "ls ./tmp/cache" } } as never);
+    const started = pushed.events.find(event => event.type === "tool.started");
+    expect(started).toBeDefined();
+    expect(started).not.toHaveProperty("preview");
+  });
+
+  it("falls back to the generic command card instead of throwing", () => {
+    const broker = createAntigravityApprovalBroker({ ttlMs: 60_000 });
+    const emitted: unknown[] = [];
+    void broker.request({ threadId: "thread_1", kind: "execute", allowOnce: true, commandLine: "ls ./tmp/cache",
+      signal: new AbortController().signal, emit: events => emitted.push(...events), ...previewClock } as never);
+    const card = (emitted[0] as { approval: { safeDescription: string; preview?: unknown } }).approval;
+    expect(card.preview).toBeUndefined();
+    expect(card.safeDescription).toMatch(/^Antigravity wants to run a command\./);
+  });
+});
+
+describe("Antigravity ACP stream listener", () => {
+  it("fails the turn, never the process, when handling a frame throws", () => {
+    const failures: AntigravityAcpError[] = [];
+    const client = createAntigravityAcpClient({
+      write: vi.fn(), permissionPolicy: async () => "reject_once",
+      onUpdate: () => { throw new TypeError("normalizer bug"); },
+      onFatal: error => failures.push(error),
+    });
+    const frame = { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s", update: { sessionUpdate: "agent_message_chunk" } } };
+    expect(() => client.receive(Buffer.from(`${JSON.stringify(frame)}\n`))).not.toThrow();
+    expect(failures).toHaveLength(1);
   });
 });

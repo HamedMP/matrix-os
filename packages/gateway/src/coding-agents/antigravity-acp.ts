@@ -219,8 +219,10 @@ export function createAntigravityAcpClient(options: AntigravityAcpClientOptions)
           if (line.trim()) onFrame(line);
         });
       } catch (error: unknown) {
-        if (!(error instanceof RangeError)) throw error;
-        fatal("Antigravity sent an oversized frame");
+        // This runs inside agy's stdout listener: nothing may escape to the
+        // process. Any failure ends this turn only.
+        if (error instanceof RangeError) fatal("Antigravity sent an oversized frame");
+        else { console.warn("[antigravity] ACP frame handling failed:", error instanceof Error ? error.name : "UnknownError"); fatal("Antigravity frame handling failed"); }
       }
     },
     /** Flushes a final unterminated frame when agy's stdout ends. */
@@ -230,8 +232,8 @@ export function createAntigravityAcpClient(options: AntigravityAcpClientOptions)
         const tail = buffer.finish();
         if (tail.trim()) onFrame(tail);
       } catch (error: unknown) {
-        if (!(error instanceof RangeError)) throw error;
-        fatal("Antigravity sent an oversized frame");
+        if (error instanceof RangeError) fatal("Antigravity sent an oversized frame");
+        else { console.warn("[antigravity] ACP frame handling failed:", error instanceof Error ? error.name : "UnknownError"); fatal("Antigravity frame handling failed"); }
       }
     },
     request<T>(method: string, params: unknown, schema: z.ZodType<T>, requestOptions: { timeoutMs?: number } = {}): Promise<T> {

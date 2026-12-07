@@ -128,8 +128,11 @@ export function createAntigravityAcpNormalizer(options: {
       tools.set(toolCallId, tracked);
       const label = (tracked.kind && Object.hasOwn(TOOL_LABELS, tracked.kind) ? TOOL_LABELS[tracked.kind] : undefined) ?? WORKING;
       const { preview, previewKind } = tracked.kind === "execute" ? codexCommandPreview(parsed.data.rawInput?.CommandLine, tracked.id) : {};
-      events.push(...closeMessage(), AgentThreadEventSchema.parse({ ...base(), type: "tool.started", toolCallId: tracked.id,
-        displayName: label.label, kind: label.kind, ...(preview && previewKind ? { preview, previewKind } : {}) }));
+      const started = { ...base(), type: "tool.started", toolCallId: tracked.id, displayName: label.label, kind: label.kind };
+      // The command filter and the contract differ (e.g. `./tmp/` paths): show the
+      // tool without a preview the contract refuses instead of throwing.
+      const withPreview = preview && previewKind ? AgentThreadEventSchema.safeParse({ ...started, preview, previewKind }) : undefined;
+      events.push(...closeMessage(), withPreview?.success ? withPreview.data : AgentThreadEventSchema.parse(started));
     }
     tracked.kind ??= parsed.data.kind;
     if ((status === "completed" || status === "failed") && !tracked.completed) {
