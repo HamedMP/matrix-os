@@ -129,3 +129,19 @@ describe("tab history", () => {
     expect(projectBadgeHue("kiki")).not.toBe(projectBadgeHue("matrix-os"));
   });
 });
+
+describe("groupSettingsSections", () => {
+  it("groups in first-seen order, hides unavailable sections and filters by label or group", async () => {
+    const { groupSettingsSections } = await import("../../desktop/src/renderer/src/features/studio/studio-model");
+    const sections = [
+      { id: "agents", label: "Agents & providers", group: "AI" },
+      { id: "mcps", label: "MCPs", group: "Integrations" },
+      { id: "usage", label: "AI usage", group: "AI" },
+      { id: "apps", label: "Installed apps", group: "You" },
+    ];
+    expect(groupSettingsSections(sections, "", ["apps"]).map((g) => [g.group, g.items.map((i) => i.id)]))
+      .toEqual([["AI", ["agents", "usage"]], ["Integrations", ["mcps"]]]);
+    expect(groupSettingsSections(sections, "usage").map((g) => g.items.map((i) => i.id))).toEqual([["usage"]]);
+    expect(groupSettingsSections(sections, "integr").map((g) => g.group)).toEqual(["Integrations"]);
+  });
+});

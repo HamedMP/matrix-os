@@ -8,6 +8,8 @@ import { useTabs } from "../../stores/tabs";
 import { useConnection } from "../../stores/connection";
 import { useShellSessions } from "../../stores/shell-sessions";
 import { useStudioLayout } from "../../stores/studio-layout";
+import { useUi } from "../../stores/ui";
+import { resolveSettingsSectionId, type SettingsSectionId } from "../settings/SettingsView";
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
 import { StudioPresentationContext, StudioTerminalControlsHost } from "./studio-context";
 import { ICON_STROKE, EMPTY_TAB_HISTORY, resolveStudioShortcut, sessionTitle, stepTabHistory, visitTab, type TabHistory } from "./studio-model";
@@ -18,6 +20,7 @@ import { StudioTitlebar } from "./StudioTitlebar";
 import { StudioTabBar } from "./StudioTabBar";
 import { StudioRightPanel } from "./StudioRightPanel";
 import { StudioStatusBar } from "./StudioStatusBar";
+import { StudioSettingsHeader, StudioSettingsNav } from "./StudioSettings";
 import "./studio-tokens.css";
 import "./studio.css";
 
@@ -51,6 +54,17 @@ export default function StudioShell() {
   const [history, setHistory] = useState<TabHistory>(EMPTY_TAB_HISTORY);
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
   const tabIds = tabs.map((tab) => tab.id);
+  const settingsActive = activeTab?.kind === "settings";
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId>("agents-providers");
+  const requestedSettingsSection = useUi((s) => s.requestedSettingsSection);
+
+  // Settings is controlled here so Studio can host its nav; honor deep links.
+  useEffect(() => {
+    if (!requestedSettingsSection) return;
+    const resolved = resolveSettingsSectionId(requestedSettingsSection);
+    if (resolved) setSettingsSection(resolved);
+    useUi.getState().clearRequestedSettingsSection();
+  }, [requestedSettingsSection]);
 
   // Studio's palette applies document-wide only while Studio is mounted so
   // portaled menus and the command palette match; Desktop never sees it.
@@ -95,6 +109,11 @@ export default function StudioShell() {
     setHistory(next);
     useTabs.getState().focusTab(next.entries[next.index]!);
   };
+  const closeSettings = () => {
+    if (activeTab?.kind !== "settings") return;
+    if (activeTab.closable) useTabs.getState().closeTab(activeTab.id);
+    else step(-1);
+  };
   const titlebar = (
     <StudioTitlebar
       canBack={stepTabHistory(history, -1, tabIds) !== null}
@@ -105,14 +124,19 @@ export default function StudioShell() {
   );
 
   return (
-    <div className="studio-root" data-sidebar={sidebarOpen ? "open" : "closed"} data-right={rightPanelOpen ? "open" : "closed"}>
-      {sidebarOpen ? <div className="studio-titlebar-left titlebar-drag">{titlebar}</div> : null}
+    <div className="studio-root" data-page={settingsActive ? "settings" : "workspace"}
+      data-sidebar={sidebarOpen || settingsActive ? "open" : "closed"} data-right={rightPanelOpen && !settingsActive ? "open" : "closed"}>
+      {settingsActive ? <div className="studio-titlebar-left titlebar-drag" />
+        : sidebarOpen ? <div className="studio-titlebar-left titlebar-drag">{titlebar}</div> : null}
       <StudioRail activeTab={activeTab} />
-      {sidebarOpen ? <StudioSidebar activeTab={activeTab} onNewTerminal={() => { void newTerminal(); }} /> : null}
+      {settingsActive ? <StudioSettingsNav section={settingsSection} onSectionChange={setSettingsSection} onBack={closeSettings} />
+        : sidebarOpen ? <StudioSidebar activeTab={activeTab} onNewTerminal={() => { void newTerminal(); }} /> : null}
 
       <main className="studio-main">
-        <StudioTabBar leading={sidebarOpen ? null : titlebar} activeTab={activeTab} controlsHostRef={setControlsHost}
-          onNewTerminal={() => { void newTerminal(); }} />
+        {settingsActive ? <StudioSettingsHeader section={settingsSection} onClose={closeSettings} /> : (
+          <StudioTabBar leading={sidebarOpen ? null : titlebar} activeTab={activeTab} controlsHostRef={setControlsHost}
+            onNewTerminal={() => { void newTerminal(); }} />
+        )}
         <div className="studio-workspace">
           <StudioPresentationContext.Provider value={true}>
             {tabs.map((tab) => {
@@ -121,7 +145,9 @@ export default function StudioShell() {
                 <div key={tab.id} className="studio-pane" hidden={!active}>
                   <StudioTerminalControlsHost.Provider value={active ? controlsHost : null}>
                     <TabErrorBoundary tabTitle={tab.title} onClose={() => useTabs.getState().closeTab(tab.id)}>
-                      <TabPane tab={tab} active={active} visible={active} />
+                      {tab.kind === "settings"
+                        ? <TabPane tab={tab} active={active} visible={active} settingsSection={settingsSection} onSettingsSectionChange={setSettingsSection} />
+                        : <TabPane tab={tab} active={active} visible={active} />}
                     </TabErrorBoundary>
                   </StudioTerminalControlsHost.Provider>
                 </div>
@@ -132,7 +158,7 @@ export default function StudioShell() {
         </div>
       </main>
 
-      {rightPanelOpen ? <StudioRightPanel activeTab={activeTab} /> : null}
+      {rightPanelOpen && !settingsActive ? <StudioRightPanel activeTab={activeTab} /> : null}
       <StudioStatusBar />
     </div>
   );

@@ -17,7 +17,7 @@ export function StudioRail({ activeTab }: { activeTab: Tab | undefined }) {
   return (
     <nav className="studio-rail" aria-label="Studio">
       <div className="studio-rail-group">
-        <RailButton label="Workspaces (⌘B)" active={sidebarOpen} onClick={() => useStudioLayout.getState().toggleSidebar()}>
+        <RailButton label="Workspaces (⌘B)" active={sidebarOpen && activeTab?.kind !== "settings"} onClick={() => useStudioLayout.getState().toggleSidebar()}>
           <Layers size={ICON} strokeWidth={ICON_STROKE} />
         </RailButton>
         <RailButton label="Chat" active={isChat} onClick={() => open({ kind: "chat", title: "Chat", closable: false })}>

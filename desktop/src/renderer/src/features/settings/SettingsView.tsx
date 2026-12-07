@@ -59,7 +59,9 @@ export type SettingsSectionId =
   | "cron"
   | "system";
 
-const SECTIONS: { id: SettingsSectionId; label: string; icon: React.ReactNode; group: string }[] = [
+export interface SettingsSectionEntry { id: SettingsSectionId; label: string; icon: React.ReactNode; group: string }
+
+export const SETTINGS_SECTIONS: SettingsSectionEntry[] = [
   { id: "agents-providers", label: "Agents & providers", icon: <Bot size={15} />, group: "AI" },
   { id: "messaging", label: "Messaging", icon: <Blocks size={15} />, group: "Integrations" },
   { id: "services", label: "Connect Apps", icon: <Blocks size={15} />, group: "Integrations" },
@@ -80,6 +82,7 @@ const SECTIONS: { id: SettingsSectionId; label: string; icon: React.ReactNode; g
   { id: "system", label: "System", icon: <Cpu size={15} />, group: "Machine" },
 ];
 
+const SECTIONS = SETTINGS_SECTIONS;
 const SECTIONS_BY_GROUP = SECTIONS.reduce<Record<string, typeof SECTIONS>>((grouped, item) => {
   (grouped[item.group] ??= []).push(item);
   return grouped;

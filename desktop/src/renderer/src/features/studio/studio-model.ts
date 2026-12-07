@@ -186,3 +186,21 @@ export function stepTabHistory(history: TabHistory, step: -1 | 1, openTabIds: re
   }
   return null;
 }
+
+/** Settings nav groups in first-seen order, filtered by a label query. */
+export function groupSettingsSections<T extends { id: string; label: string; group: string }>(
+  sections: readonly T[],
+  rawQuery = "",
+  hiddenIds: readonly string[] = [],
+): { group: string; items: T[] }[] {
+  const query = rawQuery.trim().toLowerCase();
+  const groups: { group: string; items: T[] }[] = [];
+  for (const section of sections) {
+    if (hiddenIds.includes(section.id)) continue;
+    if (query && !section.label.toLowerCase().includes(query) && !section.group.toLowerCase().includes(query)) continue;
+    let entry = groups.find((g) => g.group === section.group);
+    if (!entry) groups.push(entry = { group: section.group, items: [] });
+    entry.items.push(section);
+  }
+  return groups;
+}
