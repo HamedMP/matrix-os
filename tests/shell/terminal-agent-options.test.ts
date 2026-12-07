@@ -98,8 +98,33 @@ it("installs Antigravity with Google's official installer into the runtime prefi
   expect(terminalAgentCanInstall(antigravity!)).toBe(true);
   const command = terminalAgentInstallCommand(antigravity!);
   expect(command).toContain('export MATRIX_NODE_PREFIX="${MATRIX_NODE_PREFIX:-/opt/matrix/runtime/node}"');
-  expect(command).toContain('curl -fsSL --connect-timeout 10 --max-time 120 https://antigravity.google/cli/install.sh | bash -s -- --dir "$MATRIX_NODE_PREFIX/bin"');
-  expect(command).not.toMatch(/npm install/);
+  // Download, then run: `curl | bash` would report success when the download fails.
+  expect(command).toContain('curl -fsSL --connect-timeout 10 --max-time 120 -o "$installer" https://antigravity.google/cli/install.sh');
+  expect(command).toContain('bash "$installer" --dir "$MATRIX_NODE_PREFIX/bin"');
+  expect(command).not.toMatch(/npm install|\| *bash/);
   expect(terminalAgentVisibleInstallCommand(antigravity!)).toMatch(/^sh -lc .*printf /);
   expect(parseTerminalAgentStatuses({ agents: [{ id: "antigravity", installState: "missing" }] })).toEqual([{ id: "antigravity", installState: "missing" }]);
+});
+
+it("fails the visible Antigravity install when the installer download fails", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const antigravity = TERMINAL_AGENT_OPTIONS.find(option => option.id === "antigravity")!;
+  const root = mkdtempSync(join(tmpdir(), "agy-install-")), bin = join(root, "bin");
+  mkdirSync(bin);
+  try {
+    writeFileSync(join(bin, "curl"), "#!/bin/sh\nexit 22\n", { mode: 0o755 });
+    const failed = spawnSync("sh", ["-c", terminalAgentInstallCommand(antigravity)], {
+      encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, MATRIX_NODE_PREFIX: join(root, "node") }, timeout: 10_000,
+    });
+    expect(failed.status).not.toBe(0);
+    writeFileSync(join(bin, "curl"), "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -o ] && printf 'echo ran \"$@\"\\n' > \"$2\"; shift; done\n", { mode: 0o755 });
+    const ok = spawnSync("sh", ["-c", terminalAgentInstallCommand(antigravity)], {
+      encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, MATRIX_NODE_PREFIX: join(root, "node") }, timeout: 10_000,
+    });
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(ok.stdout).toContain(`ran --dir ${join(root, "node")}/bin`);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

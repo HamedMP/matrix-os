@@ -132,11 +132,13 @@ export function terminalNpmInstallCommand(agent: AgentInstallDefinition): string
   ].join("; ");
 }
 
-/** Terminal install for an agent without an npm package: the official installer, into the runtime prefix. */
+/** Terminal install for an agent without an npm package: the official installer URL, into the runtime prefix. */
 export function terminalNativeInstallCommand(agent: AgentInstallDefinition): string {
-  if (!agent.curlInstall) throw new Error(`${agent.label} has no official installer`);
+  const url = agent.curlInstall?.docsCommand.match(/https:\/\/\S+/)?.[0];
+  if (!url) throw new Error(`${agent.label} has no official installer`);
   return [
     'export MATRIX_NODE_PREFIX="${MATRIX_NODE_PREFIX:-/opt/matrix/runtime/node}"',
-    `${agent.curlInstall.smokeCommand} -s -- --dir "$MATRIX_NODE_PREFIX/bin"`,
+    `curl -fsSL --connect-timeout 10 --max-time 120 -o "$installer" ${url}`,
+    'bash "$installer" --dir "$MATRIX_NODE_PREFIX/bin"',
   ].join("; ");
 }

@@ -62,6 +62,7 @@ Google's Antigravity CLI (`agy`) works in Matrix OS like the other coding agents
 - [ ] The `~/.gemini/antigravity-cli` and `~/.config/antigravity` paths are never mirrored.
 - [ ] Layer 2: Sign in with Google completes in a Terminal tab, and Settings shows Antigravity as ready.
 - [ ] Layer 3: Chat lists Antigravity models and completes, resumes and cancels a turn.
+- [ ] Public docs: a separate `FinnaAI/matrix-os-site` PR under `content/docs/` covers installing Antigravity (Terminal "+" and Default installs), launching it, and signing in with Google, linked from ENG-731 (constitution: documentation-driven development).
 
 ## Risks
 
