@@ -110,7 +110,7 @@ describe("CanvasWindow terminal interactivity", () => {
       closedPaths: new Set(),
       closedLayouts: new Map(),
       focusedWindowId: null,
-      fullscreenWindowId: null,
+      canvasFullscreenWindowId: null,
       focusWindow: originalFocusWindow,
     });
   });
@@ -130,7 +130,7 @@ describe("CanvasWindow terminal interactivity", () => {
   it("keeps fullscreen Canvas windows below the settings layer", () => {
     useWindowManager.setState({
       windows: [terminalWindow],
-      fullscreenWindowId: terminalWindow.id,
+      canvasFullscreenWindowId: terminalWindow.id,
     });
 
     const { container } = render(<CanvasWindow win={terminalWindow} />);
@@ -147,7 +147,7 @@ describe("CanvasWindow terminal interactivity", () => {
       closedPaths: new Set(),
       closedLayouts: new Map(),
       focusedWindowId: null,
-      fullscreenWindowId: null,
+      canvasFullscreenWindowId: null,
     });
     const childFocusStates: Array<string | null> = [];
     let focusedDuringPointer: string | null = null;
@@ -181,7 +181,7 @@ describe("CanvasWindow terminal interactivity", () => {
       closedPaths: new Set(),
       closedLayouts: new Map(),
       focusedWindowId: null,
-      fullscreenWindowId: null,
+      canvasFullscreenWindowId: null,
     });
     const focusWindowSpy = vi.fn();
     useWindowManager.setState({ focusWindow: focusWindowSpy });
@@ -207,7 +207,7 @@ describe("CanvasWindow terminal interactivity", () => {
       closedPaths: new Set(),
       closedLayouts: new Map(),
       focusedWindowId: "win-terminal",
-      fullscreenWindowId: null,
+      canvasFullscreenWindowId: null,
     });
 
     const { container } = render(<CanvasWindow win={terminalWindow} />);
@@ -289,7 +289,7 @@ describe("CanvasWindow terminal interactivity", () => {
       closedPaths: new Set(),
       closedLayouts: new Map(),
       focusedWindowId: null,
-      fullscreenWindowId: null,
+      canvasFullscreenWindowId: null,
     });
     render(<CanvasWindow win={terminalWindow} />);
 
@@ -333,7 +333,7 @@ describe("CanvasWindow terminal interactivity", () => {
       closedPaths: new Set(),
       closedLayouts: new Map(),
       focusedWindowId: "win-terminal",
-      fullscreenWindowId: null,
+      canvasFullscreenWindowId: null,
     });
     const { container } = render(<CanvasWindow win={terminalWindow} />);
     const props = terminalRender.mock.lastCall?.[0] as {
@@ -366,7 +366,7 @@ describe("CanvasWindow terminal interactivity", () => {
       closedPaths: new Set(),
       closedLayouts: new Map(),
       focusedWindowId: "win-terminal",
-      fullscreenWindowId: null,
+      canvasFullscreenWindowId: null,
     });
     const { container } = render(<CanvasWindow win={terminalWindow} />);
     const props = terminalRender.mock.lastCall?.[0] as {

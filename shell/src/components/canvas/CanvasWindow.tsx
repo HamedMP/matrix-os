@@ -92,8 +92,8 @@ export function CanvasWindow({ win, iconUrl, hidden = false, deferAppContent = f
   const minimizeWindow = useWindowManager((s) => s.minimizeWindow);
   const focusWindow = useWindowManager((s) => s.focusWindow);
   const moveWindow = useWindowManager((s) => s.moveWindow);
-  const focusedWindowId = useWindowManager((s) => s.focusedWindowId);
-  const fullscreenWindowId = useWindowManager((s) => s.fullscreenWindowId);
+  const focusedWindowId = useWindowManager((s) => s.canvasFullscreenWindowId ?? s.focusedWindowId);
+  const fullscreenWindowId = useWindowManager((s) => s.canvasFullscreenWindowId);
   // react-doctor-disable-next-line react-doctor/no-event-handler -- false positive: `isFocused` is a derived store value, not a DOM event handler. It is read by the reset effect below (already justified for set-state-in-effect / no-adjust-state-on-prop-change), which must remain an effect because it fires on programmatic canvas scroll / focus loss where no event exists to move the logic into.
   const isFocused = focusedWindowId === win.id;
   const isFullscreen = fullscreenWindowId === win.id;

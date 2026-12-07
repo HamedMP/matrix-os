@@ -29,6 +29,11 @@ function resetStore() {
     closedLayouts: new Map(),
     focusedWindowId: null,
     fullscreenWindowId: null,
+    canvasFullscreenWindowId: null,
+    desktopMaximizedWindowIds: [],
+    desktopHiddenWindowIds: [],
+    desktopRestoreTabId: null,
+    workspaceScope: null,
   });
 }
 
@@ -44,6 +49,127 @@ describe("Window Manager Store", () => {
     vi.useRealTimers();
     Object.defineProperty(window, "innerWidth", { configurable: true, value: defaultInnerWidth });
     Object.defineProperty(window, "innerHeight", { configurable: true, value: defaultInnerHeight });
+  });
+
+  describe("Web Desktop workspace", () => {
+    function openWorkspace() {
+      const manager = useWindowManager.getState();
+      manager.openWindow("Chat", "__chat__", 0);
+      manager.openWindow("Files", "__file-browser__", 0);
+      manager.openWindow("Terminal", "__terminal__", 0);
+      const [chat, files, terminal] = useWindowManager.getState().windows;
+      manager.minimizeWindow(terminal.id);
+      return { manager, chat, files, terminal };
+    }
+
+    it("keeps maximized apps directly switchable and restores a background tab at its original bounds", () => {
+      const { manager, chat, files } = openWorkspace();
+      manager.toggleFullscreen(chat.id);
+      manager.restoreAndFocusWindow(files.id);
+      expect(useWindowManager.getState().fullscreenWindowId).toBeNull();
+      manager.toggleFullscreen(files.id);
+      manager.restoreAndFocusWindow(chat.id);
+      expect(useWindowManager.getState().fullscreenWindowId).toBe(chat.id);
+      manager.toggleFullscreen(files.id);
+      expect(useWindowManager.getState()).toMatchObject({ focusedWindowId: files.id, fullscreenWindowId: null });
+      expect(manager.getWindow(files.id)).toMatchObject({
+        id: files.id, path: files.path, x: files.x, y: files.y, width: files.width, height: files.height, minimized: false,
+      });
+      manager.restoreAndFocusWindow(chat.id);
+      expect(useWindowManager.getState().fullscreenWindowId).toBe(chat.id);
+    });
+
+    it("uses a reversible floating-window snapshot while preserving true minimization and layout writes", () => {
+      const { manager, chat, files, terminal } = openWorkspace();
+      vi.advanceTimersByTime(600);
+      fetchSpy.mockClear();
+      const before = useWindowManager.getState().windows;
+      manager.toggleShowDesktop();
+      expect(useWindowManager.getState().desktopHiddenWindowIds).toEqual([chat.id, files.id]);
+      expect(manager.getFocusedWindow()).toBeUndefined();
+      expect(useWindowManager.getState().windows).toBe(before);
+      manager.toggleShowDesktop();
+      expect(useWindowManager.getState().desktopHiddenWindowIds).toEqual([]);
+      expect(useWindowManager.getState().windows).toBe(before);
+      expect(manager.getWindow(terminal.id)?.minimized).toBe(true);
+      vi.advanceTimersByTime(600);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it("reveals a floating destination when an app link focuses it from the maximized workspace", () => {
+      const { manager, chat, files } = openWorkspace();
+      manager.toggleFullscreen(chat.id);
+      manager.toggleShowDesktop();
+      manager.restoreAndFocusWindow(chat.id);
+      expect(useWindowManager.getState().desktopHiddenWindowIds).toContain(files.id);
+
+      manager.restoreWindow(files.id);
+      manager.focusWindow(files.id);
+      expect(useWindowManager.getState()).toMatchObject({
+        fullscreenWindowId: null, desktopHiddenWindowIds: [],
+      });
+      expect(manager.getFocusedWindow()?.id).toBe(files.id);
+    });
+
+    it("targets and raises the visible Canvas window when restoring from fullscreen", () => {
+      const { manager, chat, files } = openWorkspace();
+      manager.moveWindow(files.id, chat.x, chat.y);
+      useDesktopMode.getState().setMode("canvas");
+      manager.toggleFullscreen(chat.id);
+      useDesktopMode.getState().setMode("desktop");
+      manager.restoreAndFocusWindow(files.id);
+      expect(manager.getFocusedWindow()?.id).toBe(files.id);
+
+      useDesktopMode.getState().setMode("canvas");
+      expect(manager.getFocusedWindow()?.id).toBe(chat.id);
+      manager.exitFullscreen();
+      expect(manager.getFocusedWindow()?.id).toBe(chat.id);
+      expect(manager.getWindow(chat.id)!.zIndex).toBeGreaterThan(manager.getWindow(files.id)!.zIndex);
+    });
+
+    it("keeps the Web Canvas fullscreen selection separate and clears presentation state on a new runtime", () => {
+      const { manager, chat, files } = openWorkspace();
+      manager.bindWorkspaceScope("runtime-one");
+      manager.toggleFullscreen(chat.id);
+
+      useDesktopMode.getState().setMode("canvas");
+      manager.toggleFullscreen(files.id);
+      expect(useWindowManager.getState()).toMatchObject({
+        canvasFullscreenWindowId: files.id, fullscreenWindowId: chat.id,
+      });
+      manager.exitFullscreen();
+      expect(useWindowManager.getState().fullscreenWindowId).toBe(chat.id);
+      useDesktopMode.getState().setMode("desktop");
+      manager.toggleShowDesktop();
+
+      manager.bindWorkspaceScope("runtime-two");
+      expect(useWindowManager.getState()).toMatchObject({
+        fullscreenWindowId: null, canvasFullscreenWindowId: null, desktopHiddenWindowIds: [], desktopRestoreTabId: null,
+      });
+      manager.restoreAndFocusWindow(chat.id);
+      expect(useWindowManager.getState().fullscreenWindowId).toBeNull();
+    });
+
+    it("restores the selected tab and keeps a closed window out of the snapshot", () => {
+      const { manager, chat, files, terminal } = openWorkspace();
+      manager.restoreAndFocusWindow(terminal.id);
+      manager.toggleFullscreen(terminal.id);
+      manager.minimizeWindow(terminal.id);
+      manager.toggleFullscreen(chat.id);
+      manager.toggleShowDesktop();
+      expect(useWindowManager.getState()).toMatchObject({
+        desktopHiddenWindowIds: [files.id], fullscreenWindowId: null,
+      });
+      manager.closeWindow(files.id);
+      manager.toggleShowDesktop();
+      expect(useWindowManager.getState()).toMatchObject({
+        desktopHiddenWindowIds: [], fullscreenWindowId: chat.id,
+      });
+      expect(manager.getWindow(files.id)).toBeUndefined();
+      expect(manager.getWindow(terminal.id)?.minimized).toBe(true);
+      manager.restoreAndFocusWindow(terminal.id);
+      expect(useWindowManager.getState().fullscreenWindowId).toBe(terminal.id);
+    });
   });
 
   describe("openWindow", () => {

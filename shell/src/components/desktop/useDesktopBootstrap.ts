@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useWindowManager, type LayoutWindow, type AppWindow } from "@/hooks/useWindowManager";
 import { useDesktopMode } from "@/stores/desktop-mode";
 import { useCanvasTransform } from "@/hooks/useCanvasTransform";
@@ -21,6 +21,9 @@ export function useDesktopBootstrap({ cacheScope, entryKey, openWindow }: {
   const gatewayUrl = getGatewayUrl();
   const [settledEntry, setSettledEntry] = useState<string | null>(null);
   const currentEntryRef = useRef(entryKey);
+  useLayoutEffect(() => {
+    useWindowManager.getState().bindWorkspaceScope(entryKey);
+  }, [entryKey]);
   const completedRef = useRef(false);
   const restoringRef = useRef(false);
   const loadGenerationRef = useRef(0);

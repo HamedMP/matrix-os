@@ -59,6 +59,7 @@ interface DesktopWindowProps {
   chat?: ChatState;
   dockPosition: DockConfig["position"];
   fullscreenWindowId: string | null;
+  workspaceHidden?: boolean;
   interacting: boolean;
   minimizingIds: ReadonlySet<string>;
   onAnimateMinimize: (id: string) => void;
@@ -78,6 +79,7 @@ export function DesktopWindow({
   chat,
   dockPosition,
   fullscreenWindowId,
+  workspaceHidden = false,
   interacting,
   minimizingIds,
   onAnimateMinimize,
@@ -100,7 +102,9 @@ export function DesktopWindow({
   const focusedWindowId = useWindowManager((state) => state.focusedWindowId);
   const isFullscreen = win.id === fullscreenWindowId;
   const isMinimizing = minimizingIds.has(win.id);
-  const isHidden = win.minimized && !isMinimizing && !isFullscreen;
+  const isHidden = workspaceHidden || (win.minimized && !isMinimizing && !isFullscreen);
+  const visible = !isHidden && !isMinimizing;
+  const active = visible && (isFullscreen || focusedWindowId === win.id);
   const desktopParity = topInset > 0;
   const usesTerminalChrome = win.path.startsWith("__terminal__") && !desktopParity;
   const publishingSlug = publishingAppSlugFromPath(win.path);
@@ -127,7 +131,6 @@ export function DesktopWindow({
     zIndex: SHELL_Z_INDEX.fullscreenWindow,
     // Like Electron Desktop, a maximized app fills to the bottom edge; the launch bar hides meanwhile.
     top: `${topInset}px`,
-    transition: "all 300ms cubic-bezier(0.22, 1, 0.36, 1)",
   } : {
     "--win-x": `${win.x}px`,
     "--win-y": desktopWindowTop(win.y, topInset),
@@ -154,10 +157,11 @@ export function DesktopWindow({
   return (
     <Card
       ref={windowRef}
+      inert={!visible}
       data-window-id={win.id}
       data-created-app-surface={publishingSlug ? "true" : undefined}
       className={isFullscreen
-        ? "pointer-events-auto fixed inset-0 gap-0 rounded-none border-0 bg-background p-0 overflow-hidden"
+        ? "pointer-events-auto fixed inset-0 gap-0 rounded-none border-0 bg-background p-0 overflow-hidden motion-safe:transition-all motion-safe:duration-300 motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)]"
         : cn(
             "app-window pointer-events-auto absolute gap-0 overflow-hidden rounded-none bg-card p-0 shadow-2xl md:rounded-xl",
             usesTerminalChrome ? "border-0" : "border border-border",
@@ -193,7 +197,7 @@ export function DesktopWindow({
           {win.title}
         </CardTitle>
         <div className={publishingSlug ? "flex w-[116px] shrink-0 justify-end" : "w-[78px] shrink-0"}>
-          {publishingSlug && !isHidden && !isMinimizing ? (
+          {publishingSlug && visible ? (
             <div onPointerDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
               <AppSiteButton appSlug={publishingSlug} appName={win.title} portalContainerRef={windowRef} />
             </div>
@@ -240,8 +244,8 @@ export function DesktopWindow({
                 onOpenSharedApp={onSharedAppOpen}
                 filterUnreadOnly={chat.unreadOnly}
                 onUnreadFilterChange={chat.setUnreadOnly}
-                active={focusedWindowId === win.id && !win.minimized}
-                visible={!win.minimized}
+                active={active}
+                visible={visible}
                 readState={chat.readState}
                 displayedThroughSeq={chat.displayedThroughSeq}
                 onUpdateReadState={chat.updateReadState}
@@ -287,8 +291,8 @@ export function DesktopWindow({
         ) : win.path === "__activity-monitor__" ? (
           <ActivityMonitorApp />
         ) : (
-          <AppViewer path={win.path} active={focusedWindowId === win.id && !win.minimized}
-            sharedAppTarget={win.sharedAppTarget} onOpenApp={onAppOpen} visible={!isHidden && !isMinimizing} />
+          <AppViewer path={win.path} active={active}
+            sharedAppTarget={win.sharedAppTarget} onOpenApp={onAppOpen} visible={visible} />
         )}
         {interacting && (
           <div className="absolute inset-0 z-10" />
