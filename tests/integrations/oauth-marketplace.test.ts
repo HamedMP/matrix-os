@@ -42,6 +42,7 @@ describe("OAuth marketplace expansion", () => {
         .toBe("https://linear.app/static/apple-touch-icon.png?v=2");
       else if (service.id === "slack") expect(service.logoUrl)
         .toBe("https://a.slack-edge.com/9cc0056/img/icons/favicon-32.png");
+      else if (service.id === "notion") expect(service.logoUrl).toBe("https://www.notion.com/front-static/favicon.ico");
       else expect(service.logoUrl).toMatch(/^https:\/\/pipedream\.com\/s\.v0\/app_[A-Za-z0-9]+\/logo\/96$/);
     }
   });
