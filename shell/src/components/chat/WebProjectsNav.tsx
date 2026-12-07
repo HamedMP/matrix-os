@@ -1,13 +1,20 @@
 "use client";
 
-import { ChatRailOrderContext, ChatRailOrderItem, ChatRailSection, OverflowingChatTitle, filterChatsByImportSource, useMinuteClock,
-  type ChatImportSourceFilterValue } from "@matrix-os/ui";
-import { ChevronRight, Folder, FolderOpen } from "lucide-react";
+import { ChatRailOrderContext, ChatRailOrderItem, ChatRailSection, OverflowingChatTitle, ProjectActionsButton, ProjectActionsMenu, filterChatsByImportSource,
+  projectManagementMenuItems, projectShareMenuItem, useMinuteClock, type ChatImportSourceFilterValue, type ProjectMenuAction } from "@matrix-os/ui";
+import { Archive, ChevronRight, Folder, FolderOpen, Plus } from "lucide-react";
 import { useContext, useState, type ReactNode } from "react";
+import { ShellFileAuthority } from "@/components/file-browser/ShellFileAuthority";
+import { Button } from "@/components/ui/button";
+import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import type { RenameableConversation } from "./ChatTitleRename";
 import { usePagedProjectChats, type FetchedProjectChat } from "./usePagedProjectChats";
 import { projectChats, type WebProject, type WebProjectsState } from "./web-projects";
 import { orderWebChatRows } from "./useWebChatRailOrder";
+import { WebProjectArchiveDialog, type ArchiveProjectChats } from "./WebProjectArchive";
+import { WebProjectEditDialog } from "./WebProjectDialogs";
+import { useWebProjectActions } from "./useWebProjectActions";
+import { useWebProjectManagement, type WebProjectManagement } from "./useWebProjectManagement";
 import type { CanonicalChatNavigationPageQuery, CanonicalChatNavigationPageResponse } from "@matrix-os/contracts";
 
 // Same page size as the Electron Desktop project list.
@@ -24,8 +31,7 @@ export function withRenamedProjectTitles(chats: readonly FetchedProjectChat[], t
   });
 }
 
-export function WebProjectsNav({ state, gatewayUrl, chats, listedChatIds, activeChatId, activeChatTitle, onSelectChat, onFocusProject, renderChat,
-  mobile = false, unreadOnly = false, sourceFilter = "all", searchQuery = "", renamedTitles = {}, onArchiveProject, loadNavigationPage, refreshVersion = 0, chatReadStateUpdates }: {
+type WebProjectsNavProps = {
   state: WebProjectsState;
   gatewayUrl: string;
   chats: readonly RenameableConversation[];
@@ -37,22 +43,62 @@ export function WebProjectsNav({ state, gatewayUrl, chats, listedChatIds, active
   onSelectChat(chatId: string): void;
   /** Narrows the sidebar to one project, as on Electron Desktop. */
   onFocusProject(project: WebProject): void;
+  /** The project of the open Chat or draft. */
+  activeChatProjectId?: string;
+  /** Leaves the open Chat or draft after the gateway confirmed deletion of its project, whose Chats it deleted. */
+  onLeaveDeletedProject?(): void;
   renderChat(chat: RenameableConversation, nowMs: number): ReactNode;
+  /** "pinned" renders only pinned project rows, for the Pinned section; the default renders the Projects section. */
+  placement?: "projects" | "pinned";
   mobile?: boolean;
   unreadOnly?: boolean;
   sourceFilter?: ChatImportSourceFilterValue;
   searchQuery?: string;
-  onArchiveProject?: (projectId: string, projectSlug: string, projectName: string) => Promise<boolean>;
+  onArchiveProject?: ArchiveProjectChats;
   loadNavigationPage?: (input: CanonicalChatNavigationPageQuery) => Promise<CanonicalChatNavigationPageResponse>;
   refreshVersion?: number | string;
   chatReadStateUpdates?: readonly import("@matrix-os/ui").ChatNavigationRecord[];
-}) {
+};
+
+export function WebProjectsNav(props: WebProjectsNavProps) {
+  return <ShellFileAuthority>{authority => <WebProjectsNavForAuthority {...props} filesAuthority={authority} />}</ShellFileAuthority>;
+}
+
+function WebProjectsNavForAuthority({ state, gatewayUrl, chats, listedChatIds, activeChatId, activeChatTitle, renamedTitles = {}, onSelectChat, onFocusProject,
+  activeChatProjectId, onLeaveDeletedProject, renderChat, placement = "projects", mobile = false, unreadOnly = false, sourceFilter = "all", searchQuery = "",
+  onArchiveProject, loadNavigationPage, refreshVersion = 0, chatReadStateUpdates, filesAuthority }: WebProjectsNavProps & { filesAuthority: string }) {
   const { projects, loading, error, retry } = state;
   const [groupExpanded, setGroupExpanded] = useState(true);
+  // Web Mobile follows Native Mobile, which does not manage or pin projects yet.
+  const manage = !mobile;
+  const management = useWebProjectManagement({
+    state, gatewayUrl, enabled: manage,
+    onProjectAdded: project => { retry(); onFocusProject(project); },
+    onProjectDeleted: project => {
+      retry();
+      const activeInProject = activeChatProjectId === project.id || activeChatProjectId === project.slug
+        || projectChats(chats, project).some(chat => chat.id === activeChatId);
+      if (activeInProject) onLeaveDeletedProject?.();
+    },
+  });
+  // As on Electron Desktop, pinned projects move from Projects to the Pinned section.
+  const shown = !manage ? (placement === "pinned" ? [] : projects)
+    : projects.filter(project => Boolean(project.pinned) === (placement === "pinned"));
+  const groups = shown.map(project => <WebProjectGroup key={`${state.identity}/${project.id}/${unreadOnly}/${sourceFilter}`} project={project} gatewayUrl={gatewayUrl}
+    chats={projectChats(chats, project)} listedChatIds={listedChatIds}
+    activeChatId={activeChatId} activeChatTitle={activeChatTitle} renamedTitles={renamedTitles} onSelectChat={onSelectChat} onFocusProject={onFocusProject}
+    renderChat={renderChat} mobile={mobile} unreadOnly={unreadOnly} sourceFilter={sourceFilter} searchQuery={searchQuery} onArchiveProject={onArchiveProject}
+    loadNavigationPage={loadNavigationPage} refreshVersion={refreshVersion} chatReadStateUpdates={chatReadStateUpdates}
+    management={manage ? management : null} filesAuthority={filesAuthority} onChanged={retry} />);
+  if (placement === "pinned") return <>{groups}{management.dialogs}</>;
+  const openAdd = () => { setGroupExpanded(true); management.openAdd(); };
   // Same rail geometry as Electron Desktop: no inset of its own, so the heading lines up with the lifecycle sections.
   return <nav aria-label="Projects">
-    <ChatRailSection label="Projects" count={projects.length} countLabel={`${projects.length} hidden ${projects.length === 1 ? "project" : "projects"}`}
-      expanded={groupExpanded} onExpandedChange={setGroupExpanded}>
+    <ChatRailSection label="Projects" count={shown.length} countLabel={`${shown.length} hidden ${shown.length === 1 ? "project" : "projects"}`}
+      expanded={groupExpanded} onExpandedChange={setGroupExpanded}
+      action={manage ? <button type="button" aria-label="Create project" title="New project" className="matrix-chat-rail-section-action" onClick={openAdd}>
+        <Plus aria-hidden="true" size={15} strokeWidth={1.5} />
+      </button> : undefined}>
       {loading ? <p role="status" className="matrix-web-project-note">Loading projects…</p> : null}
       {error ? <div className="matrix-web-project-note">
         <p role="alert">Projects could not be loaded.</p>
@@ -60,18 +106,49 @@ export function WebProjectsNav({ state, gatewayUrl, chats, listedChatIds, active
       </div> : null}
       {!loading && !error && projects.length === 0 ? <div className="matrix-web-project-note">
         <p className="matrix-web-project-note-title">No projects on this computer yet.</p>
-        <p>Create a project in Matrix Desktop to get started.</p>
+        <p>{manage ? "Create a project to get started." : "Create a project in Matrix Desktop to get started."}</p>
+        {manage ? <Button variant="ghost" size="sm" type="button" className="matrix-web-project-more" onClick={openAdd}>Create your first project</Button> : null}
       </div> : null}
-      {projects.map(project => <WebProjectGroup key={`${state.identity}/${project.id}/${unreadOnly}/${sourceFilter}`} project={project} gatewayUrl={gatewayUrl}
-        chats={projectChats(chats, project)} listedChatIds={listedChatIds}
-        activeChatId={activeChatId} activeChatTitle={activeChatTitle} renamedTitles={renamedTitles} onSelectChat={onSelectChat} onFocusProject={onFocusProject}
-        renderChat={renderChat} mobile={mobile} unreadOnly={unreadOnly} sourceFilter={sourceFilter} searchQuery={searchQuery} onArchiveProject={onArchiveProject} loadNavigationPage={loadNavigationPage} refreshVersion={refreshVersion} chatReadStateUpdates={chatReadStateUpdates}/>)}
+      {groups}
     </ChatRailSection>
+    {management.dialogs}
   </nav>;
 }
 
+/** The project row menu with Electron Desktop's actions, order, and states; Web Mobile keeps only archiving. */
+function useWebProjectRowMenu({ project, gatewayUrl, filesAuthority, onChanged, management, onArchiveProject }: {
+  project: WebProject; gatewayUrl: string; filesAuthority: string; onChanged(): void;
+  management: WebProjectManagement | null; onArchiveProject?: ArchiveProjectChats;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [archiving, setArchiving] = useState(false);
+  const projectActions = useWebProjectActions({ project, gatewayUrl, filesAuthority, onChanged });
+  // Dialogs open after the menu closes so they receive focus.
+  const afterMenu = (open: () => void) => () => { window.setTimeout(open, 0); };
+  const menuOpenChange = (open: boolean) => { setMenuOpen(open); if (open) management?.prepareSharing(); };
+  const archive: ProjectMenuAction[] = onArchiveProject ? [{ label: "Archive chats", ariaLabel: `Archive chats in ${project.name}`,
+    icon: <Archive size={16} aria-hidden />, disabled: projectActions.pending, onSelect: () => setArchiving(true) }] : [];
+  const actions: ProjectMenuAction[] = management ? projectManagementMenuItems({
+    pinned: Boolean(project.pinned), available: true, filesAvailable: projectActions.filesAvailable, pending: projectActions.pending,
+    onTogglePin: () => { void projectActions.update({ pinned: !project.pinned }); },
+    onEdit: afterMenu(() => projectActions.setDialog("edit")),
+    onShowInFiles: () => { void projectActions.showInFiles(); },
+    archive,
+    share: projectShareMenuItem(management.sharing, afterMenu(() => management.openShare(project))),
+    onDelete: afterMenu(() => management.openDelete(project)),
+  }) : archive;
+  const status = <>
+    {projectActions.error && projectActions.dialog !== "edit" ? <p role="alert" className="matrix-web-project-note">{projectActions.error}</p> : null}
+    {projectActions.dialog === "edit" ? <WebProjectEditDialog project={project} pending={projectActions.pending} error={projectActions.error}
+      onClose={() => projectActions.setDialog(null)} onSave={projectActions.update} /> : null}
+    {archiving && onArchiveProject ? <WebProjectArchiveDialog projectId={project.id} projectSlug={project.slug} projectName={project.name}
+      onArchive={onArchiveProject} onClose={() => setArchiving(false)} /> : null}
+  </>;
+  return { actions, menuOpen, menuOpenChange, status };
+}
+
 function WebProjectGroup({ project, gatewayUrl, chats, listedChatIds, activeChatId, activeChatTitle, renamedTitles, onSelectChat, onFocusProject, renderChat,
-  mobile, unreadOnly, sourceFilter, searchQuery, onArchiveProject, loadNavigationPage, refreshVersion, chatReadStateUpdates }: {
+  mobile, unreadOnly, sourceFilter, searchQuery, onArchiveProject, loadNavigationPage, refreshVersion, chatReadStateUpdates, management, filesAuthority, onChanged }: {
   project: WebProject;
   gatewayUrl: string;
   chats: readonly RenameableConversation[];
@@ -86,11 +163,15 @@ function WebProjectGroup({ project, gatewayUrl, chats, listedChatIds, activeChat
   unreadOnly: boolean;
   sourceFilter: ChatImportSourceFilterValue;
   searchQuery: string;
-  onArchiveProject?: (projectId: string, projectSlug: string, projectName: string) => Promise<boolean>;
+  onArchiveProject?: ArchiveProjectChats;
   loadNavigationPage?: (input: CanonicalChatNavigationPageQuery) => Promise<CanonicalChatNavigationPageResponse>;
   refreshVersion: number | string;
   chatReadStateUpdates?: readonly import("@matrix-os/ui").ChatNavigationRecord[];
+  management: WebProjectManagement | null;
+  filesAuthority: string;
+  onChanged(): void;
 }) {
+  const { actions, menuOpen, menuOpenChange, status } = useWebProjectRowMenu({ project, gatewayUrl, filesAuthority, onChanged, management, onArchiveProject });
   const { expanded, toggleExpanded, fetched, loading, error, retry, loadMore, hasMore, capped } = usePagedProjectChats(project, gatewayUrl, unreadOnly, false, loadNavigationPage, refreshVersion, chats.map(chat => chat.id).sort().join("\0"), chatReadStateUpdates);
   const [limit, setLimit] = useState(PROJECT_CHAT_PAGE);
   const nowMs = useMinuteClock(expanded);
@@ -108,8 +189,7 @@ function WebProjectGroup({ project, gatewayUrl, chats, listedChatIds, activeChat
   // Never hide the open Chat behind Show more.
   const shownCount = Math.max(limit, allRows.findIndex(row => row.chat.id === activeChatId) + 1);
   const hiddenCount = allRows.length - shownCount;
-  return <div>
-    <div className="matrix-web-project" data-mobile={mobile || undefined}>
+  const row = <div className="matrix-web-project" data-mobile={mobile || undefined} data-menu-open={menuOpen || undefined}>
       <button type="button" aria-label={project.name} title={project.name} className="matrix-web-project-select"
         onClick={() => onFocusProject(project)}>
         {expanded ? <FolderOpen aria-hidden="true" size={15} strokeWidth={1.5} /> : <Folder aria-hidden="true" size={15} strokeWidth={1.5} />}
@@ -119,8 +199,12 @@ function WebProjectGroup({ project, gatewayUrl, chats, listedChatIds, activeChat
         className="matrix-web-project-disclosure" onClick={toggleExpanded}>
         <ChevronRight aria-hidden="true" size={12} className={`transition-transform duration-200 motion-reduce:transition-none ${expanded ? "rotate-90" : ""}`} />
       </button>
-      {onArchiveProject ? <WebProjectArchiveAction projectId={project.id} projectSlug={project.slug} projectName={project.name} onArchive={onArchiveProject}/> : null}
-    </div>
+      {actions.length > 0 ? <ProjectActionsButton name={project.name} items={actions} zIndex={SHELL_Z_INDEX.popover}
+        className="matrix-web-project-actions" onOpenChange={menuOpenChange} /> : null}
+    </div>;
+  return <div>
+    {actions.length > 0 ? <ProjectActionsMenu items={actions} zIndex={SHELL_Z_INDEX.popover} onOpenChange={menuOpenChange}>{row}</ProjectActionsMenu> : row}
+    {status}
     {expanded ? <div className="matrix-web-project-chats">
       <ProjectChatRows rows={allRows.slice(0, shownCount)} projectId={project.id} nowMs={nowMs}
         activeChatId={activeChatId} activeChatTitle={activeChatTitle} onSelectChat={onSelectChat}
@@ -184,43 +268,5 @@ export function ProjectChatPaging({ projectName, hiddenCount, loading, error, ha
     {!loading && !error && hiddenCount <= 0 && hasMore ? <Button variant="ghost" size="sm" type="button" className="matrix-web-project-more"
       data-mobile={mobile || undefined} aria-label={`Show more ${projectName} chats`} onClick={() => { showMore(); loadMore(); }}>Show more</Button> : null}
     {hiddenCount <= 0 && capped ? <p className="matrix-web-project-note">More chats can be found through search.</p> : null}
-  </>;
-}
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { Archive, MoreHorizontal } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { SHELL_Z_INDEX } from "@/lib/shell-layering";
-export function WebProjectArchiveAction({ projectId, projectSlug, projectName, onArchive }: {
-  projectId: string;
-  projectSlug: string;
-  projectName: string;
-  onArchive(projectId: string, projectSlug: string, projectName: string): Promise<boolean>;
-}) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [confirm, setConfirm] = useState(false);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState(false);
-  return <><DropdownMenu.Root open={menuOpen} onOpenChange={setMenuOpen}><DropdownMenu.Trigger asChild>
-    <button type="button" aria-label={`Actions for ${projectName}`} className="matrix-web-project-actions grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent" onClick={() => setMenuOpen(true)}><MoreHorizontal size={15} aria-hidden/></button>
-    </DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={4} className="min-w-52 rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg" style={{zIndex:SHELL_Z_INDEX.appDialog}}><DropdownMenu.Item aria-label={`Archive chats in ${projectName}`} className="flex cursor-default items-center gap-2 rounded px-2.5 py-1.5 text-sm outline-none data-[highlighted]:bg-accent" onSelect={() => setConfirm(true)}><Archive size={14} aria-hidden/>Archive chats</DropdownMenu.Item></DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root>
-    <Dialog open={confirm} onOpenChange={open => { if (!open && !pending) { setConfirm(false); setError(false); } }}>
-      <DialogContent role="alertdialog" aria-label={`Archive chats in ${projectName}?`} showCloseButton={false} className="sm:max-w-[400px]"
-        style={{ zIndex: SHELL_Z_INDEX.appDialog }} overlayStyle={{ zIndex: SHELL_Z_INDEX.appDialog }}>
-        <DialogHeader><DialogTitle>Archive chats in {projectName}?</DialogTitle>
-          <DialogDescription>Archive all idle chats in {projectName}? Running chats will be skipped.</DialogDescription></DialogHeader>
-        {error ? <p role="alert" className="text-destructive">Project chats could not be archived. Try again.</p> : null}
-        <DialogFooter>
-          <Button type="button" variant="ghost" disabled={pending} onClick={() => { setConfirm(false); setError(false); }}>Cancel</Button>
-          <Button type="button" disabled={pending} onClick={() => {
-            setPending(true);
-            setError(false);
-            void onArchive(projectId, projectSlug, projectName).then(done => { if (done) setConfirm(false); else setError(true); })
-              .catch((cause: unknown) => { console.warn("[web-projects] Archive failed:", cause instanceof Error ? cause.name : "UnknownError"); setError(true); })
-              .finally(() => setPending(false));
-          }}>Archive chats</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   </>;
 }
