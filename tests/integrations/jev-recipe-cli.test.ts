@@ -41,11 +41,17 @@ it("launches the actual credential-isolating host wrapper and packaged MCP CLI w
   http.listen(0, "127.0.0.1"); await once(http, "listening");
   const gateway = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
   try {
-    const launcher = (await readFile("distro/customer-vps/host-bin/matrix-integrations-mcp", "utf8"))
-      .replace('NODE_BIN="/opt/matrix/runtime/node/bin/node"', `NODE_BIN="${process.execPath}"`)
-      .replace('SERVER_PATH="/opt/matrix/app/packages/integrations-mcp/dist/cli.js"',
-        `SERVER_PATH="${resolve("packages/integrations-mcp/dist/cli.js")}"`)
-      .replace('GATEWAY_URL="http://127.0.0.1:4000"', `GATEWAY_URL="${gateway}"`);
+    let launcher = await readFile("distro/customer-vps/host-bin/matrix-integrations-mcp", "utf8");
+    const fixtureOverrides = [
+      ['NODE_BIN="/opt/matrix/runtime/node/bin/node"', `NODE_BIN="${process.execPath}"`],
+      ['SERVER_PATH="/opt/matrix/app/packages/integrations-mcp/dist/cli.js"',
+        `SERVER_PATH="${resolve("packages/integrations-mcp/dist/cli.js")}"`],
+      ['gateway_url="http://127.0.0.1:4000"', `gateway_url="${gateway}"`],
+    ] as const;
+    for (const [anchor, replacement] of fixtureOverrides) {
+      expect(launcher, `Missing launcher fixture anchor: ${anchor}`).toContain(anchor);
+      launcher = launcher.replace(anchor, () => replacement);
+    }
     const fixture = join(home, "wrapper");
     await writeFile(fixture, launcher, { mode: 0o700 });
     const transport = new StdioClientTransport({ command: "bash", args: [fixture,
