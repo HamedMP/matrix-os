@@ -322,15 +322,17 @@ export function reviewCitesPatch(files: ReviewPatch["files"], output: string, ac
     return files.some(file => file.previousFilename && citesPath(file.previousFilename) && citesPath(file.filename));
   }
   const quotes = Array.from(output.matchAll(/"([^"\n]{1,180})"|`([^`\n]{1,180})`|“([^”\n]{1,180})”/g),
-    match => (match[1] ?? match[2] ?? match[3])!.trim()).filter(text => text.length >= (acceptFragmentContext ? 1 : 8)).slice(0, 16);
+    match => (match[1] ?? match[2] ?? match[3])!.trim());
+  const shortQuotes = quotes.filter(text => text.length >= 1 && text.length <= 2).slice(0, 16);
+  const excerpts = quotes.filter(text => text.length >= 8).slice(0, 16);
   const contextAllowed = acceptFragmentContext && !files.some(file => /^[+-][^\S\r\n]*\S/m.test(file.patch));
   return files.some(file => output.includes(file.filename) && file.patch.split("\n").some(line => {
     if (line.startsWith("@@") || line === "\\ No newline at end of file") return false;
     const changed = line.startsWith("+") || line.startsWith("-");
     const content = changed ? line.slice(1).trim() : line.trim();
     if ((!changed && !contextAllowed) || !content) return false;
-    if (content.length < 3) return acceptFragmentContext && quotes.includes(content);
-    return output.includes(content) || quotes.some(quote => quote.length >= 8 && content.includes(quote));
+    if (content.length < 3) return shortQuotes.includes(content);
+    return output.includes(content) || excerpts.some(excerpt => content.includes(excerpt));
   }));
 }
 
