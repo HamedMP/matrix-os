@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { insertUserMachine, type PlatformDB } from "../../../packages/platform/src/db.js";
-import { buildPlatformVerificationToken } from "../../../packages/platform/src/platform-token.js";
+import { buildPlatformSyncVerificationToken } from "../../../packages/platform/src/platform-token.js";
 import { createConfiguredMessagingBridge } from "../../../packages/platform/src/messaging-bridge/startup.js";
 import type { PlatformFeatureFlag, ServerFeatureFlags } from "../../../packages/platform/src/feature-flags/server-flags.js";
 import {
@@ -41,12 +41,35 @@ export function bridgeEnv(overrides: Record<string, string | undefined> = {}): N
   return env as NodeJS.ProcessEnv;
 }
 
+/** The seeded primary machine id for a handle. */
+export function machineIdFor(handle: string): string {
+  return `machine_${handle}`;
+}
+
+/**
+ * The runtime's machine-bound credential: the sync runtime token every
+ * customer VPS already holds as `MATRIX_SYNC_RUNTIME_TOKEN`.
+ */
+export function machineToken(handle: string, machineId = machineIdFor(handle), epoch = 1, runtimeSlot = "primary"): string {
+  return buildPlatformSyncVerificationToken({ handle, machineId, runtimeSlot }, PLATFORM_SECRET, epoch);
+}
+
+/** The headers a gateway sends: handle, machine id, runtime slot and the machine-bound bearer. */
+export function machineHeaders(handle: string, options: { machineId?: string; runtimeSlot?: string; token?: string | null } = {}): Record<string, string> {
+  const machineId = options.machineId ?? machineIdFor(handle);
+  const runtimeSlot = options.runtimeSlot ?? "primary";
+  const headers: Record<string, string> = { "x-matrix-handle": handle, "x-matrix-machine-id": machineId, "x-matrix-runtime-slot": runtimeSlot };
+  const token = options.token === undefined ? machineToken(handle, machineId, 1, runtimeSlot) : options.token;
+  if (token !== null) headers.authorization = `Bearer ${token}`;
+  return headers;
+}
+
 export async function seedMachines(db: PlatformDB): Promise<void> {
   let index = 0;
   for (const owner of Object.values(OWNERS)) {
     index += 1;
     await insertUserMachine(db, {
-      machineId: `machine_${owner.handle}`,
+      machineId: machineIdFor(owner.handle),
       clerkUserId: owner.ownerId,
       handle: owner.handle,
       runtimeSlot: "primary",
@@ -83,11 +106,14 @@ export async function createHarness(db: PlatformDB, options: {
   const app = new Hono();
   app.route("/", bridge.routes);
 
-  async function call(path: string, init: { method?: string; body?: unknown; handle?: string; token?: string | null } = {}) {
+  async function call(path: string, init: { method?: string; body?: unknown; handle?: string; token?: string | null; machineId?: string; runtimeSlot?: string; omitHeaders?: string[] } = {}) {
     const handle = init.handle ?? "alice";
-    const headers: Record<string, string> = { "x-matrix-handle": handle };
-    const token = init.token === undefined ? buildPlatformVerificationToken(handle, PLATFORM_SECRET) : init.token;
-    if (token !== null) headers.authorization = `Bearer ${token}`;
+    const headers = machineHeaders(handle, {
+      ...(init.machineId !== undefined ? { machineId: init.machineId } : {}),
+      ...(init.runtimeSlot !== undefined ? { runtimeSlot: init.runtimeSlot } : {}),
+      ...(init.token !== undefined ? { token: init.token } : {}),
+    });
+    for (const name of init.omitHeaders ?? []) delete headers[name];
     if (init.body !== undefined) headers["content-type"] = "application/json";
     const response = await app.request(`/internal/messaging-bridge${path}`, {
       method: init.method ?? "GET",

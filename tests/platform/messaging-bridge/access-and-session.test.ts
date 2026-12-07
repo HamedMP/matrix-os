@@ -5,13 +5,13 @@ import {
   MessagingBridgeSessionSchema,
 } from "@matrix-os/contracts/messaging-bridge";
 import type { PlatformDB } from "../../../packages/platform/src/db.js";
-import { insertUserMachine } from "../../../packages/platform/src/db.js";
+import { insertUserMachine, updateUserMachine } from "../../../packages/platform/src/db.js";
 import { createApp } from "../../../packages/platform/src/main.js";
 import { createDisabledOrchestrator } from "../../../packages/platform/src/orchestrator.js";
 import { buildPlatformVerificationToken } from "../../../packages/platform/src/platform-token.js";
 import { createTestPlatformDb, destroyTestPlatformDb } from "../native-platform-db-test-helper.js";
 import { ADMIN_TOKEN, APPSERVICE_TOKEN, GATE_SECRET, HOST_URL, PROVISIONING_SECRETS, SERVER_NAME, installSynapseAdmin, json } from "./fake-bridge-host.js";
-import { OWNERS, PLATFORM_SECRET, USER_ID_KEY, bridgeEnv, createHarness, fakeFlags, seedMachines } from "./harness.js";
+import { OWNERS, PLATFORM_SECRET, USER_ID_KEY, bridgeEnv, createHarness, fakeFlags, machineHeaders, machineIdFor, machineToken, seedMachines } from "./harness.js";
 
 function expectedUserId(ownerId: string, key = USER_ID_KEY): string {
   return `@mxo_${createHmac("sha256", key).update(ownerId).digest("hex").slice(0, 32)}:${SERVER_NAME}`;
@@ -45,13 +45,79 @@ describe("messaging bridge platform routes: access and session", () => {
     it.each([
       ["no credential", { token: null }],
       ["a wrong token", { token: "0".repeat(64) }],
-      ["another handle's token", { token: createHmac("sha256", PLATFORM_SECRET).update("bob").digest("hex") }],
+      ["another handle's token", { token: machineToken("bob") }],
+      ["the handle-only bearer every runtime of the handle shares", { token: buildPlatformVerificationToken("alice", PLATFORM_SECRET) }],
+      ["a token for another runtime slot", { token: machineToken("alice", machineIdFor("alice"), 1, "pr-7") }],
+      ["no machine id", { omitHeaders: ["x-matrix-machine-id"] }],
+      ["no runtime slot", { omitHeaders: ["x-matrix-runtime-slot"] }],
+      ["a non-primary runtime slot", { runtimeSlot: "pr-7" }],
+      ["a machine id that is not the handle's running machine", { machineId: "machine_other", token: machineToken("alice", "machine_other") }],
     ])("rejects %s with 401 unauthorized and never reaches the bridge host", async (_label, init) => {
       const { call, host } = await harness();
       installSynapseAdmin(host);
       const response = await call("/session", { method: "POST", ...init });
       expect(response.status).toBe(401);
       expect(MessagingBridgeErrorSchema.parse(response.body).error.code).toBe("unauthorized");
+      expect(host.requests).toHaveLength(0);
+    });
+
+    it("rejects a former owner's token after the handle moves to a new machine, and resolves the new owner", async () => {
+      // Account deletion frees a handle; the next owner gets a new machine under it.
+      const formerToken = machineToken("alice");
+      await updateUserMachine(db, machineIdFor("alice"), { deletedAt: "2026-11-20T00:00:00.000Z", status: "deleted" });
+      await insertUserMachine(db, {
+        machineId: "machine_alice_next",
+        clerkUserId: "user_alice_next",
+        handle: "alice",
+        runtimeSlot: "primary",
+        status: "running",
+        imageVersion: "v1",
+        provisionedAt: "2026-11-21T00:00:00.000Z",
+        activationState: "authorized",
+      });
+      const { call, host } = await harness();
+      installSynapseAdmin(host);
+      for (const machineId of [machineIdFor("alice"), "machine_alice_next"]) {
+        const stale = await call("/session", { method: "POST", machineId, token: formerToken });
+        expect(stale.status).toBe(401);
+        expect(stale.body.error.code).toBe("unauthorized");
+      }
+      expect(host.requests).toHaveLength(0);
+      const current = await call("/session", { method: "POST", machineId: "machine_alice_next", token: machineToken("alice", "machine_alice_next") });
+      expect(current.status).toBe(200);
+      expect(MessagingBridgeSessionSchema.parse(current.body).userId).toBe(expectedUserId("user_alice_next"));
+    });
+
+    it("rejects a token from before the machine's credential rotation", async () => {
+      await updateUserMachine(db, machineIdFor("alice"), { runtimeTokenEpoch: 2 });
+      const { call, host } = await harness();
+      installSynapseAdmin(host);
+      const rotated = await call("/session", { method: "POST", token: machineToken("alice", machineIdFor("alice"), 1) });
+      expect(rotated.status).toBe(401);
+      expect(host.requests).toHaveLength(0);
+      const current = await call("/session", { method: "POST", token: machineToken("alice", machineIdFor("alice"), 2) });
+      expect(current.status).toBe(200);
+      expect(MessagingBridgeSessionSchema.parse(current.body).userId).toBe(expectedUserId(OWNERS.alice.ownerId));
+    });
+
+    it("rejects the owner's other runtimes, such as an owned machine, with their own sync tokens", async () => {
+      await insertUserMachine(db, {
+        machineId: "machine_alice_owned",
+        clerkUserId: OWNERS.alice.ownerId,
+        handle: "alice",
+        runtimeSlot: "owned-0123abcd",
+        provisioningClass: "owned",
+        substrate: "owned",
+        status: "running",
+        provisionedAt: "2026-11-10T00:00:00.000Z",
+        activationState: "authorized",
+      });
+      const { call, host } = await harness();
+      const response = await call("/session", {
+        method: "POST", machineId: "machine_alice_owned", runtimeSlot: "owned-0123abcd",
+        token: machineToken("alice", "machine_alice_owned", 1, "owned-0123abcd"),
+      });
+      expect(response.status).toBe(401);
       expect(host.requests).toHaveLength(0);
     });
 
@@ -62,7 +128,7 @@ describe("messaging bridge platform routes: access and session", () => {
       expect(host.requests).toHaveLength(0);
     });
 
-    it("rejects a preview machine that shares the bearer derivation", async () => {
+    it("rejects a preview machine with its own machine-bound token", async () => {
       await insertUserMachine(db, {
         machineId: "machine_preview",
         clerkUserId: "user_preview",
@@ -74,8 +140,13 @@ describe("messaging bridge platform routes: access and session", () => {
         activationState: "authorized",
       });
       const { call } = await harness({ env: bridgeEnv({ MESSAGING_BRIDGE_ALLOWED_HANDLES: "alice,pr-42" }) });
-      const response = await call("/session", { method: "POST", handle: "pr-42" });
-      expect(response.status).toBe(401);
+      for (const runtimeSlot of ["pr-42", "primary"]) {
+        const response = await call("/session", {
+          method: "POST", handle: "pr-42", machineId: "machine_preview", runtimeSlot,
+          token: machineToken("pr-42", "machine_preview", 1, runtimeSlot),
+        });
+        expect(response.status).toBe(401);
+      }
     });
 
     it("answers 403 not_enabled for an authenticated owner outside the allowlist", async () => {
@@ -133,7 +204,7 @@ describe("messaging bridge platform routes: access and session", () => {
     });
     const response = await platform.request("/internal/messaging-bridge/session", {
       method: "POST",
-      headers: { "x-matrix-handle": "alice", authorization: `Bearer ${buildPlatformVerificationToken("alice", PLATFORM_SECRET)}` },
+      headers: machineHeaders("alice"),
     });
     expect(response.status).toBe(200);
     expect(MessagingBridgeSessionSchema.parse(await response.json()).userId).toBe(expectedUserId(OWNERS.alice.ownerId));

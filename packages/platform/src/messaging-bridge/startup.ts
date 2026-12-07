@@ -1,5 +1,4 @@
 import type { Kysely } from "kysely";
-import { createCoreRepoMachineAuthenticator } from "../core-repo/startup.js";
 import type { PlatformDB } from "../db.js";
 import { parseMessagingBridgeConfig } from "./config.js";
 import { describeForLog, type MessagingBridgeLogger } from "./errors.js";
@@ -9,6 +8,7 @@ import {
   type MessagingBridgeDatabase,
   type MessagingBridgeIdentityStore,
 } from "./identity.js";
+import { createMessagingBridgeMachineAuthenticator } from "./machine-auth.js";
 import { createMessagingBridgeLoginStore, type MessagingBridgeLoginStore } from "./login-store.js";
 import { createMessagingBridgeRoutes } from "./routes.js";
 import { createMessagingBridgeSwitch } from "./switch.js";
@@ -54,8 +54,7 @@ export async function createConfiguredMessagingBridge(options: {
   }
   return createMessagingBridgeRoutes({
     config,
-    // The same machine credential check the gateway's other header-addressed internal routes use.
-    authenticateMachine: createCoreRepoMachineAuthenticator(options.db, options.platformSecret),
+    authenticateMachine: createMessagingBridgeMachineAuthenticator(options.db, options.platformSecret),
     enabledFor: createMessagingBridgeSwitch(options.flags, log),
     ...(identities && logins ? { identities, logins } : {}),
     fetchImpl: options.fetchImpl ?? fetch,

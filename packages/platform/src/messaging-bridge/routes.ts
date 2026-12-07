@@ -18,6 +18,7 @@ import {
   type MessagingBridgeNetwork,
 } from "@matrix-os/contracts/messaging-bridge";
 import { HANDLE_PATTERN } from "../platform-route-utils.js";
+import type { MessagingBridgeMachineCredential } from "./machine-auth.js";
 import { configuredNetworks, type MessagingBridgeConfig, type MessagingBridgeHostConfig } from "./config.js";
 import { MessagingBridgeHttpError, describeForLog, mapErrorToResponse, respondWithError, type MessagingBridgeLogger } from "./errors.js";
 import { createBridgeHostClient, createSynapseAdmin } from "./host-client.js";
@@ -30,9 +31,10 @@ import type { MessagingBridgeSwitch } from "./switch.js";
 /**
  * `/internal/messaging-bridge/*` (spec 2701): the owner's VPS gateway asks the
  * platform for its shared-homeserver session and drives bridge login flows.
- * Auth is the gateway's machine credential (`x-matrix-handle` plus the
- * handle-derived bearer); the owner always comes from that credential. The
- * platform never relays message content.
+ * Auth is the gateway's machine-bound runtime credential (`x-matrix-handle`,
+ * `x-matrix-machine-id`, `x-matrix-runtime-slot` and the sync runtime bearer);
+ * the owner always comes from that credential. The platform never relays
+ * message content.
  */
 /**
  * Every session for an owner is minted on this one device (device ids are
@@ -49,13 +51,15 @@ export const MESSAGING_BRIDGE_SESSION_DEVICE_ID = "MATRIXOS_GATEWAY";
 const STEP_BODY_LIMIT_BYTES = 12 * (MESSAGING_BRIDGE_FIELD_VALUE_MAX + 128 + 6) + 512;
 const SMALL_BODY_LIMIT_BYTES = 1024;
 const TOKEN_PATTERN = /^[A-Za-z0-9._~-]{16,512}$/;
+const MACHINE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+const RUNTIME_SLOT_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 type Env = { Variables: { messagingBridgeOwner: string } };
 
 export interface MessagingBridgeRouteDeps {
   config: MessagingBridgeConfig;
-  /** Verifies the machine bearer for a handle and returns the owner's Clerk id. */
-  authenticateMachine(input: { handle: string; token: string }): Promise<string | null>;
+  /** Verifies the machine-bound bearer for a handle's current machine and returns the owner's Clerk id. */
+  authenticateMachine(input: MessagingBridgeMachineCredential): Promise<string | null>;
   /** The `messaging-bridge` rollout flag for an allowlisted owner; never throws, false when unknown. */
   enabledFor: MessagingBridgeSwitch;
   /** Absent when the bridge host is unconfigured or its tables could not be bootstrapped. */
@@ -107,12 +111,17 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
   app.use("*", async (c, next) => {
     c.header("Cache-Control", "no-store");
     const handle = c.req.header("x-matrix-handle");
+    const machineId = c.req.header("x-matrix-machine-id");
+    const runtimeSlot = c.req.header("x-matrix-runtime-slot");
     const authorization = c.req.header("authorization");
     const token = authorization?.startsWith("Bearer ") ? authorization.slice(7) : undefined;
-    if (!handle || !HANDLE_PATTERN.test(handle) || !token || !TOKEN_PATTERN.test(token)) return respondWithError(c, "unauthorized");
+    if (!handle || !HANDLE_PATTERN.test(handle) || !token || !TOKEN_PATTERN.test(token)
+      || !machineId || !MACHINE_ID_PATTERN.test(machineId) || !runtimeSlot || !RUNTIME_SLOT_PATTERN.test(runtimeSlot)) {
+      return respondWithError(c, "unauthorized");
+    }
     let ownerId: string | null;
     try {
-      ownerId = await deps.authenticateMachine({ handle, token });
+      ownerId = await deps.authenticateMachine({ handle, machineId, runtimeSlot, token });
     } catch (error: unknown) {
       return mapErrorToResponse(c, error, log, "authenticate");
     }
