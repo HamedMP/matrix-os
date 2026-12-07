@@ -102,6 +102,8 @@ export interface TerminalAgentVerbs {
   send(ref: TerminalRef, input: {
     text: string;
     force?: boolean;
+    /** Check the selected terminal for bracketed-paste mode after initial send guards pass. */
+    usesBracketedPaste?: () => Promise<boolean>;
     /** Most the send may wait for a person's draft; a caller with its own deadline lowers it. */
     maxHoldMs?: number;
     /** The caller went away: a held send is dropped instead of typed later. */
@@ -228,6 +230,10 @@ export function createTerminalAgentVerbs(options: {
         const lastInput = options.inputActivity.lastInputAt(ref);
         if (lastInput !== undefined && now() - lastInput < quietMs) throw new TerminalAgentVerbError("cancelled");
       }
+      // Tabs and newlines already require an explicit paste. Single-line text
+      // also needs it when the interactive composer would absorb the Enter.
+      const paste = text.includes("\n") || text.includes("\t") || await input.usesBracketedPaste?.();
+      if (input.signal?.aborted) throw new TerminalAgentVerbError("cancelled");
       const current = await requireLiveTab(ref);
       if (current.incarnation !== tab.incarnation) throw new TerminalAgentVerbError("not_found");
       // The agent may have asked for permission during the tab lookup or the draft hold,
@@ -236,8 +242,6 @@ export function createTerminalAgentVerbs(options: {
         throw new TerminalAgentVerbError("blocked");
       }
       // Text and Enter in one write, so concurrent sends to a tab cannot interleave.
-      // Newlines would submit line by line and tabs would trigger completion, so both paste.
-      const paste = text.includes("\n") || text.includes("\t");
       await write(ref, current, `${paste ? `${PASTE_OPEN}${text}${PASTE_CLOSE}` : text}\r`);
       options.onSent?.(ref);
       return { sent: true, heldMs };

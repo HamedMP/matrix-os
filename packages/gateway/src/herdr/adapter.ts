@@ -65,6 +65,7 @@ export interface HerdrAttachment {
 }
 
 export interface HerdrScreen { viewport: string[]; scrollback: string[] }
+interface HerdrTerminalPaint extends HerdrScreen { bracketedPasteMode: boolean }
 type SeenTerminal = { title: string; linkedTabId?: string };
 
 // The tab contract carries a compact identifier. The native guard receives
@@ -461,7 +462,7 @@ export function createHerdrAdapter(options: {
     };
   }
 
-  async function render(id: string, lines: number, stream?: HcAttachOptions): Promise<HerdrScreen> {
+  async function render(id: string, lines: number, stream?: HcAttachOptions): Promise<HerdrTerminalPaint> {
     const chunks: string[] = [];
     let total = 0;
     let lastOutputAt = 0;
@@ -495,7 +496,11 @@ export function createHerdrAdapter(options: {
       for (let index = 0; index < buffer.length; index += 1) rows.push(buffer.getLine(index)?.translateToString(true) ?? "");
       const viewport = rows.slice(buffer.baseY);
       while (viewport.length > 0 && viewport[viewport.length - 1] === "") viewport.pop();
-      return { viewport, scrollback: trimHistory(rows.slice(0, buffer.baseY), lines) };
+      return {
+        viewport,
+        scrollback: trimHistory(rows.slice(0, buffer.baseY), lines),
+        bracketedPasteMode: terminal.modes.bracketedPasteMode,
+      };
     } finally {
       terminal.dispose();
     }
@@ -761,7 +766,8 @@ export function createHerdrAdapter(options: {
       // At most one entry per listed terminal.
       for (const key of [...captures.keys()]) if (key !== id && now() - captures.get(key)!.at >= CAPTURE_CACHE_MS) captures.delete(key);
       screen.then(undefined, () => { if (captures.get(id)?.screen === screen) captures.delete(id); });
-      return screen;
+      const { viewport, scrollback } = await screen;
+      return { viewport, scrollback };
     },
 
     /** Types into a terminal through a short attachment at the size a Matrix writer last used. */
