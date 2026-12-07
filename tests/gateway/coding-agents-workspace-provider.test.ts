@@ -355,6 +355,34 @@ exec /bin/sh "$@"
     }));
   });
 
+  it("runs Antigravity through its own ACP adapter, not a terminal session, and does not list it yet", async () => {
+    const runtime = { startSession: vi.fn(), stopSession: vi.fn() };
+    const probe = vi.fn(async () => ({ state: "signed_out" as const }));
+    expect(() => createWorkspaceCodingAgentProviderSet({ agents: ["antigravity"], runtime }))
+      .toThrow("Antigravity readiness probe is required");
+
+    const providers = createWorkspaceCodingAgentProviderSet({ agents: ["claude", "antigravity"], runtime, antigravity: { probe } });
+    expect(providers.executionProviders.map((provider) => provider.providerId)).toEqual(["claude", "antigravity"]);
+    // Chat catalogs and provider summaries advertise Antigravity in a later layer.
+    expect(providers.registryProviders.map((provider) => provider.providerId)).toEqual(["claude"]);
+
+    const antigravity = providers.executionProviders[1]!;
+    const started = await antigravity.startThread({
+      principal: ownerPrincipal,
+      thread: AgentThreadSummarySchema.parse({
+        id: "thread_antigravity_signed_out", providerId: "antigravity", title: "Coding agent run",
+        status: "queued", attention: "none", createdAt: baseNow.toISOString(), updatedAt: baseNow.toISOString(),
+      }),
+      request: { providerId: "antigravity", prompt: "hi", clientRequestId: "req_agy", sandboxMode: "read_only" },
+      now: () => baseNow,
+      nextEventId: (() => { let id = 0; return () => `evt_agy_${++id}`; })(),
+    });
+    const events = Array.isArray(started) ? started : started.events;
+    expect(events).toContainEqual(expect.objectContaining({ type: "thread.error", error: expect.objectContaining({ code: "agent_authentication_required" }) }));
+    expect(runtime.startSession).not.toHaveBeenCalled();
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["pi", "opencode"] as const)(
     "refuses to register %s without an exact credential resolver",
     (agent) => {
