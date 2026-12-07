@@ -20,7 +20,9 @@ export function registerGatewayMessagingRoutes(
   const messagingBridge = messagingRepository ? createMessagingBridgeRuntime({
     ...bridge,
     platformUrl: process.env.PLATFORM_INTERNAL_URL,
-    machineToken: process.env.UPGRADE_TOKEN,
+    machineToken: process.env.MATRIX_SYNC_RUNTIME_TOKEN,
+    machineId: process.env.MATRIX_MACHINE_ID,
+    runtimeSlot: process.env.MATRIX_RUNTIME_SLOT,
     handle: process.env.MATRIX_HANDLE,
   }) : null;
   if (messagingRepository) {
