@@ -94,6 +94,20 @@ describe("Slack pilot review decision", () => {
     });
   });
 
+  it("limits the thread to target context so an older review request cannot make a current results update a new request", async () => {
+    const { input, decide, fetchImpl } = fixture();
+    input.event.text = "Reviewed and approved at the new head.";
+    fetchImpl.mockResolvedValueOnce(modelResponse({ kind: "skip" }));
+
+    await expect(decide(input)).resolves.toEqual({ kind: "skip" });
+
+    const body = JSON.parse(String(fetchImpl.mock.calls[0]![1]?.body));
+    expect(body.messages[0].content).toContain("Determine whether the triggering message itself requests a review.");
+    expect(body.messages[0].content).toContain("Prior thread messages can resolve the target of that request");
+    expect(body.messages[0].content).toContain("Skip reports of completed reviews, approvals, and status updates unless the triggering message also asks for another review.");
+    expect(JSON.parse(body.messages[1].content).event).toEqual(input.event);
+  });
+
   it.each([
     { kind: "skip" },
     { kind: "clarify" },
