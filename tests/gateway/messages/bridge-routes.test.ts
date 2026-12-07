@@ -35,11 +35,13 @@ type PlatformReply = { status: number; body: unknown };
 function fakePlatform() {
   const replies = new Map<string, PlatformReply[]>();
   const calls: Array<{ route: string; body: unknown; headers: Headers }> = [];
+  const gates = new Map<string, Promise<void>>();
   const fetchImpl = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input));
     if (url.hostname === bridgeServer) return homeserver.fetchImpl(input, init);
     const route = `${init.method ?? "GET"} ${url.pathname.replace("/internal/messaging-bridge", "")}`;
     calls.push({ route, body: init.body ? JSON.parse(String(init.body)) : undefined, headers: new Headers(init.headers) });
+    await gates.get(route);
     const queue = replies.get(route) ?? [];
     const reply = queue.length > 1 ? queue.shift()! : queue[0];
     if (!reply) return json(404, { error: { code: "not_found", message: "Not found" } });
@@ -50,6 +52,12 @@ function fakePlatform() {
     calls,
     reply(route: string, ...queue: PlatformReply[]) {
       replies.set(route, queue);
+    },
+    /** Holds every answer on `route` until the returned function runs. */
+    hold(route: string): () => void {
+      let open!: () => void;
+      gates.set(route, new Promise<void>((resolve) => { open = resolve; }));
+      return () => { gates.delete(route); open(); };
     },
   };
 }
@@ -303,6 +311,31 @@ describe("messaging bridge owner routes", () => {
       { loginProcessId: "proc_cancel" },
     ]);
     expect((await call("POST", `/whatsapp/link/${linkId}/step`, { stepId: qr.stepId })).status).toBe(404);
+  });
+
+  it("logs out a login that completes after the owner cancelled the link", async () => {
+    const qr = { type: "display_and_wait", stepId: "fi.mau.whatsapp.qr", display: { kind: "qr", data: "2@x" } };
+    platform.reply("POST /whatsapp/login/start", { status: 200, body: { loginProcessId: "proc_late", step: qr } });
+    platform.reply("POST /whatsapp/login/step", { status: 200, body: { loginProcessId: "proc_late", step: { type: "complete", loginId: "login_late" } } });
+    platform.reply("POST /whatsapp/login/cancel", { status: 200, body: { ok: true } });
+    platform.reply("POST /whatsapp/logout", { status: 200, body: { ok: true } });
+    const { linkId } = MessagingBridgeLinkProgressSchema.parse((await call("POST", "/whatsapp/link", {})).body);
+    events.length = 0;
+
+    // The QR step long-polls at the bridge; the owner closes the dialog meanwhile.
+    const openStep = platform.hold("POST /whatsapp/login/step");
+    const stepping = call("POST", `/whatsapp/link/${linkId}/step`, { stepId: qr.stepId });
+    await vi.waitFor(() => expect(platform.calls.some((entry) => entry.route === "POST /whatsapp/login/step")).toBe(true));
+    expect(await call("POST", `/whatsapp/link/${linkId}/cancel`)).toEqual({ status: 200, body: { ok: true } });
+    openStep();
+
+    expect((await stepping).status).toBe(404);
+    await expect(store.listBridgeAccounts(ownerId)).resolves.toEqual([]);
+    expect(platform.calls.filter((entry) => entry.route === "POST /whatsapp/logout").map((entry) => entry.body)).toEqual([
+      { loginId: "login_late" },
+    ]);
+    expect(events.map((entry) => entry.event.scope)).not.toContain("accounts");
+    expect(homeserver.syncCalls).toHaveLength(0);
   });
 
   it("accepts cookie-sized login values on the step route", async () => {
