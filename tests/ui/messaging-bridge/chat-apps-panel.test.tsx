@@ -51,6 +51,32 @@ describe("chat apps panel", () => {
     expect(await screen.findByText("No conversations yet")).toBeTruthy();
   });
 
+  it("keeps the open conversation and its draft while retrying a status read that failed first", async () => {
+    const room = "!saved:bridge.example";
+    const retry = deferred<{ body: unknown }>();
+    let statusCalls = 0;
+    const gateway = fakeGateway({
+      [STATUS]: () => {
+        statusCalls += 1;
+        return statusCalls === 1 ? { status: 503, body: { error: { code: "bridge_unavailable", message: "x" } } } : retry.promise;
+      },
+      [CONVERSATIONS]: () => ({ body: conversations([conversation({ roomId: room, displayName: "Saved chat" })]) }),
+      [`GET ${CONVERSATIONS.slice(4)}/${encodeURIComponent(room)}/messages`]: () => ({ body: messages([]) }),
+    });
+    render(<ChatAppsPanel scope="owner" fetch={gateway.fetch} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Saved chat/ }));
+    fireEvent.change(await screen.findByLabelText("Message Saved chat"), { target: { value: "half-written reply" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(statusCalls).toBe(2));
+    expect((screen.getByLabelText("Message Saved chat") as HTMLTextAreaElement).value).toBe("half-written reply");
+    expect((screen.getByRole("button", { name: "Trying again…" }) as HTMLButtonElement).disabled).toBe(true);
+
+    await act(async () => retry.resolve({ body: readyWithAccounts() }));
+    expect(await screen.findByRole("button", { name: "Reconnect Telegram" })).toBeTruthy();
+    expect((screen.getByLabelText("Message Saved chat") as HTMLTextAreaElement).value).toBe("half-written reply");
+  });
+
   it("lists each network with its accounts and opens the link dialog from Connect", async () => {
     const gateway = fakeGateway({ [STATUS]: () => ({ body: readyWithAccounts() }), [CONVERSATIONS]: () => ({ body: conversations([]) }) });
     render(<ChatAppsPanel scope="owner" fetch={gateway.fetch} />);
