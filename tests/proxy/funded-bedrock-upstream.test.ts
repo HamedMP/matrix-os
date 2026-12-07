@@ -378,7 +378,21 @@ describe("AWS Bedrock funded upstream", () => {
       cacheReadInputTokens: 0, cacheWriteInputTokens: 4399,
       expectedMicrousd: 5605,
     },
-  ])("prices Ergo's 30-minute cache writes with \$wire", async ({ wire: _wire, expectedMicrousd, ...usage }) => {
+    {
+      wire: "a different explicit TTL",
+      inputTokens: 85, outputTokens: 20, totalTokens: 120,
+      cacheReadInputTokens: 10, cacheWriteInputTokens: 5,
+      cacheDetails: [{ ttl: "5m" as const, inputTokens: 5 }],
+      expectedMicrousd: undefined,
+    },
+    {
+      wire: "an explicit breakdown that disagrees with the aggregate",
+      inputTokens: 80, outputTokens: 20, totalTokens: 120,
+      cacheReadInputTokens: 10, cacheWriteInputTokens: 10,
+      cacheDetails: [{ ttl: "30m" as "5m", inputTokens: 5 }],
+      expectedMicrousd: undefined,
+    },
+  ])("handles Ergo cache writes with \$wire", async ({ wire: _wire, expectedMicrousd, ...usage }) => {
     const ergoRoute = {
       ...route(),
       routeId: "ergo-global",
@@ -420,7 +434,9 @@ describe("AWS Bedrock funded upstream", () => {
         requestId: "matrix-request-ergo", signal: AbortSignal.timeout(5_000),
       });
       tracker.push(new Uint8Array(await result.response.arrayBuffer()));
-      expect(tracker.complete()).toEqual({ mode: "exact", actualCostMicrousd: expectedMicrousd });
+      expect(tracker.complete()).toEqual(expectedMicrousd === undefined
+        ? { mode: "conservative" }
+        : { mode: "exact", actualCostMicrousd: expectedMicrousd });
       expect(estimateBedrockWorstCaseMicrousd({
         route: exact, inputTokens: 100, maxOutputTokens: 20, now: NOW,
       }).amountMicrousd).toBe(222);
