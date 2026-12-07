@@ -11,8 +11,8 @@ import { useShellSessions } from "../../stores/shell-sessions";
 import { useUi } from "../../stores/ui";
 import { createCanonicalChatClient } from "../../lib/canonical-chat-client";
 import { useWorkRailPage } from "../work/work-rail/use-work-rail-order";
-import { ago, groupSessionsByProject, projectBadgeHue, sessionStatus, sessionTitle, shortPath, STATUS_LABEL } from "./studio-model";
-import { ICON_STROKE, KeyCaps, ProjectBadge, StatusGlyph } from "./studio-parts";
+import { ICON_STROKE, ago, groupSessionsByProject, projectBadgeHue, sessionStatus, sessionTitle, shortPath, STATUS_LABEL } from "./studio-model";
+import { KeyCaps, ProjectBadge, StatusGlyph } from "./studio-parts";
 
 function SectionHeader({ title, actions }: { title: string; actions?: React.ReactNode }) {
   return (

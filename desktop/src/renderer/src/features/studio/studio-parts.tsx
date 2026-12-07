@@ -8,8 +8,6 @@ import { MessageCircleQuestion } from "lucide-react";
 import type { ShellVisualStatus } from "../../stores/shell-sessions";
 import { STATUS_LABEL } from "./studio-model";
 
-export const ICON_STROKE = 1.75;
-
 export function StatusGlyph({ status }: { status: ShellVisualStatus }) {
   return (
     <span className="studio-glyph" data-status={status} role="img" aria-label={STATUS_LABEL[status]} title={STATUS_LABEL[status]}>

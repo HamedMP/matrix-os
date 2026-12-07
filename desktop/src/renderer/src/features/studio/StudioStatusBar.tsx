@@ -6,8 +6,8 @@ import { useConnection } from "../../stores/connection";
 import { useShellSessions } from "../../stores/shell-sessions";
 import { useTabs } from "../../stores/tabs";
 import { useUi } from "../../stores/ui";
-import { countStatuses } from "./studio-model";
-import { ICON_STROKE, StatusGlyph } from "./studio-parts";
+import { ICON_STROKE, countStatuses } from "./studio-model";
+import { StatusGlyph } from "./studio-parts";
 
 export function StudioStatusBar() {
   const api = useConnection((s) => s.api);

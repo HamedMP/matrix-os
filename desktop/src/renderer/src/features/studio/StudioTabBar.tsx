@@ -10,7 +10,8 @@ import { useTabs, type Tab } from "../../stores/tabs";
 import { useStudioLayout } from "../../stores/studio-layout";
 import { useUi } from "../../stores/ui";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
-import { ICON_STROKE, SidebarToggleIcon } from "./studio-parts";
+import { SidebarToggleIcon } from "./studio-parts";
+import { ICON_STROKE } from "./studio-model";
 
 function tabIcon(tab: Tab): ReactNode {
   const props = { size: 12, strokeWidth: 2, className: "studio-tab-icon", "aria-hidden": true } as const;

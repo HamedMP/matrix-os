@@ -3,6 +3,9 @@
 import type { Project } from "../../stores/board";
 import type { ShellSessionSummary, ShellVisualStatus } from "../../stores/shell-sessions";
 
+/** Orca's lucide stroke width for rail and chrome icons. */
+export const ICON_STROKE = 1.75;
+
 export const STATUS_LABEL: Record<ShellVisualStatus, string> = {
   running: "Working",
   waiting: "Needs you",

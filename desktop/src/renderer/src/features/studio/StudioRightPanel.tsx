@@ -10,7 +10,7 @@ import { useShellSessions } from "../../stores/shell-sessions";
 import { InspectorFilesPanel } from "../panels/InspectorFilesPanel";
 import type { WorkFilesScope } from "../work/work-files-scope";
 import { RightPanelToggle } from "./StudioTabBar";
-import { ICON_STROKE } from "./studio-parts";
+import { ICON_STROKE } from "./studio-model";
 
 const HOME_SCOPE: WorkFilesScope = { kind: "home", chatId: "studio-explorer" };
 
@@ -46,7 +46,7 @@ export function StudioRightPanel({ activeTab }: { activeTab: Tab | undefined }) 
       <div className="studio-right-body">
         <div className="studio-right-path"><span>{label}</span></div>
         <div className="studio-right-files">
-          <InspectorFilesPanel scope={scope} rootLabel={label} scopeLabel={label} browserOnly forceList />
+          <InspectorFilesPanel scope={scope} scopeLabel={label} browserOnly forceList />
         </div>
       </div>
     </aside>

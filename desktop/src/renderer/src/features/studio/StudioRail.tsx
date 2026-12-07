@@ -5,7 +5,8 @@ import type { Tab } from "../../stores/tabs";
 import { useTabs } from "../../stores/tabs";
 import { useStudioSpike } from "../../stores/studio-spike";
 import { useStudioLayout } from "../../stores/studio-layout";
-import { ICON_STROKE, RailButton } from "./studio-parts";
+import { RailButton } from "./studio-parts";
+import { ICON_STROKE } from "./studio-model";
 
 const ICON = 15;
 

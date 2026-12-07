@@ -10,8 +10,8 @@ import { useShellSessions } from "../../stores/shell-sessions";
 import { useStudioLayout } from "../../stores/studio-layout";
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
 import { StudioPresentationContext, StudioTerminalControlsHost } from "./studio-context";
-import { EMPTY_TAB_HISTORY, resolveStudioShortcut, sessionTitle, stepTabHistory, visitTab, type TabHistory } from "./studio-model";
-import { ICON_STROKE, KeyCaps } from "./studio-parts";
+import { ICON_STROKE, EMPTY_TAB_HISTORY, resolveStudioShortcut, sessionTitle, stepTabHistory, visitTab, type TabHistory } from "./studio-model";
+import { KeyCaps } from "./studio-parts";
 import { StudioRail } from "./StudioRail";
 import { StudioSidebar } from "./StudioSidebar";
 import { StudioTitlebar } from "./StudioTitlebar";
@@ -55,8 +55,8 @@ export default function StudioShell() {
   // Studio's palette applies document-wide only while Studio is mounted so
   // portaled menus and the command palette match; Desktop never sees it.
   useEffect(() => {
-    document.documentElement.setAttribute("data-studio", "");
-    return () => document.documentElement.removeAttribute("data-studio");
+    document.body.setAttribute("data-studio", "");
+    return () => document.body.removeAttribute("data-studio");
   }, []);
 
   useEffect(() => {

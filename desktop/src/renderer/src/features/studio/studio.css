@@ -200,7 +200,7 @@
 .studio-empty-hint { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; padding: 0 10px; font-size: 12px; color: var(--studio-muted-foreground); }
 
 /* Right sidebar (Orca RightSidebar + file explorer header) */
-.studio-right { grid-column: 4; grid-row: 1 / 3; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--studio-background); border-left: 1px solid var(--studio-border); }
+.studio-right { grid-column: 4; grid-row: 1 / 3; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--studio-frame); border-left: 1px solid var(--studio-border); }
 .studio-right-header { height: 36px; min-height: 36px; display: flex; align-items: center; border-bottom: 1px solid var(--studio-border); }
 .studio-right-activity { display: flex; flex: 1; min-width: 0; align-items: center; align-self: stretch; padding-left: 8px; }
 .studio-activity-tile { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: var(--studio-muted-foreground); }
@@ -208,7 +208,7 @@
 .studio-activity-tile:hover > span { background: var(--studio-pill-hover); color: var(--studio-foreground); }
 .studio-activity-tile[data-active] { color: var(--studio-foreground); }
 .studio-activity-tile[data-active] > span { background: var(--studio-tab-active); }
-.studio-right-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.studio-right-body { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--studio-panel); --bg-surface: var(--studio-panel); }
 .studio-right-path { height: 28px; min-height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 8px; font-size: 12px; line-height: 16px; font-weight: 500; }
 .studio-right-path > span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .studio-right-files { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; font-size: 13px; }
@@ -245,3 +245,18 @@ button.studio-status-segment:hover { background: color-mix(in srgb, var(--studio
 
 /* Dark-mode recipe differences from Orca */
 :root[data-theme="dark"] .studio-project-badge { color: hsl(var(--badge-h) 80% 78%); background: hsl(var(--badge-h) 70% 55% / 0.25); }
+/* One pane-actions menu: the terminal brings its own, so ours steps aside. */
+.studio-tab-tools:not(:empty) + .studio-pane-actions { display: none; }
+
+/* Matrix's InspectorFilesPanel inside the right sidebar, restyled to Orca's
+   explorer: borderless search block, 28px bordered field, 24px tree rows. */
+.studio-right-files > div > div > .border-b:first-child { border-bottom: 0; padding: 2px 8px 6px; }
+.studio-right-files input {
+  height: 28px; padding: 0 4px 0 8px; border: 1px solid var(--studio-border); border-radius: var(--studio-radius-md);
+  background: var(--studio-background); font-size: 12px; line-height: 16px; color: var(--studio-foreground);
+  transition: border-color 150ms, box-shadow 150ms;
+}
+.studio-right-files input::placeholder { color: color-mix(in srgb, var(--studio-muted-foreground) 75%, transparent); }
+.studio-right-files input:focus { outline: none; border-color: var(--studio-ring); }
+.studio-right-files .overflow-y-auto button { min-height: 24px; padding-top: 2px; padding-bottom: 2px; gap: 4px; font-size: 13px; line-height: 20px; color: var(--studio-foreground); border-radius: 4px; }
+.studio-right-files .overflow-y-auto button:hover { background: color-mix(in srgb, var(--studio-foreground) 4%, transparent); }

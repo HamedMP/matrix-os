@@ -2,10 +2,11 @@
    Color, radius and type values are copied from Orca (MIT, Copyright (c) 2026
    Lovecast Inc.), src/renderer/src/assets/main.css. See THIRD_PARTY_NOTICES.md.
 
-   Applied on the document root only while Studio is mounted, so hosted panes
+   Applied on <body> only while Studio is mounted (body beats the theme's inline
+   variables on <html>), so hosted panes
    (Chat, Terminal, Files, Settings) and portaled menus/palette share Orca's
    neutral palette. Desktop and Canvas never see these values. */
-:root[data-studio] {
+body[data-studio] {
   /* Orca tokens */
   --studio-background: #fff;
   --studio-foreground: #0a0a0a;
@@ -18,6 +19,7 @@
   --studio-sidebar-accent: #eaeaea;
   --studio-section-divider: #d4d4d8;
   --studio-card: #fff;
+  --studio-panel: #fafafa; /* --sidebar */
   --studio-popover: #fff;
   --studio-tab-active: color-mix(in srgb, var(--studio-foreground) 14%, var(--studio-background));
   --studio-pill-hover: color-mix(in srgb, var(--studio-foreground) 5%, transparent);
@@ -80,7 +82,7 @@
   --shadow-2: 0 4px 16px rgba(0, 0, 0, 0.08);
 }
 
-:root[data-studio][data-theme="dark"] {
+:root[data-theme="dark"] body[data-studio] {
   --studio-background: #0a0a0a;
   --studio-foreground: #f0f0f0;
   --studio-muted: #262626;
@@ -92,6 +94,7 @@
   --studio-sidebar-accent: #353535;
   --studio-section-divider: rgb(255 255 255 / 0.14);
   --studio-card: #171717;
+  --studio-panel: #171717;
   --studio-popover: #171717;
   --studio-card-hover: color-mix(in srgb, var(--studio-foreground) 5.5%, transparent);
   --studio-card-active: color-mix(in srgb, var(--studio-foreground) 9%, transparent);
