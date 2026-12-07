@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import type { MessagingBridgeSession } from "@matrix-os/contracts/messaging-bridge";
-import { cancelBody, errorName, readBoundedJson } from "./bridge-http.js";
+import { BridgeResponseTooLargeError, cancelBody, errorName, readBoundedJson } from "./bridge-http.js";
 import type { MatrixClientEvent } from "./bridge-room-state.js";
 
 /** Minimal Matrix client-server API client for exactly one owner's homeserver session. */
@@ -32,7 +32,7 @@ export class MatrixUnauthorizedError extends Error {
 }
 
 export class MatrixRequestError extends Error {
-  constructor(readonly status: number | null, readonly retryable: boolean) {
+  constructor(readonly status: number | null, readonly retryable: boolean, readonly tooLarge = false) {
     super(`Bridge homeserver request failed (${status ?? "network"})`);
     this.name = "MatrixRequestError";
   }
@@ -172,7 +172,7 @@ export function createBridgeMatrixClient(options: { fetchImpl?: typeof fetch } =
     } catch (err: unknown) {
       await cancelBody(response);
       console.warn("[messages/bridge-matrix] unreadable response", errorName(err));
-      throw new MatrixRequestError(response.status, true);
+      throw new MatrixRequestError(response.status, true, err instanceof BridgeResponseTooLargeError);
     }
   }
 
@@ -219,17 +219,30 @@ export function createBridgeMatrixClient(options: { fetchImpl?: typeof fetch } =
       await request(session, "POST", `/rooms/${encodeURIComponent(roomId)}/join`, { body: {}, signal });
     },
     async getMessages(session, input) {
-      const params = new URLSearchParams({
-        dir: "b",
-        from: input.from,
-        limit: String(input.limit),
-        filter: JSON.stringify(MESSAGES_FILTER),
-      });
-      if (input.to) params.set("to", input.to);
-      const payload = await request(session, "GET", `/rooms/${encodeURIComponent(input.roomId)}/messages?${params.toString()}`, {
-        limit: STATE_RESPONSE_LIMIT_BYTES,
-        signal: input.signal,
-      });
+      // A page of large events can exceed the read cap. Asking again from the
+      // same token for fewer events keeps catch-up moving instead of retrying
+      // the same unreadable page forever.
+      let limit = input.limit;
+      let payload: unknown;
+      for (;;) {
+        const params = new URLSearchParams({
+          dir: "b",
+          from: input.from,
+          limit: String(limit),
+          filter: JSON.stringify(MESSAGES_FILTER),
+        });
+        if (input.to) params.set("to", input.to);
+        try {
+          payload = await request(session, "GET", `/rooms/${encodeURIComponent(input.roomId)}/messages?${params.toString()}`, {
+            limit: STATE_RESPONSE_LIMIT_BYTES,
+            signal: input.signal,
+          });
+          break;
+        } catch (err: unknown) {
+          if (!(err instanceof MatrixRequestError) || !err.tooLarge || limit <= 1) throw err;
+          limit = Math.ceil(limit / 2);
+        }
+      }
       const parsed = MessagesResponseSchema.safeParse(payload);
       if (!parsed.success) throw new MatrixRequestError(200, true);
       return {

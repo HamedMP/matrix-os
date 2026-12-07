@@ -133,4 +133,29 @@ describe("bridge Matrix client", () => {
     await expect(createBridgeMatrixClient({ fetchImpl: empty }).getMessages(session, { roomId: "!abc:bridge.example.test", from: "t_prev", limit: 100 }))
       .resolves.toEqual({ chunk: [], state: [] });
   });
+
+  it("asks again for fewer events from the same token when a history page is too large to read", async () => {
+    const oversized = "x".repeat(3 * 1024 * 1024);
+    const fetchImpl = vi.fn(async (rawUrl: string | URL | Request) => {
+      const limit = Number(new URL(String(rawUrl)).searchParams.get("limit"));
+      if (limit > 25) return json(200, { chunk: [{ type: "m.room.message", event_id: "$big", content: { body: oversized } }], start: "t_prev" });
+      return json(200, { chunk: [{ type: "m.room.message", event_id: "$e1", content: { body: "hi" } }], end: "t_older", start: "t_prev" });
+    });
+    const page = await createBridgeMatrixClient({ fetchImpl }).getMessages(session, {
+      roomId: "!abc:bridge.example.test", from: "t_prev", limit: 100,
+    });
+    expect(page.chunk.map((event) => event.event_id)).toEqual(["$e1"]);
+    expect(page.end).toBe("t_older");
+    const asked = fetchImpl.mock.calls.map(([rawUrl]) => new URL(String(rawUrl)).searchParams);
+    expect(asked.map((params) => params.get("limit"))).toEqual(["100", "50", "25"]);
+    expect(new Set(asked.map((params) => params.get("from")))).toEqual(new Set(["t_prev"]));
+  });
+
+  it("gives up as retryable when even a one-event history page is too large", async () => {
+    const oversized = "x".repeat(3 * 1024 * 1024);
+    const fetchImpl = vi.fn(async () => json(200, { chunk: [{ type: "m.room.message", content: { body: oversized } }], start: "t_prev" }));
+    const failure = createBridgeMatrixClient({ fetchImpl }).getMessages(session, { roomId: "!abc:bridge.example.test", from: "t_prev", limit: 4 });
+    await expect(failure).rejects.toMatchObject({ name: "MatrixRequestError", retryable: true });
+    expect(fetchImpl.mock.calls.map(([rawUrl]) => new URL(String(rawUrl)).searchParams.get("limit"))).toEqual(["4", "2", "1"]);
+  });
 });
