@@ -280,7 +280,8 @@ export const DraftsQuerySchema = z.object({
 });
 
 export const ApproveDraftRequestSchema = z.object({
-  baseStatus: z.literal("approval_required"),
+  /** `failed` retries an approved reply that could not be delivered; it is sent under the same reply id. */
+  baseStatus: z.enum(["approval_required", "failed"]),
 });
 export type ApproveDraftRequest = z.infer<typeof ApproveDraftRequestSchema>;
 

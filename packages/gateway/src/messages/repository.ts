@@ -107,7 +107,7 @@ export interface CreateReplyAfterPermissionCheckInput {
 export interface ApproveReplyInput {
   ownerId: string;
   replyId: string;
-  baseStatus: "approval_required";
+  baseStatus: "approval_required" | "failed";
 }
 
 export interface CancelReplyInput {
@@ -988,7 +988,8 @@ export class MessagingKyselyRepository implements MessagingRepository {
       .selectFrom("messaging_outgoing_replies")
       .selectAll()
       .where("owner_id", "=", scope.ownerId)
-      .where("status", "in", ["draft", "approval_required"]);
+      // Failed replies stay listed so the owner can retry (approve again) or cancel them.
+      .where("status", "in", ["draft", "approval_required", "failed"]);
     if (options.roomId) {
       query = query.where("room_id", "=", options.roomId);
     }
@@ -1028,7 +1029,7 @@ export class MessagingKyselyRepository implements MessagingRepository {
       if (!permission?.reply_enabled) throw new MessagingError("conflict", "reply permission missing", 409);
       return toReply(await trx
         .updateTable("messaging_outgoing_replies")
-        .set({ status: "sending", updated_at: new Date().toISOString() })
+        .set({ status: "sending", failure_code: null, updated_at: new Date().toISOString() })
         .where("owner_id", "=", input.ownerId)
         .where("id", "=", input.replyId)
         .where("status", "=", input.baseStatus)
@@ -1041,7 +1042,7 @@ export class MessagingKyselyRepository implements MessagingRepository {
   async cancelReply(input: CancelReplyInput): Promise<ReplySendResult> {
     const existing = await this.getReply({ ownerId: input.ownerId, replyId: input.replyId });
     if (!existing) throw new MessagingError("not_found", "reply not found", 404);
-    if (!["draft", "approval_required"].includes(existing.status)) {
+    if (!["draft", "approval_required", "failed"].includes(existing.status)) {
       throw new MessagingError("conflict", "reply cannot be cancelled", 409);
     }
     const row = await this.kysely
@@ -1049,7 +1050,7 @@ export class MessagingKyselyRepository implements MessagingRepository {
       .set({ status: "cancelled", cancel_reason: input.reason, updated_at: new Date().toISOString() })
       .where("owner_id", "=", input.ownerId)
       .where("id", "=", input.replyId)
-      .where("status", "in", ["draft", "approval_required"])
+      .where("status", "in", ["draft", "approval_required", "failed"])
       .returningAll()
       .executeTakeFirst();
     if (!row) throw new MessagingError("conflict", "reply cannot be cancelled", 409);
