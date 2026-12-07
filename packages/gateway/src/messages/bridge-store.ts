@@ -374,6 +374,9 @@ export class MessagingBridgeStore {
     limit: number,
   ): Promise<{ page: { items: MessagingBridgeMessage[]; nextCursor?: string }; markedRead: boolean }> {
     return this.database.transaction().execute(async (trx) => {
+      // Wait for an in-flight sync batch: under READ COMMITTED the update below skips a row whose
+      // committed unread count is 0 without waiting for the batch's uncommitted increment.
+      await lockOwnerMessages(trx, ownerId);
       const marked = await trx
         .updateTable("messaging_conversations")
         .set({ unread_count: 0 })

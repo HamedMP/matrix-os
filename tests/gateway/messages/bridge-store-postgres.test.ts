@@ -78,8 +78,10 @@ describe.runIf(Boolean(process.env.MATRIX_TEST_POSTGRES_URL))("bridge store on P
 
   it("never marks read a message that commits while the newest page is read", async () => {
     let read: ReturnType<MessagingBridgeStore["readLatestMessages"]> | undefined;
-    // A sync batch stores a message and bumps unread on its own connection, then commits late.
+    // A sync batch (holding the owner lock, as applySyncBatch does) stores a message and bumps
+    // unread from 0 on its own connection, then commits late.
     await db.transaction().execute(async (trx) => {
+      await lockOwnerMessages(trx, ownerId);
       await trx.insertInto("messaging_messages").values({
         id: `msg_${randomUUID().replaceAll("-", "")}`, owner_id: ownerId, room_id: room, event_id: "$late",
         direction: "incoming", sender_name: "Sara", kind: "text", body: "late",
