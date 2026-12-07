@@ -420,9 +420,13 @@ export function createWorktreeManager(options: {
             if (!branchExists) {
               const remoteRef = `refs/remotes/origin/${currentBranch}`;
               const remoteBranchExists = await gitRefExists(runCommand, project.localPath, remoteRef);
+              // A clone can know its remote default (origin/HEAD) without a local branch of that name.
+              const remoteBase = !remoteBranchExists && !await gitRefExists(runCommand, project.localPath, `refs/heads/${baseRef}`)
+                && await gitRefExists(runCommand, project.localPath, `refs/remotes/origin/${baseRef}`);
               addArgs = remoteBranchExists
                 ? ["worktree", "add", "-b", currentBranch, "--track", "--", path, `origin/${currentBranch}`]
-                : ["worktree", "add", "-b", currentBranch, "--", path, baseRef];
+                : remoteBase ? ["worktree", "add", "--no-track", "-b", currentBranch, "--", path, `origin/${baseRef}`]
+                  : ["worktree", "add", "-b", currentBranch, "--", path, baseRef];
             }
           }
           await runCommand("git", addArgs, {
