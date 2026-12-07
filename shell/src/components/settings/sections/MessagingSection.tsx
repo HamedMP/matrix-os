@@ -4,6 +4,7 @@ import { ChatAppsPanel, type MessagingBridgeFetch } from "@matrix-os/ui/messagin
 import { useAuth } from "@clerk/nextjs";
 import { isSelfHostedRuntime } from "@/lib/self-host-mode";
 import { useSocket } from "@/hooks/useSocket";
+import { getGatewayUrl } from "@/lib/gateway";
 import { WHATSAPP_SETTINGS_PATH } from "@matrix-os/contracts";
 import { useSyncExternalStore } from "react";
 const subscribeRuntime = () => () => {};
@@ -51,7 +52,8 @@ function ManagedMessaging({ mobile }: { mobile: boolean }) {
     if (!token) return signInRequired();
     const headers = new Headers(init.headers);
     headers.set("authorization", `Bearer ${token}`);
-    return fetch(path, { ...init, headers, signal: init.signal ?? AbortSignal.timeout(10_000) });
+    // The gateway URL keeps an explicit `/vm/<handle>` (and runtime) selection, so the tab talks to the computer it shows.
+    return fetch(`${getGatewayUrl()}${path}`, { ...init, headers, signal: init.signal ?? AbortSignal.timeout(10_000) });
   };
   return (
     <MessagingContent>

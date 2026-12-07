@@ -63,10 +63,25 @@ it("Web Desktop and Web Canvas Settings mount Your chat apps with bearer auth an
   const { MessagingSection } = await import("../../shell/src/components/settings/sections/MessagingSection");
   render(<MessagingSection />);
   await expectSharedPanelWithLiveUpdates();
-  const [, init] = fetcher.mock.calls.find(([url]) => url === "/api/messages/bridge/status")!;
+  const [, init] = fetcher.mock.calls.find(([url]) => url === `${window.location.origin}/api/messages/bridge/status`)!;
   expect(new Headers((init as RequestInit).headers).get("authorization")).toBe("Bearer synthetic-token");
   expect((init as RequestInit).redirect).toBe("error");
   expect((init as RequestInit).signal).toBeInstanceOf(AbortSignal);
+});
+
+it("Web Desktop and Web Canvas under /vm/<handle> send Your chat apps requests to that computer", async () => {
+  const fetcher = gatewayFetch();
+  window.history.pushState({}, "", "/vm/alice/?runtime=review");
+  try {
+    const { MessagingSection } = await import("../../shell/src/components/settings/sections/MessagingSection");
+    render(<MessagingSection />);
+    expect(await screen.findByText("Not available yet")).toBeTruthy();
+    const bridgeUrls = fetcher.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/api/messages/"));
+    expect(bridgeUrls.length).toBeGreaterThan(0);
+    expect(bridgeUrls.every((url) => url.startsWith(`${window.location.origin}/vm/alice/~runtime/review/api/messages/`))).toBe(true);
+  } finally {
+    window.history.pushState({}, "", "/");
+  }
 });
 
 it("Electron Desktop Settings mount Your chat apps against the selected runtime and the kernel socket", async () => {
