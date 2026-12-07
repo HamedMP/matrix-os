@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { FileCode2, ChevronRight as ChatChevron, Folder as ChatFolder, FolderOpen as ChatFolderOpen } from "lucide-react";
+import { revealedHiddenChild } from "@matrix-os/contracts";
 import { ChatInspectorFileRoot } from "@matrix-os/ui";
 import { ChevronDown, ChevronRight, Folder, Search } from "@renderer/lib/hugeicons";
 import { FileTypeIcon } from "../files/FileTypeIcon";
@@ -135,7 +136,7 @@ export function ExpandableFileTree({
   const revealedPath = useRef(!revealKey ? { path: selectedPath, key: revealKey } : undefined);
   useEffect(() => {
     if (selectedPath === revealedPath.current?.path && revealKey === revealedPath.current?.key || !selectedElement.current) return;
-    selectedElement.current.scrollIntoView?.({ block: "nearest" });
+    selectedElement.current.scrollIntoView?.({ block: "center" });
     revealedPath.current = { path: selectedPath, key: revealKey };
   }, [directories, selectedPath, revealKey]);
 
@@ -175,6 +176,13 @@ export function ExpandableFileTree({
     if (directory.status === "error") {
       return <p className="px-3 py-2 text-xs" style={{ paddingLeft: 12 + depth * 16, color: "var(--danger-text)" }}>Files are unavailable.</p>;
     }
+    const hiddenChild = filter ? null : revealedHiddenChild(path, selectedPath, selectedDirectory);
+    if (hiddenChild && !directory.entries.some((entry) => entry.path === hiddenChild.path)) {
+      const revealed = { path: hiddenChild.path, kind: hiddenChild.kind };
+      const firstFile = directory.entries.findIndex((entry) => entry.kind === "file");
+      const insertAt = revealed.kind === "directory" ? 0 : firstFile === -1 ? directory.entries.length : firstFile;
+      directory = { ...directory, entries: [...directory.entries.slice(0, insertAt), revealed, ...directory.entries.slice(insertAt)] };
+    }
     if (directory.entries.length === 0) {
       return depth === 0
         ? <p className="p-3 text-xs" style={{ color: "var(--text-tertiary)" }}>No files.</p>
@@ -183,6 +191,7 @@ export function ExpandableFileTree({
     return directory.entries.map((entry) => {
       const expanded = entry.kind === "directory" && expandedPaths.includes(entry.path);
       const resource = entry.kind === "file" ? draggableResource?.(entry.path) : undefined;
+      const hidden = entry.path.split("/").at(-1)?.startsWith(".") ?? false;
       const button = <button
             type="button"
             ref={entry.path === selectedPath ? selectedElement : undefined}
@@ -194,7 +203,8 @@ export function ExpandableFileTree({
             onDragStart={resource ? event => beginMatrixFileDrag(event.dataTransfer, resource, dragConnection) : undefined}
             onDragEnd={resource ? endMatrixFileDrag : undefined}
             {...(entry.kind === "directory" ? { "aria-expanded": expanded } : {})}
-            className={`flex w-full items-center truncate rounded-md px-2.5 text-left text-sm outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${rootLabel ? "gap-2 py-1" : "gap-2.5 py-1.5"}`}
+            {...(hidden ? { "data-hidden-entry": "true" } : {})}
+            className={`flex w-full items-center truncate rounded-md px-2.5 text-left text-sm outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${rootLabel ? "gap-2 py-1" : "gap-2.5 py-1.5"} ${hidden ? "opacity-70" : ""}`}
             style={{ paddingLeft: rootLabel ? 12 + depth * 16 : 10 + depth * 20, color: "var(--text-primary)", background: entry.path === selectedPath ? "var(--bg-hover)" : undefined }}
             onClick={() => {
               if (entry.kind !== "directory") { onOpenFile(entry.path); return; }

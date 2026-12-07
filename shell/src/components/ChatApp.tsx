@@ -7,6 +7,7 @@ import { shellChatAttachmentPolicy } from "./chat/attachment-policy";
 import { useWebChatRailOrder } from "./chat/useWebChatRailOrder";
 import { WebChatRailControls } from "./chat/WebChatRailControls";
 import { WebChatRailHeader, WEB_CHAT_RAIL_INSET } from "./chat/WebChatRailRows";
+import { WebChatFileActionsProvider } from "./chat/WebChatFileActionsProvider";
 import { ChatRailOrderContext, ChatRailOrderItem, ChatImportSourceFilter, filterChatsByImportSource, type ChatImportSourceFilterValue } from "@matrix-os/ui";
 import { WebChatLifecycleGroups, webChatLifecycleGroup } from "./chat/WebChatLifecycleGroups";
 import { ArchivedChatsPage, ChatRailSection, type ChatArchiveClient } from "@matrix-os/ui";
@@ -379,11 +380,15 @@ function ChatAppContent({
     return () => observer.disconnect();
   }, []);
   const previewTrigger = useRef<HTMLElement | null>(null);
+  const resolveMessageFile = (path: string, ownerRelative = false) => {
+    const target = normalizeChatFileReference(path, activeFileProjectId && !ownerRelative ? { root: "project", projectId: activeFileProject?.id ?? activeFileProjectId, worktreeId: activeFileWorktreeId, baseDirectory: "" } : { root: "home", baseDirectory: "" });
+    return target && target.kind !== "artifact" && !(fileScopeUnavailable && !ownerRelative) ? target : null;
+  };
   const openMessageFile = (path: string, ownerRelative = false) => {
     if (isCurrentAuthority && !isCurrentAuthority()) return false;
     if (fileScopeUnavailable && !ownerRelative) { setInspectorOpen(true); return false; }
-    const target = normalizeChatFileReference(path, activeFileProjectId && !ownerRelative ? { root: "project", projectId: activeFileProject?.id ?? activeFileProjectId, worktreeId: activeFileWorktreeId, baseDirectory: "" } : { root: "home", baseDirectory: "" });
-    if (!sessionId || !target || target.kind === "artifact") return false;
+    const target = resolveMessageFile(path, ownerRelative);
+    if (!sessionId || !target) return false;
     previewTrigger.current = document.activeElement as HTMLElement | null;
     setPreviewFile({ chatId: sessionId, scopeKey: fileScopeKey, path: target.path, resource: target });
     setInspectorOpen(true);
@@ -776,6 +781,7 @@ function ChatAppContent({
       {/* Main content */}
       <div hidden={archivesOpen && !mobile} className={archivesOpen && !mobile ? "hidden" : "contents"}><BotModelRecoveryProvider agentId={directBotId} client={agentClient} onSetup={openProviderSettings} onRefreshCatalog={providerState.refresh}><ChatAgentsContent client={agentClient} scopeKey={JSON.stringify([authorityKey, sessionId ?? "draft"])} onOpenBotChat={onSwitchConversation}
         providerCatalog={agentProviderCatalog} headerLeading={<>{windowControls}{sidebarToggle}</>}>
+      <WebChatFileActionsProvider gatewayUrl={projectGatewayUrl} project={activeFileProject} resolveMessagePath={resolveMessageFile} openInSidebar={openMessageFile}>
       <main ref={setBotDetailsContainer} className="matrix-bot-chat-layout @container/bot-chat relative flex flex-1 flex-col min-w-0" style={{ display: archivesOpen && !mobile ? "none" : undefined }}>
         {/* Top bar */}
         {(!directBotId || collaborationView) ? <header data-slot="chat-session-header" className={`flex items-center gap-2 px-3 ${mobile ? "surface-glass min-h-14 border-b" : "min-h-12"}`}>
@@ -1056,7 +1062,7 @@ function ChatAppContent({
         onClose={() => { setInspectorOpen(false); setPreviewFile(null); }} /></div> : null}
       {previewFile && previewFile.chatId === sessionId && (mobile || !sideChatClient || collaborationView)
         ? <ChatFilePanel path={previewFile.path} resource={previewResource} gatewayUrl={projectGatewayUrl} onClose={() => setPreviewFile(null)} /> : null}
-      </ChatAgentsContent></BotModelRecoveryProvider></div>
+      </WebChatFileActionsProvider></ChatAgentsContent></BotModelRecoveryProvider></div>
     </div>
   );
 }

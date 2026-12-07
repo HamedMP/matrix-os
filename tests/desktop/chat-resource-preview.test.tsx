@@ -104,10 +104,29 @@ it("offers copy path and open in Files from a preview context menu", async () =>
   const navigate = vi.spyOn(useFilesNavigation.getState(), "navigate");
   render(<InspectorFilePreview target={home} />);
   fireEvent.contextMenu(await screen.findByRole("img", { name: "chart.png" }));
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Copy path chart.png" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Copy relative path chart.png" }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(home.path));
   fireEvent.click(screen.getByRole("menuitem", { name: "Open in Files chart.png" }));
   await waitFor(() => expect(navigate).toHaveBeenCalledWith("apps/chart"));
+});
+
+it("offers the full path and Editor from a text preview context menu", async () => {
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  get.mockResolvedValue({ ...descriptor, resource: { kind: "home", path: "notes/todo.md" }, name: "todo.md", kind: "markdown", mimeType: "text/markdown" });
+  getBlob.mockResolvedValue(new Blob(["# Todo"], { type: "text/markdown" }));
+  render(<InspectorFilePreview target={{ kind: "home", path: "notes/todo.md", label: "todo.md" }} />);
+  fireEvent.contextMenu(await screen.findByLabelText("File preview todo.md"));
+  expect(await screen.findByRole("menuitem", { name: "Open in Editor todo.md" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Copy full path todo.md" }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith("/home/matrix/home/notes/todo.md"));
+});
+
+it("does not offer Editor for an image preview", async () => {
+  render(<InspectorFilePreview target={home} />);
+  fireEvent.contextMenu(await screen.findByRole("img", { name: "chart.png" }));
+  await screen.findByRole("menuitem", { name: "Download chart.png" });
+  expect(screen.queryByRole("menuitem", { name: "Open in Editor chart.png" })).toBeNull();
 });
 
 it("does not copy an image when its selected preview is replaced during the read", async () => {

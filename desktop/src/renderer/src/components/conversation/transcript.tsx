@@ -330,6 +330,7 @@ function ConversationTurn({
   const scopedCallbacks: ConversationPresentationCallbacks = {
     ...callbacks,
     ...(turn.executionRoot && callbacks.openFile ? { openFile: (path) => callbacks.openFile!(path, turn.executionRoot) } : {}),
+    ...(turn.executionRoot && callbacks.fileActions ? { fileActions: (path, kind) => callbacks.fileActions!(path, kind, turn.executionRoot) } : {}),
     ...(turn.executionRoot && callbacks.loadFileImage ? { loadFileImage: (path) => callbacks.loadFileImage!(path, turn.executionRoot) } : {}),
     ...(turn.executionRoot && callbacks.fileImageKey ? { fileImageKey: (path) => callbacks.fileImageKey!(path, turn.executionRoot) } : {}),
     ...(callbacks.resolveApp ? { resolveApp: resolveRunApp } : {}),

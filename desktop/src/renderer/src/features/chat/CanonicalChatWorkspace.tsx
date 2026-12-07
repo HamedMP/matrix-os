@@ -60,7 +60,8 @@ import type { ConversationActionPresentation } from "../../components/conversati
 import { normalizeDesktopEditorPath } from "../editor/desktop-editor-store";
 import { useChatFileNavigation } from "../work/ChatFileNavigation";
 import { useSideChatDraft } from "../work/WorkSurfaceRuntime";
-import { resolveChatInspectorTargetForRun, resolveWorkFilesScope } from "../work/work-files-scope";
+import { resolveWorkFilesScope } from "../work/work-files-scope";
+import { useChatMessageFileCallbacks } from "./use-chat-message-file-callbacks";
 import type { ApiClient } from "../../lib/api";
 import { useBoard } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
@@ -237,6 +238,7 @@ function CanonicalChatWorkspaceContent({
     eventSource,
     onInvalidation: onCredentialInvalidation,
   });
+  const messageFileCallbacks = useChatMessageFileCallbacks(controller.detail, projects);
   const [botEventRevision, setBotEventRevision] = useState(0);
   useEffect(() => {
     if (!live || !eventSource) return;
@@ -1335,16 +1337,7 @@ function CanonicalChatWorkspaceContent({
                 return true;
               },
               openWebLink: openChatWebLink,
-              openFile: (rawPath, executionRoot) => {
-                if (!fileNavigation || !controller.detail) return false;
-                const scope = resolveWorkFilesScope(controller.detail, projects);
-                const target = resolveChatInspectorTargetForRun(
-                  rawPath, scope, executionRoot, projects,
-                );
-                if (!target) return false;
-                fileNavigation.open({ chatId: scope.chatId, target });
-                return true;
-              },
+              ...messageFileCallbacks,
               ...(api ? { loadImage: loadChatImage } : {}),
               submitInput: controller.submitInput,
               performAction: performTranscriptAction,

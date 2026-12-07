@@ -1,6 +1,7 @@
 "use client";
 
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type ReactElement } from "react";
+import { ChatFileActionsContext } from "./web-chat-file-actions";
 import { getGatewayUrl } from "@/lib/gateway";
 import { readBoundedFileBlob } from "@/lib/read-bounded-file-blob";
 import {
@@ -11,6 +12,7 @@ import {
 } from "@matrix-os/contracts";
 import {
   ChatInspectorFileHeader,
+  FilePreviewActions,
   FilePreviewContent,
   filePreviewContentUrl,
   filePreviewMetadataUrl,
@@ -85,8 +87,16 @@ export function ChatFilePanel({ path, onClose, embedded = false, gatewayUrl, onE
     return () => controller.abort();
   }, [attempt, path, gatewayUrl, resourceKey, scopeKey]);
   const retry = () => setAttempt((value) => value + 1);
+  const fileActions = useContext(ChatFileActionsContext);
+  const headerResource = resource && resource.kind !== "artifact" ? resource : { kind: "home" as const, path };
+  const withHeaderActions = (header: ReactElement) => {
+    const actions = fileActions?.forResource(headerResource, "file");
+    if (!actions) return header;
+    const { name, ...handlers } = actions;
+    return <FilePreviewActions name={name} {...handlers}><div>{header}</div></FilePreviewActions>;
+  };
   return <aside aria-label="Chat file preview" className={embedded ? "flex min-h-0 w-full flex-1 flex-col bg-background" : "absolute inset-y-0 right-0 z-30 flex w-[min(100%,520px)] flex-col border-l bg-background shadow-xl"} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}>
-    {embedded ? <ChatInspectorFileHeader name={path.split("/").at(-1) ?? path} path={path} onCopy={() => navigator.clipboard.writeText(path)} onExpand={onExpand}/> : <header className="flex items-center justify-between gap-2 border-b p-3"><span className="truncate text-sm">{path.split("/").at(-1)}</span><button ref={closeButton} type="button" onClick={onClose} className="rounded px-2 py-1 hover:bg-muted">Close preview</button></header>}
+    {embedded ? withHeaderActions(<ChatInspectorFileHeader name={path.split("/").at(-1) ?? path} path={path} onCopy={() => navigator.clipboard.writeText(path)} onExpand={onExpand}/>) : <header className="flex items-center justify-between gap-2 border-b p-3"><span className="truncate text-sm">{path.split("/").at(-1)}</span><button ref={closeButton} type="button" onClick={onClose} className="rounded px-2 py-1 hover:bg-muted">Close preview</button></header>}
     <div className={embedded ? "flex min-h-0 flex-1 overflow-auto" : "flex min-h-0 flex-1 items-center justify-center overflow-auto p-4"}>
       {state.status === "failed" ? <div role="alert">File preview unavailable. The file may have moved or been removed.<button type="button" className="ml-2 underline" onClick={retry}>Retry</button></div>
         : state.status === "loading" ? <p role="status">Loading preview…</p>

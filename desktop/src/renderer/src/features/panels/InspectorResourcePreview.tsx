@@ -7,8 +7,8 @@ import { useDesktopFileDownload } from "../files/use-file-download";
 import type { InspectorFileTarget } from "./InspectorFilesPanel";
 import { DesktopFilePreviewContent, DesktopFilePreviewViewport } from "../files/DesktopFilePreviewContent";
 import { openResourceInDesktopEditor } from "../editor/desktop-editor-store";
-import { useFilesNavigation } from "../../stores/files-navigation";
-import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
+import { useTabs } from "../../stores/tabs";
+import { useFileTargetActions } from "../files/use-file-target-actions";
 import { useDesktopSurfaces } from "../../stores/desktop-surfaces";
 
 const MAX_PROJECT_DOWNLOAD_BYTES = 50 * 1024 * 1024;
@@ -19,6 +19,7 @@ export function InspectorResourcePreview({ target }: { target: InspectorFileTarg
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
   const authGeneration = useConnection((state) => state.authGeneration);
   const download = useDesktopFileDownload();
+  const fileActions = useFileTargetActions();
   const [attempt, setAttempt] = useState(0);
   const [descriptor, setDescriptor] = useState<FilePreviewDescriptor | null>(null);
   const [failed, setFailed] = useState(false);
@@ -71,15 +72,8 @@ export function InspectorResourcePreview({ target }: { target: InspectorFileTarg
     const blob = await loadBlob(filePreviewContentUrl(descriptor.resource, { download: true }), MAX_PROJECT_DOWNLOAD_BYTES);
     if (isCurrent()) savePreviewBlob(blob, descriptor.name);
   } : undefined;
-  return <FilePreviewActions key={contentUrl} name={descriptor.name} onDownload={onDownload} pending={download.pending} zIndex={DESKTOP_Z_INDEX.popover}
-    onCopyPath={async () => { if (!isCurrent()) throw new Error("PreviewUnavailable"); await navigator.clipboard.writeText(target.path); }}
-    onOpenInFiles={() => {
-      if (!isCurrent()) throw new Error("PreviewUnavailable");
-      if (target.kind === "project") useFilesNavigation.getState().navigateProject({ kind: "project", projectId: target.projectId, worktreeId: target.worktreeId, path: target.path }, false);
-      else useFilesNavigation.getState().navigate(target.path.split("/").slice(0, -1).join("/"));
-      const tabId = useTabs.getState().openTab(FILES_WORKSPACE_TAB_SPEC);
-      useDesktopSurfaces.getState().activateSurface(tabId);
-    }}
+  return <FilePreviewActions key={contentUrl} name={descriptor.name} pending={download.pending} zIndex={DESKTOP_Z_INDEX.popover}
+    {...fileActions.actionsFor(target, "file")} onDownload={onDownload}
     onCopyImage={descriptor.kind === "image" ? async () => copyFileImage(await loadBlob(contentUrl, 50 * 1024 * 1024), isCurrent) : undefined}>
     <div className="flex min-h-0 flex-1 flex-col" tabIndex={0} aria-label={`File preview ${descriptor.name}`}>
     <ChatInspectorFileHeader name={descriptor.name} path={target.path} expandLabel={`Edit ${descriptor.name}`}

@@ -200,3 +200,25 @@ export function normalizeChatFileReference(
   const parsed = FileResourceRefSchema.safeParse(resource);
   return parsed.success ? parsed.data : null;
 }
+
+export type RevealedHiddenChild = { path: string; name: string; kind: "file" | "directory" };
+
+/**
+ * File listings hide dot entries. When a tree reveals a selected path that
+ * runs through one, it needs that single hidden child of `directoryPath`
+ * added back so the path can be expanded; every other hidden entry stays hidden.
+ */
+export function revealedHiddenChild(
+  directoryPath: string,
+  selectedPath: string | undefined,
+  selectedIsDirectory = false,
+): RevealedHiddenChild | null {
+  if (!selectedPath) return null;
+  const prefix = directoryPath ? `${directoryPath}/` : "";
+  if (!selectedPath.startsWith(prefix)) return null;
+  const rest = selectedPath.slice(prefix.length).split("/");
+  const name = rest[0];
+  if (!name || !name.startsWith(".") || name === "." || name === "..") return null;
+  const kind = rest.length > 1 || selectedIsDirectory ? "directory" : "file";
+  return { path: `${prefix}${name}`, name, kind };
+}
