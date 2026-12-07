@@ -1,4 +1,5 @@
 import { createChatProviderCatalogService, validateChatProviderSelection } from "../../packages/gateway/src/chat/provider-catalog.js";
+import { managedPiChatInstances } from "../../packages/gateway/src/chat/managed-chat-catalog.js";
 import { resolveManagedPiSelection } from "../../packages/gateway/src/chat/managed-pi-route.js";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,6 +12,7 @@ import {
 } from "../../packages/gateway/src/ai-providers/service.js";
 import { initialProviderSettingsConfiguration } from "../../packages/gateway/src/ai-providers/provider-settings-persistence.js";
 import { projectProviderSettings } from "../../packages/gateway/src/ai-providers/provider-settings-projector.js";
+import { projectMatrixModelInventory } from "../../packages/gateway/src/ai-providers/provider-matrix-model-inventory.js";
 import type { MatrixFundedCredentialProvider } from "../../packages/gateway/src/funded-ai-credential-manager.js";
 import { createAgentLauncher } from "../../packages/gateway/src/agent-launcher.js";
 import type { GenericHarnessModelCatalogReader } from "../../packages/gateway/src/ai-providers/generic-harness-model-catalog.js";
@@ -211,6 +213,94 @@ describe("AiProviderService", () => {
       expect(result.accessSources.find(source => source.id === "owner_openai_profile"))
         .toMatchObject({ state: "ready", fundingKind: "owner_api_key", displayName: "OpenAI API key" });
     } finally { service.close(); }
+  });
+
+  it("routes a customer's Bedrock-ready Opus through Matrix Pi with the Bedrock protocol", async () => {
+    const model = "claude-opus-5";
+    const service = new AiProviderService({ homePath, fundedCredentialProvider: fundedProvider(), now: () => NOW,
+      fundedReadinessReader: { read: async () => ({
+        readiness: { state: "ready", checkedAt: NOW.toISOString(),
+          staleAfter: new Date(NOW.getTime() + 30_000).toISOString(), action: "none", safeReason: null },
+        allowedModelIds: [model], effectiveBedrockModelIds: [`anthropic/${model}`],
+      }) },
+    });
+    const clock = vi.spyOn(Date, "now").mockReturnValue(NOW.getTime());
+    try {
+      const snapshot = AiProviderSnapshotV3Schema.parse(await service.getSnapshot());
+      expect(snapshot.upstreamPreference).toBeUndefined();
+      await expect(resolveManagedPiSelection({ instanceId: "matrix_pi_default", model }, "owner_customer", {
+        providers: service,
+      })).resolves.toMatchObject({ accessSourceId: "matrix_included", route: {
+        api: "openai-completions", modelId: model, input: ["text"],
+      } });
+      expect(snapshot.models.find(entry => entry.id === model)?.dataPolicies).toContainEqual({
+        accessSourceId: "matrix_included", route: "matrix_relay", disclosureKey: "matrix-aws-bedrock",
+      });
+    } finally { service.close(); clock.mockRestore(); }
+  });
+
+  describe("managed model visibility", () => {
+    const bedrock = "bedrock/openai.gpt-oss-120b-1:0";
+    const cloudflare = "@cf/openai/gpt-oss-120b";
+    const sonnet = "claude-sonnet-5";
+    type ModelId = typeof bedrock | typeof cloudflare | typeof sonnet;
+    const discoverable: ModelId[] = [bedrock, cloudflare, sonnet];
+
+    it.each<{
+      catalog: string;
+      developer?: NonNullable<AiProviderSnapshotV3["upstreamPreference"]>["selectedUpstream"];
+      ready: ModelId[];
+      bedrockReady: string[];
+      visible: ModelId[];
+    }>([
+      { catalog: "customer Bedrock only", ready: [bedrock], bedrockReady: [bedrock], visible: [bedrock] },
+      { catalog: "customer mixed", ready: [bedrock, cloudflare], bedrockReady: [bedrock], visible: discoverable },
+      { catalog: "customer Cloudflare fallback", ready: [cloudflare], bedrockReady: [], visible: [cloudflare, sonnet] },
+      { catalog: "developer Bedrock only", developer: "aws_bedrock",
+        ready: [bedrock], bedrockReady: [bedrock], visible: discoverable },
+      { catalog: "developer Cloudflare", developer: "cloudflare",
+        ready: [cloudflare, sonnet], bedrockReady: [], visible: discoverable },
+      { catalog: "developer Bedrock Sonnet", developer: "aws_bedrock",
+        ready: [bedrock, sonnet], bedrockReady: [bedrock, `anthropic/${sonnet}`], visible: discoverable },
+    ])("shows the $catalog models in Chat and Settings", async ({ developer, ready, bedrockReady, visible }) => {
+      const checkedAt = NOW.toISOString();
+      const staleAfter = new Date(NOW.getTime() + 30_000).toISOString();
+      const service = new AiProviderService({ homePath, fundedCredentialProvider: fundedProvider(), now: () => NOW,
+        fundedReadinessReader: { read: async () => ({
+          readiness: { state: "ready", checkedAt, staleAfter, action: "none", safeReason: null },
+          allowedModelIds: ready, discoverableModelIds: discoverable, effectiveBedrockModelIds: bedrockReady,
+          ...(developer ? { upstreamPreference: { selectedUpstream: developer, effectiveUpstream: developer,
+            effectiveBedrockModelIds: bedrockReady, revision: 1, updatedAt: checkedAt, validThrough: staleAfter } } : {}),
+        }) },
+      });
+      try {
+        const snapshot = await service.getSnapshot();
+        const picker = managedPiChatInstances(snapshot, NOW.getTime())[0]!;
+        const inventory = projectMatrixModelInventory(snapshot, {
+          enabled: true, globalRevision: 1, runtimeRevision: 1, allowedModelIds: discoverable,
+          monthlyBudgetMicrousd: 500_000, checkedAt, staleAfter,
+        });
+        const labels = {
+          [bedrock]: developer ? "GPT-OSS 120B · Bedrock" : "GPT-OSS 120B",
+          [cloudflare]: developer ? "GPT-OSS 120B · Cloudflare" : "GPT-OSS 120B",
+          [sonnet]: developer
+            ? `Claude Sonnet 5 · ${bedrockReady.includes(`anthropic/${sonnet}`) ? "Bedrock" : "Cloudflare"}`
+            : "Claude Sonnet 5",
+        };
+        expect(picker.models).toHaveLength(visible.length);
+        expect(picker.models).toEqual(expect.arrayContaining(visible.map(id => expect.objectContaining({
+          id, displayName: labels[id], availability: ready.includes(id) ? "available" : "unavailable",
+        }))));
+        expect(inventory).toHaveLength(visible.length);
+        expect(inventory).toEqual(expect.arrayContaining(visible.map(id => expect.objectContaining({
+          id, displayName: labels[id],
+        }))));
+        expect(snapshot.models.find(model => model.id === sonnet)).toMatchObject({
+          displayName: "Claude Sonnet 5",
+          eligibleAccessSourceIds: expect.arrayContaining(["owner_anthropic_key", "owner_anthropic_profile"]),
+        });
+      } finally { service.close(); }
+    });
   });
 
   it("fresh managed admission rejects a policy revoked after a ready selection", async () => {

@@ -7,6 +7,9 @@ import {
   fetchActiveComputer,
   fetchAvailableIntegrations,
   fetchConnectedIntegrations,
+  fetchGmailConnectionOptions,
+  fetchIntegrationConnectionAttempt,
+  type IntegrationConnectOptions,
   mobileQueryKeys,
   refreshIntegrationConnection,
   syncIntegrationConnections,
@@ -33,12 +36,11 @@ export function useComputerIntegrations() {
     enabled: authEnabled && Boolean(computer),
     refetchInterval: 10_000,
     queryFn: async () => {
-      const token = await getToken();
-      if (!token || !computer) throw new Error("Integrations unavailable. Try again.");
+      if (!computer) throw new Error("Integrations unavailable. Try again.");
       const gatewayUrl = `${HOSTED_GATEWAY_URL}${computer.gatewayPath}`;
       const [available, connected] = await Promise.all([
-        fetchAvailableIntegrations(token, gatewayUrl),
-        fetchConnectedIntegrations(token, gatewayUrl),
+        fetchAvailableIntegrations(getToken, gatewayUrl),
+        fetchConnectedIntegrations(getToken, gatewayUrl),
       ]);
       return { available, connected };
     },
@@ -46,10 +48,9 @@ export function useComputerIntegrations() {
   const integrationQueryKey = mobileQueryKeys.integrations(userId ?? "signed-out", computerKey);
   const refreshMutation = useMutation({
     mutationFn: async (connectionId: string) => {
-      const token = await getToken();
-      if (!token || !computer) throw new Error("Could not refresh connection. Try again.");
+      if (!computer) throw new Error("Could not refresh connection. Try again.");
       await refreshIntegrationConnection(
-        token,
+        getToken,
         `${HOSTED_GATEWAY_URL}${computer.gatewayPath}`,
         connectionId,
       );
@@ -60,10 +61,9 @@ export function useComputerIntegrations() {
   });
   const deleteMutation = useMutation({
     mutationFn: async (connectionId: string) => {
-      const token = await getToken();
-      if (!token || !computer) throw new Error("Could not delete connection. Try again.");
+      if (!computer) throw new Error("Could not delete connection. Try again.");
       await deleteIntegrationConnection(
-        token,
+        getToken,
         `${HOSTED_GATEWAY_URL}${computer.gatewayPath}`,
         connectionId,
       );
@@ -73,22 +73,21 @@ export function useComputerIntegrations() {
     },
   });
   const startConnectionMutation = useMutation({
-    mutationFn: async (serviceId: string) => {
-      const token = await getToken();
-      if (!token || !computer) throw new Error("Could not start connection. Try again.");
+    mutationFn: async ({ serviceId, options }: { serviceId: string; options?: IntegrationConnectOptions }) => {
+      if (!computer) throw new Error("Could not start connection. Try again.");
       return createIntegrationConnectUrl(
-        token,
+        getToken,
         `${HOSTED_GATEWAY_URL}${computer.gatewayPath}`,
         serviceId,
+        options,
       );
     },
   });
   const syncMutation = useMutation({
     mutationFn: async () => {
-      const token = await getToken();
-      if (!token || !computer) throw new Error("Could not sync connections. Try again.");
+      if (!computer) throw new Error("Could not sync connections. Try again.");
       await syncIntegrationConnections(
-        token,
+        getToken,
         `${HOSTED_GATEWAY_URL}${computer.gatewayPath}`,
       );
     },
@@ -98,6 +97,7 @@ export function useComputerIntegrations() {
   });
 
   return {
+    connectionContextKey: `${userId ?? "signed-out"}:${computerKey}`,
     computer,
     available: integrations.data?.available ?? [],
     connected: integrations.data?.connected ?? [],
@@ -108,13 +108,22 @@ export function useComputerIntegrations() {
     isError: activeComputer.isError || integrations.isError,
     refreshConnection: (connectionId: string) => refreshMutation.mutateAsync(connectionId),
     deleteConnection: (connectionId: string) => deleteMutation.mutateAsync(connectionId),
-    startConnection: (serviceId: string) => startConnectionMutation.mutateAsync(serviceId),
+    gmailConnectionOptions: async () => {
+      if (!computer) throw new Error("Could not load Gmail connection options. Try again.");
+      return fetchGmailConnectionOptions(getToken, `${HOSTED_GATEWAY_URL}${computer.gatewayPath}`);
+    },
+    readConnectionAttempt: async (attemptId: string) => {
+      const token = await getToken();
+      if (!token || !computer) throw new Error("Could not confirm connection. Try connecting again.");
+      return fetchIntegrationConnectionAttempt(token, `${HOSTED_GATEWAY_URL}${computer.gatewayPath}`, attemptId);
+    },
+    startConnection: (serviceId: string, options?: IntegrationConnectOptions) => startConnectionMutation.mutateAsync({ serviceId, options }),
     syncConnections: () => syncMutation.mutateAsync(),
     isMutating: refreshMutation.isPending || deleteMutation.isPending,
     refreshingConnectionId: refreshMutation.isPending ? refreshMutation.variables : null,
     deletingConnectionId: deleteMutation.isPending ? deleteMutation.variables : null,
     connectingServiceId: startConnectionMutation.isPending
-      ? startConnectionMutation.variables
+      ? startConnectionMutation.variables?.serviceId ?? null
       : null,
     isSyncing: syncMutation.isPending,
     refresh: async () => {

@@ -1,15 +1,13 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
-import { z } from 'zod/v4';
 import { AccountDeletionAdmissionError, withAccountDeletionAdmission } from '../account-deletion/admission.js';
 import { createRegistrationToken, type RegistrationToken } from '../customer-vps-auth.js';
 import { renderCloudInitTemplate } from '../customer-vps-cloud-init.js';
 import type { CustomerVpsConfig } from '../customer-vps-config.js';
 import { buildHostConfig } from '../customer-vps-host-config.js';
 import { hostBundleUrlForImageVersion } from '../customer-vps-host-bundle.js';
-import { ClerkUserIdSchema, CustomerHandleSchema, RuntimeSlotSchema } from '../customer-vps-schema.js';
 import { toUserMachineRow } from '../database/user-machine-records.js';
-import { DEFAULT_DEVELOPER_TOOLS, DeveloperToolsSchema, type DeveloperToolId } from '../developer-tools.js';
+import { DEFAULT_DEVELOPER_TOOLS, type DeveloperToolId } from '../developer-tools.js';
 import {
   getActiveUserMachineByClerkId,
   getHostBundleRelease,
@@ -22,7 +20,20 @@ import {
 import { HOSTD_CREATE_TIMEOUT_MS, HostdError, type HostdClient } from './hostd-client.js';
 import type { MetalHost, MetalHostsRepository } from './metal-hosts-repository.js';
 import { enqueueMetalVmDeletion } from './metal-vm-deletions.js';
+import { admitMetalPreview } from './metal-preview-admission.js';
 import { isMetalRegistrationExpired, neverRegistered } from './metal-registration-window.js';
+import {
+  HOSTD_TIER, METAL_DEVELOPER_TOOLS, METAL_PREVIEW_HEADROOM_RESERVE_MIB, METAL_PREVIEW_MAX_ACTIVE, METAL_VM_SHAPES,
+  PreviewInputSchema, ProvisionInputSchema,
+  type MetalPreviewProvisionResult, type MetalProvisionResult, type MetalTier,
+} from './metal-build-contract.js';
+import { errorCode, mapBounded, withMetalServerEnv } from './metal-build-helpers.js';
+
+export {
+  METAL_DEVELOPER_TOOLS, METAL_PREVIEW_HEADROOM_RESERVE_MIB, METAL_PREVIEW_MAX_ACTIVE, METAL_VM_SHAPES,
+} from './metal-build-contract.js';
+export type { MetalPreviewProvisionResult, MetalProvisionResult, MetalTier } from './metal-build-contract.js';
+export { withMetalServerEnv } from './metal-build-helpers.js';
 
 /**
  * Provisions owner runtimes as VMs on Matrix-operated metal hosts (spec 2691,
@@ -58,44 +69,6 @@ export const METAL_PROVISION_MIN_INTERVAL_MS = 30_000;
 const PROVISION_THROTTLE_MAX_ENTRIES = 10_000;
 /** Background teardowns in flight; one per failed-row transition, capped for shutdown drains. */
 const BACKGROUND_DESTROY_MAX = 256;
-
-export type MetalTier = 'free' | 'paid';
-
-/**
- * Free VM limits from the metal design. Paid sizing on metal is not decided;
- * an upgraded owner keeps their VM and changes policy through hostd instead of
- * being provisioned again, so paid uses the same create shape for now.
- */
-export const METAL_VM_SHAPES = {
-  // 40 GiB thin disk: the golden (~17 GB) plus Browser (~1 GB, needs 2 GiB free)
-  // and owner data. Must not exceed hostd's FREE_DISK_GIB
-  // (packages/hostd/src/vm-lifecycle.ts), which refuses larger free creates.
-  free: { bootMiB: 2048, maxMiB: 8192, diskGiB: 40 },
-  paid: { bootMiB: 2048, maxMiB: 8192, diskGiB: 20 },
-} as const;
-
-/**
- * Developer tools preinstalled per tier when the caller names none. Free
- * runtimes always preinstall only Claude Code and Codex (the free plan selects
- * no tools); OpenCode and Pi stay installable from the Terminal + menu. Paid
- * uses the owner's plan-step choice, else the default set.
- */
-export const METAL_DEVELOPER_TOOLS: Record<MetalTier, readonly DeveloperToolId[]> = {
-  free: ['codex', 'claude-code'],
-  paid: DEFAULT_DEVELOPER_TOOLS,
-};
-
-export type MetalProvisionResult = { machineId: string }
-  | { error: 'busy' | 'unavailable' | 'throttled' | 'retry_exhausted' | 'support_required' };
-
-const ProvisionInputSchema = z.object({
-  clerkUserId: ClerkUserIdSchema,
-  handle: CustomerHandleSchema,
-  tier: z.enum(['free', 'paid']),
-  runtimeSlot: RuntimeSlotSchema.optional().default('primary'),
-  /** A paid owner's plan-step choice (canonicalized like the Hetzner path). Ignored for free. */
-  developerTools: DeveloperToolsSchema.optional(),
-});
 
 type Log = (event: string, fields: Record<string, unknown>) => void;
 const defaultLog: Log = (event, fields) => console.error(`[metal-provisioner] ${event}`, JSON.stringify(fields));
@@ -133,69 +106,24 @@ export interface MetalProvisionerDeps {
   poolMaxDataPercent?: number;
   /** Thin-pool Metadata% above which a host takes no new VM. Default 80. */
   poolMaxMetadataPercent?: number;
+  /** Active metal previews allowed platform-wide. Default METAL_PREVIEW_MAX_ACTIVE. */
+  previewMaxActive?: number;
+  /** Host memory kept for free users after a preview's ceiling. Default METAL_PREVIEW_HEADROOM_RESERVE_MIB. */
+  previewHeadroomReserveMiB?: number;
   log?: Log;
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * Build lifecycle hooks (ENG-520 telemetry). Called after the write
+   * committed; fire-and-forget, a throwing hook is logged and ignored.
+   */
+  lifecycle?: MetalBuildLifecycle;
 }
 
-function errorCode(error: unknown): string {
-  if (error instanceof HostdError) return error.code;
-  return error instanceof Error ? error.name : 'unknown';
-}
-
-/**
- * Adds `MATRIX_SERVER_PROVIDER=metal`, `MATRIX_SERVER_REF=<machineId>` and
- * `MATRIX_UPDATE_EXPANSION_FACTOR=5` to host.env, right after its `MATRIX_MACHINE_ID` line and at the same indent.
- * hostd assigns the VM id on create, after this renders, so the guest names
- * its platform machine instead. The lines are added here rather than through
- * template placeholders so Hetzner user data, which runs within bytes of its
- * 32 KiB limit, stays byte-identical. Returns null unless the template has
- * exactly one such line.
- */
-/**
- * The platform's app origin as a guest env line, so the VM's gateway trusts
- * Browser/Cloud desktop requests from it (the gateway otherwise assumes
- * https://app.matrix-os.com). Only a bare https origin is written.
- */
-function publicAppOriginLine(indent: string, origin: string | undefined): string {
-  if (origin === undefined) return '';
-  try {
-    const url = new URL(origin);
-    if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) return '';
-    if (url.origin !== origin.replace(/\/$/, '')) return '';
-    return `\n${indent}MATRIX_PUBLIC_APP_URL=${url.origin}`;
-  } catch (error) {
-    if (error instanceof TypeError) return '';
-    throw error;
-  }
-}
-
-export function withMetalServerEnv(userData: string, machineId: string, publicAppOrigin?: string): string | null {
-  const escaped = machineId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = new RegExp(`^([ \\t]*)MATRIX_MACHINE_ID=${escaped}$`, 'gm');
-  const matches = [...userData.matchAll(pattern)];
-  if (matches.length !== 1) return null;
-  const [line, indent] = matches[0]!;
-  const at = matches[0]!.index + line.length;
-  // A metal disk holds the app plus its rollback copy (~4.2 GiB each), so the
-  // shared update check's default 8x-download headroom refuses the second
-  // update on a 40 GiB disk. An update needs ~4.3x (download + unpacked app).
-  const added = `\n${indent}MATRIX_SERVER_PROVIDER=metal\n${indent}MATRIX_SERVER_REF=${machineId}`
-    + `\n${indent}MATRIX_UPDATE_EXPANSION_FACTOR=5`
-    + publicAppOriginLine(indent, publicAppOrigin);
-  return userData.slice(0, at) + added + userData.slice(at);
-}
-
-async function mapBounded<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let next = 0;
-  async function worker(): Promise<void> {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await fn(items[index]!);
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
+export interface MetalBuildLifecycle {
+  /** A new build row was claimed and its VM is being created. */
+  buildStarted?(input: { clerkUserId: string; machineId: string; tier: MetalTier; attempt: number }): void;
+  /** A build row was failed (its `failure_code`). */
+  buildFailed?(input: { clerkUserId: string; machineId: string; failureCode: string }): void;
 }
 
 export function createMetalProvisioner(deps: MetalProvisionerDeps) {
@@ -213,6 +141,19 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
   // Per-instance; the DB attempt ceiling is the bound across instances.
   const lastBuildStart = new Map<string, number>();
   const backgroundDestroys = new Set<Promise<void>>();
+
+  function notify(event: string, call: (lifecycle: MetalBuildLifecycle) => void): void {
+    if (!deps.lifecycle) return;
+    try {
+      call(deps.lifecycle);
+    } catch (error: unknown) {
+      log('lifecycle_hook_failed', { event, code: errorCode(error) });
+    }
+  }
+
+  function notifyFailed(clerkUserId: string, machineId: string, failureCode: string): void {
+    notify('build_failed', (lifecycle) => lifecycle.buildFailed?.({ clerkUserId, machineId, failureCode }));
+  }
 
   /** Admits one build start per owner per window. */
   function admitBuildStart(clerkUserId: string): boolean {
@@ -238,13 +179,17 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
    * that never registered (a computer that ran needs support, not a rebuild),
    * and only below the attempt ceiling.
    */
-  function rebuildRefusal(failed: { attempt: number; lastSeenAt: string | null; recoveryOldServerId: number | null }):
-    'support_required' | 'retry_exhausted' | null {
-    if (!neverRegistered(failed)) return 'support_required';
+  function rebuildRefusal(
+    failed: { attempt: number; lastSeenAt: string | null; recoveryOldServerId: number | null },
+    disposable = false,
+  ): 'support_required' | 'retry_exhausted' | null {
+    // A preview holds no owner data: one that ran may be rebuilt too.
+    if (!disposable && !neverRegistered(failed)) return 'support_required';
     return failed.attempt >= maxAttempts ? 'retry_exhausted' : null;
   }
 
-  type Placement = { host: MetalHost } | { error: 'busy' | 'unavailable' };
+  /** `hosts`: every eligible host, best first (`host` is hosts[0]). */
+  type Placement = { host: MetalHost; hosts: MetalHost[] } | { error: 'busy' | 'unavailable' };
 
   const poolMaxDataPercent = deps.poolMaxDataPercent ?? METAL_POOL_MAX_DATA_PERCENT;
   const poolMaxMetadataPercent = deps.poolMaxMetadataPercent ?? METAL_POOL_MAX_METADATA_PERCENT;
@@ -255,7 +200,11 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
    * usage counts as full). Ties go to the emptier thin pool, then the host
    * running fewer VMs. Unreachable and excluded hosts are skipped.
    */
-  async function place(bootMiB: number, excluded: ReadonlySet<string> = new Set()): Promise<Placement> {
+  async function place(
+    bootMiB: number,
+    excluded: ReadonlySet<string> = new Set(),
+    requiredHeadroomMiB = bootMiB,
+  ): Promise<Placement> {
     let hosts: MetalHost[];
     try {
       hosts = await deps.hosts.listActive();
@@ -284,7 +233,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
         thinPool: capacity.thinPool,
       }))
       .filter((c) => {
-        if (c.headroomMiB < bootMiB || c.poolFreeBytes <= METAL_POOL_FREE_MIN_BYTES) return false;
+        if (c.headroomMiB < requiredHeadroomMiB || c.poolFreeBytes <= METAL_POOL_FREE_MIN_BYTES) return false;
         // null: hostd tried and could not read its pool (it refuses creates too).
         if (c.thinPool === null) return false;
         // Absent: a legacy hostd without the pool guard. Placeable during a
@@ -298,7 +247,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
       .sort((a, b) => b.headroomMiB - a.headroomMiB
         || (a.thinPool?.dataPercent ?? 100) - (b.thinPool?.dataPercent ?? 100)
         || a.runningVms - b.runningVms || a.host.name.localeCompare(b.host.name));
-    return candidates[0] ? { host: candidates[0].host } : { error: 'busy' };
+    return candidates[0] ? { host: candidates[0].host, hosts: candidates.map((c) => c.host) } : { error: 'busy' };
   }
 
   async function renderUserData(input: {
@@ -308,6 +257,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
     runtimeSlot: string;
     registration: RegistrationToken;
     developerTools: readonly DeveloperToolId[];
+    provisioningClass: 'customer' | 'preview';
   }): Promise<{ userData: string; imageVersion: string; bundleSha256: string } | null> {
     try {
       // A VM is a clone of the golden disk, so it runs the golden's bundle: pin
@@ -327,7 +277,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
       };
       const hostConfig = buildHostConfig(
         config,
-        { clerkUserId: input.clerkUserId, handle: input.handle, runtimeSlot: input.runtimeSlot, provisioningClass: 'customer',
+        { clerkUserId: input.clerkUserId, handle: input.handle, runtimeSlot: input.runtimeSlot, provisioningClass: input.provisioningClass,
           developerTools: [...input.developerTools] },
         input.machineId,
         input.registration.token,
@@ -363,7 +313,12 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
     }
   }
 
-  type Claim = { created: true } | { existing: string } | { error: 'unavailable' | 'support_required' | 'retry_exhausted' };
+  type Claim = { created: true; attempt: number } | { existing: string }
+    | { error: 'unavailable' | 'support_required' | 'retry_exhausted' | 'busy' | 'free_owner' | 'owner_limit' | 'host_full' };
+  /** `host_full`: this host only (its committed ceilings); the build tries the next eligible host. */
+  type AdmitRefusal = 'busy' | 'free_owner' | 'owner_limit' | 'host_full';
+  /** A preview's extra admission, run in the claim transaction before a new row is written. */
+  type Admit = (trx: PlatformDB, host: MetalHost) => Promise<AdmitRefusal | null>;
 
   /** Inserts the provisioning row under the owner's provisioning lock, or reports the runtime already in the slot. */
   async function claimSlot(row: {
@@ -377,6 +332,10 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
     registration: RegistrationToken;
     developerTools: readonly DeveloperToolId[];
     at: Date;
+    provisioningClass: 'customer' | 'preview';
+    accessClerkUserIds: readonly string[];
+    disposable: boolean;
+    admit?: Admit;
   }): Promise<Claim> {
     try {
       return await withAccountDeletionAdmission(db, row.clerkUserId, async (trx): Promise<Claim> => {
@@ -387,8 +346,12 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
         if (current) {
           if (current.substrate !== 'metal') return { error: 'unavailable' };
           if (current.status !== 'failed') return { existing: current.machineId };
-          const refusal = rebuildRefusal(current);
+          const refusal = rebuildRefusal(current, row.disposable);
           if (refusal) return { error: refusal };
+        }
+        const refused = row.admit ? await row.admit(trx, row.host) : null;
+        if (refused) return { error: refused };
+        if (current) {
           attempt = current.attempt + 1;
           await retireUserMachine(trx, current.machineId, row.at.toISOString());
           // A stale row failed by this request already had its teardown queued
@@ -420,7 +383,8 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
             substrate: 'metal',
             generation: 1,
             metalHostId: row.host.id,
-            provisioningClass: 'customer',
+            provisioningClass: row.provisioningClass,
+            accessClerkUserIds: [...row.accessClerkUserIds],
             status: 'provisioning',
             attempt,
             developerTools: [...row.developerTools],
@@ -435,7 +399,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
           .onConflict((oc) => oc.doNothing())
           .returning('machine_id')
           .executeTakeFirst();
-        if (inserted) return { created: true };
+        if (inserted) return { created: true, attempt };
         const winner = await getActiveUserMachineByClerkId(trx, row.clerkUserId, row.runtimeSlot);
         return winner?.substrate === 'metal' && winner.status !== 'failed'
           ? { existing: winner.machineId }
@@ -514,7 +478,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
    * Marks a row whose create failed as failed and queues its teardown in one
    * transaction. A row the guest already registered is left running.
    */
-  async function failCreate(machineId: string, host: MetalHost, createError: unknown): Promise<MetalProvisionResult> {
+  async function failCreate(clerkUserId: string, machineId: string, host: MetalHost, createError: unknown): Promise<MetalProvisionResult> {
     const code = errorCode(createError);
     log('hostd_create_failed', { machineId, hostId: host.id, code });
     const at = now();
@@ -541,6 +505,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
         });
         return true;
       });
+      if (failed) notifyFailed(clerkUserId, machineId, 'provider_unavailable');
       if (!failed && (await getUserMachine(db, machineId))?.status === 'running') return { machineId };
     } catch (error: unknown) {
       // The row stays provisioning; reconcileStale fails it and queues teardown after the registration window.
@@ -557,7 +522,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
    * teardown in one transaction, so no VM runs unrecorded; registration also
    * refuses a metal row without a VM id.
    */
-  async function recordCreated(machineId: string, host: MetalHost, vm: { id: string; privateIPv4: string }): Promise<MetalProvisionResult> {
+  async function recordCreated(clerkUserId: string, machineId: string, host: MetalHost, vm: { id: string; privateIPv4: string }): Promise<MetalProvisionResult> {
     for (let attempt = 1; attempt <= METAL_VM_RECORD_ATTEMPTS; attempt += 1) {
       try {
         const recorded = await db.executor.updateTable('user_machines')
@@ -585,8 +550,10 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
       }
     }
     const at = now();
+    let rowFailed = false;
     try {
       const kept = await runInPlatformTransaction(db, async (trx) => {
+        rowFailed = false;
         const failed = await trx.executor.updateTable('user_machines')
           .set({ status: 'failed', failure_code: 'provider_unavailable', failure_at: at.toISOString() })
           .where('machine_id', '=', machineId)
@@ -611,8 +578,10 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
         await enqueueMetalVmDeletion(trx, {
           metalHostId: host.id, machineId, generation: 1, metalVmId: vm.id, reason: 'create_unrecorded', now: at,
         });
+        rowFailed = failed !== undefined;
         return false;
       });
+      if (rowFailed) notifyFailed(clerkUserId, machineId, 'provider_unavailable');
       if (kept) {
         log('create_record_recovered', { machineId, hostId: host.id });
         return { machineId };
@@ -636,7 +605,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
   ): Promise<boolean> {
     if (!row.metalHostId) return false;
     const metalHostId = row.metalHostId;
-    return runInPlatformTransaction(db, async (trx) => {
+    const owner = await runInPlatformTransaction(db, async (trx) => {
       const updated = await trx.executor.updateTable('user_machines')
         .set({ status: 'failed', failure_code: 'registration_timeout', failure_at: at.toISOString() })
         .where('machine_id', '=', row.machineId)
@@ -644,9 +613,9 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
         .where('status', '=', 'provisioning')
         .where('registration_token_expires_at', '<', at.toISOString())
         .where('deleted_at', 'is', null)
-        .returning('machine_id')
+        .returning('clerk_user_id')
         .executeTakeFirst();
-      if (!updated) return false;
+      if (!updated) return null;
       await enqueueMetalVmDeletion(trx, {
         metalHostId,
         machineId: row.machineId,
@@ -655,8 +624,11 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
         reason: 'registration_timeout',
         now: at,
       });
-      return true;
+      return updated.clerk_user_id;
     });
+    if (owner === null) return false;
+    notifyFailed(owner, row.machineId, 'registration_timeout');
+    return true;
   }
 
   /**
@@ -698,6 +670,151 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
     return failed ? 'failed' : 'unchanged';
   }
 
+  interface BuildProfile {
+    /** Owner builds name their plan tier for the build-started hook (ENG-520 telemetry); previews have none. */
+    tier?: MetalTier;
+    clerkUserId: string;
+    handle: string;
+    runtimeSlot: string;
+    shape: { bootMiB: number; maxMiB: number; diskGiB: number };
+    hostdTier: 'free' | 'paid';
+    developerTools: readonly DeveloperToolId[];
+    provisioningClass: 'customer' | 'preview';
+    accessClerkUserIds: readonly string[];
+    /** Holds no owner data, so a failed one that ran may be rebuilt. */
+    disposable: boolean;
+    /** Headroom a host must have left for this VM (defaults to its boot memory). */
+    requiredHeadroomMiB: number;
+    admit?: Admit;
+    /**
+     * Whether a hostd capacity refusal may move the claimed row to another host.
+     * Off for previews: their admission was checked against the first host's
+     * committed ceilings, so a refused preview gives up (the workflow falls back).
+     */
+    retargetOnCapacity: boolean;
+    /** Runs on the runtime already in the slot before it is returned (a preview's access list). */
+    onExisting?: (machineId: string) => Promise<void>;
+  }
+
+  /** Places, records, and creates one VM; owner policy belongs to the caller. */
+  async function build(profile: BuildProfile): Promise<MetalProvisionResult | { error: 'free_owner' | 'owner_limit' }> {
+    const { clerkUserId, handle, runtimeSlot, developerTools, shape } = profile;
+    const existingRuntime = async (machineId: string) => {
+      await profile.onExisting?.(machineId);
+      return { machineId };
+    };
+
+    // Cheap idempotency check before probing hosts; the claim re-checks under the lock.
+    let existing = await getActiveUserMachineByClerkId(db, clerkUserId, runtimeSlot);
+    // A guest that never registered (its first boot failed) would otherwise be
+    // returned forever wherever no maintenance worker runs reconcileStale.
+    if (existing && isMetalRegistrationExpired(existing, now())) {
+      if (await failExpired(existing) === 'error') return { error: 'unavailable' };
+      existing = await getActiveUserMachineByClerkId(db, clerkUserId, runtimeSlot);
+    }
+    if (existing && (existing.substrate !== 'metal' || existing.status !== 'failed')) {
+      return existing.substrate === 'metal' ? existingRuntime(existing.machineId) : { error: 'unavailable' };
+    }
+    // Checked here for every route (claimSlot re-checks under the lock).
+    const refusal = existing ? rebuildRefusal(existing, profile.disposable) : null;
+    if (refusal) return { error: refusal };
+    // Throttle rebuilds only: a first build is idempotent (later calls return
+    // its row), so only a failing build can drive a create loop.
+    if (existing && !admitBuildStart(clerkUserId)) return { error: 'throttled' };
+    // A busy answer started no build: it must not hold the rebuild throttle.
+    const busy = (): MetalProvisionResult => {
+      if (existing) lastBuildStart.delete(clerkUserId);
+      return { error: 'busy' };
+    };
+
+    const placement = await place(shape.bootMiB, new Set(), profile.requiredHeadroomMiB);
+    if ('error' in placement) {
+      if (placement.error === 'busy') return busy();
+      if (existing) lastBuildStart.delete(clerkUserId);
+      return placement;
+    }
+    const at = now();
+    const machineId = machineIdFactory();
+    const registration = tokenFactory(at, config.registrationTokenTtlMs);
+    const rendered = await renderUserData({
+      machineId, clerkUserId, handle, runtimeSlot, registration, developerTools, provisioningClass: profile.provisioningClass,
+    });
+    if (!rendered) return { error: 'unavailable' };
+
+    // A host-specific admission refusal moves on to the next eligible host;
+    // each host is checked inside its own claim transaction.
+    let host = placement.host;
+    let claim: Claim = { error: 'host_full' };
+    for (const candidate of profile.admit ? placement.hosts : [placement.host]) {
+      host = candidate;
+      claim = await claimSlot({
+        machineId, clerkUserId, handle, runtimeSlot, host, imageVersion: rendered.imageVersion, bundleSha256: rendered.bundleSha256,
+        registration, developerTools, at, provisioningClass: profile.provisioningClass,
+        accessClerkUserIds: profile.accessClerkUserIds, disposable: profile.disposable, ...(profile.admit ? { admit: profile.admit } : {}),
+      });
+      if (!('error' in claim) || claim.error !== 'host_full') break;
+    }
+    if ('error' in claim) {
+      if (claim.error === 'busy' || claim.error === 'host_full') return busy();
+      if (existing) lastBuildStart.delete(clerkUserId);
+      return { error: claim.error };
+    }
+    if ('existing' in claim) return existingRuntime(claim.existing);
+    const { attempt } = claim;
+    if (profile.tier) {
+      const tier = profile.tier;
+      notify('build_started', (lifecycle) => lifecycle.buildStarted?.({ clerkUserId, machineId, tier, attempt }));
+    }
+
+    const createSpec = {
+      machineId,
+      generation: 1,
+      handle,
+      tier: profile.hostdTier,
+      bootMiB: shape.bootMiB,
+      maxMiB: shape.maxMiB,
+      diskGiB: shape.diskGiB,
+      userData: rendered.userData,
+      goldenVersion: deps.goldenVersion,
+    };
+    // A capacity refusal (thin pool too full) happens before hostd creates
+    // anything: try the next host instead of failing the build.
+    const excluded = new Set<string>();
+    let target = host;
+    for (;;) {
+      try {
+        const vm = await deps.clientFor(target).createVm(createSpec);
+        return recordCreated(clerkUserId, machineId, target, vm);
+      } catch (error: unknown) {
+        if (!(error instanceof HostdError && error.code === 'capacity')) return failCreate(clerkUserId, machineId, target, error);
+        log('hostd_create_capacity', { machineId, hostId: target.id });
+        excluded.add(target.id);
+      }
+      const next = profile.retargetOnCapacity
+        ? await place(shape.bootMiB, excluded, profile.requiredHeadroomMiB)
+        : { error: 'busy' as const };
+      if ('error' in next || !await retargetClaim(machineId, target.id, next.host.id)) {
+        await releaseClaim(machineId, target.id);
+        // The started build ends here: no host had capacity for it.
+        notifyFailed(clerkUserId, machineId, 'host_capacity_full');
+        return busy();
+      }
+      target = next.host;
+    }
+  }
+
+  const previewMaxActive = deps.previewMaxActive ?? METAL_PREVIEW_MAX_ACTIVE;
+  const previewReserveMiB = deps.previewHeadroomReserveMiB ?? METAL_PREVIEW_HEADROOM_RESERVE_MIB;
+
+  function admitPreview(clerkUserId: string, handle: string, ownerLimit: number): Admit {
+    return (trx, host) => admitMetalPreview(trx, {
+      clerkUserId, handle, ownerLimit, maxActive: previewMaxActive,
+      host, previewMaxMiB: METAL_VM_SHAPES.preview.maxMiB,
+      otherMaxMiB: Math.max(METAL_VM_SHAPES.free.maxMiB, METAL_VM_SHAPES.paid.maxMiB),
+      reserveMiB: previewReserveMiB,
+    });
+  }
+
   return {
     async provision(input: {
       clerkUserId: string; handle: string; tier: MetalTier; runtimeSlot?: string; developerTools?: readonly DeveloperToolId[];
@@ -705,85 +822,51 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
       const parsed = ProvisionInputSchema.safeParse(input);
       if (!parsed.success) return { error: 'unavailable' };
       const { clerkUserId, handle, tier, runtimeSlot } = parsed.data;
-      const developerTools = tier === 'free'
-        ? METAL_DEVELOPER_TOOLS.free
-        : parsed.data.developerTools ?? METAL_DEVELOPER_TOOLS.paid;
-
-      // Cheap idempotency check before probing hosts; the claim re-checks under the lock.
-      let existing = await getActiveUserMachineByClerkId(db, clerkUserId, runtimeSlot);
-      // A guest that never registered (its first boot failed) would otherwise be
-      // returned forever wherever no maintenance worker runs reconcileStale.
-      if (existing && isMetalRegistrationExpired(existing, now())) {
-        if (await failExpired(existing) === 'error') return { error: 'unavailable' };
-        existing = await getActiveUserMachineByClerkId(db, clerkUserId, runtimeSlot);
-      }
-      if (existing && (existing.substrate !== 'metal' || existing.status !== 'failed')) {
-        return existing.substrate === 'metal' ? { machineId: existing.machineId } : { error: 'unavailable' };
-      }
-      // Checked here for every route (claimSlot re-checks under the lock).
-      const refusal = existing ? rebuildRefusal(existing) : null;
-      if (refusal) return { error: refusal };
-      // Throttle rebuilds only: a first build is idempotent (later calls return
-      // its row), so only a failing build can drive a create loop.
-      if (existing && !admitBuildStart(clerkUserId)) return { error: 'throttled' };
-      // A busy answer started no build: it must not hold the rebuild throttle.
-      const busy = (): MetalProvisionResult => {
-        if (existing) lastBuildStart.delete(clerkUserId);
-        return { error: 'busy' };
-      };
-
       const shape = METAL_VM_SHAPES[tier];
-      const placement = await place(shape.bootMiB);
-      if ('error' in placement) {
-        if (placement.error === 'busy') return busy();
-        if (existing) lastBuildStart.delete(clerkUserId);
-        return placement;
-      }
-      const { host } = placement;
-
-      const at = now();
-      const machineId = machineIdFactory();
-      const registration = tokenFactory(at, config.registrationTokenTtlMs);
-      const rendered = await renderUserData({ machineId, clerkUserId, handle, runtimeSlot, registration, developerTools });
-      if (!rendered) return { error: 'unavailable' };
-
-      const claim = await claimSlot({
-        machineId, clerkUserId, handle, runtimeSlot, host, imageVersion: rendered.imageVersion, bundleSha256: rendered.bundleSha256, registration, developerTools, at,
+      const result = await build({
+        tier, clerkUserId, handle, runtimeSlot, shape, hostdTier: HOSTD_TIER[tier],
+        developerTools: tier === 'free'
+          ? METAL_DEVELOPER_TOOLS.free
+          : parsed.data.developerTools ?? METAL_DEVELOPER_TOOLS.paid,
+        provisioningClass: 'customer', accessClerkUserIds: [], disposable: false, requiredHeadroomMiB: shape.bootMiB,
+        retargetOnCapacity: true,
       });
-      if ('error' in claim) return claim;
-      if ('existing' in claim) return { machineId: claim.existing };
+      if (!('error' in result)) return result;
+      // Owner builds pass no admission, so they never answer its refusals.
+      const { error } = result;
+      return error === 'free_owner' || error === 'owner_limit' ? { error: 'unavailable' } : { error };
+    },
 
-      const createSpec = {
-        machineId,
-        generation: 1,
-        handle,
-        tier,
-        bootMiB: shape.bootMiB,
-        maxMiB: shape.maxMiB,
-        diskGiB: shape.diskGiB,
-        userData: rendered.userData,
-        goldenVersion: deps.goldenVersion,
-      };
-      // A capacity refusal (thin pool too full) happens before hostd creates
-      // anything: try the next host instead of failing the build.
-      const excluded = new Set<string>();
-      let target = host;
-      for (;;) {
-        try {
-          const vm = await deps.clientFor(target).createVm(createSpec);
-          return recordCreated(machineId, target, vm);
-        } catch (error: unknown) {
-          if (!(error instanceof HostdError && error.code === 'capacity')) return failCreate(machineId, target, error);
-          log('hostd_create_capacity', { machineId, hostId: target.id });
-          excluded.add(target.id);
-        }
-        const next = await place(shape.bootMiB, excluded);
-        if ('error' in next || !await retargetClaim(machineId, target.id, next.host.id)) {
-          await releaseClaim(machineId, target.id);
-          return busy();
-        }
-        target = next.host;
-      }
+    /**
+     * A `preview-vps` PR preview (spec 2712): handle and runtime slot are
+     * `pr-<N>`, its row is preview-class with the reviewers' access list, and
+     * a rerun returns the same VM with that list replaced.
+     */
+    async provisionPreview(input: {
+      clerkUserId: string; handle: string; accessClerkUserIds: readonly string[]; ownerPreviewLimit: number;
+    }): Promise<MetalPreviewProvisionResult> {
+      const parsed = PreviewInputSchema.safeParse(input);
+      if (!parsed.success) return { error: 'unavailable' };
+      const { clerkUserId, handle, accessClerkUserIds, ownerPreviewLimit } = parsed.data;
+      const shape = METAL_VM_SHAPES.preview;
+      const result = await build({
+        clerkUserId, handle, runtimeSlot: handle, shape, hostdTier: HOSTD_TIER.preview,
+        developerTools: DEFAULT_DEVELOPER_TOOLS, provisioningClass: 'preview', accessClerkUserIds,
+        disposable: true, requiredHeadroomMiB: shape.maxMiB + previewReserveMiB, retargetOnCapacity: false,
+        admit: admitPreview(clerkUserId, handle, ownerPreviewLimit),
+        onExisting: async (machineId) => {
+          await db.executor.updateTable('user_machines')
+            .set({ access_clerk_user_ids: [...accessClerkUserIds] })
+            .where('machine_id', '=', machineId)
+            .where('provisioning_class', '=', 'preview')
+            .where('deleted_at', 'is', null)
+            .execute();
+        },
+      });
+      if (!('error' in result)) return result;
+      // Previews are never support cases: a refused rebuild is just unavailable.
+      const { error } = result;
+      return error === 'support_required' ? { error: 'unavailable' } : { error };
     },
 
     /**

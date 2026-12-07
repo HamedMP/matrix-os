@@ -84,6 +84,7 @@ export default defineConfig({
       "@matrix-os/contracts/routine-destination": path.resolve(__dirname, "packages/contracts/src/routine-destination.ts"),
       "@matrix-os/contracts/herdr-terminals": path.resolve(__dirname, "packages/contracts/src/herdr-terminals.ts"),
       "@matrix-os/contracts/runtime-lifecycle": path.resolve(__dirname, "packages/contracts/src/runtime-lifecycle.ts"),
+      "@matrix-os/contracts/free-plan-copy": path.resolve(__dirname, "packages/contracts/src/free-plan-copy.ts"),
       "@matrix-os/contracts/routine-cli": path.resolve(__dirname, "packages/contracts/src/routine-cli.ts"),
       "@matrix-os/contracts/bots": path.resolve(__dirname, "packages/contracts/src/bots/index.ts"),
       "@matrix-os/contracts/keyboard-shortcuts": path.resolve(__dirname, "packages/contracts/src/keyboard-shortcuts.ts"),
@@ -100,6 +101,12 @@ export default defineConfig({
       "@matrix-os/contracts/preview-pair-launch": path.resolve(__dirname, "packages/contracts/src/preview-pair-launch.ts"),
       "@matrix-os/contracts/preview-pair-control": path.resolve(__dirname, "packages/contracts/src/preview-pair-control.ts"),
       "@matrix-os/contracts/preview-pair": path.resolve(__dirname, "packages/contracts/src/preview-pair.ts"),
+      "@matrix-os/contracts/app-files": path.resolve(__dirname, "packages/contracts/src/app-files.ts"),
+      "@matrix-os/contracts/app-data": path.resolve(__dirname, "packages/contracts/src/app-data.ts"),
+      "@matrix-os/contracts/owner-file-lock": path.resolve(__dirname, "packages/contracts/src/owner-file-lock.ts"),
+      "@matrix-os/contracts/office-open-with": path.resolve(__dirname, "packages/contracts/src/office-open-with.ts"),
+      "@matrix-os/contracts/office-documents": path.resolve(__dirname, "packages/contracts/src/office-documents.ts"),
+      "@matrix-os/contracts/project-tasks": path.resolve(__dirname, "packages/contracts/src/project-tasks.ts"),
       "@matrix-os/contracts": path.resolve(__dirname, "packages/contracts/src/index.ts"),
       "@matrix-os/observability/postgres": path.resolve(__dirname, "packages/observability/src/postgres.ts"),
       "@matrix-os/observability/client": path.resolve(
@@ -132,6 +139,7 @@ export default defineConfig({
       ),
       "@matrix-os/kernel": path.resolve(__dirname, "packages/kernel/src/index.ts"),
       vitest: path.resolve(__dirname, "node_modules/vitest"),
+      "@tanstack/react-query": path.resolve(__dirname, "shell/node_modules/@tanstack/react-query"),
       react: path.resolve(__dirname, "node_modules/react"),
       "react-dom": path.resolve(__dirname, "node_modules/react-dom"),
       "@aws-sdk/client-s3": path.resolve(__dirname, "node_modules/@aws-sdk/client-s3"),
@@ -141,6 +149,8 @@ export default defineConfig({
     // Tests must never send CLI telemetry. CI lanes (e.g. Linux qualification) may export PostHog
     // tokens with no network, and a failed capture would add stray lines to spawned CLI stderr.
     env: { MATRIX_NO_TELEMETRY: "1" },
+    // Generates home/apps/_shared/office-engine (git-ignored) for the office app suites.
+    globalSetup: ["tests/helpers/office-engine-global-setup.ts"],
     globals: true,
     setupFiles: ["tests/setup/flush-jsdom-timers.ts"],
     server: {
@@ -165,7 +175,16 @@ export default defineConfig({
     // tests/e2e is owned by vitest.e2e.config.ts (bun run test:e2e); the
     // desktop suites there launch Electron, which fails on headless unit
     // runners when the unit glob accidentally collects them.
-    exclude: ["tests/**/*.integration.ts", "tests/e2e/**", "node_modules", "dist", ".next"],
+    exclude: ["tests/**/*.integration.ts", "tests/e2e/**", "node_modules", "dist", ".next",
+      // Mandatory Collaboration PostgreSQL lane owns the archive-delete lock race.
+      ...(!process.env.MATRIX_TEST_POSTGRES_URL ? ["tests/gateway/chat-archive-delete-postgres.test.ts"] : []),
+      // These real-driver suites run in the mandatory disposable PostgreSQL lane.
+      // A WASM fallback cannot qualify row/advisory locks or transaction draining.
+      ...(!process.env.MATRIX_PLATFORM_FIXTURE_POSTGRES_URL ? [
+        "tests/gateway/google-data/provenance/**",
+        "tests/gateway/google-broker-collection-startup.test.ts",
+      ] : []),
+    ],
     coverage: {
       provider: "v8",
       include: [

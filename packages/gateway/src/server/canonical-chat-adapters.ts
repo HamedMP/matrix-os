@@ -40,7 +40,7 @@ export function createGatewayChatAdapters(options: {
   providers: CodingAgentProviderAdapter[];
   threads: Parameters<typeof createCanonicalCodingChatProviderAdapter>[0]["threads"] | undefined;
   claude: Pick<Parameters<typeof createGatewayClaudeChatRuntime>[0],
-    "resolveCredentialLaunch" | "matrixMcpCapabilityIssuer" | "previewDriveClient">;
+    "resolveCredentialLaunch" | "matrixMcpCapabilityIssuer" | "previewDriveClient" | "gmailChatRoutes" | "gmailChatContinuation">;
   customMcpApproval?: Parameters<typeof createCustomMcpApprovalClient>[0];
   botAdapter?: CanonicalChatProviderAdapter;
   managedBotAdapter?: CanonicalChatProviderAdapter;

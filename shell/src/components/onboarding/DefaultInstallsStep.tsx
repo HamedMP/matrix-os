@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useState } from "react";
 import Image from "next/image";
 import { CheckIcon, Loader2Icon, ServerIcon } from "@/lib/hugeicons";
 import { MATRIX_TELEMETRY_EVENTS } from "@matrix-os/observability/events";
+import { FREE_PLAN_COPY } from "@matrix-os/contracts/free-plan-copy";
 
 import {
   capturePostHogEvent,
@@ -45,7 +46,7 @@ const INSTALL_TARGET_COPY = {
   },
   computer: {
     footer: "You can install or sign into agents anytime from the terminal’s + menu after your computer is ready.",
-    buildLabel: "Set up",
+    buildLabel: FREE_PLAN_COPY.setupLabel,
   },
 } as const;
 
@@ -56,8 +57,7 @@ type InstallTarget = keyof typeof INSTALL_TARGET_COPY;
  * for them (spec 2691, ENG-520), so the free install step shows them read-only.
  */
 const FREE_PREINSTALLED_TOOL_IDS: readonly DeveloperToolId[] = ["claude-code", "codex"];
-const FREE_PREINSTALLS_NOTE =
-  "Claude Code and Codex come preinstalled on your free computer. You can install OpenCode or Pi later from the Terminal’s + menu.";
+const FREE_PREINSTALLS_NOTE = FREE_PLAN_COPY.preinstalls;
 
 function isTextEntryTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -379,6 +379,7 @@ function FreePreinstallsNote() {
         </ul>
       </div>
       <p className="px-1 text-xs text-forest/65">{FREE_PREINSTALLS_NOTE}</p>
+      <p className="mt-2 px-1 text-xs text-forest/65">{FREE_PLAN_COPY.sleep}</p>
     </section>
   );
 }
@@ -388,6 +389,7 @@ export function DefaultInstallsStep({
   loading = false,
   error = null,
   collectAcquisitionSource = false,
+  onAcquisitionSourceAnswered,
   freePlan = false,
 }: {
   /** Called with the selected tools; on the free plan, with its fixed preinstalls. */
@@ -395,11 +397,15 @@ export function DefaultInstallsStep({
   loading?: boolean;
   error?: string | null;
   collectAcquisitionSource?: boolean;
+  /** Lets the owner of this step skip the question if the step is shown again. */
+  onAcquisitionSourceAnswered?: () => void;
   /** The owner is building their free metal computer, not a paid VPS. */
   freePlan?: boolean;
 }) {
   const target: InstallTarget = freePlan ? "computer" : "vps";
   const copy = INSTALL_TARGET_COPY[target];
+  // A refused free start (a full free plan, or another refusal) is retried with the same button.
+  const buildLabel = freePlan && error ? FREE_PLAN_COPY.retryLabel : copy.buildLabel;
   const [step, setStep] = useState<"acquisition" | "installs">(
     collectAcquisitionSource ? "acquisition" : "installs",
   );
@@ -438,7 +444,14 @@ export function DefaultInstallsStep({
   }, [buildWithSelectedTools, freePlan, loading, step, toggleTool]);
 
   if (step === "acquisition") {
-    return <AcquisitionSourceStep onContinue={() => setStep("installs")} />;
+    return (
+      <AcquisitionSourceStep
+        onContinue={() => {
+          onAcquisitionSourceAnswered?.();
+          setStep("installs");
+        }}
+      />
+    );
   }
 
   return (
@@ -468,7 +481,7 @@ export function DefaultInstallsStep({
         </p>
         <button
           type="button"
-          aria-label={copy.buildLabel}
+          aria-label={buildLabel}
           onClick={buildWithSelectedTools}
           disabled={loading}
           aria-busy={loading}
@@ -479,7 +492,7 @@ export function DefaultInstallsStep({
           ) : (
             <ServerIcon className="size-4" aria-hidden="true" />
           )}
-          <span>{copy.buildLabel}</span>
+          <span>{buildLabel}</span>
           <kbd className="rounded-md border border-white/15 bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-white/75">
             Enter ↵
           </kbd>

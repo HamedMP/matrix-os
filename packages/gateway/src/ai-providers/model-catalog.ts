@@ -1,9 +1,10 @@
 import {
   ALIBABA_QWEN_37_PLUS_MODEL_ID, ALIBABA_QWEN_37_PLUS_PREVIEW_MAX_OUTPUT_TOKENS,
   GOOGLE_GEMINI_38_FLASH_MODEL_ID, GOOGLE_GEMINI_38_FLASH_PREVIEW_MAX_OUTPUT_TOKENS,
-  MANAGED_WORKERS_AI_MODELS, MANAGED_WORKERS_AI_MODEL_IDS,
+  MANAGED_WORKERS_AI_MODELS, MANAGED_WORKERS_AI_MODEL_IDS, MATRIX_BEDROCK_DISCLOSURE_KEY, MATRIX_BEDROCK_SOURCE_ID,
+  MATRIX_PI_BEDROCK_DEEPSEEK_V32_ID, MATRIX_PI_BEDROCK_GPT_OSS_120B_ID, MATRIX_PI_BEDROCK_GPT_OSS_20B_ID,
   MOONSHOT_KIMI_K31_PRO_MODEL_ID, MOONSHOT_KIMI_K31_PRO_PREVIEW_MAX_OUTPUT_TOKENS, retiredManagedWorkersAiModel,
-  type AiModelDescriptorView,
+  type AiModelDescriptorView, type AiProviderSnapshotV3,
 } from "@matrix-os/contracts";
 import {
   KERNEL_EFFORTS,
@@ -40,7 +41,23 @@ const CURRENT_STATUS = new Map<string, "current">(
   KERNEL_MODELS.map((model) => [model.id, "current"]),
 );
 
-export function buildBundledModelCatalog(): AiModelDescriptorView[] {
+export function managedModelDisplayName(
+  displayName: string,
+  preference: AiProviderSnapshotV3["upstreamPreference"],
+  bedrock: boolean,
+): string {
+  return preference ? `${displayName} · ${bedrock ? "Bedrock" : "Cloudflare"}` : displayName;
+}
+
+export function buildBundledModelCatalog(
+  observedMatrixIncludedModelIds: readonly string[] = [],
+  effectiveBedrockModelIds: ReadonlySet<string> = new Set(),
+  includeConfiguredBedrockModels = false,
+): AiModelDescriptorView[] {
+  const matrixIncludedModelIds = new Set<string>([
+    ...MATRIX_INCLUDED_MODEL_IDS,
+    ...observedMatrixIncludedModelIds,
+  ]);
   const modelIds = [
     ...new Set([
       ...KERNEL_MODELS.map((model) => model.id),
@@ -50,8 +67,10 @@ export function buildBundledModelCatalog(): AiModelDescriptorView[] {
 
   const anthropicModels: AiModelDescriptorView[] = modelIds.map((id) => {
     const option = resolveKernelModelOption(id);
+    const matrixDisclosureKey = effectiveBedrockModelIds.has(id)
+      ? MATRIX_BEDROCK_DISCLOSURE_KEY : "matrix-cloudflare-anthropic";
     const eligibleAccessSourceIds = [
-      ...(MATRIX_INCLUDED_MODEL_IDS.includes(id as (typeof MATRIX_INCLUDED_MODEL_IDS)[number])
+      ...(matrixIncludedModelIds.has(id)
         ? ["matrix_included"]
         : []),
       ...(OWNER_ANTHROPIC_MODEL_IDS.includes(id as (typeof OWNER_ANTHROPIC_MODEL_IDS)[number])
@@ -72,7 +91,7 @@ export function buildBundledModelCatalog(): AiModelDescriptorView[] {
           ? "matrix_relay" as const
           : "owner_direct" as const,
         disclosureKey: accessSourceId === "matrix_included"
-          ? "matrix-cloudflare-anthropic"
+          ? matrixDisclosureKey
           : "owner-direct-anthropic",
       })),
       aliases: [],
@@ -91,6 +110,8 @@ export function buildBundledModelCatalog(): AiModelDescriptorView[] {
       aliases: [], catalogVersion: AI_PROVIDER_CATALOG_VERSION,
     })),
     ...anthropicModels,
+    ...bedrockModels(includeConfiguredBedrockModels
+      ? new Set(observedMatrixIncludedModelIds) : effectiveBedrockModelIds),
     ...FUNDED_PREVIEW_CHAT_ROUTES.map(({ modelId, sourceId, vendor, displayName, disclosureKey }): AiModelDescriptorView => ({
       id: modelId,
       vendor,
@@ -120,6 +141,29 @@ export function buildBundledModelCatalog(): AiModelDescriptorView[] {
       catalogVersion: AI_PROVIDER_CATALOG_VERSION,
     },
   ];
+}
+
+const BEDROCK_MODELS = [
+  { id: "bedrock/amazon.nova-pro-v1:0", displayName: "Nova Pro" },
+  { id: MATRIX_PI_BEDROCK_GPT_OSS_120B_ID, displayName: "GPT-OSS 120B" },
+  { id: MATRIX_PI_BEDROCK_GPT_OSS_20B_ID, displayName: "GPT-OSS 20B" },
+  { id: "bedrock/moonshotai.kimi-k2.5", displayName: "Kimi K2.5" },
+  { id: MATRIX_PI_BEDROCK_DEEPSEEK_V32_ID, displayName: "DeepSeek V3.2" },
+  { id: "bedrock/nvidia.nemotron-super-3-120b", displayName: "Nemotron 3 Super 120B" },
+  { id: "bedrock/qwen.qwen3-next-80b-a3b", displayName: "Qwen3 Next 80B" },
+  { id: "bedrock/moonshotai.kimi-k3.1", displayName: "Kimi K3.1 Pro (Global)" },
+  { id: "bedrock/amazon.ergo-1.0", displayName: "Amazon Ergo 1.0 (Global)" },
+] as const;
+
+function bedrockModels(visibleModelIds: ReadonlySet<string>): AiModelDescriptorView[] {
+  return BEDROCK_MODELS.filter(model => visibleModelIds.has(model.id)).map(model => ({
+    ...model, vendor: "amazon", status: "preview",
+    capabilities: model.id === MATRIX_PI_BEDROCK_GPT_OSS_120B_ID || model.id === MATRIX_PI_BEDROCK_GPT_OSS_20B_ID
+      ? ["tools"] : ["tools", "long_context"], effortControls: [],
+    eligibleAccessSourceIds: [MATRIX_BEDROCK_SOURCE_ID],
+    dataPolicies: [{ accessSourceId: MATRIX_BEDROCK_SOURCE_ID, route: "matrix_relay", disclosureKey: MATRIX_BEDROCK_DISCLOSURE_KEY }],
+    aliases: [], catalogVersion: AI_PROVIDER_CATALOG_VERSION,
+  }));
 }
 
 export function eligibleModelsForSource(

@@ -4,7 +4,7 @@ import { useWorkAgentDraftRequest } from "./use-work-agent-draft-request";
 import { CanonicalChatClientProvider } from "../chat/CanonicalChatClientContext";
 import { useCompanyDriveChatHandoff } from "./use-company-drive-chat-handoff";
 import { NativeAppChatNavigationHost } from "../chat/native-app-chat-navigation";
-import { chatEventVersionUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
+import { chatEventVersionUrl, chatFollowUpSuggestionsUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
 import { ArchivedChatsPage, ChatAgentsWorkspace, type ChatAgentDraftRequest } from "@matrix-os/ui";
 import {
   createCanonicalChatClient,
@@ -48,14 +48,14 @@ export function WorkSurfaceRuntimeProvider({ active, tabId, children }: { active
     titles: CanonicalChatTitleProjection[];
   } | null>(null);
   const pendingDisposalRef = useRef<{ source: CanonicalChatEventSource; cancelled: boolean } | null>(null);
-  const client = useMemo(() => api ? createCanonicalChatClient(api, { sideChatSession: { authGeneration, runtimeSlot } }) : null, [api, authGeneration, runtimeSlot]);
+  const client = useMemo(() => api ? createCanonicalChatClient(api, { sideChatSession: { authGeneration, runtimeSlot }, followUpSuggestions: true }) : null, [api, authGeneration, runtimeSlot]);
   const { agentDraftRequest, requestAgentDraft, consumeAgentDraft } = useWorkAgentDraftRequest();
   useCompanyDriveChatHandoff(active,tabId,requestAgentDraft);
   const eventSource = useMemo<CanonicalChatEventSource | null>(() => {
     if (!api || !active) return null;
     return createCanonicalChatEventSource({
       openStream({ cursor, signal }) {
-        return api.openStream(chatImportSourceVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatMessageVersionUrl("/api/chats/events", true)))), {
+        return api.openStream(chatImportSourceVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatFollowUpSuggestionsUrl(chatMessageVersionUrl("/api/chats/events", true))))), {
           accept: "text/event-stream",
           signal,
           timeoutMs: 5 * 60 * 1000,
@@ -118,13 +118,17 @@ export function useWorkSurfaceRuntime(): WorkSurfaceRuntime | null {
   return useContext(WorkSurfaceRuntimeContext);
 }
 
-const ArchiveNavigation = createContext<{ open: boolean; version: number; show(): void; close(): void; changed(): void } | null>(null);
+const ArchiveNavigation = createContext<{ open: boolean; version: number; pageActionVersion: number; show(): void; close(): void; changed(source?: "page"): void } | null>(null);
 export const useWorkArchiveNavigation = () => useContext(ArchiveNavigation);
 
 export function WorkArchiveProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [version, setVersion] = useState(0);
-  const value = useMemo(() => ({ open, version, show: () => setOpen(true), close: () => setOpen(false), changed: () => setVersion(value => value + 1) }), [open, version]);
+  const [pageActionVersion, setPageActionVersion] = useState(0);
+  const value = useMemo(() => ({ open, version, pageActionVersion, show: () => setOpen(true), close: () => setOpen(false), changed: (source?: "page") => {
+    setVersion(value => value + 1);
+    if (source === "page") setPageActionVersion(value => value + 1);
+  } }), [open, version, pageActionVersion]);
   return <ArchiveNavigation.Provider value={value}>{children}</ArchiveNavigation.Provider>;
 }
 
@@ -133,7 +137,7 @@ export function WorkArchiveOutlet({ client, projects, children }: { client: Cano
   const showingArchive = Boolean(archive?.open && client);
   return <>
     <div hidden={showingArchive} className={showingArchive ? "hidden" : "contents"}>{children}</div>
-    {showingArchive && client && archive ? <ArchivedChatsPage client={client} projects={projects} onChanged={archive.changed}/> : null}
+    {showingArchive && client && archive ? <ArchivedChatsPage client={client} projects={projects} onChanged={() => archive.changed("page")} refreshVersion={archive.version}/> : null}
   </>;
 }
 

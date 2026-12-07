@@ -14,7 +14,11 @@ import {
   logCustomerVpsError,
 } from './customer-vps-errors.js';
 import { renderCloudInitTemplate } from './customer-vps-cloud-init.js';
-import { hostBundleUrlForImageVersion } from './customer-vps-host-bundle.js';
+import {
+  assertHostBundleSupportsServerImage,
+  hostBundleUrlForImageVersion,
+  type ServerCreateImage,
+} from './customer-vps-host-bundle.js';
 import {
   claimProvisioningJob,
   completeProvisioningJob,
@@ -159,8 +163,13 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
 
     let serverIdForCompensation: number | null = null;
     let admissionCommitFailedWithKnownResult = false;
-    const createAdmittedServer = async (input: Parameters<HetznerClient['createServer']>[0]) => {
+    const createAdmittedServer = async (
+      input: Parameters<HetznerClient['createServer']>[0],
+      target: ServerCreateImage,
+    ) => {
       let created: Awaited<ReturnType<HetznerClient['createServer']>> | undefined;
+      // The persisted bundle and the image this create boots, checked last.
+      await assertHostBundleSupportsServerImage(deps.db, target);
       try {
         if (pair) {
           await withAccountDeletionAdmission(deps.db, row.clerkUserId, async () => undefined);
@@ -351,8 +360,9 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
             image_source: imageDecision.imageSource,
             ...(imageDecision.imageSource === 'snapshot' ? { snapshot_id: imageDecision.snapshotId } : {}),
           },
-          ...(imageDecision.imageSource === 'snapshot' ? { image: imageDecision.providerImageId } : {}),
+          image: imageDecision.imageSource === 'snapshot' ? imageDecision.providerImageId : deps.config.image,
         };
+      let snapshotBaseImage: string | undefined;
       let server = existingServer;
       // An interrupted POST may still create a labeled server. Preserve its intent
       // until adoption/cleanup proves its outcome; absence in one list is no retry permit.
@@ -375,6 +385,7 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
               }
               throw new CustomerVpsError(409, 'snapshot_clone_rejected', 'Provisioning image unavailable');
             }
+            snapshotBaseImage = selectableSnapshot.compatibility.baseImage;
             const intent = isPreviewTestSnapshotDecision(imageDecision)
               ? await createPreviewTestSnapshotCreateIntent(deps.db, {
                   intentId: randomUUID(), snapshotId: imageDecision.snapshotId,
@@ -397,7 +408,10 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
               throw new CustomerVpsError(409, 'snapshot_clone_rejected', 'Provisioning image unavailable');
             }
           }
-          server = await createAdmittedServer(createInput);
+          server = await createAdmittedServer(createInput, {
+            bundleVersion: imageVersion,
+            baseImage: snapshotBaseImage ?? deps.config.image,
+          });
           if (imageDecision.imageSource === 'snapshot') {
             const accepted = await markGoldenSnapshotCreateIntentAccepted(
               deps.db, imageDecision.snapshotLeaseId, server.createActionId ?? null, now().toISOString(),
@@ -453,6 +467,7 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
               name: createInput.name,
               serverType: createInput.serverType,
               location: createInput.location,
+              image: deps.config.image,
               userData: renderCloudInitTemplate(
                 deps.cloudInitTemplate ?? DEFAULT_CLOUD_INIT_TEMPLATE,
                 {
@@ -466,7 +481,7 @@ export function createCustomerVpsProvisioningDispatcher(context: CustomerVpsCont
                 app: 'matrix-os', clerk_user_id: row.clerkUserId, runtime_slot: row.runtimeSlot,
                 machine_id: row.machineId, image_source: 'clean_image',
               },
-            });
+            }, { bundleVersion: imageVersion, baseImage: deps.config.image });
           } catch (fallbackCreateErr: unknown) {
             if (admissionCommitFailedWithKnownResult) throw fallbackCreateErr;
             if (isAmbiguousProviderCreateError(fallbackCreateErr)) {

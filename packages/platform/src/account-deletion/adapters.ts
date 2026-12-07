@@ -1,3 +1,4 @@
+import { revokeOwnedMachine } from '../owned-machines/repository.js';
 import { z } from 'zod/v4';
 import { eraseOwnerSites } from '../sites/account-lifecycle.js';
 import { sql, type Transaction } from 'kysely';
@@ -28,6 +29,7 @@ export interface AccountDeletionAdapterOptions {
   credentialSecret?: string;
   matrixHomeserverUrl?: string;
   apple?: AppleDeletionConfig;
+  nativeGmail?: { revoke(input: { userId: string; connectionId: string }): Promise<boolean> };
   pipedream?: { listAccounts(externalUserId: string): Promise<Array<{ id: string }>>; revokeAccount(id: string): Promise<void> };
   customMcp?: { remove(userId: string, serverId: string): Promise<void> };
   twilio?: { accountSid: string; authToken: string; publicBaseUrl: string };
@@ -162,8 +164,13 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
       const legacy = await db.executor.selectFrom('containers').select('handle').where('clerk_user_id','=',owner)
         .where('status','not in',['deleted','stopped']).limit(1).execute();
       if (legacy.length) throw new Error('Legacy runtime cleanup required');
-      const machineRows = await db.executor.selectFrom('user_machines').selectAll().where('clerk_user_id','=',owner).limit(1001).execute();
-      if (machineRows.length > 1000) throw new Error('Runtime cleanup capacity exceeded');
+      const allMachineRows = await db.executor.selectFrom('user_machines').selectAll().where('clerk_user_id','=',owner).limit(1001).execute();
+      if (allMachineRows.length > 1000) throw new Error('Runtime cleanup capacity exceeded');
+      // Spec 2707: owned machines are not Hetzner servers. Revoke them (which
+      // queues their tunnel deletion) without hosted-VPS settings, and wait until
+      // the tunnel worker has removed every tunnel.
+      await cleanupOwnedMachines(db, allMachineRows.filter((machine) => machine.substrate === 'owned'));
+      const machineRows = allMachineRows.filter((machine) => machine.substrate !== 'owned');
       // PostgreSQL returns BIGINT columns as strings. Normalize before calling
       // the provider or comparing the same ID from inventory and queued rows.
       const machines = machineRows.map(machine => ({ ...machine,
@@ -250,10 +257,15 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
       if(!servicesPresent && users.some((user)=>user.pipedream_external_id)) throw new Error('Integration inventory unavailable');
       if (servicesPresent) {
         for (const user of users) {
-          const services = await sql<{ pipedream_account_id: string }>`SELECT pipedream_account_id FROM connected_services
-            WHERE user_id = ${user.id} AND status <> 'revoked' LIMIT 1001`.execute(db.executor);
+          const services = await sql<{ id: string; pipedream_account_id: string }>`SELECT id, pipedream_account_id FROM connected_services
+            WHERE user_id = ${user.id} AND (status <> 'revoked' OR left(pipedream_account_id,6) = 'gmail_') LIMIT 1001`.execute(db.executor);
           if (services.rows.length > 1000) throw new Error('Integration cleanup capacity exceeded');
-          if ((services.rows.length || user.pipedream_external_id) && !options.pipedream) throw new Error('Integration cleanup configuration unavailable');
+          const native = services.rows.filter(row => row.pipedream_account_id.startsWith('gmail_'));
+          if (native.length && !options.nativeGmail) throw new Error('Gmail cleanup configuration unavailable');
+          for (const row of native) {
+            if (!await options.nativeGmail!.revoke({ userId: user.id, connectionId: row.id })) throw new Error('Gmail cleanup unavailable');
+          }
+          if ((services.rows.length !== native.length || user.pipedream_external_id) && !options.pipedream) throw new Error('Integration cleanup configuration unavailable');
           if (options.pipedream) {
             const accounts = await options.pipedream.listAccounts(user.pipedream_external_id ?? user.id);
             if (accounts.length > 1000) throw new Error('Integration cleanup capacity exceeded');
@@ -384,4 +396,18 @@ async function revokeVoiceNumbers(options: AccountDeletionAdapterOptions, owner:
     path=next.toString();
   }
   throw new Error('Voice inventory capacity exceeded');
+}
+
+async function cleanupOwnedMachines(
+  db: PlatformDB, machines: ReadonlyArray<{ machine_id: string; deleted_at: string | null }>,
+): Promise<void> {
+  if (!machines.length) return;
+  for (const machine of machines) {
+    if (!machine.deleted_at) await revokeOwnedMachine(db, { machineId: machine.machine_id, now: new Date() });
+  }
+  const pending = await db.executor.selectFrom('owned_machine_links').select('machine_id')
+    .where('machine_id', 'in', machines.map((machine) => machine.machine_id))
+    .where('tunnel_state', 'not in', ['deleted', 'reclaimed'])
+    .limit(1).execute();
+  if (pending.length) throw new Error('Owned runtime tunnel cleanup pending');
 }

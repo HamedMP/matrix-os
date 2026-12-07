@@ -80,6 +80,11 @@ const SETTLEMENT_PRICING: Readonly<Record<string, FundedPricing>> = {
     validThrough: "2026-09-30T23:59:59.999Z", inputRateThousandths: 2_000, outputRateThousandths: 10_000,
     cacheReadRateThousandths: 200, cacheWrite5mRateThousandths: 2_500, cacheWrite1hRateThousandths: 4_000,
   },
+  "cloudflare-2026-10-15-gemma-4-26b": {
+    canonicalModelId: "@cf/google/gemma-4-26b-a4b-it", version: "cloudflare-2026-10-15-gemma-4-26b",
+    validThrough: "2026-09-30T23:59:59.999Z", inputRateThousandths: 100, outputRateThousandths: 300,
+    cacheReadRateThousandths: 50, cacheWrite5mRateThousandths: 100, cacheWrite1hRateThousandths: 100,
+  },
   ...Object.fromEntries(ALL_PRICING.map(price => [price.version, price])),
 };
 
@@ -93,6 +98,7 @@ export interface FundedTokenUsage {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWrite5mTokens: number;
+  cacheWrite30mTokens?: number;
   cacheWrite1hTokens: number;
 }
 

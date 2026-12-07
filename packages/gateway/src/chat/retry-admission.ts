@@ -1,7 +1,7 @@
 import { chatContextRequestHash } from "./agent-context.js";
 import { prepareChatSessionContext } from "./session-history.js";
 import { randomUUID } from "node:crypto";
-import { CanonicalRetryChatTurnRequestSchema, CanonicalChatRunSchema, CanonicalChatRunAdmissionResponseSchema,
+import { chatMessageContentParts, CanonicalRetryChatTurnRequestSchema, CanonicalChatRunSchema, CanonicalChatRunAdmissionResponseSchema,
   type CanonicalRetryChatTurnRequest, type CanonicalChatRunAdmissionResponse, type CanonicalChatRun } from "@matrix-os/contracts";
 import type { RequestPrincipal } from "../request-principal.js";
 import type { ChatOwner } from "./records.js";
@@ -40,6 +40,10 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
     const context = await deps.repository.getTurnRunContext(owner, chatId, turnId);
     if (!context) {
       throw new CanonicalChatOrchestrationError(safeError("run_not_found", "Run not found."), 404);
+    }
+    // Project Setup links the accepted run to its draft. A regular Chat retry cannot replace that link.
+    if (context.latestRun.context?.projectSetupDraft) {
+      throw new CanonicalChatOrchestrationError(safeError("run_unavailable", "Retry from project setup.", false, []), 409);
     }
     if (context.latestRun.driverKind === "matrix_bot" && context.turn.clientRequestId.startsWith("req_routine_")) {
       throw new CanonicalChatOrchestrationError(
@@ -88,9 +92,12 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
         );
       }
     }
+    await deps.modelHistory?.assertRun({ owner, chatId, adapter });
     const resumeState = context.latestRun.context?.agent ? undefined : await loadChatResumeState({
       ...context.latestRun, selection: validated.selection,
       repository: deps.repository, owner, chatId, adapter,
+      modelHistory: deps.modelHistory,
+      instanceId: context.latestRun.instanceId,
       executionRootFingerprint: resolvedRoot?.fingerprint ?? null,
       mode: "retry",
     });
@@ -98,8 +105,9 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
     try {
       sessionContext = await prepareChatSessionContext({
         repository: deps.repository, owner, chatId, throughSeq: context.turn.baseMessageSeq,
+        modelHistory: deps.modelHistory, adapter,
         requestHash: context.latestRun.context?.requestHash ?? chatContextRequestHash({
-          parts: context.message.parts, selection: context.latestRun.selection,
+          parts: chatMessageContentParts(context.message.parts), selection: context.latestRun.selection,
           interactionMode: context.latestRun.interactionMode, permissionMode: context.latestRun.permissionMode,
           executionRoot: context.latestRun.executionRoot,
         }),

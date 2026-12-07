@@ -8,13 +8,18 @@ import {
   FundedAiReleaseResponseSchema,
   FundedAiSafeErrorSchema,
   FundedAiStartResponseSchema,
+  FUNDED_AI_UPSTREAM_SELECTION_VERSION,
   type FundedAiAuthorizationResponse,
   type FundedAiPriorityReason,
   type FundedAiFinalizationRequest,
   type FundedAiFinalizationResponse,
+  type FundedAiPolicyCheckRequest,
   type FundedAiPolicyCheckResponse,
   type FundedAiReleaseResponse,
+  type FundedAiSafeError,
   type FundedAiStartResponse,
+  type FundedAiResolvedUpstream,
+  type FundedAiUpstreamSelection,
 } from "@matrix-os/contracts";
 import type { z } from "zod/v4";
 import {
@@ -31,7 +36,8 @@ export interface FundedBusyRetry {
 export class FundedControlPlaneError extends Error {
   constructor(readonly status: number, readonly priorityReason?: FundedAiPriorityReason,
     readonly fundingReason?: "insufficient_credit" | "budget_exceeded", readonly identityDenied = false,
-    readonly busy?: FundedBusyRetry) {
+    readonly busy?: FundedBusyRetry,
+    readonly safeCode?: FundedAiSafeError["error"]["code"]) {
     super("Funded AI control-plane request failed");
     this.name = "FundedControlPlaneError";
   }
@@ -83,16 +89,22 @@ function controlErrorFrom(status: number, text: string, retryAfter: string | nul
       return retryAfterSeconds === undefined ? new FundedControlPlaneError(status)
         : new FundedControlPlaneError(status, undefined, undefined, false, { retryAfterSeconds, retryAt: detail.retryAt });
     }
+    case "invalid_request":
+      return new FundedControlPlaneError(status, undefined, undefined, false, undefined, detail.code);
     default:
       return new FundedControlPlaneError(status);
   }
 }
 
-async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+export async function readBoundedText(
+  response: Response,
+  maxBytes: number,
+  limitError = "Funded AI control response exceeded its limit",
+): Promise<string> {
   const declaredLength = response.headers.get("content-length");
   if (declaredLength !== null && Number(declaredLength) > maxBytes) {
     await response.body?.cancel("control response too large");
-    throw new Error("Funded AI control response exceeded its limit");
+    throw new Error(limitError);
   }
   if (!response.body) return "";
   const reader = response.body.getReader();
@@ -106,7 +118,7 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
       seen += value.byteLength;
       if (seen > maxBytes) {
         await reader.cancel("control response too large");
-        throw new Error("Funded AI control response exceeded its limit");
+        throw new Error(limitError);
       }
       output += decoder.decode(value, { stream: true });
     }
@@ -118,7 +130,7 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
 }
 
 export interface FundedPlatformClient {
-  check(input: { credential: string; modelId: string }, signal: AbortSignal): Promise<FundedAiPolicyCheckResponse>;
+  check(input: FundedAiPolicyCheckRequest, signal: AbortSignal): Promise<FundedAiPolicyCheckResponse>;
   authorize(input: {
     credential: string;
     requestId: string;
@@ -127,6 +139,8 @@ export interface FundedPlatformClient {
     billingMode?: "usage";
     billingPolicy?: "postpaid";
     jevPricingVersion?: string;
+    upstream?: FundedAiResolvedUpstream;
+    upstreamSelection?: FundedAiUpstreamSelection;
   }, signal: AbortSignal): Promise<FundedAiAuthorizationResponse>;
   start(input: { reservationId: string; tokenId: string; executionId?: string }, signal: AbortSignal): Promise<FundedAiStartResponse>;
   release(input: {
@@ -192,7 +206,18 @@ export function createFundedPlatformClient(options: Pick<
         throw new FundedControlPlaneError(response.status);
       }
     },
-    check: (input, signal) => call("check", input, FundedAiPolicyCheckResponseSchema, signal),
+    check: async ({ upstreamSelectionVersion = FUNDED_AI_UPSTREAM_SELECTION_VERSION, ...input }, signal) => {
+      try {
+        return await call("check", { ...input, upstreamSelectionVersion },
+          FundedAiPolicyCheckResponseSchema, signal);
+      } catch (error) {
+        if (!(error instanceof FundedControlPlaneError)
+          || error.status !== 400 || error.safeCode !== "invalid_request") throw error;
+        // A strict pre-capability platform rejects the extra field before any
+        // policy mutation. Retry its legacy read-only shape and keep Bedrock disabled.
+        return call("check", input, FundedAiPolicyCheckResponseSchema, signal);
+      }
+    },
     authorize: (input, signal) => call("authorize", input, FundedAiAuthorizationResponseSchema, signal),
     start: (input, signal) => call("start", input, FundedAiStartResponseSchema, signal),
     release: (input, signal) => call("release", input, FundedAiReleaseResponseSchema, signal),

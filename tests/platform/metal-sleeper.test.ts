@@ -14,6 +14,7 @@ import {
   type UserMachineRecord,
 } from '../../packages/platform/src/db.js';
 import { buildFreeEntitlement } from '../../packages/platform/src/free-tier/free-entitlement.js';
+import { createFreeTierSleepSwitch } from '../../packages/platform/src/free-tier/switches.js';
 import { buildPlatformVerificationToken } from '../../packages/platform/src/platform-token.js';
 import { createMetalHostsRepository } from '../../packages/platform/src/substrates/metal-hosts-repository.js';
 import {
@@ -25,6 +26,7 @@ import {
   SCHEDULED_WAKE_LEAD_MS,
   SLEEP_PASS_BUDGET_MS,
   SLEEP_RECHECK_AFTER_MS,
+  SLEEP_CANDIDATES_PER_TICK,
   WAKE_PASS_BUDGET_MS,
   WAKE_RETRY_MAX_MS,
   createMetalSleeper,
@@ -279,6 +281,109 @@ describe('metal idle sleeper', () => {
     expect((await machine(id)).status).toBe('suspended');
   });
 
+  it('free-tier-sleep off skips suspends but scheduled wakes still run (ENG-608)', async () => {
+    const idle = await seedMachine();
+    const asleep = await seedMachine({ overrides: { status: 'suspended', nextWakeAt: ago(MINUTE) } });
+    const evaluate = vi.fn(async () => false);
+    const flags = { configured: true, evaluate, onFlagChange: () => () => undefined, shutdown: async () => undefined };
+    const { sleeper: s, stop, ensureRunning, readLifecycle } = sleeper({ sleepAllowed: createFreeTierSleepSwitch(flags) });
+
+    await s.tick(NOW);
+
+    expect(stop).not.toHaveBeenCalled();
+    expect(readLifecycle).not.toHaveBeenCalled();
+    expect(await machine(idle)).toMatchObject({ status: 'running' });
+    expect(ensureRunning).toHaveBeenCalledTimes(1);
+    expect(ensureRunning.mock.calls[0]?.[0]).toMatchObject({ machineId: asleep });
+    expect(evaluate).toHaveBeenCalledWith('free-tier-sleep', { distinctId: (await machine(idle)).clerkUserId });
+    expect(logs).toContainEqual({ event: 'sleep_skipped_flag', fields: { machineId: idle } });
+
+    // Cold start (definitions not loaded) also keeps runtimes awake; turning the flag on resumes sleeping.
+    evaluate.mockResolvedValue(undefined as never);
+    await s.tick(new Date(NOW.getTime() + SLEEP_RECHECK_AFTER_MS));
+    expect(stop).not.toHaveBeenCalled();
+    evaluate.mockResolvedValue(true);
+    await s.tick(new Date(NOW.getTime() + 2 * SLEEP_RECHECK_AFTER_MS));
+    expect(stop.mock.calls.map(([ref]) => (ref as { machineId: string }).machineId)).toContain(idle);
+    expect(await machine(idle)).toMatchObject({ status: 'suspended' });
+  });
+
+  it('free-tier-sleep turned on suspends an idle VM on the next pass, even one triggered seconds later', async () => {
+    const idle = await seedMachine();
+    let allowed = false;
+    const { sleeper: s, stop } = sleeper({ sleepAllowed: async () => allowed });
+
+    await s.tick(NOW);
+    expect(stop).not.toHaveBeenCalled();
+
+    // The flag-change pass (connectSleepFlag) can run well before the next 60 s interval.
+    allowed = true;
+    await s.tick(new Date(NOW.getTime() + 1_000));
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(await machine(idle)).toMatchObject({ status: 'suspended' });
+  });
+
+  it('VMs skipped by free-tier-sleep rotate behind others instead of filling every batch', async () => {
+    // A full batch of owners with sleep off, all idler than the one owner rolled in.
+    for (let i = 0; i <= SLEEP_CANDIDATES_PER_TICK; i += 1) {
+      await seedMachine({ overrides: { lastActivityAt: ago(3 * HOUR) } });
+    }
+    const target = await seedMachine();
+    const targetOwner = (await machine(target)).clerkUserId;
+    const sleepAllowed = vi.fn(async (owner: string) => owner === targetOwner);
+    const { sleeper: s, stop } = sleeper({ sleepAllowed });
+
+    await s.tick(NOW);
+    expect(stop).not.toHaveBeenCalled();
+    await s.tick(new Date(NOW.getTime() + METAL_SLEEP_INTERVAL_MS));
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(stop.mock.calls[0]?.[0]).toMatchObject({ machineId: target });
+    // Each tick stays bounded while the flag is off.
+    expect(sleepAllowed.mock.calls.length).toBeLessThanOrEqual(2 * SLEEP_CANDIDATES_PER_TICK);
+  });
+
+  it('reports each recorded sleep with its reason, and a scheduled wake with its trigger (ENG-520)', async () => {
+    const idle = await seedMachine();
+    const guarded = await seedMachine({ overrides: { awakeSince: ago(IDLE_GUARD_AFTER_MS), lastActivityAt: ago(IDLE_GUARD_AFTER_MS + MINUTE) } });
+    const onSlept = vi.fn();
+    const { sleeper: s, substrate } = sleeper({
+      onSlept,
+      lifecycle: async (m) => ({ ok: true, status: m.machineId === guarded ? { ...IDLE, busy: true, busyReasons: ['routine'] } : IDLE }),
+    });
+    const onResumed = vi.fn();
+    substrate.onResumed = onResumed;
+
+    await s.tick(NOW);
+
+    expect(onSlept.mock.calls.map(([m, reason]) => [m.machineId, reason]).sort()).toEqual([[guarded, 'idle_guard'], [idle, 'idle']].sort());
+    expect(onSlept.mock.calls[0]?.[0].clerkUserId).toMatch(/^user_owner/);
+
+    // A saved wake run by the wake pass reports `scheduled`.
+    await db.executor.updateTable('user_machines').set({ next_wake_at: NOW }).where('machine_id', '=', idle).execute();
+    await s.wakeTick(new Date(NOW.getTime() + MINUTE));
+    expect(onResumed).toHaveBeenCalledWith(expect.objectContaining({ machineId: idle }), expect.objectContaining({
+      trigger: 'scheduled', clerkUserId: (await machine(idle)).clerkUserId, wakeDurationMs: expect.any(Number),
+    }));
+  });
+
+  it('reports a VM the host already put to sleep as host_asleep, and a throwing hook changes nothing', async () => {
+    const id = await seedMachine();
+    const onSlept = vi.fn(() => { throw new Error('hook'); });
+    const { sleeper: s } = sleeper({ onSlept, lifecycle: { ok: false, code: 'asleep' } });
+    await s.tick(NOW);
+    expect(onSlept).toHaveBeenCalledWith(expect.objectContaining({ machineId: id }), 'host_asleep');
+    expect(await machine(id)).toMatchObject({ status: 'suspended' });
+    expect(logs).toContainEqual({ event: 'sleep_hook_failed', fields: { machineId: id, code: 'Error' } });
+  });
+
+  it('reports no sleep for a VM it did not suspend', async () => {
+    await seedMachine({ paid: true, overrides: { awakeSince: ago(10 * HOUR), lastActivityAt: ago(10 * HOUR) } });
+    await seedMachine({ overrides: { lastActivityAt: ago(30 * MINUTE) } });
+    const onSlept = vi.fn();
+    await sleeper({ onSlept }).sleeper.tick(NOW);
+    expect(onSlept).not.toHaveBeenCalled();
+  });
+
   it('never sleeps paid VMs', async () => {
     const paid = await seedMachine({ paid: true, overrides: { awakeSince: ago(10 * HOUR), lastActivityAt: ago(10 * HOUR) } });
     const { sleeper: s, stop, readLifecycle } = sleeper();
@@ -288,6 +393,20 @@ describe('metal idle sleeper', () => {
     expect(readLifecycle).not.toHaveBeenCalled();
     expect(stop).not.toHaveBeenCalled();
     expect(await machine(paid)).toMatchObject({ status: 'running' });
+  });
+
+  it('never sleeps a metal PR preview (spec 2712), even one whose owner holds a free entitlement', async () => {
+    const preview = await seedMachine({ overrides: {
+      handle: 'pr-4500', runtimeSlot: 'pr-4500', provisioningClass: 'preview',
+      awakeSince: ago(10 * HOUR), lastActivityAt: ago(10 * HOUR),
+    } });
+    const { sleeper: s, stop, readLifecycle } = sleeper();
+
+    await s.tick(NOW);
+
+    expect(readLifecycle).not.toHaveBeenCalled();
+    expect(stop).not.toHaveBeenCalled();
+    expect(await machine(preview)).toMatchObject({ status: 'running', idleGuardAt: null });
   });
 
   it('wakes early enough that a scan just missing the wake time still leaves the wake pass and a resume before the job', async () => {

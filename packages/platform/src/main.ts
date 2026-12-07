@@ -1,3 +1,6 @@
+import { isGmailOAuthCallback, isGmailPipedreamCallback } from './integration-public-path.js';
+import { loadPilotCohortPolicy } from '@matrix-os/contracts';
+import { createPilotCohortAccessGuard, restrictClerkAuthToPilot } from './pilot-cohort-access.js';
 import { registerFundedHostConfigRoutes } from "./funded-host-config-registration.js";
 import { registerBrowserChatApprovalRoutes } from "./browser-chat-approval-registration.js";
 import type { BrowserApprovalMachineLookup } from "./browser-approval-machine-lookup.js";
@@ -7,7 +10,7 @@ import { createAccountDeletionRoutes } from './account-deletion/routes.js';
 import { recordSiteRecipientLifecycle } from './sites/account-lifecycle.js';
 import { terminateEmailClerkSessionForMatrixSignOut } from './sites/email-viewer-sessions.js';
 import type { AccountDeletionRuntime } from './account-deletion/wiring.js';
-import { registerInternalIntegrationRoutes } from './internal-integration-route-registration.js';
+import { createGmailOwnerSessionVerifier, registerInternalIntegrationRoutes } from './internal-integration-route-registration.js';
 import { registerGetStartedBotNameRoutes } from './get-started-bot-names.js';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -62,7 +65,8 @@ import { createAccountDeletionMutationGuard } from './account-deletion/integrati
 import { createAccountDeletionBillingWebhookGuard } from './account-deletion/billing-webhook-guard.js';
 import { getAccountDeletionAdmission } from './account-deletion/admission.js';
 import { createAccountDeletionGuardedStripeClient } from './account-deletion/billing-admission.js';
-import { createBillingRoutes } from './billing-routes.js';
+import { createBillingRoutes, type BillingTelemetryOptions } from './billing-routes.js';
+import type { OwnerPlanSync } from './owner-plan-identity.js';
 import { createRedditConversionsClient } from './reddit-conversions.js';
 import { createPrebillingProvisioningCoordinator } from './prebilling-provisioning.js';
 import { loadPrebillingProvisioningConfig } from './prebilling-provisioning-config.js';
@@ -77,7 +81,7 @@ import {
   createUnavailableStripeBillingClient,
 } from './stripe-billing.js';
 import type { CustomerVpsObjectStore } from './customer-vps-r2.js';
-import { registerSiteRoutesIfConfigured } from './sites/registration.js';
+import { deriveSiteEmailReadiness, registerSiteRoutesIfConfigured } from './sites/registration.js';
 import { recordPlatformHttpRequest } from './metrics.js';
 import {
   createLaunchReadinessService,
@@ -92,8 +96,7 @@ import { createGoldenSnapshotRoutes } from './golden-snapshot-routes.js';
 import type { GoldenSnapshotService } from './golden-snapshot-service.js';
 import type { GoldenSnapshotRuntimeConfig } from './golden-snapshot-schema.js';
 import { createLegacyContainerRoutes } from './legacy-container-routes.js';
-import type { FreeTierConfig } from './free-tier/config.js';
-import type { FreeRuntimeProvisioner } from './free-tier/provision-free-runtime.js';
+import type { FreeTierRuntime } from './free-tier/provision-free-runtime.js';
 import { registerFreeTierOperatorRoutes } from './free-tier/invites.js';
 import { createAppSessionRoutes } from './app-session-routes.js';
 import { createComputerRoutes } from './computer-routes.js';
@@ -116,13 +119,16 @@ import {
 import {
   probeCustomerVpsRelease,
   probeCustomerVpsRuntime,
+  createFleetRuntimeProbe,
   releaseVersionFromProbe,
 } from './runtime-probes.js';
 import { createPlatformMetricsRoutes } from './platform-metrics-routes.js';
+import { createPreviewTerminalRunRelay } from './customer-vps-preview-relay.js';
 import { createAtsRoutes } from './ats-routes.js';
 import { ATS_OPEN_ROLE_SLUGS } from './ats-roles.js';
 import type { AtsDB } from './ats-db.js';
-import { shouldVerifyCustomerVpsTls } from './customer-vps-tls.js';
+import { createCustomerVpsTlsPolicy, resolveCustomerVpsTlsMode } from './customer-vps-tls.js';
+import { createCustomerVpsTlsRoutes } from './customer-vps-tls-routes.js';
 import {
   APP_SESSION_COOKIE,
   readCookie,
@@ -138,7 +144,7 @@ import {
   resolveAppDomainIdentity,
 } from './session-routing-identity.js';
 import { createSessionRoutingMiddleware } from './session-routing-middleware.js';
-import { runtimeProxyBodyLimitBytes } from './runtime-proxy-fetch.js';
+import { runtimeProxyBodyLimit } from './runtime-proxy-fetch.js';
 import { createPlatformSubstrateRegistry } from './substrates/platform-substrates.js';
 import type { SubstrateRegistry } from './substrates/registry.js';
 import { proxyLegacyRouteToSubstrate } from './substrates/legacy-proxy-route.js';
@@ -194,7 +200,8 @@ const containerProxyDispatcher = new Agent({
 
 // Customer VPS origins are stable per machine, so this pool keeps warm TLS
 // connections; see customer-vps-dispatcher.ts for the stale-socket policy.
-const customerVpsProxyDispatcher = createCustomerVpsProxyDispatcher({ verifyTls: shouldVerifyCustomerVpsTls() });
+const customerVpsTls = createCustomerVpsTlsPolicy(resolveCustomerVpsTlsMode());
+const customerVpsProxyDispatcher = createCustomerVpsProxyDispatcher({ tls: customerVpsTls });
 const WS_TOKEN_EXPIRES_IN_SEC = 5 * 60;
 
 const SocialSendBodySchema = z.object({
@@ -269,6 +276,7 @@ export function createApp(deps: {
   platformSecret?: string;
   browserApprovalMachineLookup?: BrowserApprovalMachineLookup;
   integrationRoutes?: Hono<any>;
+  gmailLaunchRoutes?: Hono<any>;
   internalIntegrationRoutes?: Hono<any>;
   previewDriveIntegration?: PreviewDriveIntegration;
   previewPairs?: PreviewPairRoutesDeps;
@@ -305,11 +313,20 @@ export function createApp(deps: {
   assertPrimaryStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   substrateRegistry?: SubstrateRegistry;
-  freeTier?: { config: FreeTierConfig; provisioner?: FreeRuntimeProvisioner };
+  freeTier?: FreeTierRuntime;
+  /** Writes owners' plans to Clerk metadata and PostHog after entitlement writes commit (ENG-520). */
+  ownerPlanSync?: Pick<OwnerPlanSync, 'schedule'>;
+  /** Spec 2707: owned machine enrollment, machine and owner routes. */
+  ownedMachineRoutes?: Hono;
   env?: NodeJS.ProcessEnv;
 }) {
-  const { db, docker, orchestrator, clerkAuth, matrixProvisioner } = deps;
+  const { db, docker, orchestrator, matrixProvisioner } = deps;
   const appEnv = deps.env ?? process.env;
+  const pilotCohortPolicy = loadPilotCohortPolicy(appEnv);
+  if (pilotCohortPolicy.status === 'invalid' || (pilotCohortPolicy.status === 'enabled' && !deps.clerkAuth)) {
+    throw new Error('Pilot access configuration unavailable');
+  }
+  const clerkAuth = restrictClerkAuthToPilot(deps.clerkAuth, pilotCohortPolicy);
   const legacyContainerRoutingEnabled =
     appEnv.MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED === 'true' && !deps.customerVpsService;
   const platformSecret = deps.platformSecret ?? appEnv.PLATFORM_SECRET ?? '';
@@ -349,7 +366,7 @@ export function createApp(deps: {
   app.capturePlatformEvent = capturePlatformEvent;
   function captureFunnelEvent(
     event: string,
-    options?: { distinctId?: string; properties?: Record<string, string | number | boolean | undefined> },
+    options?: BillingTelemetryOptions,
   ): void {
     if (!isMatrixTelemetryEvent(event)) {
       console.warn(`[posthog] Dropping unknown platform funnel event: ${event}`);
@@ -413,6 +430,9 @@ export function createApp(deps: {
       }
     }
   });
+
+  app.use('*', createPilotCohortAccessGuard({ policy: pilotCohortPolicy, clerkAuth: deps.clerkAuth,
+    jwtSecret: process.env.PLATFORM_JWT_SECRET ?? '' }));
 
   app.route('/', createAccountDeletionRoutes({service:deps.accountDeletion?.service,
     verify:async(token)=>{const result=await clerkAuth?.verify(token);return result?.authenticated?result.userId??null:null;},
@@ -488,6 +508,7 @@ export function createApp(deps: {
       createAuthRoutes({
         db,
         clerkAuth,
+        pilotCohortPolicy,
         jwtSecret: platformJwtSecret,
         supportIdentitySecret: appEnv.POSTHOG_CONVERSATIONS_IDENTITY_SECRET,
         platformUrl: deviceAuthPublicUrl,
@@ -519,6 +540,7 @@ export function createApp(deps: {
     logRouteError: logPlatformRouteError,
     getGatewayUrlForHandle,
   }));
+  if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);
 
   const prebilling = deps.customerVpsService
     ? createPrebillingProvisioningCoordinator({
@@ -561,7 +583,7 @@ export function createApp(deps: {
     ensureProvisionedPlatformUser,
     resolveAppDomainIdentity,
     getGatewayUrlForHandle,
-    freeRuntimeProvisioner: deps.freeTier?.provisioner,
+    freeTier: deps.freeTier,
   }));
 
   const billingStripe=createAccountDeletionGuardedStripeClient(db, appEnv.STRIPE_SECRET_KEY
@@ -582,6 +604,7 @@ export function createApp(deps: {
     env: appEnv,
     resolveClerkUserId: resolveBillingClerkUserId,
     captureEvent: captureFunnelEvent,
+    ...(deps.ownerPlanSync ? { planSync: deps.ownerPlanSync } : {}),
     redditConversions: createRedditConversionsClient({ env: appEnv }),
     resolveFreePlanEligibility: deps.freeTier?.provisioner?.isEligible,
     prebilling,
@@ -596,7 +619,7 @@ export function createApp(deps: {
     db,
     appEnv,
     customerVpsService: deps.customerVpsService,
-    freeRuntimeProvisioner: deps.freeTier?.provisioner,
+    freeTier: deps.freeTier,
     matrixProvisioner,
     stripeBillingEntitlementsEnabled,
     resolveEffectiveBillingEntitlement,
@@ -694,7 +717,7 @@ export function createApp(deps: {
   registerSiteRoutesIfConfigured(app, { db, platformSecret, storage: deps.sitesObjectStore,
     edgeSecret: appEnv.SITES_EDGE_SECRET, edgePreviousSecret: appEnv.SITES_EDGE_SECRET_PREVIOUS,
     dispatcher: customerVpsProxyDispatcher, env: appEnv, captureEvent: capturePlatformEvent,
-    clerkAuth: clerkAuth ?? undefined });
+    clerkAuth: clerkAuth ?? undefined, emailReadiness: deriveSiteEmailReadiness(appEnv, { accountDeletionWired: Boolean(deps.accountDeletion?.service) }) });
 
   // Sync object uploads authenticate with their own machine credential and
   // allow up to 100 MiB. Mount them before the generic 10 MiB session-proxy
@@ -706,16 +729,9 @@ export function createApp(deps: {
   // Session-based routing:
   // - app.matrix-os.com -> Clerk session -> Matrix OS shell/gateway
   // - code.matrix-os.com -> Clerk session -> code-server on the user's VPS
-  const proxyBodyLimit = bodyLimit({ maxSize: PROXY_BODY_LIMIT });
-  const speechUploadBodyLimit = bodyLimit({
-    maxSize: runtimeProxyBodyLimitBytes('POST', '/api/speech/transcriptions', PROXY_BODY_LIMIT),
-  });
   const substrates = deps.substrateRegistry ?? createPlatformSubstrateRegistry(db, appEnv);
-  app.use('*', (c, next) => (
-    runtimeProxyBodyLimitBytes(c.req.method, c.req.path, PROXY_BODY_LIMIT) > PROXY_BODY_LIMIT
-      ? speechUploadBodyLimit(c, next)
-      : proxyBodyLimit(c, next)
-  ), createSessionRoutingMiddleware({
+  // A ten-minute dictation and a document save are larger than the general limit; only their exact paths get more.
+  app.use('*', runtimeProxyBodyLimit(PROXY_BODY_LIMIT), createSessionRoutingMiddleware({
     db,
     docker,
     orchestrator,
@@ -725,6 +741,8 @@ export function createApp(deps: {
     platformSecret,
     platformJwtSecret,
     legacyContainerRoutingEnabled,
+    freePlanAvailable: Boolean(deps.freeTier?.provisioner),
+    freeSignupOffer: Boolean(deps.freeTier?.provisioner) && deps.freeTier?.config.inviteRequired === false,
     proxyTimeoutMs: PROXY_TIMEOUT_MS,
     authShellProxyTimeoutMs: AUTH_SHELL_PROXY_TIMEOUT_MS,
     codeServerPort: CODE_SERVER_PORT,
@@ -741,8 +759,10 @@ export function createApp(deps: {
 
   const integrationDeletionGuard=createAccountDeletionMutationGuard({db,env:appEnv,resolveOwner:c=>c.get('platformUserId') as string|undefined});
   app.use('/api/integrations/*',(c,next)=>c.req.path==='/api/integrations/webhook/connected'
+    || isGmailOAuthCallback(c.req.method,c.req.path) || isGmailPipedreamCallback(c.req.method,c.req.path)
     || (c.req.method==='GET' && c.req.path==='/api/integrations/available') ? next() : integrationDeletionGuard(c,next));
   app.route('/api/integrations', deps.integrationRoutes ?? createUnavailableIntegrationRoutes());
+  if (deps.gmailLaunchRoutes) app.route('/auth', deps.gmailLaunchRoutes);
   app.route('/internal/containers/:handle/preview-drive', createPreviewDriveRoutes({
     db, platformSecret, integration: deps.previewDriveIntegration, env: appEnv,
   }));
@@ -758,6 +778,7 @@ export function createApp(deps: {
     db,
     platformSecret,
     internalIntegrationRoutes: deps.internalIntegrationRoutes,
+    verifyGmailOwnerSession: createGmailOwnerSessionVerifier(clerkAuth, platformJwtSecret),
     privatePreviewEligibility,
   });
   registerGetStartedBotNameRoutes(app, { db, platformSecret, env: appEnv });
@@ -792,9 +813,10 @@ export function createApp(deps: {
     });
   });
   if (deps.customerVpsService) {
-    async function probeMachineRuntime(machine: { machineId: string; handle: string; publicIPv4: string | null }) {
-      return probeCustomerVpsRuntime(machine, platformSecret, customerVpsProxyDispatcher);
-    }
+    // VPS runtimes on their public IPv4; metal previews through the ingress (spec 2712).
+    const probeMachineRuntime = createFleetRuntimeProbe({
+      db, platformSecret, substrates, dispatcher: customerVpsProxyDispatcher,
+    });
 
     async function probeMachineHealth(machine: { machineId: string; handle: string; publicIPv4: string | null }): Promise<boolean> {
       if (!machine.publicIPv4) return false;
@@ -812,14 +834,17 @@ export function createApp(deps: {
       }
     }
 
+    app.route('/vps', createCustomerVpsTlsRoutes({ db, platformSecret }));
     app.route('/vps', createCustomerVpsRoutes({
       service: deps.customerVpsService,
       activateManagedFeatures: deps.activateManagedFeatures,
       activatePreviewRuntimeAccess: deps.activatePreviewRuntimeAccess,
       platformSecret,
+      supportPublicKey: appEnv.MATRIX_SUPPORT_SSH_PUBLIC_KEY,
       goldenSnapshotOperatorSecret,
       probeMachineHealth,
       probeMachineRuntime,
+      relayPreviewTerminalRun: createPreviewTerminalRunRelay({ db, platformSecret, substrates }),
       recordRuntimeMetrics: platformMetricsRoutes.recordRuntimeMetrics,
       captureEvent: captureFunnelEvent,
       assertPrimaryStorageReady: deps.assertPrimaryStorageReady,
@@ -1026,6 +1051,7 @@ if (process.argv[1]?.endsWith('main.ts') || process.argv[1]?.endsWith('main.js')
     codeServerPort: CODE_SERVER_PORT,
     containerProxyDispatcher,
     customerVpsProxyDispatcher,
+    customerVpsTls,
     createApp,
     checkUnsafeDefaultSecrets,
     checkCustomerVpsPrimaryStorageEnv,

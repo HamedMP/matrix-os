@@ -1,3 +1,4 @@
+import { CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
 import { createBrowserPermissionClient, recoverCanonicalChatAdmission, type CanonicalChatClientAdmission, type BrowserPermissionClient } from "@matrix-os/ui";
 import { markChatNavigation, chatImportSourceVersionUrl } from "@matrix-os/ui";
 import { AgentThreadChatSchema, AgentThreadIdSchema, type AgentThreadChat, CanonicalChatNavigationResponseSchema, CanonicalChatNavigationPageQuerySchema, CanonicalChatNavigationPageResponseSchema, CanonicalSideChatSnapshotSchema, CanonicalSideChatTurnRequestSchema, type CanonicalChatNavigationResponse, type CanonicalChatNavigationPageQuery, type CanonicalChatNavigationPageResponse, type CanonicalSideChatSnapshot, type CanonicalSideChatTurnRequest } from "@matrix-os/contracts";
@@ -5,7 +6,7 @@ import { postWithProviderCatalogRecovery } from "../features/chat/provider-catal
 import { CanonicalUpdateChatReadStateRequestSchema, type CanonicalUpdateChatReadStateRequest } from "@matrix-os/contracts";
 import { createChatAgentClient, type ChatAgentClient } from "@matrix-os/ui";
 import { CanonicalSubmitChatInputRequestSchema, CanonicalChatInputSubmissionResponseSchema, type CanonicalSubmitChatInputRequest, type CanonicalChatInputSubmissionResponse } from "@matrix-os/contracts";
-import { botRoutineOriginReadAccept, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
+import { botRoutineOriginReadAccept, chatFollowUpSuggestionsUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
 import {
   CanonicalAcknowledgeChatCompletionRequestSchema,
   CanonicalCancelChatRunRequestSchema,
@@ -161,7 +162,7 @@ export interface CanonicalChatClient {
     runId: string,
     analytics?: CanonicalChatResponseAnalytics,
   ): Promise<CanonicalChatRecord>;
-  delete(chatId: string, clientRequestId: string): Promise<{ chatId: string; deletedAt: string }>;
+  delete(chatId: string, clientRequestId: string, archivedRevision?: number): Promise<{ chatId: string; deletedAt: string }>;
   getDetail(
     chatId: string,
     input?: z.input<typeof CanonicalChatDetailInputSchema>,
@@ -234,6 +235,7 @@ export function createCanonicalChatClient(
   options: {
     trackEvent?: (detail: DesktopAnalyticsDetail) => unknown;
     sideChatSession?: DesktopRequestSession;
+    followUpSuggestions?: boolean;
   } = {},
 ): CanonicalChatClient {
   const api: Pick<ApiClient, "get" | "post" | "patch" | "delete"> = {
@@ -393,21 +395,21 @@ export function createCanonicalChatClient(
       return response;
     },
 
-    async delete(chatId, clientRequestId) {
+    async delete(chatId, clientRequestId, archivedRevision) {
       const parsedChatId = CanonicalChatIdSchema.parse(chatId);
       const requestId = z.string().trim().min(1).max(128).parse(clientRequestId);
-      return api.delete(withQuery(`/api/chats/${encodeURIComponent(parsedChatId)}`, {
+      const condition = archivedRevision === undefined ? undefined : CanonicalDeleteArchivedChatRequestSchema.parse({ clientRequestId, baseRevision: archivedRevision });
+      return api.delete(withQuery(`/api/chats/${encodeURIComponent(parsedChatId)}${condition ? "/archived" : ""}`, {
         clientRequestId: requestId,
+        ...(condition ? { baseRevision: condition.baseRevision } : {}),
       }));
     },
 
     async getDetail(chatId, input = {}) {
       const parsedChatId = CanonicalChatIdSchema.parse(chatId);
       const parsed = CanonicalChatDetailInputSchema.parse(input);
-      const response = await api.get(chatMessageVersionUrl(withQuery(`/api/chats/${encodeURIComponent(parsedChatId)}`, {
-        limit: parsed.limit,
-        cursor: parsed.cursor,
-      }), true));
+      const path = withQuery(`/api/chats/${encodeURIComponent(parsedChatId)}`, { limit: parsed.limit, cursor: parsed.cursor });
+      const response = await api.get(chatMessageVersionUrl(chatFollowUpSuggestionsUrl(path, options.followUpSuggestions === true), true));
       return CanonicalChatDetailResponseSchema.parse(response);
     },
 
@@ -474,7 +476,9 @@ export function createCanonicalChatClient(
         const response = await (async () => {
           try {
             return CanonicalChatTurnAdmissionResponseSchema.parse(await api.post(
-              chatMessageVersionUrl(`/api/chats/${encodeURIComponent(parsedChatId)}/turns`, true), request,
+              chatMessageVersionUrl(withQuery(`/api/chats/${encodeURIComponent(parsedChatId)}/turns`, {
+                followUpSuggestions: options.followUpSuggestions ? "1" : undefined,
+              }), true), request,
               // Fresh funded observation has a 14s deadline; allow bounded transport margin.
               { timeoutMs: 30_000 },
             ));

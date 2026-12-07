@@ -23,7 +23,7 @@ import {
 import { chatContextRequestHash } from "../chat/agent-context.js";
 import { MATRIX_BOT_SELECTION } from "./selection.js";
 import { BotBrokerActionError } from "./broker-actions.js";
-import type { BotStateTransaction, BotStateTransactions } from "./events.js";
+import { publishBotInteractionResolved, type BotStateTransaction, type BotStateTransactions } from "./events.js";
 import { createBotInteractionsRepository, type BotInteractionRecord } from "./repositories/interactions.js";
 import { BotStateError } from "./repositories/shared.js";
 import type { BotRuntimeBinding } from "./runtime-registry.js";
@@ -54,10 +54,6 @@ export interface BotContinuation {
 
 type QuestionPayload = Extract<Extract<BotToolRequest, { capability: "interaction.create" }>["args"]["payload"], { kind: "question" }>;
 type QuestionAnswer = { answer?: string; structuredAnswers?: Record<string, string[]> };
-
-function event(interaction: BotInteractionRecord) {
-  return { interactionId: interaction.interactionId, chatId: interaction.chatId, status: interaction.status, revision: interaction.revision };
-}
 
 /** Renders the answer against the questions it answers; unknown question IDs were refused earlier. */
 export function renderAnswer(payload: QuestionPayload, answer: QuestionAnswer): string {
@@ -186,7 +182,7 @@ export function createBotInteractionService(deps: { transact: BotStateTransactio
         } catch (error: unknown) {
           return mapStateError(error);
         }
-        await tx.publish(resolved.chatId, "interaction.resolved", event(resolved));
+        await publishBotInteractionResolved(tx, resolved);
         return respond(resolved, text);
 
   }
@@ -215,7 +211,7 @@ export function createBotInteractionService(deps: { transact: BotStateTransactio
             ...(binding.runId ? { sourceRunId: binding.runId } : {}),
             expiresAt: new Date(at.getTime() + QUESTION_LIFETIME_MS).toISOString(), now: at.toISOString(),
           }, tx.db);
-          for (const overdue of expired) await tx.publish(overdue.chatId, "interaction.resolved", event(overdue));
+          for (const overdue of expired) await publishBotInteractionResolved(tx, overdue);
           await tx.publish(interaction.chatId, "interaction.requested", {
             interactionId: interaction.interactionId, chatId: interaction.chatId, agentId: interaction.botId,
             kind: interaction.kind, blocking: interaction.blocking, expiresAt: interaction.expiresAt, revision: interaction.revision,
@@ -318,7 +314,7 @@ export function createBotInteractionService(deps: { transact: BotStateTransactio
             ownerId: input.ownerId, interactionId: interaction.interactionId, baseRevision: interaction.revision,
             responderActorId: input.ownerId, resolution: { answer: input.text.slice(0, MAX_ANSWER_CHARS), via: "message" }, now: at,
           }, tx.db).catch(mapStateError);
-          await tx.publish(resolved.chatId, "interaction.resolved", event(resolved));
+          await publishBotInteractionResolved(tx, resolved);
         }
       });
     },
@@ -339,7 +335,7 @@ export function createBotInteractionService(deps: { transact: BotStateTransactio
     async expireDue(ownerId: string): Promise<number> {
       return deps.transact(ownerId, async (tx) => {
         const expired = await createBotInteractionsRepository(tx.db).expireDue({ ownerId, now: now().toISOString() }, tx.db);
-        for (const interaction of expired) await tx.publish(interaction.chatId, "interaction.resolved", event(interaction));
+        for (const interaction of expired) await publishBotInteractionResolved(tx, interaction);
         return expired.length;
       });
     },

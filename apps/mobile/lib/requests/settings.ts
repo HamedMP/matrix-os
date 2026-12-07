@@ -5,7 +5,7 @@ import {
 } from "@matrix-os/contracts";
 
 import { HOSTED_GATEWAY_URL } from "@/lib/storage";
-import { buildGatewayRequestUrl, fetchAuthenticatedJson } from "./http";
+import { AuthenticatedRequestError, buildGatewayRequestUrl, fetchAuthenticatedJson, fetchAuthenticatedResponse, type RequestToken } from "./http";
 
 export const MobileSystemInfoSchema = z.looseObject({
   version: z.string(),
@@ -25,7 +25,7 @@ export type MobileSystemInfo = z.infer<typeof MobileSystemInfoSchema>;
 export type MobileBillingStatus = MatrixBillingStatus;
 
 export function fetchMobileSystemInfo(
-  clerkToken: string,
+  clerkToken: RequestToken,
   gatewayUrl: string,
 ): Promise<MobileSystemInfo> {
   return fetchAuthenticatedJson({
@@ -65,7 +65,7 @@ export async function createMobileBillingPortal(clerkToken: string): Promise<str
 }
 
 export async function updatePushRegistration(input: {
-  clerkToken: string;
+  clerkToken: RequestToken;
   gatewayUrl: string;
   expoPushToken: string;
   platform: string;
@@ -88,7 +88,7 @@ export async function updatePushRegistration(input: {
 
 /** Conditional refresh cannot grant consent after an explicit opt-out. */
 export async function refreshPushRegistration(input: {
-  clerkToken: string; gatewayUrl: string; expoPushToken: string; platform: string; identity: string;
+  clerkToken: RequestToken; gatewayUrl: string; expoPushToken: string; platform: string; identity: string;
 }): Promise<boolean> {
   const response = await fetchAuthenticatedJson({
     url: buildGatewayRequestUrl(input.gatewayUrl, "/api/push/register"), token: input.clerkToken,
@@ -100,7 +100,7 @@ export async function refreshPushRegistration(input: {
 }
 
 export async function fetchPushRegistrationStatus(input: {
-  clerkToken: string;
+  clerkToken: RequestToken;
   gatewayUrl: string;
   expoPushToken: string;
 }): Promise<boolean | null> {
@@ -114,4 +114,36 @@ export async function fetchPushRegistrationStatus(input: {
     body: JSON.stringify({ token: input.expoPushToken }),
   });
   return response.enabled;
+}
+
+
+/** Detaches delivery on sign-out while preserving this computer's opt-in. */
+export async function unregisterPushRegistration(input: {
+  clerkToken: RequestToken;
+  gatewayUrl: string;
+  identity: string;
+  deliveryToken?: string;
+  signal: AbortSignal;
+}): Promise<boolean> {
+  const detach = () => fetchAuthenticatedResponse({
+    url: buildGatewayRequestUrl(input.gatewayUrl, "/api/push/register"),
+    token: input.clerkToken,
+    method: "DELETE",
+    errorMessage: "Push delivery unavailable.",
+    signal: input.signal,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      mode: "unregister",
+      token: input.identity,
+      ...(input.deliveryToken ? { deliveryToken: input.deliveryToken } : {}),
+    }),
+    expectedStatuses: [400, 404, 405, 501],
+  }, async (response) => response.status === 200 && OkResponseSchema.safeParse(await response.json()).success);
+  try {
+    return await detach();
+  } catch (error: unknown) {
+    // Repeating this owner-scoped detach is safe if a transport failure hid its result.
+    if (input.signal.aborted || !(error instanceof AuthenticatedRequestError) || error.status !== undefined) throw error;
+    return detach();
+  }
 }

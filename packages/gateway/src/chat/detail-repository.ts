@@ -15,6 +15,8 @@ import {
   toMessage,
   toRun,
   toTurn,
+  visibleChatMessagePredicate,
+  withChatFollowUpSuggestion,
   type ChatOwner,
   type ChatRecord,
 } from "./records.js";
@@ -51,6 +53,9 @@ export class ChatDetailRepository {
     const messageRows = await this.kysely.selectFrom("chat_messages").selectAll()
       .where("chat_id", "=", parsedChatId)
       .where("seq", "<", beforeSeq)
+      // Apply the private-run boundary before pagination, even if the matching
+      // Run would fall outside this page's bounded run projection.
+      .where(visibleChatMessagePredicate())
       .orderBy("seq", "desc")
       .limit(limit + 1)
       .execute();
@@ -150,7 +155,7 @@ export class ChatDetailRepository {
       .execute();
     return {
       record,
-      messages: selectedMessageRows.map(toMessage),
+      messages: selectedMessageRows.map(row => withChatFollowUpSuggestion(toMessage(row), row.follow_up_suggestion)),
       turns: turnRows.map(toTurn),
       runs: runRows.map(toRun),
       activities: toActivities(boundedActivityRows),

@@ -71,7 +71,7 @@ export async function proxyOnDemandWebSocket(upgrade: OnDemandWebSocketUpgrade):
     return;
   }
   const decision = await decideOnDemandWake({
-    db: upgrade.db, substrates, machine: upgrade.machine, identity: upgrade.identity,
+    db: upgrade.db, substrates, machine: upgrade.machine, identity: upgrade.identity, trigger: 'websocket',
   });
   if (socket.destroyed) return;
   if (decision.kind !== 'proceed') {
@@ -102,7 +102,7 @@ export async function proxyOnDemandWebSocket(upgrade: OnDemandWebSocketUpgrade):
  * the client yet, so it still gets a plain HTTP answer if the VM stays asleep.
  */
 async function retryAfterAsleep(upgrade: OnDemandWebSocketUpgrade, substrates: SubstrateRegistry, machine: UserMachineRecord): Promise<void> {
-  const decision = await wakeAfterAsleep({ db: upgrade.db, substrates, machine, identity: upgrade.identity });
+  const decision = await wakeAfterAsleep({ db: upgrade.db, substrates, machine, identity: upgrade.identity, trigger: 'websocket' });
   if (upgrade.socket.destroyed) return;
   if (decision.kind !== 'proceed') {
     refuseWithWakeBody(upgrade.socket, wakeRefusal(decision));

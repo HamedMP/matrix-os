@@ -6,6 +6,7 @@ import {
   CanonicalChatSchema,
   CanonicalChatTurnSchema,
   CanonicalChatProviderBindingSchema,
+  ChatFollowUpSuggestionPartSchema,
   type CanonicalChat,
   type CanonicalChatMessage,
   type CanonicalChatLatestSuccessfulCompletion,
@@ -129,10 +130,28 @@ export function jsonb(value: unknown): RawBuilder<unknown> {
   return sql`${JSON.stringify(value)}::jsonb`;
 }
 
+/** Private interview turns are excluded from the transcript and its read state. */
+export function visibleChatMessagePredicate(alias = "chat_messages"): RawBuilder<boolean> {
+  const chatId = sql.ref<string>(`${alias}.chat_id`);
+  const turnId = sql.ref<string>(`${alias}.turn_id`);
+  return sql<boolean>`NOT EXISTS (
+    SELECT 1 FROM chat_runs AS interview_run
+    WHERE interview_run.chat_id = ${chatId}
+      AND interview_run.turn_id = ${turnId}
+      AND interview_run.context_snapshot #>> '{projectSetupDraft,mode}' = 'interview'
+  )`;
+}
+
 /** Stored server receipts count as incoming; user text/metadata never does. */
 export function incomingChatMessagePredicate(alias = "chat_messages"): RawBuilder<boolean> {
   const role = sql.ref<string>(`${alias}.role`), parts = sql.ref(`${alias}.parts`), state = sql.ref<string>(`${alias}.state`);
-  return sql<boolean>`${state}='committed' AND (${role}='assistant' OR (${role}='system' AND ${parts} @> '[{"type":"routine_receipt","engine":"matrix"}]'::jsonb))`;
+  const chatId = sql.ref<string>(`${alias}.chat_id`), runId = sql.ref<string>(`${alias}.run_id`);
+  return sql<boolean>`((${state}='committed' AND (${role}='assistant' OR (${role}='system'
+    AND ${parts} @> '[{"type":"routine_receipt","engine":"matrix"}]'::jsonb)))
+    OR (${state}='failed' AND ${role}='assistant' AND EXISTS (
+      SELECT 1 FROM chat_runs failed_run WHERE failed_run.chat_id=${chatId} AND failed_run.id=${runId} AND failed_run.status='failed'
+    )))
+    AND ${visibleChatMessagePredicate(alias)}`;
 }
 
 export function messageSearchText(message: CanonicalChatMessage): string {
@@ -235,6 +254,15 @@ export function toMessage(row: Selectable<ChatMessagesTable>): CanonicalChatMess
     parts: parseJson(row.parts),
     createdAt: asIso(row.created_at),
   });
+}
+
+/** Attach private composer metadata to a response without widening storage. */
+export function withChatFollowUpSuggestion(message: CanonicalChatMessage, text: unknown): CanonicalChatMessage {
+  if (typeof text !== "string") return message;
+  const suggestion = ChatFollowUpSuggestionPartSchema.safeParse({ type: "follow_up_suggestion", text, grounded: true });
+  if (!suggestion.success) return message;
+  const projected = CanonicalChatMessageSchema.safeParse({ ...message, parts: [...message.parts, suggestion.data] });
+  return projected.success ? projected.data : message;
 }
 
 export function toTurn(row: Selectable<ChatTurnsTable>): CanonicalChatTurn {

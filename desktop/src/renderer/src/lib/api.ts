@@ -19,6 +19,8 @@ export function buildGatewayUrl(baseUrl: string, path: string, runtimeSlot: stri
     && /^\/api\/mcp-servers(?:[/?]|$)/.test(path)) {
     return `${base}/vm/${runtimeSlot}${path}`;
   }
+  // The platform catalog accepts only catalog filters. The selected computer's bearer already carries its runtime.
+  if (/^\/api\/mcp-servers\/catalog(?:\?|$)/.test(path)) return `${base}${path}`;
   if (runtimeSlot === "primary") return `${base}${path}`;
   const sep = path.includes("?") ? "&" : "?";
   return `${base}${path}${sep}runtime=${encodeURIComponent(runtimeSlot)}`;
@@ -32,6 +34,8 @@ export interface ApiClientOptions {
   fetchFn?: FetchFn;
   /** Immutable account/credential generation and runtime for private follow-up requests. */
   session?: DesktopRequestSession;
+  /** Shared with this client's session-bound copies, which reach the same computer. */
+  computer?: object;
   // Invoked once when the gateway rejects the request with 401 (token expired
   // or revoked), so the app can drop the stale session and prompt re-auth.
   onUnauthorized?: () => void;
@@ -84,11 +88,14 @@ export interface ApiClient {
   /** The trusted core cancels this client's requests after an account/runtime switch. */
   forSession(session: DesktopRequestSession): ApiClient;
   baseUrl: string;
+  /** The same object for this client and its session-bound copies: per-computer caches key on it. */
+  readonly computer?: object;
 }
 
 export function createApiClient(options: ApiClientOptions): ApiClient {
   const fetchFn: FetchFn = options.fetchFn ?? ((input, init) => fetch(input, init));
   const sessionScope = options.session ? { ...options.session } : undefined;
+  const computer = options.computer ?? {};
 
   function signalWithTimeout(signal: AbortSignal | null | undefined, timeoutMs: number): AbortSignal {
     const timeout = AbortSignal.timeout(timeoutMs);
@@ -170,7 +177,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       }
       return (await response.json()) as T;
     } catch (err: unknown) {
-      throw new AppError("server", { cause: err });
+      // Fetch may succeed at the headers and still fail while the body is read.
+      throw new AppError(classifyTransportError(err), { cause: err });
     }
   }
 
@@ -234,12 +242,15 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 
   return {
     baseUrl: options.baseUrl,
+    computer,
+    // Another runtime is another computer, so it gets its own cache key.
     forRuntime: (runtimeSlot) => createApiClient({
       ...options,
+      computer: undefined,
       getRuntimeSlot: () => runtimeSlot,
       session: sessionScope ? { ...sessionScope, runtimeSlot } : undefined,
     }),
-    forSession: (session) => createApiClient({ ...options, session }),
+    forSession: (session) => createApiClient({ ...options, computer, session }),
     get: (path, requestOptions) => request(path, { method: "GET", ...(requestOptions?.cache ? { cache: requestOptions.cache } : {}) }, requestOptions),
     getText: (path, boundedOptions) => requestText(path, { method: "GET", ...(boundedOptions?.headers ? { headers: boundedOptions.headers } : {}) }, boundedOptions),
     getBlob: (path, boundedOptions) => requestBlob(path, { method: "GET", ...(boundedOptions?.headers ? { headers: boundedOptions.headers } : {}) }, boundedOptions),

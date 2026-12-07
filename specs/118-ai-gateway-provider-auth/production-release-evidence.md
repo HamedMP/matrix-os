@@ -218,12 +218,28 @@ once this workflow is active on main and any prior runs have drained. Staging
 continues to use its own GitHub price variables.
 
 For registry-mode Relay releases, set `configuration.pricingRegistryEnabled`
-to JSON `true` and set the GitHub environment variable
-`MATRIX_FUNDED_AI_RELAY_PRICING_REGISTRY_ENABLED=true`. The receipt's `pricing` map then contains only the three
-Jev fields. The candidate must have the registry flag and no legacy managed
+to JSON `true`. The workflow defaults to registry mode in production. An
+explicit `MATRIX_FUNDED_AI_RELAY_PRICING_REGISTRY_ENABLED` environment variable
+overrides that default and must match the receipt. The receipt's `pricing` map
+then contains only the three Jev fields. The candidate must have the registry flag and no legacy managed
 text review environment values. The exact check set also includes
 `pricing_registry`. See [Funded AI pricing operations](./funded-pricing-operations.md)
 for the required evidence and activation order.
+
+## Production-only Bedrock candidate
+
+The `AI Relay Cloud Run` workflow accepts `production_bedrock_candidate=true`
+with `environment=production`, `promote=false`, and the full `expected_sha`
+of the reviewed main commit. This creates a zero-default-traffic revision
+in the existing production service without a Preview receipt. It takes the
+Cloudflare prices and token bindings from the single serving production
+revision and adds the pinned Bedrock role and routes. The workflow preserves
+service ingress, existing tags, and default traffic. It refuses to refresh
+price windows or move an existing candidate tag.
+
+Use the tagged URL for production relay checks. Retain the serving revision
+for rollback. To move canonical traffic, qualify the exact candidate and use
+the existing production promotion step with the reviewed production receipt.
 
 ## Canonical Platform control-plane staging
 

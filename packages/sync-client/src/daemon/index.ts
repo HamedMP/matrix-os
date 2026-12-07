@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { copyFile, link, mkdir, readFile, writeFile, unlink, stat } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
@@ -22,7 +21,7 @@ import {
 } from "../auth/token-store.js";
 import { loadProfiles } from "../lib/profiles.js";
 import { loadSyncIgnore } from "../lib/syncignore.js";
-import { cleanupStaleMatrixosTempFiles } from "../lib/temp-files.js";
+import { cleanupStaleMatrixosTempFiles, stagingPathIn } from "../lib/temp-files.js";
 import { hashFile } from "../lib/hash.js";
 import { loadSyncState, saveSyncState } from "./manifest-cache.js";
 import { FileWatcher, type WatcherEvent } from "./watcher.js";
@@ -35,6 +34,14 @@ import { createOutgoingRetry } from "./outgoing-retry.js";
 import { createDaemonShellControlClient } from "./shell-control-client.js";
 import { createRemotePrefixMapper } from "./remote-prefix.js";
 import { generateConflictPath } from "./conflict-resolver.js";
+import {
+  MAX_LOCAL_REPLACE_ATTEMPTS,
+  observeLocalFile,
+  ownerFileLockRoot,
+  replaceIfUnchanged,
+  unlinkIfUnchanged,
+  type LocalObservation,
+} from "./local-replace.js";
 import {
   requestPresignedUrls,
   uploadFile,
@@ -239,6 +246,33 @@ export async function waitForHomeMirrorReady(
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export async function waitForSyncStartup(options: {
+  gatewayUrl: string;
+  loadToken: () => Promise<string | null>;
+  logger: PollLogger;
+  onFailure: (error: unknown, retryInMs: number) => void;
+}): Promise<string> {
+  let retryInMs = 5_000;
+  for (;;) {
+    try {
+      const token = await options.loadToken();
+      if (!token) {
+        throw new Error("Sign in to Matrix to start sync.");
+      }
+      await waitForHomeMirrorReady({
+        gatewayUrl: options.gatewayUrl,
+        token,
+        logger: options.logger,
+      });
+      return token;
+    } catch (err: unknown) {
+      options.onFailure(err, retryInMs);
+      await sleep(retryInMs);
+      retryInMs = Math.min(retryInMs * 2, 60_000);
+    }
+  }
 }
 
 export function createSerialTaskQueue(
@@ -460,7 +494,7 @@ async function createConflictDownloadTempPath(syncRoot: string): Promise<string>
     join(".cache", "matrixos-sync-conflicts"),
   );
   await mkdir(tempDir, { recursive: true, mode: 0o700 });
-  return join(tempDir, `download.matrixos-${randomUUID()}.tmp`);
+  return stagingPathIn(tempDir);
 }
 
 async function linkOrCopyExclusive(sourcePath: string, targetPath: string): Promise<void> {
@@ -533,10 +567,13 @@ interface RemoteFileReconcileInput {
   remoteHash: string;
   remoteSize: number;
   remotePeerId: string;
+  /** Writes the remote copy to `targetPath`, a fresh staging path that does not exist yet. */
   downloadRemote: (targetPath: string) => Promise<void>;
   toRemotePath?: (localRel: string) => string;
   date?: Date;
   onConflictCleanupError?: (err: unknown, conflictPath: string) => void;
+  /** Directory whose owner file lock is shared with the gateway; defaults from the sync root. */
+  lockRoot?: string;
 }
 
 export function shouldSkipWatcherUpload(
@@ -668,21 +705,8 @@ export async function reconcileRemoteFileChange(
   input: RemoteFileReconcileInput,
 ): Promise<{ status: RemoteReconcileStatus; conflictPath?: string }> {
   const localPath = resolveWithinSyncRoot(input.syncRoot, input.localRel);
+  const lockRoot = input.lockRoot ?? ownerFileLockRoot(input.syncRoot);
   const cached = syncState.files[input.remotePath];
-
-  let localHash: string | null = null;
-  let localSize = 0;
-  let localMtime = 0;
-  try {
-    const [hash, fileStat] = await Promise.all([hashFile(localPath), stat(localPath)]);
-    localHash = hash;
-    localSize = fileStat.size;
-    localMtime = fileStat.mtimeMs;
-  } catch (err: unknown) {
-    if (!isENOENT(err)) {
-      throw err;
-    }
-  }
 
   const updateDownloadedState = async (
     targetPath: string,
@@ -700,29 +724,62 @@ export async function reconcileRemoteFileChange(
     capSyncStateFiles(syncState);
   };
 
-  if (!localHash) {
-    await input.downloadRemote(localPath);
-    await updateDownloadedState(localPath, input.remotePath);
-    return { status: "downloaded" };
+  // The remote copy is staged beside the target, then moved over it under the
+  // owner file lock only if the local file is still the one decided on. A
+  // file another writer changed meanwhile is decided again, which keeps both
+  // copies instead of overwriting it.
+  let staged: string | null = null;
+  try {
+    for (let attempt = 0; attempt < MAX_LOCAL_REPLACE_ATTEMPTS; attempt++) {
+      const local = await observeLocalFile(localPath);
+      if (local && local.hash === input.remoteHash) {
+        syncState.files[input.remotePath] = {
+          hash: input.remoteHash,
+          mtime: local.mtimeMs,
+          size: local.size,
+          lastSyncedHash: input.remoteHash,
+        };
+        capSyncStateFiles(syncState);
+        return { status: "already-synced" };
+      }
+      if (local && !(cached?.lastSyncedHash && local.hash === cached.lastSyncedHash)) {
+        return await preserveRemoteAsConflict(syncState, input, local, staged, updateDownloadedState);
+      }
+      if (!staged) {
+        await mkdir(dirname(localPath), { recursive: true, mode: 0o700 });
+        staged = stagingPathIn(dirname(localPath));
+        await input.downloadRemote(staged);
+      }
+      if (await replaceIfUnchanged(lockRoot, localPath, staged, local)) {
+        staged = null;
+        await updateDownloadedState(localPath, input.remotePath);
+        return { status: "downloaded" };
+      }
+    }
+    throw new Error("Local file kept changing during sync download");
+  } finally {
+    if (staged) {
+      try {
+        await unlink(staged);
+      } catch (cleanupErr: unknown) {
+        if (!isENOENT(cleanupErr)) input.onConflictCleanupError?.(cleanupErr, input.remotePath);
+      }
+    }
   }
+}
 
-  if (localHash === input.remoteHash) {
-    syncState.files[input.remotePath] = {
-      hash: input.remoteHash,
-      mtime: localMtime,
-      size: localSize,
-      lastSyncedHash: input.remoteHash,
-    };
-    capSyncStateFiles(syncState);
-    return { status: "already-synced" };
-  }
-
-  if (cached?.lastSyncedHash && localHash === cached.lastSyncedHash) {
-    await input.downloadRemote(localPath);
-    await updateDownloadedState(localPath, input.remotePath);
-    return { status: "downloaded" };
-  }
-
+/**
+ * Keeps the diverged local file and publishes the remote copy under a new
+ * conflict name. `staged` is a remote copy already downloaded, if any.
+ */
+async function preserveRemoteAsConflict(
+  syncState: SyncState,
+  input: RemoteFileReconcileInput,
+  local: LocalObservation,
+  staged: string | null,
+  updateDownloadedState: (targetPath: string, remotePath: string, options?: { localOnly?: boolean }) => Promise<void>,
+): Promise<{ status: RemoteReconcileStatus; conflictPath?: string }> {
+  const localHash = local.hash;
   const existingConflict = syncState.conflicts?.[input.remotePath];
   if (
     existingConflict?.conflictPath &&
@@ -732,8 +789,8 @@ export async function reconcileRemoteFileChange(
     existingConflict.localHash = localHash;
     syncState.files[input.remotePath] = {
       hash: localHash,
-      mtime: localMtime,
-      size: localSize,
+      mtime: local.mtimeMs,
+      size: local.size,
       lastSyncedHash: input.remoteHash,
     };
     capSyncStateFiles(syncState);
@@ -748,12 +805,12 @@ export async function reconcileRemoteFileChange(
     input.remotePeerId,
     input.date ?? new Date(),
   );
-  const conflictTempPath = await createConflictDownloadTempPath(input.syncRoot);
+  const conflictTempPath = staged ?? await createConflictDownloadTempPath(input.syncRoot);
   let conflictPath = preferredConflictPath;
   let conflictAbsPath = resolveWithinSyncRoot(input.syncRoot, preferredConflictPath);
   let conflictRemotePath = input.toRemotePath?.(conflictPath) ?? conflictPath;
   try {
-    await input.downloadRemote(conflictTempPath);
+    if (!staged) await input.downloadRemote(conflictTempPath);
     const published = await publishDownloadedConflictPath(
       input.syncRoot,
       preferredConflictPath,
@@ -763,11 +820,13 @@ export async function reconcileRemoteFileChange(
     conflictAbsPath = published.absolutePath;
     conflictRemotePath = input.toRemotePath?.(conflictPath) ?? conflictPath;
   } finally {
-    try {
-      await unlink(conflictTempPath);
-    } catch (cleanupErr: unknown) {
-      if (!isENOENT(cleanupErr)) {
-        input.onConflictCleanupError?.(cleanupErr, conflictRemotePath);
+    if (!staged) {
+      try {
+        await unlink(conflictTempPath);
+      } catch (cleanupErr: unknown) {
+        if (!isENOENT(cleanupErr)) {
+          input.onConflictCleanupError?.(cleanupErr, conflictRemotePath);
+        }
       }
     }
   }
@@ -776,8 +835,8 @@ export async function reconcileRemoteFileChange(
   });
   syncState.files[input.remotePath] = {
     hash: localHash,
-    mtime: localMtime,
-    size: localSize,
+    mtime: local.mtimeMs,
+    size: local.size,
     lastSyncedHash: input.remoteHash,
   };
   capSyncStateFiles(syncState);
@@ -801,6 +860,8 @@ interface RemoteDeleteReconcileInput {
   remotePeerId: string;
   toRemotePath?: (localRel: string) => string;
   date?: Date;
+  /** Directory whose owner file lock is shared with the gateway; defaults from the sync root. */
+  lockRoot?: string;
 }
 
 export async function reconcileRemoteDelete(
@@ -808,77 +869,65 @@ export async function reconcileRemoteDelete(
   input: RemoteDeleteReconcileInput,
 ): Promise<{ status: RemoteReconcileStatus; conflictPath?: string }> {
   const localPath = resolveWithinSyncRoot(input.syncRoot, input.localRel);
+  const lockRoot = input.lockRoot ?? ownerFileLockRoot(input.syncRoot);
   const cached = syncState.files[input.remotePath];
 
-  let localHash: string | null = null;
-  let localSize = 0;
-  let localMtime = 0;
-  try {
-    const [hash, fileStat] = await Promise.all([hashFile(localPath), stat(localPath)]);
-    localHash = hash;
-    localSize = fileStat.size;
-    localMtime = fileStat.mtimeMs;
-  } catch (err: unknown) {
-    if (!isENOENT(err)) {
-      throw err;
+  for (let attempt = 0; attempt < MAX_LOCAL_REPLACE_ATTEMPTS; attempt++) {
+    const local = await observeLocalFile(localPath);
+    if (!local) {
+      delete syncState.files[input.remotePath];
+      return { status: "deleted-local" };
     }
-  }
+    const localHash = local.hash;
 
-  if (!localHash) {
-    delete syncState.files[input.remotePath];
-    return { status: "deleted-local" };
-  }
+    const existingConflict = syncState.conflicts?.[input.remotePath];
+    if (
+      cached?.hash === localHash &&
+      cached.lastSyncedHash === input.remoteHash &&
+      existingConflict?.localHash === localHash &&
+      existingConflict.remoteHash === input.remoteHash &&
+      !existingConflict.resolved
+    ) {
+      syncState.files[input.remotePath] = {
+        ...cached,
+        hash: localHash,
+        mtime: local.mtimeMs,
+        size: local.size,
+        lastSyncedHash: input.remoteHash,
+      };
+      capSyncStateFiles(syncState);
+      return {
+        status: "conflict-existing",
+        conflictPath: syncState.conflicts?.[input.remotePath]?.conflictPath,
+      };
+    }
 
-  const existingConflict = syncState.conflicts?.[input.remotePath];
-  if (
-    cached?.hash === localHash &&
-    cached.lastSyncedHash === input.remoteHash &&
-    existingConflict?.localHash === localHash &&
-    existingConflict.remoteHash === input.remoteHash &&
-    !existingConflict.resolved
-  ) {
+    if (cached?.lastSyncedHash && localHash === cached.lastSyncedHash) {
+      // Another writer may save the file after it was hashed; delete only the
+      // copy that was hashed, under the owner file lock.
+      if (!await unlinkIfUnchanged(lockRoot, localPath, local)) continue;
+      delete syncState.files[input.remotePath];
+      return { status: "deleted-local" };
+    }
+
     syncState.files[input.remotePath] = {
-      ...cached,
       hash: localHash,
-      mtime: localMtime,
-      size: localSize,
+      mtime: local.mtimeMs,
+      size: local.size,
       lastSyncedHash: input.remoteHash,
     };
     capSyncStateFiles(syncState);
-    return {
-      status: "conflict-existing",
-      conflictPath: syncState.conflicts?.[input.remotePath]?.conflictPath,
-    };
+    recordSyncConflict(syncState, {
+      path: input.remotePath,
+      localHash,
+      remoteHash: input.remoteHash,
+      remotePeerId: input.remotePeerId,
+      detectedAt: input.date?.getTime(),
+    });
+
+    return { status: "delete-skipped-conflict" };
   }
-
-  if (cached?.lastSyncedHash && localHash === cached.lastSyncedHash) {
-    try {
-      await unlink(localPath);
-    } catch (err: unknown) {
-      if (!isENOENT(err)) {
-        throw err;
-      }
-    }
-    delete syncState.files[input.remotePath];
-    return { status: "deleted-local" };
-  }
-
-  syncState.files[input.remotePath] = {
-    hash: localHash,
-    mtime: localMtime,
-    size: localSize,
-    lastSyncedHash: input.remoteHash,
-  };
-  capSyncStateFiles(syncState);
-  recordSyncConflict(syncState, {
-    path: input.remotePath,
-    localHash,
-    remoteHash: input.remoteHash,
-    remotePeerId: input.remotePeerId,
-    detectedAt: input.date?.getTime(),
-  });
-
-  return { status: "delete-skipped-conflict" };
+  throw new Error("Local file kept changing during sync delete");
 }
 
 export function exitOnAuthFailure(
@@ -1061,6 +1110,7 @@ export async function runInitialPull(
             {
               expectedSize: entry.size,
               maxBytes: entry.size,
+              freshTarget: true,
             },
           ),
         });
@@ -1117,8 +1167,12 @@ export function createDaemonAuthFileAccessors(
   if (resolution.source === "legacy") {
     const legacyAuthPath = join(authConfigDir, "auth.json");
     return {
-      loadAuth: () => loadAuth(legacyAuthPath),
-      clearAuth: () => clearAuth(legacyAuthPath),
+      // `matrix login` moves legacy auth into a profile, so resolve again on every read.
+      loadAuth: async () => (await resolveDaemonAuth({ profile: resolution.profileName }, authConfigDir)).auth,
+      clearAuth: async () => {
+        await clearAuth(legacyAuthPath);
+        await clearProfileAuth(resolution.profileName, authConfigDir);
+      },
     };
   }
 
@@ -1173,14 +1227,10 @@ export async function startDaemon(): Promise<void> {
   }
   const config = configResolution.config;
 
-  const { auth, profileName, source } = await resolveDaemonAuth(config);
-  if (!auth) {
-    logger.error(`Not logged in for profile "${profileName}". Run 'matrixos login' first.`);
-    process.exit(1);
-  }
-  if (isExpired(auth)) {
-    logger.error("Auth token rejected or expired. Re-run `matrixos login`.");
-    process.exit(1);
+  const { auth: initialAuth, profileName, source } = await resolveDaemonAuth(config);
+  if (!initialAuth) {
+    logger.info(`Not logged in for profile "${profileName}". Run 'matrixos login' before starting sync.`);
+    process.exit(0);
   }
 
   try {
@@ -1230,7 +1280,7 @@ export async function startDaemon(): Promise<void> {
 
   const gatewayClient = {
     gatewayUrl: config.gatewayUrl,
-    token: auth.accessToken,
+    token: "",
   };
 
   // Serial commit queue -- the gateway uses optimistic concurrency on
@@ -1405,7 +1455,9 @@ export async function startDaemon(): Promise<void> {
   let daemonConnectionState: "connecting" | "online" | "offline" = "connecting";
   const wsClient = new SyncWsClient({
     gatewayUrl: config.gatewayUrl,
-    token: auth.accessToken,
+    get token() {
+      return gatewayClient.token;
+    },
     peerId: config.peerId,
     onEvent: async (event) => enqueue(event.type === "sync:change" ? event.files.map((file) => file.path) : [], async () => {
       if (config.pauseSync) return;
@@ -1454,6 +1506,7 @@ export async function startDaemon(): Promise<void> {
                 urls[0]!.url,
                 targetPath,
                 file.hash,
+                { freshTarget: true },
               ),
             });
             if (result.status === "conflict-created") {
@@ -1526,6 +1579,8 @@ export async function startDaemon(): Promise<void> {
 
   const authFileAccessors = createDaemonAuthFileAccessors({ profileName, source }, configDir);
   const liveStatus = createLiveStatus(gatewayClient, (err) => logger.warn({ err }, "Live peer status unavailable"));
+  let startupFailed = false;
+  let syncStarted = false;
   const ipcHandler = createIpcHandler({
     config,
     syncState,
@@ -1540,15 +1595,16 @@ export async function startDaemon(): Promise<void> {
         configDir,
         profileName: configResolution.profileName,
       });
-      if (!paused) void enqueue([], reconcileInitialPull);
+      if (!paused && syncStarted) void enqueue([], reconcileInitialPull);
     },
     clearAuth: authFileAccessors.clearAuth,
     loadAuth: authFileAccessors.loadAuth,
     connectionState: () => daemonConnectionState,
+    startupFailed: () => startupFailed,
     activeTransferCount: syncActivity.activeTransferCount,
     pendingFailureCount: syncActivity.pendingFailureCount,
     activity: syncActivity.recent,
-    peers: liveStatus.peers,
+    peers: () => syncStarted ? liveStatus.peers() : null,
     shell: createDaemonShellControlClient({ config, loadAuth: authFileAccessors.loadAuth }),
     exit: (code) => process.exit(code),
   });
@@ -1581,20 +1637,24 @@ export async function startDaemon(): Promise<void> {
   // Wait for the gateway home mirror's explicit readiness boundary before we
   // start pushing local files. An empty remote home is valid, so manifest
   // contents cannot be used as a readiness signal.
-  try {
-    await waitForHomeMirrorReady({
-      gatewayUrl: config.gatewayUrl,
-      token: auth.accessToken,
-      logger: {
-        info: (msg) => logger.info(msg),
-        warn: (msg) => logger.warn(msg),
-        error: (msg) => logger.error(msg),
-      },
-    });
-  } catch (err) {
-    logger.error({ err }, "waitForHomeMirrorReady failed; exiting");
-    throw err;
-  }
+  gatewayClient.token = await waitForSyncStartup({
+    gatewayUrl: config.gatewayUrl,
+    loadToken: async () => {
+      const auth = await authFileAccessors.loadAuth();
+      // A running daemon is pinned to its original account and runtime.
+      // A replacement sign-in for a different target needs a fresh setup.
+      if (auth && (auth.userId !== initialAuth.userId || auth.runtimeSlot !== initialAuth.runtimeSlot)) {
+        throw new Error("The Matrix account or runtime changed. Run 'matrix sync' to restart sync for that profile.");
+      }
+      return auth && !isExpired(auth) ? auth.accessToken : null;
+    },
+    logger,
+    onFailure: (err, retryInMs) => {
+      startupFailed = true;
+      logger.warn({ err, retryInMs }, "Sync startup blocked; retry scheduled");
+    },
+  });
+  startupFailed = false;
 
   // Fetch the remote manifest BEFORE starting the watcher. Two reasons:
   //  1. Pick up the gateway's manifestVersion so the first commit doesn't
@@ -1661,6 +1721,7 @@ export async function startDaemon(): Promise<void> {
   }
   await reconcileInitialPull();
 
+  syncStarted = true;
   watcher.start();
   wsClient.connect();
 

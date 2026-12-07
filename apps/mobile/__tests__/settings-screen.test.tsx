@@ -19,7 +19,7 @@ jest.mock("@/lib/analytics", () => ({
 }));
 
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { Alert } from "react-native";
 
 import SettingsScreen from "../app/(drawer)/(tabs)/settings";
@@ -66,9 +66,7 @@ describe("drawer settings hub", () => {
   });
 
   it("confirms before signing out", async () => {
-    const alert = jest.spyOn(Alert, "alert").mockImplementation(
-      (_title, _message, buttons) => buttons?.find((button) => button.style === "destructive")?.onPress?.(),
-    );
+    const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
     render(<SettingsScreen />);
 
     fireEvent.press(screen.getByLabelText("Sign out"));
@@ -78,8 +76,12 @@ describe("drawer settings hub", () => {
       expect.any(String),
       expect.any(Array),
     );
-    await Promise.resolve();
+    expect(mockSignOut).not.toHaveBeenCalled();
+    const confirm = alert.mock.calls[0][2]?.find((button) => button.style === "destructive");
+    expect(confirm).toBeDefined();
+    confirm?.onPress?.();
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/sign-in"));
     expect(mockSignOut).toHaveBeenCalledTimes(1);
-    expect(mockReplace).toHaveBeenCalledWith("/sign-in");
+    alert.mockRestore();
   });
 });

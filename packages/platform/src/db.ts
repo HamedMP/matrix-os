@@ -18,7 +18,7 @@ import { runPlatformStartupMigrations } from './database/run-migrations.js';
 import { parseStringArray } from './database/json.js';
 import { mapUserMachine, type UserMachineProvisioningClass } from './database/user-machine-records.js';
 import { z } from 'zod/v4';
-import type { SubstrateKind } from '@matrix-os/contracts';
+import type { FundedAiUpstreamPreferenceValue, SubstrateKind } from '@matrix-os/contracts';
 import type {
   BillingEntitlementPlanSlug,
   BillingEntitlementSource,
@@ -116,14 +116,43 @@ export interface UserMachinesTable {
   idle_guard_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   sleep_checked_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   wake_failures: Generated<number>;
+  tls_spki_sha256: Generated<string | null>;
+  tls_spki_next_sha256: Generated<string | null>;
+  tls_pin_updated_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
 export interface AiFundedGlobalPolicyTable {
   policy_id: string;
+  default_upstream: Generated<FundedAiUpstreamPreferenceValue>;
   enabled: boolean;
   allowed_model_ids: string;
   revision: number;
   updated_at: string;
+}
+
+export interface AiFundedGlobalUpstreamAuditTable {
+  revision: number;
+  previous_upstream: FundedAiUpstreamPreferenceValue;
+  selected_upstream: FundedAiUpstreamPreferenceValue;
+  created_at: string;
+}
+
+export interface AiFundedUpstreamPreferencesTable {
+  owner_id: string;
+  selected_upstream: "cloudflare" | "aws_bedrock";
+  revision: number;
+  updated_at: string;
+}
+
+export interface AiFundedUpstreamPreferenceAuditTable {
+  event_id: string;
+  owner_id: string;
+  actor_owner_id: string;
+  previous_upstream: "cloudflare" | "aws_bedrock";
+  selected_upstream: "cloudflare" | "aws_bedrock";
+  previous_revision: number;
+  revision: number;
+  created_at: string;
 }
 
 export interface AiFundedRuntimePoliciesTable {
@@ -212,8 +241,14 @@ export interface AiFundedUsageReservationsTable {
   promotional_reserved_microusd: number | null;
   addon_reserved_microusd: number | null;
   actual_microusd: number | null;
+  selected_upstream: "cloudflare_anthropic" | "cloudflare_workers_ai" | "aws_bedrock" | null;
+  upstream: Generated<string | null>;
+  route_id: Generated<string | null>;
   resolved_model: string | null;
+  inference_profile: Generated<string | null>;
+  region: Generated<string | null>;
   pricing_version: string | null;
+  provider_request_id: Generated<string | null>;
   period_start: string;
   status: string;
   created_at: string;
@@ -391,6 +426,8 @@ export interface HostBundleReleasesTable {
   created_at: string;
   source_pr: number | null;
   source_author: string | null;
+  /** Base images this bundle supports; legacy releases default to Ubuntu 24.04 only. */
+  supported_images: Generated<string[]>;
 }
 
 export interface HostBundleChannelsTable {
@@ -873,7 +910,14 @@ export interface PlatformDatabase {
   metal_hosts: import('./database/migrations/metal-hosts.js').MetalHostsTable;
   metal_vm_deletions: import('./database/migrations/metal-hosts.js').MetalVmDeletionsTable;
   free_tier_invites: import('./free-tier/invites.js').FreeTierInvitesTable;
+  free_tier_admission_refusals: import('./free-tier/admission-refusals.js').FreeTierAdmissionRefusalsTable;
+  billing_free_owner_compensations: import('./free-tier/free-owner-compensation.js').FreeOwnerCompensationsTable;
+  owned_machine_links: import('./owned-machines/types.js').OwnedMachineLinksTable;
+  owned_machine_enrollments: import('./owned-machines/types.js').OwnedMachineEnrollmentsTable;
   ai_funded_global_policy: AiFundedGlobalPolicyTable;
+  ai_funded_global_upstream_audit: AiFundedGlobalUpstreamAuditTable;
+  ai_funded_upstream_preferences: AiFundedUpstreamPreferencesTable;
+  ai_funded_upstream_preference_audit: AiFundedUpstreamPreferenceAuditTable;
   ai_funded_runtime_policies: AiFundedRuntimePoliciesTable;
   ai_runtime_credentials: AiRuntimeCredentialsTable;
   preview_runtime_allocations: PreviewRuntimeAllocationsTable;
@@ -1130,6 +1174,8 @@ export interface HostBundleReleaseRecord {
   /** Same-repository PR that produced this bundle (spec 537); null for other releases. */
   sourcePr: number | null;
   sourceAuthor: string | null;
+  /** Clean base images this bundle supports, sorted. */
+  supportedImages: string[];
 }
 
 export interface NewHostBundleRelease {
@@ -1151,6 +1197,8 @@ export interface NewHostBundleRelease {
   createdAt?: string;
   sourcePr?: number | null;
   sourceAuthor?: string | null;
+  /** Omitted: keep the recorded images, or Ubuntu 24.04 only for a new release. */
+  supportedImages?: readonly string[];
 }
 
 export interface HostBundleChannelRecord {

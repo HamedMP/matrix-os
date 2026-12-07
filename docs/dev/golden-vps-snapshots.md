@@ -77,6 +77,8 @@ Customer cloud-init emits coarse `matrix-host-timing` entries for `system_prereq
 
 The snapshot lease remains active while the provider clone is in flight. Owner identity, platform registration material, tunnel credentials, TLS material, and runtime secrets are injected only through first-boot cloud-init after the clone. First boot still regenerates machine ID, SSH host keys, cloud-init instance state, owner directories, TLS, restore state, and runtime registration before routing. The customer path also reapplies the existing per-clone AppArmor configuration; reusable images do not bake that relaxation.
 
+Ubuntu 26.04 images are different: the builder's prerequisites step and its final `--certify-only` pass bake the matrix-group `bwrap` copy, its `matrix-bwrap` AppArmor profile, and the apt hook that refreshes them. The Gateway start refreshes them again on each clone. See [Ubuntu 26.04 sandboxing](vps-deployment.md#ubuntu-2604-sandboxing).
+
 A definite provider rejection that proves the snapshot cannot be cloned may fall back to clean Ubuntu. Timeouts, connection loss, and other ambiguous results must reconcile the labeled provider resource; they must not create a second server. The existing clean-image path remains authoritative when the feature is disabled or no safe snapshot is available.
 
 Before customer rollout is enabled, an operator can exercise the real preview provisioning and registration path against one exact disposable test-mode snapshot by sending `testSnapshotId` to `POST /vps/preview/provision`. That field changes the route credential from `PLATFORM_SECRET` to `GOLDEN_SNAPSHOT_OPERATOR_SECRET`; release automation cannot invoke it. The transaction accepts only a `ready`, fresh, provider-available, exact-bundle test image compatible with the preview server, and atomically binds its lease to a preview-class machine and durable provisioning job. This override does not change the compatibility rollout row and cannot select a snapshot for an ordinary customer job. Unlike customer rollout, an exact preview test fails closed instead of silently falling back to clean Ubuntu, so its resulting provenance and timing cannot be misclassified.
@@ -95,7 +97,7 @@ All values are bounded during configuration parsing. Application defaults keep b
 | `GOLDEN_SNAPSHOT_ARCHITECTURE` | `x86` | Provider architecture compatibility |
 | `GOLDEN_SNAPSHOT_REGION` | `eu-central` | Region compatibility policy |
 | `GOLDEN_SNAPSHOT_BASE_IMAGE` | `HETZNER_IMAGE` | Clean builder base image |
-| `GOLDEN_SNAPSHOT_BASE_GENERATION` | `ubuntu-24.04-v1` | Revocable base-image generation |
+| `GOLDEN_SNAPSHOT_BASE_GENERATION` | `<base image>-v1` (`ubuntu-24.04-v1`) | Revocable base-image generation |
 | `GOLDEN_SNAPSHOT_BOOT_MODE` | `bios` | Boot compatibility |
 | `GOLDEN_SNAPSHOT_ACTIVATION_ABI` | `host-v1` | First-boot activation contract |
 | `GOLDEN_SNAPSHOT_MINIMUM_DISK_GB` | `40` | Image/server disk compatibility |

@@ -1,4 +1,4 @@
-import { ROUTINE_CREATION_PROOF_HEADER, ROUTINE_FULL_ACCESS_PROOF_HEADER } from "@matrix-os/contracts";
+import { CanonicalDeleteArchivedChatRequestSchema, ROUTINE_CREATION_PROOF_HEADER, ROUTINE_FULL_ACCESS_PROOF_HEADER } from "@matrix-os/contracts";
 import { isRoutineDirectResourcePath } from "./routine-direct-visibility.js";
 import { isRoutineDirectChatId } from "../bots/routine-direct-chat-identity.js";
 import type { ApprovalProvenance } from "./approval-submission.js";
@@ -17,6 +17,7 @@ import {
   ChatQuestionDescriptionWireVersionSchema,
   ChatMessageWireVersionSchema,
   ChatRoutineReceiptWireVersionSchema,
+  ChatFollowUpSuggestionsVersionSchema,
   projectChatMessageResponse,
   CanonicalAcknowledgeChatCompletionRequestSchema,
   CanonicalCancelChatRunRequestSchema,
@@ -85,6 +86,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import {
+  isInteractiveOwnerPrincipal,
   isRequestPrincipalError,
   mapRequestPrincipalError,
   type RequestPrincipal,
@@ -133,7 +135,8 @@ const ChatDetailQuerySchema = z.object({
 export interface CanonicalChatRouteService {
   navigation?(owner: ChatOwner, input: CanonicalChatNavigationQuery): Promise<CanonicalChatNavigationResponse>;
   navigationPage?(owner: ChatOwner, input: CanonicalChatNavigationPageQuery): Promise<CanonicalChatNavigationPageResponse>;
-  create(owner: ChatOwner, input: CanonicalCreateChatRequest): Promise<CanonicalChatRecord>;
+  /** `server` is gateway-only (the board's task worktree); the HTTP route never passes it. */
+  create(owner: ChatOwner, input: CanonicalCreateChatRequest, server?: { defaultWorktreeId?: string }): Promise<CanonicalChatRecord>;
   updateProject(
     owner: ChatOwner,
     chatId: string,
@@ -161,7 +164,7 @@ export interface CanonicalChatRouteService {
     chatId: string,
     runId: string,
   ): Promise<CanonicalChatRecord>;
-  delete(owner: ChatOwner, chatId: string, clientRequestId: string): Promise<{ chatId: string; deletedAt: string }>;
+  delete(owner: ChatOwner, chatId: string, clientRequestId: string, archivedRevision?: number): Promise<{ chatId: string; deletedAt: string }>;
   list(owner: ChatOwner, input: {
     unreadOnly?: boolean;
     limit: number;
@@ -345,6 +348,8 @@ export function createCanonicalChatRoutes(options: {
       || (context.req.queries("questionDescriptionVersion")?.length ?? 0) > 1
       || !ChatRoutineReceiptWireVersionSchema.safeParse(context.req.query("routineReceiptVersion")).success
       || (context.req.queries("routineReceiptVersion")?.length ?? 0) > 1
+      || !ChatFollowUpSuggestionsVersionSchema.safeParse(context.req.query("followUpSuggestions")).success
+      || (context.req.queries("followUpSuggestions")?.length ?? 0) > 1
       || !ChatInputWireVersionSchema.safeParse(context.req.query("inputVersion")).success
       || !ChatCommandPreviewWireVersionSchema.safeParse(context.req.query("commandPreviewVersion")).success
       || (context.req.queries("commandPreviewVersion")?.length ?? 0) > 1
@@ -371,6 +376,21 @@ export function createCanonicalChatRoutes(options: {
   const acknowledgementBodyLimit = bodyLimit({
     maxSize: CHAT_ACKNOWLEDGEMENT_BODY_LIMIT,
     onError: bodyTooLarge,
+  });
+
+  routes.delete("/api/chats/:chatId/archived", cancelBodyLimit, async (context) => {
+    try {
+      const chatId = CanonicalChatIdSchema.parse(context.req.param("chatId"));
+      const input = CanonicalDeleteArchivedChatRequestSchema.parse({
+        clientRequestId: context.req.query("clientRequestId"),
+        baseRevision: z.string().regex(/^\d+$/).transform(Number).parse(context.req.query("baseRevision")),
+      });
+      return chatJson(context, await options.service.delete(
+        ownerFromPrincipal(options.getPrincipal(context)), chatId, input.clientRequestId, input.baseRevision,
+      ));
+    } catch (error: unknown) {
+      return handleError(context, error);
+    }
   });
 
   routes.delete("/api/chats/:chatId", cancelBodyLimit, async (context) => {
@@ -619,8 +639,9 @@ export function createCanonicalChatRoutes(options: {
         cursor: context.req.query("cursor"),
       });
       if (!parsed.success) return validationError(context);
+      const principal = options.getPrincipal(context);
       const result = await options.service.getDetail(
-        ownerFromPrincipal(options.getPrincipal(context)),
+        ownerFromPrincipal(principal),
         chatId,
         parsed.data,
       );
@@ -633,6 +654,9 @@ export function createCanonicalChatRoutes(options: {
         ChatAssistantTextWireVersionSchema.parse(context.req.query("assistantTextVersion")),
         ChatQuestionDescriptionWireVersionSchema.parse(context.req.query("questionDescriptionVersion")),
         ChatRoutineReceiptWireVersionSchema.parse(context.req.query("routineReceiptVersion")),
+        result.record.chat.ownerScope.type === "personal" && result.record.chat.collaboration?.mode !== "shared"
+          && isInteractiveOwnerPrincipal(context, principal)
+          ? ChatFollowUpSuggestionsVersionSchema.parse(context.req.query("followUpSuggestions")) : undefined,
       ));
     } catch (error: unknown) {
       return handleError(context, error);
@@ -666,6 +690,7 @@ export function createCanonicalChatRoutes(options: {
   routes.post("/api/chats/:chatId/turns", turnBodyLimit, async (context) => {
     try {
       const chatId = CanonicalChatIdSchema.parse(context.req.param("chatId"));
+      const followUp = ChatFollowUpSuggestionsVersionSchema.parse(context.req.query("followUpSuggestions"));
       const parsed = CanonicalCreateChatTurnRequestSchema.safeParse(await context.req.json());
       if (!parsed.success) return validationError(context);
       const principal = options.getPrincipal(context);
@@ -676,7 +701,8 @@ export function createCanonicalChatRoutes(options: {
         parsed.data,
         { routineCreationProof: context.req.header(ROUTINE_CREATION_PROOF_HEADER),
           previewTurnProof: context.req.header("x-matrix-preview-drive-turn-proof"),
-          routineFullAccessProof: context.req.header(ROUTINE_FULL_ACCESS_PROOF_HEADER) },
+          routineFullAccessProof: context.req.header(ROUTINE_FULL_ACCESS_PROOF_HEADER),
+          ...(followUp && isInteractiveOwnerPrincipal(context, principal) ? { followUpSuggestions: true } : {}) },
       );
       return chatJson(context, projectChatMessageResponse(
         CanonicalChatTurnAdmissionResponseSchema.parse(result),

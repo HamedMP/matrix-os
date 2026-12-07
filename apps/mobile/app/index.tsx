@@ -11,6 +11,7 @@ import { SignInScreen } from "@/components/auth/SignInScreen";
 import { PROVISION_START_MESSAGES, fetchMobileJourney, isConnectablePhase, requestMobileProvisionStart, type JourneyFetchResult } from "@/lib/journey";
 import { forgetJourneyConnectable, rememberJourneyConnectable, wasJourneyConnectable } from "@/lib/journey-cache";
 import { clearAllScrollback } from "@/lib/terminal-scrollback";
+import { signOutWithNotifications } from "@/lib/notifications/sign-out";
 import { resetAnalytics } from "@/lib/analytics";
 
 // Re-poll cadence while the machine is building / payment is settling, so the
@@ -105,7 +106,7 @@ function SignedInJourneyGate() {
     clearAllScrollback();
     resetAnalytics();
     try {
-      await signOut();
+      await signOutWithNotifications({ ownerId: userId, getToken, signOut });
     } catch (err: unknown) {
       console.warn("[mobile] sign-out failed", err instanceof Error ? err.name : typeof err);
     }

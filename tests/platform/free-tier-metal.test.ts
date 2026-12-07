@@ -113,9 +113,11 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
   let template: string;
   let hostd: ReturnType<typeof fakeHostd>;
   let machineSeq: number;
-  let clock: Date;
 
   beforeEach(async () => {
+    // The route and provisioner share one fixture date. Keep database I/O timers real.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
     // Size-one pool semantics, so concurrent requests serialize on the owner lock as on real Postgres.
     ({ db } = await createTestPlatformDb({ serializeTransactions: true }));
     await pinStableBundle(db);
@@ -126,10 +128,10 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     template = await loadCustomerVpsCloudInitTemplate();
     hostd = fakeHostd();
     machineSeq = 0;
-    clock = NOW;
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     await destroyTestPlatformDb(db);
   });
 
@@ -142,7 +144,6 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
       goldenVersion: BUNDLE_VERSION,
       config: createTestConfig(),
       cloudInitTemplate: template,
-      now: () => clock,
       sleep: async () => undefined,
       machineIdFactory: () => `6a0c4f8e-3b1d-4f2a-9c7e-1d2b3c4d5e${String(++machineSeq).padStart(2, '0')}`,
       tokenFactory: () => ({ token: 'registration-token', hash: hashRegistrationToken('registration-token'), expiresAt: '2026-11-21T13:00:00.000Z' }),
@@ -155,10 +156,12 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     env?: NodeJS.ProcessEnv;
     config?: FreeTierConfig;
     stripeEnabled?: boolean;
+    metalUnavailable?: boolean;
     resolveEntitlement?: (db: PlatformDB, clerkUserId: string) => Promise<BillingEntitlement | null>;
   } = {}) {
     const config = options.config ?? loadConfiguredFreeTier(options.env ?? ENABLED_ENV, () => {});
-    const freeTier = createFreeTierRuntime({ db, config, metal: metalProvisioner(), env: {}, log: () => {} });
+    const metal = options.metalUnavailable ? undefined : metalProvisioner();
+    const freeTier = createFreeTierRuntime({ db, config, metal, env: {}, log: () => {} });
     const provision = vi.fn<CustomerVpsService['provision']>(async () => ({
       machineId: 'vps-machine', status: 'provisioning',
     }) as unknown as Awaited<ReturnType<CustomerVpsService['provision']>>);
@@ -182,7 +185,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
       ensureProvisionedPlatformUser,
       resolveAppDomainIdentity: async () => null,
       getGatewayUrlForHandle: (handle) => `https://${handle}.invalid`,
-      freeRuntimeProvisioner: freeTier?.provisioner,
+      freeTier,
     });
     return { routes, provision, ensureProvisionedPlatformUser };
   }
@@ -240,9 +243,9 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     expect(throttled.status).toBe(429);
     expect(await throttled.json()).toMatchObject({ code: 'retry_throttled' });
 
-    clock = new Date(NOW.getTime() + 60_000);
+    vi.setSystemTime(NOW.getTime() + 60_000);
     expect((await request(routes)).status).toBe(503);
-    clock = new Date(NOW.getTime() + 2 * 60_000);
+    vi.setSystemTime(NOW.getTime() + 2 * 60_000);
     const exhausted = await request(routes);
     expect(exhausted.status).toBe(409);
     expect(await exhausted.json()).toMatchObject({ code: 'retry_exhausted' });
@@ -261,6 +264,25 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     expect(await getBillingEntitlement(db, OWNER)).toBeUndefined();
     expect(hostd.capacity).not.toHaveBeenCalled();
     expect(provision).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('returns unavailable when the configured free runtime provider is missing (Stripe: %s)', async (stripeEnabled) => {
+    const { routes, provision } = routesFor({ stripeEnabled, metalUnavailable: true });
+
+    const response = await request(routes);
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: 'free_tier_unavailable' });
+    expect(provision).not.toHaveBeenCalled();
+  });
+
+  it('allows an entitled customer to provision while the free provider is unavailable', async () => {
+    const resolveEntitlement = vi.fn(async () => paidEntitlement());
+    const { routes, provision } = routesFor({ stripeEnabled: false, metalUnavailable: true, resolveEntitlement });
+
+    expect((await request(routes)).status).toBe(202);
+    expect(resolveEntitlement).toHaveBeenCalledOnce();
+    expect(provision).toHaveBeenCalledOnce();
   });
 
   it('preserves legacy VPS provisioning when both Stripe and the free tier are disabled', async () => {
@@ -290,7 +312,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     const first = await (await request(routes)).json() as { machineId: string };
 
     // The guest never registered and no maintenance worker ran.
-    clock = new Date('2026-11-21T14:00:00.000Z');
+    vi.setSystemTime(new Date('2026-11-21T14:00:00.000Z'));
     const second = await request(routes);
 
     expect(second.status).toBe(202);

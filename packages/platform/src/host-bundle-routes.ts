@@ -28,6 +28,7 @@ import {
   GoldenSnapshotBundleVersionSchema,
   type GoldenSnapshotCompatibility,
 } from './golden-snapshot-schema.js';
+import { HostBundleSupportedImagesSchema } from './host-bundle-supported-images.js';
 
 const HOST_BUNDLE_READ_TIMEOUT_MS = 30_000;
 const HOST_BUNDLE_IMAGE_VERSION_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
@@ -61,6 +62,8 @@ const HostBundleReleaseBodySchema = z.object({
   // Spec 537 provenance, recorded by the Preview workflow for same-repository PRs.
   sourcePr: z.number().int().min(1).max(999_999_999).optional(),
   sourceAuthor: z.string().regex(/^[A-Za-z0-9-]{1,39}$/).optional(),
+  // ENG-695: clean base images the bundle supports; omitted means Ubuntu 24.04 only.
+  supportedImages: HostBundleSupportedImagesSchema.optional(),
 }).superRefine((value, ctx) => {
   if (value.snapshotEligible === true
     && !GoldenSnapshotBundleVersionSchema.safeParse(value.version).success) {
@@ -107,6 +110,7 @@ function hostBundleReleaseResponse(
     updateType: release.updateType,
     changelog: release.changelog,
     createdAt: release.createdAt,
+    supportedImages: release.supportedImages,
     snapshotStatus,
     ...(url ? { url } : {}),
   };

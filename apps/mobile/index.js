@@ -8,4 +8,5 @@
 // router entry is required at all, guarantees `StyleSheet.configure` always
 // runs first regardless of route require order.
 import "@/lib/unistyles";
+import "@/lib/notifications/silent-dismiss-task";
 import "expo-router/entry";

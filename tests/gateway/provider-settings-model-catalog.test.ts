@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ProviderAccessSourceSchema, type ProviderModelProvider } from "@matrix-os/contracts";
+import { buildBundledModelCatalog } from "../../packages/gateway/src/ai-providers/model-catalog.js";
 import { boundProviderSettingsModels } from "../../packages/gateway/src/ai-providers/provider-settings-model-catalog.js";
 import type { ProviderSettingsConfiguration } from "../../packages/gateway/src/ai-providers/provider-settings-persistence.js";
 import { providerSettingsCanonicalFixture } from "./provider-settings-test-support.js";
@@ -21,6 +22,27 @@ function source(harness: "pi" | "opencode", eligibleModelIds: string[]) {
 }
 
 describe("bounded provider Settings model inventory", () => {
+  it("exposes open-weight Bedrock models only from exact effective platform evidence", () => {
+    const approved = [
+      ["bedrock/nvidia.nemotron-super-3-120b", "Nemotron 3 Super 120B"],
+      ["bedrock/qwen.qwen3-next-80b-a3b", "Qwen3 Next 80B"],
+      ["bedrock/openai.gpt-oss-120b-1:0", "GPT-OSS 120B"],
+      ["bedrock/openai.gpt-oss-20b-1:0", "GPT-OSS 20B"],
+      ["bedrock/moonshotai.kimi-k2.5", "Kimi K2.5"],
+      ["bedrock/moonshotai.kimi-k3.1", "Kimi K3.1 Pro (Global)"],
+      ["bedrock/deepseek.v3.2", "DeepSeek V3.2"],
+      ["bedrock/amazon.ergo-1.0", "Amazon Ergo 1.0 (Global)"],
+    ];
+    const observed = approved.map(([id]) => id!);
+    const bedrockOnly = (catalog: ReturnType<typeof buildBundledModelCatalog>) =>
+      catalog.filter(model => model.eligibleAccessSourceIds.includes("matrix_bedrock"))
+        .map(model => [model.id, model.displayName]);
+    expect(bedrockOnly(buildBundledModelCatalog(observed))).toEqual([]);
+    expect(bedrockOnly(buildBundledModelCatalog(observed, new Set([observed[0]!])))).toEqual([approved[0]]);
+    expect(bedrockOnly(buildBundledModelCatalog(observed, new Set(observed))))
+      .toEqual(expect.arrayContaining(approved));
+  });
+
   it.each([0, 255, 256])("leaves an inventory of %i models unchanged", count => {
     const provider = { id: "openrouter", displayName: "OpenRouter", models: models(count) };
     const input = { modelProviders: [provider], sources: [source("pi", provider.models.map(m => m.id))],

@@ -1,12 +1,16 @@
+import { PROJECT_SETUP_COMPOSER_CLASS, projectSetupDetailPresentation, projectSetupControlsMessageId } from "@matrix-os/ui";
+import { useDesktopProjectSetup } from "../project/use-desktop-project-setup";
 import { useDesktopProjectSlashScope } from "../project/desktop-project-slash-scope";
 import { SourceChatRoutines } from "./SourceChatRoutines";
 import { createComposerAcknowledgement } from "./composer-acknowledgement";
 import { useComposerSendHandoff } from "./use-composer-send-handoff";
 import { useChatSubmissionError } from "./use-chat-submission-error";
-import { BrowserPermissionReviewProvider, BrowserPermissionReminder } from "@matrix-os/ui";
-import { canonicalChatExecutionControls } from "@matrix-os/contracts";
+import { BrowserPermissionReviewProvider, BrowserPermissionReminder, canonicalChatRunHarnessLabel } from "@matrix-os/ui";
+import { canonicalChatExecutionControls, canonicalChatFollowUp } from "@matrix-os/contracts";
 import { chatAttachmentComposerPolicy } from "@matrix-os/ui";
 import { openChatProviderSettings } from "./open-chat-provider-settings";
+import { openProviderSettings } from "../settings/open-provider-settings";
+import { useProviderPreferences } from "../settings/provider-preferences";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { projectContext } from "./canonical-project-context";
 import { useBotDraftNavigation } from "./use-bot-draft-navigation";
@@ -167,6 +171,7 @@ function CanonicalChatWorkspaceContent({
   eventSource?: Pick<CanonicalChatEventSource, "subscribe">;
 }) {
   const [permissionModeRequest, setPermissionModeRequest] = useState(0);
+  const [modelPickerRequest, setModelPickerRequest] = useState(0);
   const actorId = useConnection((state) => state.userId);
   const authStatus = useConnection((state) => state.status);
   const authGeneration = useConnection((state) => state.authGeneration);
@@ -339,6 +344,7 @@ function CanonicalChatWorkspaceContent({
       && isMacVerificationReceiptRun(controller.detail, executionControls.runId) ? executionControls.runId : undefined,
     boundInstanceId: controller.detail?.record.providerBinding?.instanceId,
   });
+  const providerPreferencesHydrated = useProviderPreferences(state => state.hydrated);
   const botBinding = useDirectBotBinding(explicitSharedRoute ? undefined : routedComposerChatId ?? undefined, client.agents);
   const directBotId = botBinding.agentId;
   useEffect(() => {
@@ -463,7 +469,14 @@ function CanonicalChatWorkspaceContent({
     projectLabel,
   );
   const activeRun = controller.detail?.record.activeRun;
-  const nativeChatChecksActive = active && !inspectorExclusive && !botIdentityUnknown && !directBotId
+  const projectedSharedChat = sharedChatMembershipFromProjection(controller.detail?.record.chat.collaboration);
+  const projectSetup = useDesktopProjectSetup({ api, projectId: slashProjectId ?? null, chatId: routedComposerChatId,
+    live, eligible: Boolean(slashProjectId && !directBotId && !explicitSharedRoute && !projectedSharedChat && (!slashRun?.executionRoot || slashRun.executionRoot.kind === "project")),
+    selection: selectionAvailable ? selection : null,
+    selectionLoading: providerCatalogLoading || (!routedComposerChatId && !providerSelection && !providerPreferencesHydrated),
+    openChat: (id, title) => selectChat(id, title), refresh: () => { void controller.refresh(); } });
+  const nativeChatChecksActive = active && !inspectorExclusive && !projectSetup.active && !projectSetup.introductionVisible
+    && !botIdentityUnknown && !directBotId
     && authStatus === "signed-in" && routedComposerChatId === controller.detail?.record.chat.id;
   const activeRunRecord = activeRun
     ? controller.detail?.runs.find((run) => run.id === activeRun.runId)
@@ -497,11 +510,19 @@ function CanonicalChatWorkspaceContent({
   };
   const shownTranscript = controller.displayTranscript;
   const transcript = shownTranscript ? canonicalChatPresentation({
-    ...(shownTranscript.kind === "detail" ? shownTranscript.detail : shownTranscript.transcript),
+    ...(shownTranscript.kind === "detail"
+      ? projectSetupDetailPresentation(shownTranscript.detail, projectSetup.draft) : shownTranscript.transcript),
     streamedMessageIds: controller.streamedMessageIds,
+    harnessLabel: (run) => canonicalChatRunHarnessLabel(run, providerCatalog),
   }) : [];
+  const setupMessageId = projectSetup.draft ? projectSetupControlsMessageId(projectSetup.draft, transcript.flatMap(turn =>
+    turn.final?.kind === "message" ? [{ id: turn.final.id, role: turn.final.role, runId: turn.runIds?.at(-1) }] : [])) : undefined;
   const pendingTool = pendingSupervisedTool(transcript);
-  const projectedSharedChat = sharedChatMembershipFromProjection(controller.detail?.record.chat.collaboration);
+  const followUp = globalView === "conversation" && !explicitSharedRoute && !directBotId
+    && !editingQueuedTurn && !pendingTool && !sendHandoff.visibleAttachments.length
+    && slashRecord && controller.detail
+    ? canonicalChatFollowUp(controller.detail)
+    : undefined;
   const privateOwner = controller.detail?.record.chat.ownerScope;
   const existingFilesScope = slashRecord && controller.detail ? resolveWorkFilesScope(controller.detail, projects) : null;
   const draftAttachmentProject = !routedComposerChatId
@@ -548,10 +569,18 @@ function CanonicalChatWorkspaceContent({
   }, []);
   const retryTurn = controller.retryTurn;
   const submitApproval = controller.submitApproval;
+  const modelPickerAvailable = botPresentation?.kind !== "recipe";
+  const recoverInNewChatRef = useRef<() => void>(() => undefined);
   const performTranscriptAction = useCallback(async (action: ConversationActionPresentation) => {
     if (action.kind === "retry") {
       const admitted = await retryTurn(action.turnId);
       if (!admitted) throw new Error("RetryUnavailable");
+      return;
+    }
+    if (action.kind === "recovery") {
+      if (action.recovery === "open_setup_terminal") openProviderSettings();
+      else if (action.recovery === "select_provider") setModelPickerRequest((request) => request + 1);
+      else recoverInNewChatRef.current();
       return;
     }
     if (action.kind === "approval") {
@@ -563,7 +592,8 @@ function CanonicalChatWorkspaceContent({
   }, [retryTurn, submitApproval]);
   const canPerformTranscriptAction = useCallback((action: ConversationActionPresentation) => (
     action.kind === "retry" || action.kind === "approval"
-  ), []);
+    || (action.kind === "recovery" && (action.recovery !== "select_provider" || modelPickerAvailable))
+  ), [modelPickerAvailable]);
   const activeProjectSlug = projects.find((project) => (
     project.id === composerProjectId || project.slug === composerProjectId
   ))?.slug;
@@ -626,8 +656,13 @@ function CanonicalChatWorkspaceContent({
   };
 
   const submit = async (submission: SharedChatComposerSubmission, verification?: MacVerificationDraft) => {
+    if (projectSetup.active) {
+      if (await projectSetup.answer(submission.text)) updateDraftIfUnchanged(draftRevision, { text: "", referenceTokens: [] });
+      return;
+    }
     if (
-      !selection
+      projectSetup.introductionVisible
+      || !selection
       || (!directBotId && providerCatalogLoading)
       || !selectionAvailable
       || (activeRun && !mentionResources.length)
@@ -961,7 +996,7 @@ function CanonicalChatWorkspaceContent({
     setDraft(text);
   };
 
-  const startNewChat = () => {
+  const openNewChatDraft = (draftPatch?: Parameters<typeof prepareNewChatDraft>[0]) => {
     setEditingQueuedTurn(null);
     setOptimisticQueuedTurns(null);
     setSubmissionError(null);
@@ -969,19 +1004,24 @@ function CanonicalChatWorkspaceContent({
     reportedChatId.current = null;
     onActiveChatChanged?.(null);
     botMention.clearNotice();
-    prepareNewChatDraft();
+    prepareNewChatDraft(draftPatch);
     setGlobalView("draft");
     setLocalComposerFocusRequestId((requestId) => requestId + 1);
   };
+  const startNewChat = () => openNewChatDraft();
+  // Failure recovery continues the failed Chat's project, even when it was opened from global Chat.
+  useLayoutEffect(() => {
+    recoverInNewChatRef.current = () => openNewChatDraft({ projectId: controller.detail?.record.projectId ?? projectId });
+  });
 
-  const selectChat = (chatId: string) => {
+  const selectChat = (chatId: string, fallbackTitle?: string) => {
     setEditingQueuedTurn(null);
     setOptimisticQueuedTurns(null);
     setSubmissionError(null);
     controller.selectChat(chatId);
     const selected = controller.items.find((item) => item.chat.id === chatId);
     reportedChatId.current = chatId;
-    onActiveChatChanged?.(chatId, selected?.chat.title);
+    onActiveChatChanged?.(chatId, selected?.chat.title ?? fallbackTitle);
     setGlobalView("conversation");
   };
 
@@ -1033,16 +1073,23 @@ function CanonicalChatWorkspaceContent({
       ) : null}
       <SharedChatComposer
         permissionModeRequest={permissionModeRequest}
+        modelPickerRequest={modelPickerRequest}
         value={draft}
         onChange={setDraft}
         draftScopeKey={draftScope}
+        followUp={matrixAttachments.pending ? undefined : followUp}
         projectSlashScope={projectSlashScope}
         projectSkillSubmitEnabled={selectionAvailable && !uploadingAttachments}
+        setupAnswer={projectSetup.active || projectSetup.introductionVisible}
         referenceTokens={referenceTokens}
         onReferenceTokensChange={setReferenceTokens}
         onAgentMention={botMention.select}
         mentionActions={mentionActions}
         onSubmit={(submission) => {
+          if (projectSetup.active) {
+            void submit(submission);
+            return;
+          }
           if (!editingQueuedTurn && activeRun && pendingChatReply()) {
             setSubmissionError("Wait for the active run before retrying this message.");
             return;
@@ -1052,10 +1099,10 @@ function CanonicalChatWorkspaceContent({
         onAbort={activeRun ? () => void controller.cancelActiveRun() : undefined}
         busy={Boolean(activeRun) || uploadingAttachments}
         submitWhileBusy={Boolean(activeRun)}
-        disabled={controller.status === "loading" || uploadingAttachments}
-        canSubmit={Boolean(selectionAvailable && !uploadingAttachments && !matrixAttachments.pending && composerHasInput)}
+        disabled={controller.status === "loading" || uploadingAttachments || projectSetup.introductionVisible}
+        canSubmit={projectSetup.active ? Boolean(draft.trim() && projectSetup.canAnswer) : Boolean(selectionAvailable && !uploadingAttachments && !matrixAttachments.pending && composerHasInput)}
         catalog={providerCatalog}
-        attachmentsEnabled={attachmentPolicy.enabled}
+        attachmentsEnabled={attachmentPolicy.enabled && !projectSetup.active && !projectSetup.introductionVisible}
         automaticRouting={botPresentation?.kind === "recipe"}
         botControls={directBotId ? <BotComposerControls key={directBotId} agentId={directBotId} client={client.agents} catalog={providerCatalog} catalogLoading={providerCatalogLoading} onSetup={openChatProviderSettings} onRefreshCatalog={liveCatalog.refresh} zIndex={DESKTOP_Z_INDEX.popover} disabled={uploadingAttachments} refreshKey={botEventRevision} onChanged={() => setBotEventRevision(value => value + 1)}/> : undefined}
         providerCatalogLoading={!directBotId && providerCatalogLoading}
@@ -1077,9 +1124,10 @@ function CanonicalChatWorkspaceContent({
         )}
         onNewChat={startNewChat}
         focusRequestId={active ? composerFocusRequestId + localComposerFocusRequestId : 0}
-        placeholder={editingQueuedTurn
+        autoFocus={projectSetup.introduction}
+        placeholder={projectSetup.placeholder ?? (editingQueuedTurn
           ? "Edit queued message…"
-          : globalView === "conversation" ? "Reply to chat…" : "How can I help you today?"}
+          : globalView === "conversation" ? "Reply to chat…" : "How can I help you today?")}
         ariaLabel={globalView === "conversation" ? "Reply to chat" : "Start a chat"}
         leadingControls={(
           <ConversationContextPicker
@@ -1256,6 +1304,7 @@ function CanonicalChatWorkspaceContent({
             {submissionError ?? controller.error}
           </div>
         ) : null}
+        {projectSetup.header}
         {controller.detail && globalView === "conversation" ? (
           <>
             {!directBotId ? chatSharingAction : null}
@@ -1266,8 +1315,9 @@ function CanonicalChatWorkspaceContent({
             <ChatContextMenu chatId={controller.detail.record.chat.id}>
             <div className="contents">
             <SourceChatRoutines client={client.agents} chat={controller.detail.record.chat}
+              projectSetup={projectSetup.draft ? { note: projectSetup.note, controls: projectSetup.renderControls, messageId: setupMessageId, compactReply: projectSetup.active && Boolean(projectSetup.draft.interview) } : undefined}
               ordinary={!directBotId && !botIdentityUnknown && !explicitSharedRoute && controller.detail.record.chat.id === routedComposerChatId}
-              identity={admissionIdentity} revision={botEventRevision} turns={transcript} callbacks={{
+              identity={admissionIdentity} events={eventSource} turns={transcript} callbacks={{
               openChat: selectChat,
               browserChatId: controller.detail.record.chat.id,
               browserPermissions: client.browserPermissions,
@@ -1309,7 +1359,7 @@ function CanonicalChatWorkspaceContent({
             }} />
             </div>
             </ChatContextMenu>
-            <div className={cn("mx-auto w-full max-w-[808px] shrink-0 px-6 pb-5")}>
+            <div className={projectSetup.draft ? PROJECT_SETUP_COMPOSER_CLASS : "mx-auto w-full max-w-[808px] shrink-0 px-6 pb-5"}>
               <ChatWorktreeActions
                 key={JSON.stringify([admissionIdentity, controller.detail.record.chat.id])}
                 active={nativeChatChecksActive}
@@ -1335,6 +1385,9 @@ function CanonicalChatWorkspaceContent({
             </div>
             </BotChatPanel>
           </>
+        ) : projectSetup.header ? (
+          <CanonicalNewChatContent introduction={projectSetup.introductionContent} projectId={projectId}
+            workspaceLayout={workspaceLayout} composer={renderComposer()} onSelect={setDraft} />
         ) : globalView === "conversation" && (controller.activeChatId || initialChatId) ? (
           <div
             role="status"

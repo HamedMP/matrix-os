@@ -4,7 +4,7 @@ import { getUserMachine } from '../database/user-machines.js';
 import type { PlatformDB, UserMachineRecord } from '../db.js';
 import { getVpsBootPage } from '../vps-boot-page.js';
 import type { SubstrateRegistry } from './registry.js';
-import type { EnsureRunningResult, RuntimeSubstrate } from './types.js';
+import type { EnsureRunningResult, RuntimeResumeInfo, RuntimeSubstrate, WakeTrigger } from './types.js';
 
 /**
  * Waking on-demand runtimes (spec 2691, ENG-520 Task P3). Generalized from
@@ -53,6 +53,8 @@ export interface SubstrateWakeDeps {
   machine: UserMachineRecord;
   identity: WakeIdentity;
   logError?: Log;
+  /** What asked for the wake (telemetry only); an HTTP request unless set. */
+  trigger?: WakeTrigger;
 }
 
 export interface SubstrateWakeInput extends SubstrateWakeDeps {
@@ -106,6 +108,8 @@ export interface WakeOptions {
   now?: () => Date;
   /** Aborts the platform's wait (platform shutdown); the start itself may still finish on the host. */
   signal?: AbortSignal;
+  /** What asked for the wake (telemetry only). A wake joined while in flight keeps its first trigger. */
+  trigger?: WakeTrigger;
 }
 
 // Capped; entries remove themselves when they settle (bounded by WAKE_TIMEOUT_MS).
@@ -139,11 +143,11 @@ async function markRunning(db: PlatformDB, machine: UserMachineRecord, now: Date
   return { result: { state: 'running' }, machine: current };
 }
 
-function notifyResumed(substrate: RuntimeSubstrate, machine: UserMachineRecord, log: Log): void {
+function notifyResumed(substrate: RuntimeSubstrate, machine: UserMachineRecord, log: Log, info: RuntimeResumeInfo): void {
   try {
     substrate.onResumed?.({
       machineId: machine.machineId, handle: machine.handle, runtimeSlot: machine.runtimeSlot, generation: machine.generation,
-    });
+    }, info);
   } catch (error: unknown) {
     log('[substrate-wake] resume hook failed', {
       machineId: machine.machineId, cause: error instanceof Error ? error.name : 'unknown',
@@ -159,6 +163,7 @@ async function runWake(
   options: WakeOptions,
 ): Promise<WakeResult> {
   let result: EnsureRunningResult;
+  const startedAt = performance.now();
   const timeout = AbortSignal.timeout(WAKE_TIMEOUT_MS);
   const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
   try {
@@ -175,7 +180,11 @@ async function runWake(
   if (result.state !== 'running') return { result };
   try {
     const woke = await markRunning(db, machine, (options.now ?? (() => new Date()))());
-    if (woke.machine && machine.status !== 'running') notifyResumed(substrate, woke.machine, log);
+    if (woke.machine && machine.status !== 'running') {
+      notifyResumed(substrate, woke.machine, log, {
+        clerkUserId: woke.machine.clerkUserId, trigger: options.trigger ?? 'request', wakeDurationMs: performance.now() - startedAt,
+      });
+    }
     return woke;
   } catch (error: unknown) {
     // A database failure is not "not found": answer unavailable and let the client retry.
@@ -251,7 +260,7 @@ export async function decideOnDemandWake(input: SubstrateWakeDeps): Promise<Subs
   if (!mayWakeRuntime(machine, identity)) return { kind: 'unavailable', retryAfter: null };
 
   const log = input.logError ?? defaultLog;
-  const waited = await waitAtMost(sharedWake(input.db, lookup.substrate, machine, log),
+  const waited = await waitAtMost(sharedWake(input.db, lookup.substrate, machine, log, { trigger: input.trigger ?? 'request' }),
     lookup.substrate.requestWaitMs ?? DEFAULT_REQUEST_WAIT_MS);
   // The request stops waiting; the shared wake keeps going and a retry joins it or finds the runtime running.
   if (!waited) return { kind: 'not_ready', state: 'waking' };
@@ -305,7 +314,7 @@ export function wakeRefusalResponse(
   applyNoStoreHeaders(c);
   if (refusal.retryAfter) c.header('Retry-After', refusal.retryAfter);
   if (decision.kind === 'not_ready' && !respondWithJson) {
-    return c.html(getVpsBootPage({ status: decision.state === 'waking' ? 'starting' : decision.state }), 503);
+    return c.html(getVpsBootPage({ status: decision.state }), 503);
   }
   return c.json(refusal.body, 503);
 }

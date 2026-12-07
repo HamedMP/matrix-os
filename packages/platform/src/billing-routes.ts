@@ -7,6 +7,7 @@ import { createBillingStatusHandler } from './billing-status-route.js';
 import { bodyLimit } from 'hono/body-limit';
 import { randomUUID } from 'node:crypto';
 import { MATRIX_TELEMETRY_EVENTS } from '@matrix-os/observability';
+import type { OwnerPlanSync } from './owner-plan-identity.js';
 
 import {
   abandonCreatingCheckoutAttempt,
@@ -66,6 +67,11 @@ import {
   resolvePublicRecurringPrice,
   resolveRuntimePlacement,
 } from './billing/checkout-support.js';
+import {
+  FREE_UPGRADE_UNAVAILABLE_RESPONSE,
+  FreeUpgradeUnavailableError,
+  ownerOnFreePlan,
+} from './free-tier/free-checkout-guard.js';
 
 // S01 / T007: keep the public surface of billing-routes.ts stable for existing consumers.
 export { MATRIX_CARD_TRIAL_DAYS } from './billing/checkout-schemas.js';
@@ -134,6 +140,12 @@ export interface PrebillingCheckoutCoordinator {
   ): Promise<{ cleaned: boolean; intentId: string | null }>;
 }
 
+/** A billing telemetry event's distinct id and properties. */
+export interface BillingTelemetryOptions {
+  distinctId?: string;
+  properties?: Record<string, string | number | boolean | undefined>;
+}
+
 export function createBillingRoutes(options: {
   db: PlatformDB;
   stripe: StripeBillingClient;
@@ -156,8 +168,10 @@ export function createBillingRoutes(options: {
    */
   captureEvent?: (
     event: string,
-    options?: { distinctId?: string; properties?: Record<string, string | number | boolean | undefined> },
+    options?: BillingTelemetryOptions,
   ) => void;
+  /** Writes an owner's plan to Clerk metadata after their entitlement write commits (ENG-520). */
+  planSync?: Pick<OwnerPlanSync, 'schedule'>;
 }): Hono {
   const app = new Hono();
   const env = options.env ?? process.env;
@@ -171,7 +185,7 @@ export function createBillingRoutes(options: {
 
   function emitTelemetry(
     event: string,
-    captureOptions?: { distinctId?: string; properties?: Record<string, string | number | boolean | undefined> },
+    captureOptions?: BillingTelemetryOptions,
   ): void {
     if (!options.captureEvent) return;
     try {
@@ -262,6 +276,22 @@ export function createBillingRoutes(options: {
       distinctId: clerkUserId,
       properties: checkoutProperties,
     });
+
+    const refuseFreeOwner = () => {
+      emitTelemetry(BILLING_CHECKOUT_FAILED_EVENT, {
+        distinctId: clerkUserId,
+        properties: { ...checkoutProperties, failure_code: FREE_UPGRADE_UNAVAILABLE_RESPONSE.code, http_status: 409 },
+      });
+      return c.json(FREE_UPGRADE_UNAVAILABLE_RESPONSE, 409);
+    };
+    // ENG-520 launch guard: no paid checkout for a free owner until upgrade (ENG-606)
+    // exists. Checked again under the owner lock when the attempt is claimed.
+    try {
+      if (await ownerOnFreePlan(options.db, clerkUserId)) return refuseFreeOwner();
+    } catch (err: unknown) {
+      console.error('[billing] checkout free plan check failed:', err instanceof Error ? err.name : typeof err);
+      return c.json(BILLING_UNAVAILABLE_RESPONSE, 503);
+    }
 
     const priceId = resolvePriceId(env, parsed.data.planSlug, parsed.data.interval);
     if (!priceId) {
@@ -517,6 +547,7 @@ export function createBillingRoutes(options: {
       });
       return c.json({ url: session.url }, 200);
     } catch (err: unknown) {
+      if (err instanceof FreeUpgradeUnavailableError) return refuseFreeOwner();
       console.error('[billing] checkout creation failed:', err instanceof Error ? err.message : String(err));
       emitTelemetry(BILLING_CHECKOUT_FAILED_EVENT, {
         distinctId: clerkUserId,
@@ -630,6 +661,8 @@ export function createBillingRoutes(options: {
     const parsed = CheckoutPreparationStatusQuerySchema.safeParse(c.req.query());
     if (!parsed.success) return c.json({ error: 'Invalid request' }, 400);
     try {
+      // ENG-520 launch guard: never hand a free owner a payable session URL.
+      if (await ownerOnFreePlan(options.db, clerkUserId)) return c.json(FREE_UPGRADE_UNAVAILABLE_RESPONSE, 409);
       const attempt = await getActiveCheckoutAttempt(options.db, clerkUserId, 'primary');
       if (!attempt || attempt.id !== parsed.data.attemptId) {
         return c.json({ error: 'Checkout unavailable' }, 404);

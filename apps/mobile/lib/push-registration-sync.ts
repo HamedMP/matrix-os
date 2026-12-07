@@ -1,5 +1,6 @@
 import * as Notifications from "expo-notifications";
 import { ensureNotificationChannels } from "@/lib/notification-channels";
+import { notificationDeliveryGuard } from "@/lib/notifications/native-state";
 
 import {
   disablePushNotifications,
@@ -25,6 +26,11 @@ export function queuePushChange<T>(change: () => Promise<T>): Promise<T> {
   const run = pushChanges.then(change);
   pushChanges = Promise.allSettled([run]);
   return run;
+}
+
+/** Observe earlier writes without blocking later mutations during a status request. */
+export function waitForPushChanges(): Promise<unknown> {
+  return pushChanges;
 }
 
 type PushTurnedOffListener = (scopeKey: string | undefined) => void;
@@ -60,28 +66,35 @@ function notifyPushTurnedOff(scopeKey: string | undefined) {
  * expiry and Expo cleanup do not revoke consent; explicit opt-out does.
  * Conditional refresh cannot grant consent, including after a stale read.
  */
-export function syncPushRegistration(session: PushRegistrationSession, isCurrent = () => true): Promise<PushRegistrationResult> {
-  return queuePushChange(async () => {
-    if (!isCurrent()) return "off";
-    const enabled = await isPushNotificationsEnabled(session);
-    if (!isCurrent()) return "off";
-    if (enabled === null) return "confirmation-required";
-    if (!enabled) return "off";
+export async function syncPushRegistration(session: PushRegistrationSession, isCurrent = () => true): Promise<PushRegistrationResult> {
+  const isDeliveryCurrent = notificationDeliveryGuard();
+  const canSync = () => isCurrent() && isDeliveryCurrent();
+  await waitForPushChanges();
+  if (!canSync()) return "off";
+  const enabled = await isPushNotificationsEnabled(session);
+  if (!canSync()) return "off";
+  if (enabled === null) return "confirmation-required";
+  if (!enabled) return "off";
 
-    await ensureNotificationChannels();
-    const existing = await Notifications.getPermissionsAsync();
-    const permission = existing.granted || !existing.canAskAgain
-      ? existing
-      : await Notifications.requestPermissionsAsync();
-    if (!isCurrent()) return "off";
+  await ensureNotificationChannels();
+  const existing = await Notifications.getPermissionsAsync();
+  if (!canSync()) return "off";
+  const permission = existing.granted || !existing.canAskAgain
+    ? existing
+    : await Notifications.requestPermissionsAsync();
+  if (!canSync()) return "off";
+
+  return queuePushChange(async () => {
+    if (!canSync()) return "off";
     if (!permission.granted) {
       await disablePushNotifications(session);
+      if (!canSync()) return "off";
       notifyPushTurnedOff(session.scopeKey);
       return "denied";
     }
 
-    const registered = await refreshPushNotifications(session, isCurrent);
-    if (!isCurrent()) return "off";
+    const registered = await refreshPushNotifications(session, canSync);
+    if (!canSync()) return "off";
     if (!registered) notifyPushTurnedOff(session.scopeKey);
     return registered ? "registered" : "off";
   });

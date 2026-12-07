@@ -61,7 +61,7 @@ async function shutdownFixture(appAiRuntime: { close(): Promise<void> }) {
     hookRunner: { fireVoidHook: vi.fn(async () => undefined) }, pluginRegistry: { getServices: () => [] },
     usageHistory: service("usage history"),
     heartbeat: service("heartbeat"), watchdog: service("watchdog"), proactiveHeartbeat: service("proactive"), cronService: service("cron"),
-    localChatImportLifecycle: service("imports"), matrixAnthropicRuntime: service("anthropic"), providerWorkflowLifecycle: service("provider workflows"),
+    localChatImportLifecycle: service("imports"), matrixAnthropicRuntime: service("anthropic"), matrixOpenAiRuntime: service("openai"), providerWorkflowLifecycle: service("provider workflows"),
     backgroundChatProjection: service("projection"), slackRuntime: service("Slack"), companyBotSetup: service("company bots"), canonicalChatOrchestrator: service("chats"), botServices: service("bots"),
     canonicalChatRuntime: { agents: service("agents") }, gatewayCollaboration: service("collaboration"), scopeRuntimeHost: service("scope"),
     backgroundAgentRuntime: service("background agents"), codingAgentWorkspaceRuntime: service("workspaces"),
@@ -73,11 +73,13 @@ async function shutdownFixture(appAiRuntime: { close(): Promise<void> }) {
     codingAgentTurnLifecycle: service("turns"), codexEventBridge: null, codingAgentThreadStream: null,
     closeChannels: channels.closeChannels, codingAgentSessionStopReconciler: service("reconciler"),
     drainReconnectableAbortEntries: vi.fn(), reconnectableAbortControllers: new Map(), canvasCleanupTimer: null, canvasSubscriptionHub: null,
+    ownerDatabaseServices: { backgroundRepairs: service("background repairs") },
     systemActivityCandidates: new Set(), channelManager: channels.channelManager, customMcp: service("custom MCP"),
     processManager: service("processes"), forwardTunnelHub: service("tunnels"), watcher: service("watcher"),
     homeMirrorLifecycle: { mirror: null, startup: null }, syncR2: null,
     canonicalChatEventStream: null, chatRepository: service("Chat database"), closeCanonicalChatEventLifecycle: vi.fn(),
     canvasRepository: service("canvas database"), socialRoutes: service("social"), appDb: service("app database"),
+    officeDocuments: service("office documents"),
     platformDb: service("platform database"), posthogErrorTracker: service("telemetry"), server: service("HTTP"),
   };
   // Exercise the actual production teardown sequence without booting a gateway.
@@ -91,7 +93,7 @@ async function shutdownFixture(appAiRuntime: { close(): Promise<void> }) {
   expect(body).not.toBe("");
   const script = ts.transpileModule(`const close = async () => ${body};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const close = new Function(...Object.keys(dependencies), `${script};return close;`)(...Object.values(dependencies)) as () => Promise<void>;
-  return { close, calls, logBestEffortFailure, terminalLaunchRuntime, nativeClaudeChatRuntime };
+  return { close, calls, logBestEffortFailure, terminalLaunchRuntime, nativeClaudeChatRuntime, officeDocuments: dependencies.officeDocuments };
 }
 
 it("continues the actual gateway shutdown after app AI cleanup rejects", async () => {
@@ -104,10 +106,13 @@ it("continues the actual gateway shutdown after app AI cleanup rejects", async (
   expect(shutdown.nativeClaudeChatRuntime.close).toHaveBeenCalledOnce();
   expect(shutdown.logBestEffortFailure).toHaveBeenCalledWith("App AI adapter shutdown failed", failure);
   expect(shutdown.calls).toEqual(expect.arrayContaining([
-    "anthropic.close", "Slack.close", "chats.close", "bots.close", "company bots.close", "providers.close", "Chat database.release",
+    "anthropic.close", "openai.close", "Slack.close", "chats.close", "bots.close", "company bots.close", "providers.close", "Chat database.release",
     "app database.destroy", "platform database.destroy", "telemetry.shutdown", "browser lab.close", "shared browser.close", "browser approvals.close", "HTTP.close",
   ]));
   expect(shutdown.calls.indexOf("browser approvals.close")).toBeLessThan(shutdown.calls.indexOf("platform database.destroy"));
+  // A background repair writes through the Chat repository; it stops first.
+  expect(shutdown.calls.indexOf("background repairs.stop")).toBeGreaterThanOrEqual(0);
+  expect(shutdown.calls.indexOf("background repairs.stop")).toBeLessThan(shutdown.calls.indexOf("Chat database.release"));
   expect(shutdown.calls.indexOf("chats.close")).toBeLessThan(shutdown.calls.indexOf("native Claude.close"));
   expect(shutdown.calls.indexOf("native Claude.close")).toBeLessThan(shutdown.calls.indexOf("terminal launch.close"));
   expect(shutdown.calls).toContain("private network.close");
@@ -119,6 +124,17 @@ it("continues the actual gateway shutdown after app AI cleanup rejects", async (
   expect(shutdown.calls.indexOf("push.dispose")).toBeLessThan(shutdown.calls.indexOf("app database.destroy"));
   expect(shutdown.calls.at(-1)).toBe("HTTP.close");
   expect(shutdown.calls.slice(0, 3)).toEqual(["native Claude.beginShutdown", "managed feature restart.close", "GitHub developer setup.close"]);
+});
+
+it("logs an office documents close failure and still finishes gateway teardown", async () => {
+  const failure = new Error("office sessions did not drain");
+  const shutdown = await shutdownFixture({ close: vi.fn(async () => {}) });
+  const office = shutdown.officeDocuments;
+  office.close.mockImplementationOnce(async () => { throw failure; });
+  await expect(shutdown.close()).resolves.toBeUndefined();
+  expect(office.close).toHaveBeenCalledOnce();
+  expect(shutdown.logBestEffortFailure).toHaveBeenCalledWith("Office documents shutdown failed", failure);
+  expect(shutdown.calls.at(-1)).toBe("HTTP.close");
 });
 
 it.each(["rejects", "throws"])("finishes gateway teardown when native Claude cleanup %s without hiding failure", async mode => {

@@ -38,6 +38,10 @@ configure_bwrap_apparmor() {
   . /etc/os-release
   [ "${ID:-}" = "ubuntu" ] || return 0
   dpkg --compare-versions "$VERSION_ID" ge 24.04 || return 0
+  if dpkg --compare-versions "$VERSION_ID" ge 26.04; then
+    "$(dirname -- "${BASH_SOURCE[0]}")/matrix-configure-bwrap"
+    return
+  fi
 
   install -d -o root -g root -m 0755 /etc/apparmor.d || return 1
   cat >/etc/apparmor.d/bwrap <<'EOF' || return 1

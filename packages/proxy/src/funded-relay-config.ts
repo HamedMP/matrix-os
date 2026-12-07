@@ -5,6 +5,7 @@ import {
   type FundedAiIdentity,
 } from "@matrix-os/contracts";
 import { readFundedPricingReviews, type FundedPricingReviews } from "./funded-pricing-review.js";
+import { resolveBedrockRouteConfig, resolveBedrockRouteConfigs, type BedrockRouteConfig } from "./funded-bedrock-route.js";
 
 import { readJevPricingReview, type JevPricingReview } from "./jev-pricing-review.js";
 const DEFAULT_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
@@ -40,6 +41,9 @@ export interface FundedRelayConfig {
   reservationMode: "cloudflare-count" | "usage";
   workersAiToken?: string;
   cloudflarePreview?: FundedCloudflarePreview;
+  bedrockRoute?: BedrockRouteConfig;
+  bedrockRoutes?: readonly BedrockRouteConfig[];
+  bedrockAwsRoleArn?: string;
   platformBaseUrl: string;
   relayControlToken: string;
   metadataSecret: string;
@@ -178,6 +182,16 @@ export function resolveFundedRelayConfig(
   }
   const workersAiToken = env.CLOUDFLARE_WORKERS_AI_TOKEN?.trim()
     ? readSecret(env, "CLOUDFLARE_WORKERS_AI_TOKEN") : undefined;
+  const bedrockRoute = resolveBedrockRouteConfig(env);
+  const bedrockRoutes = resolveBedrockRouteConfigs(env);
+  if ((bedrockRoute || bedrockRoutes.length) && reservationMode !== "usage") {
+    throw new Error("Bedrock route configuration requires usage reservation mode");
+  }
+  const bedrockAwsRoleArn = env.MATRIX_BEDROCK_AWS_ROLE_ARN?.trim();
+  if (bedrockAwsRoleArn && ((!bedrockRoute && bedrockRoutes.length === 0)
+    || !/^arn:aws:iam::[0-9]{12}:role\/[A-Za-z0-9+=,.@_/-]{1,512}$/.test(bedrockAwsRoleArn))) {
+    throw new Error("Invalid Bedrock AWS role configuration");
+  }
   if (workersAiToken === relayControlToken || workersAiToken === metadataSecret) {
     throw new Error("Workers AI credential must not reuse internal relay authority");
   }
@@ -201,6 +215,9 @@ export function resolveFundedRelayConfig(
     ),
     reservationMode,
     workersAiToken,
+    ...(bedrockRoute ? { bedrockRoute } : {}),
+    ...(bedrockRoutes.length ? { bedrockRoutes } : {}),
+    ...(bedrockAwsRoleArn ? { bedrockAwsRoleArn } : {}),
     platformBaseUrl,
     relayControlToken,
     metadataSecret,

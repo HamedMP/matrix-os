@@ -109,15 +109,17 @@ function conversationMeta(record: ChatNavigationRecord) {
   };
 }
 
-function canUseProjectSkillRoot(detail: CanonicalChatDetailResponse | null): boolean {
+function projectSkillRootAvailability(detail: CanonicalChatDetailResponse | null): boolean | "pending" {
   if (!detail?.record.projectId || detail.record.chat.collaboration?.mode === "shared") return false;
   const activeRunId = detail.record.activeRun?.runId;
   if (activeRunId) {
     const root = detail.runs.find(run => run.id === activeRunId)?.executionRoot;
-    if (root?.kind !== "project" || root.projectId !== detail.record.projectId) return false;
+    // The active-run record can arrive before the run and its checkout projection.
+    if (!root) return "pending";
+    if (root.kind !== "project" || root.projectId !== detail.record.projectId) return false;
   }
   const latestRoot = detail.runs.at(-1)?.executionRoot;
-  return !latestRoot || latestRoot.kind === "project";
+  return !latestRoot || (latestRoot.kind === "project" && latestRoot.projectId === detail.record.projectId);
 }
 
 function collaborationViewFromLocation(pathname: string, search = ""): ChatCollaborationView | null {
@@ -176,7 +178,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
   const [draftSession, setDraftSession] = useState(0);
   const draftSessionRef = useRef(0);
   const [gatewayUrl] = useState(getGatewayUrl);
-  const client = useMemo(() => createCanonicalShellChatClient({ gatewayUrl }), [gatewayUrl]);
+  const client = useMemo(() => createCanonicalShellChatClient({ gatewayUrl, followUpSuggestions: true }), [gatewayUrl]);
   const eventSource = useMemo(() => createSharedCanonicalChatEventSource({
     openStream: (input) => client.openEventStream(input),
   }), [client]);
@@ -519,7 +521,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
       if (activeChatIdRef.current !== sourceChatId) return false;
       if (sourceChatId) {
         const current = detailRef.current;
-        return current?.record.projectId === projectSkillProjectId && canUseProjectSkillRoot(current);
+        return current?.record.projectId === projectSkillProjectId && projectSkillRootAvailability(current) === true;
       }
       return currentDraftProjectId() === projectSkillProjectId;
     };
@@ -902,6 +904,37 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     }
   }, [client, loadDetail, isCurrent]);
 
+  const retryTurn = useCallback(async (turnId: string) => {
+    if (!isCurrent()) return false;
+    const current = detailRef.current;
+    if (!current || current.record.activeRun || current.record.chat.id !== activeChatIdRef.current) return false;
+    const chatId = current.record.chat.id;
+    try {
+      const admitted = await client.retryTurn(chatId, turnId, { clientRequestId: requestId(), baseRevision: current.record.chat.revision });
+      // Reloading a Chat the owner has left would supersede the newly selected Chat's pending load.
+      if (!isCurrent() || activeChatIdRef.current !== chatId) return false;
+      setSafeError(null);
+      const shown = detailRef.current;
+      // Show the admitted Run first: the fallback poll only runs for a detail with an active Run.
+      if (shown?.record.chat.id === chatId && shown.record.chat.revision < admitted.record.chat.revision) {
+        const next = { ...shown, record: mergeCanonicalChatRecord(shown.record, admitted.record),
+          turns: shown.turns.map((turn) => turn.id === admitted.turn.id ? admitted.turn : turn),
+          runs: [...shown.runs.filter((run) => run.id !== admitted.run.id), admitted.run] };
+        detailRef.current = next;
+        setDetail(next);
+      }
+      await loadDetail(chatId);
+      return isCurrent();
+    } catch (error: unknown) {
+      if (!isCurrent()) return false;
+      console.warn("[canonical-chat] Shell retry failed:", error instanceof Error ? error.name : "UnknownError");
+      if (activeChatIdRef.current !== chatId) return false;
+      setSafeError("The Run could not be retried. Refresh and try again.");
+      await loadDetail(chatId);
+      return false;
+    }
+  }, [client, loadDetail, isCurrent]);
+
   const renameConversation = useCallback(async (chatId: string, title: string, onSavedVersion?: (version: number) => void) => {
     if (!isCurrent()) return false;
     let current = detailRef.current?.record.chat.id === chatId
@@ -1044,9 +1077,10 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
       if (input.lifecycle === "archived" && activeChatIdRef.current === id) await newChat();
       return updated;
     },
-    delete: async (id: string, requestId: string) => {
+    delete: async (...args: Parameters<typeof client.delete>) => {
+      const [id] = args;
       if (!isCurrent()) throw new Error("ChatAuthorityChanged");
-      const result = await client.delete(id, requestId);
+      const result = await client.delete(...args);
       if (!isCurrent()) throw new Error("ChatAuthorityChanged");
       setRecords(current => current.filter(row => row.chat.id !== id));
       return result;
@@ -1127,6 +1161,11 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     ? selectedDetail.record
     : records.find((record) => record.chat.id === activeChatId);
   const detailLoading = activeChatId !== undefined && detail?.record.chat.id !== activeChatId;
+  // A newly opened setup Chat can be absent from navigation until its first detail arrives.
+  const sharedRecord = activeRecord && "collaboration" in activeRecord.chat
+    && activeRecord.chat.collaboration?.mode === "shared";
+  const checkoutPending = sameAuthority && detailLoading && !selectedDetailError
+    && (!activeRecord || (Boolean(activeRecord.projectId) && !sharedRecord));
   const projectedSharedChat = sharedChatMembershipFromProjection(selectedDetail?.record.chat.collaboration);
   const collaborationView = (sameAuthority ? selectedCollaborationView : null)
     ?? (projectedSharedChat && activeRecord
@@ -1140,7 +1179,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     openSharedHome,
     unreadOnly, setUnreadOnly,
     readState: selectedDetail?.record.readState,
-    displayedThroughSeq: canonicalChatDisplayedIncomingSeq(selectedDetail?.messages ?? []),
+    displayedThroughSeq: canonicalChatDisplayedIncomingSeq(selectedDetail?.messages ?? [], selectedDetail?.runs),
     updateReadState,
     messages,
     sessionId: activeChatId,
@@ -1162,13 +1201,16 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     isCurrentAuthority: isCurrent,
     botEventRevision,
     routineOriginChat: selectedDetail?.record.chat,
+    routineOriginEvents: eventSource,
     queuedTurns: selectedDetail?.queuedTurns ?? [],
     cancelQueuedTurn,
     steerQueuedTurn,
     chatProjectId: activeChatId ? activeRecord?.projectId : draftProjectId,
     chatFileScope: activeChatId ? canonicalChatFileScope(selectedDetail) : draftProjectId
       ? { kind: "project" as const, projectId: draftProjectId } : { kind: "home" as const },
-    projectSkillRootAvailable: activeChatId ? canUseProjectSkillRoot(selectedDetail) : Boolean(draftProjectId),
+    projectSkillRootAvailable: activeChatId
+      ? checkoutPending ? "pending" : projectSkillRootAvailability(selectedDetail)
+      : Boolean(draftProjectId),
     setChatProject,
     canSteerQueuedTurns: selectedDetail?.runs.find((run) => run.id === selectedDetail.record.activeRun?.runId)?.capabilitySnapshot.steering === "same_run",
     providerSelection: selectedDetail?.record.chat.currentSelection,
@@ -1204,6 +1246,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     switchConversation,
     abortCurrent,
     submitApproval,
+    retryTurn,
     submitInput,
   };
 }

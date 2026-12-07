@@ -479,9 +479,9 @@ export async function resolveAppDomainIdentity(opts: {
   };
 }
 
-/** JWT-derived personal authority must not outlive its original signed session. */
+/** Whatever is issued from a JWT must not outlive it, with or without a recorded provenance. */
 export function renewedUserSessionLifetime(identity: AppDomainIdentity, defaultLifetime: number, now = Math.floor(Date.now() / 1000)): number {
-  return !identity.sessionProvenance || identity.sessionExpiresAt === undefined ? defaultLifetime
+  return identity.sessionExpiresAt === undefined ? defaultLifetime
     : Math.max(0, Math.min(defaultLifetime, identity.sessionExpiresAt - now));
 }
 

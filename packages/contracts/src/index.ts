@@ -1,11 +1,11 @@
 export * from "#notifications";
 export * from "#messaging-origin";
 export * from "#preview-pair";
-import { MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
+import { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
 export * from "#browser-chat-approval";
-export { MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
-export { APP_CAPABILITY_CHANNEL, APP_CAPABILITY_TIMEOUT_MS, MAX_APP_CAPABILITY_BYTES, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_RESPONSE_CHUNKS, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, MAX_APP_KV_REQUEST_BYTES, APP_BRIDGE_STORED_VALUE_PREFIX, appRuntimeSlugFromIdentity, appIntegrationReplyBytes, appCapabilityReplyBytes, AppIdentitySchema, AppCapabilityInputSchema, AppCapabilityRequestSchema, AppConnectedServiceSchema, AppCapabilitiesSchema, AppServiceDescriptionSchema, createAppCapabilityClient } from "#app-capabilities";
-export type { AppCapabilityInput, AppCapabilities, AppServiceDescription } from "#app-capabilities";
+export { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
+export { APP_CAPABILITY_CHANNEL, APP_CAPABILITY_TIMEOUT_MS, MAX_APP_CAPABILITY_BYTES, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_RESPONSE_CHUNKS, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, MAX_APP_KV_REQUEST_BYTES, APP_BRIDGE_STORED_VALUE_PREFIX, appRuntimeSlugFromIdentity, appIntegrationReplyBytes, appCapabilityReplyBytes, AppIdentitySchema, AppCapabilityInputSchema, AppCapabilityRequestSchema, AppConnectedServiceSchema, AppCapabilitiesSchema, AppServiceDescriptionSchema, createAppCapabilityClient, settleAppCapabilityClient, appCapabilityFailureReply, AppCapabilityRequestError, APP_CAPABILITY_ERROR_KEY, APP_CAPABILITY_FAILURE_STATUSES } from "#app-capabilities";
+export type { AppCapabilityInput, AppCapabilities, AppServiceDescription, AppCapabilityClient, AppCapabilityResult, AppCapabilityFailureStatus } from "#app-capabilities";
 export * from "#sites";
 export * from "#chat-drive-project";
 import { TerminalScrollLineSchema, TerminalScrollStateSchema } from "#terminal-scroll";
@@ -334,10 +334,6 @@ export const AgentProfileSummarySchema = z.object({
 
 export type AgentProfileSummary = z.infer<typeof AgentProfileSummarySchema>;
 
-export const MatrixComputerHandleSchema = z.string()
-  .min(2)
-  .max(63)
-  .regex(/^[a-z0-9][a-z0-9-]{1,62}$/, "Invalid Matrix computer handle");
 export const MatrixComputerAvailabilitySchema = z.enum(["available", "starting", "unavailable"]);
 export const MatrixComputerKindSchema = z.enum(["customer", "preview"]);
 export const MatrixComputerLabelSchema = z.enum(["Main Computer", "Preview Computer", "Additional Computer"]);
@@ -1432,6 +1428,10 @@ export {
   canonicalOsViewCatalogPath,
   clampOsViewContextMenuPoint,
   findOpenOsViewDesktopSlot,
+  restoreTidiedOsViewDesktopIcons,
+  snapOsViewDesktopIcon,
+  tidyOsViewDesktopIcons,
+  tidyShownOsViewDesktopIcons,
   fitOsViewDesktopIconsToViewport,
   legacyDesktopImportFromConfig,
   normalizeOsViewMode,
@@ -1512,3 +1512,16 @@ export * from "#routine-origin-proof";
 
 export * from "#runtime-substrate";
 export * from "#hostd-api";
+
+export * from "#project-setup";
+
+export * from '#managed-google-route';
+export * from '#managed-google-route-control';
+export * from '#google-qualified-funded';
+export * from '#google-qualified-authorization';
+export * from '#gmail-consent-revocation';
+export * from '#pilot-cohort';
+export * from "#native-mobile-target";
+
+export * from "#matrix-openai-connection";
+export * from "#owned-machine";

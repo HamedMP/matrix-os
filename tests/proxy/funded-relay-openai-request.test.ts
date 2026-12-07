@@ -239,7 +239,7 @@ describe("Scoped Cloudflare Preview Relay", () => {
       }
     });
 
-    it.each([model, "google/gemini-3.8-flash"])("%s completes the actual Matrix routines schema without removing any variants or annotations", (modelId) => {
+    it.each([model, "google/gemini-3.8-flash"])("%s completes a legacy Matrix routines schema without removing variants or annotations", (modelId) => {
       const broker = { loadSession: vi.fn(), saveSession: vi.fn(), tool: vi.fn(), event: vi.fn() };
       const tools = createBotTools({ capabilities: ["routine.cli", "artifact.read"], broker,
         state: { waitingForPerson: false, effectUnknown: false } }).map(tool => ({
@@ -247,7 +247,7 @@ describe("Scoped Cloudflare Preview Relay", () => {
           parameters: JSON.parse(JSON.stringify(tool.parameters)) },
       }));
       const matrixRoutines = tools.find(tool => tool.function.name === "matrix_routines")!;
-      expect(matrixRoutines.function.parameters).not.toHaveProperty("type");
+      delete matrixRoutines.function.parameters.type;
       expect(matrixRoutines.function.parameters.oneOf).toHaveLength(7);
       const serialized = JSON.parse(serializeFundedOpenAiRequest({ ...request, model: modelId, tools }).body);
       expect(serialized.tools).toEqual(tools.map(tool => tool === matrixRoutines ? {
@@ -464,5 +464,31 @@ describe("Qwen 3.7 Plus Cloudflare Preview", () => {
       usage.push(new Uint8Array(await normalized.arrayBuffer()));
       expect(usage.complete()).toEqual({ mode: "exact", actualCostMicrousd: 79 });
     });
+  });
+});
+
+describe("custom funded model controls", () => {
+  const custom = {
+    model: "matrix-bedrock-qualified",
+    messages: [{ role: "user", content: "Use the qualified route" }],
+    stream: true,
+  };
+  const allowed = new Set([custom.model]);
+
+  it("does not invent a reasoning setting for a custom route", () => {
+    const serialized = serializeFundedOpenAiRequest(custom, allowed);
+    expect(serialized.request.reasoning_effort).toBeUndefined();
+    expect(JSON.parse(serialized.body)).not.toHaveProperty("reasoning_effort");
+  });
+
+  it.each([
+    { reasoning_effort: "low" },
+    { reasoning_effort: "high" },
+    { reasoning_effort: "max" },
+    { parallel_tool_calls: true },
+    { parallel_tool_calls: false },
+  ])("rejects unsupported custom-route controls before dispatch: %j", (override) => {
+    expect(() => serializeFundedOpenAiRequest({ ...custom, ...override }, allowed))
+      .toThrow(/unsupported bedrock request option/i);
   });
 });
