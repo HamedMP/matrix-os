@@ -72,6 +72,12 @@ export function createGuardianLocalState(db: Kysely<GuardianLocalStateDatabase>,
         .onConflict((conflict) => conflict.column("owner_id").doUpdateSet({ muted, updated_at: new Date() })).execute();
     },
 
+    /** Undoes a mute change only if nothing changed it since, so a newer change is never overwritten. */
+    async restoreMuted(from: boolean, to: boolean): Promise<void> {
+      await db.updateTable("guardian_local_state").set({ muted: to, updated_at: new Date() })
+        .where("owner_id", "=", ownerId).where("muted", "=", from).execute();
+    },
+
     async isFirstChatReported(): Promise<boolean> {
       const row = await db.selectFrom("guardian_local_state").select("first_chat_reported")
         .where("owner_id", "=", ownerId).executeTakeFirst();

@@ -15,9 +15,21 @@ export interface GuardianRuntime {
   ownerIds: ReadonlySet<string>;
   deliver(message: GuardianVpsMessage): Promise<GuardianDeliveryResult>;
   snapshot(): Promise<GuardianLocalSnapshot>;
-  /** Sets the local mute, then tells the platform; the local mute holds if that fails. */
+  /**
+   * Sets the mute on this computer and on the owner's account together. If the
+   * platform does not save it, the local change is undone and this throws
+   * GuardianMuteNotSavedError, so no surface reports a mute that other
+   * computers would not see. Without a platform (self-hosted) it is local only.
+   */
   setMuted(muted: boolean): Promise<void>;
   onChatEvent: ChatOutboxSink;
+}
+
+export class GuardianMuteNotSavedError extends Error {
+  constructor() {
+    super("Guardian mute was not saved to the account");
+    this.name = "GuardianMuteNotSavedError";
+  }
 }
 
 export function createGuardianRuntime(options: {
@@ -47,19 +59,26 @@ export function createGuardianRuntime(options: {
     deliver: (message) => appendGuardianTip({ chats: options.chatRepository, state, ownerId, message, now: now() }),
     snapshot: () => state.snapshot(now()),
     async setMuted(muted) {
+      const previous = (await state.snapshot(now())).muted;
       await state.setMuted(muted);
       if (!platform) {
         warn("mute not forwarded", "PlatformUnconfigured");
         return;
       }
+      let failure: string;
       try {
         const ok = await platform.post("/internal/guardian/mute", {
           handle: platform.handle, clerkUserId: platform.clerkUserId, muted,
         });
-        if (!ok) warn("mute forward rejected", "PlatformRejected");
+        if (ok) return;
+        failure = "PlatformRejected";
+        warn("mute forward rejected", failure);
       } catch (error: unknown) {
-        warn("mute forward failed", error instanceof Error ? error.name : "UnknownError");
+        failure = error instanceof Error ? error.name : "UnknownError";
+        warn("mute forward failed", failure);
       }
+      if (previous !== muted) await state.restoreMuted(muted, previous);
+      throw new GuardianMuteNotSavedError();
     },
     onChatEvent: milestone.onChatEvent,
   };

@@ -282,18 +282,27 @@ describe("guardian gateway routes", () => {
       expect(JSON.parse(String(init.body))).toEqual({ handle: HANDLE, clerkUserId: OWNER, muted: true });
     });
 
-    it("keeps the local mute when forwarding fails, and logs it", async () => {
+    it("fails the mute and restores this computer's state when the account-wide save fails", async () => {
+      // Yuhan review (#4020): a mute that only saved locally reported success,
+      // so tips could resume from another computer. It is all-or-nothing now.
       fetchImpl.mockRejectedValueOnce(new TypeError("fetch failed"));
-      const res = await ownerRequest("/mute", { method: "POST", body: JSON.stringify({ muted: true }) });
-      expect(res.status).toBe(200);
+      const failed = await ownerRequest("/mute", { method: "POST", body: JSON.stringify({ muted: true }) });
+      expect(failed.status).toBe(502);
+      expect(await failed.json()).toEqual({ error: "Not saved" });
       expect(warn).toHaveBeenCalledWith("mute forward failed", "TypeError");
-      expect(await (await ownerRequest("/state")).json()).toEqual({ muted: true, messagesToday: 0 });
-      expect((await postMessage(nextMessage())).status).toBe(409);
-
-      fetchImpl.mockResolvedValueOnce(new Response(null, { status: 503 }));
-      expect((await ownerRequest("/mute", { method: "POST", body: JSON.stringify({ muted: false }) })).status).toBe(200);
-      expect(warn).toHaveBeenCalledWith("mute forward rejected", "PlatformRejected");
+      expect(await (await ownerRequest("/state")).json()).toEqual({ muted: false, messagesToday: 0 });
       expect((await postMessage(nextMessage())).status).toBe(204);
+
+      // A retry that reaches the platform saves both.
+      expect((await ownerRequest("/mute", { method: "POST", body: JSON.stringify({ muted: true }) })).status).toBe(200);
+      expect(await (await ownerRequest("/state")).json()).toEqual({ muted: true, messagesToday: 1 });
+
+      // A platform rejection fails an unmute the same way and keeps the mute.
+      fetchImpl.mockResolvedValueOnce(new Response(null, { status: 503 }));
+      expect((await ownerRequest("/mute", { method: "POST", body: JSON.stringify({ muted: false }) })).status).toBe(502);
+      expect(warn).toHaveBeenCalledWith("mute forward rejected", "PlatformRejected");
+      expect(await (await ownerRequest("/state")).json()).toEqual({ muted: true, messagesToday: 1 });
+      expect((await postMessage(nextMessage())).status).toBe(409);
     });
 
     it("requires the owner's session and a valid bounded body", async () => {

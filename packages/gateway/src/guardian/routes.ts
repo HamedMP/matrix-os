@@ -5,7 +5,7 @@ import { GuardianVpsMessageSchema } from "@matrix-os/contracts/onboarding-guardi
 import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
 import { timingSafeStringEquals } from "../security/timing-safe.js";
 import { GUARDIAN_PROOF_HEADER, verifyGuardianMessageProof } from "./proof.js";
-import type { GuardianRuntime } from "./runtime.js";
+import { GuardianMuteNotSavedError, type GuardianRuntime } from "./runtime.js";
 
 /**
  * Guardian routes (spec 2711).
@@ -136,6 +136,9 @@ export function createGuardianRoutes(options: {
       await runtime.setMuted(parsed.data.muted);
       return c.json({ muted: parsed.data.muted });
     } catch (error: unknown) {
+      // Already logged and undone by the runtime; 502 (not 503) so clients
+      // report a failed save instead of hiding the setting.
+      if (error instanceof GuardianMuteNotSavedError) return c.json({ error: "Not saved" }, 502);
       console.warn("[guardian] mute failed", errorName(error));
       return unavailable(c);
     }

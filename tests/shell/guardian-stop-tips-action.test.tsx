@@ -68,6 +68,14 @@ describe("Guardian chat stop action", () => {
     await act(async () => answer(json({ muted: true })));
   });
 
+  it("does not claim tips stopped when the account did not save the mute (gateway 502)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({ error: "Not saved" }, 502)));
+    render(<GuardianStopTipsAction messageId={TIP_ID} />);
+    fireEvent.click(screen.getByRole("button", { name: "Stop these tips" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't stop tips. Try again.");
+    expect(screen.queryByText("Tips are off. You can turn them back on in Settings.")).toBeNull();
+  });
+
   it("shows a generic error and lets the owner retry when muting fails", async () => {
     const fetchMock = vi.fn(async () => json({ error: "platform 10.0.0.4 timed out" }, 503));
     vi.stubGlobal("fetch", fetchMock);

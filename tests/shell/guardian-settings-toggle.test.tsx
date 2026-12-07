@@ -113,6 +113,17 @@ describe("Guardian setup tips setting", () => {
     expect(document.body.textContent).not.toMatch(/postgres|refused/);
   });
 
+  it("reports a mute the account did not save as a failure, not a success (gateway 502)", async () => {
+    // Yuhan review (#4020): tips could resume on another computer after a "saved" mute.
+    stubGateway({ mute: () => json({ error: "Not saved" }, 502) });
+    render(<GuardianTipsSetting />);
+    await waitFor(() => expect(toggle().hasAttribute("disabled")).toBe(false));
+    fireEvent.click(toggle());
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't update setup tips. Try again.");
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    expect(toggle().hasAttribute("disabled")).toBe(false);
+  });
+
   it("reverts when the request itself fails (offline or timed out)", async () => {
     stubGateway({ mute: () => Promise.reject(new TypeError("Failed to fetch")) });
     render(<GuardianTipsSetting />);

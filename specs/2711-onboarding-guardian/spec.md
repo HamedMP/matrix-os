@@ -157,7 +157,7 @@ Every person who signs up for Matrix should finish onboarding without getting st
 - If the diagnosis is below the confidence threshold, the case goes to Slack only.
 - Every sent message is mirrored to Slack.
 - Messages never contain provider names, raw errors, paths or internal hostnames.
-- **Mute:** "Stop these tips" in the Guardian thread or on the card, or the Settings toggle, sets `muted`. Both the platform and the VPS respect it.
+- **Mute:** "Stop these tips" in the Guardian thread or on the card, or the Settings toggle, sets `muted`. Both the platform and the VPS respect it. On a Matrix computer the change is saved locally and on the account together: if the account save fails, the local change is undone and the surface shows a retryable error, so a mute never looks saved while other computers would still send tips.
 - **Launch gate:** the onboarding notice ("Matrix watches for setup problems and may send you tips; turn off in Settings") and the Settings toggle must be live before any automatic send is turned on.
 
 ## Security architecture
