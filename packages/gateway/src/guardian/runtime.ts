@@ -25,6 +25,15 @@ export interface GuardianRuntime {
   onChatEvent: ChatOutboxSink;
 }
 
+/**
+ * How long a mute change may take from arrival, queue wait included. Below the
+ * clients' 10 s request timeout, so a client never gives up on a change that
+ * then saves.
+ */
+export const GUARDIAN_MUTE_DEADLINE_MS = 8_000;
+/** A change with less than this left is refused before it writes anything. */
+const MUTE_MIN_REMAINING_MS = 1_000;
+
 export class GuardianMuteNotSavedError extends Error {
   constructor() {
     super("Guardian mute was not saved to the account");
@@ -55,7 +64,11 @@ export function createGuardianRuntime(options: {
   const ownerIds = new Set([env.MATRIX_USER_ID, env.MATRIX_CLERK_USER_ID].filter((id): id is string => Boolean(id)));
 
   let muteQueue: Promise<unknown> = Promise.resolve();
-  async function applyMute(muted: boolean): Promise<void> {
+  async function applyMute(muted: boolean, deadline: number): Promise<void> {
+    if (deadline - now().getTime() < MUTE_MIN_REMAINING_MS) {
+      warn("mute expired in queue", "DeadlineExceeded");
+      throw new GuardianMuteNotSavedError();
+    }
     const previous = (await state.snapshot(now())).muted;
     await state.setMuted(muted);
     if (!platform) {
@@ -66,7 +79,7 @@ export function createGuardianRuntime(options: {
     try {
       const ok = await platform.post("/internal/guardian/mute", {
         handle: platform.handle, clerkUserId: platform.clerkUserId, muted,
-      });
+      }, { timeoutMs: Math.max(1, deadline - now().getTime()) });
       if (ok) return;
       failure = "PlatformRejected";
       warn("mute forward rejected", failure);
@@ -85,8 +98,10 @@ export function createGuardianRuntime(options: {
     setMuted(muted) {
       // One change at a time, in arrival order: a failed change rolls back only
       // its own write, never a later one that saved. One gateway per computer,
-      // so an in-process queue covers every caller.
-      const run = muteQueue.then(() => applyMute(muted));
+      // so an in-process queue covers every caller. Each change has a deadline
+      // from arrival, so queued work never outlives the client's request.
+      const deadline = now().getTime() + GUARDIAN_MUTE_DEADLINE_MS;
+      const run = muteQueue.then(() => applyMute(muted, deadline));
       // The caller handles run's error (already logged); the queue only waits for it.
       muteQueue = Promise.allSettled([run]);
       return run;

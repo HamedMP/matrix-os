@@ -324,6 +324,25 @@ describe("guardian gateway routes", () => {
       expect((await postMessage(nextMessage())).status).toBe(409);
     });
 
+    it("rejects a queued mute whose deadline passed while it waited, without saving it", async () => {
+      // Greptile review: a save that finishes after the client gave up would show
+      // as failed in Settings yet take effect. Expired work is refused unwritten.
+      let failFirst!: () => void;
+      fetchImpl.mockImplementationOnce(() => new Promise<Response>((_resolve, reject) => {
+        failFirst = () => reject(new TypeError("fetch failed"));
+      }));
+      const first = ownerRequest("/mute", { method: "POST", body: JSON.stringify({ muted: true }) });
+      await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
+      const second = ownerRequest("/mute", { method: "POST", body: JSON.stringify({ muted: true }) });
+      await new Promise(resolve => setTimeout(resolve, 50));
+      now = new Date(now.getTime() + 9_000);
+      failFirst();
+      expect((await first).status).toBe(502);
+      expect((await second).status).toBe(502);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(await (await ownerRequest("/state")).json()).toEqual({ muted: false, messagesToday: 0 });
+    });
+
     it("requires the owner's session and a valid bounded body", async () => {
       const anonymous = await app.request("/api/guardian/state", { headers: { "x-real-ip": clientIp } });
       expect(anonymous.status).toBe(401);

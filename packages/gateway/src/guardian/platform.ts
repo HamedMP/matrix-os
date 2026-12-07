@@ -11,7 +11,7 @@ export interface GuardianPlatformClient {
   handle: string;
   clerkUserId: string;
   /** True only for a 2xx answer. Throws on network failure, timeout or redirect. */
-  post(path: "/internal/guardian/mute" | "/internal/guardian/milestone", body: unknown): Promise<boolean>;
+  post(path: "/internal/guardian/mute" | "/internal/guardian/milestone", body: unknown, options?: { timeoutMs?: number }): Promise<boolean>;
 }
 
 export function createGuardianPlatformClient(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch = fetch): GuardianPlatformClient | null {
@@ -21,7 +21,7 @@ export function createGuardianPlatformClient(env: NodeJS.ProcessEnv, fetchImpl: 
   return {
     handle: config.handle,
     clerkUserId: config.clerkUserId,
-    async post(path, body) {
+    async post(path, body, options) {
       const response = await fetchImpl(`${base}${path}`, {
         method: "POST",
         headers: {
@@ -31,7 +31,7 @@ export function createGuardianPlatformClient(env: NodeJS.ProcessEnv, fetchImpl: 
         },
         body: JSON.stringify(body),
         redirect: "error",
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(Math.min(options?.timeoutMs ?? REQUEST_TIMEOUT_MS, REQUEST_TIMEOUT_MS)),
       });
       await response.body?.cancel();
       return response.ok;
