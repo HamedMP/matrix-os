@@ -175,6 +175,11 @@ export function createMessagingBridgeService(options: {
     return revoking;
   }
 
+  /** A definite refusal: the owner lost access, or this machine's credential is no longer valid. */
+  function refused(err: unknown): err is BridgePlatformError {
+    return err instanceof BridgePlatformError && (err.code === "not_enabled" || err.code === "unauthorized");
+  }
+
   /** Asks the platform (any gated route) whether the owner is still enabled, at most once per TTL. */
   function authorize(): Promise<Authorization> {
     if (authorizedAt !== null && now() - authorizedAt < BRIDGE_AUTHORIZATION_TTL_MS) return Promise.resolve("authorized");
@@ -185,7 +190,7 @@ export function createMessagingBridgeService(options: {
         authorizedAt = now();
         return "authorized";
       } catch (err: unknown) {
-        if (err instanceof BridgePlatformError && err.code === "not_enabled") {
+        if (refused(err)) {
           await revoke();
           return "denied";
         }
@@ -311,7 +316,7 @@ export function createMessagingBridgeService(options: {
 
   function guard<T>(operation: () => Promise<T>): Promise<T> {
     return operation().catch(async (err: unknown) => {
-      if (err instanceof BridgePlatformError && err.code === "not_enabled") await revoke();
+      if (refused(err)) await revoke();
       const mapped = serviceError(err);
       if (mapped.code === "bridge_unavailable" || mapped.code === "misconfigured") {
         console.warn("[messages/bridge-service] request failed", errorName(err));
@@ -332,9 +337,8 @@ export function createMessagingBridgeService(options: {
         networks = session.networks;
         // Platform reads in parallel; owner-database writes one network at a time.
         const results = await Promise.allSettled(networks.map((network) => options.platform.listLogins(network)));
-        const refused = results.find((result) => result.status === "rejected"
-          && result.reason instanceof BridgePlatformError && result.reason.code === "not_enabled");
-        if (refused?.status === "rejected") throw refused.reason;
+        const refusal = results.find((result) => result.status === "rejected" && refused(result.reason));
+        if (refusal?.status === "rejected") throw refusal.reason;
         if (results.some((result) => result.status === "fulfilled")) authorizedAt = now();
         for (const [index, result] of results.entries()) {
           if (result.status === "fulfilled") await reconcile(ownerId, networks[index]!, result.value);
@@ -343,9 +347,9 @@ export function createMessagingBridgeService(options: {
         accounts = await options.store.listBridgeAccounts(ownerId);
         await ensureSyncWhenLinked(ownerId);
       } catch (err: unknown) {
-        if (err instanceof BridgePlatformError && err.code === "not_enabled") {
+        if (refused(err)) {
           await revoke();
-          return { availability: "not_enabled", networks: [] };
+          if (err.code === "not_enabled") return { availability: "not_enabled", networks: [] };
         }
         console.warn("[messages/bridge-service] status degraded", errorName(err));
         availability = "unavailable";
