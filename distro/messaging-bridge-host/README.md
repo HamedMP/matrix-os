@@ -9,10 +9,10 @@ This is platform infrastructure, not customer runtime. It ships as a pinned
 Docker Compose bundle. Customer VPSes never run any of it.
 
 ```
-Internet ──443──> Caddy ─┬─ /_matrix/client/*, /_matrix/media/*  ───────────────> Synapse
-                         ├─ /_synapse/admin/*              (gate header only) ──> Synapse
+Internet ──443──> Caddy ─┬─ owner gateway client routes (allowlist, below) ─────> Synapse
+                         ├─ /_synapse/admin/*, v3/login    (gate header only) ──> Synapse
                          ├─ /bridges/<net>/_matrix/provision/* (gate only) ─────> mautrix-<net>
-                         └─ everything else, federation, login, register ───────> 404
+                         └─ everything else, incl. federation, media, login ────> 404
 Synapse <──appservice──> mautrix-whatsapp | mautrix-telegram | mautrix-linkedin
 All four ──"db" network (internal, no egress)──> Postgres (one database and role each)
 ```
@@ -174,6 +174,8 @@ curl -s -o /dev/null -w '%{http_code}\n' "$H/_synapse/admin/v1/server_version"  
 curl -fsS -H @/root/admin.h "$H/_synapse/admin/v1/server_version"   # {"server_version":"1.165.0"}
 curl -s -o /dev/null -w '%{http_code}\n' "$H/_matrix/federation/v1/version"              # 404
 curl -s -o /dev/null -w '%{http_code}\n' -X POST "$H/_matrix/client/v3/login"            # 404
+curl -s -o /dev/null -w '%{http_code}\n' -X POST "$H/_matrix/client/api/v1/login"        # 404
+curl -s -o /dev/null -w '%{http_code}\n' -X POST "$H/_matrix/media/v3/upload"            # 404
 curl -fsS -H @/root/wa.h "$H/bridges/whatsapp/_matrix/provision/v3/login/flows?user_id=@mxo_healthcheck:bridge.matrix-os.com"
 # {"flows":[{"name":"QR",...,"id":"qr"},{"name":"Pairing code",...,"id":"phone"}]}
 shred -u /root/gate.h /root/admin.h /root/wa.h
@@ -339,8 +341,8 @@ Minting an owner token on a stable device (the path the platform uses):
 "user_id", "device_id", ...}`. The double-puppet appservice only matches
 `@mxo_[a-z0-9]+`, so this token cannot log in as the admin, a bridge bot or a
 ghost. The proxy serves `/_matrix/client/v3/login` only with the gate;
-without it (and `r0/login` or any `register`, with or without it) the answer
-is `404`. Logging in again with the same `device_id` reuses that device.
+without it (and every other `login` or `register` path, with or without it)
+the answer is `404`. Logging in again with the same `device_id` reuses that device.
 
 Not used, for reference: the admin "login as user" API
 (`POST /_synapse/admin/v1/users/<id>/login`) issues tokens with no device
@@ -486,9 +488,15 @@ it never rewrites its config.
 
 Proxy (`Caddyfile`): automatic HTTPS with HTTP redirect, HSTS, no admin
 endpoint, no access log (so the gate header is never written to disk).
-`/_matrix/client/*` and `/_matrix/media/*` are public except `login` and
-`register`; `/_matrix/client/v3/login` is served only with the gate, for the
-platform's appservice device login. The gate header match is an exact string match on a 256-bit
+Without the gate only an allowlist is public: `GET /_matrix/client/versions`
+and the `/_matrix/client/v3` routes an owner gateway calls (`sync`,
+`rooms/{id}/send/m.room.message/{txn}`, `rooms/{id}/state`,
+`rooms/{id}/join`, `rooms/{id}/messages`). Login and registration under every
+version prefix, all media routes and every other client route answer `404`;
+a raw path with encoded slashes or dots, dot segments or empty segments is
+refused, because Caddy matches the decoded path while Synapse routes on the
+raw one. Request bodies are capped at 1 MB. `/_matrix/client/v3/login` is
+served only with the gate, for the platform's appservice device login. The gate header match is an exact string match on a 256-bit
 random value.
 
 ## Unverified
@@ -503,7 +511,10 @@ Stated plainly so nothing is assumed:
    loopback (gate accepted and stripped, prefixes stripped, federation,
    ungated login and ungated admin/provisioning all `404`, gated
    `/_matrix/client/v3/login` routed to Synapse); the pinned image is
-   Caddy 2.11.8.
+   Caddy 2.11.8. The later client-route allowlist (`path_regexp` plus a
+   `vars_regexp` on `{http.request.orig_uri}`) is checked only by evaluating
+   its regular expressions in tests, not against a running Caddy; run the
+   "Verify" curls after deploying it.
 2. **Appservice device login.** The platform mints owner tokens with
    `m.login.application_service` and a fixed `device_id` through the
    double-puppet appservice (non-exclusive namespace). Synapse source shows
