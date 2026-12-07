@@ -11,6 +11,8 @@ import {
 } from "./identity.js";
 import { createMessagingBridgeLoginStore, type MessagingBridgeLoginStore } from "./login-store.js";
 import { createMessagingBridgeRoutes } from "./routes.js";
+import { createMessagingBridgeSwitch } from "./switch.js";
+import type { ServerFeatureFlags } from "../feature-flags/server-flags.js";
 
 const consoleLogger: MessagingBridgeLogger = {
   warn: (message, details) => console.warn(message, details ?? {}),
@@ -27,6 +29,8 @@ export async function createConfiguredMessagingBridge(options: {
   env: NodeJS.ProcessEnv;
   db: PlatformDB;
   platformSecret: string;
+  /** PostHog server flags for the `messaging-bridge` rollout switch; absent or unconfigured keeps allowlist-only access. */
+  flags?: ServerFeatureFlags;
   fetchImpl?: typeof fetch;
   log?: MessagingBridgeLogger;
   now?: () => number;
@@ -52,6 +56,7 @@ export async function createConfiguredMessagingBridge(options: {
     config,
     // The same machine credential check the gateway's other header-addressed internal routes use.
     authenticateMachine: createCoreRepoMachineAuthenticator(options.db, options.platformSecret),
+    enabledFor: createMessagingBridgeSwitch(options.flags, log),
     ...(identities && logins ? { identities, logins } : {}),
     fetchImpl: options.fetchImpl ?? fetch,
     log,

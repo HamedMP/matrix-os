@@ -25,6 +25,7 @@ import { deriveMatrixUserId, type MessagingBridgeIdentityStore } from "./identit
 import { startLoginSweeper, type AbandonedLogin, type MessagingBridgeLoginStore } from "./login-store.js";
 import { DIALOG_LOGIN_FLOWS, createProvisioningAdapter } from "./provisioning-adapter.js";
 import type { NormalizedStep, PendingNativeStep } from "./step-normalizer.js";
+import type { MessagingBridgeSwitch } from "./switch.js";
 
 /**
  * `/internal/messaging-bridge/*` (spec 2701): the owner's VPS gateway asks the
@@ -55,6 +56,8 @@ export interface MessagingBridgeRouteDeps {
   config: MessagingBridgeConfig;
   /** Verifies the machine bearer for a handle and returns the owner's Clerk id. */
   authenticateMachine(input: { handle: string; token: string }): Promise<string | null>;
+  /** The `messaging-bridge` rollout flag for an allowlisted owner; never throws, false when unknown. */
+  enabledFor: MessagingBridgeSwitch;
   /** Absent when the bridge host is unconfigured or its tables could not be bootstrapped. */
   identities?: MessagingBridgeIdentityStore;
   /** Pending logins shared by every platform instance; present whenever `identities` is. */
@@ -114,7 +117,7 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
       return mapErrorToResponse(c, error, log, "authenticate");
     }
     if (!ownerId) return respondWithError(c, "unauthorized");
-    if (!deps.config.allowedHandles.has(handle)) return respondWithError(c, "not_enabled");
+    if (!deps.config.allowedHandles.has(handle) || !await deps.enabledFor(ownerId)) return respondWithError(c, "not_enabled");
     if (!host || !deps.identities || !logins) return respondWithError(c, "misconfigured");
     c.set("messagingBridgeOwner", ownerId);
     await next();

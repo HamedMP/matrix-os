@@ -29,6 +29,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   freeTierInviteRequired: 'free-tier-invite-required',
   /** Gates new owned-computer enrollments and approvals; connected computers keep working (spec 2707). */
   ownedMachinesEnrollment: 'owned-machines-enrollment',
+  /** Lets an allowlisted owner use the shared messaging bridge; unknown is closed (spec 2701). */
+  messagingBridge: 'messaging-bridge',
 } as const;
 
 export type PlatformFeatureFlag = (typeof PLATFORM_FEATURE_FLAGS)[keyof typeof PLATFORM_FEATURE_FLAGS];

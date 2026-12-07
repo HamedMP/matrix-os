@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { insertUserMachine, type PlatformDB } from "../../../packages/platform/src/db.js";
 import { buildPlatformVerificationToken } from "../../../packages/platform/src/platform-token.js";
 import { createConfiguredMessagingBridge } from "../../../packages/platform/src/messaging-bridge/startup.js";
+import type { PlatformFeatureFlag, ServerFeatureFlags } from "../../../packages/platform/src/feature-flags/server-flags.js";
 import {
   ADMIN_TOKEN,
   APPSERVICE_TOKEN,
@@ -63,6 +64,8 @@ export async function createHarness(db: PlatformDB, options: {
   now?: () => number;
   /** Share one fake bridge host between harnesses that stand for separate platform instances. */
   host?: ReturnType<typeof createFakeBridgeHost>;
+  /** PostHog server flags; absent means no feature-flags key is configured. */
+  flags?: ServerFeatureFlags;
 } = {}) {
   const host = options.host ?? createFakeBridgeHost();
   const logs: string[] = [];
@@ -75,6 +78,7 @@ export async function createHarness(db: PlatformDB, options: {
     log: { warn: log, error: log },
     ...(options.stepWaitMs !== undefined ? { stepWaitMs: options.stepWaitMs } : {}),
     ...(options.now ? { now: options.now } : {}),
+    ...(options.flags ? { flags: options.flags } : {}),
   });
   const app = new Hono();
   app.route("/", bridge.routes);
@@ -95,4 +99,19 @@ export async function createHarness(db: PlatformDB, options: {
   }
 
   return { host, app, call, logs, shutdown: bridge.shutdown };
+}
+
+/** Configured PostHog flags with fixed per-owner values; an owner missing from `values` reads as unknown. */
+export function fakeFlags(values: Record<string, boolean>): ServerFeatureFlags & { asked: Array<{ flag: PlatformFeatureFlag; distinctId: string }> } {
+  const asked: Array<{ flag: PlatformFeatureFlag; distinctId: string }> = [];
+  return {
+    configured: true,
+    asked,
+    async evaluate(flag, subject) {
+      asked.push({ flag, distinctId: subject.distinctId });
+      return values[subject.distinctId];
+    },
+    onFlagChange: () => () => undefined,
+    shutdown: async () => undefined,
+  };
 }

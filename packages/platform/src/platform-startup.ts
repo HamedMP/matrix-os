@@ -1024,7 +1024,7 @@ async function startPlatformServerWithCleanup(
     resolveActor: resolveSessionActor, backgroundWorkers: backgroundWorkersEnabled });
   registerCustomMcpStartupCleanup(coreRepo.shutdown);
   // Spec 2701: shared messaging bridge session and login routes (answer 503 until configured).
-  const messagingBridge = await createConfiguredMessagingBridge({ env: process.env, db, platformSecret });
+  const messagingBridge = await createConfiguredMessagingBridge({ env: process.env, db, platformSecret, flags: serverFlags });
   registerCustomMcpStartupCleanup(async () => messagingBridge.shutdown());
 
   // Runtime-only candidates reuse registration/status without provider clients,

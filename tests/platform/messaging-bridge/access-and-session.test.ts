@@ -11,7 +11,7 @@ import { createDisabledOrchestrator } from "../../../packages/platform/src/orche
 import { buildPlatformVerificationToken } from "../../../packages/platform/src/platform-token.js";
 import { createTestPlatformDb, destroyTestPlatformDb } from "../native-platform-db-test-helper.js";
 import { ADMIN_TOKEN, APPSERVICE_TOKEN, GATE_SECRET, HOST_URL, PROVISIONING_SECRETS, SERVER_NAME, installSynapseAdmin, json } from "./fake-bridge-host.js";
-import { OWNERS, PLATFORM_SECRET, USER_ID_KEY, bridgeEnv, createHarness, seedMachines } from "./harness.js";
+import { OWNERS, PLATFORM_SECRET, USER_ID_KEY, bridgeEnv, createHarness, fakeFlags, seedMachines } from "./harness.js";
 
 function expectedUserId(ownerId: string, key = USER_ID_KEY): string {
   return `@mxo_${createHmac("sha256", key).update(ownerId).digest("hex").slice(0, 32)}:${SERVER_NAME}`;
@@ -87,6 +87,34 @@ describe("messaging bridge platform routes: access and session", () => {
       }
       expect((await call("/telegram/logins", { handle: "carol" })).status).toBe(403);
       expect(host.requests).toHaveLength(0);
+    });
+
+    it("needs the messaging-bridge flag on for the owner as well as the allowlist", async () => {
+      // alice: flag on; bob: flag off; carol is on but outside the allowlist.
+      const flags = fakeFlags({ [OWNERS.alice.ownerId]: true, [OWNERS.bob.ownerId]: false, [OWNERS.carol.ownerId]: true });
+      const { call, host } = await harness({ flags });
+      installSynapseAdmin(host);
+      expect((await call("/session", { method: "POST", handle: "alice" })).status).toBe(200);
+      const off = await call("/session", { method: "POST", handle: "bob" });
+      expect(off.status).toBe(403);
+      expect(off.body.error.code).toBe("not_enabled");
+      expect((await call("/session", { method: "POST", handle: "carol" })).body.error.code).toBe("not_enabled");
+      expect(flags.asked).toEqual([
+        { flag: "messaging-bridge", distinctId: OWNERS.alice.ownerId },
+        { flag: "messaging-bridge", distinctId: OWNERS.bob.ownerId },
+      ]);
+    });
+
+    it("fails closed while the flag is unknown or cannot be evaluated", async () => {
+      const unknown = await harness({ flags: fakeFlags({}) });
+      expect((await unknown.call("/session", { method: "POST", handle: "alice" })).body.error.code).toBe("not_enabled");
+      const broken = fakeFlags({});
+      broken.evaluate = async () => { throw new Error("definitions unavailable"); };
+      const failing = await harness({ flags: broken });
+      const response = await failing.call("/whatsapp/login/start", { method: "POST", handle: "alice", body: {} });
+      expect(response.status).toBe(403);
+      expect(response.body.error.code).toBe("not_enabled");
+      expect(failing.host.requests).toHaveLength(0);
     });
   });
 
