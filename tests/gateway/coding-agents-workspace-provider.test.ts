@@ -355,7 +355,7 @@ exec /bin/sh "$@"
     }));
   });
 
-  it("runs Antigravity through its own ACP adapter, not a terminal session, and does not list it yet", async () => {
+  it("runs Antigravity through its own ACP adapter, not a terminal session, and lists it for Chat", async () => {
     const runtime = { startSession: vi.fn(), stopSession: vi.fn() };
     const probe = vi.fn(async () => ({ state: "signed_out" as const }));
     expect(() => createWorkspaceCodingAgentProviderSet({ agents: ["antigravity"], runtime }))
@@ -363,8 +363,7 @@ exec /bin/sh "$@"
 
     const providers = createWorkspaceCodingAgentProviderSet({ agents: ["claude", "antigravity"], runtime, antigravity: { probe } });
     expect(providers.executionProviders.map((provider) => provider.providerId)).toEqual(["claude", "antigravity"]);
-    // Chat catalogs and provider summaries advertise Antigravity in a later layer.
-    expect(providers.registryProviders.map((provider) => provider.providerId)).toEqual(["claude"]);
+    expect(providers.registryProviders.map((provider) => provider.providerId)).toEqual(["claude", "antigravity"]);
 
     const antigravity = providers.executionProviders[1]!;
     const started = await antigravity.startThread({

@@ -46,6 +46,7 @@ const AGENTS: Partial<Record<CanonicalProviderDriverKind, { label: string; artwo
   openclaw: { label: "OpenClaw", artwork: "openclaw" },
   opencode: { label: "OpenCode", artwork: "opencode" },
   pi: { label: "Pi", artwork: "pi" },
+  antigravity: { label: "Antigravity", artwork: "antigravity" },
   matrix_pi: { label: "Matrix AI", artwork: "pi" },
   kernel: { label: "Matrix" },
   matrix_bot: { label: "Bot" },

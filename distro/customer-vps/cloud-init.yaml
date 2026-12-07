@@ -2,7 +2,6 @@
 groups:
   - matrix
   - docker
-
 users:
   - name: matrix
     primary_group: matrix
@@ -11,7 +10,6 @@ users:
     shell: /bin/bash
     groups:
       - docker
-
 write_files:
   - path: /etc/matrix/support/public-key
     content: |
@@ -92,7 +90,7 @@ write_files:
       Group=matrix
       EnvironmentFile=/opt/matrix/env/host.env
       Environment=MATRIX_NODE_PREFIX=/opt/matrix/runtime/node
-      Environment=MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS=claude,codex,pi,opencode
+      Environment=MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS=claude,codex,pi,opencode,antigravity
       WorkingDirectory=/opt/matrix
       ExecStart=/opt/matrix/bin/matrix-gateway
       Restart=on-failure
@@ -502,7 +500,6 @@ runcmd:
     else
       echo "matrix-host: full bootstrap required"
     fi
-
     if [ "$exact_snapshot_fast_path" != true ]; then
       [ -n "${MATRIX_HOST_BUNDLE_URL:-}" ] || { echo "matrix-host: MATRIX_HOST_BUNDLE_URL is required" >&2; exit 1; }
       curl --fail --location --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 10 --max-time 900 "$MATRIX_HOST_BUNDLE_URL" -o /tmp/matrix-host.tgz
@@ -519,7 +516,6 @@ runcmd:
       fi
       tar -xzf /tmp/matrix-host.tgz -C /opt/matrix
     fi
-
     if [ -x /opt/matrix/bin/matrix-prepare-host-prerequisites ]; then
       timeout --kill-after=30 1800 /opt/matrix/bin/matrix-prepare-host-prerequisites
     else
@@ -529,7 +525,6 @@ runcmd:
           -o Acquire::http::Timeout=20 \
           -o Acquire::https::Timeout=20
       }
-
       if ! apt_get_update; then
         find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) -exec sed -i \
             -e 's|https://mirror.hetzner.com/ubuntu/packages|http://archive.ubuntu.com/ubuntu|g' \
@@ -537,7 +532,6 @@ runcmd:
             {} +
         apt_get_update
       fi
-
       timeout --kill-after=30 600 env DEBIAN_FRONTEND=noninteractive apt-get install -y software-properties-common
       timeout --kill-after=30 120 add-apt-repository -y universe
       apt_get_update
@@ -560,7 +554,6 @@ runcmd:
       fi
     fi
     log_bootstrap_phase system_prerequisites_ready
-
     install -d -o root -g matrix -m 0770 /opt/matrix
     install -d -o root -g matrix -m 0750 /opt/matrix/env /opt/matrix/bin /opt/matrix/tls
     install -d -o matrix -g matrix -m 0755 /opt/matrix/messaging /opt/matrix/messaging/bin
@@ -624,7 +617,6 @@ runcmd:
     install -d -o root -g root -m 0755 /home/matrixos
     ln -sfn /home/matrix/home /home/matrixos/home
     chown root:matrix /opt/matrix/postgres-compose.yml /opt/matrix/env/host.env /opt/matrix/env/postgres.env /opt/matrix/env/registration.env
-
     if [ "$exact_snapshot_fast_path" != true ]; then
       chown -R root:matrix /opt/matrix/bin /opt/matrix/app /opt/matrix/runtime
       if [ -d /opt/matrix/terminal-runtime ]; then
@@ -694,7 +686,6 @@ runcmd:
     rm -f /etc/nginx/sites-enabled/default
     ln -sf /etc/nginx/sites-available/matrix /etc/nginx/sites-enabled/matrix
     nginx -t
-
     if [ -f /opt/matrix/bin/matrix-postgres-start ] && [ ! -L /opt/matrix/bin/matrix-postgres-start ] && [ -f /etc/systemd/system/matrix-postgres.service ]; then
       chmod 0750 /opt/matrix/bin/matrix-postgres-start
       install -o root -g root -m 0755 /opt/matrix/bin/matrix-postgres-start /usr/local/libexec/matrix-postgres-start
@@ -709,7 +700,6 @@ runcmd:
       docker run -d --name matrix-postgres --restart unless-stopped --env-file /opt/matrix/env/postgres.env \
         -v matrix-postgres:/var/lib/postgresql/data -p 127.0.0.1:5432:5432 postgres:16 >/dev/null
     fi
-
     systemctl daemon-reload
     loginctl enable-linger matrix
     systemctl start "user@$(id -u matrix).service"

@@ -52,11 +52,13 @@ export interface AntigravityPermissionRequest {
   /** agy's id for the tool call; matches the `tool_call` session update. */
   toolCallId: string;
   kind?: string;
+  /** agy offered an `allow_once` option, so the action can be allowed one time. */
+  allowOnce: boolean;
 }
 /** A policy can grant or refuse one action at a time; standing grants are never selected. */
 export type AntigravityPermissionDecision = "allow_once" | "reject_once" | "cancelled";
 export type AntigravityPermissionPolicy = (request: AntigravityPermissionRequest, signal: AbortSignal) => Promise<AntigravityPermissionDecision>;
-/** Read-only Chat: every permission request is refused. */
+/** Refuses every permission request; used when no owner can be asked. */
 export const denyAntigravityPermissions: AntigravityPermissionPolicy = async () => "reject_once";
 
 export interface AntigravityAcpClientOptions {
@@ -137,7 +139,8 @@ export function createAntigravityAcpClient(options: AntigravityAcpClientOptions)
     let decision: AntigravityPermissionDecision;
     try {
       decision = await Promise.race([
-        options.permissionPolicy({ sessionId, toolCallId: toolCall.toolCallId, ...(toolCall.kind ? { kind: toolCall.kind } : {}) }, controller.signal),
+        options.permissionPolicy({ sessionId, toolCallId: toolCall.toolCallId, ...(toolCall.kind ? { kind: toolCall.kind } : {}),
+          allowOnce: offered.some(option => option.kind === "allow_once") }, controller.signal),
         new Promise<"cancelled">(resolve => controller.signal.addEventListener("abort", () => resolve("cancelled"), { once: true })),
       ]);
     } catch (error: unknown) {
@@ -146,9 +149,9 @@ export function createAntigravityAcpClient(options: AntigravityAcpClientOptions)
     }
     if (controller.signal.aborted) decision = "cancelled";
     if (permissions.get(id) === controller) permissions.delete(id);
-    const choice = decision === "allow_once" ? offered.find(option => option.kind === "allow_once")
-      : decision === "reject_once" ? offered.find(option => option.kind === "reject_once") ?? offered.find(option => option.kind === "reject_always")
-      : undefined;
+    // Standing options are never selected: allow_always grants too much, and
+    // reject_always would silence every later approval card in the session.
+    const choice = decision === "cancelled" ? undefined : offered.find(option => option.kind === decision);
     respond(id, { result: { outcome: choice ? { outcome: "selected", optionId: choice.optionId } : { outcome: "cancelled" } } });
   }
 

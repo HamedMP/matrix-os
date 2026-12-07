@@ -11,7 +11,8 @@ export function executableChatDrivers(providers: readonly { providerId: string }
     ...(providers.some(provider => provider.providerId === "claude") ? ["claude_code" as const] : []),
     ...(hasCodingThreads && providers.some(provider => provider.providerId === "codex") ? ["codex" as const] : []),
     ...(hasCodingThreads && providers.some(provider => provider.providerId === "pi") ? ["pi" as const] : []),
-    ...(hasCodingThreads && providers.some(provider => provider.providerId === "opencode") ? ["opencode" as const] : [])];
+    ...(hasCodingThreads && providers.some(provider => provider.providerId === "opencode") ? ["opencode" as const] : []),
+    ...(hasCodingThreads && providers.some(provider => provider.providerId === "antigravity") ? ["antigravity" as const] : [])];
 }
 
 /** Reuse the Settings constructor contract instead of introducing a new bag of dependencies. */

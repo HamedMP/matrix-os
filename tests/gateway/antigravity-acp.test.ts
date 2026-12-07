@@ -105,7 +105,7 @@ describe("Antigravity ACP client", () => {
     send(PERMISSION);
     await flush();
 
-    expect(policy).toHaveBeenCalledWith(expect.objectContaining({ sessionId: SID, toolCallId: "call_11339891103795787398", kind: "execute" }), expect.any(AbortSignal));
+    expect(policy).toHaveBeenCalledWith(expect.objectContaining({ sessionId: SID, toolCallId: "call_11339891103795787398", kind: "execute", allowOnce: true }), expect.any(AbortSignal));
     expect(written).toEqual([{ jsonrpc: "2.0", id: 1, result: { outcome: { outcome: "selected", optionId: "deny" } } }]);
   });
 
@@ -115,6 +115,14 @@ describe("Antigravity ACP client", () => {
     allow.send({ ...PERMISSION, params: { ...PERMISSION.params, options: [{ optionId: "always", kind: "allow_always" }, { optionId: "deny", kind: "reject_once" }] } });
     await flush();
     expect(allow.written).toEqual([{ jsonrpc: "2.0", id: 1, result: { outcome: { outcome: "cancelled" } } }]);
+
+    // A standing rejection would silence every later approval card, so it is never chosen either.
+    const askedWithoutOnce = vi.fn<AntigravityPermissionPolicy>(async () => "reject_once");
+    const reject = peer({ policy: askedWithoutOnce });
+    reject.send({ ...PERMISSION, params: { ...PERMISSION.params, options: [{ optionId: "always", kind: "allow_always" }, { optionId: "never", kind: "reject_always" }] } });
+    await flush();
+    expect(askedWithoutOnce).toHaveBeenCalledWith(expect.objectContaining({ allowOnce: false }), expect.any(AbortSignal));
+    expect(reject.written).toEqual([{ jsonrpc: "2.0", id: 1, result: { outcome: { outcome: "cancelled" } } }]);
 
     const broken = peer({ policy: async () => { throw new Error("router down"); } });
     broken.send(PERMISSION);

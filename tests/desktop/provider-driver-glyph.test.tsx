@@ -23,6 +23,15 @@ describe("Desktop Chat provider artwork", () => {
     expect(glyph).toHaveAttribute("aria-hidden", "true");
   });
 
+  it("draws Antigravity's colorful mark on a white tile with a hairline edge", () => {
+    const { container } = render(<ProviderDriverGlyph kind="antigravity" size={24} />);
+    const glyph = container.querySelector('[data-provider-glyph="antigravity"]') as HTMLElement | null;
+    expect(glyph).toHaveStyle({ height: "24px", width: "24px", background: "#FFFFFF" });
+    expect(glyph?.style.boxShadow).toBe("inset 0 0 0 1px rgb(0 0 0 / 0.12)");
+    expect(glyph?.querySelector("img")).toHaveAttribute("src", "./agent-logos/antigravity.svg");
+    expect(glyph?.querySelector("svg")).toBeNull();
+  });
+
   it("renders Hermes as a standalone image at the requested size", () => {
     const { container } = render(<ProviderDriverGlyph kind="hermes" size={20} />);
     const glyph = container.querySelector('[data-provider-glyph="hermes"]');

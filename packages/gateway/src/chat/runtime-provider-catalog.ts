@@ -6,17 +6,19 @@ import { createRuntimeClaudeModelCatalogSource } from "./claude-runtime-model-ca
 import { createCodexModelCatalogSource } from "./codex-model-catalog.js";
 import { createNativeCodingModelCatalogSource } from "./native-coding-model-catalog.js";
 import { createChatProviderCatalogService } from "./provider-catalog.js";
+import type { AntigravityCliProbe } from "../coding-agents/antigravity-cli.js";
 
 type RuntimeCatalogOptions = Omit<Parameters<typeof createChatProviderCatalogService>[0],
   "skillsSource" | "codingModelCatalogSource" | "invalidateCodingModelCatalog"> & {
   homePath: string;
+  antigravityProbe?: AntigravityCliProbe;
   codexExecutable?: string;
   fundedCredentialProvider?: MatrixFundedCredentialProvider;
 };
 
 /** Compose runtime metadata sources separately from the gateway entrypoint. */
 export function createGatewayChatProviderCatalog(options: RuntimeCatalogOptions) {
-  const { homePath, codexExecutable, fundedCredentialProvider, ...catalogOptions } = options;
+  const { homePath, codexExecutable, fundedCredentialProvider, antigravityProbe, ...catalogOptions } = options;
   const codexModelCatalogSource = codexExecutable
     ? createCodexModelCatalogSource({
       executable: codexExecutable,
@@ -24,7 +26,8 @@ export function createGatewayChatProviderCatalog(options: RuntimeCatalogOptions)
       environment: buildAgentRuntimeEnvironment(homePath),
     })
     : undefined;
-  const nativeCodingModelCatalogSource = createNativeCodingModelCatalogSource({ homePath });
+  // Antigravity models come from the same cached probe Settings reads.
+  const nativeCodingModelCatalogSource = createNativeCodingModelCatalogSource({ homePath, ...(antigravityProbe ? { antigravityProbe } : {}) });
   const resolveClaudeCredentialLaunch = async (context?: { runId: string; instanceId?: string }) => {
     // Retired funded selections must never acquire a lease or fall back to a
     // different billing source. Existing transcripts and profiles stay intact.

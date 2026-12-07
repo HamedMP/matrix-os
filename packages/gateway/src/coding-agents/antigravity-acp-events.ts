@@ -2,12 +2,15 @@ import { createHash } from "node:crypto";
 import { z } from "zod/v4";
 import { AgentThreadEventSchema, type AgentThreadEvent } from "@matrix-os/contracts";
 import { AiTokenUsageSchema, type AiTokenUsage } from "../ai-analytics.js";
+import { codexCommandPreview } from "./codex-command-preview.mjs";
 
 /**
  * Pure normalizer from agy's ACP `session/update` payloads to canonical
  * thread events. Tool activity uses Matrix-authored labels chosen by ACP
  * tool `kind`; agy's titles, arguments, outputs, and error text never become
- * client events. Thoughts are not shown.
+ * client events. The one exception is a command line, shown only through the
+ * Codex command-preview policy (bounded, credential-free, single line) so the
+ * owner can see what an approval would run. Thoughts are not shown.
  */
 const MAX_TEXT_CHARS = 24_000;
 const MAX_EVENT_TEXT_CHARS = 3_500;
@@ -29,9 +32,9 @@ const WORKING: ToolLabel = { label: "Working", kind: "dynamic_tool" };
 const WRITE_KINDS = new Set(["edit", "delete", "move"]);
 
 export const ANTIGRAVITY_COMMAND_REFUSED_NOTICE =
-  "Antigravity asked to run a command, which needs your approval. Read-only Chat refused it.";
+  "Antigravity asked to run a command, but Matrix could not ask for your approval here, so it was refused.";
 export const ANTIGRAVITY_WRITE_REFUSED_NOTICE =
-  "Antigravity tried to change files, which needs your approval. Read-only Chat refused it, so your files are unchanged.";
+  "Antigravity tried to change files. Antigravity Chat is read-only, so your files are unchanged.";
 
 const MessageChunkSchema = z.looseObject({
   sessionUpdate: z.literal("agent_message_chunk"),
@@ -42,6 +45,7 @@ const ToolSchema = z.looseObject({
   toolCallId: z.string().min(1).max(256),
   kind: z.string().max(64).optional(),
   status: z.enum(["pending", "in_progress", "completed", "failed"]).optional(),
+  rawInput: z.looseObject({ CommandLine: z.string().optional() }).optional(),
 });
 const PromptUsageSchema = z.looseObject({
   inputTokens: z.number(), outputTokens: z.number(),
@@ -123,8 +127,9 @@ export function createAntigravityAcpNormalizer(options: {
       tracked = { id: `tool_agy_${scopeKey}_${tools.size}`, ...(parsed.data.kind ? { kind: parsed.data.kind } : {}), completed: false };
       tools.set(toolCallId, tracked);
       const label = (tracked.kind && Object.hasOwn(TOOL_LABELS, tracked.kind) ? TOOL_LABELS[tracked.kind] : undefined) ?? WORKING;
+      const { preview, previewKind } = tracked.kind === "execute" ? codexCommandPreview(parsed.data.rawInput?.CommandLine, tracked.id) : {};
       events.push(...closeMessage(), AgentThreadEventSchema.parse({ ...base(), type: "tool.started", toolCallId: tracked.id,
-        displayName: label.label, kind: label.kind }));
+        displayName: label.label, kind: label.kind, ...(preview && previewKind ? { preview, previewKind } : {}) }));
     }
     tracked.kind ??= parsed.data.kind;
     if ((status === "completed" || status === "failed") && !tracked.completed) {

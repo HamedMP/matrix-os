@@ -6,6 +6,7 @@ import {
   resolveOpenCodeCommand,
   resolvePiCommand,
 } from "../coding-agents/pi-process-environment.js";
+import type { AntigravityCliProbe } from "../coding-agents/antigravity-cli.js";
 import type { CodingModelCatalogProjection } from "./provider-catalog.js";
 
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -121,6 +122,8 @@ export function createNativeCodingModelCatalogSource(options: {
   timeoutMs?: number;
   cacheTtlMs?: number;
   runCommand?: NativeCodingModelCatalogRunCommand;
+  /** The shared readiness probe; Chat never runs a second `agy models`. */
+  antigravityProbe?: AntigravityCliProbe;
 }) {
   const timeoutMs = Math.max(1, Math.min(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, 30_000));
   const cacheTtlMs = Math.max(1, Math.min(options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS, 5 * 60_000));
@@ -129,6 +132,16 @@ export function createNativeCodingModelCatalogSource(options: {
   const pending = new Map<"pi" | "opencode", Promise<CodingModelCatalogProjection>>();
 
   return async (provider: AgentProviderSummary): Promise<CodingModelCatalogProjection | null> => {
+    if (provider.id === "antigravity") {
+      if (!options.antigravityProbe || provider.availability !== "available") return null;
+      const probe = await options.antigravityProbe();
+      if (probe.state !== "ready") return null;
+      return {
+        models: probe.models.map((model) => modelProjection({ ...model, reasoning: true, vision: false })),
+        options: [],
+        defaultModel: probe.defaultModelId,
+      };
+    }
     const kind = provider.kind === "pi" || provider.id === "pi"
       ? "pi" as const
       : provider.kind === "opencode" || provider.id === "opencode"

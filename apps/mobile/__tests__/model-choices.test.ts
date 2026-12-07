@@ -109,6 +109,15 @@ describe("the engines of the model sheet", () => {
     expect(connected!.models[0]).toMatchObject({ detail: "ChatGPT Plus · Codex" });
   });
 
+  it("shows Antigravity under its own mark, paid through the Antigravity account", () => {
+    const antigravity = engineInstance("antigravity_default", "antigravity", "Antigravity",
+      [["antigravity:gemini-4-neon-high", "Gemini 4 Neon (High)"]], { connectionLabel: "Antigravity account" });
+    const [engine] = modelEngines(catalogOf(antigravity), null);
+
+    expect(engine).toMatchObject({ id: "antigravity_default", label: "Antigravity", logo: "antigravity" });
+    expect(engine!.models[0]).toMatchObject({ name: "Gemini 4 Neon (High)", detail: "Antigravity account · Antigravity", logo: "antigravity" });
+  });
+
   it("checks the selection's model and no other", () => {
     const engines = modelEngines(catalogOf(
       matrixInstance([[SONNET.model, "Sonnet 5"], [GLM.model, "GLM Flash"]]),

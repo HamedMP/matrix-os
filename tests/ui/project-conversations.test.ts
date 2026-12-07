@@ -31,6 +31,8 @@ describe("project conversation rows", () => {
     expect(row).toMatchObject({ agent: "claude_code", agentLabel: "Claude Code", artwork: "claude" });
     expect(toProjectConversationRow(chatRecord("b"))).toMatchObject({ agent: "agent", agentLabel: "Agent" });
     expect(toProjectConversationRow(chatRecord("b")).artwork).toBeUndefined();
+    expect(toProjectConversationRow(chatRecord("c", { driverKind: "antigravity" })))
+      .toMatchObject({ agent: "antigravity", agentLabel: "Antigravity", artwork: "antigravity" });
   });
 
   it("bounds the snippet and falls back to the Chat's own preview", () => {

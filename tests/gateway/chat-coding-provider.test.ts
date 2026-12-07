@@ -68,10 +68,10 @@ function snapshot(events: AgentThreadEvent[]): AgentThreadSnapshot {
 
 type Sink = Parameters<CodingAgentThreadStore["registerEventSink"]>[0];
 
-function fakeStore(initialEvents: AgentThreadEvent[]) {
+function fakeStore(initialEvents: AgentThreadEvent[], expectedRequest?: Record<string, unknown>) {
   let sink: Sink | undefined;
   const createThread = vi.fn(async (_principal, request) => {
-    expect(request).toMatchObject({
+    expect(request).toMatchObject(expectedRequest ?? {
       providerId: "codex",
       projectId: "matrix-os",
       worktreeId: "wt_feature",
@@ -865,6 +865,34 @@ describe("canonical coding Chat Provider adapter", () => {
       prompt: "Too late.",
       parts: [{ type: "text", text: "Too late." }],
     })).rejects.toThrow("steering Run unavailable");
+  });
+
+  it("carries Antigravity's Matrix-authored read-only approval copy to the canonical card", async () => {
+    const fake = fakeStore([], { providerId: "antigravity", approvalPolicy: "on_request", sandboxMode: "read_only" });
+    const adapter = createCanonicalCodingChatProviderAdapter({ providerId: "antigravity", threads: fake.store });
+    const safeDescription = "Antigravity wants to run a command. If you allow it, it runs once inside the Matrix sandbox, where your project is read-only: it can read files but cannot change them.";
+
+    queueMicrotask(() => fake.publish([
+      event({
+        type: "approval.requested",
+        eventId: "evt_approval",
+        approval: {
+          approvalId: "appr_agy_command", threadId: "thread_native", title: "Run command", safeDescription,
+          risk: "medium", actionKind: "command", allowedDecisions: ["approve", "decline"], correlationId: "corr_agy_command",
+        },
+      }),
+      event({ type: "thread.completed", eventId: "evt_complete", outcome: "aborted" }),
+    ]));
+
+    const events = [];
+    for await (const candidate of adapter.start(input({
+      selection: { instanceId: "antigravity_default", model: "antigravity:gemini-4-neon-high" },
+    }))) events.push(candidate);
+
+    expect(events).toContainEqual({
+      type: "approval.requested", approvalId: "appr_agy_command", title: "Run command", risk: "medium",
+      allowedDecisions: ["approve", "decline"], safeDescription,
+    });
   });
 
   it("submits canonical approval decisions through the same persisted coding thread", async () => {

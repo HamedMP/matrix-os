@@ -27,6 +27,7 @@ export function createChatProviderRoutes(options: {
         includeChatFunding: z.enum(["true", "false"]).optional(),
         includeSettingsSetupActions: z.enum(["true", "false"]).optional(),
         includeObservationState: z.enum(["true", "false"]).optional(),
+        includeAntigravity: z.enum(["true", "false"]).optional(),
       }).strict().safeParse({
         refresh: context.req.query("refresh"),
         includeConnectionLabels: context.req.query("includeConnectionLabels"),
@@ -35,6 +36,7 @@ export function createChatProviderRoutes(options: {
         includeChatFunding: context.req.query("includeChatFunding"),
         includeSettingsSetupActions: context.req.query("includeSettingsSetupActions"),
         includeObservationState: context.req.query("includeObservationState"),
+        includeAntigravity: context.req.query("includeAntigravity"),
       });
       if (!query.success) return context.json({ error: "Invalid request" }, 400);
       const readOptions = query.data.includeSettingsSetupActions === "true"
@@ -46,9 +48,12 @@ export function createChatProviderRoutes(options: {
           : await options.catalog.getCatalog(principal);
       // Older clients validate instances strictly. Presentation additions must be
       // negotiated on the wire, without modifying the authoritative admission catalog.
+      // Older clients also reject the antigravity driver kind, so it is opt-in.
+      const antigravity = query.data.includeAntigravity === "true";
       return context.json({
         ...catalog,
-        instances: catalog.instances.map(({ connectionLabel, connectionState, observationState, ...legacy }) => ({
+        ...(antigravity || !catalog.drivers ? {} : { drivers: catalog.drivers.filter(driver => driver.kind !== "antigravity") }),
+        instances: catalog.instances.filter(instance => antigravity || instance.driverKind !== "antigravity").map(({ connectionLabel, connectionState, observationState, ...legacy }) => ({
           ...legacy,
           ...(query.data.includeObservationState === "true" && observationState ? { observationState } : {}),
           ...(query.data.includeConnectionLabels === "true" && connectionLabel !== undefined ? { connectionLabel } : {}),

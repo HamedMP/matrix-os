@@ -31,6 +31,7 @@ const ENGINE_LOGO: Record<ProviderInstance["driverKind"], Provider> = {
   openclaw: "openclaw",
   opencode: "opencode",
   pi: "pi",
+  antigravity: "antigravity",
 };
 
 export interface ModelChoice {

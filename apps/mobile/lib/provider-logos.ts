@@ -8,6 +8,7 @@ export const providerArtwork = {
   openclaw: { source: require("../../../shell/public/agent-logos/openclaw.svg"), glyph: false, brandColor: null },
   opencode: { source: require("../../../shell/public/agent-logos/opencode-white.png"), glyph: true, brandColor: null },
   pi: { source: require("../../../shell/public/agent-logos/pi-coding-agent.png"), glyph: true, brandColor: null },
+  antigravity: { source: require("../../../shell/public/agent-logos/antigravity.svg"), glyph: false, brandColor: null },
 } as const;
 
 export type ArtworkProvider = keyof typeof providerArtwork;

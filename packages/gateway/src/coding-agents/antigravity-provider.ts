@@ -18,6 +18,7 @@ import {
   denyAntigravityPermissions,
 } from "./antigravity-acp.js";
 import { antigravityTokenUsage, createAntigravityAcpNormalizer } from "./antigravity-acp-events.js";
+import { createAntigravityApprovalBroker } from "./antigravity-approvals.js";
 import {
   prepareAntigravitySandbox,
   resolveAntigravityBubblewrap,
@@ -31,8 +32,9 @@ import { spawnIsolatedProviderProcess } from "./provider-process-isolation.js";
 /**
  * Antigravity Chat turns run `agy acp` (Agent Client Protocol over stdio)
  * inside bubblewrap with the workspace read-only, using the owner's own Google
- * sign-in and no Matrix credentials. Every ACP permission request is refused
- * in read-only Chat; agy's file edits never ask, so the read-only mount is the
+ * sign-in and no Matrix credentials. ACP permission requests become canonical
+ * Chat approvals answered once; approved commands still run inside the
+ * sandbox. agy's file edits never ask, so the read-only mount is the
  * enforcing control.
  *
  * Lifecycle: one confined process per turn. Follow-up turns `session/resume`
@@ -124,6 +126,8 @@ export interface AntigravityCodingAgentProviderOptions {
   initTimeoutMs?: number;
   turnTimeoutMs?: number;
   killGraceMs?: number;
+  /** Test seam; capped at the supervised approval timeout. */
+  approvalTimeoutMs?: number;
 }
 
 const defaultSpawn: AntigravitySpawnFn = (command, args, options) =>
@@ -195,6 +199,7 @@ export function createAntigravityCodingAgentProvider(options: AntigravityCodingA
   const turnTimeoutMs = boundedClamp(options.turnTimeoutMs, TURN_TIMEOUT_MS);
   const killGraceMs = boundedClamp(options.killGraceMs ?? DEFAULT_KILL_GRACE_MS, 10_000);
   const active = new Map<string, { abort(): void; evict(): void }>();
+  const approvals = createAntigravityApprovalBroker({ ...(options.approvalTimeoutMs ? { ttlMs: options.approvalTimeoutMs } : {}) });
   const resolveProjectPath = options.resolveProjectPath ?? (async (slug: string) => {
     const result = await createProjectManager({ homePath: options.homePath }).getProject(slug);
     return result.ok ? result.project.localPath : null;
@@ -271,8 +276,14 @@ export function createAntigravityCodingAgentProvider(options: AntigravityCodingA
       const client = createAntigravityAcpClient({
         write: line => { child.stdin.write(line); },
         permissionPolicy: async (request, signal) => {
-          if (sessionId && request.sessionId === sessionId) emit(normalizer.refused(request.kind));
-          return denyAntigravityPermissions(request, signal);
+          if (!sessionId || request.sessionId !== sessionId) return denyAntigravityPermissions(request, signal);
+          // Without a live event stream nobody can be asked, so the action is refused visibly.
+          if (!publisher) {
+            emit(normalizer.refused(request.kind));
+            return denyAntigravityPermissions(request, signal);
+          }
+          return approvals.request({ threadId: input.threadId, kind: request.kind, allowOnce: request.allowOnce, signal,
+            now: input.now, nextEventId: input.nextEventId, emit });
         },
         onUpdate: update => {
           if (!sessionId || update.sessionId !== sessionId) return;
@@ -438,9 +449,9 @@ export function createAntigravityCodingAgentProvider(options: AntigravityCodingA
       const ready = probe.state === "ready";
       return AgentProviderSummarySchema.parse({
         id: "antigravity", displayName: "Antigravity", kind: "custom",
-        availability: ready ? "available" : probe.state === "signed_out" ? "auth_required" : "unavailable",
+        availability: ready ? "available" : probe.state === "signed_out" ? "auth_required" : probe.state === "missing" ? "setup_required" : "unavailable",
         installStatus: probe.state === "missing" ? "missing" : probe.state === "unavailable" ? "unknown" : "installed",
-        authStatus: ready ? "authenticated" : probe.state === "signed_out" ? "unauthenticated" : "unknown",
+        authStatus: ready ? "authenticated" : probe.state === "signed_out" ? "missing" : "unknown",
         supportedModes: ["default"], defaultMode: "default", setupActions: [], lastCheckedAt: now().toISOString(),
       });
     },
@@ -483,6 +494,8 @@ export function createAntigravityCodingAgentProvider(options: AntigravityCodingA
       active.get(thread.id)?.abort();
       return lifecycleEvents(thread.id, "aborted", now, nextEventId);
     },
-    submitApproval() { return []; },
+    submitApproval({ thread, approvalId, request, now, nextEventId }) {
+      return approvals.submit({ threadId: thread.id, approvalId, request, now, nextEventId });
+    },
   };
 }
