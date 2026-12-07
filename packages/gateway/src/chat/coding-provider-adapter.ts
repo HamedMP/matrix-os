@@ -260,7 +260,8 @@ function normalizeEvent(
       title: event.approval.title,
       risk: event.approval.risk,
       allowedDecisions: event.approval.allowedDecisions,
-      // Antigravity's description is Matrix-authored and says approved actions stay read-only.
+      // Antigravity's description is Matrix-authored, says approved actions stay read-only, and names
+      // a command only through the shared command-preview policy.
       ...(providerId === "antigravity" ? { safeDescription: event.approval.safeDescription } : {}),
     })];
   }

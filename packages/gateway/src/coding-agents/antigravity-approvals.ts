@@ -6,15 +6,20 @@ import {
   type ApprovalDecisionRequest,
 } from "@matrix-os/contracts";
 import type { AntigravityPermissionDecision } from "./antigravity-acp.js";
+import { codexCommandPreview } from "./codex-command-preview.mjs";
 
 /**
  * Routes agy's ACP permission requests to the canonical Chat approval flow.
  * Each request becomes one `approval.requested` card with Matrix-authored copy;
  * the owner's decision answers agy once. Standing grants are never offered.
  * Approved actions still run inside the read-only bubblewrap sandbox, so the
- * copy says plainly that they can read files but not change them.
+ * copy says plainly that they can read files but not change them. A command
+ * card names its command through the shared command-preview policy (the same
+ * one its tool activity uses), so several pending cards can be told apart.
  */
 const DEFAULT_MAX_PENDING = 32;
+/** Room left in the 600-character description after the Matrix-authored copy. */
+const MAX_APPROVAL_COMMAND_CHARS = 200;
 
 type Copy = { title: string; safeDescription: string; actionKind: "command" | "file_change" | "other" };
 const COMMAND: Copy = {
@@ -33,6 +38,23 @@ const OTHER: Copy = {
   actionKind: "other",
 };
 const COPY_BY_KIND: Record<string, Copy> = { execute: COMMAND, edit: FILE_CHANGE, delete: FILE_CHANGE, move: FILE_CHANGE };
+
+/** The command a card names, or nothing when the shared policy withholds it (paths, credentials, several lines). */
+function commandPreview(commandLine: string | undefined): { body: string; truncated: boolean } | undefined {
+  const { preview } = codexCommandPreview(commandLine, "approval");
+  if (!preview) return undefined;
+  const points = Array.from(preview);
+  return points.length <= MAX_APPROVAL_COMMAND_CHARS ? { body: preview, truncated: false }
+    : { body: `${points.slice(0, MAX_APPROVAL_COMMAND_CHARS - 1).join("")}…`, truncated: true };
+}
+
+function commandCopy(preview: { body: string; truncated: boolean }): Copy & { preview: { title: string; body: string; truncated: boolean } } {
+  return {
+    ...COMMAND,
+    safeDescription: `Antigravity wants to run this command: ${preview.body} If you allow it, it runs once inside the Matrix sandbox, where your project is read-only: it can read files but cannot change them.`,
+    preview: { title: "Command", ...preview },
+  };
+}
 
 /** The approval is gone (decided, expired, withdrawn) or belongs to another thread. */
 export class AntigravityApprovalUnavailableError extends Error {
@@ -54,6 +76,8 @@ export interface AntigravityApprovalRequest {
   kind?: string;
   /** agy offered an `allow_once` option; without one Matrix only offers Decline. */
   allowOnce: boolean;
+  /** agy's command line for an `execute` request; shown only through the command-preview policy. */
+  commandLine?: string;
   /** Aborts when the turn ends or agy withdraws the request. */
   signal: AbortSignal;
   /** Publishes the card and any provider-side resolution (expiry, withdrawal). */
@@ -80,7 +104,9 @@ export function createAntigravityApprovalBroker(options: {
       if (pending.size >= maxPending) return Promise.resolve("reject_once");
       const approvalId = id("appr_agy_");
       const correlationId = id("corr_agy_");
-      const copy = (input.kind && Object.hasOwn(COPY_BY_KIND, input.kind) ? COPY_BY_KIND[input.kind] : undefined) ?? OTHER;
+      const kindCopy = (input.kind && Object.hasOwn(COPY_BY_KIND, input.kind) ? COPY_BY_KIND[input.kind] : undefined) ?? OTHER;
+      const preview = kindCopy === COMMAND ? commandPreview(input.commandLine) : undefined;
+      const copy = preview ? commandCopy(preview) : kindCopy;
       return new Promise<AntigravityPermissionDecision>((resolve) => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const onAbort = () => withdraw("cancelled");

@@ -109,6 +109,20 @@ describe("Antigravity ACP client", () => {
     expect(written).toEqual([{ jsonrpc: "2.0", id: 1, result: { outcome: { outcome: "selected", optionId: "deny" } } }]);
   });
 
+  it("passes only a bounded command line string from the tool call to the policy", async () => {
+    const seen: Array<string | undefined> = [];
+    const policy: AntigravityPermissionPolicy = async (request) => { seen.push(request.commandLine); return "reject_once"; };
+    const { send } = peer({ policy });
+    const withInput = (id: number, rawInput: unknown) => ({ ...PERMISSION, id, params: { ...PERMISSION.params, toolCall: { ...PERMISSION.params.toolCall, rawInput } } });
+    send(PERMISSION);
+    send(withInput(2, { CommandLine: { nested: "ls" } }));
+    send(withInput(3, { CommandLine: "x".repeat(5_000) }));
+    send(withInput(4, "ls -la"));
+    await flush();
+
+    expect(seen).toEqual(["ls -la", undefined, undefined, undefined]);
+  });
+
   it("only ever selects a once-option, and cancels when the policy's choice is not offered or the policy throws", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const allow = peer({ policy: async () => "allow_once" });

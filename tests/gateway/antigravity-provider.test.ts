@@ -430,6 +430,8 @@ describe("Antigravity approvals in Chat", () => {
 
     expect(approvalsIn(batches)[0]).toMatchObject({ title: "Run command", actionKind: "command", allowedDecisions: ["approve", "decline"] });
     expect(approvalsIn(batches)[0]!.safeDescription).toMatch(/read-only: it can read files but cannot change them/);
+    // The card names the command agy asked to run, matching its tool activity's preview.
+    expect(approvalsIn(batches)[0]).toMatchObject({ safeDescription: expect.stringContaining("this command: ls "), preview: { body: "ls" } });
     expect(recorded[0]).toMatchObject({ type: "approval.resolved", decision: "approve" });
     expect(permissionAnswers(fake.received)).toEqual([{ outcome: { outcome: "selected", optionId: "allow" } }]);
     const events = [...batches.flatMap(batch => batch.events), ...result.events];

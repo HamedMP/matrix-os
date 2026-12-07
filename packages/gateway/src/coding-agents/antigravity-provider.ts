@@ -283,6 +283,7 @@ export function createAntigravityCodingAgentProvider(options: AntigravityCodingA
             return denyAntigravityPermissions(request, signal);
           }
           return approvals.request({ threadId: input.threadId, kind: request.kind, allowOnce: request.allowOnce, signal,
+            ...(request.commandLine === undefined ? {} : { commandLine: request.commandLine }),
             now: input.now, nextEventId: input.nextEventId, emit });
         },
         onUpdate: update => {

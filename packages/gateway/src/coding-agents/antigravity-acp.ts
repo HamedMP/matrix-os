@@ -54,9 +54,18 @@ export interface AntigravityPermissionRequest {
   kind?: string;
   /** agy offered an `allow_once` option, so the action can be allowed one time. */
   allowOnce: boolean;
+  /** agy's `rawInput.CommandLine`, only when it is a string within the command-preview bound; owner content, never shown raw. */
+  commandLine?: string;
 }
 /** A policy can grant or refuse one action at a time; standing grants are never selected. */
 export type AntigravityPermissionDecision = "allow_once" | "reject_once" | "cancelled";
+/** Matches the shared command-preview policy's input bound; longer or non-string input is dropped. */
+const MAX_COMMAND_LINE_CHARS = 4_000;
+function commandLineOf(rawInput: unknown): string | undefined {
+  if (!rawInput || typeof rawInput !== "object" || !Object.hasOwn(rawInput, "CommandLine")) return undefined;
+  const value = (rawInput as { CommandLine?: unknown }).CommandLine;
+  return typeof value === "string" && value.length <= MAX_COMMAND_LINE_CHARS ? value : undefined;
+}
 export type AntigravityPermissionPolicy = (request: AntigravityPermissionRequest, signal: AbortSignal) => Promise<AntigravityPermissionDecision>;
 /** Refuses every permission request; used when no owner can be asked. */
 export const denyAntigravityPermissions: AntigravityPermissionPolicy = async () => "reject_once";
@@ -136,11 +145,13 @@ export function createAntigravityAcpClient(options: AntigravityAcpClientOptions)
     const controller = new AbortController();
     permissions.set(id, controller);
     const { sessionId, toolCall, options: offered } = parsed.data;
+    const commandLine = commandLineOf(toolCall.rawInput);
     let decision: AntigravityPermissionDecision;
     try {
       decision = await Promise.race([
         options.permissionPolicy({ sessionId, toolCallId: toolCall.toolCallId, ...(toolCall.kind ? { kind: toolCall.kind } : {}),
-          allowOnce: offered.some(option => option.kind === "allow_once") }, controller.signal),
+          allowOnce: offered.some(option => option.kind === "allow_once"),
+          ...(commandLine === undefined ? {} : { commandLine }) }, controller.signal),
         new Promise<"cancelled">(resolve => controller.signal.addEventListener("abort", () => resolve("cancelled"), { once: true })),
       ]);
     } catch (error: unknown) {

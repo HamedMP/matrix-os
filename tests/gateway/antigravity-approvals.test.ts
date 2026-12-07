@@ -16,8 +16,9 @@ function setup(options: { ttlMs?: number; maxPending?: number } = {}) {
   const nextEventId = ids();
   const emitted: AgentThreadEvent[] = [];
   const controller = new AbortController();
-  const ask = (kind: string | undefined = "execute", allowOnce = true, signal = controller.signal) =>
-    broker.request({ threadId: THREAD, kind, allowOnce, signal, now, nextEventId, emit: events => { emitted.push(...events); } });
+  const ask = (kind: string | undefined = "execute", allowOnce = true, signal = controller.signal, commandLine?: string) =>
+    broker.request({ threadId: THREAD, kind, allowOnce, signal, now, nextEventId, emit: events => { emitted.push(...events); },
+      ...(commandLine === undefined ? {} : { commandLine }) });
   const requested = () => emitted.flatMap(event => event.type === "approval.requested" ? [event.approval] : []);
   const resolved = () => emitted.flatMap(event => event.type === "approval.resolved" ? [event.decision] : []);
   const submit = (decision: "approve" | "approve_for_session" | "decline" | "cancel", index = 0, overrides: { threadId?: string; correlationId?: string } = {}) => {
@@ -60,6 +61,48 @@ describe("Antigravity Chat approvals", () => {
     ]);
     expect(requested()[0]!.safeDescription).toMatch(/files stay unchanged/);
     expect(requested()[2]!.allowedDecisions).toEqual(["decline"]);
+  });
+
+  it("shows each command in its own card so several pending approvals can be told apart", () => {
+    const { ask, requested } = setup();
+    void ask("execute", true, undefined, "git status");
+    void ask("execute", true, undefined, "  npm test -- --run  ");
+
+    const [first, second] = requested();
+    expect(first!.title).toBe("Run command");
+    expect(first!.safeDescription).toContain("git status");
+    expect(first!.preview).toEqual({ title: "Command", body: "git status", truncated: false });
+    expect(second!.safeDescription).toContain("npm test -- --run");
+    expect(second!.safeDescription).not.toBe(first!.safeDescription);
+    // The read-only promise stays on every card.
+    expect(second!.safeDescription).toMatch(/read-only/);
+  });
+
+  it("caps a long command preview and marks it truncated", () => {
+    const { ask, requested } = setup();
+    void ask("execute", true, undefined, `echo ${"a".repeat(400)}`);
+
+    const [approval] = requested();
+    expect(approval!.preview?.truncated).toBe(true);
+    expect(approval!.preview!.body!.length).toBeLessThanOrEqual(200);
+    expect(approval!.preview!.body!.endsWith("…")).toBe(true);
+    expect(approval!.safeDescription).toContain(approval!.preview!.body!);
+    AgentThreadEventSchema.parse({ type: "approval.requested", eventId: "evt_x_agy", threadId: THREAD, occurredAt: now().toISOString(), approval });
+  });
+
+  it("falls back to the generic command copy for private, credential-bearing, multi-line, or non-command previews", () => {
+    const { ask, requested } = setup();
+    void ask("execute", true, undefined, "cat /home/matrix/home/.ssh/id_rsa");
+    void ask("execute", true, undefined, "curl -H 'Authorization: Bearer abcdefghijklmnop' example.com");
+    void ask("execute", true, undefined, "ls\nrm -rf .");
+    void ask("execute", true, undefined, "ls\u0007");
+    void ask("edit", true, undefined, "ls");
+
+    const generic = requested().map(approval => [approval.safeDescription, approval.preview]);
+    expect(generic.slice(0, 4).every(([description, preview]) => preview === undefined && description === generic[0]![0])).toBe(true);
+    expect(generic[0]![0]).toMatch(/^Antigravity wants to run a command\./);
+    expect(generic[4]![1]).toBeUndefined();
+    expect(generic[4]![0]).toMatch(/files stay unchanged/);
   });
 
   it("allows once on approve and refuses once on decline, recording the applied decision", async () => {
