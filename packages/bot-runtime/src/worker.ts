@@ -121,7 +121,7 @@ async function runBatchedReview(input: RunBotTurnInput & {
       }
       signal.throwIfAborted();
       const context = normalizeContext({
-        systemPrompt: command.systemPrompt,
+        systemPrompt: command.systemPrompt + "\nFor a batch you may cite a supplied evidence marker such as [E1] and its exact file path instead of transcribing the excerpt. Evidence file numbers start at one.",
         messages: [{ role: "user", timestamp: input.now(), content: [
           { type: "text", text: ROUTED_REVIEW_INSTRUCTION },
           { type: "text", text: reference },

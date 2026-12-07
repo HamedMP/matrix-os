@@ -120,7 +120,7 @@ it("uses a confirmed policy and signed thread to resolve a linkless request once
 }, 60_000);
 
 it.each([
-  { decision: { kind: "clarify" as const }, notice: "Which PR should I review?" },
+  { decision: { kind: "clarify" as const }, notice: "Which PR should I review? Reply with one PR link or number." },
   { decision: { kind: "review" as const, repository: "other/private", pullNumber: 41 }, notice: "I don't have read access" },
 ])("reports a policy decision without an authorized target in the original private Chat: $decision", async ({ decision, notice }) => {
   const { db, worker, envelope, call, inventory, reviewerChat, decidePilotReview, publishChatNotice } =
@@ -163,6 +163,27 @@ it("does not read GitHub or publish after Slack access is revoked during the Age
   expect((await sql`SELECT state FROM slack_mention_summary_jobs`.execute(db)).rows).toEqual([{ state: "failed" }]);
 }, 60_000);
 
+it.each(["thread", "decision"] as const)("reports a %s failure before a review target was confirmed without blaming GitHub", async phase => {
+  const { db, worker, envelope, inventory, call, reviewerChat, decidePilotReview, readPilotThread } =
+    await pilotReviewFixture(new Date(), "Review requests only.");
+  const fail = async () => { throw new Error("Private provider details."); };
+  if (phase === "thread") readPilotThread.mockImplementationOnce(fail);
+  else decidePilotReview.mockImplementationOnce(fail);
+  const submit = vi.fn();
+  worker.attach(submit);
+  expect(await worker.receivePilotReview(envelope())).toBe(true);
+  await worker.drain();
+  expect(decidePilotReview).toHaveBeenCalledTimes(phase === "thread" ? 0 : 1);
+  expect(inventory).not.toHaveBeenCalled();
+  expect(call).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+  const messages = await db.selectFrom("chat_messages").select(["chat_id", "search_text"]).execute();
+  expect(messages).toEqual([{ chat_id: reviewerChat, search_text: expect.stringContaining("I couldn't check whether this Slack message asked for a PR review.") }]);
+  expect(messages[0]?.search_text).not.toMatch(/Private provider details|diff|repository/);
+  expect((await sql`SELECT state, routed_failure FROM slack_mention_summary_jobs`.execute(db)).rows)
+    .toEqual([{ state: "failed", routed_failure: "review_decision_unavailable" }]);
+}, 60_000);
+
 it("tells the owner when the scoped GitHub reader cannot deliver a complete patch and retains the failure", async () => {
   const { db, worker, envelope, inventory, call, reviewerChat, decidePilotReview } = await pilotReviewFixture(new Date(), "Review thread requests.");
   decidePilotReview.mockResolvedValue({ kind: "review", repository: "test/sample", pullNumber: 6 });
@@ -175,7 +196,7 @@ it("tells the owner when the scoped GitHub reader cannot deliver a complete patc
   expect(call).toHaveBeenCalledOnce();
   expect(submit).not.toHaveBeenCalled();
   const messages = await db.selectFrom("chat_messages").select(["chat_id", "search_text"]).execute();
-  expect(messages).toEqual([{ chat_id: reviewerChat, search_text: expect.stringContaining("I couldn't complete this PR review.") }]);
+  expect(messages).toEqual([{ chat_id: reviewerChat, search_text: expect.stringContaining("I couldn't read a complete diff for this PR, so I didn't review it.") }]);
   expect(messages[0]?.search_text).not.toContain("Provider detail");
   expect((await sql`SELECT state, routed_failure FROM slack_mention_summary_jobs`.execute(db)).rows)
     .toEqual([{ state: "failed", routed_failure: "eligible_patch_unavailable" }]);

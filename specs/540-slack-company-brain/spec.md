@@ -227,6 +227,12 @@ For an opted-in watch, the Agent receives the new message, the verified thread r
 
 The saved owner policy alone supplies standing instructions. Neither a message in Slack nor an Agent's decision can modify it, grant a connection or authorize a write. The authorized thread ID is fixed by the signed event, including across pagination. A policy change invalidates old work and takes effect for future events. Keep one decision claim per event and independent summary routing. A rollback preserves the Agent definition and leaves contextual watches inactive until a compatible runtime is running.
 
+A completed approval or status update does not open another review of an earlier request. Thread history supplies the target for a current request. If a request names several PRs, the Agent asks the owner to pick one. Decision failures and missing diffs have distinct private notices. Automatic review notices omit the generic Retry action and timing for a result with no Run.
+
+A zero-change rename counts toward source coverage when GitHub supplies distinct old and new paths and the new path resolves at the verified head. Reviews of rename-only batches cite both paths. Textual changes still require complete hunks. Batched reviews may cite server-verified evidence markers bound to the staged patch and exact file. The published verdict includes the corresponding excerpt. Unknown markers or incomplete coverage cannot qualify a verdict.
+
+The owner Chat keeps a durable audience restriction before private Slack data reaches an Agent turn or a notice is committed. Public snapshots and organization sharing enforce it after source or job retention expires. Earlier automatic turns remain restricted by their reserved request IDs. Earlier interactive messages without preserved provenance cannot be identified from transcript text.
+
 The rule references the original linked pilot enrollment, the reviewer's active private binding and the precise GitHub grant revision. The runtime verifies those authorities again before reading, running the reviewer and committing its reply. Slack delivery retries can add at most one review for the same message. Dev pilot review admission has no daily job cap. The existing 25-per-UTC-day limit applies to other routed jobs. Both share the existing pending limit. The original summary keeps its own deduplication and authorization.
 
 [Claude Tag documents its app identity, channel access and per-thread sessions.](https://claude.com/docs/claude-tag/concepts/agent-identity)

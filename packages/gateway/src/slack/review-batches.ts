@@ -19,6 +19,23 @@ export const reviewReferenceHash = (value: string) => createHash("sha256").updat
 
 export const reviewPatchReference = (patch: ReviewPatch) => HEADER + JSON.stringify(patch);
 
+function reviewBatchEvidence(files: ReviewPatch["files"]) {
+  return files.slice(0, 4).flatMap((file, index) => {
+    const changed = file.patch.split("\n").find(line => /^[+-]\s*\S/.test(line));
+    return changed ? [{ marker: `[E${index + 1}]`, file: index + 1, excerpt: changed.slice(1).trim().slice(0, 120) }] : [];
+  });
+}
+
+export function verifiedBatchCitation(files: ReviewPatch["files"], text: string): string | null {
+  for (const evidence of reviewBatchEvidence(files)) {
+    const filename = files[evidence.file - 1]!.filename;
+    if (text.includes(evidence.marker) && text.includes(filename)) {
+      return `${text.trim()}\n\nVerified patch evidence ${evidence.marker}\n\n    ${JSON.stringify(filename)}\n    ${evidence.excerpt}`;
+    }
+  }
+  return null;
+}
+
 function fileFits(serialized: string) {
   return Buffer.byteLength(serialized) + 3 <= SLACK_PR_REVIEW_MAX_REFERENCE_BYTES - REFERENCE_METADATA_BYTES
     && Buffer.byteLength(JSON.stringify(serialized)) + 1 <= SERIALIZED_REFERENCE_BYTES - REFERENCE_METADATA_BYTES;
@@ -53,7 +70,7 @@ function* fragments(file: ReviewPatch["files"][number]) {
 }
 
 export function reviewBatchReference(metadata: Omit<ReviewPatch, "files">, files: ReviewPatch["files"], index: number, count: number) {
-  const reference = HEADER + JSON.stringify({ ...metadata, batch: index + 1, count, files });
+  const reference = HEADER + JSON.stringify({ ...metadata, batch: index + 1, count, evidence: reviewBatchEvidence(files), files });
   if (!files.length || !referenceFits(reference)) throw new Error("Invalid review batch size");
   return reference;
 }

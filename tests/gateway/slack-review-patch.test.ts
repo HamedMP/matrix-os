@@ -231,6 +231,35 @@ const renamedFile = {
   patch: "@@ -1,2 +1,2 @@\n Existing title\n-old text\n+new text",
 };
 const removedPull = { ...pull, additions: 0, deletions: 2 };
+const unchangedRename = {
+  filename: renamedFile.filename, previous_filename: renamedFile.previous_filename, status: "renamed",
+  additions: 0, deletions: 0, changes: 0, contents_url: renamedFile.contents_url,
+};
+
+it("grounds a rename-only review in both verified paths at the pinned head", async () => {
+  const metadata = { ...pull, additions: 0, deletions: 0 };
+  const { run } = harness([metadata, [unchangedRename], metadata]);
+  const proof = await run();
+  expect(reviewedPatchResult(proof, 'Renamed `docs/sample.md` to `docs/current.md` without text changes.')).toContain(head);
+  expect(reviewedPatchResult(proof, 'Renamed `docs/other.md` to `docs/current.md` without text changes.')).toBeNull();
+  expect(reviewedPatchResult(proof, 'Renamed `docs/current.md` without text changes.')).toBeNull();
+});
+
+it("includes a verified unchanged rename alongside every textual patch in the exact-head proof", async () => {
+  const changedFile = { ...file, filename: "src/code.ts", contents_url: file.contents_url.replace(file.filename, "src/code.ts") };
+  const metadata = { ...pull, changed_files: 2 };
+  const { run } = harness([metadata, [unchangedRename, changedFile], metadata]);
+  const files = [
+    { filename: unchangedRename.filename, patch: "", previousFilename: unchangedRename.previous_filename },
+    { filename: changedFile.filename, patch: changedFile.patch },
+  ];
+  const stage = vi.fn(async () => undefined);
+  await expect(run(stage)).resolves.toEqual({
+    repositoryId: scope.repositoryId, head, base, url, files: [],
+    digest: createHash("sha256").update(JSON.stringify(files)).digest("hex"),
+  });
+  expect(stage.mock.calls).toEqual(files.map(entry => [entry]));
+});
 
 it.each([
   ["deleted", removedFile, removedPull],
@@ -252,6 +281,12 @@ it.each([
   ["renamed file pinned to its previous path", { ...renamedFile, contents_url: file.contents_url }, pull],
   ["renamed file pinned to the base", { ...renamedFile, contents_url: renamedFile.contents_url.replace(head, base) }, pull],
   ["renamed file with no text patch", { ...renamedFile, patch: undefined }, pull],
+  ["unchanged rename with no previous path", { ...unchangedRename, previous_filename: undefined }, { ...pull, additions: 0, deletions: 0 }],
+  ["unchanged rename to its own path", { ...unchangedRename, previous_filename: unchangedRename.filename }, { ...pull, additions: 0, deletions: 0 }],
+  ["unchanged rename with an invalid previous path", { ...unchangedRename, previous_filename: "../sample.md" }, { ...pull, additions: 0, deletions: 0 }],
+  ["unchanged rename unpinned from the head", { ...unchangedRename, contents_url: unchangedRename.contents_url.replace(head, base) }, { ...pull, additions: 0, deletions: 0 }],
+  ["unchanged rename with inconsistent change count", { ...unchangedRename, changes: 1 }, { ...pull, additions: 0, deletions: 0 }],
+  ["unchanged non-rename with no patch", { ...unchangedRename, status: "modified" }, { ...pull, additions: 0, deletions: 0 }],
 ] as const)("declines a %s before staging model input", async (_, changedFile, metadata) => {
   const { run } = harness([metadata, [changedFile], metadata]);
   const stage = vi.fn(async () => undefined);
@@ -347,6 +382,23 @@ it("accepts a file-specific verdict quoting part of a long changed line, withhol
   const proof = await harness([pull, [{ ...file, patch }], pull]).run();
   expect(reviewedPatchResult(proof, 'docs/sample.md now says "reopen the owner consent flow". This addresses the expired-access case.')).toContain(head);
   expect(reviewedPatchResult(proof, 'docs/sample.md now says "publish all records".')).toBeNull();
+});
+
+it("only accepts an unchanged rename batch with both verified paths", async () => {
+  const metadata = { ...pull, additions: 0, deletions: 0 };
+  const proof = await harness([metadata, [unchangedRename], metadata]).run();
+  const verdict = 'Renamed `docs/sample.md` to `docs/current.md` with no text changes.';
+  expect(reviewCitesPatch(proof.files, verdict, true)).toBe(true);
+  expect(reviewCitesPatch(proof.files, 'Renamed `another/sample.md` to `docs/current.md`.', true)).toBe(false);
+  expect(reviewCitesPatch(proof.files, 'The rename creates `docs/current.md`.', true)).toBe(false);
+});
+
+it("still requires textual evidence when the PR mixes an unchanged rename and actual edits", async () => {
+  const metadata = { ...pull, changed_files: 2 };
+  const proof = await harness([metadata, [unchangedRename, file], metadata]).run();
+  const renameOnly = 'Renamed `docs/sample.md` to `docs/current.md` with no text changes.';
+  expect(reviewedPatchResult(proof, renameOnly)).toBeNull();
+  expect(reviewedPatchResult(proof, renameOnly + ' The text in docs/sample.md now says "after".')).toContain(head);
 });
 
 it("requires a changed line when a batch has one and allows exact short code quotes", () => {

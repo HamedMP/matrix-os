@@ -6,7 +6,7 @@ import type { BotIntegrationClient } from "../bots/integration-client.js";
 import type { ChatOutboxEvent } from "../chat/records.js";
 import { matchesSlackRouteSender, type SlackAgentRouteSnapshot, type SlackPilotReviewSnapshot } from "./agent-routes.js";
 import { mentionsPullReview, parsePilotSlackReviewRequest, parseSlackReviewRequest, readRoutedReviewPatch, RoutedPatchUnavailable, type ReviewPatch, type ReviewRequest } from "./review-patch.js";
-import type { SlackPilotReviewDecider, SlackPilotReviewDecision } from "./pilot-review-decision.js";
+import { SlackReviewDecisionUnavailable, type SlackPilotReviewDecider, type SlackPilotReviewDecision } from "./pilot-review-decision.js";
 import { appendSlackRuleChatNotice } from "./rule-receipt.js";
 import { lockSlackRuleChat } from "./rules.js";
 import { collectReviewBatches, reviewBatchReference, reviewPatchReference, reviewReferenceHash } from "./review-batches.js";
@@ -21,6 +21,8 @@ export interface RoutedSlackDependencies {
   decidePilotReview?: SlackPilotReviewDecider;
   publishChatNotice?(event: ChatOutboxEvent): void;
 }
+
+export type RoutedReviewPreparationFailure = "review_decision_unavailable" | "eligible_patch_unavailable" | "provider_file_coverage";
 
 export type SavedReviewBatchPlan = Omit<ReviewPatch, "files"> & { batchPlan: { count: number; fileCount: number; digest: string } };
 export const SLACK_REVIEW_PREPARE_TIMEOUT_MS = 15 * 60_000;
@@ -213,9 +215,11 @@ export function createRoutedSlackJobs(options: {
         if (policy === null) throw new RoutedPatchUnavailable();
         if (policy === undefined) request = parsePilotSlackReviewRequest(event.text, route.github.fullName);
         else {
-          const decision = await decide(row, route, event, policy);
+          const decision = await decide(row, route, event, policy).catch((cause: unknown) => {
+            throw new SlackReviewDecisionUnavailable({ cause });
+          });
           if (decision.kind === "skip") return finishDecision(row, route);
-          if (decision.kind === "clarify") return finishDecision(row, route, "Which PR should I review?");
+          if (decision.kind === "clarify") return finishDecision(row, route, "Which PR should I review? Reply with one PR link or number.");
           if (decision.repository.toLowerCase() !== route.github.fullName.toLowerCase()) {
             return finishDecision(row, route, "I don't have read access to the repository for this review request.");
           }
@@ -279,10 +283,13 @@ export function createRoutedSlackJobs(options: {
       if (!saved) throw new RoutedPatchUnavailable();
       return true;
     },
-    async reportUnavailable(row: RoutedJob) {
+    async reportUnavailable(row: RoutedJob, reason: RoutedReviewPreparationFailure) {
       const route = row.routed;
       if (route?.pilotReview && route.pilotReview.rule.reviewPolicy) {
-        await finishDecision(row, route, "I couldn't complete this PR review. Check the repository access and whether GitHub can provide the full diff.", true);
+        const notice = reason === "review_decision_unavailable"
+          ? "I couldn't check whether this Slack message asked for a PR review."
+          : "I couldn't read a complete diff for this PR, so I didn't review it.";
+        await finishDecision(row, route, notice, true);
         return true;
       }
       return false;
@@ -310,6 +317,10 @@ export function routedReference(row: RoutedJob) {
 }
 
 export function reviewCitesPatch(files: ReviewPatch["files"], output: string, acceptFragmentContext = false): boolean {
+  if (files.every(file => file.patch === "")) {
+    const citesPath = (path: string) => output.includes("`" + path + "`") || output.includes(JSON.stringify(path));
+    return files.some(file => file.previousFilename && citesPath(file.previousFilename) && citesPath(file.filename));
+  }
   const quotes = Array.from(output.matchAll(/"([^"\n]{1,180})"|`([^`\n]{1,180})`|“([^”\n]{1,180})”/g),
     match => (match[1] ?? match[2] ?? match[3])!.trim()).filter(text => text.length >= (acceptFragmentContext ? 1 : 8)).slice(0, 16);
   const contextAllowed = acceptFragmentContext && !files.some(file => /^[+-][^\S\r\n]*\S/m.test(file.patch));

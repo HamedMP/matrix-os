@@ -239,10 +239,12 @@ it.each([
   }
   const run = await summaryRuntime(db, worker, ownerId, reviewer, request => {
     const payload = reviewReference(request);
-    if (rejectSecondBatch && payload.batch === 2) return "The title looks good.";
+    if (rejectSecondBatch && payload.batch === 2) return `In ${payload.files[0]!.filename} the title looks good [E99].`;
     const file = payload.files[0]!;
     const code = file.patch.split("\n").find(line => line.startsWith("+"))!.slice(1);
-    const citation = `In ${file.filename} the exact change adds "${code}".`;
+    const citation = fileCount === 38 && payload.batch === 2
+      ? `In ${file.filename}, the changed branch preserves the existing behavior [E1].`
+      : `In ${file.filename} the exact change adds "${code}".`;
     if (truncated) return citation + "\n| Risk | Incomplete";
     return payload.batch && !rejectSecondBatch
       ? `${citation}\n${"Finding detail. ".repeat(440)}Final finding from batch ${payload.batch}.` : citation;
@@ -299,6 +301,7 @@ it.each([
     } else {
       expect(receipts.every(receipt => receipt.inference_at && receipt.result)).toBe(true);
       findings = receipts.map(receipt => receipt.result!);
+      if (fileCount === 38) expect(findings[1]).toContain("Verified patch evidence [E1]");
       expect(Buffer.byteLength(findings.join(""))).toBeGreaterThan(14_000);
     }
     const { rows: [job] } = await sql<{ request_id: string }>`SELECT request_id FROM slack_mention_summary_jobs
