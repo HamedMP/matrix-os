@@ -28,10 +28,14 @@ const UsageStateSchema = z.enum(["current", "stale"]);
 const UsageScopeSchema = z.enum(["account", "access_source", "owner_entitlement"]);
 
 export const ProviderHarnessKindSchema = z.enum([
-  "hermes", "openclaw", "pi", "opencode", "codex", "claude",
+  "hermes", "openclaw", "pi", "opencode", "codex", "claude", "antigravity",
 ]);
 export const ProviderGenericHarnessKindSchema = z.enum([
   "hermes", "openclaw", "pi", "opencode",
+]);
+/** Harnesses whose own runtime owns the credential behind a harness profile. */
+export const ProviderNativeProfileHarnessKindSchema = z.enum([
+  ...ProviderGenericHarnessKindSchema.options, "antigravity",
 ]);
 export const ProviderHarnessInstallStateSchema = z.enum([
   "installed", "missing", "installing", "failed", "unknown",
@@ -216,8 +220,8 @@ export const ProviderFundingKindSchema = z.enum([
 export const ProviderAccessSourceSchema = z.object({
   id: ReferenceIdSchema,
   kind: z.enum(["matrix_gateway", "provider_account", "harness_profile"]),
-  /** Present only when credentials are owned by one generic harness runtime. */
-  harness: ProviderGenericHarnessKindSchema.optional(),
+  /** Present only when credentials are owned by one harness runtime. */
+  harness: ProviderNativeProfileHarnessKindSchema.optional(),
   fundingKind: ProviderFundingKindSchema,
   providerId: ProviderIdSchema,
   accountId: ReferenceIdSchema.nullable(),
@@ -239,7 +243,8 @@ export const ProviderAccessSourceSchema = z.object({
   }
   if (source.kind === "harness_profile"
     && (matrixFunded || source.accountId !== null
-      || (source.harness !== "pi" && source.harness !== "opencode" && source.harness !== "hermes" && source.harness !== "openclaw")
+      || source.harness === undefined
+      || (source.harness === "antigravity" && (source.providerId !== "antigravity" || source.fundingKind !== "owner_account"))
       || (source.harness === "hermes" && (!["openai-codex", "openai-api", "anthropic", "openrouter"].includes(source.providerId) || !["owner_account", "owner_api_key"].includes(source.fundingKind))))) {
     ctx.addIssue({ code: "custom", message: "Harness profiles require one exact harness and no Matrix funding or provider account" });
   }
@@ -425,7 +430,7 @@ export const ProviderSettingsSnapshotSchema = z.object({
   refreshedAt: IsoTimestampSchema,
   access: ProviderSettingsAccessSchema,
   supportedActions: z.array(ProviderSettingsSupportedActionSchema).max(16),
-  configurationHarnessKinds: z.array(ProviderHarnessKindSchema).max(6).optional(),
+  configurationHarnessKinds: z.array(ProviderHarnessKindSchema).max(7).optional(),
   harnessCatalog: z.array(ProviderHarnessCatalogEntrySchema).length(4),
   modelProviders: z.array(ProviderModelProviderSchema).max(32),
   accessSources: z.array(ProviderAccessSourceSchema).max(64),
@@ -649,6 +654,7 @@ export const ProviderSettingsMutationResponseSchema = z.discriminatedUnion("kind
 
 export type ProviderHarnessKind = z.infer<typeof ProviderHarnessKindSchema>;
 export type ProviderGenericHarnessKind = z.infer<typeof ProviderGenericHarnessKindSchema>;
+export type ProviderNativeProfileHarnessKind = z.infer<typeof ProviderNativeProfileHarnessKindSchema>;
 export type ProviderHarnessInstallState = z.infer<typeof ProviderHarnessInstallStateSchema>;
 export type ProviderAuthenticationState = z.infer<typeof ProviderAuthenticationStateSchema>;
 export type ProviderLoginMethod = z.infer<typeof ProviderLoginMethodSchema>;
@@ -763,6 +769,7 @@ export function isSupportedGenericHarnessCredentialRoute(
 ): boolean {
   // Paired-device authority is executable only through its managed route adapter.
   if (source?.id === MATRIX_CHATGPT_PLAN_INSTANCE_ID) return false;
+  if (harness.harness === "antigravity") return isAntigravityNativeRoute(harness, source);
   if (harness.harness === "hermes" || harness.harness === "openclaw") {
     return source?.kind === "provider_account"
       || isNativeGenericHarnessCredentialRoute(harness, source);
@@ -771,6 +778,31 @@ export function isSupportedGenericHarnessCredentialRoute(
     return isRunnableGenericHarnessCredentialRoute(harness, source, snapshot);
   }
   return true;
+}
+
+/**
+ * Antigravity runs only Google-served models through the owner's own agy
+ * sign-in: one fixed route, one harness-owned profile, no Matrix credential.
+ * Shared by Settings, Chat, and execution admission.
+ */
+export function isAntigravityNativeRoute(
+  harness: Pick<ProviderHarnessInstance, "harness" | "accessSourceId" | "route">,
+  source: Pick<
+    ProviderAccessSource,
+    "id" | "kind" | "fundingKind" | "providerId" | "accountId" | "harness" | "eligibleModelIds"
+  > | null | undefined,
+): boolean {
+  return harness.harness === "antigravity"
+    && harness.route.kind === "fixed"
+    && harness.route.providerId === "antigravity"
+    && harness.accessSourceId !== null
+    && source?.kind === "harness_profile"
+    && source.harness === "antigravity"
+    && source.id === harness.accessSourceId
+    && source.providerId === "antigravity"
+    && source.fundingKind === "owner_account"
+    && source.accountId === null
+    && source.eligibleModelIds.includes(harness.route.modelId);
 }
 
 /** A bound local profile permits an owner-initiated attempt, never remote-auth readiness. */

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { createGenericHarnessModelCatalogReader } from "../../packages/gateway/src/ai-providers/generic-harness-model-catalog.js";
-import { createCanonicalNativeHarnessCatalogReader } from "../../packages/gateway/src/ai-providers/native-harness-canonical-projection.js";
+import { createCanonicalNativeHarnessCatalogReader, projectCanonicalNativeHarnessCatalog } from "../../packages/gateway/src/ai-providers/native-harness-canonical-projection.js";
 import { AiProviderService } from "../../packages/gateway/src/ai-providers/service.js";
 import { ProviderSettingsStore } from "../../packages/gateway/src/ai-providers/provider-settings-store.js";
 import { createProviderSettingsRoutes } from "../../packages/gateway/src/ai-providers/provider-settings-routes.js";
@@ -109,3 +109,60 @@ describe("canonical native model scope", () => {
     expect(getCatalog).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("Antigravity native catalog lane", () => {
+  const piCatalog = { getCatalog: async () => ({
+    providers: [{ id: "native", displayName: "Native", models: [{ id: "native:pi", displayName: "Pi", enabled: true }] }],
+    accessSources: [{ id: "harness_pi_native", kind: "harness_profile" as const, harness: "pi" as const, fundingKind: "owner_account" as const,
+      providerId: "native", accountId: null, displayName: "Pi", eligibleModelIds: ["native:pi"],
+      readiness: { state: "unknown" as const, checkedAt: null, staleAfter: null, action: "retry" as const, safeReason: "unknown" as const },
+      usage: { kind: "unavailable" as const, authority: "unavailable" as const, state: "not_applicable" as const, scope: "access_source" as const, reason: "provider_does_not_report" as const, asOf: null } }],
+    failures: [],
+  }) };
+  const ready = { state: "ready" as const, models: [{ id: "antigravity:gemini-4-neon-high", displayName: "Gemini 4 Neon (High)" },
+    { id: "antigravity:claude-opus-5-5-low", displayName: "Claude Opus 5.5 (Low)" }],
+  defaultModelId: "antigravity:gemini-4-neon-high", checkedAt: "2026-09-26T00:00:00.000Z", staleAfter: "2026-09-26T00:01:00.000Z" };
+
+  it("projects a ready probe as the harness-owned Antigravity account beside Pi", async () => {
+    const read = createCanonicalNativeHarnessCatalogReader(piCatalog, { antigravityProbe: async () => ready, now: () => now });
+    const catalog = await read(false);
+    expect(catalog.failures).toEqual([]);
+    expect(catalog.profiles.map(profile => profile.harness)).toEqual(["pi", "antigravity"]);
+    const projected = projectCanonicalNativeHarnessCatalog(catalog);
+    expect(projected.nativeDefaults?.antigravity).toBe("antigravity:gemini-4-neon-high");
+    expect(projected.providers.find(provider => provider.id === "antigravity")?.models.map(model => model.id))
+      .toEqual(["antigravity:gemini-4-neon-high", "antigravity:claude-opus-5-5-low"]);
+    const source = projected.accessSources.find(item => item.harness === "antigravity");
+    expect(source).toMatchObject({ id: "harness_antigravity", displayName: "Antigravity account", fundingKind: "owner_account",
+      accountId: null, providerId: "antigravity", eligibleModelIds: ["antigravity:gemini-4-neon-high", "antigravity:claude-opus-5-5-low"],
+      readiness: { state: "ready", checkedAt: ready.checkedAt, staleAfter: ready.staleAfter, action: "none" } });
+    expect(source).not.toHaveProperty("localObservation");
+    expect(projected.accessSources.find(item => item.harness === "pi")?.displayName).toBe("Pi account");
+  });
+
+  it("projects a signed-out probe as an account that needs sign-in, with no models", async () => {
+    const read = createCanonicalNativeHarnessCatalogReader(piCatalog, { antigravityProbe: async () => ({ state: "signed_out" }), now: () => now });
+    const projected = projectCanonicalNativeHarnessCatalog(await read(false));
+    expect(projected.nativeDefaults?.antigravity).toBeUndefined();
+    expect(projected.accessSources.find(item => item.harness === "antigravity")).toMatchObject({
+      eligibleModelIds: [], readiness: { state: "auth_required", action: "connect", safeReason: "auth" } });
+  });
+
+  it.each([
+    ["hangs", () => new Promise<never>(() => undefined)],
+    ["throws", async () => { throw new Error("boom"); }],
+    ["fails", async () => ({ state: "unavailable" as const, reason: "error" as const })],
+  ])("keeps the Pi catalog when the Antigravity probe %s", async (_label, antigravityProbe) => {
+    vi.useFakeTimers();
+    const read = createCanonicalNativeHarnessCatalogReader(piCatalog, { antigravityProbe, now: () => now });
+    const pending = read(false);
+    await vi.advanceTimersByTimeAsync(6501);
+    expect(await pending).toMatchObject({ profiles: [{ harness: "pi" }], failures: ["antigravity"] });
+  });
+
+  it("omits Antigravity entirely when agy is not installed", async () => {
+    const read = createCanonicalNativeHarnessCatalogReader(piCatalog, { antigravityProbe: async () => ({ state: "missing" }), now: () => now });
+    expect(await read(false)).toMatchObject({ profiles: [{ harness: "pi" }], failures: [] });
+  });
+});
+

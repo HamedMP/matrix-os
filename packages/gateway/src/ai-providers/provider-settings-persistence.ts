@@ -14,7 +14,7 @@ import {
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import type { GenericHarnessModelCatalog } from "./generic-harness-model-catalog.js";
-import { generatedNativeHarnessConfiguration } from "./provider-generated-native-route.js";
+import { antigravityReadyRoute, generatedNativeHarnessConfiguration } from "./provider-generated-native-route.js";
 import { resolveProviderSettingsDriverId } from "./provider-settings-driver-id.js";
 
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -152,7 +152,7 @@ function driverIdForHarness(kind: ProviderHarnessKind, canonical: AiProviderSnap
 
 function harnessKindForDriver(driverId: string): ProviderHarnessKind | null {
   if (driverId === "claude_code") return "claude";
-  if (["hermes", "openclaw", "pi", "opencode", "codex"].includes(driverId)) {
+  if (["hermes", "openclaw", "pi", "opencode", "codex", "antigravity"].includes(driverId)) {
     return ProviderHarnessKindSchema.parse(driverId);
   }
   return null;
@@ -235,7 +235,7 @@ function defaultHarnessConfiguration(
 ): HarnessConfiguration | null {
   if (driver.installState !== "installed") return null;
   const native = generatedNativeHarnessConfiguration(driver, genericModelCatalog, now);
-  if (native) return native;
+  if (native || driver.id === "antigravity") return native;
   const harness = harnessKindForDriver(driver.id);
   if (harness === null) return null;
   const source = sourceForHarness(harness, canonical);
@@ -316,6 +316,13 @@ function reconcileProviderSettingsConfiguration(
         Object.assign(existing, { enabled: true, selectedAccountId: null, accessSourceId: native.accessSourceId, route: native.route });
         changed = true;
       }
+    }
+    // Owners cannot choose an Antigravity route; follow agy's live catalog
+    // when the saved model disappears, keeping the owner's on/off decision.
+    const antigravity = existing?.harness === "antigravity" ? antigravityReadyRoute(genericModelCatalog) : null;
+    if (existing && antigravity && !antigravity.eligibleModelIds.has(existing.route.modelId)) {
+      Object.assign(existing, { selectedAccountId: null, accessSourceId: antigravity.source.id, route: antigravity.route });
+      changed = true;
     }
     if (!fallback || config.harnesses.some((harness) => harness.driverId === driver.id)) continue;
     if (config.harnesses.length >= 128) break;

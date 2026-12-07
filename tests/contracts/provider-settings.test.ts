@@ -8,6 +8,7 @@ import {
   ProviderSettingsSnapshotSchema,
   ProviderSettingsSupportedActionSchema,
   ProviderUsageSchema,
+  isAntigravityNativeRoute,
   isNativeGenericHarnessCredentialRoute,
   isPortableGenericHarnessCredentialRoute,
   isRunnableGenericHarnessCredentialRoute,
@@ -807,5 +808,81 @@ describe("provider settings contracts", () => {
       kind: "open_browser",
       authorizationUrl: "https://provider.example/authorize?access_token=secret",
     }).success).toBe(false);
+  });
+});
+
+describe("Antigravity harness-owned account", () => {
+  const modelId = "antigravity:gemini-4-neon-high";
+  function antigravitySnapshot(): ProviderSettingsSnapshot {
+    const snapshot = makeSnapshot();
+    snapshot.modelProviders.push({ id: "antigravity", displayName: "Antigravity",
+      models: [{ id: modelId, displayName: "Gemini 4 Neon (High)", enabled: true }] });
+    snapshot.accessSources.push({
+      id: "harness_antigravity", kind: "harness_profile", harness: "antigravity",
+      fundingKind: "owner_account", providerId: "antigravity", accountId: null,
+      displayName: "Antigravity account", readiness: readiness(), eligibleModelIds: [modelId],
+      usage: { kind: "unavailable", authority: "unavailable", state: "not_applicable", scope: "access_source", reason: "provider_does_not_report", asOf: now },
+    });
+    snapshot.harnesses.push({
+      id: "harness_antigravity", harness: "antigravity", displayName: "Antigravity", accentColor: null,
+      enabled: true, version: null, installState: "installed", authState: "authenticated",
+      loginMethods: ["terminal"], recommendedLoginMethod: "terminal", connectivity: "online",
+      accountIds: [], selectedAccountId: null, accessSourceId: "harness_antigravity",
+      route: { kind: "fixed", providerId: "antigravity", modelId }, activeChatCount: 0,
+    });
+    snapshot.configurationHarnessKinds = ["claude", "codex", "hermes", "openclaw", "pi", "opencode", "antigravity"];
+    snapshot.harnessCatalog = snapshot.harnessCatalog.map(entry => ({ ...entry, available: true,
+      runnable: false, setupAction: entry.installState === "installed" ? "retry" : "install", safeReason: "not_installed" }));
+    return snapshot;
+  }
+
+  it("accepts an owner-funded Antigravity profile on a fixed route without changing the generic catalog", () => {
+    const parsed = ProviderSettingsSnapshotSchema.parse(antigravitySnapshot());
+    expect(parsed.harnessCatalog).toHaveLength(4);
+    expect(parsed.harnessCatalog.map(entry => entry.harness)).not.toContain("antigravity");
+    const harness = parsed.harnesses.find(item => item.harness === "antigravity")!;
+    const source = parsed.accessSources.find(item => item.id === "harness_antigravity")!;
+    expect(isAntigravityNativeRoute(harness, source)).toBe(true);
+    expect(isSupportedGenericHarnessCredentialRoute(harness, source)).toBe(true);
+  });
+
+  it.each([
+    ["Matrix funding", { fundingKind: "matrix_included" as const }],
+    ["a provider account", { accountId: "account_personal" }],
+    ["an API key", { fundingKind: "owner_api_key" as const }],
+    ["another provider", { providerId: "anthropic", eligibleModelIds: ["anthropic/claude-opus-5"] }],
+  ])("rejects an Antigravity profile funded through %s", (_label, override) => {
+    const snapshot = antigravitySnapshot();
+    snapshot.harnesses.pop();
+    Object.assign(snapshot.accessSources.at(-1)!, override);
+    expect(ProviderSettingsSnapshotSchema.safeParse(snapshot).success).toBe(false);
+  });
+
+  it("rejects Antigravity in the generic harness catalog", () => {
+    const snapshot = antigravitySnapshot();
+    snapshot.harnessCatalog = [...snapshot.harnessCatalog.slice(0, 3),
+      { ...snapshot.harnessCatalog[3]!, harness: "antigravity" as never }];
+    expect(ProviderSettingsSnapshotSchema.safeParse(snapshot).success).toBe(false);
+  });
+
+  it("accepts only the exact fixed Antigravity route through its own profile", () => {
+    const snapshot = antigravitySnapshot();
+    const harness = snapshot.harnesses.at(-1)!;
+    const source = snapshot.accessSources.at(-1)!;
+    const reject = [
+      [{ ...harness, route: { ...harness.route, kind: "configurable" as const } }, source],
+      [{ ...harness, accessSourceId: "other" }, source],
+      [{ ...harness, route: { ...harness.route, modelId: "antigravity:retired" } }, source],
+      [{ ...harness, harness: "pi" as const }, source],
+      [harness, { ...source, harness: "pi" as const }],
+      [harness, { ...source, accountId: "account_personal" }],
+      [harness, { ...source, kind: "provider_account" as const }],
+      [harness, null],
+    ] as const;
+    for (const [candidate, candidateSource] of reject) {
+      expect(isAntigravityNativeRoute(candidate, candidateSource)).toBe(false);
+    }
+    expect(isSupportedGenericHarnessCredentialRoute({ ...harness, route: { ...harness.route, kind: "configurable" } }, source)).toBe(false);
+    expect(isNativeGenericHarnessCredentialRoute(harness, source)).toBe(false);
   });
 });
