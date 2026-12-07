@@ -2,10 +2,8 @@ import { z } from "zod/v4";
 import { MessagingBridgeHttpError } from "./errors.js";
 
 /**
- * HTTP client for the shared bridge host. Every request carries the gate
- * header the host's reverse proxy requires on admin and provisioning paths,
- * a hard timeout, and `redirect: "error"`. Response bodies are bounded and
- * parsed as JSON; nothing here logs bodies, URLs or credentials.
+ * HTTP client for the shared bridge host: every request carries the gate header, a hard timeout and
+ * `redirect: "error"`; bodies are bounded JSON, and no body, URL or credential is ever logged.
  */
 export const MESSAGING_BRIDGE_GATE_HEADER = "x-matrix-bridge-gate";
 export const BRIDGE_REQUEST_TIMEOUT_MS = 10_000;

@@ -5,15 +5,11 @@ import { MessagingBridgeLoginStepSchema, MessagingBridgeNetworkSchema, type Mess
 import type { PendingNativeStep } from "./step-normalizer.js";
 
 /**
- * Pending bridge login processes and the per-owner login-start rate limit,
- * shared by every platform instance through platform Postgres (spec 2701).
- * The bridge holds the login itself; a row records which owner started it (a
- * process id alone is never trusted) and the current step the platform must
- * submit next. That step can carry a QR or pairing code, so it is stored only
- * AES-256-GCM encrypted and bound to its row. Login field values are never
- * stored. Rows are capped per owner, expire 10 minutes after their last step,
- * are deleted when the flow ends, and expired rows are claimed and cancelled
- * at the bridge by whichever instance sees them first.
+ * Pending bridge logins and the per-owner start limit, shared by every platform instance (spec 2701).
+ * A row records the starting owner (a process id alone is never trusted) and the next step, which can
+ * hold a QR or pairing code, so it is AES-256-GCM encrypted and bound to its row; field values are never
+ * stored. Rows are capped per owner, expire 10 minutes after their last step, and are deleted when the
+ * flow ends; expired rows are claimed and cancelled at the bridge by the first instance to see them.
  */
 export const LOGIN_PROCESS_TTL_MS = 10 * 60_000;
 export const LOGIN_PROCESS_CAP_PER_OWNER = 16;
