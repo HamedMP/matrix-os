@@ -22,7 +22,13 @@ Herdr has no multiplexer under the terminal and sends binary frames with credit 
    - Step 2: Electron Desktop connects directly to the computer's herdr-core, with one connection per computer, binary frames and credit, as the Herdr app does. This reverses spec 2706, decision 2.
 2. **Migrate on update; Zellij goes away.** A host-bundle update moves existing Zellij terminals into herdr-core. Zellij is then stopped and removed from the bundle.
 3. **Agent tabs are relaunched with resume.** A tab whose agent is idle or done counts as idle. Migration captures its scrollback and starts the same agent in herdr-core with its resume command or thread id (for example `claude --resume <id>` or `codex resume <id>`). Agents that are working or waiting for you are never touched.
-4. **The direct link goes straight to the VPS and is pinned by the platform.** The platform gives Electron three things: the computer's address, its gateway TLS certificate fingerprint, and a 60-second single-use ticket. Electron connects directly to the gateway's herdr route. It never uses a per-handle hostname, and the relay stays as the fallback.
+4. **The direct link goes to the computer's nearest entry point, and the platform pins it.** The platform gives Electron a route descriptor: a URL, the TLS name and certificate pin to expect, a Host header when one is needed, and a 60-second single-use ticket. Electron connects there without going through Cloud Run. It never uses a per-handle hostname, and the relay through `app.matrix-os.com` stays as the fallback.
+
+   | Where the computer runs | Entry point |
+   | --- | --- |
+   | Hetzner VPS | Its gateway on its public IP, pinned to the gateway certificate. |
+   | Bare-metal guest (no public IP, specs 2712 and 2726) | The metal host's ingress (`ingressHost`), with the handle in the Host header and the host's certificate pinned. This is the same path the platform already uses to reach metal guests. |
+   | Self-host behind NAT | The computer's tunnel endpoint (ENG-524, spec 2707) when it has one. Otherwise the relay. |
 
 ## Calls made in this spec (correct any)
 
@@ -96,7 +102,7 @@ Herdr has no multiplexer under the terminal and sends binary frames with credit 
 
 ### Step 2: direct link (Electron)
 
-- **Ticket and path:** the platform mints a short-lived, computer-scoped herdr ticket and returns it with the computer's address and gateway certificate fingerprint. Electron connects directly to a new authenticated gateway route that upgrades to the herdr-core protocol, pinning the fingerprint (decision 4).
+- **Ticket and path:** the platform mints a short-lived, computer-scoped herdr ticket and returns it inside the route descriptor from decision 4. Electron connects to that entry point and upgrades to the herdr-core protocol on a new authenticated gateway route. For metal guests, the host ingress forwards the upgrade to the guest's gateway as it already does for platform traffic.
 - **Allowlist:** the route passes only terminal methods through: run, list, get, attach, send, keys, interrupt, wait, read, label, kill, rm, events.subscribe. Machine, server, file and doc methods are refused.
 - **Relationship to spec 651:** for Matrix computers this replaces the SSH Herdr path from spec 651 (J6). The SSH path stays for computers without Matrix.
 - **Transport:** one connection per computer, binary frames, credit flow control, and every open terminal attached, as the Herdr app does. Electron already speaks this protocol (`packages/herdr-core-client`).
