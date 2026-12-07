@@ -105,11 +105,26 @@ describe("matrix-connect", () => {
     expect(merged).not.toContain("old.example.com");
   });
 
+  // Greptile P1 (#3563 at 2dedb2526b): the standalone owner's records move to the
+  // account on the gateway's next start, so the old id must be recorded.
+  it("records the standalone owner id it replaces so the gateway can move that owner's records", () => {
+    const account = machineEnv().MATRIX_CLERK_USER_ID;
+    const first = mergeHostEnv("MATRIX_SELF_HOSTED=1\nMATRIX_USER_ID=self-host-lab\n", machineEnv());
+    expect(first).toContain("MATRIX_PREVIOUS_USER_ID=self-host-lab\n");
+    // A refresh keeps it, so a gateway that has not restarted yet still moves the records.
+    const refreshed = mergeHostEnv(first, machineEnv());
+    expect(refreshed.match(/^MATRIX_PREVIOUS_USER_ID=self-host-lab$/gm)).toHaveLength(1);
+    expect(refreshed).toContain(`MATRIX_USER_ID=${account}\n`);
+    // Another account's id is never recorded: its records are not this owner's.
+    expect(mergeHostEnv("MATRIX_USER_ID=user_someone_else\n", machineEnv())).not.toContain("MATRIX_PREVIOUS_USER_ID");
+    expect(mergeHostEnv("MATRIX_SELF_HOSTED=1\n", machineEnv())).not.toContain("MATRIX_PREVIOUS_USER_ID");
+  });
+
   it("merges owned keys into host.env and keeps every other line", () => {
     const merged = mergeHostEnv("DATABASE_URL=postgres://x\nUPGRADE_TOKEN=old\nMATRIX_SELF_HOSTED=1\nMATRIX_USER_ID=self-host-lab\n", machineEnv());
     expect(merged).toContain("DATABASE_URL=postgres://x\n");
     // The gateway owner becomes the enrolled account so Terminal accepts it.
-    expect(merged).not.toContain("self-host-lab");
+    expect(merged).not.toContain("MATRIX_USER_ID=self-host-lab");
     expect(merged).toContain(`MATRIX_USER_ID=${machineEnv().MATRIX_CLERK_USER_ID}\n`);
     expect(merged).toContain("MATRIX_SELF_HOSTED=1\n");
     expect(merged).not.toContain("UPGRADE_TOKEN=old");

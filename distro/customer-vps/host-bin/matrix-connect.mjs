@@ -22,6 +22,8 @@ export const OWNED_MACHINE_ENV_KEYS = [
 ];
 const ENV_VALUE = /^[^\0\r\n'"\\$`]{0,2048}$/;
 const TUNNEL_TOKEN = /^[A-Za-z0-9_=+/.-]{1,4096}$/;
+// The installer's standalone owner id (install-server.sh: self-host-<handle>).
+const STANDALONE_OWNER_ID = /^self-host-[A-Za-z0-9_-]{1,118}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SLOT = /^owned-[0-9a-f]{8}$/;
 const DEVICE_CODE = /^[A-Za-z0-9_-]{43}$/;
@@ -166,7 +168,13 @@ export function mergeHostEnv(existing, env, platformUrl) {
   // The gateway trusts the enrolled platform's app origin for the browser requests it
   // forwards, next to the installer's own origin (for example the tailnet URL).
   const platformOrigin = platformUrl ? parsePlatformUrl(platformUrl) : null;
-  const replaced = [...OWNED_MACHINE_ENV_KEYS, 'MATRIX_USER_ID', ...(platformOrigin ? ['MATRIX_PUBLIC_APP_URL'] : [])];
+  // The installer's standalone owner id is recorded so the gateway moves that
+  // owner's records to the account on its next start; a refresh keeps the record.
+  const currentValue = (key) => existing.split('\n').map((line) => line.startsWith(`${key}=`) ? line.slice(key.length + 1) : null)
+    .filter((value) => value !== null).at(-1);
+  const previousOwner = [currentValue('MATRIX_USER_ID'), currentValue('MATRIX_PREVIOUS_USER_ID')]
+    .find((value) => value && STANDALONE_OWNER_ID.test(value) && value !== env.MATRIX_CLERK_USER_ID);
+  const replaced = [...OWNED_MACHINE_ENV_KEYS, 'MATRIX_USER_ID', 'MATRIX_PREVIOUS_USER_ID', ...(platformOrigin ? ['MATRIX_PUBLIC_APP_URL'] : [])];
   const keep = existing.split('\n').filter((line) => {
     const match = /^([A-Z][A-Z0-9_]*)=/.exec(line);
     return !(match && replaced.includes(match[1]));
@@ -176,6 +184,7 @@ export function mergeHostEnv(existing, env, platformUrl) {
     ...keep,
     ...OWNED_MACHINE_ENV_KEYS.map((key) => `${key}=${env[key]}`),
     `MATRIX_USER_ID=${env.MATRIX_CLERK_USER_ID}`,
+    ...(previousOwner ? [`MATRIX_PREVIOUS_USER_ID=${previousOwner}`] : []),
     ...(platformOrigin ? [`MATRIX_PUBLIC_APP_URL=${platformOrigin}`] : []),
   ].join('\n')}\n`;
 }
