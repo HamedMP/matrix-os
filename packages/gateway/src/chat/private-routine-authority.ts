@@ -2,6 +2,7 @@ import { sql, type Expression, type Kysely, type QueryExecutorProvider, type Tra
 import type { ChatDatabase } from "./database.js";
 import type { ChatOwner } from "./records.js";
 import { ChatConflictError } from "./errors.js";
+import { markPrivateSlackChat } from "./drive-sharing-guard.js";
 
 type Executor = Kysely<ChatDatabase> | Transaction<ChatDatabase>;
 
@@ -35,6 +36,9 @@ function isPrivateAutomaticRequest(requestId: string): boolean {
 export async function assertPrivateRoutineRequest(executor: Executor, owner: ChatOwner, chatId: string, requestId: string): Promise<void> {
   if (!isPrivateAutomaticRequest(requestId)) return;
   if (owner.type !== "personal" || await hasNonPrivateChatScope(executor, owner, chatId)) {
+    throw new ChatConflictError(chatId, 0);
+  }
+  if (requestId.startsWith("req_slack_summary_") && !await markPrivateSlackChat(executor, owner.ownerId, chatId)) {
     throw new ChatConflictError(chatId, 0);
   }
 }

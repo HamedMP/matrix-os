@@ -10,6 +10,7 @@ import { encryptSlackToken } from "../../packages/platform/src/slack/security.js
 import { createSlackHomeTransport } from "../../packages/platform/src/slack-home-transport.js";
 import { createSlackOwnerClient } from "../../packages/gateway/src/startup/slack-owner-client.js";
 import { registerOwnerSlack } from "../../packages/gateway/src/startup/slack-owner.js";
+import { bootstrapChatSharing, ChatSharing } from "../../packages/gateway/src/chat/sharing.js";
 import { createPrivateSlackThreadContext } from "../../packages/gateway/src/slack/private-thread-context.js";
 import { createSlackMentionSummaries } from "../../packages/gateway/src/slack/mention-summary.js";
 import { createRealBotStateDatabase, createBotStateDatabase, insertChat } from "./bots/bot-state-support.js";
@@ -112,4 +113,17 @@ it.each(["provider-partial", "message-budget", "trigger-truncation", "complete"]
     envelope: SlackThreadContextEnvelope;
   }> `SELECT envelope FROM slack_mention_summary_jobs`.execute(fixture.db);
   expect(await client.readSummaryThread({ ownerId, botId, chatId, runtimeId, grantId: rule.grantId, summary: { ...jobs.rows[0]!.envelope.summary!, eventId: "EvMention", threadTs: root, ts: `${ts.slice(0, -1)}4`, userId: "U456" } } as never, AbortSignal.timeout(5000))).toBeNull();
+  if (coverage === "complete") {
+    await bootstrapChatSharing(fixture.db);
+    await sql`DELETE FROM slack_private_thread_context WHERE chat_id = ${chatId}`.execute(fixture.db);
+    await sql`DELETE FROM slack_mention_summary_jobs`.execute(fixture.db);
+    const shares = new ChatSharing(fixture.db);
+    const owner = { type: "personal" as const, ownerId };
+    await expect(shares.preview(owner, chatId)).rejects.toMatchObject({ code: "conflict" });
+    // An upgrade also fences old completed summaries that predate the durable marker.
+    const provenance = await fixture.db.selectFrom("chats").select("slack_private_source").where("id", "=", chatId).executeTakeFirstOrThrow();
+    expect(provenance.slack_private_source).toBe(true);
+    await fixture.db.updateTable("chats").set({ slack_private_source: false }).where("id", "=", chatId).execute();
+    await expect(shares.preview(owner, chatId)).rejects.toMatchObject({ code: "conflict" });
+  }
 }, 30000);
