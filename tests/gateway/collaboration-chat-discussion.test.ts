@@ -1,5 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { bootstrapChatDatabase } from "../../packages/gateway/src/chat/database.js";
+import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
+import { CollaborationCapabilityRepository } from "../../packages/gateway/src/collaboration/capability-repository.js";
 import { CollaborationAuthority } from "../../packages/gateway/src/collaboration/authority.js";
 import { CollaborationChatAdapter } from "../../packages/gateway/src/collaboration/chat-adapter.js";
 import { bootstrapCollaborationDatabase } from "../../packages/gateway/src/collaboration/database.js";
@@ -74,6 +77,52 @@ describe("CollaborationChatAdapter discussion", () => {
     const stored = await fixture.db.selectFrom("chat_messages").select("parts")
       .where("id", "=", "msg_private_path").executeTakeFirstOrThrow();
     expect(JSON.stringify(stored.parts)).toContain("trix/home/private/report.txt");
+  });
+
+  it.each(["durable marker", "legacy summary request"])("keeps a published Chat owner-only when it has a %s", async source => {
+    const { chat: chatId, scope: scopeId } = collaborationIds;
+    const ownerId = collaborationActors.owner;
+    const owner = { type: "personal" as const, ownerId };
+    const grants = new CollaborationCapabilityRepository(fixture.db, { now: () => new Date(now), createId: randomUUID });
+    const grantInput = { scopeId, actorId: ownerId, preset: "viewer" as const, policyVersion: "v1", payloadHash: "a".repeat(64) };
+    const existing = await grants.createGrant({
+      ...grantInput, audience: { kind: "organization" }, clientRequestId: randomUUID(), expectedRevision: 1,
+    });
+    const reader = await authority.authorize({ scopeId, actorId: collaborationActors.editor, action: "read" });
+    const writer = await authority.authorize({ scopeId, actorId: collaborationActors.editor, action: "discuss" });
+    await fixture.db.insertInto("chat_messages").values({
+      id: "msg_slack_history_fixture", chat_id: chatId, seq: 1,
+      role: "assistant", state: "committed", turn_id: null, run_id: null,
+      parts: JSON.stringify([{ type: "text", text: "Harmless fixture result" }]),
+      byte_count: 23, search_text: "Harmless fixture result", created_at: now,
+    }).execute();
+    if (source === "durable marker") {
+      await fixture.db.updateTable("chats").set({ slack_private_source: true }).where("id", "=", chatId).execute();
+    } else {
+      await fixture.db.insertInto("chat_turns").values({
+        id: "turn_slack_history_fixture", chat_id: chatId, client_request_id: `req_slack_summary_${"a".repeat(40)}`,
+        base_message_seq: 0, input_message_id: "msg_slack_history_fixture", status: "completed", created_at: now, updated_at: now,
+      }).execute();
+    }
+    await expect(adapter.listMessages(reader, { afterSequence: "0", limit: 10 })).rejects.toMatchObject({ code: "forbidden" });
+    await expect(adapter.getChat(reader)).rejects.toMatchObject({ code: "forbidden" });
+    await expect(adapter.appendDiscussion(writer, { clientRequestId: requestId, expectedRevision: "1", text: "Harmless note" }))
+      .rejects.toMatchObject({ code: "forbidden" });
+    await expect(new ChatRepository(fixture.db).getMessages(owner, chatId, { afterSeq: 0, limit: 10 }))
+      .resolves.toMatchObject([{ parts: [{ type: "text", text: "Harmless fixture result" }] }]);
+    await expect(grants.createGrant({
+      ...grantInput, audience: { kind: "member", actorId: collaborationActors.outsider },
+      clientRequestId: randomUUID(), expectedRevision: existing.scopeRevision,
+    })).rejects.toMatchObject({ code: "conflict" });
+    await expect(repository.createInvitation({
+      scopeId, actorId: ownerId, targetActorId: collaborationActors.outsider, role: "viewer",
+      clientRequestId: randomUUID(), expectedRevision: existing.scopeRevision, payloadHash: "c".repeat(64),
+      expiresAt: "2026-09-08T12:00:00.000Z",
+    })).rejects.toMatchObject({ code: "conflict" });
+    await expect(grants.revokeGrant({
+      scopeId, actorId: ownerId, clientRequestId: randomUUID(), payloadHash: "b".repeat(64),
+      expectedRevision: existing.scopeRevision, grantId: existing.grantId, expectedGrantRevision: existing.grantRevision,
+    })).resolves.toMatchObject({ state: "revoked" });
   });
 
   it("appends an attributed human discussion atomically without creating AI work", async () => {

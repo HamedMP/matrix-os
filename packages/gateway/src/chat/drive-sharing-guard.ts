@@ -1,16 +1,26 @@
 import { sql, type Kysely, type QueryExecutorProvider } from "kysely";
 import type { ChatDatabase } from "./database.js";
+
+function privateSlackChatMaterial(chatId: string) {
+  return sql<boolean>`exists (
+    select 1 from chats where id = ${chatId} and slack_private_source
+  ) or exists (
+    -- Automatic Slack turns from older builds retain their reserved request IDs after source/job cleanup.
+    select 1 from chat_turns where chat_id = ${chatId} and client_request_id ~ '^req_slack_summary_[a-f0-9]{40}$'
+  )`;
+}
+
+export async function hasPrivateSlackChatMaterial(db: QueryExecutorProvider, chatId: string): Promise<boolean> {
+  const result = await sql<{ present: boolean }>`select ${privateSlackChatMaterial(chatId)} as present`.execute(db);
+  return result.rows[0]?.present === true;
+}
+
 /** Transitional guard: an audience policy must authorize any copied drive material. */
 export async function hasCompanyDriveMaterial(db: QueryExecutorProvider, chatId: string): Promise<boolean> {
     const result = await sql<{
         present: boolean;
     }> `
-    select exists (
-      select 1 from chats where id = ${chatId} and slack_private_source
-    ) or exists (
-      -- Automatic Slack turns from older builds retain their reserved request IDs after source/job cleanup.
-      select 1 from chat_turns where chat_id = ${chatId} and client_request_id ~ '^req_slack_summary_[a-f0-9]{40}$'
-    ) or exists (
+    select (${privateSlackChatMaterial(chatId)}) or exists (
       select 1 from chat_messages where chat_id = ${chatId}
       and parts @> '[{"type":"resource_reference","resource":{"kind":"organization_drive"}}]'::jsonb
     ) or exists (
