@@ -14,6 +14,7 @@ export const INTEGRATION_VENDOR_LOGOS: Readonly<Record<string, string>> = {
   clickup: "https://clickup.com/favicons/apple-touch-icon.png",
   todoist: "https://www.todoist.com/static/favicon-32x32.png",
   hubspot: "https://www.hubspot.com/hubfs/HubSpot_Logos/HubSpot-Inversed-Favicon.png",
+  stripe: "https://stripe.com/favicon.ico",
   airtable: "https://static.airtable.com/images/favicon/favicon-32x32.png",
   asana: "https://asana.com/favicon.ico",
   box: "https://developer.box.com/mintlify-assets/_mintlify/favicons/box/ZCmC4_xrCUAVE-ZZ/_generated/favicon/apple-touch-icon.png",
@@ -109,6 +110,8 @@ export const TODOIST_CONNECT_AUTHORIZE_PATH = "/api/integrations/todoist/oauth/a
 export const TODOIST_CONNECT_CALLBACK_PATH = "/api/integrations/todoist/oauth/callback";
 export const HUBSPOT_CONNECT_AUTHORIZE_PATH = "/api/integrations/hubspot/oauth/authorize";
 export const HUBSPOT_CONNECT_CALLBACK_PATH = "/api/integrations/hubspot/oauth/callback";
+export const STRIPE_CONNECT_AUTHORIZE_PATH = "/api/integrations/stripe/oauth/authorize";
+export const STRIPE_CONNECT_CALLBACK_PATH = "/api/integrations/stripe/oauth/callback";
 export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets", "google_slides", "google_contacts"] as const;
 export type GoogleWorkspaceService = (typeof GOOGLE_WORKSPACE_SERVICES)[number];
 
@@ -116,7 +119,7 @@ export function isGoogleWorkspaceService(service: string): service is GoogleWork
   return GOOGLE_WORKSPACE_SERVICES.some(id => id === service);
 }
 
-export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom", "airtable", "clickup", "todoist", "hubspot"] as const;
+export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom", "airtable", "clickup", "todoist", "hubspot", "stripe"] as const;
 export type WorkspaceOAuthService = (typeof WORKSPACE_OAUTH_SERVICES)[number];
 
 export function isWorkspaceOAuthService(service: string): service is WorkspaceOAuthService {
@@ -130,7 +133,8 @@ export function isMatrixOAuthAuthorizePath(path: string): boolean {
     || path === BOX_CONNECT_AUTHORIZE_PATH || path === ZENDESK_CONNECT_AUTHORIZE_PATH || path === ASANA_CONNECT_AUTHORIZE_PATH || path === INTERCOM_CONNECT_AUTHORIZE_PATH || path === AIRTABLE_AUTHORIZE_PATH
     || path === CLICKUP_CONNECT_AUTHORIZE_PATH
     || path === TODOIST_CONNECT_AUTHORIZE_PATH
-    || path === HUBSPOT_CONNECT_AUTHORIZE_PATH;
+    || path === HUBSPOT_CONNECT_AUTHORIZE_PATH
+    || path === STRIPE_CONNECT_AUTHORIZE_PATH;
 }
 
 export function isMatrixOAuthAuthorizeUrl(value: string, service: string, platformOrigin: string): boolean {
@@ -149,6 +153,7 @@ export function isMatrixOAuthAuthorizeUrl(value: string, service: string, platfo
     : service === "clickup" ? CLICKUP_CONNECT_AUTHORIZE_PATH
     : service === "todoist" ? TODOIST_CONNECT_AUTHORIZE_PATH
     : service === "hubspot" ? HUBSPOT_CONNECT_AUTHORIZE_PATH
+    : service === "stripe" ? STRIPE_CONNECT_AUTHORIZE_PATH
     : GOOGLE_WORKSPACE_SERVICES.some(id => id === service) ? GOOGLE_WORKSPACE_AUTHORIZE_PATH : null;
   if (!authorizePath) return false;
   let origin: URL;

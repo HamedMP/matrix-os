@@ -10,7 +10,7 @@
  * network edge are faked.
  */
 import { Hono } from "hono";
-import { CLICKUP_CONNECT_CALLBACK_PATH, TODOIST_CONNECT_CALLBACK_PATH, HUBSPOT_CONNECT_CALLBACK_PATH, ASANA_CONNECT_CALLBACK_PATH, BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, INTERCOM_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH } from "@matrix-os/contracts";
+import { CLICKUP_CONNECT_CALLBACK_PATH, TODOIST_CONNECT_CALLBACK_PATH, HUBSPOT_CONNECT_CALLBACK_PATH, STRIPE_CONNECT_CALLBACK_PATH, ASANA_CONNECT_CALLBACK_PATH, BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, INTERCOM_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH } from "@matrix-os/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCoreConnectedApps } from "../../packages/gateway/src/integrations/custom-mcp/core-connected-apps.js";
 import { CORE_MAX_RESULT_BYTES, CORE_TRUNCATION_MARKER, CoreToolService } from "../../packages/gateway/src/integrations/custom-mcp/core-tools.js";
@@ -24,6 +24,8 @@ import { createTodoistConnectOAuth, TODOIST_WRITE_SCOPE } from "../../packages/g
 import { createTodoistConnectAction } from "../../packages/gateway/src/integrations/todoist-connect-apps/transport.js";
 import { createHubSpotConnectOAuth, HUBSPOT_CONNECT_SCOPES } from "../../packages/gateway/src/integrations/hubspot-connect-apps/oauth.js";
 import { createHubSpotConnectAction } from "../../packages/gateway/src/integrations/hubspot-connect-apps/transport.js";
+import { createStripeConnectOAuth } from "../../packages/gateway/src/integrations/stripe-connect-apps/oauth.js";
+import { createStripeConnectAction } from "../../packages/gateway/src/integrations/stripe-connect-apps/transport.js";
 import { createBoxConnectOAuth } from "../../packages/gateway/src/integrations/box-connect-apps/oauth.js";
 import { createBoxConnectAction } from "../../packages/gateway/src/integrations/box-connect-apps/transport.js";
 import { createAsanaConnectOAuth } from "../../packages/gateway/src/integrations/asana-connect-apps/oauth.js";
@@ -78,6 +80,7 @@ describe("Connect Apps through Matrix Core MCP", () => {
   let clickup: ReturnType<typeof vi.fn<typeof fetch>>;
   let todoist: ReturnType<typeof vi.fn<typeof fetch>>;
   let hubspot: ReturnType<typeof vi.fn<typeof fetch>>;
+  let stripe: ReturnType<typeof vi.fn<typeof fetch>>;
   let box: ReturnType<typeof vi.fn<typeof fetch>>;
   let dropbox: ReturnType<typeof vi.fn<typeof fetch>>;
 
@@ -100,6 +103,7 @@ describe("Connect Apps through Matrix Core MCP", () => {
     jira = vi.fn<typeof fetch>();
     dropbox = vi.fn<typeof fetch>();
     box = vi.fn<typeof fetch>();
+    stripe = vi.fn<typeof fetch>();
     hubspot = vi.fn<typeof fetch>();
     todoist = vi.fn<typeof fetch>();
     clickup = vi.fn<typeof fetch>();
@@ -107,9 +111,12 @@ describe("Connect Apps through Matrix Core MCP", () => {
     const browserOrigin = "https://app.matrix-os.test";
     workspace = createGoogleWorkspaceRuntime({ store: fixture.db.googleWorkspaceStore!, slackEncryptionKey: Buffer.alloc(32, 99),
       browserOrigin, discordEncryptionKey: Buffer.alloc(32, 98), jiraEncryptionKey: Buffer.alloc(32, 97),
-      dropboxEncryptionKey: Buffer.alloc(32, 96), boxEncryptionKey: Buffer.alloc(32, 95), asanaEncryptionKey: Buffer.alloc(32, 94), intercomEncryptionKey: Buffer.alloc(32, 93), hubspotEncryptionKey: Buffer.alloc(32, 9), todoistEncryptionKey: Buffer.alloc(32, 10), clickupEncryptionKey: Buffer.alloc(32, 11),
-      isEnabled: async (_id, service) => service === "slack" || service === "discord" || service === "jira" || service === "dropbox" || service === "box" || service === "asana" || service === "intercom" || service === "clickup" || service === "todoist" || service === "hubspot",
+      dropboxEncryptionKey: Buffer.alloc(32, 96), boxEncryptionKey: Buffer.alloc(32, 95), asanaEncryptionKey: Buffer.alloc(32, 94), intercomEncryptionKey: Buffer.alloc(32, 93), stripeEncryptionKey: Buffer.alloc(32, 8), hubspotEncryptionKey: Buffer.alloc(32, 9), todoistEncryptionKey: Buffer.alloc(32, 10), clickupEncryptionKey: Buffer.alloc(32, 11),
+      isEnabled: async (_id, service) => service === "slack" || service === "discord" || service === "jira" || service === "dropbox" || service === "box" || service === "asana" || service === "intercom" || service === "clickup" || service === "todoist" || service === "hubspot" || service === "stripe",
       providers: {
+        stripe: { oauth: createStripeConnectOAuth({ clientId: "ca_CoreFixture", developerKey: ["rk", "test", "fixtureOAuthKeyOnly"].join("_"),
+          redirectUri: browserOrigin + STRIPE_CONNECT_CALLBACK_PATH, fetcher: stripe }),
+          action: createStripeConnectAction({ clientId: "ca_CoreFixture", live: false, fetcher: stripe }) },
         hubspot: { oauth: createHubSpotConnectOAuth({ clientId: hubspotClientId, clientSecret: "fixture-secret",
           redirectUri: browserOrigin + HUBSPOT_CONNECT_CALLBACK_PATH, fetcher: hubspot }),
           action: createHubSpotConnectAction({ clientId: hubspotClientId, fetcher: hubspot }) },
@@ -570,6 +577,39 @@ describe("Connect Apps through Matrix Core MCP", () => {
     expect(hubspot.mock.lastCall).toEqual(["https://api.hubapi.com/crm/objects/2026-09/contacts/9",
       expect.objectContaining({ method: "PATCH", body: JSON.stringify({ properties }),
         headers: expect.objectContaining({ Authorization: "Bearer access-321" }) })]);
+    expect(calls).toEqual([]);
+  });
+
+  it("writes a Stripe customer once for the exact Core request approved by its owner", async () => {
+    await fixture.db.googleWorkspaceStore!.migrate();
+    const token = { access_token: "fixture-stripe-access", refresh_token: "fixture-stripe-refresh", livemode: false,
+      stripe_user_id: "acct_CoreFixture", scope: "stripe_apps", token_type: "bearer" };
+    stripe.mockResolvedValueOnce(Response.json(token));
+    const state = new URL(await workspace.start(fixture.userId, "stripe", "Stripe Work")).searchParams.get("state")!;
+    const { proof } = await workspace.authorize(fixture.userId, state, "stripe");
+    const connected = await workspace.complete(state, proof, "ac_FixtureApproval", undefined, "stripe");
+    const app = (await services()).find(entry => entry.serverId === connected?.connection.id)!;
+    const write = { service: app.service, tool: "update_customer",
+      arguments: { customerId: "cus_CoreFixture", name: "Customer", metadata: { origin: "Matrix" } } };
+    const pending = JSON.parse((await tool("client-a", "call_tool", write)).text) as { status: string; approvalId: string };
+    expect(pending.status).toBe("pending_approval");
+    const approvedCall = { ...write, approval_id: pending.approvalId };
+    expect((await tool("client-a", "call_tool", approvedCall)).isError).toBe(true);
+    const decision = await owner.request(`/api/mcp-servers/core/external-approvals/${pending.approvalId}`, { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approve" }) });
+    expect(await decision.json()).toEqual({ status: "approved" });
+    expect((await tool("client-b", "call_tool", approvedCall)).isError).toBe(true);
+    expect((await tool("client-a", "call_tool", { ...approvedCall,
+      arguments: { ...write.arguments, customerId: "cus_Wrong" } })).isError).toBe(true);
+    expect(stripe).toHaveBeenCalledTimes(1);
+    stripe.mockResolvedValueOnce(Response.json({ object: "customer", id: "cus_CoreFixture", livemode: false }));
+    expect((await tool("client-a", "call_tool", approvedCall)).isError).toBe(false);
+    expect((await tool("client-a", "call_tool", approvedCall)).isError).toBe(true);
+    expect(stripe).toHaveBeenCalledTimes(2);
+    expect(stripe.mock.lastCall).toEqual(["https://api.stripe.com/v1/customers/cus_CoreFixture", expect.objectContaining({
+      method: "POST", body: "name=Customer&metadata%5Borigin%5D=Matrix",
+      headers: expect.objectContaining({ Authorization: `Basic ${Buffer.from("fixture-stripe-access:").toString("base64")}` }),
+    })]);
     expect(calls).toEqual([]);
   });
 
