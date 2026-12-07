@@ -72,6 +72,23 @@ export interface BridgeSyncBatch {
   messages: BridgeMessageInsert[];
 }
 
+/** PostgreSQL TEXT cannot hold U+0000; one relayed NUL would otherwise roll back the whole batch. */
+function storableText(text: string): string {
+  return text.includes("\u0000") ? text.replaceAll("\u0000", "\uFFFD") : text;
+}
+
+function withStorableText(batch: BridgeSyncBatch): BridgeSyncBatch {
+  return {
+    ...batch,
+    conversations: batch.conversations.map((conversation) => ({ ...conversation, displayName: storableText(conversation.displayName) })),
+    messages: batch.messages.map((message) => ({
+      ...message,
+      senderName: storableText(message.senderName),
+      body: storableText(message.body),
+    })),
+  };
+}
+
 export interface BridgeAccountRow {
   id: string;
   network: MessagingBridgeNetwork;
@@ -230,7 +247,8 @@ export class MessagingBridgeStore {
    * position commit together, and the position only advances from the
    * position the batch was fetched with.
    */
-  async applySyncBatch(batch: BridgeSyncBatch): Promise<{ changedRoomIds: string[]; conversationsChanged: boolean }> {
+  async applySyncBatch(input: BridgeSyncBatch): Promise<{ changedRoomIds: string[]; conversationsChanged: boolean }> {
+    const batch = withStorableText(input);
     return this.database.transaction().execute(async (trx) => {
       await lockOwnerMessages(trx, batch.ownerId);
       const now = new Date().toISOString();

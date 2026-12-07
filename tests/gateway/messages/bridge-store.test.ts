@@ -127,6 +127,25 @@ describe("MessagingBridgeStore", () => {
     expect(permission).toMatchObject({ read_enabled: false, reply_enabled: false, automation_enabled: false });
   });
 
+  it("stores bridge text containing NUL characters instead of failing the whole batch", async () => {
+    const nulBatch = batch(null, "s1", [
+      message("$e1", "2026-11-22T10:00:00.000Z", { senderName: "Sa\u0000ra", body: "hi\u0000there" }),
+      message("$e2", "2026-11-22T10:01:00.000Z", { body: "still imported" }),
+    ]);
+    nulBatch.conversations = [{ roomId: room, network: "whatsapp", accountId, displayName: "Sara\u0000 group" }];
+
+    await expect(store.applySyncBatch(nulBatch)).resolves.toMatchObject({ changedRoomIds: [room] });
+
+    await expect(store.getSyncPosition(ownerId)).resolves.toBe("s1");
+    const messages = await store.listMessages(ownerId, room, { limit: 50 });
+    expect(messages.items.map((item) => [item.eventId, item.senderName, item.body])).toEqual([
+      ["$e2", "Sara", "still imported"],
+      ["$e1", "Sa�ra", "hi�there"],
+    ]);
+    const conversations = await store.listConversations(ownerId, { limit: 50 });
+    expect(conversations.items[0]?.displayName).toBe("Sara� group");
+  });
+
   it("rolls back the whole batch when a write fails mid-batch, and a replay stores each message once", async () => {
     const failing = new MessagingBridgeStore(kysely.withPlugin(new FailInsertInto("messaging_bridge_sync_state")));
     const first = batch(null, "s1", [message("$e1", "2026-11-22T10:00:00.000Z"), message("$e2", "2026-11-22T10:01:00.000Z")]);
