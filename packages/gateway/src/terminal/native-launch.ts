@@ -5,7 +5,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod/v4";
 import { TerminalHostLaunchSchema } from "./host-descriptor.js";
-export const TerminalHarnessSchema = z.enum(["claude", "codex", "hermes", "opencode", "pi"]);
+export const TerminalHarnessSchema = z.enum(["claude", "codex", "hermes", "opencode", "pi", "antigravity"]);
 export type TerminalHarness = z.infer<typeof TerminalHarnessSchema>;
 /** A user selects a server-owned builder. No argv/env/identity/target/permission overrides. */
 export const TerminalManagedLaunchSchema = z.object({ harness: TerminalHarnessSchema }).strict();
@@ -17,6 +17,7 @@ const commands: Record<TerminalHarness, { command: string; displayName: string; 
   hermes: { command: "hermes", displayName: "Hermes", args: [] },
   opencode: { command: "opencode", displayName: "OpenCode", args: [] },
   pi: { command: "pi", displayName: "Pi", args: [] },
+  antigravity: { command: "agy", displayName: "Antigravity", args: [] },
 };
 /** Original menu command, resolved by the owner's login shell. No source authority. */
 export function terminalNativeOrdinaryCommand(raw: TerminalManagedLaunch): string[] {

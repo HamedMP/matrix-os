@@ -1,0 +1,72 @@
+# 2735: Antigravity as a supported coding agent
+
+Ticket: [ENG-731](https://linear.app/matrix-os/issue/ENG-731/add-antigravity-as-a-supported-coding-agent)
+
+## Goal
+
+Google's Antigravity CLI (`agy`) works in Matrix OS like the other coding agents. It shows its own logo, can be installed and launched from Terminal, can be preinstalled during Default installs, signs in with a Google account, and runs Chat turns.
+
+## Decisions (Hamed, 2026-12-06)
+
+- Scope: Terminal, Default installs, Agents & providers with **Sign in with Google**, and the Chat model picker. Shipped as one GitHub native stack.
+- Install: Google's official installer, `https://antigravity.google/cli/install.sh`. No npm package exists. It runs as the owner with `--dir "$MATRIX_NODE_PREFIX/bin"`, and the Terminal "+" Install shows that same command.
+- Default installs: Antigravity is offered but **not preselected**, because the native binary is about 300 MB. Plan preinstall limits keep counting from the original four agents.
+
+## Surfaces
+
+| Surface | Layer 1 (Terminal + installs) | Layer 2 (Settings) | Layer 3 (Chat) |
+| --- | --- | --- | --- |
+| Web Canvas / Web Desktop | "+" menu entry, install, launch, running logo/status | Harness row, Google sign-in | Model picker, turns |
+| Electron Desktop | Same, plus local-terminal "+" entry | Same | Same |
+| Web Mobile | Terminal list shows the agent | Same as web | Same |
+| Native Mobile | N/A: no Terminal "+" menu on mobile | N/A: no Settings UI on mobile | Glyph in the model picker |
+| Pre-VPS platform page | Default installs option, unchecked, inline mark | n/a | n/a |
+
+## Journeys
+
+1. **Default installs.** A paid owner sees Antigravity, unchecked, below Codex, Claude Code, OpenCode and Pi. If they select it, `MATRIX_DEVELOPER_TOOLS` includes `antigravity`. `matrix-install-developer-tools` then runs `matrix-install-tool-pack antigravity`, which downloads Google's installer with timeouts and runs it as the owner into the managed prefix. A failure is recorded in `failed-tools` and retried by systemd. It never blocks core readiness.
+2. **Terminal.** "+" → Antigravity. If `agy` is missing, a visible tab runs the official installer. If it is present, a tab launches `agy` through the owner's login shell. The running tab shows the Antigravity logo, because the gateway maps the `agy` executable to agent `antigravity`. agy has no hook bridge, so the tab shows the running process but no turn-level phase.
+3. **Sign in with Google (Layer 2).** Settings → Agents & providers → Antigravity → Sign in with Google opens a foreground Terminal running `agy`. agy offers "Google OAuth" and prints an `accounts.google.com` URL, with the callback at `https://antigravity.google/oauth-callback`. This works on a headless VPS. Readiness comes from a bounded `agy models` probe, never from reading token bytes.
+4. **Chat (Layer 3).** The model list comes from bounded live discovery with `agy models` (for example Gemini 4 and Claude models offered by Antigravity). Turns run `agy -p … --output-format stream-json --model <id>` and resume with `--conversation <id>`. The NDJSON events `init`, `step_update` and `result` are normalized into canonical Chat events.
+
+## Security architecture
+
+- **Auth matrix.** Terminal launch and install reuse the owner-only managed-launch path (`TerminalManagedLaunchSchema`, a fixed server-owned command). Clients choose a harness id, never argv. `/api/agents` stays behind gateway auth.
+- **Routine authority.** Antigravity Terminal tabs get no routine CLI source. Only harnesses that `RoutineCliSourceContextSchema` recognizes receive one.
+- **Secrets at rest.** agy stores its Google OAuth token in `~/.gemini/antigravity-cli/antigravity-oauth-token` and its scope in `~/.config/antigravity/`. Both paths are hard sync exclusions, so the token, conversations and self-updated binaries never mirror to R2. Matrix never reads the token. Readiness is a process probe.
+- **Supply chain.** The installer is fetched over HTTPS with `--connect-timeout 10 --max-time 120`. The installer itself verifies the release payload's sha512 against Google's manifest. It runs as the owner, never as root. agy then self-updates in place; that is upstream behavior and is recorded as a risk below.
+- **Error policy.** Install and launch failures surface as `agent_missing` or `agent_check_failed` codes. Provider and installer text is never sent to clients.
+
+## Integration wiring
+
+- One terminal agent list, `@matrix-os/ui/terminal-launch`, feeds Web and Electron. The gateway lists `TerminalHarnessSchema` and launches `agy`. `launch-runtime.nativeStatuses()` reports Hermes and Antigravity to `/api/agents`.
+- Provisioning goes: platform `DEVELOPER_TOOL_IDS` (from contracts `MATRIX_DEVELOPER_TOOL_IDS`) → host.env `MATRIX_DEVELOPER_TOOLS` → `matrix-install-developer-tools` → `matrix-install-tool-pack antigravity`.
+- Layers 2 and 3 add `antigravity` to the Provider V3 harness kinds and the Chat driver kinds. Every `.max(4)` and `.max(2)` harness bound and every Pi fallthrough listed in the harness map must be updated in the same layer.
+
+## Failure modes
+
+- **Installer server down or slow:** curl times out. Provisioning records the failure and retries; Terminal shows the error in the visible tab.
+- **Signed-out `agy -p` hangs** (observed with 1.5.25). Chat must probe auth with `agy models` before it spawns a turn, and must bound every turn with a timeout and cancellation.
+- **Self-update changes the binary mid-session:** a running process is unaffected. The next launch uses the new version, and readiness re-reads `--version`.
+- **Concurrent installs:** `with_pack_lock antigravity` serializes them. The installer exits early if `agy` already exists.
+
+## Resource management
+
+- The binary is about 300 MB and goes in the managed prefix. Staging lives in `~/.cache/antigravity/staging`; the installer removes it on exit, and `.cache` is never synced.
+- No new in-memory registries in Layer 1. Status probes reuse the bounded `--version` check (5 s timeout, 128 KiB output).
+
+## Acceptance checks
+
+- [ ] Default installs (shell step and pre-VPS page) list Antigravity unchecked; selecting it provisions `agy`.
+- [ ] Terminal "+" shows Antigravity with its logo in Web Canvas, Web Desktop and Electron Desktop. Install, then launch, work. The running tab shows the logo.
+- [ ] The `~/.gemini/antigravity-cli` and `~/.config/antigravity` paths are never mirrored.
+- [ ] Layer 2: Sign in with Google completes in a Terminal tab, and Settings shows Antigravity as ready.
+- [ ] Layer 3: Chat lists Antigravity models and completes, resumes and cancels a turn.
+- [ ] Public docs: a separate `FinnaAI/matrix-os-site` PR under `content/docs/` covers installing Antigravity (Terminal "+" and Default installs), launching it, and signing in with Google, linked from ENG-731 (constitution: documentation-driven development).
+
+## Risks
+
+- agy is new (1.5.x) and its CLI flags and stream-json shape may change. Pin the parser with fixtures and fail closed on unknown events.
+- Self-update means the version on a VPS is not pinned by the host bundle.
+- Google's installer appends a PATH line to the owner's shell profile (from `agy install`). That is harmless for the managed prefix, but it is a write to owner dotfiles.
+- Antigravity's brand mark is Google's trademark. It is used only to identify the integration, and is shipped locally from `antigravity.google/favicon.svg` with the favicon background removed.

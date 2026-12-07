@@ -4,7 +4,7 @@ import { z } from "zod/v4";
 import { writeUtf8FileAtomic } from "./atomic-write.js";
 import { SESSION_NAME_PATTERN, validateSessionName } from "./names.js";
 
-export const AgentKindSchema = z.enum(["claude", "codex", "opencode", "pi"]);
+export const AgentKindSchema = z.enum(["claude", "codex", "opencode", "pi", "antigravity"]);
 export type AgentKind = z.infer<typeof AgentKindSchema>;
 
 export const AgentEventTypeSchema = z.enum([

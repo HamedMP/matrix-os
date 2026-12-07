@@ -81,6 +81,8 @@ function normalizedType(
     }
     return null;
   }
+  // Only Pi has a bridge of this shape; agents without one (Antigravity) emit nothing.
+  if (agent !== "pi") return null;
   if (eventName === "before_agent_start" || eventName === "agent_start") return "turn-started";
   if (eventName === "agent_end") return "turn-completed";
   if (eventName === "tool_execution_end") return "action-updated";

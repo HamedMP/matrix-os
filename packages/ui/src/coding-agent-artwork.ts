@@ -7,6 +7,8 @@ export const CODING_AGENT_ARTWORK = {
   openclaw: { src: "/agent-logos/openclaw.svg", background: "#172023" },
   opencode: { src: "/agent-logos/opencode-white.png", background: "#111111" },
   pi: { src: "/agent-logos/pi-coding-agent.png", background: "#1E2F5C" },
+  // Google's official Antigravity mark, shipped locally (never hotlinked).
+  antigravity: { src: "/agent-logos/antigravity.svg", background: "#FFFFFF" },
 } as const;
 
 /** Settings and import provenance share these exact shipped harness marks. */

@@ -23,7 +23,7 @@ export interface CreateShellSessionTabOptions {
   tabId?: string;
   cmd?: string;
   managedAgent?: import("@matrix-os/ui/terminal-launch").TerminalAgentId;
-  agent?: "claude" | "codex" | "hermes" | "opencode" | "pi";
+  agent?: "claude" | "codex" | "hermes" | "opencode" | "pi" | "antigravity";
   compatMode?: TerminalCompatMode;
 }
 

@@ -16,6 +16,7 @@ const UNKNOWN_AGENT_STATUSES: Record<TerminalAgentId, TerminalAgentInstallState>
   hermes: "unknown",
   opencode: "unknown",
   pi: "unknown",
+  antigravity: "unknown",
 };
 
 export interface TerminalAgentStatusesState {
@@ -50,15 +51,12 @@ export function useTerminalAgentStatuses(): TerminalAgentStatusesState {
     }).then(async (response) => {
       if (!response.ok) throw new Error("agent status request failed");
       const parsed = parseTerminalAgentStatuses(await response.json());
-      const complete = TERMINAL_AGENT_OPTIONS.every((option) => (
-        parsed.some((status) => status.id === option.id)
-      ));
-      if (!complete) throw new Error("agent status response incomplete");
       if (requestSequenceRef.current !== requestSequence) return;
-      setStatuses(Object.fromEntries(
-        parsed.map((status) => [status.id, status.installState]),
-      ) as Record<TerminalAgentId, TerminalAgentInstallState>);
-      setStatusUnavailable(parsed.some((status) => status.installState === "unknown"));
+      // An older gateway omits agents it predates: only those stay unknown.
+      const next: Record<TerminalAgentId, TerminalAgentInstallState> = { ...UNKNOWN_AGENT_STATUSES };
+      for (const status of parsed) next[status.id] = status.installState;
+      setStatuses(next);
+      setStatusUnavailable(TERMINAL_AGENT_OPTIONS.some((option) => next[option.id] === "unknown"));
     }).catch((err: unknown) => {
       if (requestSequenceRef.current !== requestSequence) return;
       console.warn("Failed to load terminal agent status:", err instanceof Error ? err.message : String(err));

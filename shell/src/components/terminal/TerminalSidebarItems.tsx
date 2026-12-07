@@ -30,7 +30,8 @@ import {
   getShellVisualStatus,
   type ShellSessionSummary,
 } from "./terminal-session-state";
-import { formatAgentStrength, formatTerminalAgentName, TerminalSessionHoverCard } from "./TerminalSessionHoverCard";
+import { TerminalSessionHoverCard } from "./TerminalSessionHoverCard";
+import { formatAgentStrength, formatTerminalAgentName } from "./terminal-agent-names";
 import { TERMINAL_MONO_FONT_FAMILY, TERMINAL_UI_FONT_FAMILY } from "./terminal-typography";
 
 import { TerminalSessionStatusDot } from "./TerminalSessionStatusDot";
