@@ -12,6 +12,7 @@ export const INTEGRATION_RECONNECT_REQUIRED = "reconnect_required";
 export const GMAIL_LOGO_URL = "https://www.gstatic.com/images/branding/product/2x/gmail_96dp.png";
 export const INTEGRATION_VENDOR_LOGOS: Readonly<Record<string, string>> = {
   discord: "https://discord.com/assets/favicon.ico",
+  dropbox: "https://cfl.dropboxstatic.com/static/images/favicon.ico",
   github: "https://github.githubassets.com/favicons/favicon.png",
   gmail: GMAIL_LOGO_URL,
   google_contacts: "https://www.gstatic.com/images/branding/product/2x/contacts_2022_48dp.png",
@@ -20,6 +21,7 @@ export const INTEGRATION_VENDOR_LOGOS: Readonly<Record<string, string>> = {
   google_drive: "https://www.gstatic.com/images/branding/product/2x/drive_2020q4_48dp.png",
   google_sheets: "https://www.gstatic.com/images/branding/product/2x/sheets_2020q4_48dp.png",
   google_slides: "https://www.gstatic.com/images/branding/product/2x/slides_2020q4_48dp.png",
+  jira: "https://dac-static.atlassian.com/_static/JiraV2.svg",
   linear: "https://linear.app/static/apple-touch-icon.png?v=2",
   notion: "https://www.notion.com/front-static/favicon.ico",
   slack: "https://a.slack-edge.com/9cc0056/img/icons/favicon-32.png",
@@ -75,20 +77,22 @@ export const SLACK_CONNECT_AUTHORIZE_PATH = "/api/integrations/slack/oauth/autho
 export const SLACK_CONNECT_CALLBACK_PATH = "/api/integrations/slack/oauth/callback";
 export const NOTION_AUTHORIZE_PATH = "/api/integrations/notion/oauth/authorize";
 export const NOTION_CALLBACK_PATH = "/api/integrations/notion/oauth/callback";
-export const DISCORD_CONNECT_AUTHORIZE_PATH = "/api/integrations/discord/oauth/authorize";
-export const DISCORD_CONNECT_CALLBACK_PATH = "/api/integrations/discord/oauth/callback";
 export const GITHUB_CONNECT_AUTHORIZE_PATH = "/api/integrations/github/oauth/authorize";
 export const GITHUB_CONNECT_CALLBACK_PATH = "/api/integrations/github/oauth/callback";
+export const DISCORD_CONNECT_AUTHORIZE_PATH = "/api/integrations/discord/oauth/authorize";
+export const DISCORD_CONNECT_CALLBACK_PATH = "/api/integrations/discord/oauth/callback";
 export const JIRA_CONNECT_AUTHORIZE_PATH = "/api/integrations/jira/oauth/authorize";
 export const JIRA_CONNECT_CALLBACK_PATH = "/api/integrations/jira/oauth/callback";
-export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets", "google_contacts", "google_slides"] as const;
+export const DROPBOX_CONNECT_AUTHORIZE_PATH = "/api/integrations/dropbox/oauth/authorize";
+export const DROPBOX_CONNECT_CALLBACK_PATH = "/api/integrations/dropbox/oauth/callback";
+export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets", "google_slides", "google_contacts"] as const;
 export type GoogleWorkspaceService = (typeof GOOGLE_WORKSPACE_SERVICES)[number];
 
 export function isGoogleWorkspaceService(service: string): service is GoogleWorkspaceService {
   return GOOGLE_WORKSPACE_SERVICES.some(id => id === service);
 }
 
-export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "jira", "notion"] as const;
+export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox"] as const;
 export type WorkspaceOAuthService = (typeof WORKSPACE_OAUTH_SERVICES)[number];
 
 export function isWorkspaceOAuthService(service: string): service is WorkspaceOAuthService {
@@ -98,17 +102,18 @@ export function isWorkspaceOAuthService(service: string): service is WorkspaceOA
 /** Match only the configured Matrix launcher with one canonical opaque state. */
 export function isMatrixOAuthAuthorizePath(path: string): boolean {
   return path === GOOGLE_WORKSPACE_AUTHORIZE_PATH || path === LINEAR_AUTHORIZE_PATH || path === SLACK_CONNECT_AUTHORIZE_PATH
-    || path === GITHUB_CONNECT_AUTHORIZE_PATH || path === DISCORD_CONNECT_AUTHORIZE_PATH || path === JIRA_CONNECT_AUTHORIZE_PATH || path === NOTION_AUTHORIZE_PATH;
+    || path === DISCORD_CONNECT_AUTHORIZE_PATH || path === GITHUB_CONNECT_AUTHORIZE_PATH || path === NOTION_AUTHORIZE_PATH || path === JIRA_CONNECT_AUTHORIZE_PATH || path === DROPBOX_CONNECT_AUTHORIZE_PATH;
 }
 
 export function isMatrixOAuthAuthorizeUrl(value: string, service: string, platformOrigin: string): boolean {
   const authorizePath = service === "linear" ? LINEAR_AUTHORIZE_PATH
     : service === "slack" ? SLACK_CONNECT_AUTHORIZE_PATH
-    : service === "github" ? GITHUB_CONNECT_AUTHORIZE_PATH
     : service === "discord" ? DISCORD_CONNECT_AUTHORIZE_PATH
-    : service === "jira" ? JIRA_CONNECT_AUTHORIZE_PATH
+    : service === "github" ? GITHUB_CONNECT_AUTHORIZE_PATH
     : service === "notion" ? NOTION_AUTHORIZE_PATH
-    : isGoogleWorkspaceService(service) ? GOOGLE_WORKSPACE_AUTHORIZE_PATH : null;
+    : service === "jira" ? JIRA_CONNECT_AUTHORIZE_PATH
+    : service === "dropbox" ? DROPBOX_CONNECT_AUTHORIZE_PATH
+    : GOOGLE_WORKSPACE_SERVICES.some(id => id === service) ? GOOGLE_WORKSPACE_AUTHORIZE_PATH : null;
   if (!authorizePath) return false;
   let origin: URL;
   try {
@@ -181,7 +186,6 @@ export function parseAvailableIntegrations(value: unknown): AvailableIntegration
     const description = asTrimmedString(record.description, 180);
     const logoUrl = asHttpsUrl(record.logoUrl)
       ?? asHttpsUrl(record.logo_url)
-      ?? (id === "gmail" ? GMAIL_LOGO_URL : undefined)
       ?? asHttpsUrl(INTEGRATION_VENDOR_LOGOS[id]);
     out.push({
       id,
