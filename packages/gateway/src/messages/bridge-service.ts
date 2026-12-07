@@ -135,15 +135,6 @@ export function createMessagingBridgeService(options: {
     }
   }
 
-  /** Best-effort: a login that completed after its link ended must not stay signed in at the bridge. */
-  async function logoutAbandoned(network: MessagingBridgeNetwork, loginId: string): Promise<void> {
-    try {
-      await options.platform.logout(network, { loginId });
-    } catch (err: unknown) {
-      console.warn("[messages/bridge-service] logout of an abandoned login not confirmed", errorName(err));
-    }
-  }
-
   function recoverInterruptedSends(): Promise<void> {
     recovering ??= (async () => {
       try {
@@ -395,9 +386,10 @@ export function createMessagingBridgeService(options: {
             stepId: body.stepId,
             ...(body.fields ? { fields: body.fields } : {}),
           }, { longPoll: link.stepType === "display_and_wait" });
-          // The owner may have cancelled while the bridge answered; never record that login.
+          // The owner may have cancelled while the bridge answered; never record that login. Cancelling by
+          // process lets the platform log out only what this attempt linked, not a later relink of the account.
           if (!links.isCurrent(link)) {
-            if (progress.step.type === "complete") await logoutAbandoned(network, progress.step.loginId);
+            if (progress.step.type === "complete") await cancelAtBridge(link);
             throw new MessagingBridgeServiceError("not_found");
           }
           return await settle(link, progress.step);
