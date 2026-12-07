@@ -278,14 +278,18 @@ secrets that bootstrap renders into configs:
 3. Run `bootstrap.sh`. It keeps the restored secrets, creates the roles and
    databases, and starts the stack on empty databases. It skips the admin
    step because `secrets/admin-access-token` was restored.
-4. Stop everything except Postgres and restore each database. Each
+4. Stop everything except Postgres and restore each database. The block
+   restores nothing unless every database writer is stopped. Each
    database restores in one transaction, so a damaged dump changes nothing
    in that database, and the loop stops at the first failure:
    ```sh
    C="docker compose --env-file /var/lib/matrix-bridge-host/compose.env -f /opt/matrix-bridge-host/docker-compose.yml"
-   $C stop caddy mautrix-whatsapp mautrix-telegram mautrix-linkedin synapse
    (
      set -e
+     $C stop caddy mautrix-whatsapp mautrix-telegram mautrix-linkedin synapse
+     for svc in synapse mautrix-whatsapp mautrix-telegram mautrix-linkedin; do
+       [ -z "$($C ps -q --status running --status restarting "$svc")" ] || { echo "$svc is still running" >&2; exit 1; }
+     done
      for db in synapse whatsapp telegram linkedin; do
        $C exec -T postgres pg_restore -U postgres -d "$db" --clean --if-exists --no-owner --role="$db" \
          --single-transaction < "<backup>/$db.dump"

@@ -269,7 +269,10 @@ describe("README restore runbook", () => {
     return match[1].replace(/^ {3}/gm, "");
   }
 
-  function runRestore(failDatabase: string | null): { status: number | null; calls: string[]; stdout: string } {
+  function runRestore(
+    failDatabase: string | null,
+    docker: { failStop?: boolean; stillRunning?: string } = {},
+  ): { status: number | null; calls: string[]; stdout: string } {
     const work = makeStateDir();
     try {
       const bin = join(work, "bin");
@@ -283,7 +286,11 @@ describe("README restore runbook", () => {
         [
           "#!/usr/bin/env bash",
           `printf '%s\\n' "$*" >> "${log}"`,
-          'case " $* " in *" pg_restore "*" -d $FAIL_DB "*) exit 1 ;; esac',
+          'case " $* " in',
+          '  *" pg_restore "*" -d $FAIL_DB "*) exit 1 ;;',
+          '  *" stop "*) [ -z "$FAIL_STOP" ] || exit 1 ;;',
+          '  *" ps "*" $STILL_RUNNING ") printf \'cid\\n\' ;;',
+          "esac",
           "exit 0",
           "",
         ].join("\n"),
@@ -292,7 +299,12 @@ describe("README restore runbook", () => {
       const script = restoreSnippet().replaceAll("<backup>", backup);
       const run = spawnSync("bash", ["-c", script], {
         encoding: "utf8",
-        env: { PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`, FAIL_DB: failDatabase ?? "none" },
+        env: {
+          PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+          FAIL_DB: failDatabase ?? "none",
+          FAIL_STOP: docker.failStop ? "1" : "",
+          STILL_RUNNING: docker.stillRunning ?? "none",
+        },
       });
       const calls = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
       return { status: run.status, calls, stdout: run.stdout };
@@ -309,6 +321,23 @@ describe("README restore runbook", () => {
     for (const call of restores) expect(call).toContain("--single-transaction");
     expect(run.stdout).toContain("all databases restored");
   });
+
+  it("restores nothing when stopping the stack fails", () => {
+    const run = runRestore(null, { failStop: true });
+    expect(run.status).not.toBe(0);
+    expect(run.calls.filter((call) => call.includes(" pg_restore "))).toEqual([]);
+    expect(run.stdout).not.toContain("all databases restored");
+  });
+
+  it.each(["synapse", "mautrix-whatsapp", "mautrix-telegram", "mautrix-linkedin"])(
+    "restores nothing while the database writer %s is still running",
+    (service) => {
+      const run = runRestore(null, { stillRunning: service });
+      expect(run.status).not.toBe(0);
+      expect(run.calls.filter((call) => call.includes(" pg_restore "))).toEqual([]);
+      expect(run.stdout).not.toContain("all databases restored");
+    },
+  );
 
   it("stops at the first failed restore and never reports success", () => {
     const run = runRestore("synapse");
