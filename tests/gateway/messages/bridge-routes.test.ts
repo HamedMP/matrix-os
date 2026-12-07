@@ -17,7 +17,7 @@ import { createMessagingBridgePlatformClient } from "../../../packages/gateway/s
 import { createBridgeMatrixClient } from "../../../packages/gateway/src/messages/bridge-matrix-client.js";
 import { createBridgeSessionProvider } from "../../../packages/gateway/src/messages/bridge-session.js";
 import { createBridgeSyncService, type BridgeSyncLock } from "../../../packages/gateway/src/messages/bridge-sync.js";
-import { createMessagingBridgeService, type MessagingBridgeService } from "../../../packages/gateway/src/messages/bridge-service.js";
+import { BRIDGE_AUTHORIZATION_TTL_MS, createMessagingBridgeService, type MessagingBridgeService } from "../../../packages/gateway/src/messages/bridge-service.js";
 import { createMessagingBridgeRoutes } from "../../../packages/gateway/src/messages/bridge-routes.js";
 import { BridgeLinkSessions } from "../../../packages/gateway/src/messages/bridge-link-sessions.js";
 import { bridgeServer, bridgeSession, fakeHomeserver, json, memorySessionStore } from "./bridge-fixtures.js";
@@ -80,6 +80,8 @@ describe("messaging bridge owner routes", () => {
   let app: Hono;
   let principal: string;
   let logs: string[];
+  let sessionStore: ReturnType<typeof memorySessionStore>;
+  let sync: ReturnType<typeof createBridgeSyncService>;
 
   beforeEach(async () => {
     const pglite = await KyselyPGlite.create();
@@ -90,6 +92,9 @@ describe("messaging bridge owner routes", () => {
     homeserver = fakeHomeserver();
     platform = fakePlatform();
     platform.reply("POST /session", { status: 200, body: bridgeSession() });
+    // The platform answers the owner's rollout check (any gated route) with their logins.
+    platform.reply("GET /whatsapp/logins", { status: 200, body: { logins: [] } });
+    sessionStore = memorySessionStore();
     events = [];
     clock = Date.parse("2026-11-22T10:00:00.000Z");
     principal = ownerId;
@@ -116,9 +121,9 @@ describe("messaging bridge owner routes", () => {
       handle: "owner",
       fetchImpl: platform.fetchImpl,
     });
-    const sessions = createBridgeSessionProvider({ ownerId, store: memorySessionStore(), platform: platformClient });
+    const sessions = createBridgeSessionProvider({ ownerId, store: sessionStore, platform: platformClient });
     const matrix = createBridgeMatrixClient({ fetchImpl: platform.fetchImpl });
-    const sync = createBridgeSyncService({ ownerId, store, sessions, matrix, lock: freeLock, onChanged: () => {} });
+    sync = createBridgeSyncService({ ownerId, store, sessions, matrix, lock: freeLock, onChanged: () => {} });
     return createMessagingBridgeService({
       ownerId,
       platform: platformClient,
@@ -542,6 +547,83 @@ describe("messaging bridge owner routes", () => {
     const retried = await call("POST", `/conversations/${encodeURIComponent(room)}/send`, { body: "typed before the restart", clientTxnId: "txn_stuck001" });
     expect(MessagingBridgeMessageSchema.parse(retried.body)).toMatchObject({ delivery: "sent", clientTxnId: "txn_stuck001" });
     expect(homeserver.sent.map((entry) => entry.txnId)).toEqual(["txn_stuck001"]);
+  });
+
+  describe("when the platform stops enabling the owner", () => {
+    const notEnabled = { status: 403, body: { error: { code: "not_enabled", message: "Not enabled" } } };
+    const sendPath = `/conversations/${encodeURIComponent(room)}/send`;
+
+    async function restartWithStoredSession(): Promise<void> {
+      await service.close();
+      sessionStore.data[ownerId] = bridgeSession();
+      service = buildService();
+      app = mount(service);
+    }
+
+    it("stops live sync, refuses sends and forgets the homeserver session on the next check", async () => {
+      await seedConversation();
+      await restartWithStoredSession();
+      await service.resume();
+      expect(sync.running()).toBe(true);
+      expect(MessagingBridgeMessageSchema.parse((await call("POST", sendPath, { body: "before", clientTxnId: "txn_rollout1" })).body).delivery).toBe("sent");
+
+      // Removed from the allowlist (or the flag turned off): the platform now refuses every gated call.
+      platform.reply("GET /whatsapp/logins", notEnabled);
+      clock += BRIDGE_AUTHORIZATION_TTL_MS + 1;
+      service.sweep();
+      await vi.waitFor(() => expect(sync.running()).toBe(false));
+      await vi.waitFor(() => expect(sessionStore.data[ownerId]).toBeUndefined());
+
+      const refused = await call("POST", sendPath, { body: "after", clientTxnId: "txn_rollout2" });
+      expect(refused.status).toBe(403);
+      expect(MessagingBridgeErrorSchema.parse(refused.body).error.code).toBe("not_enabled");
+      expect(homeserver.sent.map((entry) => entry.txnId)).toEqual(["txn_rollout1"]);
+    });
+
+    it("does not resume sync from a stored token after a restart", async () => {
+      await seedConversation();
+      platform.reply("GET /whatsapp/logins", notEnabled);
+      await restartWithStoredSession();
+      await service.resume();
+
+      expect(sync.running()).toBe(false);
+      expect(homeserver.syncCalls).toEqual([]);
+      expect(sessionStore.data[ownerId]).toBeUndefined();
+      expect(await call("GET", "/status")).toEqual({ status: 200, body: { availability: "not_enabled", networks: [] } });
+    });
+
+    it("keeps a running sync through a transient platform failure but starts none until the platform answers", async () => {
+      await seedConversation();
+      platform.reply("GET /whatsapp/logins", { status: 502, body: { error: { code: "bridge_unavailable", message: "Unavailable" } } });
+      await restartWithStoredSession();
+      await service.resume();
+      expect(sync.running()).toBe(false);
+      expect(sessionStore.data[ownerId]).toBeDefined();
+      expect((await call("POST", sendPath, { body: "x", clientTxnId: "txn_rollout3" })).status).toBe(503);
+
+      platform.reply("GET /whatsapp/logins", { status: 200, body: { logins: [] } });
+      service.sweep();
+      await vi.waitFor(() => expect(sync.running()).toBe(true));
+
+      platform.reply("GET /whatsapp/logins", { status: 502, body: { error: { code: "bridge_unavailable", message: "Unavailable" } } });
+      clock += BRIDGE_AUTHORIZATION_TTL_MS + 1;
+      service.sweep();
+      await vi.waitFor(() => expect(platform.calls.filter((entry) => entry.route === "GET /whatsapp/logins").length).toBe(3));
+      expect(sync.running()).toBe(true);
+      expect(sessionStore.data[ownerId]).toBeDefined();
+    });
+
+    it("stops sync and forgets the session when status learns the owner is no longer enabled", async () => {
+      await seedConversation();
+      await restartWithStoredSession();
+      await service.resume();
+      expect(sync.running()).toBe(true);
+      for (const network of ["whatsapp", "telegram", "linkedin"]) platform.reply(`GET /${network}/logins`, notEnabled);
+
+      expect(await call("GET", "/status")).toEqual({ status: 200, body: { availability: "not_enabled", networks: [] } });
+      expect(sync.running()).toBe(false);
+      expect(sessionStore.data[ownerId]).toBeUndefined();
+    });
   });
 
   it("rejects sends to unknown or foreign rooms and enforces send limits and body limits", async () => {
