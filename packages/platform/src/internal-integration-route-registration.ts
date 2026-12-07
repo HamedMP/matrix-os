@@ -10,14 +10,13 @@ import type { ClerkAuth } from './clerk-auth.js';
 import { APP_SESSION_COOKIE, readCookie } from './session-cookies.js';
 import { isUserSessionProvenance, verifySyncJwt } from './sync-jwt.js';
 import { canClerkUserAccessMachine, getPersonalAccountRestrictedMachineByHandle } from './customer-vps-preview.js';
-import { getContainer, getRunningUserMachineByHandle, type PlatformDB } from './db.js';
+import { getContainer, getRunningUserMachineForBearer, type PlatformDB } from './db.js';
 import { createInternalIntegrationGuard } from './internal-integration-guard.js';
 import { createIntegrationChatApprovalRoutes } from './integration-chat-approval.js';
 import type { PrivatePreviewEligibility } from './private-preview-eligibility.js';
-import { buildPlatformVerificationToken, timingSafeTokenEquals } from './platform-token.js';
+import { matchRuntimeBearerForHandle, verifyRuntimeDelegationProof } from './runtime-auth.js';
 import { HANDLE_PATTERN } from './platform-route-utils.js';
 import { z } from 'zod/v4';
-import { buildPlatformUserProof } from './session-routing-websocket.js';
 import { createUnavailableInternalIntegrationRoutes } from './integration-route-fallback.js';
 
 /**
@@ -61,6 +60,8 @@ export function registerInternalIntegrationRoutes(app: Hono<any>, options: {
       internalSignedOwnerDelegation: boolean;
       internalContainerMachineId: string;
       internalContainerPersonalOwner: string;
+      /** The bearer matched for this handle: handle-wide, or an owned computer's own token. */
+      internalRuntimeToken: string;
       gmailHostedRevocationReceipt?: GmailHostedRevocationReceipt;
     };
   }>();
@@ -76,12 +77,15 @@ export function registerInternalIntegrationRoutes(app: Hono<any>, options: {
     }
     const auth = c.req.header('authorization');
     const token = auth?.startsWith('Bearer ') ? auth.slice(7) : undefined;
-    const expected = buildPlatformVerificationToken(handle, platformSecret);
-    if (!timingSafeTokenEquals(token, expected)) {
+    // Spec 2707: owned machines present their own epoch-bound bearer.
+    const matched = await matchRuntimeBearerForHandle(db, handle, token, platformSecret);
+    if (!matched) {
       return c.json({ error: 'Unauthorized' }, 401);
     }
+    const { token: runtimeToken, ownedMachineId } = matched;
 
     c.set('internalContainerHandle', handle);
+    c.set('internalRuntimeToken', runtimeToken);
     return integrationGuard.middleware(c, async () => {
       // Preview and customer slots can share a handle, while their machine
       // bearer is derived from that handle alone. Check restricted machines
@@ -94,8 +98,9 @@ export function registerInternalIntegrationRoutes(app: Hono<any>, options: {
       }
       // Customer VPSes are persisted in user_machines. Keep the legacy
       // containers lookup for older runtimes that have not migrated yet.
-      const machine = await getRunningUserMachineByHandle(db, handle);
-      const record = machine ?? (await getContainer(db, handle));
+      // An owned computer is only ever itself, so it has no such fallback.
+      const machine = await getRunningUserMachineForBearer(db, handle, ownedMachineId);
+      const record = machine ?? (ownedMachineId ? undefined : await getContainer(db, handle));
       if (!record?.clerkUserId) {
         c.res = c.json({ error: 'Unknown handle' }, 404);
         return;
@@ -115,7 +120,7 @@ export function registerInternalIntegrationRoutes(app: Hono<any>, options: {
         && machine.accessClerkUserIds.length === 0;
       if ((delegatedId || delegatedProof) && !legacyOwnerHeader) {
         if (!delegatedId || !delegatedProof || !/^[A-Za-z0-9_-]{1,256}$/.test(delegatedId)
-          || !timingSafeTokenEquals(delegatedProof, buildPlatformUserProof(handle, delegatedId, platformSecret))) {
+          || !verifyRuntimeDelegationProof(runtimeToken, delegatedId, delegatedProof)) {
           c.res = c.json({ error: 'Unauthorized' }, 401);
           return;
         }

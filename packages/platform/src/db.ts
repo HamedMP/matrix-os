@@ -1807,6 +1807,7 @@ export {
   getAccessibleActiveUserMachineByClerkId,
   getActiveUserMachineByHandle,
   getRunningUserMachineByHandle,
+  getRunningUserMachineForBearer,
   getRunningUserMachineByClerkId,
   getAccessibleRunningUserMachineByClerkId,
   getAccessibleRunningUserMachineByClerkIdForUpdate,

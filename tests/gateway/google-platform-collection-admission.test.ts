@@ -7,10 +7,11 @@ import { createGoogleDataRepository } from '../../packages/gateway/src/google-da
 import { createGoogleRequestLedger } from '../../packages/gateway/src/google-data/runtime/request-ledger.js';
 import { GOOGLE_PROCESSING_HEADER, signGoogleProcessingEnvelope, type GoogleProcessingClaim } from '../../packages/gateway/src/google-data/runtime/envelope.js';
 import { createPlatformGoogleCollectionAdmission } from '../../packages/platform/src/google-collection-admission.js';
-import { buildPlatformVerificationToken } from '../../packages/platform/src/platform-token.js';
+import { createHmac } from 'node:crypto';
+import { buildOwnedMachineVerificationToken, buildPlatformVerificationToken } from '../../packages/platform/src/platform-token.js';
 import { buildPlatformUserProof } from '../../packages/platform/src/session-routing-websocket.js';
 import { registerInternalIntegrationRoutes } from '../../packages/platform/src/internal-integration-route-registration.js';
-import { insertContainer, type PlatformDB } from '../../packages/platform/src/db.js';
+import { insertContainer, insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform/native-platform-db-test-helper.js';
 import { createAuthorityFixture } from './google-data/fixture-db.js';
 import { accountId, consentInput, profileInput, route } from './google-data/fixtures.js';
@@ -80,7 +81,7 @@ describe('platform producer of internal Google collection admission', () => {
     const f = await fixture(); f.setAccount({ pipedream_account_id: transportId });
     const response = await f.send(f.routes(), { path, token: f.token({ path }) });
     expect(response.status).toBe(200); expect(f.consume).toHaveBeenCalledOnce(); expect(f.sent).toHaveBeenCalledOnce();
-    expect(f.machineTokenForHandle).toHaveBeenCalledWith('alice'); expect(f.integrationDb.getConnectedService).toHaveBeenCalledWith(accountId);
+    expect(f.machineTokenForHandle).toHaveBeenCalledWith('alice', expect.anything()); expect(f.integrationDb.getConnectedService).toHaveBeenCalledWith(accountId);
   });
   it.each(['unsigned', 'false', 'string', 'missing-handle', 'missing-owner', 'public-session'] as const)('rejects %s context despite forged body/header assertions', async failure => {
     const f = await fixture(); const overrides = failure === 'false' ? { internalSignedOwnerDelegation: false }
@@ -139,6 +140,24 @@ describe('platform producer of internal Google collection admission', () => {
     }
     expect((await f.send(app, { path, headers: { ...bearer, 'x-platform-user-id': ownerId,
       'x-platform-verified': buildPlatformUserProof('alice', ownerId, secret) } })).status).toBe(200);
+    expect(f.sent).toHaveBeenCalledOnce();
+  });
+  it('admits an owned computer that signs with its own machine token, not the handle-wide token (spec 2707)', async () => {
+    const f = await fixture(); ({ db: platform } = await createTestPlatformDb());
+    const identity = { handle: 'alice', machineId: '4f7c2d1e-5a6b-4c3d-8e9f-0a1b2c3d4e5f', runtimeSlot: 'owned-0a1b2c3d' };
+    await insertUserMachine(platform, { ...identity, clerkUserId: ownerId, provisioningClass: 'owned', substrate: 'owned',
+      status: 'running', privateAddress: '0123456789abcdef.m.example.net', lastSeenAt: new Date().toISOString(),
+      provisionedAt: '2026-11-01T00:00:00.000Z' });
+    const ownedToken = buildOwnedMachineVerificationToken(identity, secret, 1);
+    expect(ownedToken).not.toBe(machineToken);
+    const hook = createPlatformGoogleCollectionAdmission({ integrationDb: f.integrationDb as never, platformSecret: secret,
+      createAdmission: createGoogleCollectionAdmissionForPlatform });
+    const internal = f.routes(false, {}, hook); const app = new Hono();
+    registerInternalIntegrationRoutes(app, { db: platform, platformSecret: secret, internalIntegrationRoutes: internal });
+    const response = await f.send(app, { path: '/internal/containers/alice/integrations/call', token: f.token({ machineToken: ownedToken }),
+      headers: { authorization: `Bearer ${ownedToken}`, 'x-platform-user-id': ownerId,
+        'x-platform-verified': createHmac('sha256', ownedToken).update(ownerId).digest('hex') } });
+    expect(response.status).toBe(200);
     expect(f.sent).toHaveBeenCalledOnce();
   });
 });
