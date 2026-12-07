@@ -12,7 +12,7 @@ import {
 } from '../../packages/platform/src/db.js';
 import type { ServerFeatureFlags } from '../../packages/platform/src/feature-flags/server-flags.js';
 import { buildFreeEntitlement } from '../../packages/platform/src/free-tier/free-entitlement.js';
-import { addFreeTierInvite } from '../../packages/platform/src/free-tier/invites.js';
+import { addFreeTierInvite, FREE_ADMISSION_ABANDONED_AFTER_MS } from '../../packages/platform/src/free-tier/invites.js';
 import { createFreeRuntimeProvisioner, createFreeTierRuntime } from '../../packages/platform/src/free-tier/provision-free-runtime.js';
 import { createFreeTierTelemetry, type FreeTierTelemetry } from '../../packages/platform/src/free-tier/telemetry.js';
 import { createFreeTierSwitches } from '../../packages/platform/src/free-tier/switches.js';
@@ -189,6 +189,31 @@ describe('free plan admission telemetry and refusal records', () => {
     expect(new Date(rows[0]!.hour_start).toISOString()).toBe('2026-11-21T12:00:00.000Z');
     expect(new Date(rows[0]!.last_at).toISOString()).toBe('2026-11-21T12:01:00.000Z');
     expect(of('admitted')).toEqual([]);
+  });
+
+  // ENG-735: a returning owner's ceiling check runs in the metal claim
+  // transaction; its refusal must still be recorded and reported.
+  it('reports and stores a capacity_full refusal for a returning owner refused when the build claims its slot', async () => {
+    const abandoned = new Date(NOW.getTime() - FREE_ADMISSION_ABANDONED_AFTER_MS - 60_000);
+    await upsertBillingEntitlement(db, buildFreeEntitlement(OWNER, abandoned));
+    await upsertBillingEntitlement(db, buildFreeEntitlement('user_other', NOW));
+    const { telemetry, of } = recordingTelemetry();
+
+    const outcome = await provisioner({ telemetry, maxRuntimes: 1 }).provision({ clerkUserId: OWNER, handle: 'freeowner', source: 'journey' });
+
+    expect(outcome.kind).toBe('busy');
+    expect(of('refused')).toEqual([{ clerkUserId: OWNER, reason: 'capacity_full', source: 'journey' }]);
+    expect(await refusals()).toMatchObject([{ clerk_user_id: OWNER, reason: 'capacity_full', attempts: 1 }]);
+  });
+
+  it('does not report a host that has no room as a free plan refusal', async () => {
+    await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
+    const { telemetry, of } = recordingTelemetry();
+    const full = fakeHostd(async () => { throw new HostdError('pool_full'); });
+
+    expect((await provisioner({ telemetry, hostd: full }).provision({ clerkUserId: OWNER, handle: 'freeowner' })).kind).toBe('busy');
+    expect(of('refused')).toEqual([]);
+    expect(await refusals()).toEqual([]);
   });
 
   it('a new hour starts a new refusal row', async () => {

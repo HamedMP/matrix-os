@@ -329,10 +329,20 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
         await reportRefusal(input.clerkUserId, admission.kind, admission.reason, source);
         return { kind: admission.kind };
       }
+      // Set when the free ceiling (not a full host) refused the claim, so the
+      // refusal is reported after the claim transaction ends.
+      let ceilingRefused = false;
       const result = await deps.metal.provision({
         clerkUserId: input.clerkUserId, handle: input.handle, tier: 'free', runtimeSlot: FREE_RUNTIME_SLOT,
-      }, { admit: (trx) => claimFreeSlot(trx, input.clerkUserId) });
+      }, {
+        admit: async (trx) => {
+          const refused = await claimFreeSlot(trx, input.clerkUserId);
+          ceilingRefused = refused === 'busy';
+          return refused;
+        },
+      });
       if ('error' in result) {
+        if (result.error === 'busy' && ceilingRefused) await reportRefusal(input.clerkUserId, 'busy', undefined, source);
         switch (result.error) {
           case 'busy':
           case 'throttled':
