@@ -150,6 +150,25 @@ describe("messaging bridge sync service", () => {
     ]);
   });
 
+  it("keeps syncing other rooms when one new room's state is too large to read", async () => {
+    const bigRoom = `!huge:${bridgeServer}`;
+    homeserver.roomState[bigRoom] = Array.from({ length: 9000 }, (_, index) => ({
+      type: "m.room.member", state_key: `@telegram_${index}:${bridgeServer}`, content: { membership: "join", displayname: "x".repeat(300) },
+    }));
+    homeserver.syncQueue.push(syncResponse("s1", { join: {
+      [bigRoom]: { timeline: { events: [textEvent("$big", `@telegram_1:${bridgeServer}`, "in a huge group", "2026-11-22T09:59:00.000Z")] } },
+      [portal]: {
+        state: { events: portalState("whatsapp") },
+        timeline: { events: [textEvent("$t1", ghost, "still arrives", "2026-11-22T10:00:00.000Z")] },
+      },
+    } }));
+
+    await service().syncOnce();
+
+    await expect(store.getSyncPosition(ownerId)).resolves.toBe("s1");
+    expect((await store.listMessages(ownerId, portal, { limit: 50 })).items.map((item) => item.eventId)).toEqual(["$t1"]);
+  });
+
   it("resumes from the stored position after a restart without duplicating messages", async () => {
     const first = syncResponse("s1", { join: { [portal]: {
       state: { events: portalState("whatsapp") },

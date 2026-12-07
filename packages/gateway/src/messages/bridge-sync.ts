@@ -307,7 +307,14 @@ export function createBridgeSyncService(options: BridgeSyncServiceOptions): Brid
       let detected = detectBridgeNetwork(stateEvents);
       if (!detected && !existing) {
         if (ignoredRooms.has(roomId) || classified.length === 0) continue;
-        stateEvents = await options.sessions.withSession((current) => options.matrix.getRoomState(current, roomId, signal));
+        try {
+          stateEvents = await options.sessions.withSession((current) => options.matrix.getRoomState(current, roomId, signal));
+        } catch (err: unknown) {
+          // One room whose full state is too large to read must not stop every other room's sync.
+          if (!(err instanceof MatrixRequestError) || !err.tooLarge) throw err;
+          console.warn("[messages/bridge-sync] room state too large to identify; skipping its events in this batch");
+          continue;
+        }
         detected = detectBridgeNetwork(stateEvents);
         if (!detected) {
           remember(ignoredRooms, roomId);
