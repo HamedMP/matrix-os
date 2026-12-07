@@ -5,12 +5,9 @@ import { runPlatformMigration } from "../migration-runner.js";
 import { createMessagingBridgeLoginTables, type MessagingBridgeLoginDatabase } from "./login-store.js";
 
 /**
- * Owner -> shared-homeserver identity (spec 2701). The Matrix user id is a
- * keyed hash of the verified owner id, so a gateway cannot name another
- * owner's user. Localparts are `mxo_` plus lowercase hex: the bridge host
- * scopes Synapse and its double-puppet appservice to exactly that shape. The first derived id is persisted and wins thereafter, so a
- * later key rotation cannot silently orphan an owner's bridge logins. No
- * tokens are stored.
+ * Owner -> shared-homeserver identity (spec 2701): `mxo_` + a keyed hash of the verified owner id,
+ * the only shape the host's appservice accepts, so a gateway cannot name another owner's user.
+ * The first derived id is persisted and wins, so a key rotation cannot orphan logins. No tokens are stored.
  */
 export interface MessagingBridgeIdentitiesTable {
   owner_id: string;

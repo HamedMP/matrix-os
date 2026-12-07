@@ -20,10 +20,8 @@ const consoleLogger: MessagingBridgeLogger = {
 };
 
 /**
- * Compose the messaging-bridge routes once at platform startup. The routes are
- * always mounted; without bridge-host configuration (or if the identity table
- * cannot be bootstrapped) they answer `503 misconfigured` instead of failing
- * platform startup for a phase-0, allowlisted feature.
+ * Composes the messaging-bridge routes once at startup. They are always mounted; without host
+ * configuration or tables they answer `503 misconfigured` rather than failing platform startup.
  */
 export async function createConfiguredMessagingBridge(options: {
   env: NodeJS.ProcessEnv;
