@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   applyOwnerIdentityRekey,
+  isOwnerIdentityColumn,
   readOwnerIdentityRekey,
   rekeyOwnerIdentity,
 } from "../../packages/gateway/src/startup/owner-identity-rekey.js";
@@ -46,7 +47,7 @@ describe("owner identity rekey after connecting a computer", () => {
     expect((await repository.list({ type: "personal", ownerId: previous }, { limit: 10 })).items).toHaveLength(0);
   });
 
-  it("moves the id in every text column and leaves other values alone", async () => {
+  it("moves the id in identity columns of every schema and leaves other values alone", async () => {
     await sql`CREATE SCHEMA app_notes`.execute(repository.kysely);
     await sql`CREATE TABLE app_notes.notes (id serial PRIMARY KEY, author text, body text, tags text[])`.execute(repository.kysely);
     await sql`INSERT INTO app_notes.notes (author, body, tags) VALUES (${previous}, ${`by ${previous}`}, ARRAY[${previous}])`.execute(repository.kysely);
@@ -56,6 +57,22 @@ describe("owner identity rekey after connecting a computer", () => {
     const rows = await sql<{ author: string; body: string; tags: string[] }>`SELECT author, body, tags FROM app_notes.notes`.execute(repository.kysely);
     // Only exact matches move: free text and arrays are not identity columns.
     expect(rows.rows).toEqual([{ author: current, body: `by ${previous}`, tags: [previous] }]);
+  });
+
+  // Greptile P1 (#3563 at a671d1b5ef): owner content that happens to equal the
+  // old id is not an identity reference and must not change.
+  it("leaves saved content alone even when it equals the old id", async () => {
+    await repository.create({ type: "personal", ownerId: previous }, { id: "chat_titled", clientRequestId: "req_titled", title: previous });
+    await sql`CREATE TABLE app_values (id serial PRIMARY KEY, owner_id text, value text, external_user_id text, owner_identity_label text, created_by text)`.execute(repository.kysely);
+    await sql`INSERT INTO app_values (owner_id, value, external_user_id, owner_identity_label, created_by)
+      VALUES (${previous}, ${previous}, ${previous}, ${previous}, ${previous})`.execute(repository.kysely);
+
+    await rekeyOwnerIdentity(repository.kysely, ids);
+
+    const chats = (await repository.list({ type: "personal", ownerId: current }, { limit: 10 })).items;
+    expect(chats.map(record => [record.chat.id, record.chat.title])).toEqual([["chat_titled", previous]]);
+    const values = await sql`SELECT owner_id, value, external_user_id, owner_identity_label, created_by FROM app_values`.execute(repository.kysely);
+    expect(values.rows).toEqual([{ owner_id: current, value: previous, external_user_id: previous, owner_identity_label: previous, created_by: current }]);
   });
 
   it("runs once per identity change", async () => {
@@ -95,6 +112,19 @@ describe("owner identity rekey after connecting a computer", () => {
     expect((await repository.list({ type: "personal", ownerId: previous }, { limit: 10 })).items.map(record => record.chat.id)).toEqual(["chat_safe"]);
     await sql`DROP TRIGGER broken_fail ON broken`.execute(repository.kysely);
     expect((await rekeyOwnerIdentity(repository.kysely, ids)).status).toBe("done");
+  });
+});
+
+describe("identity columns", () => {
+  it("covers owner, actor, principal and author references and nothing else", () => {
+    for (const column of ["owner_id", "executing_owner_id", "user_id", "principal_id", "actor_id", "requesting_actor_id",
+      "granted_by_actor_id", "author_id", "created_by", "requested_by", "invited_by", "author", "owner", "actor"]) {
+      expect(isOwnerIdentityColumn(column), column).toBe(true);
+    }
+    for (const column of ["title", "value", "external_user_id", "owner_type", "owner_scope", "owner_identity_label",
+      "authority_runtime_id", "actor_request_id", "membership_mode", "body"]) {
+      expect(isOwnerIdentityColumn(column), column).toBe(false);
+    }
   });
 });
 

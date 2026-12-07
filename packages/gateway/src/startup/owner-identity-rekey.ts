@@ -28,6 +28,17 @@ const MARKER_TABLE = "matrix_owner_identity_rekeys";
 // table: that column keeps the old id and the rest still move.
 const SKIPPABLE_CODES = new Set(["23505", "23503", "23514", "23P01", "55P03", "57014"]);
 
+// Columns that reference a person: owner_id, executing_owner_id, user_id,
+// principal_id, actor_id, granted_by_actor_id, author_id, created_by, plus the
+// bare owner/actor/author/user names app tables use. Ids from other services
+// (external_user_id) and content columns never move, even when a value happens
+// to equal the old id.
+const IDENTITY_COLUMN = /^(?:(?:[a-z0-9]+_)*(?:owner|user|principal|actor|author)_id|(?:[a-z0-9]+_)*(?:created|updated|requested|invited|granted|approved|deleted)_by|owner|actor|author|user)$/;
+
+export function isOwnerIdentityColumn(column: string): boolean {
+  return !column.startsWith("external_") && IDENTITY_COLUMN.test(column);
+}
+
 export function readOwnerIdentityRekey(env: NodeJS.ProcessEnv): OwnerIdentityChange | null {
   const previous = env.MATRIX_PREVIOUS_USER_ID?.trim();
   const current = env.MATRIX_USER_ID?.trim();
@@ -42,8 +53,8 @@ function errorCode(err: unknown): string | undefined {
 }
 
 /**
- * Moves every text value exactly equal to the old id, in every user table, in
- * one transaction. Each column runs in a savepoint: a conflict keeps that
+ * Moves every identity-column value exactly equal to the old id, in every user
+ * table, in one transaction. Each column runs in a savepoint: a conflict keeps that
  * column's rows under the old id (never deleted); any other error rolls the
  * whole move back so the next start retries it.
  */
@@ -78,7 +89,8 @@ export async function rekeyOwnerIdentity(db: Kysely<any>, change: OwnerIdentityC
 
     let movedRows = 0;
     const skippedColumns: string[] = [];
-    for (const { table_schema: schema, table_name: table, column_name: column } of columns.rows) {
+    const identityColumns = columns.rows.filter(({ column_name: column }) => isOwnerIdentityColumn(column));
+    for (const { table_schema: schema, table_name: table, column_name: column } of identityColumns) {
       await sql`SAVEPOINT matrix_owner_rekey_column`.execute(trx);
       try {
         const result = await sql<{ moved: number }>`WITH moved AS (
