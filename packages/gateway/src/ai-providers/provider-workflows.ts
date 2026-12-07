@@ -27,6 +27,7 @@ export interface ProviderWorkflowAdapter extends Omit<ProviderWorkflowCapability
   }>;
   verifyKey?: (key: ProviderWorkflowKey) => Promise<void>;
 }
+const CLEANUP_RETRY_INTERVAL_MS = 30_000;
 const terminal = (state: ProviderWorkflow['state']) => ['succeeded', 'failed', 'cancelled', 'expired'].includes(state);
 export function createProviderWorkflowService(options: {
   ownerId: string;
@@ -57,6 +58,7 @@ export function createProviderWorkflowService(options: {
     submitCode?: (code: string) => Promise<void>;
     codeSubmitted: boolean;
     cleanupRequired: boolean;
+    lastCleanupAttemptAt?: number;
     events: ProviderWorkflowLogs['entries'];
   }>();
   let closed = false;
@@ -102,6 +104,16 @@ export function createProviderWorkflowService(options: {
     entry.cleanupRequired || !terminal(entry.operation.state);
   async function expire(scope: ProviderWorkflowAdapter['harness']) {
     for (const entry of entries.values()) {
+      // A finished operation can still hold admission until its cleanup drains.
+      // Retry that cleanup (at most every 30 s) so a lost launch reply cannot
+      // block the harness forever.
+      if (entry.scope === scope && terminal(entry.operation.state) && entry.cleanupRequired && entry.cancel
+        && now().getTime() - (entry.lastCleanupAttemptAt ?? 0) >= CLEANUP_RETRY_INTERVAL_MS) {
+        entry.lastCleanupAttemptAt = now().getTime();
+        try { await entry.cancel(); entry.cleanupRequired = false; }
+        catch (error) { console.warn('[provider-workflow] Pending cleanup retry unavailable:', error instanceof Error ? error.name : 'UnknownError'); }
+        continue;
+      }
       if (entry.scope !== scope || terminal(entry.operation.state)
         || Date.parse(entry.operation.expiresAt) > now().getTime()) continue;
       entry.cleanupRequired = true;
@@ -162,7 +174,7 @@ export function createProviderWorkflowService(options: {
         entries.delete(evict[0]);
       }
       const operation: ProviderWorkflow = { id: `workflow_${randomUUID()}`, harnessInstanceId: input.harnessInstanceId, kind: request.kind, state: 'pending', expiresAt: new Date(now().getTime() + 600000).toISOString(), terminalSessionId: null, deviceCode: null, authorizationUrl: null, safeFailure: null };
-      const entry = { operation, connectionOption, codeSubmitted: false, cleanupRequired: false, method: request.method, scope: adapter.harness, key: request.idempotencyKey, hash, events: [{ at: now().toISOString(), event: 'started' as const }], cancel: undefined as (() => Promise<void>) | undefined, submitCode: undefined as ((code: string) => Promise<void>) | undefined };
+      const entry = { operation, connectionOption, codeSubmitted: false, cleanupRequired: false, lastCleanupAttemptAt: undefined as number | undefined, method: request.method, scope: adapter.harness, key: request.idempotencyKey, hash, events: [{ at: now().toISOString(), event: 'started' as const }], cancel: undefined as (() => Promise<void>) | undefined, submitCode: undefined as ((code: string) => Promise<void>) | undefined };
       entries.set(operation.id, entry);
       try {
         const running = await adapter.start({ request, ...(connectionOption ? { connectionOption: { ...connectionOption } } : {}), registerCleanup(cancel) { entry.cancel = cancel; }, publish(update) {
@@ -200,6 +212,7 @@ export function createProviderWorkflowService(options: {
           record(entry, 'failed');
         }
         if (entry.cancel) {
+          entry.lastCleanupAttemptAt = now().getTime();
           try { await entry.cancel(); entry.cleanupRequired = false; }
           catch (cleanupError) { console.warn('[provider-workflow] Start cleanup unavailable:', cleanupError instanceof Error ? cleanupError.name : 'UnknownError'); }
         }
@@ -214,7 +227,8 @@ export function createProviderWorkflowService(options: {
   const service = {
     async capabilities(owner: string, legacy = false): Promise<ProviderWorkflowCapability[]> {
       authorize(owner);
-      return (await registered()).map(({ harnessInstanceId, harness, displayName, installState, loginMethods, apiKeyProviders, install, uninstall }) => {
+      // Historical capability routes predate Antigravity; strict clients reject its enum value.
+      return (await registered()).filter(adapter => adapter.harness !== 'antigravity').map(({ harnessInstanceId, harness, displayName, installState, loginMethods, apiKeyProviders, install, uninstall }) => {
         const active = [...entries.values()].find(entry => entry.operation.harnessInstanceId === harnessInstanceId && protectedEntry(entry)
           && !(harness === 'codex' && entry.method === 'existing_codex')
           && (!legacy || entry.operation.kind !== 'login' || entry.method === 'device_code' || entry.method === 'terminal'));
@@ -223,9 +237,10 @@ export function createProviderWorkflowService(options: {
           apiKeyProviders, install, uninstall, logs: true, ...(active ? { activeOperationId: active.operation.id } : {}) };
       });
     },
-    async capabilitiesV2(owner: string): Promise<ProviderWorkflowCapabilityV2[]> {
+    async capabilitiesV2(owner: string, options: { includeAntigravity?: boolean } = {}): Promise<ProviderWorkflowCapabilityV2[]> {
       authorize(owner);
-      const adapters = await registered();
+      // Older Electron/shell clients parse V2 rows strictly; Antigravity is opt-in.
+      const adapters = (await registered()).filter(adapter => options.includeAntigravity === true || adapter.harness !== 'antigravity');
       return adapters.map(adapter => {
         const active = [...entries.values()].find(entry => entry.operation.harnessInstanceId === adapter.harnessInstanceId && protectedEntry(entry));
         const { harnessInstanceId, harness, displayName, installState, loginMethods, apiKeyProviders, install, uninstall } = adapter;
@@ -294,7 +309,7 @@ export function createProviderWorkflowService(options: {
         let key: ProviderWorkflowKey;
         if ('optionId' in input) {
           const option = qualifiedConnectionOptions(adapter).find(option => option.id === input.optionId);
-          if (!option || option.availability !== 'available' || option.authKind !== 'api_key') throw new ProviderWorkflowError('unavailable');
+          if (!option || option.availability !== 'available' || option.authKind !== 'api_key' || option.providerId === 'google') throw new ProviderWorkflowError('unavailable');
           key = { harnessInstanceId: input.harnessInstanceId, providerId: option.providerId, apiKey: input.apiKey };
         } else key = input;
         if (!adapter.verifyKey || !adapter.apiKeyProviders.includes(key.providerId))

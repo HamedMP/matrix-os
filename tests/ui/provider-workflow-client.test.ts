@@ -48,7 +48,7 @@ it("negotiates provider-aware discovery without silently falling back on denial"
   const request = vi.fn().mockRejectedValue(new (await import("../../packages/ui/src/agents-providers/provider-workflow-client.js")).ProviderWorkflowClientError("forbidden"));
   await expect(createProviderWorkflowClient(request).capabilities(new AbortController().signal)).rejects.toMatchObject({reason: "forbidden"});
   expect(request).toHaveBeenCalledOnce();
-  expect(request.mock.calls[0][0].path).toBe("/api/ai/provider-settings/workflows/v2/capabilities");
+  expect(request.mock.calls[0][0].path).toBe("/api/ai/provider-settings/workflows/v2/capabilities?includeAntigravity=true");
 });
 
 it("falls back only a missing V2 read and never retries a connection write", async () => {
@@ -56,7 +56,7 @@ it("falls back only a missing V2 read and never retries a connection write", asy
  const request = vi.fn().mockRejectedValueOnce(new ProviderWorkflowClientError("unsupported")).mockResolvedValueOnce([]);
  const client = createProviderWorkflowClient(request);
  await expect(client.capabilities(new AbortController().signal)).resolves.toEqual([]);
- expect(request.mock.calls.map(([value]) => value.path)).toEqual(["/api/ai/provider-settings/workflows/v2/capabilities", "/api/ai/provider-settings/workflows/capabilities?connectionVersion=2"]);
+ expect(request.mock.calls.map(([value]) => value.path)).toEqual(["/api/ai/provider-settings/workflows/v2/capabilities?includeAntigravity=true", "/api/ai/provider-settings/workflows/capabilities?connectionVersion=2"]);
  request.mockClear().mockRejectedValue(new ProviderWorkflowClientError("unsupported"));
  await expect(client.submitConnectionKey!({harnessInstanceId: "pi", optionId: "pi:anthropic:key", apiKey: "synthetic-key"}, new AbortController().signal)).rejects.toMatchObject({reason: "unsupported"});
  expect(request).toHaveBeenCalledOnce();

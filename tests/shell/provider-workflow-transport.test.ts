@@ -85,7 +85,7 @@ describe("web provider workflow transport", () => {
     liveGateway.current = "";
     try {
       await expect(client.capabilities(new AbortController().signal)).resolves.toEqual([]);
-      expect(fetcher.mock.calls[0][0]).toBe("/vm/alice/api/ai/provider-settings/workflows/v2/capabilities");
+      expect(fetcher.mock.calls[0][0]).toBe("/vm/alice/api/ai/provider-settings/workflows/v2/capabilities?includeAntigravity=true");
     } finally {
       liveGateway.current = "/vm/review";
     }
@@ -108,7 +108,7 @@ describe("web provider workflow transport", () => {
     const fetcher = vi.fn().mockResolvedValue(Response.json([]));
     const caller = new AbortController();
     await createWebProviderWorkflowClient({ fetcher }).capabilities(caller.signal);
-    expect(fetcher.mock.calls[0][0]).toBe("/vm/review/api/ai/provider-settings/workflows/v2/capabilities");
+    expect(fetcher.mock.calls[0][0]).toBe("/vm/review/api/ai/provider-settings/workflows/v2/capabilities?includeAntigravity=true");
     expect(fetcher.mock.calls[0][1]).toMatchObject({ cache: "no-store", credentials: "include" });
     caller.abort();
     expect(fetcher.mock.calls[0][1].signal.aborted).toBe(true);
