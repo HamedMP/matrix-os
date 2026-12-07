@@ -10,6 +10,8 @@ export const ANTIGRAVITY_GOOGLE_OPTION_ID = "google_terminal";
 const POLL_MS = 3_000;
 const EXPIRY_MS = 600_000;
 const CLEANUP_RETRY_MS = 30_000;
+/** About an hour of retries for an ambiguous launch, then the service's own retries take over. */
+const MAX_LAUNCH_CLEANUP_RETRIES = 120;
 
 /** Exactly the Settings-qualified Google sign-in descriptor. */
 export function isAntigravityGoogleOption(option: ProviderWorkflowConnectionOption | undefined): boolean {
@@ -166,6 +168,19 @@ export function createAntigravityTerminalWorkflow(input: {
       try { await cleanup(); }
       catch (cleanupError) {
         console.warn("[provider-workflow] Antigravity ambiguous launch retained:", cleanupError instanceof Error ? cleanupError.name : "UnknownError");
+        // The tab may appear once the terminal connection recovers: keep reaping it
+        // on a timer instead of waiting for the owner to retry or cancel.
+        const retry = (attempt: number) => {
+          const timer = setTimeout(() => {
+            if (stopped) return;
+            void cleanup().catch((retryError: unknown) => {
+              console.warn("[provider-workflow] Antigravity launch cleanup retry unavailable:", retryError instanceof Error ? retryError.name : "UnknownError");
+              if (attempt < MAX_LAUNCH_CLEANUP_RETRIES) retry(attempt + 1);
+            });
+          }, CLEANUP_RETRY_MS);
+          timer.unref?.();
+        };
+        retry(1);
       }
       throw error;
     }

@@ -197,6 +197,22 @@ describe("Antigravity Sign in with Google workflow", () => {
     expect(f.terminal.terminateTab).toHaveBeenCalledWith(ref, incarnation);
   });
 
+  it("keeps retrying cleanup of an ambiguous launch on its own until the tab is reaped", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.terminal.createTab.mockRejectedValueOnce(new Error("synthetic lost reply"));
+    await expect(workflow(f)({ request: login(), connectionOption: google, publish: vi.fn(), registerCleanup: vi.fn() }))
+      .rejects.toThrow("synthetic lost reply");
+    expect(f.terminal.terminateTab).not.toHaveBeenCalled();
+    const name = (f.terminal.createTab.mock.calls[0]![1] as { name: string }).name;
+    f.terminal.listWorkspaces.mockResolvedValue([{ tabs: [{ id: ref.tabId, workspaceId: ref.workspaceId, incarnation, name }] }]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.waitFor(() => expect(f.terminal.terminateTab).toHaveBeenCalledWith(ref, incarnation));
+    const calls = f.terminal.listWorkspaces.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(f.terminal.listWorkspaces.mock.calls.length).toBe(calls);
+  });
+
   it.each([
     ["wrong option id", { ...google, id: "google_device" }],
     ["wrong provider", { ...google, id: "openai_terminal", providerId: "openai" as const }],

@@ -27,6 +27,7 @@ export interface ProviderWorkflowAdapter extends Omit<ProviderWorkflowCapability
   }>;
   verifyKey?: (key: ProviderWorkflowKey) => Promise<void>;
 }
+const CLEANUP_RETRY_INTERVAL_MS = 30_000;
 const terminal = (state: ProviderWorkflow['state']) => ['succeeded', 'failed', 'cancelled', 'expired'].includes(state);
 export function createProviderWorkflowService(options: {
   ownerId: string;
@@ -57,6 +58,7 @@ export function createProviderWorkflowService(options: {
     submitCode?: (code: string) => Promise<void>;
     codeSubmitted: boolean;
     cleanupRequired: boolean;
+    lastCleanupAttemptAt?: number;
     events: ProviderWorkflowLogs['entries'];
   }>();
   let closed = false;
@@ -102,6 +104,16 @@ export function createProviderWorkflowService(options: {
     entry.cleanupRequired || !terminal(entry.operation.state);
   async function expire(scope: ProviderWorkflowAdapter['harness']) {
     for (const entry of entries.values()) {
+      // A finished operation can still hold admission until its cleanup drains.
+      // Retry that cleanup (at most every 30 s) so a lost launch reply cannot
+      // block the harness forever.
+      if (entry.scope === scope && terminal(entry.operation.state) && entry.cleanupRequired && entry.cancel
+        && now().getTime() - (entry.lastCleanupAttemptAt ?? 0) >= CLEANUP_RETRY_INTERVAL_MS) {
+        entry.lastCleanupAttemptAt = now().getTime();
+        try { await entry.cancel(); entry.cleanupRequired = false; }
+        catch (error) { console.warn('[provider-workflow] Pending cleanup retry unavailable:', error instanceof Error ? error.name : 'UnknownError'); }
+        continue;
+      }
       if (entry.scope !== scope || terminal(entry.operation.state)
         || Date.parse(entry.operation.expiresAt) > now().getTime()) continue;
       entry.cleanupRequired = true;
@@ -200,6 +212,7 @@ export function createProviderWorkflowService(options: {
           record(entry, 'failed');
         }
         if (entry.cancel) {
+          entry.lastCleanupAttemptAt = now().getTime();
           try { await entry.cancel(); entry.cleanupRequired = false; }
           catch (cleanupError) { console.warn('[provider-workflow] Start cleanup unavailable:', cleanupError instanceof Error ? cleanupError.name : 'UnknownError'); }
         }
