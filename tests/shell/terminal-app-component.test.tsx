@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { desktopLinkWorkspaceId } from "@matrix-os/contracts/desktop-link";
+import { HERDR_SESSION_LIST_MAX } from "@matrix-os/contracts/herdr-terminals";
 import React from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -65,6 +67,7 @@ vi.mock("@/stores/terminal-settings", () => {
   };
 });
 import { TerminalApp } from "../../shell/src/components/terminal/TerminalApp.js";
+import { closeLinkedWebTerminal } from "../../shell/src/components/terminal/shell-terminal-close.js";
 import {
   doesCompactGitContextFit,
   ShellSessionGroup,
@@ -130,6 +133,11 @@ function json(body: unknown, status = 200): Response {
 
 const HERDR_WORKSPACE_ID = "tws_00000000000000000000006865726472";
 const HERDR_TAB_ID = `tt_${"9".repeat(32)}`;
+const DESKTOP_DEVICE_ID = "a5".repeat(32);
+const DESKTOP_MACHINE = {
+  deviceId: DESKTOP_DEVICE_ID, name: "Studio Mac", revision: 1, state: "online",
+  lastSeenAt: "2026-11-25T10:00:00.000Z",
+};
 
 function herdrList(tabIds: string[]): Response {
   return new Response(JSON.stringify({
@@ -487,6 +495,160 @@ describe("TerminalApp workspace contract", () => {
     await settle();
     expect(screen.queryByText("No shell sessions yet")).toBeNull();
     expect(screen.getByRole("button", { name: "Open claude" })).toBeTruthy();
+  });
+
+  // Fault detected (ENG-574 live check): with no Matrix tabs, Web Desktop hid the sidebar
+  // behind its empty view, so a linked desktop's terminals could not be started or opened.
+  it("shows a linked desktop on Web Desktop when there are no Matrix tabs", async () => {
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/terminal/workspaces")) return json({ workspaces: [] });
+      if (url.endsWith("/api/desktop-link/machines")) return new Response(JSON.stringify({ machineId: "4ab40e59-2f6e-4715-8d58-61b010b1cb14", machines: [DESKTOP_MACHINE] }));
+      if (url.endsWith(`/api/desktop-link/machines/${DESKTOP_DEVICE_ID}/terminals`)) return new Response(JSON.stringify({ sessions: [] }));
+      return fallback(input, init);
+    });
+    render(<TerminalApp desktopParity />);
+    for (let turn = 0; turn < 8; turn += 1) await settle();
+    expect(screen.queryByText("No shell sessions yet")).toBeNull();
+    expect(screen.getByRole("region", { name: "Desktops" })).toBeTruthy();
+  });
+
+  // Fault detected (ENG-574 live check): while this computer's shell list was unavailable,
+  // an open desktop terminal was listed again as a local shell named by its raw workspace id.
+  it("never lists a linked desktop's open terminal as one of this computer's shells", async () => {
+    const desktopRef = `${desktopLinkWorkspaceId(DESKTOP_DEVICE_ID)}:${SECOND_TAB_ID}`;
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/terminal/workspaces")) return json({ error: "Terminal operation failed" }, 503);
+      if (url.endsWith("/api/terminal/layout") && !init?.method) return json({
+        activeTabId: "saved-tab", sidebarOpen: true,
+        tabs: [{ id: "saved-tab", label: "mac", paneTree: { type: "pane", id: "p1", cwd: "~", sessionId: desktopRef } }],
+      });
+      return fallback(input, init);
+    });
+    const { container } = render(<TerminalApp desktopParity />);
+    for (let turn = 0; turn < 8; turn += 1) await settle();
+    expect(container.textContent).not.toContain(desktopLinkWorkspaceId(DESKTOP_DEVICE_ID));
+  });
+
+  it("keeps an inactive linked tab after a refused close and removes it after a confirmed retry", async () => {
+    const workspaceId = desktopLinkWorkspaceId(DESKTOP_DEVICE_ID);
+    const desktopRef = `${workspaceId}:${SECOND_TAB_ID}`;
+    const endpoint = `/api/desktop-link/machines/${DESKTOP_DEVICE_ID}/terminals`;
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    const close = vi.fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({ error: "denied" }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ ok: true }));
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/terminal/layout") && !init?.method) return json({
+        activeTabId: "local-tab", sidebarOpen: true,
+        tabs: [
+          { id: "local-tab", label: "Local shell", paneTree: { type: "pane", id: "p1", cwd: "~", sessionId: REF_KEY } },
+          { id: "linked-tab", label: "Mac shell", paneTree: { type: "pane", id: "p2", cwd: "~", sessionId: desktopRef } },
+        ],
+      });
+      if (url.endsWith("/api/desktop-link/machines")) return Response.json({
+        machineId: "4ab40e59-2f6e-4715-8d58-61b010b1cb14", machines: [DESKTOP_MACHINE],
+      });
+      if (url.endsWith(endpoint)) return Response.json({
+        workspaceId, sessions: [{ id: "t2", tabId: SECOND_TAB_ID, title: "Mac shell", status: null }],
+      });
+      if (url.endsWith(`${endpoint}/t2/selected?tabId=${SECOND_TAB_ID}`) && init?.method === "DELETE") return close();
+      return fallback(input, init);
+    });
+    document.documentElement.setAttribute("data-theme-style", "win11");
+    try {
+      render(<TerminalApp />);
+      for (let turn = 0; turn < 8; turn += 1) await settle();
+      expect(screen.getByRole("tab", { name: "Local shell" }).getAttribute("aria-selected")).toBe("true");
+      fireEvent.click(screen.getByRole("button", { name: "Close Mac shell", exact: true }));
+      for (let turn = 0; turn < 6; turn += 1) await settle();
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("tab", { name: "Mac shell" })).toBeTruthy();
+      expect(screen.getByText("Could not close the linked terminal. Try again.")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Close Mac shell", exact: true }));
+      for (let turn = 0; turn < 6; turn += 1) await settle();
+      expect(close).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole("tab", { name: "Mac shell" })).toBeNull();
+      expect(screen.getByRole("tab", { name: "Local shell" }).getAttribute("aria-selected")).toBe("true");
+    } finally {
+      document.documentElement.removeAttribute("data-theme-style");
+    }
+  });
+
+  it("dismisses an ended linked tab without deleting when the exact desktop lists no matching terminal", async () => {
+    const workspaceId = desktopLinkWorkspaceId(DESKTOP_DEVICE_ID);
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/terminal/layout") && !init?.method) return json({
+        activeTabId: "local-tab", sidebarOpen: true,
+        tabs: [
+          { id: "local-tab", label: "Local shell", paneTree: { type: "pane", id: "p1", cwd: "~", sessionId: REF_KEY } },
+          { id: "linked-tab", label: "Mac shell", paneTree: { type: "pane", id: "p2", cwd: "~", sessionId: `${workspaceId}:${SECOND_TAB_ID}` } },
+        ],
+      });
+      if (url.endsWith("/api/desktop-link/machines")) return Response.json({
+        machineId: "4ab40e59-2f6e-4715-8d58-61b010b1cb14", machines: [DESKTOP_MACHINE],
+      });
+      if (url.endsWith(`/api/desktop-link/machines/${DESKTOP_DEVICE_ID}/terminals`)) return Response.json({
+        workspaceId, sessions: [{ id: "t3", tabId: THIRD_TAB_ID, title: "Other Mac shell", status: null }],
+      });
+      return fallback(input, init);
+    });
+    document.documentElement.setAttribute("data-theme-style", "win11");
+    try {
+      render(<TerminalApp />);
+      for (let turn = 0; turn < 8; turn += 1) await settle();
+      fireEvent.click(screen.getByRole("button", { name: "Close Mac shell", exact: true }));
+      for (let turn = 0; turn < 6; turn += 1) await settle();
+      expect(screen.queryByRole("tab", { name: "Mac shell" })).toBeNull();
+      expect(screen.queryByText("Could not close the linked terminal. Try again.")).toBeNull();
+      expect(screen.getByRole("tab", { name: "Local shell" }).getAttribute("aria-selected")).toBe("true");
+      expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
+    } finally {
+      document.documentElement.removeAttribute("data-theme-style");
+    }
+  });
+
+  it.each([
+    "different workspace",
+    "ambiguous desktop",
+    "duplicate terminal",
+    "offline inventory",
+    "missing inventory route",
+    "capped inventory",
+  ])("cannot infer a linked terminal has ended with %s", async (failure) => {
+    const workspaceId = desktopLinkWorkspaceId(DESKTOP_DEVICE_ID);
+    const terminal = { id: "t2", tabId: SECOND_TAB_ID, title: "Mac shell", status: null };
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/desktop-link/machines")) return Response.json({
+        machineId: "4ab40e59-2f6e-4715-8d58-61b010b1cb14",
+        machines: failure === "ambiguous desktop"
+          ? [DESKTOP_MACHINE, { ...DESKTOP_MACHINE, deviceId: DESKTOP_DEVICE_ID.slice(0, 16) + "0".repeat(48) }]
+          : [DESKTOP_MACHINE],
+      });
+      if (url.endsWith(`/api/desktop-link/machines/${DESKTOP_DEVICE_ID}/terminals`)) {
+        if (failure === "offline inventory") return Response.json({ error: "desktop_offline" }, { status: 503 });
+        if (failure === "missing inventory route") return Response.json({}, { status: 404 });
+        let sessions: Array<typeof terminal> = [];
+        if (failure === "duplicate terminal") sessions = [terminal, { ...terminal, id: "t3" }];
+        if (failure === "capped inventory") sessions = Array.from({ length: HERDR_SESSION_LIST_MAX }, (_, index) => ({
+          ...terminal,
+          id: `t${index + 10}`,
+          tabId: `tt_${(index + 10).toString(16).padStart(32, "0")}`,
+        }));
+        return Response.json({ workspaceId: failure === "different workspace" ? WORKSPACE_ID : workspaceId, sessions });
+      }
+      return fallback(input, init);
+    });
+    await expect(closeLinkedWebTerminal("", { workspaceId, tabId: SECOND_TAB_ID })).rejects.toThrow();
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
   });
 
   it("creates a tab under the ensured workspace", async () => {

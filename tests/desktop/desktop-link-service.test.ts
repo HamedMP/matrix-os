@@ -23,8 +23,8 @@ import type { DesktopPairingDatabase } from "../../packages/gateway/src/desktop-
 import { createRuntimeDesktopPairingRoutes } from "../../packages/gateway/src/desktop-pairing/routes.js";
 import { createFakeHerdrCore } from "../gateway/fixtures/fake-herdr-core-server.js";
 import { testDesktopLinkAdmissionHeaders } from "../helpers/desktop-link-admission.js";
-import { createDesktopLinkPreferenceStore } from "../../desktop/src/main/desktop-link/preferences";
-import { createDesktopLinkService, type DesktopLinkService, type DesktopLinkSocket } from "../../desktop/src/main/desktop-link/service";
+import { createDesktopLinkPreferenceStore, type DesktopLinkPreferenceStore } from "../../desktop/src/main/desktop-link/preferences";
+import { createDesktopLinkService, type DesktopLinkService, type DesktopLinkServiceOptions, type DesktopLinkSocket } from "../../desktop/src/main/desktop-link/service";
 
 const OWNER = "owner_mac";
 const HANDLE = "mac-test";
@@ -146,19 +146,20 @@ function testPairing(origin: string, key: { privateKey: KeyObject; publicKey: st
   };
 }
 
-function mac(origin: string, options: { core?: ReturnType<typeof createFakeHerdrCore> } = {}) {
+function mac(origin: string, options: { core?: ReturnType<typeof createFakeHerdrCore>; loadPreferences?: DesktopLinkPreferenceStore["load"]; credential?: DesktopLinkServiceOptions["credential"] } = {}) {
   const userData = mkdtempSync(join(tmpdir(), "desktop-link-"));
   cleanup.push(() => rmSync(userData, { recursive: true, force: true }));
   const pairing = testPairing(origin);
   const keys = { key: pairing.key };
   const core = options.core ?? createFakeHerdrCore();
   const sockets: DesktopLinkSocket[] = [];
+  const preferences = createDesktopLinkPreferenceStore(userData, () => {});
   const service: DesktopLinkService = createDesktopLinkService({
     pairing,
-    credential: async () => ownerJwt(),
+    credential: options.credential ?? (() => ownerJwt()),
     consent: ALLOW_ALL,
     openCore: async () => core.connect(),
-    preferences: createDesktopLinkPreferenceStore(userData, () => {}),
+    preferences: { ...preferences, load: options.loadPreferences ?? preferences.load },
     home: tmpdir(),
     deviceName: "Hamed's MacBook Pro",
     app: { version: "0.9.0", os: "macOS 26.1" },
@@ -195,6 +196,8 @@ describe("Desktop link service", () => {
     await service.enable("primary", "matrix-demo");
     await until(() => registry.online(keys.key.deviceId));
     await until(() => service.statuses()[0]?.state === "on");
+    // Its own views can now leave this device out of the computer's desktop list.
+    expect(service.deviceIds()).toEqual([keys.key.deviceId]);
     expect(states).toContain("connecting");
 
     const listed = await registry.adapter(keys.key.deviceId)!.list();
@@ -239,6 +242,73 @@ describe("Desktop link service", () => {
     await until(() => registry.online(first.keys.key.deviceId));
   });
 
+  it.each(["resolves", "rejects"])("keeps a replacement link when the signed-out dial %s", async (settlement) => {
+    const { origin, registry } = await computer();
+    const reading = Promise.withResolvers<void>();
+    const oldCredential = Promise.withResolvers<string>();
+    const credential = vi.fn(() => ownerJwt()).mockImplementationOnce(() => {
+      reading.resolve();
+      return oldCredential.promise;
+    });
+    const { service, pairing, sockets, states } = mac(origin, { credential });
+    await pairing.pair();
+    await service.enable("primary", "Old link");
+    await reading.promise;
+    await service.signedOut();
+    await service.enable("primary", "Replacement");
+    await until(() => service.statuses()[0]?.state === "on");
+
+    if (settlement === "resolves") {
+      const token = await ownerJwt();
+      oldCredential.resolve(token);
+      await expect(oldCredential.promise).resolves.toBe(token);
+    } else {
+      const failure = new Error("old credential unavailable");
+      oldCredential.reject(failure);
+      await expect(oldCredential.promise).rejects.toBe(failure);
+    }
+    expect(sockets).toHaveLength(1);
+    expect(states.at(-1)).toBe("on");
+    expect(service.statuses()).toEqual([{ slot: "primary", computerName: "Replacement", state: "on" }]);
+    expect(registry.online(pairing.key.deviceId)).toBe(true);
+  });
+
+  it.each(["sign-out", "Stop", "dispose"])("ignores a startup snapshot invalidated by %s", async (transition) => {
+    const { origin } = await computer();
+    const load = Promise.withResolvers<Awaited<ReturnType<DesktopLinkPreferenceStore["load"]>>>();
+    const { service, pairing, sockets } = mac(origin, { loadPreferences: () => load.promise });
+    const revision = await pairing.pair();
+    const starting = service.start();
+    if (transition === "sign-out") await service.signedOut();
+    else if (transition === "Stop") await service.disable("primary");
+    else service.dispose();
+    load.resolve({ computers: { primary: { enabled: true, computerName: "Primary", machineId: MACHINE, revision } } });
+    await starting;
+    expect(pairing.linkIdentity).not.toHaveBeenCalled();
+    expect(service.statuses()).toEqual([]);
+    expect(sockets).toEqual([]);
+  });
+
+  it("records this device when reconnecting a choice saved before device IDs", async () => {
+    const { origin, registry } = await computer();
+    const { service, pairing, userData } = mac(origin);
+    const revision = await pairing.pair();
+    const preferences = createDesktopLinkPreferenceStore(userData, () => {});
+    const saved = { enabled: true, computerName: "matrix-demo", machineId: MACHINE, revision };
+    await preferences.save({ computers: { primary: saved } });
+
+    await service.start();
+    await until(() => service.statuses()[0]?.state === "on");
+
+    expect(registry.online(pairing.key.deviceId)).toBe(true);
+    expect(service.deviceIds()).toEqual([pairing.key.deviceId]);
+    await vi.waitFor(async () => {
+      expect(await preferences.load()).toEqual({
+        computers: { primary: { ...saved, deviceId: pairing.key.deviceId } },
+      });
+    });
+  });
+
   // Fault detected (review): every `open` the computer sent started a new connection to
   // the core, with no limit.
   it("closes the link when the computer opens streams faster than ten in ten seconds", async () => {
@@ -280,6 +350,33 @@ describe("Desktop link service", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(sockets).toHaveLength(0);
     expect(registry.online(keys.key.deviceId)).toBe(false);
+  });
+
+  it("cancels the first pending enable when all computers are stopped", async () => {
+    const { origin, registry } = await computer();
+    const { service, keys, pairing, sockets, userData } = mac(origin);
+    await service.start();
+    await pairing.pair();
+    const readStarted = Promise.withResolvers<void>();
+    const finishRead = Promise.withResolvers<void>();
+    const read = pairing.linkIdentity.getMockImplementation()!;
+    pairing.linkIdentity.mockImplementationOnce(async (signal) => {
+      readStarted.resolve();
+      await finishRead.promise;
+      return read(signal);
+    });
+
+    const enabling = service.enable("primary", "matrix-demo");
+    await readStarted.promise;
+    expect(service.statuses()).toEqual([]);
+    await service.disableAll();
+    finishRead.resolve();
+    await enabling;
+
+    expect(service.statuses()).toEqual([]);
+    expect(sockets).toHaveLength(0);
+    expect(registry.online(keys.key.deviceId)).toBe(false);
+    expect(await createDesktopLinkPreferenceStore(userData, () => {}).load()).toEqual({ computers: {} });
   });
 
   // Fault detected (review): a connection that dropped before `ready` was never given up,

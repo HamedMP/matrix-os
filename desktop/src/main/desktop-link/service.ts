@@ -290,6 +290,7 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
       stream.queued -= bytes.length;
       if (link.stream !== stream || !stream.core) return;
       // The guard writes what it lets through to the core itself; only answers come back here.
+      // react-doctor-disable-next-line react-doctor/async-defer-await -- the check after this await is a different one: the stream may have been replaced or ended while the guard ran, and the guard must see every byte in order.
       const result = await stream.guard.push(bytes);
       if (link.stream !== stream) return;
       for (const answer of result.toComputer) link.socket?.send(answer);
@@ -336,6 +337,15 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
         ])), identity.privateKey);
         link.admitted = true;
         link.failures = 0;
+        const saved = prefs.computers[link.slot];
+        if (saved?.enabled && saved.deviceId !== identity.deviceId) {
+          // Upgrade choices saved before device IDs, before the status event refreshes the views.
+          void savePrefs({ computers: { ...prefs.computers, [link.slot]: {
+            ...saved, machineId: identity.machineId, revision: identity.revision, deviceId: identity.deviceId,
+          } } }).catch((error: unknown) => {
+            log(`pairing choice not saved: ${error instanceof Error ? error.name : "UnknownError"}`);
+          });
+        }
         setState(link, "on");
         return;
       }
@@ -560,6 +570,10 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
     },
 
     statuses(): DesktopLinkStatus[] { return [...links.values()].map(status); },
+    /** This device's device id at its computer, from the last pairing it linked with (no key is read). */
+    deviceIds(): string[] {
+      return [...new Set(Object.values(prefs.computers).flatMap((saved) => (saved.deviceId ? [saved.deviceId] : [])))];
+    },
     onStatus(listener: (status: DesktopLinkStatus) => void): () => void {
       events.on("status", listener);
       return () => { events.off("status", listener); };
@@ -588,6 +602,7 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
         const link = linkFor(slot, computerName.slice(0, 64));
         await savePrefs({ computers: { ...prefs.computers, [slot]: {
           enabled: true, computerName: link.computerName, machineId: identity.machineId, revision: identity.revision,
+          deviceId: identity.deviceId,
         } } });
         if (!current()) return;
         link.failures = 0;

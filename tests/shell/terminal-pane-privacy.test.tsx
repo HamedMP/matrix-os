@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
+import { desktopLinkWorkspaceId } from "@matrix-os/contracts/desktop-link";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -156,6 +157,19 @@ describe("TerminalPane session replay privacy", () => {
     } else {
       Reflect.deleteProperty(navigator, "platform");
     }
+  });
+
+  it("does not issue a second DELETE when a linked tab is removed after closing", async () => {
+    const workspaceId = desktopLinkWorkspaceId("a".repeat(64));
+    let closing = false;
+    const { unmount } = render(<TerminalPane paneId="close-linked" cwd="" theme={theme}
+      isFocused sessionId={`${workspaceId}:${TAB_ID}`} isClosing={false}
+      shouldCacheOnUnmount={() => false} shouldDestroyOnUnmount={() => closing ? `${workspaceId}:${TAB_ID}` : false}
+      onFocus={() => {}} />);
+    closing = true;
+    unmount();
+    await Promise.resolve();
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
   });
 
   it.each([1, 0.5])("pastes through the right-click menu at Canvas zoom %s into the current socket without submitting", async (canvasZoom) => {
