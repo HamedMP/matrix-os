@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ChatAppsPanel } from "../../../packages/ui/src/messaging/ChatAppsPanel";
 import type { MessagingBridgeSubscribe } from "../../../packages/ui/src/messaging/use-bridge-changes";
-import { conversations, deferred, fakeGateway, readyNoAccounts, readyWithAccounts, status } from "./fixtures";
+import { conversation, conversations, deferred, fakeGateway, messages, readyNoAccounts, readyWithAccounts, status } from "./fixtures";
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
@@ -48,6 +48,7 @@ describe("chat apps panel", () => {
     render(<ChatAppsPanel scope="owner" fetch={gateway.fetch} />);
     fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("button", { name: "Connect WhatsApp" })).toBeTruthy();
+    expect(await screen.findByText("No conversations yet")).toBeTruthy();
   });
 
   it("lists each network with its accounts and opens the link dialog from Connect", async () => {
@@ -163,43 +164,94 @@ describe("chat apps panel", () => {
     expect(calls).toBe(2);
   });
 
+  it("keeps saved conversations readable with no linked account and while the bridge is unavailable", async () => {
+    for (const current of [readyNoAccounts(), status({ availability: "unavailable", networks: [] })]) {
+      const gateway = fakeGateway({
+        [STATUS]: () => ({ body: current }),
+        [CONVERSATIONS]: () => ({ body: conversations([conversation({ roomId: "!saved:bridge.example", displayName: "Saved chat" })]) }),
+      });
+      const view = render(<ChatAppsPanel scope="owner" fetch={gateway.fetch} />);
+      expect(await screen.findByText("Saved chat")).toBeTruthy();
+      view.unmount();
+    }
+  });
+
   it("polls while the owner socket is down and refreshes once when it reconnects", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let statusCalls = 0;
+    let listCalls = 0;
     const gateway = fakeGateway({
       [STATUS]: () => {
         statusCalls += 1;
         return { body: readyWithAccounts() };
       },
+      [CONVERSATIONS]: () => {
+        listCalls += 1;
+        return { body: conversations([]) };
+      },
     });
     const ws = socket();
     const view = render(<ChatAppsPanel scope="owner" fetch={gateway.fetch} subscribe={ws.subscribe} connected={false} />);
     await screen.findByText("+46 70 000 0000");
+    await waitFor(() => expect(listCalls).toBe(1));
     expect(ws.listeners.size).toBe(0);
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     expect(statusCalls).toBe(2);
+    expect(listCalls).toBe(2);
 
     view.rerender(<ChatAppsPanel scope="owner" fetch={gateway.fetch} subscribe={ws.subscribe} connected />);
     await waitFor(() => expect(statusCalls).toBe(3));
-    expect(ws.listeners.size).toBe(1);
+    await waitFor(() => expect(listCalls).toBe(3));
+    expect(ws.listeners.size).toBe(2);
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
     expect(statusCalls).toBe(3);
+    expect(listCalls).toBe(3);
+  });
+
+  it("keeps the open conversation and its draft when the bridge goes down and comes back", async () => {
+    let current = readyWithAccounts();
+    const room = "!saved:bridge.example";
+    const gateway = fakeGateway({
+      [STATUS]: () => ({ body: current }),
+      [CONVERSATIONS]: () => ({ body: conversations([conversation({ roomId: room, displayName: "Saved chat" })]) }),
+      [`GET ${CONVERSATIONS.slice(4)}/${encodeURIComponent(room)}/messages`]: () => ({ body: messages([]) }),
+    });
+    const ws = socket();
+    render(<ChatAppsPanel scope="owner" fetch={gateway.fetch} subscribe={ws.subscribe} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Saved chat/ }));
+    const composer = (await screen.findByLabelText("Message Saved chat")) as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "half-written reply" } });
+
+    current = status({ availability: "unavailable", networks: [] });
+    ws.emit({ type: "messages:changed", scope: "accounts", updatedAt: "2026-11-22T10:00:00.000Z" });
+    expect(await screen.findByText(/Chat apps are unavailable right now/)).toBeTruthy();
+    expect((screen.getByLabelText("Message Saved chat") as HTMLTextAreaElement).value).toBe("half-written reply");
+
+    current = readyWithAccounts();
+    ws.emit({ type: "messages:changed", scope: "accounts", updatedAt: "2026-11-22T10:01:00.000Z" });
+    await waitFor(() => expect(screen.queryByText(/Chat apps are unavailable right now/)).toBeNull());
+    expect((screen.getByLabelText("Message Saved chat") as HTMLTextAreaElement).value).toBe("half-written reply");
   });
 
   it("refreshes once after a reconnect the surface reports only through its connection epoch", async () => {
     let statusCalls = 0;
+    let listCalls = 0;
     const gateway = fakeGateway({
       [STATUS]: () => ({ body: (statusCalls += 1, readyWithAccounts()) }),
+      [CONVERSATIONS]: () => ({ body: (listCalls += 1, conversations([])) }),
     });
     const ws = socket();
     // A short reconnect inside the surface's grace window never reports `connected={false}`.
     const view = render(<ChatAppsPanel scope="owner" fetch={gateway.fetch} subscribe={ws.subscribe} connected connectionEpoch={1} />);
     await screen.findByText("+46 70 000 0000");
+    await waitFor(() => expect(listCalls).toBe(1));
     view.rerender(<ChatAppsPanel scope="owner" fetch={gateway.fetch} subscribe={ws.subscribe} connected connectionEpoch={2} />);
     await waitFor(() => expect(statusCalls).toBe(2));
+    await waitFor(() => expect(listCalls).toBe(2));
     view.rerender(<ChatAppsPanel scope="owner" fetch={gateway.fetch} subscribe={ws.subscribe} connected connectionEpoch={2} />);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(statusCalls).toBe(2);
+    expect(listCalls).toBe(2);
   });
 
   it("asks for a computer connection when the surface has no transport", () => {
