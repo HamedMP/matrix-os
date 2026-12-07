@@ -191,7 +191,16 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
       }
       return result.pending.step;
     }
-    await logins!.delete(processId, ownerId, network);
+    const removed = await logins!.delete(processId, ownerId, network);
+    if (revision !== undefined && !removed && result.step.type === "complete") {
+      // A cancel ended this login while the bridge finished it: the cancel wins and the account must not stay linked.
+      try {
+        await adapter!.logout(network, userId, result.step.loginId);
+      } catch (error: unknown) {
+        log.warn("[messaging-bridge] logout of a cancelled login failed", { network, ...describeForLog(error) });
+      }
+      throw new MessagingBridgeHttpError("conflict", { stage: "login_step", network, write: "cancelled" });
+    }
     if (result.step.type === "failed") log.warn("[messaging-bridge] login flow ended", { network, reason: result.reason ?? result.step.reason });
     return result.step;
   }
