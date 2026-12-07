@@ -27,7 +27,7 @@ export async function createConfiguredMessagingBridge(options: {
   env: NodeJS.ProcessEnv;
   db: PlatformDB;
   platformSecret: string;
-  /** PostHog server flags for the `messaging-bridge` rollout switch; absent or unconfigured keeps allowlist-only access. */
+  /** PostHog server flags for the `messaging-bridge` rollout switch; absent or unconfigured keeps the bridge closed. */
   flags?: ServerFeatureFlags;
   fetchImpl?: typeof fetch;
   log?: MessagingBridgeLogger;

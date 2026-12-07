@@ -14,12 +14,12 @@ import { describeForLog, type MessagingBridgeLogger } from "./errors.js";
  *
  * | Configured, flag known | Cold start / missing flag / evaluation error | No key configured |
  * | --- | --- | --- |
- * | flag | closed (`not_enabled`) | open (the allowlist alone decides) |
+ * | flag | closed (`not_enabled`) | closed (`not_enabled`) |
  */
 export type MessagingBridgeSwitch = (ownerId: string) => Promise<boolean>;
 
 const BRIDGE: RuntimeSwitch = {
-  flag: PLATFORM_FEATURE_FLAGS.messagingBridge, whenUnconfigured: true, whenUnknown: false,
+  flag: PLATFORM_FEATURE_FLAGS.messagingBridge, whenUnconfigured: false, whenUnknown: false,
 };
 
 export function createMessagingBridgeSwitch(flags: ServerFeatureFlags | undefined, log: MessagingBridgeLogger): MessagingBridgeSwitch {

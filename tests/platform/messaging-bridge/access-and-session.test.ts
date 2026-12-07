@@ -132,6 +132,15 @@ describe("messaging bridge platform routes: access and session", () => {
       ]);
     });
 
+    it("fails closed for an allowlisted owner when no feature-flags key is configured", async () => {
+      const { call, host } = await harness({ flags: null });
+      installSynapseAdmin(host);
+      const response = await call("/session", { method: "POST", handle: "alice" });
+      expect(response.status).toBe(403);
+      expect(response.body.error.code).toBe("not_enabled");
+      expect(host.requests).toHaveLength(0);
+    });
+
     it("fails closed while the flag is unknown or cannot be evaluated", async () => {
       const unknown = await harness({ flags: fakeFlags({}) });
       expect((await unknown.call("/session", { method: "POST", handle: "alice" })).body.error.code).toBe("not_enabled");
@@ -150,7 +159,7 @@ describe("messaging bridge platform routes: access and session", () => {
     shutdowns.push(shutdown);
     installSynapseAdmin(host);
     const { createConfiguredMessagingBridge } = await import("../../../packages/platform/src/messaging-bridge/startup.js");
-    const bridge = await createConfiguredMessagingBridge({ env: bridgeEnv(), db, platformSecret: PLATFORM_SECRET, fetchImpl: host.fetchImpl });
+    const bridge = await createConfiguredMessagingBridge({ env: bridgeEnv(), db, platformSecret: PLATFORM_SECRET, fetchImpl: host.fetchImpl, flags: fakeFlags({}, true) });
     shutdowns.push(bridge.shutdown);
     const platform = createApp({
       db,

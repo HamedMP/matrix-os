@@ -76,8 +76,8 @@ export async function createHarness(db: PlatformDB, options: {
   now?: () => number;
   /** Share one fake bridge host between harnesses that stand for separate platform instances. */
   host?: ReturnType<typeof createFakeBridgeHost>;
-  /** PostHog server flags; absent means no feature-flags key is configured. */
-  flags?: ServerFeatureFlags;
+  /** PostHog server flags; defaults to the flag on for every owner, `null` means no feature-flags key is configured. */
+  flags?: ServerFeatureFlags | null;
 } = {}) {
   const host = options.host ?? createFakeBridgeHost();
   const logs: string[] = [];
@@ -90,7 +90,7 @@ export async function createHarness(db: PlatformDB, options: {
     log: { warn: log, error: log },
     ...(options.stepWaitMs !== undefined ? { stepWaitMs: options.stepWaitMs } : {}),
     ...(options.now ? { now: options.now } : {}),
-    ...(options.flags ? { flags: options.flags } : {}),
+    ...(options.flags === null ? {} : { flags: options.flags ?? fakeFlags({}, true) }),
   });
   const app = new Hono();
   app.route("/", bridge.routes);
@@ -112,15 +112,15 @@ export async function createHarness(db: PlatformDB, options: {
   return { host, app, call, logs, shutdown: bridge.shutdown };
 }
 
-/** Configured PostHog flags with fixed per-owner values; an owner missing from `values` reads as unknown. */
-export function fakeFlags(values: Record<string, boolean>): ServerFeatureFlags & { asked: Array<{ flag: PlatformFeatureFlag; distinctId: string }> } {
+/** Configured PostHog flags with fixed per-owner values; an owner missing from `values` reads as `fallback` (unknown by default). */
+export function fakeFlags(values: Record<string, boolean>, fallback?: boolean): ServerFeatureFlags & { asked: Array<{ flag: PlatformFeatureFlag; distinctId: string }> } {
   const asked: Array<{ flag: PlatformFeatureFlag; distinctId: string }> = [];
   return {
     configured: true,
     asked,
     async evaluate(flag, subject) {
       asked.push({ flag, distinctId: subject.distinctId });
-      return values[subject.distinctId];
+      return values[subject.distinctId] ?? fallback;
     },
     onFlagChange: () => () => undefined,
     shutdown: async () => undefined,
