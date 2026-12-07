@@ -174,7 +174,7 @@ export function createProviderWorkflowService(options: {
         entries.delete(evict[0]);
       }
       const operation: ProviderWorkflow = { id: `workflow_${randomUUID()}`, harnessInstanceId: input.harnessInstanceId, kind: request.kind, state: 'pending', expiresAt: new Date(now().getTime() + 600000).toISOString(), terminalSessionId: null, deviceCode: null, authorizationUrl: null, safeFailure: null };
-      const entry = { operation, connectionOption, codeSubmitted: false, cleanupRequired: false, method: request.method, scope: adapter.harness, key: request.idempotencyKey, hash, events: [{ at: now().toISOString(), event: 'started' as const }], cancel: undefined as (() => Promise<void>) | undefined, submitCode: undefined as ((code: string) => Promise<void>) | undefined };
+      const entry = { operation, connectionOption, codeSubmitted: false, cleanupRequired: false, lastCleanupAttemptAt: undefined as number | undefined, method: request.method, scope: adapter.harness, key: request.idempotencyKey, hash, events: [{ at: now().toISOString(), event: 'started' as const }], cancel: undefined as (() => Promise<void>) | undefined, submitCode: undefined as ((code: string) => Promise<void>) | undefined };
       entries.set(operation.id, entry);
       try {
         const running = await adapter.start({ request, ...(connectionOption ? { connectionOption: { ...connectionOption } } : {}), registerCleanup(cancel) { entry.cancel = cancel; }, publish(update) {
