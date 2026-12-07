@@ -85,6 +85,7 @@ const RegisterCommonFields = {
   imageVersion: z.string().min(1).max(128),
   bundleSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   healthy: z.boolean().optional(),
+  tlsSpkiSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 };
 
 /** Hetzner guests. `provider` is optional because already-shipped bundles never send it. */

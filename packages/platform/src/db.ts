@@ -116,6 +116,9 @@ export interface UserMachinesTable {
   idle_guard_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   sleep_checked_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   wake_failures: Generated<number>;
+  tls_spki_sha256: Generated<string | null>;
+  tls_spki_next_sha256: Generated<string | null>;
+  tls_pin_updated_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
 export interface AiFundedGlobalPolicyTable {
