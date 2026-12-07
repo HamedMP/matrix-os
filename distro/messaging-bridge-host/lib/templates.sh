@@ -503,6 +503,16 @@ render_caddyfile() {
 	servers {
 		protocols h1 h2
 	}
+	# Error logs (e.g. a 502 from a stopped upstream) copy the request headers
+	# before a handler strips them; never write the platform gate secret.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Matrix-Bridge-Gate delete
+			}
+		}
+	}
 }
 
 $PUBLIC_HOSTNAME {

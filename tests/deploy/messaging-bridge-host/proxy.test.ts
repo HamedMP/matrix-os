@@ -108,6 +108,43 @@ describe("bridge host reverse proxy", () => {
     expect(site).not.toContain("/_matrix/media");
   });
 
+  /**
+   * Runs the whole rendered Caddyfile (global options included) in a real Caddy on a local plain
+   * HTTP port, with every upstream replaced. Returns the port and Caddy's collected log output.
+   */
+  async function startCaddy(name: string, upstream: string): Promise<{ caddy: ChildProcess; port: number; logs: () => string }> {
+    const port = await freePort();
+    const config = join(state, `Caddyfile.${name}`);
+    writeFileSync(
+      config,
+      caddyfile
+        .replace("\tadmin off\n", "\tadmin off\n\tauto_https off\n")
+        .replace(`\n${TEST_INPUTS.MBH_PUBLIC_HOSTNAME} {`, `\nhttp://127.0.0.1:${port} {`)
+        .replace(/reverse_proxy \S+/g, `reverse_proxy ${upstream}`),
+    );
+    let output = "";
+    const caddy = spawn(CADDY!, ["run", "--config", config, "--adapter", "caddyfile"], {
+      env: { ...process.env, XDG_CONFIG_HOME: state, XDG_DATA_HOME: state },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    caddy.stdout!.on("data", (chunk) => { output += chunk; });
+    caddy.stderr!.on("data", (chunk) => { output += chunk; });
+    await vi.waitFor(() => request(port, "/", {}), { timeout: 15_000, interval: 100 });
+    return { caddy, port, logs: () => output };
+  }
+
+  function request(port: number, target: string, headers: Record<string, string>): Promise<{ status: number; body: string }> {
+    return new Promise((resolve, reject) => {
+      const req = httpRequest({ host: "127.0.0.1", port, path: target, headers }, (res) => {
+        let body = "";
+        res.on("data", (chunk) => { body += chunk; });
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+  }
+
   // The rendered site block runs in a real Caddy with every upstream pointed at a local stub, so
   // these cases check Caddy's own path handling. CI images without Caddy skip this block.
   describe.skipIf(!CADDY)("public proxy in Caddy, against raw request targets (needs caddy on PATH)", () => {
@@ -118,34 +155,16 @@ describe("bridge host reverse proxy", () => {
     beforeAll(async () => {
       stub = createServer((_req, res) => res.end("upstream"));
       await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
-      port = await freePort();
-      const upstream = `127.0.0.1:${(stub.address() as AddressInfo).port}`;
-      const body = site.replace(/reverse_proxy \S+/g, `reverse_proxy ${upstream}`);
-      const config = join(state, "Caddyfile.test");
-      writeFileSync(config, `{\n\tadmin off\n\tauto_https off\n}\n\nhttp://127.0.0.1:${port} {${body}}\n`);
-      caddy = spawn(CADDY!, ["run", "--config", config, "--adapter", "caddyfile"], { stdio: "ignore" });
-      await vi.waitFor(() => request("/", {}), { timeout: 15_000, interval: 100 });
+      ({ caddy, port } = await startCaddy("paths", `127.0.0.1:${(stub.address() as AddressInfo).port}`));
     }, 20_000);
     afterAll(async () => {
       caddy?.kill();
       await new Promise((resolve) => stub?.close(resolve));
     });
 
-    function request(target: string, headers: Record<string, string>): Promise<string> {
-      return new Promise((resolve, reject) => {
-        const req = httpRequest({ host: "127.0.0.1", port, path: target, headers }, (res) => {
-          let text = "";
-          res.on("data", (chunk) => { text += chunk; });
-          res.on("end", () => resolve(text));
-        });
-        req.on("error", reject);
-        req.end();
-      });
-    }
-
     /** True when Caddy forwards this raw request target to the upstream. */
     async function reachesUpstream(target: string, headers: Record<string, string> = {}): Promise<boolean> {
-      return (await request(target, headers)) === "upstream";
+      return (await request(port, target, headers)).body === "upstream";
     }
 
     const room = encodeURIComponent(`!AbCdEfGhIjKlMnOpQr:${TEST_INPUTS.MBH_SERVER_NAME}`);
@@ -208,6 +227,33 @@ describe("bridge host reverse proxy", () => {
     });
   });
 
+  // Caddy's error log for a failed upstream copies the original request headers, taken before the
+  // handler strips the gate header. The global log encoder must drop it.
+  describe.skipIf(!CADDY)("gate secret in Caddy's logs when an upstream is down (needs caddy on PATH)", () => {
+    let caddy: ChildProcess;
+    let port = 0;
+    let logs: () => string;
+
+    beforeAll(async () => {
+      const down = await freePort();
+      ({ caddy, port, logs } = await startCaddy("down", `127.0.0.1:${down}`));
+    }, 20_000);
+    afterAll(() => {
+      caddy?.kill();
+    });
+
+    it.each([
+      "/_synapse/admin/v1/server_version",
+      "/_matrix/client/v3/login",
+      "/bridges/whatsapp/_matrix/provision/v3/login/flows",
+    ])("logs the failed gated request %s without the gate secret", async (target) => {
+      expect((await request(port, target, { "x-matrix-bridge-gate": gate })).status).toBe(502);
+      await vi.waitFor(() => expect(logs()).toContain(`"uri":"${target}"`), { timeout: 5_000 });
+      expect(logs()).toMatch(/"status":502/);
+      expect(logs()).not.toContain(gate);
+    });
+  });
+
   it("caps request bodies at a size no public or gated route needs more than", () => {
     expect(lines(block(site, "request_body"))).toEqual(["max_size 1MB"]);
   });
@@ -227,6 +273,6 @@ describe("bridge host reverse proxy", () => {
   });
 
   it("does not write access logs that could capture the gate header", () => {
-    expect(caddyfile).not.toMatch(/^\s*log\b/m);
+    expect(site).not.toMatch(/^\s*log\b/m);
   });
 });
