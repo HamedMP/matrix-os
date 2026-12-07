@@ -8,6 +8,7 @@ import { Input } from "@matrix-os/ui";
 import { terminalSinceLabel, type TerminalSidebarRow } from "@matrix-os/ui/terminal-status-sidebar";
 import { Button } from "../../design/primitives";
 import { COMPACT_ICON_BUTTON, COMPACT_ICON_BUTTON_CLASS } from "./compact-icon-button";
+import { terminalRenameTarget } from "./use-terminal-status";
 
 const secondaryText = { color: "var(--text-secondary, var(--color-muted-foreground))" };
 const STATUS_LABEL: Record<string, string> = { working: "Working", blocked: "Needs you", error: "Error", done: "Done", idle: "Idle" };
@@ -23,18 +24,20 @@ function StatusPill({ row }: { row: TerminalSidebarRow }) {
   );
 }
 
-function CardName({ row, onRename }: { row: TerminalSidebarRow; onRename(name: string): void }) {
+function CardName({ row, onRename }: { row: TerminalSidebarRow; onRename: ((name: string) => void) | undefined }) {
   const [draft, setDraft] = useState<string | null>(null);
-  if (draft === null) {
+  if (draft === null || !onRename) {
     return (
       <span className="flex min-w-0 flex-1 items-center gap-1">
         <span className="min-w-0 truncate text-[13px] font-medium">{row.space ? <><span className="font-semibold">{row.space}</span><span style={secondaryText}> · {row.name}</span></> : row.name}</span>
-        <Button variant="ghost" aria-label={`Rename ${row.name}`} title="Rename"
-          onClick={(event) => { event.stopPropagation(); setDraft(row.name); }}
-          className={`shrink-0 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 ${COMPACT_ICON_BUTTON_CLASS}`}
-          style={{ ...COMPACT_ICON_BUTTON, width: 20, height: 20 }}>
-          <Pencil size={11} aria-hidden="true" />
-        </Button>
+        {onRename ? (
+          <Button variant="ghost" aria-label={`Rename ${row.name}`} title="Rename"
+            onClick={(event) => { event.stopPropagation(); setDraft(row.name); }}
+            className={`shrink-0 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 ${COMPACT_ICON_BUTTON_CLASS}`}
+            style={{ ...COMPACT_ICON_BUTTON, width: 20, height: 20 }}>
+            <Pencil size={11} aria-hidden="true" />
+          </Button>
+        ) : null}
       </span>
     );
   }
@@ -89,7 +92,7 @@ export function TerminalOverview({ rows, previews, selectedKey, now, spaceLabel,
                   style={{ borderColor: row.key === selectedKey ? "#3b82f6" : "var(--border-subtle)", background: "var(--bg-surface)" }}>
                   <span className="flex items-center gap-2">
                     <SquareTerminal size={13} aria-hidden="true" className="shrink-0" style={secondaryText} />
-                    <CardName row={row} onRename={(name) => onRename(row.key, name)} />
+                    <CardName row={row} onRename={terminalRenameTarget(row.key) ? (name) => onRename(row.key, name) : undefined} />
                     <StatusPill row={row} />
                   </span>
                   <span className="flex min-w-0 items-center gap-2 text-[11px]" style={secondaryText}>

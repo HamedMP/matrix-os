@@ -60,7 +60,8 @@ import {
 import { formatShellDisplayName } from "./TerminalSidebarItems";
 import { TERMINAL_UI_FONT_FAMILY } from "./terminal-typography";
 import { DesktopTerminalEmptyState, DesktopTerminalSessionHeader } from "./DesktopTerminalWorkspace";
-import { findEndedHerdrRefs, isHerdrRefKey } from "./herdr-shell-session";
+import { closeLinkedWebTerminal } from "./shell-terminal-close";
+import { findEndedHerdrRefs, isDesktopRefKey, isHerdrRefKey } from "./herdr-shell-session";
 import { useDesktopTerminalSessionState } from "./useDesktopTerminalSessionState";
 import { useTerminalSessionCreate } from "./useTerminalSessionCreate";
 import { ShellSharedTerminal } from "./ShellSharedTerminal";
@@ -338,6 +339,8 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
   const [mobileInputActive, setMobileInputActive] = useState(false);
   const [desktopSessionState, handleDesktopSessionStateChange] = useDesktopTerminalSessionState();
   const [unavailableSessionIds, setUnavailableSessionIds] = useState<string[]>([]);
+  const [linkedCloseError, setLinkedCloseError] = useState(false);
+  const linkedClosePending = useRef(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<Tab[]>(tabs);
@@ -999,7 +1002,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
     return () => observer.disconnect();
   }, []);
 
-  const closeTab = (tabId: string) => {
+  const closeLayoutTab = (tabId: string) => {
     const closingTab = tabsRef.current.find((tab) => tab.id === tabId);
     if (closingTab) {
       const paneIds = getAllPaneIds(closingTab.paneTree);
@@ -1018,6 +1021,38 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
       setActiveTabId(replacement?.id ?? "");
       requestPaneFocus(replacement ? getFirstPaneId(replacement.paneTree) : null);
     }
+  };
+
+  const closeTab = (tabId: string) => {
+    const tab = tabsRef.current.find((candidate) => candidate.id === tabId);
+    if (!tab) return;
+    const linkedSessions = [...new Set(getSessionIds(tab.paneTree).filter(isDesktopRefKey))];
+    if (linkedSessions.length === 0) {
+      closeLayoutTab(tabId);
+      return;
+    }
+    if (linkedClosePending.current) return;
+    linkedClosePending.current = true;
+    setLinkedCloseError(false);
+    const gatewayUrl = getGatewayUrl();
+    void Promise.allSettled(linkedSessions.map(async (sessionId) => {
+      const ref = parseTerminalRefKey(sessionId);
+      if (!ref) throw new Error("Linked terminal unavailable");
+      await closeLinkedWebTerminal(gatewayUrl, ref);
+      return sessionId;
+    })).then((results) => {
+      if (!mountedRef.current || getGatewayUrl() !== gatewayUrl) return;
+      const failed = results.some((result) => result.status === "rejected");
+      const current = tabsRef.current.find((candidate) => candidate.id === tabId);
+      if (!failed && current?.paneTree === tab.paneTree) {
+        closeLayoutTab(tabId);
+        return;
+      }
+      for (const result of results) {
+        if (result.status === "fulfilled") removeDeletedShellSessionFromLayout(result.value);
+      }
+      setLinkedCloseError(failed);
+    }).finally(() => { linkedClosePending.current = false; });
   };
 
   const splitPane = (paneId: string, dir: "horizontal" | "vertical") => {
@@ -1248,6 +1283,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
       <TerminalAppContext.Provider value={storeApi}>
         {mobile ? (embeddedChrome ? <TerminalEmbeddedToolbar /> : <TerminalWorkspaceChrome />) : null}
         {terminalDesign && !mobile ? <TerminalDesignTabStrip design={terminalDesign} instanceId={tabStripInstanceId} /> : null}
+        {linkedCloseError ? <p role="alert" className="px-3 py-1 text-sm text-destructive">Could not close the linked terminal. Try again.</p> : null}
         <div
           className={mobile ? "relative flex flex-1 min-h-0 flex-col" : "relative flex flex-1 min-h-0"}
           style={{ background: "var(--terminal-app-body-bg)" }}
