@@ -119,7 +119,7 @@ export function WorkRailProjectGroup({
               aria-label={group.name}
               title={group.name}
               aria-current={activeProjectSlug === group.slug && !activeChatId ? "page" : undefined}
-              className="work-rail-project-select flex min-w-0 flex-1 items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-left text-sm font-normal transition-colors duration-100 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+              className="work-rail-project-select flex min-w-0 flex-1 items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-left text-[13px] font-normal transition-colors duration-100 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
               style={{ color: "var(--matrix-chat-rail-text, var(--text-primary))" }}
               onClick={() => onSelect?.(group.project)}
             >

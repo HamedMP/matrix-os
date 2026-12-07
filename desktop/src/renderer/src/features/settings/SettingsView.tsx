@@ -107,12 +107,12 @@ export function SettingsSidebar({
   return (
     <nav
       aria-label="Settings sections"
-      className="flex h-full w-full flex-col gap-0.5 overflow-y-auto p-2"
+      className="flex h-full w-full flex-col gap-0.5 overflow-y-auto px-2 py-3"
       style={{ background: "var(--sidebar)", color: "var(--sidebar-foreground)" }}
     >
       {SECTION_GROUPS.map((group) => (
         <div key={group} className="mb-1 flex flex-col gap-0.5">
-          <span className="px-2.5 pt-2 pb-1 text-xs font-normal" style={{ color: "var(--text-tertiary)" }}>
+          <span className="px-2 pt-2.5 pb-1 text-[11px] font-medium" style={{ color: "var(--text-tertiary)" }}>
             {group}
           </span>
           {SECTIONS_BY_GROUP[group]?.filter((s) => installsAvailable || s.id !== "installed-apps").map((s) => {
@@ -123,10 +123,10 @@ export function SettingsSidebar({
                 type="button"
                 onClick={() => onSectionChange(s.id)}
                 aria-current={active ? "page" : undefined}
-                className={`flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm font-medium transition-colors duration-100 ${active ? "bg-[var(--sidebar-accent)]" : "hover:bg-[var(--sidebar-accent)]"}`}
-                style={{ color: active ? "var(--sidebar-accent-foreground)" : "var(--text-secondary)" }}
+                className={`flex h-7 items-center gap-2 rounded-md px-2 text-left text-[13px] transition-colors duration-100 ${active ? "bg-[var(--bg-selected)] font-medium" : "hover:bg-[var(--bg-hover)]"}`}
+                style={{ color: active ? "var(--text-primary)" : "var(--text-secondary)" }}
               >
-                <span style={{ color: active ? "var(--sidebar-accent-foreground)" : "var(--text-tertiary)" }}>{s.icon}</span>
+                <span className="flex size-4 items-center justify-center [&_svg]:size-[15px]" style={{ color: active ? "var(--text-primary)" : "var(--text-tertiary)" }}>{s.icon}</span>
                 {s.label}
               </button>
             );
@@ -169,7 +169,7 @@ export default function SettingsView({
         <SettingsSidebar section={section} onSectionChange={selectSection} />
       ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="w-full px-5 py-4">
+        <div className="mx-auto w-full max-w-[780px] px-8 py-7">
           {section === "account" ? <AccountSection /> : null}
           {section === "billing" ? <BillingSection /> : null}
           {section === "appearance" ? <AppearanceSection /> : null}

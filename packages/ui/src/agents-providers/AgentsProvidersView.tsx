@@ -176,7 +176,6 @@ export function AgentsProvidersView({
     <div ref={root} className="matrix-agents-providers" aria-busy={busy || gatewayPending ? "true" : undefined}>
       <header className="matrix-ap-page-head">
         <div>
-          <span className="matrix-ap-eyebrow">Settings</span>
           <h1>Agents &amp; providers</h1>
           <p>Connect an agent, choose a model, and start a chat.</p>
         </div>

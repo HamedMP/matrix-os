@@ -86,7 +86,7 @@ export function WorkRailGroups({ model, activeChatId, sections, onToggle, onCrea
           {needsYou.map(record => renderChat(record, "recent"))}{more(needsPage, "Needs you", "needsYou", model.needsYou.length)}
           {pendingBots.map(bot => <button
             key={bot.chatId} type="button" aria-label={`Review ${bot.name} approval`} aria-current={activeChatId === bot.chatId ? "page" : undefined}
-            disabled={!onOpenBotChat} className="flex min-h-9 items-center gap-2 rounded-lg px-2 text-left text-sm outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-50"
+            disabled={!onOpenBotChat} className="flex min-h-9 items-center gap-2 rounded-lg px-2 text-left text-[13px] outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-50"
             onClick={() => { onOpenBotChat?.(bot.chatId); }}>
             <AgentAvatar id={bot.agentId} name={bot.name} size="small" />
             <span className="min-w-0 flex-1"><span className="block truncate">{bot.name}</span><span className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>Approval required</span></span>

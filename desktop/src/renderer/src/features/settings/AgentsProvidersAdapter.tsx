@@ -40,7 +40,6 @@ function ProviderSettingsUnavailable({
     <div className="matrix-agents-providers">
       <header className="matrix-ap-page-head">
         <div>
-          <span className="matrix-ap-eyebrow">Settings</span>
           <h1>Agents &amp; providers</h1>
           <p>Choose which harness runs a task, which model it uses, and who funds the route.</p>
         </div>

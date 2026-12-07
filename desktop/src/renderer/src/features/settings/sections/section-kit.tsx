@@ -11,11 +11,11 @@ export function SettingsSectionHeader({
 }) {
   return (
     <div data-testid="settings-section-header" className={`mb-5 flex flex-col gap-1 ${className}`}>
-      <h3 data-testid="settings-section-header-title" className="text-lg font-normal tracking-[-0.4px]" style={{ color: "var(--text-primary)" }}>
+      <h3 data-testid="settings-section-header-title" className="text-lg font-medium tracking-[-0.4px]" style={{ color: "var(--text-primary)" }}>
         {title}
       </h3>
       {description ? (
-        <p data-testid="settings-section-header-description" className="text-sm font-normal" style={{ color: "var(--text-secondary)" }}>{description}</p>
+        <p data-testid="settings-section-header-description" className="text-[13px] font-normal" style={{ color: "var(--text-secondary)" }}>{description}</p>
       ) : null}
     </div>
   );
@@ -27,8 +27,8 @@ export const SectionHeader = SettingsSectionHeader;
 export function Card({ children }: { children: ReactNode }) {
   return (
     <div
-      className="mb-4 flex flex-col gap-3 rounded-xl border p-4"
-      style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
+      className="mb-4 flex flex-col gap-3 rounded-lg border p-4"
+      style={{ background: "var(--bg-overlay)", borderColor: "var(--border-default)" }}
     >
       {children}
     </div>
@@ -39,10 +39,10 @@ export function Row({ label, value, hint }: { label: string; value: ReactNode; h
   return (
     <div className="flex items-start justify-between gap-4">
       <div className="flex flex-col">
-        <span className="text-sm" style={{ color: "var(--text-secondary)" }}>{label}</span>
+        <span className="text-[13px]" style={{ color: "var(--text-secondary)" }}>{label}</span>
         {hint ? <span className="text-xs" style={{ color: "var(--text-tertiary)" }}>{hint}</span> : null}
       </div>
-      <span className="text-right text-sm" style={{ color: "var(--text-primary)" }} data-selectable>{value}</span>
+      <span className="text-right text-[13px]" style={{ color: "var(--text-primary)" }} data-selectable>{value}</span>
     </div>
   );
 }

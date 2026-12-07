@@ -155,7 +155,7 @@ export function SharedWorkRailProjectList({ projects, revealRequest }: {
             type="button"
             aria-label={project.name}
             aria-expanded={open}
-            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm font-medium transition-colors duration-100 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] font-medium transition-colors duration-100 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
             style={{ color: active ? "var(--text-primary)" : "var(--text-secondary)" }}
             onClick={() => {
               if (revealOpen) setDismissedRevealRequestId(revealRequest?.requestId);
@@ -179,7 +179,7 @@ export function SharedWorkRailProjectList({ projects, revealRequest }: {
               type="button"
               aria-label={chat.title}
               aria-current={current ? "page" : undefined}
-              className="flex w-full min-w-0 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm font-medium outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+              className="flex w-full min-w-0 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] font-medium outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
               style={{ color: current ? "var(--text-primary)" : "var(--text-secondary)" }}
               onClick={() => useTabs.getState().openTab({
                 kind: "chat",

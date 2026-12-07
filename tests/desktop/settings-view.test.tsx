@@ -106,11 +106,11 @@ describe("SettingsView", () => {
     const services = screen.getByRole("button", { name: "Connect Apps" });
 
     fireEvent.click(providers);
-    expect(providers.classList.contains("bg-[var(--sidebar-accent)]")).toBe(true);
+    expect(providers.classList.contains("bg-[var(--bg-selected)]")).toBe(true);
 
     fireEvent.click(services);
-    expect(services.classList.contains("bg-[var(--sidebar-accent)]")).toBe(true);
-    expect(providers.classList.contains("bg-[var(--sidebar-accent)]")).toBe(false);
+    expect(services.classList.contains("bg-[var(--bg-selected)]")).toBe(true);
+    expect(providers.classList.contains("bg-[var(--bg-selected)]")).toBe(false);
   });
 
   it("uses the shared runtime-scoped Agents & providers settings surface", async () => {

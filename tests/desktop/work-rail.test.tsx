@@ -513,7 +513,7 @@ describe("WorkRail", () => {
     expect(newChat.className).toContain("gap-2.5");
     expect(newChat.className).toContain("px-2.5");
     expect(newChat.className).toContain("h-8");
-    expect(newChat.className).toContain("text-[14px]");
+    expect(newChat.className).toContain("text-[13px]");
     expect(newChat.className).toContain("font-normal");
     expect(newChat.closest('[data-slot="chat-sidebar-new-chat"]')).toBeTruthy();
     expect(screen.getByTestId("work-rail-scroll").contains(search)).toBe(false);
@@ -532,7 +532,7 @@ describe("WorkRail", () => {
       expect(item.className).toContain("gap-2.5");
       expect(item.className).toContain("px-2.5");
       expect(item.className).toContain("py-1.5");
-      expect(item.className).toContain("text-sm");
+      expect(item.className).toContain("text-[13px]");
       expect(item.className).toContain("font-normal");
     }
     expect(getComputedStyle(projectsHeading).textTransform).toBe("none");
