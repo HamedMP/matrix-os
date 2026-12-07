@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
+import { useLayoutEffect, useMemo, useRef, type CSSProperties, type RefObject } from "react";
 import { ArrowUpRight, ChevronDown, ChevronRight, LoaderCircle, Pencil, Pin, PinOff, SquareTerminal, X } from "lucide-react";
 import { AgentLogo } from "../agent-logo.js";
 import { isAgentLogoKind } from "../agent-logo-kind.js";
@@ -17,6 +17,13 @@ import {
   type TerminalSidebarSection,
   type TerminalSidebarView,
 } from "./model.js";
+
+export interface TerminalRenameSelection {
+  key: string;
+  start: number;
+  end: number;
+  direction: "forward" | "backward" | "none";
+}
 
 export interface TerminalStatusSidebarProps {
   rows: readonly TerminalSidebarRow[];
@@ -41,6 +48,7 @@ export interface TerminalStatusSidebarProps {
   /** The host owns the draft so it survives a row changing status or position. */
   rename?: {
     edit: { key: string; value: string } | null;
+    selection: RefObject<TerminalRenameSelection | null>;
     start(key: string): void;
     change(value: string): void;
     finish(save: boolean): void;
@@ -181,16 +189,28 @@ function RowActions({ entry, pinned, selected, statusWidth, props }: {
   );
 }
 
-function RowRenameInput({ value, onChange, onFinish }: {
-  value: string;
+function RowRenameInput({ edit, selection, onChange, onFinish }: {
+  edit: { key: string; value: string };
+  selection: RefObject<TerminalRenameSelection | null>;
   onChange(value: string): void;
   onFinish(save: boolean, restoreFocus: boolean): void;
 }) {
   const ref = useRef<HTMLInputElement>(null);
+  const { key, value } = edit;
   useLayoutEffect(() => {
-    ref.current?.focus();
-    ref.current?.select();
-  }, []);
+    const input = ref.current;
+    if (!input) return;
+    const saved = selection.current;
+    input.focus();
+    if (saved?.key === key) input.setSelectionRange(saved.start, saved.end, saved.direction);
+    else input.select();
+    // A live status update may move this row to another section and mount a new input.
+    return () => {
+      const { selectionStart, selectionEnd, selectionDirection } = input;
+      if (selectionStart === null || selectionEnd === null) return;
+      selection.current = { key, start: selectionStart, end: selectionEnd, direction: selectionDirection ?? "none" };
+    };
+  }, [key, selection]);
   return (
     <Input ref={ref} aria-label="Terminal name" maxLength={64} value={value}
       style={{ display: "block", height: "1.5em", padding: "0 4px", fontSize: 13, borderRadius: 4 }}
@@ -254,7 +274,7 @@ function Row({ entry, depth, inset, props }: {
         <div className={rowBody}>
           {icon}
           <div className="min-w-0 flex-1">
-            <RowRenameInput value={edit.value} onChange={rename.change}
+            <RowRenameInput edit={edit} selection={rename.selection} onChange={rename.change}
               onFinish={(save, focusRow) => { restoreFocus.current = focusRow; rename.finish(save); }} />
             {detail}
           </div>

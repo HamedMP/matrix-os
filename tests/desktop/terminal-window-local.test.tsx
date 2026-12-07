@@ -383,6 +383,30 @@ describe("This Computer agents and names", () => {
     expect(operator.invoke).not.toHaveBeenCalledWith("local-terminal:rename", expect.anything());
   });
 
+  it("preserves the rename draft and text selection when a terminal changes status", async () => {
+    const operator = installOperator({ "local-terminal:watch": watching([fact("t1", "zsh")]) });
+    render(<TerminalWindowApp />);
+    await findRow(/zsh/);
+    const actions = within(sidebar()).getByRole("group", { name: "zsh actions" });
+    fireEvent.click(within(actions).getByRole("button", { name: "Rename terminal" }));
+    const input = within(sidebar()).getByRole<HTMLInputElement>("textbox", { name: "Terminal name" });
+    fireEvent.change(input, { target: { value: "build review" } });
+    input.setSelectionRange(2, 4, "backward");
+
+    operator.push([fact("t1", "zsh", { status: "working" })]);
+
+    const working = screen.getByRole("region", { name: "Working" });
+    const moved = within(working).getByRole<HTMLInputElement>("textbox", { name: "Terminal name" });
+    expect(moved.value).toBe("build review");
+    expect([moved.selectionStart, moved.selectionEnd, moved.selectionDirection]).toEqual([2, 4, "backward"]);
+    expect(document.activeElement).toBe(moved);
+
+    fireEvent.keyDown(moved, { key: "Escape" });
+    fireEvent.click(within(working).getByRole("button", { name: "Rename terminal" }));
+    const reopened = within(working).getByRole<HTMLInputElement>("textbox", { name: "Terminal name" });
+    expect([reopened.value, reopened.selectionStart, reopened.selectionEnd]).toEqual(["zsh", 0, 3]);
+  });
+
   it("pins from the row menu and asks before closing the running terminal", async () => {
     const operator = installOperator({
       "local-terminal:watch": watching([fact("t1", "zsh"), fact("t2", "build", { status: "working" })]),

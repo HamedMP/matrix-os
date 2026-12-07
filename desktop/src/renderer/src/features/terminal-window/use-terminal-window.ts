@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   terminalSidebarOrder,
   terminalStatusSections,
+  type TerminalRenameSelection,
   type TerminalSidebarEntry,
   type TerminalSidebarRow,
 } from "@matrix-os/ui/terminal-status-sidebar";
@@ -63,6 +64,11 @@ export function useTerminalWindow() {
   // The overview of every terminal in the active space, in place of the panes.
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [renameEdit, setRenameEdit] = useState<{ key: string; name: string; value: string } | null>(null);
+  const renameSelection = useRef<TerminalRenameSelection | null>(null);
+  const renameKey = renameEdit?.key;
+  useLayoutEffect(() => {
+    if (!renameKey) renameSelection.current = null;
+  }, [renameKey]);
   // A terminal about to be ended: its friendly name, and whether it is one pane of a split.
   const [closing, setClosing] = useState<{ key: string; name: string; pane: boolean } | null>(null);
   // The last computer action that did not take effect, shown until the next one.
@@ -497,7 +503,7 @@ export function useTerminalWindow() {
     /** The find request for this terminal: only the one it was made on sees it. */
     findRequestFor: (key: string | null) => (key && find.key === key ? find.request : 0),
     picker: { open: pickerOpen, close: () => setPickerOpen(false) },
-    sidebarRename: { edit: inlineRename ? renameEdit : null, start: startRename, change: changeRename, finish: finishRename },
+    sidebarRename: { edit: inlineRename ? renameEdit : null, selection: renameSelection, start: startRename, change: changeRename, finish: finishRename },
     dialogRename: { edit: inlineRename ? null : renameEdit, change: changeRename, finish: finishRename },
     closing, setClosing,
     select: show, createLocal: startLocal, createCloud: startCloud, rename, close, requestClose, openInTab: showInTab, paneButton,
