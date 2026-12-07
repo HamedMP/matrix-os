@@ -10,6 +10,8 @@ import { useShellSessions, type ShellSessionSummary, type ShellVisualStatus } fr
 import { useStudioSpike } from "../../stores/studio-spike";
 import { useUi } from "../../stores/ui";
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
+import { createCanonicalChatClient } from "../../lib/canonical-chat-client";
+import { useWorkRailPage } from "../work/work-rail/use-work-rail-order";
 import { StudioPresentationContext } from "./studio-context";
 import "./studio.css";
 
@@ -68,6 +70,16 @@ export default function StudioShell() {
   const handle = useConnection((s) => s.handle);
   const [filter, setFilter] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const runtimeSlot = useConnection((s) => s.runtimeSlot);
+  const chatClient = useMemo(() => api ? createCanonicalChatClient(api) : null, [api]);
+  const [chatVersion, setChatVersion] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setChatVersion((v) => v + 1), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const needsYou = useWorkRailPage(chatClient, { group: "needsYou" }, `studio:${runtimeSlot}`, chatVersion, 8);
+  const workingChats = useWorkRailPage(chatClient, { group: "working" }, `studio:${runtimeSlot}`, chatVersion, 8);
+  const recentChats = useWorkRailPage(chatClient, { group: "done" }, `studio:${runtimeSlot}`, chatVersion, 12);
 
   useEffect(() => {
     if (!api) return;
@@ -122,6 +134,26 @@ export default function StudioShell() {
             <button type="button" className="studio-kbd" onClick={() => useUi.getState().setPaletteOpen(true)}>⌘K</button>
           </label>
           <div className="studio-sidebar-scroll">
+            <section className="studio-section">
+              <header className="studio-section-head">
+                <span>Chats</span>
+                <button type="button" className="studio-icon-button" aria-label="New chat" onClick={() => open({ kind: "chat", title: "Chat", closable: false })}><Plus size={14} /></button>
+              </header>
+              {[...needsYou.rows.map((row) => ({ row, status: "waiting" as const })), ...workingChats.rows.map((row) => ({ row, status: "running" as const })), ...recentChats.rows.map((row) => ({ row, status: "idle" as const }))]
+                .filter(({ row }) => !query || (row.chat.title ?? "").toLowerCase().includes(query))
+                .map(({ row, status }) => {
+                  const title = row.chat.title || "Untitled chat";
+                  const active = (activeTab?.kind === "chat" || activeTab?.kind === "work") && activeTab.chatId === row.chat.id;
+                  return (
+                    <button key={row.chat.id} type="button" className="studio-row" data-active={active || undefined}
+                      onClick={() => open({ kind: "chat", title, chatId: row.chat.id, chatTitle: title, closable: false })}>
+                      <span className="studio-row-icon">{status === "idle" ? <MessageSquare size={13} /> : <StatusMark status={status} />}</span>
+                      <span className="studio-row-label">{title}</span>
+                      <span className="studio-card-time">{ago(row.chat.activityAt ?? row.chat.updatedAt)}</span>
+                    </button>
+                  );
+                })}
+            </section>
             <section className="studio-section">
               <header className="studio-section-head">
                 <span>Terminals</span>

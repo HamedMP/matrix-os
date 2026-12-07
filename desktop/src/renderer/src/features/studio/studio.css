@@ -59,6 +59,7 @@
 .studio-row { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border-radius: 6px; text-align: left; color: var(--text-primary); }
 .studio-row:hover { background: var(--studio-hover); }
 .studio-row[data-active] { background: var(--studio-selected); }
+.studio-row-icon { width: 16px; flex: 0 0 16px; display: grid; place-items: center; color: var(--text-tertiary); }
 .studio-row-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .studio-project-badge { width: 16px; height: 16px; flex: 0 0 16px; display: grid; place-items: center; border-radius: 4px; font-size: 10px; font-weight: 600; color: var(--text-secondary); background: var(--studio-selected); }
 .studio-empty { padding: 4px 8px; color: var(--text-tertiary); font-size: 12px; }
