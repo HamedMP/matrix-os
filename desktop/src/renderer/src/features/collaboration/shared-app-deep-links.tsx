@@ -6,7 +6,7 @@ import { invoke, onEvent } from "../../lib/operator";
 import { useTabs } from "../../stores/tabs";
 import { useConnection } from "../../stores/connection";
 import { useDesktopSurfaces } from "../../stores/desktop-surfaces";
-import { lookupSharedApp, sharedAppTargetName } from "@matrix-os/ui/collaborative-app-sharing";
+import { lookupSharedApp, sharedAppTargetName, SHARED_APP_OWNER_CHECK_MESSAGE } from "@matrix-os/ui/collaborative-app-sharing";
 import { useDesktopCollaborationApi } from "./DesktopCollaborationOrganization";
 
 interface PendingSharedAppLink { link: SharedAppDeepLink | null; set(link: SharedAppDeepLink | null): void }
@@ -57,6 +57,7 @@ export function SharedAppDeepLinkOpener() {
     void lookupSharedApp(api, link.scopeId).then((target) => {
       if (!settle()) return;
       if (!target) { toast.error(NOT_SHARED_WITH_YOU); return; }
+      if (target.availability === "needs_recheck") { toast.error(SHARED_APP_OWNER_CHECK_MESSAGE); return; }
       // Honour the link's expectations, like the web /shared/app route.
       if ((link.expectedShareRevision && link.expectedShareRevision !== target.shareRevision)
         || (link.expectedBuildId && link.expectedBuildId !== target.buildId)) { toast.error(OUTDATED_LINK); return; }

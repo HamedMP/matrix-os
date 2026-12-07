@@ -13,6 +13,12 @@ import type { CollaborationApi } from "./ChatCollaboratorsDialog.js";
 const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
+export class CollaborationHttpError extends Error {
+  constructor(readonly status: number) {
+    super("CollaborationUnavailable");
+  }
+}
+
 /**
  * Platform REST client for discovery and other scope-free collaboration routes.
  * It carries no realtime streams: scope content and event/terminal sockets go
@@ -54,7 +60,11 @@ export function createCollaborationBrowserApi(options: {
         ...(form ? { body: form } : serialized === undefined ? {} : { body: serialized }),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
-      if (!response.ok || !response.headers.get("content-type")?.startsWith("application/json")) {
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new CollaborationHttpError(response.status);
+      }
+      if (!response.headers.get("content-type")?.startsWith("application/json")) {
         await response.body?.cancel();
         throw new Error("CollaborationUnavailable");
       }
@@ -62,6 +72,7 @@ export function createCollaborationBrowserApi(options: {
       if (text === null) throw new Error("CollaborationUnavailable");
       return JSON.parse(text) as unknown;
     } catch (error: unknown) {
+      if (error instanceof CollaborationHttpError) throw error;
       if (!(error instanceof Error && error.message === "CollaborationUnavailable")) {
         console.warn("[chat-collaboration] request failed", error instanceof Error ? error.name : "UnknownError");
       }

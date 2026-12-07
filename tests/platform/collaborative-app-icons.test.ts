@@ -76,7 +76,7 @@ describe("collaborative app icons", () => {
     await destroyPlatformCollaborationTestDatabase(fixture);
   });
 
-  async function share(input: { name?: string; iconSha256?: string; revision?: number; state?: "active" | "stopped"; runtime?: string } = {}) {
+  async function share(input: { name?: string; iconSha256?: string; revision?: number; state?: "active" | "needs_recheck" | "stopped"; runtime?: string } = {}) {
     const runtime = input.runtime ?? runtimeId;
     return repository.applyDirectoryEvent({
       eventId: `20000000-0000-4000-8000-00000000000${input.revision ?? 1}`,
@@ -137,6 +137,13 @@ describe("collaborative app icons", () => {
       .toBe(422);
     expect((await routes.request("/api/collaboration/shared-apps?fields=display&fields=display", { headers: { "x-test-actor": member } })).status)
       .toBe(422);
+  });
+
+  it("serves the thumbnail to current members while the shared app awaits an owner check", async () => {
+    await share({ name: "Team Tracker", iconSha256: pngSha, state: "needs_recheck" });
+    expect((await iconRequest(member)).status).toBe(200);
+    currentMemberships.delete(`${member}:org_matrix_team`);
+    expect((await iconRequest(member)).status).toBe(404);
   });
 
   it("serves icon bytes to a current member with inert, versioned caching headers", async () => {

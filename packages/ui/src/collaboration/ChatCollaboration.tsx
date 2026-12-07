@@ -3,7 +3,6 @@ import { randomUUID } from "../random-uuid.js";
 import {
   CollaborationChatMessagesResponseSchema,
   CollaborationChatSchema,
-  CollaborativeAppDirectoryItemSchema,
   CollaborationDiscoveryResponseSchema,
   CollaborationDiscoveryItemSchema,
   CollaborationInvitationSchema,
@@ -32,6 +31,8 @@ import { useSessionDiscussion } from "./useSessionDiscussion.js";
 import { notifyCollaborationDiscoveryChanged } from "./discovery-events.js";
 import { isAcceptedProjectOwnedByRail } from "./discovery-visibility.js";
 import { SharedAppViewer } from "./SharedAppViewer.js";
+import { lookupSharedApp } from "./shared-app-lookup.js";
+import { SHARED_APP_OWNER_CHECK_MESSAGE } from "./useSharedAppDirectory.js";
 import { createSharedAppTransport, startSharedAppLaunch, type SharedAppInitialLaunch } from "./shared-app-transport.js";
 import type { CollaborationDirectClient } from "./direct-client.js";
 
@@ -117,10 +118,11 @@ function SharedAppScopeView({ api, scopeId, expectedBuildId, expectedShareRevisi
     const initialLaunch = expectedBuildId && expectedShareRevision
       ? startSharedAppLaunch(api, scopeId, { buildId: expectedBuildId, shareRevision: expectedShareRevision })
       : undefined;
-    void findSharedApp(api, scopeId)
+    void lookupSharedApp(api, scopeId)
       .then((value) => {
-        if ((expectedBuildId && value.buildId !== expectedBuildId)
-          || (expectedShareRevision && value.shareRevision !== expectedShareRevision)) {
+        if (!value) throw new Error("SharedAppTargetUnavailable");
+        if (value.availability !== "needs_recheck" && ((expectedBuildId && value.buildId !== expectedBuildId)
+          || (expectedShareRevision && value.shareRevision !== expectedShareRevision))) {
           throw new Error("SharedAppTargetChanged");
         }
         if (active) setOpened({ target: value, ...(initialLaunch ? { initialLaunch } : {}) });
@@ -132,9 +134,10 @@ function SharedAppScopeView({ api, scopeId, expectedBuildId, expectedShareRevisi
     return () => { active = false; };
   }, [api, expectedBuildId, expectedShareRevision, scopeId]);
   const direct = directClientOf(api);
-  const transport = useMemo(() => opened && direct
+  const transport = useMemo(() => opened && direct && opened.target.availability !== "needs_recheck"
     ? createSharedAppTransport({ platform: api, direct, target: opened.target, initialLaunch: opened.initialLaunch })
     : null, [api, direct, opened]);
+  if (target?.availability === "needs_recheck") return <SafeError title={SHARED_APP_OWNER_CHECK_MESSAGE} />;
   if (failed || (target && !direct)) return <SafeError title="Shared app unavailable" />;
   if (!target || !transport) return <p role="status" className="p-8">Loading shared app…</p>;
   return <SharedAppViewer target={target} transport={transport} />;
@@ -146,12 +149,6 @@ function directClientOf(api: CollaborationApi): Pick<CollaborationDirectClient, 
   return typeof direct.request === "function" && typeof direct.subscribeEvents === "function" && typeof direct.close === "function"
     ? direct as Pick<CollaborationDirectClient, "request" | "subscribeEvents" | "close">
     : null;
-}
-
-async function findSharedApp(api: CollaborationApi, scopeId: string): Promise<CollaborativeAppDirectoryItem> {
-  return CollaborativeAppDirectoryItemSchema.parse(await api.get(
-    `/api/collaboration/shared-apps/${encodeURIComponent(scopeId)}`,
-  ));
 }
 
 function CollaborationHome({ api, openInvitation, openChat, openTerminal, openProject, openApp, hideAcceptedProjects }: {

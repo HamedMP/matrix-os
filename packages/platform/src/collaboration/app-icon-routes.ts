@@ -27,7 +27,7 @@ export function registerCollaborativeAppIconRoutes(app: Hono, options: {
     try {
       const route = await options.repository.getDirectoryRoute(scopeId.data);
       if (!route || route.kind !== "app" || route.audience !== "current_membership" || !route.organizationId
-        || !route.app || route.app.state !== "active" || !route.app.iconSha256) {
+        || !route.app || route.app.state === "stopped" || !route.app.iconSha256) {
         return safeJson(c, "Collaboration resource not found", 404);
       }
       if (!options.isCurrentOrganizationMember) return safeJson(c, "Collaboration unavailable", 503);
