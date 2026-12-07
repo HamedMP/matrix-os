@@ -302,6 +302,14 @@ describe("MessagingBridgeStore", () => {
     expect((await store.readLatestMessages(otherOwnerId, room, 50)).page.items).toEqual([]);
   });
 
+  it("records linked and discovered accounts whose names contain NUL", async () => {
+    await store.recordLinkedAccount({ ownerId, network: "telegram", loginId: "tg_nul", displayName: "Ann\u0000B" });
+    await expect(store.recordDiscoveredAccount({ ownerId, network: "linkedin", loginId: "li_nul", displayName: "Bo\u0000b" }))
+      .resolves.toMatchObject({ accountId: expect.stringMatching(/^acct_/) });
+    const names = (await store.listBridgeAccounts(ownerId)).map((account) => account.displayName);
+    expect(names).toEqual(expect.arrayContaining(["Ann�B", "Bo�b"]));
+  });
+
   it("records a discovered login once and never revives an account the owner removed", async () => {
     const discovered = await store.recordDiscoveredAccount({ ownerId, network: "telegram", loginId: "login_tg" });
     expect(discovered?.accountId).toMatch(/^acct_/);

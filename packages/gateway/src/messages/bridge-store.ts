@@ -565,12 +565,12 @@ export class MessagingBridgeStore {
           owner_id: input.ownerId,
           network_slug: input.network,
           external_account_id: input.loginId,
-          display_name: input.displayName ?? null,
+          display_name: input.displayName === undefined ? null : storableText(input.displayName),
           status: "connected",
           status_reason: null,
         })
         .onConflict((oc) => oc.columns(["owner_id", "network_slug", "external_account_id"]).doUpdateSet({
-          display_name: input.displayName ?? null,
+          display_name: input.displayName === undefined ? null : storableText(input.displayName),
           status: "connected",
           status_reason: null,
           updated_at: now,
@@ -601,7 +601,7 @@ export class MessagingBridgeStore {
           owner_id: input.ownerId,
           network_slug: input.network,
           external_account_id: input.loginId,
-          display_name: input.displayName ?? null,
+          display_name: input.displayName === undefined ? null : storableText(input.displayName),
           status: "connected",
           status_reason: null,
         })
