@@ -613,6 +613,22 @@ describe("messaging bridge owner routes", () => {
       expect(homeserver.sent.map((entry) => entry.txnId)).toEqual(["txn_rollout1"]);
     });
 
+    it("also stops sync and forgets the session when the platform refuses this machine's credential", async () => {
+      await seedConversation();
+      await restartWithStoredSession();
+      await service.resume();
+      expect(sync.running()).toBe(true);
+
+      // A rotated or no longer valid machine token: a definite refusal, not an outage.
+      platform.reply("GET /whatsapp/logins", { status: 401, body: { error: { code: "unauthorized", message: "Unauthorized" } } });
+      clock += BRIDGE_AUTHORIZATION_TTL_MS + 1;
+      service.sweep();
+      await vi.waitFor(() => expect(sync.running()).toBe(false));
+      await vi.waitFor(() => expect(sessionStore.data[ownerId]).toBeUndefined());
+      expect((await call("POST", sendPath, { body: "after", clientTxnId: "txn_rollout3" })).status).toBeGreaterThanOrEqual(400);
+      expect(homeserver.sent).toEqual([]);
+    });
+
     it("does not resume sync from a stored token after a restart", async () => {
       await seedConversation();
       platform.reply("GET /whatsapp/logins", notEnabled);
