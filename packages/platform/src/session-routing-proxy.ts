@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { z } from 'zod/v4';
+import { MANAGED_TERMINAL_OWNER_GRANT_HEADER } from '@matrix-os/contracts/managed-terminal-control';
 import { GMAIL_HOSTED_GRANT_PROOF_HEADER, GMAIL_HOSTED_REVOCATION_PROOF_HEADER } from '@matrix-os/contracts';
 import {
   NATIVE_APP_SESSION_PROXY_HEADER,
@@ -29,6 +30,7 @@ const SENSITIVE_PROXY_HEADERS = new Set([
   'x-matrix-routine-creation-proof',
   'x-matrix-routine-full-access-proof',
   'x-matrix-preview-drive-turn-proof',
+  MANAGED_TERMINAL_OWNER_GRANT_HEADER,
   'x-matrix-google-owner-authorization',
   GMAIL_HOSTED_REVOCATION_PROOF_HEADER,
   GMAIL_HOSTED_GRANT_PROOF_HEADER,

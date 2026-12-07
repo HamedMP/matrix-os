@@ -47,7 +47,9 @@
     "./office-documents": "./src/office-documents.ts",
     "./keyboard-shortcuts": "./src/keyboard-shortcuts.ts",
     "./herdr-terminals": "./src/herdr-terminals.ts",
-    "./onboarding-guardian": "./src/onboarding-guardian.ts"
+    "./onboarding-guardian": "./src/onboarding-guardian.ts",
+    "./managed-terminal-control": "./src/managed-terminal-control.ts",
+    "./managed-terminal-proof": "./src/managed-terminal-proof.ts"
   },
   "imports": {
     "#notifications": "./src/notifications.ts",

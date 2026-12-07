@@ -85,6 +85,8 @@ import {
 } from './stripe-billing.js';
 import type { CustomerVpsObjectStore } from './customer-vps-r2.js';
 import { deriveSiteEmailReadiness, registerSiteRoutesIfConfigured } from './sites/registration.js';
+import { createManagedTerminalControlRoutes } from './managed-terminal-control-routes.js';
+import type { ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { recordPlatformHttpRequest } from './metrics.js';
 import {
   createLaunchReadinessService,
@@ -317,6 +319,7 @@ export function createApp(deps: {
   assertPrimaryStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   substrateRegistry?: SubstrateRegistry;
+  serverFlags?: ServerFeatureFlags;
   freeTier?: FreeTierRuntime;
   /** Writes owners' plans to Clerk metadata and PostHog after entitlement writes commit (ENG-520). */
   ownerPlanSync?: Pick<OwnerPlanSync, 'schedule'>;
@@ -747,6 +750,9 @@ export function createApp(deps: {
   // Session-based routing:
   // - app.matrix-os.com -> Clerk session -> Matrix OS shell/gateway
   // - code.matrix-os.com -> Clerk session -> code-server on the user's VPS
+  app.route('/', createManagedTerminalControlRoutes({
+    db, platformSecret, env: appEnv, serverFlags: deps.serverFlags, privatePreviewEligibility, substrates, dispatcher: customerVpsProxyDispatcher,
+  }));
   // A ten-minute dictation and a document save are larger than the general limit; only their exact paths get more.
   app.use('*', runtimeProxyBodyLimit(PROXY_BODY_LIMIT), createSessionRoutingMiddleware({
     db,
@@ -754,6 +760,7 @@ export function createApp(deps: {
     orchestrator,
     clerkAuth,
     appEnv,
+    serverFlags: deps.serverFlags,
     browserApprovals,
     platformSecret,
     platformJwtSecret,
