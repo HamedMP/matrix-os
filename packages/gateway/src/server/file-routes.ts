@@ -30,6 +30,7 @@ import type { RequestPrincipal } from "../request-principal.js";
 import { fileSearch } from "../file-search.js";
 import { fileDelete, trashList, trashRestore, trashEmpty } from "../trash.js";
 import { listProjects } from "../projects.js";
+import { isNotModified } from "../security/document-isolation.js";
 import {
   ProjectFenceError,
 } from "../collaboration/project-fence.js";
@@ -359,7 +360,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     if (imageMimeTypes[ext]) {
       const stat = statSync(fullPath);
       const etag = `"${stat.mtimeMs.toString(36)}-${stat.size.toString(36)}"`;
-      if (c.req.header("if-none-match") === etag) {
+      if (isNotModified(c, imageMimeTypes[ext], etag)) {
         return c.body(null, 304);
       }
       const buffer = readFileSync(fullPath);
