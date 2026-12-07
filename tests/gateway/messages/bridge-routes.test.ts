@@ -17,7 +17,7 @@ import { createMessagingBridgePlatformClient } from "../../../packages/gateway/s
 import { createBridgeMatrixClient } from "../../../packages/gateway/src/messages/bridge-matrix-client.js";
 import { createBridgeSessionProvider } from "../../../packages/gateway/src/messages/bridge-session.js";
 import { createBridgeSyncService, type BridgeSyncLock } from "../../../packages/gateway/src/messages/bridge-sync.js";
-import { BRIDGE_AUTHORIZATION_TTL_MS, createMessagingBridgeService, type MessagingBridgeService } from "../../../packages/gateway/src/messages/bridge-service.js";
+import { BRIDGE_AUTHORIZATION_TTL_MS, INTERRUPTED_SEND_AFTER_MS, createMessagingBridgeService, type MessagingBridgeService } from "../../../packages/gateway/src/messages/bridge-service.js";
 import { createMessagingBridgeRoutes } from "../../../packages/gateway/src/messages/bridge-routes.js";
 import { BridgeLinkSessions } from "../../../packages/gateway/src/messages/bridge-link-sessions.js";
 import { bridgeServer, bridgeSession, fakeHomeserver, json, memorySessionStore } from "./bridge-fixtures.js";
@@ -534,7 +534,7 @@ describe("messaging bridge owner routes", () => {
     await store.claimOutgoing({ ownerId, roomId: room, clientTxnId: "txn_stuck001", body: "typed before the restart" });
 
     await service.close();
-    clock = Date.now() + 1_000;
+    clock = Date.now() + INTERRUPTED_SEND_AFTER_MS + 1_000;
     service = buildService();
     app = mount(service);
     await service.resume();
@@ -549,6 +549,37 @@ describe("messaging bridge owner routes", () => {
     const retried = await call("POST", `/conversations/${encodeURIComponent(room)}/send`, { body: "typed before the restart", clientTxnId: "txn_stuck001" });
     expect(MessagingBridgeMessageSchema.parse(retried.body)).toMatchObject({ delivery: "sent", clientTxnId: "txn_stuck001" });
     expect(homeserver.sent.map((entry) => entry.txnId)).toEqual(["txn_stuck001"]);
+  });
+
+  it("leaves a fresh send to the gateway delivering it when a second gateway starts, and lets its confirmation win", async () => {
+    await seedConversation();
+    const repository = new MessagingKyselyRepository(kysely as never);
+    await kysely.insertInto("messaging_permissions").values({
+      owner_id: ownerId, room_id: room, read_enabled: true, reply_enabled: true, automation_enabled: false, mention_only: false, revision: 2,
+    }).onConflict((oc) => oc.columns(["owner_id", "room_id"]).doUpdateSet({ reply_enabled: true, revision: 2 })).execute();
+    const draft = await repository.createReply({
+      ownerId, roomId: room, source: "hermes", status: "approval_required", body: "approved", permissionRevision: 2, clientTxnId: "txn_reply_live",
+    });
+    // Another gateway on the same owner database is delivering both right now.
+    await repository.approveReply({ ownerId, replyId: draft.id, baseStatus: "approval_required" });
+    await store.claimOutgoing({ ownerId, roomId: room, clientTxnId: "txn_live0001", body: "being delivered" });
+
+    clock = Date.now() + 1_000;
+    const second = buildService();
+    await second.resume();
+    second.sweep();
+    await second.close();
+    await expect(repository.getReply({ ownerId, replyId: draft.id })).resolves.toMatchObject({ status: "sending" });
+    expect((await store.listMessages(ownerId, room, { limit: 10 })).items[0]).toMatchObject({ clientTxnId: "txn_live0001", delivery: "sending" });
+
+    // Past the deadline (a stalled delivery), recovery fails it; a confirmation that still arrives wins.
+    clock = Date.now() + INTERRUPTED_SEND_AFTER_MS + 1_000;
+    const third = buildService();
+    await third.resume();
+    await third.close();
+    await expect(repository.getReply({ ownerId, replyId: draft.id })).resolves.toMatchObject({ status: "failed", failureCode: "interrupted" });
+    await expect(repository.markReplySent({ ownerId, replyId: draft.id, matrixEventId: "$late" })).resolves.toMatchObject({ status: "sent", matrixEventId: "$late" });
+    await expect(store.markOutgoingSent(ownerId, "txn_live0001", "$late_msg")).resolves.toMatchObject({ delivery: "sent", eventId: "$late_msg" });
   });
 
   describe("when the platform stops enabling the owner", () => {
