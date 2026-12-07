@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { MessagesSquare } from "lucide-react";
 import {
+  MESSAGING_BRIDGE_NETWORKS,
   type MessagingBridgeChangedEvent,
   type MessagingBridgeNetwork,
   type MessagingBridgeStatus,
@@ -20,6 +21,7 @@ import {
 } from "./bridge-client.js";
 import { deriveChatAppsSection, type ChatAppAccountRow, type ChatAppNetworkRow, type ChatAppsSectionState } from "./bridge-view.js";
 import { chatAppsStyles as s } from "./chat-apps-styles.js";
+import { ChatInbox } from "./ChatInbox.js";
 import { LinkAccountDialog } from "./LinkAccountDialog.js";
 import { useMessagingBridgeChanges, type MessagingBridgeSubscribe } from "./use-bridge-changes.js";
 
@@ -162,6 +164,12 @@ function ChatAppsContent({
             />
           ))}
         </ul>
+      ) : null}
+      {/* One inbox across ready, outage and error states keeps the open thread, drafts and failed sends. */}
+      {view.kind === "ready" || view.kind === "unavailable" || view.kind === "error" ? (
+        <ChatInbox client={client} subscribe={subscribe} connected={connected} connectionEpoch={connectionEpoch}
+          networks={view.kind === "ready" ? view.rows.map((row) => row.network) : [...MESSAGING_BRIDGE_NETWORKS]}
+          hasAccounts={view.kind === "ready" ? view.hasAccounts : true} />
       ) : null}
       {linking ? (
         <LinkAccountDialog
