@@ -1,4 +1,5 @@
 import type { MatrixOpenAiConnection } from "@matrix-os/contracts";
+import type { AntigravityCliProbe } from "../coding-agents/antigravity-cli.js";
 import type { NativeObservationReadScope } from "./hermes-observation-renewal.js";
 import type { CanonicalNativeHarnessCatalogReader } from "./native-harness-canonical-projection.js";
 import type { ProviderSnapshotReadOptions } from "./snapshot-read-options.js";
@@ -68,6 +69,8 @@ interface AiProviderServiceOptions {
   nativeHarnessCatalogReader?: GenericHarnessModelCatalogReader;
   hermesRuntimeSource?: AgentRuntimeSource;
   openclawRuntimeSource?: AgentRuntimeSource;
+  /** Shared bounded `agy models` probe; the same instance feeds driver inventory. */
+  antigravityProbe?: AntigravityCliProbe;
   homePath: string;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
@@ -243,7 +246,7 @@ export class AiProviderService implements AiProviderSnapshotReader {
     );
     this.#driverInventory = options.driverInventory;
     this.#nativeHarnessCatalogReader = options.nativeHarnessCatalogReader ? createCanonicalNativeHarnessCatalogReader(options.nativeHarnessCatalogReader,
-      { hermesRuntimeSource: options.hermesRuntimeSource, openclawRuntimeSource: options.openclawRuntimeSource, now: this.#now }) : undefined;
+      { hermesRuntimeSource: options.hermesRuntimeSource, openclawRuntimeSource: options.openclawRuntimeSource, antigravityProbe: options.antigravityProbe, now: this.#now }) : undefined;
     this.#fundedReadiness = options.fundedReadinessReader;
     this.#codexNativeKeyReadiness = options.codexNativeKeyReadiness;
     this.#codexLocalObservation = options.codexLocalObservation;

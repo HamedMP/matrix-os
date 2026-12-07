@@ -242,3 +242,33 @@ describe("native harness canonical projection bounds", () => {
     for (const variant of variants) expect(AiNativeHarnessCatalogSchema.safeParse(variant).success).toBe(false);
   });
 });
+
+describe("Antigravity native catalog", () => {
+  const ready = { state: "ready" as const, checkedAt: now, staleAfter: "2026-08-29T20:31:00.000Z", action: "none" as const, safeReason: null };
+  const profile = { harness: "antigravity" as const, providerId: "antigravity", providerDisplayName: "Antigravity",
+    models: [{ id: "antigravity:gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", enabled: true }],
+    defaultModelId: "antigravity:gemini-4-neon-high",
+    localObservation: { state: "unknown" as const, checkedAt: null, staleAfter: null }, readiness: ready };
+
+  it("carries probe readiness for Antigravity and accepts five harness failures", () => {
+    expect(AiNativeHarnessCatalogSchema.parse({ profiles: [profile], failures: [] }).profiles[0]?.readiness).toEqual(ready);
+    expect(AiNativeHarnessCatalogSchema.safeParse({ profiles: [], failures: ["pi", "opencode", "hermes", "openclaw", "antigravity"] }).success).toBe(true);
+    const signedOut = { ...profile, models: [], defaultModelId: null,
+      readiness: { state: "auth_required" as const, checkedAt: now, staleAfter: null, action: "connect" as const, safeReason: "auth" as const } };
+    expect(AiNativeHarnessCatalogSchema.safeParse({ profiles: [signedOut], failures: [] }).success).toBe(true);
+  });
+
+  it("rejects Antigravity profiles without probe readiness, under another provider, or ready without a model", () => {
+    const { readiness: _readiness, ...withoutReadiness } = profile;
+    const variants = [
+      withoutReadiness,
+      { ...profile, providerId: "google", models: [{ id: "google:gemini", displayName: "Gemini", enabled: true }], defaultModelId: "google:gemini" },
+      { ...profile, models: [], defaultModelId: null },
+      { ...profile, readiness: { ...ready, state: "auth_required" as const, action: "connect" as const, safeReason: "auth" as const } },
+    ];
+    for (const variant of variants) expect(AiNativeHarnessCatalogSchema.safeParse({ profiles: [variant], failures: [] }).success).toBe(false);
+    const piWithReadiness = { harness: "pi" as const, providerId: "custom", providerDisplayName: "Custom",
+      models: [], defaultModelId: null, localObservation: profile.localObservation, readiness: ready };
+    expect(AiNativeHarnessCatalogSchema.safeParse({ profiles: [piWithReadiness], failures: [] }).success).toBe(false);
+  });
+});

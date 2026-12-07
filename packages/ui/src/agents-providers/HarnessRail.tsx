@@ -53,7 +53,7 @@ export function HarnessRail({
       {(["Coding agents", "General agents"] as const).map((group) => {
         const isCodingGroup = group === "Coding agents";
         const order: ProviderHarnessKind[] = isCodingGroup
-          ? ["claude", "codex", "opencode", "pi"]
+          ? ["claude", "codex", "opencode", "pi", "antigravity"]
           : ["hermes", "openclaw"];
         const items = [
           ...harnesses.map((item) => ({

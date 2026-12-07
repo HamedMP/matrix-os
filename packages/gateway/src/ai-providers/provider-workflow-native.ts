@@ -102,7 +102,10 @@ export async function createNativeProviderWorkflowAdapters(options: {
   if (snapshot.access.mode !== 'writable')
     return [];
   const inventory = options.inventory ? await options.inventory() : [];
-  const rows: Array<Pick<typeof snapshot.harnesses[number], 'id' | 'harness' | 'displayName' | 'installState' | 'loginMethods' | 'selectedAccountId'>> = snapshot.harnesses.map(row => ({ ...row, loginMethods: [...row.loginMethods] }));
+  type WorkflowHarnessRow = Pick<typeof snapshot.harnesses[number], 'id' | 'displayName' | 'installState' | 'loginMethods' | 'selectedAccountId'>
+    & { harness: Exclude<typeof snapshot.harnesses[number]['harness'], 'antigravity'> };
+  // Antigravity has no workflow adapter yet; it must not fall through to OpenCode's.
+  const rows: WorkflowHarnessRow[] = snapshot.harnesses.flatMap(row => row.harness === 'antigravity' ? [] : [{ ...row, harness: row.harness, loginMethods: [...row.loginMethods] }]);
   for (const driver of inventory) {
     const kind = driver.id === 'claude_code' ? 'claude' : driver.id;
     if (!['claude', 'codex', 'pi', 'opencode', 'hermes', 'openclaw'].includes(kind) || rows.some(row => row.harness === kind))
