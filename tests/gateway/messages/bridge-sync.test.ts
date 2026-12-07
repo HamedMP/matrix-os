@@ -243,6 +243,27 @@ describe("messaging bridge sync service", () => {
     expect(released.rows[0]?.count).toBe(0);
   });
 
+  it("reports the lock lost when its pinned connection stops answering", async () => {
+    let dropped = false;
+    // Every query fails once the connection is "gone", as on a closed Postgres socket.
+    const failing = kysely.withPlugin({
+      transformQuery(args) {
+        if (dropped) throw new Error("Connection terminated unexpectedly");
+        return args.node;
+      },
+      async transformResult(args) {
+        return args.result;
+      },
+    });
+    const lock = createPostgresAdvisoryLock(failing, { heartbeatMs: 5 });
+    const handle = await lock.tryAcquire(ownerId);
+    expect(handle).not.toBeNull();
+    expect(handle!.lost.aborted).toBe(false);
+    dropped = true;
+    await vi.waitFor(() => expect(handle!.lost.aborted).toBe(true));
+    await handle!.release();
+  });
+
   it("fills a limited timeline's gap from prev_batch back to the stored position before advancing", async () => {
     homeserver.syncQueue.push(syncResponse("s1", { join: { [portal]: {
       state: { events: portalState("whatsapp") },

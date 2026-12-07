@@ -79,6 +79,11 @@ export class BridgeLinkSessions {
     session.stepId = stepIdOf(step);
   }
 
+  /** False once the session was cancelled, completed, expired or evicted. */
+  isCurrent(session: BridgeLinkSession): boolean {
+    return this.sessions.get(session.linkId) === session;
+  }
+
   delete(linkId: string): void {
     this.sessions.delete(linkId);
   }

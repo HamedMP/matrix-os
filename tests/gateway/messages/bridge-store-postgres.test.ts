@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MessagingKyselyRepository } from "../../../packages/gateway/src/messages/repository.js";
 import {
   MessagingBridgeStore,
   lockOwnerMessages,
   type MessagingBridgeDatabase,
 } from "../../../packages/gateway/src/messages/bridge-store.js";
+import { createPostgresAdvisoryLock } from "../../../packages/gateway/src/messages/bridge-sync.js";
 
 /**
  * Competing writes on independent PostgreSQL connections (docs/dev/testing-effectiveness.md).
@@ -28,10 +29,15 @@ describe.runIf(Boolean(process.env.MATRIX_TEST_POSTGRES_URL))("bridge store on P
       connectionString: process.env.MATRIX_TEST_POSTGRES_URL, max: 1, connectionTimeoutMillis: 2000, statement_timeout: 5000,
     }) }) });
     await sql.raw(`CREATE SCHEMA ${schema}`).execute(admin);
-    db = new Kysely<MessagingBridgeDatabase>({ dialect: new PostgresDialect({ pool: new pg.Pool({
+    const pool = new pg.Pool({
       connectionString: process.env.MATRIX_TEST_POSTGRES_URL, max: 4, connectionTimeoutMillis: 2000, statement_timeout: 5000,
       options: `-c search_path=${schema}`,
-    }) }) });
+    });
+    // As the gateway's owner pools do: a terminated connection reports here instead of crashing the run.
+    const noteConnectionError = (err: Error) => console.warn("[bridge-store-postgres.test] connection error", err.name);
+    pool.on("error", noteConnectionError);
+    pool.on("connect", (client) => client.on("error", noteConnectionError));
+    db = new Kysely<MessagingBridgeDatabase>({ dialect: new PostgresDialect({ pool }) });
     await new MessagingKyselyRepository(db as never).bootstrap();
     store = new MessagingBridgeStore(db);
     await store.bootstrap();
@@ -97,6 +103,21 @@ describe.runIf(Boolean(process.env.MATRIX_TEST_POSTGRES_URL))("bridge store on P
     // The read mark waited for the batch, so the page it returns includes the late message.
     expect(result.page.items.map((item) => item.eventId)).toContain("$late");
     expect(unread).toBe(0);
+  });
+
+  it("reports the sync lock lost when Postgres terminates its connection", async () => {
+    const handle = await createPostgresAdvisoryLock(db, { heartbeatMs: 20 }).tryAcquire(ownerId);
+    expect(handle).not.toBeNull();
+    // Postgres releases a session advisory lock with its connection; another gateway can now take it.
+    await sql`
+      SELECT pg_terminate_backend(pid) FROM pg_locks
+      WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+    `.execute(admin);
+    await vi.waitFor(() => expect(handle!.lost.aborted).toBe(true), { timeout: 3_000 });
+    await handle!.release();
+    const other = await createPostgresAdvisoryLock(db).tryAcquire(ownerId);
+    expect(other).not.toBeNull();
+    await other!.release();
   });
 
   it("applies two concurrent batches from the same position exactly once", async () => {

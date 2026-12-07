@@ -115,6 +115,15 @@ export function createMessagingBridgeService(options: {
     }
   }
 
+  /** Best-effort: a login that completed after its link ended must not stay signed in at the bridge. */
+  async function logoutAbandoned(network: MessagingBridgeNetwork, loginId: string): Promise<void> {
+    try {
+      await options.platform.logout(network, { loginId });
+    } catch (err: unknown) {
+      console.warn("[messages/bridge-service] logout of an abandoned login not confirmed", errorName(err));
+    }
+  }
+
   async function ensureSyncWhenLinked(ownerId: string): Promise<void> {
     if ((await options.store.listBridgeAccounts(ownerId)).length === 0) return;
     if (!await options.sessions.stored()) return;
@@ -291,6 +300,11 @@ export function createMessagingBridgeService(options: {
             stepId: body.stepId,
             ...(body.fields ? { fields: body.fields } : {}),
           }, { longPoll: link.stepType === "display_and_wait" });
+          // The owner may have cancelled while the bridge answered; never record that login.
+          if (!links.isCurrent(link)) {
+            if (progress.step.type === "complete") await logoutAbandoned(network, progress.step.loginId);
+            throw new MessagingBridgeServiceError("not_found");
+          }
           return await settle(link, progress.step);
         } catch (err: unknown) {
           if (err instanceof BridgePlatformError && err.code === "not_found") {

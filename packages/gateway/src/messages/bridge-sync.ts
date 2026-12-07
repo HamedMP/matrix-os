@@ -32,6 +32,7 @@ import {
 export const SYNC_BACKOFF_MIN_MS = 1_000;
 export const SYNC_BACKOFF_MAX_MS = 60_000;
 export const SYNC_LOCK_RETRY_MS = 30_000;
+export const SYNC_LOCK_HEARTBEAT_MS = 15_000;
 const IGNORED_ROOM_CAP = 256;
 /**
  * A limited timeline left events out between the stored position and this
@@ -60,7 +61,11 @@ export interface BridgeSyncLock {
  * Session-level Postgres advisory lock held on one pinned connection for the
  * lifetime of the sync loop, so two gateway processes never both sync.
  */
-export function createPostgresAdvisoryLock(kysely: Kysely<MessagingBridgeDatabase>): BridgeSyncLock {
+export function createPostgresAdvisoryLock(
+  kysely: Kysely<MessagingBridgeDatabase>,
+  options: { heartbeatMs?: number } = {},
+): BridgeSyncLock {
+  const heartbeatMs = options.heartbeatMs ?? SYNC_LOCK_HEARTBEAT_MS;
   return {
     async tryAcquire(ownerId) {
       const key = `matrix-os:messaging-bridge-sync:${ownerId}`;
@@ -74,8 +79,15 @@ export function createPostgresAdvisoryLock(kysely: Kysely<MessagingBridgeDatabas
         const locked = result.rows[0]?.locked === true;
         reportAcquired(locked);
         if (!locked) return;
+        const released = new AbortController();
+        void hold.then(() => released.abort());
         try {
-          await hold;
+          // Postgres frees the lock when this connection drops, while nothing waits on it here;
+          // a periodic query on the same connection notices the drop and reports the lock lost.
+          while (!released.signal.aborted) {
+            await abortableSleep(heartbeatMs, released.signal);
+            if (!released.signal.aborted) await sql`SELECT 1`.execute(connection);
+          }
         } finally {
           await sql`SELECT pg_advisory_unlock(hashtextextended(${key}, 0))`.execute(connection);
         }
