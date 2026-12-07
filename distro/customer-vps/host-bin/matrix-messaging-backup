@@ -23,26 +23,32 @@ STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 DEST="$BACKUP_ROOT/$STAMP"
 MESSAGING_SERVICES="matrix-homeserver.service matrix-bridge-telegram.service matrix-bridge-whatsapp.service"
 
+# Everything is written into a hidden work directory, renamed to DEST only
+# after every archive and dump succeeded: a published backup is complete.
+WORK="$BACKUP_ROOT/.partial-$STAMP-$$"
+
 restart_services() {
+  rm -rf "$WORK"
   if [ "${SERVICES_STOPPED:-0}" = "1" ] && command -v systemctl >/dev/null 2>&1; then
     systemctl start $MESSAGING_SERVICES
   fi
 }
 
 mkdir -p "$BACKUP_ROOT"
+[ ! -e "$DEST" ] || { echo "backup $DEST already exists" >&2; exit 1; }
 # A fresh directory per run, never one an earlier run (or another user) made.
-mkdir -m 700 "$DEST"
+mkdir -m 700 "$WORK"
 
 SERVICES_STOPPED=0
+trap restart_services EXIT INT TERM
 if command -v systemctl >/dev/null 2>&1; then
   systemctl stop $MESSAGING_SERVICES 2>/dev/null || true
   SERVICES_STOPPED=1
-  trap restart_services EXIT INT TERM
 fi
 
 for name in synapse mautrix-telegram mautrix-whatsapp; do
   if [ -d "$ROOT/$name" ]; then
-    tar -C "$ROOT" -czf "$DEST/$name.tar.gz" "$name"
+    tar -C "$ROOT" -czf "$WORK/$name.tar.gz" "$name"
   fi
 done
 
@@ -52,7 +58,7 @@ dump_database() {
   if [ -z "$url" ]; then
     return 0
   fi
-  pg_dump "$url" --clean --if-exists --file="$DEST/$label.sql"
+  pg_dump "$url" --clean --if-exists --file="$WORK/$label.sql"
 }
 
 if command -v pg_dump >/dev/null 2>&1; then
@@ -71,13 +77,14 @@ if command -v pg_dump >/dev/null 2>&1; then
       --table=messaging_outgoing_replies \
       --table=messaging_hermes_work_items \
       --table=messaging_automation_rules \
-      --file="$DEST/matrix-os-messaging.sql"
+      --file="$WORK/matrix-os-messaging.sql"
   fi
   dump_database synapse-db "${SYNAPSE_DATABASE_URL:-}"
   dump_database mautrix-telegram-db "${MAUTRIX_TELEGRAM_DATABASE_URL:-}"
   dump_database mautrix-whatsapp-db "${MAUTRIX_WHATSAPP_DATABASE_URL:-}"
 fi
 
+mv -T "$WORK" "$DEST"
 restart_services
 trap - EXIT INT TERM
 

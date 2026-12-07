@@ -57,6 +57,28 @@ restore_tree() {
   rm -rf "$old" "$tmp"
 }
 
+# Check the whole backup before stopping or replacing anything. pg_dump
+# writes its completion trailer last, so an empty or interrupted dump (which
+# would otherwise replay cleanly and wipe the tables) is refused.
+verify_backup() {
+  for name in synapse mautrix-telegram mautrix-whatsapp; do
+    archive="$BACKUP_DIR/$name.tar.gz"
+    if [ -f "$archive" ] && ! tar -tzf "$archive" >/dev/null; then
+      echo "backup archive $archive is damaged; nothing restored" >&2
+      exit 1
+    fi
+  done
+  for label in matrix-os-messaging synapse-db mautrix-telegram-db mautrix-whatsapp-db; do
+    file="$BACKUP_DIR/$label.sql"
+    if [ -f "$file" ] && ! tail -n 8 "$file" | grep -qx -- '-- PostgreSQL database dump complete'; then
+      echo "backup dump $file is incomplete; nothing restored" >&2
+      exit 1
+    fi
+  done
+}
+
+verify_backup
+
 SERVICES_STOPPED=0
 if command -v systemctl >/dev/null 2>&1; then
   systemctl stop $MESSAGING_SERVICES 2>/dev/null || true
