@@ -1,7 +1,20 @@
-import { readFileSync } from "node:fs";
-import { join, posix } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { createServer, request as httpRequest, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { NETWORKS, TEST_INPUTS, makeStateDir, readSecret, removeDir, runBootstrap } from "./helpers.js";
+
+const CADDY = spawnSync("sh", ["-c", "command -v caddy"], { encoding: "utf8" }).stdout.trim() || null;
+
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+  const { port } = probe.address() as AddressInfo;
+  await new Promise((resolve) => probe.close(resolve));
+  return port;
+}
 
 /** Returns the body of the first `<prefix> {` block, brace-balanced. */
 function block(source: string, prefix: string): string {
@@ -95,16 +108,44 @@ describe("bridge host reverse proxy", () => {
     expect(site).not.toContain("/_matrix/media");
   });
 
-  describe("public client matcher, evaluated against request targets", () => {
-    /** True when the rendered @client matcher would forward this raw request target to Synapse. */
-    function servesWithoutGate(target: string): boolean {
-      const matcher = lines(block(site, "@client"));
-      const pathRe = new RegExp(matcher[0].slice("path_regexp ".length));
-      const rawDeny = new RegExp(matcher[1].slice("not vars_regexp {http.request.orig_uri} ".length));
-      const rawPath = target.split("?")[0];
-      // Caddy matches path_regexp against the decoded path with dot segments and repeated slashes cleaned.
-      const cleaned = posix.normalize(decodeURIComponent(rawPath));
-      return pathRe.test(cleaned) && !rawDeny.test(target);
+  // The rendered site block runs in a real Caddy with every upstream pointed at a local stub, so
+  // these cases check Caddy's own path handling. CI images without Caddy skip this block.
+  describe.skipIf(!CADDY)("public proxy in Caddy, against raw request targets (needs caddy on PATH)", () => {
+    let caddy: ChildProcess;
+    let stub: Server;
+    let port = 0;
+
+    beforeAll(async () => {
+      stub = createServer((_req, res) => res.end("upstream"));
+      await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
+      port = await freePort();
+      const upstream = `127.0.0.1:${(stub.address() as AddressInfo).port}`;
+      const body = site.replace(/reverse_proxy \S+/g, `reverse_proxy ${upstream}`);
+      const config = join(state, "Caddyfile.test");
+      writeFileSync(config, `{\n\tadmin off\n\tauto_https off\n}\n\nhttp://127.0.0.1:${port} {${body}}\n`);
+      caddy = spawn(CADDY!, ["run", "--config", config, "--adapter", "caddyfile"], { stdio: "ignore" });
+      await vi.waitFor(() => request("/", {}), { timeout: 15_000, interval: 100 });
+    }, 20_000);
+    afterAll(async () => {
+      caddy?.kill();
+      await new Promise((resolve) => stub?.close(resolve));
+    });
+
+    function request(target: string, headers: Record<string, string>): Promise<string> {
+      return new Promise((resolve, reject) => {
+        const req = httpRequest({ host: "127.0.0.1", port, path: target, headers }, (res) => {
+          let text = "";
+          res.on("data", (chunk) => { text += chunk; });
+          res.on("end", () => resolve(text));
+        });
+        req.on("error", reject);
+        req.end();
+      });
+    }
+
+    /** True when Caddy forwards this raw request target to the upstream. */
+    async function reachesUpstream(target: string, headers: Record<string, string> = {}): Promise<boolean> {
+      return (await request(target, headers)) === "upstream";
     }
 
     const room = encodeURIComponent(`!AbCdEfGhIjKlMnOpQr:${TEST_INPUTS.MBH_SERVER_NAME}`);
@@ -117,8 +158,8 @@ describe("bridge host reverse proxy", () => {
       `/_matrix/client/v3/rooms/${room}/state`,
       `/_matrix/client/v3/rooms/${room}/join`,
       `/_matrix/client/v3/rooms/${room}/messages?dir=b&from=t1-2_3&limit=50&filter=${filter}`,
-    ])("serves the gateway route %s", (target) => {
-      expect(servesWithoutGate(target)).toBe(true);
+    ])("serves the gateway route %s", async (target) => {
+      expect(await reachesUpstream(target)).toBe(true);
     });
 
     it.each([
@@ -144,8 +185,8 @@ describe("bridge host reverse proxy", () => {
       "/_matrix/media/v3/download/server/media",
       "/_matrix/client/v1/media/download/server/media",
       "/_matrix/client/v1/media/config",
-    ])("refuses %s", (target) => {
-      expect(servesWithoutGate(target)).toBe(false);
+    ])("refuses %s", async (target) => {
+      expect(await reachesUpstream(target)).toBe(false);
     });
 
     it.each([
@@ -156,8 +197,14 @@ describe("bridge host reverse proxy", () => {
       "/_matrix/client/v3//sync",
       `/_matrix/client/v3/rooms/a%2Fb/join`,
       `/_matrix/client/v3/rooms/a%5Cb/join`,
-    ])("refuses a raw target whose decoded path only looks allowed: %s", (target) => {
-      expect(servesWithoutGate(target)).toBe(false);
+    ])("refuses a raw target whose decoded path only looks allowed: %s", async (target) => {
+      expect(await reachesUpstream(target)).toBe(false);
+    });
+
+    it("forwards client login and the admin API only with the gate", async () => {
+      expect(await reachesUpstream("/_matrix/client/v3/login")).toBe(false);
+      expect(await reachesUpstream("/_matrix/client/v3/login", { "x-matrix-bridge-gate": gate })).toBe(true);
+      expect(await reachesUpstream("/_synapse/admin/v1/server_version", { "x-matrix-bridge-gate": "wrong" })).toBe(false);
     });
   });
 
