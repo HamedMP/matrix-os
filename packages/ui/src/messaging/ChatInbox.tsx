@@ -11,6 +11,15 @@ import { ConversationThread, type ThreadViewState } from "./ConversationThread.j
 import { useMessagingBridgeChanges, type MessagingBridgeSubscribe } from "./use-bridge-changes.js";
 
 type ListState = ConversationListState;
+type ListMode = "replace" | "refresh" | "more";
+
+/** One list read runs at a time; `generation` skips reads queued before a `replace`. */
+interface ListQueue {
+  tail: Promise<void>;
+  generation: number;
+  controller: AbortController | null;
+  refreshQueued: boolean;
+}
 
 interface ThreadState extends MessagePage {
   roomId: string;
@@ -38,55 +47,92 @@ export interface ChatInboxProps {
 export function ChatInbox({ client, networks, subscribe, connected = true, connectionEpoch = 0, hasAccounts = true }: ChatInboxProps) {
   const [filter, setFilter] = useState<ConversationFilter>("all");
   const [list, setList] = useState<ListState>(EMPTY_LIST);
+  /** Mirrors `list` so a queued read sees the depth and cursor that earlier reads left behind. */
+  const listState = useRef<ListState>(EMPTY_LIST);
   const [active, setActive] = useState<MessagingBridgeConversation | null>(null);
   const [thread, setThread] = useState<ThreadState | null>(null);
   const [pendingByRoom, setPendingByRoom] = useState<Record<string, PendingSend[]>>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const listRequest = useRef<{ generation: number; controller: AbortController | null }>({ generation: 0, controller: null });
+  const listRequest = useRef<ListQueue>({ tail: Promise.resolve(), generation: 0, controller: null, refreshQueued: false });
   const threadRequest = useRef<{ generation: number; controller: AbortController | null }>({ generation: 0, controller: null });
   const activeRoom = useRef<string | null>(null);
 
   useEffect(
     () => () => {
+      // A new generation also skips list reads still queued.
+      listRequest.current.generation += 1;
       listRequest.current.controller?.abort();
       threadRequest.current.controller?.abort();
     },
     [],
   );
 
-  /** `mode: "replace"` resets the list (filter change); "refresh" merges page one; "more" appends. */
-  const loadList = async (mode: "replace" | "refresh" | "more", nextFilter: ConversationFilter, cursor?: string) => {
-    if (mode !== "more") listRequest.current.controller?.abort();
+  const updateList = (next: (prev: ListState) => ListState) => {
+    listState.current = next(listState.current);
+    setList(listState.current);
+  };
+
+  /**
+   * List reads run one at a time, so a Show more clicked during a refresh continues
+   * from the refreshed cursor and a refresh re-reads as deep as Show more reached.
+   * `replace` (filter change, retry) aborts the running read and skips queued ones.
+   */
+  const loadList = (mode: ListMode, nextFilter: ConversationFilter) => {
+    const queue = listRequest.current;
+    if (mode === "replace") {
+      queue.generation += 1;
+      queue.controller?.abort();
+      updateList(() => EMPTY_LIST);
+    } else if (mode === "refresh") {
+      // A refresh still waiting will read everything this one would.
+      if (queue.refreshQueued) return;
+      queue.refreshQueued = true;
+    } else {
+      updateList((prev) => ({ ...prev, loadingMore: true, error: null }));
+    }
+    const generation = queue.generation;
+    // runList reports its own failures; this catch only keeps one unexpected throw from stalling the queue.
+    queue.tail = queue.tail.then(() => runList(mode, nextFilter, generation)).catch((error: unknown) => {
+      console.warn("[messaging] Conversation list read failed", error instanceof Error ? error.name : "UnknownError");
+    });
+  };
+
+  const runList = async (mode: ListMode, nextFilter: ConversationFilter, generation: number) => {
+    const queue = listRequest.current;
+    if (mode === "refresh") queue.refreshQueued = false;
+    if (queue.generation !== generation) return;
     const controller = new AbortController();
-    const generation = mode === "more" ? listRequest.current.generation : listRequest.current.generation + 1;
-    listRequest.current = { generation, controller };
-    if (mode === "replace") setList(EMPTY_LIST);
-    if (mode === "more") setList((prev) => ({ ...prev, loadingMore: true, error: null }));
+    queue.controller = controller;
+    const settled = (prev: ListState) => (mode === "more" ? false : prev.loadingMore);
     const query = (pageCursor?: string) => ({ ...(nextFilter === "all" ? {} : { network: nextFilter }), ...(pageCursor ? { cursor: pageCursor } : {}) });
     try {
-      let page = await client.conversations(query(cursor), controller.signal);
+      const loaded = listState.current;
+      if (mode === "more" && !loaded.nextCursor) {
+        updateList((prev) => ({ ...prev, loadingMore: false }));
+        return;
+      }
+      let page = await client.conversations(query(mode === "more" ? loaded.nextCursor : undefined), controller.signal);
       if (mode === "refresh") {
         // Offset cursors shift when conversations arrive anywhere, so merging page one can skip
         // some: re-read from the top as deep as loaded (bounded) and replace list and cursor.
         let items = page.items;
-        for (let pages = 1; page.nextCursor && items.length < list.items.length && pages < REFRESH_MAX_PAGES; pages += 1) {
+        for (let pages = 1; page.nextCursor && items.length < loaded.items.length && pages < REFRESH_MAX_PAGES; pages += 1) {
           page = await client.conversations(query(page.nextCursor), controller.signal);
           items = mergeConversations(items, page.items);
         }
         page = { items, ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
       }
-      if (listRequest.current.generation !== generation) return;
-      // A refresh that finished meanwhile replaced the cursor this page started from: drop the page.
-      setList((prev) => (mode === "more" && prev.nextCursor !== cursor ? { ...prev, loadingMore: false } : {
+      if (queue.generation !== generation) return;
+      updateList((prev) => ({
         items: mode === "more" ? mergeConversations(prev.items, page.items) : page.items,
         nextCursor: page.nextCursor,
         loading: false,
-        loadingMore: false,
+        loadingMore: settled(prev),
         error: null,
       }));
     } catch (error: unknown) {
-      if (isBridgeAbort(error) || listRequest.current.generation !== generation) return;
-      setList((prev) => ({ ...prev, loading: false, loadingMore: false, error: bridgeErrorText(error) }));
+      if (isBridgeAbort(error) || queue.generation !== generation) return;
+      updateList((prev) => ({ ...prev, loading: false, loadingMore: settled(prev), error: bridgeErrorText(error) }));
     }
   };
 
@@ -116,12 +162,12 @@ export function ChatInbox({ client, networks, subscribe, connected = true, conne
 
   // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- one bootstrap read of page one on mount, bounded by the client's 10 s timeout and aborted on unmount; later reads are driven by user actions and owner-socket change events
   useEffect(() => {
-    void loadList("replace", "all");
+    loadList("replace", "all");
     // react-doctor-disable-next-line react-doctor/exhaustive-deps -- mount-only bootstrap; loadList reads refs and the client, which is fixed for this mount
   }, []);
 
   useMessagingBridgeChanges(subscribe, (event: MessagingBridgeChangedEvent | null) => {
-    void loadList("refresh", filter);
+    loadList("refresh", filter);
     const roomId = activeRoom.current;
     if (!roomId) return;
     if (event === null || (event.scope === "messages" && (!event.roomId || event.roomId === roomId))) {
@@ -132,7 +178,7 @@ export function ChatInbox({ client, networks, subscribe, connected = true, conne
   const chooseFilter = (next: ConversationFilter) => {
     if (next === filter) return;
     setFilter(next);
-    void loadList("replace", next);
+    loadList("replace", next);
   };
 
   const openConversation = (conversation: MessagingBridgeConversation) => {
@@ -215,8 +261,8 @@ export function ChatInbox({ client, networks, subscribe, connected = true, conne
       list={list}
       onFilter={chooseFilter}
       onOpen={openConversation}
-      onRetry={() => { void loadList("replace", filter); }}
-      onMore={() => { void loadList("more", filter, list.nextCursor); }}
+      onRetry={() => loadList("replace", filter)}
+      onMore={() => loadList("more", filter)}
     />
   );
 }

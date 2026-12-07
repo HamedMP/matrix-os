@@ -339,15 +339,17 @@ describe("chat inbox", () => {
     expect(within(screen.getByRole("log")).getByText("Sent")).toBeTruthy();
   });
 
-  it("drops a Show more page whose cursor a refresh replaced meanwhile", async () => {
-    const morePage = deferred<{ body: unknown }>();
+  it("keeps the page a Show more clicked during a refresh loads, continuing from the refreshed cursor", async () => {
     const refreshPage = deferred<{ body: unknown }>();
     let reads = 0;
     const ws = socket();
+    const carol = conversation({ roomId: "!carol:x", displayName: "Carol", lastEventAt: "2026-11-01T00:00:00.000Z" });
+    const dave = conversation({ roomId: "!dave:x", displayName: "Dave", lastEventAt: "2026-10-01T00:00:00.000Z" });
     const gateway = renderInbox(
       {
         [`GET ${BASE}`]: (request) => {
-          if (request.path.includes("cursor=l-old")) return morePage.promise;
+          if (request.path.includes("cursor=l-old")) return { body: conversations([carol], "l-stale") };
+          if (request.path.includes("cursor=l-new")) return { body: conversations([dave]) };
           reads += 1;
           return reads === 1 ? { body: conversations([ADA], "l-old") } : refreshPage.promise;
         },
@@ -359,15 +361,15 @@ describe("chat inbox", () => {
     ws.emit({ type: "messages:changed", scope: "conversations", updatedAt: "2026-11-22T11:30:00.000Z" });
     await waitFor(() => expect(reads).toBe(2));
     fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(screen.getByRole("button", { name: "Loading…" })).toBeTruthy();
     await act(async () => refreshPage.resolve({ body: conversations([BOB, ADA], "l-new") }));
-    await screen.findByRole("button", { name: /^Bob/ });
 
-    const stale = conversation({ roomId: "!stale:x", displayName: "Stale", lastEventAt: "2026-11-01T00:00:00.000Z" });
-    await act(async () => morePage.resolve({ body: conversations([stale], "l-stale") }));
-    expect(screen.queryByRole("button", { name: /^Stale/ })).toBeNull();
-    fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
-    await waitFor(() => expect(gateway.requests.some((r) => r.path.includes("cursor=l-new"))).toBe(true));
-    expect(gateway.requests.some((r) => r.path.includes("cursor=l-stale"))).toBe(false);
+    // The extra page loads from the refreshed cursor and stays.
+    await screen.findByRole("button", { name: /^Dave/ });
+    expect(screen.getByRole("button", { name: /^Bob/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Ada/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    expect(gateway.requests.some((r) => r.path.includes("cursor=l-old"))).toBe(false);
   });
 
   it("keeps a selected app filter clearable when the offered apps shrink to one", async () => {
