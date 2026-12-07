@@ -27,7 +27,7 @@ interface GridPresentationOptions {
   allowScaling?: () => boolean;
   onScale?: (scale: number) => void;
   getParentScale?: () => number;
-  nativeHistory?: { getState(): TerminalScrollState | null; scrollTo(line: number): void };
+  nativeHistory?: { getState(): TerminalScrollState | null; scrollTo(line: number): void; invalidate?(): void };
 }
 
 function pixels(value: string): number {
@@ -121,6 +121,8 @@ export function createTerminalGridPresentation(options: GridPresentationOptions)
     if (scrollbar?.hasPendingIntent()) historyWasObserved = true;
     scrollbar?.cancelPending();
     railPannedAway = false;
+    // Native history is not polled: navigation is what moves it.
+    options.nativeHistory?.invalidate?.();
   };
   const onNavigationKeyDown = (event: KeyboardEvent) => {
     // xterm handles Shift+PageUp/Down as local scrolling before its onKey event.

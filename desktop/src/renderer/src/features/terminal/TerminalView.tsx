@@ -651,7 +651,11 @@ export default function TerminalView({
       onNativeScroll: (state) => nativeHistoryRef.current?.update(state),
       onNativeScrollSupported: (supported) => nativeHistoryRef.current?.attach(supported),
       // xterm calls back once the chunk is parsed, which paces sources that wait for it.
-      onOutput: (data, _seq, written) => terminal.write(data, written),
+      onOutput: (data, _seq, written) => {
+        terminal.write(data, written);
+        // Native history is refreshed by activity, never polled while idle.
+        nativeHistoryRef.current?.invalidate("output");
+      },
       onRepaint: () => terminal.reset(),
       onCanonicalSize: (size) => {
         if (terminal.cols !== size.cols || terminal.rows !== size.rows) {
