@@ -21,20 +21,25 @@ Herdr has no multiplexer under the terminal and sends binary frames with credit 
    - Step 1: each Matrix computer runs herdr-core, and new terminals are herdr-core terminals. The gateway keeps its terminal API, so Web, Electron, mobile, the CLI and Chat tools keep working unchanged.
    - Step 2: Electron Desktop connects directly to the computer's herdr-core, with one connection per computer, binary frames and credit, as the Herdr app does. This reverses spec 2706, decision 2.
 2. **Migrate on update; Zellij goes away.** A host-bundle update moves existing Zellij terminals into herdr-core. Zellij is then stopped and removed from the bundle.
+3. **Agent tabs are relaunched with resume.** A tab whose agent is idle or done counts as idle. Migration captures its scrollback and starts the same agent in herdr-core with its resume command or thread id (for example `claude --resume <id>` or `codex resume <id>`). Agents that are working or waiting for you are never touched.
+4. **The direct link goes straight to the VPS and is pinned by the platform.** The platform gives Electron three things: the computer's address, its gateway TLS certificate fingerprint, and a 60-second single-use ticket. Electron connects directly to the gateway's herdr route. It never uses a per-handle hostname, and the relay stays as the fallback.
 
 ## Calls made in this spec (correct any)
 
-- **Migration never kills running work.** A running process cannot move between multiplexers, so migration restarts the shell. The migrator waits until a Zellij terminal is idle: no agent status of working or waiting, and no foreground process other than the shell. Then it:
+- **Migration never kills running work.** A running process cannot move between multiplexers, so migration restarts the shell, or the agent with its resume command (decision 3). The migrator waits until a Zellij terminal is idle: no agent status of working or waiting, and no foreground process other than the shell or an idle agent. Then it:
   1. captures the scrollback through the existing snapshot path;
   2. closes the Zellij tab;
   3. starts a herdr-core terminal in the same cwd with the same name and labels;
   4. shows the captured scrollback above the new prompt.
 
-  A terminal that is still busy after 24 hours is migrated anyway, and its owner gets a notification first.
+  A plain shell that is still running a non-agent foreground command after 24 hours is migrated anyway, and its owner gets a notification first. A working agent is never migrated on a timer.
 - **Splits stay client-side.** One terminal per pane, as decided in spec 2706 and in AGENTS.md. Herdr's lack of panes is not a gap.
 - **Matrix keeps its workspace model.** `TerminalRef { workspaceId, tabId }`, project workspaces, names, order and UI state stay in Matrix's workspace store. Each tab maps to one herdr-core terminal id. Herdr labels carry `matrix.workspace` and `matrix.tab` so state can be rebuilt from the core.
 - **Scroll moves to the client.** `attach` with history plus the client's own scrollback replaces the native scroll plugin and `scroll-query` polling. `read` serves `matrix shell read` and Chat tools.
 - **Resource limits live at slice level.** The herdr-core server runs as one user unit inside `matrix-terminal.slice`, which keeps the existing memory and task caps. The per-workspace caps go away. Admission control still counts terminals.
+- **One engine, native hosts included.** Managed agent and provider launches that use the per-terminal native host (`matrix-terminal-native-<id>.service`, `PrepareNativeTab`/`CompleteNativeTab`) also move into herdr-core, with `terminal.run` and keep. After migration, no terminal runs outside herdr-core.
+- **ENG-739 comes first.** Step 1's 10 ms target is measured after ENG-739 lands. Electron and Web adopt binary output frames in step 1; mobile and the CLI follow later and keep working on JSON frames.
+- **Self-host connects without taking over.** On a computer where the owner already runs their own herdr-core, Matrix connects to that core and does not restart or replace it. Any core version with the same protocol generation is accepted, and slice caps do not apply to a core Matrix did not start. Older self-host installs that run as the `matrix` service account use Matrix's own pinned core.
 - **Existing Herdr users.** On self-host, a computer that already runs herdr-core under the same Unix account shares that core. Matrix terminals and the owner's own Herdr sessions sit side by side, told apart by labels. The "Herdr sessions" group from spec 2701 becomes "terminals without a Matrix tab".
 
 ## Goals
@@ -91,7 +96,9 @@ Herdr has no multiplexer under the terminal and sends binary frames with credit 
 
 ### Step 2: direct link (Electron)
 
-- **Ticket:** the platform mints a short-lived, computer-scoped herdr ticket. Electron reaches the computer's herdr-core through a new, authenticated gateway route that upgrades to the herdr-core protocol.
+- **Ticket and path:** the platform mints a short-lived, computer-scoped herdr ticket and returns it with the computer's address and gateway certificate fingerprint. Electron connects directly to a new authenticated gateway route that upgrades to the herdr-core protocol, pinning the fingerprint (decision 4).
+- **Allowlist:** the route passes only terminal methods through: run, list, get, attach, send, keys, interrupt, wait, read, label, kill, rm, events.subscribe. Machine, server, file and doc methods are refused.
+- **Relationship to spec 651:** for Matrix computers this replaces the SSH Herdr path from spec 651 (J6). The SSH path stays for computers without Matrix.
 - **Transport:** one connection per computer, binary frames, credit flow control, and every open terminal attached, as the Herdr app does. Electron already speaks this protocol (`packages/herdr-core-client`).
 - **Fallback:** the relay path stays as the fallback. The relay is out of the keystroke path, but auth stays with the gateway.
 
