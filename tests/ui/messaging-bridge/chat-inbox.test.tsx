@@ -303,6 +303,42 @@ describe("chat inbox", () => {
     expect(gateway.requests.some((r) => r.path.includes("cursor=c-stale"))).toBe(false);
   });
 
+  it("keeps a reply Sent when a thread read started before the send finishes after it", async () => {
+    const lateRead = deferred<{ body: unknown }>();
+    const sendReply = deferred<{ body: unknown }>();
+    let reads = 0;
+    let clientTxnId = "";
+    const copy = (delivery: "sending" | "sent") =>
+      message({ clientTxnId, ...(delivery === "sent" ? { eventId: "$mine" } : {}), direction: "outgoing", senderName: "Me", body: "On my way", occurredAt: "2026-11-22T11:00:00.000Z", delivery });
+    const ws = socket();
+    renderInbox(
+      {
+        [`GET ${BASE}`]: () => ({ body: conversations([ADA]) }),
+        [`POST ${room(ROOM_A)}/send`]: (request) => {
+          clientTxnId = (request.body as { clientTxnId: string }).clientTxnId;
+          return sendReply.promise;
+        },
+        [`GET ${room(ROOM_A)}/messages`]: () => ((reads += 1) === 1 ? { body: messages([message({ eventId: "$1", body: "one" })]) } : lateRead.promise),
+      },
+      ws.subscribe,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Ada/ }));
+    await waitFor(() => expect(bubbles()).toEqual(["incoming:one"]));
+    fireEvent.change(screen.getByLabelText("Message Ada"), { target: { value: "On my way" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    // A read starts while the server still holds the reply as sending...
+    ws.emit({ type: "messages:changed", scope: "messages", roomId: ROOM_A, updatedAt: "2026-11-22T11:00:00.000Z" });
+    await waitFor(() => expect(reads).toBe(2));
+    // ...the send settles first...
+    await act(async () => sendReply.resolve({ body: copy("sent") }));
+    await waitFor(() => expect(within(screen.getByRole("log")).getByText("Sent")).toBeTruthy());
+    // ...and the late page must not turn it back into Sending.
+    await act(async () => lateRead.resolve({ body: messages([copy("sending"), message({ eventId: "$1", body: "one" })]) }));
+    expect(bubbles()).toEqual(["incoming:one", "outgoing:On my way"]);
+    expect(within(screen.getByRole("log")).queryByText("Sending…")).toBeNull();
+    expect(within(screen.getByRole("log")).getByText("Sent")).toBeTruthy();
+  });
+
   it("drops a Show more page whose cursor a refresh replaced meanwhile", async () => {
     const morePage = deferred<{ body: unknown }>();
     const refreshPage = deferred<{ body: unknown }>();

@@ -35,6 +35,19 @@ describe("thread helpers", () => {
     expect(mergeMessages([m3, m2], [m2, m1]).map((m) => m.eventId)).toEqual(["$1", "$2", "$3"]);
   });
 
+  it("never turns a confirmed sent copy back into sending, but still applies a later failure", () => {
+    const sending = message({ clientTxnId: "txn-00000009", direction: "outgoing", delivery: "sending", body: "hi", occurredAt: "2026-11-22T10:03:00.000Z" });
+    const sent = { ...sending, eventId: "$9", delivery: "sent" as const };
+    const failed = { ...sending, delivery: "failed" as const };
+    expect(mergeMessages([m1, sent], [sending])).toEqual([m1, sent]);
+    expect(mergeMessages([m1, sent], [failed])).toEqual([m1, failed]);
+    // A late page that no longer reaches loaded history replaces it, but keeps the confirmed copy of the owner's send.
+    const lateNewestPage = { items: [sending, message({ eventId: "$10", body: "newest", occurredAt: "2026-11-22T10:04:00.000Z" })], nextCursor: "c-gap" };
+    const refreshed = mergeRefreshedMessages({ items: [m1, sent], localKeys: ["txn:txn-00000009"] }, lateNewestPage);
+    expect(refreshed.items.find((item) => item.clientTxnId === "txn-00000009")?.delivery).toBe("sent");
+    expect(refreshed.localKeys).toBeUndefined();
+  });
+
   it("replaces a sending copy with its delivered copy through the shared clientTxnId", () => {
     const sending = message({ clientTxnId: "txn-00000001", direction: "outgoing", delivery: "sending", body: "hi", occurredAt: "2026-11-22T10:03:00.000Z" });
     const delivered = { ...sending, eventId: "$4", delivery: "sent" as const };
