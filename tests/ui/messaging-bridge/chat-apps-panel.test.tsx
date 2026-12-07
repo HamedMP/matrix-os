@@ -63,6 +63,19 @@ describe("chat apps panel", () => {
     expect(screen.getByRole("note").textContent).toMatch(/unofficial/);
   });
 
+  it("keeps linked account names, their labels and the removal dialog out of session replay", async () => {
+    const gateway = fakeGateway({ [STATUS]: () => ({ body: readyWithAccounts() }), [CONVERSATIONS]: () => ({ body: conversations([]) }) });
+    const { container } = render(<ChatAppsPanel scope="owner" fetch={gateway.fetch} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove +46 70 000 0000" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove +46 70 000 0000" });
+    const exposed = [...container.querySelectorAll("*")].filter((element) =>
+      [...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.includes("+46 70 000 0000"))
+      || [...element.attributes].some((attribute) => attribute.value.includes("+46 70 000 0000")));
+    expect(exposed.length).toBeGreaterThan(2);
+    expect(exposed).toContain(dialog);
+    for (const element of exposed) expect(element.closest(".ph-no-capture")).not.toBeNull();
+  });
+
   it("keeps the row and shows an error when removal fails", async () => {
     const gateway = fakeGateway({
       [STATUS]: () => ({ body: readyWithAccounts() }),

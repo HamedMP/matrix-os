@@ -41,8 +41,10 @@ export interface ChatAppsPanelProps {
 
 export function ChatAppsPanel(props: ChatAppsPanelProps) {
   return (
+    // ph-no-capture: linked account names, their accessible labels and the inline removal dialog stay out of session replay.
     <section
       aria-labelledby="chat-apps-heading"
+      className="ph-no-capture"
       style={{ marginTop: 32, paddingTop: 24, borderTop: "1px solid var(--matrix-border, var(--border))", display: "flex", flexDirection: "column", gap: 16 }}
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
