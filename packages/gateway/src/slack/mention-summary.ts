@@ -1,6 +1,6 @@
 import { ROUTED_REVIEW_INSTRUCTION, ROUTED_SUMMARY_INSTRUCTION, WORKSPACE_SUMMARY_INSTRUCTION } from "../bots/slack-summary-run.js";
 import { createRoutedSlackJobs, reviewCitesPatch, routedReference, reviewedPatchResult, SLACK_REVIEW_DECISION_TIMEOUT_MS, SLACK_REVIEW_PREPARE_TIMEOUT_MS, type RoutedJob, type RoutedReviewPreparationFailure, type RoutedSlackDependencies } from "./agent-route-jobs.js";
-import { verifiedBatchCitation } from "./review-batches.js";
+import { verifiedBatchCitation, whitespaceBatchReceipt } from "./review-batches.js";
 import { RoutedPatchUnavailable, type ReviewPatch } from "./review-patch.js";
 import { SlackReviewDecisionUnavailable } from "./pilot-review-decision.js";
 import { RULE_SUMMARY_INSTRUCTION, parseRulePolicy, currentRulePolicy, receiveRuleJob } from "./rule-jobs.js";
@@ -431,8 +431,8 @@ export async function createSlackMentionSummaries(options: {
           files: ReviewPatch["files"]; evidence?: unknown;
         };
         const anchored = Array.isArray(evidence) ? verifiedBatchCitation(files, result.text) : null;
-        const text = anchored && BotReviewBatchResultSchema.shape.text.safeParse(anchored).success ? anchored
-          : reviewCitesPatch(files, result.text, true) ? result.text.trim() : null;
+        const text = whitespaceBatchReceipt(files) ?? (anchored && BotReviewBatchResultSchema.shape.text.safeParse(anchored).success
+          ? anchored : reviewCitesPatch(files, result.text, true) ? result.text.trim() : null);
         if (!text) {
           console.warn("[slack-agent-review] Batch citation did not match", { runId: identity.runId, batch: result.index + 1 });
           return false;

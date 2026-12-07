@@ -70,6 +70,7 @@ it("wires the worker's numbered review batch and result through production Bot s
   }
 });
 it.each([
+  { fileCount: 2, rejectSecondBatch: false, revokeAtPublication: false },
   { fileCount: 5, rejectSecondBatch: false, revokeAtPublication: false },
   { fileCount: 5, rejectSecondBatch: false, revokeAtPublication: false, truncated: true },
   { fileCount: 81, rejectSecondBatch: false, revokeAtPublication: false },
@@ -160,7 +161,8 @@ it.each([
     status: "modified", contents_url: "https://api.github.com/repos/test/sample/contents/guide.md?ref=" + head };
   const patches = [patch, ...Array.from({ length: fileCount - 1 }, (_, index) => {
     const filename = `modules/file-${index}.ts`;
-    const lines = Array.from({ length: 32 }, (_, line) => `+patch-file-${index}-line-${line} ${"x".repeat(88)}`);
+    const lines = fileCount === 2 ? Array<string>(36 * 1024).fill("+ ")
+      : Array.from({ length: 32 }, (_, line) => `+patch-file-${index}-line-${line} ${"x".repeat(88)}`);
     return { filename, patch: `@@ -0,0 +1,${lines.length} @@\n${lines.join("\n")}`,
       additions: lines.length, deletions: 0, changes: lines.length, status: "added",
       contents_url: `https://api.github.com/repos/test/sample/contents/${filename}?ref=${head}` };
@@ -239,6 +241,7 @@ it.each([
   }
   const run = await summaryRuntime(db, worker, ownerId, reviewer, request => {
     const payload = reviewReference(request);
+    if (fileCount === 2 && payload.batch !== 1) return "Fabricated whitespace finding.";
     if (rejectSecondBatch && payload.batch === 2) return `In ${payload.files[0]!.filename} the title looks good [E99].`;
     const file = payload.files[0]!;
     const code = file.patch.split("\n").find(line => line.startsWith("+"))!.slice(1);
@@ -283,7 +286,11 @@ it.each([
   for (const [index, reference] of references.entries()) {
     expect(reference).toMatchObject({ head, base, digest, ...(batched ? { batch: index + 1 } : {}) });
   }
-  if (!rejectSecondBatch && !(batched && truncated)) expect(references.flatMap(reference => reference.files)).toEqual(expectedFiles);
+  if (!rejectSecondBatch && !(batched && truncated)) {
+    const covered = new Map<string, string>();
+    for (const { filename, patch } of references.flatMap(reference => reference.files)) covered.set(filename, (covered.get(filename) ?? "") + patch);
+    expect([...covered]).toEqual(expectedFiles.map(({ filename, patch }) => [filename, patch]));
+  }
   let findings: string[] = [];
   if (batched) {
     const { rows: [sourceJob] } = await sql`SELECT review_patch IS NULL AS legacy_patch_absent
@@ -302,7 +309,8 @@ it.each([
       expect(receipts.every(receipt => receipt.inference_at && receipt.result)).toBe(true);
       findings = receipts.map(receipt => receipt.result!);
       if (fileCount === 38) expect(findings[1]).toContain("Verified patch evidence [E1]");
-      expect(Buffer.byteLength(findings.join(""))).toBeGreaterThan(14_000);
+      if (fileCount === 2) expect(findings.slice(1)).toEqual(Array(findings.length - 1).fill("Verified whitespace-only patch segment."));
+      else expect(Buffer.byteLength(findings.join(""))).toBeGreaterThan(14_000);
     }
     const { rows: [job] } = await sql<{ request_id: string }>`SELECT request_id FROM slack_mention_summary_jobs
       WHERE bot_id=${reviewer} AND routed->>'kind'='review'`.execute(db);

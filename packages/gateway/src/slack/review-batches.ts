@@ -30,6 +30,12 @@ function reviewBatchEvidence(files: ReviewPatch["files"]) {
   return evidence;
 }
 
+export function whitespaceBatchReceipt(files: ReviewPatch["files"]): string | null {
+  const blankOrHeader = /^(?:[+-]?\s*|@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@\s*|\\ No newline at end of file)$/;
+  return files.some(file => file.patch) && files.every(file => file.patch.split("\n").every(line => blankOrHeader.test(line)))
+    ? "Verified whitespace-only patch segment." : null;
+}
+
 export function verifiedBatchCitation(files: ReviewPatch["files"], text: string): string | null {
   for (const evidence of reviewBatchEvidence(files)) {
     const filename = files[evidence.file - 1]!.filename;
