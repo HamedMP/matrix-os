@@ -47,11 +47,11 @@ export function DesktopLinkPanel({ link }: { link: DesktopLinkView }) {
       ) : null}
       {link.failure ? <p role="alert" className="m-0 py-1 text-[12px]">{DESKTOP_LINK_ENABLE_FAILURE[link.failure]}</p> : null}
       {paired ? null : (
-        <button type="button" disabled={link.pairing} onClick={() => void link.pair()}
-          className="no-drag w-full rounded px-1 py-1 text-left outline-none hover:bg-black/10 focus-visible:ring-2 focus-visible:ring-current disabled:opacity-50"
-          style={secondaryText}>
+        <Button variant="ghost" size="sm" disabled={link.pairing} onClick={() => void link.pair()}
+          className="no-drag w-full text-left"
+          style={{ ...secondaryText, justifyContent: "flex-start" }}>
           Pair this device with your computer…
-        </button>
+        </Button>
       )}
     </section>
   );
