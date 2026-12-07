@@ -25,6 +25,8 @@ export const BRIDGE_PLATFORM_LONG_POLL_TIMEOUT_MS = 35_000;
 export const BRIDGE_PLATFORM_LOGIN_START_TIMEOUT_MS = 40_000;
 const RESPONSE_LIMIT_BYTES = 64 * 1024;
 const HANDLE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const MACHINE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const RUNTIME_SLOT = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const OkSchema = z.object({ ok: z.literal(true) }).strict();
 
 export type BridgePlatformFailure =
@@ -72,15 +74,27 @@ const PLATFORM_CODE_MAP: Record<z.infer<typeof MessagingBridgeErrorSchema>["erro
   internal: "unavailable",
 };
 
+/**
+ * The platform accepts only the runtime's machine-bound credential: the sync
+ * runtime token (`MATRIX_SYNC_RUNTIME_TOKEN`), which is bound to this machine
+ * id, runtime slot and rotation epoch. The handle-only `UPGRADE_TOKEN` is
+ * refused because handles are reused after account deletion.
+ */
 export function createMessagingBridgePlatformClient(options: {
   platformUrl: string;
+  /** `MATRIX_SYNC_RUNTIME_TOKEN`. */
   machineToken: string;
   handle: string;
+  /** `MATRIX_MACHINE_ID`. */
+  machineId: string;
+  /** `MATRIX_RUNTIME_SLOT`. */
+  runtimeSlot: string;
   fetchImpl?: typeof fetch;
 }): MessagingBridgePlatformClient {
   const base = new URL(options.platformUrl);
   if (!["http:", "https:"].includes(base.protocol) || base.username || base.password || base.search || base.hash
-    || !options.machineToken || !HANDLE.test(options.handle)) {
+    || !options.machineToken || !HANDLE.test(options.handle)
+    || !MACHINE_ID.test(options.machineId) || !RUNTIME_SLOT.test(options.runtimeSlot)) {
     throw new Error("Messaging bridge platform client unavailable");
   }
   const origin = base.origin;
@@ -103,6 +117,8 @@ export function createMessagingBridgePlatformClient(options: {
           accept: "application/json",
           authorization: `Bearer ${options.machineToken}`,
           "x-matrix-handle": options.handle,
+          "x-matrix-machine-id": options.machineId,
+          "x-matrix-runtime-slot": options.runtimeSlot,
           ...(method === "POST" ? { "content-type": "application/json" } : {}),
         },
         ...(method === "POST" ? { body: JSON.stringify(body ?? {}) } : {}),

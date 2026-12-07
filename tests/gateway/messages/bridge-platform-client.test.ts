@@ -4,8 +4,12 @@ import {
   createMessagingBridgePlatformClient,
 } from "../../../packages/gateway/src/messages/bridge-platform-client.js";
 
+// The runtime's machine-bound sync token (MATRIX_SYNC_RUNTIME_TOKEN), never the handle-only UPGRADE_TOKEN.
 const machineToken = "a".repeat(64);
 const handle = "alice";
+const machineId = "3f6c2b1e-8d4a-4f7b-9c1d-2e5a6b7c8d9e";
+const runtimeSlot = "primary";
+const identity = { machineToken, handle, machineId, runtimeSlot };
 const session = {
   homeserverUrl: "https://bridge.example.test",
   userId: "@mx_0123abcd:bridge.example.test",
@@ -21,8 +25,7 @@ function jsonResponse(status: number, body: unknown): Response {
 function client(fetchImpl: typeof fetch) {
   return createMessagingBridgePlatformClient({
     platformUrl: "http://platform:9000",
-    machineToken,
-    handle,
+    ...identity,
     fetchImpl,
   });
 }
@@ -32,7 +35,7 @@ afterEach(() => {
 });
 
 describe("messaging bridge platform client", () => {
-  it("authenticates with the machine token and handle and parses the session with the contract schema", async () => {
+  it("authenticates with the machine-bound token, handle, machine id and runtime slot and parses the session with the contract schema", async () => {
     const fetchImpl = vi.fn(async () => jsonResponse(200, session));
 
     await expect(client(fetchImpl).createSession()).resolves.toEqual(session);
@@ -46,6 +49,8 @@ describe("messaging bridge platform client", () => {
     const headers = new Headers(init.headers);
     expect(headers.get("authorization")).toBe(`Bearer ${machineToken}`);
     expect(headers.get("x-matrix-handle")).toBe(handle);
+    expect(headers.get("x-matrix-machine-id")).toBe(machineId);
+    expect(headers.get("x-matrix-runtime-slot")).toBe(runtimeSlot);
   });
 
   it("rejects a session whose homeserver is not https", async () => {
@@ -122,9 +127,13 @@ describe("messaging bridge platform client", () => {
     expect((error as Error).message).not.toContain("10.0.0.1");
   });
 
-  it("refuses to construct with an unsafe platform URL or a bad handle", () => {
-    expect(() => createMessagingBridgePlatformClient({ platformUrl: "ftp://platform", machineToken, handle })).toThrow();
-    expect(() => createMessagingBridgePlatformClient({ platformUrl: "https://user:pw@platform", machineToken, handle })).toThrow();
-    expect(() => createMessagingBridgePlatformClient({ platformUrl: "https://platform", machineToken, handle: "../x" })).toThrow();
+  it("refuses to construct with an unsafe platform URL or a bad or incomplete machine identity", () => {
+    expect(() => createMessagingBridgePlatformClient({ platformUrl: "ftp://platform", ...identity })).toThrow();
+    expect(() => createMessagingBridgePlatformClient({ platformUrl: "https://user:pw@platform", ...identity })).toThrow();
+    expect(() => createMessagingBridgePlatformClient({ platformUrl: "https://platform", ...identity, handle: "../x" })).toThrow();
+    expect(() => createMessagingBridgePlatformClient({ platformUrl: "https://platform", ...identity, machineId: "" })).toThrow();
+    expect(() => createMessagingBridgePlatformClient({ platformUrl: "https://platform", ...identity, machineId: "a/b" })).toThrow();
+    expect(() => createMessagingBridgePlatformClient({ platformUrl: "https://platform", ...identity, runtimeSlot: "" })).toThrow();
+    expect(() => createMessagingBridgePlatformClient({ platformUrl: "https://platform", ...identity, runtimeSlot: "Primary\n" })).toThrow();
   });
 });
