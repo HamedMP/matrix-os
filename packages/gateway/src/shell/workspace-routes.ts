@@ -114,7 +114,22 @@ export interface TerminalWorkspaceProjectAdmission {
     kind: "write" | "run",
     operation: () => Promise<T>,
   ): Promise<T>;
+  /**
+   * Admit once and hold the admission for a stream of operations (terminal
+   * input). A project cutover fence revokes the hold through `onRevoked`.
+   * Resolves null when the admission cannot be held; callers then admit each
+   * operation through `withWorkspace`.
+   */
+  holdWorkspace(
+    ownerId: string,
+    workspaceId: string,
+    kind: "write" | "run",
+    onRevoked: () => void,
+  ): Promise<{ release(): void } | null>;
 }
+
+/** Nothing to revoke: the workspace belongs to no fenced project. */
+const UNFENCED_HOLD = Object.freeze({ release() {} });
 
 export function createTerminalWorkspaceProjectAdmission(options: {
   runtime: Pick<TerminalWorkspaceRouteRuntime, "listWorkspaces">;
@@ -151,6 +166,27 @@ export function createTerminalWorkspaceProjectAdmission(options: {
       if (!workspace) throw new TerminalRuntimeError("not_found");
       const projectId = workspace.scope === "project" ? workspace.projectId : undefined;
       return withProject(ownerId, projectId, kind, operation);
+    },
+    async holdWorkspace(
+      ownerId: string,
+      workspaceId: string,
+      kind: "write" | "run",
+      onRevoked: () => void,
+    ): Promise<{ release(): void } | null> {
+      if (!options.projectOperationAdmission) return UNFENCED_HOLD;
+      if (isHerdrTerminalRef({ workspaceId })) return UNFENCED_HOLD;
+      const workspace = (await options.runtime.listWorkspaces())
+        .find((candidate) => candidate.id === workspaceId);
+      if (!workspace) throw new TerminalRuntimeError("not_found");
+      if (workspace.scope !== "project") return UNFENCED_HOLD;
+      const holdLegacyAdmission = options.projectOperationAdmission.holdLegacyAdmission;
+      if (!holdLegacyAdmission) return null;
+      return holdLegacyAdmission.call(options.projectOperationAdmission, {
+        ownerType: "personal",
+        ownerId,
+        projectId: workspace.projectId,
+        kind,
+      }, onRevoked);
     },
   };
 }

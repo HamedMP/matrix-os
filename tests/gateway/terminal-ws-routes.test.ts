@@ -58,6 +58,17 @@ function authorizedRoutes(input: {
     order.push(`admission:${action}`);
     return run();
   });
+  const revocations: Array<() => void> = [];
+  const holdWorkspace = vi.fn(async (
+    _ownerId: string,
+    _workspaceId: string,
+    action: string,
+    onRevoked: () => void,
+  ) => {
+    order.push(`hold:${action}`);
+    revocations.push(onRevoked);
+    return { release: vi.fn() };
+  });
   const chatRepository = input.repository ? input.repository(order) : null;
   const homePath = mkdtempSync(join(tmpdir(), "terminal-ws-routes-"));
   homes.push(homePath);
@@ -78,7 +89,7 @@ function authorizedRoutes(input: {
     workspaceSessionRuntimeBridge: { consumeSessionAttachment: vi.fn() } as never,
     terminalRuntimeOwnerIds: [OWNER_ID],
     chatRepository: chatRepository as never,
-    terminalWorkspaceProjectAdmission: { withWorkspace } as never,
+    terminalWorkspaceProjectAdmission: { withWorkspace, holdWorkspace } as never,
     captureTerminalEvent: vi.fn(),
     getPrincipal: vi.fn(() => ({ userId: OWNER_ID, source: "jwt" as const })),
     logBestEffortFailure: vi.fn(),
@@ -91,7 +102,10 @@ function authorizedRoutes(input: {
     const close = vi.fn();
     return { sent, close, context: { send: (frame: string) => sent.push(frame), close } as unknown as WSContext };
   };
-  return { app, socket, order, attach, withWorkspace, send, chatRepository, get events() { return events; } };
+  return {
+    app, socket, order, attach, withWorkspace, holdWorkspace, revocations, send, chatRepository,
+    get events() { return events; },
+  };
 }
 
 function repositoryDouble(bound: boolean) {
@@ -238,7 +252,8 @@ describe("terminal WebSocket route registration", () => {
       "chat_01hzzzzzzzzzzzzzzzzzzzzzzz",
       REF_KEY,
     );
-    expect(routes.order).toEqual(["binding", "admission:run", "attach"]);
+    // The input admission hold is primed only after the authorized attach.
+    await vi.waitFor(() => expect(routes.order).toEqual(["binding", "admission:run", "attach", "hold:run"]));
     expect(routes.withWorkspace).toHaveBeenCalledWith(OWNER_ID, WORKSPACE_ID, "run", expect.any(Function));
     expect(peer.sent).toEqual([]);
   });
@@ -282,20 +297,46 @@ describe("terminal WebSocket route registration", () => {
     expect(routes.attach).not.toHaveBeenCalled();
   });
 
-  it("admits every client frame through the workspace admission before forwarding it", async () => {
+  function sendFrame(routes: ReturnType<typeof authorizedRoutes>, peer: { context: WSContext }, frame: object) {
+    routes.events?.onMessage?.({ data: JSON.stringify(frame) } as never, peer.context);
+  }
+
+  it("admits a held workspace admission once for many input frames instead of per keystroke", async () => {
     const routes = authorizedRoutes({ accessScope: "owner", repository: repositoryDouble(false) });
     const peer = await openTab(routes, "");
     await vi.waitFor(() => expect(routes.attach).toHaveBeenCalledOnce());
-    routes.order.splice(0);
 
-    routes.events?.onMessage?.(
-      { data: JSON.stringify({ type: "ping", terminalRef: TERMINAL_REF }) } as never,
-      peer.context,
-    );
+    for (let index = 0; index < 20; index += 1) {
+      sendFrame(routes, peer, { type: "input", terminalRef: TERMINAL_REF, data: "x" });
+      await vi.waitFor(() => expect(routes.send).toHaveBeenCalledTimes(index + 1));
+    }
 
-    await vi.waitFor(() => expect(routes.send).toHaveBeenCalledOnce());
-    expect(routes.order).toEqual(["admission:run", "runtime-send:ping"]);
+    expect(routes.holdWorkspace).toHaveBeenCalledOnce();
+    expect(routes.holdWorkspace).toHaveBeenCalledWith(OWNER_ID, WORKSPACE_ID, "run", expect.any(Function));
+    expect(routes.withWorkspace).toHaveBeenCalledOnce();
+    expect(routes.order.filter((entry) => entry.startsWith("runtime-send"))).toHaveLength(20);
   });
+
+  it("stops forwarding and closes with the generic error when a revoked admission is refused", async () => {
+    const routes = authorizedRoutes({ accessScope: "owner", repository: repositoryDouble(false) });
+    const peer = await openTab(routes, "");
+    await vi.waitFor(() => expect(routes.holdWorkspace).toHaveBeenCalledOnce());
+    sendFrame(routes, peer, { type: "input", terminalRef: TERMINAL_REF, data: "a" });
+    await vi.waitFor(() => expect(routes.send).toHaveBeenCalledOnce());
+
+    routes.holdWorkspace.mockImplementationOnce(async () => { throw new Error("Project operation is unavailable"); });
+    routes.revocations[0]!();
+    sendFrame(routes, peer, { type: "input", terminalRef: TERMINAL_REF, data: "b" });
+
+    await vi.waitFor(() => expect(peer.close).toHaveBeenCalledOnce());
+    expect(routes.send).toHaveBeenCalledOnce();
+    expect(peer.sent).toContain(JSON.stringify({
+      type: "error",
+      code: "authorization_failed",
+      message: "Terminal operation unavailable",
+    }));
+  });
+
   it("attaches the URL the CLI builds for a sized TTY as a hard writer", async () => {
     const routes = authorizedRoutes({ accessScope: "owner", repository: repositoryDouble(false) });
     const url = new URL(createShellClient({ gatewayUrl: "http://gateway" })
