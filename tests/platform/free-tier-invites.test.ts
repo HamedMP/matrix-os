@@ -4,7 +4,9 @@ import { buildFreeEntitlement } from '../../packages/platform/src/free-tier/free
 import { createMetalHostsRepository } from '../../packages/platform/src/substrates/metal-hosts-repository.js';
 import {
   addFreeTierInvite,
+  countFreeOwners,
   createFreeTierOperatorRoutes,
+  FREE_ADMISSION_BUILD_WINDOW_MS,
   getFreeTierInvite,
   readFreeTierCapacity,
   redeemFreeTierInvite,
@@ -127,6 +129,48 @@ describe('free tier invite repository', () => {
     expect(await readFreeTierCapacity(db, { maxRuntimes: 10, inviteRequired: true })).toEqual({
       runtimes: 3, maxRuntimes: 10, running: 1, invitesPending: 1, inviteRequired: true,
     });
+  });
+
+  // ENG-735: production counted 148 admitted owners whose metal create failed
+  // and who never got a computer, so the ceiling refused new signups while the
+  // host had room. Fault detected: an entitlement without a computer holding a
+  // free slot forever.
+  it('counts an admitted owner without a live computer only while their build window is open', async () => {
+    const now = new Date('2026-12-07T12:00:00.000Z');
+    const longAgo = new Date(now.getTime() - FREE_ADMISSION_BUILD_WINDOW_MS - 60_000);
+    const recently = new Date(now.getTime() - FREE_ADMISSION_BUILD_WINDOW_MS + 60_000);
+    await createMetalHostsRepository(db.kysely).upsert({
+      id: 'host-a', name: 'host-a', apiUrl: 'https://host-a.metal.example.test:8443', ingressHost: 'host-a.metal.example.test',
+      status: 'active', memoryCapacityMib: 131072, admissionCeilingMib: 114688,
+    });
+    const base = {
+      imageVersion: 'test', provisionedAt: longAgo.toISOString(), activationState: 'authorized' as const,
+      substrate: 'metal' as const, metalHostId: 'host-a',
+    };
+    const owners = {
+      running: 'user_running', suspended: 'user_suspended', provisioning: 'user_building',
+      recent: 'user_recent', stranded: 'user_stranded', failed: 'user_failed', deleted: 'user_deleted', preview: 'user_preview',
+    };
+    for (const [key, owner] of Object.entries(owners)) {
+      await upsertBillingEntitlement(db, buildFreeEntitlement(owner, key === 'recent' ? recently : longAgo));
+    }
+    await insertUserMachine(db, { ...base, machineId: 'm1', clerkUserId: owners.running, handle: 'r', status: 'running' });
+    await insertUserMachine(db, { ...base, machineId: 'm2', clerkUserId: owners.suspended, handle: 's', status: 'suspended' });
+    await insertUserMachine(db, { ...base, machineId: 'm3', clerkUserId: owners.provisioning, handle: 'b', status: 'provisioning' });
+    await insertUserMachine(db, { ...base, machineId: 'm4', clerkUserId: owners.failed, handle: 'f', status: 'failed' });
+    await insertUserMachine(db, {
+      ...base, machineId: 'm5', clerkUserId: owners.deleted, handle: 'd', status: 'deleted', deletedAt: longAgo.toISOString(),
+    });
+    // A preview on the same host is never a free runtime (spec 2712).
+    await insertUserMachine(db, {
+      ...base, machineId: 'm6', clerkUserId: owners.preview, handle: 'pv', status: 'running',
+      provisioningClass: 'preview', runtimeSlot: 'pv',
+    });
+
+    // running, suspended, provisioning, and the recent admission still inside its window.
+    expect(await countFreeOwners(db, now)).toBe(4);
+    expect(await readFreeTierCapacity(db, { maxRuntimes: 10, inviteRequired: true }, now))
+      .toMatchObject({ runtimes: 4, running: 1 });
   });
 });
 

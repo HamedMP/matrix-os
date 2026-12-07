@@ -19,7 +19,7 @@ import {
 } from '../../packages/platform/src/db.js';
 import { loadConfiguredFreeTier, type FreeTierConfig } from '../../packages/platform/src/free-tier/config.js';
 import { buildFreeEntitlement } from '../../packages/platform/src/free-tier/free-entitlement.js';
-import { addFreeTierInvite, getFreeTierInvite } from '../../packages/platform/src/free-tier/invites.js';
+import { addFreeTierInvite, FREE_ADMISSION_BUILD_WINDOW_MS, getFreeTierInvite } from '../../packages/platform/src/free-tier/invites.js';
 import { createFreeRuntimeProvisioner, createFreeTierRuntime } from '../../packages/platform/src/free-tier/provision-free-runtime.js';
 import { resolveEffectiveBillingEntitlementForSlot } from '../../packages/platform/src/billing-entitlement-resolver.js';
 import { getRuntimeAccessDecision, loadStripePriceCatalog } from '../../packages/platform/src/billing.js';
@@ -390,6 +390,37 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     expect(retry.status).toBe(202);
     expect(await retry.json()).toMatchObject({ runtime: 'metal', status: 'provisioning' });
     expect(hostd.createVm).toHaveBeenCalledTimes(2);
+  });
+
+  // ENG-735: admitted owners whose metal create failed held free slots forever.
+  it('stops counting an admitted owner whose metal create failed once the build window closes', async () => {
+    const stranded = new Date(NOW.getTime() - FREE_ADMISSION_BUILD_WINDOW_MS - 60_000);
+    await upsertBillingEntitlement(db, buildFreeEntitlement('user_stranded', stranded));
+    await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
+    const response = await request(routesFor({ config: { maxRuntimes: 1, inviteRequired: true } }).routes);
+    expect(response.status).toBe(202);
+    expect(await metalRows()).toHaveLength(1);
+  });
+
+  it('checks the ceiling again before building for an admitted owner who no longer counts', async () => {
+    await upsertBillingEntitlement(db, buildFreeEntitlement('user_other', NOW));
+    await upsertBillingEntitlement(db, buildFreeEntitlement(OWNER, new Date(NOW.getTime() - FREE_ADMISSION_BUILD_WINDOW_MS - 60_000)));
+    const { routes } = routesFor({ config: { maxRuntimes: 1, inviteRequired: true } });
+    const busy = await request(routes);
+    expect(busy.status).toBe(503);
+    expect(await busy.json()).toMatchObject({ code: 'busy' });
+    expect(await metalRows()).toHaveLength(0);
+    // The owner stays admitted: no invite is needed once capacity frees up.
+    expect((await getBillingEntitlement(db, OWNER))?.source).toBe('free');
+    await db.executor.deleteFrom('billing_entitlements').where('clerk_user_id', '=', 'user_other').execute();
+    expect((await request(routes)).status).toBe(202);
+  });
+
+  it('keeps counting an owner inside their build window, so their retry skips the ceiling', async () => {
+    await upsertBillingEntitlement(db, buildFreeEntitlement('user_other', NOW));
+    await upsertBillingEntitlement(db, buildFreeEntitlement(OWNER, new Date(NOW.getTime() - 60_000)));
+    const response = await request(routesFor({ config: { maxRuntimes: 2, inviteRequired: true } }).routes);
+    expect(response.status).toBe(202);
   });
 
   // ENG-520 P7 (ported from PR #3437): P5 refused every owner with a paid

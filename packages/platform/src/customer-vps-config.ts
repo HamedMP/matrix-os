@@ -6,6 +6,14 @@ import {
   type GoldenSnapshotRuntimeConfig,
 } from './golden-snapshot-schema.js';
 
+/**
+ * How long a new runtime's first boot may take to register. Clean-image
+ * bootstrap allows 15 minutes for the host bundle download and 30 minutes for
+ * prerequisite preparation before Gateway can register, plus a bounded buffer
+ * for the remaining host setup and reconciliation.
+ */
+export const CUSTOMER_VPS_REGISTRATION_TOKEN_TTL_MS = 60 * 60 * 1000;
+
 export interface CustomerVpsConfig {
   hetznerApiToken: string;
   location: string;
@@ -161,10 +169,7 @@ export function loadCustomerVpsConfig(env: NodeJS.ProcessEnv = process.env): Cus
     // Kill switch only: new computers are seeded by default and the PostHog flag decides who sees the wizard.
     getStartedEnabled: env.MATRIX_GET_STARTED_ENABLED !== 'false',
     provisionEtaSeconds: numberFromEnv(env.CUSTOMER_VPS_PROVISION_ETA_SECONDS, 90),
-    // Clean-image bootstrap allows 15 minutes for the host bundle download
-    // and 30 minutes for prerequisite preparation before Gateway can register.
-    // Keep a bounded buffer for the remaining host setup and reconciliation.
-    registrationTokenTtlMs: 60 * 60 * 1000,
+    registrationTokenTtlMs: CUSTOMER_VPS_REGISTRATION_TOKEN_TTL_MS,
     reconciliationBatchSize: numberFromEnv(env.CUSTOMER_VPS_RECONCILIATION_BATCH_SIZE, 50),
     reconciliationStaleAfterMs: numberFromEnv(env.CUSTOMER_VPS_RECONCILIATION_STALE_AFTER_MS, 10 * 60 * 1000),
     maxProvisionAttempts: numberFromEnv(env.CUSTOMER_VPS_MAX_PROVISION_ATTEMPTS, 3),

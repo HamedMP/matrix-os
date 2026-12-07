@@ -18,7 +18,7 @@ import {
   writeFreeEntitlement,
 } from './former-paid-owner.js';
 import { recordFreeAdmissionRefusal } from './admission-refusals.js';
-import { countFreeOwners, getFreeTierInvite, redeemFreeTierInvite } from './invites.js';
+import { countFreeOwners, countsAsFreeOwner, getFreeTierInvite, redeemFreeTierInvite } from './invites.js';
 import { createFreeTierSwitches, type FreeTierSwitches } from './switches.js';
 import type { FreeAdmissionRefusalReason, FreeRequestSource, FreeTierTelemetry } from './telemetry.js';
 import type { OwnerPlanSync } from '../owner-plan-identity.js';
@@ -33,8 +33,10 @@ import type { OwnerPlanSync } from '../owner-plan-identity.js';
  *    checks the slot, the stored entitlement, the invite and the global
  *    ceiling, redeems the invite and stores the free entitlement. The stored
  *    free entitlement is the record of admission: a later request skips the
- *    invite and the ceiling, so a failed metal create never strands an owner
- *    whose single invite is already used.
+ *    invite, so a failed metal create never strands an owner whose single
+ *    invite is already used. It also skips the ceiling while the owner still
+ *    counts (a live computer, or inside the build window); after that the
+ *    owner waits for a free slot like a new one (ENG-735).
  * 2. `MetalProvisioner.provision` places, records and creates the VM. It is
  *    idempotent through the active-runtime unique index: a repeat or
  *    concurrent request returns the runtime already in the slot.
@@ -139,6 +141,11 @@ async function paidCheckoutPending(db: PlatformDB, clerkUserId: string, at: Date
   return Boolean(await getActivePrebillingIntent(db, clerkUserId, FREE_RUNTIME_SLOT));
 }
 
+/** Every admission counts and claims a slot under this transaction-scoped lock. */
+async function takeCapacityLock(trx: PlatformDB): Promise<void> {
+  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${CAPACITY_LOCK_KEY}, 0))`.execute(trx.executor);
+}
+
 function toRecord(machine: { machineId: string; handle: string; runtimeSlot: string; status: string }): FreeRuntimeRecord {
   return { machineId: machine.machineId, handle: machine.handle, runtimeSlot: machine.runtimeSlot, status: machine.status };
 }
@@ -175,16 +182,25 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
       // Checked under the billing owner lock, which checkout creation also takes.
       await abandonExpiredUnattachedCheckout(trx, clerkUserId, FREE_RUNTIME_SLOT, at);
       if (await paidCheckoutPending(trx, clerkUserId, at)) return { kind: 'checkout_pending' };
-      // Already admitted: the invite was redeemed and the owner is counted.
-      if (free) return { kind: 'admitted' };
+      if (free) {
+        // Already admitted: the invite was redeemed. An owner inside their build
+        // window, or holding a live computer, is counted and keeps their slot.
+        // One whose build never produced a computer stopped counting once the
+        // window closed (ENG-735), so they take a slot under the ceiling again.
+        await takeCapacityLock(trx);
+        if (!await countsAsFreeOwner(trx, clerkUserId, at) && await countFreeOwners(trx, at) >= config.maxRuntimes) {
+          return { kind: 'busy' };
+        }
+        return { kind: 'admitted' };
+      }
       // `free-tier-enabled` off: no new admissions; the caller answers as it does for any non-free owner.
       if (!admissionOpen) return { kind: 'plan_unavailable', reason: 'admission_closed' };
       if (inviteRequired) {
         const invite = await getFreeTierInvite(trx, clerkUserId);
         if (!invite || invite.consumedAt) return { kind: 'waitlisted' };
       }
-      await sql`SELECT pg_advisory_xact_lock(hashtextextended(${CAPACITY_LOCK_KEY}, 0))`.execute(trx.executor);
-      if (await countFreeOwners(trx) >= config.maxRuntimes) return { kind: 'busy' };
+      await takeCapacityLock(trx);
+      if (await countFreeOwners(trx, at) >= config.maxRuntimes) return { kind: 'busy' };
       // Redemption is the last check: every return above leaves the invite unconsumed.
       if (inviteRequired && await redeemFreeTierInvite(trx, clerkUserId) !== 'redeemed') {
         return { kind: 'waitlisted' };
@@ -344,6 +360,7 @@ export function createFreeTierRuntime(input: {
   /** Server-side PostHog flags (ENG-608); unconfigured or absent keeps the env behavior. */
   flags?: ServerFeatureFlags;
   env?: NodeJS.ProcessEnv;
+  now?: () => Date;
   log?: (message: string) => void;
   afterAdmitted?: FreeRuntimeProvisionerDeps['afterAdmitted'];
   telemetry?: FreeTierTelemetry;
@@ -360,6 +377,7 @@ export function createFreeTierRuntime(input: {
     provisioner: createFreeRuntimeProvisioner({
       db: input.db, config: input.config, metal: input.metal,
       switches: createFreeTierSwitches(input.flags, input.config), ...(input.env ? { env: input.env } : {}),
+      ...(input.now ? { now: input.now } : {}),
       ...(input.afterAdmitted ? { afterAdmitted: input.afterAdmitted } : {}),
       ...(input.telemetry ? { telemetry: input.telemetry } : {}),
       ...(input.planSync ? { planSync: input.planSync } : {}),
