@@ -316,11 +316,13 @@ describe("funded Bedrock relay", () => {
     await service.close();
   });
 
-  it("qualifies Kimi K3.1 with the minimum output allowance AWS accepts", async () => {
-    const model = "moonshotai.kimi-k3.1";
+  it.each(["moonshotai.kimi-k3.1", "amazon.ergo-1.0"])("qualifies %s with 16 output tokens", async (model) => {
     const route = {
       ...ROUTE, clientModelId: model, canonicalModelId: `bedrock/${model}`,
       resolvedModel: model, inferenceProfile: `global.${model}`,
+      pricing: model === "amazon.ergo-1.0"
+        ? { ...ROUTE.pricing, cacheWrite30mRateHundredths: 125 }
+        : ROUTE.pricing,
     };
     const relayConfig = config({ MATRIX_FUNDED_BEDROCK_ROUTE: JSON.stringify(route) });
     const dispatch = vi.fn<FundedGenerationUpstream["dispatch"]>(async ({ request }) => {
@@ -328,7 +330,7 @@ describe("funded Bedrock relay", () => {
       if ((invocation.inferenceConfig?.maxTokens ?? 0) < 16) throw new BedrockUpstreamError("rejected");
       return {
         response: response(model, 16),
-        provenance: bedrockRouteProvenance(route, "aws-kimi-readiness"),
+        provenance: bedrockRouteProvenance(route, "aws-bounded-readiness"),
       };
     });
     const service = createFundedRelayService(relayConfig, {

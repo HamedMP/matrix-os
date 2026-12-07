@@ -13,6 +13,7 @@ import type { FundedTokenUsage } from "./funded-relay-model.js";
 
 const MAX_ROUTE_CONFIG_BYTES = 16 * 1024;
 const MAX_BEDROCK_ROUTES = 8;
+export const FUNDED_BEDROCK_ERGO_ID = "bedrock/amazon.ergo-1.0";
 const SAFE_ROUTE_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 const SAFE_REGION = /^[a-z0-9]+(?:-[a-z0-9]+){2,5}$/;
 const SAFE_MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,2047}$/;
@@ -53,7 +54,7 @@ const BedrockRouteConfigSchema = z.object({
   maxOutputTokens: z.number().int().min(MATRIX_PI_DEFAULT_MAX_OUTPUT_TOKENS).max(128_000),
   pricing: BedrockPricingSchema,
 }).strict().superRefine((route, ctx) => {
-  if (route.canonicalModelId === "bedrock/amazon.ergo-1.0" && route.pricing.cacheWrite30mRateHundredths === undefined) {
+  if (route.canonicalModelId === FUNDED_BEDROCK_ERGO_ID && route.pricing.cacheWrite30mRateHundredths === undefined) {
     ctx.addIssue({ code: "custom", path: ["pricing", "cacheWrite30mRateHundredths"],
       message: "Ergo requires a reviewed 30-minute cache write price" });
   }

@@ -363,7 +363,22 @@ describe("AWS Bedrock funded upstream", () => {
     expect(client.destroy).toHaveBeenCalledOnce();
   });
 
-  it("settles streamed Ergo cache writes at the reviewed 30-minute rate", async () => {
+  it.each([
+    {
+      wire: "a TTL breakdown",
+      inputTokens: 80, outputTokens: 20, totalTokens: 120,
+      cacheReadInputTokens: 10, cacheWriteInputTokens: 10,
+      // The installed SDK models older TTLs, while the stream carries strings.
+      cacheDetails: [{ ttl: "30m" as "5m", inputTokens: 10 }],
+      expectedMicrousd: 153,
+    },
+    {
+      wire: "the aggregate usage returned by AWS",
+      inputTokens: 4, outputTokens: 34, totalTokens: 4437,
+      cacheReadInputTokens: 0, cacheWriteInputTokens: 4399,
+      expectedMicrousd: 5605,
+    },
+  ])("prices Ergo's 30-minute cache writes with \$wire", async ({ wire: _wire, expectedMicrousd, ...usage }) => {
     const ergoRoute = {
       ...route(),
       routeId: "ergo-global",
@@ -387,12 +402,7 @@ describe("AWS Bedrock funded upstream", () => {
         { messageStart: { role: "assistant" } },
         { contentBlockDelta: { contentBlockIndex: 0, delta: { text: "Hello" } } },
         { messageStop: { stopReason: "end_turn" } },
-        { metadata: { usage: {
-          inputTokens: 80, outputTokens: 20, totalTokens: 120,
-          cacheReadInputTokens: 10, cacheWriteInputTokens: 10,
-          // The installed SDK models older TTLs, while the stream carries strings.
-          cacheDetails: [{ ttl: "30m" as "5m", inputTokens: 10 }],
-        } } },
+        { metadata: { usage } },
       ])),
       destroy: vi.fn(),
     };
@@ -410,7 +420,7 @@ describe("AWS Bedrock funded upstream", () => {
         requestId: "matrix-request-ergo", signal: AbortSignal.timeout(5_000),
       });
       tracker.push(new Uint8Array(await result.response.arrayBuffer()));
-      expect(tracker.complete()).toEqual({ mode: "exact", actualCostMicrousd: 153 });
+      expect(tracker.complete()).toEqual({ mode: "exact", actualCostMicrousd: expectedMicrousd });
       expect(estimateBedrockWorstCaseMicrousd({
         route: exact, inputTokens: 100, maxOutputTokens: 20, now: NOW,
       }).amountMicrousd).toBe(222);
@@ -429,6 +439,9 @@ describe("AWS Bedrock funded upstream", () => {
   it.each([
     ["missing usage", { inputTokens: undefined, outputTokens: undefined, totalTokens: undefined }],
     ["inconsistent usage", { inputTokens: 100, outputTokens: 20, totalTokens: 121 }],
+    ["cache writes without a model-specific TTL", {
+      inputTokens: 100, outputTokens: 20, totalTokens: 120, cacheWriteInputTokens: 5,
+    }],
   ] as const)("leaves %s conservative instead of emitting exact settlement usage", async (_label, usage) => {
     const client = {
       send: vi.fn(async () => output([
