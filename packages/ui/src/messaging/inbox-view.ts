@@ -53,14 +53,22 @@ export function messageKey(message: MessagingBridgeMessage): string {
 /**
  * Oldest first, deduplicated by identity; later copies win so delivery updates apply,
  * except that a `sending` copy never replaces a `sent` one: a page read before a send
- * settled can arrive after its confirmed copy. A later `failed` still applies.
+ * settled can arrive after its confirmed copy. A later `failed` still applies. A sync
+ * echo (event id only) and its send's copy (transaction id) are one message, kept as the latter.
  */
 export function mergeMessages(existing: MessagingBridgeMessage[], incoming: MessagingBridgeMessage[]): MessagingBridgeMessage[] {
   const byKey = new Map<string, MessagingBridgeMessage>();
+  const keyByEvent = new Map<string, string>();
   for (const item of [...existing, ...incoming]) {
     const key = messageKey(item);
+    const same = item.eventId ? keyByEvent.get(item.eventId) : undefined;
+    if (same && same !== key) {
+      if (!item.clientTxnId) continue;
+      byKey.delete(same);
+    }
     if (item.delivery === "sending" && byKey.get(key)?.delivery === "sent") continue;
     byKey.set(key, item);
+    if (item.eventId) keyByEvent.set(item.eventId, key);
   }
   return [...byKey.values()].sort((a, b) => eventTime(a.occurredAt) - eventTime(b.occurredAt));
 }

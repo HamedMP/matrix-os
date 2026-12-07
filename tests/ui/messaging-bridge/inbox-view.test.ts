@@ -48,6 +48,14 @@ describe("thread helpers", () => {
     expect(refreshed.localKeys).toBeUndefined();
   });
 
+  it("keeps one copy of a reply whose sync echo arrived before its send settled", () => {
+    const echo = message({ eventId: "$7", direction: "outgoing", body: "hi", occurredAt: "2026-11-22T10:03:00.000Z" });
+    const sent = { ...echo, clientTxnId: "txn-00000007", delivery: "sent" as const };
+    expect(mergeMessages([m1, echo], [sent])).toEqual([m1, sent]);
+    expect(mergeMessages([m1, sent], [echo])).toEqual([m1, sent]);
+    expect(mergeSentMessage({ items: [m1, echo] }, sent).items).toEqual([m1, sent]);
+  });
+
   it("replaces a sending copy with its delivered copy through the shared clientTxnId", () => {
     const sending = message({ clientTxnId: "txn-00000001", direction: "outgoing", delivery: "sending", body: "hi", occurredAt: "2026-11-22T10:03:00.000Z" });
     const delivered = { ...sending, eventId: "$4", delivery: "sent" as const };
