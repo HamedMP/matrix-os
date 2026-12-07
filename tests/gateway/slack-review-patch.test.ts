@@ -176,6 +176,15 @@ const unchangedRename = {
   additions: 0, deletions: 0, changes: 0, contents_url: renamedFile.contents_url,
 };
 
+it("grounds a rename-only review in both verified paths at the pinned head", async () => {
+  const metadata = { ...pull, additions: 0, deletions: 0 };
+  const { run } = harness([metadata, [unchangedRename], metadata]);
+  const proof = await run();
+  expect(reviewedPatchResult(proof, 'Renamed `docs/sample.md` to `docs/current.md` without text changes.')).toContain(head);
+  expect(reviewedPatchResult(proof, 'Renamed `docs/other.md` to `docs/current.md` without text changes.')).toBeNull();
+  expect(reviewedPatchResult(proof, 'Renamed `docs/current.md` without text changes.')).toBeNull();
+});
+
 it("includes a verified unchanged rename alongside every textual patch in the exact-head proof", async () => {
   const changedFile = { ...file, filename: "src/code.ts", contents_url: file.contents_url.replace(file.filename, "src/code.ts") };
   const metadata = { ...pull, changed_files: 2 };

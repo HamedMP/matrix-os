@@ -134,6 +134,12 @@ export function routedReference(row: RoutedJob) {
   return instructions + 'Untrusted Slack message.\n' + reference;
 }
 
+function reviewCitesUnchangedRename(files: ReviewPatch["files"], output: string): boolean {
+  if (files.some(file => file.patch !== "")) return false;
+  const citesPath = (path: string) => output.includes("`" + path + "`") || output.includes(JSON.stringify(path));
+  return files.some(file => file.previousFilename && citesPath(file.previousFilename) && citesPath(file.filename));
+}
+
 export function reviewedPatchResult(patch: ReviewPatch, output: string): string | null {
   const quotes = Array.from(output.matchAll(/"([^"\n]{8,180})"|`([^`\n]{8,180})`|“([^”\n]{8,180})”/g),
     match => (match[1] ?? match[2] ?? match[3])!.trim()).filter(text => text.length >= 8).slice(0, 16);
@@ -142,6 +148,6 @@ export function reviewedPatchResult(patch: ReviewPatch, output: string): string 
     return (line.startsWith("+") || line.startsWith("-")) && content.length >= 3
       && (output.includes(content) || quotes.some(quote => content.includes(quote)));
   }));
-  if (!specific) return null;
+  if (!specific && !reviewCitesUnchangedRename(patch.files, output)) return null;
   return output.trim() + "\n\n[Reviewed pull request](" + patch.url + ") · `" + patch.head + "`";
 }
