@@ -3,7 +3,7 @@ import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/cont
 import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
 import { loadGmailPipedreamAttemptConfig } from "./gmail-pipedream-attempt-config.js";
 import { createConfiguredPlatformGmail, createLegacyGmailRetirement, initializeOwnedIntegrationDb, requiresPlatformGmailRuntime } from './native-gmail-startup.js';
-import { createPlatformGoogleWorkspace, loadGoogleWorkspaceConfig, loadLinearConfig, loadSlackConnectConfig, type GatewayGoogleWorkspaceModule } from './google-workspace-startup.js';
+import { createPlatformGoogleWorkspace, loadGitHubConnectConfig, loadGoogleWorkspaceConfig, loadLinearConfig, loadSlackConnectConfig, type GatewayGoogleWorkspaceModule } from './google-workspace-startup.js';
 import { parseIsolatedChatEnvelope } from "@matrix-os/contracts";
 import { z } from 'zod/v4';
 import { createAccountDeletionMutationGuard } from './account-deletion/integration-admission.js';
@@ -701,7 +701,9 @@ async function startPlatformServerWithCleanup(
   const googleDrive = loadGoogleWorkspaceConfig(process.env);
   const linear = loadLinearConfig(process.env);
   const slackConnect = loadSlackConnectConfig(process.env);
-  const workspaceConfig = googleDrive || linear || slackConnect ? { googleDrive, linear, slack: slackConnect } : undefined;
+  const githubConnect = loadGitHubConnectConfig(process.env);
+  const workspaceConfig = googleDrive || linear || slackConnect || githubConnect
+    ? { googleDrive, linear, slack: slackConnect, github: githubConnect } : undefined;
   if (integrationConfig || requiresPlatformGmailRuntime(process.env) || workspaceConfig) {
     const [
       { createIntegrationRoutes, executeIntegrationAction, authorizeInternalJevLabels, createGoogleCollectionAdmissionForPlatform },

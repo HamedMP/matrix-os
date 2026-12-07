@@ -26,6 +26,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   linearPipedreamRetired: 'linear-pipedream-retired',
   slackConnectOAuth: 'slack-connect-matrix-oauth',
   slackConnectPipedreamRetired: 'slack-connect-pipedream-retired',
+  gitHubConnectOAuth: 'github-connect-matrix-oauth',
+  gitHubConnectPipedreamRetired: 'github-connect-pipedream-retired',
   googleDriveOAuth: 'google-drive-matrix-oauth',
   googleDrivePipedreamRetired: 'google-drive-pipedream-retired',
   /** Exposes Matrix-owned Calendar consent and dispatch where its provider client is installed. */

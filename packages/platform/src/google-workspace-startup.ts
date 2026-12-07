@@ -1,11 +1,11 @@
 import { z } from 'zod/v4';
-import { LINEAR_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH, type GoogleWorkspaceService, type NativeMobileTarget } from '@matrix-os/contracts';
+import { GITHUB_CONNECT_CALLBACK_PATH, LINEAR_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH, type GoogleWorkspaceService, type NativeMobileTarget } from '@matrix-os/contracts';
 import type { PlatformDB } from './db.js';
 import { withAccountDeletionOwnerLock } from './account-deletion/admission.js';
 import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type PlatformFeatureFlag, type ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { appOrigin } from './origins.js';
 
-export const isWorkspaceProviderAccount = (accountId: string) => accountId.startsWith('matrix_google_workspace_') || accountId.startsWith('matrix_linear_') || accountId.startsWith('matrix_slack_');
+export const isWorkspaceProviderAccount = (accountId: string) => accountId.startsWith('matrix_google_workspace_') || accountId.startsWith('matrix_linear_') || accountId.startsWith('matrix_slack_') || accountId.startsWith('matrix_github_');
 
 const clientId = z.string().max(512).regex(/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/).optional();
 const clientSecret = z.string().min(1).max(4096).regex(/^[^\s\x00-\x1f\x7f]+$/).optional();
@@ -88,11 +88,30 @@ export function loadSlackConnectConfig(env: NodeJS.ProcessEnv) {
   return value.data;
 }
 
-type WorkspaceService = GoogleWorkspaceService | 'linear' | 'slack';
+const githubConfig = linearConfig.extend({ clientId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/), clientSecret: clientSecret.unwrap().max(512) });
+export function loadGitHubConnectConfig(env: NodeJS.ProcessEnv) {
+  const { GITHUB_CONNECT_OAUTH_CLIENT_ID, GITHUB_CONNECT_OAUTH_CLIENT_SECRET,
+    GITHUB_CONNECT_OAUTH_CALLBACK_URL, GITHUB_CONNECT_CREDENTIAL_ENCRYPTION_KEY } = env;
+  if (![GITHUB_CONNECT_OAUTH_CLIENT_ID, GITHUB_CONNECT_OAUTH_CLIENT_SECRET].some(Boolean)) return undefined;
+  const value = githubConfig.safeParse({ clientId: GITHUB_CONNECT_OAUTH_CLIENT_ID, clientSecret: GITHUB_CONNECT_OAUTH_CLIENT_SECRET,
+    redirectUri: GITHUB_CONNECT_OAUTH_CALLBACK_URL, encryptionKey: GITHUB_CONNECT_CREDENTIAL_ENCRYPTION_KEY });
+  if (!value.success || value.data.redirectUri !== `${appOrigin(env)}${GITHUB_CONNECT_CALLBACK_PATH}`
+    || value.data.clientId === env.MCP_OAUTH_GITHUB_CLIENT_ID || value.data.clientSecret === env.MCP_OAUTH_GITHUB_CLIENT_SECRET
+    || [env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY, env.GMAIL_CREDENTIAL_ENCRYPTION_KEY,
+      env.LINEAR_CREDENTIAL_ENCRYPTION_KEY, env.SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.MCP_CREDENTIAL_ENCRYPTION_KEY,
+      env.PIPEDREAM_CLIENT_SECRET, env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET, GITHUB_CONNECT_OAUTH_CLIENT_SECRET]
+      .some(secret => secret && secret === GITHUB_CONNECT_CREDENTIAL_ENCRYPTION_KEY)) {
+    throw new Error('GitHub integration configuration unavailable');
+  }
+  return value.data;
+}
+
+type WorkspaceService = GoogleWorkspaceService | 'linear' | 'slack' | 'github';
 type WorkspaceProviderConfigs = {
   googleDrive?: ReturnType<typeof loadGoogleWorkspaceConfig>;
   linear?: ReturnType<typeof loadLinearConfig>;
   slack?: ReturnType<typeof loadSlackConnectConfig>;
+  github?: ReturnType<typeof loadGitHubConnectConfig>;
 };
 export interface PlatformGoogleWorkspace {
   execute(owner: string, connection: { id: string; user_id: string; service: string; pipedream_account_id: string }, input: {
@@ -148,6 +167,10 @@ export async function createPlatformGoogleWorkspace(options: {
     slack: config.slack ? {
       consent: PLATFORM_FEATURE_FLAGS.slackConnectOAuth,
       retirePipedream: PLATFORM_FEATURE_FLAGS.slackConnectPipedreamRetired,
+    } : undefined,
+    github: config.github ? {
+      consent: PLATFORM_FEATURE_FLAGS.gitHubConnectOAuth,
+      retirePipedream: PLATFORM_FEATURE_FLAGS.gitHubConnectPipedreamRetired,
     } : undefined,
   };
   const flagForOwner = async (id: string, flag: PlatformFeatureFlag | undefined) => {
