@@ -816,9 +816,14 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
   }
 
   return {
+    /**
+     * `admit` is the caller's owner admission, run in the claim transaction
+     * before a new row is written (free plan ceiling, ENG-735): `busy`
+     * refuses the build with nothing recorded.
+     */
     async provision(input: {
       clerkUserId: string; handle: string; tier: MetalTier; runtimeSlot?: string; developerTools?: readonly DeveloperToolId[];
-    }): Promise<MetalProvisionResult> {
+    }, options: { admit?: (trx: PlatformDB) => Promise<'busy' | null> } = {}): Promise<MetalProvisionResult> {
       const parsed = ProvisionInputSchema.safeParse(input);
       if (!parsed.success) return { error: 'unavailable' };
       const { clerkUserId, handle, tier, runtimeSlot } = parsed.data;
@@ -829,7 +834,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
           ? METAL_DEVELOPER_TOOLS.free
           : parsed.data.developerTools ?? METAL_DEVELOPER_TOOLS.paid,
         provisioningClass: 'customer', accessClerkUserIds: [], disposable: false, requiredHeadroomMiB: shape.bootMiB,
-        retargetOnCapacity: true,
+        retargetOnCapacity: true, ...(options.admit ? { admit: options.admit } : {}),
       });
       if (!('error' in result)) return result;
       // Owner builds pass no admission, so they never answer its refusals.

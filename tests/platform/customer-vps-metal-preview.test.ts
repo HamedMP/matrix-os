@@ -169,7 +169,7 @@ describe('customer VPS preview provisioning on metal', () => {
       substrate: 'metal', generation: 1, metalHostId: 'ams-1', metalVmId: 'vm_000000000000000000000009',
       provisioningClass: 'preview', status: 'running', provisionedAt: NOW.toISOString(), imageVersion: GOLDEN,
     });
-    const capacity = await readFreeTierCapacity(db, { maxRuntimes: 10, inviteRequired: false } as never);
+    const capacity = await readFreeTierCapacity(db, { maxRuntimes: 10, inviteRequired: false } as never, NOW);
     expect(capacity).toMatchObject({ runtimes: 1, running: 0 });
   });
 

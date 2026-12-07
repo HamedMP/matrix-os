@@ -4,7 +4,9 @@ import { buildFreeEntitlement } from '../../packages/platform/src/free-tier/free
 import { createMetalHostsRepository } from '../../packages/platform/src/substrates/metal-hosts-repository.js';
 import {
   addFreeTierInvite,
+  countFreeOwners,
   createFreeTierOperatorRoutes,
+  FREE_ADMISSION_ABANDONED_AFTER_MS,
   getFreeTierInvite,
   readFreeTierCapacity,
   redeemFreeTierInvite,
@@ -127,6 +129,56 @@ describe('free tier invite repository', () => {
     expect(await readFreeTierCapacity(db, { maxRuntimes: 10, inviteRequired: true })).toEqual({
       runtimes: 3, maxRuntimes: 10, running: 1, invitesPending: 1, inviteRequired: true,
     });
+  });
+
+  // ENG-735: production counted 148 admitted owners with no computer, so the
+  // ceiling refused new signups while the host had room. Most were owners
+  // being moved from Hetzner to metal, whose places must not be released while
+  // their move is pending. Faults detected: a pending owner losing their place,
+  // and a definitively failed or abandoned admission holding one forever.
+  it('counts an owner while their computer is live or pending, and not once it failed for good or was abandoned', async () => {
+    const now = new Date('2026-12-07T12:00:00.000Z');
+    const ago = (ms: number) => new Date(now.getTime() - ms);
+    const abandoned = ago(FREE_ADMISSION_ABANDONED_AFTER_MS + 60_000);
+    const pending = ago(FREE_ADMISSION_ABANDONED_AFTER_MS - 60_000);
+    await createMetalHostsRepository(db.kysely).upsert({
+      id: 'host-a', name: 'host-a', apiUrl: 'https://host-a.metal.example.test:8443', ingressHost: 'host-a.metal.example.test',
+      status: 'active', memoryCapacityMib: 131072, admissionCeilingMib: 114688,
+    });
+    const vm = (machineId: string, clerkUserId: string, status: string, extra: Record<string, unknown> = {}) => insertUserMachine(db, {
+      imageVersion: 'test', provisionedAt: abandoned.toISOString(), activationState: 'authorized', substrate: 'metal',
+      metalHostId: 'host-a', machineId, clerkUserId, handle: machineId, status, ...extra,
+    });
+    const admit = (owner: string, at: Date) => upsertBillingEntitlement(db, buildFreeEntitlement(owner, at));
+
+    // Counted: a live computer, however old the admission.
+    for (const [owner, status] of [['user_running', 'running'], ['user_suspended', 'suspended'], ['user_building', 'provisioning']]) {
+      await admit(owner!, abandoned);
+      await vm(`m-${status}`, owner!, status!);
+    }
+    // Counted: admitted (or moved) recently with no computer yet, the migration case.
+    await admit('user_migrating', pending);
+    // Counted: an old admission whose latest build attempt is recent, even if that row was since deleted.
+    await admit('user_rebuilt', abandoned);
+    await vm('m-rebuilt', 'user_rebuilt', 'deleted', { provisionedAt: pending.toISOString(), deletedAt: now.toISOString() });
+    // Counted: a recent failed first build the owner can still retry.
+    await admit('user_retrying', pending);
+    await vm('m-retrying', 'user_retrying', 'failed', { attempt: 1, provisionedAt: pending.toISOString() });
+
+    // Not counted: abandoned, no computer and no activity inside the window.
+    await admit('user_abandoned', abandoned);
+    // Not counted: definitively failed, every build attempt used, even though recent.
+    await admit('user_exhausted', pending);
+    await vm('m-exhausted', 'user_exhausted', 'failed', { attempt: 3, provisionedAt: pending.toISOString() });
+    // Not counted: a preview on the same host is never a free runtime (spec 2712).
+    await admit('user_preview', abandoned);
+    await vm('m-preview', 'user_preview', 'running', { provisioningClass: 'preview', runtimeSlot: 'pv' });
+
+    expect(await countFreeOwners(db, now, 3)).toBe(6);
+    expect(await readFreeTierCapacity(db, { maxRuntimes: 10, inviteRequired: true, maxProvisionAttempts: 3 }, now))
+      .toMatchObject({ runtimes: 6, running: 1 });
+    // A higher attempt ceiling makes the exhausted owner retryable again, so they count.
+    expect(await countFreeOwners(db, now, 4)).toBe(7);
   });
 });
 

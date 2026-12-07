@@ -19,7 +19,7 @@ import {
 } from '../../packages/platform/src/db.js';
 import { loadConfiguredFreeTier, type FreeTierConfig } from '../../packages/platform/src/free-tier/config.js';
 import { buildFreeEntitlement } from '../../packages/platform/src/free-tier/free-entitlement.js';
-import { addFreeTierInvite, getFreeTierInvite } from '../../packages/platform/src/free-tier/invites.js';
+import { addFreeTierInvite, FREE_ADMISSION_ABANDONED_AFTER_MS, getFreeTierInvite } from '../../packages/platform/src/free-tier/invites.js';
 import { createFreeRuntimeProvisioner, createFreeTierRuntime } from '../../packages/platform/src/free-tier/provision-free-runtime.js';
 import { resolveEffectiveBillingEntitlementForSlot } from '../../packages/platform/src/billing-entitlement-resolver.js';
 import { getRuntimeAccessDecision, loadStripePriceCatalog } from '../../packages/platform/src/billing.js';
@@ -390,6 +390,58 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     expect(retry.status).toBe(202);
     expect(await retry.json()).toMatchObject({ runtime: 'metal', status: 'provisioning' });
     expect(hostd.createVm).toHaveBeenCalledTimes(2);
+  });
+
+  // ENG-735: admitted owners with no computer held free places forever; owners
+  // moved onto the free plan must keep theirs while their computer is pending.
+  it('holds the place of an owner admitted days ago who has no computer yet', async () => {
+    await upsertBillingEntitlement(db, buildFreeEntitlement('user_migrating', new Date(NOW.getTime() - 3 * 24 * 60 * 60 * 1000)));
+    await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
+    const response = await request(routesFor({ config: { maxRuntimes: 1, inviteRequired: true } }).routes);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: 'busy' });
+    expect((await getFreeTierInvite(db, OWNER))?.consumedAt).toBeNull();
+  });
+
+  it('stops counting an admission abandoned with no computer', async () => {
+    const stranded = new Date(NOW.getTime() - FREE_ADMISSION_ABANDONED_AFTER_MS - 60_000);
+    await upsertBillingEntitlement(db, buildFreeEntitlement('user_stranded', stranded));
+    await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
+    const response = await request(routesFor({ config: { maxRuntimes: 1, inviteRequired: true } }).routes);
+    expect(response.status).toBe(202);
+    expect(await metalRows()).toHaveLength(1);
+  });
+
+  it('checks the ceiling again before building for an admitted owner who no longer counts', async () => {
+    await upsertBillingEntitlement(db, buildFreeEntitlement('user_other', NOW));
+    await upsertBillingEntitlement(db, buildFreeEntitlement(OWNER, new Date(NOW.getTime() - FREE_ADMISSION_ABANDONED_AFTER_MS - 60_000)));
+    const { routes } = routesFor({ config: { maxRuntimes: 1, inviteRequired: true } });
+    const busy = await request(routes);
+    expect(busy.status).toBe(503);
+    expect(await busy.json()).toMatchObject({ code: 'busy' });
+    expect(await metalRows()).toHaveLength(0);
+    // The owner stays admitted: no invite is needed once capacity frees up.
+    expect((await getBillingEntitlement(db, OWNER))?.source).toBe('free');
+    await db.executor.deleteFrom('billing_entitlements').where('clerk_user_id', '=', 'user_other').execute();
+    expect((await request(routes)).status).toBe(202);
+  });
+
+  it('gives the last free slot to exactly one of two returning owners who no longer count', async () => {
+    const stranded = new Date(NOW.getTime() - FREE_ADMISSION_ABANDONED_AFTER_MS - 60_000);
+    await upsertBillingEntitlement(db, buildFreeEntitlement(OWNER, stranded));
+    await upsertBillingEntitlement(db, buildFreeEntitlement('user_returning', stranded));
+    const { routes } = routesFor({ config: { maxRuntimes: 1, inviteRequired: true } });
+    const statuses = (await Promise.all([request(routes), request(routes, {}, 'user_returning')]))
+      .map((response) => response.status).sort();
+    expect(statuses).toEqual([202, 503]);
+    expect(await metalRows()).toHaveLength(1);
+  });
+
+  it('keeps counting a pending owner, so their retry skips the ceiling', async () => {
+    await upsertBillingEntitlement(db, buildFreeEntitlement('user_other', NOW));
+    await upsertBillingEntitlement(db, buildFreeEntitlement(OWNER, new Date(NOW.getTime() - 60_000)));
+    const response = await request(routesFor({ config: { maxRuntimes: 2, inviteRequired: true } }).routes);
+    expect(response.status).toBe(202);
   });
 
   // ENG-520 P7 (ported from PR #3437): P5 refused every owner with a paid

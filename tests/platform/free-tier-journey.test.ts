@@ -159,7 +159,7 @@ describe('onboarding journey on the free plan', () => {
     });
     const freeTier = createFreeTierRuntime({
       db, config: { maxRuntimes: options.maxRuntimes ?? 10, inviteRequired: true },
-      metal: options.metalUnavailable ? undefined : metal, env: {}, log: () => {},
+      metal: options.metalUnavailable ? undefined : metal, env: {}, log: () => {}, now: () => clock,
     });
     const provision = vi.fn<CustomerVpsService['provision']>(async () => ({
       machineId: 'vps-machine', status: 'provisioning',
