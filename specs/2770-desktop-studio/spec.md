@@ -120,6 +120,17 @@ Each fix ships in all affected views. The dev loop on the Mac (Electron against 
 - If the gateway is unreachable, Studio shows the last known sidebar marked stale and a reconnect control in the status bar; it does not clear tabs.
 - Tab list and recent rows are capped; closed-tab history keeps at most 20 entries.
 
+## Design decisions (Hamed, 2026-12-07)
+
+Designs: Figma "Desktop app" file, page "🧪 Studio · Orca core". The style rule is Orca for the core layout, t3code for Chat and Herdr for terminals, with Matrix branding throughout.
+
+- **Agents and Bots** become one "Agents" rail item and page, with tabs Running · Bots · Activity.
+- **Full pages** (Settings, Schedules and automations, Activity, Agents) take the full width and replace the sidebar and tabs, with "Back to app", as in Orca.
+- **The signed-out first-run sidebar is grouped by computer:** This Mac, then SSH servers, then Matrix computers, each with its projects underneath.
+- **Terminals follow the app theme:** light in light mode, dark in dark mode. The user can pin a terminal theme in Settings → Appearance.
+- **Dark mode** uses the light version of the Matrix mark.
+- **Desktop and Canvas** are redesigned with the same foundations and components as Studio, so all three views read as one product.
+
 ## Phase 2 (separate spec, ENG-733)
 
 Studio is the first screen after install. Before any sign-in it shows this Mac and SSH machines (the Terminal window already works signed out). Signing in adds Matrix computers, Matrix AI, and mobile.
