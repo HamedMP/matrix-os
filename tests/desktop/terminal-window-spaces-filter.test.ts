@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterActive, filterSpaces, shownMachineOrder, type FilterableMachine } from "@desktop/renderer/src/features/terminal-window/spaces-filter";
+import { filterActive, filterSpaces, previewsFoldOpen, shownMachineOrder, type FilterableMachine } from "@desktop/renderer/src/features/terminal-window/spaces-filter";
 
 // ENG-521: ten Preview Computers drowned out This Mac, the Main Computer and the Additional computers.
 const machines: FilterableMachine[] = [
@@ -51,5 +51,20 @@ describe("Spaces filter", () => {
     expect(filterActive("", [])).toBe(false);
     expect(filterActive(" ", ["preview"])).toBe(true);
     expect(filterActive("x", [])).toBe(true);
+  });
+
+  // Fault detected (Greptile, #3641): a filter that matched a preview held the fold open, so its header
+  // could not close it, yet each click flipped the saved fold behind the person's back.
+  it("opens the Previews fold for a filter that matches one, and lets that filter's own choice close it", () => {
+    expect(previewsFoldOpen(false, "", 3, null)).toBe(false);
+    expect(previewsFoldOpen(true, "", 3, null)).toBe(true);
+    expect(previewsFoldOpen(false, "pr-2", 1, null)).toBe(true);
+    expect(previewsFoldOpen(true, "pr-2", 1, { query: "pr-2", open: false })).toBe(false);
+    expect(previewsFoldOpen(false, " PR-2 ", 1, { query: "pr-2", open: false })).toBe(false);
+    // A choice made for one filter does not carry to another, nor to no filter at all.
+    expect(previewsFoldOpen(false, "pr-3", 1, { query: "pr-2", open: false })).toBe(true);
+    expect(previewsFoldOpen(false, "", 3, { query: "pr-2", open: true })).toBe(false);
+    // With no preview matching, the saved fold stands.
+    expect(previewsFoldOpen(true, "main", 0, { query: "main", open: false })).toBe(true);
   });
 });

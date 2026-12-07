@@ -440,7 +440,7 @@ export default function TerminalWindowApp() {
           notices={notice}
           onAddMachine={view.local.state.status === "ready" ? () => setAdding(true) : undefined}
           hiddenSpaceGroups={prefs.hiddenSpaceGroups} onToggleSpaceGroup={view.sidebar.toggleSpaceGroup}
-          previewsOpen={prefs.previewsOpen} onTogglePreviews={view.sidebar.togglePreviews}
+          previewsOpen={view.previewsOpen} onTogglePreviews={view.togglePreviews}
           spacesQuery={view.spacesQuery} onSpacesQuery={view.setSpacesQuery}
         />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">

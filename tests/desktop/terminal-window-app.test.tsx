@@ -124,6 +124,38 @@ describe("Terminal window", () => {
     expect(previews()).toHaveLength(4);
   });
 
+  // Fault detected (Greptile, #3641): a filter matching a preview held the fold open, so its header could not
+  // close it, while each click silently flipped the saved fold; and Ctrl+1…9 skipped the previews it showed.
+  it("lets the Previews header close a fold the filter opened, without changing the saved fold", async () => {
+    const operator = installOperator({ ...base, "auth:status": () => signedIn, "runtime:list-computers": () => manyComputers });
+    const previews = () => Array.from(document.querySelectorAll('ul[aria-label="Preview Computers"] > li[data-space]')).map((item) => item.getAttribute("data-space"));
+    const savedFold = () => JSON.parse(window.localStorage.getItem("matrix.terminal-window.sidebar.v1") ?? "{}").previewsOpen ?? false;
+    render(<TerminalWindowApp />);
+    expect(await screen.findByText("operator-two")).toBeTruthy();
+    const filter = screen.getByRole("textbox", { name: "Filter spaces" });
+
+    fireEvent.change(filter, { target: { value: "pr-2" } });
+    expect(previews()).toEqual(["computer:pr2"]);
+    // Ctrl+1 reaches the one space the filtered Spaces show: the preview the filter opened.
+    act(() => operator.emit("terminal-window:command", { command: "space", index: 1 }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Show all machines/ })?.getAttribute("aria-label")).toBe("Show all machines (now pr-2)"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Previews (1)" }));
+    expect(previews()).toEqual([]);
+    expect(screen.getByRole("button", { name: "Previews (1)" }).getAttribute("aria-expanded")).toBe("false");
+    expect(savedFold()).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Previews (1)" }));
+    expect(previews()).toEqual(["computer:pr2"]);
+    expect(savedFold()).toBe(false);
+
+    // Without a filter the header is the saved fold again, closed as it was.
+    fireEvent.change(filter, { target: { value: "" } });
+    expect(previews()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Previews (4)" }));
+    expect(previews()).toHaveLength(4);
+    expect(savedFold()).toBe(true);
+  });
+
   // Fault detected (Greptile, #3641): with three machines or fewer the filter bar went away while a kind
   // stayed hidden, so the hidden machines could not be brought back.
   it("keeps the Spaces filter on screen while it hides anything", async () => {

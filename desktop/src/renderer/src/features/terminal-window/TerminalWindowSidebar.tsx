@@ -92,6 +92,7 @@ export interface TerminalWindowSidebarProps {
   /** The Spaces filter's kinds switched off, and whether the Preview Computers fold is open (kept per person). */
   hiddenSpaceGroups: readonly SpaceGroup[];
   onToggleSpaceGroup(group: SpaceGroup): void;
+  /** Whether the Previews fold is open: the saved fold, or a typed filter's own choice (use-terminal-window). */
   previewsOpen: boolean;
   onTogglePreviews(): void;
   /** The typed Spaces filter; it lasts while the window is open. */
@@ -248,8 +249,6 @@ function MachinesList({ props }: { props: TerminalWindowSidebarProps }) {
   const entries = inOrder(filtered.shown.map(entryFor), (entry) => entry.id, props.machineOrder);
   const previews = inOrder(filtered.previews.map(entryFor), (entry) => entry.id, props.machineOrder);
   const groups = new Set(usableMachines.map((machine) => machine.group));
-  // A typed filter that matches a Preview Computer opens the fold, so the match is in view.
-  const previewsOpen = props.previewsOpen || (query.trim() !== "" && previews.length > 0);
   const reorder = (ids: readonly string[]) => props.onMachineOrder(ids);
   return (
     // Its own scroll past 40% of the window, so the terminals below stay in view.
@@ -281,13 +280,13 @@ function MachinesList({ props }: { props: TerminalWindowSidebarProps }) {
       ) : null}
       {previews.length > 0 ? (
         <div>
-          <button type="button" aria-expanded={previewsOpen} onClick={props.onTogglePreviews}
+          <button type="button" aria-expanded={props.previewsOpen} onClick={props.onTogglePreviews}
             className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[12px] outline-none hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-current"
             style={secondaryText}>
-            {previewsOpen ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
+            {props.previewsOpen ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
             Previews ({previews.length})
           </button>
-          {previewsOpen ? (
+          {props.previewsOpen ? (
             <SpaceList label="Preview Computers" entries={previews} styles={props.spaceStyles} indent
               expanded={props.expandedSpaces} onToggleExpanded={props.onToggleSpaceExpanded}
               onStyle={props.onSpaceStyle} onReorder={reorder} />

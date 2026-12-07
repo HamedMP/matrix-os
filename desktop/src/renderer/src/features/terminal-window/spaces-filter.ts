@@ -64,6 +64,27 @@ export function shownMachineOrder<T extends FilterableMachine>(result: SpacesFil
   return [...result.shown, ...(previewsOpen ? result.previews : [])].map((machine) => machine.id);
 }
 
+/** A Previews fold choice made while a filter is typed: it holds for that filter only, never for the saved fold. */
+export interface PreviewsFoldChoice {
+  query: string;
+  open: boolean;
+}
+
+/** The typed filter as the fold choice keys it. */
+export function spacesQueryKey(query: string): string {
+  return normalize(query);
+}
+
+/**
+ * Whether the Previews fold is open. A filter matching a preview opens it so the match is in view, until
+ * the person closes it for that filter; with no such filter the saved fold stands.
+ */
+export function previewsFoldOpen(saved: boolean, query: string, matchingPreviews: number, choice: PreviewsFoldChoice | null): boolean {
+  const key = normalize(query);
+  if (key === "" || matchingPreviews === 0) return saved;
+  return choice?.query === key ? choice.open : true;
+}
+
 /** Whether the filter narrows anything now, so its controls stay on screen to undo it. */
 export function filterActive(query: string, hidden: readonly SpaceGroup[]): boolean {
   return normalize(query) !== "" || hidden.length > 0;

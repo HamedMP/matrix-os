@@ -23,7 +23,9 @@ import { useComputerTerminals } from "./use-computer-terminals";
 import { useLocalTerminals } from "./use-local-terminals";
 import { useSidebarPrefs } from "./use-sidebar-prefs";
 import { filterRows, machineSpaces, spacesInOrder, type SidebarFilter } from "./TerminalWindowSidebar";
-import { computerSpaceGroup, filterSpaces, shownMachineOrder, type FilterableMachine } from "./spaces-filter";
+import {
+  computerSpaceGroup, filterSpaces, previewsFoldOpen, shownMachineOrder, spacesQueryKey, type FilterableMachine, type PreviewsFoldChoice,
+} from "./spaces-filter";
 import { inOrder, spaceId } from "./SidebarSpaces";
 import { useTerminalMachines } from "./use-terminal-machines";
 import { useTerminalWindowKeys } from "./use-terminal-window-keys";
@@ -206,10 +208,19 @@ export function useTerminalWindow() {
     (machineId) => machineSpaces(status.rows, machineId).map((item) => item.space),
     (machineId, space) => sidebar.prefs.spaceStyles[space === undefined ? machineId : spaceId(machineId, space)]?.name,
   ), [sidebar.prefs.hiddenSpaceGroups, sidebar.prefs.spaceStyles, spaceMachines, spacesQuery, status.rows]);
+  // The Previews fold: the saved one, or, while a filter matches a preview, that filter's own choice.
+  const [previewsFold, setPreviewsFold] = useState<PreviewsFoldChoice | null>(null);
+  const previewsOpen = previewsFoldOpen(sidebar.prefs.previewsOpen, spacesQuery, spacesFilter.previews.length, previewsFold);
+  const { togglePreviews: toggleSavedPreviews } = sidebar;
+  const togglePreviews = useCallback(() => {
+    const key = spacesQueryKey(spacesQuery);
+    if (key !== "" && spacesFilter.previews.length > 0) setPreviewsFold({ query: key, open: !previewsOpen });
+    else toggleSavedPreviews();
+  }, [previewsOpen, spacesFilter.previews.length, spacesQuery, toggleSavedPreviews]);
   // Ctrl+1…9 follow the spaces as Spaces shows them: filtered, with previews after the rest.
-  const spaces = useMemo(() => spacesInOrder(shownMachineOrder(spacesFilter, sidebar.prefs.previewsOpen), status.rows, sidebar.prefs.spaceOrder)
+  const spaces = useMemo(() => spacesInOrder(shownMachineOrder(spacesFilter, previewsOpen), status.rows, sidebar.prefs.spaceOrder)
     .filter((space) => !space.space || (spacesFilter.projectsOf(space.machineId)?.(space.space) ?? true)),
-  [sidebar.prefs.previewsOpen, sidebar.prefs.spaceOrder, spacesFilter, status.rows]);
+  [previewsOpen, sidebar.prefs.spaceOrder, spacesFilter, status.rows]);
 
   /** A terminal's ↗: show it, as a tab of its own space (its project, or its machine), and make that space active. */
   const openInTab = useCallback((key: string) => {
@@ -456,7 +467,7 @@ export function useTerminalWindow() {
 
   return {
     reservedKeys,
-    spacesQuery, setSpacesQuery,
+    spacesQuery, setSpacesQuery, previewsOpen, togglePreviews,
     machines, ready, cloud, local, here, sidebar, status, now, computerNotice, panes, ssh, openSshLogin, openMachineLogin, sshLoginFailed,
     localTerminal, endedLocal, selectedKey, selectedRow, order: order as TerminalSidebarEntry[],
     /** The find request for this terminal: only the one it was made on sees it. */
