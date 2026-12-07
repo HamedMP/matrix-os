@@ -1,11 +1,11 @@
 import { z } from 'zod/v4';
-import { LINEAR_CALLBACK_PATH, type GoogleWorkspaceService, type NativeMobileTarget } from '@matrix-os/contracts';
+import { LINEAR_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH, type GoogleWorkspaceService, type NativeMobileTarget } from '@matrix-os/contracts';
 import type { PlatformDB } from './db.js';
 import { withAccountDeletionOwnerLock } from './account-deletion/admission.js';
 import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type PlatformFeatureFlag, type ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { appOrigin } from './origins.js';
 
-export const isWorkspaceProviderAccount = (accountId: string) => accountId.startsWith('matrix_google_workspace_') || accountId.startsWith('matrix_linear_');
+export const isWorkspaceProviderAccount = (accountId: string) => accountId.startsWith('matrix_google_workspace_') || accountId.startsWith('matrix_linear_') || accountId.startsWith('matrix_slack_');
 
 const clientId = z.string().max(512).regex(/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/).optional();
 const clientSecret = z.string().min(1).max(4096).regex(/^[^\s\x00-\x1f\x7f]+$/).optional();
@@ -70,10 +70,29 @@ export function loadLinearConfig(env: NodeJS.ProcessEnv) {
   return value.data;
 }
 
-type WorkspaceService = GoogleWorkspaceService | 'linear';
+const slackConfig = linearConfig.extend({ clientId: z.string().regex(/^\d{1,32}\.\d{1,32}$/), clientSecret: clientSecret.unwrap().max(512) });
+export function loadSlackConnectConfig(env: NodeJS.ProcessEnv) {
+  const { SLACK_CONNECT_OAUTH_CLIENT_ID, SLACK_CONNECT_OAUTH_CLIENT_SECRET,
+    SLACK_CONNECT_OAUTH_CALLBACK_URL, SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY } = env;
+  if (![SLACK_CONNECT_OAUTH_CLIENT_ID, SLACK_CONNECT_OAUTH_CLIENT_SECRET].some(Boolean)) return undefined;
+  const value = slackConfig.safeParse({ clientId: SLACK_CONNECT_OAUTH_CLIENT_ID, clientSecret: SLACK_CONNECT_OAUTH_CLIENT_SECRET,
+    redirectUri: SLACK_CONNECT_OAUTH_CALLBACK_URL, encryptionKey: SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY });
+  if (!value.success || value.data.redirectUri !== `${appOrigin(env)}${SLACK_CONNECT_CALLBACK_PATH}`
+    || value.data.clientId === env.SLACK_CLIENT_ID || value.data.clientSecret === env.SLACK_CLIENT_SECRET
+    || [env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY, env.GMAIL_CREDENTIAL_ENCRYPTION_KEY, env.LINEAR_CREDENTIAL_ENCRYPTION_KEY,
+      env.MCP_CREDENTIAL_ENCRYPTION_KEY, env.SLACK_TOKEN_ENCRYPTION_KEY, env.SLACK_CLIENT_SECRET, env.SLACK_SIGNING_SECRET,
+      env.PIPEDREAM_CLIENT_SECRET, env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET, SLACK_CONNECT_OAUTH_CLIENT_SECRET]
+      .some(secret => secret && secret === SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY)) {
+    throw new Error('Slack integration configuration unavailable');
+  }
+  return value.data;
+}
+
+type WorkspaceService = GoogleWorkspaceService | 'linear' | 'slack';
 type WorkspaceProviderConfigs = {
   googleDrive?: ReturnType<typeof loadGoogleWorkspaceConfig>;
   linear?: ReturnType<typeof loadLinearConfig>;
+  slack?: ReturnType<typeof loadSlackConnectConfig>;
 };
 export interface PlatformGoogleWorkspace {
   execute(owner: string, connection: { id: string; user_id: string; service: string; pipedream_account_id: string }, input: {
@@ -125,6 +144,10 @@ export async function createPlatformGoogleWorkspace(options: {
     linear: config.linear ? {
       consent: PLATFORM_FEATURE_FLAGS.linearOAuth,
       retirePipedream: PLATFORM_FEATURE_FLAGS.linearPipedreamRetired,
+    } : undefined,
+    slack: config.slack ? {
+      consent: PLATFORM_FEATURE_FLAGS.slackConnectOAuth,
+      retirePipedream: PLATFORM_FEATURE_FLAGS.slackConnectPipedreamRetired,
     } : undefined,
   };
   const flagForOwner = async (id: string, flag: PlatformFeatureFlag | undefined) => {

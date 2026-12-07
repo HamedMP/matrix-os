@@ -11,7 +11,7 @@ interface WorkspaceGrant {
   status: ConnectedServicesTable["status"]; revoking: boolean; refreshing: boolean;
 }
 interface ConsentInput {
-  owner: string; service: WorkspaceOAuthService; subject: string; email: string; label?: string;
+  owner: string; service: WorkspaceOAuthService; subject: string; email: string | null; label?: string; displayName?: string;
   scopes: readonly string[]; encrypt(connectionId: string): string;
 }
 
@@ -115,7 +115,7 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
         const row = prior
           ? await tx.updateTable("connected_services").set(changes).where("id", "=", id).where("user_id", "=", input.owner)
             .where("pipedream_account_id", "=", workspaceAccountId(id, input.service)).where("service", "=", input.service).returningAll().executeTakeFirstOrThrow()
-          : await tx.insertInto("connected_services").values({ ...changes, account_label: input.label ?? input.email,
+          : await tx.insertInto("connected_services").values({ ...changes, account_label: input.label ?? input.displayName ?? input.email ?? input.subject,
             id, user_id: input.owner, service: input.service, pipedream_account_id: workspaceAccountId(id, input.service), last_used_at: null,
           }).returningAll().executeTakeFirstOrThrow();
         await sql`INSERT INTO matrix_google_workspace_credentials (connection_id,user_id,service,subject,encrypted,revision)

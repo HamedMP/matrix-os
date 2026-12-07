@@ -5,6 +5,9 @@ import { IntegrationActionNotImplementedError } from "./action-execution.js";
 import { GoogleCollectionRefusedError } from "./collection-hook.js";
 import { DriveContentError } from "./drive-content.js";
 import type { IntegrationActionRisk } from "./types.js";
+import { WORKSPACE_RECONNECT } from "./google-workspace/legacy.js";
+import { GoogleWorkspaceOAuthError } from "./google-workspace/oauth.js";
+import { SlackConnectError } from "./slack-connect-apps/transport.js";
 
 /** SDK errors can carry mailbox bodies, credentials, and arbitrary names/causes.
  * Only fixed operation/classification labels may enter these diagnostics. */
@@ -87,6 +90,7 @@ export async function integrationActionSuccess(c: Context, input: {
 
 /** Preserve general call's safe provider failure mapping for scoped reads. */
 export function integrationActionFailure(c: Context, err: unknown, _service: string, _action: string): Response {
+  if (err instanceof GoogleWorkspaceOAuthError && err.code === "consent_required") return c.json(WORKSPACE_RECONNECT, 409);
   if (err instanceof GoogleCollectionRefusedError) return c.json({ error: "Integration service unavailable" }, 503);
   if (err instanceof NativeGmailHistoryExpiredError) {
     return c.json({ error: "Mailbox history expired. Run a bounded resync before continuing.", code: err.code, resync_required: true }, 409);
@@ -107,6 +111,9 @@ export function integrationActionFailure(c: Context, err: unknown, _service: str
   if (err instanceof IntegrationActionNotImplementedError) {
     logFailure("action", "unimplemented");
     return c.json({ error: "Action not available" }, 501);
+  }
+  if (err instanceof SlackConnectError && err.status === 403) {
+    return c.json({ error: "Integration access denied. Check the connected account's permissions." }, 403);
   }
   const upstreamStatus = getErrorStatusCode(err);
   if (upstreamStatus === 429) {

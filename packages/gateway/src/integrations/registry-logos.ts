@@ -32,7 +32,7 @@ export const INTEGRATION_LOGOS: Readonly<Record<string, string>> = {
   "microsoft_teams": "https://pipedream.com/s.v0/app_1M0hlk/logo/96",
   "notion": "https://pipedream.com/s.v0/app_X7Lhxr/logo/96",
   "posthog": "https://pipedream.com/s.v0/app_mo7h7A/logo/96",
-  "slack": "https://pipedream.com/s.v0/app_M0hv7G/logo/96",
+  "slack": "https://a.slack-edge.com/9cc0056/img/icons/favicon-32.png",
   "stripe": "https://pipedream.com/s.v0/app_OD5hrX/logo/96",
   "todoist": "https://pipedream.com/s.v0/app_mWnhpj/logo/96",
   "zoom": "https://pipedream.com/s.v0/app_m5ghAd/logo/96",
