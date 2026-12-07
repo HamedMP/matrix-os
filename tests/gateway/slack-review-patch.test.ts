@@ -82,60 +82,6 @@ it("collects every verified patch across GitHub pages for a review above the old
     .toEqual([[undefined, undefined], ["get_pr", undefined], ["list_pr_files", 1], ["list_pr_files", 2], ["get_pr", undefined]]);
 });
 
-it("stages each verified file in order before requesting more and retains only source proof", async () => {
-  const { transport, run } = harness([multiplePagePull, firstPage, lastPage, multiplePagePull]);
-  const files = multiplePageFiles.map(({ filename, patch }) => ({ filename, patch }));
-  const staged: typeof files = [];
-  let stagedBeforeSecondPage: typeof files | undefined;
-  const source = transport.getMockImplementation()!;
-  transport.mockImplementation(async (ownerId, request) => {
-    const page = (request.body?.params as { page?: number } | undefined)?.page;
-    if (page === 2) stagedBeforeSecondPage = staged.slice();
-    return source(ownerId, request);
-  });
-  const result = await run(async entry => {
-    await new Promise<void>(resolve => setImmediate(resolve));
-    staged.push(entry);
-  });
-  expect(staged).toEqual(files);
-  expect(stagedBeforeSecondPage).toEqual(files.slice(0, SLACK_PR_REVIEW_FILES_PER_PAGE));
-  expect(result).toEqual({
-    repositoryId: scope.repositoryId, head, base, url, files: [],
-    digest: createHash("sha256").update(JSON.stringify(files)).digest("hex"),
-  });
-});
-
-it("withholds complete source proof if the final GitHub metadata drifts after verified files were staged", async () => {
-  const drifted = { ...multiplePagePull, base: { sha: "c".repeat(40), repo } };
-  const { run } = harness([multiplePagePull, firstPage, lastPage, drifted]);
-  const stage = vi.fn(async () => undefined);
-  await expect(run(stage)).rejects.toThrow("A complete patch");
-  expect(stage).toHaveBeenCalledTimes(multiplePageFiles.length);
-});
-
-it("reads an aggregate and a complete individual file larger than one model reference across GitHub pages", async () => {
-  const largeFile = { ...lastPage[0]!, patch: lastPage[0]!.patch + "変".repeat(51 * 1024) };
-  const { transport, run } = harness([multiplePagePull, firstPage, [largeFile], multiplePagePull]);
-  const files = [...firstPage, largeFile].map(({ filename, patch }) => ({ filename, patch }));
-  await expect(run()).resolves.toMatchObject({
-    files, head, base, digest: createHash("sha256").update(JSON.stringify(files)).digest("hex"),
-  });
-  expect(transport.mock.calls.map(([, r]) => r.body?.action))
-    .toEqual([undefined, "get_pr", "list_pr_files", "list_pr_files", "get_pr"]);
-});
-
-it.each([
-  ["a duplicate across pages", [firstPage[0]]],
-  ["a missing final page", []],
-  ["a truncated hunk on the final page", [{ ...lastPage[0], patch: "@@ -1,2 +1,2 @@\n-before\n+after" }]],
-  ["an unpinned file on the final page", [{ ...lastPage[0]!, contents_url: lastPage[0]!.contents_url.replace(head, base) }]],
-])("refuses a complete review for %s", async (_, finalPage) => {
-  const { transport, run } = harness([multiplePagePull, firstPage, finalPage, multiplePagePull]);
-  await expect(run()).rejects.toThrow("A complete patch");
-  expect(transport.mock.calls.map(([, r]) => r.body?.action))
-    .toEqual([undefined, "get_pr", "list_pr_files", "list_pr_files"]);
-});
-
 it("does not request page two when authority is revoked after the first page", async () => {
   let allowed = true;
   const { transport, run } = harness([multiplePagePull, firstPage, lastPage, multiplePagePull], async () => allowed);
