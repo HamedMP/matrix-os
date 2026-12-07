@@ -10,7 +10,7 @@
  * network edge are faked.
  */
 import { Hono } from "hono";
-import { CLICKUP_CONNECT_CALLBACK_PATH, TODOIST_CONNECT_CALLBACK_PATH, ASANA_CONNECT_CALLBACK_PATH, BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, INTERCOM_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH } from "@matrix-os/contracts";
+import { CLICKUP_CONNECT_CALLBACK_PATH, TODOIST_CONNECT_CALLBACK_PATH, HUBSPOT_CONNECT_CALLBACK_PATH, ASANA_CONNECT_CALLBACK_PATH, BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, INTERCOM_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH } from "@matrix-os/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCoreConnectedApps } from "../../packages/gateway/src/integrations/custom-mcp/core-connected-apps.js";
 import { CORE_MAX_RESULT_BYTES, CORE_TRUNCATION_MARKER, CoreToolService } from "../../packages/gateway/src/integrations/custom-mcp/core-tools.js";
@@ -22,6 +22,8 @@ import { createClickUpConnectOAuth } from "../../packages/gateway/src/integratio
 import { createClickUpConnectAction } from "../../packages/gateway/src/integrations/clickup-connect-apps/transport.js";
 import { createTodoistConnectOAuth, TODOIST_WRITE_SCOPE } from "../../packages/gateway/src/integrations/todoist-connect-apps/oauth.js";
 import { createTodoistConnectAction } from "../../packages/gateway/src/integrations/todoist-connect-apps/transport.js";
+import { createHubSpotConnectOAuth, HUBSPOT_CONNECT_SCOPES } from "../../packages/gateway/src/integrations/hubspot-connect-apps/oauth.js";
+import { createHubSpotConnectAction } from "../../packages/gateway/src/integrations/hubspot-connect-apps/transport.js";
 import { createBoxConnectOAuth } from "../../packages/gateway/src/integrations/box-connect-apps/oauth.js";
 import { createBoxConnectAction } from "../../packages/gateway/src/integrations/box-connect-apps/transport.js";
 import { createAsanaConnectOAuth } from "../../packages/gateway/src/integrations/asana-connect-apps/oauth.js";
@@ -56,6 +58,8 @@ function fakePipedream(calls: ProxyCall[], respond: (call: ProxyCall) => unknown
     proxyDelete: record("DELETE") } as unknown as PipedreamConnectClient;
 }
 
+const hubspotClientId = "51365516-be92-4419-869a-2c391d7abf2e";
+
 describe("Connect Apps through Matrix Core MCP", () => {
   let fixture: CoreFixture;
   let linear: FakeUpstream;
@@ -73,6 +77,7 @@ describe("Connect Apps through Matrix Core MCP", () => {
   let intercom: ReturnType<typeof vi.fn<typeof fetch>>;
   let clickup: ReturnType<typeof vi.fn<typeof fetch>>;
   let todoist: ReturnType<typeof vi.fn<typeof fetch>>;
+  let hubspot: ReturnType<typeof vi.fn<typeof fetch>>;
   let box: ReturnType<typeof vi.fn<typeof fetch>>;
   let dropbox: ReturnType<typeof vi.fn<typeof fetch>>;
 
@@ -95,15 +100,19 @@ describe("Connect Apps through Matrix Core MCP", () => {
     jira = vi.fn<typeof fetch>();
     dropbox = vi.fn<typeof fetch>();
     box = vi.fn<typeof fetch>();
+    hubspot = vi.fn<typeof fetch>();
     todoist = vi.fn<typeof fetch>();
     clickup = vi.fn<typeof fetch>();
     intercom = vi.fn<typeof fetch>();
     const browserOrigin = "https://app.matrix-os.test";
     workspace = createGoogleWorkspaceRuntime({ store: fixture.db.googleWorkspaceStore!, slackEncryptionKey: Buffer.alloc(32, 99),
       browserOrigin, discordEncryptionKey: Buffer.alloc(32, 98), jiraEncryptionKey: Buffer.alloc(32, 97),
-      dropboxEncryptionKey: Buffer.alloc(32, 96), boxEncryptionKey: Buffer.alloc(32, 95), asanaEncryptionKey: Buffer.alloc(32, 94), intercomEncryptionKey: Buffer.alloc(32, 93), todoistEncryptionKey: Buffer.alloc(32, 10), clickupEncryptionKey: Buffer.alloc(32, 11),
-      isEnabled: async (_id, service) => service === "slack" || service === "discord" || service === "jira" || service === "dropbox" || service === "box" || service === "asana" || service === "intercom" || service === "clickup" || service === "todoist",
+      dropboxEncryptionKey: Buffer.alloc(32, 96), boxEncryptionKey: Buffer.alloc(32, 95), asanaEncryptionKey: Buffer.alloc(32, 94), intercomEncryptionKey: Buffer.alloc(32, 93), hubspotEncryptionKey: Buffer.alloc(32, 9), todoistEncryptionKey: Buffer.alloc(32, 10), clickupEncryptionKey: Buffer.alloc(32, 11),
+      isEnabled: async (_id, service) => service === "slack" || service === "discord" || service === "jira" || service === "dropbox" || service === "box" || service === "asana" || service === "intercom" || service === "clickup" || service === "todoist" || service === "hubspot",
       providers: {
+        hubspot: { oauth: createHubSpotConnectOAuth({ clientId: hubspotClientId, clientSecret: "fixture-secret",
+          redirectUri: browserOrigin + HUBSPOT_CONNECT_CALLBACK_PATH, fetcher: hubspot }),
+          action: createHubSpotConnectAction({ clientId: hubspotClientId, fetcher: hubspot }) },
         todoist: { oauth: createTodoistConnectOAuth({ clientId: "matrix-todoist-id", clientSecret: "fixture-secret",
           redirectUri: browserOrigin + TODOIST_CONNECT_CALLBACK_PATH, fetcher: todoist }), action: createTodoistConnectAction({ fetcher: todoist }) },
         clickup: { oauth: createClickUpConnectOAuth({ clientId: "matrix-clickup-id", clientSecret: "fixture-secret",
@@ -523,6 +532,44 @@ describe("Connect Apps through Matrix Core MCP", () => {
     expect(todoist).toHaveBeenCalledTimes(3);
     expect(todoist.mock.lastCall).toEqual([`https://api.todoist.com/api/v1/tasks/${taskId}/close`,
       expect.objectContaining({ method: "POST", body: "{}", headers: expect.objectContaining({ Authorization: "Bearer fixture-todoist-access" }) })]);
+    expect(calls).toEqual([]);
+  });
+
+  it("binds an approved HubSpot update to the selected portal, record and fields", async () => {
+    await fixture.db.googleWorkspaceStore!.migrate();
+    const connect = async (portal: number) => {
+      hubspot.mockResolvedValueOnce(Response.json({ access_token: `access-${portal}`, refresh_token: `refresh-${portal}`,
+        expires_in: 1800, token_type: "bearer", hub_id: portal, scopes: HUBSPOT_CONNECT_SCOPES }));
+      hubspot.mockResolvedValueOnce(Response.json({ active: true, client_id: hubspotClientId, hub_id: portal, user_id: 300,
+        user: "owner@example.test", token_use: "access_token", scopes: HUBSPOT_CONNECT_SCOPES,
+        signed_access_token: { hubId: portal, userId: 300, isUserLevel: true } }));
+      const state = new URL(await workspace.start(fixture.userId, "hubspot", `Portal ${portal}`)).searchParams.get("state")!;
+      const { proof } = await workspace.authorize(fixture.userId, state, "hubspot");
+      const connected = await workspace.complete(state, proof, "temporary-code", undefined, "hubspot");
+      return (await services()).find(entry => entry.serverId === connected?.connection.id)!;
+    };
+    const primary = await connect(321);
+    const secondary = await connect(322);
+    const properties = { firstname: "Approved name" };
+    const write = { service: primary.service, tool: "update_contact", arguments: { contactId: "9", properties } };
+    const pending = JSON.parse((await tool("client-a", "call_tool", write)).text) as { status: string; approvalId: string };
+    expect(pending.status).toBe("pending_approval");
+    const approvedCall = { ...write, approval_id: pending.approvalId };
+    expect((await tool("client-a", "call_tool", approvedCall)).isError).toBe(true);
+    const approved = await owner.request(`/api/mcp-servers/core/external-approvals/${pending.approvalId}`, { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approve" }) });
+    expect(await approved.json()).toEqual({ status: "approved" });
+    expect((await tool("client-b", "call_tool", approvedCall)).isError).toBe(true);
+    expect((await tool("client-a", "call_tool", { ...approvedCall, service: secondary.service })).isError).toBe(true);
+    expect((await tool("client-a", "call_tool", { ...approvedCall, arguments: { contactId: "10", properties } })).isError).toBe(true);
+    expect(hubspot).toHaveBeenCalledTimes(4);
+    hubspot.mockResolvedValueOnce(Response.json({ id: "9", properties }));
+    expect((await tool("client-a", "call_tool", approvedCall)).isError).toBe(false);
+    expect((await tool("client-a", "call_tool", approvedCall)).isError).toBe(true);
+    expect(hubspot).toHaveBeenCalledTimes(5);
+    expect(hubspot.mock.lastCall).toEqual(["https://api.hubapi.com/crm/objects/2026-09/contacts/9",
+      expect.objectContaining({ method: "PATCH", body: JSON.stringify({ properties }),
+        headers: expect.objectContaining({ Authorization: "Bearer access-321" }) })]);
     expect(calls).toEqual([]);
   });
 

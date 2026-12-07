@@ -1,5 +1,6 @@
 import { ClickUpConnectError } from "./clickup-connect-apps/http.js";
 import { TodoistConnectError } from "./todoist-connect-apps/transport.js";
+import { HubSpotConnectError } from "./hubspot-connect-apps/transport.js";
 import { BoxConnectError } from "./box-connect-apps/transport.js";
 import { IntercomConnectError } from "./intercom-connect-apps/transport.js";
 import { ZendeskConnectError } from "./zendesk-connect-apps/http.js";
@@ -101,7 +102,7 @@ export async function integrationActionSuccess(c: Context, input: {
 export function integrationActionFailure(c: Context, err: unknown, _service: string, _action: string): Response {
   if (err instanceof GoogleWorkspaceOAuthError && err.code === "consent_required") return c.json(WORKSPACE_RECONNECT, 409);
   if ((err instanceof BoxConnectError || err instanceof DiscordConnectError || err instanceof JiraConnectError
-    || err instanceof DropboxConnectError || err instanceof ZendeskConnectError || err instanceof IntercomConnectError || err instanceof ClickUpConnectError || err instanceof TodoistConnectError) && err.status === 403) return c.json({ error: "Integration permission denied" }, 403);
+    || err instanceof DropboxConnectError || err instanceof ZendeskConnectError || err instanceof IntercomConnectError || err instanceof ClickUpConnectError || err instanceof TodoistConnectError || err instanceof HubSpotConnectError) && err.status === 403) return c.json({ error: "Integration permission denied" }, 403);
   if (err instanceof GoogleCollectionRefusedError) return c.json({ error: "Integration service unavailable" }, 503);
   if (err instanceof NativeGmailHistoryExpiredError) {
     return c.json({ error: "Mailbox history expired. Run a bounded resync before continuing.", code: err.code, resync_required: true }, 409);
