@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NETWORKS, TEST_INPUTS, makeStateDir, readSecret, removeDir, runBootstrap } from "./helpers.js";
 
@@ -75,13 +75,94 @@ describe("bridge host reverse proxy", () => {
     expect(handler.at(-1)).toMatch(new RegExp(`^reverse_proxy mautrix-${network}:\\d+$`));
   });
 
-  it("exposes only the client and media APIs without the gate, minus login and registration", () => {
+  // Exactly the client routes an owner gateway calls (packages/gateway/src/messages/bridge-matrix-client.ts),
+  // plus the unauthenticated versions probe used by health.sh. Everything else, including login,
+  // registration under every version prefix and all media routes, answers 404 without the gate.
+  const CLIENT_PATH_RE =
+    "^/_matrix/client/(versions|v3/(sync|rooms/[^/]+/(send/m\\.room\\.message/[^/]+|state|join|messages)))$";
+  // Synapse routes on the raw path; Caddy's path_regexp sees the decoded, dot-cleaned path. A raw
+  // request target with encoded slashes or dots, dot segments or empty segments is refused so the
+  // two can never disagree.
+  const CLIENT_RAW_DENY_RE = "^[^?]*(%2[eEfF]|%5[cC]|/\\.|//)";
+
+  it("exposes only the allowlisted client routes without the gate", () => {
     expect(lines(block(site, "@client"))).toEqual([
-      "path /_matrix/client/* /_matrix/media/*",
-      "not path_regexp ^/_matrix/client/[^/]+/(login|register)(/.*)?$",
+      `path_regexp ${CLIENT_PATH_RE}`,
+      `not vars_regexp {http.request.orig_uri} ${CLIENT_RAW_DENY_RE}`,
     ]);
     const handler = lines(block(site, "handle @client"));
     expect(handler).toEqual(["request_header -X-Matrix-Bridge-Gate", "reverse_proxy synapse:8008"]);
+    expect(site).not.toContain("/_matrix/media");
+  });
+
+  describe("public client matcher, evaluated against request targets", () => {
+    /** True when the rendered @client matcher would forward this raw request target to Synapse. */
+    function servesWithoutGate(target: string): boolean {
+      const matcher = lines(block(site, "@client"));
+      const pathRe = new RegExp(matcher[0].slice("path_regexp ".length));
+      const rawDeny = new RegExp(matcher[1].slice("not vars_regexp {http.request.orig_uri} ".length));
+      const rawPath = target.split("?")[0];
+      // Caddy matches path_regexp against the decoded path with dot segments and repeated slashes cleaned.
+      const cleaned = posix.normalize(decodeURIComponent(rawPath));
+      return pathRe.test(cleaned) && !rawDeny.test(target);
+    }
+
+    const room = encodeURIComponent(`!AbCdEfGhIjKlMnOpQr:${TEST_INPUTS.MBH_SERVER_NAME}`);
+    const filter = encodeURIComponent(JSON.stringify({ room: { timeline: { limit: 50 } } }));
+
+    it.each([
+      "/_matrix/client/versions",
+      `/_matrix/client/v3/sync?filter=${filter}&timeout=30000&since=s72594_4483_1934`,
+      `/_matrix/client/v3/rooms/${room}/send/m.room.message/0f6c4c2b-txn_01`,
+      `/_matrix/client/v3/rooms/${room}/state`,
+      `/_matrix/client/v3/rooms/${room}/join`,
+      `/_matrix/client/v3/rooms/${room}/messages?dir=b&from=t1-2_3&limit=50&filter=${filter}`,
+    ])("serves the gateway route %s", (target) => {
+      expect(servesWithoutGate(target)).toBe(true);
+    });
+
+    it.each([
+      "/_matrix/client/v3/login",
+      "/_matrix/client/r0/login",
+      "/_matrix/client/api/v1/login",
+      "/_matrix/client/unstable/login",
+      "/_matrix/client/v3/login/sso/redirect",
+      "/_matrix/client/r0/register",
+      "/_matrix/client/api/v1/register",
+      "/_matrix/client/v3/register/available?username=x",
+      "/_matrix/client/v3/logout",
+      "/_matrix/client/v3/account/whoami",
+      "/_matrix/client/v3/createRoom",
+      "/_matrix/client/v3/keys/upload",
+      `/_matrix/client/v3/rooms/${room}/invite`,
+      `/_matrix/client/v3/rooms/${room}/send/m.room.encrypted/txn`,
+      `/_matrix/client/v3/rooms/${room}/state/m.room.name/`,
+      "/_matrix/client/r0/sync",
+      "/_matrix/media/v3/upload",
+      "/_matrix/media/r0/upload",
+      "/_matrix/media/v1/create",
+      "/_matrix/media/v3/download/server/media",
+      "/_matrix/client/v1/media/download/server/media",
+      "/_matrix/client/v1/media/config",
+    ])("refuses %s", (target) => {
+      expect(servesWithoutGate(target)).toBe(false);
+    });
+
+    it.each([
+      `/_matrix/client/v3/rooms/${room}/state/m.room.name/%2e%2e`,
+      `/_matrix/client/v3/rooms/${room}/state/m.room.name/..`,
+      "/_matrix/client/v3/login/..%2Fsync",
+      "/_matrix/client/v3/login/%2E%2E/sync",
+      "/_matrix/client/v3//sync",
+      `/_matrix/client/v3/rooms/a%2Fb/join`,
+      `/_matrix/client/v3/rooms/a%5Cb/join`,
+    ])("refuses a raw target whose decoded path only looks allowed: %s", (target) => {
+      expect(servesWithoutGate(target)).toBe(false);
+    });
+  });
+
+  it("caps request bodies at a size no public or gated route needs more than", () => {
+    expect(lines(block(site, "request_body"))).toEqual(["max_size 1MB"]);
   });
 
   it("blocks federation and answers 404 for everything else", () => {

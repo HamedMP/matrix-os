@@ -506,8 +506,10 @@ render_caddyfile() {
 }
 
 $PUBLIC_HOSTNAME {
+	# No route accepts uploads: the largest bodies are message sends (Synapse
+	# caps events at 64 KiB) and provisioning login steps.
 	request_body {
-		max_size 64MB
+		max_size 1MB
 	}
 	header {
 		Strict-Transport-Security "max-age=31536000"
@@ -548,11 +550,15 @@ EOF
   done
   cat <<'EOF'
 
-	# Owner gateways use tokens minted by the platform, so login and
-	# registration are never reachable without the gate.
+	# Allowlist: exactly the client routes an owner gateway calls, plus the
+	# unauthenticated versions probe. Login and registration (under every
+	# version prefix Synapse serves), media upload and download, and all other
+	# client routes answer 404 without the gate. path_regexp sees the decoded,
+	# dot-cleaned path while Synapse routes on the raw one, so a raw target
+	# with encoded slashes or dots, dot segments or empty segments is refused.
 	@client {
-		path /_matrix/client/* /_matrix/media/*
-		not path_regexp ^/_matrix/client/[^/]+/(login|register)(/.*)?$
+		path_regexp ^/_matrix/client/(versions|v3/(sync|rooms/[^/]+/(send/m\.room\.message/[^/]+|state|join|messages)))$
+		not vars_regexp {http.request.orig_uri} ^[^?]*(%2[eEfF]|%5[cC]|/\.|//)
 	}
 	handle @client {
 		request_header -X-Matrix-Bridge-Gate
