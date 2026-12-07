@@ -137,10 +137,6 @@ resolve_inputs() {
     || die "MBH_ACME_EMAIL must be an email address"
   [[ "$TELEGRAM_API_ID" =~ ^[0-9]{1,12}$ ]] || die "MBH_TELEGRAM_API_ID must be numeric"
   [[ "$TELEGRAM_API_HASH" =~ ^[0-9a-f]{32}$ ]] || die "MBH_TELEGRAM_API_HASH must be 32 lowercase hex characters"
-  case "$STATE_DIR" in
-    /*) ;;
-    *) die "MBH_STATE_DIR must be an absolute path" ;;
-  esac
 }
 
 # ---------------------------------------------------------------------------
@@ -206,8 +202,10 @@ install_rendered() {
     fi
     return 0
   fi
-  mv -f "$tmp" "$dest"
+  # Mark first: a run interrupted after the replace still restarts the
+  # service next time, because the marker is cleared only after a restart.
   mark_pending "$service"
+  mv -f "$tmp" "$dest"
 }
 
 mark_pending() {
@@ -425,11 +423,29 @@ write_platform_env() {
   log "platform env block written to $STATE_DIR/platform.env (root-only); copy it into the platform secret store"
 }
 
+acquire_lock() {
+  # One run at a time per state directory, held until this process exits.
+  # Saved inputs are read and secrets written under the lock, so two
+  # concurrent first runs cannot each save half of a different Telegram
+  # credential pair.
+  local lock="$STATE_DIR/bootstrap.lock"
+  command -v flock > /dev/null || die "flock (util-linux) is required"
+  ensure_dir "$STATE_DIR"
+  [ -L "$lock" ] && die "refusing symlinked lock: $lock"
+  exec 9>> "$lock"
+  flock -n 9 || die "another bootstrap run is using $STATE_DIR; wait for it to finish and re-run"
+}
+
 main() {
-  resolve_inputs
+  case "$STATE_DIR" in
+    /*) ;;
+    *) die "MBH_STATE_DIR must be an absolute path" ;;
+  esac
   if [ "$RENDER_ONLY" != "1" ]; then
     is_root || die "run as root (or set MBH_RENDER_ONLY=1 to render configs only)"
   fi
+  acquire_lock
+  resolve_inputs
   command -v openssl > /dev/null || die "openssl is required"
 
   render_all

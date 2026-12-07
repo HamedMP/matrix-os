@@ -440,6 +440,76 @@ describe("bootstrap.sh Telegram credential replacement", () => {
   });
 });
 
+describe("bootstrap.sh concurrent runs", () => {
+  it("refuses to run while another run holds the state directory and writes no secrets", () => {
+    const state = makeStateDir();
+    try {
+      // Hold the lock the way a concurrent bootstrap run would, then start a second run under it.
+      const result = spawnSync(
+        "bash",
+        // The holder keeps fd 9 open while the second run executes (not as an exec'd last command).
+        ["-c", 'exec 9>> "$1/bootstrap.lock" && flock -n 9 || exit 99; bash "$2" 9>&-; status=$?; exit "$status"', "bash", state, BOOTSTRAP],
+        {
+          env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: state, MBH_STATE_DIR: state, MBH_RENDER_ONLY: "1", ...TEST_INPUTS },
+          encoding: "utf8",
+          timeout: 60_000,
+        },
+      );
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("another bootstrap run");
+      expect(existsSync(join(state, "secrets"))).toBe(false);
+
+      // Once the other run has finished, the lock is free again.
+      expect(runBootstrap(state).status).toBe(0);
+      expect(readSecret(state, "telegram-api-id")).toBe(TEST_INPUTS.MBH_TELEGRAM_API_ID);
+    } finally {
+      removeDir(state);
+    }
+  });
+});
+
+describe("bootstrap.sh interrupted config replacement", () => {
+  it("still restarts the bridge when a run dies right after replacing its config", () => {
+    const state = makeStateDir();
+    try {
+      expect(runBootstrap(state).status).toBe(0);
+      rmSync(join(state, "pending-restart"), { recursive: true, force: true });
+      unlinkSync(join(state, "secrets", "telegram-api-id"));
+      unlinkSync(join(state, "secrets", "telegram-api-hash"));
+      const replacement = { MBH_TELEGRAM_API_ID: "7654321", MBH_TELEGRAM_API_HASH: "fedcba9876543210fedcba9876543210" };
+
+      // A fake mv performs the move, then kills bootstrap as soon as the Telegram config is replaced.
+      const realMv = spawnSync("bash", ["-c", "command -v mv"], { encoding: "utf8" }).stdout.trim();
+      const bin = join(state, "fake-mv-bin");
+      mkdirSync(bin);
+      writeFileSync(
+        join(bin, "mv"),
+        [
+          "#!/usr/bin/env bash",
+          `"${realMv}" "$@" || exit $?`,
+          'if [ "${@: -1}" = "$KILL_AFTER_MV_TO" ]; then kill -KILL "$PPID"; fi',
+          "",
+        ].join("\n"),
+      );
+      chmodSync(join(bin, "mv"), 0o755);
+      const telegramConfig = join(state, "bridges/telegram/config.yaml");
+      const interrupted = runBootstrap(state, {
+        ...replacement,
+        PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        KILL_AFTER_MV_TO: telegramConfig,
+      });
+      expect(interrupted.status).not.toBe(0);
+      expect(readYaml<BridgeConfig>(telegramConfig).network.api_hash).toBe(replacement.MBH_TELEGRAM_API_HASH);
+
+      const rerun = runBootstrap(state, replacement);
+      expect(rerun.status).toBe(0);
+      expect(existsSync(join(state, "pending-restart", "mautrix-telegram"))).toBe(true);
+    } finally {
+      removeDir(state);
+    }
+  });
+});
+
 describe("bootstrap.sh pending restarts", () => {
   function fakeDocker(dir: string): string {
     const bin = join(dir, "fake-bin");
