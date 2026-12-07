@@ -22,6 +22,9 @@ OPENCODE_AI_VERSION="${OPENCODE_AI_VERSION:-latest}"
 # Settings discovery verifies one Pi release (PI_VERIFIED_VERSION in
 # packages/gateway/src/ai-providers/pi-settings-auth.ts); keep them equal.
 PI_CODING_AGENT_VERSION="${PI_CODING_AGENT_VERSION:-1.6.0}"
+# Antigravity publishes no npm package. Google's installer verifies the release
+# sha512 from its manifest; the CLI then self-updates in place.
+ANTIGRAVITY_INSTALLER_URL="https://antigravity.google/cli/install.sh"
 CODE_SERVER_DIST="code-server-${CODE_SERVER_VERSION}-linux-amd64"
 CODE_SERVER_ARCHIVE="${CODE_SERVER_DIST}.tar.gz"
 CODE_SERVER_URL="https://github.com/coder/code-server/releases/download/v${CODE_SERVER_VERSION}/${CODE_SERVER_ARCHIVE}"
@@ -53,7 +56,7 @@ MATRIX_RUNTIME_GROUP="${MATRIX_RUNTIME_GROUP:-$(id -gn "$MATRIX_RUNTIME_USER" 2>
 
 usage() {
   cat >&2 <<'EOF'
-Usage: matrix-install-tool-pack <claude-code|codex|opencode|pi|coding-agents|code-server|hermes|linux-tools|all>
+Usage: matrix-install-tool-pack <claude-code|codex|opencode|pi|antigravity|coding-agents|code-server|hermes|linux-tools|all>
        matrix-install-tool-pack codex --reconcile-only
 EOF
 }
@@ -248,6 +251,25 @@ install_pi() {
   log "Pi CLI installed"
 }
 
+install_antigravity_package() {
+  local tmp_dir installer
+  tmp_dir="$(mktemp -d)"
+  trap 'rm -rf "${tmp_dir:-}"' RETURN
+  installer="$tmp_dir/antigravity-install.sh"
+  retry 3 15 curl --fail --location --silent --show-error --retry 3 --retry-delay 5 --retry-all-errors \
+    --connect-timeout 10 --max-time 120 "$ANTIGRAVITY_INSTALLER_URL" -o "$installer"
+  # Owner-run, into the managed prefix the Terminal launcher already searches.
+  # The script arrives on stdin: the owner cannot enter root's 0700 mktemp directory.
+  run_as_matrix bash -s -- --dir "$NODE_PREFIX/bin" < "$installer"
+}
+
+install_antigravity() {
+  log "installing Antigravity CLI"
+  install_antigravity_package
+  finish_agent_install
+  log "Antigravity CLI installed"
+}
+
 install_coding_agents() {
   log "installing coding agent CLIs"
   install_claude_code_package
@@ -329,6 +351,7 @@ case "$pack" in
   codex) with_pack_lock "$pack" install_codex ;;
   opencode) with_pack_lock "$pack" install_opencode ;;
   pi) with_pack_lock "$pack" install_pi ;;
+  antigravity) with_pack_lock "$pack" install_antigravity ;;
   coding-agents) with_pack_lock "$pack" install_coding_agents ;;
   code-server) with_pack_lock "$pack" install_code_server ;;
   hermes) with_pack_lock "$pack" install_hermes ;;

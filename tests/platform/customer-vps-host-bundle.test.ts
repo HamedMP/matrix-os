@@ -263,7 +263,7 @@ describe('customer VPS host bundle', () => {
     expect(installer).toMatch(/install_coding_agents\(\) \{\n  log "installing coding agent CLIs"\n  install_claude_code_package\n  install_codex_package\n  install_opencode_package\n  install_pi_package\n  reconcile_agent_npm_prefix\n  finish_agent_install\n  log "coding agent CLIs installed"\n\}/);
     expect(installer).toContain('curl --fail --location --retry 3 --retry-delay 5 --retry-all-errors');
     expect(installer).toContain('sync-matrix-agent-skills.sh');
-    expect(installer).toContain('claude-code|codex|opencode|pi|coding-agents|code-server|hermes|linux-tools|all');
+    expect(installer).toContain('claude-code|codex|opencode|pi|antigravity|coding-agents|code-server|hermes|linux-tools|all');
     expect(installer).toContain('claude-code) with_pack_lock "$pack" install_claude_code ;;');
     expect(installer).toContain('codex) with_pack_lock "$pack" install_codex ;;');
     expect(installer).toContain('opencode) with_pack_lock "$pack" install_opencode ;;');

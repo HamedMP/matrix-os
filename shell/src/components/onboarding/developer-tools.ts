@@ -1,4 +1,4 @@
-export type DeveloperToolId = "codex" | "claude-code" | "opencode" | "pi";
+export type DeveloperToolId = "codex" | "claude-code" | "opencode" | "pi" | "antigravity";
 
 // Same brand logos the terminal's new-session menu uses (/agent-logos/*.png).
 // These are light-on-dark, so the installs chip renders them on a dark tile.
@@ -7,9 +7,13 @@ export const developerToolOptions: Array<{ id: DeveloperToolId; label: string; l
   { id: "claude-code", label: "Claude Code", logoPath: "/agent-logos/claude-code.png" },
   { id: "opencode", label: "OpenCode", logoPath: "/agent-logos/opencode-white.png" },
   { id: "pi", label: "Pi", logoPath: "/agent-logos/pi-coding-agent.png" },
+  { id: "antigravity", label: "Antigravity", logoPath: "/agent-logos/antigravity.svg" },
 ];
 
-export const defaultDeveloperTools: DeveloperToolId[] = developerToolOptions.map((tool) => tool.id);
+// Antigravity is offered but opt-in: its native CLI is a ~300 MB download.
+export const defaultDeveloperTools: DeveloperToolId[] = developerToolOptions
+  .map((tool) => tool.id)
+  .filter((tool) => tool !== "antigravity");
 
 export function nextDeveloperToolsSelection(
   selectedTools: readonly DeveloperToolId[],

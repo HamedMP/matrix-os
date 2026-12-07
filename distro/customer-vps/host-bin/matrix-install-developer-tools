@@ -104,11 +104,11 @@ link_tool() {
 
 tool_bin_name() {
   local tool="$1"
-  if [ "$tool" = "claude-code" ]; then
-    printf 'claude\n'
-    return
-  fi
-  printf '%s\n' "$tool"
+  case "$tool" in
+    claude-code) printf 'claude\n' ;;
+    antigravity) printf 'agy\n' ;;
+    *) printf '%s\n' "$tool" ;;
+  esac
 }
 
 codex_version_at_least() {
@@ -178,7 +178,7 @@ touch "$INSTALLED_FILE"
 failed=0
 for tool in $TOOLS; do
   case "$tool" in
-    codex|claude-code|opencode|pi) ;;
+    codex|claude-code|opencode|pi|antigravity) ;;
     *)
       log "skipping unknown developer tool id"
       continue
