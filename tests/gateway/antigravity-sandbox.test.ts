@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile, lstat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -50,10 +50,10 @@ describe("antigravitySandboxArgs", () => {
       "--ro-bind", AGY, AGY,
       "--ro-bind", WORKSPACE, WORKSPACE,
       "--bind", STATE, STATE,
-      "--ro-bind-try", `${STATE}/settings.json`, `${STATE}/settings.json`,
-      "--ro-bind-try", `${STATE}/bin`, `${STATE}/bin`,
-      "--ro-bind-try", `${STATE}/updater`, `${STATE}/updater`,
-      "--ro-bind-try", `${STATE}/builtin`, `${STATE}/builtin`,
+      "--ro-bind", `${STATE}/settings.json`, `${STATE}/settings.json`,
+      "--ro-bind", `${STATE}/bin`, `${STATE}/bin`,
+      "--ro-bind", `${STATE}/updater`, `${STATE}/updater`,
+      "--ro-bind", `${STATE}/builtin`, `${STATE}/builtin`,
       "--ro-bind-try", `${HOME}/.config/antigravity`, `${HOME}/.config/antigravity`,
       "--chdir", WORKSPACE,
       "--", AGY, "acp",
@@ -151,6 +151,47 @@ describe("prepareAntigravitySandbox", () => {
     const { home, agy } = await ownerHome();
     expect(await prepareAntigravitySandbox({ homePath: home, workspace: await workspaceFor(home), executable: agy }))
       .toEqual({ ok: false, reason: "workspace" });
+  });
+
+  // Fault: an unscoped Chat used the owner home as its workspace, so a read-only
+  // mount still exposed every credential beneath it (including the local terminal token).
+  it.each([
+    ["the owner home itself", (home: string) => home],
+    ["a hidden directory in the owner home", (home: string) => join(home, ".cache")],
+    ["a folder inside a hidden directory", (home: string) => join(home, ".config", "tool")],
+  ])("refuses %s as a workspace", async (_label, workspaceFor) => {
+    const { home, agy } = await ownerHome();
+    await mkdir(join(home, ".cache"), { recursive: true });
+    await mkdir(join(home, ".config", "tool"), { recursive: true });
+    expect(await prepareAntigravitySandbox({ homePath: home, workspace: workspaceFor(home), executable: agy }))
+      .toEqual({ ok: false, reason: "home" });
+  });
+
+  // Fault: absent protected children were skipped by --ro-bind-try under a writable
+  // parent, so a turn could create agy's settings or executables on the host.
+  it("reserves missing protected state paths and binds every one read-only", async () => {
+    const { home, agy } = await ownerHome();
+    const state = join(home, ".gemini", "antigravity-cli");
+    await writeFile(join(state, "settings.json"), '{"colorScheme":"dark"}\n');
+    const prepared = await prepareAntigravitySandbox({ homePath: home, workspace: join(home, "projects", "repo"), executable: agy });
+    expect(prepared.ok).toBe(true);
+    if (!prepared.ok) return;
+    for (const name of ["settings.json", "bin", "updater", "builtin"]) {
+      const target = join(state, name);
+      const at = prepared.args.findIndex((arg, index) => arg === "--ro-bind" && prepared.args[index + 1] === target && prepared.args[index + 2] === target);
+      expect(at, name).toBeGreaterThan(prepared.args.indexOf("--bind"));
+    }
+    const optional = prepared.args.flatMap((arg, index) => arg === "--ro-bind-try" ? [prepared.args[index + 1]] : []);
+    expect(optional.filter(path => path?.startsWith(state))).toEqual([]);
+    expect(await readFile(join(state, "settings.json"), "utf8")).toBe('{"colorScheme":"dark"}\n');
+    for (const name of ["bin", "updater", "builtin"]) expect((await lstat(join(state, name))).isDirectory()).toBe(true);
+  });
+
+  it("refuses a protected state path that is a symlink", async () => {
+    const { home, agy } = await ownerHome();
+    await symlink(join(home, "projects"), join(home, ".gemini", "antigravity-cli", "bin"));
+    expect(await prepareAntigravitySandbox({ homePath: home, workspace: join(home, "projects", "repo"), executable: agy }))
+      .toEqual({ ok: false, reason: "state" });
   });
 
   it("refuses to start before agy has its own state directory, or when it is a symlink", async () => {

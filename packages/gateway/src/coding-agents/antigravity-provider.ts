@@ -81,6 +81,7 @@ const safe = (code: string, safeMessage: string, retryable: boolean, recoveryAct
 const ERRORS = {
   sandbox: safe("sandbox_unavailable", "Antigravity can only run in read-only mode on this computer.", false),
   confinement: safe("sandbox_unavailable", "Antigravity needs the Matrix sandbox, which is unavailable on this computer.", false),
+  project: safe("project_required", "Open a project to use Antigravity in Chat.", false),
   signedOut: safe("agent_authentication_required", "Sign in to Antigravity in Agents & providers.", false, ["sign_in"]),
   missing: safe("agent_agent_unavailable", "Antigravity is not installed on this computer.", false, ["open_setup_terminal"]),
   unavailable: safe("agent_service_failed", "Antigravity is unavailable right now. Try again.", true),
@@ -221,7 +222,7 @@ export function createAntigravityCodingAgentProvider(options: AntigravityCodingA
     const sandbox = await prepareSandbox({ homePath: options.homePath, workspace: input.cwd, executable });
     if (!sandbox.ok) {
       logCodingAgentWarning("Antigravity sandbox refused the run", new Error(sandbox.reason));
-      return ERRORS.confinement;
+      return sandbox.reason === "home" ? ERRORS.project : ERRORS.confinement;
     }
     return { bubblewrap, args: sandbox.args, workspace: sandbox.workspace, modelId: selected.slice("antigravity:".length), prompt };
   }

@@ -268,6 +268,13 @@ describe("Antigravity coding-agent provider (ACP inside bubblewrap)", () => {
     expect(errorOf(refused.events)).toMatchObject({ error: { code: "sandbox_unavailable" } });
   });
 
+  it("asks for a project instead of exposing the owner home to an unscoped Chat", async () => {
+    const unscoped = fakeAgy([INIT]);
+    const result = await start(provider(unscoped.spawnFn, { prepareSandbox: async () => ({ ok: false, reason: "home" }) }).adapter);
+    expect(unscoped.calls).toEqual([]);
+    expect(errorOf(result.events)).toMatchObject({ error: { code: "project_required", safeMessage: "Open a project to use Antigravity in Chat." } });
+  });
+
   it("launches the real bubblewrap argv with a read-only workspace and a cleared, credential-free environment", async () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-secret");
     vi.stubEnv("MATRIX_GATEWAY_TOKEN", "matrix-secret");

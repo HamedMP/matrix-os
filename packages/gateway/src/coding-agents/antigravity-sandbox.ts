@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
-import { access, lstat, readlink, realpath } from "node:fs/promises";
-import { dirname, isAbsolute, join, sep } from "node:path";
+import { access, lstat, mkdir, readlink, realpath, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
 /**
  * Confined launch for `agy acp`. agy's own modes do not confine it (plan mode
@@ -45,7 +45,7 @@ export interface AntigravitySandboxLayout {
 }
 export type AntigravitySandboxPreparation =
   | { ok: true; workspace: string; args: string[] }
-  | { ok: false; reason: "workspace" | "state" | "executable" | "system" };
+  | { ok: false; reason: "workspace" | "home" | "state" | "executable" | "system" };
 
 export function antigravityStateDirectory(home: string): string {
   return join(home, ".gemini", "antigravity-cli");
@@ -76,7 +76,8 @@ export function antigravitySandboxArgs(layout: AntigravitySandboxLayout): string
     "--ro-bind", layout.executable, layout.executable,
     "--ro-bind", layout.workspace, layout.workspace,
     "--bind", state, state,
-    ...STATE_READ_ONLY.flatMap(name => ["--ro-bind-try", join(state, name), join(state, name)]),
+    // Every protected name exists (prepare reserves it), so none can be created through the writable parent.
+    ...STATE_READ_ONLY.flatMap(name => ["--ro-bind", join(state, name), join(state, name)]),
     "--ro-bind-try", config, config,
     "--chdir", layout.workspace,
     "--", layout.executable, "acp",
@@ -147,6 +148,36 @@ async function systemEntries(fs: AntigravitySandboxFs): Promise<Pick<Antigravity
 }
 
 /**
+ * Each read-only state path must exist before launch: an absent one would let a
+ * turn create it through the writable state directory. Missing names are created
+ * owner-only (`settings.json` as `{}`, which means agy's defaults); a symlink or
+ * wrong type refuses the run.
+ */
+async function reserveProtectedState(state: string, fs: AntigravitySandboxFs): Promise<boolean> {
+  for (const name of STATE_READ_ONLY) {
+    const path = join(state, name);
+    const directory = name !== "settings.json";
+    try {
+      const entry = await fs.lstat(path);
+      if (entry.isSymbolicLink() || (directory ? !entry.isDirectory() : !entry.isFile())) return false;
+      continue;
+    } catch (error: unknown) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    }
+    try {
+      if (directory) await mkdir(path, { mode: 0o700 });
+      else await writeFile(path, "{}\n", { flag: "wx", mode: 0o600 });
+    } catch (error: unknown) {
+      // A concurrent turn may have reserved it first; re-check the type next time round.
+      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+      const entry = await fs.lstat(path);
+      if (entry.isSymbolicLink() || (directory ? !entry.isDirectory() : !entry.isFile())) return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Validates the run's paths against the real filesystem and returns the exact
  * bubblewrap argv. The workspace must resolve inside the owner home and outside
  * agy's own state and configuration.
@@ -171,10 +202,15 @@ export async function prepareAntigravitySandbox(
   if (within(join(home, ".gemini"), workspace) || within(join(home, ".config", "antigravity"), workspace)) {
     return { ok: false, reason: "workspace" };
   }
+  // A read-only mount is still readable: the home itself or a hidden folder in it
+  // (credentials, caches, the local terminal token) is never a workspace.
+  const top = relative(home, workspace).split(sep)[0] ?? "";
+  if (top === "" || top.startsWith(".")) return { ok: false, reason: "home" };
   try {
     if (!(await fs.lstat(workspace)).isDirectory()) return { ok: false, reason: "workspace" };
     const state = await fs.lstat(antigravityStateDirectory(home));
     if (!state.isDirectory() || state.isSymbolicLink()) return { ok: false, reason: "state" };
+    if (!(await reserveProtectedState(antigravityStateDirectory(home), fs))) return { ok: false, reason: "state" };
   } catch (error: unknown) {
     if (missing(error)) return { ok: false, reason: "state" };
     throw error;

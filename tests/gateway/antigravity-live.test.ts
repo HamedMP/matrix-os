@@ -18,8 +18,8 @@ import {
 describe.skipIf(process.env.MATRIX_ANTIGRAVITY_LIVE !== "1")("Antigravity live (real agy acp in bubblewrap)", () => {
   it("answers, refuses an edit and a command, and resumes the same session", async () => {
     const home = process.env.MATRIX_ANTIGRAVITY_LIVE_HOME ?? homedir();
-    // The workspace must resolve inside the owner home to be confined.
-    const workspace = await mkdtemp(join(home, ".matrix-agy-live-"));
+    // The workspace must be a visible folder inside the owner home to be confined.
+    const workspace = await mkdtemp(join(home, "matrix-agy-live-"));
     try {
       await writeFile(join(workspace, "note.txt"), "hello\n");
       const probe = createAntigravityCliProbe({ homePath: home });
