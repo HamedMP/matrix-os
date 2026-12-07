@@ -33,7 +33,7 @@ export interface MessagingBridgeLoginsTable {
   /** Bumped on every step write; updates and expiry deletes are conditional on the value read. */
   revision: ColumnType<number, number | undefined, number>;
   state: ColumnType<LoginState, LoginState | undefined, LoginState>;
-  /** JSON array of keyed hashes of the owner's login ids on this network when the process started. */
+  /** JSON array of keyed hashes of the owner's login ids on this network when the process started; `~` marks one not live. */
   prior_refs: ColumnType<string, string | undefined, string>;
   /** The login the process produced, or that was logged out for its cancel; other processes never claim it. */
   login_ref: string | null;
@@ -92,8 +92,9 @@ export interface LoginProcessRecord {
   /** The owner's homeserver user the bridge process acts for. */
   userId: string;
   pending: PendingNativeStep;
-  /** On create: the owner's login ids on this network before the process started. */
+  /** On create: the owner's login ids on this network before the process started, and which were live. */
   priorLoginIds?: string[];
+  liveLoginIds?: string[];
 }
 
 /** A process removed by expiry or the per-owner cap; cancel it at the bridge. */
@@ -256,7 +257,7 @@ export function createMessagingBridgeLoginStore(db: Kysely<MessagingBridgeLoginD
             matrix_user_id: record.userId,
             pending_step: sealed,
             expires_at: new Date(at + LOGIN_PROCESS_TTL_MS),
-            prior_refs: JSON.stringify((record.priorLoginIds ?? []).slice(0, 64).map(id => refOf(record.network, id))),
+            prior_refs: JSON.stringify((record.priorLoginIds ?? []).slice(0, 64).map(id => `${record.liveLoginIds?.includes(id) ? "" : "~"}${refOf(record.network, id)}`)),
           })
           // A start is authoritative for its new process id; a retried start for the same id
           // replaces the step and bumps the revision so older in-flight writes lose.
@@ -357,12 +358,16 @@ export function createMessagingBridgeLoginStore(db: Kysely<MessagingBridgeLoginD
         const cancelled = own?.state === "cancelling" || own?.state === "cancelled";
         if (!own || (!cancelled && (fence === "cancel" || own.state !== "pending" || Number(own.revision) !== fence))) return { outcome: "stale" };
         const others = rows.filter(row => row !== own);
-        const excluded = new Set<string>([...(JSON.parse(own.prior_refs) as string[]), ...others.flatMap(row => row.login_ref ? [row.login_ref] : [])]);
+        const prior = JSON.parse(own.prior_refs) as string[];
+        const claimed = others.flatMap(row => row.login_ref ? [row.login_ref] : []);
+        // Never logged out: any login that predates the process. Never credited: one that was already live.
+        const excluded = new Set<string>([...prior.map(ref => ref.replace(/^~/, "")), ...claimed]);
+        const live = new Set<string>([...prior.filter(ref => !ref.startsWith("~")), ...claimed]);
         let loginId = evidence.loginId;
         if (loginId === undefined && evidence.candidates && own.state !== "cancelled") {
           if (own.login_ref) loginId = evidence.candidates.find(id => refOf(network, id) === own.login_ref);
           else {
-            const fresh = evidence.candidates.filter(id => !excluded.has(refOf(network, id)));
+            const fresh = evidence.candidates.filter(id => !live.has(refOf(network, id)));
             const running = others.some(row => row.state === "pending" || row.state === "cancelling");
             if (fresh.length === 1 && !running) loginId = fresh[0];
           }

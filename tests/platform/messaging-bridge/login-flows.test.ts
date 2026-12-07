@@ -164,7 +164,7 @@ describe("messaging bridge platform routes: login flows", () => {
     await call("/whatsapp/login/start", { method: "POST", body: { flowId: "qr" } });
     await call("/telegram/login/start", { method: "POST", body: { flowId: "phone" } });
 
-    const [relink, fresh] = host.requests;
+    const [relink, fresh] = host.requests.filter(request => request.url.pathname.includes("/login/start/"));
     expect(relink.url.searchParams.get("login_id")).toBe("15550100");
     expect(relink.url.searchParams.get("user_id")).toBe(aliceUserId);
     expect(fresh.url.searchParams.has("login_id")).toBe(false);
@@ -261,7 +261,7 @@ describe("messaging bridge platform routes: login flows", () => {
     const login = (id: string, state: string) => ({ id, name: id, state: { state_event: state, timestamp: 1 }, profile: {} });
     let whoami = json({ logins: [login("15550100", "CONNECTING")] });
     host.on("GET", route("whatsapp", "/whoami"), () => whoami);
-    // Then: nothing linked, only a login that needs re-linking, or a bridge that cannot list logins.
+    // Then: nothing linked, only a login that needs re-linking, or (retryable) a bridge that cannot list logins.
     const cases = [["wa1", { type: "complete", loginId: "15550100" }], ["wa2", json({ logins: [] })],
       ["wa3", json({ logins: [login("15550101", "BAD_CREDENTIALS")] })], ["wa4", json({ errcode: "M_UNKNOWN", error: "db down" }, 500)]] as const;
     for (const [processId, next] of cases) {
@@ -270,7 +270,8 @@ describe("messaging bridge platform routes: login flows", () => {
       host.on("POST", route("whatsapp", `/login/step/${processId}/${QR_STEP.step_id}/display_and_wait`), () => json({ errcode: "M_NOT_FOUND", error: "Login not found" }, 404));
       await call("/whatsapp/login/start", { method: "POST", body: { flowId: "qr" } });
       const result = await call("/whatsapp/login/step", { method: "POST", body: { loginProcessId: processId, stepId: QR_STEP.step_id } });
-      expect(result.body).toEqual({ loginProcessId: processId, step: next instanceof Response ? { type: "failed", reason: "expired" } : next });
+      if (processId === "wa4") expect(result.status).toBe(502);
+      else expect(result.body).toEqual({ loginProcessId: processId, step: next instanceof Response ? { type: "failed", reason: "expired" } : next });
     }
     expect(logs.join("\n")).not.toContain("db down");
   });

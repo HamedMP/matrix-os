@@ -171,4 +171,30 @@ describe("messaging bridge platform routes: which login a process produced", () 
     await call("/telegram/login/cancel", { method: "POST", body: { loginProcessId: "tg3" } });
     expect(logouts(host)).toEqual(["777"]);
   });
+
+  it("reports a re-link of an account that needed re-linking as complete when its process vanishes between polls", async () => {
+    const { call, host } = await instance();
+    host.loginIds.whatsapp = ["15550100"];
+    let state = "BAD_CREDENTIALS";
+    host.on("GET", route("whatsapp", "/whoami"), () => json({ logins: [{ id: "15550100", name: "15550100", state: { state_event: state } }] }));
+    host.on("POST", route("whatsapp", "/login/start/qr"), () => json({ login_id: "wa1", ...QR_STEP }));
+    host.on("POST", route("whatsapp", `/login/step/wa1/${QR_STEP.step_id}/display_and_wait`), () => (state = "CONNECTED", gone()));
+    await call("/whatsapp/login/start", { method: "POST", body: { flowId: "qr" } });
+
+    expect((await call("/whatsapp/login/step", { method: "POST", body: { loginProcessId: "wa1", stepId: QR_STEP.step_id } })).body.step)
+      .toEqual({ type: "complete", loginId: "15550100" });
+  });
+
+  it("keeps a vanished process for another poll when the owner's logins cannot be read", async () => {
+    const { call, host } = await instance();
+    let listed = 0;
+    host.on("GET", route("whatsapp", "/whoami"), () => (listed++ === 0 ? json({ errcode: "M_UNKNOWN", error: "down" }, 500) : whoami("15550100")));
+    host.on("POST", route("whatsapp", "/login/start/qr"), () => json({ login_id: "wa1", ...QR_STEP }));
+    host.on("POST", route("whatsapp", `/login/step/wa1/${QR_STEP.step_id}/display_and_wait`), () => gone());
+    await call("/whatsapp/login/start", { method: "POST", body: { flowId: "qr" } });
+
+    const body = { loginProcessId: "wa1", stepId: QR_STEP.step_id };
+    expect((await call("/whatsapp/login/step", { method: "POST", body })).status).toBe(502);
+    expect((await call("/whatsapp/login/step", { method: "POST", body })).body.step).toEqual({ type: "complete", loginId: "15550100" });
+  });
 });

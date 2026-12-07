@@ -167,19 +167,19 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
    * a race with a cancel, another step or expiry is refused, never recreated; a cancel wins over a completion.
    */
   async function record(processId: string, ownerId: string, network: MessagingBridgeNetwork, userId: string,
-    result: NormalizedStep | "vanished", revision?: number, priorLoginIds?: string[]): Promise<MessagingBridgeLoginStep> {
-    if (result !== "vanished" && result.kind === "pending") {
+    result: NormalizedStep | { vanished: string[] }, revision?: number, prior?: { ids: string[]; live: string[] }): Promise<MessagingBridgeLoginStep> {
+    if (!("vanished" in result) && result.kind === "pending") {
       const next = { ownerId, network, userId, pending: result.pending };
-      if (revision === undefined) cancelAbandoned(await logins!.create(processId, { ...next, priorLoginIds }, now()));
+      if (revision === undefined) cancelAbandoned(await logins!.create(processId, { ...next, priorLoginIds: prior?.ids, liveLoginIds: prior?.live }, now()));
       else if (!(await logins!.advance(processId, next, revision, now()))) {
         throw new MessagingBridgeHttpError("conflict", { stage: "login_step", network, write: "stale" });
       }
       return result.pending.step;
     }
-    let ended = result === "vanished" ? undefined : result;
+    let ended = "vanished" in result ? undefined : result;
     if (revision !== undefined) {
       // bridgev2 forgets a process once its login commits, so a vanished one is matched against the owner's logins.
-      const evidence = !ended ? { candidates: await linkedLoginIds(network, userId) ?? [] } : ended.step.type === "complete" ? { loginId: ended.step.loginId } : {};
+      const evidence = "vanished" in result ? { candidates: result.vanished } : ended?.step.type === "complete" ? { loginId: ended.step.loginId } : {};
       const settled = await logins!.settle(processId, ownerId, network, now(), revision, evidence);
       if (settled.outcome === "cancelled") {
         await logoutCancelled(network, userId, settled.logout);
@@ -273,9 +273,11 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
     const flowId = body.flowId ?? (await adapter!.listFlows(network, userId))[0]?.id;
     if (!flowId) throw new MessagingBridgeHttpError("bridge_unavailable", { stage: "login_start", network, flows: 0 });
     // max_logins is 1 per network: an existing login (e.g. after BAD_CREDENTIALS) is re-linked in place.
-    const priorLoginIds = await adapter!.listLoginIds(network, userId);
-    const started = await adapter!.startLogin(network, userId, flowId, priorLoginIds[0]);
-    return c.json(ProgressInput(started.processId, await record(started.processId, ownerId, network, userId, started.result, undefined, priorLoginIds)));
+    const ids = await adapter!.listLoginIds(network, userId);
+    // A login needing a re-link that reconnects is this process's result; one already live never is (unknown: all live).
+    const live = ids.length ? await linkedLoginIds(network, userId) ?? ids : [];
+    const started = await adapter!.startLogin(network, userId, flowId, ids[0]);
+    return c.json(ProgressInput(started.processId, await record(started.processId, ownerId, network, userId, started.result, undefined, { ids, live })));
   }));
 
   app.post("/:network/login/step", stepLimit, guarded("login_step", async (c, hostConfig) => {
@@ -305,7 +307,16 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
       }
       return c.json(ProgressInput(body.loginProcessId, process.pending.step));
     }
-    const result = outcome.kind === "process_gone" ? "vanished" : outcome.result;
+    let result: NormalizedStep | { vanished: string[] } = outcome.kind === "process_gone" ? { vanished: [] } : outcome.result;
+    if (outcome.kind === "process_gone") {
+      const vanished = await linkedLoginIds(network, process.userId);
+      if (!vanished) {
+        // Without the owner's logins the outcome is unknown: keep the process for another poll.
+        await logins!.advance(body.loginProcessId, idle, process.revision + 1, now());
+        throw new MessagingBridgeHttpError("bridge_unavailable", { stage: "login_step", network, lookup: "failed" });
+      }
+      result = { vanished };
+    }
     return c.json(ProgressInput(body.loginProcessId, await record(body.loginProcessId, ownerId, network, process.userId, result, process.revision + 1)));
   }));
 
