@@ -106,7 +106,12 @@ function transportFailure(stage: string, network: MessagingBridgeNetwork, error:
   return new MessagingBridgeHttpError("bridge_unavailable", { stage, network, transport: error.timedOut ? "timeout" : "failed" }, { cause: error });
 }
 
-export type StepSubmitResult = { kind: "normalized"; result: NormalizedStep } | { kind: "still_waiting" };
+/**
+ * `process_gone`: the bridge no longer knows the process (404 `M_NOT_FOUND`).
+ * bridgev2 forgets a process when its login commits, which can happen between
+ * long polls, so the caller must check the owner's logins before calling it expired.
+ */
+export type StepSubmitResult = { kind: "normalized"; result: NormalizedStep } | { kind: "still_waiting" } | { kind: "process_gone" };
 
 export function createProvisioningAdapter(options: {
   client: BridgeHostClient;
@@ -193,6 +198,7 @@ export function createProvisioningAdapter(options: {
         if (waiting && (window?.aborted || error.timedOut) && !callerSignal?.aborted) return { kind: "still_waiting" };
         throw transportFailure("login_step", network, error);
       }
+      if (response.status === 404 && matrixErrcode(response.body) === "M_NOT_FOUND") return { kind: "process_gone" };
       if (response.status !== 200) return { kind: "normalized", result: stepFailure(response, network) };
       const parsed = parseStep(network, "login_step", response.body);
       if (parsed.processId !== processId) throw new MessagingBridgeHttpError("bridge_unavailable", { stage: "login_step", network, shape: "process_mismatch" });

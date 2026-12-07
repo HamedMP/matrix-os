@@ -205,6 +205,22 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
     return result.step;
   }
 
+  /**
+   * A process the bridge forgot may have committed its login between long
+   * polls. Report a linked login on this network as the completion; otherwise
+   * (or when the bridge cannot say) the flow expired.
+   */
+  async function vanishedProcessResult(network: MessagingBridgeNetwork, userId: string): Promise<NormalizedStep> {
+    try {
+      const linked = (await adapter!.listLogins(network, userId)).find(login => login.state === "connected" || login.state === "connecting");
+      if (linked) return { kind: "terminal", step: { type: "complete", loginId: linked.loginId } };
+    } catch (error: unknown) {
+      if (!(error instanceof MessagingBridgeHttpError)) throw error;
+      log.warn("[messaging-bridge] login lookup after a vanished process failed", { network, ...describeForLog(error) });
+    }
+    return { kind: "terminal", step: { type: "failed", reason: "expired" }, reason: "404:M_NOT_FOUND" };
+  }
+
   function checkFields(pending: PendingNativeStep, fields: Record<string, string> | undefined) {
     if (pending.nativeType === "display_and_wait") {
       if (fields !== undefined) throw new MessagingBridgeHttpError("invalid_request", { stage: "fields_on_wait_step" });
@@ -273,7 +289,8 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
       }
       return c.json(ProgressInput(body.loginProcessId, process.pending.step));
     }
-    return c.json(ProgressInput(body.loginProcessId, await record(body.loginProcessId, ownerId, network, process.userId, outcome.result, process.revision)));
+    const result = outcome.kind === "process_gone" ? await vanishedProcessResult(network, process.userId) : outcome.result;
+    return c.json(ProgressInput(body.loginProcessId, await record(body.loginProcessId, ownerId, network, process.userId, result, process.revision)));
   }));
 
   /**
