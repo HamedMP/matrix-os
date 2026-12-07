@@ -49,14 +49,14 @@ describe("owner identity rekey after connecting a computer", () => {
 
   it("moves the id in identity columns of every schema and leaves other values alone", async () => {
     await sql`CREATE SCHEMA app_notes`.execute(repository.kysely);
-    await sql`CREATE TABLE app_notes.notes (id serial PRIMARY KEY, author text, body text, tags text[])`.execute(repository.kysely);
-    await sql`INSERT INTO app_notes.notes (author, body, tags) VALUES (${previous}, ${`by ${previous}`}, ARRAY[${previous}])`.execute(repository.kysely);
+    await sql`CREATE TABLE app_notes.notes (id serial PRIMARY KEY, author_id text, author text, body text, tags text[])`.execute(repository.kysely);
+    await sql`INSERT INTO app_notes.notes (author_id, author, body, tags) VALUES (${previous}, ${previous}, ${`by ${previous}`}, ARRAY[${previous}])`.execute(repository.kysely);
 
     await rekeyOwnerIdentity(repository.kysely, ids);
 
-    const rows = await sql<{ author: string; body: string; tags: string[] }>`SELECT author, body, tags FROM app_notes.notes`.execute(repository.kysely);
-    // Only exact matches move: free text and arrays are not identity columns.
-    expect(rows.rows).toEqual([{ author: current, body: `by ${previous}`, tags: [previous] }]);
+    const rows = await sql<{ author_id: string; author: string; body: string; tags: string[] }>`SELECT author_id, author, body, tags FROM app_notes.notes`.execute(repository.kysely);
+    // Only id references move: a free-text author name, free text and arrays stay.
+    expect(rows.rows).toEqual([{ author_id: current, author: previous, body: `by ${previous}`, tags: [previous] }]);
   });
 
   // Greptile P1 (#3563 at a671d1b5ef): owner content that happens to equal the
@@ -118,11 +118,11 @@ describe("owner identity rekey after connecting a computer", () => {
 describe("identity columns", () => {
   it("covers owner, actor, principal and author references and nothing else", () => {
     for (const column of ["owner_id", "executing_owner_id", "user_id", "principal_id", "actor_id", "requesting_actor_id",
-      "granted_by_actor_id", "author_id", "created_by", "requested_by", "invited_by", "author", "owner", "actor"]) {
+      "granted_by_actor_id", "author_id", "created_by", "requested_by", "invited_by"]) {
       expect(isOwnerIdentityColumn(column), column).toBe(true);
     }
     for (const column of ["title", "value", "external_user_id", "owner_type", "owner_scope", "owner_identity_label",
-      "authority_runtime_id", "actor_request_id", "membership_mode", "body"]) {
+      "authority_runtime_id", "actor_request_id", "membership_mode", "body", "author", "owner", "actor", "user"]) {
       expect(isOwnerIdentityColumn(column), column).toBe(false);
     }
   });

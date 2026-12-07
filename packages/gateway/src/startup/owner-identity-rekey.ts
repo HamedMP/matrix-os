@@ -28,12 +28,11 @@ const MARKER_TABLE = "matrix_owner_identity_rekeys";
 // table: that column keeps the old id and the rest still move.
 const SKIPPABLE_CODES = new Set(["23505", "23503", "23514", "23P01", "55P03", "57014"]);
 
-// Columns that reference a person: owner_id, executing_owner_id, user_id,
-// principal_id, actor_id, granted_by_actor_id, author_id, created_by, plus the
-// bare owner/actor/author/user names app tables use. Ids from other services
-// (external_user_id) and content columns never move, even when a value happens
-// to equal the old id.
-const IDENTITY_COLUMN = /^(?:(?:[a-z0-9]+_)*(?:owner|user|principal|actor|author)_id|(?:[a-z0-9]+_)*(?:created|updated|requested|invited|granted|approved|deleted)_by|owner|actor|author|user)$/;
+// Id references to a person: owner_id, executing_owner_id, user_id,
+// principal_id, actor_id, granted_by_actor_id, author_id, created_by. Ids from
+// other services (external_user_id), bare names such as an app's `author`
+// field, and content never move, even when a value equals the old id.
+const IDENTITY_COLUMN = /^(?:(?:[a-z0-9]+_)*(?:owner|user|principal|actor|author)_id|(?:[a-z0-9]+_)*(?:created|updated|requested|invited|granted|approved|deleted)_by)$/;
 
 export function isOwnerIdentityColumn(column: string): boolean {
   return !column.startsWith("external_") && IDENTITY_COLUMN.test(column);
