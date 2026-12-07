@@ -10,9 +10,9 @@
   --bg-raised: #fafafa;
   --bg-overlay: #fafafa;
   --bg-sunken: #fafafa;
-  --bg-hover: #f3f2f2;
-  --bg-active: #f3f2f2;
-  --bg-selected: #f3f2f2;
+  --bg-hover: color-mix(in srgb, #242323 5%, transparent);
+  --bg-active: color-mix(in srgb, #242323 8%, transparent);
+  --bg-selected: color-mix(in srgb, #242323 8%, transparent);
 
   /* ── Figma semantic surfaces ────────────────────────────────── */
   --surface-base-background: #fafafa;
@@ -34,7 +34,7 @@
   --sidebar-foreground: #242323;
   --sidebar-accent: #f3f2f2;
   --sidebar-accent-foreground: #242323;
-  --sidebar-border: #c8c6c6;
+  --sidebar-border: color-mix(in srgb, #242323 8%, transparent);
   --forest: #fafafa;
   --forest-deep: #fafafa;
   --forest-foreground: #242323;
@@ -49,9 +49,9 @@
   --brand-forest-muted: rgba(250, 250, 245, 0.62);
 
   /* ── Hairlines & borders ────────────────────────────────────── */
-  --border-subtle: #c8c6c6;
+  --border-subtle: color-mix(in srgb, #242323 8%, transparent);
   --border-xsoft: color-mix(in srgb, var(--border-subtle) 50%, transparent);
-  --border-default: #c8c6c6;
+  --border-default: color-mix(in srgb, #242323 11%, transparent);
   --border-strong: #c8c6c6;
   --border-success: #34b275;
   --sidebar-divider: color-mix(in srgb, var(--border-subtle) 62%, transparent);
@@ -60,7 +60,7 @@
   --text-primary: #242323;
   --text-secondary: #635f5f;
   /* WCAG AA: 4.99:1 on --bg-surface, 4.86:1 on --bg-app. */
-  --text-tertiary: #635f5f;
+  --text-tertiary: color-mix(in srgb, #635f5f 82%, #fafafa);
   --text-subtle: #635f5f;
   --text-disabled: #635f5f;
   --text-on-accent: #fafafa;
@@ -141,7 +141,7 @@
   --overlay-dim: rgba(36, 35, 35, 0.35);
 
   /* ── Focus & motion ─────────────────────────────────────────── */
-  --focus-ring: 0 0 0 3px color-mix(in srgb, #e0aa52 33%, transparent);
+  --focus-ring: 0 0 0 2px color-mix(in srgb, #242323 30%, transparent);
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
   --duration-fast: 120ms;
   --duration-base: 160ms;
@@ -166,9 +166,9 @@
   --bg-raised: #413e3e;
   --bg-overlay: #242323;
   --bg-sunken: #0d0c0c;
-  --bg-hover: #413e3e;
-  --bg-active: #413e3e;
-  --bg-selected: #413e3e;
+  --bg-hover: color-mix(in srgb, #fafafa 5%, transparent);
+  --bg-active: color-mix(in srgb, #fafafa 8%, transparent);
+  --bg-selected: color-mix(in srgb, #fafafa 8%, transparent);
 
   --surface-base-background: #0d0c0c;
   --surface-primary: #242323;
@@ -181,7 +181,7 @@
   --sidebar-foreground: #fafafa;
   --sidebar-accent: #413e3e;
   --sidebar-accent-foreground: #fafafa;
-  --sidebar-border: #413e3e;
+  --sidebar-border: color-mix(in srgb, #fafafa 8%, transparent);
   --forest: #061810;
   --forest-deep: #0d0c0c;
   --forest-foreground: #fafafa;
@@ -195,14 +195,14 @@
   --brand-forest-foreground: #fafaf5;
   --brand-forest-muted: rgba(250, 250, 245, 0.62);
 
-  --border-subtle: #413e3e;
-  --border-default: #413e3e;
+  --border-subtle: color-mix(in srgb, #fafafa 8%, transparent);
+  --border-default: color-mix(in srgb, #fafafa 11%, transparent);
   --border-strong: #413e3e;
   --border-success: #3fae78;
 
   --text-primary: #fafafa;
   --text-secondary: #c8c6c6;
-  --text-tertiary: #c8c6c6;
+  --text-tertiary: color-mix(in srgb, #c8c6c6 82%, #0d0c0c);
   --text-subtle: #c8c6c6;
   --text-disabled: #c8c6c6;
   --text-on-accent: #0d0c0c;
@@ -234,7 +234,7 @@
   --scrollbar-thumb-hover: rgba(168, 164, 164, 0.36);
   --overlay-dim: rgba(13, 12, 12, 0.55);
 
-  --focus-ring: 0 0 0 3px color-mix(in srgb, #e0aa52 33%, transparent);
+  --focus-ring: 0 0 0 2px color-mix(in srgb, #fafafa 30%, transparent);
 
     --bg-disabled: #413e3e;
   --muted: #413e3e;

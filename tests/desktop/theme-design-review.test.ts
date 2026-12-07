@@ -18,7 +18,9 @@ describe('designer review regressions', () => {
     const v = chromeToSemanticVars(c);
     expect(c.popover).toBe('#fafafa');
     expect(v['--accent-hover']).toBe('#475926');
-    expect(v['--border-subtle']).toBe(c.border);
+    // Hairlines and hover washes are translucent foreground mixes (ENG-732).
+    expect(v['--border-subtle']).toBe(`color-mix(in srgb, ${c.foreground} 8%, transparent)`);
+    expect(v['--bg-hover']).toBe(`color-mix(in srgb, ${c.foreground} 5%, transparent)`);
     expect(v['--success']).toBe('#288a5b');
     expect(v['--warning']).toBe('#d2932d');
     expect(v['--danger']).toBe('#ba5236');

@@ -99,11 +99,11 @@ describe("applyUnifiedTheme", () => {
     }
   });
 
-  it("builds a valid focus ring for non-hex ring colors", () => {
-    // The Operator light variant uses an oklch() ring; appending a hex alpha
-    // suffix would produce an unparseable box-shadow that browsers discard.
-    const vars = chromeToSemanticVars({ ...getThemeChrome("operator", "light"), ring: "oklch(0.55 0 0)" });
-    expect(vars["--focus-ring"]).toBe("0 0 0 3px color-mix(in srgb, oklch(0.55 0 0) 33%, transparent)");
+  it("builds a valid focus ring for non-hex foreground colors", () => {
+    // The focus ring is a neutral foreground mix; appending a hex alpha
+    // suffix would produce an unparseable box-shadow for oklch() values.
+    const vars = chromeToSemanticVars({ ...getThemeChrome("operator", "light"), foreground: "oklch(0.2 0 0)" });
+    expect(vars["--focus-ring"]).toBe("0 0 0 2px color-mix(in srgb, oklch(0.2 0 0) 30%, transparent)");
   });
 
   it("gives every sidebar primary pair readable contrast", () => {
