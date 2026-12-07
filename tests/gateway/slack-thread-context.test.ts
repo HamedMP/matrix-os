@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { Hono } from "hono";
 import { afterEach, expect, it, vi } from "vitest";
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import type { SlackThreadContextEnvelope } from "@matrix-os/contracts/slack-bridge";
 
 import { createSlackApp } from "../../packages/platform/src/slack/wiring.js";
@@ -10,6 +10,9 @@ import { encryptSlackToken } from "../../packages/platform/src/slack/security.js
 import { createSlackHomeTransport } from "../../packages/platform/src/slack-home-transport.js";
 import { registerOwnerSlack } from "../../packages/gateway/src/startup/slack-owner.js";
 import { createSlackOwnerClient } from "../../packages/gateway/src/startup/slack-owner-client.js";
+import { CollaborationChatScopeService } from "../../packages/gateway/src/collaboration/chat-scope.js";
+import type { OwnerCollaborationDatabase } from "../../packages/gateway/src/collaboration/database.js";
+import { bootstrapChatSharing, ChatSharing } from "../../packages/gateway/src/chat/sharing.js";
 import { createPrivateSlackThreadContext } from "../../packages/gateway/src/slack/private-thread-context.js";
 import { createBotStateDatabase, createRealBotStateDatabase, insertChat } from "./bots/bot-state-support.js";
 
@@ -36,6 +39,21 @@ it.each(["legacy-thread", "thread", "channel"] as const)("adds signed ordinary m
   await fixture.db.insertInto("bot_chat_bindings").values({
     owner_id: ownerId, bot_id: botId, chat_id: chatId, kind: "direct", created_at: new Date(), removed_at: null,
   }).execute();
+  const owner = { type: "personal" as const, ownerId };
+  await bootstrapChatSharing(fixture.db);
+  const shares = new ChatSharing(fixture.db);
+  await fixture.db.insertInto("chat_messages").values({
+    id: "msg_public_intro", chat_id: chatId, seq: 1, role: "user", state: "committed",
+    turn_id: null, run_id: null, parts: JSON.stringify([{ type: "text", text: "Harmless introduction" }]),
+    byte_count: 21, search_text: "Harmless introduction", created_at: new Date(),
+  }).execute();
+  const collaboration = new CollaborationChatScopeService(fixture.db as unknown as Kysely<OwnerCollaborationDatabase>,
+    { runtimeId, preflightSecret: token });
+  const shareTarget = { chatId, ownerId, organizationId };
+  const preflight = await collaboration.preflight(shareTarget);
+  expect(preflight.eligible).toBe(true);
+  const existing = await shares.create(owner, chatId, 0);
+  expect(await shares.read(existing.token)).not.toBeNull();
   const linkCreatedAt = new Date();
   const grant = { appId, teamId, organizationId, ownerId, ownerSlackId, channelId, threadTs, botId, chatId,
     runtimeId, installationGeneration: 1, linkCreatedAt: linkCreatedAt.toISOString() };
@@ -197,6 +215,15 @@ it.each(["legacy-thread", "thread", "channel"] as const)("adds signed ordinary m
   await fixture.db.updateTable("bot_chat_bindings").set({ removed_at: null }).where("chat_id", "=", chatId).execute();
   await platform.repository.removeLink(appId, teamId, ownerId);
   expect(await context.prompt({ ownerId, botId, chatId, signal: AbortSignal.timeout(5_000) })).toBeUndefined();
+  await sql`DELETE FROM slack_private_thread_context WHERE chat_id = ${chatId}`.execute(fixture.db);
+  await expect(shares.preview(owner, chatId)).rejects.toMatchObject({ code: "conflict" });
+  await expect(shares.create(owner, chatId, 0)).rejects.toMatchObject({ code: "conflict" });
+  await expect(shares.read(existing.token)).resolves.toBeNull();
+  await expect(collaboration.preflight(shareTarget)).resolves.toMatchObject({ eligible: false, reason: "unsupported" });
+  await expect(collaboration.shareChat({
+    ...shareTarget, clientRequestId: "req_share_private_source", payloadHash: token,
+    expectedChatRevision: preflight.chatRevision, confirmationToken: preflight.confirmationToken!,
+  })).rejects.toMatchObject({ code: "conflict" });
   expect(await fixture.db.selectFrom("chat_turns").select("id").execute()).toHaveLength(0);
   expect(await fixture.db.selectFrom("chat_runs").select("id").execute()).toHaveLength(0);
   expect(await fixture.db.selectFrom("chat_queued_turns").select("id").execute()).toHaveLength(0);

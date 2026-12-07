@@ -43,6 +43,7 @@ export interface ChatsTable {
   revision: ColumnType<number, number | undefined, number>;
   message_count: ColumnType<number, number | undefined, number>;
   collaboration: JsonValue | null;
+  slack_private_source: Generated<boolean>;
   user_state: JsonValue | null;
   shell_state: JsonValue | null;
   fork_provenance: JsonValue | null;
@@ -356,6 +357,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
       revision BIGINT NOT NULL DEFAULT 0,
       message_count BIGINT NOT NULL DEFAULT 0,
       collaboration JSONB,
+      slack_private_source BOOLEAN NOT NULL DEFAULT FALSE,
       user_state JSONB,
       shell_state JSONB,
       fork_provenance JSONB,
@@ -370,6 +372,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
     )
   `.execute(db);
   await sql`ALTER TABLE chats ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ`.execute(db);
+  await sql`ALTER TABLE chats ADD COLUMN IF NOT EXISTS slack_private_source BOOLEAN NOT NULL DEFAULT FALSE`.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS chat_side_threads (
       id TEXT PRIMARY KEY,

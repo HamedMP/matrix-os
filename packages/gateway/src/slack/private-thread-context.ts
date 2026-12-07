@@ -1,6 +1,7 @@
 import { sql, type Kysely, type Transaction } from "kysely";
 import { SlackThreadContextAccessResponseSchema, type SlackThreadContextAccess, type SlackThreadContextAccessResponse, type SlackThreadContextEnvelope } from "@matrix-os/contracts/slack-bridge";
 import type { OwnerBotDatabase } from "../bots/database.js";
+import { markPrivateSlackChat } from "../chat/drive-sharing-guard.js";
 import { hasNonPrivateChatScope } from "../chat/private-routine-authority.js";
 import { truncateSlackText } from "./text-boundary.js";
 
@@ -55,7 +56,17 @@ export async function createPrivateSlackThreadContext(options: {
     return !await hasNonPrivateChatScope(executor, { type: "personal", ownerId: target.ownerId }, target.chatId);
   }
 
+  async function markRead(target: Target & { signal: AbortSignal }) {
+    if (target.signal.aborted || await options.botAvailable?.(target) === false) return false;
+    return db.transaction().execute(async trx => {
+      await sql`SET LOCAL lock_timeout = '5s'`.execute(trx);
+      if (!await isCurrent(target, trx) || target.signal.aborted) return false;
+      return markPrivateSlackChat(trx, target.ownerId, target.chatId);
+    });
+  }
+
   return {
+    markRead,
     async receive(envelope: SlackThreadContextEnvelope) {
       if (envelope.runtimeId !== options.runtimeId || envelope.ownerId !== options.ownerId
         || await options.botAvailable?.(envelope) === false) return false;
@@ -108,7 +119,8 @@ export async function createPrivateSlackThreadContext(options: {
         if (bytes > PROMPT_BYTES) break;
         selected.unshift(row);
       }
-      return selected.length ? [title, ...selected].join("\n") : undefined;
+      if (!selected.length || !await markRead(target) || target.signal.aborted) return undefined;
+      return [title, ...selected].join("\n");
     },
   };
 }
