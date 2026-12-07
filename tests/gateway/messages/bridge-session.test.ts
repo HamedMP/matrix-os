@@ -141,6 +141,40 @@ describe("bridge session store and provider", () => {
     await expect(createBridgeSessionProvider({ ownerId, store, platform: platform(createSession) }).stored()).resolves.toBeNull();
   });
 
+  it.each([["reading", 0], ["minting", 1], ["writing", 1]] as const)("does not cache, persist or retry with a token still %s when the session is forgotten", async (stage, sends) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let entered!: () => void;
+    const reached = new Promise<void>((resolve) => { entered = resolve; });
+    const files = createFileBridgeSessionStore({ homePath: home });
+    await files.write(ownerId, sessionA);
+    const store = { ...files, read: async (owner: string) => {
+      const session = await files.read(owner);
+      if (stage === "reading") { entered(); await gate; }
+      return session;
+    }, write: async (...args: Parameters<typeof files.write>) => {
+      if (stage === "writing") { entered(); await gate; }
+      return files.write(...args);
+    } };
+    const createSession = vi.fn(async () => {
+      if (stage === "minting") { entered(); await gate; }
+      return sessionB;
+    });
+    const provider = createBridgeSessionProvider({ ownerId, store, platform: platform(createSession) });
+    const send = vi.fn(async () => { throw new MatrixUnauthorizedError(); });
+
+    const sending = provider.withSession(send).catch((err: unknown) => err);
+    await reached;
+    const forgetting = provider.forget();
+    release();
+    await forgetting;
+
+    expect(await sending).toBeInstanceOf(BridgeSessionUnavailableError);
+    expect(send).toHaveBeenCalledTimes(sends);
+    await expect(provider.stored()).resolves.toBeNull();
+    await expect(stat(bridgeSessionPath({ homePath: home }))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("requests a new session exactly once after a 401, then reports unavailable", async () => {
     const createSession = vi.fn(async () => sessionB);
     const store = createFileBridgeSessionStore({ homePath: home });
