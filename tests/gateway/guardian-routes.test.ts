@@ -305,6 +305,25 @@ describe("guardian gateway routes", () => {
       expect((await postMessage(nextMessage())).status).toBe(409);
     });
 
+    it("never lets a failed mute undo a later one that saved (overlapping requests)", async () => {
+      // Greptile review: rollback of request A must not overwrite request B's saved mute.
+      let failFirst!: () => void;
+      fetchImpl.mockImplementationOnce(() => new Promise<Response>((_resolve, reject) => {
+        failFirst = () => reject(new TypeError("fetch failed"));
+      }));
+      const first = ownerRequest("/mute", { method: "POST", body: JSON.stringify({ muted: true }) });
+      await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
+      const second = ownerRequest("/mute", { method: "POST", body: JSON.stringify({ muted: true }) });
+      // B must not report success while A's outcome can still undo it; let B run
+      // as far as it can before A fails.
+      await new Promise(resolve => setTimeout(resolve, 50));
+      failFirst();
+      expect((await first).status).toBe(502);
+      expect((await second).status).toBe(200);
+      expect(await (await ownerRequest("/state")).json()).toEqual({ muted: true, messagesToday: 0 });
+      expect((await postMessage(nextMessage())).status).toBe(409);
+    });
+
     it("requires the owner's session and a valid bounded body", async () => {
       const anonymous = await app.request("/api/guardian/state", { headers: { "x-real-ip": clientIp } });
       expect(anonymous.status).toBe(401);

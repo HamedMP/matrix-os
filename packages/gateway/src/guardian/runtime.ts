@@ -54,31 +54,42 @@ export function createGuardianRuntime(options: {
   const milestone = createGuardianMilestoneReporter({ ownerId, state, platform, isSuccessfulRun, now, warn });
   const ownerIds = new Set([env.MATRIX_USER_ID, env.MATRIX_CLERK_USER_ID].filter((id): id is string => Boolean(id)));
 
+  let muteQueue: Promise<unknown> = Promise.resolve();
+  async function applyMute(muted: boolean): Promise<void> {
+    const previous = (await state.snapshot(now())).muted;
+    await state.setMuted(muted);
+    if (!platform) {
+      warn("mute not forwarded", "PlatformUnconfigured");
+      return;
+    }
+    let failure: string;
+    try {
+      const ok = await platform.post("/internal/guardian/mute", {
+        handle: platform.handle, clerkUserId: platform.clerkUserId, muted,
+      });
+      if (ok) return;
+      failure = "PlatformRejected";
+      warn("mute forward rejected", failure);
+    } catch (error: unknown) {
+      failure = error instanceof Error ? error.name : "UnknownError";
+      warn("mute forward failed", failure);
+    }
+    if (previous !== muted) await state.restoreMuted(muted, previous);
+    throw new GuardianMuteNotSavedError();
+  }
+
   return {
     ownerIds,
     deliver: (message) => appendGuardianTip({ chats: options.chatRepository, state, ownerId, message, now: now() }),
     snapshot: () => state.snapshot(now()),
-    async setMuted(muted) {
-      const previous = (await state.snapshot(now())).muted;
-      await state.setMuted(muted);
-      if (!platform) {
-        warn("mute not forwarded", "PlatformUnconfigured");
-        return;
-      }
-      let failure: string;
-      try {
-        const ok = await platform.post("/internal/guardian/mute", {
-          handle: platform.handle, clerkUserId: platform.clerkUserId, muted,
-        });
-        if (ok) return;
-        failure = "PlatformRejected";
-        warn("mute forward rejected", failure);
-      } catch (error: unknown) {
-        failure = error instanceof Error ? error.name : "UnknownError";
-        warn("mute forward failed", failure);
-      }
-      if (previous !== muted) await state.restoreMuted(muted, previous);
-      throw new GuardianMuteNotSavedError();
+    setMuted(muted) {
+      // One change at a time, in arrival order: a failed change rolls back only
+      // its own write, never a later one that saved. One gateway per computer,
+      // so an in-process queue covers every caller.
+      const run = muteQueue.then(() => applyMute(muted));
+      // The caller handles run's error (already logged); the queue only waits for it.
+      muteQueue = Promise.allSettled([run]);
+      return run;
     },
     onChatEvent: milestone.onChatEvent,
   };
