@@ -103,6 +103,22 @@ it("Web Desktop and Web Canvas at /?runtime=<slot> send every Your chat apps req
   }
 });
 
+it("Web Desktop and Web Canvas at /?runtime=<slot> show the error state once that computer is removed", async () => {
+  // The platform's answer when the named computer is gone (tests/platform/explicit-runtime-query-routing.test.ts).
+  const fetcher = vi.fn(async () => Response.json({ error: "Matrix computer unavailable", code: "machine_unavailable" }, { status: 410 }));
+  vi.stubGlobal("fetch", fetcher);
+  window.history.pushState({}, "", "/?runtime=review");
+  try {
+    const { MessagingSection } = await import("../../shell/src/components/settings/sections/MessagingSection");
+    render(<MessagingSection />);
+    expect(await screen.findByText("Something went wrong. Try again.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Connect WhatsApp" })).toBeNull();
+    expect(fetcher.mock.calls.some(([url]) => String(url).includes("/api/messages/bridge/status?runtime=review"))).toBe(true);
+  } finally {
+    window.history.pushState({}, "", "/");
+  }
+});
+
 it("Web Desktop and Web Canvas at /?runtime=<slot> keep polling instead of trusting the primary computer's socket", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const fetcher = gatewayFetch();
