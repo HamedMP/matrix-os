@@ -258,9 +258,9 @@ install_antigravity_package() {
   installer="$tmp_dir/antigravity-install.sh"
   retry 3 15 curl --fail --location --silent --show-error --retry 3 --retry-delay 5 --retry-all-errors \
     --connect-timeout 10 --max-time 120 "$ANTIGRAVITY_INSTALLER_URL" -o "$installer"
-  chmod 0644 "$installer"
   # Owner-run, into the managed prefix the Terminal launcher already searches.
-  run_as_matrix bash "$installer" --dir "$NODE_PREFIX/bin"
+  # The script arrives on stdin: the owner cannot enter root's 0700 mktemp directory.
+  run_as_matrix bash -s -- --dir "$NODE_PREFIX/bin" < "$installer"
 }
 
 install_antigravity() {

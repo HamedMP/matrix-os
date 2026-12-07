@@ -57,8 +57,9 @@ describe("Antigravity optional developer tool provisioning", () => {
       toolPack.match(/^ANTIGRAVITY_INSTALLER_URL=.*$/m)?.[0] ?? "exit 90",
       'log() { :; }',
       'retry() { shift 2; "$@"; }',
-      'curl() { printf "curl %s\\n" "$*" >>"$CALLS"; while [ "$#" -gt 0 ]; do if [ "$1" = -o ]; then printf "#!/bin/bash\\n" >"$2"; fi; shift; done; }',
-      'run_as_matrix() { printf "as-matrix %s\\n" "$*" | sed -E "s#/[^ ]*/antigravity-install\\.sh#INSTALLER#" >>"$CALLS"; }',
+      'curl() { printf "curl %s\\n" "$*" >>"$CALLS"; while [ "$#" -gt 0 ]; do if [ "$1" = -o ]; then printf "#!/bin/bash\\necho fixture-installer\\n" >"$2"; fi; shift; done; }',
+      // The owner cannot enter root's 0700 mktemp directory: the script must arrive on stdin, not by path.
+      'run_as_matrix() { printf "as-matrix %s\\n" "$*" >>"$CALLS"; printf "stdin %s\\n" "$(tail -n 1)" >>"$CALLS"; }',
       install,
       "install_antigravity_package",
     ].join("\n")], { encoding: "utf8", timeout: 5_000 });
@@ -66,8 +67,9 @@ describe("Antigravity optional developer tool provisioning", () => {
     expect(result.status, result.stderr).toBe(0);
     const lines = readFileSync(calls, "utf8").trim().split("\n");
     expect(lines[0]).toMatch(/^curl --fail --location .*--connect-timeout 10 --max-time 120 https:\/\/antigravity\.google\/cli\/install\.sh -o /);
-    expect(lines[1]).toBe("as-matrix bash INSTALLER --dir /synthetic/node/bin");
-    expect(lines).toHaveLength(2);
+    expect(lines[1]).toBe("as-matrix bash -s -- --dir /synthetic/node/bin");
+    expect(lines[2]).toBe("stdin echo fixture-installer");
+    expect(lines).toHaveLength(3);
   });
 
   it("dispatches the antigravity pack and documents it in usage", () => {
