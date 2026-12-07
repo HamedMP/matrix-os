@@ -388,4 +388,16 @@ describe("chat inbox", () => {
     // Back on All with one app, the filter row goes away again.
     expect(screen.queryByRole("group", { name: "Filter conversations by app" })).toBeNull();
   });
+
+  it("keeps All reachable when the selected app is the only one still offered", async () => {
+    const gateway = fakeGateway({ [`GET ${BASE}`]: () => ({ body: conversations([ADA]) }) });
+    const client = createMessagingBridgeClient(gateway.fetch);
+    const subscribe: MessagingBridgeSubscribe = () => () => {};
+    const view = render(<ChatInbox client={client} networks={["whatsapp", "telegram", "linkedin"]} subscribe={subscribe} />);
+    await screen.findByRole("button", { name: /^Ada/ });
+    fireEvent.click(screen.getByRole("button", { name: "WhatsApp" }));
+    view.rerender(<ChatInbox client={client} networks={["whatsapp"]} subscribe={subscribe} />);
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    await waitFor(() => expect(gateway.requests.at(-1)?.path).toBe(`${BASE}?limit=50`));
+  });
 });

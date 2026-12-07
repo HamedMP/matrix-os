@@ -10,12 +10,12 @@ export type ConversationFilter = MessagingBridgeNetwork | "all";
 
 /**
  * The filter buttons to offer, or an empty list when one app leaves nothing to choose.
- * A selected app stays listed after it stops being offered, so the owner can clear it.
+ * While an app is selected the row stays, so the owner can always get back to All.
  */
 export function conversationFilterOptions(networks: readonly MessagingBridgeNetwork[], filter: ConversationFilter): ConversationFilter[] {
   const options: ConversationFilter[] = ["all", ...networks];
   if (!options.includes(filter)) options.push(filter);
-  return options.length > 2 ? options : [];
+  return options.length > 2 || filter !== "all" ? options : [];
 }
 
 export function filterConversations(items: MessagingBridgeConversation[], filter: ConversationFilter): MessagingBridgeConversation[] {
