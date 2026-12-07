@@ -38,9 +38,18 @@ describe("private Chat's selected Herdr terminal", () => {
     expect(await handle!.send("run tests")).toMatchObject({ sent: true });
     expect(target.input).toEqual(["run tests\r"]);
     target.status = { state: "blocked" };
+    const attachments = core.calls.filter(call => call.method === "terminal.attach").length;
     await expect(handle!.send("yes")).rejects.toMatchObject({ code: "blocked" });
     expect(target.input).toHaveLength(1);
+    expect(core.calls.filter(call => call.method === "terminal.attach")).toHaveLength(attachments);
     expect(new Set(core.calls.map(c => c.method))).toEqual(new Set(["terminal.list", "terminal.attach"]));
+  });
+  it("sends a single-line task as one paste and a separate key event when the terminal enables bracketed paste", async () => {
+    const { target, bind } = await setup();
+    target.screen = "\x1b[?2004hready";
+    const handle = await bind();
+    await expect(handle!.send("Verify the model picker, then report the result")).resolves.toMatchObject({ sent: true });
+    expect(target.input).toEqual(["\x1b[200~Verify the model picker, then report the result\x1b[201~\r"]);
   });
   it("rejects another worktree, replacement process or missing identity", async () => {
     const { bind, target, adapter, root } = await setup();
@@ -64,10 +73,11 @@ describe("private Chat's selected Herdr terminal", () => {
     expect(target.input).toEqual([]);
   });
   it("honors human typing, abort and explicit scope close", async () => {
-    const { controller, inputActivity, ref, target, bind } = await setup();
+    const { core, controller, inputActivity, ref, target, bind } = await setup();
     const handle = await bind();
     inputActivity.record(ref);
     await expect(handle!.send("collide")).rejects.toMatchObject({ code: "cancelled" });
+    expect(core.calls.some(call => call.method === "terminal.attach")).toBe(false);
     handle!.close();
     await expect(handle!.interrupt()).rejects.toThrow();
     const next = await bind();

@@ -8,6 +8,7 @@ import { canonicalChatInputParts } from "@desktop/renderer/src/features/chat/can
 import { createApiClient } from "@desktop/renderer/src/lib/api";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { desktopLinkWorkspaceId } from "@matrix-os/contracts/desktop-link";
+import { wrapExternalContent } from "@matrix-os/kernel/security/external-content";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
 import { canonicalChatRecord as record, createCanonicalChatWorkspaceClient, providerCatalog, snapshot } from "./canonical-chat-workspace-test-utils";
 import { mockSharedComposerPopoverLayout, setSharedComposerText } from "./shared-chat-composer-test-utils";
@@ -24,7 +25,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); restoreLayout(); vi.unstubAllGlobals(); useConnection.setState(useConnection.getInitialState(), true); });
 
-function workspace(mode = "full_access", variant: "private" | "shared" | "busy" | "new" = "private", linked?: string) {
+function workspace(mode = "full_access", variant: "private" | "shared" | "busy" | "new" = "private", linked?: string, discovery = false) {
   const client = createCanonicalChatWorkspaceClient();
   const run = { ...snapshot.runs[0]!, executionRoot: root, permissionMode: mode };
   const chatRecord: CanonicalChatDetailResponse["record"] = {
@@ -32,7 +33,33 @@ function workspace(mode = "full_access", variant: "private" | "shared" | "busy" 
     chat: { ...record.chat, collaboration: variant === "shared" ? { mode: "shared", membership: { role: "owner", memberCount: 2 } } : { mode: "private" } },
     ...(variant === "busy" ? { activeRun: { runId: run.id, turnId: run.turnId, status: "running" } as const } : {}),
   };
-  vi.mocked(client.getDetail).mockResolvedValue({ record: chatRecord, messages: snapshot.messages, turns: snapshot.turns, runs: [run], activities: [] });
+  const detail: CanonicalChatDetailResponse = {
+    record: chatRecord, messages: snapshot.messages, turns: snapshot.turns, runs: [run], activities: [],
+  };
+  if (discovery) {
+    const envelope = { chatId: chatRecord.chat.id, runId: run.id, occurredAt: run.updatedAt };
+    const progress = { type: "tool.progress" as const, label: "Use matrix-terminal.terminal_discover", toolCallId: "tool_discover" };
+    detail.messages = [...detail.messages, {
+      ...snapshot.messages[0]!, id: "msg_discovered_terminals", runId: run.id, turnId: run.turnId,
+      seq: chatRecord.chat.messageCount + 1, role: "assistant", state: "committed",
+      parts: [{ type: "text", text: "I found two terminals. The numbered choices are below." }],
+    }];
+    detail.activities = [
+      { ...envelope, id: "activity_started", sequence: 1, type: "run.status", status: "running" },
+      { ...envelope, ...progress, id: "activity_discovery", sequence: 2, status: "running" },
+      { ...envelope, id: "activity_results", sequence: 3, type: "tool.output", toolCallId: progress.toolCallId,
+        truncated: false, text: wrapExternalContent(JSON.stringify({
+          machine: "gateway", name: "Main", status: "online", total: 2, nextOffset: null,
+          terminals: [
+            { address: "gateway/t9", title: "Tests", status: "idle" },
+            { address: "gateway/t7", title: "Build", status: "idle" },
+          ],
+        }), { source: "terminal" }) },
+      { ...envelope, ...progress, id: "activity_found", sequence: 4, status: "completed" },
+      { ...envelope, id: "activity_completed", sequence: 5, type: "run.status", status: "completed" },
+    ];
+  }
+  vi.mocked(client.getDetail).mockResolvedValue(detail);
   vi.mocked(client.admitTurn).mockImplementation(async (_id, input) => ({
     record, message: snapshot.messages[0]!, turn: { ...snapshot.turns[0]!, clientRequestId: input.clientRequestId }, run, admission: "accepted",
   }));
@@ -204,4 +231,43 @@ it("asks the owner to confirm the qualified desktop terminal and then sends that
       { type: "resource_reference", resource: { kind: "terminal_session", id: desktopLinkWorkspaceId(device) + ":" + tabId, label: "Build", revision } },
     ],
   }), { chatScope: "project" }));
+});
+
+
+it("offers the latest discovery page in Chat and requires target confirmation after an ordinal reply", async () => {
+  const { client, fetchFn } = workspace("full_access", "private", undefined, true);
+  const editor = await screen.findByRole("textbox", { name: "Reply to chat" });
+  const results = await screen.findByRole("region", { name: "Terminal results" });
+  expect(results.textContent).toContain("gateway/t9");
+  expect(results.textContent).toContain("gateway/t7");
+  expect(fetchFn.mock.calls.some(([url]) => new URL(url).pathname === "/api/terminal/herdr")).toBe(false);
+  const text = "Use #2 to run the checks.";
+  await setSharedComposerText(editor, text);
+  const approve = await screen.findByRole("button", { name: "Use Build (gateway/t7)" });
+  expect(screen.queryByRole("textbox", { name: "Find terminal" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  expect(client.admitTurn).not.toHaveBeenCalled();
+  fireEvent.click(approve);
+  expect(client.admitTurn).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(client.admitTurn).toHaveBeenCalledWith(snapshot.chat.id, expect.objectContaining({
+    executionRoot: root, parts: [
+      { type: "text", text },
+      expect.objectContaining({ type: "invocation_reference" }),
+      { type: "resource_reference", resource: { kind: "terminal_session", id: HERDR_TERMINAL_WORKSPACE_ID + ":" + tabId, label: "Build", revision } },
+    ],
+  }), { chatScope: "project" }));
+});
+
+
+it("keeps terminal discovery readable in a supervised Chat without resolving a control target", async () => {
+  const { client, fetchFn } = workspace("supervised", "private", undefined, true);
+  const editor = await screen.findByRole("textbox", { name: "Reply to chat" });
+  const results = await screen.findByRole("region", { name: "Terminal results" });
+  expect(results.textContent).toContain("gateway/t7");
+  expect(results.textContent).not.toContain("Reply with a number");
+  await setSharedComposerText(editor, "2");
+  expect(screen.queryByRole("region", { name: "Confirm terminal" })).toBeNull();
+  expect(fetchFn.mock.calls.some(([url]) => new URL(url).pathname === "/api/terminal/herdr")).toBe(false);
+  expect(client.admitTurn).not.toHaveBeenCalled();
 });

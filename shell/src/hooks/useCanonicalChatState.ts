@@ -50,6 +50,7 @@ import {
 import { createCanonicalChatAdmissionTracker, ChatAdmissionUnconfirmed, CHAT_ADMISSION_UNCONFIRMED, type PendingCanonicalTurn } from "@matrix-os/ui";
 import { canonicalTranscriptWithPendingSend, nextPendingCanonicalSend, optimisticCanonicalSendParts, type PendingCanonicalSend } from "./canonical-chat-pending-send";
 import { admitShellChatTurn, advanceChatRecordForRoutineReceipts } from "./canonical-chat-turn-admission";
+import { managedTerminalChatTurn, webChatWorktreeRoot } from "./managed-terminal-chat-turn";
 
 const ACTIVE_RUN_FALLBACK_POLL_MS = 2_000;
 const EVENT_INVALIDATION_COALESCE_MS = 200;
@@ -529,6 +530,11 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
       setSafeError("The selected project skill is unavailable in this Chat.");
       return false;
     }
+    const resolveManagedTerminalTurn = () => managedTerminalChatTurn(options, detailRef.current, activeChatIdRef.current);
+    if (options.managedTerminalControl && !resolveManagedTerminalTurn()) {
+      setSafeError("Select a terminal in the current Chat again.");
+      return false;
+    }
     submittingRef.current = true;
     latestAdmissionId.current = undefined;
     setSubmitting(true);
@@ -589,7 +595,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
         }
         if ((files?.length ?? 0) > 8) throw new Error("TooManyAttachments");
         const uploadResults = await Promise.allSettled((files ?? []).map(async (file, index) => {
-          const retryId = draftRequestId ?? options.clientRequestId;
+          const retryId = options.managedTerminalControl?.attachmentRequestId ?? draftRequestId ?? options.clientRequestId;
           const retryKey = retryId ? `${retryId}:${index}` : undefined;
           const reference = await client.uploadAttachment(file, retryKey);
           if (!reference.ownerReference) throw new Error("InvalidAttachmentReference");
@@ -605,17 +611,30 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
         if (failedUpload?.status === "rejected") throw failedUpload.reason;
         const attachmentParts = uploadResults.flatMap((result) =>
           result.status === "fulfilled" ? [result.value] : []);
-        record = advanceChatRecordForRoutineReceipts(record, detailRef.current);
+        const managedTerminal = resolveManagedTerminalTurn();
+        if (options.managedTerminalControl && !managedTerminal) {
+          await removeUploads();
+          if (sourceIsSelected()) setSafeError("Select a terminal in the current Chat again.");
+          return false;
+        }
+        const sourceDetail = detailRef.current;
+        const sameProject = sourceDetail?.record.chat.id === record.chat.id && sourceDetail.record.projectId === record.projectId;
+        const continuingWorktree = sameProject ? webChatWorktreeRoot(sourceDetail) : undefined;
+        const executionRoot = managedTerminal?.executionRoot ?? (projectSkillProjectId
+          ? { kind: "project" as const, projectId: projectSkillProjectId }
+          : continuingWorktree);
+        record = advanceChatRecordForRoutineReceipts(record, sourceDetail);
         admissionAttempted = true;
         const parts: CanonicalChatMessagePart[] = [
           ...(text.trim() ? [{ type: "text" as const, text: options.promptText?.trim() || text.trim() }] : []),
           ...(options.resources ?? []).map((resource) => ({ type: "resource_reference" as const, resource })),
+          ...(managedTerminal?.parts ?? []),
           ...attachmentParts,
         ];
         const input = {
           clientRequestId: draftRequestId ?? options.clientRequestId ?? requestId(), baseRevision: record.chat.revision,
           parts, selection, interactionMode: options.interactionMode!, permissionMode: options.permissionMode!,
-          ...(projectSkillProjectId ? { executionRoot: { kind: "project" as const, projectId: projectSkillProjectId } } : {}),
+          ...(executionRoot ? { executionRoot } : {}),
         };
         const requestScope = record.chat.id;
         let operation = record.activeRun && (options.resources?.length || projectSkillProjectId) ? "queue" as const : "send" as const;
@@ -1209,6 +1228,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     chatProjectId: activeChatId ? activeRecord?.projectId : draftProjectId,
     chatFileScope: activeChatId ? canonicalChatFileScope(selectedDetail) : draftProjectId
       ? { kind: "project" as const, projectId: draftProjectId } : { kind: "home" as const },
+    terminalControlWorktreeId: webChatWorktreeRoot(selectedDetail)?.worktreeId,
     projectSkillRootAvailable: activeChatId
       ? checkoutPending ? "pending" : projectSkillRootAvailability(selectedDetail)
       : Boolean(draftProjectId),
