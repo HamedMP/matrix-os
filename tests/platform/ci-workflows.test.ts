@@ -328,12 +328,41 @@ describe('CI workflows', () => {
     expect(results.steps.map(step => step.name)).toEqual(['Summarize required CI jobs']);
   });
 
-  it('runs every main commit to completion and cancels superseded PR heads', () => {
+  it('runs every main commit to completion and cancels superseded PR heads and branch dispatches', () => {
     const root = process.cwd();
     const concurrency = parse(readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8')).concurrency;
+    // Evaluates each `${{ }}` with the given github context; GitHub's ==, !=, && and || on strings match JS here.
+    const evaluate = (template: string, github: { event_name: string; ref: string; sha: string }) =>
+      template.replace(/\$\{\{\s*([\s\S]*?)\s*\}\}/g, (_, expr: string) => String(Function('github', `return (${expr});`)(github)));
+    const run = (event_name: string, ref: string, sha: string) => {
+      const github = { event_name, ref, sha };
+      return { group: evaluate(concurrency.group, github), cancel: evaluate(concurrency['cancel-in-progress'], github) === 'true' };
+    };
 
-    expect(concurrency.group).toBe("ci-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}");
-    expect(concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
+    // Every main commit keeps its own group and is never cancelled, whether pushed or dispatched.
+    for (const event of ['push', 'workflow_dispatch']) {
+      const first = run(event, 'refs/heads/main', 'a'.repeat(40));
+      const second = run(event, 'refs/heads/main', 'b'.repeat(40));
+      expect(first.group, event).not.toBe(second.group);
+      expect(first.cancel || second.cancel, event).toBe(false);
+    }
+    const queued = run('merge_group', 'refs/heads/gh-readonly-queue/main/pr-1-abc', 'c'.repeat(40));
+    expect(queued.group).toBe(`ci-refs/heads/gh-readonly-queue/main/pr-1-abc-${'c'.repeat(40)}`);
+    expect(queued.cancel).toBe(false);
+
+    // A newer head of the same PR cancels the older run.
+    expect(run('pull_request', 'refs/pull/7/merge', 'a'.repeat(40))).toEqual({ group: 'ci-refs/pull/7/merge-pr', cancel: true });
+    expect(run('pull_request', 'refs/pull/7/merge', 'b'.repeat(40)).group).toBe('ci-refs/pull/7/merge-pr');
+
+    // A newer manual run on a branch cancels the older one, at any SHA.
+    const branchFirst = run('workflow_dispatch', 'refs/heads/codex/eng495-stack', 'a'.repeat(40));
+    const branchSecond = run('workflow_dispatch', 'refs/heads/codex/eng495-stack', 'b'.repeat(40));
+    expect(branchFirst).toEqual({ group: 'ci-refs/heads/codex/eng495-stack-dispatch', cancel: true });
+    expect(branchSecond).toEqual(branchFirst);
+    // Different branches never cancel each other, and a branch dispatch never shares a group with a PR run.
+    expect(run('workflow_dispatch', 'refs/heads/other', 'a'.repeat(40)).group).not.toBe(branchFirst.group);
+    expect(run('pull_request', 'refs/pull/7/merge', 'a'.repeat(40)).group).not.toBe(branchFirst.group);
+
     expect(existsSync(join(root, '.github/workflows/ci-supersede.yml'))).toBe(false);
     expect(existsSync(join(root, 'scripts/ci/supersede-main-ci.mjs'))).toBe(false);
   });

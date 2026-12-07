@@ -11,9 +11,11 @@ on:
     types: [opened, ready_for_review, synchronize, reopened]
 
 concurrency:
-  # A new PR head cancels its older run. Main, merge-queue and manual runs each keep their own group.
-  group: ci-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A new PR head cancels its older run, and a new manual run on a branch other than main cancels
+  # that branch's older manual run. PR refs (refs/pull/N/merge) never equal branch refs, so the two
+  # never cancel each other. Main pushes, main manual runs and merge-queue runs keep a group per SHA.
+  group: ci-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') && 'dispatch' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') }}
 
 permissions:
   actions: read
