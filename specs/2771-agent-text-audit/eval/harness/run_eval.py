@@ -71,7 +71,7 @@ def run_session(eval_dir, run_dir, repo, prompt):
     mcp = os.path.join(HERE, "empty-mcp.json")
     cmd = ["timeout", "--kill-after=30", str(TIMEOUT_S), "claude", "-p", prompt,
            "--output-format", "stream-json", "--verbose", "--model", MODEL, "--effort", "high",
-           "--permission-mode", "acceptEdits", "--permission-prompts", "none",
+           "--permission-mode", "acceptEdits",
            "--strict-mcp-config", "--mcp-config", mcp, "--settings", SETTINGS,
            "--allowedTools", *ALLOWED, "--disallowedTools", *DISALLOWED]
     started = time.time()

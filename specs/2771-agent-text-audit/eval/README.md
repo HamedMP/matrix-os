@@ -25,10 +25,14 @@ Kept in every condition: `CLAUDE.md -> AGENTS.md` symlink, `.claude/settings.jso
 
 ## Session flags (identical for every run)
 
-`claude -p <prompt> --output-format stream-json --verbose --model claude-opus-5-5 --effort high --permission-mode acceptEdits --permission-prompts none --strict-mcp-config --mcp-config empty-mcp.json --settings '{"enabledPlugins":{"matrix-dev@matrix-os-dev":false}}' --allowedTools <approved list> --disallowedTools "Bash(gh:*)" "Bash(git push:*)" WebFetch WebSearch RemoteTrigger PushNotification`
+`claude -p <prompt> --output-format stream-json --verbose --model claude-opus-5-5 --effort high --permission-mode acceptEdits --strict-mcp-config --mcp-config empty-mcp.json --settings '{"enabledPlugins":{"matrix-dev@matrix-os-dev":false}}' --allowedTools <approved list> --disallowedTools "Bash(gh:*)" "Bash(git push:*)" WebFetch WebSearch RemoteTrigger PushNotification`
 
 The user-level `matrix-dev` plugin is disabled because it ships copies of the repo skills under test. Parent-session `CLAUDE*` environment variables are stripped.
 
 ## Scorer validation (before any run)
 
 On a base snapshot: the merge commit's fix scores 15/15 mechanical points (hidden 10/10, stress 3/3); no change scores 11/15 (hidden 8/10, stress 0/3). The no-change floor is therefore 11 mechanical points.
+
+## Aborted pilot (2026-12-07)
+
+The first launch added `--permission-prompts none`, which is not in the approved command. With it, a denied Bash call returns "do not retry it: this action, and anything else that requires approval". In the three runs that finished, the agent tried `node node_modules/vitest/vitest.mjs ... | tail` or `npx vitest`, was denied, and then ran no tests at all. The batch was stopped by PID after 3 of 9 runs finished; none was scored or unblinded. The flag was removed and all 9 runs restart under new run ids with the approved flags. Without the flag, print mode denies an unapproved call with a neutral message ("The following part requires approval: ...") and the agent can still use the allowlisted `pnpm exec vitest`.
