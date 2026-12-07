@@ -180,6 +180,7 @@ GitHub environment variables (`production`):
 | `MATRIX_FREE_TIER_MAX_RUNTIMES` | integer 1-999999, required when the free tier is on | none |
 | `MATRIX_FREE_TIER_DAILY_FUNDED_SPEND_MICROUSD` | positive integer, micro-USD; unset means no free funded AI | none |
 | `MATRIX_FREE_TIER_SLEEP_ENABLED` | `0` or `1`; needs metal on | `0` |
+| `MATRIX_FREE_TIER_CAPACITY_MONITOR_ENABLED` | `0` or `1`; needs the free tier on; binds the capacity monitor token | `0` |
 
 hostd enforces the thin-pool limits (85% data, 80% metadata), so they are
 not deploy settings. Invite policy comes from the server-side PostHog flag
@@ -217,6 +218,34 @@ unreachable. Turn metal off only after no metal runtimes remain. The full
 deploy replaces the service environment, and verification fails if any
 metal or free-tier setting remains on a revision that should have none.
 
+
+## Free capacity monitor
+
+`GET /internal/free-capacity` (ENG-735) answers counts only: the free
+ceiling, counted free owners, running and suspended customer metal VMs,
+running previews, and per active host its memory, admission ceiling and
+committed memory (each live VM's boot floor). `secondHostRecommended` turns
+true once committed memory reaches 70% of the active hosts' admission
+ceilings. It accepts only its own read token, never the platform operator
+secret, and answers 503 while the token is unset.
+
+Setup:
+
+1. Create the token: `openssl rand -hex 32 | tr -d '\n' > token`, then
+   `gcloud secrets create free-tier-capacity-monitor-token --data-file=token`
+   and grant the Cloud Run service account `roles/secretmanager.secretAccessor`.
+2. Set `MATRIX_FREE_TIER_CAPACITY_MONITOR_ENABLED=1` and deploy the platform.
+3. On the operator's own Matrix computer, write
+   `~/system/free-capacity-monitor.json` as `{"token": "<token>"}`. The
+   gateway attaches it only to `https://app.matrix-os.com/internal/free-capacity`
+   when an app calls `MatrixOS.proxyFetch` for that URL; the app never sees it.
+4. Build the monitor app with `node scripts/build-default-apps.mjs operator-apps`
+   and copy `operator-apps/free-capacity` (with its `dist/` and `.build-stamp`)
+   to `~/apps/free-capacity` on that computer. It is not a default app, so no
+   other computer gets it.
+
+To revoke, add a new secret version (or disable the setting) and redeploy,
+then delete the owner config file.
 
 ## Recovery
 
