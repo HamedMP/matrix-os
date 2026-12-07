@@ -322,6 +322,13 @@ type InlineMarkdownNode = {
 };
 
 const FILE_BASE_PROPERTY = "data-chat-file-base";
+const SINGLE_DIRECTORY_PATTERN = /^[A-Za-z0-9_.@+-]+[\\/]$/;
+
+/** A trailing slash marks a directory even when its name has a dot or one segment. */
+function namesDirectory(value: string): boolean {
+  if (/[\\/]$/.test(value)) return SINGLE_DIRECTORY_PATTERN.test(value) || pathPresentation(value) !== null;
+  return /[\\/]/.test(value) && pathPresentation(value)?.kind === "folder";
+}
 
 /** The last directory a paragraph names in inline code, outside link text. */
 function introducedDirectory(paragraph: InlineMarkdownNode): string | null {
@@ -330,7 +337,7 @@ function introducedDirectory(paragraph: InlineMarkdownNode): string | null {
     for (const child of parent.children ?? []) {
       if (child.type === "inlineCode" && typeof child.value === "string") {
         const value = child.value.trim();
-        if (/[\\/]/.test(value) && pathPresentation(value)?.kind === "folder") directory = value;
+        if (namesDirectory(value)) directory = value;
       } else if (child.type !== "link" && child.type !== "linkReference") {
         visit(child);
       }

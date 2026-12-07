@@ -231,3 +231,14 @@ it("keeps listed names as plain code when no directory introduces the list", () 
     expect(screen.getByText(name).tagName).toBe("CODE");
   }
 });
+
+it("treats a trailing slash as a directory, even with a dot or a single segment", () => {
+  const openFile = vi.fn(() => true);
+  render(<MessageResponse copyText={vi.fn()} openFile={openFile}>
+    {"Compare `docs/` with `releases/v1.2/`:\n\n- `plan.md`\n\nSettings live in `system/`:\n\n- `theme.json`"}
+  </MessageResponse>);
+  fireEvent.click(screen.getByRole("button", { name: "Open plan.md" }));
+  expect(openFile).toHaveBeenLastCalledWith("releases/v1.2/plan.md");
+  fireEvent.click(screen.getByRole("button", { name: "Open theme.json" }));
+  expect(openFile).toHaveBeenLastCalledWith("system/theme.json");
+});
