@@ -145,3 +145,11 @@ describe("groupSettingsSections", () => {
     expect(groupSettingsSections(sections, "integr").map((g) => g.group)).toEqual(["Integrations"]);
   });
 });
+
+describe("toggleKey", () => {
+  it("adds and removes a collapsed group key without duplicates", async () => {
+    const { toggleKey } = await import("../../desktop/src/renderer/src/features/studio/studio-model");
+    expect(toggleKey(["a"], "b")).toEqual(["a", "b"]);
+    expect(toggleKey(["a", "b"], "a")).toEqual(["b"]);
+  });
+});

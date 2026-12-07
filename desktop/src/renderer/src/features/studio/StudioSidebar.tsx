@@ -11,7 +11,7 @@ import { useShellSessions } from "../../stores/shell-sessions";
 import { useUi } from "../../stores/ui";
 import { createCanonicalChatClient } from "../../lib/canonical-chat-client";
 import { useWorkRailPage } from "../work/work-rail/use-work-rail-order";
-import { ICON_STROKE, ago, groupSessionsByProject, projectBadgeHue, sessionStatus, sessionTitle, shortPath, STATUS_LABEL } from "./studio-model";
+import { ICON_STROKE, ago, groupSessionsByProject, projectBadgeHue, sessionStatus, sessionTitle, shortPath, STATUS_LABEL, toggleKey } from "./studio-model";
 import { KeyCaps, ProjectBadge, StatusGlyph } from "./studio-parts";
 
 function SectionHeader({ title, actions }: { title: string; actions?: React.ReactNode }) {
@@ -50,6 +50,7 @@ export function StudioSidebar({ activeTab, onNewTerminal }: { activeTab: Tab | u
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const open = useTabs((s) => s.openTab);
   const groups = useMemo(() => groupSessionsByProject(projects, sessions), [projects, sessions]);
+  const collapsedSet = useMemo(() => new Set(collapsed), [collapsed]);
   const chatActive = activeTab?.kind === "chat" || activeTab?.kind === "work";
 
   return (
@@ -95,13 +96,13 @@ export function StudioSidebar({ activeTab, onNewTerminal }: { activeTab: Tab | u
           } />
           <div className="studio-project-list">
             {groups.map((group) => {
-              const isCollapsed = collapsed.includes(group.key);
+              const isCollapsed = collapsedSet.has(group.key);
               return (
                 <div key={group.key} className="studio-project">
                   <div className="studio-project-row">
                     <button type="button" className="studio-project-toggle" aria-expanded={!isCollapsed}
                       aria-label={isCollapsed ? `Expand ${group.name}` : `Collapse ${group.name}`}
-                      onClick={() => setCollapsed((keys) => keys.includes(group.key) ? keys.filter((k) => k !== group.key) : [...keys, group.key])} />
+                      onClick={() => setCollapsed((keys) => toggleKey(keys, group.key))} />
                     <ProjectBadge name={group.name} hue={projectBadgeHue(group.name)} />
                     <span className="studio-project-name">{group.name}</span>
                     <ChevronRight size={12} strokeWidth={2} className="studio-project-chevron" data-open={!isCollapsed || undefined} aria-hidden />

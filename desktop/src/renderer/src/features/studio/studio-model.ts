@@ -194,13 +194,22 @@ export function groupSettingsSections<T extends { id: string; label: string; gro
   hiddenIds: readonly string[] = [],
 ): { group: string; items: T[] }[] {
   const query = rawQuery.trim().toLowerCase();
+  const hidden = new Set(hiddenIds);
   const groups: { group: string; items: T[] }[] = [];
   for (const section of sections) {
-    if (hiddenIds.includes(section.id)) continue;
+    if (hidden.has(section.id)) continue;
     if (query && !section.label.toLowerCase().includes(query) && !section.group.toLowerCase().includes(query)) continue;
     let entry = groups.find((g) => g.group === section.group);
     if (!entry) groups.push(entry = { group: section.group, items: [] });
     entry.items.push(section);
   }
   return groups;
+}
+
+/** Toggle a key in a collapsed-keys list (kept as an array for serializable state). */
+export function toggleKey(keys: readonly string[], key: string): string[] {
+  const set = new Set(keys);
+  if (set.has(key)) set.delete(key);
+  else set.add(key);
+  return [...set];
 }
