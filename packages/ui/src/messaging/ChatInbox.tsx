@@ -87,7 +87,8 @@ export function ChatInbox({ client, networks, subscribe, connected = true, conne
         page = { items, ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
       }
       if (listRequest.current.generation !== generation) return;
-      setList((prev) => ({
+      // A refresh that finished meanwhile replaced the cursor this page started from: drop the page.
+      setList((prev) => (mode === "more" && prev.nextCursor !== cursor ? { ...prev, loadingMore: false } : {
         items: mode === "more" ? mergeConversations(prev.items, page.items) : page.items,
         nextCursor: page.nextCursor,
         loading: false,
@@ -113,6 +114,8 @@ export function ChatInbox({ client, networks, subscribe, connected = true, conne
       if (threadRequest.current.generation !== generation || activeRoom.current !== roomId) return;
       setThread((prev) => {
         const base = prev && prev.roomId === roomId ? prev : { roomId, items: [], loading: false, loadingOlder: false, error: null };
+        // A refresh that finished meanwhile replaced the cursor this older page started from: drop the page.
+        if (mode === "older" && base.nextCursor !== cursor) return { ...base, loadingOlder: false };
         const merged = mode === "refresh"
           ? mergeRefreshedMessages(base, page)
           : { items: mergeMessages(base.items, page.items), nextCursor: page.nextCursor };
