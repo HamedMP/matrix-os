@@ -79,6 +79,8 @@ it("commits native rule mutation through registry and write checkpoint before re
   expect((await sql`SELECT * FROM slack_summary_rule_intents`.execute(f.db)).rows).toHaveLength(1);
   const receipt = await f.db.selectFrom("chat_messages").selectAll().where("id", "=", answer.receipt.receiptMessageId).executeTakeFirstOrThrow();
   expect(receipt).toMatchObject({ role: "system", state: "committed" });
+  const chat = await f.db.selectFrom("chats").select("slack_private_source").where("id", "=", f.binding.chatId).executeTakeFirstOrThrow();
+  expect(chat.slack_private_source).toBe(true);
   expect(await f.checkpoints.listForRun({ ownerId: f.binding.ownerId, runId: f.binding.runId }))
     .toMatchObject([{ action: { capability: "slack.rules" }, effectClass: "write", phase: "observed_complete" }]);
   expect(f.dispatch).toHaveBeenCalledOnce();
