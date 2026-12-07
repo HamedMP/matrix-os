@@ -84,7 +84,13 @@ Each fix ships in all affected views. The dev loop on the Mac (Electron against 
 - **Window chrome:** one native window. Traffic lights sit in the sidebar header row. No inner traffic lights, no wallpaper, no desktop icons, no dock.
 - **Rail (≈40px):** Studio, Agents, Apps launcher, Settings, view switcher. Agents opens the Agents window from spec 2733 as a tab; until that stack lands, the item is hidden.
 - **Sidebar (default 260px, 220 to 480, collapsible):** search, then projects. Under each project: its terminal tabs and chats, one row each, with a status lane (working, waiting for you, failed, idle). Terminal rows get status from the Herdr status events; chat rows from the existing chat stream state (streaming, waiting for approval), or no status. Chats without a project go in a "Chats" group at the end.
-- **Machines (Phase 1):** Matrix computers only, the same set the switcher shows today. The status bar shows the active computer and opens the switcher. This Mac and SSH machines arrive in Phase 2 (ENG-733).
+- **Machines: all at once (Hamed, 2026-12-07, Herdr model).** There is no global "switch computer" mode.
+  - The sidebar lists every computer the user has, live at the same time, with projects, terminals and agents under each. Tabs from different computers coexist, each with a computer chip.
+  - Launching a terminal, agent or chat picks a target computer, defaulting to the last-used computer or the project's computer.
+  - A computer, space or project can open in its own scoped tab or window.
+  - The status bar shows health across computers and opens Manage computers.
+  - Phase 1 covers Matrix computers. This Mac and SSH machines join in Phase 2 (ENG-733).
+  - Architecture: the renderer holds one API and event connection per computer (`ApiClient.forRuntime`) instead of one active runtime. Per-computer stores are keyed by runtime slot and capped. Errors from one computer never block the others.
 - **Tabs:** pill tabs. Any surface can open as a tab; tabs can split side by side. Opening a row in the sidebar focuses its tab if it is open.
 - **Status bar (24px):** active computer and connection state, agents working, ports, update notice, palette hint.
 
