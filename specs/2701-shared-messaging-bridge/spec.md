@@ -106,7 +106,9 @@ Gateway on the owner VPS
 ### US3: Reply from Matrix (P1)
 
 1. **Given** an open conversation, **When** the owner sends a text, **Then** it is delivered
-   in the original app and shown as sent.
+   in the original app and shown as sent. In phase 0 "sent" means the homeserver accepted it;
+   confirming delivery with the bridge's status events is
+   [ENG-746](https://linear.app/matrix-os/issue/ENG-746).
 2. **Given** the send fails, **Then** the message shows failed with a retry action and the
    typed text is not lost.
 
@@ -120,8 +122,9 @@ Gateway on the owner VPS
 Agent tools for reading and replying, media sending, reactions, edits, deletes, read
 receipts, typing, an explicit mark-read action, group management, history backfill beyond what the bridge delivers at link
 time, end-to-bridge encryption, Web Mobile and Native Mobile, a standalone Messages window,
-networks other than the three above, logging out bridge accounts when a Matrix account is
-deleted, revoking superseded owner tokens, WhatsApp accounts that require a passkey step, and
+networks other than the three above, logging out bridge accounts and revoking owner tokens when a Matrix account is
+deleted or loses access ([ENG-750](https://linear.app/matrix-os/issue/ENG-750); a gateway
+that is told `not_enabled` already stops on its own), WhatsApp accounts that require a passkey step, and
 the 077 recovery actions.
 
 Known gaps carried from 077, to close with agent access: the Hermes `send_if_allowed` reply
@@ -197,7 +200,7 @@ by tests of the real link flow.
 | Caller | Target | Credential | Authorization |
 | --- | --- | --- | --- |
 | Renderer | Gateway `/api/messages/bridge/*` | request principal | owner of this runtime |
-| Gateway | Platform `/internal/messaging-bridge/*` | machine token + handle | handle resolves to an allowlisted owner |
+| Gateway | Platform `/internal/messaging-bridge/*` | the machine's sync runtime token + handle, machine id and runtime slot | the handle's running primary customer machine at the token's current epoch; its owner is allowlisted and the `messaging-bridge` flag is on |
 | Gateway | Homeserver client API | that owner's access token | homeserver scopes it to that user |
 | Platform | Homeserver admin API | admin token | platform only |
 | Platform | Bridge provisioning APIs | per-bridge shared secret | platform only; acts for one derived user id |
@@ -220,9 +223,14 @@ by tests of the real link flow.
   expires 10 minutes after the last step, is never read after that, and is deleted by the next
   read or the next sweep (about a minute). Every owner-facing
   read, update and delete of that row filters on the owner id.
-- The bridge host accepts only HTTPS. The reverse proxy exposes the client API paths the
-  gateway needs, and exposes admin and provisioning paths only to callers presenting the
-  platform secret. Federation ports are closed.
+- The bridge host accepts only HTTPS. Without the gate, the reverse proxy exposes only an
+  allowlist: the client versions probe, `sync`, and a room's `send` (text), `state`, `join`
+  and `messages`. Login and registration under every version prefix, media upload and
+  download, and every other path answer 404. Admin, client login and provisioning paths
+  are served only to callers presenting the platform secret. Federation ports are closed.
+- The gateway re-checks its access with the platform before starting sync, before each send
+  or approved reply, and at least every 5 minutes. On `not_enabled` (owner removed from the
+  allowlist or flag off) it stops sync, refuses sends and deletes its stored owner token.
 
 **Input validation**: every body, path param and query param is parsed with the shared Zod
 schemas at the route boundary. Mutating routes, including `DELETE`, use `bodyLimit`.
@@ -279,12 +287,19 @@ login field values or message data are stored on the platform.
 | Failure | Behaviour |
 | --- | --- |
 | Bridge host down | Sync backs off (1 s to 60 s, jittered). Status shows "Unavailable". Stored messages stay readable. |
-| Limited sync timeline | Before advancing `next_batch`, sync backfills the gap with `/messages` from `prev_batch`, at most 10 pages of 100 events per room, each request with a timeout. A gap beyond that cap is logged and skipped. |
+| Limited sync timeline | Before advancing `next_batch`, sync backfills the gap with `/messages` from `prev_batch`, at most 10 pages of 100 events per room, each request with a timeout. A gap beyond that cap is logged and skipped; resuming it is [ENG-747](https://linear.app/matrix-os/issue/ENG-747). An empty page whose `end` token advances does not end the backfill. |
 | Sync batch partly applied | Messages and `next_batch` commit in one transaction; replay is safe because inserts use `ON CONFLICT DO NOTHING`. |
 | Echo arrives while a send is confirmed | Sync batches and send confirmations take a per-owner transaction lock, so the confirmation always sees a committed echo and merges it instead of failing on the event-id index. |
 | Send times out | Message stays `failed`; retry reuses `client_txn_id`, which is also the Matrix transaction id, so no duplicate is delivered. |
+| Gateway exits mid-send | At startup and on each sweep, a send or approved reply left `sending` by an earlier process (or for over 2 minutes) becomes `failed` (`interrupted`); the owner retries with the same transaction id or cancels. Nothing is resent automatically. |
+| Owner loses access | Allowlist removal or the flag turning off makes the platform answer `not_enabled`; the gateway stops sync and forgets the owner token (see Security). |
+| New network linked while syncing | Sync holds its position while a portal room has no linked account yet, refetching for up to 2 minutes before skipping the room. |
+| Text the database cannot store | NUL characters in relayed text are stored as U+FFFD instead of failing the batch. A history page too large to read is asked for again with fewer events. |
 | Access token rejected | Gateway requests a new session once, then marks availability "unavailable". |
 | Link flow abandoned | Gateway link sessions are memory-only and expire after 10 minutes. The platform's pending-login row expires 10 minutes after its last step and is claimed by one instance (on read, or by a sweep of at most 100 rows per minute per instance) and deleted. Dismissal, expiry and eviction also cancel the login at the bridge. |
+| Cancel races a completing link | Cancel wins: the platform and gateway log the just-completed login out at the bridge and the step answers `409 conflict`. |
+| Link completes between long polls | The bridge drops a finished login process, so the next poll gets 404; the platform then checks the owner's logins on that network and reports complete if one is connected, otherwise expired. |
+| Slow first QR code | The session proxy gives the link-start request 50 s, above the gateway and UI budgets, so a slow first step still returns its link id. |
 | Bridge reports logged out | Account state becomes `needs_relink`; the inbox stays readable. |
 | Gateway shutdown | Sync aborts its in-flight request and stops before the database is destroyed. |
 | Two gateway processes | A Postgres advisory lock on the owner id ensures one sync loop. |
@@ -302,6 +317,12 @@ login field values or message data are stored on the platform.
   claimed when read or by the 60-second sweep on every instance (at most 100 rows per run),
   deleted, and cancelled at the bridge once. Login starts are rate limited per owner from `messaging_bridge_login_starts`.
 - Message retention in owner Postgres: unlimited in phase 0; measured and reported.
+- Bridge host: request bodies capped at 1 MB at the proxy, so owners cannot upload media;
+  bridged-in media still shares the database disk until
+  [ENG-751](https://linear.app/matrix-os/issue/ENG-751). Credential rotation runbooks that
+  revoke the old secret are [ENG-748](https://linear.app/matrix-os/issue/ENG-748); one
+  consistent snapshot across databases and restores that keep revoked tokens revoked are
+  [ENG-749](https://linear.app/matrix-os/issue/ENG-749).
 - Bridge host: homeserver retention purge after 7 days; media cache capped; nightly database
   backup with 7-day rotation.
 - Rate limits: link start 5 per owner per 10 minutes; send 30 per owner per minute.
