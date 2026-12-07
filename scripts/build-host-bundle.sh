@@ -51,6 +51,8 @@ mkdir -p "$STAGE_DIR/bin" "$STAGE_DIR/app" "$STAGE_DIR/runtime" "$STAGE_DIR/syst
 # Runtime dependencies must resolve inside the copied app payload, even when
 # the calling environment is a developer shell with the shared store enabled.
 pnpm install --frozen-lockfile --config.enableGlobalVirtualStore=false
+# Early, so a missing header or a bad pin fails before the long builds.
+bash "$ROOT_DIR/scripts/build-host-nginx.sh" "$STAGE_DIR/bin/matrix-nginx"
 # node-pty belongs to the gateway workspace; a root-only rebuild skips it.
 pnpm --filter '@matrix-os/gateway' rebuild node-pty
 pnpm --filter '@matrix-os/observability' build
@@ -175,7 +177,7 @@ chmod 0755 "$STAGE_DIR/bin/matrix"
 
 chmod 0755 "$STAGE_DIR/bin/matrix-support-access"
 chmod 0755 "$STAGE_DIR/bin/matrix-ensure-support-login"
-chmod 0755 "$STAGE_DIR/bin/matrix-tls-identity"
+chmod 0755 "$STAGE_DIR/bin/matrix-tls-identity" "$STAGE_DIR/bin/matrix-nginx-switch"
 # BEGIN support public key
 # Always staged: an empty file also clears a key that an earlier release left behind.
 # A .pub file ends in a line break; drop trailing ones and stage exactly one.

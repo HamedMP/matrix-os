@@ -339,6 +339,29 @@ update_tls_identity() {
   fi
 }
 
+nginx_serves_https() {
+  curl --insecure --silent --output /dev/null --max-time 5 https://127.0.0.1/health
+}
+
+select_nginx() {
+  # Fails only when HTTPS worked before the switch and does not come back, so
+  # that every updater, including the one that installs this script, restores
+  # the previous release. An nginx that was off stays off.
+  local helper="$matrix_dir/bin/matrix-nginx-switch" served=false attempt
+  [ -f "$helper" ] && [ ! -L "$helper" ] || return 0
+  if nginx_serves_https; then served=true; fi
+  if ! /usr/bin/timeout --kill-after=5 180 /usr/bin/python3 -I "$helper" update --root "$root"; then
+    echo "matrix host prerequisites: nginx switch failed" >&2
+  fi
+  [ "$served" = true ] || return 0
+  for attempt in 1 2 3 4 5 6; do
+    nginx_serves_https && return 0
+    [ "$attempt" = 6 ] || sleep 5
+  done
+  echo "matrix host prerequisites: nginx stopped serving HTTPS" >&2
+  return 1
+}
+
 if [ "$mode" = --certify-only ]; then
   refresh_sandbox_bwrap
   certify_prerequisites
@@ -351,8 +374,10 @@ if prerequisites_ready; then
   prepare_claude_native_recovery_helper
   prepare_sites_nginx
   update_tls_identity
+  nginx_status=0
+  select_nginx || nginx_status=$?
   ensure_support_login
-  exit 0
+  exit "$nginx_status"
 fi
 
 apt_get_update() {
@@ -409,4 +434,7 @@ certify_prerequisites
 prepare_claude_native_recovery_helper
 prepare_sites_nginx
 update_tls_identity
+nginx_status=0
+select_nginx || nginx_status=$?
 ensure_support_login
+exit "$nginx_status"

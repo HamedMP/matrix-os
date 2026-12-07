@@ -482,6 +482,11 @@ class Runtime:
         return self.path('/etc/nginx/sites-available/matrix-self-host' if 'MATRIX_SELF_HOSTED' in values
                          else '/etc/nginx/sites-available/matrix')
 
+    def test_nginx(self):
+        # Present only while matrix-nginx-switch has nginx.service run it (ENG-694).
+        bundled = self.path('/usr/local/libexec/matrix-nginx/nginx')
+        self.run([str(bundled) if bundled.exists() else '/usr/sbin/nginx', '-t'], timeout=10)
+
     def destination(self, name):
         if name == 'nginx':
             return self.nginx_site()
@@ -530,7 +535,7 @@ class Runtime:
             else:
                 self.write(destination, base64.b64decode(value, validate=True))
         if 'nginx' in state['files']:
-            self.run(['/usr/sbin/nginx', '-t'], timeout=10)
+            self.test_nginx()
             self.run(['/usr/bin/systemctl', 'reload', 'nginx'])
         self.run(['/usr/bin/systemctl', 'daemon-reload'])
         if state['hadApp']:
@@ -562,7 +567,7 @@ class Runtime:
             for name, content in files.items():
                 self.write(self.destination(name), content)
             if 'nginx' in files:
-                self.run(['/usr/sbin/nginx', '-t'], timeout=10)
+                self.test_nginx()
                 self.run(['/usr/bin/systemctl', 'reload', 'nginx'])
             self.run(['/usr/bin/systemctl', 'daemon-reload'])
             self.run(['/usr/bin/systemctl', 'enable', '--now', *self.service_names])
