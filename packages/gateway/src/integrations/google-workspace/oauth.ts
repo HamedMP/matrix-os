@@ -20,7 +20,7 @@ const accountSchema = z.object({ sub: z.string().min(1).max(128).regex(/^[a-zA-Z
   email: z.email().max(254), email_verified: z.literal(true) });
 const providerError = z.object({ error: z.string().max(64) });
 const RefreshableWorkspaceCredentialsSchema = z.strictObject({ clientId: opaqueToken.max(512), accessToken: opaqueToken,
-  refreshToken: opaqueToken, expiresAt: z.number().int().positive(), scopes: z.array(z.string().max(256)).max(16) });
+  refreshToken: opaqueToken, subject: z.string().regex(/^[1-9]\d{0,19}$/).optional(), expiresAt: z.number().int().positive(), scopes: z.array(z.string().max(256)).max(16) });
 export type GoogleWorkspaceCredentials = z.infer<typeof RefreshableWorkspaceCredentialsSchema>;
 const SlackWorkspaceCredentialsSchema = z.strictObject({
   clientId: opaqueToken.max(512), accessToken: opaqueToken, scopes: z.array(z.string().max(256)).max(16),
@@ -32,8 +32,9 @@ const GitHubWorkspaceCredentialsSchema = SlackWorkspaceCredentialsSchema.extend(
 const RotatingGitHubWorkspaceCredentialsSchema = GitHubWorkspaceCredentialsSchema.extend({
   refreshToken: opaqueToken, expiresAt: z.number().int().positive(), refreshExpiresAt: z.number().int().positive(),
 });
+export const GitHubConnectCredentialsSchema = z.union([GitHubWorkspaceCredentialsSchema, RotatingGitHubWorkspaceCredentialsSchema]);
 export const WorkspaceCredentialsSchema = z.union([RefreshableWorkspaceCredentialsSchema, SlackWorkspaceCredentialsSchema,
-  GitHubWorkspaceCredentialsSchema, RotatingGitHubWorkspaceCredentialsSchema]);
+  GitHubConnectCredentialsSchema]);
 export type WorkspaceCredentials = z.infer<typeof WorkspaceCredentialsSchema>;
 
 export class GoogleWorkspaceOAuthError extends Error {

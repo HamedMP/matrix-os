@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { GITHUB_CONNECT_AUTHORIZE_PATH, LINEAR_AUTHORIZE_PATH, SLACK_CONNECT_AUTHORIZE_PATH, nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
+import { DISCORD_CONNECT_AUTHORIZE_PATH, GITHUB_CONNECT_AUTHORIZE_PATH, LINEAR_AUTHORIZE_PATH, SLACK_CONNECT_AUTHORIZE_PATH, nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import type { ConnectedServicesTable } from "../../platform-db.js";
 import { decryptCustomMcpCredential, encryptCustomMcpCredential } from "../custom-mcp/crypto.js";
@@ -22,6 +22,7 @@ export interface GoogleWorkspaceProvider {
       subject: string; email: string | null; displayName?: string; credentials: WorkspaceCredentials;
     }>;
     refresh(credential: WorkspaceCredentials, signal?: AbortSignal): Promise<WorkspaceCredentials>;
+    validateRefreshed?(credential: WorkspaceCredentials, signal?: AbortSignal): Promise<void>;
     revoke(credential: WorkspaceCredentials, signal?: AbortSignal): Promise<void>;
     prepareRevocation?(credential: WorkspaceCredentials, signal?: AbortSignal): Promise<WorkspaceCredentials | null>;
     discardRotated?(credential: WorkspaceCredentials): Promise<void>;
@@ -30,7 +31,8 @@ export interface GoogleWorkspaceProvider {
 }
 
 export function createGoogleWorkspaceRuntime(options: {
-  store: GoogleWorkspaceStore; encryptionKey?: Buffer; linearEncryptionKey?: Buffer; slackEncryptionKey?: Buffer; githubEncryptionKey?: Buffer; browserOrigin: string;
+  store: GoogleWorkspaceStore; encryptionKey?: Buffer; linearEncryptionKey?: Buffer; slackEncryptionKey?: Buffer;
+  discordEncryptionKey?: Buffer; githubEncryptionKey?: Buffer; browserOrigin: string;
   providers: Partial<Record<WorkspaceOAuthService, GoogleWorkspaceProvider>>;
   isEnabled(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   isLegacyRetired?(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
@@ -40,7 +42,7 @@ export function createGoogleWorkspaceRuntime(options: {
   const { store, providers, encryptionKey, isEnabled, admit, now = Date.now } = options;
   const origin = new URL(options.browserOrigin);
   const keys = { "google-workspace": encryptionKey, linear: options.linearEncryptionKey, slack: options.slackEncryptionKey,
-    github: options.githubEncryptionKey };
+    discord: options.discordEncryptionKey, github: options.githubEncryptionKey };
   const configuredKeys = Object.values(keys).filter((key): key is Buffer => !!key);
   if (configuredKeys.some((key, index) => key.length !== 32 || configuredKeys.slice(0, index).some(other => key.equals(other)))
     || WORKSPACE_OAUTH_SERVICES.some(service => providers[service] && !keys[workspaceOAuthFamily(service)])
@@ -70,31 +72,48 @@ export function createGoogleWorkspaceRuntime(options: {
     if (!provider || !await isEnabled(owner, service)) throw new GoogleWorkspaceOAuthError("unavailable");
     return provider;
   }
-  async function activeGrant(owner: string, service: WorkspaceOAuthService, id: string) {
+  async function activeGrant(owner: string, service: WorkspaceOAuthService, id: string, allowPendingIdentity = false) {
     const row = await store.getGrant(owner, service, id);
-    if (!row || row.status !== "active" || row.revoking) throw new GoogleWorkspaceOAuthError("consent_required");
+    if (!row || row.revoking || (row.status !== "active" && !(allowPendingIdentity && row.status === "expired" && row.identityPending))) {
+      throw new GoogleWorkspaceOAuthError("consent_required");
+    }
     if (row.refreshing) throw new GoogleWorkspaceOAuthError("unavailable");
     return row;
   }
   async function readGrant(owner: string, service: WorkspaceOAuthService, id: string, refresh = false, signal?: AbortSignal) {
     const provider = await requireEnabled(owner, service);
-    const row = await activeGrant(owner, service, id);
+    const row = await activeGrant(owner, service, id, true);
     const key = `grant:${id}`;
     const family = workspaceOAuthFamily(service);
     const credential = WorkspaceCredentialsSchema.parse(decrypt(family, row.encrypted, owner, key));
-    if ((service === "slack" || service === "github") && (!("subject" in credential) || credential.subject !== row.subject)) {
+    if ((service === "slack" || service === "discord" || service === "github") && (!("subject" in credential) || credential.subject !== row.subject)) {
       throw new GoogleWorkspaceOAuthError("consent_required");
     }
-    if (!refresh && (!("expiresAt" in credential) || credential.expiresAt > now() + 30_000)) return { credential, revision: row.revision, provider };
+    if (row.identityPending && !provider.oauth.validateRefreshed) throw new GoogleWorkspaceOAuthError("consent_required");
+    const fresh = !("expiresAt" in credential) || credential.expiresAt > now() + 30_000;
+    if (!row.identityPending && !refresh && fresh) return { credential, revision: row.revision, provider };
     signal?.throwIfAborted();
-    const rotating = service === "linear" || (service === "github" && "refreshToken" in credential);
+    const rotating = service === "linear" || service === "discord" || (service === "github" && "refreshToken" in credential);
     const revision = rotating ? await store.beginRefresh(owner, service, id, row.revision) : row.revision;
     if (!revision) throw new GoogleWorkspaceOAuthError("unavailable");
+    if (provider.oauth.validateRefreshed && !rotating) throw new GoogleWorkspaceOAuthError("unavailable");
     let saved = false;
     let updated: WorkspaceCredentials | undefined;
+    const resumeIdentityCheck = row.identityPending && fresh;
+    let pendingSaved = resumeIdentityCheck;
     try {
       // A caller disconnect must not interrupt a refresh that rotates the stored token.
-      updated = await provider.oauth.refresh(credential, rotating ? undefined : signal);
+      const caller = rotating ? undefined : signal;
+      updated = resumeIdentityCheck ? credential : await provider.oauth.refresh(credential, caller);
+      if (provider.oauth.validateRefreshed) {
+        if (!pendingSaved) {
+          if (!await store.savePendingRefresh(owner, service, id, revision, encrypt(family, updated, owner, key))) {
+            throw new GoogleWorkspaceOAuthError("unavailable");
+          }
+          pendingSaved = true;
+        }
+        await provider.oauth.validateRefreshed(updated, caller);
+      }
       saved = await store.refresh(owner, service, id, revision, encrypt(family, updated, owner, key), updated.scopes);
       if (!saved && family !== "google-workspace") {
         throw new GoogleWorkspaceOAuthError("unavailable");
@@ -104,7 +123,7 @@ export function createGoogleWorkspaceRuntime(options: {
         await store.markExpired(owner, service, id, revision);
         throw new GoogleWorkspaceOAuthError("consent_required");
       }
-      if (updated && updated.accessToken !== credential.accessToken) await provider.oauth.discardRotated?.(updated);
+      if (!pendingSaved && updated && updated.accessToken !== credential.accessToken) await provider.oauth.discardRotated?.(updated);
       throw error;
     } finally {
       if (rotating) await store.releaseRefresh(owner, service, id, revision);
@@ -139,8 +158,8 @@ export function createGoogleWorkspaceRuntime(options: {
       const payload = statePayload.parse({ service, verifier, label: accountLabel, redirectUri });
       await store.saveConsent({ owner, hash: stateHash, encrypted: encrypt(family, payload, owner, `state:${stateHash}`),
         now: new Date(timestamp), expiresAt: new Date(timestamp + 600_000) });
-      const authorizePaths = { "google-workspace": GOOGLE_WORKSPACE_AUTHORIZE, linear: LINEAR_AUTHORIZE_PATH,
-        slack: SLACK_CONNECT_AUTHORIZE_PATH, github: GITHUB_CONNECT_AUTHORIZE_PATH };
+      const authorizePaths = { "google-workspace": GOOGLE_WORKSPACE_AUTHORIZE, linear: LINEAR_AUTHORIZE_PATH, slack: SLACK_CONNECT_AUTHORIZE_PATH,
+        discord: DISCORD_CONNECT_AUTHORIZE_PATH, github: GITHUB_CONNECT_AUTHORIZE_PATH };
       const url = new URL(authorizePaths[family], origin);
       url.searchParams.set("state", state);
       return url.href;
