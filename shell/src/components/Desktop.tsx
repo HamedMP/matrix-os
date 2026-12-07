@@ -92,12 +92,14 @@ import { WebProjectAgentContextNavigation } from "./chat/WebProjectAgentContext"
 import { WebDesktopSurface } from "./desktop/WebDesktopSurface";
 import {
   WebDesktopControls,
-  type WebDesktopSettingsSection,
+  type WebDesktopSettingsSection as WebDesktopControlsSettingsSection,
 } from "./desktop/WebDesktopControls";
 import { openShellSupport } from "@/lib/posthog-client";
 import { Reorder } from "framer-motion";
 
 const GATEWAY_URL = getGatewayUrl();
+
+type WebDesktopSettingsSection = WebDesktopControlsSettingsSection | "skills";
 
 interface DesktopProps {
   launchAppPath?: string | null;
@@ -826,7 +828,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     return () => unregister(apps.map((a) => `app:${a.path}`));
   }, [apps, openAppOrFocus, register, unregister]);
 
-  const openWebSettings = useCallback((section: WebDesktopSettingsSection | "skills") => {
+  const openWebSettings = useCallback((section: WebDesktopSettingsSection) => {
     openSettings(section);
     setTaskBoardOpen(false);
   }, [openSettings]);
