@@ -10,7 +10,7 @@
  * network edge are faked.
  */
 import { Hono } from "hono";
-import { BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH } from "@matrix-os/contracts";
+import { ASANA_CONNECT_CALLBACK_PATH, BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH } from "@matrix-os/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCoreConnectedApps } from "../../packages/gateway/src/integrations/custom-mcp/core-connected-apps.js";
 import { CORE_MAX_RESULT_BYTES, CORE_TRUNCATION_MARKER, CoreToolService } from "../../packages/gateway/src/integrations/custom-mcp/core-tools.js";
@@ -18,6 +18,8 @@ import type { CoreUsageRecord } from "../../packages/gateway/src/integrations/cu
 import { createCustomMcpRoutes } from "../../packages/gateway/src/integrations/custom-mcp/routes.js";
 import { createBoxConnectOAuth } from "../../packages/gateway/src/integrations/box-connect-apps/oauth.js";
 import { createBoxConnectAction } from "../../packages/gateway/src/integrations/box-connect-apps/transport.js";
+import { createAsanaConnectOAuth } from "../../packages/gateway/src/integrations/asana-connect-apps/oauth.js";
+import { ASANA_CONNECT_SCOPES, createAsanaConnectAction } from "../../packages/gateway/src/integrations/asana-connect-apps/transport.js";
 import { createDiscordConnectOAuth, DISCORD_CONNECT_SCOPES } from "../../packages/gateway/src/integrations/discord-connect-apps/oauth.js";
 import { createDiscordConnectAction } from "../../packages/gateway/src/integrations/discord-connect-apps/transport.js";
 import { createDropboxConnectOAuth, DROPBOX_CONNECT_SCOPES } from "../../packages/gateway/src/integrations/dropbox-connect-apps/oauth.js";
@@ -59,6 +61,7 @@ describe("Connect Apps through Matrix Core MCP", () => {
   let personalConnectionId: string;
   let workspace: GoogleWorkspaceRuntime;
   let slack: ReturnType<typeof vi.fn<typeof fetch>>;
+  let asana: ReturnType<typeof vi.fn<typeof fetch>>;
   let discord: ReturnType<typeof vi.fn<typeof fetch>>;
   let jira: ReturnType<typeof vi.fn<typeof fetch>>;
   let box: ReturnType<typeof vi.fn<typeof fetch>>;
@@ -79,14 +82,15 @@ describe("Connect Apps through Matrix Core MCP", () => {
       : { id: "comment-1" });
     slack = vi.fn<typeof fetch>();
     discord = vi.fn<typeof fetch>();
+    asana = vi.fn<typeof fetch>();
     jira = vi.fn<typeof fetch>();
     dropbox = vi.fn<typeof fetch>();
     box = vi.fn<typeof fetch>();
     const browserOrigin = "https://app.matrix-os.test";
     workspace = createGoogleWorkspaceRuntime({ store: fixture.db.googleWorkspaceStore!, slackEncryptionKey: Buffer.alloc(32, 99),
       browserOrigin, discordEncryptionKey: Buffer.alloc(32, 98), jiraEncryptionKey: Buffer.alloc(32, 97),
-      dropboxEncryptionKey: Buffer.alloc(32, 96), boxEncryptionKey: Buffer.alloc(32, 95),
-      isEnabled: async (_id, service) => service === "slack" || service === "discord" || service === "jira" || service === "dropbox" || service === "box",
+      dropboxEncryptionKey: Buffer.alloc(32, 96), boxEncryptionKey: Buffer.alloc(32, 95), asanaEncryptionKey: Buffer.alloc(32, 94),
+      isEnabled: async (_id, service) => service === "slack" || service === "discord" || service === "jira" || service === "dropbox" || service === "box" || service === "asana",
       providers: {
         box: { oauth: createBoxConnectOAuth({ clientId: "matrix-box-id", clientSecret: "fixture-secret",
           redirectUri: browserOrigin + BOX_CONNECT_CALLBACK_PATH, fetcher: box }), action: createBoxConnectAction({ fetcher: box }) },
@@ -94,6 +98,8 @@ describe("Connect Apps through Matrix Core MCP", () => {
           redirectUri: browserOrigin + DROPBOX_CONNECT_CALLBACK_PATH, fetcher: dropbox }), action: createDropboxConnectAction({ fetcher: dropbox }) },
         jira: { oauth: createJiraConnectOAuth({ clientId: "matrix-jira-id", clientSecret: "fixture-secret",
           redirectUri: browserOrigin + JIRA_CONNECT_CALLBACK_PATH, fetcher: jira }), action: createJiraConnectAction({ fetcher: jira }) },
+        asana: { oauth: createAsanaConnectOAuth({ clientId: "123456", clientSecret: "fixture-asana-secret",
+          redirectUri: browserOrigin + ASANA_CONNECT_CALLBACK_PATH, fetcher: asana }), action: createAsanaConnectAction({ fetcher: asana }) },
         slack: { oauth: createSlackConnectOAuth({ clientId: "123.456", clientSecret: "fixture-secret",
           redirectUri: browserOrigin + SLACK_CONNECT_CALLBACK_PATH, fetcher: slack }), action: createSlackConnectAction({ fetcher: slack }) },
         discord: { oauth: createDiscordConnectOAuth({ clientId: "623456789012345678", clientSecret: "fixture-secret",
@@ -378,6 +384,36 @@ describe("Connect Apps through Matrix Core MCP", () => {
     expect(box.mock.lastCall).toEqual(["https://api.box.com/2.0/folders",
       expect.objectContaining({ method: "POST", body: JSON.stringify({ name: "Quarterly", parent: { id: "5" } }),
         headers: expect.objectContaining({ Authorization: "Bearer fixture-box-access" }) })]);
+  });
+
+  it("uses the owner-approved Asana account and task fields exactly once", async () => {
+    await fixture.db.googleWorkspaceStore!.migrate();
+    asana.mockResolvedValueOnce(Response.json({ token_type: "bearer", access_token: "fixture-asana-user",
+      refresh_token: "fixture-asana-refresh", expires_in: 3600, data: { gid: "50001", name: "Owner" } }));
+    asana.mockResolvedValueOnce(Response.json({ active: true, client_id: "123456", token_type: "bearer",
+      scope: ASANA_CONNECT_SCOPES.join(" ") }));
+    const state = new URL(await workspace.start(fixture.userId, "asana", "Asana Work")).searchParams.get("state")!;
+    const { proof } = await workspace.authorize(fixture.userId, state, "asana");
+    const connected = await workspace.complete(state, proof, "temporary-code", undefined, "asana");
+    const app = (await services()).find(entry => entry.serverId === connected?.connection.id)!;
+    const write = { service: app.service, tool: "create_task", arguments: { workspaceId: "202", name: "Approved task" } };
+    const pending = JSON.parse((await tool("client-a", "call_tool", write)).text) as { status: string; approvalId: string };
+    expect(pending.status).toBe("pending_approval");
+    expect((await tool("client-a", "call_tool", { ...write, approval_id: pending.approvalId })).isError).toBe(true);
+    const approved = await owner.request("/api/mcp-servers/core/external-approvals/" + pending.approvalId, { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approve" }) });
+    expect(await approved.json()).toEqual({ status: "approved" });
+    expect((await tool("client-a", "call_tool", { ...write, arguments: { ...write.arguments, workspaceId: "303" },
+      approval_id: pending.approvalId })).isError).toBe(true);
+    expect(asana).toHaveBeenCalledTimes(2);
+    asana.mockResolvedValueOnce(Response.json({ data: { gid: "404", name: "Approved task" } }, { status: 201 }));
+    expect((await tool("client-a", "call_tool", { ...write, approval_id: pending.approvalId })).isError).toBe(false);
+    expect((await tool("client-a", "call_tool", { ...write, approval_id: pending.approvalId })).isError).toBe(true);
+    expect(asana).toHaveBeenCalledTimes(3);
+    expect(asana.mock.lastCall).toEqual(["https://app.asana.com/api/1.0/tasks", expect.objectContaining({
+      method: "POST", body: JSON.stringify({ data: { name: "Approved task", workspace: "202" } }),
+      headers: expect.objectContaining({ Authorization: "Bearer fixture-asana-user" }),
+    })]);
     expect(calls).toEqual([]);
   });
 
