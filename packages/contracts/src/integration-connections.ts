@@ -69,6 +69,8 @@ export const DISCORD_CONNECT_AUTHORIZE_PATH = "/api/integrations/discord/oauth/a
 export const DISCORD_CONNECT_CALLBACK_PATH = "/api/integrations/discord/oauth/callback";
 export const GITHUB_CONNECT_AUTHORIZE_PATH = "/api/integrations/github/oauth/authorize";
 export const GITHUB_CONNECT_CALLBACK_PATH = "/api/integrations/github/oauth/callback";
+export const JIRA_CONNECT_AUTHORIZE_PATH = "/api/integrations/jira/oauth/authorize";
+export const JIRA_CONNECT_CALLBACK_PATH = "/api/integrations/jira/oauth/callback";
 export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets", "google_contacts", "google_slides"] as const;
 export type GoogleWorkspaceService = (typeof GOOGLE_WORKSPACE_SERVICES)[number];
 
@@ -79,7 +81,7 @@ export function isGoogleWorkspaceService(service: string): service is GoogleWork
 /** Match only the configured Matrix launcher with one canonical opaque state. */
 export function isMatrixOAuthAuthorizePath(path: string): boolean {
   return path === GOOGLE_WORKSPACE_AUTHORIZE_PATH || path === LINEAR_AUTHORIZE_PATH || path === SLACK_CONNECT_AUTHORIZE_PATH
-    || path === GITHUB_CONNECT_AUTHORIZE_PATH || path === DISCORD_CONNECT_AUTHORIZE_PATH;
+    || path === GITHUB_CONNECT_AUTHORIZE_PATH || path === DISCORD_CONNECT_AUTHORIZE_PATH || path === JIRA_CONNECT_AUTHORIZE_PATH;
 }
 
 export function isMatrixOAuthAuthorizeUrl(value: string, service: string, platformOrigin: string): boolean {
@@ -87,6 +89,7 @@ export function isMatrixOAuthAuthorizeUrl(value: string, service: string, platfo
     : service === "slack" ? SLACK_CONNECT_AUTHORIZE_PATH
     : service === "github" ? GITHUB_CONNECT_AUTHORIZE_PATH
     : service === "discord" ? DISCORD_CONNECT_AUTHORIZE_PATH
+    : service === "jira" ? JIRA_CONNECT_AUTHORIZE_PATH
     : isGoogleWorkspaceService(service) ? GOOGLE_WORKSPACE_AUTHORIZE_PATH : null;
   if (!authorizePath) return false;
   let origin: URL;
