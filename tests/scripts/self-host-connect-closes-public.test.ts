@@ -33,7 +33,7 @@ describe("connecting closes the public port", () => {
   afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
   // Records what the install steps were asked to do instead of touching the system.
-  function connectRun(connected: boolean, tunnelActive = true) {
+  function connectRun(connected: boolean, tunnelActive = true, tunnelReady = true) {
     const hostEnv = join(dir, "host.env");
     writeFileSync(hostEnv, "MATRIX_SELF_HOSTED=1\nMATRIX_ACCESS_MODE=public\nSHELL_ORIGIN=http://203.0.113.7\nUPGRADE_TOKEN=owned-token\n");
     const calls = join(dir, "calls");
@@ -44,9 +44,11 @@ run_required() { echo "run $1" >>'${calls}'; }
 restart_required_service() { echo "restart $1" >>'${calls}'; }
 verify_loopback_listeners() { echo "verify-loopback" >>'${calls}'; }
 systemctl() { [ "$1" = is-active ] && { echo "is-active $*" >>'${calls}'; return ${tunnelActive ? 0 : 3}; }; echo "systemctl $*" >>'${calls}'; }
+curl() { echo "tunnel-ready $*" >>'${calls}'; return ${tunnelReady ? 0 : 22}; }
+sleep() { echo "sleep $*" >>'${calls}'; }
 parse_args --connect
 MATRIX_HOST_ENV_FILE='${hostEnv}' restore_saved_access_mode >/dev/null
-MATRIX_HOST_ENV_FILE='${hostEnv}' MATRIX_INSTALL_LOG=/dev/null MATRIX_CONNECT_SETUP="$d/setup" MATRIX_CONNECT_MACHINE_ENV="$d/owned-machine.env" connect_machine
+MATRIX_HOST_ENV_FILE='${hostEnv}' MATRIX_INSTALL_LOG=/dev/null MATRIX_CONNECT_SETUP="$d/setup" MATRIX_CONNECT_MACHINE_ENV="$d/owned-machine.env" MATRIX_TUNNEL_READY_TIMEOUT=4 connect_machine
 printf 'access=%s\\n' "$OPT_ACCESS"`);
     const log = existsSync(calls) ? readFileSync(calls, "utf8") : "";
     return { result, hostEnv: readFileSync(hostEnv, "utf8"), log };
@@ -82,6 +84,34 @@ printf 'access=%s\\n' "$OPT_ACCESS"`);
     expect(hostEnv).toContain("MATRIX_ACCESS_MODE=public\n");
     expect(log).not.toContain("nginx tunnel");
     expect(result.stdout + result.stderr).toContain("public port stays open");
+  });
+
+  // Yuhan P1 (#3563 at f9f97154): a just-restarted cloudflared is active before it
+  // reaches Cloudflare, so an active unit is not a working tunnel.
+  it("keeps the public port while the tunnel has no connection to Cloudflare", () => {
+    const { result, hostEnv, log } = connectRun(true, true, false);
+    expect(result.status, result.stderr).toBe(0);
+    expect(hostEnv).toContain("MATRIX_ACCESS_MODE=public\n");
+    expect(result.stdout).toContain("access=public");
+    expect(log).toContain("tunnel-ready");
+    expect(log).toContain("sleep");
+    expect(log).not.toMatch(/nginx tunnel|restarting nginx|restart matrix-gateway/);
+    expect(result.stdout + result.stderr).toContain("public port stays open");
+  });
+
+  it("checks the tunnel reaches Cloudflare before it closes the public port", () => {
+    const { result, log } = connectRun(true);
+    expect(result.status, result.stderr).toBe(0);
+    const lines = log.split("\n");
+    const ready = lines.findIndex(line => line.startsWith("tunnel-ready"));
+    expect(ready).toBeGreaterThanOrEqual(0);
+    expect(lines[ready]).toContain("http://127.0.0.1:20241/ready");
+    expect(ready).toBeLessThan(lines.indexOf("nginx tunnel"));
+  });
+
+  it("asks the address the tunnel unit serves its readiness on", () => {
+    const unit = readFileSync(join(root, "distro/customer-vps/systemd/matrix-cloudflared.service"), "utf8");
+    expect(unit).toMatch(/cloudflared tunnel --metrics 127\.0\.0\.1:20241 --no-autoupdate run /);
   });
 
   it("leaves no copy of host.env behind when replacing a value fails", () => {

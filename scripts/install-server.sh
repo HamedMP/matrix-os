@@ -2403,6 +2403,22 @@ set_env_value() {
   return 1
 }
 
+# wait_tunnel_ready: true once the tunnel holds a connection to Cloudflare, false
+# after MATRIX_TUNNEL_READY_TIMEOUT seconds. cloudflared answers 200 on /ready
+# only while it has an edge connection (--metrics in matrix-cloudflared.service);
+# a just-restarted unit is active long before that.
+wait_tunnel_ready() {
+  local url="${MATRIX_TUNNEL_READY_URL:-http://127.0.0.1:20241/ready}"
+  local timeout="${MATRIX_TUNNEL_READY_TIMEOUT:-90}" waited=0
+  [[ "$timeout" =~ ^[0-9]{1,4}$ ]] || timeout=90
+  while :; do
+    curl --fail --silent --max-time 3 --output /dev/null "$url" && return 0
+    [ "$waited" -lt "$timeout" ] || return 1
+    sleep 2
+    waited=$((waited + 2))
+  done
+}
+
 # close_public_port: a computer connected to a Matrix account is reached through
 # its tunnel, so a public install stops listening on public interfaces (Hamed,
 # 2026-12-04). Data, Basic Auth and the tunnel stay. Until the connection
@@ -2414,6 +2430,11 @@ close_public_port() {
   if [ ! -f "${MATRIX_CONNECT_MACHINE_ENV:-/etc/matrix/owned-machine.env}" ] \
     || ! systemctl is-active --quiet matrix-connect.service matrix-cloudflared.service; then
     warn "this computer is not connected yet, so its public port stays open; run the installer with --connect again to finish"
+    return 0
+  fi
+  # The tunnel must reach Cloudflare first, or closing the port leaves no way in (Yuhan, #3563).
+  if ! wait_tunnel_ready; then
+    warn "the tunnel to your Matrix account did not connect, so the public port stays open; check: journalctl -u matrix-cloudflared -n 100 --no-pager, then run the installer with --connect again"
     return 0
   fi
   OPT_ACCESS=tunnel
