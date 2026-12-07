@@ -149,10 +149,10 @@ export function connectHc(options: { open(): HcSocket; timeoutMs?: number } & Hc
       if (closed) return Promise.reject(new Error("local terminal runtime disconnected"));
       if (pending.size >= MAX_PENDING_CALLS) return Promise.reject(new Error("local terminal runtime busy"));
       const id = nextId++;
-      // Only the Desktop Link guard advertises this field. Local Core and older
-      // desktop builds still receive the original terminal.run parameters.
+      // Only the Desktop Link guard accepts this cutoff. Leave one millisecond
+      // for a caller timer that fires before the wall clock reaches its deadline.
       const wireParams = method === "terminal.run" && guardedStartDeadline
-        ? { ...params, start_deadline_ms: Math.floor(Date.now() + callTimeout) }
+        ? { ...params, start_deadline_ms: Math.floor(Date.now() + callTimeout) - 1 }
         : params;
       return new Promise<unknown>((resolveCall, rejectCall) => {
         const timer = setTimeout(() => {
