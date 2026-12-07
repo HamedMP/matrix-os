@@ -24,10 +24,15 @@ export function getGatewayUrl(): string {
  */
 export function gatewayRequestUrl(path: string): string {
   const url = `${getGatewayUrl()}${path}`;
-  if (typeof window === "undefined" || getExplicitVmPrefix()) return url;
+  const runtimeSlot = rootRuntimeSelection();
+  return runtimeSlot ? `${url}${path.includes("?") ? "&" : "?"}runtime=${runtimeSlot}` : url;
+}
+
+/** The root `?runtime=<slot>` selection, which the owner socket does not follow; null on `/vm/` paths. */
+export function rootRuntimeSelection(): string | null {
+  if (typeof window === "undefined" || getExplicitVmPrefix()) return null;
   const runtimeSlot = new URLSearchParams(window.location.search ?? "").get("runtime");
-  if (!runtimeSlot || !MatrixComputerRuntimeSlotSchema.safeParse(runtimeSlot).success) return url;
-  return `${url}${path.includes("?") ? "&" : "?"}runtime=${runtimeSlot}`;
+  return runtimeSlot && MatrixComputerRuntimeSlotSchema.safeParse(runtimeSlot).success ? runtimeSlot : null;
 }
 
 /**

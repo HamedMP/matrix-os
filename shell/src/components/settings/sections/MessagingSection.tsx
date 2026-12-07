@@ -4,7 +4,7 @@ import { ChatAppsPanel, type MessagingBridgeFetch } from "@matrix-os/ui/messagin
 import { useAuth } from "@clerk/nextjs";
 import { isSelfHostedRuntime } from "@/lib/self-host-mode";
 import { useSocket } from "@/hooks/useSocket";
-import { gatewayRequestUrl } from "@/lib/gateway";
+import { gatewayRequestUrl, rootRuntimeSelection } from "@/lib/gateway";
 import { WHATSAPP_SETTINGS_PATH } from "@matrix-os/contracts";
 import { useSyncExternalStore } from "react";
 const subscribeRuntime = () => () => {};
@@ -45,6 +45,7 @@ function MessagingContent({ children }: { children: React.ReactNode }) {
 function ManagedMessaging({ mobile }: { mobile: boolean }) {
   const { userId, sessionId, getToken } = useAuth();
   const { subscribe, connected, connectionEpoch } = useSocket();
+  const rootRuntime = useSyncExternalStore(subscribeRuntime, rootRuntimeSelection, serverRuntime);
   const scope = JSON.stringify([userId, sessionId]);
   // The tab's computer (`/vm/<handle>` path or root `?runtime=`) keys the panel, so switching computers refetches.
   const chatAppsScope = JSON.stringify([userId, sessionId, gatewayRequestUrl("")]);
@@ -76,7 +77,10 @@ function ManagedMessaging({ mobile }: { mobile: boolean }) {
           return res.json();
         }}
       />
-      {mobile ? null : <ChatAppsPanel scope={chatAppsScope} fetch={bridgeFetch} subscribe={subscribe} connected={connected} connectionEpoch={connectionEpoch} />}
+      {mobile ? null : rootRuntime ? (
+        // The owner socket stays on the primary computer at `/?runtime=`, so poll the selected one instead.
+        <ChatAppsPanel scope={chatAppsScope} fetch={bridgeFetch} connected={false} />
+      ) : <ChatAppsPanel scope={chatAppsScope} fetch={bridgeFetch} subscribe={subscribe} connected={connected} connectionEpoch={connectionEpoch} />}
     </MessagingContent>
   );
 }

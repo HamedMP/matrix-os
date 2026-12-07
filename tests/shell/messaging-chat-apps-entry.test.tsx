@@ -103,6 +103,24 @@ it("Web Desktop and Web Canvas at /?runtime=<slot> send every Your chat apps req
   }
 });
 
+it("Web Desktop and Web Canvas at /?runtime=<slot> keep polling instead of trusting the primary computer's socket", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fetcher = gatewayFetch();
+  window.history.pushState({}, "", "/?runtime=review");
+  try {
+    const { MessagingSection } = await import("../../shell/src/components/settings/sections/MessagingSection");
+    render(<MessagingSection />);
+    expect(await screen.findByText("Not available yet")).toBeTruthy();
+    expect(owner.listeners.size).toBe(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(await screen.findByRole("button", { name: "Connect WhatsApp" })).toBeTruthy();
+    expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/api/messages/bridge/status"))).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+    window.history.pushState({}, "", "/");
+  }
+});
+
 it("Web Desktop and Web Canvas refetch Your chat apps for the newly selected runtime", async () => {
   const fetcher = gatewayFetch();
   window.history.pushState({}, "", "/?runtime=review");
