@@ -1,12 +1,13 @@
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { GuardianHandleSchema, GuardianOwnerIdSchema, type GuardianUserSummarySchema } from "@matrix-os/contracts/onboarding-guardian";
 import { z } from "zod/v4";
-import { capText, LOG_LINE_MAX_CHARS, TOOL_RESULT_MAX_LINES, wrapUntrusted } from "./prompt.js";
+import { capText, TOOL_RESULT_MAX_LINES, wrapUntrusted } from "./prompt.js";
 
 // Read-only tools for one diagnosis run. Every tool is bound at construction
 // to one validated clerkUserId/handle; no tool takes a user argument, so the
-// model cannot point a query at another user. Outputs carry selected fields
-// only, never raw payloads.
+// model cannot point a query at another user. Outputs carry selected
+// identifier-shaped fields only: never raw payloads or log message text, which
+// can hold user content or secrets the model could echo into Slack.
 
 export type GuardianToolUser = z.infer<typeof GuardianUserSummarySchema>;
 
@@ -42,6 +43,15 @@ function clampInt(value: number, min: number, max: number): number {
 
 function str(value: unknown, max: number): string | undefined {
   return typeof value === "string" || typeof value === "number" ? capText(String(value), max) || undefined : undefined;
+}
+
+// Event names, error names and codes, severities and phases: short tokens with
+// no spaces, so free text (emails, paths, sentences) is dropped, not truncated.
+const IDENTIFIER = /^[A-Za-z0-9$][A-Za-z0-9_.:$-]*$/;
+
+function ident(value: unknown, max: number): string | undefined {
+  const text = str(value, max);
+  return text !== undefined && IDENTIFIER.test(text) ? text : undefined;
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -121,11 +131,11 @@ export function createGuardianToolHandlers(user: GuardianToolUser, sources: Guar
         const rows = results.slice(0, TOOL_RESULT_MAX_LINES).map(row => {
           const cells = Array.isArray(row) ? row : [];
           return {
-            timestamp: str(cells[0], 64),
-            event: str(cells[1], 120),
-            errorName: str(cells[2], 120),
-            errorCode: str(cells[3], 120),
-            phase: str(cells[4], 64),
+            timestamp: ident(cells[0], 64),
+            event: ident(cells[1], 120),
+            errorName: ident(cells[2], 120),
+            errorCode: ident(cells[3], 120),
+            phase: ident(cells[4], 64),
           };
         });
         return wrapUntrusted("posthog_events", rows);
@@ -153,12 +163,11 @@ export function createGuardianToolHandlers(user: GuardianToolUser, sources: Guar
           const entry = record(raw);
           const payload = record(entry.jsonPayload);
           return {
-            timestamp: str(entry.timestamp, 64),
-            severity: str(entry.severity, 16),
-            event: str(payload.event, 120),
-            errorName: str(payload.errorName, 120),
-            errorCode: str(payload.errorCode, 120),
-            message: str(payload.message ?? entry.textPayload, LOG_LINE_MAX_CHARS),
+            timestamp: ident(entry.timestamp, 64),
+            severity: ident(entry.severity, 16),
+            event: ident(payload.event, 120),
+            errorName: ident(payload.errorName, 120),
+            errorCode: ident(payload.errorCode, 120),
           };
         });
         return wrapUntrusted("cloud_logs", rows);
@@ -211,14 +220,14 @@ function lokiRow(ns: unknown, line: unknown): Record<string, unknown> {
       if (!(err instanceof SyntaxError)) throw err;
     }
   }
-  if (!parsed) return { timestamp, message: capText(text, LOG_LINE_MAX_CHARS) };
+  // A plain-text line is only a timestamp: its text is never passed on.
+  if (!parsed) return { timestamp };
   return {
     timestamp,
-    severity: str(parsed.level ?? parsed.severity, 16),
-    event: str(parsed.event, 120),
-    errorName: str(parsed.errorName, 120),
-    errorCode: str(parsed.errorCode, 120),
-    message: str(parsed.msg ?? parsed.message, LOG_LINE_MAX_CHARS),
+    severity: ident(parsed.level ?? parsed.severity, 16),
+    event: ident(parsed.event, 120),
+    errorName: ident(parsed.errorName, 120),
+    errorCode: ident(parsed.errorCode, 120),
   };
 }
 

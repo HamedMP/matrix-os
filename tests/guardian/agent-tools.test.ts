@@ -138,6 +138,40 @@ describe("guardian agent tools", () => {
     expect(text).not.toContain("y".repeat(301));
   });
 
+  it("log tools pass no free text to the model: only identifier-shaped fields survive", async () => {
+    // Yuhan review (#4016): raw log content must not reach the model, or it can
+    // be echoed into the Slack diagnosis.
+    const leak = "owner jane@example.com key sk-live-abcdef123456 at /home/matrix/home/secret.txt";
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => String(input).includes("logging.googleapis.com")
+      ? jsonResponse({
+        entries: [
+          { timestamp: "2026-12-03T11:59:00Z", severity: "ERROR", jsonPayload: { event: "provision_failed", errorName: "TimeoutError", errorCode: "vps_boot", message: leak } },
+          { timestamp: "2026-12-03T11:58:00Z", severity: "ERROR", textPayload: leak },
+          { timestamp: "2026-12-03T11:57:00Z", severity: "ERROR", jsonPayload: { event: leak, errorName: "Bad name with spaces", errorCode: "jane@example.com" } },
+        ],
+      })
+      : jsonResponse({
+        data: { result: [{ values: [
+          ["1764763140000000000", JSON.stringify({ level: "error", event: "gateway_crash", errorName: "Exit", msg: leak })],
+          ["1764763141000000000", leak],
+        ] }] },
+      }));
+    const tools = createGuardianToolHandlers(userOf("user_A1", "alice"), {
+      fetchImpl, now: () => NOW,
+      cloudLogging: { projectId: "matrix-prod", getAccessToken: async () => "t" },
+      loki: { url: "https://loki.example" },
+    });
+    const output = `${await tools.cloudLogs(30)}\n${await tools.lokiLogs(30)}`;
+    for (const fragment of ["jane@example.com", "sk-live", "/home/matrix", "secret.txt", "Bad name", "owner"]) {
+      expect(output).not.toContain(fragment);
+    }
+    expect(output).not.toContain("\"message\"");
+    expect(output).toContain("provision_failed");
+    expect(output).toContain("TimeoutError");
+    expect(output).toContain("vps_boot");
+    expect(output).toContain("gateway_crash");
+  });
+
   it("loki_logs is unavailable when the user has no valid handle", async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const noHandle = createGuardianToolHandlers(userOf("user_A1", null), { fetchImpl, loki: { url: "https://loki.example" } });

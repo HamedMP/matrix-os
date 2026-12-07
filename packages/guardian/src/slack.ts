@@ -2,7 +2,10 @@
 // alert per fleet pattern, posted with chat.postMessage. Every model- or
 // signal-derived string is escaped for mrkdwn, so it cannot form links,
 // mentions or broadcasts, and model text cannot add lines or emphasis that
-// would look like case fields. Raw logs never reach this module.
+// would look like case fields. Raw logs never reach this module, and the
+// model's diagnosis is redacted before it is posted.
+
+import { redactSensitive } from "./agent/safe-message.js";
 
 export const SLACK_POST_URL = "https://slack.com/api/chat.postMessage";
 const POST_TIMEOUT_MS = 10_000;
@@ -75,7 +78,7 @@ export function formatCaseReport(report: CaseReport): string {
     `*Handle:* ${report.handle === null ? "(none)" : escapeSlack(report.handle)}`,
     `*User:* ${escapeSlack(report.clerkUserId)} · *Case:* ${escapeSlack(report.caseId)}`,
     `*Phase:* ${report.phase === null ? "(unknown)" : escapeSlack(report.phase)}`,
-    `*Diagnosis:* ${inlineModelText(report.diagnosis.slice(0, DIAGNOSIS_MAX_CHARS))}`,
+    `*Diagnosis:* ${inlineModelText(redactSensitive(report.diagnosis).slice(0, DIAGNOSIS_MAX_CHARS))}`,
     `*Confidence:* ${report.confidence === null ? "n/a" : report.confidence.toFixed(2)}`,
   ];
   const evidence = report.evidence.slice(0, MAX_EVIDENCE).map(evidenceLine);

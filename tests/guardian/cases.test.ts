@@ -246,6 +246,20 @@ describe("handleTriage", () => {
     expect(slackText()).toContain("&lt;!channel&gt; &amp; &lt;@U123&gt;");
   });
 
+  it("redacts secrets, emails, links and paths from the model diagnosis before it reaches Slack", async () => {
+    // Yuhan review (#4016): defense in depth if log text ever reaches the model.
+    diagnose.mockResolvedValueOnce(result({
+      diagnosis: "Boot failed for jane@example.com using sk-live-abcdef123456 (see https://internal.example/x and /home/matrix/home/secret.txt); token ghp_abcdefghijklmnop1234",
+    }));
+    await handleTriage(item(), deps);
+    const text = slackText();
+    for (const fragment of ["jane@example.com", "sk-live-abcdef123456", "internal.example", "/home/matrix", "secret.txt", "ghp_abcdefghijklmnop1234"]) {
+      expect(text).not.toContain(fragment);
+    }
+    expect(text).toContain("Boot failed for");
+    expect(text).toContain("[redacted]");
+  });
+
   it("posts one fleet alert on the 3rd distinct user and no Slack case for the 4th, while still messaging them", async () => {
     deps.lookupUser = id => snapshot({ clerkUserId: id, handle: `handle-${id.slice(5)}` });
     for (const n of [1, 2, 3, 4]) {

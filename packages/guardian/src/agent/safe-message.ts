@@ -59,3 +59,28 @@ export function assertSafeUserMessage(text: string): string | null {
   if (UNIX_PATH.test(rest) || WINDOWS_PATH.test(rest) || HOME_PATH.test(rest)) return null;
   return trimmed;
 }
+
+const REDACTED = "[redacted]";
+// Whole whitespace-delimited tokens, so a partly matched secret or path
+// cannot leave a readable remainder.
+const REDACT_PATTERNS = [
+  ...SECRETS,
+  EMAIL,
+  /\S*\b[a-z][a-z0-9+.-]*:\/\/\S*/i,
+  /\S*\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]+\b\/\S*/i,
+  IPV4,
+  IPV6,
+  /\S*\/[^\s/]+\/\S*/,
+  /\S*\\[^\s\\]+\\\S*/,
+  /\S*~\/\S*/,
+].map(pattern => new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`));
+
+/**
+ * Model text for the internal Slack case, with secrets, emails, links, hosts
+ * with paths, IP addresses and file paths replaced by "[redacted]". Unlike a
+ * user message the diagnosis is still useful with gaps, so it is redacted
+ * rather than discarded.
+ */
+export function redactSensitive(text: string): string {
+  return REDACT_PATTERNS.reduce((out, pattern) => out.replace(pattern, REDACTED), text.normalize("NFKC"));
+}

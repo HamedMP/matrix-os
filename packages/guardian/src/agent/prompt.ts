@@ -1,13 +1,12 @@
 import type { GuardianSignal } from "../signals.js";
 
 // Prompt construction for the per-user diagnosis agent. Everything observed
-// about a user (signals, evidence refs, log lines, events, earlier notes) is
+// about a user (signals, evidence refs, log fields, events, earlier notes) is
 // attacker-influenceable, so it only ever enters the prompt as escaped JSON
 // inside a delimited DATA block that the instructions mark as untrusted.
 
 export const ERROR_CLASS_MAX_CHARS = 80;
 export const EVIDENCE_REF_MAX_CHARS = 256;
-export const LOG_LINE_MAX_CHARS = 300;
 export const TOOL_RESULT_MAX_LINES = 50;
 const MAX_SIGNALS = 50;
 const MAX_EVIDENCE_PER_SIGNAL = 10;
