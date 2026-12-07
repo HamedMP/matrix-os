@@ -1,14 +1,16 @@
+import { createHmac } from 'node:crypto';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
-import { loadClickUpConnectConfig, loadTodoistConnectConfig, loadHubSpotConnectConfig, loadStripeConnectConfig, loadXeroConnectConfig, loadQuickBooksConnectConfig, loadAsanaConnectConfig, loadBoxConnectConfig, loadDiscordConnectConfig, loadDropboxConnectConfig, loadGitHubConnectConfig, loadIntercomConnectConfig, loadJiraConnectConfig, loadPlatformWorkspaceConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
+import { loadClickUpConnectConfig, loadTodoistConnectConfig, loadHubSpotConnectConfig, loadStripeConnectConfig, loadXeroConnectConfig, loadQuickBooksConnectConfig, loadZoomConnectConfig, loadAsanaConnectConfig, loadBoxConnectConfig, loadDiscordConnectConfig, loadDropboxConnectConfig, loadGitHubConnectConfig, loadIntercomConnectConfig, loadJiraConnectConfig, loadPlatformWorkspaceConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
+import { createZoomDeauthorizationRoutes } from '../../packages/gateway/src/integrations/zoom-connect-apps/deauthorization.js';
 import { createApp } from '../../packages/platform/src/main.js';
 import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { cleanupProxyRoutingTest, JWT_SECRET, setupProxyRoutingTest, stubOrchestrator } from './proxy-routing-test-utils.js';
 
 const headers = { host: 'app.matrix-os.com' };
 
-describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox', 'box', 'zendesk', 'asana', 'intercom', 'airtable', 'clickup', 'todoist', 'hubspot', 'stripe', 'xero', 'quickbooks'])('Matrix %s launcher routing', family => {
+describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox', 'box', 'zendesk', 'asana', 'intercom', 'airtable', 'clickup', 'todoist', 'hubspot', 'stripe', 'xero', 'quickbooks', 'zoom'])('Matrix %s launcher routing', family => {
   const launch = `/api/integrations/${family}/oauth/authorize`;
   const callback = `/api/integrations/${family}/oauth/callback`;
   const target = `${launch}?state=${'a'.repeat(43)}`;
@@ -219,4 +221,39 @@ it('requires a separate Xero client and exact Matrix HTTPS callback', () => {
   expect(() => loadXeroConnectConfig({ ...xero, XERO_CONNECT_OAUTH_CLIENT_SECRET: undefined })).toThrow();
   expect(() => loadXeroConnectConfig({ ...xero, XERO_CONNECT_OAUTH_CALLBACK_URL: xero.XERO_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
   expect(() => loadXeroConnectConfig({ ...xero, DROPBOX_CONNECT_CREDENTIAL_ENCRYPTION_KEY: xero.XERO_CONNECT_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
+});
+
+it('requires a separate Zoom webhook secret and the exact callback', () => {
+  const zoom = { ZOOM_CONNECT_OAUTH_CLIENT_ID: 'matrix-zoom-id', ZOOM_CONNECT_OAUTH_CLIENT_SECRET: 'zoom-secret',
+    ZOOM_CONNECT_CREDENTIAL_ENCRYPTION_KEY: 'z'.repeat(43), ZOOM_CONNECT_WEBHOOK_SECRET: 'zoom-webhook-secret',
+    ZOOM_CONNECT_OAUTH_CALLBACK_URL: 'https://app.matrix-os.com/api/integrations/zoom/oauth/callback' };
+  expect(loadZoomConnectConfig({})).toBeUndefined();
+  expect(loadZoomConnectConfig(zoom)).toMatchObject({ clientId: zoom.ZOOM_CONNECT_OAUTH_CLIENT_ID, webhookSecret: zoom.ZOOM_CONNECT_WEBHOOK_SECRET });
+  expect(() => loadZoomConnectConfig({ ...zoom, ZOOM_CONNECT_WEBHOOK_SECRET: undefined })).toThrow();
+  expect(() => loadZoomConnectConfig({ ...zoom, ZOOM_CONNECT_WEBHOOK_SECRET: zoom.ZOOM_CONNECT_OAUTH_CLIENT_SECRET })).toThrow();
+  expect(() => loadZoomConnectConfig({ ...zoom, ZOOM_CONNECT_OAUTH_CALLBACK_URL: zoom.ZOOM_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
+});
+
+it('allows a signed Zoom uninstall through owner deletion admission without a browser session', async () => {
+  const db = await setupProxyRoutingTest();
+  const webhookSecret = 'fixture-zoom-webhook-secret';
+  const revoke = vi.fn(async () => {});
+  try {
+    const integrationRoutes = createZoomDeauthorizationRoutes({ clientId: 'fixture-zoom', webhookSecret, revoke });
+    const app = createApp({ db, orchestrator: stubOrchestrator(), platformSecret: 'platform-secret', integrationRoutes,
+      env: { ACCOUNT_DELETION_SECRET: 'account-deletion-fixture', MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED: 'false' } });
+    const endpoint = '/api/integrations/webhook/zoom/deauthorized';
+    const eventTime = new Date();
+    const body = JSON.stringify({ event: 'app_deauthorized', payload: { client_id: 'fixture-zoom',
+      account_id: 'zoom-workspace', user_id: 'zoom-user', deauthorization_time: eventTime.toISOString() } });
+    const timestamp = String(Math.floor(eventTime.getTime() / 1000));
+    const signature = createHmac('sha256', webhookSecret).update(`v0:${timestamp}:${body}`).digest('hex');
+    const request = (path: string, value: string) => app.request(path, { method: 'POST', body,
+      headers: { ...headers, 'content-type': 'application/json', 'x-zm-request-timestamp': timestamp, 'x-zm-signature': `v0=${value}` } });
+    expect((await request(endpoint, 'a'.repeat(64))).status).toBe(401);
+    expect((await request(endpoint + '/extra', signature)).ok).toBe(false);
+    expect(revoke).not.toHaveBeenCalled();
+    expect((await request(endpoint, signature)).status).toBe(200);
+    expect(revoke).toHaveBeenCalledExactlyOnceWith('zoom:zoom-workspace:zoom-user', eventTime);
+  } finally { await cleanupProxyRoutingTest(db); }
 });
