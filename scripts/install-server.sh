@@ -2200,7 +2200,8 @@ EOF
 
 print_summary() {
   local ip password_line ui_url access_note cli_url
-  if [ "$OPT_ACCESS" != "public" ] && [ -z "${MATRIX_PUBLIC_URL:-}" ] && [ -z "$MATRIX_TAILNET_URL" ]; then
+  # A connected install (tunnel) is opened from the Matrix account, not a private network.
+  if [ "$OPT_ACCESS" != "public" ] && [ "$OPT_ACCESS" != "tunnel" ] && [ -z "${MATRIX_PUBLIC_URL:-}" ] && [ -z "$MATRIX_TAILNET_URL" ]; then
     print_signin_pending_summary
     return 0
   fi

@@ -110,6 +110,16 @@ print_summary`,
       expect(result.stdout).not.toContain("install complete");
     });
 
+    it("gives a connected install its Matrix account link instead of a private-network step", () => {
+      const result = summary("OPT_ACCESS=tunnel MATRIX_TAILNET_URL= MATRIX_PLATFORM_URL=https://app.matrix-os.com");
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain("Matrix OS standalone install complete");
+      expect(result.stdout).toContain("Open: https://app.matrix-os.com");
+      expect(result.stdout).toContain("Sign-in: your Matrix account");
+      expect(result.stdout).not.toContain("cannot open it yet");
+      expect(result.stdout).not.toContain("tailscale up");
+    });
+
     it("gives the Headscale login server and keeps opt-outs in the rerun command", () => {
       const result = summary(
         "OPT_ACCESS=headscale OPT_LOGIN_SERVER=https://hs.example.com MATRIX_TAILNET_URL= OPT_BROWSER=off OPT_HERDR=off MATRIX_HERDR_CORE_BIN=/usr/local/bin/herdr-core",
