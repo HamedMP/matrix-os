@@ -316,3 +316,119 @@ describe("AttachManager dispose", () => {
     expect(() => manager.attach("alpha", recordingEvents().events)).toThrow(/disposed/);
   });
 });
+
+describe("AttachManager warm attachments (most recently used, bounded)", () => {
+  function warmManager(liveSocketCap = 3) {
+    const created: FakeSocketControl[] = [];
+    const focuses: Array<{ session: string; focused: boolean }> = [];
+    const manager = new AttachManager({
+      liveSocketCap,
+      createSocket: (sessionName, events, chatId) => {
+        const socket = new FakeSocketControl(sessionName, events, chatId);
+        Object.assign(socket, { focus: (focused: boolean) => focuses.push({ session: sessionName, focused }) });
+        created.push(socket);
+        return socket;
+      },
+    });
+    return { manager, created, focuses };
+  }
+  const live = (socket: FakeSocketControl | undefined) => socket !== undefined && socket.disposedCount === 0;
+
+  it("keeps up to three most recently used attachments live and closes the least recently used beyond that", () => {
+    const { manager, created } = warmManager();
+    for (const name of ["alpha", "beta", "gamma"]) {
+      manager.attach(name, recordingEvents().events, undefined, undefined, { viewKey: `view-${name}` }).park();
+    }
+    expect(created.map(live)).toEqual([true, true, true]);
+
+    manager.attach("delta", recordingEvents().events, undefined, undefined, { viewKey: "view-delta" });
+
+    expect(created.map(live)).toEqual([false, true, true, true]);
+    expect(created[0]?.detached).toBe(1);
+    expect(manager.activeSessionName).toBe("delta");
+  });
+
+  it("switching back to a warm tab reuses its socket and replays its live state", () => {
+    const { manager, created } = warmManager();
+    const first = manager.attach("alpha", recordingEvents().events, undefined, undefined, { viewKey: "view-alpha" });
+    created[0]?.events.onState("attached");
+    created[0]?.events.onOwnershipChange?.("writer");
+    created[0]?.events.onNativeScrollSupported?.(true);
+    first.park();
+    manager.attach("beta", recordingEvents().events, undefined, undefined, { viewKey: "view-beta" }).park();
+
+    const ownership: string[] = [];
+    const scrollSupport: boolean[] = [];
+    const { calls, events } = recordingEvents();
+    const again = manager.attach("alpha", {
+      ...events,
+      onOwnershipChange: (role) => ownership.push(role),
+      onNativeScrollSupported: (supported) => scrollSupport.push(supported),
+    }, { cols: 100, rows: 30 }, undefined, { viewKey: "view-alpha" });
+
+    expect(created).toHaveLength(2);
+    expect(created[0]?.connected).toBe(1);
+    expect(created[0]?.resizes).toEqual([]);
+    expect(calls.states).toEqual(["attached"]);
+    expect(ownership).toEqual(["writer"]);
+    expect(scrollSupport).toEqual([true]);
+    again.write("ls\r");
+    expect(created[0]?.inputs).toEqual(["ls\r"]);
+    expect(manager.activeSessionName).toBe("alpha");
+  });
+
+  it("keeps streaming output to a parked view but never forwards its input or size", () => {
+    const { manager, created, focuses } = warmManager();
+    const { calls, events } = recordingEvents();
+    const attachment = manager.attach("alpha", events, undefined, undefined, { viewKey: "view-alpha" });
+    attachment.park();
+
+    created[0]?.events.onOutput("background", 4);
+    attachment.write("x");
+    attachment.resize(90, 20);
+
+    expect(calls.outputs).toEqual([{ data: "background", seq: 4 }]);
+    expect(created[0]?.inputs).toEqual([]);
+    expect(created[0]?.resizes).toEqual([]);
+    expect(focuses).toEqual([{ session: "alpha", focused: false }]);
+  });
+
+  it.each([
+    { name: "another view", viewKey: "view-other", mutate: () => undefined },
+    { name: "an observer", viewKey: "view-alpha", mutate: (socket: FakeSocketControl) => socket.events.onOwnershipChange?.("observer") },
+    { name: "an ended session", viewKey: "view-alpha", mutate: (socket: FakeSocketControl) => socket.events.onState("ended") },
+    { name: "a lease retry", viewKey: "view-alpha", epoch: 1, mutate: () => undefined },
+  ])("does not reuse a warm socket for $name and keeps one live socket per session", ({ viewKey, epoch, mutate }) => {
+    const { manager, created } = warmManager();
+    manager.attach("alpha", recordingEvents().events, undefined, undefined, { viewKey: "view-alpha" }).park();
+    mutate(created[0]!);
+
+    manager.attach("alpha", recordingEvents().events, undefined, undefined, { viewKey, epoch });
+
+    expect(created).toHaveLength(2);
+    expect(live(created[0])).toBe(false);
+    expect(created[1]?.connected).toBe(1);
+  });
+
+  it("closes a parked socket when its view goes away, on release, and on dispose", () => {
+    const { manager, created } = warmManager();
+    manager.attach("alpha", recordingEvents().events, undefined, undefined, { viewKey: "view-alpha" }).park();
+    manager.attach("beta", recordingEvents().events, undefined, undefined, { viewKey: "view-beta" }).park();
+    manager.attach("gamma", recordingEvents().events, undefined, undefined, { viewKey: "view-gamma" });
+
+    manager.closeSession("alpha", "view-other");
+    expect(live(created[0])).toBe(true);
+    manager.closeSession("alpha", "view-alpha");
+    expect(live(created[0])).toBe(false);
+    manager.releaseSession("beta");
+    expect(live(created[1])).toBe(false);
+    manager.dispose();
+    expect(live(created[2])).toBe(false);
+  });
+
+  it("keeps the single-socket rule when no view key is given", () => {
+    const { manager, created } = warmManager();
+    manager.attach("alpha", recordingEvents().events).park();
+    expect(live(created[0])).toBe(false);
+  });
+});
