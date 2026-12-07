@@ -130,6 +130,12 @@ Designs: Figma "Desktop app" file, page "🧪 Studio · Orca core". The style ru
 - **Terminals follow the app theme:** light in light mode, dark in dark mode. The user can pin a terminal theme in Settings → Appearance.
 - **Dark mode** uses the light version of the Matrix mark.
 - **Desktop and Canvas** are redesigned with the same foundations and components as Studio, so all three views read as one product.
+- **Material:** the Rex-style material (vibrancy sidebar, inset workspace card, faint glow) applies only on macOS Electron. Every other platform uses flat Orca styling.
+- **Usage limit hit:** switch automatically to the next account with the same model, and notify the user. Ask only when no account is left.
+- **Teleport** opens observe-only. "Take control" pauses the agent until the user hands control back.
+- **Team** has its own rail item: people and AI employees, with tickets from Linear, GitHub, GitLab and Jira.
+- **Master chats** (global, per computer, per project) are pinned at the top of the sidebar.
+- **Warm/cold tab state** is internal and not shown to users.
 
 ## Phase 2 (separate spec, ENG-733)
 
