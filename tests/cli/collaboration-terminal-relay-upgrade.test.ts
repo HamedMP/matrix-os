@@ -24,6 +24,7 @@ vi.mock("node:tls", async () => {
     writes: string[] = [];
     destroyed = false;
     write(value: string) { this.writes.push(value); return true; }
+    setNoDelay() { return this; }
     pipe() { return this; }
     destroy() { if (!this.destroyed) { this.destroyed = true; this.emit("close"); } return this; }
   }
@@ -40,6 +41,7 @@ vi.mock("node:tls", async () => {
 class ClientTransport extends EventEmitter {
   destroyed = false;
   write() { return true; }
+  setNoDelay() { return this; }
   pipe() { return this; }
   destroy() { if (!this.destroyed) { this.destroyed = true; this.emit("close"); } return this; }
 }
