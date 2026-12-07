@@ -69,24 +69,79 @@ for name in synapse mautrix-telegram mautrix-whatsapp; do
   restore_tree "$name"
 done
 
+# Empties the Matrix OS messaging tables before the data-only dump is loaded.
+# Tables this database does not have (an older or newer schema) are skipped,
+# so restore never fails on a table the gateway no longer creates. The retired
+# messaging_setup_sessions table is still listed: upgraded homes keep it, and
+# backups from before its removal still carry its rows.
+# BEGIN MATRIX_OS_TRUNCATE_SQL
+MATRIX_OS_TRUNCATE_SQL='
+DO $truncate$
+DECLARE
+  existing TEXT;
+BEGIN
+  SELECT string_agg(format($fmt$%I$fmt$, name), $sep$, $sep$) INTO existing
+  FROM unnest(ARRAY[
+    $t$messaging_accounts$t$,
+    $t$messaging_setup_sessions$t$,
+    $t$messaging_conversations$t$,
+    $t$messaging_messages$t$,
+    $t$messaging_bridge_sync_state$t$,
+    $t$messaging_conversation_mappings$t$,
+    $t$messaging_permissions$t$,
+    $t$messaging_audit_events$t$,
+    $t$messaging_event_cursors$t$,
+    $t$messaging_outgoing_replies$t$,
+    $t$messaging_hermes_work_items$t$,
+    $t$messaging_automation_rules$t$
+  ]) AS name
+  WHERE to_regclass(name) IS NOT NULL;
+  IF existing IS NOT NULL THEN
+    EXECUTE $sql$TRUNCATE TABLE $sql$ || existing || $sql$ RESTART IDENTITY CASCADE$sql$;
+  END IF;
+END
+$truncate$;
+'
+# END MATRIX_OS_TRUNCATE_SQL
+
+# A backup taken before setup sessions were retired still inserts into
+# messaging_setup_sessions. A fresh home no longer has that table, so the shim
+# creates a throwaway copy for the load and the cleanup drops it again; a home
+# that still has its own table keeps it untouched. pg_dump clears search_path,
+# so the cleanup names the temporary table by schema.
+# BEGIN MATRIX_OS_LEGACY_SHIM_SQL
+MATRIX_OS_LEGACY_SHIM_SQL='
+CREATE TEMP TABLE matrix_os_restore_shim (created BOOLEAN NOT NULL, relid OID);
+INSERT INTO matrix_os_restore_shim (created) SELECT to_regclass($t$messaging_setup_sessions$t$) IS NULL;
+CREATE TABLE IF NOT EXISTS messaging_setup_sessions (
+  id TEXT, owner_id TEXT, network_slug TEXT, account_id TEXT, status TEXT,
+  setup_url TEXT, qr_code TEXT, pairing_code TEXT,
+  expires_at TEXT, created_at TEXT, updated_at TEXT
+);
+UPDATE matrix_os_restore_shim SET relid = to_regclass($t$messaging_setup_sessions$t$);
+'
+# END MATRIX_OS_LEGACY_SHIM_SQL
+# BEGIN MATRIX_OS_LEGACY_CLEANUP_SQL
+MATRIX_OS_LEGACY_CLEANUP_SQL='
+DO $cleanup$
+DECLARE
+  shim RECORD;
+BEGIN
+  SELECT created, relid INTO shim FROM pg_temp.matrix_os_restore_shim;
+  IF shim.created THEN
+    EXECUTE format($fmt$DROP TABLE %s$fmt$, shim.relid::regclass);
+  END IF;
+  DROP TABLE pg_temp.matrix_os_restore_shim;
+END
+$cleanup$;
+'
+# END MATRIX_OS_LEGACY_CLEANUP_SQL
+
 restore_matrix_os_database() {
   url="$1"
   file="$BACKUP_DIR/matrix-os-messaging.sql"
   if [ -n "$url" ] && [ -f "$file" ]; then
-    psql --set ON_ERROR_STOP=1 --single-transaction "$url" -c '
-TRUNCATE TABLE
-  messaging_accounts,
-  messaging_setup_sessions,
-  messaging_conversations,
-  messaging_conversation_mappings,
-  messaging_permissions,
-  messaging_audit_events,
-  messaging_event_cursors,
-  messaging_outgoing_replies,
-  messaging_hermes_work_items,
-  messaging_automation_rules
-RESTART IDENTITY CASCADE;
-' -f "$file"
+    psql --set ON_ERROR_STOP=1 --single-transaction "$url" -c "$MATRIX_OS_TRUNCATE_SQL" -c "$MATRIX_OS_LEGACY_SHIM_SQL" -f "$file" -c "$MATRIX_OS_LEGACY_CLEANUP_SQL"
   fi
 }
 
