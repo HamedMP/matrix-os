@@ -35,8 +35,8 @@ import type { OwnerPlanSync } from '../owner-plan-identity.js';
  *    free entitlement is the record of admission: a later request skips the
  *    invite, so a failed metal create never strands an owner whose single
  *    invite is already used. It also skips the ceiling while the owner still
- *    counts (a live computer, or inside the build window); after that the
- *    owner waits for a free slot like a new one (ENG-735).
+ *    counts (a live or pending computer); an abandoned or exhausted owner
+ *    waits for a free place like a new one (ENG-735).
  * 2. `MetalProvisioner.provision` places, records and creates the VM. It is
  *    idempotent through the active-runtime unique index: a repeat or
  *    concurrent request returns the runtime already in the slot.
@@ -192,7 +192,7 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
         if (!invite || invite.consumedAt) return { kind: 'waitlisted' };
       }
       await takeCapacityLock(trx);
-      if (await countFreeOwners(trx, at) >= config.maxRuntimes) return { kind: 'busy' };
+      if (await countFreeOwners(trx, at, config.maxProvisionAttempts) >= config.maxRuntimes) return { kind: 'busy' };
       // Redemption is the last check: every return above leaves the invite unconsumed.
       if (inviteRequired && await redeemFreeTierInvite(trx, clerkUserId) !== 'redeemed') {
         return { kind: 'waitlisted' };
@@ -205,17 +205,17 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
 
   /**
    * Runs in the metal claim transaction, before the runtime row is written
-   * (ENG-735). An owner who still counts (a live computer, or inside the build
-   * window) keeps their slot. One whose earlier build never produced a
-   * computer stopped counting when the window closed, so they take a slot
-   * under the ceiling again; the new row is written under the same lock, so
-   * concurrent returning owners cannot overfill it.
+   * (ENG-735). An owner who still counts (a live or pending computer, see
+   * countFreeOwners) keeps their place. One who stopped counting (abandoned,
+   * or builds exhausted) takes a place under the ceiling again; the new row is
+   * written under the same lock, so concurrent returning owners cannot
+   * overfill it.
    */
   async function claimFreeSlot(trx: PlatformDB, clerkUserId: string): Promise<'busy' | null> {
     const at = now();
     await takeCapacityLock(trx);
-    if (await countsAsFreeOwner(trx, clerkUserId, at)) return null;
-    return await countFreeOwners(trx, at) >= config.maxRuntimes ? 'busy' : null;
+    if (await countsAsFreeOwner(trx, clerkUserId, at, config.maxProvisionAttempts)) return null;
+    return await countFreeOwners(trx, at, config.maxProvisionAttempts) >= config.maxRuntimes ? 'busy' : null;
   }
 
   async function reconcileExpired(clerkUserId: string): Promise<void> {

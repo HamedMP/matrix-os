@@ -1347,7 +1347,10 @@ async function startPlatformServerWithCleanup(
   // ENG-520 launch guard: expire free owners' open paid Checkout sessions; cancel and refund late subscriptions.
   const freeOwnerBilling = createFreeOwnerBillingRuntime({ db, env: appEnv, backgroundWorkersEnabled });
   registerCustomMcpStartupCleanup(freeOwnerBilling.stop);
-  const freeTier = createFreeTierRuntime({ db, config: freeTierConfig, metal: metalRuntime?.provisioner, flags: serverFlags,
+  // The metal build attempt ceiling decides when a failed free build stops holding a free place (ENG-735).
+  const freeTierRuntimeConfig = freeTierConfig && customerVpsDependencies
+    ? { ...freeTierConfig, maxProvisionAttempts: customerVpsDependencies.config.maxProvisionAttempts } : freeTierConfig;
+  const freeTier = createFreeTierRuntime({ db, config: freeTierRuntimeConfig, metal: metalRuntime?.provisioner, flags: serverFlags,
     telemetry: ownerTelemetry.telemetry, planSync: ownerTelemetry.planSync,
     ...(freeOwnerBilling.afterAdmitted ? { afterAdmitted: freeOwnerBilling.afterAdmitted } : {}) });
   ownedMachines = createOwnedMachinesRuntime({

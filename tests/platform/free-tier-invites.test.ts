@@ -6,7 +6,7 @@ import {
   addFreeTierInvite,
   countFreeOwners,
   createFreeTierOperatorRoutes,
-  FREE_ADMISSION_BUILD_WINDOW_MS,
+  FREE_ADMISSION_ABANDONED_AFTER_MS,
   getFreeTierInvite,
   readFreeTierCapacity,
   redeemFreeTierInvite,
@@ -131,46 +131,54 @@ describe('free tier invite repository', () => {
     });
   });
 
-  // ENG-735: production counted 148 admitted owners whose metal create failed
-  // and who never got a computer, so the ceiling refused new signups while the
-  // host had room. Fault detected: an entitlement without a computer holding a
-  // free slot forever.
-  it('counts an admitted owner without a live computer only while their build window is open', async () => {
+  // ENG-735: production counted 148 admitted owners with no computer, so the
+  // ceiling refused new signups while the host had room. Most were owners
+  // being moved from Hetzner to metal, whose places must not be released while
+  // their move is pending. Faults detected: a pending owner losing their place,
+  // and a definitively failed or abandoned admission holding one forever.
+  it('counts an owner while their computer is live or pending, and not once it failed for good or was abandoned', async () => {
     const now = new Date('2026-12-07T12:00:00.000Z');
-    const longAgo = new Date(now.getTime() - FREE_ADMISSION_BUILD_WINDOW_MS - 60_000);
-    const recently = new Date(now.getTime() - FREE_ADMISSION_BUILD_WINDOW_MS + 60_000);
+    const ago = (ms: number) => new Date(now.getTime() - ms);
+    const abandoned = ago(FREE_ADMISSION_ABANDONED_AFTER_MS + 60_000);
+    const pending = ago(FREE_ADMISSION_ABANDONED_AFTER_MS - 60_000);
     await createMetalHostsRepository(db.kysely).upsert({
       id: 'host-a', name: 'host-a', apiUrl: 'https://host-a.metal.example.test:8443', ingressHost: 'host-a.metal.example.test',
       status: 'active', memoryCapacityMib: 131072, admissionCeilingMib: 114688,
     });
-    const base = {
-      imageVersion: 'test', provisionedAt: longAgo.toISOString(), activationState: 'authorized' as const,
-      substrate: 'metal' as const, metalHostId: 'host-a',
-    };
-    const owners = {
-      running: 'user_running', suspended: 'user_suspended', provisioning: 'user_building',
-      recent: 'user_recent', stranded: 'user_stranded', failed: 'user_failed', deleted: 'user_deleted', preview: 'user_preview',
-    };
-    for (const [key, owner] of Object.entries(owners)) {
-      await upsertBillingEntitlement(db, buildFreeEntitlement(owner, key === 'recent' ? recently : longAgo));
-    }
-    await insertUserMachine(db, { ...base, machineId: 'm1', clerkUserId: owners.running, handle: 'r', status: 'running' });
-    await insertUserMachine(db, { ...base, machineId: 'm2', clerkUserId: owners.suspended, handle: 's', status: 'suspended' });
-    await insertUserMachine(db, { ...base, machineId: 'm3', clerkUserId: owners.provisioning, handle: 'b', status: 'provisioning' });
-    await insertUserMachine(db, { ...base, machineId: 'm4', clerkUserId: owners.failed, handle: 'f', status: 'failed' });
-    await insertUserMachine(db, {
-      ...base, machineId: 'm5', clerkUserId: owners.deleted, handle: 'd', status: 'deleted', deletedAt: longAgo.toISOString(),
+    const vm = (machineId: string, clerkUserId: string, status: string, extra: Record<string, unknown> = {}) => insertUserMachine(db, {
+      imageVersion: 'test', provisionedAt: abandoned.toISOString(), activationState: 'authorized', substrate: 'metal',
+      metalHostId: 'host-a', machineId, clerkUserId, handle: machineId, status, ...extra,
     });
-    // A preview on the same host is never a free runtime (spec 2712).
-    await insertUserMachine(db, {
-      ...base, machineId: 'm6', clerkUserId: owners.preview, handle: 'pv', status: 'running',
-      provisioningClass: 'preview', runtimeSlot: 'pv',
-    });
+    const admit = (owner: string, at: Date) => upsertBillingEntitlement(db, buildFreeEntitlement(owner, at));
 
-    // running, suspended, provisioning, and the recent admission still inside its window.
-    expect(await countFreeOwners(db, now)).toBe(4);
-    expect(await readFreeTierCapacity(db, { maxRuntimes: 10, inviteRequired: true }, now))
-      .toMatchObject({ runtimes: 4, running: 1 });
+    // Counted: a live computer, however old the admission.
+    for (const [owner, status] of [['user_running', 'running'], ['user_suspended', 'suspended'], ['user_building', 'provisioning']]) {
+      await admit(owner!, abandoned);
+      await vm(`m-${status}`, owner!, status!);
+    }
+    // Counted: admitted (or moved) recently with no computer yet, the migration case.
+    await admit('user_migrating', pending);
+    // Counted: an old admission whose latest build attempt is recent, even if that row was since deleted.
+    await admit('user_rebuilt', abandoned);
+    await vm('m-rebuilt', 'user_rebuilt', 'deleted', { provisionedAt: pending.toISOString(), deletedAt: now.toISOString() });
+    // Counted: a recent failed first build the owner can still retry.
+    await admit('user_retrying', pending);
+    await vm('m-retrying', 'user_retrying', 'failed', { attempt: 1, provisionedAt: pending.toISOString() });
+
+    // Not counted: abandoned, no computer and no activity inside the window.
+    await admit('user_abandoned', abandoned);
+    // Not counted: definitively failed, every build attempt used, even though recent.
+    await admit('user_exhausted', pending);
+    await vm('m-exhausted', 'user_exhausted', 'failed', { attempt: 3, provisionedAt: pending.toISOString() });
+    // Not counted: a preview on the same host is never a free runtime (spec 2712).
+    await admit('user_preview', abandoned);
+    await vm('m-preview', 'user_preview', 'running', { provisioningClass: 'preview', runtimeSlot: 'pv' });
+
+    expect(await countFreeOwners(db, now, 3)).toBe(6);
+    expect(await readFreeTierCapacity(db, { maxRuntimes: 10, inviteRequired: true, maxProvisionAttempts: 3 }, now))
+      .toMatchObject({ runtimes: 6, running: 1 });
+    // A higher attempt ceiling makes the exhausted owner retryable again, so they count.
+    expect(await countFreeOwners(db, now, 4)).toBe(7);
   });
 });
 

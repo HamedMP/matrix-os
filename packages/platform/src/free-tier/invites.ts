@@ -5,7 +5,7 @@ import { sql, type ColumnType } from 'kysely';
 import { z } from 'zod/v4';
 import type { PlatformDB } from '../db.js';
 import { timingSafeTokenEquals } from '../platform-token.js';
-import { CUSTOMER_VPS_REGISTRATION_TOKEN_TTL_MS } from '../customer-vps-config.js';
+import { CUSTOMER_VPS_DEFAULT_MAX_PROVISION_ATTEMPTS } from '../customer-vps-config.js';
 import type { FreeTierConfig } from './config.js';
 import { FREE_RUNTIME_SLOT } from './free-entitlement.js';
 
@@ -97,53 +97,75 @@ export async function redeemFreeTierInvite(db: PlatformDB, clerkUserId: string):
 }
 
 /**
- * How long an admitted owner counts without a live computer: the registration
- * window of the build their admission starts. Inside it the owner is between
- * admission and their VM row, or retrying a failed create; after it, an owner
- * whose build never produced a computer stops holding a free slot (ENG-735).
+ * How long an admitted owner with no live computer keeps their place after
+ * their last admission or build attempt (ENG-735). Owners moved onto the free
+ * plan (the 2026-12-06 Hetzner-to-metal move) may have no computer for days
+ * until they come back or the move is completed for them, so their place is
+ * held well past one build's registration window. Two weeks of no admission
+ * and no build attempt means the admission was abandoned.
  */
-export const FREE_ADMISSION_BUILD_WINDOW_MS = CUSTOMER_VPS_REGISTRATION_TOKEN_TTL_MS;
+export const FREE_ADMISSION_ABANDONED_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
 
 /**
- * Admitted free owners who hold or are acquiring a free computer: this is the
- * quantity `maxRuntimes` caps. An owner counts while their stored free
- * entitlement is joined by a live (not failed, not deleted) customer metal
- * runtime in the free slot, and also while their admission is inside the
- * build window, so an owner mid-build or retrying a failed create keeps their
- * slot. A free entitlement alone, past that window, holds no capacity:
- * admission checks the ceiling again before that owner builds. Previews share
- * metal hosts but are never free runtimes (spec 2712).
+ * Free owners holding or still waiting for a free computer: the quantity
+ * `maxRuntimes` caps. An owner with a stored free entitlement counts:
+ *
+ * - while they hold a live (not failed, not deleted) customer metal runtime in
+ *   the free slot, however old their admission; otherwise
+ * - while their computer is pending: their admission, or their latest build
+ *   attempt (even one whose row was since deleted), is inside
+ *   `FREE_ADMISSION_ABANDONED_AFTER_MS`, and their build has not failed for
+ *   good.
+ *
+ * Failed for good: the free slot's active row is a failed first build that
+ * used every attempt (`maxProvisionAttempts`), which the provisioner refuses
+ * to rebuild (`retry_exhausted`). A failed computer that once ran is not: it
+ * waits for support and keeps its place while pending. An owner who stopped
+ * counting checks the ceiling again before building (the metal claim's
+ * admission hook). Previews share metal hosts but are never free runtimes
+ * (spec 2712).
  */
-export async function countFreeOwners(db: PlatformDB, now: Date = new Date()): Promise<number> {
-  const row = await countedFreeOwners(db, now)
+export async function countFreeOwners(
+  db: PlatformDB,
+  now: Date = new Date(),
+  maxProvisionAttempts: number = CUSTOMER_VPS_DEFAULT_MAX_PROVISION_ATTEMPTS,
+): Promise<number> {
+  const row = await countedFreeOwners(db, now, maxProvisionAttempts)
     .select(sql<string>`count(*)`.as('count'))
     .executeTakeFirstOrThrow();
   return Number(row.count);
 }
 
 /** Whether this owner counts against the ceiling (see countFreeOwners). */
-export async function countsAsFreeOwner(db: PlatformDB, clerkUserId: string, now: Date = new Date()): Promise<boolean> {
-  const row = await countedFreeOwners(db, now)
+export async function countsAsFreeOwner(
+  db: PlatformDB,
+  clerkUserId: string,
+  now: Date = new Date(),
+  maxProvisionAttempts: number = CUSTOMER_VPS_DEFAULT_MAX_PROVISION_ATTEMPTS,
+): Promise<boolean> {
+  const row = await countedFreeOwners(db, now, maxProvisionAttempts)
     .select('e.clerk_user_id')
     .where('e.clerk_user_id', '=', clerkUserId)
     .executeTakeFirst();
   return Boolean(row);
 }
 
-function countedFreeOwners(db: PlatformDB, now: Date) {
-  const since = new Date(now.getTime() - FREE_ADMISSION_BUILD_WINDOW_MS).toISOString();
+function countedFreeOwners(db: PlatformDB, now: Date, maxProvisionAttempts: number) {
+  const since = new Date(now.getTime() - FREE_ADMISSION_ABANDONED_AFTER_MS).toISOString();
+  const freeSlotRows = sql`user_machines m WHERE m.clerk_user_id = e.clerk_user_id AND m.substrate = 'metal'
+    AND m.provisioning_class = 'customer' AND m.runtime_slot = ${FREE_RUNTIME_SLOT}`;
   return db.executor.selectFrom('billing_entitlements as e')
     .where('e.source', '=', 'free')
-    .where((eb) => eb.or([
-      eb(sql<Date>`e.effective_from::timestamptz`, '>=', sql<Date>`${since}::timestamptz`),
-      eb.exists(eb.selectFrom('user_machines as m').select(sql<number>`1`.as('one'))
-        .whereRef('m.clerk_user_id', '=', 'e.clerk_user_id')
-        .where('m.substrate', '=', 'metal')
-        .where('m.provisioning_class', '=', 'customer')
-        .where('m.runtime_slot', '=', FREE_RUNTIME_SLOT)
-        .where('m.status', '!=', 'failed')
-        .where('m.deleted_at', 'is', null)),
-    ]));
+    .where(sql<boolean>`(
+      EXISTS (SELECT 1 FROM ${freeSlotRows} AND m.deleted_at IS NULL AND m.status <> 'failed')
+      OR (
+        GREATEST(e.effective_from::timestamptz,
+          (SELECT max(m.provisioned_at::timestamptz) FROM ${freeSlotRows})) >= ${since}::timestamptz
+        AND NOT EXISTS (SELECT 1 FROM ${freeSlotRows} AND m.deleted_at IS NULL AND m.status = 'failed'
+          AND m.attempt >= ${maxProvisionAttempts}
+          AND m.last_seen_at IS NULL AND m.recovery_old_server_id IS NULL)
+      )
+    )`);
 }
 
 export async function readFreeTierCapacity(
@@ -167,7 +189,7 @@ export async function readFreeTierCapacity(
     .where('consumed_at', 'is', null)
     .executeTakeFirstOrThrow();
   return {
-    runtimes: await countFreeOwners(db, now),
+    runtimes: await countFreeOwners(db, now, config.maxProvisionAttempts),
     maxRuntimes: config.maxRuntimes,
     running: Number(running.running),
     invitesPending: Number(invites.pending),

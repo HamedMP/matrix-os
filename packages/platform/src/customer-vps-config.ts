@@ -14,6 +14,9 @@ import {
  */
 export const CUSTOMER_VPS_REGISTRATION_TOKEN_TTL_MS = 60 * 60 * 1000;
 
+/** Builds of one runtime slot before a failed first build is no longer rebuilt (`retry_exhausted`). */
+export const CUSTOMER_VPS_DEFAULT_MAX_PROVISION_ATTEMPTS = 3;
+
 export interface CustomerVpsConfig {
   hetznerApiToken: string;
   location: string;
@@ -172,7 +175,7 @@ export function loadCustomerVpsConfig(env: NodeJS.ProcessEnv = process.env): Cus
     registrationTokenTtlMs: CUSTOMER_VPS_REGISTRATION_TOKEN_TTL_MS,
     reconciliationBatchSize: numberFromEnv(env.CUSTOMER_VPS_RECONCILIATION_BATCH_SIZE, 50),
     reconciliationStaleAfterMs: numberFromEnv(env.CUSTOMER_VPS_RECONCILIATION_STALE_AFTER_MS, 10 * 60 * 1000),
-    maxProvisionAttempts: numberFromEnv(env.CUSTOMER_VPS_MAX_PROVISION_ATTEMPTS, 3),
+    maxProvisionAttempts: numberFromEnv(env.CUSTOMER_VPS_MAX_PROVISION_ATTEMPTS, CUSTOMER_VPS_DEFAULT_MAX_PROVISION_ATTEMPTS),
     previewProvisioningLimit: boundedIntegerFromEnv(
       env.CUSTOMER_VPS_PREVIEW_PROVISIONING_LIMIT,
       DEFAULT_PREVIEW_PROVISIONING_LIMIT,
