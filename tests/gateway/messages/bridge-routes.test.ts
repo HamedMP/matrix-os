@@ -320,29 +320,31 @@ describe("messaging bridge owner routes", () => {
     expect((await call("POST", `/whatsapp/link/${linkId}/step`, { stepId: qr.stepId })).status).toBe(404);
   });
 
-  it("logs out a login that completes after the owner cancelled the link", async () => {
+  it("cancels a link that completes after the owner cancelled it by its process, never logging out a relink of the same account", async () => {
     const qr = { type: "display_and_wait", stepId: "fi.mau.whatsapp.qr", display: { kind: "qr", data: "2@x" } };
-    platform.reply("POST /whatsapp/login/start", { status: 200, body: { loginProcessId: "proc_late", step: qr } });
+    platform.reply("POST /whatsapp/login/start",
+      { status: 200, body: { loginProcessId: "proc_late", step: qr } },
+      { status: 200, body: { loginProcessId: "proc_relink", step: { type: "complete", loginId: "login_late" } } });
     platform.reply("POST /whatsapp/login/step", { status: 200, body: { loginProcessId: "proc_late", step: { type: "complete", loginId: "login_late" } } });
     platform.reply("POST /whatsapp/login/cancel", { status: 200, body: { ok: true } });
     platform.reply("POST /whatsapp/logout", { status: 200, body: { ok: true } });
     const { linkId } = MessagingBridgeLinkProgressSchema.parse((await call("POST", "/whatsapp/link", {})).body);
-    events.length = 0;
 
-    // The QR step long-polls at the bridge; the owner closes the dialog meanwhile.
+    // The QR step completed at the bridge but its answer is delayed; the owner cancels and links the same account again.
     const openStep = platform.hold("POST /whatsapp/login/step");
     const stepping = call("POST", `/whatsapp/link/${linkId}/step`, { stepId: qr.stepId });
     await vi.waitFor(() => expect(platform.calls.some((entry) => entry.route === "POST /whatsapp/login/step")).toBe(true));
     expect(await call("POST", `/whatsapp/link/${linkId}/cancel`)).toEqual({ status: 200, body: { ok: true } });
+    expect((await call("POST", "/whatsapp/link", {})).body.step).toEqual({ type: "complete", loginId: "login_late" });
     openStep();
 
     expect((await stepping).status).toBe(404);
-    await expect(store.listBridgeAccounts(ownerId)).resolves.toEqual([]);
-    expect(platform.calls.filter((entry) => entry.route === "POST /whatsapp/logout").map((entry) => entry.body)).toEqual([
-      { loginId: "login_late" },
+    // Only the platform can tell whether that process's login was since claimed by the relink.
+    expect(platform.calls.filter((entry) => entry.route === "POST /whatsapp/logout")).toEqual([]);
+    expect(platform.calls.filter((entry) => entry.route === "POST /whatsapp/login/cancel").map((entry) => entry.body)).toEqual([
+      { loginProcessId: "proc_late" }, { loginProcessId: "proc_late" },
     ]);
-    expect(events.map((entry) => entry.event.scope)).not.toContain("accounts");
-    expect(homeserver.syncCalls).toHaveLength(0);
+    expect((await store.listBridgeAccounts(ownerId)).map((account) => account.loginId)).toEqual(["login_late"]);
   });
 
   it("accepts cookie-sized login values on the step route", async () => {
