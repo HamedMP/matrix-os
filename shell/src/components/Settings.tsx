@@ -4,6 +4,7 @@ import { useGettingStartedBlocker } from "@matrix-os/ui";
 import { useEffect, useEffectEvent, useState } from "react";
 import Image from "next/image";
 import {
+  Bell,
   PaletteIcon,
   UserIcon,
   MessageSquareIcon,
@@ -51,6 +52,7 @@ import { DefaultInstallsStep } from "./onboarding/DefaultInstallsStep";
 import type { DeveloperToolId } from "./onboarding/developer-tools";
 import type { TerminalLaunchAction } from "@/lib/terminal-launch";
 import OrganizationSection from "./settings/sections/OrganizationSection";
+import { NotificationsSection } from "./settings/sections/NotificationsSection";
 
 
 const sections = [
@@ -62,6 +64,7 @@ const sections = [
   { id: "ai-usage", label: "AI usage", icon: SparklesIcon },
   { id: "chat-import", label: "Import chats", icon: UploadIcon },
   { id: "plugins", label: "Plugins", icon: PuzzleIcon },
+  { id: "notifications", label: "Notifications", icon: Bell },
   { id: "appearance", label: "Appearance", icon: PaletteIcon },
   { id: "organization", label: "Organization", icon: UsersIcon },
   { id: "identity-personality", label: "Identity & personality", icon: UserIcon },
@@ -401,6 +404,7 @@ function SettingsFrame({
             </aside>
 
             <main hidden={mobile && !mobileDetail} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
+              {activeSection === "notifications" && <NotificationsSection mobile={mobile} />}
               {activeSection === "appearance" && <AppearanceSection />}
               {showBillingSection && activeSection === "organization" && <OrganizationSection />}
               {activeSection === "agents-providers" && (

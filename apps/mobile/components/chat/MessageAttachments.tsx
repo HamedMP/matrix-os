@@ -32,16 +32,17 @@ export interface MessageAttachmentsProps {
    * what an agent made: shown whole across the reply's width.
    */
   variant?: "sent" | "reply";
+  onLayout?: () => void;
 }
 
 /** What was sent with a message: photos as pictures, anything else by name. */
-export function MessageAttachments({ attachments, renderComputerPhoto, variant = "sent" }: MessageAttachmentsProps) {
+export function MessageAttachments({ attachments, renderComputerPhoto, variant = "sent", onLayout }: MessageAttachmentsProps) {
   // A photo alone is shown larger than photos side by side.
   const alone = attachments.length === 1;
   const reply = variant === "reply";
 
   return (
-    <View testID="message-attachments" style={[styles.attachments, reply && styles.replyAttachments]}>
+    <View testID="message-attachments" onLayout={onLayout} style={[styles.attachments, reply && styles.replyAttachments]}>
       {attachments.map((attachment) => (
         attachment.kind === "image"
           ? <Photo key={attachment.id} attachment={attachment} alone={alone} reply={reply} renderComputerPhoto={renderComputerPhoto} />

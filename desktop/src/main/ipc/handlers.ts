@@ -8,7 +8,7 @@ import type { EmbedService } from "../embeds/embed-service";
 import type { LocalStore, LocalStoreKey } from "../persistence/local-store";
 import type { RecordingTarget, ShortcutService } from "../shortcuts/shortcut-service";
 import type { DesktopReleaseNotes, DesktopUpdateSnapshot } from "../../shared/desktop-update";
-import type { CodingAgentNotificationPreferences, CodingAgentNotificationPreferencesUpdate, CreateAgentThreadRequest, FileBrowseRequest, FileBrowseResponse, FileReadRequest, FileReadResponse, FileSearchRequest, FileSearchResponse, FileWriteRequest, FileWriteResponse, ProjectAgentWorkspace, ReviewSnapshot, ReviewSummary, RuntimeSummary, SourceControlCreatePullRequestRequest, SourceControlCreatePullRequestResponse, SourceControlPrepareCommitRequest, SourceControlPrepareCommitResponse, SupportIdentityResponse } from "@matrix-os/contracts";
+import type { CreateAgentThreadRequest, FileBrowseRequest, FileBrowseResponse, FileReadRequest, FileReadResponse, FileSearchRequest, FileSearchResponse, FileWriteRequest, FileWriteResponse, ProjectAgentWorkspace, ReviewSnapshot, ReviewSummary, RuntimeSummary, SourceControlCreatePullRequestRequest, SourceControlCreatePullRequestResponse, SourceControlPrepareCommitRequest, SourceControlPrepareCommitResponse, SupportIdentityResponse } from "@matrix-os/contracts";
 import type { CodingAgentProjectWorkspaceRequest } from "../../shared/coding-agent-project-workspace";
 import type { z } from "zod/v4";
 import { AgentThreadSnapshotSchema } from "@matrix-os/contracts";
@@ -29,8 +29,8 @@ export interface HandlerContext {
   shortcuts: Pick<ShortcutService, "snapshot" | "set" | "setRecording" | "setTerminalClaims">;
   embeds: EmbedService;
   openExternal: (url: string) => Promise<void>;
-  setBadgeCount: (count: number) => void;
-  notify: (input: { threadId: string; title: string; body: string; kind: string }) => void;
+  setBadgeCount: (count: number, session: InvokeRequest<"badge:set">["session"]) => void;
+  notify: (input: InvokeRequest<"notify">) => void;
   onRuntimeChanged: (slot: string) => void;
   checkUpdate: () => Promise<DesktopUpdateSnapshot>;
   getUpdateSnapshot: () => DesktopUpdateSnapshot;
@@ -61,10 +61,6 @@ export interface HandlerContext {
   fetchProjectWorkspace: (
     request: CodingAgentProjectWorkspaceRequest,
   ) => Promise<ProjectAgentWorkspace>;
-  fetchNotificationPreferences: () => Promise<CodingAgentNotificationPreferences>;
-  updateNotificationPreferences: (
-    request: CodingAgentNotificationPreferencesUpdate,
-  ) => Promise<CodingAgentNotificationPreferences>;
   fetchHermesConfiguration: () => Promise<InvokeResponse<"runtime:get-hermes-configuration">>;
   fetchHermesEnvironment: () => Promise<InvokeResponse<"runtime:get-hermes-environment">>;
   updateHermesConfiguration: (
@@ -284,8 +280,6 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
   });
   handle("runtime:get-summary", () => ctx.fetchRuntimeSummary());
   handle("runtime:get-project-workspace", (request) => ctx.fetchProjectWorkspace(request));
-  handle("runtime:get-notification-preferences", () => ctx.fetchNotificationPreferences());
-  handle("runtime:update-notification-preferences", (request) => ctx.updateNotificationPreferences(request));
   handle("runtime:get-hermes-configuration", () => ctx.fetchHermesConfiguration());
   handle("runtime:get-hermes-environment", () => ctx.fetchHermesEnvironment());
   handle("runtime:update-hermes-configuration", (request) => ctx.updateHermesConfiguration(request));
@@ -411,8 +405,8 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
     return { ok: true };
   });
 
-  handle("badge:set", ({ count }) => {
-    ctx.setBadgeCount(count);
+  handle("badge:set", ({ count, session }) => {
+    ctx.setBadgeCount(count, session);
     return { ok: true };
   });
 

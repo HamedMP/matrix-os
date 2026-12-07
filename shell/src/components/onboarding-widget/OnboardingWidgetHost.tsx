@@ -1,5 +1,6 @@
 "use client";
 
+import { useDesktopMode } from "@/stores/desktop-mode";
 import type { CanonicalProviderCatalog } from "@matrix-os/contracts";
 import {
   DEFAULT_ONBOARDING_PREFS,
@@ -91,8 +92,11 @@ function useShellOnboardingIdentity(account: string, gatewayUrl: string): ShellO
 
 /** A maximized Chat already shows the conversation the widget would open. */
 function useChatFullscreen(): boolean {
+  const mode = useDesktopMode((state) => state.mode);
   return useWindowManager((state) => {
-    const fullscreen = state.fullscreenWindowId ? state.windows.find((window) => window.id === state.fullscreenWindowId) : undefined;
+    const fullscreenId = mode === "canvas"
+      ? state.canvasFullscreenWindowId : state.fullscreenWindowId;
+    const fullscreen = state.windows.find((window) => window.id === fullscreenId);
     return fullscreen?.path === "__chat__" && !fullscreen.minimized;
   });
 }

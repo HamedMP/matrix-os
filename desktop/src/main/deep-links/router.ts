@@ -1,5 +1,5 @@
 // Routes every `matrixos://` link the app receives (cold-start argv, a second
-// instance, `open-url`, or an app shim) to the installed-app or shared-app
+// instance, `open-url`, or an app shim) to the installed-app, shared-app or notification
 // handler. Electron-free: the main window is reached through callbacks.
 import { isDesktopDeepLink, type DesktopChannelIdentity } from "../../shared/channel-identity";
 import type { SharedAppDeepLink } from "../../shared/shared-app-deep-link-ipc";
@@ -14,6 +14,7 @@ export interface DesktopDeepLinkRouterOptions {
   reopenMainWindow(): void;
   /** Sends a shared-app link to the main renderer; false when there is no live main window. */
   sendSharedAppLink(link: SharedAppDeepLink): boolean;
+  handleNotificationLink?(url: string): boolean;
 }
 
 export function createDesktopDeepLinkRouter(options: DesktopDeepLinkRouterOptions) {
@@ -23,12 +24,13 @@ export function createDesktopDeepLinkRouter(options: DesktopDeepLinkRouterOption
   const sharedApps = createSharedAppDeepLinks({ schemes, send: options.sendSharedAppLink });
   // `matrixos://app/<installId>` (spec 2711): held until install records and auth are loaded.
   const installedApps = createInstalledAppDeepLinks({ schemes });
+  const handleMainLink = (url: string) => options.handleNotificationLink?.(url) || sharedApps.handle(url);
   const handle = createDesktopDeepLinkHandler({
     isDeepLink,
     hasMainWindow: options.hasMainWindow,
     focusMainWindow: options.focusMainWindow,
     reopenMainWindow: options.reopenMainWindow,
-    links: sharedApps,
+    links: { handle: handleMainLink },
   });
 
   return {
@@ -39,7 +41,7 @@ export function createDesktopDeepLinkRouter(options: DesktopDeepLinkRouterOption
     /** Windows/Linux cold start passes the link in argv; it is held until its handler is ready. */
     coldStart(argv: readonly string[]): void {
       const link = argv.find(isDeepLink);
-      if (link && !installedApps.handle(link)) sharedApps.handle(link);
+      if (link && !installedApps.handle(link)) handleMainLink(link);
     },
 
     /** Installed-app links open their own window without raising the main one. */

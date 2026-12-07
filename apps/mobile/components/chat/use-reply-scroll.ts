@@ -40,7 +40,8 @@ function findOpeningIndex(
 ) {
   if (turn?.openingIndex !== null) return -1;
   return messages.findLastIndex((message, index) =>
-    index < anchorIndex && message.role === "assistant" && message.text.length > 0
+    index < anchorIndex && message.role === "assistant"
+    && (message.text.length > 0 || Boolean(message.attachments?.length))
     && (running ? message.isRunning : turn.startedAt === undefined || message.createdAt >= turn.startedAt),
   );
 }
@@ -96,7 +97,7 @@ export function useReplyScroll(messages: TranscriptMessage[], chatId?: string | 
 
   const openingIndex = currentTurn?.openingIndex;
   useLayoutEffect(() => {
-    // Let the first text lay out before positioning it. In an inverted list
+    // Let the first reply content lay out before positioning it. In an inverted list
     // viewPosition=1 aligns the visual top of the row with the viewport top.
     if (openingIndex != null && !holding) {
       list.current?.scrollToIndex({ index: openingIndex, viewPosition: 1, animated: false });

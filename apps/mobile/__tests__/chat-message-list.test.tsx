@@ -14,8 +14,6 @@ import { drawnTestIds } from "./chat-test-utils";
 import { CONTEXT_MENU_TEST_IDS, menuAround, menuItem, menuItemLabels } from "./context-menu-test-utils";
 import { flat, resetReduceMotion } from "./ui-test-utils";
 
-jest.mock("micromark", () => ({ micromark: jest.fn() }));
-jest.mock("micromark-extension-gfm", () => ({ gfm: jest.fn(), gfmHtml: jest.fn() }));
 // Jest resolves the iOS files, so each message sits in a native context menu.
 jest.mock("@expo/ui/swift-ui", () => mockContextMenu.swiftUiContextMenuModule());
 
@@ -122,6 +120,24 @@ describe("MessageList", () => {
     fireEvent(screen.getByTestId("assistant-text"), "layout", textLayout);
 
     expect(scrollToIndex).toHaveBeenCalledTimes(1);
+    expect(scrollToIndex).toHaveBeenCalledWith({ index: 0, viewPosition: 1, animated: false });
+    expect(screen.UNSAFE_getByType(FlatList).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 1 });
+  });
+
+  it.each([
+    { text: "![Boat](~/data/images/boat.png)" },
+    { text: "", attachments: [{ id: "image", label: "Boat", kind: "image" as const, path: "data/images/boat.png" }] },
+  ])("anchors a completed image-only reply from its attachment layout", (imageReply) => {
+    const scrollToIndex = jest.spyOn(FlatList.prototype, "scrollToIndex").mockImplementation(() => {});
+    const placeholder = { ...reply, id: "run-placeholder-1", text: "", isRunning: true };
+    const renderComputerPhoto = () => <View testID="reply-image" />;
+    const view = render(<MessageList messages={[placeholder, question]} chatId="chat_1" renderComputerPhoto={renderComputerPhoto} />);
+    expect(scrollToIndex).not.toHaveBeenCalled();
+
+    view.rerender(<MessageList messages={[{ ...reply, ...imageReply }, question]} chatId="chat_1" renderComputerPhoto={renderComputerPhoto} />);
+    expect(screen.queryByTestId("assistant-text")).toBeNull();
+    fireEvent(screen.getByTestId("message-attachments"), "layout", textLayout);
+
     expect(scrollToIndex).toHaveBeenCalledWith({ index: 0, viewPosition: 1, animated: false });
     expect(screen.UNSAFE_getByType(FlatList).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 1 });
   });
@@ -248,6 +264,90 @@ describe("MessageList", () => {
     // A reply's picture is shown whole; a user's thumbnail may be cropped.
     expect(photo.props.accessibilityHint).toBe("contain");
     expect(flat(screen.getByTestId("message-attachments"))).toMatchObject({ maxWidth: "100%", justifyContent: "flex-start" });
+  });
+
+  it.each([
+    ["Matrix Dawn wallpaper", "~/system/wallpapers/matrix-dawn.webp", "system/wallpapers/matrix-dawn.webp"],
+    ["Generated boat", "/home/matrix/home/data/images/blue%20boat.png", "data/images/blue boat.png"],
+    ["Versioned boat", "~/data/images/blue(boat(1)).png", "data/images/blue(boat(1)).png"],
+  ])("draws %s from a Markdown image reference in an agent reply", (label, source, path) => {
+    const renderComputerPhoto = jest.fn(({ label: photoLabel }: ComputerPhotoRequest) => (
+      <View accessibilityLabel={photoLabel} testID="inline-reply-photo" />
+    ));
+    render(
+      <MessageList
+        messages={[message({ id: "msg_reference", role: "assistant", text: "Here it is.\n\n![" + label + "](" + source + ")\n\nThe full image." })]}
+        chatId="chat_1"
+        renderComputerPhoto={renderComputerPhoto}
+      />,
+    );
+
+    const photo = screen.getByTestId("inline-reply-photo");
+    expect(photo.props.accessibilityLabel).toBe(label);
+    expect(within(screen.getByTestId("assistant-text")).queryByTestId("inline-reply-photo")).toBeNull();
+    expect(renderComputerPhoto).toHaveBeenCalledWith(expect.objectContaining({ path, label, fit: "contain" }));
+    expect(screen.getByText("Here it is.")).toBeTruthy();
+    expect(screen.getByText("The full image.")).toBeTruthy();
+    expect(screen.queryByText("!" + label)).toBeNull();
+  });
+
+  it.each([
+    "Here is the boat: ![Boat](~/data/images/boat.png)",
+    "- Here is the boat: ![Boat](~/data/images/boat.png)",
+    "> Here is the boat: ![Boat](~/data/images/boat.png)",
+    "| Caption | Image |\n| --- | --- |\n| Here is the boat: | ![Boat](~/data/images/boat.png) |",
+  ])("displays an image referenced in reply text: %s", (text) => {
+    const renderComputerPhoto = jest.fn(({ label }: ComputerPhotoRequest) => <View accessibilityLabel={label} />);
+    render(
+      <MessageList
+        messages={[message({ id: "msg_reference", role: "assistant", text })]}
+        chatId="chat_1"
+        renderComputerPhoto={renderComputerPhoto}
+      />,
+    );
+
+    expect(screen.getByLabelText("Boat")).toBeTruthy();
+    expect(screen.getByText(/Here is the boat:/)).toBeTruthy();
+    expect(screen.queryByText("Boat")).toBeNull();
+  });
+
+  it.each(["*", "**", "***", "~~"])("removes %s wrappers that would be empty after displaying a reply image", (mark) => {
+    const renderComputerPhoto = jest.fn(({ label }: ComputerPhotoRequest) => <View accessibilityLabel={label} />);
+    const text = `See ${mark}![Boat](~/data/images/boat.png)${mark} for details.`;
+    render(
+      <MessageList
+        messages={[message({ id: "msg_reference", role: "assistant", text })]}
+        chatId="chat_1"
+        renderComputerPhoto={renderComputerPhoto}
+      />,
+    );
+
+    expect(screen.getByLabelText("Boat")).toBeTruthy();
+    expect(screen.getByText("See for details.")).toBeTruthy();
+  });
+
+  it("keeps image syntax in a code block or outside the computer scope out of the photo loader", () => {
+    const renderComputerPhoto = jest.fn(() => null);
+    render(
+      <MessageList
+        messages={[message({
+          id: "msg_example",
+          role: "assistant",
+          text: [
+            "```md", "![Sample](~/data/sample.png)", "```",
+            "`![Inline example](~/data/example.png)`",
+            "![Private file](file:///Users/alice/private.png)",
+            "![Traversal](~/data/../sample.png)",
+            "![Remote](https://external.invalid/remote.png)",
+          ].join("\n"),
+        })]}
+        chatId="chat_1"
+        renderComputerPhoto={renderComputerPhoto}
+      />,
+    );
+
+    expect(renderComputerPhoto).not.toHaveBeenCalled();
+    expect(screen.getByText("![Sample](~/data/sample.png)")).toBeTruthy();
   });
 
   it("writes system and tool messages in the subtle 13pt style, system ones centred", () => {

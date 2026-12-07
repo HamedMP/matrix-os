@@ -43,6 +43,9 @@ import type { SubstrateRegistry } from './substrates/registry.js';
 import { noteOwnerReachedRuntime, prefersJsonWakeResponse, prepareOnDemandUpstream, takesOnDemandPath, wakeRefusalResponse } from './substrates/substrate-wake.js';
 import { sendWithAsleepRetry } from './substrates/runtime-asleep.js';
 import { applyUpstreamCredentials, dispatcherForUpstream, stripUpstreamCredentials } from './substrates/upstream-transport.js';
+import { buildRuntimeUserProof } from './runtime-auth.js';
+import { buildRuntimeAuthToken } from './platform-token.js';
+import { isOwnedTunnelDown, ownedOfflineResponse } from './owned-machines/offline-page.js';
 import {
   buildPlatformVerificationToken,
   timingSafeTokenEquals,
@@ -77,7 +80,7 @@ import {
   getNoContainerPage,
   getVpsBootPage,
 } from './auth-pages.js';
-import { appDomainServiceWorkerResponse } from './app-domain-service-worker.js';
+import { appDomainServiceWorkerResponse, serviceWorkerMaintenanceResponse } from './app-domain-service-worker.js';
 import { isPostHogRelayPath, proxyPostHogRelay } from './posthog-relay.js';
 import {
   CODE_SESSION_EXPIRES_IN_SEC,
@@ -126,6 +129,7 @@ import {
   resolveContainerEndpoint,
 } from './container-endpoint.js';
 import { scopeExplicitVmAppSessionCookie } from './session-routing-cookie-rewrite.js';
+import { isolateAppDocumentBesideLogin, withholdValidatorsBesideLogin } from './app-document-login-guard.js';
 import { logAppDomainUpstreamFailure } from './app-domain-upstream-log.js';
 import { isFailedRuntimeBuild } from './substrates/metal-registration-window.js';
 
@@ -485,11 +489,15 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
     // a future refactor can't accidentally proxy them into a user container.
     const reqPath = c.req.path;
     if (isAppDomain && parseChatShareRoute(reqPath)) {
-      return proxyChatShare(c, db, customerVpsProxyDispatcher, appEnv.EDGE_ROUTER_SECRET, host);
+      return proxyChatShare(c, db, customerVpsProxyDispatcher, appEnv.EDGE_ROUTER_SECRET, host,
+        platformSecret ? { substrates, platformSecret } : undefined);
     }
     if (isAppDomain && reqPath === '/service-worker.js') {
       return appDomainServiceWorkerResponse();
     }
+    // Before identity routing, so it also reaches signed-out browsers.
+    const maintenance = isAppDomain ? serviceWorkerMaintenanceResponse(c.req.raw, reqPath) : null;
+    if (maintenance) return maintenance;
     if (isAppDomain && isPlatformShellAssetNamespacePath(reqPath)) {
       if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
         applyNoStoreHeaders(c);
@@ -575,6 +583,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       }
       const { upstream: webhookUpstream } = resolution;
       const targetUrl = webhookUpstream.url;
+      const ownedUpstream = runningMachine.substrate === 'owned';
 
       const headers = new Headers();
       for (const [key, value] of Object.entries(c.req.header())) {
@@ -582,13 +591,13 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
           headers.set(key, value);
         }
       }
-      headers.set('host', 'app.matrix-os.com');
+      headers.set('host', ownedUpstream ? webhookUpstream.hostHeader : 'app.matrix-os.com');
       headers.set('x-forwarded-host', host);
       headers.set('x-forwarded-proto', 'https');
       headers.set('accept-encoding', 'identity');
       headers.set('connection', 'close');
       if (platformSecret) {
-        headers.set('authorization', `Bearer ${buildPlatformVerificationToken(handle, platformSecret)}`);
+        headers.set('authorization', `Bearer ${buildRuntimeAuthToken(runningMachine, platformSecret)}`);
       }
       applyUpstreamCredentials(headers, webhookUpstream);
 
@@ -849,6 +858,9 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         return runtimeSubstrateUnavailableResponse(c, applyNoStoreHeaders);
       }
       if (resolution.kind === 'not_routable') {
+        if (machine.substrate === 'owned' && machine.status !== 'enrolling') {
+          return ownedOfflineResponse(c, explicitVmRoute.upstreamPath, machine.lastSeenAt);
+        }
         if (isGatewayPath) {
           applyNoStoreHeaders(c);
           return c.json({
@@ -898,10 +910,10 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       // runtime credential. The gateway authorizes this exact stream path by
       // validating its opaque token against the live native-app session.
       if (platformSecret && !explicitVmRouteHasNativeAppStreamCapability) {
-        headers.set('authorization', `Bearer ${buildPlatformVerificationToken(machine.handle, platformSecret)}`);
+        headers.set('authorization', `Bearer ${buildRuntimeAuthToken(machine, platformSecret)}`);
         if (identity.userId) {
           headers.set('x-platform-user-id', identity.userId);
-          headers.set('x-platform-verified', buildPlatformUserProof(machine.handle, identity.userId, platformSecret));
+          headers.set('x-platform-verified', buildRuntimeUserProof(machine, identity.userId, platformSecret));
           const previewTerminalAccess = buildPreviewTerminalAccess({ machine, actorId: identity.userId,
             path: explicitVmRoute.upstreamPath, platformSecret });
           if (previewTerminalAccess) headers.set(PREVIEW_TERMINAL_ACCESS_HEADER, previewTerminalAccess);
@@ -928,11 +940,15 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         if (upstream.status >= 500) logAppDomainUpstreamFailure('runtime', c, upstream.status, machine.handle);
         noteOwnerReachedRuntime(db, machine, identity);
 
+        if (isOwnedTunnelDown(machine, upstream.status)) {
+          await upstream.body?.cancel();
+          return ownedOfflineResponse(c, explicitVmRoute.upstreamPath, machine.lastSeenAt);
+        }
         const responseHeaders = sanitizeProxyResponseHeaders(upstream.headers);
         stripUpstreamCredentials(responseHeaders, resolution.upstream);
         scopeExplicitVmAppSessionCookie(responseHeaders, explicitVmRoute);
         applySandboxedAppAssetCorsHeaders(responseHeaders, explicitVmRoute.upstreamPath, c.req.header('origin'));
-        applyAppDomainRuntimeAssetCacheHeaders(responseHeaders, explicitVmRoute.upstreamPath, c.req.url, upstream.status);
+        applyAppDomainRuntimeAssetCacheHeaders(responseHeaders, explicitVmRoute.upstreamPath, c.req.url, upstream.status, upstream.headers.get('cache-control'));
         responseHeaders.append('set-cookie', buildShellRouteCookie(machine.handle));
         responseHeaders.append('set-cookie', buildShellRuntimeSlotCookie(machine.runtimeSlot));
         return await buildAppDomainProxyResponse({
@@ -946,6 +962,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         });
       } catch (err: unknown) {
         logRouteError('app-domain explicit vps proxy', err);
+        if (machine.substrate === 'owned') return ownedOfflineResponse(c, explicitVmRoute.upstreamPath, machine.lastSeenAt);
         return c.json({ error: 'VPS unreachable' }, 502);
       }
     }
@@ -1054,7 +1071,12 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         return runtimeSubstrateUnavailableResponse(c, applyNoStoreHeaders);
       }
       if (resolution.kind === 'not_routable') {
+        if (runningMachine.substrate === 'owned') return ownedOfflineResponse(c, path, runningMachine.lastSeenAt);
         return c.json({ error: 'VPS unreachable' }, 502);
+      }
+      if (isCodeDomain && runningMachine.substrate === 'owned') {
+        applyNoStoreHeaders(c);
+        return c.text('The code editor is not available for this computer yet', 404);
       }
       const { url: targetUrl, hostHeader } = resolution.upstream;
       const approvalProof = await authenticatedApprovalProxyProofs({ request: c.req.raw,
@@ -1068,7 +1090,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         ? buildCodeDomainProxyHeaders(
             c.req.header(),
             host,
-            platformSecret ? buildPlatformVerificationToken(runningMachine.handle, platformSecret) : undefined,
+            platformSecret ? buildRuntimeAuthToken(runningMachine, platformSecret) : undefined,
           )
         : buildForwardedProxyHeaders(c.req.header());
       if (!isCodeDomain) {
@@ -1090,13 +1112,13 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         // No `connection: close`: the customer VPS pool reuses warm TLS connections.
       }
       if (platformSecret && !pilotAppCapability) {
-        headers.set('authorization', `Bearer ${buildPlatformVerificationToken(runningMachine.handle, platformSecret)}`);
+        headers.set('authorization', `Bearer ${buildRuntimeAuthToken(runningMachine, platformSecret)}`);
         const platformUserId =
           identity.source === 'static-route' ? runningMachine.clerkUserId : identity.userId;
         if (platformUserId) {
           headers.set('x-platform-user-id', platformUserId);
           if (identity.source !== 'mobile-session' && identity.source !== 'static-route') {
-            headers.set('x-platform-verified', buildPlatformUserProof(runningMachine.handle, platformUserId, platformSecret));
+            headers.set('x-platform-verified', buildRuntimeUserProof(runningMachine, platformUserId, platformSecret));
             const previewTerminalAccess = buildPreviewTerminalAccess({ machine: runningMachine,
               actorId: platformUserId, path, platformSecret });
             if (previewTerminalAccess) headers.set(PREVIEW_TERMINAL_ACCESS_HEADER, previewTerminalAccess);
@@ -1106,6 +1128,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       if (isAppDomain && shouldMarkNativeAppSession(identity, authHeader, cookieHeader, platformJwtSecret)) {
         headers.set(NATIVE_APP_SESSION_PROXY_HEADER, '1');
       }
+      withholdValidatorsBesideLogin(headers, identity, cookieHeader);
       applyUpstreamCredentials(headers, resolution.upstream);
 
       try {
@@ -1134,13 +1157,19 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
           });
         }
 
+        if (isOwnedTunnelDown(runningMachine, upstream.status)) {
+          await upstream.body?.cancel();
+          return ownedOfflineResponse(c, path, runningMachine.lastSeenAt);
+        }
         const responseHeaders = sanitizeProxyResponseHeaders(upstream.headers);
         stripUpstreamCredentials(responseHeaders, resolution.upstream);
         applySandboxedAppAssetCorsHeaders(responseHeaders, path, c.req.header('origin'));
         if ((identity.source === 'static-route' || isCookieRoutedShellAsset) && isAppDomainStaticAssetPath(path)) {
           applyCookieRoutedShellAssetCacheHeaders(responseHeaders);
         }
-        applyAppDomainRuntimeAssetCacheHeaders(responseHeaders, path, c.req.url, upstream.status);
+        applyAppDomainRuntimeAssetCacheHeaders(responseHeaders, path, c.req.url, upstream.status, upstream.headers.get('cache-control'));
+        const refused = isolateAppDocumentBesideLogin(upstream.status, responseHeaders, identity, cookieHeader);
+        if (refused) return refused;
         if (identity.source === 'mobile-session') {
           const routeCookie = buildAppRouteCookie(runningMachine.handle, path);
           if (routeCookie) responseHeaders.append('set-cookie', routeCookie);
@@ -1168,6 +1197,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         });
       } catch (err: unknown) {
         logRouteError(isCodeDomain ? 'code-domain vps proxy' : 'app-domain vps proxy', err);
+        if (runningMachine.substrate === 'owned') return ownedOfflineResponse(c, path, runningMachine.lastSeenAt);
         return c.json({ error: 'VPS unreachable' }, 502);
       }
     }
@@ -1330,6 +1360,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
     if (isAppDomain && shouldMarkNativeAppSession(identity, authHeader, cookieHeader, platformJwtSecret)) {
       headers.set(NATIVE_APP_SESSION_PROXY_HEADER, '1');
     }
+    withholdValidatorsBesideLogin(headers, identity, cookieHeader);
 
     let lastErr: unknown = null;
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -1361,7 +1392,9 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         if ((identity.source === 'static-route' || isCookieRoutedShellAsset) && isAppDomainStaticAssetPath(path)) {
           applyCookieRoutedShellAssetCacheHeaders(responseHeaders);
         }
-        applyAppDomainRuntimeAssetCacheHeaders(responseHeaders, path, c.req.url, upstream.status);
+        applyAppDomainRuntimeAssetCacheHeaders(responseHeaders, path, c.req.url, upstream.status, upstream.headers.get('cache-control'));
+        const refused = isolateAppDocumentBesideLogin(upstream.status, responseHeaders, identity, cookieHeader);
+        if (refused) return refused;
         if (identity.source === 'mobile-session') {
           const routeCookie = buildAppRouteCookie(record.handle, path);
           if (routeCookie) responseHeaders.append('set-cookie', routeCookie);

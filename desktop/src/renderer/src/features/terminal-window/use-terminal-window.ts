@@ -14,6 +14,7 @@ import { terminalRefKey } from "../../lib/terminal-workspaces";
 import type { LocalTerminalAgent, SshOptions } from "../../../../shared/local-terminals";
 import type { TerminalWindowCommand } from "../../../../shared/terminal-window";
 import { closeComputerTab, createComputerTab, renameComputerTab } from "./computer-terminals";
+import { friendlyTerminalName } from "./terminal-friendly-name";
 import { useTerminalPanes } from "./use-terminal-panes";
 import { useOpenTabs } from "./use-open-tabs";
 import { leaves } from "@matrix-os/ui/terminal-pane-tree";
@@ -22,8 +23,11 @@ import { useSshMachines } from "./use-ssh-machines";
 import { useComputerTerminals } from "./use-computer-terminals";
 import { useLocalTerminals } from "./use-local-terminals";
 import { useSidebarPrefs } from "./use-sidebar-prefs";
-import { filterRows, spacesInOrder, type SidebarFilter } from "./TerminalWindowSidebar";
-import { inOrder } from "./SidebarSpaces";
+import { filterRows, machineSpaces, spacesInOrder, type SidebarFilter } from "./TerminalWindowSidebar";
+import {
+  computerSpaceGroup, filterSpaces, previewsFoldOpen, shownMachineOrder, spacesQueryKey, type FilterableMachine, type PreviewsFoldChoice,
+} from "./spaces-filter";
+import { inOrder, spaceId } from "./SidebarSpaces";
 import { useTerminalMachines } from "./use-terminal-machines";
 import { useTerminalWindowKeys } from "./use-terminal-window-keys";
 import {
@@ -59,7 +63,8 @@ export function useTerminalWindow() {
   // The overview of every terminal in the active space, in place of the panes.
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [renameEdit, setRenameEdit] = useState<{ key: string; name: string; value: string } | null>(null);
-  const [closing, setClosing] = useState<{ key: string; name: string } | null>(null);
+  // A terminal about to be ended: its friendly name, and whether it is one pane of a split.
+  const [closing, setClosing] = useState<{ key: string; name: string; pane: boolean } | null>(null);
   // The last computer action that did not take effect, shown until the next one.
   const [computerNotice, setComputerNotice] = useState<"rename-failed" | "end-failed" | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -206,14 +211,38 @@ export function useTerminalWindow() {
     setRenameEdit(null);
   };
 
-  // The machines whose spaces the sidebar lists, in the person's order: this device, its ssh machines, then every usable computer.
+  // The machines Spaces lists, in the person's order: this device, its ssh machines, then every computer
+  // not unavailable (a starting one too, as the sidebar shows it). Only available ones take Ctrl+1…9.
   const sshMachines = ssh.state.status === "ready" ? ssh.state.machines : null;
-  const spaceMachines = useMemo(() => inOrder([
-    here.id,
-    ...(sshMachines ?? []).map((machine) => sshMachineId(machine.name)),
-    ...computers.filter((computer) => computer.availability === "available").map((computer) => computerMachineId(computer.runtimeSlot)),
-  ], (id) => id, sidebar.prefs.machineOrder), [computers, here.id, sidebar.prefs.machineOrder, sshMachines]);
-  const spaces = useMemo(() => spacesInOrder(spaceMachines, status.rows, sidebar.prefs.spaceOrder), [sidebar.prefs.spaceOrder, spaceMachines, status.rows]);
+  const spaceMachines = useMemo((): (FilterableMachine & { available: boolean })[] => inOrder([
+    { id: here.id, name: here.name, group: "this" as const, available: true },
+    ...(sshMachines ?? []).map((machine) => ({ id: sshMachineId(machine.name), name: machine.name, group: "additional" as const, available: true })),
+    ...computers.filter((computer) => computer.availability !== "unavailable").map((computer) => ({
+      id: computerMachineId(computer.runtimeSlot), name: computer.handle, group: computerSpaceGroup(computer),
+      available: computer.availability === "available",
+    })),
+  ], (machine) => machine.id, sidebar.prefs.machineOrder), [computers, here.id, here.name, sidebar.prefs.machineOrder, sshMachines]);
+  // The Spaces filter (typed text lasts while the window is open; kinds and the previews fold are kept).
+  const [spacesQuery, setSpacesQuery] = useState("");
+  const spacesFilter = useMemo(() => filterSpaces(spaceMachines, spacesQuery, sidebar.prefs.hiddenSpaceGroups,
+    (machineId) => machineSpaces(status.rows, machineId).map((item) => item.space),
+    (machineId, space) => sidebar.prefs.spaceStyles[space === undefined ? machineId : spaceId(machineId, space)]?.name,
+  ), [sidebar.prefs.hiddenSpaceGroups, sidebar.prefs.spaceStyles, spaceMachines, spacesQuery, status.rows]);
+  // The Previews fold: the saved one, or, while a filter matches a preview, that filter's own choice.
+  const [previewsFold, setPreviewsFold] = useState<PreviewsFoldChoice | null>(null);
+  const previewsOpen = previewsFoldOpen(sidebar.prefs.previewsOpen, spacesQuery, spacesFilter.previews.length, previewsFold);
+  const { togglePreviews: toggleSavedPreviews } = sidebar;
+  const togglePreviews = useCallback(() => {
+    const key = spacesQueryKey(spacesQuery);
+    if (key !== "" && spacesFilter.previews.length > 0) setPreviewsFold({ query: key, open: !previewsOpen });
+    else toggleSavedPreviews();
+  }, [previewsOpen, spacesFilter.previews.length, spacesQuery, toggleSavedPreviews]);
+  // Ctrl+1…9 follow the spaces as Spaces shows them: filtered, with previews after the rest.
+  const spaces = useMemo(() => {
+    const available = new Set(spaceMachines.filter((machine) => machine.available).map((machine) => machine.id));
+    return spacesInOrder(shownMachineOrder(spacesFilter, previewsOpen).filter((id) => available.has(id)), status.rows, sidebar.prefs.spaceOrder)
+      .filter((space) => !space.space || (spacesFilter.projectsOf(space.machineId)?.(space.space) ?? true));
+  }, [previewsOpen, sidebar.prefs.spaceOrder, spaceMachines, spacesFilter, status.rows]);
 
   /** A terminal's ↗: show it, as a tab of its own space (its project, or its machine), and make that space active. */
   const openInTab = useCallback((key: string) => {
@@ -333,8 +362,10 @@ export function useTerminalWindow() {
   /** Closes a terminal's pane by ending it: a finished one goes at once, a running program asks first. */
   const requestClose = useCallback((key: string) => {
     if (isFinished(key, local.state, status.states)) { close(key); return; }
-    setClosing({ key, name: status.rows.find((row) => row.key === key)?.name ?? "Terminal" });
-  }, [close, local.state, status.rows, status.states]);
+    setClosing({
+      key, name: friendlyTerminalName(status.rows.find((row) => row.key === key)), pane: panes.groupOf(key).terminals.length > 1,
+    });
+  }, [close, local.state, panes, status.rows, status.states]);
 
   /** Shows nothing: the last tab on the bar was closed. */
   const deselect = useCallback(() => {
@@ -460,6 +491,7 @@ export function useTerminalWindow() {
 
   return {
     reservedKeys,
+    spacesQuery, setSpacesQuery, previewsOpen, togglePreviews,
     machines, ready, cloud, local, here, sidebar, status, now, computerNotice, panes, ssh, openSshLogin, openMachineLogin, sshLoginFailed,
     localTerminal, endedLocal, selectedKey, selectedRow, order: order as TerminalSidebarEntry[],
     /** The find request for this terminal: only the one it was made on sees it. */

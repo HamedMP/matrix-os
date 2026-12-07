@@ -4,6 +4,7 @@ import { Linking, ScrollView, Text, View, type TextStyle } from "react-native";
 import { ChatCodeBlock, CODE_COPY_FAILED } from "@/lib/chat-code-block";
 import { copyToClipboard } from "@/lib/copy-to-clipboard";
 import { FadeInText } from "@/lib/chat-fade-in-text";
+import { collectChatMarkdownImages, type CollectChatImage } from "@/lib/chat-markdown-images";
 import { readChatMarkdownTables, type ChatMarkdownTable, type ChatTableCell } from "@/lib/chat-markdown-table";
 import type { TextFade } from "@/lib/chat-text-fade";
 import { borderWidth, radius, space } from "@/lib/theme-v2";
@@ -72,18 +73,20 @@ function inlineNodes(
   theme: ChatMarkdownTheme,
   offset: number,
   fades: TextFade[],
+  collectImage?: CollectChatImage,
 ): ReactNode[] {
+  const { text: visible, fades: visibleFades } = collectImage
+    ? collectChatMarkdownImages(text, offset, fades, collectImage)
+    : { text, fades };
   const elements: ReactNode[] = [];
-  /** The visible text starting at `index` in `text`, with its still-fading parts wrapped. */
-  const piece = (value: string, index: number) => fadeInSpans(value, offset + index, fades);
+  /** The visible text starting at `index`, with its still-fading parts wrapped. */
+  const piece = (value: string, index: number) => fadeInSpans(value, offset + index, visibleFades);
   let lastIndex = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = INLINE_RE.exec(text)) !== null) {
+  for (const match of visible.matchAll(INLINE_RE)) {
     if (match.index > lastIndex) {
       elements.push(
         <Text key={`${keyPrefix}-pre${lastIndex}`} style={theme.textStyle}>
-          {piece(text.slice(lastIndex, match.index), lastIndex)}
+          {piece(visible.slice(lastIndex, match.index), lastIndex)}
         </Text>,
       );
     }
@@ -144,10 +147,10 @@ function inlineNodes(
     lastIndex = match.index + match[0].length;
   }
 
-  if (lastIndex < text.length) {
+  if (lastIndex < visible.length) {
     elements.push(
       <Text key={`${keyPrefix}-tail${lastIndex}`} style={theme.textStyle}>
-        {piece(text.slice(lastIndex), lastIndex)}
+        {piece(visible.slice(lastIndex), lastIndex)}
       </Text>,
     );
   }
@@ -164,7 +167,12 @@ const FENCE_RE = /^(```|~~~)(\S*)/;
 const HEADING_SIZE: Record<number, number> = { 1: 22, 2: 19, 3: 17, 4: 15, 5: 14, 6: 13 };
 const TABLE_COLUMN_MIN_WIDTH = 120;
 
-function tableCellNodes(cell: ChatTableCell, theme: ChatMarkdownTheme, fades: TextFade[]): ReactNode[] {
+function tableCellNodes(
+  cell: ChatTableCell,
+  theme: ChatMarkdownTheme,
+  fades: TextFade[],
+  collectImage?: CollectChatImage,
+): ReactNode[] {
   // Remove the table escape before parsing inline formatting and copying code.
   // Translate fade positions by any characters removed before each boundary.
   const escapes: number[] = [];
@@ -178,20 +186,20 @@ function tableCellNodes(cell: ChatTableCell, theme: ChatMarkdownTheme, fades: Te
     while (removed < escapes.length && escapes[removed]! < fade.from) removed += 1;
     return { ...fade, from: fade.from - removed };
   });
-  return inlineNodes(text, "cell", theme, cell.offset, cellFades);
+  return inlineNodes(text, "cell", theme, cell.offset, cellFades, collectImage);
 }
 
-function ChatMarkdownTableBlock({ table, theme, fades }: {
+function ChatMarkdownTableBlock({ table, theme, rows }: {
   table: ChatMarkdownTable;
   theme: ChatMarkdownTheme;
-  fades: TextFade[];
+  rows: ReactNode[][][];
 }) {
   const [viewportWidth, setViewportWidth] = useState(0);
   const columns = table.alignment.length;
   // Horizontal scroll content has no width constraint. Giving each cell the
   // same explicit width keeps Yoga from sizing each row to its own text.
   const columnWidth = Math.max(TABLE_COLUMN_MIN_WIDTH, (viewportWidth - 2 * borderWidth.hairline) / columns);
-  const headerTheme = { ...theme, textStyle: { ...theme.textStyle, fontFamily: theme.boldFontFamily } };
+  const headerStyle = { ...theme.textStyle, fontFamily: theme.boldFontFamily };
   return (
     <ScrollView
       testID="chat-markdown-table"
@@ -207,9 +215,8 @@ function ChatMarkdownTableBlock({ table, theme, fades }: {
       }}
     >
       <View role="table" style={{ width: columns * columnWidth }}>
-        {table.rows.map((row, rowIndex) => {
+        {rows.map((row, rowIndex) => {
           const header = rowIndex === 0;
-          const cellTheme = header ? headerTheme : theme;
           const missingColumns = columns - row.length;
           return (
             <View
@@ -219,15 +226,15 @@ function ChatMarkdownTableBlock({ table, theme, fades }: {
                 flexDirection: "row",
                 backgroundColor: header ? theme.codeBackground : undefined,
                 borderColor: theme.codeBorderColor,
-                borderBottomWidth: rowIndex < table.rows.length - 1 ? borderWidth.hairline : 0,
+                borderBottomWidth: rowIndex < rows.length - 1 ? borderWidth.hairline : 0,
               }}
             >
-              {row.slice(0, columns).map((cell, column) => (
+              {row.map((cell, column) => (
                 <Text
                   key={column}
                   accessibilityRole={header ? "header" : undefined}
                   style={[
-                    cellTheme.textStyle,
+                    header ? headerStyle : theme.textStyle,
                     {
                       textAlign: table.alignment[column],
                       width: columnWidth,
@@ -236,7 +243,7 @@ function ChatMarkdownTableBlock({ table, theme, fades }: {
                     },
                   ]}
                 >
-                  {tableCellNodes(cell, cellTheme, fades)}
+                  {cell}
                 </Text>
               ))}
               {missingColumns > 0 ? <View style={{ width: missingColumns * columnWidth }} /> : null}
@@ -267,12 +274,19 @@ function codeBlock(
  * Block-level markdown -> RN nodes: fenced code blocks (```/~~~, including an
  * unclosed trailing fence mid-stream -- everything after it renders as code
  * until a close arrives), headings, blockquotes, ordered/unordered lists,
- * horizontal rules, tables, and paragraphs of inline spans.
+ * horizontal rules, tables, and paragraphs of inline spans. The caller can
+ * collect images referenced in the text to present with the reply.
  *
  * `fades` marks the chunks of a streaming reply that are still fading in (see
  * `useStreamedTextReveal`); a settled message passes none.
  */
-export function renderChatMarkdown(text: string, theme: ChatMarkdownTheme, fades: TextFade[] = [], renderDiagram?: (source: string, key: string) => ReactNode): ReactNode[] {
+export function renderChatMarkdown(
+  text: string,
+  theme: ChatMarkdownTheme,
+  fades: TextFade[] = [],
+  renderDiagram?: (source: string, key: string) => ReactNode,
+  collectImage?: CollectChatImage,
+): ReactNode[] {
   const lines = text.split(/\r\n?|\n/);
   const tables = readChatMarkdownTables(text, lines);
   // Where each line starts in `text`, to translate positions back to message offsets.
@@ -293,7 +307,8 @@ export function renderChatMarkdown(text: string, theme: ChatMarkdownTheme, fades
     // Block syntax sits at the start of a line, so the content it captures is
     // always the line's tail.
     const lineEnd = lineOffsets[index]! + line.length;
-    const tailOffset = (content: string) => lineEnd - content.length;
+    const tailNodes = (content: string, key: string) =>
+      inlineNodes(content, key, theme, lineEnd - content.length, fades, collectImage);
     const fence = line.match(FENCE_RE);
     if (fence) {
       const marker = fence[1];
@@ -329,7 +344,8 @@ export function renderChatMarkdown(text: string, theme: ChatMarkdownTheme, fades
     const heading = line.match(HEADING_RE);
     if (heading) {
       const level = heading[1]!.length;
-      blocks.push(
+      const nodes = tailNodes(heading[2] ?? "", `h${blockKey}`);
+      if (nodes.length > 0) blocks.push(
         <Text
           key={`h-${blockKey++}`}
           style={[
@@ -342,7 +358,7 @@ export function renderChatMarkdown(text: string, theme: ChatMarkdownTheme, fades
             },
           ]}
         >
-          {inlineNodes(heading[2] ?? "", `h${blockKey}`, theme, tailOffset(heading[2] ?? ""), fades)}
+          {nodes}
         </Text>,
       );
       index += 1;
@@ -351,14 +367,15 @@ export function renderChatMarkdown(text: string, theme: ChatMarkdownTheme, fades
 
     const quote = line.match(BLOCKQUOTE_RE);
     if (quote) {
-      blocks.push(
+      const nodes = tailNodes(quote[1] ?? "", `q${blockKey}`);
+      if (nodes.length > 0) blocks.push(
         <View
           key={`q-${blockKey++}`}
           style={{ flexDirection: "row", gap: 8, paddingLeft: 2 }}
         >
           <View style={{ width: 3, borderRadius: 2, backgroundColor: theme.codeBorderColor }} />
           <Text style={[theme.textStyle, { color: theme.mutedColor, flexShrink: 1 }]}>
-            {inlineNodes(quote[1] ?? "", `q${blockKey}`, theme, tailOffset(quote[1] ?? ""), fades)}
+            {nodes}
           </Text>
         </View>,
       );
@@ -369,10 +386,11 @@ export function renderChatMarkdown(text: string, theme: ChatMarkdownTheme, fades
     const ordered = line.match(ORDERED_RE);
     if (ordered) {
       const indent = ordered[1]?.length ?? 0;
-      blocks.push(
+      const nodes = tailNodes(ordered[3] ?? "", `ol${blockKey}`);
+      if (nodes.length > 0) blocks.push(
         <Text key={`ol-${blockKey++}`} style={theme.textStyle}>
           <Text>{"  ".repeat(indent)}{ordered[2]}. </Text>
-          {inlineNodes(ordered[3] ?? "", `ol${blockKey}`, theme, tailOffset(ordered[3] ?? ""), fades)}
+          {nodes}
         </Text>,
       );
       index += 1;
@@ -382,10 +400,11 @@ export function renderChatMarkdown(text: string, theme: ChatMarkdownTheme, fades
     const unordered = line.match(UNORDERED_RE);
     if (unordered) {
       const indent = unordered[1]?.length ?? 0;
-      blocks.push(
+      const nodes = tailNodes(unordered[2] ?? "", `ul${blockKey}`);
+      if (nodes.length > 0) blocks.push(
         <Text key={`ul-${blockKey++}`} style={theme.textStyle}>
           <Text>{"  ".repeat(indent)}{"•  "}</Text>
-          {inlineNodes(unordered[2] ?? "", `ul${blockKey}`, theme, tailOffset(unordered[2] ?? ""), fades)}
+          {nodes}
         </Text>,
       );
       index += 1;
@@ -394,7 +413,11 @@ export function renderChatMarkdown(text: string, theme: ChatMarkdownTheme, fades
 
     const table = tables[index];
     if (table) {
-      blocks.push(<ChatMarkdownTableBlock key={`table-${blockKey++}`} table={table} theme={theme} fades={fades} />);
+      const headerTheme = { ...theme, textStyle: { ...theme.textStyle, fontFamily: theme.boldFontFamily } };
+      const rows = table.rows.map((row, rowIndex) => row.slice(0, table.alignment.length).map((cell) =>
+        tableCellNodes(cell, rowIndex === 0 ? headerTheme : theme, fades, collectImage),
+      ));
+      blocks.push(<ChatMarkdownTableBlock key={`table-${blockKey++}`} table={table} theme={theme} rows={rows} />);
       index = table.endLine;
       continue;
     }
@@ -405,9 +428,10 @@ export function renderChatMarkdown(text: string, theme: ChatMarkdownTheme, fades
       continue;
     }
 
-    blocks.push(
+    const nodes = tailNodes(line, `p${blockKey}`);
+    if (nodes.length > 0) blocks.push(
       <Text key={`p-${blockKey++}`} style={theme.textStyle}>
-        {inlineNodes(line, `p${blockKey}`, theme, tailOffset(line), fades)}
+        {nodes}
       </Text>,
     );
     index += 1;

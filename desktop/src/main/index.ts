@@ -7,6 +7,8 @@ import { initializeDesktopPreview } from "./preview-pair-startup";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, MessageChannelMain, Notification, safeStorage, screen, session, shell, webContents, type IpcMainInvokeEvent } from "electron";
 import { join, dirname } from "node:path";
 import { createHash } from "node:crypto";
+import { createDesktopNotificationRuntime } from "./notification-runtime";
+import { createDesktopNotificationLinks, registerDesktopNotificationIpc } from "./notification-links";
 import { createFileDownloadService } from "./files/file-download-service";
 import { createOrganizationDriveTransferService } from "./files/organization-drive-transfer";
 import { readDriveUploadFile, saveDriveDownloadFile } from "./files/organization-drive-file-io";
@@ -47,7 +49,6 @@ import {
   fetchCodingAgentFileBrowse,
   fetchCodingAgentFileContent,
   fetchCodingAgentFileSearch,
-  fetchCodingAgentNotificationPreferences,
   fetchCodingAgentProjectWorkspace,
   fetchCodingAgentThreadSnapshot,
   fetchCodingAgentReviewSnapshot,
@@ -57,7 +58,6 @@ import {
   saveCodingAgentFileContent,
   submitCodingAgentApprovalDecision,
   submitCodingAgentInputAnswer,
-  updateCodingAgentNotificationPreferences,
 } from "./coding-agents/runtime-summary-client";
 import { createCodingAgentThreadEventStreamer } from "./coding-agents/thread-event-stream";
 import {
@@ -194,6 +194,7 @@ let installedApps: ReturnType<typeof installInstalledApps> | null = null;
 let disposeMainWindowActions: (() => void) | null = null;
 let installedAppsDrained = false;
 let drainingInstalledApps = false;
+let disposeNotifications: (() => void) | null = null;
 let closeCodingAgentThreadEvents: (() => void) | null = null;
 let handleUpdateBeforeQuit: ((event: { preventDefault(): void }) => void) | null = null;
 let handleAnalyticsBeforeQuit: ((event: { preventDefault(): void }) => boolean) | null = null;
@@ -213,12 +214,26 @@ function focusMainWindow(to?: "settings"): void {
 /** Set once the app is ready: reopens the main window through the single-flight path. */
 let restoreMainWindowForDeepLink: (() => void) | null = null;
 
+const notificationLinks = createDesktopNotificationLinks({
+  schemes: channelIdentity.deepLinkSchemes,
+  send(link) {
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+    sendEvent("notification:clicked", link);
+    return true;
+  },
+});
+function openNotificationWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) focusMainWindow();
+  else restoreMainWindowForDeepLink?.();
+}
+
 const deepLinks = createDesktopDeepLinkRouter({
   identity: channelIdentity,
   hasMainWindow: () => Boolean(mainWindow && !mainWindow.isDestroyed()),
   focusMainWindow,
   // Before the app is ready the startup path opens the main window itself.
   reopenMainWindow: () => restoreMainWindowForDeepLink?.(),
+  handleNotificationLink: notificationLinks.handle,
   sendSharedAppLink: (link) => {
     const win = mainWindow;
     if (!win || win.isDestroyed()) return false;
@@ -387,6 +402,7 @@ if (!gotLock) {
       let cancelChatElectronPreview: (() => Promise<void>) | undefined;
       let cancelChatMacTerminal: (() => Promise<void>) | undefined;
       let refreshMacActivity: (() => void) | undefined;
+      let notifications: Awaited<ReturnType<typeof createDesktopNotificationRuntime>> | undefined;
       const auth = new AuthService({
         ...(previewContext ? { previewContext } : {}),
         authRedirectUri: channelIdentity.authRedirectUri,
@@ -398,6 +414,8 @@ if (!gotLock) {
         clearProfile: () => store.delete("profile"),
         onAuthChanged: (status) => {
           installedApps?.authChanged(status);
+          notificationLinks.authChanged();
+          notifications?.refreshConnection();
           void cancelChatElectronPreview?.();
           void cancelChatMacTerminal?.();
           refreshMacActivity?.();
@@ -421,6 +439,13 @@ if (!gotLock) {
         },
       });
       await auth.init();
+      const desktopNotifications = await createDesktopNotificationRuntime({ store, auth, appVersion: app.getVersion(),
+        window: () => mainWindow,
+        open: link => { notificationLinks.open(link); openNotificationWindow(); },
+        setBadge: count => { app.setBadgeCount(count); },
+      });
+      notifications = desktopNotifications;
+      disposeNotifications = desktopNotifications.dispose;
       const desktopPairing = process.platform === "darwin"
         ? createDesktopPairing({ auth, safeStorage, userData, window: () => mainWindow })
         : null;
@@ -825,6 +850,12 @@ if (!gotLock) {
         isMainWindowSender: (event) => senderRole(windowSenders, event) === "main",
         take: () => deepLinks.sharedApps.take(),
       });
+      registerDesktopNotificationIpc(ipcMain, {
+        isMainWindowSender: event => senderRole(windowSenders, event) === "main",
+        setView: desktopNotifications.setView,
+        settingsAuth: auth,
+        take: notificationLinks.take,
+      });
       registerIpcHandlers(ipcMain, {
         authorizeSender,
         // Windows is out of scope for the Terminal window (spec 651).
@@ -845,19 +876,11 @@ if (!gotLock) {
         shortcuts: shortcuts.service,
         embeds,
         openExternal: openExternalHttpUrl,
-        setBadgeCount: (count) => {
-          app.setBadgeCount(count);
-        },
-        notify: ({ threadId, title, body }) => {
-          showDesktopNotification(Notification, { title, body }, {
-            onClick: () => {
-              mainWindow?.show();
-              mainWindow?.focus();
-              sendEvent("notification:clicked", { threadId });
-            },
-          });
-        },
+        setBadgeCount: desktopNotifications.setRendererBadge,
+        notify: desktopNotifications.legacy,
         onRuntimeChanged: (slot) => {
+          notificationLinks.authChanged();
+          desktopNotifications.refreshConnection();
           cancelDesktopPairing?.();
           void cancelChatElectronPreview?.();
           void cancelChatMacTerminal?.();
@@ -917,8 +940,6 @@ if (!gotLock) {
         fetchSupportIdentity: () => fetchDesktopSupportIdentity(auth),
         fetchRuntimeSummary: () => fetchCodingAgentRuntimeSummary(auth),
         fetchProjectWorkspace: (request) => fetchCodingAgentProjectWorkspace(auth, request),
-        fetchNotificationPreferences: () => fetchCodingAgentNotificationPreferences(auth),
-        updateNotificationPreferences: (request) => updateCodingAgentNotificationPreferences(auth, request),
         fetchHermesConfiguration: () => fetchHermesConfiguration(auth),
         fetchHermesEnvironment: () => fetchHermesEnvironment(auth),
         updateHermesConfiguration: (request) => updateHermesConfiguration(auth, request),
@@ -979,13 +1000,25 @@ if (!gotLock) {
         });
         mainWindow = createWindow(fitWindowBoundsToWorkArea(requestedBounds, display.workArea));
         // A reloaded or crashed renderer must take held org links again before they are sent.
-        const releaseRenderer = () => {
+        const resetRendererLinks = () => {
           deepLinks.sharedApps.rendererReset();
+          notificationLinks.rendererReset();
+          desktopNotifications.clearView();
+        };
+        const releaseRenderer = () => {
+          resetRendererLinks();
           mainWindowActions.rendererReset();
           chatElectronPreview.clearFullAccessSelection();
         };
-        mainWindow.webContents.on("did-start-loading", () => deepLinks.sharedApps.rendererReset());
+        mainWindow.webContents.on("did-start-loading", resetRendererLinks);
         mainWindowActions.followRenderer(mainWindow.webContents);
+        const reportNotificationPresence = () => desktopNotifications.reportPresence();
+        mainWindow.on("show", reportNotificationPresence);
+        mainWindow.on("hide", reportNotificationPresence);
+        mainWindow.on("focus", reportNotificationPresence);
+        mainWindow.on("blur", reportNotificationPresence);
+        mainWindow.on("minimize", reportNotificationPresence);
+        mainWindow.on("restore", reportNotificationPresence);
         mainWindow.webContents.on("did-start-navigation", (details) => {
           if (details.isMainFrame && !details.isSameDocument) chatElectronPreview.clearFullAccessSelection();
         });
@@ -1144,6 +1177,8 @@ if (!gotLock) {
   });
 
   app.on("will-quit", () => {
+    disposeNotifications?.();
+    disposeNotifications = null;
     disposeDesktopPairing?.();
     macActivityQuit?.finish();
     if (updateCheckTimer) {

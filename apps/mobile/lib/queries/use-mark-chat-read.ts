@@ -5,6 +5,8 @@ import { useDrawerStatus } from "expo-router/drawer";
 import { useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 
+import { activeChatRun } from "@/components/chat/chat-screen-state";
+import { useReportVisibleNotificationChat } from "@/lib/notifications/visible-chat";
 import { useActiveGateway } from "@/lib/queries/use-active-gateway";
 import { mobileQueryKeys, updateChatReadState } from "@/lib/requests";
 import { mergeChatReadState } from "@/lib/shared-chat-state";
@@ -63,10 +65,12 @@ function useAppActive(): boolean {
  */
 export function useMarkChatRead(detail: CanonicalChatDetailResponse | null, chatId = detail?.record.chat.id ?? null) {
   const queryClient = useQueryClient();
-  const { ready, session, userId, computerKey } = useActiveGateway();
+  const { ready, session, userId, computerKey, gatewayUrl } = useActiveGateway();
   const focused = useIsFocused();
   const drawerOpen = useDrawerStatus() === "open";
   const appActive = useAppActive();
+  const visibleDetail = ready && focused && !drawerOpen && detail?.record.chat.id === chatId ? detail : null;
+  useReportVisibleNotificationChat(userId, gatewayUrl, visibleDetail?.record.chat.id ?? null, Boolean(activeChatRun(visibleDetail)));
   // Scope serialization also covers a second mounted route for the same chat.
   // Operations are visit-local, never persisted or queued for offline replay.
   const { mutateAsync: acknowledge } = useMutation({

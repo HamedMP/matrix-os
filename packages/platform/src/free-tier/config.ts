@@ -15,6 +15,12 @@ export interface FreeTierConfig {
    * reservation ledger (ENG-520 P7). Unset means no free funded admission.
    */
   dailyFundedSpendMicrousd?: number;
+  /**
+   * The metal build attempt ceiling (`CUSTOMER_VPS_MAX_PROVISION_ATTEMPTS`),
+   * supplied at startup: an owner whose builds used every attempt no longer
+   * counts against `maxRuntimes`. Unset means the platform default.
+   */
+  maxProvisionAttempts?: number;
 }
 
 export type FreeTierConfigResult =

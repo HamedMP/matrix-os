@@ -1,5 +1,5 @@
 import { Children, cloneElement, isValidElement, type ReactElement, type ReactNode } from "react";
-import type { DesktopTabProps } from "./DesktopTab";
+import type { DesktopTabProps } from "@matrix-os/ui";
 
 export default function DesktopTabGroup({ children }: { children: ReactNode }) {
   const tabs = Children.toArray(children).filter(isValidElement) as ReactElement<DesktopTabProps>[];

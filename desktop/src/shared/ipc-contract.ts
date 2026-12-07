@@ -1,3 +1,7 @@
+import {
+  NotificationDeviceIdSchema, NotificationDevicePatchSchema, NotificationDeviceSchema, NotificationPreferencesSchema,
+  NotificationPreferencesWriteResultSchema, NotificationTestResultSchema,
+} from "@matrix-os/contracts/notifications";
 import { DesktopPreviewSummarySchema } from "./preview-pair";
 import { DesktopDevRunSummarySchema } from "./dev-run-label";
 // Single source of truth for the renderer ↔ trusted-core IPC contract
@@ -6,6 +10,7 @@ import { DesktopDevRunSummarySchema } from "./dev-run-label";
 // (FR-081). The bearer credential never appears in any schema; Hermes provider
 // credentials are accepted only by the bounded write-only setter request.
 import { z } from "zod/v4";
+import { DesktopNotificationOpenSchema, DesktopNotificationSessionSchema, DesktopNotificationViewSchema } from "./notification-ipc";
 import { NAVIGATION_CACHE_INVOKE } from "./navigation-cache-ipc";
 import { CHATGPT_PLAN_INVOKE } from "./chatgpt-plan-ipc";
 import {AI_USAGE_INVOKE} from "./ai-usage-ipc";
@@ -25,8 +30,6 @@ import {
   ApprovalIdSchema,
   AgentThreadEventSchema,
   AgentThreadSnapshotSchema,
-  CodingAgentNotificationPreferencesSchema,
-  CodingAgentNotificationPreferencesUpdateSchema,
   CreateAgentThreadRequestSchema,
   CreateAgentTurnErrorSchema,
   CreateAgentTurnRequestSchema,
@@ -246,13 +249,25 @@ export const INVOKE_CHANNELS = {
     request: CodingAgentProjectWorkspaceRequestSchema,
     response: ProjectAgentWorkspaceSchema,
   },
-  "runtime:get-notification-preferences": {
-    request: Empty,
-    response: CodingAgentNotificationPreferencesSchema,
+  "notifications:get-preferences": {
+    request: DesktopNotificationSessionSchema,
+    response: NotificationPreferencesSchema,
   },
-  "runtime:update-notification-preferences": {
-    request: CodingAgentNotificationPreferencesUpdateSchema,
-    response: CodingAgentNotificationPreferencesSchema,
+  "notifications:update-preferences": {
+    request: DesktopNotificationSessionSchema.extend({ preferences: NotificationPreferencesSchema }).strict(),
+    response: NotificationPreferencesWriteResultSchema,
+  },
+  "notifications:list-devices": {
+    request: DesktopNotificationSessionSchema,
+    response: z.array(NotificationDeviceSchema).max(32),
+  },
+  "notifications:update-device": {
+    request: DesktopNotificationSessionSchema.extend({ deviceId: NotificationDeviceIdSchema, patch: NotificationDevicePatchSchema }).strict(),
+    response: NotificationDeviceSchema,
+  },
+  "notifications:send-test": {
+    request: DesktopNotificationSessionSchema.extend({ deviceId: NotificationDeviceIdSchema }).strict(),
+    response: NotificationTestResultSchema,
   },
   "runtime:get-hermes-configuration": {
     request: Empty,
@@ -493,19 +508,22 @@ export const INVOKE_CHANNELS = {
     request: z.object({ embedId: z.string().min(1).max(64) }).strict(),
     response: Ok,
   },
+  "notifications:view": { request: DesktopNotificationViewSchema, response: Ok },
+  "notifications:take-link": { request: Empty, response: z.strictObject({ link: DesktopNotificationOpenSchema.nullable() }) },
   notify: {
     request: z
       .object({
-        threadId: z.string().min(1).max(128),
+        threadId: z.string().regex(/^thread-\d{1,16}-\d{1,5}$/),
         title: z.string().min(1).max(80),
         body: z.string().max(200),
         kind: z.enum(["done", "failed", "attention", "connection"]),
+        session: DesktopNotificationSessionSchema,
       })
       .strict(),
     response: Ok,
   },
   "badge:set": {
-    request: z.object({ count: z.number().int().min(0).max(999) }).strict(),
+    request: z.strictObject({ count: z.number().int().min(0).max(999), session: DesktopNotificationSessionSchema }),
     response: Ok,
   },
   "shell:open-external": {
@@ -581,7 +599,7 @@ export const EVENT_CHANNELS = {
       state: EmbedStateSchema,
     })
     .strict(),
-  "notification:clicked": z.object({ threadId: z.string().min(1).max(128) }).strict(),
+  "notification:clicked": DesktopNotificationOpenSchema,
   "runtime:thread-event": z.object({
     threadId: ThreadIdSchema,
     event: AgentThreadEventSchema,

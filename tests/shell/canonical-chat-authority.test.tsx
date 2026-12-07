@@ -103,7 +103,9 @@ it("clears Bot names/approvals and library across same-store revoke/recovery wit
 it("hides loaded detail immediately on revoke, and never restores it during pending recovery", async () => {
   const hook = mount();
   await waitFor(() => expect(hook.result.current.messages[0]?.content).toBe("Old transcript"));
+  expect(hook.result.current.loadedChatId).toBe("chat_same");
   act(() => state.store.revoke());
+  expect(hook.result.current.loadedChatId).toBeUndefined();
   expect(hook.result.current.messages.filter(message => message.role !== "system")).toEqual([]);
   expect(hook.result.current.providerSelection).toBeUndefined();
   expect(hook.result.current.displayedThroughSeq).toBe(0);

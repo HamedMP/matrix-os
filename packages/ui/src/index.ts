@@ -18,6 +18,8 @@ export type { DialogProps } from "./Dialog.js";
 export { DialogTitle } from "./DialogTitle.js";
 export type { DialogTitleProps } from "./DialogTitle.js";
 export { DialogFooter } from "./DialogFooter.js";
+export { DestructiveConfirmDialog } from "./DestructiveConfirmDialog.js";
+export type { DestructiveConfirmDialogProps } from "./DestructiveConfirmDialog.js";
 export type { DialogFooterProps } from "./DialogFooter.js";
 
 export { Badge } from "./Badge.js";
@@ -380,6 +382,7 @@ export * from "./get-started/index.js";
 export { FEATURE_FLAG_TIMEOUT_MS, subscribePostHogFlag, useFeatureFlag, type FeatureFlagListener, type FeatureFlagSource, type PostHogFlagClient } from "./feature-flags.js";
 
 export { DesktopTopBarActions, DesktopViewMenu } from "./desktop-top-bar.js";
+export { DesktopTab, type DesktopTabProps } from "./desktop-tab.js";
 export { DesktopInboxMenu, DesktopActivityInbox } from "./desktop-agent-inbox.js";
 export { AGENT_INBOX_PILL_STYLE } from "./agent-inbox-pill-style.js";
 export { deriveAgentInbox, formatInboxTime, threadPlacement, type AgentInboxPill, type AgentInboxGroup, type ThreadPlacement, type AgentInboxItem, type AgentInboxModel, type AgentInboxTarget } from "./agent-inbox-model.js";
@@ -442,3 +445,5 @@ export { useProjectSetupMarkdownEdits, type ProjectSetupMarkdownState } from "./
 
 export { GmailConnectionChoice } from "./integrations/GmailConnectionChoice.js";
 export { useGmailConnectionChoice } from "./integrations/use-gmail-connection-choice.js";
+
+export { NotificationSettingsPanel } from "./notifications/NotificationSettingsPanel.js";

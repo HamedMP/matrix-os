@@ -152,9 +152,11 @@ import { createConfiguredWhatsAppRuntime } from './whatsapp/startup.js';
 import { createAccountDeletionIntegrationWebhookAdmission } from './account-deletion/integration-webhook.js';
 import { appOrigin } from './origins.js';
 import { createOwnedMachinesRuntime, type OwnedMachinesRuntime } from './owned-machines/runtime.js';
+import { loadOwnedMachinesConfig } from './owned-machines/config.js';
 import { selectProvisionIdentityForClerkUser } from './provisioning-identity.js';
 import { createPreviewPairRuntimeOnlyService } from './preview-pair/candidate-runtime.js';
 import { createPlatformGoogleCollectionAdmission, type InternalGoogleCollectionAdmission } from './google-collection-admission.js';
+import { startGuardianPurgeTimer } from './guardian/purge-timer.js';
 
 interface GatewayPlatformUser {
   id: string;
@@ -247,7 +249,7 @@ interface GatewayPipedreamModule {
 }
 
 interface GatewayIntegrationRoutesModule {
-  createGoogleCollectionAdmissionForPlatform(input: { db: GatewayPlatformDb; machineTokenForHandle(handle: string): string }): InternalGoogleCollectionAdmission;
+  createGoogleCollectionAdmissionForPlatform(input: { db: GatewayPlatformDb; machineTokenForHandle(handle: string, context: Context): string }): InternalGoogleCollectionAdmission;
   authorizeInternalJevLabels(c: Context): Promise<boolean>;
   createIntegrationRoutes(opts: {
     nativeMobileTarget?: NativeMobileTarget;
@@ -807,6 +809,7 @@ async function startPlatformServerWithCleanup(
     });
   }, 5 * 60_000);
   previewDriveSweepInterval.unref();
+  const guardianPurgeInterval = backgroundWorkersEnabled ? startGuardianPurgeTimer(db) : undefined;
 
   if (process.env.CUSTOM_MCP_ENABLED === 'true') {
     const oauthClientId = process.env.MCP_OAUTH_CLIENT_ID;
@@ -1029,11 +1032,22 @@ async function startPlatformServerWithCleanup(
   // the hook stays a no-op.
   let activateResumedRuntime: ManagedFeatureResumeTrigger | undefined;
   // Built before the activator, which reaches metal runtimes through their host ingress.
+  // Spec 2707: owned machines are reached through tunnels named by env-only settings, so their
+  // substrate is known here; the enrollment routes below get the hosted VPS base when it exists.
+  const ownedFallbackBase = {
+    publicUrl: appOrigin(), platformInternalUrl: appOrigin(), platformSecret,
+    fundedAiEnabled: false, fundedAiRelayUrl: '', platformSpeechEnabled: false,
+  };
+  const ownedSubstrateConfig = loadOwnedMachinesConfig(process.env, ownedFallbackBase);
+  const ownedConfig = ownedSubstrateConfig.status === 'ready' ? ownedSubstrateConfig.config : null;
   const substrateRegistry = createPlatformSubstrateRegistry(db, process.env, {
     onMetalResumed: (ref, info) => {
       activateResumedRuntime?.(ref);
       if (info) ownerTelemetry.lifecycle.woke({ machineId: ref.machineId, ...info });
     },
+    ...(ownedConfig ? {
+      owned: { hostSuffix: ownedConfig.hostSuffix, hostPrefix: ownedConfig.hostPrefix, access: ownedConfig.access },
+    } : {}),
   });
   let activatePreviewRuntimeAccess: PreviewRuntimeAccessActivator | undefined;
   let goldenSnapshotService: GoldenSnapshotService | undefined;
@@ -1347,15 +1361,15 @@ async function startPlatformServerWithCleanup(
   // ENG-520 launch guard: expire free owners' open paid Checkout sessions; cancel and refund late subscriptions.
   const freeOwnerBilling = createFreeOwnerBillingRuntime({ db, env: appEnv, backgroundWorkersEnabled });
   registerCustomMcpStartupCleanup(freeOwnerBilling.stop);
-  const freeTier = createFreeTierRuntime({ db, config: freeTierConfig, metal: metalRuntime?.provisioner, flags: serverFlags,
+  // The metal build attempt ceiling decides when a failed free build stops holding a free place (ENG-735).
+  const freeTierRuntimeConfig = freeTierConfig && customerVpsDependencies
+    ? { ...freeTierConfig, maxProvisionAttempts: customerVpsDependencies.config.maxProvisionAttempts } : freeTierConfig;
+  const freeTier = createFreeTierRuntime({ db, config: freeTierRuntimeConfig, metal: metalRuntime?.provisioner, flags: serverFlags,
     telemetry: ownerTelemetry.telemetry, planSync: ownerTelemetry.planSync,
     ...(freeOwnerBilling.afterAdmitted ? { afterAdmitted: freeOwnerBilling.afterAdmitted } : {}) });
   ownedMachines = createOwnedMachinesRuntime({
     db, env: process.env, clerkAuth, platformJwtSecret: process.env.PLATFORM_JWT_SECRET ?? '',
-    base: ownedBase ?? {
-      publicUrl: appOrigin(), platformInternalUrl: appOrigin(), platformSecret,
-      fundedAiEnabled: false, fundedAiRelayUrl: '', platformSpeechEnabled: false,
-    },
+    base: ownedBase ?? ownedFallbackBase,
     backgroundWorkersEnabled,
     featureFlags: serverFlags,
     resolveHandle: async (clerkUserId) =>
@@ -1445,6 +1459,7 @@ async function startPlatformServerWithCleanup(
     if (goldenSnapshotInterval) clearInterval(goldenSnapshotInterval);
     if (customMcpSweepInterval) clearInterval(customMcpSweepInterval);
     if (previewDriveSweepInterval) clearInterval(previewDriveSweepInterval);
+    if (guardianPurgeInterval) clearInterval(guardianPurgeInterval);
     const shutdownTimer = setTimeout(() => {
       console.error('[platform] Graceful shutdown timed out');
       process.exit(1);

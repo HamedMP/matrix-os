@@ -43,7 +43,8 @@
     "./office-open-with": "./src/office-open-with.ts",
     "./office-documents": "./src/office-documents.ts",
     "./keyboard-shortcuts": "./src/keyboard-shortcuts.ts",
-    "./herdr-terminals": "./src/herdr-terminals.ts"
+    "./herdr-terminals": "./src/herdr-terminals.ts",
+    "./onboarding-guardian": "./src/onboarding-guardian.ts"
   },
   "imports": {
     "#notifications": "./src/notifications.ts",
@@ -128,6 +129,7 @@
     "#provider-managed-credit": "./src/provider-managed-credit.ts",
     "#funded-ai": "./src/funded-ai.ts",
     "#funded-ai-pricing": "./src/funded-ai-pricing.ts",
+    "#service-worker-retirement": "./src/service-worker-retirement.ts",
     "#funded-host-activation": "./src/funded-host-activation.ts",
     "#funded-workers-models": "./src/funded-workers-models.ts",
     "#managed-google-route": "./src/managed-google-route.ts",
