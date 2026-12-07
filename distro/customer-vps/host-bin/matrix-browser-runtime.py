@@ -48,6 +48,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 # below 2 GiB (a 2048 MiB Cloud Hypervisor guest, the free metal shape, reports
 # about 1.9 GiB and grows through virtio-mem under pressure). Refuse only
 # machines clearly smaller than 2 GiB.
+# KasmVNC links against the distribution's libraries, so each release has its own package.
+KASM_PACKAGES = {
+    '24.04': ('v1.5.0/kasmvncserver_noble_1.5.0_amd64.deb', 'f599fe02e2175b9817b6165f74a5d2bebdc73118dde9181ba3410963bed7ae1e'),
+    '26.04': ('v1.5.2/kasmvncserver_ubuntu_resolute_1.5.2_amd64.deb', 'caaae8b563570cabed436914187b961f7b563f9e4473e3bb3b09d99e0fd3348d'),
+}
 MIN_MEMORY_KB = 1792 * 1024
 # Our own ValueError messages are fixed sentences; library ValueErrors can carry
 # input values, so only messages of this shape are logged.
@@ -398,7 +403,8 @@ class Runtime:
             self.run(['/usr/bin/apt-get', 'update', '-qq'], timeout=300)
             self.run(['/usr/bin/apt-get', 'install', '-y', '--no-install-recommends', 'openbox', 'dbus-x11', 'xauth', 'x11-utils', 'xfonts-base', 'fonts-liberation', 'libnss3', 'libsecret-1-0', 'ca-certificates', 'curl', 'wmctrl', 'thunar', 'xfce4-terminal', 'xfdesktop4', 'tint2'], timeout=900)
             kasm = temporary / 'kasm.deb'
-            self.download('https://github.com/kasmtech/KasmVNC/releases/download/v1.5.0/kasmvncserver_noble_1.5.0_amd64.deb', kasm, 'f599fe02e2175b9817b6165f74a5d2bebdc73118dde9181ba3410963bed7ae1e')
+            package, checksum = KASM_PACKAGES[self.ubuntu_version()]
+            self.download('https://github.com/kasmtech/KasmVNC/releases/download/' + package, kasm, checksum)
             chrome = temporary / 'chrome.deb'
             self.download('https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb', chrome)
             self.run(['/usr/bin/apt-get', 'install', '-y', str(kasm), str(chrome)], timeout=900)
@@ -476,6 +482,11 @@ class Runtime:
         return self.path('/etc/nginx/sites-available/matrix-self-host' if 'MATRIX_SELF_HOSTED' in values
                          else '/etc/nginx/sites-available/matrix')
 
+    def test_nginx(self):
+        # Present only while matrix-nginx-switch has nginx.service run it (ENG-694).
+        bundled = self.path('/usr/local/libexec/matrix-nginx/nginx')
+        self.run([str(bundled) if bundled.exists() else '/usr/sbin/nginx', '-t'], timeout=10)
+
     def destination(self, name):
         if name == 'nginx':
             return self.nginx_site()
@@ -524,7 +535,7 @@ class Runtime:
             else:
                 self.write(destination, base64.b64decode(value, validate=True))
         if 'nginx' in state['files']:
-            self.run(['/usr/sbin/nginx', '-t'], timeout=10)
+            self.test_nginx()
             self.run(['/usr/bin/systemctl', 'reload', 'nginx'])
         self.run(['/usr/bin/systemctl', 'daemon-reload'])
         if state['hadApp']:
@@ -556,7 +567,7 @@ class Runtime:
             for name, content in files.items():
                 self.write(self.destination(name), content)
             if 'nginx' in files:
-                self.run(['/usr/sbin/nginx', '-t'], timeout=10)
+                self.test_nginx()
                 self.run(['/usr/bin/systemctl', 'reload', 'nginx'])
             self.run(['/usr/bin/systemctl', 'daemon-reload'])
             self.run(['/usr/bin/systemctl', 'enable', '--now', *self.service_names])
@@ -587,10 +598,15 @@ class Runtime:
             shutil.rmtree(previous)
             self.sync_directory(self.prefix)
 
-    def preflight(self):
+    def ubuntu_version(self):
         release = self.path('/etc/os-release').read_text()
-        if 'ID=ubuntu\n' not in release or 'VERSION_ID="24.04"' not in release or os.uname().machine != 'x86_64':
-            raise ValueError('Browser requires Ubuntu 24.04 x86_64')
+        if 'ID=ubuntu\n' not in release:
+            return None
+        return next((version for version in KASM_PACKAGES if f'VERSION_ID="{version}"' in release), None)
+
+    def preflight(self):
+        if self.ubuntu_version() is None or os.uname().machine != 'x86_64':
+            raise ValueError('Browser requires Ubuntu 24.04 or 26.04 x86_64')
         memory = self.path('/proc/meminfo').read_text()
         match = re.search(r'^MemTotal:\s+(\d+) kB$', memory, re.M)
         if not match or int(match.group(1)) < MIN_MEMORY_KB:

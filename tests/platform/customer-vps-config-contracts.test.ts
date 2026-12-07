@@ -117,6 +117,16 @@ describe('platform/customer-vps', () => {
       HETZNER_IMAGE: 'ubuntu-24.04',
     }).goldenSnapshots.compatibility.baseImage).toBe('ubuntu-24.04');
   });
+  it('gives each base image its own snapshot generation unless one is configured', () => {
+    const compatibility = (env: Record<string, string>) => loadCustomerVpsConfig(env).goldenSnapshots.compatibility;
+    expect(compatibility({})).toMatchObject({ baseImage: 'ubuntu-24.04', baseGeneration: 'ubuntu-24.04-v1' });
+    expect(compatibility({ HETZNER_IMAGE: 'ubuntu-26.04' }))
+      .toMatchObject({ baseImage: 'ubuntu-26.04', baseGeneration: 'ubuntu-26.04-v1' });
+    expect(compatibility({ HETZNER_IMAGE: 'ubuntu-24.04', GOLDEN_SNAPSHOT_BASE_IMAGE: 'ubuntu-26.04' }))
+      .toMatchObject({ baseImage: 'ubuntu-26.04', baseGeneration: 'ubuntu-26.04-v1' });
+    expect(compatibility({ HETZNER_IMAGE: 'ubuntu-26.04', GOLDEN_SNAPSHOT_BASE_GENERATION: 'ubuntu-26.04-v2' }))
+      .toMatchObject({ baseGeneration: 'ubuntu-26.04-v2' });
+  });
   it('classifies only server-marked dedicated and legacy preview runtime slots as previews', () => {
     expect(isPreviewMachine({ handle: 'pr-897', runtimeSlot: 'pr-897', provisioningClass: 'preview' })).toBe(true);
     expect(isPreviewMachine({ handle: 'pr-703', runtimeSlot: 'preview', provisioningClass: 'preview' })).toBe(true);

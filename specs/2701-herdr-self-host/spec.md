@@ -126,7 +126,7 @@ waits for input.
 
 | Question | Flag | Default |
 | --- | --- | --- |
-| Run Matrix as which account? | `--user <name>` | `$SUDO_USER`; `matrix` when there is none; `root` refused |
+| Run Matrix as which account? | `--user <name>` | `$SUDO_USER` unless it is root; otherwise asked, or `matrix` with no terminal; `root` refused |
 | Show existing Herdr sessions? (asked only if `herdr-core` is on that user's login PATH) | `--herdr` / `--no-herdr` | yes when found |
 | Enable browser use? | `--browser` / `--no-browser` | yes |
 | How will you reach Matrix? | `--access tailscale\|headscale\|public` | `tailscale` |
@@ -149,7 +149,8 @@ waits for input.
 - **Browser use.** Installs the root lifecycle to `/usr/local/libexec`, the
   `matrix-browser-runtime` unit, and a sudoers file allowing the run user only
   `matrix-browser-runtime.py --status` and `--retry`. Runs
-  `matrix-install-browser`, then `--health-check`; failure warns and the core
+  `matrix-install-browser`, then `--health-check` (retried within one 60 s
+  deadline, since a desktop unit can be mid-restart); failure warns and the core
   install continues (the unit retries at boot). Chrome runs as the `matrix`
   service account, a sidecar reached over loopback. Self-host identity
   (`MATRIX_SELF_HOSTED=1`, `self-host-<handle>` ids) is admitted by both the

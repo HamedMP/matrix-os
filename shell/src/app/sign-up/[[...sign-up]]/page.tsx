@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { SignUp } from "@clerk/nextjs";
+import { AttributedSignUp } from "@/components/auth/AttributedSignUp";
 import { shellAuthAppearance } from "@/components/auth/auth-brand";
 import { ShellAuthLayout } from "@/components/auth/ShellAuthLayout";
 import { clerkSatelliteReturnTarget } from "@/lib/clerk-satellite-return";
@@ -25,7 +25,7 @@ export default async function SignUpPage({ searchParams }: { searchParams: Promi
       title="A computer that works with you."
       body="Bring your tools together, build useful apps, and make space for what matters. Start with your Matrix account."
     >
-      <SignUp
+      <AttributedSignUp
         forceRedirectUrl={returnTarget}
         fallbackRedirectUrl={returnTarget}
         appearance={shellAuthAppearance}

@@ -3,12 +3,12 @@
 .oui-start {
   --oui-start-gap: clamp(16px, 2.2vw, 28px);
   --oui-start-panel-radius: 14px;
-  position: relative; box-sizing: border-box; height: 100%; min-height: 100%;
+  position: relative; box-sizing: border-box; height: 100%; min-height: 0; overflow: auto;
   background: var(--app-bg); color: var(--app-fg);
 }
 .oui-start__inner {
   box-sizing: border-box; display: flex; flex-direction: column; gap: var(--oui-start-gap);
-  max-width: 1280px; min-height: 100%; margin: 0 auto; padding: clamp(18px, 2.6vw, 36px) clamp(16px, 3vw, 40px);
+  max-width: 1280px; height: 100%; min-height: 560px; margin: 0 auto; padding: clamp(18px, 2.6vw, 36px) clamp(16px, 3vw, 40px);
 }
 .oui-start__heading {
   margin: 0; font-family: var(--brand-font-heading, var(--app-font)); font-size: 17px; font-weight: 650;
@@ -17,7 +17,7 @@
 
 /* Start new and from this computer in a side column, recent and From Matrix as the main column; the source order matches. */
 .oui-start__layout {
-  flex: 1 1 auto; display: grid; grid-template-columns: minmax(300px, 360px) minmax(0, 1fr); gap: calc(var(--oui-start-gap) * 1.25); min-height: 0;
+  flex: 1 1 auto; display: grid; grid-template-columns: minmax(300px, 360px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: calc(var(--oui-start-gap) * 1.25); min-height: 0;
 }
 .oui-start__main { display: flex; flex-direction: column; gap: var(--oui-start-gap); min-width: 0; min-height: 0; }
 .oui-start__aside { display: flex; flex-direction: column; gap: var(--oui-start-gap); min-width: 0; }
@@ -173,7 +173,8 @@
 
 /* Narrower windows: one column. Start new and the local tray shrink to a strip above the lists, which keep a bounded height. */
 @media (max-width: 900px) {
-  .oui-start__layout { grid-template-columns: minmax(0, 1fr); }
+  .oui-start__inner { height: auto; min-height: 100%; }
+  .oui-start__layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
   .oui-start__aside { gap: 12px; }
   .oui-start__create { padding-top: 0; gap: 10px; }
   .oui-start__templates { gap: 8px; }

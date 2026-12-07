@@ -146,7 +146,7 @@ function verifiedNativeRedirectUri(
 }
 
 function isTrustedNativeDesktopClient(clientId: unknown): boolean {
-  return clientId === 'matrix-os-macos' || clientId === 'matrix-os-desktop';
+  return clientId === 'matrix-os-desktop';
 }
 
 function normalizeNativeRedirectUri(value: unknown): string | null {

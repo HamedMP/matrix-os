@@ -1,5 +1,6 @@
 import { ROUTINE_DIRECT_DISPATCH, type RoutineDirectDispatch } from "./routine-direct-admission.js";
 import { routineCreationContext } from "./routine-creation-policy.js";
+import { chatFollowUpPromptOverride, type ChatProviderPromptOverride } from "./chat-follow-up-prompt.js";
 import { prepareChatSessionContext } from "./session-history.js";
 import { chatContextRequestHash, type ChatAgentContext } from "./agent-context.js";
 import { randomUUID } from "node:crypto";
@@ -17,6 +18,7 @@ import { ChatBusyError, ChatNotFoundError } from "./errors.js";
 import { dispatchAdmissionKey } from "./dispatch-ownership.js";
 import { validateChatProviderSelection, type ChatProviderCatalogService } from "./provider-catalog.js";
 import type { CanonicalChatProviderRegistry, CanonicalChatProviderAdapter } from "./provider-adapter.js";
+import { chatDefaultExecutionRoot, resolveChatTurnRoot } from "./execution-defaults.js";
 import type { ChatExecutionRootResolver, ResolvedChatExecutionRoot } from "./execution-root.js";
 import { CanonicalChatOrchestrationError, mapRepositoryError, safeError, requirementsFor } from "./orchestration-input.js";
 import { loadChatResumeState } from "./resume-checkpoint.js";
@@ -27,7 +29,8 @@ import { chatSendTimingsEnabled, createChatSendTimer, type ChatSendTimer } from 
 import type { GoogleModelHistoryReader } from "../google-data/runtime/model-history-reader.js";
 
 export interface TurnAdmissionOptions {
-  repository: Pick<ChatRepository, "get" | "getDetailPage" | "findTurnAdmission" | "getLatestAdapterStateForChat" | "admitTurn" | "finishRun">;
+  repository: Pick<ChatRepository, "get" | "getDetailPage" | "findTurnAdmission" | "getLatestAdapterStateForChat" | "admitTurn" | "finishRun">
+    & Partial<Pick<ChatRepository, "getExecutionDefault">>;
   catalog: Pick<ChatProviderCatalogService, "getCatalog">;
   adapters: CanonicalChatProviderRegistry;
   executionRoots?: ChatExecutionRootResolver;
@@ -47,7 +50,7 @@ export interface TurnAdmissionOptions {
   beforeRoutineFullAccessDispatch?: (input: RoutineFullAccessTurnAdmission) => Promise<void | (() => void)>;
   startDispatch(owner: ChatOwner, message: CanonicalChatMessage, run: CanonicalChatRun,
     adapter: CanonicalChatProviderAdapter, root?: ResolvedChatExecutionRoot, resumeState?: unknown,
-    promptOverride?: string, admissionKey?: string): Promise<void>;
+    promptOverride?: ChatProviderPromptOverride, admissionKey?: string): Promise<void>;
 }
 
 export const PROJECT_SETUP_DRAFTING = Symbol("project-setup-drafting");
@@ -61,6 +64,7 @@ export interface CanonicalTurnProvenance {
   routineCreationProof?: string;
   previewTurnProof?: string;
   routineFullAccessProof?: string;
+  followUpSuggestions?: boolean;
 }
 
 /** Process-private admission port. The proof never reaches provider input or persisted records. */
@@ -176,8 +180,12 @@ async function admitTimedTurn(
         400,
       );
     }
-    const rootRef = input.executionRoot
-      ?? (record.projectId ? { kind: "project" as const, projectId: record.projectId } : undefined);
+    // A turn that names no root runs where the Chat was set up to run: its default worktree, else its Project.
+    const rootRef = input.executionRoot ?? chatDefaultExecutionRoot(
+      record,
+      record.projectId && deps.repository.getExecutionDefault ? await deps.repository.getExecutionDefault(owner, chatId) : null,
+      validated.instance.supports,
+    );
     if (input.executionRoot && record.projectId
       && canonicalExecutionRootProjectId(input.executionRoot) !== record.projectId) {
       throw new CanonicalChatOrchestrationError(
@@ -200,7 +208,7 @@ async function admitTimedTurn(
         );
       }
       try {
-        resolvedRoot = await deps.executionRoots.resolve(owner, rootRef);
+        resolvedRoot = await resolveChatTurnRoot(deps.executionRoots, owner, rootRef, input.executionRoot === undefined);
       } catch (error: unknown) {
         console.warn("[chat/orchestrator] Execution root resolution failed:", error instanceof Error ? error.name : "UnknownError");
         throw new CanonicalChatOrchestrationError(
@@ -388,6 +396,8 @@ async function admitTimedTurn(
           });
           throw error;
         }
+        const followUpPrompt = provenance?.followUpSuggestions && !provenance.previewTurnProof && !provenance.routineFullAccessProof
+          ? chatFollowUpPromptOverride(admitted) : undefined;
         const completion = deps.startDispatch(
           owner,
           admitted.message,
@@ -395,7 +405,7 @@ async function admitTimedTurn(
           adapter,
           resolvedRoot,
           resumeState,
-          interview?.prompt,
+          interview?.prompt ?? followUpPrompt,
           admissionKey,
         );
         // Startup may fail before a provider issues the capability. Disposal

@@ -178,7 +178,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
   const [draftSession, setDraftSession] = useState(0);
   const draftSessionRef = useRef(0);
   const [gatewayUrl] = useState(getGatewayUrl);
-  const client = useMemo(() => createCanonicalShellChatClient({ gatewayUrl }), [gatewayUrl]);
+  const client = useMemo(() => createCanonicalShellChatClient({ gatewayUrl, followUpSuggestions: true }), [gatewayUrl]);
   const eventSource = useMemo(() => createSharedCanonicalChatEventSource({
     openStream: (input) => client.openEventStream(input),
   }), [client]);
@@ -904,6 +904,37 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     }
   }, [client, loadDetail, isCurrent]);
 
+  const retryTurn = useCallback(async (turnId: string) => {
+    if (!isCurrent()) return false;
+    const current = detailRef.current;
+    if (!current || current.record.activeRun || current.record.chat.id !== activeChatIdRef.current) return false;
+    const chatId = current.record.chat.id;
+    try {
+      const admitted = await client.retryTurn(chatId, turnId, { clientRequestId: requestId(), baseRevision: current.record.chat.revision });
+      // Reloading a Chat the owner has left would supersede the newly selected Chat's pending load.
+      if (!isCurrent() || activeChatIdRef.current !== chatId) return false;
+      setSafeError(null);
+      const shown = detailRef.current;
+      // Show the admitted Run first: the fallback poll only runs for a detail with an active Run.
+      if (shown?.record.chat.id === chatId && shown.record.chat.revision < admitted.record.chat.revision) {
+        const next = { ...shown, record: mergeCanonicalChatRecord(shown.record, admitted.record),
+          turns: shown.turns.map((turn) => turn.id === admitted.turn.id ? admitted.turn : turn),
+          runs: [...shown.runs.filter((run) => run.id !== admitted.run.id), admitted.run] };
+        detailRef.current = next;
+        setDetail(next);
+      }
+      await loadDetail(chatId);
+      return isCurrent();
+    } catch (error: unknown) {
+      if (!isCurrent()) return false;
+      console.warn("[canonical-chat] Shell retry failed:", error instanceof Error ? error.name : "UnknownError");
+      if (activeChatIdRef.current !== chatId) return false;
+      setSafeError("The Run could not be retried. Refresh and try again.");
+      await loadDetail(chatId);
+      return false;
+    }
+  }, [client, loadDetail, isCurrent]);
+
   const renameConversation = useCallback(async (chatId: string, title: string, onSavedVersion?: (version: number) => void) => {
     if (!isCurrent()) return false;
     let current = detailRef.current?.record.chat.id === chatId
@@ -1215,6 +1246,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     switchConversation,
     abortCurrent,
     submitApproval,
+    retryTurn,
     submitInput,
   };
 }

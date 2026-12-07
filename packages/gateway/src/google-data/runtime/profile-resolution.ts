@@ -7,6 +7,7 @@ import { GoogleDataAuthorityError, GoogleDataConsentInputSchema, GoogleDataKinds
   GoogleDataStampSchema, GoogleDataModelSchema, ResolvedGoogleRouteSchema, type ResolvedGoogleRoute } from '../profiles.js';
 import type { GoogleDataRepository } from '../repository.js';
 import type { GoogleInferenceIdentity } from './inference-policy.js';
+import { CLAUDE_CODE_HARNESS_ID, claudeHarnessRevisionCovers, claudeHarnessRevisionPatch } from '../../chat/claude-code-version.js';
 
 /** Transport adapter identity, separate from a provider/account evidence mapping. */
 export const GOOGLE_POLICY_HARNESS_ID = {
@@ -64,6 +65,14 @@ export const GooglePolicyConsentRequiredSchema = z.strictObject({ error: z.liter
 export type GooglePolicyAuthorizeInput = z.infer<typeof GooglePolicyAuthorizeSchema>;
 export type GooglePolicyRevalidateInput = z.infer<typeof GooglePolicyRevalidateSchema>;
 
+/** A Claude Code CLI profile reviews a version family: its revision covers the same build and
+ * later builds of that family. Every other harness revision, and every other fact, stays exact. */
+function harnessRevisionMatches(route: ResolvedGoogleRoute, identity: GoogleInferenceIdentity): boolean {
+  if (route.harnessRevision === identity.harnessVersion) return true;
+  return route.harnessId === CLAUDE_CODE_HARNESS_ID && identity.harnessId === CLAUDE_CODE_HARNESS_ID
+    && claudeHarnessRevisionCovers(route.harnessRevision, identity.harnessVersion);
+}
+
 /** Correlate the returned evidence route with the exact observed transport. */
 export function matchesGoogleObservedRoute(route: ResolvedGoogleRoute, identity: GoogleInferenceIdentity): boolean {
   if (identity.managed) {
@@ -80,7 +89,7 @@ export function matchesGoogleObservedRoute(route: ResolvedGoogleRoute, identity:
     && identity.credential.generation !== null && route.credentialGeneration === identity.credential.generation
     && route.credentialFingerprint === identity.credential.fingerprint && route.endpoint === identity.endpoint
     && route.model === identity.modelId && route.harnessId === (identity.harnessId ?? GOOGLE_POLICY_HARNESS_ID[identity.api])
-    && route.harnessRevision === identity.harnessVersion;
+    && harnessRevisionMatches(route, identity);
 }
 
 export type GoogleManagedRouteResolver = (selector: ManagedGoogleRouteResolveRequest, signal: AbortSignal) => Promise<GoogleQualifiedFundedRoute>;
@@ -120,8 +129,13 @@ export async function resolveGooglePolicyProfile(repository: GoogleDataRepositor
       && Date.parse(input.evidence.expiresAt) <= Date.parse(identity.managed.evidenceExpiresAt)));
   // No reviewed profile is a policy answer; ambiguity stays a generic failure.
   if (matches.length === 0) throw new GoogleDataAuthorityError('unapproved');
-  if (matches.length !== 1) throw new GoogleDataAuthorityError();
-  const selected = matches[0]!;
+  // Several reviewed Claude Code revisions can cover one build: the latest reviewed one is closest.
+  // Exact-revision routes all rank equally, so this never narrows them.
+  const rank = (revision: string) => claudeHarnessRevisionPatch(revision) ?? -1;
+  const closest = Math.max(...matches.map(match => rank(match.input.binding.harnessRevision)));
+  const candidates = matches.filter(match => rank(match.input.binding.harnessRevision) === closest);
+  if (candidates.length !== 1) throw new GoogleDataAuthorityError();
+  const selected = candidates[0]!;
   const route = ResolvedGoogleRouteSchema.safeParse({ ...selected.input.binding, model: identity.modelId });
   if (!route.success) throw new GoogleDataAuthorityError();
   return { profileId: selected.id, route: route.data, ...(recheck ? { revalidateManaged: recheck } : {}) };

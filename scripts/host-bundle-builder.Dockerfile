@@ -4,7 +4,7 @@ FROM ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl git xz-utils unzip python3 build-essential binutils \
+    ca-certificates curl git xz-utils unzip python3 build-essential binutils openssh-client libpcre2-dev zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 RUN curl --fail --location --retry 3 --connect-timeout 10 --max-time 120 \
       https://nodejs.org/dist/v24.21.0/node-v24.21.0-linux-x64.tar.xz -o /tmp/node.tar.xz \

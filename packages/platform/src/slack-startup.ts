@@ -39,7 +39,9 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
     const machine=await resolveMachine(actorId,scopeId,organizationId);
     return {runtimeId:machine.machineId,ownerId:machine.clerkUserId,origin:`https://${machine.publicIPv4}`,token:buildPlatformVerificationToken(machine.handle,options.platformSecret)};
   }
-  return createSlackApp({db:options.db.kysely as unknown as Kysely<SlackDatabase>,config,resolveActor,fetchImpl,startCleanup:options.startCleanup,
+  return createSlackApp({db:options.db.kysely as unknown as Kysely<SlackDatabase>,config,resolveActor,
+    // Slack's own API must not use the VPS pool, which does not verify public certificates.
+    fetchImpl:options.fetchImpl,startCleanup:options.startCleanup,
     linkTransaction: (actorId, work) => withAccountDeletionAdmission(options.db, actorId,
       trx => work(trx.executor as unknown as Kysely<SlackDatabase>), options.env),
     isCurrentMember:input=>organizations.projection.isCurrentMember(input),

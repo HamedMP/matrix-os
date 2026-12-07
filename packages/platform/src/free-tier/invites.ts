@@ -114,6 +114,8 @@ export async function readFreeTierCapacity(db: PlatformDB, config: FreeTierConfi
     .select(sql<string>`count(*)`.as('running'))
     .where('billing_entitlements.source', '=', 'free')
     .where('user_machines.substrate', '=', 'metal')
+    // Previews share metal hosts but are never free runtimes (spec 2712).
+    .where('user_machines.provisioning_class', '=', 'customer')
     .where('user_machines.status', '=', 'running')
     .where('user_machines.deleted_at', 'is', null)
     .executeTakeFirstOrThrow();
