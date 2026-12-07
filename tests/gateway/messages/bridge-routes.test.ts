@@ -513,6 +513,37 @@ describe("messaging bridge owner routes", () => {
     expect(homeserver.sent.map((entry) => entry.txnId)).toEqual(["txn_fail0001", "txn_fail0001"]);
   });
 
+  it("fails sends a previous process left in flight so the owner can retry or cancel them", async () => {
+    await seedConversation();
+    const repository = new MessagingKyselyRepository(kysely as never);
+    await kysely.insertInto("messaging_permissions").values({
+      owner_id: ownerId, room_id: room, read_enabled: true, reply_enabled: true, automation_enabled: false, mention_only: false, revision: 2,
+    }).onConflict((oc) => oc.columns(["owner_id", "room_id"]).doUpdateSet({ reply_enabled: true, revision: 2 })).execute();
+    const draft = await repository.createReply({
+      ownerId, roomId: room, source: "hermes", status: "approval_required", body: "approved", permissionRevision: 2, clientTxnId: "txn_reply_stuck",
+    });
+    // The previous gateway committed both rows as `sending`, then exited before delivery finished.
+    await repository.approveReply({ ownerId, replyId: draft.id, baseStatus: "approval_required" });
+    await store.claimOutgoing({ ownerId, roomId: room, clientTxnId: "txn_stuck001", body: "typed before the restart" });
+
+    await service.close();
+    clock = Date.now() + 1_000;
+    service = buildService();
+    app = mount(service);
+    await service.resume();
+
+    await expect(repository.getReply({ ownerId, replyId: draft.id })).resolves.toMatchObject({ status: "failed", failureCode: "interrupted" });
+    expect((await repository.listDrafts({ ownerId })).items.map((item) => item.id)).toEqual([draft.id]);
+    await expect(repository.cancelReply({ ownerId, replyId: draft.id, reason: "user_cancelled" })).resolves.toMatchObject({ status: "cancelled" });
+    expect((await store.listMessages(ownerId, room, { limit: 10 })).items[0]).toMatchObject({ clientTxnId: "txn_stuck001", delivery: "failed" });
+    expect(events.some((entry) => entry.event.scope === "messages" && entry.event.roomId === room)).toBe(true);
+
+    // Retrying reuses the original transaction id.
+    const retried = await call("POST", `/conversations/${encodeURIComponent(room)}/send`, { body: "typed before the restart", clientTxnId: "txn_stuck001" });
+    expect(MessagingBridgeMessageSchema.parse(retried.body)).toMatchObject({ delivery: "sent", clientTxnId: "txn_stuck001" });
+    expect(homeserver.sent.map((entry) => entry.txnId)).toEqual(["txn_stuck001"]);
+  });
+
   it("rejects sends to unknown or foreign rooms and enforces send limits and body limits", async () => {
     await seedConversation();
     expect((await call("POST", `/conversations/${encodeURIComponent(`!nope:${bridgeServer}`)}/send`, { body: "x", clientTxnId: "txn_00000001" })).status).toBe(404);
