@@ -2,20 +2,17 @@
 // Builds the matrix-dev plugin's skills from the canonical copies in
 // .agents/skills. A plugin is installed from its own directory, so links that
 // point outside dev/matrix-dev would not survive installation; the plugin holds
-// real copies and this script keeps them identical. Claude Code loads these
-// skills from the plugin only: a .claude/skills/<name> link would list each one
-// twice (<name> and matrix-dev:<name>), so --check reports such links.
+// real copies and this script keeps them identical.
 //
 //   node scripts/dev/sync-matrix-dev-plugin.mjs           rewrite the copies
 //   node scripts/dev/sync-matrix-dev-plugin.mjs --check   fail when they differ
-import { cp, lstat, mkdir, readdir, readFile, rm } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const canonicalSkillsDir = join(repoRoot, ".agents/skills");
 export const pluginSkillsDir = join(repoRoot, "dev/matrix-dev/skills");
-export const claudeSkillsDir = join(repoRoot, ".claude/skills");
 
 // The skills engineers get from the plugin. Add a name here, run this script,
 // and commit the result to ship another skill.
@@ -56,12 +53,6 @@ export async function findDrift() {
     const target = join(pluginSkillsDir, name);
     const sourceFiles = (await listFiles(source)).map((file) => relative(source, file));
     const targetFiles = (await listFiles(target)).map((file) => relative(target, file));
-    try {
-      await lstat(join(claudeSkillsDir, name));
-      drift.push(`${name}: .claude/skills/${name} duplicates the plugin skill in Claude Code; remove it`);
-    } catch (err) {
-      if (err?.code !== "ENOENT") throw err;
-    }
     if (!sourceFiles.includes("SKILL.md")) {
       drift.push(`${name}: .agents/skills/${name}/SKILL.md is missing`);
       continue;

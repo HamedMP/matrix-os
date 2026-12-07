@@ -10,9 +10,9 @@ const read = (path: string) => readFileSync(join(root, path), 'utf8');
 describe('release skills', () => {
   it.each([
     ['release-platform', 'platform-cloud-run.yml'],
-  ])('%s is mirrored in the matrix-dev plugin for Claude Code and only dispatches real %s inputs', (name, workflowFile) => {
+  ])('%s is mirrored for Claude and only dispatches real %s inputs', (name, workflowFile) => {
     const skill = read(`.agents/skills/${name}/SKILL.md`);
-    expect(read(`dev/matrix-dev/skills/${name}/SKILL.md`)).toBe(skill);
+    expect(read(`.claude/skills/${name}/SKILL.md`)).toBe(skill);
     expect(skill.split('\n')[1]).toBe(`name: ${name}`);
     expect(skill).toContain(`gh workflow run ${workflowFile} --ref main`);
 
@@ -26,7 +26,7 @@ describe('release skills', () => {
     const skill = read('.agents/skills/release-matrix-stable/SKILL.md');
     const full = read('.agents/skills/release-full-stable/SKILL.md');
 
-    expect(read('dev/matrix-dev/skills/release-matrix-stable/SKILL.md')).toBe(skill);
+    expect(read('.claude/skills/release-matrix-stable/SKILL.md')).toBe(skill);
     expect(skill).toContain('channels/dev.json');
     expect(skill).toMatch(/exact green-main dev (?:artifact|bundle)/i);
     expect(skill).toContain('gitCommit');
@@ -73,7 +73,7 @@ describe('release skills', () => {
   it('keeps automatic Desktop prereleases out of the release-modal history', () => {
     const skill = read('.agents/skills/release-notes/SKILL.md');
 
-    expect(read('dev/matrix-dev/skills/release-notes/SKILL.md')).toBe(skill);
+    expect(read('.claude/skills/release-notes/SKILL.md')).toBe(skill);
     expect(skill).toMatch(/stable release history/i);
     expect(skill).toContain('desktop-stable');
     expect(skill).not.toMatch(/default(?:s|ed)? to (?:the )?`?canary/i);
@@ -181,7 +181,7 @@ describe('release skills', () => {
   it('coordinates a full stable release around an approved release-modal story', () => {
     const skill = read('.agents/skills/release-full-stable/SKILL.md');
 
-    expect(read('dev/matrix-dev/skills/release-full-stable/SKILL.md')).toBe(skill);
+    expect(read('.claude/skills/release-full-stable/SKILL.md')).toBe(skill);
     expect(skill.split('\n')[1]).toBe('name: release-full-stable');
     expect(skill).toContain('release-notes/<version>.json');
     expect(skill).toContain('release-notes');

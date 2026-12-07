@@ -28,6 +28,6 @@ node scripts/dev/sync-matrix-dev-plugin.mjs
 ```
 
 Commit both. `tests/platform/matrix-dev-plugin.test.ts` fails when they differ.
-To ship another skill, add its name to `MATRIX_DEV_SKILLS` in that script and
-remove any `.claude/skills/<name>` link: Claude Code loads plugin skills from the
-plugin, and a link would list them twice.
+To ship another skill, add its name to `MATRIX_DEV_SKILLS` in that script, add
+a `.claude/skills/<name>` link to `../../.agents/skills/<name>`, and re-include
+the link in `.gitignore`.

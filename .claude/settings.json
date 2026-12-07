@@ -31,7 +31,6 @@
     }
   },
   "enabledPlugins": {
-    "pstack@cursor-plugins": true,
-    "matrix-dev@matrix-os-dev": true
+    "pstack@cursor-plugins": true
   }
 }

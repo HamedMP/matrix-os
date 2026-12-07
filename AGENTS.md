@@ -479,7 +479,7 @@ Read these on demand, not every session:
 
 ### Workflow skills and the matrix-dev plugin
 
-- Each workflow skill has one canonical copy in `.agents/skills/<name>/`, read by Codex directly. Claude Code reads skills shipped in the `matrix-dev` plugin from the plugin (enabled in `.claude/settings.json`) and every other one through a `.claude/skills/<name>` link. Do not add a second copy under `.claude/commands/`.
+- Each workflow skill has one canonical copy in `.agents/skills/<name>/`, read by Codex directly and by Claude Code through a `.claude/skills/<name>` link. Do not add a second copy under `.claude/commands/`.
 - The `matrix-dev` plugin in `dev/matrix-dev/` ships `worktree-pr-monitor`, `monitor-stack-reviews`, `unblock-tickets`, `daily-update`, `release-notes`, `release-full-stable`, `release-matrix-stable`, `release-platform`, and `wrap-up` to engineers, with auto-update. Its `skills/` folder is generated: after editing a canonical skill run `node scripts/dev/sync-matrix-dev-plugin.mjs` and commit both. Install steps: `docs/dev/agent-plugins.md`.
 - Workflow skills: `worktree-pr-monitor` (worktree to merge-ready PR), `monitor-stack-reviews` (existing native stacks), `unblock-tickets`, `daily-update` and `wrap-up`. Each `SKILL.md` is canonical for its steps.
 - `monitor-stack-reviews` owns the stack review gate: Greptile `5/5` per Hard Rules, no unresolved review blockers, ready for review only after that, then CI. Missing `gh stack`/`gh` auth, the wrong worktree, or a stale review is a blocker; do not fall back to ad-hoc branch surgery or manual label churn.
