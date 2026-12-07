@@ -92,6 +92,21 @@ describe("bridge Matrix client", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("keeps the homeserver base path for every Matrix API route", async () => {
+    const fetchImpl = vi.fn(async (url: string) => json(200, url.includes("/sync") ? { next_batch: "s2" }
+      : url.includes("/send/") ? { event_id: "$e" } : url.endsWith("/state") ? [] : { chunk: [] }));
+    const matrix = createBridgeMatrixClient({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    const mounted = { ...session, homeserverUrl: "https://bridge.example.test/matrix/" };
+    await matrix.sync(mounted, { timeoutMs: 0 });
+    await matrix.sendText(mounted, { roomId: "!r:x", txnId: "t1", body: "hi" });
+    await matrix.getRoomState(mounted, "!r:x");
+    await matrix.joinRoom(mounted, "!r:x");
+    await matrix.getMessages(mounted, { roomId: "!r:x", from: "p1", limit: 10 });
+    const urls = fetchImpl.mock.calls.map(([url]) => String(url));
+    expect(urls).toHaveLength(5);
+    for (const url of urls) expect(url.startsWith("https://bridge.example.test/matrix/_matrix/client/v3/")).toBe(true);
+  });
+
   it("rejects malformed sync payloads", async () => {
     const fetchImpl = vi.fn(async () => json(200, { rooms: {} }));
     await expect(createBridgeMatrixClient({ fetchImpl }).sync(session, { timeoutMs: 0 })).rejects.toMatchObject({ retryable: true });

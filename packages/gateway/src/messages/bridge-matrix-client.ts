@@ -111,7 +111,7 @@ export interface MatrixMessagesPage {
   state: MatrixClientEvent[];
 }
 
-function homeserverOrigin(session: MessagingBridgeSession): string {
+function homeserverBase(session: MessagingBridgeSession): string {
   let url: URL;
   try {
     url = new URL(session.homeserverUrl);
@@ -122,7 +122,7 @@ function homeserverOrigin(session: MessagingBridgeSession): string {
   if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
     throw new MatrixRequestError(null, false);
   }
-  return url.origin;
+  return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
 }
 
 function signalFor(timeoutMs: number, signal?: AbortSignal): AbortSignal {
@@ -139,10 +139,10 @@ export function createBridgeMatrixClient(options: { fetchImpl?: typeof fetch } =
     path: string,
     init: { body?: unknown; timeoutMs?: number; limit?: number; signal?: AbortSignal } = {},
   ): Promise<unknown> {
-    const origin = homeserverOrigin(session);
+    const base = homeserverBase(session);
     let response: Response;
     try {
-      response = await fetchImpl(`${origin}/_matrix/client/v3${path}`, {
+      response = await fetchImpl(`${base}/_matrix/client/v3${path}`, {
         method,
         redirect: "error",
         signal: signalFor(init.timeoutMs ?? MATRIX_REQUEST_TIMEOUT_MS, init.signal),
