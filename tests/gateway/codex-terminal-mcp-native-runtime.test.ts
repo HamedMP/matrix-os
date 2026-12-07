@@ -170,7 +170,8 @@ else if(m.method==='turn/start'){await log({event:'turn',pid:process.pid});reply
       expect(threads.map((row) => row.event)).toEqual(["thread/start", "thread/resume", "thread/resume"]);
       expect(threads[1].params!.threadId).toBe("native-terminal-thread");
       for (const thread of threads.slice(0, 2)) {
-        expect(thread.params!.config["mcp_servers.matrix-terminal"].enabled_tools).toEqual(discovery ? ["terminal_discover"] : tools);
+        expect(thread.params!.config["mcp_servers.matrix-terminal"].enabled_tools).toEqual(discovery
+          ? ["terminal_discover", "terminal_inspect", "terminal_recommend"] : tools);
       }
       expect(threads[2].params!.config["mcp_servers.matrix-terminal"].enabled).toBe(false);
       expect(threads.every(thread => thread.params!.config["mcp_servers.matrix-herdr"].enabled === false)).toBe(true);

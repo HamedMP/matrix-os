@@ -215,6 +215,24 @@ export function createHerdrAdapter(options: {
     return { available: false, status, sessions: [] };
   }
 
+  async function localChatRevisions(
+    processes: HcListedProcess[], generation: number, resolveRoot?: ManagedTerminalRootResolver,
+  ): Promise<Array<string | undefined>> {
+    const directories = new Map<string, ReturnType<typeof herdrDirectoryIdentity>>();
+    async function authorizedDirectory(cwd: string) {
+      const root = resolveRoot ? await resolveRoot(cwd) : cwd;
+      return root ? herdrDirectoryIdentity(root) : null;
+    }
+    return Promise.all(processes.map(async process => {
+      if (!process.identity) return;
+      const cwd = process.identity.cwd;
+      const directory = directories.get(cwd) ?? authorizedDirectory(cwd);
+      directories.set(cwd, directory);
+      const identity = await directory;
+      return identity ? herdrProcessRevision(processSalt, generation, process, identity) : undefined;
+    }));
+  }
+
   async function load(chatSelection?: "gateway" | "desktop" | "linked-verbs" | ManagedTerminalRootResolver): Promise<HerdrSessionList> {
     if (closed) return unavailable("unavailable");
     try {
@@ -249,19 +267,10 @@ export function createHerdrAdapter(options: {
         sessions.push(...await listEnrolledChatSessions(HERDR_SESSION_LIST_MAX - sessions.length));
       } else if (chatSelection === "gateway" || typeof chatSelection === "function") {
         // A grant selects a specific checkout inode. Normal session polling never needs filesystem I/O.
-        const directories = new Map<string, ReturnType<typeof herdrDirectoryIdentity>>();
-        async function authorizedDirectory(cwd: string) {
-          const root = typeof chatSelection === "function" ? await chatSelection(cwd) : cwd;
-          return root ? herdrDirectoryIdentity(root) : null;
+        const revisions = await localChatRevisions(listed, generation, typeof chatSelection === "function" ? chatSelection : undefined);
+        for (const [i, revision] of revisions.entries()) {
+          if (revision) sessions[i]!.revision = revision;
         }
-        await Promise.all(listed.map(async (process, i) => {
-          if (!process.identity) return;
-          const cwd = process.identity.cwd;
-          const identity = directories.get(cwd) ?? authorizedDirectory(cwd);
-          directories.set(cwd, identity);
-          const directoryId = await identity;
-          if (directoryId) sessions[i]!.revision = herdrProcessRevision(processSalt, generation, process, directoryId);
-        }));
         if (chatSelection === "gateway" && remoteWorktrees.length > 0 && sessions.length < HERDR_SESSION_LIST_MAX) {
           try {
             sessions.push(...await listRemoteChatSessions(HERDR_SESSION_LIST_MAX - sessions.length));
@@ -294,6 +303,7 @@ export function createHerdrAdapter(options: {
         return {
           id: terminal.id.slice(separator + 1), machine: terminal.id.slice(0, separator),
           tabId: enrolledChatRefs.remember(terminal.id).tabId, title: terminal.title, status: terminal.status,
+          ...(terminal.statusMessage ? { statusMessage: terminal.statusMessage } : {}),
           revision: process.selectionRevision!,
         };
       });
@@ -318,17 +328,19 @@ export function createHerdrAdapter(options: {
         const terminal = process.terminal;
         const ref = remember ? remoteChatRefs.remember(terminal.id) : herdrTerminalRef(terminal.id);
         sessions.push({ id: terminal.id.slice(route.machine.length + 1), machine: route.machine,
-          tabId: ref.tabId, title: terminal.title, status: terminal.status, revision });
+          tabId: ref.tabId, title: terminal.title, status: terminal.status,
+          ...(terminal.statusMessage ? { statusMessage: terminal.statusMessage } : {}), revision });
       }
     }
     return sessions;
   }
 
   async function discoverTerminals() {
-    const snapshot = await host.discoverTerminals();
-    if (!snapshot.machines.some(machine => machine.state === "connected")) return snapshot;
+    const { machines, localProcesses, generation } = await host.discoverTerminals();
+    const listed = localProcesses.slice(0, HERDR_SESSION_LIST_MAX);
+    const revisions = await localChatRevisions(listed, generation);
     let candidates: HerdrSession[] = [];
-    if (remoteWorktrees.length > 0) {
+    if (remoteWorktrees.length > 0 && machines.some(machine => machine.state === "connected")) {
       try {
         candidates = await listRemoteChatSessions(HERDR_SESSION_LIST_MAX, false);
       } catch (error: unknown) {
@@ -336,7 +348,13 @@ export function createHerdrAdapter(options: {
       }
     }
     return {
-      machines: snapshot.machines.map(machine => {
+      machines: machines.map(machine => {
+        if (machine.id === "gateway") return {
+          ...machine, terminals: listed.map(({ terminal }, i) => {
+            const revision = revisions[i];
+            return { id: terminal.id, title: terminal.title, status: terminal.status, ...(revision ? { revision } : {}) };
+          }),
+        };
         if (machine.state !== "connected") return machine;
         const terminals = candidates.filter(session => session.machine === machine.name);
         return { ...machine, terminals, ...(terminals.length ? {} : { inventoryOnly: true as const }) };

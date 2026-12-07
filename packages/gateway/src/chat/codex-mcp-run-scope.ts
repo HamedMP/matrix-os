@@ -121,7 +121,11 @@ export function createCodexMcpRunScope(
         runId: input.runId,
         ...(selected ? {
           scope: "chat_herdr" as const, fullAccess: true, herdr: selected,
-        } : { scope: "chat_herdr_discovery" as const }),
+        } : {
+          scope: "chat_herdr_discovery" as const,
+          ...(input.interactionMode === "default" && input.permissionMode === "full_access" && input.worktreeId && input.executionRoot
+            ? { herdrInspection: { worktreeId: input.worktreeId, executionRoot: input.executionRoot } } : {}),
+        }),
       });
       if (!capability) {
         if (discoveryOnly) return undefined;
