@@ -9,23 +9,6 @@ import { Input } from "../Input.js";
 import { loadDesktopMachines, loadDesktopTerminals } from "../desktop-link/desktop-link-client.js";
 import { loadHerdrSessions, type HerdrSession, type HerdrSessionsRequest } from "./herdr-sessions-client.js";
 import { useManagedTerminalInventory } from "./useManagedTerminalInventory.js";
-import type { TerminalDiscoveryPage } from "./terminal-discovery-choices.js";
-
-type DiscoveryChoice = TerminalDiscoveryPage["choices"][number];
-
-export function TerminalDiscoveryResults({ page, canChoose }: { page: TerminalDiscoveryPage; canChoose: boolean }) {
-  return <section aria-label="Terminal results" className="mb-2 rounded-lg border px-3 py-2 text-sm">
-    <ol className="list-decimal space-y-1.5 pl-5">
-      {page.choices.map(choice => <li key={choice.address}>
-        {choice.computer ? <span className="font-medium">{choice.computer} · </span> : null}
-        <span>{choice.title}</span>
-        <span className="ml-2 break-all font-mono text-xs text-muted-foreground">{choice.address}</span>
-      </li>)}
-    </ol>
-    {canChoose && <p className="mt-2 text-xs text-muted-foreground">Reply with a number to choose a terminal.</p>}
-  </section>;
-}
-
 export function herdrControlParts(target: CanonicalChatResourceReference): CanonicalChatMessagePart[] {
   return [{ type: "invocation_reference", invocation: TERMINAL_CONTROL_COMMAND }, { type: "resource_reference", resource: target }];
 }
@@ -34,11 +17,6 @@ const PAGE_SIZE = 5;
 const MANAGED_COMPUTERS_PATH = "/api/terminal/herdr/managed";
 type ManagedComputer = z.infer<typeof ManagedTerminalPickerListSchema>["computers"][number];
 const EMPTY_COMPUTERS: ManagedComputer[] = [];
-
-export function requestedManagedTerminalAddress(text: string): string | undefined {
-  const managed = /^(?:(?:please\s+)?(?:use\s+|select\s+)|(?:请)?(?:使用|用)\s*)?`?matrix:([a-z0-9][a-z0-9_-]{0,127})\/(t[0-9]{1,6}[a-z]{0,2})`?(?=$|[\s,.:，。、：])/iu.exec(text.trimStart());
-  return managed ? `matrix:${managed[1]}/${managed[2]!.toLowerCase()}` : undefined;
-}
 
 function desktopDisplayName(entry: DesktopLinkMachine, machines: DesktopLinkMachine[], gatewayName: string, directMachines: string[]) {
   const ambiguousDesktop = entry.name === gatewayName || machines.some(other => other.deviceId !== entry.deviceId && other.name === entry.name);
@@ -50,13 +28,12 @@ type PickerProps = {
   requestedTarget?: string;
   computerName?: string;
   managedOnly?: boolean;
-  discoveryChoice?: DiscoveryChoice;
   onSelect(target: CanonicalChatResourceReference, address: string): void;
   onCancel(): void;
 };
 
 /** Only an explicit choice produces a terminal grant. A name or address in the prompt is a filter. */
-export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarget, computerName, managedOnly, discoveryChoice }: PickerProps) {
+export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarget, computerName, managedOnly }: PickerProps) {
   const [catalog, setCatalog] = useState<{ request: HerdrSessionsRequest; machines: DesktopLinkMachine[] | null } | null>(null);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [selected, setSelected] = useState<{ request: HerdrSessionsRequest; deviceId?: string; machine?: string; managedId?: string } | null>(null);
@@ -124,10 +101,8 @@ export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarge
     if (!requestedTarget) load();
     return () => { current = false; clearTimeout(timer); };
   }, [request, requestedTarget, requestedDeviceId, requestedManagedId, managedOnly, gatewayRefresh]);
-  return <section aria-label={discoveryChoice ? "Confirm terminal" : "Choose a terminal"} className="space-y-2 rounded-lg border p-3 text-sm">
-    {discoveryChoice
-      ? <p>Confirm terminal <span className="break-all font-mono text-xs">{discoveryChoice.address}</span> for this message.</p>
-      : <p>Choose the terminal this message can read, type into, and interrupt.</p>}
+  return <section aria-label="Choose a terminal" className="space-y-2 rounded-lg border p-3 text-sm">
+    <p>Choose the terminal this message can read, type into, and interrupt.</p>
     {!requestedTarget && (machines.length > 0 || directMachines.length > 0 || managedComputers.length > 0) && <div role="group" aria-label="Computers" className="flex flex-wrap gap-1">
       {!managedOnly && <Button type="button" size="sm" variant="secondary" aria-pressed={!deviceId && !remoteMachine && !managedId}
         onClick={() => {
@@ -161,7 +136,7 @@ export function HerdrControlPicker({ request, onSelect, onCancel, requestedTarge
       <TerminalChoices key={JSON.stringify([deviceId, machine?.revision, remoteMachine, managedId, managed?.workspaceId, requestedTarget])} request={request}
         requestedTarget={requestedDesktop?.[3] ?? requestedMachine?.[2] ?? requestedManaged?.[2] ?? requestedTarget}
         requestedEnrolledMachine={requestedDesktop?.[2]}
-        computerName={selectedName} discoveryChoice={discoveryChoice} deviceId={deviceId} remoteMachine={remoteMachine} managed={managed}
+        computerName={selectedName} deviceId={deviceId} remoteMachine={remoteMachine} managed={managed}
         gatewaySessions={gatewaySessions}
         gatewayFailed={gatewayCatalog?.refresh === gatewayRefresh && gatewayCatalog.sessions === null} retryGateway={retryGateway} onSelect={onSelect} />}
     <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
@@ -199,7 +174,7 @@ function ManagedComputerChoices({ computers, selectedId, label, onSelect }: {
   </div>;
 }
 
-function TerminalChoices({ request, requestedTarget, computerName, discoveryChoice, deviceId, remoteMachine, managed, requestedEnrolledMachine, gatewaySessions, gatewayFailed, retryGateway, onSelect }:
+function TerminalChoices({ request, requestedTarget, computerName, deviceId, remoteMachine, managed, requestedEnrolledMachine, gatewaySessions, gatewayFailed, retryGateway, onSelect }:
   Omit<PickerProps, "onCancel"> & {
     deviceId: string | null;
     remoteMachine?: string;
@@ -267,7 +242,6 @@ function TerminalChoices({ request, requestedTarget, computerName, discoveryChoi
   const byId = requestedTarget && HerdrSessionIdSchema.safeParse(requestedTarget).success;
   const search = (requestedTarget ?? query).trim().toLowerCase();
   const matches = sessions.filter(row => {
-    if (discoveryChoice && row.title !== discoveryChoice.title) return false;
     return requestedTarget
       ? (byId ? row.id === requestedTarget : row.title.toLowerCase() === search)
       : row.title.toLowerCase().includes(search) || row.id.includes(search);
@@ -293,7 +267,7 @@ function TerminalChoices({ request, requestedTarget, computerName, discoveryChoi
       <div className="flex flex-wrap gap-1">{matches.slice(start, start + PAGE_SIZE).map(row => <Button key={row.tabId}
         type="button" variant="secondary" size="sm" onClick={() => onSelect({
           kind: "terminal_session", id: `${workspaceId}:${row.tabId}`, label: row.title, revision: row.revision,
-        }, discoveryChoice?.address ?? addressFor(row.id))}>{requestedTarget ? `Use ${row.title} (${addressLabel}/${row.id})` : `${row.title} (${row.id})`}</Button>)}</div>}
+        }, addressFor(row.id))}>{requestedTarget ? `Use ${row.title} (${addressLabel}/${row.id})` : `${row.title} (${row.id})`}</Button>)}</div>}
     {matches.length > PAGE_SIZE && <div className="flex items-center gap-2">
       <Button type="button" variant="ghost" size="sm" disabled={!page} onClick={() => setPage(page - 1)}>Previous</Button>
       <span>{start + 1}–{Math.min(start + PAGE_SIZE, matches.length)} of {matches.length}</span>

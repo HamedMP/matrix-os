@@ -285,6 +285,9 @@ it("allows Terminal Control from a worktree after a legacy discovery run used th
   const expectedRoot = { kind: "worktree", projectId: source.projectId, worktreeId: source.worktreeId };
   expect(managedTerminalChatTurn(options, detail, chatId)?.executionRoot).toEqual(expectedRoot);
   expect(managedTerminalChatTurn(options, { ...detail, activities: [] }, chatId)).toBeNull();
+  const inspected = detail.activities.map(activity => activity.type === "tool.progress"
+    ? { ...activity, label: "Use matrix-terminal.terminal_inspect" } : activity);
+  expect(managedTerminalChatTurn(options, { ...detail, activities: inspected }, chatId)?.executionRoot).toEqual(expectedRoot);
   const discoveryTool = detail.activities.find(activity => activity.type === "tool.progress")!;
   const addBeforeCompletion = (extra: typeof discoveryTool) => [
     ...detail.activities.slice(0, -1), { ...extra, sequence: detail.activities.length },
@@ -375,7 +378,8 @@ it.each([
 });
 
 
-it("projects discovery choices from the completed Web Chat and sends only the confirmed destination", async () => {
+it.each(["用第 2 个，跑测试", "Use matrix:dest/t2 and run tests"])(
+  "sends only the confirmed process from the completed Web Chat discovery (%s)", async text => {
   const { snapshot } = createCanonicalChatFixture("completed");
   const run = { ...snapshot.runs[0]!, executionRoot: { kind: "worktree" as const, projectId: source.projectId, worktreeId: source.worktreeId } };
   const envelope = { chatId: snapshot.chat.id, runId: run.id, occurredAt: run.updatedAt };
@@ -385,7 +389,7 @@ it("projects discovery choices from the completed Web Chat and sends only the co
     messages: [...snapshot.messages, {
       ...snapshot.messages[0]!, id: "msg_discovered_terminals", runId: run.id, turnId: run.turnId,
       seq: snapshot.chat.messageCount + 1, role: "assistant", state: "committed",
-      parts: [{ type: "text", text: "I found two terminals." }],
+      parts: [{ type: "text", text: "1. Tests at `matrix:dest/t1`\n2. Build at `matrix:dest/t2`" }],
     }],
     runs: [run], turns: snapshot.turns,
     activities: [
@@ -395,8 +399,8 @@ it("projects discovery choices from the completed Web Chat and sends only the co
         truncated: false, text: wrapExternalContent(JSON.stringify({
           machine: "matrix:dest", name: "Build Preview", status: "online", total: 2, nextOffset: null,
           terminals: [
-            { address: "matrix:dest/t1", title: "Tests", status: "idle" },
-            { address: "matrix:dest/t2", title: "Build", status: "idle" },
+            { address: "matrix:dest/t1", title: "Tests", status: "idle", revision },
+            { address: "matrix:dest/t2", title: "Build", status: "idle", revision },
           ],
         }), { source: "terminal" }) },
       { ...envelope, ...progress, id: "activity_found", sequence: 4, status: "completed" },
@@ -404,22 +408,20 @@ it("projects discovery choices from the completed Web Chat and sends only the co
     ],
   };
   const terminalDiscovery = projectCanonicalTranscript(detail).findLast(message => message.role === "assistant")?.terminalDiscovery;
-  expect(terminalDiscovery?.choices.map(choice => choice.address)).toEqual(["matrix:dest/t1", "matrix:dest/t2"]);
+  expect(terminalDiscovery?.choices).toEqual([
+    expect.objectContaining({ address: "matrix:dest/t1", revision }),
+    expect.objectContaining({ address: "matrix:dest/t2", revision }),
+  ]);
   const fetchFn = vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 }));
   vi.stubGlobal("fetch", fetchFn);
   const submit = vi.fn(() => true);
   render(<Harness submit={submit} terminalDiscovery={terminalDiscovery} />);
-  const results = screen.getByRole("region", { name: "Terminal results" });
-  expect(results.textContent).toContain("matrix:dest/t2");
+  expect(screen.queryByRole("region", { name: "Terminal results" })).toBeNull();
   expect(fetchFn).not.toHaveBeenCalled();
-  const text = "用第2个跑测试";
   const editor = screen.getByRole("textbox", { name: "Message chat" });
   fireEvent.change(editor, { target: { value: text } });
-  const approve = await screen.findByRole("button", { name: "Use Build (Build Preview/t2)" });
+  await screen.findByText(/Terminal control for this message/);
   expect(screen.queryByRole("textbox", { name: "Find terminal" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
-  expect(submit).not.toHaveBeenCalled();
-  fireEvent.click(approve);
   expect(submit).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(submit).toHaveBeenCalledWith(text, undefined, expect.objectContaining({
@@ -431,13 +433,31 @@ it("projects discovery choices from the completed Web Chat and sends only the co
 it("clears a numbered selection when the discovery page changes, even for the same address", async () => {
   vi.stubGlobal("fetch", vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 })));
   const submit = vi.fn(() => true);
-  const terminalDiscovery = { id: "page_a", choices: [{ address: "matrix:dest/t1", title: "Tests" }] };
+  const terminalDiscovery = { id: "page_a", choices: [{ address: "matrix:dest/t1", title: "Tests", revision }], numberedAddresses: ["matrix:dest/t1"] };
   const view = render(<Harness submit={submit} terminalDiscovery={terminalDiscovery} />);
   fireEvent.change(screen.getByRole("textbox", { name: "Message chat" }), { target: { value: "Use #1" } });
-  fireEvent.click(await screen.findByRole("button", { name: "Use Tests (Build Preview/t1)" }));
-  expect(screen.getByText(/Terminal control for this message/)).toBeTruthy();
+  await screen.findByText(/Terminal control for this message/);
   view.rerender(<Harness submit={submit} terminalDiscovery={{ ...terminalDiscovery, id: "page_b" }} />);
   expect(screen.queryByText(/Terminal control for this message/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  await waitFor(() => expect(screen.getByText(/could not be verified/)).toBeTruthy());
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["Use #1", undefined],
+  ["Use matrix:dest/t1 and run the checkout lease test", undefined],
+  ["Use #1", "e".repeat(64)],
+  ["Use matrix:dest/t1 and run the checkout lease test", "e".repeat(64)],
+])("blocks a directed terminal reply unless discovery proved the live process (%s, %s)", async (text, discoveredRevision) => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 })));
+  const submit = vi.fn(() => true);
+  render(<Harness submit={submit} terminalDiscovery={{ id: "page_a", choices: [{
+    address: "matrix:dest/t1", title: "Tests", revision: discoveredRevision,
+  }], numberedAddresses: ["matrix:dest/t1"] }} />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Message chat" }), { target: { value: text } });
+  await screen.findByText("Terminal selection could not be verified. Ask Chat to list terminals again.");
+  expect(screen.queryByRole("button", { name: "Use Tests (Build Preview/t1)" })).toBeNull();
   expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
   expect(submit).not.toHaveBeenCalled();
 });
@@ -445,10 +465,125 @@ it("clears a numbered selection when the discovery page changes, even for the sa
 it("declines a numbered terminal when live inventory reports a different title at its address", async () => {
   vi.stubGlobal("fetch", vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 })));
   const submit = vi.fn(() => true);
-  render(<Harness submit={submit} terminalDiscovery={{ id: "page_a", choices: [{ address: "matrix:dest/t1", title: "Previous terminal" }] }} />);
+  render(<Harness submit={submit} terminalDiscovery={{ id: "page_a", choices: [{ address: "matrix:dest/t1", title: "Previous terminal", revision }], numberedAddresses: ["matrix:dest/t1"] }} />);
   fireEvent.change(screen.getByRole("textbox", { name: "Message chat" }), { target: { value: "1" } });
-  await screen.findByText("Build Preview/t1 is unavailable. Ask Chat to list terminals again.");
+  await screen.findByText("Terminal selection could not be verified. Ask Chat to list terminals again.");
   expect(screen.queryByRole("button", { name: "Use Tests (Build Preview/t1)" })).toBeNull();
   expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
   expect(submit).not.toHaveBeenCalled();
+});
+
+it.each([
+  "Use matrix:obsolete/t1 and run the checkout lease test",
+  "Use #2 or #1 to run the checkout lease test",
+  "Use the recommended terminal and run the checkout lease test",
+])("keeps a missing or ambiguous directed terminal task from falling through to ordinary Chat (%s)", async text => {
+  const fetchFn = vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 }));
+  vi.stubGlobal("fetch", fetchFn);
+  const submit = vi.fn(() => true);
+  render(<Harness submit={submit} terminalDiscovery={{ id: "current", choices: [
+    { address: "matrix:dest/t1", title: "Tests" }, { address: "matrix:dest/t2", title: "Build" },
+  ], numberedAddresses: ["matrix:dest/t1", "matrix:dest/t2"] }} />);
+  const editor = screen.getByRole("textbox", { name: "Message chat" });
+  fireEvent.change(editor, { target: { value: text } });
+  await screen.findByText("Terminal selection could not be verified. Ask Chat to list terminals again.");
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(submit).not.toHaveBeenCalled();
+  expect(fetchFn).not.toHaveBeenCalled();
+  fireEvent.change(editor, { target: { value: "Please list terminals again" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(submit).toHaveBeenCalledWith("Please list terminals again", undefined, expect.not.objectContaining({
+    managedTerminalControl: expect.anything(),
+  }));
+});
+
+
+it("rejects a replaced recommended session and verifies a fresh explicit reply", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 })));
+  const submit = vi.fn(() => true);
+  const recommendation = { address: "matrix:dest/t2", title: "Build", revision };
+  const view = render(<Harness submit={submit} terminalDiscovery={{
+    id: "stale_recommendation", choices: [], recommendation: { ...recommendation, revision: "e".repeat(64) },
+  }} />);
+  const editor = screen.getByRole("textbox", { name: "Message chat" });
+  fireEvent.change(editor, { target: { value: "Use the recommended terminal and run tests" } });
+  await screen.findByText(/could not be verified/);
+  expect(screen.queryByRole("button", { name: "Use Build (Build Preview/t2)" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  expect(submit).not.toHaveBeenCalled();
+  view.rerender(<Harness submit={submit} terminalDiscovery={{
+    id: "live_recommendation", choices: [], recommendation,
+  }} />);
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  const text = "用你推荐的终端跑测试";
+  fireEvent.change(editor, { target: { value: text } });
+  await screen.findByText(/Terminal control for this message/);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(submit).toHaveBeenCalledWith(text, undefined, expect.objectContaining({
+    managedTerminalControl: { ...source, target: { kind: "terminal_session", id: workspaceId + ":tt_" + "2".repeat(32), revision, label: "Build" } },
+  }));
+});
+
+it("stages a Web terminal with no Chat or PTY submission until the task arrives", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 })));
+  const submit = vi.fn(() => true);
+  render(<Harness submit={submit} terminalDiscovery={{ id: "choice", choices: [],
+    recommendation: { address: "matrix:dest/t2", title: "Build", revision },
+  }} />);
+  const editor = screen.getByRole("textbox", { name: "Message chat" });
+  fireEvent.change(editor, { target: { value: "Use the recommended terminal" } });
+  await screen.findByText(/Terminal control for this message/);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(editor).toHaveProperty("value", ""));
+  expect(submit).not.toHaveBeenCalled();
+  expect(screen.getByText(/Terminal control for this message/)).toBeTruthy();
+  const text = "Run the checkout lease test";
+  fireEvent.change(editor, { target: { value: text } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(submit).toHaveBeenCalledWith(text, undefined, expect.objectContaining({
+    managedTerminalControl: { ...source, target: { kind: "terminal_session", id: workspaceId + ":tt_" + "2".repeat(32), revision, label: "Build" } },
+  }));
+});
+
+
+it("can browse to a different Web terminal through the explicit picker", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 })));
+  const submit = vi.fn(() => true);
+  render(<Harness submit={submit} terminalDiscovery={{
+    id: "recommendation_override", choices: [], recommendation: { address: "matrix:dest/t2", title: "Build", revision },
+  }} />);
+  expect(screen.queryByRole("region", { name: "Confirm terminal" })).toBeNull();
+  const editor = screen.getByRole("textbox", { name: "Message chat" });
+  fireEvent.change(editor, { target: { value: "/terminal-control" } });
+  fireEvent.click(await screen.findByRole("option", { name: /\/terminal-control/ }));
+  await screen.findByRole("region", { name: "Choose a terminal" });
+  fireEvent.click(await screen.findByRole("button", { name: "Build Preview" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Tests (t1)" }));
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.change(editor, { target: { value: "Check the alternate terminal" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(submit).toHaveBeenCalledWith("Check the alternate terminal", undefined, expect.objectContaining({
+    managedTerminalControl: { ...source, target: { kind: "terminal_session", id: workspaceId + ":" + tabId, revision, label: "Tests" } },
+  }));
+});
+
+it("uses a conversational confirmation and task to admit the recommended remote terminal without a picker", async () => {
+  const fetchFn = vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 }));
+  vi.stubGlobal("fetch", fetchFn);
+  const submit = vi.fn(() => true);
+  render(<Harness submit={submit} terminalDiscovery={{ id: "chat_only", choices: [],
+    recommendation: { address: "matrix:dest/t2", title: "Build", revision },
+  }} />);
+  expect(screen.queryByRole("region", { name: "Confirm terminal" })).toBeNull();
+  expect(fetchFn).not.toHaveBeenCalled();
+  const text = "Use the recommended terminal and run the checkout lease test";
+  fireEvent.change(screen.getByRole("textbox", { name: "Message chat" }), { target: { value: text } });
+  await screen.findByText(/Terminal control for this message/);
+  expect(screen.queryByRole("button", { name: "Use Build (Build Preview/t2)" })).toBeNull();
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(submit).toHaveBeenCalledWith(text, undefined, expect.objectContaining({
+    managedTerminalControl: { ...source, target: { kind: "terminal_session", id: workspaceId + ":tt_" + "2".repeat(32), revision, label: "Build" } },
+  })));
 });

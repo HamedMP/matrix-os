@@ -67,7 +67,7 @@ export interface DiscoveredMachine {
   online: boolean;
   /** Reachability of this named route as reported by the core. */
   state?: "connected" | "unreachable" | "unknown";
-  terminals: Array<Pick<LocalTerminal, "id" | "title" | "status">>;
+  terminals: Array<Pick<LocalTerminal, "id" | "title" | "status"> & { revision?: string }>;
 }
 
 /** The label `hc run --label where=…` sets; Herdr shows it as the terminal's place. */
@@ -127,6 +127,30 @@ export function discoverHerdrMachines(reply: unknown): { machines: DiscoveredMac
     machine.terminals.push({ id: address.slice(separator + 1), title: terminalTitle(row.data), status: status.success ? status.data : null });
   }
   return { machines: [local, ...remotes.values()] };
+}
+
+/** Process metadata is internal. Never return it as the renderer's terminal listing. */
+export function parseListedProcesses(reply: unknown, scope?: "remote" | "enrolled"): HcListedProcess[] {
+  const listed = ListedSchema.parse(reply);
+  const terminals: HcListedProcess[] = [];
+  for (const entry of listed.terminals) {
+    const terminal = (scope ? DiscoveryTerminalSchema : ListedTerminalSchema).safeParse(entry);
+    if (!terminal.success || terminal.data.state !== "live") continue;
+    if (scope && !terminal.data.address.includes("/")) continue;
+    const state = LocalTerminalStatusSchema.safeParse(terminal.data.status?.state);
+    const identity = ProcessIdentitySchema.safeParse(entry);
+    terminals.push({ terminal: {
+      id: terminal.data.address,
+      // Terminals started from Herdr often carry no title of their own; its
+      // where label, then the program's name, tell them apart.
+      title: terminalTitle(terminal.data),
+      status: state.success ? state.data : null,
+      ...(state.success && terminal.data.status?.msg ? { statusMessage: safeStatusMessage(terminal.data.status.msg) } : {}),
+    }, ...(identity.success ? { identity: identity.data } : {}), ...(terminal.data.selection_revision ? { selectionRevision: terminal.data.selection_revision } : {}),
+      ...(terminal.data.tab_id ? { linkedTabId: terminal.data.tab_id } : {}),
+    });
+  }
+  return terminals;
 }
 
 /**
@@ -238,28 +262,8 @@ export function createHcSessions(options: {
     return next;
   }
 
-  /** Process metadata is internal. Never return it as the renderer's terminal listing. */
   async function listProcesses(core: HcConnection, scope?: "remote" | "enrolled"): Promise<HcListedProcess[]> {
-    const listed = ListedSchema.parse(await core.call("terminal.list", scope === "enrolled" ? { enrolled: true } : {}));
-    const terminals: HcListedProcess[] = [];
-    for (const entry of listed.terminals) {
-      const terminal = (scope ? DiscoveryTerminalSchema : ListedTerminalSchema).safeParse(entry);
-      if (!terminal.success || terminal.data.state !== "live") continue;
-      if (scope && !terminal.data.address.includes("/")) continue;
-      const state = LocalTerminalStatusSchema.safeParse(terminal.data.status?.state);
-      const identity = ProcessIdentitySchema.safeParse(entry);
-      terminals.push({ terminal: {
-        id: terminal.data.address,
-        // Terminals started from Herdr often carry no title of their own; its
-        // where label, then the program's name, tell them apart.
-        title: terminalTitle(terminal.data),
-        status: state.success ? state.data : null,
-        ...(state.success && terminal.data.status?.msg ? { statusMessage: safeStatusMessage(terminal.data.status.msg) } : {}),
-      }, ...(identity.success ? { identity: identity.data } : {}), ...(terminal.data.selection_revision ? { selectionRevision: terminal.data.selection_revision } : {}),
-        ...(terminal.data.tab_id ? { linkedTabId: terminal.data.tab_id } : {}),
-      });
-    }
-    return terminals;
+    return parseListedProcesses(await core.call("terminal.list", scope === "enrolled" ? { enrolled: true } : {}), scope);
   }
 
   return {

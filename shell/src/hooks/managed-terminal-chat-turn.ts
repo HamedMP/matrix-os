@@ -47,8 +47,10 @@ function isTerminalDiscoveryRun(detail: CanonicalChatDetailResponse, runId: stri
     || last?.type !== "run.status" || last.status !== "completed"
     || activities.some((activity, index) => activity.sequence !== index + 1)) return false;
   const tools = activities.filter(activity => activity.type === "tool.progress");
-  const discoveryLabel = `Use ${TERMINAL_CONTROL_MCP_SERVER_NAME}.terminal_discover`;
-  if (!tools.length || tools.some(tool => tool.label !== discoveryLabel)) return false;
+  const readOnlyTools = ["terminal_discover", "terminal_inspect", "terminal_recommend"];
+  if (!tools.length || tools.some(tool =>
+    !readOnlyTools.some(name => tool.label === `Use ${TERMINAL_CONTROL_MCP_SERVER_NAME}.${name}`)
+  )) return false;
 
   const toolIds = new Set(tools.filter(tool => tool.status === "completed").map(tool => tool.toolCallId));
   if (tools.some(tool => !toolIds.has(tool.toolCallId))) return false;

@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { HerdrChatTargetSchema, HERDR_CHAT_ROUTE, type HerdrChatTarget } from "./herdr-chat-target.js";
+import { HerdrChatInspectionSchema, HerdrChatTargetSchema, HERDR_CHAT_ROUTE, type HerdrChatInspection, type HerdrChatTarget } from "./herdr-chat-target.js";
 import { previewDriveActionCanonical } from "@matrix-os/contracts";
 import { SAFE_PRINCIPAL_USER_ID } from "../request-principal.js";
 import { createIntegrationToolAuthority } from "./integration-tool-authority.js";
@@ -48,6 +48,7 @@ export interface MatrixMcpRunContext {
   runId: string;
   scope: MatrixMcpRunScope;
   herdrDiscoverySignal?: AbortSignal;
+  herdrInspection?: HerdrChatInspection;
   herdr?: HerdrChatTarget & { signal: AbortSignal };
   consumeIntegrationRequest?: ReturnType<typeof createIntegrationToolAuthority>["consumeIntegrationRequest"];
   previewDrive?: PreviewDriveRunContext;
@@ -152,7 +153,7 @@ export interface MatrixMcpRunCapability {
 }
 
 export interface MatrixMcpCapabilityIssuer {
-  issue(input: { owner: { type: string; ownerId: string }; runId: string; scope: MatrixMcpRunScope; herdr?: HerdrChatTarget; fullAccess?: boolean; driveContext?: boolean; integrationRead?: boolean }): MatrixMcpRunCapability | null;
+  issue(input: { owner: { type: string; ownerId: string }; runId: string; scope: MatrixMcpRunScope; herdr?: HerdrChatTarget; herdrInspection?: HerdrChatInspection; fullAccess?: boolean; driveContext?: boolean; integrationRead?: boolean }): MatrixMcpRunCapability | null;
 }
 
 export interface MatrixMcpCapabilityRegistry extends MatrixMcpCapabilityIssuer {
@@ -199,6 +200,7 @@ export function createMatrixMcpCapabilityRegistry(options: {
 }): MatrixMcpCapabilityRegistry {
   const active = new Map<string, { actorId: string; runId: string; scope: MatrixMcpRunScope; driveContext?: boolean; integrationRead?: boolean; expiresAt: number;
     herdr?: MatrixMcpRunContext["herdr"]; herdrDiscoverySignal?: AbortSignal;
+    herdrInspection?: HerdrChatInspection;
     authority?: ReturnType<typeof createIntegrationToolAuthority>; previewDrive?: PreviewDriveRunContext;
     onRevoke?: () => void }>();
   const previewRuns = new Map<string, { actorId: string; chatId: string; runGrant: string; expiresAt: number;
@@ -226,6 +228,7 @@ export function createMatrixMcpCapabilityRegistry(options: {
       ? { actorId: grant.actorId, runId: grant.runId, scope: grant.scope,
         ...(grant.herdr ? { herdr: grant.herdr } : {}),
         ...(grant.herdrDiscoverySignal ? { herdrDiscoverySignal: grant.herdrDiscoverySignal } : {}),
+        ...(grant.herdrInspection ? { herdrInspection: grant.herdrInspection } : {}),
         ...(grant.driveContext ? { driveContext: true } : {}),
         ...(grant.integrationRead ? { integrationRead: true } : {}),
         ...(grant.authority && !grant.previewDrive ? { consumeIntegrationRequest: grant.authority.consumeIntegrationRequest } : {}),
@@ -260,6 +263,7 @@ export function createMatrixMcpCapabilityRegistry(options: {
     },
     issue(input) {
       if (closed || !input.runId || input.runId.length > 256
+        || (input.herdrInspection !== undefined && input.scope !== "chat_herdr_discovery")
         || (input.integrationRead !== undefined && typeof input.integrationRead !== "boolean")
         || (input.integrationRead === true && !["call", "discovery", "integration_read"].includes(input.scope))) return null;
       sweep();
@@ -270,6 +274,8 @@ export function createMatrixMcpCapabilityRegistry(options: {
           || input.owner.type !== "personal" || input.owner.ownerId !== options.configuredOwnerId
           || !SAFE_PRINCIPAL_USER_ID.test(input.owner.ownerId) || active.size >= MAX_ACTIVE) return null;
         const target = HerdrChatTargetSchema.safeParse(input.herdr);
+        const inspection = HerdrChatInspectionSchema.safeParse(input.herdrInspection);
+        if (input.herdrInspection !== undefined && !inspection.success) return null;
         if (input.scope === "chat_herdr" ? !input.fullAccess || !target.success : input.herdr !== undefined || input.fullAccess) return null;
         const token = randomBytes(32).toString("hex");
         const key = digest(token);
@@ -278,7 +284,8 @@ export function createMatrixMcpCapabilityRegistry(options: {
         const expiry = setTimeout(revoke, LIFETIME_MS);
         expiry.unref();
         active.set(key, { actorId: input.owner.ownerId, runId: input.runId, scope: input.scope,
-          expiresAt: now() + LIFETIME_MS, ...(target.success ? { herdr: { ...target.data, signal: controller.signal } } : { herdrDiscoverySignal: controller.signal }), onRevoke: revoke });
+          expiresAt: now() + LIFETIME_MS, ...(target.success ? { herdr: { ...target.data, signal: controller.signal } } : { herdrDiscoverySignal: controller.signal }),
+          ...(inspection.success ? { herdrInspection: inspection.data } : {}), onRevoke: revoke });
         return { token, revoke };
       }
       if (input.herdr !== undefined) return null;

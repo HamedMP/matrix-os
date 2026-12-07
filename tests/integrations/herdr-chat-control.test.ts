@@ -116,7 +116,7 @@ it("exposes only the selected terminal through the real MCP and authenticated Ga
   } finally { registry.close(); await client.close(); await server.close(); }
 });
 
-it("only publishes the read-only inventory tool to an unselected private Chat, using its run-scoped route", async () => {
+it("publishes only read-only candidate tools to an unselected private Chat", async () => {
   const owner = { type: "personal", ownerId: "user_owner" };
   const registry = createMatrixMcpCapabilityRegistry({ configuredOwnerId: owner.ownerId });
   const grant = registry.issue({ owner, runId: "run_list", scope: "chat_herdr_discovery" })!;
@@ -134,7 +134,7 @@ it("only publishes the read-only inventory tool to an unselected private Chat, u
   try {
     await Promise.all([server.connect(left), client.connect(right)]);
     expect(client.getServerVersion()?.name).toBe("matrix-terminal");
-    expect((await client.listTools()).tools.map(t => t.name)).toEqual(["terminal_discover"]);
+    expect((await client.listTools()).tools.map(t => t.name)).toEqual(["terminal_discover", "terminal_inspect", "terminal_recommend"]);
     const invoke = (args: Record<string, unknown>) => client.callTool({ name: "terminal_discover", arguments: args });
     const text = (result: Awaited<ReturnType<typeof invoke>>) => JSON.stringify(result.content);
     expect(text(await invoke({}))).toContain("gateway/t1");
@@ -147,4 +147,47 @@ it("only publishes the read-only inventory tool to an unselected private Chat, u
     expect((await invoke({})).isError).toBe(true);
     expect(discoverTerminals).toHaveBeenCalledTimes(5);
   } finally { registry.close(); await client.close(); await server.close(); }
+});
+
+it("reads and recommends one same-worktree candidate without sending input or following a changed process", async () => {
+  const owner = { type: "personal", ownerId: "user_owner" };
+  const registry = createMatrixMcpCapabilityRegistry({ configuredOwnerId: owner.ownerId });
+  const inspection = { worktreeId: "wt_0123456789abcdef", executionRoot: "/repo/worktree" };
+  const grant = registry.issue({ owner, runId: "run_inspect", scope: "chat_herdr_discovery", herdrInspection: inspection })!;
+  const revision = "d".repeat(64);
+  const row = { id: "t1", tabId: "tt_" + "3".repeat(32), title: "postgres", status: "working" as const, revision };
+  const read = vi.fn(async () => ({ screen: "Working on PostgreSQL", history: "Earlier task context", lines: 1 }));
+  const send = vi.fn();
+  const close = vi.fn();
+  const bindChatTerminal = vi.fn(async () => ({ check: vi.fn(), read, send, interrupt: vi.fn(), close }));
+  const listForChatControl = vi.fn(async () => ({ available: true, status: "ready" as const, sessions: [row] }));
+  const app = new Hono().use("*", authMiddleware("host-fixture", { resolveMatrixMcpRunContext: registry.resolveRunContext }));
+  app.route(HERDR_CHAT_ROUTE, createHerdrChatTerminalRoute({ bindChatTerminal, listForChatControl }, createTerminalInputActivity()));
+  const invoke = (action: string, address = "gateway/t1") => app.request(HERDR_CHAT_ROUTE, {
+    method: "POST", headers: { authorization: `Bearer ${grant.token}`, "content-type": "application/json" },
+    body: JSON.stringify({ action, address }),
+  });
+  try {
+    expect((await invoke("recommend")).status).toBe(409);
+    expect(await (await invoke("inspect")).json()).toMatchObject({
+      candidate: { title: row.title, address: "gateway/t1", revision },
+      inspection: { state: "read", excerpt: expect.stringContaining("Working on PostgreSQL") },
+    });
+    expect(bindChatTerminal).toHaveBeenCalledExactlyOnceWith(
+      { workspaceId: HERDR_TERMINAL_WORKSPACE_ID, tabId: row.tabId },
+      inspection.executionRoot,
+      expect.objectContaining({ worktreeId: inspection.worktreeId, revision }),
+    );
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(await (await invoke("recommend")).json()).toEqual({
+      recommendation: { address: "gateway/t1", title: row.title, revision },
+    });
+    row.revision = "e".repeat(64);
+    expect((await invoke("recommend")).status).toBe(409);
+    expect((await invoke("send")).status).toBe(403);
+    expect(send).not.toHaveBeenCalled();
+    grant.revoke();
+    expect((await invoke("inspect")).status).toBe(401);
+  } finally { registry.close(); }
 });

@@ -5,9 +5,7 @@ import type { CanonicalChatResourceReference } from "@matrix-os/contracts";
 import { Button } from "@matrix-os/ui";
 import {
   HerdrControlPicker,
-  requestedManagedTerminalAddress,
-  requestedTerminalChoice,
-  TerminalDiscoveryResults,
+  useConversationalTerminalTarget,
   type HerdrSessionsRequest,
   type TerminalDiscoveryPage,
 } from "@matrix-os/ui/herdr-sessions";
@@ -18,7 +16,7 @@ type Props = ComponentProps<typeof ChatInput> & {
   managedTerminalScope?: ManagedTerminalChatScope;
   terminalDiscovery?: TerminalDiscoveryPage;
 };
-type Choice = { key: string; target?: CanonicalChatResourceReference; address?: string; dismissed?: true };
+type Choice = { key: string; bound?: { target: CanonicalChatResourceReference; address: string }; dismissed?: true };
 function matchingScope(scope?: ManagedTerminalChatScope, other?: ManagedTerminalChatScope) {
   return Boolean(scope && other && scope.chatId === other.chatId && scope.projectId === other.projectId && scope.worktreeId === other.worktreeId);
 }
@@ -32,31 +30,44 @@ export function ManagedTerminalChatInput({ managedTerminalScope, terminalDiscove
   const discovery = idle && !props.activeRunId && !recovery ? terminalDiscovery : undefined;
   const scope = managedTerminalScope && request && idle && props.permissionMode === "full_access"
     && (!recovery || matchingScope(managedTerminalScope, recovery)) ? managedTerminalScope : undefined;
-  const explicitTarget = requestedManagedTerminalAddress(props.composer.text);
-  const discoveryAddress = scope && !explicitTarget ? requestedTerminalChoice(props.composer.text, discovery) : undefined;
-  const discoveryChoice = discovery?.choices.find(choice => choice.address === discoveryAddress && choice.address.startsWith("matrix:"));
-  const requestedTarget = explicitTarget ?? discoveryChoice?.address;
-  const discoveryId = discoveryChoice ? discovery?.id : undefined;
-  const key = scope ? JSON.stringify([props.scope, gatewayUrl, scope, props.composer.permissionIdentity, requestedTarget, discoveryId]) : null;
+  const key = scope ? JSON.stringify([props.scope, gatewayUrl, scope, props.composer.permissionIdentity]) : null;
   const [choice, setChoice] = useState<Choice | null>(null);
   const selected = choice?.key === key ? choice : null;
   if (choice && !selected) setChoice(null);
-  const choosing = Boolean(key && (selected || requestedTarget || recovery) && !selected?.target && !selected?.dismissed);
-  const needsSelection = Boolean(recovery && !selected?.target);
-  const current = useRef<Choice | null>(null);
+  const conversation = useConversationalTerminalTarget({
+    request: key && !selected && !recovery ? request : undefined, scope: key, text: props.composer.text, page: discovery, surface: "web",
+  });
+  const bound = selected?.bound ?? conversation.bound;
+  const choosing = Boolean(key && (selected || recovery) && !bound && !selected?.dismissed);
+  const selectionPending = choosing || conversation.pending;
+  const needsSelection = Boolean(recovery && !bound);
+  const current = useRef(bound);
   useLayoutEffect(() => {
-    current.current = selected;
-    return () => { current.current = null; };
-  }, [selected]);
-  const dismiss = () => setChoice(key && (requestedTarget || recovery) ? { key, dismissed: true } : null);
+    current.current = bound;
+    return () => { current.current = undefined; };
+  }, [bound]);
+  const dismiss = () => {
+    if (recovery && key) setChoice({ key, dismissed: true });
+    else if (selected) setChoice(null);
+    else conversation.remove();
+  };
+  const openPicker = (pickerKey: string) => {
+    conversation.remove();
+    setChoice({ key: pickerKey });
+  };
   const onSubmit: Props["onSubmit"] = async (text, files, options) => {
-    if (choosing || needsSelection) return false;
-    if (!selected?.target || options?.retrySubmission) return (await props.onSubmit(text, files, options)) !== false;
-    if (!scope || current.current !== selected || (props.isCurrentAuthority && !props.isCurrentAuthority())) {
+    if (selectionPending || needsSelection) return false;
+    if (!bound || options?.retrySubmission) return (await props.onSubmit(text, files, options)) !== false;
+    if (!scope || current.current !== bound || (props.isCurrentAuthority && !props.isCurrentAuthority())) {
       return false;
     }
-    current.current = null;
-    setChoice(null);
+    if (conversation.stage) {
+      if (files?.length || options?.resources?.length || options?.projectSkillProjectId) return false;
+      conversation.stage();
+      return true;
+    }
+    current.current = undefined;
+    dismiss();
     const attachmentRequestId = recovery?.upload.attachments === props.composer.attachments ? recovery.upload.requestId : undefined;
     let draftWasShown = false;
     let admitted = false;
@@ -72,7 +83,7 @@ export function ManagedTerminalChatInput({ managedTerminalScope, terminalDiscove
           admitted = true;
           options?.onAccepted?.(chatId);
         },
-        managedTerminalControl: { ...scope, target: selected.target, ...(attachmentRequestId ? { attachmentRequestId } : {}) },
+        managedTerminalControl: { ...scope, target: bound.target, ...(attachmentRequestId ? { attachmentRequestId } : {}) },
       });
       admitted ||= result !== false;
       return result !== false;
@@ -84,24 +95,23 @@ export function ManagedTerminalChatInput({ managedTerminalScope, terminalDiscove
   };
 
   return <>
-    {discovery && <TerminalDiscoveryResults page={discovery} canChoose={Boolean(scope)} />}
     {key && choosing && request && <HerdrControlPicker key={key} managedOnly request={request}
-      requestedTarget={requestedTarget} discoveryChoice={discoveryChoice} onCancel={dismiss}
-      onSelect={(target, address) => setChoice({ key, target, address })} />}
-    {selected?.target && <div className="flex items-center gap-2 px-2 pb-1 text-sm">
-      <span role="status">Terminal control for this message · {selected.target.label} ({selected.address})</span>
+      onCancel={dismiss} onSelect={(target, address) => setChoice({ key, bound: { target, address } })} />}
+    {conversation.status && <p role="status" className="px-2 text-sm text-muted-foreground">{conversation.status}</p>}
+    {bound && <div className="flex items-center gap-2 px-2 pb-1 text-sm">
+      <span role="status">Terminal control for this message · {bound.target.label} ({bound.address})</span>
       <Button type="button" variant="ghost" size="sm" onClick={dismiss}>Remove</Button>
     </div>}
     {needsSelection && !choosing && <div className="flex items-center gap-2 px-2 text-sm">
       <span role="status">{key ? "Choose a terminal to send this message." : "Terminal control is unavailable for this draft."}</span>
-      {key && <Button type="button" size="sm" variant="secondary" onClick={() => setChoice({ key })}>Choose terminal</Button>}
+      {key && <Button type="button" size="sm" variant="secondary" onClick={() => openPicker(key)}>Choose terminal</Button>}
       <Button type="button" size="sm" variant="ghost" onClick={() => props.composer.clear({
         sentAttachmentIds: props.composer.attachments.map(attachment => attachment.id),
       })}>Discard draft</Button>
     </div>}
     <ChatInput {...props} matrixGatewayUrl={gatewayUrl} onSubmit={onSubmit}
-      terminalControlPending={choosing || needsSelection}
+      terminalControlPending={selectionPending || needsSelection}
       canRestoreTerminalDraft={matchingScope(managedTerminalScope, props.composer.failedSend?.submission?.managedTerminalControl)}
-      onChooseManagedTerminal={key ? () => setChoice({ key }) : undefined} />
+      onChooseManagedTerminal={key ? () => openPicker(key) : undefined} />
   </>;
 }

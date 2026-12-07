@@ -96,7 +96,7 @@ it("discovers and uses only the explicitly approved terminal on a paired Mac's e
   const desktop = testMac();
   const core = createFakeHerdrCore();
   core.machines.set("devstack-hel1", { id: "a".repeat(32), state: "connected" });
-  core.add("devstack-hel1/t2", { title: "HEL1 test checkout", screen: "HEL1-READ", identity: { pid: 42, created_ms: 123, cwd: "/home/guest/worktree" } });
+  core.add("devstack-hel1/t2", { title: "HEL1 test checkout", status: { state: "working", msg: "Checking checkout tests" }, screen: "HEL1-READ", identity: { pid: 42, created_ms: 123, cwd: "/home/guest/worktree" } });
   core.add("t2", { title: "Mac test checkout", screen: "MAC-READ" });
   const prompts: DesktopLinkConsentRequest[] = [];
   const consent = createDesktopLinkConsent({
@@ -122,7 +122,21 @@ it("discovers and uses only the explicitly approved terminal on a paired Mac's e
   chat.route("/", createHerdrChatTerminalRoute(null, createTerminalInputActivity(), computer.registry));
   const call = (body: unknown) => chat.request("/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const address = "desktop:" + desktop.deviceId + "/machine:devstack-hel1";
-  expect(await (await call({ action: "discover", machine: address })).json()).toMatchObject({ terminals: [{ address: address + "/t2" }] });
+  expect(await (await call({ action: "discover", machine: address })).json()).toMatchObject({
+    terminals: [{ address: address + "/t2", revision: remote.revision }],
+  });
+  const mac = picked.sessions.find(row => !row.machine)!;
+  expect(mac.revision).toMatch(/^[a-f0-9]{64}$/);
+  const macId = "desktop:" + desktop.deviceId;
+  expect(await (await call({ action: "discover", machine: macId })).json()).toMatchObject({
+    terminals: [{ address: macId + "/t2", revision: mac.revision }],
+  });
+  const inspection = await (await call({ action: "inspect", address: address + "/t2" })).json();
+  expect(inspection).toMatchObject({ inspection: { state: "unavailable" }, candidate: { revision: remote.revision, context: "Checking checkout tests" } });
+  expect(JSON.stringify(inspection)).not.toContain("HEL1-READ");
+  expect(await (await call({ action: "recommend", address: address + "/t2" })).json())
+    .toMatchObject({ recommendation: { address: address + "/t2", revision: remote.revision } });
+  expect(prompts).toHaveLength(0);
   const select = () => {
     context = { scope: "chat_herdr", actorId: "owner", runId: "run_enrolled", herdr: {
       ref: { workspaceId: picked.workspaceId, tabId: remote.tabId }, revision: remote.revision,
