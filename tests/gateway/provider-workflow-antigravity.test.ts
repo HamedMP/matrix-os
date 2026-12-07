@@ -92,7 +92,7 @@ describe("Antigravity Sign in with Google workflow", () => {
       expectedRevision: 4, idempotencyKey: `connect-${createHash("sha256").update("enable-once").digest("hex")}` });
   });
 
-  it("does not rewrite an already enabled row and fails closed when no row appears", async () => {
+  it("does not rewrite an already enabled row, and keeps checking while the row is not projected yet", async () => {
     vi.useFakeTimers();
     const enabled = fixture({ rows: [savedRow(true)], probe: [{ state: "signed_out" }, ready] });
     const publish = vi.fn();
@@ -101,11 +101,44 @@ describe("Antigravity Sign in with Google workflow", () => {
     await vi.waitFor(() => expect(publish).toHaveBeenCalledWith({ state: "succeeded", safeFailure: null }));
     expect(enabled.store.mutate).not.toHaveBeenCalled();
 
-    const missingRow = fixture({ rows: [], probe: [{ state: "signed_out" }, ready] });
-    const failed = vi.fn();
-    await workflow(missingRow)({ request: login(), connectionOption: google, publish: failed, registerCleanup: vi.fn() });
+    // A slow first probe can leave Settings without the row for one read; that is not a failed sign-in.
+    const late = fixture({ rows: [], probe: [{ state: "signed_out" }, ready] });
+    const publishLate = vi.fn();
+    await workflow(late)({ request: login(), connectionOption: google, publish: publishLate, registerCleanup: vi.fn() });
     await vi.advanceTimersByTimeAsync(3_000);
-    await vi.waitFor(() => expect(failed).toHaveBeenCalledWith({ state: "failed", safeFailure: "unavailable" }));
+    await vi.waitFor(() => expect(late.store.getSnapshot).toHaveBeenCalledOnce());
+    expect(publishLate).not.toHaveBeenCalled();
+    late.rows.push(savedRow(true));
+    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.waitFor(() => expect(publishLate).toHaveBeenCalledWith({ state: "succeeded", safeFailure: null }));
+
+    // A row that never appears ends at expiry, with the tab closed.
+    const never = fixture({ rows: [], probe: [{ state: "signed_out" }, ready] });
+    const publishNever = vi.fn();
+    await workflow(never)({ request: login(), connectionOption: google, publish: publishNever, registerCleanup: vi.fn() });
+    await vi.advanceTimersByTimeAsync(600_000);
+    await vi.waitFor(() => expect(publishNever).toHaveBeenCalledWith({ state: "expired", safeFailure: "expired" }));
+    expect(never.terminal.terminateTab).toHaveBeenCalledWith(ref, incarnation);
+    expect(publishNever).not.toHaveBeenCalledWith(expect.objectContaining({ state: "failed" }));
+  });
+
+  it("lets expiry retry cleanup after a cancel during completion fails to close the tab", async () => {
+    vi.useFakeTimers();
+    const f = fixture({ rows: [savedRow(true)], probe: [{ state: "signed_out" }, ready] });
+    let releaseSnapshot!: () => void;
+    (f.store.getSnapshot as ReturnType<typeof vi.fn>).mockImplementationOnce(() => new Promise(resolve => { releaseSnapshot = () => resolve(f.snapshot); }));
+    f.terminal.terminateTab.mockRejectedValueOnce(new Error("socket closed"));
+    const publish = vi.fn();
+    const running = await workflow(f)({ request: login(), connectionOption: google, publish, registerCleanup: vi.fn() });
+    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.waitFor(() => expect(f.store.getSnapshot).toHaveBeenCalledOnce());
+    const cancelling = running.cancel();
+    releaseSnapshot();
+    await expect(cancelling).rejects.toThrow("socket closed");
+    expect(publish).not.toHaveBeenCalledWith(expect.objectContaining({ state: "succeeded" }));
+    await vi.advanceTimersByTimeAsync(600_000);
+    await vi.waitFor(() => expect(f.terminal.terminateTab).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(publish).toHaveBeenCalledWith({ state: "expired", safeFailure: "expired" }));
   });
 
   it("runs one probe at a time while a slow agy models check is outstanding", async () => {

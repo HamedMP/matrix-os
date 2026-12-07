@@ -60,33 +60,46 @@ export function createAntigravityTerminalWorkflow(input: {
 
     // Only a foreground Connect completion records new enablement intent. A
     // cancel that arrives before the write wins; once committed, success wins.
-    const complete = async () => {
+    // Returns "retry" when Settings has not projected the row yet (a slow first
+    // probe can leave the driver unknown for one read); polling continues until expiry.
+    const complete = async (): Promise<"settled" | "retry"> => {
       try {
         const fresh = await input.store.getSnapshot({ refresh: true });
-        if (stopped || cancelling) return;
+        if (stopped || cancelling) return "settled";
         const exact = fresh.harnesses.find(row => row.id === input.harnessInstanceId && row.harness === "antigravity");
-        if (!exact || fresh.access.mode !== "writable") throw new ProviderWorkflowError("unavailable");
+        if (!exact) return "retry";
+        if (fresh.access.mode !== "writable") throw new ProviderWorkflowError("unavailable");
         if (!(exact.configuredEnabled ?? exact.enabled)) {
           await input.store.mutate({ type: "set_harness_enabled", harnessInstanceId: exact.id, enabled: true,
             expectedRevision: fresh.revision, idempotencyKey: enableKey });
         }
-        if (stopped) return;
+        if (stopped) return "settled";
         stop();
         publish({ state: "succeeded", safeFailure: null });
       } catch (error) {
         console.warn("[provider-workflow] Antigravity sign-in completion unavailable:", error instanceof Error ? error.name : "UnknownError");
-        if (stopped || cancelling) return;
+        if (stopped || cancelling) return "settled";
         stop();
         publish({ state: "failed", safeFailure: "unavailable" });
       }
+      return "settled";
+    };
+    // `completing` is set only while a completion runs, so a cancel that interrupts
+    // one (and fails to close the tab) still leaves expiry free to retry cleanup.
+    const runCompletion = (): Promise<void> => {
+      completing ??= complete().then(outcome => {
+        completing = undefined;
+        if (outcome === "retry" && !stopped && !cancelling) poll();
+      }, () => { completing = undefined; });
+      return completing;
     };
     // Single-flight: the next probe is scheduled only after the previous one settles.
-    const poll = () => {
+    function poll(): void {
       pollTimer = setTimeout(() => {
         if (stopped || cancelling) return;
         void input.probe({ refresh: true }).then(result => {
           if (stopped || cancelling) return;
-          if (result.state === "ready") { completing ??= complete(); return; }
+          if (result.state === "ready") { void runCompletion(); return; }
           poll();
         }, (error: unknown) => {
           console.warn("[provider-workflow] Antigravity sign-in check unavailable:", error instanceof Error ? error.name : "UnknownError");
@@ -94,7 +107,7 @@ export function createAntigravityTerminalWorkflow(input: {
         });
       }, POLL_MS);
       pollTimer.unref?.();
-    };
+    }
 
     const cleanup = async () => {
       cancelling = true;
@@ -115,10 +128,25 @@ export function createAntigravityTerminalWorkflow(input: {
     };
     registerCleanup(cleanup);
 
+    const expire = () => {
+      if (stopped || completing) {
+        if (!stopped) { expiryTimer = setTimeout(expire, CLEANUP_RETRY_MS); expiryTimer.unref?.(); }
+        return;
+      }
+      if (cancelling) { expiryTimer = setTimeout(expire, CLEANUP_RETRY_MS); expiryTimer.unref?.(); return; }
+      void cleanup().then(() => publish({ state: "expired", safeFailure: "expired" })).catch((error: unknown) => {
+        console.warn("[provider-workflow] Antigravity sign-in expiry cleanup unavailable:", error instanceof Error ? error.name : "UnknownError");
+        expiryTimer = setTimeout(expire, CLEANUP_RETRY_MS);
+        expiryTimer.unref?.();
+      });
+    };
+    const armExpiry = () => { expiryTimer = setTimeout(expire, EXPIRY_MS); expiryTimer.unref?.(); };
+
     if (initial.state === "ready") {
       // Already signed in: record the owner's Connect intent without a Terminal detour.
-      completing = complete();
-      await completing;
+      // If Settings has not projected the row yet, keep checking without a tab until expiry.
+      armExpiry();
+      await runCompletion();
       return { cancel: cleanup };
     }
 
@@ -142,17 +170,7 @@ export function createAntigravityTerminalWorkflow(input: {
       throw error;
     }
 
-    const expire = () => {
-      if (stopped || completing) return;
-      if (cancelling) { expiryTimer = setTimeout(expire, CLEANUP_RETRY_MS); expiryTimer.unref?.(); return; }
-      void cleanup().then(() => publish({ state: "expired", safeFailure: "expired" })).catch((error: unknown) => {
-        console.warn("[provider-workflow] Antigravity sign-in expiry cleanup unavailable:", error instanceof Error ? error.name : "UnknownError");
-        expiryTimer = setTimeout(expire, CLEANUP_RETRY_MS);
-        expiryTimer.unref?.();
-      });
-    };
-    expiryTimer = setTimeout(expire, EXPIRY_MS);
-    expiryTimer.unref?.();
+    armExpiry();
     poll();
     return { terminalSessionId: `${ref.workspaceId}:${ref.tabId}`, cancel: cleanup };
   };
