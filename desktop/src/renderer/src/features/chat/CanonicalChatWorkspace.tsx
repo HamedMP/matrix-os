@@ -732,7 +732,7 @@ function CanonicalChatWorkspaceContent({
       const worktreeRequest = terminalRequest || previewRequest;
       if (herdr && (!herdr.isCurrent() || !herdrControl || !composerOwner.current.worktree
         || worktreeRequest || verification || submission.projectSkill || submission.invocations.length || submission.resources.length)) {
-        setSubmissionError("Select the Herdr terminal again in this worktree before sending.");
+        setSubmissionError("Select the terminal again in this worktree before sending.");
         return;
       }
       if (herdr) parts.push(...herdrControlParts(herdr.target));
