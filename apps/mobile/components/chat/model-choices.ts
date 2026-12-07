@@ -1,6 +1,9 @@
 import {
+  CANONICAL_PROVIDER_PROJECT_REQUIRED_LABEL,
+  canonicalChatSafeFailureReason,
   canonicalProviderAvailabilityReasonLabel,
   canonicalProviderFundingState,
+  canonicalProviderNeedsProject,
   canonicalProviderModelCanBeSelected,
   canonicalProviderModelRouteLabel,
   MATRIX_PI_CHAT_INSTANCE_ID,
@@ -56,6 +59,14 @@ export interface ModelEngine {
   note: string | null;
 }
 
+/** Where the next message would run. A Chat outside a Project cannot use a route that runs only inside one. */
+export interface ModelContext {
+  hasProject?: boolean;
+}
+
+/** The same reviewed copy the computer answers a `project_required` refusal with. */
+export const PROJECT_REQUIRED_NOTICE = canonicalChatSafeFailureReason("project_required") ?? "Choose a Project before sending this message.";
+
 export interface ModelNote {
   key: string;
   text: string;
@@ -89,8 +100,8 @@ function creditReserved(instance: ProviderInstance): boolean {
   return canonicalProviderFundingState(instance) === "credit_reserved";
 }
 
-function blockedReason(instance: ProviderInstance, model: ProviderModel): string | null {
-  if (canRun(instance, model)) return null;
+function blockedReason(instance: ProviderInstance, model: ProviderModel, hasProject: boolean): string | null {
+  if (canRun(instance, model)) return canonicalProviderNeedsProject(instance, hasProject) ? CANONICAL_PROVIDER_PROJECT_REQUIRED_LABEL : null;
   if (creditReserved(instance)) return "Credit reserved";
   if (instance.availability === "available") return "Model unavailable";
   return canonicalProviderAvailabilityReasonLabel(instance);
@@ -151,7 +162,7 @@ function lostChoice(saved: ReturnType<typeof savedSelection>, engineId: string, 
  * The engines the catalog offers, Matrix AI first, each with every model it
  * lists. A model that cannot run stays in the list and says why.
  */
-export function modelEngines(catalog: Catalog, selection: Selection): ModelEngine[] {
+export function modelEngines(catalog: Catalog, selection: Selection, { hasProject = true }: ModelContext = {}): ModelEngine[] {
   const saved = savedSelection(catalog, selection);
   const instances = offered(catalog);
   const engineIds = instances.map(engineIdOf).filter((id, index, ids) => ids.indexOf(id) === index);
@@ -160,7 +171,7 @@ export function modelEngines(catalog: Catalog, selection: Selection): ModelEngin
     const members = instances.filter((instance) => engineIdOf(instance) === id);
     const listed = members.flatMap((instance) => instance.models.map((model): ModelChoice => {
       const key = modelKey(instance.id, model.id);
-      const reason = blockedReason(instance, model);
+      const reason = blockedReason(instance, model, hasProject);
       return {
         key,
         name: model.displayName,
@@ -173,13 +184,15 @@ export function modelEngines(catalog: Catalog, selection: Selection): ModelEngin
     }));
     const models = [...lostChoice(saved, id, listed), ...listed];
     const blocked = members.find((instance) => instance.availability !== "available");
+    const needsProject = members.some((instance) => canonicalProviderNeedsProject(instance, hasProject));
     return {
       id,
       label: id === MATRIX_ENGINE_ID ? "Matrix AI" : members[0]!.displayName,
       logo: ENGINE_LOGO[members[0]!.driverKind],
       models,
       note: models.some((model) => model.available) ? null
-        : blocked ? canonicalProviderAvailabilityReasonLabel(blocked) : "Models unavailable",
+        : blocked ? canonicalProviderAvailabilityReasonLabel(blocked)
+          : needsProject ? CANONICAL_PROVIDER_PROJECT_REQUIRED_LABEL : "Models unavailable",
     };
   });
 
@@ -221,7 +234,7 @@ function modelNotes(instances: ProviderInstance[], state: string): ModelNote[] {
  * marked in the sheet only, so the composer does not warn about it whatever
  * is chosen.
  */
-export function modelNotices(catalog: Catalog, selection: Selection, catalogLoading: boolean) {
+export function modelNotices(catalog: Catalog, selection: Selection, catalogLoading: boolean, { hasProject = true }: ModelContext = {}) {
   const saved = savedSelection(catalog, selection);
   const instances = offered(catalog);
   const reason = !catalog ? "Checking model availability"
@@ -235,7 +248,14 @@ export function modelNotices(catalog: Catalog, selection: Selection, catalogLoad
   return {
     reserved: modelNotes(instances.filter(creditReserved), "Credit reserved"),
     recovery: selection && !saved.available && !catalogLoading ? remedy : null,
+    /** The chosen route runs only inside a Project and this Chat has none. */
+    project: selectionNeedsProject(catalog, selection, hasProject) ? PROJECT_REQUIRED_NOTICE : null,
   };
+}
+
+/** The chosen route runs only inside a Project, and the Chat the next message goes to has none. */
+export function selectionNeedsProject(catalog: Catalog, selection: Selection, hasProject: boolean): boolean {
+  return canonicalProviderNeedsProject(savedSelection(catalog, selection).instance, hasProject);
 }
 
 /**

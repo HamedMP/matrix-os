@@ -360,7 +360,11 @@ function CanonicalChatWorkspaceContent({
   const [submissionError, setSubmissionError] = useChatSubmissionError(draftScope, draftRevision, attachments.items.map(item => item.localId));
   const sendHandoff = useComposerSendHandoff(attachments.items);
   const selection = botIdentityUnknown ? null : directBotId ? botPresentation ? { ...botPresentation.selection, options: botPresentation.selection.options ?? [], interactionMode: botPresentation.interactionMode, permissionMode: botPresentation.permissionMode } : null : providerSelection;
-  const botRouteAvailable = !botIdentityUnknown && (directBotId ? Boolean(botPresentation?.available) : canonicalComposerSelectionIsAvailable(providerCatalog, selection));
+  // A route that runs only inside a Project waits for one: admission would refuse it after creating the Chat.
+  const composerProjectId = controller.detail ? controller.detail.record.projectId ?? null : draftProjectId;
+  const composerHasProject = composerProjectId !== null;
+  const botRouteAvailable = !botIdentityUnknown && (directBotId ? Boolean(botPresentation?.available)
+    : canonicalComposerSelectionIsAvailable(providerCatalog, selection, { hasProject: composerHasProject }));
   const permissionResources = directBotId ? botExecution.consentResources : mentionResources;
   const mentionPermission = useChatMentionPermission(routedComposerChatId ?? `new:${projectId ?? "global"}`, permissionResources,
     selection?.permissionMode ?? "supervised", draftRequestIdentity);
@@ -448,7 +452,6 @@ function CanonicalChatWorkspaceContent({
     onActiveChatChanged?.(record.chat.id, record.chat.title);
   }, [controller.activeChatId, controller.detail?.record, initialChatId, initialView, onActiveChatChanged]);
 
-  const composerProjectId = controller.detail ? controller.detail.record.projectId ?? null : draftProjectId;
   const slashRecord = routedComposerChatId && controller.detail?.record.chat.id === routedComposerChatId
     ? controller.detail.record : undefined;
   const slashProjectId = routedComposerChatId ? slashRecord?.projectId ?? projectId : draftProjectId;
@@ -1107,6 +1110,7 @@ function CanonicalChatWorkspaceContent({
         botControls={directBotId ? <BotComposerControls key={directBotId} agentId={directBotId} client={client.agents} catalog={providerCatalog} catalogLoading={providerCatalogLoading} onSetup={openChatProviderSettings} onRefreshCatalog={liveCatalog.refresh} zIndex={DESKTOP_Z_INDEX.popover} disabled={uploadingAttachments} refreshKey={botEventRevision} onChanged={() => setBotEventRevision(value => value + 1)}/> : undefined}
         providerCatalogLoading={!directBotId && providerCatalogLoading}
         selection={selection}
+        hasProject={composerHasProject}
         onSelectionChange={onSelectionChange}
         onProviderSetup={(instance, action) => void handleProviderSetup(instance, action)}
         instanceLocked={controller.detail?.record.providerBinding !== undefined}

@@ -21,6 +21,7 @@ import {
   type ComposerAttachment,
   type SentAttachmentUris,
 } from "@/lib/chat-attachments";
+import { selectionNeedsProject } from "@/components/chat/model-choices";
 import { chatAttachmentSubmissionError } from "@/lib/chat-attachment-policy";
 import { chatDraftKey, moveChatDraft, writeChatDraft, type ChatDrafts } from "@/lib/chat-drafts";
 import { tapHaptic, warningHaptic } from "@/lib/haptics";
@@ -189,6 +190,27 @@ function returnToComposer(state: ComposerState, message: PendingMessage): Compos
     // Room was held for these while they waited in the chat, so they fit.
     attachments: writeAttachmentDraft(state.attachments, draftKey, appendAttachments(restorableAttachments(state, message), added)),
     failed: rememberFailed(state.failed, message, false),
+  };
+}
+
+/**
+ * Takes what waits in an open chat's composer to the new chat's composer,
+ * ahead of anything there, as a chat that cannot run its message outside a
+ * Project starts a new one in it. Attachments past the new chat's room stay.
+ */
+function carryToNewChat(state: ComposerState, from: string): ComposerState {
+  const text = state.drafts[from] ?? "";
+  const parts = readAttachmentDraft(state.attachments, from);
+  if (from === NEW_CHAT_DRAFT_KEY || (!text && parts.length === 0)) return state;
+  const typed = state.drafts[NEW_CHAT_DRAFT_KEY] ?? "";
+  const waiting = readAttachmentDraft(state.attachments, NEW_CHAT_DRAFT_KEY);
+  const carried = appendAttachments(waiting, parts, MAX_MESSAGE_ATTACHMENTS - reservedAttachments(state, NEW_CHAT_DRAFT_KEY));
+  return {
+    ...state,
+    drafts: writeChatDraft(writeChatDraft(state.drafts, from, ""), NEW_CHAT_DRAFT_KEY, text && typed.trim() ? `${text} ${typed}` : text || typed),
+    attachments: writeAttachmentDraft(
+      writeAttachmentDraft(state.attachments, from, parts.filter((part) => !carried.includes(part))),
+      NEW_CHAT_DRAFT_KEY, carried),
   };
 }
 
@@ -393,10 +415,17 @@ export function useChatComposer({
     });
   }, [draftKey]);
 
+  // A route that runs only inside a Project is refused for a Chat without
+  // one, after a new Chat would already have been created. An open Chat
+  // whose detail is not read yet is left to the computer to check.
+  const hasProject = activeChatId === null ? projectId !== null
+    : detail?.record.chat.id === activeChatId ? Boolean(detail.record.projectId) : true;
+  const needsProject = selectionNeedsProject(catalog, selection, hasProject);
+
   // One send at a time: the composer stays editable while a send is in
   // flight, and a second one would go out against the same stale revision
   // -- or, from a draft, create a second chat.
-  const sendHeldBack = disabled || !selection || !turnModes || isSending;
+  const sendHeldBack = disabled || !selection || !turnModes || isSending || needsProject;
 
   const dispatch = useCallback((outgoing: Outgoing, fromComposer: boolean) => {
     if (!selection || !turnModes || attachmentErrorIn(outgoing.attachments)) return;
@@ -541,6 +570,11 @@ export function useChatComposer({
     }, false);
   }, [state.pending, activeChatId, sendHeldBack, retryErrorIn, dispatch]);
 
+  /** Takes the open chat's draft and attachments to the new chat's composer. */
+  const carryDraftToNewChat = useCallback(() => {
+    setState((current) => carryToNewChat(current, draftKey));
+  }, [draftKey]);
+
   /** Takes a message that was not sent out of the chat and back into the composer. */
   const editUnsent = useCallback((id: string) => {
     setState((current) => {
@@ -581,6 +615,13 @@ export function useChatComposer({
     attachmentNotice,
     /** Where attachments sent from here still are on the phone, by their place on the computer. */
     sentAttachments: state.sentAttachments,
+    /** The Chat the next message goes to is in a Project, or is not read yet. */
+    hasProject,
+    /**
+     * The chosen route runs only inside a Project and this Chat has none.
+     * Nothing is sent until one is chosen; the model control says so.
+     */
+    needsProject,
     /**
      * There is something to send and it can be sent now: nothing holds sends
      * back, no send is on its way, and the model reads what is attached.
@@ -596,5 +637,7 @@ export function useChatComposer({
     optimisticMessages,
     retrySend,
     editUnsent,
+    /** Takes the open chat's draft and attachments to the new chat, before it is opened in a Project. */
+    carryDraftToNewChat,
   };
 }

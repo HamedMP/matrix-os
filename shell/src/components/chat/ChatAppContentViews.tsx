@@ -21,6 +21,8 @@ const NEW_CHAT_LOGO_STYLE = {
   mask: "url('/matrix-logo.svg') no-repeat center / contain",
 } as const;
 
+export const UNAVAILABLE_PLACEHOLDER = "Write or dictate a draft — connect a harness to send";
+
 export function EmptyState({
   composerProps,
   composerKey,
@@ -31,6 +33,7 @@ export function EmptyState({
   composerDraftRequest,
   onComposerDraftConsumed,
   providerReady,
+  unavailablePlaceholder = UNAVAILABLE_PLACEHOLDER,
   attachmentsEnabled,
   projectHome,
 }: {
@@ -64,6 +67,8 @@ export function EmptyState({
   composerDraftRequest?: ChatAgentDraftRequest | null;
   onComposerDraftConsumed?: (id: number) => void;
   providerReady: boolean;
+  /** Why the draft cannot be sent yet; the harness one unless the route waits for a Project. */
+  unavailablePlaceholder?: string;
   attachmentsEnabled: boolean;
   projectHome?: React.ReactNode;
 }) {
@@ -79,7 +84,7 @@ export function EmptyState({
       placeholder="How can I help you today?"
       draftRequest={composerDraftRequest}
       onDraftConsumed={onComposerDraftConsumed}
-      unavailablePlaceholder={!providerReady ? "Write or dictate a draft — connect a harness to send" : undefined}
+      unavailablePlaceholder={!providerReady ? unavailablePlaceholder : undefined}
       attachmentsEnabled={attachmentsEnabled}
     />
   );

@@ -31,6 +31,10 @@ let mockRetryFailed = false;
 let mockRetried: unknown;
 let mockChatReadFailed = false;
 const mockStartDraftChat = jest.fn();
+const mockSetSelectionOverride = jest.fn();
+let mockSelectedProjectId: string | null = null;
+const mockSetSelectedProjectId = jest.fn((projectId: string | null) => { mockSelectedProjectId = projectId; });
+let mockProjects: unknown[] = [];
 const mockPush = jest.fn();
 let mockBotSnapshot: unknown = null;
 let mockBotError = false;
@@ -55,9 +59,9 @@ jest.mock("@/lib/canonical-chat-session-context", () => ({
     startDraftChat: mockStartDraftChat,
     draftChatRequests: mockDraftChatRequests,
     selectionOverride: null,
-    setSelectionOverride: jest.fn(),
-    selectedProjectId: null,
-    setSelectedProjectId: jest.fn(),
+    setSelectionOverride: mockSetSelectionOverride,
+    selectedProjectId: mockSelectedProjectId,
+    setSelectedProjectId: mockSetSelectedProjectId,
     bindDraftChatId: jest.fn(),
   }),
 }));
@@ -71,6 +75,9 @@ jest.mock("@/lib/queries/use-canonical-chat-detail", () => ({
   }),
 }));
 jest.mock("@/lib/queries/use-canonical-chats", () => ({ useCanonicalChats: () => ({ chats: mockChats }) }));
+jest.mock("@/lib/queries/use-projects", () => ({
+  useProjects: () => ({ projects: mockProjects, isPending: false, isError: false, refetch: jest.fn() }),
+}));
 // The model sheet shows the Matrix credit balance, which is read from the server.
 jest.mock("@/lib/queries/use-matrix-credit-balance", () => ({
   useMatrixCreditBalance: () => ({ label: null, isPending: false, isError: false }),
@@ -122,6 +129,7 @@ const mockCatalog = {
     supports: { rootChat: true, interactionModes: ["default"], permissionModes: ["supervised"], attachments: [] as string[] },
     skills: [] as { id: string; displayName: string; description: string; invocation: string }[],
     commands: [],
+    workspaceRequirement: "project_optional",
   }],
 };
 
@@ -180,8 +188,13 @@ afterEach(() => {
   mockPickPhotos.mockReset();
   mockCatalog.instances[0]!.supports.attachments = [];
   mockCatalog.instances[0]!.skills = [];
+  mockCatalog.instances[0]!.workspaceRequirement = "project_optional";
   mockCancelRun.mockReset();
   mockStartDraftChat.mockReset();
+  mockSetSelectionOverride.mockReset();
+  mockSetSelectedProjectId.mockClear();
+  mockSelectedProjectId = null;
+  mockProjects = [];
   mockPush.mockReset();
   mockRetryTurn.mockReset();
   mockReloadChat.mockReset();
@@ -366,6 +379,80 @@ describe("chat screen: new chat", () => {
       selection: { instanceId: "matrix_pi_default", model: "sonnet" },
       interactionMode: "default", permissionMode: "supervised",
     }), expect.anything());
+  });
+
+  it("asks for a Project instead of sending a new chat to a model that runs only inside one", () => {
+    mockCatalog.instances[0]!.workspaceRequirement = "project_required";
+    render(<ChatScreen />);
+    fireEvent.changeText(screen.getByLabelText("Message Matrix"), "Explain this repo");
+
+    expect(screen.getByRole("button", { name: "Send message" }).props.accessibilityState).toMatchObject({ disabled: true });
+    expect(screen.getByText("Choose a Project before sending this message.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Choose a Project" })).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Send message" }));
+    expect(mockSendMessage).not.toHaveBeenCalled();
+  });
+
+  describe("choosing a Project for a model that runs only inside one", () => {
+    const website = { id: "proj_site", slug: "website", name: "Website", kind: "scratch", updatedAt: "2026-12-01T00:00:00.000Z" };
+    const typeAndAttach = async () => {
+      fireEvent.changeText(screen.getByLabelText("Message Matrix"), "Explain this repo");
+      fireEvent.press(screen.getByRole("button", { name: "Add to message" }));
+      await act(async () => { fireEvent.press(screen.getByRole("button", { name: "Photos, Choose from your library" })); });
+    };
+    const chooseWebsite = () => {
+      fireEvent.press(screen.getByRole("button", { name: "Choose a Project" }));
+      fireEvent.press(screen.getByRole("button", { name: "Website" }));
+    };
+    beforeEach(() => {
+      mockCatalog.instances[0]!.workspaceRequirement = "project_required";
+      mockCatalog.instances[0]!.supports.attachments = ["file", "image"];
+      mockPickPhotos.mockResolvedValue({ attachments: [flowers], rejections: [] });
+      mockProjects = [website];
+    });
+
+    it("puts the new Chat's message, with its attachments, in the chosen Project and sends it there", async () => {
+      const view = render(<ChatScreen />);
+      await typeAndAttach();
+
+      chooseWebsite();
+      expect(mockSetSelectedProjectId).toHaveBeenCalledWith("proj_site");
+      expect(mockStartDraftChat).not.toHaveBeenCalled();
+      view.rerender(<ChatScreen />);
+
+      expect(screen.getByRole("header", { name: "New chat in Website" })).toBeTruthy();
+      expect(screen.getByLabelText("Message Matrix").props.value).toBe("Explain this repo");
+      expect(screen.getByLabelText("flowers.jpg")).toBeTruthy();
+      expect(screen.queryByText("Choose a Project before sending this message.")).toBeNull();
+      fireEvent.press(screen.getByRole("button", { name: "Send message" }));
+      expect(mockSendMessage).toHaveBeenCalledTimes(1);
+      expect(mockSendMessage).toHaveBeenCalledWith(expect.objectContaining({
+        chatId: null, projectId: "proj_site", text: "Explain this repo", attachments: [flowers],
+      }), expect.anything());
+    });
+
+    it("carries an open Chat's message, with its attachments, to a new Chat in the chosen Project", async () => {
+      openChat();
+      const view = render(<ChatScreen />);
+      await typeAndAttach();
+
+      chooseWebsite();
+      expect(mockStartDraftChat).toHaveBeenCalledWith("proj_site");
+      // The model that needs the Project stays chosen for the new Chat.
+      expect(mockSetSelectionOverride).toHaveBeenCalledWith(expect.objectContaining({ instanceId: "matrix_pi_default", model: "sonnet" }));
+      expect(mockSendMessage).not.toHaveBeenCalled();
+      mockActiveChatId = null;
+      mockDetail = undefined;
+      mockSelectedProjectId = "proj_site";
+      view.rerender(<ChatScreen />);
+
+      expect(screen.getByLabelText("Message Matrix").props.value).toBe("Explain this repo");
+      expect(screen.getByLabelText("flowers.jpg")).toBeTruthy();
+      fireEvent.press(screen.getByRole("button", { name: "Send message" }));
+      expect(mockSendMessage).toHaveBeenCalledWith(expect.objectContaining({
+        chatId: null, projectId: "proj_site", text: "Explain this repo", attachments: [flowers],
+      }), expect.anything());
+    });
   });
 
   it("offers photos and files only when the selected model reads them", () => {

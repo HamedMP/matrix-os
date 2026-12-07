@@ -127,3 +127,59 @@ it("preflights a project's first send and failed retry without clearing its edit
   expect(result.current.canSend).toBe(true);
   expect(result.current.attachmentNotice).toBeNull();
 });
+
+describe("a Provider that runs only inside a Project", () => {
+  const antigravity = { instanceId: "antigravity_default", model: "vision" };
+  const catalogWithAntigravity = () => {
+    const catalog = attachmentCatalog();
+    return { ...catalog, instances: [...catalog.instances,
+      { ...catalog.instances[0]!, id: "antigravity_default", driverKind: "antigravity" as const, workspaceRequirement: "project_required" as const }] };
+  };
+  const chatDetail = (projectId: string | null) => ({ record: { chat: { id: "chat_a", revision: 3 }, projectId }, turns: [], messages: [], runs: [], activities: [] }) as unknown as Options["detail"];
+
+  it("never creates a new Chat without a Project, and sends once the new Chat has one", () => {
+    const initialProps = {
+      scope: "user:computer", activeChatId: null, detail: null, projectId: null,
+      selection: antigravity, catalog: catalogWithAntigravity(), turnModes: { interactionMode: "default", permissionMode: "supervised" },
+    } as Options;
+    const { result, rerender } = renderHook((props: Options) => useChatComposer(props), { initialProps });
+    act(() => result.current.setDraft("Explain this repo"));
+
+    expect(result.current.needsProject).toBe(true);
+    expect(result.current.canSend).toBe(false);
+    act(() => result.current.send());
+    expect(mockMutate).not.toHaveBeenCalled();
+    expect(result.current.draft).toBe("Explain this repo");
+    expect(result.current.optimisticMessages).toEqual([]);
+
+    rerender({ ...initialProps, projectId: "project_a" });
+    expect(result.current.needsProject).toBe(false);
+    expect(result.current.canSend).toBe(true);
+    act(() => result.current.send());
+    expect(mockMutate).toHaveBeenCalledWith(expect.objectContaining({ chatId: null, projectId: "project_a", selection: antigravity }), expect.anything());
+  });
+
+  it("holds sends in an existing Chat outside a Project, including retries, but not in one inside a Project", () => {
+    const initialProps = {
+      scope: "user:computer", activeChatId: "chat_a", detail: chatDetail("project_a"), projectId: null,
+      selection: antigravity, catalog: catalogWithAntigravity(), turnModes: { interactionMode: "default", permissionMode: "supervised" },
+    } as Options;
+    const { result, rerender } = renderHook((props: Options) => useChatComposer(props), { initialProps });
+    act(() => result.current.setDraft("Hello"));
+    expect(result.current.canSend).toBe(true);
+    act(() => result.current.send());
+    act(() => mockMutate.mock.calls[0]![1].onError());
+    const id = result.current.optimisticMessages[0]!.id;
+
+    rerender({ ...initialProps, detail: chatDetail(null) });
+    expect(result.current.needsProject).toBe(true);
+    expect(result.current.optimisticMessages[0]).toMatchObject({ failed: true, retryBlocked: true });
+    act(() => result.current.retrySend(id));
+    expect(mockMutate).toHaveBeenCalledTimes(1);
+
+    // Other Providers still send from a Chat outside a Project.
+    rerender({ ...initialProps, detail: chatDetail(null), selection: managedSelection });
+    expect(result.current.needsProject).toBe(false);
+    expect(result.current.optimisticMessages[0]!.retryBlocked).toBe(false);
+  });
+});

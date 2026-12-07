@@ -176,6 +176,21 @@ export function canonicalProviderAvailabilityReasonLabel(
   if (instance.availability === "auth_required") return "Authentication required";
   return "Unavailable";
 }
+/** Short status for a route that runs only inside a Project, shown while the Chat has none. */
+export const CANONICAL_PROVIDER_PROJECT_REQUIRED_LABEL = "Project required";
+
+/**
+ * A Provider whose sandbox runs inside a Project cannot run a Chat without
+ * one: admission would refuse the turn with `project_required`. Every
+ * composer asks for a Project before sending instead.
+ */
+export function canonicalProviderNeedsProject(
+  instance: Pick<CanonicalProviderInstanceDescriptor, "workspaceRequirement"> | null | undefined,
+  hasProject: boolean,
+): boolean {
+  return instance?.workspaceRequirement === "project_required" && !hasProject;
+}
+
 /** Keep equally named models distinguishable using server-projected route labels. */
 export function canonicalProviderModelRouteLabel(instance: CanonicalProviderInstanceDescriptor | undefined,
   modelLabel: string): string {

@@ -16,14 +16,14 @@ import { WebChatInspector } from "./chat/WebChatInspector";
 import { useWebChatInspectorVisibility } from "./chat/useWebChatInspector";
 import type { SideChatClient } from "@matrix-os/ui";
 import { WebBotAttention, useWebBotDraftNavigation } from "./chat/WebBotNavigation";
-import { EmptyState, AssistantBubble } from "./chat/ChatAppContentViews";
+import { EmptyState, AssistantBubble, UNAVAILABLE_PLACEHOLDER } from "./chat/ChatAppContentViews";
 import type { BrowserPermissionClient } from "@matrix-os/ui";
 import type { BrowserPermissionChoice } from "@matrix-os/contracts";
 import type { ChatAgentDraftRequest, ChatCollaborationView, ProjectChatSlashScope, StartAgentChat } from "@matrix-os/ui";
 
 import { ChatComposerColumn, ChatNewChatContent, useChatReadState, CanonicalChatInputForm, SupervisedToolApprovalBar } from "@matrix-os/ui";
 import type { CanonicalChatInputView, CanonicalSubmitChatInputRequest } from "@matrix-os/contracts";
-import { supervisedToolApproval, supervisedToolRetryDraft } from "@matrix-os/contracts";
+import { canonicalChatSafeFailureReason, supervisedToolApproval, supervisedToolRetryDraft } from "@matrix-os/contracts";
 
 import { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, type ReactNode } from "react";
 import { WebChatQueuedTurns } from "./chat/WebChatQueuedTurns";
@@ -120,6 +120,8 @@ function loadShellChatImage(src: string) {
 }
 
 const HERMES_SETUP_STORAGE_KEY = "matrix:hermes-setup";
+/** The reviewed `project_required` copy, shown before a send instead of after a refusal. */
+const PROJECT_REQUIRED_PLACEHOLDER = canonicalChatSafeFailureReason("project_required") ?? "Choose a Project before sending this message.";
 
 function readHermesSetup() {
   if (typeof window === "undefined") {
@@ -440,7 +442,7 @@ function ChatAppContent({
   const [modelPickerRequest, setModelPickerRequest] = useState(0);
   // react-doctor-disable-next-line react-hooks-js/refs -- lazy initializer performs one bounded localStorage read.
   const [channels] = useState(() => new Set(getInitialHermesSetup().channels));
-  const providerState = useChatProviderState(providerSelection, boundProviderInstanceId, { chatId: sessionId, scopeKey: authorityKey, executionControls });
+  const providerState = useChatProviderState(providerSelection, boundProviderInstanceId, { chatId: sessionId, scopeKey: authorityKey, executionControls, hasProject: Boolean(chatProjectId) });
   const agentProviderCatalog = useMemo(() => createAgentProviderCatalogSource({
     catalog: providerState.catalog,
     hasTrustedCatalog: providerState.hasTrustedCatalog,
@@ -475,6 +477,8 @@ function ChatAppContent({
     rootPending: projectSkillRootAvailable === "pending", selection: setupSelection, isCurrentAuthority, openChat: onSwitchConversation,
     leaveSetup: setupProject ? () => openProjectHome(setupProject) : undefined, messages });
   const providerReady = !botIdentityUnknown && (directBotId ? Boolean(botPresentation?.available) : Boolean(!providerState.loading && providerState.selectionAvailable));
+  // A route that runs only inside a Project says so; the project control beside the composer chooses one.
+  const composerUnavailablePlaceholder = !directBotId && providerState.needsProject ? PROJECT_REQUIRED_PLACEHOLDER : UNAVAILABLE_PLACEHOLDER;
   // Comfortable ≥44px touch targets on mobile; unchanged on desktop.
   const touchIcon = mobile ? "size-9" : "size-8";
   const grouped = groupMessages(messages);
@@ -881,6 +885,7 @@ function ChatAppContent({
             composerDraftRequest={activeDraftRequest}
             onComposerDraftConsumed={consumeDraftRequest}
             providerReady={providerReady}
+            unavailablePlaceholder={composerUnavailablePlaceholder}
             attachmentsEnabled={!botIdentityUnknown && attachmentPolicy.enabled}
             projectHome={projectHome ? <WebProjectHome project={projectHome} identity={webProjects.identity}
               gatewayUrl={projectGatewayUrl} isCurrentAuthority={isCurrentAuthority}
@@ -1040,7 +1045,7 @@ function ChatAppContent({
                 setupAnswer={setupAnswer}
                 placeholder={projectSetup.placeholder}
                 unavailablePlaceholder={!setupAnswer && !providerState.loading && !providerReady
-                  ? "Write or dictate a draft — connect a harness to send"
+                  ? composerUnavailablePlaceholder
                   : undefined}
                 attachmentsEnabled={!botIdentityUnknown && attachmentPolicy.enabled && !setupAnswer}
               />

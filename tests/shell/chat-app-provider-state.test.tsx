@@ -544,6 +544,31 @@ describe("Chat canonical provider state", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
+  it("asks for a Project before sending to a harness that runs only inside one, on every Web surface", async () => {
+    const projectOnly = () => {
+      const source = providerCatalog();
+      return CanonicalProviderCatalogSchema.parse({ ...source, instances: source.instances.map(instance =>
+        instance.id === "pi_default" ? { ...instance, workspaceRequirement: "project_required" } : instance) });
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(projectOnly())));
+    const onSubmit = vi.fn(async () => true);
+    const props = { messages: [], sessionId: undefined, busy: false, connected: true, conversations: [],
+      onNewChat: vi.fn(), onSwitchConversation: vi.fn(), onSubmit };
+    const view = render(<ChatApp {...props} />);
+
+    const draft = await screen.findByPlaceholderText("Choose a Project before sending this message.");
+    expect(draft).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Choose model and provider" })).toHaveTextContent("Project required"));
+    fireEvent.change(draft, { target: { value: "Explain this repo" } });
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    view.rerender(<ChatApp {...props} chatProjectId="proj_matrix" />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Choose model and provider" })).not.toHaveTextContent("Project required"));
+    expect(screen.queryByPlaceholderText("Choose a Project before sending this message.")).toBeNull();
+  });
+
   it("renders canonical setup actions for shared Canvas and web desktop Chat", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(providerCatalog(false))));
     const onProviderSetupAction = vi.fn();

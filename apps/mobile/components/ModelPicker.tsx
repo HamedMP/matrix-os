@@ -15,7 +15,7 @@ import { modelOptionGroups, selectionKeepingOptions, selectionWithOption } from 
 import { permissionModeChoices } from "@/components/chat/permission-modes";
 import { ModelSheet, type ModelSheetProps } from "@/components/chat/ModelSheet";
 import { MODEL_TRIGGER_ICON_SIZE, ModelTrigger } from "@/components/chat/ModelTrigger";
-import { Sheet } from "@/components/ui";
+import { Button, Sheet } from "@/components/ui";
 import { useMatrixCreditBalance } from "@/lib/queries/use-matrix-credit-balance";
 
 /**
@@ -30,6 +30,8 @@ export function ModelPicker({
   catalogLoading = false,
   permissionMode = null,
   onPermissionModeChange,
+  hasProject = true,
+  onChooseProject,
 }: {
   catalog: CanonicalProviderCatalog | null;
   catalogLoading?: boolean;
@@ -39,6 +41,10 @@ export function ModelPicker({
   permissionMode?: string | null;
   /** Chooses the permission mode. Left out, none is offered. */
   onPermissionModeChange?: (mode: string) => void;
+  /** The Chat the next message goes to is in a Project. Some engines run only inside one. */
+  hasProject?: boolean;
+  /** Opens where a Project is chosen, when an engine that needs one is chosen outside one. */
+  onChooseProject?: () => void;
 }) {
   const { width } = useWindowDimensions();
   const { theme } = useUnistyles();
@@ -48,7 +54,7 @@ export function ModelPicker({
   // it stays, drawn as it was, while the sheet slides away.
   const [sheet, setSheet] = useState({ open: false, openings: 0 });
   const trigger = modelTrigger(catalog, selection, catalogLoading);
-  const notices = modelNotices(catalog, selection, catalogLoading);
+  const notices = modelNotices(catalog, selection, catalogLoading, { hasProject });
   const optionGroups = modelOptionGroups(catalog, selection);
   const permissionModes = onPermissionModeChange ? permissionModeChoices(catalog, selection, permissionMode) : [];
 
@@ -109,6 +115,8 @@ export function ModelPicker({
       ))}
       {notices.reserved.length > 0 ? <Text style={styles.note}>Your credit is reserved while usage is confirmed.</Text> : null}
       {notices.recovery ? <Text accessibilityRole="alert" style={styles.note}>{notices.recovery}</Text> : null}
+      {notices.project ? <Text accessibilityRole="alert" style={styles.note}>{notices.project}</Text> : null}
+      {notices.project && onChooseProject ? <Button label="Choose a Project" variant="text" onPress={onChooseProject} /> : null}
       {/* Expo's full snap point fills the Android viewport. A tall, auto-sized sheet
           can draw its expanded content without receiving touches. */}
       <Sheet
@@ -120,7 +128,7 @@ export function ModelPicker({
         {sheet.openings > 0 ? (
           <ModelSheetWithCredit
             key={sheet.openings}
-            engines={modelEngines(catalog, selection)}
+            engines={modelEngines(catalog, selection, { hasProject })}
             options={optionGroups}
             permissionModes={permissionModes}
             loading={catalogLoading}
