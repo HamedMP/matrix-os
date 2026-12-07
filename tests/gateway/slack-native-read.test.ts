@@ -9,6 +9,7 @@ import { createSlackApp } from "../../packages/platform/src/slack/wiring.js";
 import type { SlackDatabase } from "../../packages/platform/src/slack/database.js";
 import { encryptSlackToken } from "../../packages/platform/src/slack/security.js";
 import { createSlackOwnerClient } from "../../packages/gateway/src/startup/slack-owner-client.js";
+import { bootstrapChatSharing, ChatSharing } from "../../packages/gateway/src/chat/sharing.js";
 import { createPrivateSlackThreadContext } from "../../packages/gateway/src/slack/private-thread-context.js";
 import { createEnrolledSlackReadSource } from "../../packages/gateway/src/slack/enrolled-read-source.js";
 import { registerOwnerSlack } from "../../packages/gateway/src/startup/slack-owner.js";
@@ -95,6 +96,11 @@ it("uses native broker inventory/history/replies with the enrolled source while 
         url: `https://app.slack.com/client/T123/C123/thread/C123-${f.root}/1795000001.000001` },
     ],
   });
+  await bootstrapChatSharing(f.db);
+  await sql`DELETE FROM slack_private_thread_context WHERE chat_id = ${f.binding.chatId}`.execute(f.db);
+  const shares = new ChatSharing(f.db);
+  await expect(shares.preview({ type: "personal", ownerId: f.binding.ownerId }, f.binding.chatId))
+    .rejects.toMatchObject({ code: "conflict" });
   expect(JSON.stringify(response)).not.toContain("Stored source grants access");
   expect(f.api.history).toHaveBeenCalledWith(expect.objectContaining({ channelId: "C123", signal: expect.any(AbortSignal) }));
   expect(f.api.postMessage).not.toHaveBeenCalled();

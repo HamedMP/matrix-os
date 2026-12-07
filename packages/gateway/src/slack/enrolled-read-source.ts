@@ -13,7 +13,7 @@ type Args = Extract<BotToolRequest, {
 }>["args"];
 /** A read authority projection, never a connected-services account or grant. */
 export function createEnrolledSlackReadSource(options: {
-  context: Pick<PrivateSlackThreadContext, "enrollment">;
+  context: Pick<PrivateSlackThreadContext, "enrollment" | "markRead">;
   read(request: SlackEnrolledContextRequest, signal: AbortSignal): Promise<Extract<SlackEnrolledContextResponse, {
     available: true;
   }>>;
@@ -47,6 +47,8 @@ export function createEnrolledSlackReadSource(options: {
         const result = await options.read({ ...enrolled.access, manual }, signal);
         const current = await resolve(binding, signal);
         if (!current || id(current) !== id(enrolled) || result.source.appId !== enrolled.appId || result.source.teamId !== enrolled.teamId || result.source.channelId !== enrolled.channel.id)
+          throw new BotBrokerActionError("not_granted");
+        if (!await options.context.markRead({ ...binding, signal }) || signal.aborted)
           throw new BotBrokerActionError("not_granted");
         return { ok: true as const, content: [{ type: "text" as const, text: JSON.stringify(result) }] };
       }
