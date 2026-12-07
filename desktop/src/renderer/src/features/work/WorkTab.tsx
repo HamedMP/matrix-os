@@ -221,7 +221,9 @@ function WorkTabContent({
   const [editingChatTitle, setEditingChatTitle] = useState(false);
   const [renamingChatTitle, setRenamingChatTitle] = useState(false);
   const [renameChatError, setRenameChatError] = useState<string | null>(null);
-  const { layout, navigationOpen, inspectorOpen } = responsive;
+  // Studio owns chat navigation in its own sidebar, so Chat never opens a second rail there.
+  const { layout, inspectorOpen } = responsive;
+  const navigationOpen = responsive.navigationOpen && !inStudio;
   // Hosted chrome already removes its sidebar from the measured main pane.
   const navigationSpace = hostedChrome ? 0 : navigationOpen ? NAVIGATION_WIDTH : 36;
   const maxInspectorWidth = Math.max(MIN_INSPECTOR_WIDTH, Math.min(MAX_INSPECTOR_WIDTH, surfaceWidth - navigationSpace - MIN_CHAT_WIDTH));
