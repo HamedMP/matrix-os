@@ -279,6 +279,60 @@ it("serializes channel assignments across Agents and fails closed on ambiguous s
   expect(active).not.toHaveBeenCalled();
 });
 
+it("reassigns an archived Chat's Slack channel only on confirmed approval and never restores the replaced route", async () => {
+  const { createSlackAgentRouteResolver } = await import("../../../packages/gateway/src/slack/agent-routes.js");
+  const { routeCandidates } = await import("../../../packages/gateway/src/bots/resource-grant-candidates.js");
+  const repository = new ChatRepository(db as unknown as Kysely<ChatDatabase>);
+  const transact = createBotStateTransactions(repository);
+  const owner = { type: "personal" as const, ownerId: OWNER };
+  const source = { ownerId: OWNER, runtimeId: "runtime_test", appId: "A123", teamId: "T123", senderId: "U123",
+    sourceId: "f".repeat(64), name: "summary", channelId: "C001", installationGeneration: 1 };
+  const options = { transact, providers: { list: async () => routeCandidates([source]) },
+    isActiveManagedAgent: async () => true, now: () => new Date(NOW) };
+  const service = createBotResourceGrantService(options);
+  const resolver = createSlackAgentRouteResolver({ ...options, ownerId: OWNER, runtimeId: source.runtimeId });
+  const timestamp = "2100000000.000001";
+  const resolve = () => transact(OWNER, tx => resolver.resolve({ ...source, userId: source.senderId,
+    eventId: "EvReassign", ts: timestamp, threadTs: timestamp, text: "Hello" }, tx.db));
+  const target = await repository.get(owner, CHAT);
+  const offer = (await service.list(OWNER, BOT)).candidates[0]!;
+  const original = (await service.grant(OWNER, BOT, offer.id)).grant;
+  const originalRoute = (await resolve())!;
+  expect(originalRoute).toMatchObject({ routeId: original.id, agentId: BOT, chatId: CHAT });
+  expect((await service.list(OWNER, OTHER_BOT)).candidates).toEqual([]);
+
+  const archived = await repository.update(owner, CHAT, { baseRevision: target!.chat.revision, lifecycle: "archived" });
+  expect(await resolve()).toBeNull();
+  const replacement = (await service.list(OWNER, OTHER_BOT)).candidates[0]!;
+  expect(replacement).toMatchObject({ kind: "slack_channel", routeKind: "summary" });
+  expect(await db.selectFrom("bot_resource_grants").select("revoked_at").where("grant_id", "=", original.id).executeTakeFirst())
+    .toEqual({ revoked_at: null });
+  const restored = await repository.update(owner, CHAT, { baseRevision: archived.chat.revision, lifecycle: "active" });
+  await expect(service.grant(OWNER, OTHER_BOT, replacement.id)).rejects.toMatchObject({ code: "denied" });
+  expect(await resolver.current(originalRoute)).toBe(true);
+  const rearchived = await repository.update(owner, CHAT, { baseRevision: restored.chat.revision, lifecycle: "archived" });
+  const unavailable = createBotResourceGrantService({
+    ...options,
+    transact: (ownerId, work) => transact(ownerId, tx => work({ ...tx, publish: async () => { throw new Error("Fixture outbox failed"); } })),
+  });
+  await expect(unavailable.grant(OWNER, OTHER_BOT, replacement.id)).rejects.toThrow("Fixture outbox failed");
+  expect(await db.selectFrom("bot_resource_grants").select(["grant_id", "revoked_at"]).execute())
+    .toEqual([{ grant_id: original.id, revoked_at: null }]);
+
+  const reassigned = (await service.grant(OWNER, OTHER_BOT, replacement.id)).grant;
+  expect(reassigned.id).not.toBe(original.id);
+  expect(await resolve()).toMatchObject({ routeId: reassigned.id, agentId: OTHER_BOT, chatId: "chat_other_reviewer" });
+  const retired = await db.selectFrom("bot_resource_grants").select(["grant_id", "revoked_at", "revision"])
+    .where("grant_id", "=", original.id).executeTakeFirstOrThrow();
+  expect(retired.revoked_at).not.toBeNull();
+  expect(Number(retired.revision)).toBe(original.revision + 1);
+
+  await repository.update(owner, CHAT, { baseRevision: rearchived.chat.revision, lifecycle: "active" });
+  expect(await resolver.current(originalRoute)).toBe(false);
+  expect(await resolve()).toMatchObject({ routeId: reassigned.id, agentId: OTHER_BOT });
+  expect(await service.list(OWNER, BOT)).toEqual({ grants: [], candidates: [] });
+});
+
 it("withdraws a routed job's publication authority when its saved Agent is archived", async () => {
   const { createSlackAgentRouteResolver, routedSlackPublicationCurrent } = await import("../../../packages/gateway/src/slack/agent-routes.js");
   const { routeCandidates } = await import("../../../packages/gateway/src/bots/resource-grant-candidates.js");

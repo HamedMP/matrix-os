@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Transaction } from "kysely";
-import { occupiedRouteChannel } from "../slack/agent-routes.js";
+import { occupiedRouteChannel, retireArchivedRouteGrants } from "../slack/agent-routes.js";
 import { lockChatAgentOwner } from "../chat/agent-owner-lock.js";
 import type { ChatDatabase } from "../chat/database.js";
 import { privateBotSourceChat } from "../chat/private-routine-authority.js";
@@ -162,8 +162,18 @@ export function createBotResourceGrantService(deps: {
             continue;
           }
           if (id !== candidateId(current, candidate, toSafeInteger(previous?.revision ?? 0))) continue;
-          const saved = await repository.save({ id: `rgr_${randomUUID().replaceAll("-", "")}`, candidateId: id, candidate, now: now(), previous });
+          const assignedAt = now();
+          const scope = candidate.scope;
+          const retired = scope.kind === "slack_channel" && scope.route
+            ? await retireArchivedRouteGrants(tx.db, ownerId,
+              { appId: scope.route.appId, teamId: scope.teamId, channelId: scope.channelId }, agentId, assignedAt)
+            : [];
+          if (retired === null) throw new BotResourceGrantError("conflict");
+          const saved = await repository.save({ id: `rgr_${randomUUID().replaceAll("-", "")}`, candidateId: id, candidate, now: assignedAt, previous });
           if (saved) {
+            for (const row of retired) {
+              await tx.publish(row.chat_id, "bot.authority.changed", { agentId: row.bot_id, revision: toSafeInteger(row.revision) });
+            }
             const grant = view(saved);
             await tx.publish(current.chatId, "bot.authority.changed", { agentId, revision: grant.revision });
             return BotResourceGrantCreateResponseSchema.parse({ grant });

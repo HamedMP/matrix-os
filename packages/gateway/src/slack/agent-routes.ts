@@ -18,12 +18,35 @@ export function attestsSlackAgentRoute(snapshot: SlackAgentRouteSnapshot, channe
     && c.installationGeneration === snapshot.installationGeneration && c.sourceId === snapshot.sourceId && c.senderId === snapshot.senderId);
 }
 
+type RouteChannel = Pick<SlackAgentChannel, "appId" | "teamId" | "channelId">;
+const routeDestination = sql`c.id=g.chat_id AND c.owner_id=g.owner_id AND c.owner_type='personal'`;
+
+function otherChannelGrant(ownerId: string, channel: RouteChannel, exceptAgent: string) {
+  return sql`g.owner_id=${ownerId} AND g.bot_id<>${exceptAgent} AND g.kind='slack_channel' AND g.revoked_at IS NULL
+    AND g.scope->'route'->>'appId'=${channel.appId} AND g.scope->>'teamId'=${channel.teamId}
+    AND g.scope->>'channelId'=${channel.channelId}`;
+}
+
 /** A route belongs to exactly one owner and channel. All grant additions serialize on the owner's Agent lock. */
 export async function occupiedRouteChannel(db: QueryExecutorProvider, ownerId: string, appId: string, teamId: string, channelId: string, exceptAgent: string) {
-  const found = await sql`SELECT 1 FROM bot_resource_grants WHERE owner_id=${ownerId} AND bot_id<>${exceptAgent}
-    AND kind='slack_channel' AND revoked_at IS NULL AND scope->'route'->>'appId'=${appId}
-    AND scope->>'teamId'=${teamId} AND scope->>'channelId'=${channelId} LIMIT 1`.execute(db);
+  const found = await sql`SELECT 1 FROM bot_resource_grants g INNER JOIN chats c ON ${routeDestination}
+    WHERE ${otherChannelGrant(ownerId, { appId, teamId, channelId }, exceptAgent)} AND c.lifecycle='active' LIMIT 1`.execute(db);
   return found.rows.length !== 0;
+}
+
+/** Transfer only on confirmed assignment. Hold the archived destinations against concurrent restore. */
+export async function retireArchivedRouteGrants(db: QueryExecutorProvider, ownerId: string, channel: RouteChannel, agentId: string, now: string) {
+  const matching = otherChannelGrant(ownerId, channel, agentId);
+  const { rows: destinations } = await sql<{ lifecycle: "active" | "archived" }>`
+    SELECT c.lifecycle FROM bot_resource_grants g INNER JOIN chats c ON ${routeDestination}
+    WHERE ${matching} ORDER BY c.id FOR SHARE OF c`.execute(db);
+  if (destinations.some(destination => destination.lifecycle === "active")) return null;
+  if (!destinations.length) return [];
+  const retired = await sql<{ bot_id: string; chat_id: string; revision: string }>`
+    UPDATE bot_resource_grants g SET revoked_at=${now}, revision=g.revision+1 FROM chats c
+    WHERE ${matching} AND ${routeDestination} AND c.lifecycle='archived'
+    RETURNING g.bot_id, g.chat_id, g.revision`.execute(db);
+  return retired.rows;
 }
 
 async function readRoute(db: QueryExecutorProvider, address: Address) {
