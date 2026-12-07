@@ -1,4 +1,4 @@
-import { collectReviewBatches, reviewBatchReference, verifiedBatchCitation } from "../../packages/gateway/src/slack/review-batches.js";
+import { collectReviewBatches, reviewBatchReference, verifiedBatchCitation, whitespaceBatchReceipt } from "../../packages/gateway/src/slack/review-batches.js";
 import { Hono } from "hono";
 import { createHash } from "node:crypto";
 import { createIntegrationReadCallRoutes } from "../../packages/gateway/src/integrations/read-call.js";
@@ -415,6 +415,11 @@ describe("complete Slack review batches", () => {
     url: "https://github.com/example/project/pull/42", repositoryId: "42",
     head: "a".repeat(40), base: "b".repeat(40), digest: "c".repeat(64),
   };
+
+  it("recognizes a whitespace hunk with a GitHub context label", () => {
+    expect(whitespaceBatchReceipt([{ filename: "settings.ts", patch: "@@ -1 +1 @@ function configure()\n- \n+  " }]))
+      .toBe("Verified whitespace-only patch segment.");
+  });
 
   it("offers textual evidence when unchanged renames appear first", () => {
     const files = Array.from({ length: 4 }, (_, i) => ({ filename: `old${i}.md`, previousFilename: `before${i}.md`, patch: "" }));
