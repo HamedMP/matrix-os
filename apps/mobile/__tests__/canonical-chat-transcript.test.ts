@@ -55,6 +55,7 @@ describe("optimistic user messages", () => {
     expect(optimisticTranscriptMessage(optimistic)).toEqual({
       id: "optimistic-req_mine",
       role: "user",
+      turnRequestId: "req_mine",
       text: "Ship it",
       toolCalls: [],
       activities: [],

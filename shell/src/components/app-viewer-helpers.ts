@@ -1,5 +1,6 @@
 import { buildBridgeScript, withCredentialedAssets, type ThemeVars } from "@/lib/os-bridge";
 import { appRuntimeSlugFromIdentity, remoteBrowserSurfaceForPath, type CollaborationParticipant } from "@matrix-os/contracts";
+import { isAppDataChangeForIdentity } from "@matrix-os/contracts/app-data";
 
 const LEGACY_NESTED_RUNTIME_APP_SLUGS = new Set([
   "2048",
@@ -34,10 +35,7 @@ export function appIdentityFromPath(path: string): string {
   return path.replace(/^apps\//, "").replace(/\/(?:dist\/)?index\.html$/, "").replace(/\.html$/, "").replace(/\/$/, "");
 }
 
-/** The gateway's legacy database namespace strips separators; leaf identities do not match. */
-export function isAppDataChangeForIdentity(identity: string, changedApp: string): boolean {
-  return changedApp === identity || changedApp === identity.replace(/[^a-zA-Z0-9_-]/g, "");
-}
+export { isAppDataChangeForIdentity };
 
 export function appDataChangeMessageForIdentity(identity: string, changedApp: string, key: string) {
   return isAppDataChangeForIdentity(identity, changedApp)
@@ -64,6 +62,7 @@ export function extractSlug(path: string): string | null {
 export function publishingAppSlugFromPath(path: string): string | null {
   if (remoteBrowserSurfaceForPath(path)) return null;
   const slug = extractSlug(path);
+  // Default apps keep the Share host: the button shows only while one is still shared.
   return slug === "browser-lab" ? null : slug;
 }
 

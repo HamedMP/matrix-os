@@ -1,7 +1,7 @@
 import { RoutineActionIdSchema } from "@matrix-os/contracts";
 import { NativeRoutineActionConfirmation } from "./RoutineActionConfirmation";
 import { z } from "zod/v4";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Text } from "react-native";
 import { Button } from "@/components/ui";
 import { StyleSheet } from "react-native-unistyles";
@@ -28,10 +28,10 @@ export function CanonicalApprovalMessage({ approval, chatId, gatewayUrl, onSettl
   /** Refresh all mounted cards even when refetched Chat records are unchanged. */
   grantRefreshKey?: object;
 }) {
-  const { getToken } = useAuth();
+  const { getToken, userId, sessionId } = useAuth();
   const [submitting, setSubmitting] = useState(false);
   // The decision being sent, so its own button shows the spinner.
-  const [sending, setSending] = useState<CanonicalChatApprovalDecision | null>(null);
+  const [sending, setSending] = useState<CanonicalChatApprovalDecision | BrowserPermissionChoice | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [undo] = useState(createBrowserGrantUndoTracker);
@@ -41,23 +41,34 @@ export function CanonicalApprovalMessage({ approval, chatId, gatewayUrl, onSettl
   const scope = useRef<object>({});
   const grantRead = useRef<object>({});
   const inFlight = useRef(false);
+  const getTokenRef = useRef(getToken);
+  // Clerk Expo recreates this wrapper on render. Keep the latest getter without resetting approval state.
+  useLayoutEffect(() => {
+    getTokenRef.current = getToken;
+  }, [getToken]);
+  const getScopedToken = useCallback(async (current: object) => {
+    if (scope.current !== current) return null;
+    const token = await getTokenRef.current();
+    return scope.current === current ? token : null;
+  }, []);
   // At most seven decision keys; preserve an ambiguous request's id on retry.
   const requestIds = useRef<Partial<Record<CanonicalChatApprovalDecision | BrowserPermissionChoice, string>>>({});
-  useEffect(() => {
+  useLayoutEffect(() => {
     const current = {}; scope.current = current; inFlight.current = false;
     setGrant(null); setSubmitting(false); setSending(null); setSubmitted(false); setError(null); requestIds.current = {};
     return () => { if (scope.current === current) scope.current = {}; };
-  }, [chatId, gatewayUrl, approval.approvalId, approval.runId, getToken]);
+  }, [chatId, gatewayUrl, approval.approvalId, approval.runId, userId, sessionId]);
   useEffect(() => {
     const current = scope.current; const read = {}; grantRead.current = read; let cancelled = false;
     if (approval.browserApproval) void (async () => {
-      const token = await getToken(); if (!token) throw new Error("Not signed in");
-      const result = await fetchAuthenticatedJson({ url: buildGatewayRequestUrl(gatewayUrl, `/api/chats/${encodeURIComponent(chatId)}/browser-grants`), token,
+      const result = await fetchAuthenticatedJson({ url: buildGatewayRequestUrl(gatewayUrl, `/api/chats/${encodeURIComponent(chatId)}/browser-grants`),
+        token: () => getScopedToken(current),
         schema: z.strictObject({ grant: BrowserGrantViewSchema.nullable() }), errorMessage: "Could not check browser access." });
       if (!cancelled && scope.current === current && grantRead.current === read) setGrant(prior => reconcileBrowserGrantObservation(prior, result.grant, chatId));
     })().catch((error: unknown) => { console.warn("[browser-permission] Grant read failed", browserPermissionErrorKind(error)); if (!cancelled && scope.current === current && grantRead.current === read) setError("Could not check browser access. Refresh this Chat."); });
     return () => { cancelled = true; };
-  }, [chatId, gatewayUrl, approval.approvalId, approval.runId, approval.browserGrant, approval.browserApproval, getToken, grantRefresh, grantRefreshKey]);
+  }, [chatId, gatewayUrl, approval.approvalId, approval.runId, userId, sessionId,
+    approval.browserGrant, approval.browserApproval, getScopedToken, grantRefresh, grantRefreshKey]);
   useEffect(() => {
     if (!approval.pending || !approval.browserApproval) return;
     const timer = setInterval(() => setClock(Date.now()), 1000); return () => clearInterval(timer);
@@ -68,17 +79,16 @@ export function CanonicalApprovalMessage({ approval, chatId, gatewayUrl, onSettl
     const current = scope.current;
     inFlight.current = true;
     setSubmitting(true);
-    setSending(decision);
+    const action = browserChoice ?? decision;
+    setSending(action);
     setError(null);
     try {
-      const token = await getToken();
-      if (!token) throw new Error("Not signed in");
-      const clientRequestId = requestIds.current[browserChoice ?? decision] ??= canonicalChatRequestId();
+      const clientRequestId = requestIds.current[action] ??= canonicalChatRequestId();
       const body = browserChoice ? browserPermissionRequest(approval, browserChoice, clientRequestId) : CanonicalSubmitChatApprovalRequestSchema.parse({ decision, clientRequestId,
         ...(approval.actionDigest !== undefined ? { actionDigest: approval.actionDigest } : {}) });
       await fetchAuthenticatedJson({
         url: buildGatewayRequestUrl(gatewayUrl, `/api/chats/${encodeURIComponent(chatId)}/runs/${encodeURIComponent(approval.runId)}/approvals/${encodeURIComponent(approval.approvalId)}`),
-        token, method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        token: () => getScopedToken(current), method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
         schema: CanonicalChatApprovalSubmissionResponseSchema,
         errorMessage: "Could not submit approval. Try again.",
       });
@@ -102,7 +112,7 @@ export function CanonicalApprovalMessage({ approval, chatId, gatewayUrl, onSettl
     : approval.allowedDecisions.map(decision => ({ key: decision, label: labels[decision], canonical: decision, browserChoice: undefined }));
   const actions: ApprovalAction[] = choices.filter(choice => approval.allowedDecisions.includes(choice.canonical)).map(choice => ({
     key: choice.key, label: choice.label, primary: choice.canonical === "approve",
-    loading: submitting && sending === choice.canonical, disabled: submitting,
+    loading: sending === choice.key, disabled: submitting && sending !== choice.key,
     onPress: () => void submit(choice.canonical, choice.browserChoice),
   }));
   const expired = approval.reason === "expired" || tool?.kind === "expired" || (approval.pending && !pending);
@@ -117,16 +127,15 @@ export function CanonicalApprovalMessage({ approval, chatId, gatewayUrl, onSettl
   } : undefined;
   return <ApprovalRequestCard title={tool?.kind === "waiting" || tool?.kind === "expired" ? tool.title : approval.title}
     summary={summary} details={details} waiting={pending} label={expired ? "Request expired" : undefined}
-    outcome={outcome} actions={actions} submitted={pending && submitted} error={error}>
+    outcome={outcome} actions={actions} submitting={sending !== null} submitted={pending && submitted} error={error}>
     {approval.browserApproval ? <>
     {grant?.state === "active" && !approval.browserGrant ? <Text style={styles.text}>Browser access is saved for this Chat</Text> : null}
     {grant?.state === "active" ? <Button label="Undo" variant="outline" fullWidth disabled={submitting} onPress={() => void (async () => {
       if (inFlight.current) return; const current = scope.current; inFlight.current = true; setSubmitting(true); setError(null);
       try {
-        const token = await getToken(); if (!token) throw new Error("Not signed in");
         const body = undo.request(grant, canonicalChatRequestId);
         const result = await fetchAuthenticatedJson({ url: buildGatewayRequestUrl(gatewayUrl, `/api/chats/${encodeURIComponent(chatId)}/browser-grants/${encodeURIComponent(grant.id)}`),
-          token, method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), schema: z.strictObject({ grant: BrowserGrantViewSchema }), errorMessage: "Could not undo browser access." });
+          token: () => getScopedToken(current), method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), schema: z.strictObject({ grant: BrowserGrantViewSchema }), errorMessage: "Could not undo browser access." });
         if (result.grant.state !== "revoked") throw new Error("Access not removed");
         if (scope.current === current) {
           grantRead.current = {};

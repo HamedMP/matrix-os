@@ -7,6 +7,8 @@ import appServerContract from "../../packages/gateway/src/coding-agents/codex-ap
 import { codexContractStatus } from "../../packages/gateway/src/coding-agents/codex-contract-version.js";
 import { codexProtocolDefinitionDigest, codexProtocolMethodDigest, verifyCodexProviderContracts } from "../../scripts/lib/codex-provider-contract-check.mjs";
 
+import { codex0172ServerDigests } from "../fixtures/codex-0172/server-protocol-digests.js";
+
 type Schema = { definitions: Record<string, any> };
 type Delta = Array<{ path: string; operation: "remove" | "restore" }>;
 type Variant = { properties: { method: { enum: string[] } } };
@@ -15,7 +17,7 @@ const fixture = (name: string) => gunzipSync(readFileSync(new URL(`../fixtures/c
 const delta = (name: string): Delta => JSON.parse(readFileSync(new URL(`../fixtures/codex-${name}/reviewed-delta.json`, import.meta.url), "utf8"));
 const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const execBytes = readFileSync(new URL("../fixtures/codex-0158/exec-events.rs", import.meta.url));
-const bytes = { "0169": fixture("0169"), "0170": fixture("0170"), "0171": fixture("0171") };
+const bytes = { "0169": fixture("0169"), "0170": fixture("0170"), "0171": fixture("0171"), "0172": fixture("0172"), "0174": fixture("0174") };
 const schemas = Object.fromEntries(Object.entries(bytes).map(([key, value]) => [key, JSON.parse(value.toString())])) as Record<keyof typeof bytes, Schema>;
 
 // Consumed digests that changed after 0.169.0. 0.169.x and 0.170.0 are retained
@@ -40,7 +42,7 @@ const changed0171 = {
 const historical = (version: string, digests: Record<string, string>) => ({
   execContract: { ...execContract, latestVerifiedVersion: version },
   appServerContract: { ...appServerContract, latestVerifiedVersion: version,
-    requiredServerProtocolSchemaDigests: { ...appServerContract.requiredServerProtocolSchemaDigests, ...digests } },
+    requiredServerProtocolSchemaDigests: { ...appServerContract.requiredServerProtocolSchemaDigests, ...codex0172ServerDigests, ...digests } },
 });
 
 function normalize(schema: Schema, previous: Schema, reviewed: Delta) {
@@ -51,7 +53,8 @@ function normalize(schema: Schema, previous: Schema, reviewed: Delta) {
     const parent = parts.reduce((value: any, part) => value[part], normalized);
     if (change.operation === "remove") {
       expect(parent).toHaveProperty(key);
-      delete parent[key];
+      if (Array.isArray(parent)) parent.splice(Number(key), 1);
+      else delete parent[key];
     } else {
       parent[key] = structuredClone(parts.reduce((value: any, part) => value[part], previous)[key]);
     }
@@ -67,17 +70,21 @@ const changedConsumed = (schema: Schema, previous: Schema) => Object.fromEntries
     return digest === codexProtocolMethodDigest(previous, type, method) ? [] : [[method, digest]];
   }));
 
-describe("published Codex 0.169.1, 0.170.0 and 0.171.0 qualification", () => {
+describe("published Codex 0.169.1 through 0.174.0 qualification", () => {
   it("records exact paired versions with the unchanged exec JSONL source", () => {
-    expect(execContract.latestVerifiedVersion).toBe("0.171.0");
-    expect(appServerContract.latestVerifiedVersion).toBe("0.171.0");
-    for (const version of ["0.169.1", "0.170.0", "0.171.0"] as const) {
+    expect(execContract.latestVerifiedVersion).toBe("0.174.0");
+    expect(appServerContract.latestVerifiedVersion).toBe("0.174.0");
+    for (const version of ["0.169.1", "0.170.0", "0.171.0", "0.172.0", "0.174.0"] as const) {
       expect(execContract.verifiedVersions[version]).toEqual(execContract.verifiedVersions["0.169.0"]);
     }
     expect(hash(execBytes)).toBe("dafa872d7e86a099e56e28a329dcb9c03db90ed768c3b88cca8c91d46dc1d0e5");
     expect(appServerContract.verifiedVersions["0.169.1"]).toEqual(appServerContract.verifiedVersions["0.169.0"]);
     expect(appServerContract.verifiedVersions["0.170.0"]).toEqual({ schemaSha256: hash(bytes["0170"]) });
     expect(appServerContract.verifiedVersions["0.171.0"]).toEqual({ schemaSha256: hash(bytes["0171"]) });
+    expect(appServerContract.verifiedVersions["0.172.0"]).toEqual({ schemaSha256: hash(bytes["0172"]) });
+    expect(appServerContract.verifiedVersions["0.174.0"]).toEqual({ schemaSha256: hash(bytes["0174"]) });
+    expect(hash(bytes["0174"])).toBe("8280dc2b906d1891a84f8b2f697a71562996e467f5147fed86ec7f810115a0ad");
+    expect(hash(bytes["0172"])).toBe("b0ba23a68f1985e614f2036c630f1b86307951f6348607bea3ce48f94b724ee6");
     expect(hash(bytes["0170"])).toBe("e3f3b0a75918871280e808a186b33f583ec4a9eb1a1038c2bd13d2ae1c5dc8db");
     expect(hash(bytes["0171"])).toBe("fe3f0cc67ec5f581743c802ee6e1369c32328d24f91faf4c6f5c697935db642c");
   });
@@ -88,8 +95,12 @@ describe("published Codex 0.169.1, 0.170.0 and 0.171.0 qualification", () => {
       version: "0.169.1", appServerSchemaBytes: bytes["0169"] })).not.toThrow();
     expect(() => verifyCodexProviderContracts({ ...input, ...historical("0.170.0", { ...consumed0169, ...changed0170 }),
       version: "0.170.0", appServerSchemaBytes: bytes["0170"] })).not.toThrow();
-    expect(() => verifyCodexProviderContracts({ ...input, execContract, appServerContract,
+    expect(() => verifyCodexProviderContracts({ ...input, ...historical("0.171.0", changed0171),
       version: "0.171.0", appServerSchemaBytes: bytes["0171"] })).not.toThrow();
+    expect(() => verifyCodexProviderContracts({ ...input, ...historical("0.172.0", {}),
+      version: "0.172.0", appServerSchemaBytes: bytes["0172"] })).not.toThrow();
+    expect(() => verifyCodexProviderContracts({ ...input, execContract, appServerContract,
+      version: "0.174.0", appServerSchemaBytes: bytes["0174"] })).not.toThrow();
   });
 
   it("accounts for the complete 0.170.0 delta: display metadata, biometric context and a description", () => {
@@ -139,6 +150,58 @@ describe("published Codex 0.169.1, 0.170.0 and 0.171.0 qualification", () => {
     expect(errors.filter(code => !previous.definitions.v2.CodexErrorInfo.anyOf[0].enum.includes(code))).toEqual(["bioPolicy"]);
   });
 
+  it("accounts for the complete 0.172.0 delta and keeps approval requests unchanged", () => {
+    const [current, previous] = [schemas["0172"], schemas["0171"]];
+    expect(normalize(current, previous, delta("0172"))).toEqual(previous);
+    for (const definition of ["ClientRequest", "ServerRequest", "ServerNotification"]) {
+      expect(methods(current, definition)).toEqual(methods(previous, definition));
+    }
+    expect(changedConsumed(current, previous)).toEqual({
+      "turn/completed": "89bf8943994c4d1313dc0e6d17d4f4c47056257d136d1c3e6ca8bbbc97268276",
+    });
+
+    const errors = structuredClone(current.definitions.v2.CodexErrorInfo);
+    const previousErrors = previous.definitions.v2.CodexErrorInfo;
+    const added = ["apiKeySpendLimitExceeded", "projectSpendLimitExceeded", "organizationSpendLimitExceeded"];
+    const previousCodes = previousErrors.anyOf[0].enum as string[];
+    expect(errors.anyOf[0].enum.filter((code: string) => !previousCodes.includes(code))).toEqual(added);
+    errors.anyOf[0].enum = errors.anyOf[0].enum.filter((code: string) => !added.includes(code));
+    expect(errors).toEqual(previousErrors);
+
+    const start = structuredClone(current.definitions.v2.ThreadStartParams);
+    expect(start.properties.daybreakProgramPropagationEnrolled.type).toEqual(["boolean", "null"]);
+    delete start.properties.daybreakProgramPropagationEnrolled;
+    expect(start).toEqual(previous.definitions.v2.ThreadStartParams);
+  });
+
+  it("accounts for the complete 0.174.0 delta and preserves the routine reply and approval payloads", () => {
+    const [current, previous] = [schemas["0174"], schemas["0172"]];
+    expect(normalize(current, previous, delta("0174"))).toEqual(previous);
+    for (const kind of ["ServerRequest", "ServerNotification"]) {
+      expect(methods(current, kind)).toEqual(methods(previous, kind));
+    }
+    expect(methods(current, "ClientRequest").filter(method => !methods(previous, "ClientRequest").includes(method)))
+      .toEqual(["account/voiceSettings/read", "account/voiceSettings/write"]);
+    expect(Object.keys(changedConsumed(current, previous)).sort()).toEqual([
+      "item/completed", "item/started", "item/tool/call", "turn/completed",
+    ]);
+
+    const call = structuredClone(current.definitions.DynamicToolCallParams);
+    expect(call.required).not.toContain("supportedResultFormat");
+    expect(call.properties.supportedResultFormat.anyOf).toEqual([
+      { $ref: "#/definitions/DynamicToolResultFormat" }, { type: "null" },
+    ]);
+    expect(current.definitions.DynamicToolResultFormat.enum).toEqual(["structuredContent"]);
+    delete call.properties.supportedResultFormat;
+    expect(call).toEqual(previous.definitions.DynamicToolCallParams);
+
+    const previousReply = previous.definitions.DynamicToolCallResponse;
+    const contentItemReply = current.definitions.DynamicToolCallContentItems;
+    expect(contentItemReply).toEqual({ properties: previousReply.properties, required: previousReply.required, type: previousReply.type });
+    expect(current.definitions.DynamicToolCallResponse.anyOf).toContainEqual({ $ref: "#/definitions/DynamicToolCallContentItems" });
+    expect(current.definitions.v2.ThreadDeleteParams.required).toEqual(["threadId"]);
+  });
+
   it("retains the reviewed routine bridge protocol for each new exact release", () => {
     const routines = appServerContract.routineProtocolsByVersion;
     for (const [version, name] of [["0.169.1", "0169"], ["0.170.0", "0170"], ["0.171.0", "0171"]] as const) {
@@ -155,22 +218,24 @@ describe("published Codex 0.169.1, 0.170.0 and 0.171.0 qualification", () => {
   it("rejects unknown versions, altered vendor bytes and changed consumed approval semantics", () => {
     expect(codexContractStatus("codex-cli 0.171.0", execContract)).toEqual({ status: "verified", version: "0.171.0" });
     expect(codexContractStatus("codex-cli 0.170.1", execContract)).toEqual({ status: "unverified_older", version: "0.170.1" });
-    expect(codexContractStatus("codex-cli 0.171.1", execContract)).toEqual({ status: "unverified_newer", version: "0.171.1" });
-    const input = { version: "0.171.0", execContract, appServerContract, execSchemaBytes: execBytes,
-      appServerSchemaBytes: bytes["0171"], runtimeTarget: "linux-x64" };
-    for (const version of ["0.170.1", "0.171.1", "0.172.0"]) {
+    expect(codexContractStatus("codex-cli 0.171.1", execContract)).toEqual({ status: "unverified_older", version: "0.171.1" });
+    expect(codexContractStatus("codex-cli 0.173.0", execContract)).toEqual({ status: "unverified_older", version: "0.173.0" });
+    expect(codexContractStatus("codex-cli 0.174.1", execContract)).toEqual({ status: "unverified_newer", version: "0.174.1" });
+    const input = { version: "0.174.0", execContract, appServerContract, execSchemaBytes: execBytes,
+      appServerSchemaBytes: bytes["0174"], runtimeTarget: "linux-x64" };
+    for (const version of ["0.170.1", "0.171.1", "0.173.0", "0.174.1"]) {
       expect(() => verifyCodexProviderContracts({ ...input, version })).toThrow(`Codex ${version} is not verified`);
     }
-    expect(() => verifyCodexProviderContracts({ ...input, appServerSchemaBytes: Buffer.concat([bytes["0171"], Buffer.from("\n")]) }))
+    expect(() => verifyCodexProviderContracts({ ...input, appServerSchemaBytes: Buffer.concat([bytes["0174"], Buffer.from("\n")]) }))
       .toThrow("Codex app-server schema digest changed");
     for (const method of ["item/permissions/requestApproval", "mcpServer/elicitation/request"]) {
-      const altered = structuredClone(schemas["0171"]);
+      const altered = structuredClone(schemas["0174"]);
       altered.definitions.ServerRequest.oneOf.find((variant: Variant) => variant.properties.method.enum.includes(method))
         .description = "unreviewed authority change";
       const alteredBytes = Buffer.from(JSON.stringify(altered));
       expect(() => verifyCodexProviderContracts({ ...input, appServerSchemaBytes: alteredBytes,
         appServerContract: { ...appServerContract, verifiedVersions: { ...appServerContract.verifiedVersions,
-          "0.171.0": { schemaSha256: hash(alteredBytes) } } } })).toThrow("Codex app-server payload schema changed");
+          "0.174.0": { schemaSha256: hash(alteredBytes) } } } })).toThrow("Codex app-server payload schema changed");
     }
   });
 });

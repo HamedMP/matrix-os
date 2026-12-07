@@ -36,9 +36,16 @@ export interface CaptureExceptionOptions {
   properties?: PostHogProperties;
 }
 
+export interface CaptureEventOptions extends CaptureExceptionOptions {
+  /** PostHog person properties, sent as `$set` (empty or non-primitive values are dropped). */
+  set?: PostHogProperties;
+  /** PostHog person properties kept from their first value, sent as `$set_once`. */
+  setOnce?: PostHogProperties;
+}
+
 export interface PostHogErrorTracker {
   enabled: boolean;
-  captureEvent(event: string, options?: CaptureExceptionOptions): Promise<boolean>;
+  captureEvent(event: string, options?: CaptureEventOptions): Promise<boolean>;
   captureException(error: unknown, options?: CaptureExceptionOptions): Promise<boolean>;
   captureHonoException(error: unknown, c: Context, properties?: PostHogProperties): Promise<boolean>;
   flush(): Promise<void>;
@@ -186,13 +193,21 @@ export function createPostHogErrorTracker(
       if (!posthog?.capture) return false;
 
       try {
+        const properties: Record<string, PrimitiveProperty | Record<string, PrimitiveProperty>> = sanitizeProperties({
+          service: options.service,
+          ...captureOptions.properties,
+        });
+        // Person properties come only from the typed options, never from event properties.
+        delete properties.$set;
+        delete properties.$set_once;
+        const set = sanitizeProperties(captureOptions.set ?? {});
+        const setOnce = sanitizeProperties(captureOptions.setOnce ?? {});
+        if (Object.keys(set).length > 0) properties.$set = set;
+        if (Object.keys(setOnce).length > 0) properties.$set_once = setOnce;
         posthog.capture({
           distinctId: sanitizeDistinctId(captureOptions.distinctId) ?? "matrix-platform",
           event,
-          properties: sanitizeProperties({
-            service: options.service,
-            ...captureOptions.properties,
-          }),
+          properties,
         });
         await withTimeout(posthog.flush(), flushTimeoutMs);
         return true;

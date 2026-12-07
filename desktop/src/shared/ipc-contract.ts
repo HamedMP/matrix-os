@@ -10,6 +10,8 @@ import { NAVIGATION_CACHE_INVOKE } from "./navigation-cache-ipc";
 import { CHATGPT_PLAN_INVOKE } from "./chatgpt-plan-ipc";
 import {AI_USAGE_INVOKE} from "./ai-usage-ipc";
 import { LOCAL_CHAT_IMPORT_INVOKE, LOCAL_CHAT_IMPORT_EVENTS } from "./local-chat-import-ipc";
+import { CHAT_ELECTRON_PREVIEW_INVOKE } from "./chat-electron-preview-ipc";
+import { MAC_TERMINAL_PROBE_INVOKE } from "./mac-terminal-probe-ipc";
 import { NativeAppOpenEventSchema } from "./native-app-open";
 import { SHARED_APP_DEEP_LINK_EVENTS, SHARED_APP_DEEP_LINK_INVOKE } from "./shared-app-deep-link-ipc";
 import { NativeAppChatCancellationSchema, NativeAppChatCompletionSchema, NativeAppOpenChatEventSchema } from "./native-app-chat";
@@ -72,6 +74,7 @@ import { TerminalClipboardResultSchema } from "./terminal-clipboard";
 import { TERMINAL_WINDOW_EVENTS, TERMINAL_WINDOW_INVOKE } from "./terminal-window";
 import { LOCAL_TERMINAL_EVENTS, LOCAL_TERMINAL_INVOKE } from "./local-terminals";
 import { SHORTCUT_EVENTS, SHORTCUT_INVOKE } from "./shortcuts-ipc";
+import { INSTALLED_APPS_EVENTS, INSTALLED_APPS_INVOKE } from "./installed-apps-ipc";
 
 const Empty = z.object({}).strict();
 
@@ -169,8 +172,11 @@ export const INVOKE_CHANNELS = {
   ...CHATGPT_PLAN_INVOKE,
   ...NAVIGATION_CACHE_INVOKE,
   ...LOCAL_CHAT_IMPORT_INVOKE,
+  ...CHAT_ELECTRON_PREVIEW_INVOKE,
+  ...MAC_TERMINAL_PROBE_INVOKE,
   ...AI_USAGE_INVOKE,
   ...SHORTCUT_INVOKE,
+  ...INSTALLED_APPS_INVOKE,
   "terminal:read-clipboard-files": { request: Empty, response: TerminalClipboardResultSchema },
   "analytics:flush-complete": { request: Empty, response: Ok },
   "app:open-chat-complete": { request: NativeAppChatCompletionSchema, response: Ok },
@@ -389,6 +395,8 @@ export const INVOKE_CHANNELS = {
     response: ZoomFactorResultSchema,
   },
   "window:toggle-maximize": { request: Empty, response: Ok },
+  /** The main renderer is signed in with its app, Chat and task listeners attached. */
+  "window:native-actions-ready": { request: Empty, response: Ok },
   "window:set-titlebar-overlay": {
     request: z.strictObject({ color: z.string().regex(/^#[\da-f]{6}$/i), symbolColor: z.string().regex(/^#[\da-f]{6}$/i) }),
     response: Ok,
@@ -551,6 +559,7 @@ export const EVENT_CHANNELS = {
   ...SHARED_APP_DEEP_LINK_EVENTS,
   ...LOCAL_CHAT_IMPORT_EVENTS,
   ...SHORTCUT_EVENTS,
+  ...INSTALLED_APPS_EVENTS,
   "app:generate": AppGenerateEventSchema,
   "app:open": NativeAppOpenEventSchema,
   "app:open-chat": NativeAppOpenChatEventSchema,

@@ -209,6 +209,11 @@ jobs:
             [.machines[] | select(.handle == $handle and .runtimeSlot == $handle
               and .status == "running")] | if length == 1 then .[0] else error("invalid preview") end
           ' <<<"$fleet")"
+          if [ "$(jq -r '.substrate // "vps"' <<<"$machine")" = "metal" ]; then
+            echo "This preview runs on a metal VM, which has no public IPv4 for this acceptance (spec 2712)." >&2
+            echo "Tear it down (preview-vps.yml teardown_preview=true), keep the acceptance label or add preview-hetzner, and redeploy." >&2
+            exit 1
+          fi
           current_version="$(jq -r '.runtimeVersion // ""' <<<"$machine")"
           address="$(jq -r '.publicIPv4 // ""' <<<"$machine")"
           if ! printf '%s' "$current_version" |

@@ -19,24 +19,26 @@ export function ChatStarterCards({
   density?: "regular" | "compact";
   onSelect: (prompt: string) => void;
 }) {
-  const columns = density === "compact"
+  // Slim rows, so all four fit a small Chat window without scrolling.
+  const compact = density === "compact";
+  const columns = compact
     ? "grid-cols-1"
     : `grid-cols-2 ${layout === "responsive" ? "sm:grid-cols-4" : "@min-[34rem]/chat-home:grid-cols-4"}`;
   return (
-    <div className={`grid gap-3 ${columns}`} data-slot="chat-starter-cards">
+    <div className={`grid ${compact ? "gap-2" : "gap-3"} ${columns}`} data-slot="chat-starter-cards">
       {STARTERS.map(({ label, icon, tone }) => (
         <button
           key={label}
           type="button"
           aria-label={label}
           onClick={() => onSelect(label)}
-          className={`flex flex-col items-start gap-3 rounded-xl border text-left outline-none transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--composer-focus,var(--accent))] ${density === "compact" ? "min-h-20 p-3" : "min-h-[120px] p-[15px]"}`}
+          className={`flex ${compact ? "flex-row items-center gap-2.5" : "flex-col items-start gap-3"} rounded-xl border text-left outline-none transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--composer-focus,var(--accent))] ${compact ? "min-h-10 px-2.5 py-1.5" : "min-h-[120px] p-[15px]"}`}
           style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)" }}
         >
-          <span className="flex size-[30px] shrink-0 items-center justify-center rounded-[8px]" style={{ background: `color-mix(in srgb, ${tone} 12%, var(--bg-surface))`, color: tone }}>
-            <HugeiconsIcon icon={icon} size={16} strokeWidth={1.5} aria-hidden />
+          <span className={`flex ${compact ? "size-6 rounded-[6px]" : "size-[30px] rounded-[8px]"} shrink-0 items-center justify-center`} style={{ background: `color-mix(in srgb, ${tone} 12%, var(--bg-surface))`, color: tone }}>
+            <HugeiconsIcon icon={icon} size={compact ? 14 : 16} strokeWidth={1.5} aria-hidden />
           </span>
-          <span className="text-[14px] font-medium leading-[18px]" style={{ color: "var(--text-primary)" }}>
+          <span className="min-w-0 text-[14px] font-medium leading-[18px]" style={{ color: "var(--text-primary)" }}>
             {label}
           </span>
         </button>
@@ -48,9 +50,10 @@ export function ChatStarterCards({
 /**
  * New-Chat screen shared by Web and Electron Desktop: the welcome and starter
  * cards scroll above, and the composer stays in the 808px column below. Hosts
- * pass their own logo and onboarding wrapper.
+ * pass their own logo and onboarding wrapper, and may replace the area above
+ * the composer (`body`) without remounting the composer and its draft state.
  */
-export function ChatNewChatContent({ logo, layout, composer, inProject = false, wrapHero = (children) => children, onSelect }: {
+export function ChatNewChatContent({ logo, layout, composer, inProject = false, wrapHero = (children) => children, onSelect, body }: {
   logo: ReactNode;
   /** A Project's new-Chat draft; hosts and tests find its scroll area by this slot. */
   inProject?: boolean;
@@ -58,19 +61,20 @@ export function ChatNewChatContent({ logo, layout, composer, inProject = false, 
   composer: ReactNode;
   wrapHero?: (children: ReactNode) => ReactNode;
   onSelect: (prompt: string) => void;
+  body?: ReactNode;
 }) {
   return (
     // The root scrolls (not the composer column) so a composer taller than a short phone
     // screen keeps Send reachable while the slash and mention menus above the card stay unclipped.
     <div data-slot="chat-new-chat-content" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div
+      {body ?? <div
         data-slot={inProject ? "chat-project-draft-scroll" : "chat-starter-scroll"}
         className={`flex min-h-0 flex-1 items-start justify-center overflow-y-auto ${layout === "narrow" ? "px-3 py-3" : "px-5 pt-8 pb-[53px]"}`}
         style={{ scrollbarGutter: "stable both-edges" }}
       >
         <div data-slot="chat-starter-stack" className="@container/chat-home my-auto w-full max-w-[716px]">
           {wrapHero(<>
-            <div className="mb-4 grid justify-items-center gap-4 text-center">
+            <div className={`grid justify-items-center text-center ${layout === "narrow" ? "mb-3 gap-3" : "mb-4 gap-4"}`}>
               <span className="flex size-11 items-center justify-center rounded-full" style={{ background: "var(--text-primary)", color: "var(--bg-surface)" }}>
                 {logo}
               </span>
@@ -82,7 +86,7 @@ export function ChatNewChatContent({ logo, layout, composer, inProject = false, 
             <ChatStarterCards layout="two-by-two" density={layout === "narrow" ? "compact" : "regular"} onSelect={onSelect} />
           </>)}
         </div>
-      </div>
+      </div>}
       <ChatComposerColumn layout={layout}>{composer}</ChatComposerColumn>
     </div>
   );

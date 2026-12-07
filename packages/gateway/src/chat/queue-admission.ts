@@ -11,6 +11,7 @@ import {
   canonicalExecutionRootProjectId,
 } from "@matrix-os/contracts";
 import type { RequestPrincipal } from "../request-principal.js";
+import { chatDefaultExecutionRoot, resolveChatTurnRoot } from "./execution-defaults.js";
 import type { ChatExecutionRootResolver } from "./execution-root.js";
 import {
   validateChatProviderSelection,
@@ -20,6 +21,7 @@ import type { CanonicalChatProviderRegistry } from "./provider-adapter.js";
 import type { ChatOwner } from "./records.js";
 import type { ChatRepository } from "./repository.js";
 import { unsupportedAgentPermissionMode } from "./agent-permission.js";
+import type { GoogleModelHistoryReader } from "../google-data/runtime/model-history-reader.js";
 
 export class CanonicalQueueAdmissionError extends Error {
   constructor(readonly safeError: CanonicalChatSafeError, readonly status: 400 | 404 | 409 | 503) {
@@ -62,13 +64,15 @@ export async function enqueueCanonicalQueuedTurn(options: {
   owner: ChatOwner;
   chatId: string;
   input: CanonicalQueueChatTurnRequest;
-  repository: Pick<ChatRepository, "get" | "enqueueQueuedTurn" | "findQueuedAdmission">;
+  repository: Pick<ChatRepository, "get" | "enqueueQueuedTurn" | "findQueuedAdmission">
+    & Partial<Pick<ChatRepository, "getExecutionDefault">>;
   catalog: Pick<ChatProviderCatalogService, "getCatalog">;
   adapters: Pick<CanonicalChatProviderRegistry, "get">;
   executionRoots?: ChatExecutionRootResolver;
   agentContext?: ChatAgentContext;
   beforeRoutineCreationAdmission?: (input: import("./routine-creation-policy.js").RoutineCreationAdmission) => Promise<void>;
   provenance?: import("./turn-admission.js").CanonicalTurnProvenance;
+  modelHistory?: GoogleModelHistoryReader;
   now: () => Date;
 }): Promise<CanonicalChatQueueAdmissionResponse> {
   const input = CanonicalQueueChatTurnRequestSchema.parse(options.input);
@@ -115,12 +119,14 @@ export async function enqueueCanonicalQueuedTurn(options: {
       validated.error.code === "provider_instance_locked" ? 409 : 400,
     );
   }
-  if (!options.adapters.get(validated.instance.driverKind)) {
+  const adapter = options.adapters.get(validated.instance.driverKind);
+  if (!adapter) {
     throw new CanonicalQueueAdmissionError(
       safeError("provider_unavailable", "The selected Provider cannot run yet.", false, ["select_provider"]),
       503,
     );
   }
+  await options.modelHistory?.assertRun({ owner: options.owner, chatId: options.chatId, adapter });
   // Bot workspaces are assigned by bot admission on the server; a client never supplies one,
   // so no ordinary Chat can mount a bot's private files.
   if (input.executionRoot?.kind === "bot_workspace") {
@@ -129,8 +135,12 @@ export async function enqueueCanonicalQueuedTurn(options: {
       400,
     );
   }
-  const rootRef = input.executionRoot
-    ?? (record.projectId ? { kind: "project" as const, projectId: record.projectId } : undefined);
+  // A turn that names no root runs where the Chat was set up to run: its default worktree, else its Project.
+  const rootRef = input.executionRoot ?? chatDefaultExecutionRoot(
+    record,
+    record.projectId && options.repository.getExecutionDefault ? await options.repository.getExecutionDefault(options.owner, options.chatId) : null,
+    validated.instance.supports,
+  );
   if (input.executionRoot && record.projectId
       && canonicalExecutionRootProjectId(input.executionRoot) !== record.projectId) {
     throw new CanonicalQueueAdmissionError(
@@ -153,7 +163,7 @@ export async function enqueueCanonicalQueuedTurn(options: {
       );
     }
     try {
-      resolvedRoot = await options.executionRoots.resolve(options.owner, rootRef);
+      resolvedRoot = await resolveChatTurnRoot(options.executionRoots, options.owner, rootRef, input.executionRoot === undefined);
     } catch (error: unknown) {
       console.warn(
         "[chat/queue] Execution root resolution failed:",

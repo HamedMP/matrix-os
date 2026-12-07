@@ -11,12 +11,13 @@ import {
   ChatInputWireVersionSchema,
   ChatMessageWireVersionSchema,
   ChatRoutineReceiptWireVersionSchema,
+  ChatFollowUpSuggestionsVersionSchema,
   projectChatEventFrame,
   projectChatMessageFrame,
 } from "@matrix-os/contracts";
 import { CanonicalChatEventCursorSchema, type CanonicalChatTransportFrame } from "@matrix-os/contracts";
 import { type Context, type Hono } from "hono";
-import type { RequestPrincipal } from "../request-principal.js";
+import { isInteractiveOwnerPrincipal, type RequestPrincipal } from "../request-principal.js";
 import type {
   CanonicalChatEventStreamSession,
   createCanonicalChatEventStream,
@@ -80,6 +81,10 @@ export function registerCanonicalChatEventHttpRoute(options: {
     if (!routineReceiptVersion.success || (context.req.queries("routineReceiptVersion")?.length ?? 0) > 1) {
       return context.json({ error: "Unsupported routine receipt version" }, 400);
     }
+    const followUp = ChatFollowUpSuggestionsVersionSchema.safeParse(context.req.query("followUpSuggestions"));
+    if (!followUp.success || (context.req.queries("followUpSuggestions")?.length ?? 0) > 1) {
+      return context.json({ error: "Unsupported follow-up suggestions version" }, 400);
+    }
     const messageVersion = ChatMessageWireVersionSchema.safeParse(context.req.query("messageVersion"));
     if (!messageVersion.success) return context.json({ error: "Unsupported message version" }, 400);
     const inputVersion = ChatInputWireVersionSchema.safeParse(context.req.query("inputVersion"));
@@ -98,6 +103,7 @@ export function registerCanonicalChatEventHttpRoute(options: {
     if (!eventVersion.success) return context.json({ error: "Unsupported event version" }, 400);
     const encoder = new TextEncoder();
     const principal = options.getPrincipal(context);
+    const followUpSuggestions = isInteractiveOwnerPrincipal(context, principal) ? followUp.data : undefined;
     const protocol = context.req.header("x-matrix-chat-protocol");
     if (protocol !== undefined && protocol !== "1" && protocol !== "2") return context.json({ error: "Unsupported stream protocol" }, 400);
     let controller!: ReadableStreamDefaultController<Uint8Array>;
@@ -138,6 +144,7 @@ export function registerCanonicalChatEventHttpRoute(options: {
           const projected = projectChatMessageFrame(
             projectChatEventFrame(frame, eventVersion.data),
             messageVersion.data, inputVersion.data, commandPreviewVersion.data, assistantTextVersion.data, questionDescriptionVersion.data, routineReceiptVersion.data,
+            followUpSuggestions,
           );
           const readProjected = projected.type === "chat.content" ? {
             ...projected, content: projectChatReadStateResponse(projected.content, readStateVersion.data),
@@ -198,7 +205,7 @@ export function registerCanonicalChatEventHttpRoute(options: {
 
     return new Response(body, {
       headers: {
-        "cache-control": "no-store",
+        "cache-control": "no-store, no-transform",
         "content-type": "text/event-stream; charset=utf-8",
         "x-accel-buffering": "no",
       },

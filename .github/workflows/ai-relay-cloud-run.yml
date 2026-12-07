@@ -17,6 +17,14 @@ on:
         default: false
         type: boolean
 
+      production_bedrock_candidate:
+        description: Prepare an isolated production Bedrock candidate using the serving relay bindings
+        default: false
+        type: boolean
+      expected_sha:
+        description: Exact main commit (required for a production Bedrock candidate)
+        type: string
+
 permissions:
   contents: read
   actions: read
@@ -44,10 +52,14 @@ jobs:
       MATRIX_JEV_PRICING_VALID_THROUGH: ${{ inputs.environment == 'staging' && vars.MATRIX_JEV_PRICING_VALID_THROUGH || '' }}
       DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
       PROMOTE: ${{ inputs.promote }}
+      PRODUCTION_BEDROCK_CANDIDATE: ${{ inputs.production_bedrock_candidate }}
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
       GH_TOKEN: ${{ github.token }}
       MATRIX_FUNDED_AI_ACCEPTANCE_RUN_ID: ${{ vars.MATRIX_FUNDED_AI_ACCEPTANCE_RUN_ID }}
       MATRIX_FUNDED_AI_ACCEPTANCE_RECEIPT_SHA256: ${{ vars.MATRIX_FUNDED_AI_ACCEPTANCE_RECEIPT_SHA256 }}
-      MATRIX_FUNDED_AI_PRICING_REGISTRY_ENABLED: ${{ vars.MATRIX_FUNDED_AI_RELAY_PRICING_REGISTRY_ENABLED }}
+      MATRIX_BEDROCK_AWS_ROLE_SECRET_VERSION: ${{ inputs.environment == 'production' && vars.MATRIX_BEDROCK_AWS_ROLE_SECRET_VERSION || '' }}
+      MATRIX_BEDROCK_ROUTES_SECRET_VERSION: ${{ inputs.environment == 'production' && vars.MATRIX_BEDROCK_ROUTES_SECRET_VERSION || '' }}
+      MATRIX_FUNDED_AI_PRICING_REGISTRY_ENABLED: ${{ vars.MATRIX_FUNDED_AI_RELAY_PRICING_REGISTRY_ENABLED || (inputs.environment == 'production' && 'true') || '' }}
       MATRIX_FUNDED_SONNET_PRICING_REVIEW_VERSION: ${{ inputs.environment == 'staging' && vars.MATRIX_FUNDED_SONNET_PRICING_REVIEW_VERSION || '' }}
       MATRIX_FUNDED_SONNET_PRICING_REVIEWED_AT: ${{ inputs.environment == 'staging' && vars.MATRIX_FUNDED_SONNET_PRICING_REVIEWED_AT || '' }}
       MATRIX_FUNDED_SONNET_PRICING_VALID_THROUGH: ${{ inputs.environment == 'staging' && vars.MATRIX_FUNDED_SONNET_PRICING_VALID_THROUGH || '' }}
@@ -189,6 +201,10 @@ jobs:
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
 
+      - name: Pin production Bedrock candidate bindings from the serving relay
+        if: ${{ inputs.production_bedrock_candidate }}
+        run: python3 scripts/verify-funded-relay-evidence.py production-bedrock-candidate-bindings
+
       - name: Verify relay secrets and least-privilege access
         run: |
           set -euo pipefail
@@ -198,6 +214,12 @@ jobs:
             "${CONTROL_TOKEN_SECRET}:${CONTROL_TOKEN_VERSION}"
             "${METADATA_SECRET_SECRET}:${METADATA_SECRET_VERSION}"
           )
+          if [ -n "${RELAY_BEDROCK_SECRETS:-}" ]; then
+            IFS=',' read -r -a bedrock_bindings <<< "${RELAY_BEDROCK_SECRETS#,}"
+            for binding in "${bedrock_bindings[@]}"; do
+              required_secrets+=("${binding#*=}")
+            done
+          fi
           for binding in "${required_secrets[@]}"; do
             secret_name="${binding%:*}"
             secret_version="${binding##*:}"
@@ -254,6 +276,10 @@ jobs:
           # Preserve existing customer aliases, including the legacy candidate
           # URL. Only the reviewed source owns this fresh zero-traffic tag.
           traffic_flags=(--tag "$CANDIDATE_TAG" --no-traffic)
+          ingress_flags=()
+          if [ "${PRODUCTION_BEDROCK_CANDIDATE:-false}" != "true" ]; then
+            ingress_flags=(--ingress all --allow-unauthenticated)
+          fi
           gcloud run deploy "$AI_RELAY_CLOUD_RUN_SERVICE" \
             --project "$GCP_PROJECT_ID" \
             --region "$GCP_REGION" \
@@ -270,11 +296,10 @@ jobs:
             --timeout 900 \
             --min-instances 0 \
             --max-instances 3 \
-            --ingress all \
-            --allow-unauthenticated \
+            "${ingress_flags[@]}" \
             "${traffic_flags[@]}" \
             --set-env-vars "^|^MATRIX_FUNDED_AI_ENABLED=true|MATRIX_FUNDED_AI_RESERVATION_MODE=usage|MATRIX_FUNDED_AI_BETAS=claude-code-20250219,structured-outputs-2025-11-13,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,thinking-token-count-2026-05-13,context-management-2025-06-27,prompt-caching-scope-2026-01-05,mid-conversation-system-2026-04-07,advisor-tool-2026-03-01,effort-2025-11-24|PLATFORM_INTERNAL_URL=${PLATFORM_INTERNAL_URL}|CLOUDFLARE_AI_GATEWAY_URL=${CLOUDFLARE_AI_GATEWAY_URL}|MATRIX_FUNDED_AI_GLOBAL_CONCURRENCY=16|MATRIX_FUNDED_AI_RUNTIME_CONCURRENCY=2|MATRIX_FUNDED_AI_GLOBAL_RATE_LIMIT=60|MATRIX_FUNDED_AI_RATE_LIMIT=20${RELAY_PRICING_BINDINGS:?Missing validated Relay pricing bindings}" \
-            --set-secrets "CLOUDFLARE_AI_GATEWAY_TOKEN=${GATEWAY_TOKEN_SECRET}:${GATEWAY_TOKEN_VERSION},CLOUDFLARE_WORKERS_AI_TOKEN=${WORKERS_TOKEN_SECRET}:${WORKERS_TOKEN_VERSION},AI_RELAY_CONTROL_TOKEN=${CONTROL_TOKEN_SECRET}:${CONTROL_TOKEN_VERSION},AI_RELAY_METADATA_SECRET=${METADATA_SECRET_SECRET}:${METADATA_SECRET_VERSION}" \
+            --set-secrets "CLOUDFLARE_AI_GATEWAY_TOKEN=${GATEWAY_TOKEN_SECRET}:${GATEWAY_TOKEN_VERSION},CLOUDFLARE_WORKERS_AI_TOKEN=${WORKERS_TOKEN_SECRET}:${WORKERS_TOKEN_VERSION},AI_RELAY_CONTROL_TOKEN=${CONTROL_TOKEN_SECRET}:${CONTROL_TOKEN_VERSION},AI_RELAY_METADATA_SECRET=${METADATA_SECRET_SECRET}:${METADATA_SECRET_VERSION}${RELAY_BEDROCK_SECRETS:-}" \
             --quiet
           candidate_url=""
           candidate_revision=""

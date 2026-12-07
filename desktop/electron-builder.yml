@@ -17,6 +17,9 @@ protocols:
       - matrix-os
 mac:
   category: public.app-category.productivity
+  # Electron 44+ does not run on macOS 12; keep LSMinimumSystemVersion honest.
+  # merge-mac-manifests publishes the same floor (as a Darwin version) to the update manifests.
+  minimumSystemVersion: "13.0"
   target:
     - dmg
     - zip
@@ -32,6 +35,8 @@ mac:
   extraResources:
     - from: build/herdr
       to: herdr
+    - from: build/mac-verification-support
+      to: mac-verification-support
 dmg:
   title: Matrix OS
   background: build/dmg-background.png

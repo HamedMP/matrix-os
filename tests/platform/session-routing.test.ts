@@ -9,6 +9,7 @@ describe("app-domain icon caching", () => {
       current,
       "/icons/custom-brand.png",
       "https://app.matrix-os.com/icons/custom-brand.png?v=mtime-size",
+      200,
     );
     expect(current.get("cache-control")).toBe("private, max-age=31536000, immutable");
     expect(current.get("vary")).toBe("Accept-Encoding");
@@ -18,6 +19,7 @@ describe("app-domain icon caching", () => {
       stale,
       "/icons/custom-brand.png",
       "https://app.matrix-os.com/icons/custom-brand.png?v=old-version",
+      200,
     );
     expect(stale.get("cache-control")).toBe("private, max-age=86400");
     expect(stale.get("vary")).toBe("Cookie, Accept-Encoding");
@@ -29,6 +31,7 @@ describe("app-domain icon caching", () => {
       headers,
       "/icons/custom-brand.png",
       "https://app.matrix-os.com/icons/custom-brand.png?v=mtime-size",
+      200,
     );
     expect(headers.get("vary")).toBe("Origin, Accept-Encoding");
 
@@ -37,9 +40,21 @@ describe("app-domain icon caching", () => {
       unversioned,
       "/icons/custom-brand.png",
       "https://app.matrix-os.com/icons/custom-brand.png",
+      200,
     );
     expect(unversioned.get("cache-control")).toBe("private, max-age=86400");
     expect(unversioned.get("vary")).toBe("Cookie, Accept-Encoding");
+  });
+
+  it("keeps the immutable chunk policy on a 304 revalidation but never on a failure", () => {
+    const chunk = "/_next/static/chunks/app/page-cdf816dfe3eaf563.js";
+    const revalidated = new Headers();
+    applyAppDomainRuntimeAssetCacheHeaders(revalidated, chunk, `https://app.matrix-os.com${chunk}`, 304);
+    expect(revalidated.get("cache-control")).toBe("private, max-age=31536000, immutable");
+
+    const missing = new Headers({ "cache-control": "public, max-age=31536000, immutable" });
+    applyAppDomainRuntimeAssetCacheHeaders(missing, chunk, `https://app.matrix-os.com${chunk}`, 404);
+    expect(missing.get("cache-control")).toBe("private, no-store");
   });
 
   it("still varies other runtime assets on the session cookie", () => {
@@ -48,6 +63,7 @@ describe("app-domain icon caching", () => {
       headers,
       "/wallpapers/dusk.webp",
       "https://app.matrix-os.com/wallpapers/dusk.webp",
+      200,
     );
     expect(headers.get("cache-control")).toBe("private, max-age=86400");
     expect(headers.get("vary")).toBe("Cookie, Accept-Encoding");

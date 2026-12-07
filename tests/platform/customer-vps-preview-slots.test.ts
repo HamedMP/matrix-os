@@ -144,7 +144,7 @@ describe('platform/customer-vps', () => {
       clerkUserId: 'user_123',
       handle: 'pr-897',
       runtimeSlot: 'pr-897',
-    })).resolves.toEqual(previewShapedCustomer);
+    })).resolves.toEqual({ ...previewShapedCustomer, substrate: 'hetzner' });
     await expect(getUserMachine(db, previewShapedCustomer.machineId)).resolves.toMatchObject({
       provisioningClass: 'preview',
       runtimeSlot: 'preview',
@@ -245,7 +245,7 @@ describe('platform/customer-vps', () => {
       clerkUserId: 'user_123',
       handle: 'pr-897',
       runtimeSlot: 'pr-897',
-    })).resolves.toEqual(liveLegacy);
+    })).resolves.toEqual({ ...liveLegacy, substrate: 'hetzner' });
     await expect(getUserMachine(db, liveLegacy.machineId)).resolves.toMatchObject({
       provisioningClass: 'preview',
       runtimeSlot: 'preview',
@@ -287,7 +287,7 @@ describe('platform/customer-vps', () => {
       clerkUserId: 'user_123',
       handle: 'pr-897',
       runtimeSlot: 'pr-897',
-    })).resolves.toEqual(adoptedLegacy);
+    })).resolves.toEqual({ ...adoptedLegacy, substrate: 'hetzner' });
     await expect(getUserMachine(db, failedExact.machineId)).resolves.toMatchObject({
       deletedAt: '2026-04-26T12:00:00.000Z',
     });

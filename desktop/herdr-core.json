@@ -1,23 +1,23 @@
 {
-  "version": "0.1.19",
+  "version": "0.1.23",
   "license": "Apache-2.0",
   "source": "https://github.com/herdrdev/herdr-core",
   "targets": {
     "darwin-arm64": {
-      "url": "https://releases.herdr.dev/core/0.1.19/herdr-core-macos-aarch64.tar.gz",
-      "sha256": "5338d900adadb6d273b9c8e97027247db3179ccffede10a1793358f16e08d683"
+      "url": "https://releases.herdr.dev/core/0.1.23/herdr-core-macos-aarch64.tar.gz",
+      "sha256": "42627cb9328d181b80aaa82f64e4f404fd7df12f9f8c723269d7208d5ea76d09"
     },
     "darwin-x64": {
-      "url": "https://releases.herdr.dev/core/0.1.19/herdr-core-macos-x86_64.tar.gz",
-      "sha256": "2f95bedae2ca1bf9f9611d61066ef3ac211c62ca08282132d48e287b6da14d08"
+      "url": "https://releases.herdr.dev/core/0.1.23/herdr-core-macos-x86_64.tar.gz",
+      "sha256": "e0fb56a1ed6209bfff082ad78344e2b5847fbe3122db55df355d5bbb4c2a8e33"
     },
     "linux-arm64": {
-      "url": "https://releases.herdr.dev/core/0.1.19/herdr-core-linux-aarch64.tar.gz",
-      "sha256": "f95c34fd7177ed58807d74fe4ee78bb3dc73eb37f21c69496064000a21abcb10"
+      "url": "https://releases.herdr.dev/core/0.1.23/herdr-core-linux-aarch64.tar.gz",
+      "sha256": "7ea2d4a3ed1d5b8b93331f72666aabf6e219dc73c1791a84ab4ff4a6ef93483d"
     },
     "linux-x64": {
-      "url": "https://releases.herdr.dev/core/0.1.19/herdr-core-linux-x86_64.tar.gz",
-      "sha256": "4adcfb423d52f24c5cc4a1e2cd2fcad1f62d28bb77876ac472c29082a3eaa424"
+      "url": "https://releases.herdr.dev/core/0.1.23/herdr-core-linux-x86_64.tar.gz",
+      "sha256": "c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d"
     }
   }
 }

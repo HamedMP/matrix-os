@@ -23,6 +23,7 @@ interface Row {
   checked_ms: number | string | null;
   stale_ms: number | string | null;
   price_expiry_ms: number | string | null;
+  bedrock_route_fingerprint: string | null;
 }
 
 interface ProbeSchedule {
@@ -57,7 +58,8 @@ function fresh(row: Row | undefined, nowMs: number, reviewed: boolean): FundedMo
     || checked > nowMs || stale <= nowMs || stale <= checked
     || stale - checked > maxAge
     || (row.ready && (!Number.isSafeInteger(price) || price < stale || price <= nowMs))) return undefined;
-  return { ready: row.ready, checkedAt: new Date(checked).toISOString(), staleAfter: new Date(stale).toISOString(), ...(row.ready ? { priceValidThrough: new Date(price).toISOString() } : {}) };
+  return { ready: row.ready, checkedAt: new Date(checked).toISOString(), staleAfter: new Date(stale).toISOString(), ...(row.ready ? { priceValidThrough: new Date(price).toISOString() } : {}),
+    ...(row.ready && row.bedrock_route_fingerprint ? { bedrockRouteFingerprint: row.bedrock_route_fingerprint } : {}) };
 }
 
 /** Short DB operations retain their slot until they actually finish, even if a
@@ -92,7 +94,7 @@ export function createSharedFundedProbeCache(input: {
   const reviewed = input.reviewed === true;
   const dbDeadlineMs = Math.min(MAX_DB_DEADLINE_MS, Math.max(1, input.dbDeadlineMs ?? MAX_DB_DEADLINE_MS));
   async function readRow(db: PlatformDB, key: string): Promise<Row | undefined> {
-    return (await sql<Row>`select lease_token, ready, checked_ms, stale_ms, price_expiry_ms
+    return (await sql<Row>`select lease_token, ready, checked_ms, stale_ms, price_expiry_ms, bedrock_route_fingerprint
       from ai_funded_model_probe_cache where cache_key = ${key}`.execute(db.executor)).rows[0];
   }
   async function acquire(key: string, token: string, signal: AbortSignal): Promise<{
@@ -127,10 +129,11 @@ export function createSharedFundedProbeCache(input: {
           or exists (select 1 from ai_funded_model_probe_cache where cache_key = ${key})
         on conflict (cache_key) do update set lease_token = excluded.lease_token,
           lease_until = excluded.lease_until, ready = null, checked_ms = null, stale_ms = null, price_expiry_ms = null,
+          bedrock_route_fingerprint = null,
           regular_after_ms = excluded.regular_after_ms
         where ai_funded_model_probe_cache.lease_until <= statement_timestamp()
           and coalesce(ai_funded_model_probe_cache.stale_ms, 0) <= ${observed}
-        returning lease_token, ready, checked_ms, stale_ms, price_expiry_ms`.execute(trx.executor);
+        returning lease_token, ready, checked_ms, stale_ms, price_expiry_ms, bedrock_route_fingerprint`.execute(trx.executor);
       if (acquired.rows[0]) return {
         row: acquired.rows[0],
         schedule: reviewed ? { previousRegularMs, regularMs, expedited, failureStreak: prior?.failure_streak ?? 0 } : undefined,
@@ -160,6 +163,7 @@ export function createSharedFundedProbeCache(input: {
       const saved = await sql`update ai_funded_model_probe_cache set ready = ${result.ready},
         checked_ms = ${checked}, stale_ms = ${stale},
         price_expiry_ms = ${result.ready ? Date.parse(result.priceValidThrough ?? "") : null},
+        bedrock_route_fingerprint = ${result.ready ? result.bedrockRouteFingerprint ?? null : null},
         regular_after_ms = ${regularMs}, failure_streak = ${failureStreak},
         lease_until = statement_timestamp()
         where cache_key = ${key} and lease_token = ${token} and lease_until > statement_timestamp()
@@ -174,7 +178,7 @@ export function createSharedFundedProbeCache(input: {
         await sql`update ai_funded_model_probe_cache set ready = false,
           checked_ms = ${observedMs},
           stale_ms = greatest(${observedMs + 1}, least(regular_after_ms, ${observedMs + RETRY_BACKOFF_MS[0]})),
-          price_expiry_ms = null
+          price_expiry_ms = null, bedrock_route_fingerprint = null
           where cache_key = ${key} and ready and checked_ms <= ${observedMs}
             and stale_ms > ${input.now().getTime()} and lease_until <= statement_timestamp()`
           .execute(trx.executor);

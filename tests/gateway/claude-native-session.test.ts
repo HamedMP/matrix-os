@@ -132,6 +132,24 @@ it("stops an incompatible retained source before starting a new foreground child
   const next = turn({ ...input("run_2"), resumeState: { sessionId: "native_1" } }, { sourceFingerprint: "source_b" }); await ready();
   expect(children[0]!.kill).toHaveBeenCalledOnce(); expect(spawnFn).toHaveBeenCalledTimes(2); children[1]!.result(); await next.promise;
 });
+it.each(["2.1.317", "2.1.334"])("retains a native scheduling session on reviewed-family build %s", async version => {
+  const { children, turn } = setup(); const phase = turn(); children[0]!.version = version; await ready();
+  children[0]!.createJob(); children[0]!.result(); await phase.promise;
+  expect(children[0]!.ended).toBe(false);
+});
+it("reports a retained child's qualified build only for a turn that would reuse it", async () => {
+  const { children, turn, pool } = setup(); const phase = turn(); await ready();
+  children[0]!.createJob(); children[0]!.result(); await phase.promise;
+  const reuse = (overrides: Partial<ReturnType<typeof input>> = {}, sourceFingerprint = "source_a") =>
+    pool.retainedVersion({ input: { ...input("run_2"), resumeState: { sessionId: "native_1" }, ...overrides }, sourceFingerprint, schedulingAllowed: true });
+  expect(reuse()).toBe("2.1.317");
+  expect(reuse({}, "source_b")).toBeUndefined();
+  expect(reuse({ resumeState: { sessionId: "native_2" } })).toBeUndefined();
+  expect(reuse({ resumeState: undefined })).toBeUndefined();
+  expect(reuse({ chatId: "chat_2" })).toBeUndefined();
+  await pool.retireIdle({ owner: input().owner, chatId: "chat_1" });
+  expect(reuse()).toBeUndefined();
+});
 it("does not retain unqualified protocols or unsupported surfaces", async () => {
   const { children, turn } = setup({ protocolQualified: false }); const phase = turn(); await ready(); children[0]!.createJob(); children[0]!.result(); await phase.promise;
   expect(children[0]!.ended).toBe(true);
@@ -234,8 +252,8 @@ it("closes the actual reused child after a correlated native cancellation remove
   children[0]!.emitFrame({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "delete_1", content: "Cancelled job abcdef01." }] } });
   children[0]!.result(); await cleanup.promise; expect(children[0]!.ended).toBe(true); expect(children[0]!.kill).not.toHaveBeenCalled();
 });
-it("denies adjacent native versions before CronCreate while leaving ordinary Chat usable", async () => {
-  const { children, turn } = setup(); const phase = turn(); children[0]!.version = "2.1.318"; await ready();
+it.each(["2.1.316", "2.2.0", "garbage"])("denies native version %s before CronCreate while leaving ordinary Chat usable", async version => {
+  const { children, turn } = setup(); const phase = turn(); children[0]!.version = version; await ready();
   const args = { cron: "* * * * *", prompt: "native scheduled prompt" };
   children[0]!.emitFrame({ type: "assistant", message: { content: [{ type: "tool_use", id: "unqualified_cron", name: "CronCreate", input: args }] } });
   children[0]!.toolHook("CronCreate", "unqualified_cron", args); await ready();
