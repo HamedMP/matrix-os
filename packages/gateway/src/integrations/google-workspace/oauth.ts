@@ -37,6 +37,7 @@ const SlackWorkspaceCredentialsSchema = z.strictObject({
   clientId: opaqueToken.max(512), accessToken: opaqueToken, scopes: z.array(z.string().max(256)).max(16),
   subject: z.string().regex(/^T[A-Z0-9]{1,63}:[UW][A-Z0-9]{1,63}$/),
 });
+const ClickUpWorkspaceCredentialsSchema = SlackWorkspaceCredentialsSchema.extend({ subject: z.string().regex(/^clickup:[1-9]\d{0,19}$/) });
 const IntercomWorkspaceCredentialsSchema = SlackWorkspaceCredentialsSchema.extend({ subject: IntercomSubjectSchema });
 const GitHubWorkspaceCredentialsSchema = SlackWorkspaceCredentialsSchema.extend({
   subject: z.string().regex(/^[1-9][0-9]{0,15}$/),
@@ -50,7 +51,7 @@ export const AirtableWorkspaceCredentialsSchema = RefreshableWorkspaceCredential
   subject: z.string().regex(/^usr[A-Za-z0-9]{1,125}:[0-9a-f-]{36}$/),
 });
 export const WorkspaceCredentialsSchema = z.union([RefreshableWorkspaceCredentialsSchema, SlackWorkspaceCredentialsSchema,
-  GitHubConnectCredentialsSchema, NotionWorkspaceCredentialsSchema, IntercomWorkspaceCredentialsSchema, AirtableWorkspaceCredentialsSchema]);
+  GitHubConnectCredentialsSchema, NotionWorkspaceCredentialsSchema, IntercomWorkspaceCredentialsSchema, AirtableWorkspaceCredentialsSchema, ClickUpWorkspaceCredentialsSchema]);
 export type WorkspaceCredentials = z.infer<typeof WorkspaceCredentialsSchema>;
 
 export class GoogleWorkspaceOAuthError extends Error {

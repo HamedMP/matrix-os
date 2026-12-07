@@ -154,6 +154,17 @@ the owner's legacy Airtable execution and import paths after reconnection.
 Both switches default off. Explicit legacy disconnect still retries Pipedream
 cleanup. See the [Airtable rollout spec](../../specs/2746-matrix-airtable/spec.md).
 
+### ClickUp Connect Apps into Matrix OAuth
+
+`clickup-connect-matrix-oauth` controls first-party ClickUp consent and actions
+for owners after installing the dedicated OAuth client. After reconnection,
+`clickup-connect-pipedream-retired` blocks legacy actions, sync, and webhook
+import for those owners. Both flags default off. Explicit legacy disconnect
+continues to revoke the legacy grant. Matrix disconnect removes the stored
+first-party credential.
+
+See the [ClickUp rollout spec](../../specs/2747-matrix-clickup-connect/spec.md).
+
 ### Matrix AI Bedrock rollout (ENG-297)
 
 `funded-ai-bedrock-upstream` controls which owners are in the rollout. PostgreSQL
