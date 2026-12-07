@@ -51,6 +51,8 @@ export interface PendingNativeStep {
   /** Declared input ids, which the bridge requires, and the allowed values of choice fields. */
   fieldIds: ReadonlyArray<{ id: string; required: boolean; options?: readonly string[] }>;
   step: MessagingBridgeLoginStep;
+  /** Set while one step request is at the bridge; overlapping requests are refused until then. */
+  inFlightUntil?: number;
 }
 
 export type NormalizedStep =

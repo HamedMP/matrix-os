@@ -97,6 +97,7 @@ const PendingNativeStepSchema = z.object({
     options: z.array(z.string().max(280)).max(50).optional(),
   }).strict()).max(12),
   step: MessagingBridgeLoginStepSchema,
+  inFlightUntil: z.number().int().optional(),
 }).strict();
 
 class PendingStepCipher {

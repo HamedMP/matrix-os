@@ -21,7 +21,7 @@ import { HANDLE_PATTERN } from "../platform-route-utils.js";
 import type { MessagingBridgeMachineCredential } from "./machine-auth.js";
 import { configuredNetworks, type MessagingBridgeConfig, type MessagingBridgeHostConfig } from "./config.js";
 import { MessagingBridgeHttpError, describeForLog, mapErrorToResponse, respondWithError, type MessagingBridgeLogger } from "./errors.js";
-import { createBridgeHostClient, createSynapseAdmin } from "./host-client.js";
+import { BRIDGE_LONG_POLL_TIMEOUT_MS, createBridgeHostClient, createSynapseAdmin } from "./host-client.js";
 import { deriveMatrixUserId, type MessagingBridgeIdentityStore } from "./identity.js";
 import { startLoginSweeper, type AbandonedLogin, type MessagingBridgeLoginStore } from "./login-store.js";
 import { DIALOG_LOGIN_FLOWS, createProvisioningAdapter } from "./provisioning-adapter.js";
@@ -271,16 +271,21 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
     if (!process) throw new MessagingBridgeHttpError("not_found", { stage: "login_step", network });
     if (process.pending.stepId !== body.stepId) throw new MessagingBridgeHttpError("conflict", { stage: "login_step", network });
     checkFields(process.pending, body.fields);
+    // Lease the step while it is at the bridge: an overlapping retry is refused, so a row missing afterwards means a cancel.
+    const idle = { ...process, pending: { ...process.pending, inFlightUntil: undefined } };
+    if ((process.pending.inFlightUntil ?? 0) > now()
+      || !(await logins!.advance(body.loginProcessId, { ...idle, pending: { ...idle.pending, inFlightUntil: now() + BRIDGE_LONG_POLL_TIMEOUT_MS + 5_000 } }, process.revision, now()))) {
+      throw new MessagingBridgeHttpError("conflict", { stage: "login_step", network, write: "in_flight" });
+    }
     const outcome = await adapter!.submitStep(network, process.userId, body.loginProcessId, process.pending, body.fields, c.req.raw.signal);
     if (outcome.kind === "still_waiting") {
-      // Refresh the expiry only if nothing changed the login while this request waited.
-      if (!(await logins!.advance(body.loginProcessId, process, process.revision, now()))) {
+      if (!(await logins!.advance(body.loginProcessId, idle, process.revision + 1, now()))) {
         throw new MessagingBridgeHttpError("conflict", { stage: "login_step", network, write: "stale" });
       }
       return c.json(ProgressInput(body.loginProcessId, process.pending.step));
     }
     const result = outcome.kind === "process_gone" ? await vanishedProcessResult(network, process.userId) : outcome.result;
-    return c.json(ProgressInput(body.loginProcessId, await record(body.loginProcessId, ownerId, network, process.userId, result, process.revision)));
+    return c.json(ProgressInput(body.loginProcessId, await record(body.loginProcessId, ownerId, network, process.userId, result, process.revision + 1)));
   }));
 
   /**

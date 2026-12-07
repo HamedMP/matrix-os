@@ -172,6 +172,25 @@ describe("messaging bridge platform routes: pending logins shared across instanc
     expect((await store.get("wa1", "user_alice", "whatsapp", at + 11 * 60_000)).record).toBeDefined();
   });
 
+  it("refuses an overlapping retry of a step instead of logging out the login the first one completes", async () => {
+    const { host, first, second } = await instances();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const completed = { login_id: "tg1", type: "complete", step_id: "done", complete: { user_login_id: "777" } };
+    host.on("POST", route("telegram", "/login/start/phone"), () => json({ login_id: "tg1", ...PHONE_STEP }));
+    host.on("POST", route("telegram", `/login/step/tg1/${PHONE_STEP.step_id}/user_input`), async () => (await held, json(completed)));
+    await first.call("/telegram/login/start", { method: "POST", body: { flowId: "phone" } });
+    const body = { loginProcessId: "tg1", stepId: PHONE_STEP.step_id, fields: { phone_number: "+15550100" } };
+    const original = first.call("/telegram/login/step", { method: "POST", body });
+    const atBridge = () => host.requests.filter((request) => request.url.pathname.includes("/login/step/tg1/")).length;
+    await vi.waitFor(() => expect(atBridge()).toBe(1));
+    expect((await second.call("/telegram/login/step", { method: "POST", body })).status).toBe(409);
+    release();
+    expect((await original).body.step).toMatchObject({ type: "complete", loginId: "777" });
+    expect(atBridge()).toBe(1);
+    expect(host.requests.some((request) => request.url.pathname.includes("/logout/"))).toBe(false);
+  });
+
   it.each([
     ["a next step", { login_id: "tg1", ...CODE_STEP }, 0],
     // The cancel wins over a login the bridge completed meanwhile: it is logged out, never reported linked.
