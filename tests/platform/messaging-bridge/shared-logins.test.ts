@@ -172,40 +172,20 @@ describe("messaging bridge platform routes: pending logins shared across instanc
     expect((await store.get("wa1", "user_alice", "whatsapp", at + 11 * 60_000)).record).toBeDefined();
   });
 
-  it("refuses a step that finished waiting after another instance cancelled the login", async () => {
+  it.each([
+    ["a next step", { login_id: "tg1", ...CODE_STEP }, 0],
+    // The cancel wins over a login the bridge completed meanwhile: it is logged out, never reported linked.
+    ["a completed login", { login_id: "tg1", type: "complete", step_id: "done", complete: { user_login_id: "777" } }, 1],
+  ])("refuses %s that finished waiting after another instance cancelled the login", async (_label, finished, logouts) => {
     const { host, first, second } = await instances();
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     host.on("POST", route("telegram", "/login/start/phone"), () => json({ login_id: "tg1", ...PHONE_STEP }));
     host.on("POST", route("telegram", `/login/step/tg1/${PHONE_STEP.step_id}/user_input`), async () => {
       await held;
-      return json({ login_id: "tg1", ...CODE_STEP });
+      return json(finished);
     });
     host.on("POST", route("telegram", "/login/cancel/tg1"), () => json({}));
-
-    await first.call("/telegram/login/start", { method: "POST", body: { flowId: "phone" } });
-    const step = first.call("/telegram/login/step", { method: "POST", body: { loginProcessId: "tg1", stepId: PHONE_STEP.step_id, fields: { phone_number: "+15550100" } } });
-    await vi.waitFor(() => expect(host.requests.some((request) => request.url.pathname.includes("/login/step/tg1/"))).toBe(true));
-    expect((await second.call("/telegram/login/cancel", { method: "POST", body: { loginProcessId: "tg1" } })).body).toEqual({ ok: true });
-    release();
-
-    const late = await step;
-    expect(late.status).toBe(409);
-    expect(late.body.error.code).toBe("conflict");
-    const rows = await sql<{ count: string }>`SELECT count(*)::text AS count FROM messaging_bridge_logins`.execute(db.kysely);
-    expect(rows.rows[0]!.count).toBe("0");
-  });
-
-  it("logs out a login that completed at the bridge after another instance cancelled it", async () => {
-    const { host, first, second } = await instances();
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => { release = resolve; });
-    host.on("POST", route("telegram", "/login/start/phone"), () => json({ login_id: "tg1", ...PHONE_STEP }));
-    host.on("POST", route("telegram", `/login/step/tg1/${PHONE_STEP.step_id}/user_input`), async () => {
-      await held;
-      return json({ login_id: "tg1", type: "complete", step_id: "done", complete: { user_login_id: "777" } });
-    });
-    host.on("POST", route("telegram", "/login/cancel/tg1"), () => json({}, 404));
     host.on("POST", route("telegram", "/logout/777"), () => json({}));
 
     await first.call("/telegram/login/start", { method: "POST", body: { flowId: "phone" } });
@@ -214,11 +194,10 @@ describe("messaging bridge platform routes: pending logins shared across instanc
     expect((await second.call("/telegram/login/cancel", { method: "POST", body: { loginProcessId: "tg1" } })).body).toEqual({ ok: true });
     release();
 
-    // The cancel wins: the caller never sees a linked account it cancelled, and the bridge drops it.
     const late = await step;
     expect(late.status).toBe(409);
     expect(late.body.error.code).toBe("conflict");
-    expect(host.requests.filter((request) => request.url.pathname.endsWith("/logout/777"))).toHaveLength(1);
+    expect(host.requests.filter((request) => request.url.pathname.endsWith("/logout/777"))).toHaveLength(logouts);
     const rows = await sql<{ count: string }>`SELECT count(*)::text AS count FROM messaging_bridge_logins`.execute(db.kysely);
     expect(rows.rows[0]!.count).toBe("0");
   });

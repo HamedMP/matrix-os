@@ -110,15 +110,11 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
 
   app.use("*", async (c, next) => {
     c.header("Cache-Control", "no-store");
-    const handle = c.req.header("x-matrix-handle");
-    const machineId = c.req.header("x-matrix-machine-id");
-    const runtimeSlot = c.req.header("x-matrix-runtime-slot");
+    const [handle, machineId, runtimeSlot] = ["x-matrix-handle", "x-matrix-machine-id", "x-matrix-runtime-slot"].map(name => c.req.header(name));
     const authorization = c.req.header("authorization");
     const token = authorization?.startsWith("Bearer ") ? authorization.slice(7) : undefined;
-    if (!handle || !HANDLE_PATTERN.test(handle) || !token || !TOKEN_PATTERN.test(token)
-      || !machineId || !MACHINE_ID_PATTERN.test(machineId) || !runtimeSlot || !RUNTIME_SLOT_PATTERN.test(runtimeSlot)) {
-      return respondWithError(c, "unauthorized");
-    }
+    if (!handle || !HANDLE_PATTERN.test(handle) || !token || !TOKEN_PATTERN.test(token) || !machineId || !MACHINE_ID_PATTERN.test(machineId)
+      || !runtimeSlot || !RUNTIME_SLOT_PATTERN.test(runtimeSlot)) return respondWithError(c, "unauthorized");
     let ownerId: string | null;
     try {
       ownerId = await deps.authenticateMachine({ handle, machineId, runtimeSlot, token });
@@ -194,22 +190,16 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
     const removed = await logins!.delete(processId, ownerId, network);
     if (revision !== undefined && !removed && result.step.type === "complete") {
       // A cancel ended this login while the bridge finished it: the cancel wins and the account must not stay linked.
-      try {
-        await adapter!.logout(network, userId, result.step.loginId);
-      } catch (error: unknown) {
+      await adapter!.logout(network, userId, result.step.loginId).catch((error: unknown) => {
         log.warn("[messaging-bridge] logout of a cancelled login failed", { network, ...describeForLog(error) });
-      }
+      });
       throw new MessagingBridgeHttpError("conflict", { stage: "login_step", network, write: "cancelled" });
     }
     if (result.step.type === "failed") log.warn("[messaging-bridge] login flow ended", { network, reason: result.reason ?? result.step.reason });
     return result.step;
   }
 
-  /**
-   * A process the bridge forgot may have committed its login between long
-   * polls. Report a linked login on this network as the completion; otherwise
-   * (or when the bridge cannot say) the flow expired.
-   */
+  /** A process the bridge forgot may have committed its login between polls: a linked login is the completion, else it expired. */
   async function vanishedProcessResult(network: MessagingBridgeNetwork, userId: string): Promise<NormalizedStep> {
     try {
       const linked = (await adapter!.listLogins(network, userId)).find(login => login.state === "connected" || login.state === "connecting");

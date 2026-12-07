@@ -41,26 +41,15 @@ export function bridgeEnv(overrides: Record<string, string | undefined> = {}): N
   return env as NodeJS.ProcessEnv;
 }
 
-/** The seeded primary machine id for a handle. */
-export function machineIdFor(handle: string): string {
-  return `machine_${handle}`;
-}
+/** The machine-bound bearer a seeded machine holds as `MATRIX_SYNC_RUNTIME_TOKEN`. */
+export const machineToken = (handle: string, machineId = `machine_${handle}`, epoch = 1, runtimeSlot = "primary") =>
+  buildPlatformSyncVerificationToken({ handle, machineId, runtimeSlot }, PLATFORM_SECRET, epoch);
 
-/**
- * The runtime's machine-bound credential: the sync runtime token every
- * customer VPS already holds as `MATRIX_SYNC_RUNTIME_TOKEN`.
- */
-export function machineToken(handle: string, machineId = machineIdFor(handle), epoch = 1, runtimeSlot = "primary"): string {
-  return buildPlatformSyncVerificationToken({ handle, machineId, runtimeSlot }, PLATFORM_SECRET, epoch);
-}
-
-/** The headers a gateway sends: handle, machine id, runtime slot and the machine-bound bearer. */
-export function machineHeaders(handle: string, options: { machineId?: string; runtimeSlot?: string; token?: string | null } = {}): Record<string, string> {
-  const machineId = options.machineId ?? machineIdFor(handle);
-  const runtimeSlot = options.runtimeSlot ?? "primary";
+/** A gateway's request headers; `token: null` omits the bearer. */
+export function machineHeaders(handle: string, { machineId = `machine_${handle}`, runtimeSlot = "primary", token }: { machineId?: string; runtimeSlot?: string; token?: string | null } = {}) {
   const headers: Record<string, string> = { "x-matrix-handle": handle, "x-matrix-machine-id": machineId, "x-matrix-runtime-slot": runtimeSlot };
-  const token = options.token === undefined ? machineToken(handle, machineId, 1, runtimeSlot) : options.token;
-  if (token !== null) headers.authorization = `Bearer ${token}`;
+  const bearer = token === undefined ? machineToken(handle, machineId, 1, runtimeSlot) : token;
+  if (bearer !== null) headers.authorization = `Bearer ${bearer}`;
   return headers;
 }
 
@@ -69,7 +58,7 @@ export async function seedMachines(db: PlatformDB): Promise<void> {
   for (const owner of Object.values(OWNERS)) {
     index += 1;
     await insertUserMachine(db, {
-      machineId: machineIdFor(owner.handle),
+      machineId: `machine_${owner.handle}`,
       clerkUserId: owner.ownerId,
       handle: owner.handle,
       runtimeSlot: "primary",
@@ -108,11 +97,7 @@ export async function createHarness(db: PlatformDB, options: {
 
   async function call(path: string, init: { method?: string; body?: unknown; handle?: string; token?: string | null; machineId?: string; runtimeSlot?: string; omitHeaders?: string[] } = {}) {
     const handle = init.handle ?? "alice";
-    const headers = machineHeaders(handle, {
-      ...(init.machineId !== undefined ? { machineId: init.machineId } : {}),
-      ...(init.runtimeSlot !== undefined ? { runtimeSlot: init.runtimeSlot } : {}),
-      ...(init.token !== undefined ? { token: init.token } : {}),
-    });
+    const headers = machineHeaders(handle, init);
     for (const name of init.omitHeaders ?? []) delete headers[name];
     if (init.body !== undefined) headers["content-type"] = "application/json";
     const response = await app.request(`/internal/messaging-bridge${path}`, {

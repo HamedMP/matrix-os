@@ -257,40 +257,21 @@ describe("messaging bridge platform routes: login flows", () => {
   it("reports a login the bridge completed between long polls as complete instead of expired", async () => {
     // bridgev2 keeps waiting after the poll window closes; a scan then commits the login and
     // forgets the process, so the next poll gets 404 even though the account is linked.
-    const { call, host } = await harness({ stepWaitMs: 40 });
-    const whoami = (logins: unknown[]) => json({ network: { displayname: "WhatsApp" }, login_flows: [], homeserver: SERVER_NAME, bridge_bot: "@whatsappbot:x", command_prefix: "!wa", logins });
-    const notFound = () => json({ errcode: "M_NOT_FOUND", error: "Login not found" }, 404);
-    let linked: unknown[] = [];
-    host.on("GET", route("whatsapp", "/whoami"), () => whoami(linked));
-    for (const processId of ["wa1", "wa2", "wa3"]) {
-      host.on("POST", route("whatsapp", `/login/step/${processId}/${QR_STEP.step_id}/display_and_wait`), notFound);
-    }
-
-    host.on("POST", route("whatsapp", "/login/start/qr"), () => json({ login_id: "wa1", ...QR_STEP }));
-    await call("/whatsapp/login/start", { method: "POST", body: { flowId: "qr" } });
-    linked = [{ id: "15550100", name: "+1 555 0100", state: { state_event: "CONNECTING", timestamp: 1 }, profile: {} }];
-    const done = await call("/whatsapp/login/step", { method: "POST", body: { loginProcessId: "wa1", stepId: QR_STEP.step_id } });
-    expect(done.body).toEqual({ loginProcessId: "wa1", step: { type: "complete", loginId: "15550100" } });
-    expect((await call("/whatsapp/login/step", { method: "POST", body: { loginProcessId: "wa1", stepId: QR_STEP.step_id } })).status).toBe(404);
-
-    // Nothing linked, or only a login that still needs re-linking: the flow really expired.
-    for (const [processId, logins] of [["wa2", []], ["wa3", [{ id: "15550101", name: "Old", state: { state_event: "BAD_CREDENTIALS", timestamp: 1 }, profile: {} }]]] as const) {
-      linked = [...logins];
-      host.on("POST", route("whatsapp", "/login/start/qr"), () => json({ login_id: processId, ...QR_STEP }));
-      await call("/whatsapp/login/start", { method: "POST", body: { flowId: "qr" } });
-      const expired = await call("/whatsapp/login/step", { method: "POST", body: { loginProcessId: processId, stepId: QR_STEP.step_id } });
-      expect(expired.body).toEqual({ loginProcessId: processId, step: { type: "failed", reason: "expired" } });
-    }
-  });
-
-  it("keeps reporting expired when the bridge cannot list logins after a vanished process", async () => {
     const { call, host, logs } = await harness();
-    host.on("GET", route("telegram", "/whoami"), () => json({ errcode: "M_UNKNOWN", error: "db down" }, 500));
-    host.on("POST", route("telegram", "/login/start/phone"), () => json({ login_id: "tg1", ...PHONE_STEP }));
-    host.on("POST", route("telegram", `/login/step/tg1/${PHONE_STEP.step_id}/user_input`), () => json({ errcode: "M_NOT_FOUND", error: "Login not found" }, 404));
-    await call("/telegram/login/start", { method: "POST", body: { flowId: "phone" } });
-    const expired = await call("/telegram/login/step", { method: "POST", body: { loginProcessId: "tg1", stepId: PHONE_STEP.step_id, fields: { phone_number: "+15550100" } } });
-    expect(expired.body).toEqual({ loginProcessId: "tg1", step: { type: "failed", reason: "expired" } });
+    const login = (id: string, state: string) => ({ id, name: id, state: { state_event: state, timestamp: 1 }, profile: {} });
+    let whoami = json({ logins: [login("15550100", "CONNECTING")] });
+    host.on("GET", route("whatsapp", "/whoami"), () => whoami);
+    // Then: nothing linked, only a login that needs re-linking, or a bridge that cannot list logins.
+    const cases = [["wa1", { type: "complete", loginId: "15550100" }], ["wa2", json({ logins: [] })],
+      ["wa3", json({ logins: [login("15550101", "BAD_CREDENTIALS")] })], ["wa4", json({ errcode: "M_UNKNOWN", error: "db down" }, 500)]] as const;
+    for (const [processId, next] of cases) {
+      if (next instanceof Response) whoami = next;
+      host.on("POST", route("whatsapp", "/login/start/qr"), () => json({ login_id: processId, ...QR_STEP }));
+      host.on("POST", route("whatsapp", `/login/step/${processId}/${QR_STEP.step_id}/display_and_wait`), () => json({ errcode: "M_NOT_FOUND", error: "Login not found" }, 404));
+      await call("/whatsapp/login/start", { method: "POST", body: { flowId: "qr" } });
+      const result = await call("/whatsapp/login/step", { method: "POST", body: { loginProcessId: processId, stepId: QR_STEP.step_id } });
+      expect(result.body).toEqual({ loginProcessId: processId, step: next instanceof Response ? { type: "failed", reason: "expired" } : next });
+    }
     expect(logs.join("\n")).not.toContain("db down");
   });
 
