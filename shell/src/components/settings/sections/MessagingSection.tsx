@@ -4,7 +4,7 @@ import { ChatAppsPanel, type MessagingBridgeFetch } from "@matrix-os/ui/messagin
 import { useAuth } from "@clerk/nextjs";
 import { isSelfHostedRuntime } from "@/lib/self-host-mode";
 import { useSocket } from "@/hooks/useSocket";
-import { getGatewayUrl } from "@/lib/gateway";
+import { gatewayRequestUrl } from "@/lib/gateway";
 import { WHATSAPP_SETTINGS_PATH } from "@matrix-os/contracts";
 import { useSyncExternalStore } from "react";
 const subscribeRuntime = () => () => {};
@@ -46,14 +46,15 @@ function ManagedMessaging({ mobile }: { mobile: boolean }) {
   const { userId, sessionId, getToken } = useAuth();
   const { subscribe, connected, connectionEpoch } = useSocket();
   const scope = JSON.stringify([userId, sessionId]);
+  // The tab's computer (`/vm/<handle>` path or root `?runtime=`) keys the panel, so switching computers refetches.
+  const chatAppsScope = JSON.stringify([userId, sessionId, gatewayRequestUrl("")]);
   const bridgeFetch: MessagingBridgeFetch = async (path, init) => {
     if (!userId) return signInRequired();
     const token = await getToken();
     if (!token) return signInRequired();
     const headers = new Headers(init.headers);
     headers.set("authorization", `Bearer ${token}`);
-    // The gateway URL keeps an explicit `/vm/<handle>` (and runtime) selection, so the tab talks to the computer it shows.
-    return fetch(`${getGatewayUrl()}${path}`, { ...init, headers, signal: init.signal ?? AbortSignal.timeout(10_000) });
+    return fetch(gatewayRequestUrl(path), { ...init, headers, signal: init.signal ?? AbortSignal.timeout(10_000) });
   };
   return (
     <MessagingContent>
@@ -75,7 +76,7 @@ function ManagedMessaging({ mobile }: { mobile: boolean }) {
           return res.json();
         }}
       />
-      {mobile ? null : <ChatAppsPanel scope={scope} fetch={bridgeFetch} subscribe={subscribe} connected={connected} connectionEpoch={connectionEpoch} />}
+      {mobile ? null : <ChatAppsPanel scope={chatAppsScope} fetch={bridgeFetch} subscribe={subscribe} connected={connected} connectionEpoch={connectionEpoch} />}
     </MessagingContent>
   );
 }
