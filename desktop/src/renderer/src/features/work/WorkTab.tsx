@@ -10,18 +10,8 @@ import { ChatSharingButton } from "../chat/ChatSharingButton";
 import { ChatFileNavigationProvider } from "./ChatFileNavigation";
 import { CanonicalChatClientProvider } from "../chat/CanonicalChatClientContext";
 import { ArrowLeft, PanelLeftCloseIcon, PanelRightCloseIcon, PanelRightOpen } from "@renderer/lib/hugeicons";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-  type ComponentProps,
-  type Ref,
-  type RefObject,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps, type Ref, type RefObject, useContext } from "react";
+import { StudioPresentationContext } from "../studio/studio-context";
 import type { CanonicalChatDetailResponse, CanonicalChatRecord, TerminalSessionSummary } from "@matrix-os/contracts";
 import {
   createCanonicalChatClient,
@@ -195,9 +185,10 @@ function WorkTabContent({
   const hostedChrome = surfaceChromeHost !== null;
   const [botHeaderContainer, setBotHeaderContainer] = useState<HTMLElement | null>(null);
   const hostedRuntime = useWorkSurfaceRuntime();
+  const inStudio = useContext(StudioPresentationContext);
   const [responsive, setResponsive] = useState<WorkResponsiveState>({
     layout: "narrow",
-    navigationOpen: true,
+    navigationOpen: !inStudio,
     inspectorOpen: false,
     narrowPane: "chat",
     narrowPaneRouteKey: null,

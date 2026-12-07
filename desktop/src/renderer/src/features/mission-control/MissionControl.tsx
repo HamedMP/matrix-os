@@ -1,4 +1,6 @@
 import { useEffect } from "react";
+import StudioShell from "../studio/StudioShell";
+import { useStudioSpike } from "../../stores/studio-spike";
 import { useConnection } from "../../stores/connection";
 import { useBoard } from "../../stores/board";
 import { useCodingAgentWorkspace } from "../../stores/coding-agent-workspace";
@@ -150,6 +152,7 @@ export default function MissionControl() {
     });
   }, [api, runtimeScope, runtimeSlot]);
 
+  const studioSpike = useStudioSpike((state) => state.enabled);
   return (
     <div
       className="relative flex flex-1 overflow-hidden"
@@ -157,8 +160,10 @@ export default function MissionControl() {
         background: "var(--bg-app)",
       }}
     >
-      <NavigationHeader />
-      <NativeDesktopShell overlayOpen={rendererOverlayOpen} />
+      {studioSpike ? <StudioShell /> : <>
+        <NavigationHeader />
+        <NativeDesktopShell overlayOpen={rendererOverlayOpen} />
+      </>}
       <Composer />
       <CommandPalette />
       <QuickOpen />
