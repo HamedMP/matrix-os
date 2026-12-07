@@ -8,7 +8,7 @@ import type { ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { createPlatformGoogleCollectionAdmission, type InternalGoogleCollectionAdmission } from './google-collection-admission.js';
 import {
   createPlatformGoogleWorkspace, loadDiscordConnectConfig, loadGitHubConnectConfig, loadGoogleWorkspaceConfig,
-  loadBoxConnectConfig, loadDropboxConnectConfig, loadJiraConnectConfig, loadLinearConfig, loadNotionConfig, loadSlackConnectConfig, type GatewayGoogleWorkspaceModule,
+  loadBoxConnectConfig, loadDropboxConnectConfig, loadJiraConnectConfig, loadLinearConfig, loadNotionConfig, loadSlackConnectConfig, loadZendeskConnectConfig, type GatewayGoogleWorkspaceModule,
 } from './google-workspace-startup.js';
 import { loadGmailPipedreamAttemptConfig } from './gmail-pipedream-attempt-config.js';
 import { createConfiguredLegacyIntegration, resolvePlatformIntegrationConfig } from './integration-config.js';
@@ -148,8 +148,9 @@ export async function bootstrapConnectApps(input: {
   const jira = loadJiraConnectConfig(env);
   const dropbox = loadDropboxConnectConfig(env);
   const box = loadBoxConnectConfig(env);
-  const workspaceConfig = googleDrive || linear || slackConnect || discordConnect || githubConnect || notion || jira || dropbox || box
-    ? { googleDrive, linear, slack: slackConnect, discord: discordConnect, github: githubConnect, notion, jira, dropbox, box } : undefined;
+  const zendesk = loadZendeskConnectConfig(env);
+  const workspaceConfig = googleDrive || linear || slackConnect || discordConnect || githubConnect || notion || jira || dropbox || box || zendesk
+    ? { googleDrive, linear, slack: slackConnect, discord: discordConnect, github: githubConnect, notion, jira, dropbox, box, zendesk } : undefined;
   if (!integrationConfig && !requiresPlatformGmailRuntime(env) && !workspaceConfig) return {};
 
   const [

@@ -38,6 +38,7 @@ describe("OAuth marketplace expansion", () => {
       linear: "https://linear.app/static/apple-touch-icon.png?v=2",
       notion: "https://www.notion.com/front-static/favicon.ico",
       slack: "https://a.slack-edge.com/9cc0056/img/icons/favicon-32.png",
+      zendesk: "https://developer.zendesk.com/icons/icon-96x96.png",
     };
     for (const service of listServices()) {
       if (vendorLogos[service.id]) {

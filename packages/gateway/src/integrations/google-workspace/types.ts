@@ -9,10 +9,11 @@ const slackAccountPrefix = "matrix_slack_";
 const discordAccountPrefix = "matrix_discord_";
 const jiraAccountPrefix = "matrix_jira_";
 const dropboxAccountPrefix = "matrix_dropbox_";
+const zendeskAccountPrefix = "matrix_zendesk_";
 const githubAccountPrefix = "matrix_github_";
 const notionAccountPrefix = "matrix_notion_";
 const boxAccountPrefix = "matrix_box_";
-export const WORKSPACE_OAUTH_FAMILIES = ["google-workspace", "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box"] as const;
+export const WORKSPACE_OAUTH_FAMILIES = ["google-workspace", "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk"] as const;
 export type WorkspaceOAuthFamily = (typeof WORKSPACE_OAUTH_FAMILIES)[number];
 
 export const googleWorkspaceAccountId = (id: string) => `${accountPrefix}${id}`;
@@ -26,6 +27,7 @@ const accountPrefixes: Record<WorkspaceOAuthFamily, string> = {
   jira: jiraAccountPrefix,
   dropbox: dropboxAccountPrefix,
   box: boxAccountPrefix,
+  zendesk: zendeskAccountPrefix,
 };
 export const workspaceOAuthFamily = (service: WorkspaceOAuthService): WorkspaceOAuthFamily =>
   isGoogleWorkspaceService(service) ? "google-workspace" : service;
