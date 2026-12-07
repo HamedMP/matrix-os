@@ -20,7 +20,8 @@ const clickupAccountPrefix = "matrix_clickup_";
 const todoistAccountPrefix = "matrix_todoist_";
 const hubspotAccountPrefix = "matrix_hubspot_";
 const stripeAccountPrefix = "matrix_stripe_";
-export const WORKSPACE_OAUTH_FAMILIES = ["google-workspace", "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom", "airtable", "clickup", "todoist", "hubspot", "stripe"] as const;
+const xeroAccountPrefix = "matrix_xero_";
+export const WORKSPACE_OAUTH_FAMILIES = ["google-workspace", "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom", "airtable", "clickup", "todoist", "hubspot", "stripe", "xero"] as const;
 export type WorkspaceOAuthFamily = (typeof WORKSPACE_OAUTH_FAMILIES)[number];
 
 export const googleWorkspaceAccountId = (id: string) => `${accountPrefix}${id}`;
@@ -38,13 +39,14 @@ const accountPrefixes: Record<WorkspaceOAuthFamily, string> = {
   asana: asanaAccountPrefix,
   intercom: intercomAccountPrefix,
   airtable: airtableAccountPrefix,
+  xero: xeroAccountPrefix,
   stripe: stripeAccountPrefix,
   hubspot: hubspotAccountPrefix,
   todoist: todoistAccountPrefix,
   clickup: clickupAccountPrefix,
 };
 export const workspaceOAuthFamily = (service: WorkspaceOAuthService): WorkspaceOAuthFamily =>
-  isGoogleWorkspaceService(service) ? "google-workspace" : service;
+  isGoogleWorkspaceService(service) ? "google-workspace" : service === "xero_accounting_api" ? "xero" : service;
 export const workspaceAccountId = (id: string, service: WorkspaceOAuthService) =>
   `${accountPrefixes[workspaceOAuthFamily(service)]}${id}`;
 export const isWorkspaceAccountId = (id: string) => Object.values(accountPrefixes).some(prefix => id.startsWith(prefix));

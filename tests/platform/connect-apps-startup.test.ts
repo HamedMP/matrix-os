@@ -94,6 +94,10 @@ it("boots the configured provider consent routes without Pipedream and closes ea
         STRIPE_CONNECT_OAUTH_DEVELOPER_KEY: ["rk", "test", "fixtureOAuthKeyOnly"].join("_"),
         STRIPE_CONNECT_OAUTH_CALLBACK_URL: "https://app.matrix-os.com/api/integrations/stripe/oauth/callback",
         STRIPE_CONNECT_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 8).toString("base64url"),
+        XERO_CONNECT_OAUTH_CLIENT_ID: "xero-fixture",
+        XERO_CONNECT_OAUTH_CLIENT_SECRET: "xero-fixture-secret",
+        XERO_CONNECT_OAUTH_CALLBACK_URL: "https://app.matrix-os.com/api/integrations/xero/oauth/callback",
+        XERO_CONNECT_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64url"),
       },
       platformDatabaseUrl: "postgres://fixture/platform",
       backgroundWorkersEnabled: false,
@@ -107,7 +111,7 @@ it("boots the configured provider consent routes without Pipedream and closes ea
     const app = new Hono<{ Variables: { platformUserId: string } }>();
     app.use("*", async (c, next) => { c.set("platformUserId", owner.clerk_id); await next(); });
     app.route("/", connectors.integrationRoutes!);
-    for (const [service, family] of [["google_calendar", "google-workspace"], ["jira", "jira"], ["dropbox", "dropbox"], ["box", "box"], ["zendesk", "zendesk"], ["asana", "asana"], ["intercom", "intercom"], ["airtable", "airtable"], ["clickup", "clickup"], ["todoist", "todoist"], ["hubspot", "hubspot"], ["stripe", "stripe"]]) {
+    for (const [service, family] of [["google_calendar", "google-workspace"], ["jira", "jira"], ["dropbox", "dropbox"], ["box", "box"], ["zendesk", "zendesk"], ["asana", "asana"], ["intercom", "intercom"], ["airtable", "airtable"], ["clickup", "clickup"], ["todoist", "todoist"], ["hubspot", "hubspot"], ["stripe", "stripe"], ["xero_accounting_api", "xero"]]) {
       const response = await app.request("/connect", {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ service }),
       });

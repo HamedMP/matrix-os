@@ -1,7 +1,8 @@
 import { z } from "zod/v4";
+import { xeroConnectionsSchema } from "./catalog-bound-action.js";
 import { FINANCE_WRITE_ACTIONS } from "./finance-writes.js";
 import { createBoundedIntegrationProxy, withinIntegrationDeadline, type BoundedIntegrationProxyOptions } from "./bounded-proxy-transport.js";
-import { NUMERIC_ID, UUID } from "./catalog-fields.js";
+import { NUMERIC_ID } from "./catalog-fields.js";
 import { encodeStripeForm } from "./stripe-connect-apps/form.js";
 
 export class FinanceWriteError extends Error {
@@ -10,7 +11,6 @@ export class FinanceWriteError extends Error {
 const inputSchema = z.strictObject({ externalUserId: z.string().min(1).max(160).regex(/^[A-Za-z0-9_.:@-]+$/), accountId: z.string().min(1).max(160).regex(/^[A-Za-z0-9_-]+$/),
   serviceId: z.enum(["stripe", "quickbooks", "xero_accounting_api"]), actionId: z.string().min(1).max(40), params: z.record(z.string(), z.unknown()) });
 const companySchema = z.object({ CompanyInfo: z.object({ Id: NUMERIC_ID.schema }) });
-const tenantsSchema = z.array(z.object({ tenantId: UUID.schema })).max(100);
 
 /** Fixed profile actions only. No payment instruments, balances, invoices, ledgers, or arbitrary URLs.
  * Stripe requires form encoding: docs.stripe.com/api/customers/{create,update}.
@@ -34,7 +34,7 @@ export function createBoundedFinanceAction(options: Omit<BoundedIntegrationProxy
         // by a successful exact-company request under the immutable selected account.
         companySchema.parse(await proxy({ ...identity, method: "GET", url: `https://quickbooks.api.intuit.com/v3/company/${params.companyId}/companyinfo/${params.companyId}?minorversion=75` }, signal));
       } else if (input.serviceId === "xero_accounting_api") {
-        const tenants = tenantsSchema.parse(await proxy({ ...identity, method: "GET", url: "https://api.xero.com/connections" }, signal));
+        const tenants = xeroConnectionsSchema.parse(await proxy({ ...identity, method: "GET", url: "https://api.xero.com/connections" }, signal));
         tenantId = String(params.tenantId);
         if (!tenants.some(tenant => tenant.tenantId === tenantId)) throw new FinanceWriteError();
       }
