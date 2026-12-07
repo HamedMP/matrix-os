@@ -109,23 +109,9 @@ shell/playwright-report/
 !.claude/skills/preview-env/
 /skills/
 skills-lock.json
-# Symphony worker skills must be present in unattended repo clones
+# Repo-shared .agents skills are re-included one by one
 !.agents/skills/
 .agents/skills/*
-!.agents/skills/commit/
-!.agents/skills/commit/**
-!.agents/skills/debug/
-!.agents/skills/debug/**
-!.agents/skills/land/
-!.agents/skills/land/**
-!.agents/skills/launch-app/
-!.agents/skills/launch-app/**
-!.agents/skills/linear/
-!.agents/skills/linear/**
-!.agents/skills/pull/
-!.agents/skills/pull/**
-!.agents/skills/push/
-!.agents/skills/push/**
 !.agents/skills/worktree-pr-monitor/
 !.agents/skills/worktree-pr-monitor/**
 !.agents/skills/matrix-handoff/
@@ -143,13 +129,10 @@ skills-lock.json
 # Release runbooks for platform Cloud Run and host-bundle stable promotion
 !.agents/skills/release-platform/
 !.agents/skills/release-platform/**
-!.claude/skills/release-platform
 !.agents/skills/release-matrix-stable/
 !.agents/skills/release-matrix-stable/**
-!.claude/skills/release-matrix-stable
 !.agents/skills/release-full-stable/
 !.agents/skills/release-full-stable/**
-!.claude/skills/release-full-stable
 # Team-only macOS demo recorder; never part of the shipped skills/matrix pack
 !.agents/skills/product-demo-video/
 !.agents/skills/product-demo-video/**
@@ -158,13 +141,6 @@ skills-lock.json
 !.agents/skills/verify-funded-ai-ledger/
 !.agents/skills/verify-funded-ai-ledger/**
 !.claude/skills/verify-funded-ai-ledger
-# Skills shipped in the matrix-dev plugin: symlinks to the canonical .agents/skills copies
-!.claude/skills/daily-update
-!.claude/skills/monitor-stack-reviews
-!.claude/skills/release-notes
-!.claude/skills/unblock-tickets
-!.claude/skills/worktree-pr-monitor
-!.claude/skills/wrap-up
 # Matrix OS seeds its own skills under home/ -- track them explicitly
 !home/agents/skills/
 !home/agents/skills/**

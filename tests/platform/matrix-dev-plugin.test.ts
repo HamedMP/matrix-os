@@ -1,4 +1,4 @@
-import { lstat, readFile, readlink } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -27,15 +27,16 @@ describe("matrix-dev plugin", () => {
     expect(docsContractCommand).toContain("tests/platform/matrix-dev-plugin.test.ts");
   });
 
-  it.each(MATRIX_DEV_SKILLS)("%s is one skill for Codex, Claude Code, and the plugin", async (name) => {
+  it.each(MATRIX_DEV_SKILLS)("%s has one copy per agent: .agents/skills for Codex, the plugin for Claude Code", async (name) => {
     const skill = await read(`.agents/skills/${name}/SKILL.md`);
     expect(skill).toMatch(new RegExp(`^---\\nname: ${name}\\ndescription: .+\\n---\\n`));
     // Arguments reach a skill as text; the placeholder is only filled for Claude Code commands.
     expect(skill).not.toContain("$ARGUMENTS");
 
-    const link = resolve(repoRoot, `.claude/skills/${name}`);
-    expect((await lstat(link)).isSymbolicLink()).toBe(true);
-    expect(await readlink(link)).toBe(`../../.agents/skills/${name}`);
+    // A checkout link would list the skill twice next to matrix-dev:<name>.
+    await expect(lstat(resolve(repoRoot, `.claude/skills/${name}`))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
 
     // A second copy in .claude/commands would drift from the skill.
     await expect(lstat(resolve(repoRoot, `.claude/commands/${name}.md`))).rejects.toMatchObject({
@@ -118,7 +119,7 @@ describe("matrix-dev plugin", () => {
     expect(marketplace.plugins[0]).not.toHaveProperty("version");
   });
 
-  it("is registered for this repository with auto-update on", async () => {
+  it("is registered and enabled for this repository with auto-update on", async () => {
     const settings = await readJson(".claude/settings.json");
     expect(settings.extraKnownMarketplaces["matrix-os-dev"]).toEqual({
       // Fetching the one file works where a subdirectory path on a repository
@@ -130,9 +131,9 @@ describe("matrix-dev plugin", () => {
       },
       autoUpdate: true,
     });
-    // In this repository the skills already load from .claude/skills; enabling
-    // the plugin here as well would list every skill twice.
-    expect(settings.enabledPlugins ?? {}).not.toHaveProperty("matrix-dev@matrix-os-dev");
+    // Claude Code loads these skills only from the plugin, so the checkout has
+    // no .claude/skills links for them and each skill is listed once.
+    expect(settings.enabledPlugins).toMatchObject({ "matrix-dev@matrix-os-dev": true });
   });
 
   it("is offered to Codex from the developer marketplace", async () => {
