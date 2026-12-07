@@ -63,11 +63,14 @@ describe("formatCaseReport", () => {
   });
 
   it("escapes model text and caps the diagnosis at 1500 characters", () => {
-    const text = formatCaseReport({ ...report, diagnosis: `<!channel> ${"x".repeat(3000)}`, sentText: "<@U1> hi" });
+    // Ordinary words, not one long run: a long unbroken token is redacted as secret-shaped.
+    const text = formatCaseReport({ ...report, diagnosis: `<!channel> ${"word ".repeat(600)}`, sentText: "<@U1> hi" });
     expect(text).not.toContain("<!channel>");
     expect(text).not.toContain("<@U1>");
     expect(text).toContain("&lt;!channel&gt;");
-    expect(text.match(/x+/)![0].length).toBeLessThanOrEqual(1500);
+    const words = text.split("\n").find(line => line.startsWith("*Diagnosis:*"))!.match(/word/g)!.length;
+    expect(words).toBeGreaterThan(250);
+    expect(words).toBeLessThanOrEqual(1500 / "word ".length);
   });
 
   it("keeps model text from spoofing fields: newlines collapse and emphasis/code characters are neutralized", () => {
