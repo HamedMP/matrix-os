@@ -6,6 +6,7 @@ import { useConnection } from "../../stores/connection";
 import { useCompatibilityRepair } from "../../lib/use-compatibility-repair";
 import CompatibilityUpdatePanel from "./CompatibilityUpdatePanel";
 import { useUi } from "../../stores/ui";
+import { readDismissedNotices, rememberDismissedNotice } from "./compatibility-dismissals";
 
 /** Advisory only: never move the titlebar, hide apps, or unmount drafts. */
 export default function RuntimeCompatibilityGate({ children }: { children: ReactNode }) {
@@ -14,11 +15,13 @@ export default function RuntimeCompatibilityGate({ children }: { children: React
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
   const [operationHidden, setOperationHidden] = useState(false);
   // Dismiss the current release pair, not every future mismatch on this computer.
-  // Keep only the last 16 pairs and scope them to the current API connection.
+  // Session dismissals follow the API connection; "Later" also persists per
+  // computer so a relaunch does not ask again about the same pair.
   const [dismissed, setDismissed] = useState<{ api: typeof api; keys: string[] }>({ api, keys: [] });
   const [nativeEmbedsSuspended, setNativeEmbedsSuspended] = useState(false);
   const notice = status === "checking" || status === "aligned" || status === "unavailable" ? null : noticeKey;
-  const requestedOpen = notice !== null && (dismissed.api !== api || !dismissed.keys.includes(notice));
+  const persistedDismissal = notice !== null && readDismissedNotices(runtimeSlot).includes(notice);
+  const requestedOpen = notice !== null && !persistedDismissal && (dismissed.api !== api || !dismissed.keys.includes(notice));
   const repair = useCompatibilityRepair(api, runtimeSlot, requestedOpen);
   const open = requestedOpen || (repair.busy && !operationHidden);
   const dismiss = (key: string) => setDismissed((previous) => {
@@ -27,7 +30,10 @@ export default function RuntimeCompatibilityGate({ children }: { children: React
   });
   const close = () => {
     setOperationHidden(true);
-    if (notice) dismiss(notice);
+    if (notice) {
+      dismiss(notice);
+      rememberDismissedNotice(runtimeSlot, notice);
+    }
   };
   useLayoutEffect(() => {
     if (!open) return;

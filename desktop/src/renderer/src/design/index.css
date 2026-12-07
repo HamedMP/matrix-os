@@ -133,8 +133,10 @@ textarea,
 }
 
 /* ── Focus visibility (keyboard-first, US6) ───────────────────── */
-/* The onboarding widget (.mxo-root) ships its own focus treatment. */
-:focus-visible:where(:not(.mxo-root *)) {
+/* The onboarding widget (.mxo-root) ships its own focus treatment.
+   [data-no-focus-ring] marks a field that is the only focus target of its
+   surface (the command palette input), where the caret already shows focus. */
+:focus-visible:where(:not(.mxo-root *, [data-no-focus-ring])) {
   outline: none;
   box-shadow: var(--focus-ring);
   border-radius: var(--radius-sm);

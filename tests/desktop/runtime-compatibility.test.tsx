@@ -17,6 +17,7 @@ beforeEach(() => {
     ? { version: "0.1.0", source } : { ok: true }) });
   useUi.setState({ rendererOverlayCount: 0 });
   useConnection.setState({ api: null, runtimeSlot: "primary" });
+  window.localStorage.clear();
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -98,6 +99,31 @@ describe("runtime compatibility lifecycle", () => {
     await screen.findByRole("dialog", { name: "Update Matrix OS" });
     fireEvent.click(screen.getByRole("button", { name: "Later" }));
     act(() => useConnection.setState({ api: client(get), runtimeSlot: "another-computer" }));
+    await screen.findByRole("dialog", { name: "Update Matrix OS" });
+  });
+  it("remembers Later for the same release pair after the app relaunches", async () => {
+    const get = vi.fn().mockResolvedValue(future);
+    useConnection.setState({ api: client(get) });
+    const first = render(<RuntimeCompatibilityGate><div>Workspace</div></RuntimeCompatibilityGate>);
+    await screen.findByRole("dialog", { name: "Update Matrix OS" });
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    first.unmount();
+    const relaunched = vi.fn().mockResolvedValue(future);
+    useConnection.setState({ api: client(relaunched) });
+    render(<RuntimeCompatibilityGate><div>Workspace</div></RuntimeCompatibilityGate>);
+    await waitFor(() => expect(relaunched).toHaveBeenCalledWith("/api/system/info", expect.anything()));
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  it("shows the notice again after relaunch when the release pair changed", async () => {
+    const get = vi.fn().mockResolvedValue(future);
+    useConnection.setState({ api: client(get) });
+    const first = render(<RuntimeCompatibilityGate><div>Workspace</div></RuntimeCompatibilityGate>);
+    await screen.findByRole("dialog", { name: "Update Matrix OS" });
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    first.unmount();
+    useConnection.setState({ api: client(vi.fn().mockResolvedValue({ ...future, build: { sha: "d".repeat(40) } })) });
+    render(<RuntimeCompatibilityGate><div>Workspace</div></RuntimeCompatibilityGate>);
     await screen.findByRole("dialog", { name: "Update Matrix OS" });
   });
   it("does not turn missing build provenance into a release-alignment success or a network modal", async () => {

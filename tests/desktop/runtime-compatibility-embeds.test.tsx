@@ -13,6 +13,7 @@ const source = { commit: "b".repeat(40), ancestors: ["a".repeat(40)] };
 const compatible = { version: "v1", build: { sha: source.commit } };
 const incompatible = { version: "v2", build: { sha: "a".repeat(40) } };
 beforeEach(() => {
+  window.localStorage.clear();
   useUi.setState(useUi.getInitialState(), true);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
 });

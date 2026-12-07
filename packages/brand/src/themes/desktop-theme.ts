@@ -10,27 +10,30 @@ export function chromeToSemanticVars(chrome: ChromeColors, paletteId = 'matrix')
     "--bg-raised": chrome.surface3,
     "--bg-overlay": chrome.popover,
     "--bg-sunken": chrome.surface0,
-    "--bg-hover": chrome.accent,
-    "--bg-active": chrome.secondary,
-    "--bg-selected": chrome.secondary,
+    // Hover and selection are translucent washes of the foreground, so they
+    // read the same on the app, sidebar, card and popover layers.
+    "--bg-hover": `color-mix(in srgb, ${chrome.foreground} 5%, transparent)`,
+    "--bg-active": `color-mix(in srgb, ${chrome.foreground} 8%, transparent)`,
+    "--bg-selected": `color-mix(in srgb, ${chrome.foreground} 8%, transparent)`,
 
     "--sidebar": chrome.sidebar,
     "--sidebar-foreground": chrome.sidebarForeground,
     "--sidebar-accent": chrome.sidebarAccent,
     "--sidebar-accent-foreground": chrome.sidebarAccentForeground,
-    "--sidebar-border": chrome.sidebarBorder,
+    "--sidebar-border": `color-mix(in srgb, ${chrome.foreground} 8%, transparent)`,
     "--forest": chrome.sidebar,
     "--forest-deep": chrome.surface0,
     "--forest-foreground": chrome.sidebarForeground,
     "--forest-muted": chrome.mutedForeground,
 
-    "--border-subtle": chrome.border,
-    "--border-default": chrome.border,
+    // Hairlines: separation comes from faint foreground lines, not grey fills.
+    "--border-subtle": `color-mix(in srgb, ${chrome.foreground} 8%, transparent)`,
+    "--border-default": `color-mix(in srgb, ${chrome.foreground} 11%, transparent)`,
     "--border-strong": chrome.input,
 
     "--text-primary": chrome.foreground,
     "--text-secondary": chrome.mutedForeground,
-    "--text-tertiary": chrome.mutedForeground,
+    "--text-tertiary": `color-mix(in srgb, ${chrome.mutedForeground} 82%, ${chrome.background})`,
     "--text-disabled": chrome.mutedForeground,
     "--bg-disabled": chrome.muted,
     "--muted": chrome.muted,
@@ -81,6 +84,6 @@ export function chromeToSemanticVars(chrome: ChromeColors, paletteId = 'matrix')
 
     // color-mix keeps the ring translucent for any CSS color form (hex,
     // rgba, oklch); appending a hex alpha only works for 6-digit hex.
-    "--focus-ring": `0 0 0 3px color-mix(in srgb, ${chrome.ring} 33%, transparent)`,
+    "--focus-ring": `0 0 0 2px color-mix(in srgb, ${chrome.foreground} 30%, transparent)`,
   };
 }

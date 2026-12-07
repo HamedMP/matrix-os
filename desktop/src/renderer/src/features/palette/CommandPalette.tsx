@@ -3,7 +3,7 @@ import { Command } from "cmdk";
 import { Notebook } from "@renderer/lib/hugeicons";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { AgentThreadSummary, ReviewSummary, RuntimeSummary, TerminalSessionSummary } from "@matrix-os/contracts";
-import { ClipboardCheck, GitBranch, Globe2, Kanban, LayoutGrid, MessageSquarePlus, PanelsTopLeft, Search, Settings, Sparkles, SquareTerminal } from "@renderer/lib/hugeicons";
+import { ClipboardCheck, FolderPlus, GitBranch, Globe2, Kanban, LayoutGrid, MessageSquarePlus, PanelsTopLeft, Plug, Search, Settings, Sparkles, SquareTerminal } from "@renderer/lib/hugeicons";
 import { appIconUrl, useAppsQuery } from "../apps/apps.api";
 import { useBoard } from "../../stores/board";
 import { useCodingAgentWorkspace } from "../../stores/coding-agent-workspace";
@@ -238,12 +238,12 @@ export default function CommandPalette() {
         aria-label="Close command palette"
         tabIndex={-1}
         className="absolute inset-0 h-full w-full cursor-default border-0 p-0"
-        style={{ background: "rgba(0,0,0,0.45)" }}
+        style={{ background: "var(--overlay-dim)" }}
         onClick={() => setOpen(false)}
       />
       <Command
         label="Search commands"
-        className="fade-in relative z-10 w-[min(760px,calc(100vw-32px))] overflow-hidden rounded-2xl border"
+        className="fade-in relative z-10 w-[min(640px,calc(100vw-32px))] overflow-hidden rounded-xl border [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:pt-2.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--text-tertiary)]"
         style={{
           background: "var(--bg-overlay)",
           borderColor: "var(--border-default)",
@@ -253,27 +253,28 @@ export default function CommandPalette() {
           if (e.key === "Escape") setOpen(false);
         }}
       >
-        <div className="flex h-16 items-center gap-3 border-b px-5" style={{ borderColor: "var(--border-subtle)" }}>
-          <Search size={24} aria-hidden="true" style={{ color: "var(--text-tertiary)" }} />
+        <div className="flex h-12 items-center gap-2.5 border-b px-4" style={{ borderColor: "var(--border-subtle)" }}>
+          <Search size={16} aria-hidden="true" style={{ color: "var(--text-tertiary)" }} />
           <Command.Input
             ref={inputRef}
             autoFocus
             value={query}
             onValueChange={setQuery}
             placeholder="Type a command or search…"
-            className="min-w-0 flex-1 rounded-none bg-transparent text-lg outline-none focus-visible:shadow-none"
+            data-no-focus-ring
+            className="min-w-0 flex-1 rounded-none bg-transparent text-[15px] outline-none"
             style={{ color: "var(--text-primary)" }}
           />
-          {paletteLabel ? <kbd className="rounded-full border px-2.5 py-1 text-xs" style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}>{paletteLabel}</kbd> : null}
+          {paletteLabel ? <kbd className="rounded border px-1.5 py-0.5 text-[11px]" style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}>{paletteLabel}</kbd> : null}
         </div>
-        <div role="tablist" aria-label="Command categories" className="flex h-11 items-stretch gap-1 border-b px-4" style={{ borderColor: "var(--border-subtle)" }}>
+        <div role="tablist" aria-label="Command categories" className="flex h-9 items-stretch gap-1 border-b px-3" style={{ borderColor: "var(--border-subtle)" }}>
           {PALETTE_CATEGORIES.map((item) => (
             <button
               key={item.id}
               type="button"
               role="tab"
               aria-selected={category === item.id}
-              className="relative px-3 text-sm font-medium"
+              className="relative px-2 text-[13px] font-medium"
               style={{ color: category === item.id ? "var(--text-primary)" : "var(--text-secondary)" }}
               onClick={() => {
                 setCategory(item.id);
@@ -291,7 +292,7 @@ export default function CommandPalette() {
             {actionError}
           </div>
         ) : null}
-        <Command.List className="max-h-[min(560px,68vh)] overflow-y-auto p-3">
+        <Command.List className="max-h-[min(480px,64vh)] overflow-y-auto px-2 pb-2">
           <Command.Empty
             className="px-3 py-6 text-center text-sm"
             style={{ color: "var(--text-tertiary)" }}
@@ -301,11 +302,9 @@ export default function CommandPalette() {
 
           {showActions ? <Command.Group
             heading="Actions"
-            className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wide"
-            style={{ color: "var(--text-tertiary)" }}
           >
             <PaletteItem
-              icon={<Kanban size={14} />}
+              icon={<FolderPlus size={14} />}
               label="Add project…"
               keywords={["new", "project", "create", "clone", "folder", "github"]}
               onSelect={() => run(() => setCreateProjectOpen(true))}
@@ -337,7 +336,7 @@ export default function CommandPalette() {
             {setupCommands.map((setup) => (
               <PaletteItem
                 key={setup.key}
-                icon={<SquareTerminal size={14} />}
+                icon={<Plug size={14} />}
                 label={setup.label}
                 onSelect={() =>
                   void runProviderSetup(setup)
@@ -357,7 +356,7 @@ export default function CommandPalette() {
           </Command.Group> : null}
 
           {showSettings ? (
-            <Command.Group heading="Settings" style={{ color: "var(--text-tertiary)" }}>
+            <Command.Group heading="Settings">
               <PaletteItem
                 icon={<Settings size={14} />}
                 label="Open settings"
@@ -369,7 +368,7 @@ export default function CommandPalette() {
           ) : null}
 
           {showProjects && projects.length > 0 ? (
-            <Command.Group heading="Recent projects" style={{ color: "var(--text-tertiary)" }}>
+            <Command.Group heading="Recent projects">
               {projects.slice(0, 20).map((p) => (
                 <PaletteItem
                   key={p.slug}
@@ -382,7 +381,7 @@ export default function CommandPalette() {
           ) : null}
 
           {showProjects && cards.length > 0 ? (
-            <Command.Group heading="Tasks" style={{ color: "var(--text-tertiary)" }}>
+            <Command.Group heading="Tasks">
               {cards.slice(0, 30).map((card) => (
                 <PaletteItem
                   key={card.id}
@@ -395,7 +394,7 @@ export default function CommandPalette() {
           ) : null}
 
           {showProjects && reviewCommands.length > 0 ? (
-            <Command.Group heading="Reviews" style={{ color: "var(--text-tertiary)" }}>
+            <Command.Group heading="Reviews">
               {reviewCommands.map((review) => (
                 <PaletteItem
                   key={review.id}
@@ -416,7 +415,7 @@ export default function CommandPalette() {
           ) : null}
 
           {showProjects && threadCommands.length > 0 ? (
-            <Command.Group heading="Threads" style={{ color: "var(--text-tertiary)" }}>
+            <Command.Group heading="Threads">
               {threadCommands.map(({ thread, title }) => (
                 <PaletteItem
                   key={thread.id}
@@ -432,7 +431,7 @@ export default function CommandPalette() {
           ) : null}
 
           {showActions && terminalCommands.length > 0 ? (
-            <Command.Group heading="Agent terminals" style={{ color: "var(--text-tertiary)" }}>
+            <Command.Group heading="Agent terminals">
               {terminalCommands.map((session) => (
                 <PaletteItem
                   key={session.id}
@@ -447,7 +446,7 @@ export default function CommandPalette() {
           ) : null}
 
           {showActions && shellSessions.length > 0 ? (
-            <Command.Group heading="Sessions" style={{ color: "var(--text-tertiary)" }}>
+            <Command.Group heading="Sessions">
               {shellSessions.slice(0, 20).map((session) => {
                 const label = session.name;
                 return (
@@ -465,7 +464,7 @@ export default function CommandPalette() {
           ) : null}
 
           {showActions && apps.length > 0 ? (
-            <Command.Group heading="Apps" style={{ color: "var(--text-tertiary)" }}>
+            <Command.Group heading="Apps">
               {apps.slice(0, 30).map((app) => (
                 <PaletteItem
                   key={app.slug}
@@ -478,7 +477,7 @@ export default function CommandPalette() {
           ) : null}
 
           {showActions && otherTabs.length > 0 ? (
-            <Command.Group heading="Open tabs" style={{ color: "var(--text-tertiary)" }}>
+            <Command.Group heading="Open tabs">
               {otherTabs.map((tab) => (
                 <PaletteItem
                   key={tab.id}
@@ -513,7 +512,7 @@ function PaletteItem({
       data-instant-list-hover
       onSelect={onSelect}
       keywords={keywords}
-      className="flex cursor-default items-center gap-2.5 rounded-md px-2.5 py-2 text-sm data-[selected=true]:bg-[var(--bg-selected)]"
+      className="flex h-8 cursor-default items-center gap-2.5 rounded-md px-2 text-[13px] data-[selected=true]:bg-[var(--bg-selected)]"
       style={{ color: "var(--text-primary)" }}
     >
       <span style={{ color: "var(--text-tertiary)" }}>{icon}</span>
