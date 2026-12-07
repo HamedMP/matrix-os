@@ -4,6 +4,7 @@ import {
   deriveChatAppsSection,
   deriveThreadEntries,
   mergeRefreshedMessages,
+  mergeSentMessage,
   filterConversations,
   linkFailureMessage,
   mergeConversations,
@@ -126,6 +127,21 @@ describe("thread helpers", () => {
     expect(mergeRefreshedMessages(loaded, { items: [m2, m3], nextCursor: "c-page" })).toEqual({ items: [m1, m2, m3], nextCursor: "c-old" });
     // A page that reaches the start of history has no cursor and still merges.
     expect(mergeRefreshedMessages(loaded, { items: [m3] }).items).toEqual([m1, m2, m3]);
+  });
+
+  it("does not let the owner's own send prove continuity, and keeps sends the newest page does not hold yet", () => {
+    const fetched = message({ eventId: "$1", occurredAt: "2026-11-22T10:00:00.000Z" });
+    const early = message({ clientTxnId: "txn-early-01", direction: "outgoing", occurredAt: "2026-11-22T11:02:00.000Z", delivery: "sent" });
+    const late = message({ clientTxnId: "txn-late-001", direction: "outgoing", occurredAt: "2026-11-22T11:03:00.000Z", delivery: "sent" });
+    const loaded = mergeSentMessage(mergeSentMessage({ items: [fetched] }, early), late);
+    expect(loaded.localKeys).toEqual(["txn:txn-early-01", "txn:txn-late-001"]);
+    const newer = [message({ eventId: "$n1", occurredAt: "2026-11-22T11:01:00.000Z" }), early, message({ eventId: "$n2", occurredAt: "2026-11-22T11:05:00.000Z" })];
+    // `early` is the only overlap: continuity is unproven, so the page's cursor wins and `late` stays shown.
+    expect(mergeRefreshedMessages(loaded, { items: newer, nextCursor: "c-gap" })).toEqual({
+      items: [newer[0], early, late, newer[2]],
+      nextCursor: "c-gap",
+      localKeys: ["txn:txn-late-001"],
+    });
   });
 
   it("offers retry only for outgoing Matrix sends the server recorded as failed", () => {

@@ -231,6 +231,43 @@ describe("chat inbox", () => {
     expect(shown.size).toBe(160);
   }, 60_000); // renders 160 rows over several pages; slow on a loaded runner
 
+  it("keeps messages that arrived during an outage reachable when the owner's own reply is the only overlap", async () => {
+    let clientTxnId = "";
+    let reads = 0;
+    const reply = () => message({ clientTxnId, eventId: "$reply", direction: "outgoing", senderName: "Me", body: "On my way", occurredAt: "2026-11-22T11:00:00.000Z", delivery: "sent" });
+    const ws = socket();
+    renderInbox(
+      {
+        [`GET ${BASE}`]: () => ({ body: conversations([ADA]) }),
+        [`POST ${room(ROOM_A)}/send`]: (request) => {
+          clientTxnId = (request.body as { clientTxnId: string }).clientTxnId;
+          return { body: reply() };
+        },
+        [`GET ${room(ROOM_A)}/messages`]: (request) => {
+          if (request.path.includes("cursor=c-gap")) {
+            return { body: messages([message({ eventId: "$gap", body: "missed", occurredAt: "2026-11-22T10:30:00.000Z" })]) };
+          }
+          reads += 1;
+          // More than a page arrived while the socket was down: the newest page reaches back only to the owner's reply.
+          return reads === 1
+            ? { body: messages([message({ eventId: "$1", body: "one", occurredAt: "2026-11-22T10:01:00.000Z" })]) }
+            : { body: messages([reply(), message({ eventId: "$new", body: "newest", occurredAt: "2026-11-22T11:05:00.000Z" })], "c-gap") };
+        },
+      },
+      ws.subscribe,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Ada/ }));
+    await waitFor(() => expect(bubbles()).toEqual(["incoming:one"]));
+    fireEvent.change(screen.getByLabelText("Message Ada"), { target: { value: "On my way" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(within(screen.getByRole("log")).getByText("Sent")).toBeTruthy());
+
+    ws.emit({ type: "messages:changed", scope: "messages", roomId: ROOM_A, updatedAt: "2026-11-22T11:05:00.000Z" });
+    await waitFor(() => expect(bubbles()).toContain("incoming:newest"));
+    fireEvent.click(await screen.findByRole("button", { name: "Load older messages" }));
+    await waitFor(() => expect(bubbles()).toContain("incoming:missed"));
+  });
+
   it("drops an older-messages page whose cursor a refresh replaced meanwhile", async () => {
     const olderPage = deferred<{ body: unknown }>();
     const refreshPage = deferred<{ body: unknown }>();

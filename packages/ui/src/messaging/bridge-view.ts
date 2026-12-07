@@ -148,24 +148,56 @@ export function mergeMessages(existing: MessagingBridgeMessage[], incoming: Mess
 export interface MessagePage {
   items: MessagingBridgeMessage[];
   nextCursor?: string;
+  /** Keys of loaded messages known only from this client's own send responses, not yet from a fetched page. */
+  localKeys?: string[];
+}
+
+/** Adds the server copy of the owner's own send; it proves nothing about history until a fetched page holds it. */
+export function mergeSentMessage(loaded: MessagePage, sent: MessagingBridgeMessage): MessagePage {
+  const key = messageKey(sent);
+  const known = loaded.items.some((item) => messageKey(item) === key);
+  return { ...loaded, items: mergeMessages(loaded.items, [sent]), ...withLocalKeys(known ? loaded.localKeys : [...(loaded.localKeys ?? []), key]) };
+}
+
+/** Merges a first or older fetched page and takes its cursor; its messages are now confirmed by the server. */
+export function mergeFetchedMessages(loaded: MessagePage, page: MessagePage): MessagePage {
+  return { items: mergeMessages(loaded.items, page.items), nextCursor: page.nextCursor, ...unconfirmed(loaded.localKeys, page.items) };
+}
+
+function withLocalKeys(localKeys: string[] | undefined): Pick<MessagePage, "localKeys"> {
+  return localKeys && localKeys.length > 0 ? { localKeys } : {};
+}
+
+/** Own sends still unconfirmed once `fetched` arrived from the server. */
+function unconfirmed(localKeys: string[] | undefined, fetched: MessagingBridgeMessage[]): Pick<MessagePage, "localKeys"> {
+  const fetchedKeys = new Set(fetched.map(messageKey));
+  return withLocalKeys(localKeys?.filter((key) => !fetchedKeys.has(key)));
 }
 
 /**
- * Merges a refreshed newest page into loaded history. When the page does not
- * reach the loaded messages (more arrived than one page holds), keeping the
- * old cursor would leave a permanent hole, so the loaded history and its
- * cursor are replaced together and older messages page in again from there.
+ * Merges a refreshed newest page into loaded history. Continuity is proven only
+ * by a message both from a fetched page and in this page; the owner's own reply
+ * (known from its send response) does not prove it. When the page does not reach
+ * fetched history (more arrived than one page holds), keeping the old cursor would
+ * leave a permanent hole, so the loaded history and its cursor are replaced
+ * together and older messages page in again from there.
  */
 export function mergeRefreshedMessages(loaded: MessagePage, page: MessagePage): MessagePage {
-  if (loaded.items.length === 0) return page;
-  const loadedKeys = new Set(loaded.items.map(messageKey));
-  const overlaps = page.items.some((item) => loadedKeys.has(messageKey(item)));
-  if (!overlaps && page.nextCursor) return page;
-  const items = mergeMessages(loaded.items, page.items);
-  const oldestLoaded = eventTime(loaded.items[0]?.occurredAt);
+  const local = new Set(loaded.localKeys ?? []);
+  const fetched = loaded.items.filter((item) => !local.has(messageKey(item)));
   const oldestPage = page.items.length > 0 ? Math.min(...page.items.map((item) => eventTime(item.occurredAt))) : Number.POSITIVE_INFINITY;
-  const nextCursor = oldestLoaded < oldestPage ? loaded.nextCursor : page.nextCursor;
-  return { items, ...(nextCursor ? { nextCursor } : {}) };
+  const fetchedKeys = new Set(fetched.map(messageKey));
+  const overlaps = page.items.some((item) => fetchedKeys.has(messageKey(item)));
+  if (fetched.length > 0 && !overlaps && page.nextCursor) {
+    // Keep own sends the page does not hold yet only if they belong above its oldest message.
+    const pageKeys = new Set(page.items.map(messageKey));
+    const sends = loaded.items.filter((item) => local.has(messageKey(item)) && !pageKeys.has(messageKey(item)) && eventTime(item.occurredAt) >= oldestPage);
+    return { items: mergeMessages(page.items, sends), nextCursor: page.nextCursor, ...withLocalKeys(sends.map(messageKey)) };
+  }
+  const items = mergeMessages(loaded.items, page.items);
+  const oldestFetched = fetched.length > 0 ? eventTime(fetched[0]?.occurredAt) : Number.POSITIVE_INFINITY;
+  const nextCursor = oldestFetched < oldestPage ? loaded.nextCursor : page.nextCursor;
+  return { items, ...(nextCursor ? { nextCursor } : {}), ...unconfirmed(loaded.localKeys, page.items) };
 }
 
 export interface PendingSend {
