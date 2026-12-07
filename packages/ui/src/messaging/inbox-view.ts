@@ -50,10 +50,18 @@ export function messageKey(message: MessagingBridgeMessage): string {
   return message.clientTxnId ? `txn:${message.clientTxnId}` : `event:${message.eventId ?? ""}`;
 }
 
-/** Oldest first, deduplicated by identity; later copies win so delivery updates apply. */
+/**
+ * Oldest first, deduplicated by identity; later copies win so delivery updates apply,
+ * except that a `sending` copy never replaces a `sent` one: a page read before a send
+ * settled can arrive after its confirmed copy. A later `failed` still applies.
+ */
 export function mergeMessages(existing: MessagingBridgeMessage[], incoming: MessagingBridgeMessage[]): MessagingBridgeMessage[] {
   const byKey = new Map<string, MessagingBridgeMessage>();
-  for (const item of [...existing, ...incoming]) byKey.set(messageKey(item), item);
+  for (const item of [...existing, ...incoming]) {
+    const key = messageKey(item);
+    if (item.delivery === "sending" && byKey.get(key)?.delivery === "sent") continue;
+    byKey.set(key, item);
+  }
   return [...byKey.values()].sort((a, b) => eventTime(a.occurredAt) - eventTime(b.occurredAt));
 }
 
@@ -101,10 +109,9 @@ export function mergeRefreshedMessages(loaded: MessagePage, page: MessagePage): 
   const fetchedKeys = new Set(fetched.map(messageKey));
   const overlaps = page.items.some((item) => fetchedKeys.has(messageKey(item)));
   if (fetched.length > 0 && !overlaps && page.nextCursor) {
-    // Keep own sends the page does not hold yet only if they belong above its oldest message.
-    const pageKeys = new Set(page.items.map(messageKey));
-    const sends = loaded.items.filter((item) => local.has(messageKey(item)) && !pageKeys.has(messageKey(item)) && eventTime(item.occurredAt) >= oldestPage);
-    return { items: mergeMessages(page.items, sends), nextCursor: page.nextCursor, ...withLocalKeys(sends.map(messageKey)) };
+    // Keep own sends only if they belong above the page's oldest message; the page confirms those it holds.
+    const sends = loaded.items.filter((item) => local.has(messageKey(item)) && eventTime(item.occurredAt) >= oldestPage);
+    return { items: mergeMessages(page.items, sends), nextCursor: page.nextCursor, ...unconfirmed(sends.map(messageKey), page.items) };
   }
   const items = mergeMessages(loaded.items, page.items);
   const oldestFetched = fetched.length > 0 ? eventTime(fetched[0]?.occurredAt) : Number.POSITIVE_INFINITY;
