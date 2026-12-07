@@ -20,10 +20,14 @@ export const reviewReferenceHash = (value: string) => createHash("sha256").updat
 export const reviewPatchReference = (patch: ReviewPatch) => HEADER + JSON.stringify(patch);
 
 function reviewBatchEvidence(files: ReviewPatch["files"]) {
-  return files.slice(0, 4).flatMap((file, index) => {
+  const evidence: Array<{ marker: string; file: number; excerpt: string }> = [];
+  for (const [index, file] of files.entries()) {
     const changed = file.patch.split("\n").find(line => /^[+-]\s*\S/.test(line));
-    return changed ? [{ marker: `[E${index + 1}]`, file: index + 1, excerpt: changed.slice(1).trim().slice(0, 120) }] : [];
-  });
+    if (!changed) continue;
+    evidence.push({ marker: `[E${evidence.length + 1}]`, file: index + 1, excerpt: changed.slice(1).trim().slice(0, 120) });
+    if (evidence.length === 4) break;
+  }
+  return evidence;
 }
 
 export function verifiedBatchCitation(files: ReviewPatch["files"], text: string): string | null {

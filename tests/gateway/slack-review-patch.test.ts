@@ -1,4 +1,4 @@
-import { collectReviewBatches, reviewBatchReference } from "../../packages/gateway/src/slack/review-batches.js";
+import { collectReviewBatches, reviewBatchReference, verifiedBatchCitation } from "../../packages/gateway/src/slack/review-batches.js";
 import { Hono } from "hono";
 import { createHash } from "node:crypto";
 import { createIntegrationReadCallRoutes } from "../../packages/gateway/src/integrations/read-call.js";
@@ -415,6 +415,14 @@ describe("complete Slack review batches", () => {
     url: "https://github.com/example/project/pull/42", repositoryId: "42",
     head: "a".repeat(40), base: "b".repeat(40), digest: "c".repeat(64),
   };
+
+  it("offers textual evidence when unchanged renames appear first", () => {
+    const files = Array.from({ length: 4 }, (_, i) => ({ filename: `old${i}.md`, previousFilename: `before${i}.md`, patch: "" }));
+    const patchFiles = [...files, { filename: "changed.md", patch: "+new evidence" }];
+    const citation = verifiedBatchCitation(patchFiles, "changed.md contains the relevant change [E1].");
+    expect(citation).toContain("new evidence");
+    expect(verifiedBatchCitation(patchFiles, "old0.md contains the relevant change [E1].")).toBeNull();
+  });
 
   it("retains the one-call path for a small verified diff", async () => {
     const write = vi.fn();
