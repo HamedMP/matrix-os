@@ -72,6 +72,7 @@ export async function createChat(deps: ChatCreationDependencies, ownerInput: Cha
       revision: 0,
       message_count: 0,
       collaboration: null,
+      slack_private_source: false,
       user_state: null,
       shell_state: null,
       fork_provenance: null,
