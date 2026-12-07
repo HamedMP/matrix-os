@@ -10,7 +10,7 @@
  * network edge are faked.
  */
 import { Hono } from "hono";
-import { CLICKUP_CONNECT_CALLBACK_PATH, TODOIST_CONNECT_CALLBACK_PATH, HUBSPOT_CONNECT_CALLBACK_PATH, STRIPE_CONNECT_CALLBACK_PATH, XERO_CONNECT_CALLBACK_PATH, ZOOM_CONNECT_CALLBACK_PATH, ASANA_CONNECT_CALLBACK_PATH, BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, INTERCOM_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH } from "@matrix-os/contracts";
+import { CLICKUP_CONNECT_CALLBACK_PATH, TODOIST_CONNECT_CALLBACK_PATH, HUBSPOT_CONNECT_CALLBACK_PATH, STRIPE_CONNECT_CALLBACK_PATH, XERO_CONNECT_CALLBACK_PATH, ZOOM_CONNECT_CALLBACK_PATH, X_CONNECT_CALLBACK_PATH, ASANA_CONNECT_CALLBACK_PATH, BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, INTERCOM_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH } from "@matrix-os/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCoreConnectedApps } from "../../packages/gateway/src/integrations/custom-mcp/core-connected-apps.js";
 import { CORE_MAX_RESULT_BYTES, CORE_TRUNCATION_MARKER, CoreToolService } from "../../packages/gateway/src/integrations/custom-mcp/core-tools.js";
@@ -30,6 +30,8 @@ import { createXeroConnectOAuth, XERO_CONNECT_SCOPES } from "../../packages/gate
 import { createXeroConnectAction } from "../../packages/gateway/src/integrations/xero-connect-apps/transport.js";
 import { createZoomConnectOAuth, ZOOM_CONNECT_SCOPES } from "../../packages/gateway/src/integrations/zoom-connect-apps/oauth.js";
 import { createZoomConnectAction } from "../../packages/gateway/src/integrations/zoom-connect-apps/transport.js";
+import { createXConnectOAuth, X_CONNECT_SCOPES } from "../../packages/gateway/src/integrations/x-connect-apps/oauth.js";
+import { createXConnectAction } from "../../packages/gateway/src/integrations/x-connect-apps/transport.js";
 import { createBoxConnectOAuth } from "../../packages/gateway/src/integrations/box-connect-apps/oauth.js";
 import { createBoxConnectAction } from "../../packages/gateway/src/integrations/box-connect-apps/transport.js";
 import { createAsanaConnectOAuth } from "../../packages/gateway/src/integrations/asana-connect-apps/oauth.js";
@@ -87,6 +89,7 @@ describe("Connect Apps through Matrix Core MCP", () => {
   let stripe: ReturnType<typeof vi.fn<typeof fetch>>;
   let xero: ReturnType<typeof vi.fn<typeof fetch>>;
   let zoom: ReturnType<typeof vi.fn<typeof fetch>>;
+  let x: ReturnType<typeof vi.fn<typeof fetch>>;
   let box: ReturnType<typeof vi.fn<typeof fetch>>;
   let dropbox: ReturnType<typeof vi.fn<typeof fetch>>;
 
@@ -109,6 +112,7 @@ describe("Connect Apps through Matrix Core MCP", () => {
     jira = vi.fn<typeof fetch>();
     dropbox = vi.fn<typeof fetch>();
     box = vi.fn<typeof fetch>();
+    x = vi.fn<typeof fetch>();
     zoom = vi.fn<typeof fetch>();
     xero = vi.fn<typeof fetch>();
     stripe = vi.fn<typeof fetch>();
@@ -119,9 +123,11 @@ describe("Connect Apps through Matrix Core MCP", () => {
     const browserOrigin = "https://app.matrix-os.test";
     workspace = createGoogleWorkspaceRuntime({ store: fixture.db.googleWorkspaceStore!, slackEncryptionKey: Buffer.alloc(32, 99),
       browserOrigin, discordEncryptionKey: Buffer.alloc(32, 98), jiraEncryptionKey: Buffer.alloc(32, 97),
-      dropboxEncryptionKey: Buffer.alloc(32, 96), boxEncryptionKey: Buffer.alloc(32, 95), asanaEncryptionKey: Buffer.alloc(32, 94), intercomEncryptionKey: Buffer.alloc(32, 93), zoomEncryptionKey: Buffer.alloc(32, 5), xeroEncryptionKey: Buffer.alloc(32, 7), stripeEncryptionKey: Buffer.alloc(32, 8), hubspotEncryptionKey: Buffer.alloc(32, 9), todoistEncryptionKey: Buffer.alloc(32, 10), clickupEncryptionKey: Buffer.alloc(32, 11),
-      isEnabled: async (_id, service) => service === "slack" || service === "discord" || service === "jira" || service === "dropbox" || service === "box" || service === "asana" || service === "intercom" || service === "clickup" || service === "todoist" || service === "hubspot" || service === "stripe" || service === "xero_accounting_api" || service === "zoom",
+      dropboxEncryptionKey: Buffer.alloc(32, 96), boxEncryptionKey: Buffer.alloc(32, 95), asanaEncryptionKey: Buffer.alloc(32, 94), intercomEncryptionKey: Buffer.alloc(32, 93), xEncryptionKey: Buffer.alloc(32, 4), zoomEncryptionKey: Buffer.alloc(32, 5), xeroEncryptionKey: Buffer.alloc(32, 7), stripeEncryptionKey: Buffer.alloc(32, 8), hubspotEncryptionKey: Buffer.alloc(32, 9), todoistEncryptionKey: Buffer.alloc(32, 10), clickupEncryptionKey: Buffer.alloc(32, 11),
+      isEnabled: async (_id, service) => service === "slack" || service === "discord" || service === "jira" || service === "dropbox" || service === "box" || service === "asana" || service === "intercom" || service === "clickup" || service === "todoist" || service === "hubspot" || service === "stripe" || service === "xero_accounting_api" || service === "zoom" || service === "twitter",
       providers: {
+        twitter: { oauth: createXConnectOAuth({ clientId: "matrix-x-id", clientSecret: "fixture-secret",
+          redirectUri: browserOrigin + X_CONNECT_CALLBACK_PATH, fetcher: x }), action: createXConnectAction({ fetcher: x }) },
         zoom: { oauth: createZoomConnectOAuth({ clientId: "fixture-zoom-id", clientSecret: "fixture-zoom-secret",
           redirectUri: browserOrigin + ZOOM_CONNECT_CALLBACK_PATH, fetcher: zoom }), action: createZoomConnectAction({ fetcher: zoom }) },
         xero_accounting_api: { oauth: createXeroConnectOAuth({ clientId: "matrix-xero-id", clientSecret: "fixture-xero-secret",
@@ -690,6 +696,36 @@ describe("Connect Apps through Matrix Core MCP", () => {
     expect(zoom.mock.lastCall).toEqual(["https://api.zoom.us/v2/users/me/meetings", expect.objectContaining({ method: "POST",
       headers: expect.objectContaining({ Authorization: "Bearer fixture-zoom-access" }),
       body: JSON.stringify({ topic: "Planning", type: 2, start_time: "2031-02-01T10:00:00Z", timezone: "UTC", duration: 45 }) })]);
+    expect(calls).toEqual([]);
+  });
+
+  it("publishes the exact owner-approved X reply only once", async () => {
+    await fixture.db.googleWorkspaceStore!.migrate();
+    x.mockResolvedValueOnce(Response.json({ access_token: "fixture-x-access", refresh_token: "fixture-x-refresh",
+      expires_in: 7200, token_type: "bearer", scope: X_CONNECT_SCOPES.join(" ") }));
+    x.mockResolvedValueOnce(Response.json({ data: { id: "123456", username: "MatrixFixture" } }));
+    const state = new URL(await workspace.start(fixture.userId, "twitter", "Work X")).searchParams.get("state")!;
+    const { proof } = await workspace.authorize(fixture.userId, state, "twitter");
+    const connected = await workspace.complete(state, proof, "temporary-code", undefined, "twitter");
+    const app = (await services()).find(entry => entry.serverId === connected?.connection.id)!;
+    const write = { service: app.service, tool: "create_post", arguments: { text: "Approved fixture reply", replyToPostId: "123456" } };
+    const pending = JSON.parse((await tool("client-a", "call_tool", write)).text) as { status: string; approvalId: string };
+    expect(pending.status).toBe("pending_approval");
+    const approvedCall = { ...write, approval_id: pending.approvalId };
+    expect((await tool("client-a", "call_tool", approvedCall)).isError).toBe(true);
+    const approved = await owner.request(`/api/mcp-servers/core/external-approvals/${pending.approvalId}`, { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approve" }) });
+    expect(await approved.json()).toEqual({ status: "approved" });
+    expect((await tool("client-b", "call_tool", approvedCall)).isError).toBe(true);
+    expect((await tool("client-a", "call_tool", { ...approvedCall, arguments: { ...write.arguments, replyToPostId: "999" } })).isError).toBe(true);
+    expect(x).toHaveBeenCalledTimes(2);
+    x.mockResolvedValueOnce(Response.json({ data: { id: "789", text: write.arguments.text } }, { status: 201 }));
+    expect((await tool("client-a", "call_tool", approvedCall)).isError).toBe(false);
+    expect((await tool("client-a", "call_tool", approvedCall)).isError).toBe(true);
+    expect(x).toHaveBeenCalledTimes(3);
+    expect(x.mock.lastCall).toEqual(["https://api.x.com/2/tweets", expect.objectContaining({ method: "POST",
+      body: JSON.stringify({ text: write.arguments.text, reply: { in_reply_to_tweet_id: "123456" } }),
+      headers: expect.objectContaining({ Authorization: "Bearer fixture-x-access" }) })]);
     expect(calls).toEqual([]);
   });
 
