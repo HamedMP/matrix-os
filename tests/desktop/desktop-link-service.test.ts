@@ -10,6 +10,7 @@ import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:cryp
 import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
 import { Hono } from "hono";
+import { connectHc } from "@matrix-os/herdr-core-client/client";
 import { SignJWT } from "jose";
 import { Kysely } from "kysely";
 import { KyselyPGlite } from "kysely-pglite";
@@ -22,6 +23,7 @@ import { readDesktopLinkConfig, registerDesktopLinkRoutes } from "../../packages
 import type { DesktopPairingDatabase } from "../../packages/gateway/src/desktop-pairing/database.js";
 import { createRuntimeDesktopPairingRoutes } from "../../packages/gateway/src/desktop-pairing/routes.js";
 import { createFakeHerdrCore } from "../gateway/fixtures/fake-herdr-core-server.js";
+import { fakeCore } from "./fixtures/fake-herdr-core.js";
 import { testDesktopLinkAdmissionHeaders } from "../helpers/desktop-link-admission.js";
 import { createDesktopLinkPreferenceStore, type DesktopLinkPreferenceStore } from "../../desktop/src/main/desktop-link/preferences";
 import { createDesktopLinkService, type DesktopLinkService, type DesktopLinkServiceOptions, type DesktopLinkSocket } from "../../desktop/src/main/desktop-link/service";
@@ -527,6 +529,23 @@ describe("Desktop link service after pairing and account changes", () => {
 });
 
 describe("Desktop link service consent (D2)", () => {
+  it("sets the paired start cutoff before the caller timer can expire", async () => {
+    const core = fakeCore({ hello: { result: {
+      version: "0.1.19", generation: 1, framed: true, features: ["framed", "attach"], matrix_start_deadline: true,
+    } } });
+    const link = await connectHc({ open: () => core.socket, expectedVersion: "0.1.19" });
+    const startedAt = 1_800_000_000_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(startedAt);
+    core.onCall(({ id }) => core.reply(id, { result: { address: "t1" } }));
+    try {
+      await link.call("terminal.run", { name: "Deadline check" }, 750);
+      expect(core.sent.calls[0]?.params.start_deadline_ms).toBe(startedAt + 749);
+    } finally {
+      clock.mockRestore();
+      link.close();
+    }
+  });
+
   function owner(origin: string, consent: {
     ask: (computer: string, request: unknown, signal: AbortSignal) => Promise<boolean>;
     fullAccess: () => Promise<boolean>;

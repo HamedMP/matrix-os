@@ -38,7 +38,9 @@ describe("Desktop link panel", () => {
   it("links nothing itself: pairing happens in 2698's native dialog, which main opens", async () => {
     render(<Harness />);
     expect(screen.queryByRole("status")).toBeNull();
-    fireEvent.click(screen.getByText("Pair this device with your computer…"));
+    const pairButton = screen.getByRole("button", { name: "Pair this device with your computer…" });
+    expect(pairButton.classList.contains("matrix-btn-ghost")).toBe(true);
+    fireEvent.click(pairButton);
     await waitFor(() => expect(window.operator.invoke).toHaveBeenCalledWith("desktop-link:pair", {}));
     expect(window.operator.invoke).not.toHaveBeenCalledWith("desktop-link:enable", expect.anything());
   });

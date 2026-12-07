@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { desktopLinkWorkspaceId } from "@matrix-os/contracts/desktop-link";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
@@ -11,6 +11,7 @@ const WORKSPACE_ID = `tws_${"a".repeat(32)}`;
 const TAB_ID = `tt_${"b".repeat(32)}`;
 const TERMINAL_REF_KEY = `${WORKSPACE_ID}:${TAB_ID}`;
 const TERMINAL_REF = { workspaceId: WORKSPACE_ID, tabId: TAB_ID };
+let cachedSessionId = TERMINAL_REF_KEY;
 
 const stubTerminal = vi.hoisted(() => ({
   element: null as HTMLElement | null,
@@ -64,11 +65,11 @@ vi.mock("../../shell/src/components/terminal/terminal-restore.js", () => ({
       ws: stubWs,
       lastSeq: 0,
       hasReplayCursor: false,
-      sessionId: "tws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:tt_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      sessionId: cachedSessionId,
     },
     reuseTerminal: true,
     reuseSocket: true,
-    sessionId: "tws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:tt_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    sessionId: cachedSessionId,
     lastSeq: 0,
     hasReplayCursor: false,
   })),
@@ -98,6 +99,7 @@ vi.mock("@/stores/terminal-settings", () => {
 vi.mock("@/lib/websocket-auth", () => wsAuth);
 
 import { TerminalPane } from "../../shell/src/components/terminal/TerminalPane.js";
+import { dispatchTerminalPaneAction } from "../../shell/src/components/terminal/terminal-pane-actions.js";
 
 const theme = {
   mode: "dark",
@@ -113,6 +115,7 @@ class ResizeObserverMock {
 
 describe("TerminalPane session replay privacy", () => {
   beforeEach(() => {
+    cachedSessionId = TERMINAL_REF_KEY;
     Object.defineProperty(navigator, "platform", {
       configurable: true,
       value: "MacIntel",
@@ -170,6 +173,26 @@ describe("TerminalPane session replay privacy", () => {
     unmount();
     await Promise.resolve();
     expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
+  });
+
+  it.each([
+    { linked: false, workspaceId: WORKSPACE_ID },
+    { linked: true, workspaceId: desktopLinkWorkspaceId("c".repeat(64)) },
+  ])("only sends Matrix pane actions for a supported session (linked=$linked)", async ({ linked, workspaceId }) => {
+    cachedSessionId = `${workspaceId}:${TAB_ID}`;
+    const paneId = "pane-action-target";
+    render(<TerminalPane paneId={paneId} cwd="" theme={theme} isFocused
+      sessionId={cachedSessionId} isClosing={false} shouldCacheOnUnmount={() => false}
+      shouldDestroyOnUnmount={() => false} onFocus={() => {}} />);
+    await waitFor(() => expect(stubWs.onmessage).toBeTypeOf("function"));
+    act(() => stubWs.onmessage?.({ data: JSON.stringify({
+      type: "attached", terminalRef: { workspaceId, tabId: TAB_ID }, revision: 1, nextSeq: 0,
+    }) }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Attach files" })).toHaveProperty("disabled", false));
+    expect(screen.getByRole("button", { name: "Split right" })).toHaveProperty("disabled", linked);
+    act(() => dispatchTerminalPaneAction(paneId, { type: "close" }));
+    const calls = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/pane-actions"));
+    expect(calls).toHaveLength(linked ? 0 : 1);
   });
 
   it.each([1, 0.5])("pastes through the right-click menu at Canvas zoom %s into the current socket without submitting", async (canvasZoom) => {
