@@ -5,6 +5,7 @@ import {
   MatrixComputerRuntimeSlotSchema,
   isNotificationAttended,
   NOTIFICATION_HEARTBEAT_MS,
+  NOTIFICATION_TEST_COPY,
   NotificationPreferencesSchema,
   NotificationServerFrameSchema,
   type NotificationClientFrame,
@@ -79,11 +80,12 @@ function isFocusedAndVisible(): boolean {
   return document.visibilityState === "visible" && document.hasFocus();
 }
 
-type Display = { registration?: ServiceWorkerRegistration; outcome?: "inline" | "displayed" | "unavailable"; deadline?: number };
+export type BrowserNotification = NotificationView | (typeof NOTIFICATION_TEST_COPY & { id: string; target: null });
+type Display = { durable: boolean; registration?: ServiceWorkerRegistration; outcome?: "inline" | "displayed" | "unavailable"; deadline?: number };
 type ClientOptions = {
   gatewayUrl: string;
   authority: string;
-  showCard: (notification: NotificationView, askPermission: boolean) => void;
+  showCard: (notification: BrowserNotification, askPermission: boolean, onDisplayed?: () => void) => void;
   removeCard: (id: string) => void;
   updateBadge: (count: number) => void;
   canOpen: (gatewayUrl: string, target: NotificationView["target"], signal: AbortSignal) => Promise<boolean>;
@@ -179,7 +181,7 @@ export function startWebNotificationClient(options: ClientOptions) {
     const controller = new AbortController();
     reconciliation = controller;
     const requestSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(OPEN_TIMEOUT_MS)]);
-    const snapshot = new Map([...displays].filter(([, display]) => display.outcome === "displayed"));
+    const snapshot = new Map([...displays].filter(([, display]) => display.durable && display.outcome === "displayed"));
     const banners = await listDurableWebBanners(bannerScope, MAX_DISPLAYS);
     if (requestSignal.aborted) return;
     const missing = new Set([...snapshot.keys(), ...banners.map(banner => banner.tag)]);
@@ -197,7 +199,7 @@ export function startWebNotificationClient(options: ClientOptions) {
     }
   }
 
-  async function show(notification: NotificationView, connection: WebSocket): Promise<void> {
+  async function show(notification: BrowserNotification, connection: WebSocket): Promise<void> {
     const { id, target } = notification;
     const prior = displays.get(id);
     if (prior) {
@@ -208,7 +210,7 @@ export function startWebNotificationClient(options: ClientOptions) {
       const oldest = displays.keys().next().value;
       if (oldest) removeDisplay(oldest);
     }
-    const display: Display = {};
+    const display: Display = { durable: target !== null };
     displays.set(id, display);
     const isCurrent = () => !signal.aborted && socket === connection && ready
       && displays.get(id) === display && display.outcome === undefined;
@@ -218,7 +220,7 @@ export function startWebNotificationClient(options: ClientOptions) {
       display.outcome = outcome;
       send({ type: "ack", id, outcome });
     };
-    if (target.type === "chat" && target.chatId === view?.chatId && isFocusedAndVisible()) {
+    if (target?.type === "chat" && target.chatId === view?.chatId && isFocusedAndVisible()) {
       ack("inline");
       return;
     }
@@ -228,20 +230,21 @@ export function startWebNotificationClient(options: ClientOptions) {
       return;
     }
     display.deadline = window.setTimeout(() => ack("unavailable"), 4_500);
+    let waitingForCard = false;
     try {
-      if (target.type === "thread" && !(await options.canOpen(scopedGatewayUrl, target, signal))) {
+      if (target?.type === "thread" && !(await options.canOpen(scopedGatewayUrl, target, signal))) {
         ack("unavailable");
         return;
       }
       if (permission === "granted" && navigator.serviceWorker && isCurrent()) {
         try {
           const registration = await navigator.serviceWorker.getRegistration();
-          if (registration?.active && await supportsNotificationClicks(registration.active) && isCurrent()) {
+          if (registration?.active && (!target || await supportsNotificationClicks(registration.active)) && isCurrent()) {
             await registration.showNotification(notification.title, {
               body: notification.body,
               tag: id,
               silent: !preferences.content.sound,
-              data: shellBannerData({ id, target, ...scope }, displayScope),
+              data: shellBannerData(target ? { id, target, ...scope } : {}, displayScope),
             });
             if (!isCurrent()) {
               await closeWebNotificationTag(id, displayScope, registration);
@@ -257,14 +260,22 @@ export function startWebNotificationClient(options: ClientOptions) {
       }
       if (!isCurrent()) return;
       if (isFocusedAndVisible()) {
-        options.showCard(notification, typeof Notification !== "undefined"
-          && permission === "default" && Boolean(navigator.serviceWorker));
-        ack("displayed");
+        const askPermission = typeof Notification !== "undefined" && permission === "default" && Boolean(navigator.serviceWorker);
+        if (target) {
+          options.showCard(notification, askPermission);
+          ack("displayed");
+        } else {
+          waitingForCard = true;
+          options.showCard(notification, askPermission, () => {
+            window.clearTimeout(display.deadline);
+            ack(isFocusedAndVisible() ? "displayed" : "unavailable");
+          });
+        }
       } else {
         ack("unavailable");
       }
     } finally {
-      window.clearTimeout(display.deadline);
+      if (!waitingForCard) window.clearTimeout(display.deadline);
     }
   }
 
@@ -391,6 +402,7 @@ export function startWebNotificationClient(options: ClientOptions) {
         }
         if (!ready) return;
         if (frame.type === "show") void show(frame.notification, connection);
+        if (frame.type === "test") void show({ ...NOTIFICATION_TEST_COPY, id: frame.id, target: null }, connection);
         if (frame.type === "resolve") for (const id of frame.ids) removeDisplay(id, true);
         if (frame.type === "badge") options.updateBadge(frame.count);
       });

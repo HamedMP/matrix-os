@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Transaction } from "kysely";
-import { NotificationViewSchema, type NotificationServerFrame, type NotificationView } from "@matrix-os/contracts";
+import { NotificationViewSchema, type NotificationServerFrame, type NotificationTestResult, type NotificationView } from "@matrix-os/contracts";
 import type { NotificationPresenceRecord, NotificationPresenceRegistry } from "./presence-registry.js";
 import type { NotificationEvent } from "./repository.js";
 import { countUnreadNotificationChats, unresolvedNotificationPredicate, watchedNotificationUpdate } from "./event-status.js";
@@ -88,17 +88,17 @@ export function createComputerDelivery(options: {
         .returning("id").executeTakeFirst().then(row => { if (row) resolve([row.id]); }).catch(warn);
     },
   });
-  function sendBanner(presence: NotificationPresenceRecord, notification: NotificationView): Promise<Outcome> {
+  function sendAndWait(presence: NotificationPresenceRecord, id: string, frame: NotificationServerFrame): Promise<Outcome> {
     if (closed || !enabled() || waiters.size >= 64) return Promise.resolve("unavailable");
     return new Promise(resolveWaiter => {
       const settle = (outcome: Outcome) => {
         clearTimeout(timer);
-        waiters.delete(notification.id);
+        waiters.delete(id);
         resolveWaiter(outcome);
       };
       const timer = setTimeout(() => settle("timeout"), ACK_TIMEOUT_MS);
-      waiters.set(notification.id, { socket: presence.connectionId, settle });
-      if (!registry.send(ownerId, presence.connectionId, { type: "show", notification })) settle("unavailable");
+      waiters.set(id, { socket: presence.connectionId, settle });
+      if (!registry.send(ownerId, presence.connectionId, frame)) settle("unavailable");
     });
   }
   function lockBannerClaim(trx: Transaction<NotificationDatabase>, event: NotificationEvent) {
@@ -140,7 +140,7 @@ export function createComputerDelivery(options: {
         if (!await lockBannerClaim(trx, event) || closed || !enabled() || new Date(event.expires_at).getTime() <= now()) return null;
         if (watched(event)) return { outcome: "inline" as const };
         const current = latest().find(record => record.connectionId === candidate.connectionId);
-        return { outcome: current && canBanner(current) ? sendBanner(current, notification) : "unavailable" as const };
+        return { outcome: current && canBanner(current) ? sendAndWait(current, notification.id, { type: "show", notification }) : "unavailable" as const };
       });
       if (!delivery) return null;
       const outcome = await delivery.outcome;
@@ -152,7 +152,14 @@ export function createComputerDelivery(options: {
     }
     return null;
   }
-  return { watched, away, eligibleDevices, banner, resolve, badge, onPresence,
+  async function testBanner(deviceId: string): Promise<NotificationTestResult> {
+    const candidate = latest().find(record => record.deviceId === deviceId && record.surface !== "mobile" && canBanner(record));
+    if (!candidate || candidate.surface === "mobile") return { delivered: false, channel: null };
+    const id = randomUUID();
+    const outcome = await sendAndWait(candidate, id, { type: "test", id });
+    return outcome === "displayed" ? { delivered: true, channel: candidate.surface } : { delivered: false, channel: null };
+  }
+  return { watched, away, eligibleDevices, banner, resolve, badge, onPresence, testBanner,
     close() {
       closed = true;
       registry.setHandlers({});

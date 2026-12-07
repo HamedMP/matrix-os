@@ -576,6 +576,81 @@ describe("notification client at the authenticated shell root", () => {
   });
 
 
+  it("scopes a native test banner without opening a conversation or closing another owner's banner", async () => {
+    const id = "8f4f2e93-af30-4c08-9b1d-3e58dc5a413f";
+    const ownClose = vi.fn();
+    const foreignClose = vi.fn();
+    const showNotification = vi.fn(async (_title: string, _options: NotificationOptions) => {});
+    const getNotifications = vi.fn(async () => [
+      { tag: id, data: showNotification.mock.calls[0]?.[1].data, close: ownClose },
+      { tag: id, data: { bannerKind: "matrix-shell-banner", bannerScope: "other_owner_scope" }, close: foreignClose },
+    ]);
+    const previous = Object.getOwnPropertyDescriptor(navigator, "serviceWorker");
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: {
+      getRegistration: async () => ({ active: {}, showNotification, getNotifications }),
+    } });
+    vi.stubGlobal("Notification", { permission: "granted" });
+    try {
+      const shell = render(<ShellHome />);
+      await waitFor(() => expect(BrowserSocket.instances).toHaveLength(1));
+      const socket = BrowserSocket.instances[0]!;
+      act(() => {
+        socket.dispatchEvent(new Event("open"));
+        socket.receive({ type: "ready" });
+        socket.receive({ type: "test", id });
+      });
+      await waitFor(() => expect(socket.send).toHaveBeenCalledWith(
+        JSON.stringify({ type: "ack", id, outcome: "displayed" }),
+      ));
+      expect(showNotification).toHaveBeenCalledWith("Matrix OS", {
+        body: "This is a test notification.", tag: id, silent: false,
+        data: { bannerKind: "matrix-shell-banner", bannerScope: expect.any(String) },
+      });
+      clerk.useAuth.mockImplementation(() => ({ userId: "user_2", sessionId: "sess_2" }));
+      shell.rerender(<ShellHome />);
+      await waitFor(() => expect(ownClose).toHaveBeenCalled());
+      expect(foreignClose).not.toHaveBeenCalled();
+    } finally {
+      if (previous) Object.defineProperty(navigator, "serviceWorker", previous);
+      else Reflect.deleteProperty(navigator, "serviceWorker");
+    }
+  });
+
+  it("acknowledges an in-app test card and keeps it outside durable reconnect reconciliation", async () => {
+    vi.useFakeTimers();
+    const id = "9f4f2e93-af30-4c08-9b1d-3e58dc5a413f";
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const feed = vi.fn(async () => Response.json({
+      handle: "alice", runtimeSlot: "review", notifications: [], nextCursor: null, badge: 0,
+    }));
+    const gateway = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) => typeof input === "string" && input.includes("/api/notifications?state=open")
+      ? feed() : gateway(input, init));
+
+    render(<ShellHome />);
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await advance(0);
+    const socket = BrowserSocket.instances[0]!;
+    act(() => {
+      socket.dispatchEvent(new Event("open"));
+      socket.receive({ type: "ready" });
+      socket.receive({ type: "test", id });
+    });
+    await advance(0);
+    const card = screen.getByText("This is a test notification.").closest("[role='status']");
+    expect(card).not.toBeNull();
+    expect(card?.textContent).not.toContain("Open");
+    expect(socket.send).toHaveBeenCalledWith(JSON.stringify({ type: "ack", id, outcome: "displayed" }));
+
+    act(() => socket.dispatchEvent(new CloseEvent("close", { code: 1006 })));
+    await advance(1_000);
+    act(() => BrowserSocket.instances[1]!.receive({ type: "ready" }));
+    await advance(0);
+    expect(feed).not.toHaveBeenCalled();
+    expect(screen.getByText("This is a test notification.")).toBeTruthy();
+  });
+
   it("uses the same authority binding after a full reload and retires it at an owner switch", async () => {
     const binding = "scope_previous_page_123";
     const authority = JSON.stringify([`user_1\0sess_1\0${location.origin}/vm/alice/~runtime/review`, "alice", "review"]);

@@ -106,6 +106,21 @@ export const NotificationDevicePatchSchema = z.object({
   label: DeviceLabelSchema.optional(),
 }).strict().refine(patch => patch.enabled !== undefined || patch.label !== undefined, "At least one device setting is required");
 
+export const NotificationPreferencesResponseSchema = z.object({ preferences: NotificationPreferencesSchema }).strict();
+export const NotificationDevicesResponseSchema = z.object({ devices: z.array(NotificationDeviceSchema).max(32) }).strict();
+export const NotificationDeviceResponseSchema = z.object({ device: NotificationDeviceSchema }).strict();
+export const NotificationPreferencesWriteResultSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("saved"), preferences: NotificationPreferencesSchema }).strict(),
+  z.object({ status: z.literal("conflict") }).strict(),
+]);
+export const NotificationTestRequestSchema = z.object({ deviceId: NotificationDeviceIdSchema }).strict();
+export const NotificationTestResultSchema = z.discriminatedUnion("delivered", [
+  z.object({ delivered: z.literal(true), channel: z.enum(["electron", "web"]) }).strict(),
+  z.object({ delivered: z.literal(false), channel: z.null() }).strict(),
+]);
+export const NOTIFICATION_TEST_COPY = Object.freeze({ title: "Matrix OS", body: "This is a test notification." });
+export type NotificationTestResult = z.infer<typeof NotificationTestResultSchema>;
+
 export const NotificationPresenceFrameSchema = z.object({
   type: z.literal("presence"),
   attended: z.boolean(),
@@ -143,6 +158,7 @@ export const NotificationViewSchema = z.object({
 export const NotificationServerFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ready") }).strict(),
   z.object({ type: z.literal("show"), notification: NotificationViewSchema }).strict(),
+  z.object({ type: z.literal("test"), id: NotificationIdSchema }).strict(),
   z.object({ type: z.literal("resolve"), ids: z.array(NotificationIdSchema).max(50) }).strict(),
   z.object({ type: z.literal("badge"), count: NotificationBadgeSchema.max(9_999) }).strict(),
   z.object({ type: z.literal("pong") }).strict(),
@@ -163,4 +179,44 @@ export function isNotificationAttended(input: Pick<NotificationPresenceFrame, "i
   if (input.locked) return false;
   const watchingRun = input.visible && input.focused && input.runActiveInView;
   return input.idleMs < (watchingRun ? 900 : input.awayAfterSeconds) * 1000;
+}
+
+export interface NotificationSettingsClient {
+  getPreferences(signal: AbortSignal): Promise<NotificationPreferences>;
+  putPreferences(signal: AbortSignal, preferences: NotificationPreferences): Promise<z.infer<typeof NotificationPreferencesWriteResultSchema>>;
+  listDevices(signal: AbortSignal): Promise<NotificationDevice[]>;
+  patchDevice(signal: AbortSignal, deviceId: string, patch: NotificationDevicePatch): Promise<NotificationDevice>;
+  sendTest(signal: AbortSignal, deviceId: string): Promise<NotificationTestResult>;
+}
+
+export function createNotificationSettingsClient(request: (path: string, init: RequestInit) => Promise<Response>): NotificationSettingsClient {
+  const root = "/api/notifications";
+  async function send(path: string, signal: AbortSignal, method = "GET", data?: unknown) {
+    return request(`${root}${path}`, { method, signal, cache: "no-store",
+      ...(data === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }) });
+  }
+  async function read(response: Response): Promise<unknown> {
+    if (!response.ok) throw new Error("Notification settings unavailable");
+    return response.json();
+  }
+  return {
+    async getPreferences(signal) {
+      return NotificationPreferencesResponseSchema.parse(await read(await send("/preferences", signal))).preferences;
+    },
+    async putPreferences(signal, preferences) {
+      const response = await send("/preferences", signal, "PUT", NotificationPreferencesSchema.parse(preferences));
+      if (response.status === 409) return { status: "conflict" };
+      return { status: "saved", ...NotificationPreferencesResponseSchema.parse(await read(response)) };
+    },
+    async listDevices(signal) {
+      return NotificationDevicesResponseSchema.parse(await read(await send("/devices", signal))).devices;
+    },
+    async patchDevice(signal, deviceId, patch) {
+      const path = `/devices/${NotificationDeviceIdSchema.parse(deviceId)}`;
+      return NotificationDeviceResponseSchema.parse(await read(await send(path, signal, "PATCH", NotificationDevicePatchSchema.parse(patch)))).device;
+    },
+    async sendTest(signal, deviceId) {
+      return NotificationTestResultSchema.parse(await read(await send("/test", signal, "POST", NotificationTestRequestSchema.parse({ deviceId }))));
+    },
+  };
 }

@@ -1,4 +1,5 @@
 import { createNotificationPreferenceRoutes } from "../notifications/routes.js";
+import type { NotificationPreferenceStore } from "../notifications/preferences-store.js";
 import { createNotificationEventRoutes } from "../notifications/event-routes.js";
 import type { NotificationDatabase } from "../notifications/schema.js";
 import type { Kysely } from "kysely";
@@ -23,16 +24,17 @@ type ProjectManager = ReturnType<typeof createProjectManager>;
 
 type CodingAgentOptions = Omit<CodingAgentRouteDeps, "projectMutations" | "resolveProjectId"> & {
   projects: Pick<ProjectManager, "createProject" | "getProject">;
+  notificationPreferences?: NotificationPreferenceStore;
   notificationDatabase?: Kysely<NotificationDatabase> | null;
   onNotificationOpened?(id: string): void;
 };
 
 export function registerGatewayCodingAgentRoutes(app: Hono, options: CodingAgentOptions): void {
-  const { projects, projectOperationAdmission, notificationDatabase, onNotificationOpened, ...deps } = options;
+  const { projects, projectOperationAdmission, notificationDatabase, onNotificationOpened, notificationPreferences, ...deps } = options;
   app.route("/api/notifications", createNotificationEventRoutes({ db: notificationDatabase ?? null, env: process.env, onOpened: onNotificationOpened }));
-  if (deps.notificationPreferences) {
+  if (notificationPreferences) {
     app.route("/api/notifications", createNotificationPreferenceRoutes({
-      store: deps.notificationPreferences.preferences, getPrincipal: deps.getPrincipal,
+      store: notificationPreferences, getPrincipal: deps.getPrincipal,
     }));
   }
   app.route("/api/coding-agents", createCodingAgentRoutes({

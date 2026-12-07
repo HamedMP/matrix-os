@@ -49,7 +49,6 @@ import {
   fetchCodingAgentFileBrowse,
   fetchCodingAgentFileContent,
   fetchCodingAgentFileSearch,
-  fetchCodingAgentNotificationPreferences,
   fetchCodingAgentProjectWorkspace,
   fetchCodingAgentThreadSnapshot,
   fetchCodingAgentReviewSnapshot,
@@ -59,7 +58,6 @@ import {
   saveCodingAgentFileContent,
   submitCodingAgentApprovalDecision,
   submitCodingAgentInputAnswer,
-  updateCodingAgentNotificationPreferences,
 } from "./coding-agents/runtime-summary-client";
 import { createCodingAgentThreadEventStreamer } from "./coding-agents/thread-event-stream";
 import {
@@ -855,6 +853,7 @@ if (!gotLock) {
       registerDesktopNotificationIpc(ipcMain, {
         isMainWindowSender: event => senderRole(windowSenders, event) === "main",
         setView: desktopNotifications.setView,
+        settingsAuth: auth,
         take: notificationLinks.take,
       });
       registerIpcHandlers(ipcMain, {
@@ -941,8 +940,6 @@ if (!gotLock) {
         fetchSupportIdentity: () => fetchDesktopSupportIdentity(auth),
         fetchRuntimeSummary: () => fetchCodingAgentRuntimeSummary(auth),
         fetchProjectWorkspace: (request) => fetchCodingAgentProjectWorkspace(auth, request),
-        fetchNotificationPreferences: () => fetchCodingAgentNotificationPreferences(auth),
-        updateNotificationPreferences: (request) => updateCodingAgentNotificationPreferences(auth, request),
         fetchHermesConfiguration: () => fetchHermesConfiguration(auth),
         fetchHermesEnvironment: () => fetchHermesEnvironment(auth),
         updateHermesConfiguration: (request) => updateHermesConfiguration(auth, request),

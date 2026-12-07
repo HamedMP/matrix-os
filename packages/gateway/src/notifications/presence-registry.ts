@@ -216,7 +216,8 @@ export class NotificationPresenceRegistry {
   }
 
   private canSend(entry: Entry | undefined, frame: NotificationServerFrame): entry is Entry {
-    return entry?.device !== undefined && (frame.type !== "show" || entry.device.enabled);
+    return entry?.device !== undefined
+      && (entry.device.enabled || (frame.type !== "show" && frame.type !== "test"));
   }
 
   private trySend(entry: Entry, text: string): boolean {
