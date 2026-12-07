@@ -193,6 +193,27 @@ function returnToComposer(state: ComposerState, message: PendingMessage): Compos
   };
 }
 
+/**
+ * Takes what waits in an open chat's composer to the new chat's composer,
+ * ahead of anything there, as a chat that cannot run its message outside a
+ * Project starts a new one in it. Attachments past the new chat's room stay.
+ */
+function carryToNewChat(state: ComposerState, from: string): ComposerState {
+  const text = state.drafts[from] ?? "";
+  const parts = readAttachmentDraft(state.attachments, from);
+  if (from === NEW_CHAT_DRAFT_KEY || (!text && parts.length === 0)) return state;
+  const typed = state.drafts[NEW_CHAT_DRAFT_KEY] ?? "";
+  const waiting = readAttachmentDraft(state.attachments, NEW_CHAT_DRAFT_KEY);
+  const carried = appendAttachments(waiting, parts, MAX_MESSAGE_ATTACHMENTS - reservedAttachments(state, NEW_CHAT_DRAFT_KEY));
+  return {
+    ...state,
+    drafts: writeChatDraft(writeChatDraft(state.drafts, from, ""), NEW_CHAT_DRAFT_KEY, text && typed.trim() ? `${text} ${typed}` : text || typed),
+    attachments: writeAttachmentDraft(
+      writeAttachmentDraft(state.attachments, from, parts.filter((part) => !carried.includes(part))),
+      NEW_CHAT_DRAFT_KEY, carried),
+  };
+}
+
 /** Adds a message on its way, dropping the oldest delivered ones beyond the limit. Messages not sent are kept. */
 function withPending(pending: readonly PendingMessage[], added: PendingMessage): PendingMessage[] {
   const others = pending.filter((message) => message.id !== added.id);
@@ -549,6 +570,11 @@ export function useChatComposer({
     }, false);
   }, [state.pending, activeChatId, sendHeldBack, retryErrorIn, dispatch]);
 
+  /** Takes the open chat's draft and attachments to the new chat's composer. */
+  const carryDraftToNewChat = useCallback(() => {
+    setState((current) => carryToNewChat(current, draftKey));
+  }, [draftKey]);
+
   /** Takes a message that was not sent out of the chat and back into the composer. */
   const editUnsent = useCallback((id: string) => {
     setState((current) => {
@@ -611,5 +637,7 @@ export function useChatComposer({
     optimisticMessages,
     retrySend,
     editUnsent,
+    /** Takes the open chat's draft and attachments to the new chat, before it is opened in a Project. */
+    carryDraftToNewChat,
   };
 }
