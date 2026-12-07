@@ -191,6 +191,20 @@ describe("messaging bridge platform routes: pending logins shared across instanc
     expect(host.requests.some((request) => request.url.pathname.includes("/logout/"))).toBe(false);
   });
 
+  it("lets a retry through at once when the leased step failed at the bridge", async () => {
+    const { host, first } = await instances();
+    let calls = 0;
+    host.on("POST", route("telegram", "/login/start/phone"), () => json({ login_id: "tg1", ...PHONE_STEP }));
+    host.on("POST", route("telegram", `/login/step/tg1/${PHONE_STEP.step_id}/user_input`), () => {
+      if ((calls += 1) === 1) throw new TypeError("fetch failed");
+      return json({ login_id: "tg1", ...CODE_STEP });
+    });
+    await first.call("/telegram/login/start", { method: "POST", body: { flowId: "phone" } });
+    const body = { loginProcessId: "tg1", stepId: PHONE_STEP.step_id, fields: { phone_number: "+15550100" } };
+    expect((await first.call("/telegram/login/step", { method: "POST", body })).status).toBeGreaterThanOrEqual(500);
+    expect((await first.call("/telegram/login/step", { method: "POST", body })).body.step).toMatchObject({ stepId: CODE_STEP.step_id });
+  });
+
   it.each([
     ["a next step", { login_id: "tg1", ...CODE_STEP }, 0],
     // The cancel wins over a login the bridge completed meanwhile: it is logged out, never reported linked.

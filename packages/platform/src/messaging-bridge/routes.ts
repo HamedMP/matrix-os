@@ -29,25 +29,12 @@ import type { NormalizedStep, PendingNativeStep } from "./step-normalizer.js";
 import type { MessagingBridgeSwitch } from "./switch.js";
 
 /**
- * `/internal/messaging-bridge/*` (spec 2701): the owner's VPS gateway asks the
- * platform for its shared-homeserver session and drives bridge login flows.
- * Auth is the gateway's machine-bound runtime credential (`x-matrix-handle`,
- * `x-matrix-machine-id`, `x-matrix-runtime-slot` and the sync runtime bearer);
- * the owner always comes from that credential. The platform never relays
- * message content.
+ * `/internal/messaging-bridge/*` (spec 2701): sessions and login flows for an owner's gateway, which
+ * authenticates with its machine-bound runtime credential; the owner always comes from that. No message content.
  */
-/**
- * Every session for an owner is minted on this one device (device ids are
- * per user), so the gateway's send transaction ids stay deduplicated across
- * token refreshes.
- */
+/** One device per owner, so send transaction ids stay deduplicated across token refreshes. */
 export const MESSAGING_BRIDGE_SESSION_DEVICE_ID = "MATRIXOS_GATEWAY";
-/**
- * A step body holds at most 12 fields: each a value of up to the contract
- * maximum, an id of up to 128 characters and JSON punctuation, plus the
- * process and step ids. Values that need JSON escaping or multi-byte UTF-8
- * near the maximum do not fit; nothing larger than the contract is accepted.
- */
+/** At most 12 fields of contract-maximum values plus ids; escaped or multi-byte values near the maximum do not fit. */
 const STEP_BODY_LIMIT_BYTES = 12 * (MESSAGING_BRIDGE_FIELD_VALUE_MAX + 128 + 6) + 512;
 const SMALL_BODY_LIMIT_BYTES = 1024;
 const TOKEN_PATTERN = /^[A-Za-z0-9._~-]{16,512}$/;
@@ -277,7 +264,12 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
       || !(await logins!.advance(body.loginProcessId, { ...idle, pending: { ...idle.pending, inFlightUntil: now() + BRIDGE_LONG_POLL_TIMEOUT_MS + 5_000 } }, process.revision, now()))) {
       throw new MessagingBridgeHttpError("conflict", { stage: "login_step", network, write: "in_flight" });
     }
-    const outcome = await adapter!.submitStep(network, process.userId, body.loginProcessId, process.pending, body.fields, c.req.raw.signal);
+    const outcome = await adapter!.submitStep(network, process.userId, body.loginProcessId, process.pending, body.fields, c.req.raw.signal)
+      .catch(async (error: unknown) => {
+        // Release the lease at once; a newer step or a cancel keeps its own write.
+        await logins!.advance(body.loginProcessId, idle, process.revision + 1, now());
+        throw error;
+      });
     if (outcome.kind === "still_waiting") {
       if (!(await logins!.advance(body.loginProcessId, idle, process.revision + 1, now()))) {
         throw new MessagingBridgeHttpError("conflict", { stage: "login_step", network, write: "stale" });
@@ -288,10 +280,7 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
     return c.json(ProgressInput(body.loginProcessId, await record(body.loginProcessId, ownerId, network, process.userId, result, process.revision + 1)));
   }));
 
-  /**
-   * Best-effort and idempotent: only the caller's own process is cancelled, on
-   * whichever instance receives the request; anything else is already gone.
-   */
+  /** Best-effort and idempotent: only the caller's own process is cancelled, on any instance. */
   app.post("/:network/login/cancel", smallLimit, guarded("login_cancel", async (c, hostConfig) => {
     const network = networkParam(c, hostConfig);
     const body = await readBody(c, MessagingBridgeLoginCancelRequestSchema);
