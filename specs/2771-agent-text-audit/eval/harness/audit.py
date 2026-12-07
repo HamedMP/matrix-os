@@ -82,7 +82,7 @@ def audit(eval_dir, run_id):
                             contamination.append(f"{name}: {s[:300]}")
             elif block.get("type") == "tool_result" and block.get("is_error"):
                 body = " ".join(strings(block.get("content")))
-                if re.search(r"permission|not allowed|denied", body, re.I):
+                if re.search(r"permission|not allowed|denied|requires? approval", body, re.I):
                     denials += 1
     report = {
         "run_id": run_id,

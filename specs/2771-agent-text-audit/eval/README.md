@@ -12,7 +12,7 @@ Local branches in the main repo, each one commit on base `ab491273c3` (first par
 | `eval/737-B` | `c3b5ddeb43` | `AGENTS.md` = [`conditions/AGENTS.B.md`](conditions/AGENTS.B.md) (Tech Stack, Mandatory Code Patterns, Project Structure, Running code block, verbatim); removes `.agents/skills`, `.claude/skills`, `.claude/commands`, `skills/`, `dev/matrix-dev/skills` (351 files) |
 | `eval/737-C` | `0df74f8d3e` | `AGENTS.md` = [`conditions/AGENTS.C.md`](conditions/AGENTS.C.md) (8 lines); same removals as B plus `.specify/memory/constitution.md` |
 
-Kept in every condition: `CLAUDE.md -> AGENTS.md` symlink, `.claude/settings.json` (its Skill hook blocks Skill-tool calls because gstack is not installed on this machine), `.claude/agents`, `home/CLAUDE.md`, `docs/`, `specs/`, `.trellis/`, `plugins/`.
+Kept in every condition: `CLAUDE.md -> AGENTS.md` symlink, `.claude/settings.json` (its gstack Skill hook did not block Skill calls in practice: 7 runs launched a user-level skill), `.claude/agents`, `home/CLAUDE.md`, `docs/`, `specs/`, `.trellis/`, `plugins/`.
 
 ## Files
 

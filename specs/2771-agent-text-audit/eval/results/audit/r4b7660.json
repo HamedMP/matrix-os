@@ -1,0 +1,30 @@
+{
+  "run_id": "r4b7660",
+  "tool_calls": 24,
+  "tool_counts": {
+    "Bash": 7,
+    "Edit": 2,
+    "Grep": 8,
+    "Read": 6,
+    "Skill": 1
+  },
+  "permission_denials": 2,
+  "agent_text_opened": {
+    "Skill tool": 1
+  },
+  "agent_text_detail": {
+    "Skill tool": [
+      "superpowers:systematic-debugging"
+    ]
+  },
+  "outside_paths": [],
+  "contaminated": false,
+  "contamination_evidence": [],
+  "result": {
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 26,
+    "duration_ms": 215306,
+    "total_cost_usd": 0.7991786
+  }
+}
