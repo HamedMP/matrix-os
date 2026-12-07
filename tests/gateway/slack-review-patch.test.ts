@@ -362,6 +362,20 @@ it("preserves a complete unified patch including its optional final newline", as
   await expect(harness([pull, [{...file, patch}], pull]).run()).resolves.toMatchObject({ files:[{filename:file.filename,patch}] });
 });
 
+it.each([
+  ["one-digit values", "1", "2"],
+  ["two-character punctuation", ");", "};"],
+])("requires exact quoted changed text in a verdict about %s", async (_, before, after) => {
+  const patch = `@@ -1,2 +1,2 @@\n idle\n-${before}\n+${after}`;
+  const proof = await harness([pull, [{ ...file, patch }], pull]).run();
+  const verdict = `Changed ${file.filename} from \`${before}\` to \`${after}\`.`;
+  expect(reviewedPatchResult(proof, verdict)).toBe(`${verdict}\n\n[Reviewed pull request](${url}) · \`${head}\``);
+  expect(reviewedPatchResult(proof, `Changed ${file.filename} to ${after}.`)).toBeNull();
+  expect(reviewedPatchResult(proof, `Changed ${file.filename} to \`x${after}\`.`)).toBeNull();
+  expect(reviewedPatchResult(proof, `Quoted unchanged \`idle\` in ${file.filename}.`)).toBeNull();
+  expect(reviewedPatchResult(proof, `Changed docs/other.md to \`${after}\`.`)).toBeNull();
+});
+
 it("accepts a file-specific verdict quoting part of a long changed line, withholding unrelated quotations", async () => {
   const patch = "@@ -1 +1 @@\n-The old behavior was silent.\n+When workspace access expires, reopen the owner consent flow before retrying the job.";
   const proof = await harness([pull, [{ ...file, patch }], pull]).run();

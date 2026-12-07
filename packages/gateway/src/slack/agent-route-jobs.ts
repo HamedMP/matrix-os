@@ -141,12 +141,15 @@ function reviewCitesUnchangedRename(files: ReviewPatch["files"], output: string)
 }
 
 export function reviewedPatchResult(patch: ReviewPatch, output: string): string | null {
-  const quotes = Array.from(output.matchAll(/"([^"\n]{8,180})"|`([^`\n]{8,180})`|“([^”\n]{8,180})”/g),
-    match => (match[1] ?? match[2] ?? match[3])!.trim()).filter(text => text.length >= 8).slice(0, 16);
+  const quotes = Array.from(output.matchAll(/"([^"\n]{1,180})"|`([^`\n]{1,180})`|“([^”\n]{1,180})”/g),
+    match => (match[1] ?? match[2] ?? match[3])!.trim());
+  const shortQuotes = quotes.filter(quote => quote.length > 0 && quote.length < 3).slice(0, 16);
+  const excerpts = quotes.filter(quote => quote.length >= 8).slice(0, 16);
   const specific = patch.files.some(file => output.includes(file.filename) && file.patch.split("\n").some(line => {
+    if (!line.startsWith("+") && !line.startsWith("-")) return false;
     const content = line.slice(1).trim();
-    return (line.startsWith("+") || line.startsWith("-")) && content.length >= 3
-      && (output.includes(content) || quotes.some(quote => content.includes(quote)));
+    if (content.length < 3) return shortQuotes.includes(content);
+    return output.includes(content) || excerpts.some(excerpt => content.includes(excerpt));
   }));
   if (!specific && !reviewCitesUnchangedRename(patch.files, output)) return null;
   return output.trim() + "\n\n[Reviewed pull request](" + patch.url + ") · `" + patch.head + "`";
