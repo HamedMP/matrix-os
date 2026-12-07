@@ -6,7 +6,7 @@ export const INTEGRATION_LOGOS: Readonly<Record<string, string>> = {
   ...INTEGRATION_VENDOR_LOGOS,
   "airtable": "https://pipedream.com/s.v0/app_XBxhAl/logo/96",
   "asana": "https://pipedream.com/s.v0/app_OVWhPX/logo/96",
-  "box": "https://pipedream.com/s.v0/app_1RphyX/logo/96",
+  "box": "https://developer.box.com/mintlify-assets/_mintlify/favicons/box/ZCmC4_xrCUAVE-ZZ/_generated/favicon/apple-touch-icon.png",
   "clickup": "https://pipedream.com/s.v0/app_1NohVg/logo/96",
   "dropbox": "https://cfl.dropboxstatic.com/static/images/favicon.ico",
   "figma": "https://pipedream.com/s.v0/app_OkrhRR/logo/96",

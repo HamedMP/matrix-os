@@ -25,6 +25,9 @@ import { createJiraConnectAction } from "../jira-connect-apps/transport.js";
 import { createDropboxConnectOAuth } from "../dropbox-connect-apps/oauth.js";
 import { createDropboxConnectAction } from "../dropbox-connect-apps/transport.js";
 
+import { createBoxConnectOAuth } from "../box-connect-apps/oauth.js";
+import { createBoxConnectAction } from "../box-connect-apps/transport.js";
+
 interface ProviderConfig { clientId: string; clientSecret: string; redirectUri: string; encryptionKey: string }
 
 interface GoogleProviderConfig {
@@ -51,17 +54,18 @@ export async function createConfiguredGoogleWorkspace(options: {
   notion?: ProviderConfig;
   jira?: ProviderConfig;
   dropbox?: ProviderConfig;
+  box?: ProviderConfig;
   nativeMobileTarget?: NativeMobileTarget; maintenance?: boolean;
   isEnabled(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   isLegacyRetired?(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   admit<T>(owner: string, work: () => Promise<T>): Promise<T>;
 }) {
-  const { db, googleDrive, linear, slack, discord, github, notion, jira, dropbox, isEnabled, isLegacyRetired, admit } = options;
+  const { db, googleDrive, linear, slack, discord, github, notion, jira, dropbox, box, isEnabled, isLegacyRetired, admit } = options;
   const store = db.googleWorkspaceStore;
-  const first = googleDrive ?? linear ?? slack ?? discord ?? github ?? notion ?? jira ?? dropbox;
+  const first = googleDrive ?? linear ?? slack ?? discord ?? github ?? notion ?? jira ?? dropbox ?? box;
   if (!store || !first) throw new Error("Workspace integration storage unavailable");
   const browserOrigin = new URL(first.redirectUri).origin;
-  if ([linear, slack, discord, github, notion, jira, dropbox].some(config => config && new URL(config.redirectUri).origin !== browserOrigin)) throw new Error("Integration origin mismatch");
+  if ([linear, slack, discord, github, notion, jira, dropbox, box].some(config => config && new URL(config.redirectUri).origin !== browserOrigin)) throw new Error("Integration origin mismatch");
   const runtime = createGoogleWorkspaceRuntime({ store,
     encryptionKey: googleDrive && parseCustomMcpEncryptionKey(googleDrive.encryptionKey),
     linearEncryptionKey: linear && parseCustomMcpEncryptionKey(linear.encryptionKey),
@@ -71,6 +75,7 @@ export async function createConfiguredGoogleWorkspace(options: {
     notionEncryptionKey: notion && parseCustomMcpEncryptionKey(notion.encryptionKey),
     jiraEncryptionKey: jira && parseCustomMcpEncryptionKey(jira.encryptionKey),
     dropboxEncryptionKey: dropbox && parseCustomMcpEncryptionKey(dropbox.encryptionKey),
+    boxEncryptionKey: box && parseCustomMcpEncryptionKey(box.encryptionKey),
     browserOrigin, nativeMobileTarget: options.nativeMobileTarget, isEnabled, isLegacyRetired, admit,
     providers: {
       google_drive: googleDrive?.clientId && googleDrive.clientSecret ? {
@@ -119,6 +124,7 @@ export async function createConfiguredGoogleWorkspace(options: {
       ...(notion ? { notion: { oauth: createNotionOAuth(notion), action: createNotionAction() } } : {}),
       ...(jira ? { jira: { oauth: createJiraConnectOAuth(jira), action: createJiraConnectAction() } } : {}),
       ...(dropbox ? { dropbox: { oauth: createDropboxConnectOAuth(dropbox), action: createDropboxConnectAction() } } : {}),
+      ...(box ? { box: { oauth: createBoxConnectOAuth(box), action: createBoxConnectAction() } } : {}),
     },
   });
   await store.migrate();
