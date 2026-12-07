@@ -200,6 +200,14 @@ describe("MessagingBridgeStore", () => {
     expect(items).toHaveLength(2);
   });
 
+  it("stores an owner's send that contains a NUL character instead of rejecting it", async () => {
+    await store.applySyncBatch(batch(null, "s1", []));
+    const claimed = await store.claimOutgoing({ ownerId, roomId: room, clientTxnId: "txn_nul_0001", body: "hi\u0000there" });
+    expect(claimed).toMatchObject({ created: true, message: { body: "hi�there", delivery: "sending" } });
+    const conversations = await store.listConversations(ownerId, { limit: 50 });
+    expect(conversations.items[0]?.lastMessagePreview).toBe("hi�there");
+  });
+
   it("returns the existing row for a repeated clientTxnId and keeps failed state until retried", async () => {
     await store.applySyncBatch(batch(null, "s1", []));
     const first = await store.claimOutgoing({ ownerId, roomId: room, clientTxnId: "txn_retry_001", body: "hi" });

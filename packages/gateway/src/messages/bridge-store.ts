@@ -427,6 +427,7 @@ export class MessagingBridgeStore {
     clientTxnId: string;
     body: string;
   }): Promise<{ message: Selectable<MessagingMessagesTable>; created: boolean }> {
+    const body = storableText(input.body);
     return this.database.transaction().execute(async (trx) => {
       const now = new Date().toISOString();
       const inserted = await trx
@@ -439,7 +440,7 @@ export class MessagingBridgeStore {
           direction: "outgoing",
           sender_name: "You",
           kind: "text",
-          body: input.body,
+          body,
           occurred_at: now,
           delivery: "sending",
           client_txn_id: input.clientTxnId,
@@ -454,7 +455,7 @@ export class MessagingBridgeStore {
           direction: "outgoing",
           senderName: "You",
           kind: "text",
-          body: input.body,
+          body,
           occurredAt: now,
         }, 0, now);
         return { message: inserted, created: true };
