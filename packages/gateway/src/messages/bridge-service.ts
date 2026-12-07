@@ -25,6 +25,14 @@ export const SEND_LIMIT = { limit: 30, windowMs: 60 * 1000 } as const;
 const IN_FLIGHT_SEND_CAP = 256;
 /** Longer than any one delivery (homeserver send, session refresh, retry); older `sending` rows were interrupted. */
 export const INTERRUPTED_SEND_AFTER_MS = 2 * 60 * 1000;
+/**
+ * The owner's rollout (allowlist and `messaging-bridge` flag) is enforced by the platform, but sync
+ * and sends use the stored homeserver token directly. A platform answer authorizes them for this
+ * long; the sweep re-asks while linked, and a `not_enabled` answer stops sync and forgets the token.
+ */
+export const BRIDGE_AUTHORIZATION_TTL_MS = 5 * 60 * 1000;
+
+type Authorization = "authorized" | "denied" | "unknown";
 
 export class MessagingBridgeServiceError extends Error {
   constructor(readonly code: MessagingBridgeErrorCode) {
@@ -102,6 +110,10 @@ export function createMessagingBridgeService(options: {
   // Anything still `sending` from before this process started cannot be in flight here.
   const startedAt = now();
   let recovering: Promise<void> | null = null;
+  let authorizedAt: number | null = null;
+  let authorizing: Promise<Authorization> | null = null;
+  let revoking: Promise<void> | null = null;
+  let closed = false;
 
   function changed(ownerId: string, scope: MessagingBridgeChangedEvent["scope"], roomId?: string): void {
     options.broadcast(ownerId, {
@@ -146,10 +158,56 @@ export function createMessagingBridgeService(options: {
     return recovering;
   }
 
+  /** The platform refused the owner: stop live sync and drop the homeserver token. */
+  function revoke(): Promise<void> {
+    authorizedAt = null;
+    revoking ??= (async () => {
+      try {
+        console.warn("[messages/bridge-service] owner no longer enabled; stopping sync and forgetting the session");
+        await options.sync.stop();
+        await options.sessions.forget();
+      } finally {
+        revoking = null;
+      }
+    })();
+    return revoking;
+  }
+
+  /** Asks the platform (any gated route) whether the owner is still enabled, at most once per TTL. */
+  function authorize(): Promise<Authorization> {
+    if (authorizedAt !== null && now() - authorizedAt < BRIDGE_AUTHORIZATION_TTL_MS) return Promise.resolve("authorized");
+    authorizing ??= (async (): Promise<Authorization> => {
+      try {
+        const network = (await options.sessions.stored())?.networks[0] ?? MESSAGING_BRIDGE_NETWORKS[0];
+        await options.platform.listLogins(network);
+        authorizedAt = now();
+        return "authorized";
+      } catch (err: unknown) {
+        if (err instanceof BridgePlatformError && err.code === "not_enabled") {
+          await revoke();
+          return "denied";
+        }
+        console.warn("[messages/bridge-service] rollout check unavailable", errorName(err));
+        return "unknown";
+      } finally {
+        authorizing = null;
+      }
+    })();
+    return authorizing;
+  }
+
+  async function requireAuthorized(): Promise<void> {
+    const result = await authorize();
+    if (result === "denied") throw new MessagingBridgeServiceError("not_enabled");
+    if (result === "unknown") throw new MessagingBridgeServiceError("bridge_unavailable");
+  }
+
+  /** Starts sync only for a linked owner with a session whom the platform still enables. */
   async function ensureSyncWhenLinked(ownerId: string): Promise<void> {
     if ((await options.store.listBridgeAccounts(ownerId)).length === 0) return;
     if (!await options.sessions.stored()) return;
-    options.sync.ensureRunning();
+    // A transient platform failure keeps a running sync running but starts none.
+    if (await authorize() === "authorized" && !closed) options.sync.ensureRunning();
   }
 
   async function completeLink(link: BridgeLinkSession, step: Extract<MessagingBridgeLoginStep, { type: "complete" }>): Promise<void> {
@@ -160,6 +218,8 @@ export function createMessagingBridgeService(options: {
       ...(step.displayName ? { displayName: step.displayName } : {}),
     });
     changed(link.ownerId, "accounts");
+    // The platform just completed this login for the owner.
+    authorizedAt = now();
     try {
       await options.sessions.current();
       options.sync.ensureRunning();
@@ -208,6 +268,7 @@ export function createMessagingBridgeService(options: {
   }
 
   async function deliverInternal(ownerId: string, roomId: string, body: { body: string; clientTxnId: string }): Promise<MessagingBridgeMessage> {
+    await requireAuthorized();
     if (!await options.store.getConversationNetwork(ownerId, roomId)) throw new MessagingBridgeServiceError("not_found");
     const claimed = await options.store.claimOutgoing({ ownerId, roomId, clientTxnId: body.clientTxnId, body: body.body });
     const row = claimed.message;
@@ -247,7 +308,8 @@ export function createMessagingBridgeService(options: {
   }
 
   function guard<T>(operation: () => Promise<T>): Promise<T> {
-    return operation().catch((err: unknown) => {
+    return operation().catch(async (err: unknown) => {
+      if (err instanceof BridgePlatformError && err.code === "not_enabled") await revoke();
       const mapped = serviceError(err);
       if (mapped.code === "bridge_unavailable" || mapped.code === "misconfigured") {
         console.warn("[messages/bridge-service] request failed", errorName(err));
@@ -268,6 +330,10 @@ export function createMessagingBridgeService(options: {
         networks = session.networks;
         // Platform reads in parallel; owner-database writes one network at a time.
         const results = await Promise.allSettled(networks.map((network) => options.platform.listLogins(network)));
+        const refused = results.find((result) => result.status === "rejected"
+          && result.reason instanceof BridgePlatformError && result.reason.code === "not_enabled");
+        if (refused?.status === "rejected") throw refused.reason;
+        if (results.some((result) => result.status === "fulfilled")) authorizedAt = now();
         for (const [index, result] of results.entries()) {
           if (result.status === "fulfilled") await reconcile(ownerId, networks[index]!, result.value);
           else availability = "unavailable";
@@ -276,6 +342,7 @@ export function createMessagingBridgeService(options: {
         await ensureSyncWhenLinked(ownerId);
       } catch (err: unknown) {
         if (err instanceof BridgePlatformError && err.code === "not_enabled") {
+          await revoke();
           return { availability: "not_enabled", networks: [] };
         }
         console.warn("[messages/bridge-service] status degraded", errorName(err));
@@ -399,10 +466,15 @@ export function createMessagingBridgeService(options: {
     sweep() {
       links.sweep();
       void recoverInterruptedSends();
+      // Re-asks the platform once the last answer is older than the TTL; starts sync once it says yes.
+      void ensureSyncWhenLinked(options.ownerId).catch((err: unknown) => {
+        console.warn("[messages/bridge-service] rollout check failed", errorName(err));
+      });
     },
 
     async close() {
-      await recovering;
+      closed = true;
+      await Promise.allSettled([recovering, authorizing, revoking]);
       links.clear();
       linkLimiter.clear();
       sendLimiter.clear();

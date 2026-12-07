@@ -1,4 +1,4 @@
-import { lstat } from "node:fs/promises";
+import { lstat, rm } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod/v4";
 import { MessagingBridgeSessionSchema, type MessagingBridgeSession } from "@matrix-os/contracts/messaging-bridge";
@@ -28,6 +28,8 @@ const SessionDocumentSchema = z.object({
 export interface BridgeSessionStore {
   read(ownerId: string): Promise<MessagingBridgeSession | null>;
   write(ownerId: string, session: MessagingBridgeSession): Promise<void>;
+  /** Deletes the stored session; idempotent. */
+  clear(ownerId: string): Promise<void>;
 }
 
 export class BridgeSessionUnavailableError extends Error {
@@ -78,6 +80,10 @@ export function createFileBridgeSessionStore(options: { homePath: string; privat
     async write(ownerId, session) {
       await writeProviderJsonAtomic(path, SessionDocumentSchema.parse({ version: 1, ownerId, session }), { uniqueTemporary: true });
     },
+    async clear() {
+      // The file holds only this runtime owner's session.
+      await rm(path, { force: true });
+    },
   };
 }
 
@@ -90,6 +96,8 @@ export interface BridgeSessionProvider {
   withSession<T>(fn: (session: MessagingBridgeSession) => Promise<T>): Promise<T>;
   /** True after a freshly minted token was also rejected, until a call succeeds. */
   tokenRejected(): boolean;
+  /** Drops the session from memory and the store (the owner is no longer enabled). */
+  forget(): Promise<void>;
 }
 
 export function createBridgeSessionProvider(options: {
@@ -129,6 +137,11 @@ export function createBridgeSessionProvider(options: {
     current,
     stored,
     tokenRejected: () => rejected,
+    async forget() {
+      cached = null;
+      rejected = false;
+      await options.store.clear(options.ownerId);
+    },
     async withSession(fn) {
       const first = await current();
       try {

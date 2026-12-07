@@ -128,6 +128,19 @@ describe("bridge session store and provider", () => {
     await expect(provider.stored()).resolves.toEqual(sessionA);
   });
 
+  it("forgets the stored session so neither this process nor a restart reuses its token", async () => {
+    const createSession = vi.fn(async () => sessionA);
+    const store = createFileBridgeSessionStore({ homePath: home });
+    const provider = createBridgeSessionProvider({ ownerId, store, platform: platform(createSession) });
+    await provider.current();
+
+    await provider.forget();
+    await provider.forget();
+    await expect(provider.stored()).resolves.toBeNull();
+    await expect(stat(bridgeSessionPath({ homePath: home }))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(createBridgeSessionProvider({ ownerId, store, platform: platform(createSession) }).stored()).resolves.toBeNull();
+  });
+
   it("requests a new session exactly once after a 401, then reports unavailable", async () => {
     const createSession = vi.fn(async () => sessionB);
     const store = createFileBridgeSessionStore({ homePath: home });

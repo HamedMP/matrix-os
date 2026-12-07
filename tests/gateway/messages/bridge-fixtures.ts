@@ -26,6 +26,9 @@ export function memorySessionStore(initial: Record<string, MessagingBridgeSessio
     async write(ownerId, session) {
       data[ownerId] = session;
     },
+    async clear(ownerId) {
+      delete data[ownerId];
+    },
   };
 }
 
