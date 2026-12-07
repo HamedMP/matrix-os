@@ -18,6 +18,7 @@ const HelloSchema = z.object({
   framed: z.literal(true),
   features: z.array(z.string().max(64)).max(64),
   methods: z.array(z.string().max(64)).max(256).optional(),
+  matrix_start_deadline: z.literal(true).optional(),
   matrix_linked_terminal_ref: z.literal(true).optional(),
 });
 /** What a core says about itself in the handshake. */
@@ -121,6 +122,7 @@ export function connectHc(options: { open(): HcSocket; timeoutMs?: number } & Hc
     const disconnectListeners: Array<() => void> = [];
     let hello: Buffer = Buffer.alloc(0);
     let framed = false;
+    let guardedStartDeadline = false;
     let closed = false;
     let nextId = 2;
     let settled = false;
@@ -147,6 +149,11 @@ export function connectHc(options: { open(): HcSocket; timeoutMs?: number } & Hc
       if (closed) return Promise.reject(new Error("local terminal runtime disconnected"));
       if (pending.size >= MAX_PENDING_CALLS) return Promise.reject(new Error("local terminal runtime busy"));
       const id = nextId++;
+      // Only the Desktop Link guard advertises this field. Local Core and older
+      // desktop builds still receive the original terminal.run parameters.
+      const wireParams = method === "terminal.run" && guardedStartDeadline
+        ? { ...params, start_deadline_ms: Math.floor(Date.now() + callTimeout) }
+        : params;
       return new Promise<unknown>((resolveCall, rejectCall) => {
         const timer = setTimeout(() => {
           pending.delete(id);
@@ -157,7 +164,7 @@ export function connectHc(options: { open(): HcSocket; timeoutMs?: number } & Hc
           rejectCall(new Error("local terminal call timed out"));
         }, callTimeout);
         pending.set(id, { resolve: resolveCall, reject: rejectCall, timer, accept });
-        socket.write(encodeFrame(0, HC_FRAME.DATA, Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, method, params }))));
+        socket.write(encodeFrame(0, HC_FRAME.DATA, Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, method, params: wireParams }))));
       });
     };
 
@@ -259,6 +266,7 @@ export function connectHc(options: { open(): HcSocket; timeoutMs?: number } & Hc
           framed = true;
           clearTimeout(handshakeTimer);
           version = parsed.data.version;
+          guardedStartDeadline = parsed.data.matrix_start_deadline === true;
           linkedTerminalRefs = parsed.data.matrix_linked_terminal_ref === true;
           const rest = hello.subarray(newline + 1);
           hello = Buffer.alloc(0);

@@ -1,4 +1,5 @@
 import { ROUTINE_CLI_EXECUTION_PATH } from "@matrix-os/contracts/routine-cli";
+import { DESKTOP_LINK_TERMINAL_WS_PATH } from "@matrix-os/contracts/desktop-link";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { isDirectLoopbackCaller, isLocalTerminalAgentRoute } from "./terminal-agent/local-token.js";
 import type { Context, MiddlewareHandler } from "hono";
@@ -24,6 +25,7 @@ import {
   markAuthContextReady,
   markDelegatedRunPrincipal,
   markVerifiedRuntimeBearer,
+  markLocalTerminalAgent,
   requireRequestPrincipal,
   setPlatformVerifiedPrincipal,
 } from "./request-principal.js";
@@ -123,6 +125,7 @@ const WS_QUERY_TOKEN_PATHS = [
   "/ws/terminal/tab",
   "/ws/terminal/herdr",
   "/ws/terminal/events",
+  DESKTOP_LINK_TERMINAL_WS_PATH,
   "/ws/onboarding",
   "/ws/vocal",
 ];
@@ -427,6 +430,7 @@ export function authMiddleware(
         return unauthorized(c);
       }
       markVerifiedRuntimeBearer(c);
+      markLocalTerminalAgent(c);
       return nextWithReady(c, next);
     }
 

@@ -127,7 +127,7 @@ describe("Desktop link guard: the core's handshake is the guard's", () => {
     expect(first.toComputer).toEqual([]);
     const [answer] = g.fromCore(CORE_HELLO);
     expect(JSON.parse(answer!.toString())).toEqual({ jsonrpc: "2.0", id: 1, result: {
-      version: "0.1.22", generation: 1, framed: true, features: ["stream-credit"],
+      version: "0.1.22", generation: 1, framed: true, features: ["stream-credit"], matrix_start_deadline: true,
       matrix_linked_terminal_ref: true, methods: ["terminal.list", "terminal.run", "terminal.attach", "terminal.kill"],
     } });
     expect(decode(written.slice(1))).toMatchObject([{ channel: 0, body: { method: "terminal.list", params: {} } }]);
@@ -672,7 +672,7 @@ describe("Desktop link guard: the owner's consent", () => {
     const { g } = await wired({ consent: c, script: noTemplates });
     const result = await g.push(Buffer.concat([call(2, "terminal.run", { argv: ["claude"] }), call(4, "terminal.list")]));
     expect(decode(result.forwarded).map((frame) => (frame.body as { method: string }).method)).toEqual(["terminal.list"]);
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await expect.poll(() => typeof allow).toBe("function");
     allow!(true);
     expect(decode((await result.deferred![0]!).forwarded).map((frame) => (frame.body as { method: string }).method)).toEqual(["terminal.run"]);
   });
