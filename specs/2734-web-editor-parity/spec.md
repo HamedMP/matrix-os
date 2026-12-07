@@ -14,10 +14,12 @@
 | Existing endpoint | Access | Use |
 | --- | --- | --- |
 | `GET /api/files/list` | Owner session, selected runtime | Existing home file tree |
-| `GET /api/files/blob` | Owner session, selected runtime | Read bounded UTF-8 content; check for an external edit |
-| `PUT /api/files/blob` | Owner session, selected runtime | Write only the selected home path |
+| `GET /api/files/blob` | Owner session, selected runtime | Read the bounded file and its revision as an `ETag` |
+| `PUT /api/files/blob` | Owner session, selected runtime | Save the loaded revision with `If-Match`, or replace it after explicit Overwrite |
 
-Both web renderers use the same in-memory workspace, scoped by the shell's user, session, and resolved gateway. The client validates exact relative paths with the shared contract. The gateway applies its existing path, authorization, body-size, and atomic rename checks. Requests time out after 10 seconds. An authority change aborts outstanding work and ignores late results. The web editor bounds tabs and file bodies, and reports generic load and save errors. The pre-save comparison detects changes already visible on the server. The existing PUT has no atomic compare-and-swap between that check and the write. Reloading the page drops unsaved in-memory edits.
+Both web renderers use the same in-memory workspace, scoped by the shell's user, session, and resolved gateway. The client validates exact relative paths with the shared contract. Requests time out after 10 seconds. An authority change aborts outstanding work and ignores late results. The web editor bounds tabs and file bodies and reports generic load and save errors. Reloading the page drops unsaved in-memory edits.
+
+The gateway stages the new bytes, then checks the loaded revision and renames the staged file while holding the existing owner mutation guard and per-file publish lock. Other gateway file operations share the owner guard. The sync writers that publish under the per-file lock share that lock across processes. Writers that edit files directly from the terminal do not participate in the lock, so the gateway compares their changes when they are visible at the revision check. The successful reply includes the revision of the published file. When the loaded file changed or was removed, normal Save returns `412` and the editor keeps the draft for Reload or explicit Overwrite.
 
 ## Acceptance
 

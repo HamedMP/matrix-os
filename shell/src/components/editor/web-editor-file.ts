@@ -55,7 +55,13 @@ export function editorFileErrorMessage(error: unknown, fallback: string): string
   return fallback;
 }
 
-export async function readEditorFile(path: string, gatewayUrl: string, signal: AbortSignal): Promise<string> {
+function fileRevision(response: Response): string {
+  const revision = response.headers.get("etag");
+  if (!revision) throw new Error("FileRevisionUnavailable");
+  return revision;
+}
+
+export async function readEditorFile(path: string, gatewayUrl: string, signal: AbortSignal) {
   const response = await fetch(fileBlobUrl(path, gatewayUrl), {
     cache: "no-store",
     redirect: "error",
@@ -65,23 +71,34 @@ export async function readEditorFile(path: string, gatewayUrl: string, signal: A
   const data = await readBoundedFileBlob(response, MAX_EDITOR_FILE_BYTES);
   try {
     const content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await data.arrayBuffer());
-    if (!content.includes("\0")) return content;
+    if (!content.includes("\0")) return { body: content, revision: fileRevision(response) };
   } catch (error: unknown) {
     if (!(error instanceof TypeError)) throw error;
   }
   throw new Error("NotTextFile");
 }
 
-export async function writeEditorFile(path: string, gatewayUrl: string, content: string, signal: AbortSignal): Promise<void> {
+export async function writeEditorFile(
+  path: string,
+  gatewayUrl: string,
+  content: string,
+  condition: { revision: string } | { overwrite: true },
+  signal: AbortSignal,
+): Promise<string> {
   signal.throwIfAborted();
   if (new TextEncoder().encode(content).byteLength > MAX_EDITOR_FILE_BYTES) throw new Error("FileTooLarge");
-  const response = await fetch(fileBlobUrl(path, gatewayUrl) + "&force=true", {
+  const overwrite = "overwrite" in condition;
+  const headers = new Headers({ "Content-Type": "text/plain; charset=utf-8" });
+  if (!overwrite) headers.set("If-Match", condition.revision);
+  const response = await fetch(fileBlobUrl(path, gatewayUrl) + (overwrite ? "&force=true" : ""), {
     method: "PUT",
     body: content,
-    headers: { "Content-Type": "text/plain; charset=utf-8" },
+    headers,
     redirect: "error",
     signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
   });
   if (response.status === 413) throw new Error("FileTooLarge");
+  if (response.status === 412) throw new Error("FileChanged");
   if (!response.ok) throw new Error("FileUnavailable");
+  return fileRevision(response);
 }

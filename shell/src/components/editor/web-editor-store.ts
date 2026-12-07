@@ -8,6 +8,7 @@ const MAX_EDITOR_TABS = 16;
 
 interface EditorDocument {
   baseline: string;
+  revision: string;
   body: string;
   savedContent: string;
   content: string;
@@ -113,10 +114,10 @@ export const useWebEditor = create<WebEditorState>()((set, get) => {
       requests.set(path, controller);
       updateTab(path, tab => ({ ...tab, status: "loading", error: undefined }));
       try {
-        const baseline = await readEditorFile(path, scope.gatewayUrl, controller.signal);
+        const { body: baseline, revision } = await readEditorFile(path, scope.gatewayUrl, controller.signal);
         if (controller.signal.aborted || currentScope() !== scope) return;
         const content = editorText(baseline);
-        updateTab(path, () => ({ path, status: "ready", document: { baseline, body: baseline, savedContent: content, content } }));
+        updateTab(path, () => ({ path, status: "ready", document: { baseline, revision, body: baseline, savedContent: content, content } }));
       } catch (error: unknown) {
         if (controller.signal.aborted || currentScope() !== scope) return;
         const message = editorFileErrorMessage(error, "Could not open this file.");
@@ -152,18 +153,11 @@ export const useWebEditor = create<WebEditorState>()((set, get) => {
       const controller = new AbortController();
       requests.set(path, controller);
       updateTab(path, file => ({ ...file, status: "saving", error: undefined }));
-      const { baseline, body, content } = tab.document;
+      const { revision, body, content } = tab.document;
       try {
         if (editorText(body) !== content) throw new Error("EditorTextMismatch");
-        if (!overwrite) {
-          const diskContent = await readEditorFile(path, scope.gatewayUrl, controller.signal);
-          if (controller.signal.aborted || currentScope() !== scope) return;
-          if (diskContent !== baseline) {
-            updateTab(path, file => ({ ...file, status: "conflict" }));
-            return;
-          }
-        }
-        await writeEditorFile(path, scope.gatewayUrl, body, controller.signal);
+        const condition = overwrite ? { overwrite: true as const } : { revision };
+        const writtenRevision = await writeEditorFile(path, scope.gatewayUrl, body, condition, controller.signal);
         if (controller.signal.aborted || currentScope() !== scope) return;
         updateTab(path, file => {
           const draft = file.document;
@@ -172,11 +166,15 @@ export const useWebEditor = create<WebEditorState>()((set, get) => {
           return {
             path,
             status: saved ? "saved" : "ready",
-            document: { baseline: body, body: saved ? body : draft.body, savedContent: content, content: draft.content },
+            document: { baseline: body, revision: writtenRevision, body: saved ? body : draft.body, savedContent: content, content: draft.content },
           };
         });
       } catch (error: unknown) {
         if (controller.signal.aborted || currentScope() !== scope) return;
+        if (error instanceof Error && error.message === "FileChanged") {
+          updateTab(path, file => ({ ...file, status: "conflict" }));
+          return;
+        }
         const message = editorFileErrorMessage(error, "Could not save this file. Your changes are still here.");
         updateTab(path, file => ({ ...file, status: overwrite ? "conflict" : "error", error: message }));
       } finally {

@@ -12,20 +12,26 @@ vi.mock("@/hooks/useTheme", () => ({ useTheme: () => ({}) }));
 const file = "notes.txt";
 let disk: string;
 let writes: string[];
+let revision: number;
+const etag = () => '"' + String(revision).padStart(64, "0") + '"';
 
 beforeEach(() => {
   const gateway = window.location.origin;
   disk = "Alpha\r\nBeta\nGamma\r";
   writes = [];
+  revision = 0;
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input);
     if (url.pathname === "/api/files/list") return Response.json({ entries: [{ name: file, type: "file" }] });
     if (url.pathname !== "/api/files/blob" || url.searchParams.get("path") !== file) return new Response(null, { status: 404 });
-    if (init?.method !== "PUT") return new Response(disk);
-    expect(url.searchParams.get("force")).toBe("true");
+    if (init?.method !== "PUT") return new Response(disk, { headers: { ETag: etag() } });
+    if (url.searchParams.get("force") !== "true" && new Headers(init.headers).get("If-Match") !== etag()) {
+      return Response.json({ error: "file_changed" }, { status: 412 });
+    }
     disk = String(init.body);
+    revision += 1;
     writes.push(disk);
-    return Response.json({ ok: true });
+    return Response.json({ ok: true }, { headers: { ETag: etag() } });
   }));
   useWebEditor.getState().setScope("workspace-test", gateway);
 });
@@ -88,5 +94,25 @@ describe("Web Editor workspace controls", () => {
     fireEvent.click(dialog().getByRole("button", { name: "Discard" }));
     expect(screen.queryByRole("tab", { name: file })).toBeNull();
     expect(writes).toEqual([]);
+  });
+
+  it("keeps the draft on conflict and only overwrites after confirmation", async () => {
+    const { view } = await openFile();
+    act(() => view.dispatch({ changes: { from: 0, to: 5, insert: "Draft" } }));
+    disk = "Another writer's version";
+    revision += 1;
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await screen.findByText("This file changed on disk.");
+    expect(view.state.doc.toString()).toBe("Draft\nBeta\nGamma\n");
+    expect(disk).toBe("Another writer's version");
+    fireEvent.click(screen.getByRole("button", { name: "Overwrite" }));
+    const dialog = () => within(screen.getByRole("dialog", { name: "Overwrite the file on disk?" }));
+    fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
+    expect(writes).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Overwrite" }));
+    fireEvent.click(dialog().getByRole("button", { name: "Overwrite" }));
+    await screen.findByText("Saved");
+    expect(disk).toBe("Draft\r\nBeta\nGamma\r");
   });
 });
