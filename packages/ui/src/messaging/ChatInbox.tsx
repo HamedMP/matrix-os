@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import type {
   MessagingBridgeChangedEvent,
   MessagingBridgeConversation,
-  MessagingBridgeMessage,
   MessagingBridgeNetwork,
 } from "@matrix-os/contracts/messaging-bridge";
 import { bridgeErrorText, isBridgeAbort, type MessagingBridgeClient } from "./bridge-client.js";
@@ -10,9 +9,11 @@ import {
   createClientTxnId,
   deriveThreadEntries,
   mergeConversations,
-  mergeMessages,
+  mergeFetchedMessages,
   mergeRefreshedMessages,
+  mergeSentMessage,
   type ConversationFilter,
+  type MessagePage,
   type PendingSend,
 } from "./bridge-view.js";
 import { ConversationList, type ConversationListState } from "./ConversationList.js";
@@ -21,10 +22,8 @@ import { useMessagingBridgeChanges, type MessagingBridgeSubscribe } from "./use-
 
 type ListState = ConversationListState;
 
-interface ThreadState {
+interface ThreadState extends MessagePage {
   roomId: string;
-  items: MessagingBridgeMessage[];
-  nextCursor?: string;
   loading: boolean;
   loadingOlder: boolean;
   error: string | null;
@@ -116,10 +115,8 @@ export function ChatInbox({ client, networks, subscribe, connected = true, conne
         const base = prev && prev.roomId === roomId ? prev : { roomId, items: [], loading: false, loadingOlder: false, error: null };
         // A refresh that finished meanwhile replaced the cursor this older page started from: drop the page.
         if (mode === "older" && base.nextCursor !== cursor) return { ...base, loadingOlder: false };
-        const merged = mode === "refresh"
-          ? mergeRefreshedMessages(base, page)
-          : { items: mergeMessages(base.items, page.items), nextCursor: page.nextCursor };
-        return { roomId, items: merged.items, nextCursor: merged.nextCursor, loading: false, loadingOlder: false, error: null };
+        const merged = mode === "refresh" ? mergeRefreshedMessages(base, page) : mergeFetchedMessages(base, page);
+        return { roomId, ...merged, loading: false, loadingOlder: false, error: null };
       });
     } catch (error: unknown) {
       if (isBridgeAbort(error) || threadRequest.current.generation !== generation || activeRoom.current !== roomId) return;
@@ -181,7 +178,7 @@ export function ChatInbox({ client, networks, subscribe, connected = true, conne
         return;
       }
       if (activeRoom.current === roomId) {
-        setThread((prev) => (prev && prev.roomId === roomId ? { ...prev, items: mergeMessages(prev.items, [sent]) } : prev));
+        setThread((prev) => (prev && prev.roomId === roomId ? { ...prev, ...mergeSentMessage(prev, sent) } : prev));
       }
       // The server now holds this message; the thread shows its copy from here on.
       setPendingSend(roomId, pending.clientTxnId, null);
