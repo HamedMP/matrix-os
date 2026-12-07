@@ -12,7 +12,7 @@ export const INTEGRATION_LOGOS: Readonly<Record<string, string>> = {
   "google_calendar": "https://pipedream.com/s.v0/app_13Gh2V/logo/96",
   "google_docs": "https://www.gstatic.com/images/branding/product/2x/docs_2020q4_48dp.png",
   "google_drive": "https://pipedream.com/s.v0/app_1lxhk1/logo/96",
-  "google_slides": "https://pipedream.com/s.v0/app_OD5h5x/logo/96",
+  "google_slides": "https://www.gstatic.com/images/branding/product/2x/slides_2020q4_48dp.png",
   "google_contacts": "https://www.gstatic.com/images/branding/product/2x/contacts_2022_48dp.png",
   "google_sheets": "https://www.gstatic.com/images/branding/product/2x/sheets_2020q4_48dp.png",
   "microsoft_outlook_calendar": "https://pipedream.com/s.v0/app_XbPhEP/logo/96",

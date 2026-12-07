@@ -31,7 +31,7 @@ export const INTEGRATION_PRESENTATION: Record<string, { description: string; aut
   google_drive: { description: "Search, read, and upload files", authType: "oauth" },
   google_sheets: { description: "Read and update spreadsheets", authType: "oauth" },
   google_docs: { description: "Read, create, and edit documents", authType: "oauth" },
-  google_slides: { description: "Read presentations and slides", authType: "oauth" },
+  google_slides: { description: "Read, create, and edit presentations", authType: "oauth" },
   github: { description: "Manage repos, issues, and pull requests", authType: "oauth" },
   linear: { description: "Manage issues, projects & team workflows", authType: "oauth" },
   slack: { description: "Send messages and manage channels", authType: "oauth" },
