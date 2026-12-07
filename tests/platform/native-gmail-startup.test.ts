@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createConfiguredPlatformGmail } from '../../packages/platform/src/native-gmail-startup.js';
+import { createConfiguredPlatformGmail, createLegacyGmailRetirement } from '../../packages/platform/src/native-gmail-startup.js';
+import { createConfiguredLegacyIntegration, resolvePlatformIntegrationConfig } from '../../packages/platform/src/integration-config.js';
 import { isGmailOAuthCallback } from '../../packages/platform/src/integration-public-path.js';
 import type { PlatformDB } from '../../packages/platform/src/db.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './platform-db-test-helper.js';
@@ -9,7 +10,38 @@ import { createAccountDeletionAdapters } from '../../packages/platform/src/accou
 import type { PipedreamConnectClient } from '../../packages/gateway/src/integrations/pipedream.js';
 import { GMAIL_SCOPE } from '../../packages/gateway/src/integrations/native-gmail/types.js';
 import { AccountDeletionRepository } from '../../packages/platform/src/account-deletion/repository.js';
+import type { ServerFeatureFlags } from '../../packages/platform/src/feature-flags/server-flags.js';
 describe('platform native Gmail startup', () => {
+  it('only stages legacy retirement for the enabled Gmail pilot with a verified owner flag', async () => {
+    const evaluate = vi.fn<ServerFeatureFlags['evaluate']>(async () => undefined);
+    const flags: ServerFeatureFlags = { configured: true, evaluate, onFlagChange: () => () => undefined, shutdown: async () => undefined };
+    const users = { getUserById: vi.fn(async () => ({ clerk_id: 'user_pilot' })) };
+    const gmail = { oauth: { revoke: vi.fn() }, isEligible: async (uid: string) => uid === 'owner' };
+    const retired = createLegacyGmailRetirement({ flags, users, gmail });
+    expect(await retired('outsider')).toBe(false);
+    expect(users.getUserById).not.toHaveBeenCalled();
+    expect(await retired('owner')).toBe(false);
+    evaluate.mockResolvedValueOnce(true);
+    expect(await retired('owner')).toBe(true);
+    expect(evaluate).toHaveBeenLastCalledWith('gmail-legacy-connector-retired', { distinctId: 'user_pilot' });
+    expect(await createLegacyGmailRetirement({ flags, users, gmail: { ...gmail, oauth: undefined } })('owner')).toBe(false);
+    expect(await createLegacyGmailRetirement({ users, gmail })('owner')).toBe(false);
+    expect(evaluate).toHaveBeenCalledTimes(2);
+  });
+
+  it('loads the legacy SDK factory only when it has its own integration configuration', async () => {
+    const legacy = { source: 'legacy' };
+    const createPipedreamClient = vi.fn(async () => legacy);
+    const load = vi.fn(async () => ({ createPipedreamClient }));
+    expect(await createConfiguredLegacyIntegration(null, load)).toBeUndefined();
+    expect(load).not.toHaveBeenCalled();
+    const config = resolvePlatformIntegrationConfig({ PIPEDREAM_CLIENT_ID: 'legacy-client', PIPEDREAM_CLIENT_SECRET: 'legacy-secret',
+      PIPEDREAM_PROJECT_ID: 'legacy-project', PIPEDREAM_ENVIRONMENT: 'development' }, 'postgres://fixture');
+    expect(await createConfiguredLegacyIntegration(config, load)).toBe(legacy);
+    expect(createPipedreamClient).toHaveBeenCalledWith({ clientId: 'legacy-client', clientSecret: 'legacy-secret',
+      projectId: 'legacy-project', environment: 'development' });
+  });
+
   it('validates and snapshots the fixed callback target before asynchronous module loading', async () => {
     const loadModule = vi.fn();
     await expect(createConfiguredPlatformGmail({ db: {} as PlatformDB, integrationDb: { getUserById: vi.fn() }, legacy: {} as any,
@@ -41,7 +73,10 @@ describe('platform native Gmail startup', () => {
       await integrationDb.migrate();
       const owner = await integrationDb.createUser({ clerkId: 'user_gmailcleanup', handle: 'gmail-cleanup', displayName: 'Owner',
         email: 'owner@example.test', containerId: 'gmail-cleanup', pipedreamExternalId: 'external-owner' });
-      const enabled = createNativeGmailRuntime({ env, db: integrationDb, legacy });
+      const enabled = await createConfiguredPlatformGmail({ db, integrationDb, env,
+        loadModule: async () => ({ createNativeGmailRuntime: options => createNativeGmailRuntime({ ...options, db: integrationDb }) }) });
+      expect(enabled.client).toBeUndefined();
+      expect(enabled.nativeGmailTransport).toBeDefined();
       const url = new URL((await enabled.oauth!.start({ userId: owner.id, externalUserId: 'external-owner' })).url);
       const state = url.searchParams.get('state')!;
       const browser = await enabled.oauth!.authorization(state, { userId: owner.id });

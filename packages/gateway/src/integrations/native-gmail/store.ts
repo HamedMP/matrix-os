@@ -4,7 +4,9 @@ import { sql, type Kysely } from "kysely";
 import type { PlatformDatabase } from "../../platform-db.js";
 import type { NativeGmailConnection, NativeGmailState, NativeGmailStore } from "./types.js";
 
-const projection = sql`c.user_id AS "userId", u.pipedream_external_id AS "externalUserId",
+// Native grants can use the Matrix user ID without registering a Pipedream identity.
+const externalUserId = sql<string>`COALESCE(u.pipedream_external_id, u.id::text)`;
+const projection = sql`c.user_id AS "userId", ${externalUserId} AS "externalUserId",
   c.id AS "connectionId", c.pipedream_account_id AS "accountId", c.account_label AS "accountLabel",
   c.status, n.account_email AS email, n.encrypted_credentials AS "encryptedCredentials", n.revision`;
 
@@ -43,8 +45,8 @@ export function createNativeGmailStore(db: Kysely<PlatformDatabase>): NativeGmai
     },
     async startState(input) {
       await db.transaction().execute(async (tx) => {
-        const owner = await sql`SELECT id FROM users WHERE id=${input.userId}
-          AND pipedream_external_id=${input.externalUserId} FOR UPDATE`.execute(tx);
+        const owner = await sql`SELECT u.id FROM users u WHERE u.id=${input.userId}
+          AND ${externalUserId}=${input.externalUserId} FOR UPDATE`.execute(tx);
         if (!owner.rows.length) throw new Error("Gmail owner unavailable");
         await sql`DELETE FROM native_gmail_oauth_states WHERE expires_at <= ${input.now}`.execute(tx);
         // The owner row serializes competing starts. Remove oldest sessions before inserting the eighth.
@@ -62,7 +64,7 @@ export function createNativeGmailStore(db: Kysely<PlatformDatabase>): NativeGmai
         s.external_user_id AS "externalUserId",s.encrypted_verifier AS "encryptedVerifier",
         s.account_label AS label,s.redirect_uri AS "redirectUri",s.expires_at AS "expiresAt"
         FROM native_gmail_oauth_states s JOIN users u ON u.id=s.user_id
-        AND u.pipedream_external_id=s.external_user_id WHERE s.state_hash=${hash} AND s.expires_at > ${now}`.execute(db);
+        AND ${externalUserId}=s.external_user_id WHERE s.state_hash=${hash} AND s.expires_at > ${now}`.execute(db);
       return result.rows[0] ?? null;
     },
     async consumeState(hash, now) {
@@ -74,8 +76,8 @@ export function createNativeGmailStore(db: Kysely<PlatformDatabase>): NativeGmai
     },
     async connect(input) {
       return db.transaction().execute(async (tx) => {
-        const owner = await sql`SELECT id FROM users WHERE id=${input.userId}
-          AND pipedream_external_id=${input.externalUserId} FOR UPDATE`.execute(tx);
+        const owner = await sql`SELECT u.id FROM users u WHERE u.id=${input.userId}
+          AND ${externalUserId}=${input.externalUserId} FOR UPDATE`.execute(tx);
         if (!owner.rows.length) throw new Error("Gmail owner unavailable");
         if (input.ownerLease) {
           const admitted = await sql`SELECT user_id FROM native_gmail_owner_leases WHERE user_id=${input.userId}
@@ -124,14 +126,14 @@ export function createNativeGmailStore(db: Kysely<PlatformDatabase>): NativeGmai
     async lookup(binding, now = new Date()) {
       const row = await sql<NativeGmailConnection>`SELECT ${projection} FROM native_gmail_credentials n
         JOIN connected_services c ON c.id=n.connection_id AND c.user_id=n.user_id JOIN users u ON u.id=n.user_id
-        WHERE u.pipedream_external_id=${binding.externalUserId} AND c.pipedream_account_id=${binding.accountId}
+        WHERE ${externalUserId}=${binding.externalUserId} AND c.pipedream_account_id=${binding.accountId}
         AND c.service='gmail' AND c.status='active' AND (n.lease_id IS NULL OR n.lease_expires_at <= ${now})`.execute(db);
       return row.rows[0] ?? null;
     },
     async refreshPending(binding, now) {
       const result = await sql`SELECT n.connection_id FROM native_gmail_credentials n
         JOIN connected_services c ON c.id=n.connection_id AND c.user_id=n.user_id JOIN users u ON u.id=n.user_id
-        WHERE u.pipedream_external_id=${binding.externalUserId} AND c.pipedream_account_id=${binding.accountId}
+        WHERE ${externalUserId}=${binding.externalUserId} AND c.pipedream_account_id=${binding.accountId}
         AND c.service='gmail' AND c.status='active' AND n.lease_id IS NOT NULL
         AND n.lease_operation='refresh' AND n.lease_expires_at > ${now}`.execute(db);
       return result.rows.length > 0;
@@ -151,7 +153,7 @@ export function createNativeGmailStore(db: Kysely<PlatformDatabase>): NativeGmai
         AND (n.lease_id IS NULL OR n.lease_expires_at <= ${now})
         AND EXISTS (SELECT 1 FROM connected_services c JOIN users u ON u.id=c.user_id
           WHERE c.id=n.connection_id AND c.user_id=n.user_id AND c.pipedream_account_id=${row.accountId}
-          AND u.pipedream_external_id=${row.externalUserId} AND c.service='gmail'
+          AND ${externalUserId}=${row.externalUserId} AND c.service='gmail'
           AND (${operation}='revoke' OR c.status='active'))
         RETURNING n.connection_id`.execute(db);
       return result.rows.length ? { ...row, leaseId } : null;

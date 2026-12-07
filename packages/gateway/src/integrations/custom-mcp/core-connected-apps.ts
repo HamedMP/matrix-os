@@ -10,6 +10,7 @@
  */
 import { executeIntegrationAction } from "../action-execution.js";
 import { isNativeGmailAccount } from "../native-gmail/request.js";
+import { isLegacyGmailConnection, type LegacyGmailRetirement } from "../legacy-gmail-retirement.js";
 import { validateActionParams } from "../parameter-validation.js";
 import type { PipedreamConnectClient } from "../pipedream.js";
 import { getService } from "../registry.js";
@@ -127,13 +128,15 @@ export function createCoreConnectedApps(options: {
   db: ConnectionStore;
   pipedream: PipedreamConnectClient;
   execute?: typeof executeIntegrationAction;
-}): CoreConnectedAppSource {
+} & LegacyGmailRetirement): CoreConnectedAppSource {
   const execute = options.execute ?? executeIntegrationAction;
   return {
     async list(userId) {
       const rows = await options.db.listConnectedServices(userId);
+      const retireGmail = rows.some(isLegacyGmailConnection) && await options.isLegacyGmailRetired?.(userId);
       const apps: CoreConnectedApp[] = [];
       for (const row of rows) {
+        if (retireGmail && isLegacyGmailConnection(row)) continue;
         const def = row.status === "active" && row.user_id === userId ? pipedreamService(row) : undefined;
         if (!def) continue;
         if (apps.length >= CORE_MAX_CONNECTED_APPS) {
@@ -157,6 +160,7 @@ export function createCoreConnectedApps(options: {
       const def = connection ? pipedreamService(connection) : undefined;
       const actionDef = def && Object.hasOwn(def.actions, input.action) ? def.actions[input.action] : undefined;
       if (!connection || !def || !actionDef) throw new CoreConnectedAppError("forbidden");
+      if (isLegacyGmailConnection(connection) && await options.isLegacyGmailRetired?.(input.userId)) throw new CoreConnectedAppError("forbidden");
       if (!validateActionParams(actionDef, input.arguments).valid) throw new CoreConnectedAppError("invalid");
       const user = await options.db.getUserById(input.userId);
       if (!user?.pipedream_external_id) throw new CoreConnectedAppError("unavailable");

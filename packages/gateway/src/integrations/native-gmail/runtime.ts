@@ -4,11 +4,11 @@ import type { PlatformDb } from '../../platform-db.js';
 import type { PipedreamConnectClient } from '../pipedream.js';
 import { NativeGmailOAuthManager } from './oauth.js';
 import { loadNativeGmailConfig } from './config.js';
-import { createNativeGmailClient } from './client.js';
+import { createNativeGmailActionTransport } from './client.js';
 import { loadNativeMobileTarget } from '@matrix-os/contracts';
 
 export function createNativeGmailRuntime(options: {
-  env: NodeJS.ProcessEnv; db: PlatformDb; legacy: PipedreamConnectClient;
+  env: NodeJS.ProcessEnv; db: PlatformDb; legacy?: PipedreamConnectClient;
   resolveUserId?: (c: Context) => Promise<string | null>;
   admit?: (userId: string, persist: () => Promise<void>) => Promise<void>;
 }) {
@@ -22,5 +22,8 @@ export function createNativeGmailRuntime(options: {
   const cleanup = { revoke: (input: { userId: string; connectionId: string }) => oauth.revoke(input) };
   // Rollback disables new consent and mailbox dispatch, while retained grants remain revocable.
   if (!enabled) return { client: options.legacy, oauth: undefined, cleanup, isEligible };
-  return { oauth, cleanup, isEligible, launchRoutes: options.resolveUserId ? createNativeGmailLaunchRoutes({ oauth, resolveUserId: options.resolveUserId }) : undefined, client: createNativeGmailClient({ legacy: options.legacy, oauth }) };
+  const nativeGmailTransport = createNativeGmailActionTransport({ legacy: options.legacy, oauth });
+  return { oauth, cleanup, isEligible, nativeGmailTransport,
+    launchRoutes: options.resolveUserId ? createNativeGmailLaunchRoutes({ oauth, resolveUserId: options.resolveUserId }) : undefined,
+    client: options.legacy && { ...options.legacy, ...nativeGmailTransport } };
 }

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { ConnectedService } from "./integrations-helpers";
 import type { IntegrationCatalogItem } from "@matrix-os/contracts/integration-marketplace";
-import { integrationConnectionMethodLabel } from "@matrix-os/contracts";
+import { integrationConnectionMethodLabel, integrationConnectionStatusLabel } from "@matrix-os/contracts";
 
 const CATEGORY_COLORS: Record<string, string> = {
   google: "bg-blue-500",
@@ -145,7 +145,7 @@ export function ConnectedIntegrationAccounts({ connected, available, renamingId,
                             )}
                             <StatusDot status={conn.status} />
                             <span className="text-xs text-muted-foreground capitalize">
-                              {conn.status}
+                              {integrationConnectionStatusLabel(conn.status)}
                             </span>
                           </div>
                           {conn.account_email && (
