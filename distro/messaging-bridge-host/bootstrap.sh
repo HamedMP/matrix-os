@@ -110,8 +110,15 @@ HOSTNAME_RE='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0
 resolve_inputs() {
   PUBLIC_HOSTNAME="${MBH_PUBLIC_HOSTNAME:-$(saved_value MBH_PUBLIC_HOSTNAME)}"
   [ -n "$PUBLIC_HOSTNAME" ] || die "MBH_PUBLIC_HOSTNAME is required on the first run"
-  SERVER_NAME="${MBH_SERVER_NAME:-$(saved_value MBH_SERVER_NAME)}"
+  local saved_server
+  saved_server="$(saved_value MBH_SERVER_NAME)"
+  SERVER_NAME="${MBH_SERVER_NAME:-$saved_server}"
   SERVER_NAME="${SERVER_NAME:-$PUBLIC_HOSTNAME}"
+  # Every Matrix user, appservice and room on this host belongs to the saved
+  # server name; Synapse cannot be renamed against its existing database.
+  if [ -n "$saved_server" ] && [ "$SERVER_NAME" != "$saved_server" ]; then
+    die "MBH_SERVER_NAME differs from the saved server name $saved_server; a server name cannot change after the first run"
+  fi
   ACME_EMAIL="${MBH_ACME_EMAIL:-$(saved_value MBH_ACME_EMAIL)}"
   [ -n "$ACME_EMAIL" ] || die "MBH_ACME_EMAIL is required on the first run"
   local saved_id saved_hash
@@ -423,6 +430,19 @@ write_platform_env() {
   log "platform env block written to $STATE_DIR/platform.env (root-only); copy it into the platform secret store"
 }
 
+require_root_owned_state() {
+  # A root run never reads or reuses state another user owns: that user
+  # could have read or replaced the secrets the shared host trusts.
+  is_root || return 0
+  [ -e "$STATE_DIR" ] || return 0
+  local foreign
+  foreign="$(find "$STATE_DIR" -maxdepth 0 ! -uid 0 -print)"
+  [ -n "$foreign" ] || foreign="$(find "$STATE_DIR" -mindepth 1 -maxdepth 1 ! -type d ! -uid 0 -print -quit)"
+  [ -n "$foreign" ] || [ ! -e "$SECRETS_DIR" ] || foreign="$(find "$SECRETS_DIR" ! -uid 0 -print -quit)"
+  [ -z "$foreign" ] \
+    || die "$foreign is not owned by root; another user may have read or replaced its secrets. Move $STATE_DIR aside and re-run to generate fresh secrets"
+}
+
 acquire_lock() {
   # One run at a time per state directory, held until this process exits.
   # Saved inputs are read and secrets written under the lock, so two
@@ -444,6 +464,7 @@ main() {
   if [ "$RENDER_ONLY" != "1" ]; then
     is_root || die "run as root (or set MBH_RENDER_ONLY=1 to render configs only)"
   fi
+  require_root_owned_state
   acquire_lock
   resolve_inputs
   command -v openssl > /dev/null || die "openssl is required"

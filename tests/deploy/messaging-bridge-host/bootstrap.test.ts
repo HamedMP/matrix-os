@@ -595,29 +595,101 @@ describe("bootstrap.sh pending restarts", () => {
   });
 });
 
-describe("bootstrap.sh ownership of unchanged configs", () => {
-  it("fixes owner and mode of configs a non-root render left behind when the content is unchanged", () => {
+/** Every file under the state directory, by relative path, with its content. */
+function snapshot(dir: string, prefix = ""): Record<string, string> {
+  const files: Record<string, string> = {};
+  for (const entry of readdirSync(join(dir, prefix), { withFileTypes: true })) {
+    const path = join(prefix, entry.name);
+    if (entry.isDirectory()) Object.assign(files, snapshot(dir, path));
+    else files[path] = readFileSync(join(dir, path), "utf8");
+  }
+  return files;
+}
+
+/** A PATH dir whose `id -u` reports root and whose chown and docker only record their calls. */
+function fakeRootBin(dir: string): { bin: string; calls: () => string[] } {
+  const bin = join(dir, "..", `${dir.split("/").at(-1)}-fake-root-bin`);
+  mkdirSync(bin);
+  const log = join(bin, "calls.log");
+  writeFileSync(join(bin, "id"), '#!/usr/bin/env bash\n[ "$1" = "-u" ] && { echo 0; exit 0; }\nexec /usr/bin/id "$@"\n');
+  for (const tool of ["chown", "docker"]) {
+    writeFileSync(join(bin, tool), `#!/usr/bin/env bash\nprintf '${tool} %s\\n' "$*" >> "${log}"\n`);
+    chmodSync(join(bin, tool), 0o755);
+  }
+  chmodSync(join(bin, "id"), 0o755);
+  return { bin, calls: () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []) };
+}
+
+describe("bootstrap.sh ownership", () => {
+  it("fixes owner and mode of unchanged configs on a root run", () => {
     const state = makeStateDir();
+    const root = fakeRootBin(state);
     try {
       expect(runBootstrap(state).status).toBe(0);
       chmodSync(join(state, "synapse/homeserver.yaml"), 0o644);
 
-      // Second run as "root": a fake id reports uid 0 and a fake chown records its calls.
-      const bin = join(state, "fake-root-bin");
-      mkdirSync(bin);
-      const log = join(state, "chown.log");
-      writeFileSync(join(bin, "id"), '#!/usr/bin/env bash\n[ "$1" = "-u" ] && { echo 0; exit 0; }\nexec /usr/bin/id "$@"\n');
-      writeFileSync(join(bin, "chown"), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${log}"\n`);
-      chmodSync(join(bin, "id"), 0o755);
-      chmodSync(join(bin, "chown"), 0o755);
-      const rerun = runBootstrap(state, { PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}` });
-      expect(rerun.status).toBe(0);
+      // Render again as "root". The full script refuses state a non-root user owns (below), and
+      // only real root can create root-owned files, so this runs the production render directly.
+      const rerun = spawnSync("bash", ["-c", '. "$1"; resolve_inputs; render_all', "bash", BOOTSTRAP], {
+        env: { PATH: `${root.bin}:${process.env.PATH ?? "/usr/bin:/bin"}`, MBH_STATE_DIR: state },
+        encoding: "utf8",
+        timeout: 60_000,
+      });
+      expect(rerun.status, rerun.stderr).toBe(0);
 
-      const calls = readFileSync(log, "utf8").split("\n");
-      expect(calls).toContain(`991:991 ${join(state, "synapse/homeserver.yaml")}`);
-      expect(calls).toContain(`1337:1337 ${join(state, "bridges/telegram/config.yaml")}`);
-      expect(calls).toContain(`70:70 ${join(state, "postgres/superuser-password")}`);
+      const calls = root.calls();
+      expect(calls).toContain(`chown 991:991 ${join(state, "synapse/homeserver.yaml")}`);
+      expect(calls).toContain(`chown 1337:1337 ${join(state, "bridges/telegram/config.yaml")}`);
+      expect(calls).toContain(`chown 70:70 ${join(state, "postgres/superuser-password")}`);
       expect(mode(join(state, "synapse/homeserver.yaml"))).toBe(0o600);
+    } finally {
+      removeDir(root.bin);
+      removeDir(state);
+    }
+  });
+
+  it.each(["1", "0"])(
+    "refuses, as root, to reuse a state directory a non-root user owns (MBH_RENDER_ONLY=%s)",
+    (renderOnly) => {
+      const state = makeStateDir();
+      const root = fakeRootBin(state);
+      try {
+        // An earlier non-root render: every file is owned by the test user, not root.
+        expect(runBootstrap(state).status).toBe(0);
+        const before = snapshot(state);
+
+        const run = runBootstrap(state, { PATH: `${root.bin}:${process.env.PATH ?? "/usr/bin:/bin"}`, MBH_RENDER_ONLY: renderOnly });
+        expect(run.status).not.toBe(0);
+        expect(run.stderr).toContain("not owned by root");
+        expect(run.stderr).toContain(state);
+        expect(root.calls()).toEqual([]);
+        expect(snapshot(state)).toEqual(before);
+      } finally {
+        removeDir(root.bin);
+        removeDir(state);
+      }
+    },
+  );
+});
+
+describe("bootstrap.sh server name", () => {
+  it("refuses a server name that differs from the saved one before writing any config", () => {
+    const state = makeStateDir();
+    try {
+      expect(runBootstrap(state).status).toBe(0);
+      rmSync(join(state, "pending-restart"), { recursive: true, force: true });
+      const before = snapshot(state);
+
+      const run = runBootstrap(state, { MBH_SERVER_NAME: "other.test.example" });
+      expect(run.status).not.toBe(0);
+      expect(run.stderr).toContain("MBH_SERVER_NAME");
+      expect(run.stderr).toContain(SERVER);
+      expect(snapshot(state)).toEqual(before);
+
+      // The saved name still applies when the input is omitted or repeated.
+      expect(runBootstrap(state, { MBH_SERVER_NAME: undefined }).status).toBe(0);
+      expect(runBootstrap(state).status).toBe(0);
+      expect(readYaml<HomeserverConfig>(join(state, "synapse/homeserver.yaml")).server_name).toBe(SERVER);
     } finally {
       removeDir(state);
     }
