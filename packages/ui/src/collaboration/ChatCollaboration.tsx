@@ -137,7 +137,8 @@ function SharedAppScopeView({ api, scopeId, expectedBuildId, expectedShareRevisi
   const transport = useMemo(() => opened && direct && opened.target.availability !== "needs_recheck"
     ? createSharedAppTransport({ platform: api, direct, target: opened.target, initialLaunch: opened.initialLaunch })
     : null, [api, direct, opened]);
-  if (target?.availability === "needs_recheck") return <SafeError title={SHARED_APP_OWNER_CHECK_MESSAGE} />;
+  if (target?.availability === "needs_recheck") return <SafeError title={SHARED_APP_OWNER_CHECK_MESSAGE}
+    detail="Open the app from your launcher after the owner checks the update." />;
   if (failed || (target && !direct)) return <SafeError title="Shared app unavailable" />;
   if (!target || !transport) return <p role="status" className="p-8">Loading shared app…</p>;
   return <SharedAppViewer target={target} transport={transport} />;
@@ -870,10 +871,13 @@ function markRead(api: CollaborationApi, base: string, messages: readonly Shared
   });
 }
 
-function SafeError({ title }: { title: string }) {
+function SafeError({ title, detail = "Your access may have changed. Return to Shared with me and refresh." }: {
+  title: string;
+  detail?: string;
+}) {
   return <div role="alert" className="m-auto max-w-lg rounded-2xl border p-8 text-center">
     <div aria-hidden className="text-3xl">◇</div><h1 className="mt-3 text-lg font-medium">{title}</h1>
-    <p className="mt-1 text-sm">Your access may have changed. Return to Shared with me and refresh.</p>
+    <p className="mt-1 text-sm">{detail}</p>
   </div>;
 }
 
