@@ -1,8 +1,9 @@
 // Studio titlebar controls: app name, sidebar toggle, back/forward. Recipe from
 // Orca's titlebar-left (MIT, Copyright (c) 2026 Lovecast Inc.); see
 // THIRD_PARTY_NOTICES.md. Shows Matrix's name, never Orca's.
-import { ArrowLeft, ArrowRight, PanelLeft } from "lucide-react";
+import { ArrowLeft, ArrowRight } from "lucide-react";
 import { useStudioLayout } from "../../stores/studio-layout";
+import { SidebarToggleIcon } from "./studio-parts";
 
 export function StudioTitlebar({ canBack, canForward, onBack, onForward }: {
   canBack: boolean;
@@ -17,7 +18,7 @@ export function StudioTitlebar({ canBack, canForward, onBack, onForward }: {
         <div className="studio-titlebar-app-name">Matrix</div>
         <button type="button" className="studio-sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (⌘B)"
           aria-pressed={sidebarOpen} onClick={() => useStudioLayout.getState().toggleSidebar()}>
-          <PanelLeft size={16} strokeWidth={1.75} />
+          <SidebarToggleIcon side="left" />
         </button>
       </div>
       <div className="studio-titlebar-nav">

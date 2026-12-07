@@ -848,7 +848,7 @@ function WorkTabContent({
           ) : null}
           {navigationRail}
         </div> : null}
-        {!hostedChrome && layout !== "narrow" && !navigationOpen ? (
+        {!hostedChrome && !inStudio && layout !== "narrow" && !navigationOpen ? (
           <aside
             aria-label="Show Chat navigation rail"
             className="flex w-9 shrink-0 items-start justify-center border-r pt-2"

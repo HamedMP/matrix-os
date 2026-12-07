@@ -12,7 +12,9 @@
   grid-template-columns: 40px var(--studio-sidebar-w) minmax(0, 1fr) var(--studio-right-w);
   grid-template-rows: 36px minmax(0, 1fr) 24px;
   background: var(--studio-frame); color: var(--studio-foreground);
-  font-family: var(--studio-font); font-size: 13px; line-height: 1.5; letter-spacing: 0.01em;
+  font-family: var(--studio-font); font-size: 13px; line-height: 1.5;
+  /* Orca sets .01em on a 16px body, so every descendant inherits 0.16px. */
+  letter-spacing: 0.16px;
   -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
 }
 .studio-root[data-sidebar="closed"] { --studio-sidebar-w: 0px; }
@@ -36,7 +38,7 @@
 }
 .studio-sidebar-toggle:hover { background: var(--studio-accent); color: var(--studio-foreground); }
 .studio-sidebar-toggle-compact { padding: 4px 5px; color: var(--studio-foreground); }
-.studio-sidebar-toggle:disabled { cursor: default; opacity: 0.45; color: var(--studio-muted-foreground); }
+.studio-root .studio-sidebar-toggle:disabled { cursor: default; opacity: 0.45; color: var(--studio-muted-foreground) !important; background: none !important; }
 .studio-sidebar-toggle:disabled:hover { background: none; }
 
 /* App rail (Orca AppRailFrame/AppRailButton) */
@@ -165,7 +167,8 @@
 .studio-tab-main { display: flex; align-items: center; min-width: 0; flex: 1; height: 100%; gap: 6px; font: inherit; color: inherit; text-align: left; }
 .studio-tab-main:focus-visible { outline: none; }
 .studio-tab:has(.studio-tab-main:focus-visible) { box-shadow: 0 0 0 1px var(--studio-ring); }
-.studio-tab-icon { flex-shrink: 0; }
+.studio-tab-icon { flex-shrink: 0; margin-right: -2px; }
+.studio-tab:not([data-active]) .studio-tab-icon { opacity: 0.7; }
 .studio-tab-label { min-width: 0; flex: 1; margin-right: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .studio-tab-close {
   width: 16px; height: 16px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: var(--studio-radius-sm);
@@ -225,7 +228,7 @@ button.studio-status-segment:hover { background: color-mix(in srgb, var(--studio
 /* Menus (Orca ui/menu-surface + menu-item) */
 .studio-menu {
   min-width: 11rem; padding: 6px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--studio-foreground) 10%, transparent);
-  background: var(--studio-popover); color: var(--studio-foreground); font-family: var(--studio-font); letter-spacing: 0.01em;
+  background: var(--studio-popover); color: var(--studio-foreground); font-family: var(--studio-font); letter-spacing: 0.16px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.08); outline: none;
   animation: studio-menu-in 150ms ease-out;
 }

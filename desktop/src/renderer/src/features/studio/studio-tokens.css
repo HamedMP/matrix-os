@@ -66,6 +66,11 @@
   --accent-muted: var(--studio-muted);
   --text-on-accent: #fafafa;
   --muted: var(--studio-muted);
+  --bg-disabled: var(--studio-muted);
+  --accent-hover: #383838;
+  --text-on-accent-hover: #fafafa;
+  --highlight: #171717;
+  --highlight-muted: var(--studio-muted);
   --scrollbar-thumb: rgba(10, 10, 10, 0.16);
   --scrollbar-thumb-hover: rgba(10, 10, 10, 0.28);
   --radius-sm: var(--studio-radius-sm);
@@ -104,6 +109,9 @@
   --accent: #e5e5e5;
   --accent-text: #f0f0f0;
   --text-on-accent: #171717;
+  --accent-hover: #d4d4d4;
+  --text-on-accent-hover: #171717;
+  --highlight: #e5e5e5;
   --scrollbar-thumb: rgba(255, 255, 255, 0.16);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
   --shadow-2: 0 4px 16px rgba(0, 0, 0, 0.5);

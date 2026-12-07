@@ -1,6 +1,7 @@
 // Small shared Studio pieces. Visual recipes (status glyphs, rail tile, project
 // badge) are ported from Orca (MIT, Copyright (c) 2026 Lovecast Inc.):
-// StatusIndicator.tsx, AgentWorkingSpinner.tsx, AppRailButton.tsx.
+// StatusIndicator.tsx, AgentWorkingSpinner.tsx, AppRailButton.tsx,
+// components/icons/SidebarToggleIcon.tsx.
 // See THIRD_PARTY_NOTICES.md.
 import type { ReactNode } from "react";
 import { MessageCircleQuestion } from "lucide-react";
@@ -41,5 +42,17 @@ export function KeyCaps({ keys }: { keys: string[] }) {
     <span className="studio-keycaps" aria-hidden>
       {keys.map((k) => <kbd key={k}>{k}</kbd>)}
     </span>
+  );
+}
+
+/** Orca's SidebarToggleIcon: a rounded panel with the docked side filled. */
+export function SidebarToggleIcon({ side, size = 16 }: { side: "left" | "right"; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden>
+      <rect x="1.5" y="3.5" width="13" height="9" rx="2.2" stroke="currentColor" strokeWidth="1.4" />
+      {side === "left"
+        ? <path d="M3.7 3.5H6V12.5H3.7A2.2 2.2 0 0 1 1.5 10.3V5.7A2.2 2.2 0 0 1 3.7 3.5Z" fill="currentColor" />
+        : <path d="M12.3 3.5H10V12.5H12.3A2.2 2.2 0 0 0 14.5 10.3V5.7A2.2 2.2 0 0 0 12.3 3.5Z" fill="currentColor" />}
+    </svg>
   );
 }

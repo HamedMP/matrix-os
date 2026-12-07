@@ -10,10 +10,10 @@ import { useTabs, type Tab } from "../../stores/tabs";
 import { useStudioLayout } from "../../stores/studio-layout";
 import { useUi } from "../../stores/ui";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
-import { ICON_STROKE } from "./studio-parts";
+import { ICON_STROKE, SidebarToggleIcon } from "./studio-parts";
 
 function tabIcon(tab: Tab): ReactNode {
-  const props = { size: 14, strokeWidth: ICON_STROKE, className: "studio-tab-icon", "aria-hidden": true } as const;
+  const props = { size: 12, strokeWidth: 2, className: "studio-tab-icon", "aria-hidden": true } as const;
   switch (tab.kind) {
     case "terminal":
     case "terminals": return <SquareTerminal {...props} />;
@@ -33,7 +33,7 @@ export function RightPanelToggle() {
   return (
     <button type="button" className="studio-sidebar-toggle studio-right-toggle" aria-label="Toggle right sidebar" title="Toggle right sidebar (⌥⌘B)"
       aria-pressed={open} onClick={() => useStudioLayout.getState().toggleRightPanel()}>
-      <PanelRight size={16} strokeWidth={1.75} />
+      <SidebarToggleIcon side="right" />
     </button>
   );
 }
