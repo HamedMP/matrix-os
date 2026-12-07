@@ -45,6 +45,7 @@ import type { createWorktreeManager } from "../worktree-manager.js";
 import { constructOwnerCollaboration } from "./collaboration.js";
 import { createOwnerChatHistoryRepository } from "./chat-history.js";
 import { startCodexImageBackfill, type BackgroundRepairHandle } from "../chat/codex-image-backfill.js";
+import { applyOwnerIdentityRekey } from "./owner-identity-rekey.js";
 
 export interface OwnerDatabaseBootstrapOptions {
   databaseUrl?: string;
@@ -148,6 +149,9 @@ export async function initializeOwnerDatabaseServices(
       services.appDb = db;
       services.kyselyInstance = kysely;
       await db.bootstrap();
+      // Before any repository reads owner rows: a computer just connected to a
+      // Matrix account moves its standalone owner's records to the account (spec 2707).
+      await applyOwnerIdentityRekey(kysely as Kysely<any>);
       services.queryEngine = createQueryEngine(db);
       const kvStore = createKvStore(kysely);
       services.kvStore = kvStore;

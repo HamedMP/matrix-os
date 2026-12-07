@@ -1119,7 +1119,7 @@ MATRIX_INSTALL_LOG=/dev/null stop_matrix_tailscale_serve`);
       serve({ "box.ts.net:443": matrix });
       expect(readFileSync(calls, "utf8")).toBe("tailscale serve --https=443 off\n");
       const main = readFileSync(script, "utf8").split("\nmain() {")[1]!;
-      expect(main).toContain('[ "$OPT_ACCESS" != "public" ] || stop_matrix_tailscale_serve');
+      expect(main).toContain('! without_private_network || stop_matrix_tailscale_serve');
       expect(main.indexOf("stop_matrix_tailscale_serve")).toBeLessThan(main.indexOf("configure_nginx"));
       const restore = readFileSync(script, "utf8").split("\nrestore_previous_listener() {")[1]!.split("\n}\n")[0]!;
       // Found live: a reload cannot trade private nginx's 127.0.0.1:80 for 0.0.0.0:80.
@@ -1180,4 +1180,69 @@ MATRIX_INSTALL_LOG=/dev/null MATRIX_LEGACY_BROWSER_ROOT="${join(dir, "legacy")}"
     });
   });
 
+});
+
+// Spec 2707: connecting an installed computer to a Matrix account.
+describe("self-host installer account connection", () => {
+  it("parses --connect and both --platform-url forms alongside the other options", () => {
+    const spaced = run(`parse_args --user alice --connect --platform-url https://staging.example.com\nprintf '%s|%s|%s\\n' "$OPT_RUN_USER" "$MATRIX_CONNECT" "$MATRIX_PLATFORM_URL"`);
+    expect(spaced.status, spaced.stderr).toBe(0);
+    expect(spaced.stdout.trim()).toBe("alice|1|https://staging.example.com");
+    const joined = run(`parse_args --platform-url=https://staging.example.com:8443\nprintf '%s|%s\\n' "$MATRIX_CONNECT" "$MATRIX_PLATFORM_URL"`);
+    expect(joined.status, joined.stderr).toBe(0);
+    expect(joined.stdout.trim()).toBe("0|https://staging.example.com:8443");
+  });
+
+  it("defaults to not connecting and to the hosted platform", () => {
+    const result = run(`parse_args\nprintf '%s|%s\\n' "$MATRIX_CONNECT" "$MATRIX_PLATFORM_URL"`);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim()).toBe("0|https://app.matrix-os.com");
+  });
+
+  it("rejects a platform URL that is not an https origin before installing", () => {
+    for (const url of ["http://app.matrix-os.com", "https://app.matrix-os.com/path", "https://evil.example.com@x"]) {
+      const result = run(`parse_args --platform-url '${url}'\nvalidate_config`);
+      expect(result.status, url).not.toBe(0);
+      expect(result.stderr + result.stdout).toContain("--platform-url must be an https origin");
+    }
+  });
+
+  it("runs the bundled connect helper for --connect or a connected computer, and not otherwise", () => {
+    const body = (connected: boolean) => `
+d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT
+printf '#!/bin/sh\\necho "setup $*"\\n' >"$d/setup"; chmod 755 "$d/setup"
+MATRIX_CONNECT_SETUP="$d/setup"; MATRIX_CONNECT_MACHINE_ENV="$d/owned-machine.env"
+${connected ? ': >"$MATRIX_CONNECT_MACHINE_ENV"' : ""}
+connect_machine`;
+    expect(run(`MATRIX_CONNECT=0${body(false)}`).stdout.trim()).toBe("");
+    expect(run(`MATRIX_CONNECT=1${body(false)}`).stdout.trim().split("\n").at(-1)).toBe("setup --platform https://app.matrix-os.com");
+    expect(run(`MATRIX_CONNECT=0${body(true)}`).stdout.trim().split("\n").at(-1)).toBe("setup --platform https://app.matrix-os.com");
+  });
+
+  // Spec 2707 G5: a server installed before --connect existed is connected by re-running with --connect.
+  it("re-running a tailscale install with only --connect keeps tailscale access and then connects", () => {
+    const result = run(`d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT
+printf 'MATRIX_ACCESS_MODE=tailscale\nSHELL_ORIGIN=https://box.ts.net\n' >"$d/host.env"
+printf '#!/bin/sh\necho "setup $*"\n' >"$d/setup"; chmod 755 "$d/setup"
+parse_args --connect
+MATRIX_HOST_ENV_FILE="$d/host.env" restore_saved_access_mode
+ask_access_mode </dev/null
+validate_config >/dev/null
+require_private_access_ready
+printf 'access=%s env=%s origin=%s\n' "$OPT_ACCESS" "$(env_access_mode)" \
+  "$(self_host_shell_origin "$OPT_ACCESS" https://box.ts.net "" http://203.0.113.7)"
+MATRIX_INSTALL_LOG=/dev/null MATRIX_CONNECT_SETUP="$d/setup" MATRIX_CONNECT_MACHINE_ENV="$d/owned-machine.env" connect_machine`);
+    expect(result.status, result.stderr).toBe(0);
+    const lines = result.stdout.trim().split("\n");
+    expect(result.stdout + result.stderr).toContain("Keeping access mode tailscale");
+    expect(lines).toContain("access=tailscale env=tailscale origin=https://box.ts.net");
+    expect(lines.at(-1)).toBe("setup --platform https://app.matrix-os.com");
+  });
+
+  it("connects only after the services are verified and machine pairing ran", () => {
+    const source = readFileSync(script, "utf8");
+    const main = source.slice(source.indexOf("\nmain() {"));
+    expect(main.indexOf("pair_with_primary")).toBeGreaterThan(main.indexOf("verify_services"));
+    expect(main.indexOf("connect_machine")).toBeGreaterThan(main.indexOf("pair_with_primary"));
+  });
 });

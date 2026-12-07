@@ -40,6 +40,8 @@ INSTALL_TMP_SUM=""
 INSTALL_PHASE="init"
 INSTALL_COMPLETED=0
 INSTALL_FAILURE_CAPTURED=0
+MATRIX_CONNECT="${MATRIX_CONNECT:-0}"
+MATRIX_PLATFORM_URL="${MATRIX_PLATFORM_URL:-https://app.matrix-os.com}"
 # 0: no public-to-private switch running; 1: switching (a failed exit restores
 # public); 2: private access verified.
 PRIVATE_CUTOVER=0
@@ -323,6 +325,11 @@ Usage: curl -fsSL https://matrix-os.com/install-server.sh | sudo bash -s -- [opt
   --authkey-file <path>    Root-only file with a Tailscale/Headscale auth key; deleted after use
   --join <url>             Pair with an existing Matrix computer (from Settings > System > Add a machine)
   --join-code <code>       One-time join code shown next to --join
+  --connect                After installing, connect this computer to your Matrix
+                           account (free, managed from app.matrix-os.com). On an
+                           existing install it keeps the access mode and data;
+                           a public install stops listening publicly once connected
+  --platform-url <url>     Matrix platform to connect to (default https://app.matrix-os.com)
   -h, --help               Show this help
 
 With no terminal attached the defaults apply and nothing waits for input.
@@ -348,6 +355,9 @@ parse_args() {
       --join=*) OPT_JOIN_URL="${1#*=}"; shift ;;
       --join-code) [ "$#" -ge 2 ] || fail "--join-code needs a value"; OPT_JOIN_CODE="$2"; shift 2 ;;
       --join-code=*) OPT_JOIN_CODE="${1#*=}"; shift ;;
+      --connect) MATRIX_CONNECT=1; shift ;;
+      --platform-url) [ "$#" -ge 2 ] || fail "--platform-url needs a value"; MATRIX_PLATFORM_URL="$2"; shift 2 ;;
+      --platform-url=*) MATRIX_PLATFORM_URL="${1#*=}"; shift ;;
       -h|--help) usage; exit 0 ;;
       *) fail "unknown option: $1 (see --help)" ;;
     esac
@@ -418,7 +428,7 @@ finalize_access_choice() {
     fail "--login-server is only used with --access headscale"
   fi
   if [ -n "$OPT_JOIN_URL" ] || [ -n "$OPT_JOIN_CODE" ]; then
-    [ "$OPT_ACCESS" != "public" ] || fail "--join needs --access tailscale or headscale"
+    ! without_private_network || fail "--join needs --access tailscale or headscale"
     [ -n "$OPT_JOIN_URL" ] && [ -n "$OPT_JOIN_CODE" ] || fail "--join and --join-code go together"
     [[ "$OPT_JOIN_URL" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$ ]] || fail "--join must be the Matrix computer URL shown in Settings"
     [[ "$OPT_JOIN_CODE" =~ ^mxj_[A-Za-z0-9_-]{20,64}$ ]] || fail "--join-code is not a Matrix join code"
@@ -700,8 +710,10 @@ render_nginx_site() {
   server_name="$2"
   htpasswd_file="$3"
   browser="$4"
-  if [ "$access" = "public" ]; then
+  if [ "$access" = "public" ] || [ "$access" = "tunnel" ]; then
+    # tunnel: connected to a Matrix account, so nothing listens publicly (spec 2707).
     listen="listen 80 default_server;"
+    [ "$access" != "tunnel" ] || listen="listen 127.0.0.1:80 default_server;"
     auth_lines="  auth_basic \"Matrix OS\";
   auth_basic_user_file ${htpasswd_file};
   if (\$matrix_ws_origin_ok = 0) { return 403; }"
@@ -713,7 +725,7 @@ render_nginx_site() {
   auth_request /_matrix_private_network_identity;"
     exempt="auth_request off;"
   fi
-  if [ "$access" = "public" ]; then nginx_public_origin_map; else nginx_private_identity_map; fi
+  if [ "$access" = "public" ] || [ "$access" = "tunnel" ]; then nginx_public_origin_map; else nginx_private_identity_map; fi
   cat <<EOF
 server {
   ${listen}
@@ -728,7 +740,7 @@ ${auth_lines}
   proxy_set_header X-Real-IP \$remote_addr;
 
 EOF
-  [ "$access" = "public" ] || nginx_identity_block
+  [ "$access" = "public" ] || [ "$access" = "tunnel" ] || nginx_identity_block
   [ "$browser" != "on" ] || nginx_browser_viewer_block
   cat <<EOF
   # matrix-app-file-upload-limit-v1
@@ -877,7 +889,7 @@ restore_saved_access_mode() {
   fi
   [ "$OPT_ACCESS_EXPLICIT" != "1" ] && [ -z "$OPT_LOGIN_SERVER" ] || return 0
   mode="$PREVIOUS_ACCESS_MODE"
-  case "$mode" in tailscale|headscale|public) ;; *) return 0 ;; esac
+  case "$mode" in tailscale|headscale|public|tunnel) ;; *) return 0 ;; esac
   OPT_ACCESS="$mode"
   OPT_ACCESS_EXPLICIT=1
   if [ "$mode" = "headscale" ]; then
@@ -1184,8 +1196,14 @@ for host, conf in web.items():
 '
 }
 
+# without_private_network: public, or tunnel (reached only through the owner's
+# Matrix account after connecting, spec 2707). Neither runs Tailscale.
+without_private_network() {
+  [ "$OPT_ACCESS" = "public" ] || [ "$OPT_ACCESS" = "tunnel" ]
+}
+
 configure_private_network() {
-  [ "$OPT_ACCESS" != "public" ] || return 0
+  ! without_private_network || return 0
   section "Connecting your private network (${OPT_ACCESS})"
   install_tailscale
   run_required "starting tailscaled" systemctl enable --now tailscaled
@@ -1412,6 +1430,12 @@ configure_browser() {
 }
 
 validate_config() {
+  case "$MATRIX_CONNECT" in
+    0|1) ;;
+    *) fail "MATRIX_CONNECT must be 0 or 1" ;;
+  esac
+  [[ "$MATRIX_PLATFORM_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] \
+    || fail "--platform-url must be an https origin"
   case "$DEFAULT_CHANNEL" in
     ""|*[!A-Za-z0-9._-]*) fail "MATRIX_CHANNEL contains unsupported characters" ;;
   esac
@@ -1878,7 +1902,7 @@ configure_nginx() {
   htpasswd_file="/etc/nginx/matrix-self-host.htpasswd"
   legacy_htpasswd_file="/opt/matrix/env/nginx.htpasswd"
 
-  if [ "$OPT_ACCESS" = "public" ]; then
+  if without_private_network; then
     if [ ! -f "$htpasswd_file" ] && [ -f "$legacy_htpasswd_file" ]; then
       install -m 0640 -o root -g www-data "$legacy_htpasswd_file" "$htpasswd_file"
     fi
@@ -1892,7 +1916,7 @@ configure_nginx() {
     chmod 0640 "$htpasswd_file"
     chown root:www-data "$htpasswd_file"
   fi
-  [ "$OPT_ACCESS" = "public" ] || prepare_tailnet_socket_dir
+  without_private_network || prepare_tailnet_socket_dir
   printf 'proxy_set_header Authorization "Bearer %s";\n' "$auth_token" >/opt/matrix/env/gateway-auth-token.conf
   chmod 0600 /opt/matrix/env/gateway-auth-token.conf
   chown root:root /opt/matrix/env/gateway-auth-token.conf
@@ -2118,7 +2142,7 @@ verify_services() {
   wait_terminal_runtime_ready
   wait_http_ok "Matrix gateway" "http://127.0.0.1:4000/health" "Check: journalctl -u matrix-gateway -n 200 --no-pager"
   wait_http_ok "Matrix shell" "http://127.0.0.1:3000/" "Check: journalctl -u matrix-shell -n 200 --no-pager"
-  if [ "$OPT_ACCESS" != "public" ]; then
+  if ! without_private_network; then
     verify_private_access
     return 0
   fi
@@ -2131,6 +2155,7 @@ verify_services() {
     [ "$status" = "401" ] || fail "nginx Basic Auth challenge returned HTTP ${status}, expected 401"
     ok "nginx Basic Auth is configured"
   fi
+  [ "$OPT_ACCESS" != "tunnel" ] || verify_loopback_listeners
 }
 
 # rerun_command: the installer command that keeps this run's opt-outs. The account,
@@ -2175,12 +2200,15 @@ EOF
 
 print_summary() {
   local ip password_line ui_url access_note cli_url
-  if [ "$OPT_ACCESS" != "public" ] && [ -z "${MATRIX_PUBLIC_URL:-}" ] && [ -z "$MATRIX_TAILNET_URL" ]; then
+  # A connected install (tunnel) is opened from the Matrix account, not a private network.
+  if [ "$OPT_ACCESS" != "public" ] && [ "$OPT_ACCESS" != "tunnel" ] && [ -z "${MATRIX_PUBLIC_URL:-}" ] && [ -z "$MATRIX_TAILNET_URL" ]; then
     print_signin_pending_summary
     return 0
   fi
   ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
-  if [ -n "${MATRIX_PUBLIC_URL:-}" ]; then
+  if [ "$OPT_ACCESS" = "tunnel" ]; then
+    ui_url="$MATRIX_PLATFORM_URL"
+  elif [ -n "${MATRIX_PUBLIC_URL:-}" ]; then
     ui_url="$MATRIX_PUBLIC_URL"
   elif [ "$OPT_ACCESS" != "public" ]; then
     ui_url="$MATRIX_TAILNET_URL"
@@ -2192,7 +2220,11 @@ print_summary() {
     ui_url="http://<server-ip>"
   fi
   cli_url="${ui_url%/}/cli"
-  if [ "$OPT_ACCESS" != "public" ]; then
+  if [ "$OPT_ACCESS" = "tunnel" ]; then
+    password_line="Sign-in: your Matrix account"
+    access_note="Matrix is reachable only through your Matrix account; nothing listens on a public port.
+For private-network access too, run the installer again with --access tailscale."
+  elif [ "$OPT_ACCESS" != "public" ]; then
     password_line="Sign-in: your ${OPT_ACCESS} account (${MATRIX_TAILSCALE_OWNER_LOGIN:-not connected yet})"
     access_note="Matrix is reachable only from devices on your private network signed in as you.
 nginx listens on 127.0.0.1 only. Add devices or machines from Settings > System > Private network."
@@ -2345,6 +2377,77 @@ process.stdout.write(`${primary.name || parsed.hostname}\n`);
 EOF
 }
 
+connect_machine() {
+  # A reinstall of a connected computer keeps its account connection.
+  [ "$MATRIX_CONNECT" = "1" ] || [ -f "${MATRIX_CONNECT_MACHINE_ENV:-/etc/matrix/owned-machine.env}" ] || return 0
+  section "Connecting to your Matrix account"
+  MATRIX_INSTALL_LOG="$MATRIX_INSTALL_LOG" "${MATRIX_CONNECT_SETUP:-/opt/matrix/bin/matrix-connect-setup}" \
+    --platform "$MATRIX_PLATFORM_URL" || fail "connecting to your Matrix account failed"
+  close_public_port
+}
+
+# set_env_value <file> <key> <value>: replaces one line in place, keeping every
+# other line (the connector's keys included) and the file's owner and mode.
+set_env_value() {
+  local file="$1" key="$2" value="$3" next
+  next="$(mktemp "${file}.XXXXXX")" || return 1
+  # The copy holds host.env's secrets, so any failed step removes it.
+  if awk -v key="$key" -v value="$value" -F= 'BEGIN { done = 0 }
+      $1 == key { print key "=" value; done = 1; next } { print }
+      END { if (!done) print key "=" value }' "$file" >"$next" \
+    && { chmod --reference="$file" "$next" 2>/dev/null || chmod 0640 "$next"; } \
+    && { chown --reference="$file" "$next" 2>/dev/null || true; } \
+    && mv -f "$next" "$file"; then
+    return 0
+  fi
+  rm -f "$next"
+  return 1
+}
+
+# wait_tunnel_ready: true once the tunnel holds a connection to Cloudflare, false
+# after MATRIX_TUNNEL_READY_TIMEOUT seconds. cloudflared answers 200 on /ready
+# only while it has an edge connection (--metrics in matrix-cloudflared.service);
+# a just-restarted unit is active long before that.
+wait_tunnel_ready() {
+  local url="${MATRIX_TUNNEL_READY_URL:-http://127.0.0.1:20241/ready}"
+  local timeout="${MATRIX_TUNNEL_READY_TIMEOUT:-90}" waited=0
+  [[ "$timeout" =~ ^[0-9]{1,4}$ ]] || timeout=90
+  while :; do
+    curl --fail --silent --max-time 3 --output /dev/null "$url" && return 0
+    [ "$waited" -lt "$timeout" ] || return 1
+    sleep 2
+    waited=$((waited + 2))
+  done
+}
+
+# close_public_port: a computer connected to a Matrix account is reached through
+# its tunnel, so a public install stops listening on public interfaces (Hamed,
+# 2026-12-04). Data, Basic Auth and the tunnel stay. Until the connection
+# exists the public port stays open, so the owner is never locked out.
+close_public_port() {
+  local host_env="${MATRIX_HOST_ENV_FILE:-/opt/matrix/env/host.env}"
+  [ "$OPT_ACCESS" = "public" ] || return 0
+  # Saved credentials are not enough: the connector and its tunnel must be running.
+  if [ ! -f "${MATRIX_CONNECT_MACHINE_ENV:-/etc/matrix/owned-machine.env}" ] \
+    || ! systemctl is-active --quiet matrix-connect.service matrix-cloudflared.service; then
+    warn "this computer is not connected yet, so its public port stays open; run the installer with --connect again to finish"
+    return 0
+  fi
+  # The tunnel must reach Cloudflare first, or closing the port leaves no way in (Yuhan, #3563).
+  if ! wait_tunnel_ready; then
+    warn "the tunnel to your Matrix account did not connect, so the public port stays open; check: journalctl -u matrix-cloudflared -n 100 --no-pager, then run the installer with --connect again"
+    return 0
+  fi
+  OPT_ACCESS=tunnel
+  configure_nginx
+  # A reload cannot replace nginx's wildcard listener with an overlapping loopback one.
+  run_required "restarting nginx" systemctl restart nginx
+  set_env_value "$host_env" MATRIX_ACCESS_MODE tunnel || fail "could not record the access mode in ${host_env}"
+  restart_required_service matrix-gateway
+  verify_loopback_listeners
+  ok "Closed the public port: Matrix is now reached only through your Matrix account (${MATRIX_PLATFORM_URL}). For private-network access too, run the installer again with --access tailscale."
+}
+
 main() {
   INSTALL_PHASE="preflight"
   parse_args "$@"
@@ -2373,12 +2476,12 @@ main() {
   INSTALL_PHASE="private_network"
   configure_private_network
   # First: an HTTP fallback changes the tailnet address recorded for the gateway.
-  [ "$OPT_ACCESS" = "public" ] || configure_tailscale_serve
+  without_private_network || configure_tailscale_serve
   require_private_access_ready
   begin_private_cutover
   write_env
   INSTALL_PHASE="nginx"
-  [ "$OPT_ACCESS" != "public" ] || stop_matrix_tailscale_serve
+  ! without_private_network || stop_matrix_tailscale_serve
   configure_nginx
   grant_run_user_access "$MATRIX_RUN_USER"
   INSTALL_PHASE="services"
@@ -2390,6 +2493,8 @@ main() {
   end_private_cutover
   INSTALL_PHASE="pairing"
   pair_with_primary
+  INSTALL_PHASE="connect"
+  connect_machine
   INSTALL_PHASE="complete"
   INSTALL_COMPLETED=1
   capture_install_telemetry "matrix_manual_install_completed" "completed" 0
