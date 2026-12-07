@@ -1,22 +1,3 @@
-<!--
-Sync Impact Report
-- Version change: 2.4.0 → 2.5.0
-- Modified principles:
-  - I. Data Belongs to Its Owner: added explicit revocable delegation without ownership transfer.
-  - VII. Multi-Tenancy: clarified creator-hosted live app sharing for every current org member.
-  - VIII. Defense in Depth: scoped org-admin control to org-owned apps and preserved live-share audit.
-- Added sections: none.
-- Removed sections: none.
-- Templates reviewed:
-  - ✅ .specify/templates/plan-template.md
-  - ✅ .specify/templates/spec-template.md
-  - ✅ .specify/templates/tasks-template.md
-  - ✅ .specify/templates/constitution-template.md
-  - ✅ .specify/templates/agent-file-template.md
-  - ✅ .specify/templates/checklist-template.md
-- Runtime guidance reviewed: ✅ AGENTS.md, ✅ README.md, ✅ docs/ (no conflicting wording found).
-- Follow-up TODOs: none.
--->
 # Matrix OS Constitution
 
 ## Core Principles
@@ -121,23 +102,7 @@ Matrix OS serves individuals and organizations. An org is a group of users with 
 
 ## Technology Constraints
 
-- **Language**: TypeScript, strict mode, ES modules
-- **Runtime**: Node.js 24+
-- **AI Kernel**: Model-agnostic (current: Claude Agent SDK V1 `query()` with `resume` + Opus 4.6)
-- **Frontend**: React + Nextjs
 - **Database**: PostgreSQL via Kysely for platform, kernel durable state, per-user databases, app data, social data, and control-plane registries. SQLite, Drizzle ORM, and better-sqlite3 are not permitted for new Matrix OS persistence; migrate legacy references to Postgres/Kysely.
-- **Web Server**: Hono (lightweight, WebSocket support, channel adapters)
-- **Channels**: node-telegram-bot-api (Telegram), @whiskeysockets/baileys (WhatsApp), discord.js (Discord), @slack/bolt (Slack)
-- **Scheduling**: node-cron (cron expressions), native timers (intervals, one-shot)
-- **Bundler**: Nextjs (frontend) + tsx (backend dev)
-- **Validation**: Zod 4 for schema validation
-- **Testing**: Vitest for unit/integration tests, TDD workflow, 99-100% coverage target
-- **Package Manager**: pnpm (install), bun (run scripts)
-- **Context Window**: 200K standard, 1M beta (`betas: ["context-1m-2025-08-07"]`, tier 4+)
-- **Prompt Caching**: `cache_control: {type: "ephemeral"}` on tools + system prompt for 90% input cost savings on subsequent turns
-- **Compaction**: Server-side compaction API for long kernel sessions
-- **User Apps**: Vite + React (generated apps are real projects, not HTML snippets)
-- **Isolation**: Container-per-user (current implementation -- will evolve to shared infrastructure with tenant isolation at scale)
 - No external dependencies when native Node.js APIs suffice
 
 ### VIII. Defense in Depth (NON-NEGOTIABLE)
@@ -173,8 +138,6 @@ Every new endpoint, WebSocket, and webhook requires explicit auth design before 
 
 ## Development Workflow
 
-
-
 ### IX. Test-Driven Development (NON-NEGOTIABLE)
 
 The OS is complex and self-modifying. TDD is mandatory to prevent regressions as the system evolves.
@@ -208,36 +171,11 @@ This principle exists because PR review discipline plus an automated quality flo
 - Verify every SDK assumption against actual docs before implementing
 - Test against real Agent SDK behavior, not just docs (docs may be incomplete)
 - Commit working increments -- each phase should produce a demoable state
-- Keep the system prompt under 7K tokens (3% of context budget)
+- Keep the kernel system prompt under 7K tokens (`tests/kernel/prompt.test.ts`)
 - **Documentation-driven development**: every new feature, spec, or plan must include a step to update the public docs in the private `FinnaAI/matrix-os-site` repository under `content/docs/`. The docs site (matrix-os.com/docs, built with Fumadocs) is the canonical public reference. When planning a task or writing a spec, include a separate site-repository documentation PR as an explicit deliverable alongside tests and implementation.
 
 ## Governance
 
-This constitution supersedes all other development practices for Matrix OS. Amendments require updating this file with rationale. If a principle conflicts with implementation reality (e.g., SDK limitation), document the deviation in SDK-VERIFICATION.md and propose the simplest workaround.
+This constitution supersedes all other development practices for Matrix OS. Amendments require updating this file, with the rationale in the commit and PR. If a principle conflicts with implementation reality (e.g., SDK limitation), document the deviation in the feature spec and propose the simplest workaround.
 
-**Version**: 2.5.0 | **Ratified**: 2026-02-11 | **Last Amended**: 2026-11-05
-
-### Amendment Log
-
-- **2.5.0** (2026-11-05): Added explicit owner-retained delegated access for creator-hosted live apps. Personal app data remains in the owner's PostgreSQL database and never becomes organization-owned or platform-owned. Any current organization member, including a guest, may share an app they own with the organization; every current member receives full app functionality through existing organization membership, with no per-app roles, grants, invitations, acceptance flow, or second permission system. Sharing never delegates owner credentials, connected providers, AI spending authority, export rights, or deletion rights.
-
-- **2.4.0** (2026-10-25): Added test-effectiveness and boundary-fidelity requirements to TDD. The suite audit found tests exercising local replicas and fixtures accepting invalid production messages; require named fault detection, regression red/green evidence, real failing boundaries, and non-skipping qualification. Existing coverage targets remain unchanged. Canonical guidance: `docs/dev/testing-effectiveness.md`.
-
-- **1.1.0** (2026-02-11): Added TDD principle (VI). Changed AI Kernel from V2 to V1 `query()` with `resume` based on spike testing. Added Vitest, pnpm/bun to tech constraints.
-- **1.2.0** (2026-02-11): Added prompt caching strategy (90% input cost savings), 1M context window beta, compaction API, 99-100% test coverage target.
-- **1.3.0** (2026-02-12): Expanded vision to include personal AI assistant capabilities. Added: SOUL identity (`soul.md`), skills system (`agents/skills/`), multi-channel messaging (Telegram, WhatsApp, Discord, Slack), cron scheduling, proactive heartbeat, cloud deployment. Expanded Principle III with channel shells. Added channel/scheduling tech constraints. Inspired by OpenClaw/Moltbot and Nanobot (both MIT, open source). Matrix OS is now both a visual OS and a personal AI assistant.
-- **1.4.0** (2026-02-25): Added documentation-driven development rule. Every feature, spec, and plan must include public docs updates at `www/content/docs/` (Fumadocs site at matrix-os.com/docs) as an explicit deliverable.
-- **1.5.0** (2026-03-24): Added Defense in Depth principle (VII). Renumbered TDD to VIII. Every spec with endpoints must include auth matrix, input validation plan, resource limits, timeout policies, and integration wiring verification. Motivated by PR #17 (voice system) where 55+ review findings traced back to missing security architecture and integration wiring in the spec. Also added: atomic file writes, constant-time secret comparison, never expose internal errors, never trust forwarded headers.
-- **2.0.0** (2026-04-03): Platform-scale rewrite. Vision: Matrix OS as the default OS for personal and professional use, with app store and org support. Changes:
-  - **Principle I**: "Everything Is a File" -> "Data Belongs to Its Owner" with ownership scopes (personal, org, shared, published). Postgres is primary, files for config/identity only.
-  - **Principle II**: "Agent Is the Kernel" -> "AI Is the Kernel" -- model-agnostic, smart routing across providers.
-  - **Principle III**: Mobile and desktop elevated to first-class shells with full feature parity. Added offline support goal.
-  - **Principle V**: "Simplicity Over Sophistication" -> "Quality Over Shortcuts" -- Vite+React apps, no bare HTML, production-grade from day one.
-  - **NEW Principle VI**: App Ecosystem -- app packaging, permissions, trust levels, app store, sharing.
-  - **NEW Principle VII**: Multi-Tenancy -- personal OS, org OS, RBAC, shared workspaces, strict personal/org boundary.
-  - **Principle VIII** (was VII): Defense in Depth expanded with app sandboxing, org access control (RBAC, audit logs), and compliance (GDPR, data residency, content moderation).
-  - **Principle IX** (was VIII): TDD renumbered.
-  - **Tech constraints**: AI kernel marked model-agnostic, container-per-user flagged as current implementation (not principle), Postgres selected as the standard persistence layer.
-- **2.1.0** (2026-04-27): Database standard hardened. PostgreSQL via Kysely is the required persistence layer for platform, kernel durable state, per-user, app, social, and control-plane data. SQLite, Drizzle ORM, and better-sqlite3 are no longer accepted for new Matrix OS persistence.
-- **2.3.0** (2026-07-19): Moved the public website and Fumadocs source of truth from the monorepo's `www/` workspace to the private `FinnaAI/matrix-os-site` repository. Documentation-driven development now requires a separate PR in that repository instead of recreating or editing a local `www/` tree.
-- **2.2.0** (2026-05-27): Added Principle X — Worktree, PR, and Greptile 5/5 (NON-NEGOTIABLE). Codifies the canonical compound-engineering loop: manual `git worktree` + PR + Greptile 5/5 gate. Constitution must be re-read at the start of every session. Distinguished required manual `git worktree` from the banned Agent-tool `isolation: "worktree"` parameter. Motivated by positioning developers as the first ICP and the need for a scalable review discipline as the team and external developer community grow.
+**Version**: 2.5.1 | **Ratified**: 2026-02-11 | **Last Amended**: 2026-12-07
