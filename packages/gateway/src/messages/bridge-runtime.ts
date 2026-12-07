@@ -18,7 +18,10 @@ export interface MessagingBridgeRuntime {
 
 export interface MessagingBridgeRuntimeOptions {
   platformUrl: string | undefined;
+  /** `MATRIX_SYNC_RUNTIME_TOKEN`: bound to this machine id, runtime slot and rotation epoch. */
   machineToken: string | undefined;
+  machineId: string | undefined;
+  runtimeSlot: string | undefined;
   handle: string | undefined;
   runtimeOwnerId: string | undefined;
   homePath: string;
@@ -29,11 +32,11 @@ export interface MessagingBridgeRuntimeOptions {
 
 /** Null when any dependency is missing; the routes then answer `unavailable` / `503 misconfigured`. */
 export function createMessagingBridgeRuntime(options: MessagingBridgeRuntimeOptions): MessagingBridgeRuntime | null {
-  const { platformUrl, machineToken, handle, runtimeOwnerId, store } = options;
-  if (!platformUrl || !machineToken || !handle || !runtimeOwnerId || !store) return null;
+  const { platformUrl, machineToken, machineId, runtimeSlot, handle, runtimeOwnerId, store } = options;
+  if (!platformUrl || !machineToken || !machineId || !runtimeSlot || !handle || !runtimeOwnerId || !store) return null;
   let platform;
   try {
-    platform = createMessagingBridgePlatformClient({ platformUrl, machineToken, handle, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) });
+    platform = createMessagingBridgePlatformClient({ platformUrl, machineToken, machineId, runtimeSlot, handle, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) });
   } catch (err: unknown) {
     console.warn("[messages/bridge-runtime] platform client unavailable", errorName(err));
     return null;
