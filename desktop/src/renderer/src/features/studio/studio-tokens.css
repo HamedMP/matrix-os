@@ -1,0 +1,110 @@
+/* Studio palette (ENG-732, spec 2770).
+   Color, radius and type values are copied from Orca (MIT, Copyright (c) 2026
+   Lovecast Inc.), src/renderer/src/assets/main.css. See THIRD_PARTY_NOTICES.md.
+
+   Applied on the document root only while Studio is mounted, so hosted panes
+   (Chat, Terminal, Files, Settings) and portaled menus/palette share Orca's
+   neutral palette. Desktop and Canvas never see these values. */
+:root[data-studio] {
+  /* Orca tokens */
+  --studio-background: #fff;
+  --studio-foreground: #0a0a0a;
+  --studio-muted: #f5f5f5;
+  --studio-muted-foreground: #696969;
+  --studio-accent: #f5f5f5;
+  --studio-border: #e5e5e5;
+  --studio-ring: #a1a1a1;
+  --studio-frame: #f5f5f5; /* --worktree-sidebar / --shell-frame */
+  --studio-sidebar-accent: #eaeaea;
+  --studio-section-divider: #d4d4d8;
+  --studio-card: #fff;
+  --studio-popover: #fff;
+  --studio-tab-active: color-mix(in srgb, var(--studio-foreground) 14%, var(--studio-background));
+  --studio-pill-hover: color-mix(in srgb, var(--studio-foreground) 5%, transparent);
+  --studio-card-hover: color-mix(in srgb, var(--studio-foreground) 4.5%, transparent);
+  --studio-card-active: color-mix(in srgb, var(--studio-foreground) 7.5%, transparent);
+  --studio-rail-hover: color-mix(in srgb, var(--studio-foreground) 6%, transparent);
+  --studio-rail-active: color-mix(in srgb, var(--studio-foreground) 10%, transparent);
+  --studio-agent-working: #eab308; /* yellow-500 */
+  --studio-agent-question: #ea580c; /* orange-600 */
+  --studio-done: #10b981; /* emerald-500 */
+  --studio-success: #147638;
+  --studio-danger: #ef4444;
+  --studio-radius: 0.625rem;
+  --studio-radius-md: calc(var(--studio-radius) * 0.8);
+  --studio-radius-sm: calc(var(--studio-radius) * 0.6);
+  --studio-font: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+  /* Matrix tokens mapped onto Orca's palette so hosted panes follow it. */
+  --bg-app: var(--studio-background);
+  --bg-surface: var(--studio-muted);
+  --bg-raised: var(--studio-background);
+  --bg-overlay: var(--studio-popover);
+  --bg-sunken: var(--studio-muted);
+  --bg-hover: color-mix(in srgb, var(--studio-foreground) 5%, transparent);
+  --bg-active: color-mix(in srgb, var(--studio-foreground) 8%, transparent);
+  --bg-selected: color-mix(in srgb, var(--studio-foreground) 8%, transparent);
+  --surface-base-background: var(--studio-background);
+  --surface-primary: var(--studio-muted);
+  --surface-tertiary: var(--studio-muted);
+  --sidebar: var(--studio-frame);
+  --sidebar-foreground: var(--studio-foreground);
+  --sidebar-accent: var(--studio-sidebar-accent);
+  --sidebar-accent-foreground: #171717;
+  --sidebar-border: var(--studio-border);
+  --border-subtle: var(--studio-border);
+  --border-default: var(--studio-border);
+  --border-strong: #d4d4d4;
+  --sidebar-divider: var(--studio-border);
+  --text-primary: var(--studio-foreground);
+  --text-secondary: #404040;
+  --text-tertiary: var(--studio-muted-foreground);
+  --text-subtle: var(--studio-muted-foreground);
+  --text-disabled: #a1a1a1;
+  --accent: #171717;
+  --accent-text: #171717;
+  --accent-muted: var(--studio-muted);
+  --text-on-accent: #fafafa;
+  --muted: var(--studio-muted);
+  --scrollbar-thumb: rgba(10, 10, 10, 0.16);
+  --scrollbar-thumb-hover: rgba(10, 10, 10, 0.28);
+  --radius-sm: var(--studio-radius-sm);
+  --radius: var(--studio-radius-md);
+  --radius-lg: var(--studio-radius);
+  --focus-ring: 0 0 0 2px color-mix(in srgb, var(--studio-ring) 60%, transparent);
+  --shadow-2: 0 4px 16px rgba(0, 0, 0, 0.08);
+}
+
+:root[data-studio][data-theme="dark"] {
+  --studio-background: #0a0a0a;
+  --studio-foreground: #f0f0f0;
+  --studio-muted: #262626;
+  --studio-muted-foreground: #acacac;
+  --studio-accent: #404040;
+  --studio-border: rgb(255 255 255 / 0.07);
+  --studio-ring: #737373;
+  --studio-frame: #2a2a2a;
+  --studio-sidebar-accent: #353535;
+  --studio-section-divider: rgb(255 255 255 / 0.14);
+  --studio-card: #171717;
+  --studio-popover: #171717;
+  --studio-card-hover: color-mix(in srgb, var(--studio-foreground) 5.5%, transparent);
+  --studio-card-active: color-mix(in srgb, var(--studio-foreground) 9%, transparent);
+  --studio-agent-working: #eab308;
+  --studio-agent-question: #f97316; /* orange-500 */
+  --studio-success: #86efac;
+
+  --bg-hover: color-mix(in srgb, var(--studio-foreground) 6%, transparent);
+  --bg-active: color-mix(in srgb, var(--studio-foreground) 10%, transparent);
+  --bg-selected: color-mix(in srgb, var(--studio-foreground) 10%, transparent);
+  --sidebar-accent-foreground: var(--studio-foreground);
+  --border-strong: #404040;
+  --text-secondary: #d4d4d4;
+  --text-disabled: #737373;
+  --accent: #e5e5e5;
+  --accent-text: #f0f0f0;
+  --text-on-accent: #171717;
+  --scrollbar-thumb: rgba(255, 255, 255, 0.16);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
+  --shadow-2: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
