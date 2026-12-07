@@ -154,9 +154,11 @@ All payload schemas live in `packages/contracts/src/messaging-bridge.ts`.
 
 ### Gateway to platform (`/internal/messaging-bridge`)
 
-Auth: the existing machine credential the gateway already uses for platform-owned routes
-(`UPGRADE_TOKEN` plus `MATRIX_HANDLE`), verified exactly as the integrations proxy verifies
-it. The owner identity is derived from the verified handle, never from the request body.
+Auth: the machine's sync runtime token (`MATRIX_SYNC_RUNTIME_TOKEN`) with its handle, machine
+id and runtime slot (`x-matrix-machine-id`, `x-matrix-runtime-slot`). The platform accepts it only
+for the handle's running primary customer machine at the token's current rotation epoch; the
+handle-derived `UPGRADE_TOKEN` is refused. The owner identity is derived from that verified
+machine, never from the request body.
 
 | Method and path | Body | Response |
 | --- | --- | --- |
@@ -200,7 +202,7 @@ by tests of the real link flow.
 | Caller | Target | Credential | Authorization |
 | --- | --- | --- | --- |
 | Renderer | Gateway `/api/messages/bridge/*` | request principal | owner of this runtime |
-| Gateway | Platform `/internal/messaging-bridge/*` | the machine's sync runtime token + handle, machine id and runtime slot | the handle's running primary customer machine at the token's current epoch; its owner is allowlisted and the `messaging-bridge` flag is on |
+| Gateway | Platform `/internal/messaging-bridge/*` | the machine's sync runtime token + handle, machine id and runtime slot | the handle's running primary customer machine at the token's current epoch; its owner is allowlisted and the `messaging-bridge` flag is on (no flags key configured counts as off) |
 | Gateway | Homeserver client API | that owner's access token | homeserver scopes it to that user |
 | Platform | Homeserver admin API | admin token | platform only |
 | Platform | Bridge provisioning APIs | per-bridge shared secret | platform only; acts for one derived user id |
@@ -228,9 +230,14 @@ by tests of the real link flow.
   and `messages`. Login and registration under every version prefix, media upload and
   download, and every other path answer 404. Admin, client login and provisioning paths
   are served only to callers presenting the platform secret. Federation ports are closed.
+  The proxy's logs drop that secret header, and the WhatsApp and Telegram bridges log at
+  `warn` so QR pairing payloads (logged by mautrix at INFO) never reach the host logs.
+- A root-run bootstrap refuses state or secrets it does not own, and a rerun refuses a
+  changed `MBH_SERVER_NAME` (existing users and rooms belong to the saved name).
 - The gateway re-checks its access with the platform before starting sync, before each send
   or approved reply, and at least every 5 minutes. On `not_enabled` (owner removed from the
-  allowlist or flag off) it stops sync, refuses sends and deletes its stored owner token.
+  allowlist or flag off) it stops sync, refuses sends and deletes its stored owner token; a
+  token refresh or 401 retry already in progress is discarded, never stored or used.
 
 **Input validation**: every body, path param and query param is parsed with the shared Zod
 schemas at the route boundary. Mutating routes, including `DELETE`, use `bodyLimit`.
@@ -271,7 +278,8 @@ in an error body.
 
 Platform Postgres: `messaging_bridge_identities`: `owner_id` (pk), `matrix_user_id`,
 `created_at`. `messaging_bridge_logins`: `process_id` (pk), `owner_id`, `network`,
-`matrix_user_id`, `pending_step`, `expires_at`, `revision`, so any platform instance can
+`matrix_user_id`, `pending_step`, `expires_at`, `revision`, `state`, `prior_refs` (keyed hashes
+of the owner's login ids when the process started), `login_ref`, so any platform instance can
 advance or cancel a pending login it did not start. Every step write and expiry delete is
 conditional on the `revision` it read, so a delayed step never overwrites a newer one or
 recreates a cancelled login. `pending_step` is the current step the platform
@@ -287,7 +295,7 @@ login field values or message data are stored on the platform.
 | Failure | Behaviour |
 | --- | --- |
 | Bridge host down | Sync backs off (1 s to 60 s, jittered). Status shows "Unavailable". Stored messages stay readable. |
-| Limited sync timeline | Before advancing `next_batch`, sync backfills the gap with `/messages` from `prev_batch`, at most 10 pages of 100 events per room, each request with a timeout. A gap beyond that cap is logged and skipped; resuming it is [ENG-747](https://linear.app/matrix-os/issue/ENG-747). An empty page whose `end` token advances does not end the backfill. |
+| Limited sync timeline | Before advancing `next_batch`, sync backfills the gap with `/messages` from `prev_batch`, at most 10 pages of 100 events per room, each request with a timeout. A gap beyond that cap is logged and skipped; resuming it is [ENG-747](https://linear.app/matrix-os/issue/ENG-747). An empty page whose `end` token advances does not end the backfill. A `/sync` response over the 16 MiB cap after a long outage, and a budget counted in pages rather than events, are [ENG-753](https://linear.app/matrix-os/issue/ENG-753). |
 | Sync batch partly applied | Messages and `next_batch` commit in one transaction; replay is safe because inserts use `ON CONFLICT DO NOTHING`. |
 | Echo arrives while a send is confirmed | Sync batches and send confirmations take a per-owner transaction lock, so the confirmation always sees a committed echo and merges it instead of failing on the event-id index. |
 | Send times out | Message stays `failed`; retry reuses `client_txn_id`, which is also the Matrix transaction id, so no duplicate is delivered. |
@@ -296,10 +304,13 @@ login field values or message data are stored on the platform.
 | New network linked while syncing | Sync holds its position while a portal room has no linked account yet, refetching for up to 2 minutes before skipping the room. |
 | Text the database cannot store | NUL characters in relayed text are stored as U+FFFD instead of failing the batch. A history page too large to read is asked for again with fewer events. |
 | Access token rejected | Gateway requests a new session once, then marks availability "unavailable". |
+| Link completes late in a long poll | The 50 s link-start proxy deadline does not yet cover the step route; a scan that completes near the end of a step poll can surface as an error although the account is linked ([ENG-754](https://linear.app/matrix-os/issue/ENG-754)). Reopening the panel shows the account. |
 | Link flow abandoned | Gateway link sessions are memory-only and expire after 10 minutes. The platform's pending-login row expires 10 minutes after its last step and is claimed by one instance (on read, or by a sweep of at most 100 rows per minute per instance) and deleted. Dismissal, expiry and eviction also cancel the login at the bridge. |
-| Cancel races a completing link | Cancel wins: the platform and gateway log the just-completed login out at the bridge and the step answers `409 conflict`. |
-| Link completes between long polls | The bridge drops a finished login process, so the next poll gets 404; the platform then checks the owner's logins on that network and reports complete if one is connected, otherwise expired. |
+| Cancel races a completing link | Cancel wins: the cancel is kept as a marker until the bridge confirms the process stopped (the sweep retries it), the platform logs out only the login that exact process produced, never one that existed before it started or that a newer attempt linked again, and the step answers `409 conflict`. A late `complete` reaching the gateway re-sends the cancel for that process; it never logs out by login id. |
+| Step outlives its lease | Every step end is fenced by its lease revision, so a stale step can neither end a newer request's login nor log it out. |
+| Link completes between long polls | The bridge drops a finished login process, so the next poll gets 404. The platform credits that attempt with a login only when exactly one is new since the attempt started, no other attempt claimed it, and no other attempt of the owner on that network is running; otherwise it reports expired and the account still appears in the list. |
 | Slow first QR code | The session proxy gives the link-start request 50 s, above the gateway and UI budgets, so a slow first step still returns its link id. |
+| Selected computer removed while a tab is open | A root API request that names its computer with `?runtime=<slot>` gets `410 machine_unavailable` when the owner no longer has that slot, instead of reaching the primary; Your chat apps shows its error state. Page loads still fall back. |
 | Bridge reports logged out | Account state becomes `needs_relink`; the inbox stays readable. |
 | Gateway shutdown | Sync aborts its in-flight request and stops before the database is destroyed. |
 | Two gateway processes | A Postgres advisory lock on the owner id ensures one sync loop. |
@@ -312,8 +323,10 @@ login field values or message data are stored on the platform.
   batch, limited-timeline backfill capped at 10 pages of 100 events per room, bodies
   truncated to the contract maximum.
 - Platform pending logins (data retention): Postgres rows holding the encrypted current step,
-  including any QR or pairing code; cap 16 per owner (oldest evicted and cancelled), deleted on
-  completion, failure or cancel; a row expires 10 minutes after the last step and is then
+  including any QR or pairing code; cap 16 per owner (oldest evicted and cancelled). A failed
+  flow deletes its row; a completed or cancelled one keeps a marker without the step for 35
+  minutes (past the bridge's 30-minute process limit), and an unconfirmed cancel is retried by
+  the sweep until then. A pending row expires 10 minutes after the last step and is then
   claimed when read or by the 60-second sweep on every instance (at most 100 rows per run),
   deleted, and cancelled at the bridge once. Login starts are rate limited per owner from `messaging_bridge_login_starts`.
 - Message retention in owner Postgres: unlimited in phase 0; measured and reported.

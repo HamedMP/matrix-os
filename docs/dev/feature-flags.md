@@ -115,12 +115,13 @@ The flag is optional: without it new connections stay open. Create it and turn i
 
 | Flag | Gates | Flag known | Cold start / missing | No key configured |
 | --- | --- | --- | --- | --- |
-| `messaging-bridge` | Every `/internal/messaging-bridge/*` call (session, login, logout) for an owner, evaluated per Clerk user id. Owners outside `MESSAGING_BRIDGE_ALLOWED_HANDLES` stay `not_enabled` whatever the flag says. | flag | closed (`not_enabled`) | open (the allowlist alone decides) |
+| `messaging-bridge` | Every `/internal/messaging-bridge/*` call (session, login, logout) for an owner, evaluated per Clerk user id. Owners outside `MESSAGING_BRIDGE_ALLOWED_HANDLES` stay `not_enabled` whatever the flag says. | flag | closed (`not_enabled`) | closed (`not_enabled`) |
 
 The bridge-host settings install the capability and the allowlist is the phase 0
 access boundary (spec 2701). Create the flag, target allowlisted owners' Clerk
-user ids, and only then expect linking to work where the feature-flags key is
-configured. Turning it off stops new sessions and logins; messages already in
+user ids, and only then expect linking to work. Without the feature-flags key
+(`POSTHOG_SERVER_FLAGS_ENABLED` and its secret) every owner is `not_enabled`, so a
+redeploy that drops the key closes the bridge instead of opening it. Turning it off stops new sessions and logins; messages already in
 an owner's Postgres stay readable.
 
 ## Client-side flags
