@@ -31,6 +31,7 @@ export function restrictHcConnection(connection: HcConnection, allowed: Readonly
   const refuse = () => Promise.reject(new Error("method not allowed for this terminal runtime"));
   return {
     get version() { return connection.version; },
+    get linkedTerminalRefs() { return connection.linkedTerminalRefs; },
     call: (method, params, timeoutMs) => (allowed.has(method) ? connection.call(method, params, timeoutMs) : refuse()),
     attach: (params, handlers) => (allowed.has("terminal.attach") ? connection.attach(params, handlers) : refuse()),
     onDisconnect: (listener) => connection.onDisconnect(listener),
@@ -142,6 +143,7 @@ export function createHerdrSessionHost(options: HerdrSessionHostOptions, sink: H
   function counted(connection: HcConnection): HcConnection {
     return {
       get version() { return connection.version; },
+      get linkedTerminalRefs() { return connection.linkedTerminalRefs; },
       call: async (method, params, timeoutMs) => {
         pending += 1;
         try {
@@ -199,6 +201,8 @@ export function createHerdrSessionHost(options: HerdrSessionHostOptions, sink: H
   return {
     status: (): HerdrSessionHostStatus => status,
     list: sessions.list,
+    listLinked: sessions.listLinked,
+    runWithIdentity: sessions.runWithIdentity,
 
     /** Starts that computer's own shell in its home directory. Returns null when too many were started just now. */
     create(size: { cols: number; rows: number }): Promise<string | null> {
