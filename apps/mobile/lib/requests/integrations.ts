@@ -1,4 +1,4 @@
-import { isGoogleWorkspaceAuthorizeUrl, parseIntegrationAttemptStatus, parseIntegrationConnectionMethod, type IntegrationAttemptStatus } from "@matrix-os/contracts";
+import { isMatrixOAuthAuthorizePath, isMatrixOAuthAuthorizeUrl, parseIntegrationAttemptStatus, parseIntegrationConnectionMethod, type IntegrationAttemptStatus } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import { HOSTED_GATEWAY_URL } from "@/lib/hosted-origin";
 import { assertNativeCallbackTarget, MOBILE_INTEGRATIONS_REDIRECT_URI } from "@/lib/native-callback-target";
@@ -78,8 +78,8 @@ function isTrustedConnectUrl(value: string, service: string): boolean {
   try {
     const url = new URL(value);
     if (url.protocol !== "https:" || url.username || url.password || url.hash) return false;
+    if (isMatrixOAuthAuthorizePath(url.pathname)) return isMatrixOAuthAuthorizeUrl(value, service, HOSTED_GATEWAY_URL);
     if (url.hostname === "pipedream.com" || url.hostname.endsWith(".pipedream.com")) return true;
-    if (isGoogleWorkspaceAuthorizeUrl(value, service, HOSTED_GATEWAY_URL)) return true;
     return service === "gmail" && url.origin === HOSTED_GATEWAY_URL && url.pathname === "/auth/gmail"
       && [...url.searchParams.keys()].length === 1
       && /^[A-Za-z0-9_-]{43}$/.test(url.searchParams.get("state") ?? "");

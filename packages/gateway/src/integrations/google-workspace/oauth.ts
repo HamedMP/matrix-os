@@ -19,7 +19,7 @@ const tokenSchema = z.object({ access_token: opaqueToken, refresh_token: opaqueT
 const accountSchema = z.object({ sub: z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/),
   email: z.email().max(254), email_verified: z.literal(true) });
 const providerError = z.object({ error: z.string().max(64) });
-export const WorkspaceCredentialsSchema = z.strictObject({ clientId: clientIdSchema, accessToken: opaqueToken,
+export const WorkspaceCredentialsSchema = z.strictObject({ clientId: opaqueToken.max(512), accessToken: opaqueToken,
   refreshToken: opaqueToken, expiresAt: z.number().int().positive(), scopes: z.array(z.string().max(256)).max(16) });
 export type GoogleWorkspaceCredentials = z.infer<typeof WorkspaceCredentialsSchema>;
 

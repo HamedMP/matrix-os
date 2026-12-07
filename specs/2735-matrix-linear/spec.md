@@ -1,0 +1,32 @@
+# Connect Linear directly to Matrix
+
+Connect Apps owners can authorize Linear, import selected data, run existing actions, and disconnect without Pipedream. The grant belongs to the Matrix owner who authorized a specific Linear workspace and user. This change covers the personal Connect Apps integration used by Settings, Chat, scoped reads, Gallery imports, and Matrix Core.
+
+Maintain all nine actions. The five reads are `viewer`, `list_teams`, `list_projects`, `list_workflow_states`, and `list_issues`. The four writes are `create_issue`, `update_issue`, `comment_issue`, and `create_workflow_state`. Preserve the existing action risk, account selection, input, and GraphQL result contracts. Linear enforces the user's team permissions, including permission to manage the team's issue statuses.
+
+## Consent and authority
+
+| Operation | Authority |
+| --- | --- |
+| Start consent and open the authorization page | The same authenticated Matrix owner. Linear's user actor grants read and write scopes with S256 PKCE. |
+| Complete consent | The exact callback accepts a one-use, expiring state and an HTTP-only browser cookie. The returned Linear workspace and user together identify the grant. |
+| Call an action | The current owner and exact saved connection must match. Scoped reads and Gallery imports deny writes. Writes pass through existing product approval rules and require the current Linear write scope. |
+| Refresh | One per-connection lease fences rotating refresh tokens. Scope removal applies to the next action. |
+| Disconnect or owner deletion | An owned grant is fenced first, then revoked before deleting its connection record. The owner may explicitly disconnect a legacy grant after retirement. |
+
+Different workspaces can use the same Linear email. Reconnecting the same workspace and user preserves the Matrix connection ID. Connecting another workspace creates a separate record. Keep existing installation permissions and allow the owner to select a replacement for saved legacy connections. Credentials are encrypted in platform Postgres. Consent and token expiry, API responses, and provider requests are bounded.
+
+## Rollout
+
+Use a dedicated Linear OAuth app with the exact `/api/integrations/linear/oauth/callback` path at the Matrix app origin. Install `LINEAR_OAUTH_CLIENT_ID`, `LINEAR_OAUTH_CLIENT_SECRET`, `LINEAR_OAUTH_CALLBACK_URL`, and a separate 32-byte `LINEAR_CREDENTIAL_ENCRYPTION_KEY` on Platform. Both owner-scoped flags default off.
+
+1. Enable `linear-matrix-oauth` for staff. Verify from the supported shells that a staff owner can select the intended workspace, read, import, approve a write, and disconnect. Verify workflow state creation with an owner who can manage the test team's settings.
+2. Invite affected owners to connect their workspace through Matrix while the legacy connection remains selectable. Saved legacy actions remain pinned to their original connection ID until their owner selects another.
+3. Enable `linear-pipedream-retired` for the verified cohort. Hide retired connections from action selection and block linear legacy dispatch, refresh, and import. Retain the owner's ability to revoke the existing Pipedream grant.
+4. Repeat with Pipedream credentials absent once legacy grants in scope have been cleared. The shared Pipedream runtime can be removed after the other connectors complete retirement.
+
+## Public documentation
+
+Before rollout, open a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` to document Linear consent, workspace selection, reconnecting saved actions, and the behavior after Pipedream retirement. Link the public docs PR from the rollout ticket.
+
+Protocol references are the [Linear OAuth guide](https://linear.app/developers/oauth-2-0-authentication) and the [published API schema](https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql).
