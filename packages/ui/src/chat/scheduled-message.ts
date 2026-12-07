@@ -50,9 +50,20 @@ export function isPrivateAutomationInput(message: CanonicalChatMessage, context:
     && turn.inputMessageId === message.id && isPrivateAutomationRequest(turn.chatId, turn.clientRequestId));
 }
 
-export function isSlackSummaryInput(message: CanonicalChatMessage, turn: CanonicalChatTurn, chatId?: string): boolean {
-  if (!slackAutomationRequest.test(turn.clientRequestId) || !isPrivateAutomationInput(message, { chatId, turns: [turn] })) return false;
-  // Only use the fixed server-authored review input to disambiguate a proven Slack automation.
+function isSlackAutomationInput(message: CanonicalChatMessage, turn: CanonicalChatTurn, chatId?: string): boolean {
+  return slackAutomationRequest.test(turn.clientRequestId) && isPrivateAutomationInput(message, { chatId, turns: [turn] });
+}
+
+/** Only use the fixed server-authored review input to disambiguate a proven Slack automation. */
+function hasSlackReviewInstruction(message: CanonicalChatMessage): boolean {
   const [part] = message.parts;
-  return !(message.parts.length === 1 && part?.type === "text" && part.text === ROUTED_REVIEW_INSTRUCTION);
+  return message.parts.length === 1 && part?.type === "text" && part.text === ROUTED_REVIEW_INSTRUCTION;
+}
+
+export function isSlackSummaryInput(message: CanonicalChatMessage, turn: CanonicalChatTurn, chatId?: string): boolean {
+  return isSlackAutomationInput(message, turn, chatId) && !hasSlackReviewInstruction(message);
+}
+
+export function isSlackReviewInput(message: CanonicalChatMessage, turn: CanonicalChatTurn, chatId?: string): boolean {
+  return isSlackAutomationInput(message, turn, chatId) && hasSlackReviewInstruction(message);
 }

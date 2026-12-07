@@ -12,6 +12,7 @@ import {
   type CanonicalChatMessage,
 } from "@matrix-os/contracts";
 import { CanonicalApprovalMessage } from "../../shell/src/components/chat/CanonicalApprovalMessage";
+import { ConversationTranscript } from "../../desktop/src/renderer/src/components/conversation/transcript";
 import { canonicalChatPresentation } from "../../desktop/src/renderer/src/features/chat/canonical-chat-presentation";
 import { createCanonicalShellChatClient } from "../../shell/src/lib/canonical-chat-client";
 import { projectCanonicalTranscript } from "../../shell/src/lib/canonical-chat-terminal-notices";
@@ -214,6 +215,23 @@ it("identifies the workspace for Save and keeps IDs out of the saved notice in e
     if (text === draft) expect(JSON.stringify(notice)).toContain("Slack workspace T98765432.");
     else expect(JSON.stringify(notice)).not.toContain("T98765432");
   }
+});
+
+it("renders a saved pre-review failure as one linked notice without a synthetic duration", () => {
+  const oldCopy = "I couldn't complete this PR review. Check the repository access and whether GitHub can provide the full diff.";
+  const sourceUrl = "https://app.slack.com/client/T123/C456/thread/C456-1795000000.000001/1795000001.000001";
+  const text = `Slack PR review:\n${oldCopy}\n\n[View Slack message](${sourceUrl})`;
+  const detail = noticeDetail(text);
+  const web = renderNoticeDetail(detail);
+  const neutralCopy = "I couldn't finish this Slack PR review. No verdict was posted.";
+  expect(screen.getByText(neutralCopy)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "View Slack message" }).getAttribute("href")).toBe(sourceUrl);
+  web.unmount();
+
+  render(<ConversationTranscript turns={canonicalChatPresentation(detail)} callbacks={{ copyText: () => {} }}/>);
+  expect(screen.getByText(neutralCopy)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "View Slack message" }).getAttribute("href")).toBe(sourceUrl);
+  expect(screen.queryByText(/^Worked for /)).toBeNull();
 });
 
 it("shows a linked automatic PR review question in Web and Electron", () => {

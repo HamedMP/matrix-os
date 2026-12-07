@@ -1,8 +1,8 @@
 import { canonicalChatFollowUp, canonicalChatToolActivities, canonicalChatInputs, canonicalChatApprovals, canonicalChatTerminalNotices, canonicalAssistantOutputMessages, type CanonicalChatDetailResponse, type CanonicalChatSafeError, type CanonicalProviderDriverKind, CanonicalChatSafeErrorSchema, CanonicalProviderDriverKindSchema } from "@matrix-os/contracts";
-import { projectSetupDetailPresentation, routineReceiptMessage, slackRuleReceiptMessage } from "@matrix-os/ui";
+import { projectSetupDetailPresentation, routineReceiptMessage, slackReviewFailureNotice, slackRuleReceiptMessage } from "@matrix-os/ui";
 import type { ChatMessage } from "./chat";
 import { projectCanonicalMessages } from "./canonical-chat-client";
-import { isNativeScheduledInput, isPrivateAutomationInput, isSlackSummaryInput, nativeScheduledMessage } from "@matrix-os/ui/chat-scheduled-message";
+import { isNativeScheduledInput, isPrivateAutomationInput, isSlackReviewInput, isSlackSummaryInput, nativeScheduledMessage } from "@matrix-os/ui/chat-scheduled-message";
 
 /** Keep terminal outcomes attached to their turn, using only safe fixed copy. */
 export function projectCanonicalTranscript(detail: CanonicalChatDetailResponse): ChatMessage[] {
@@ -92,17 +92,22 @@ export function projectCanonicalTranscript(detail: CanonicalChatDetailResponse):
     });
   }
   for (const notice of canonicalChatTerminalNotices(detail)) {
+    const turn = detail.turns.find(turn => turn.id === notice.turnId);
+    const source = turn && sourceById[turn.inputMessageId];
+    const automaticReviewFailure = notice.failed && turn && source
+      && isSlackReviewInput(source, turn, automationContext.chatId);
     const nextIndex = notice.beforeMessageId ? messages.findIndex((message) => message.id === notice.beforeMessageId) : -1;
     messages.splice(nextIndex < 0 ? messages.length : nextIndex, 0, {
       id: notice.id, role: "system", requestId: notice.runId,
-      content: notice.text, timestamp: notice.timestamp,
-      ...(notice.failed ? { metadata: {
-        ...(notice.code ? { canonicalFailureCode: notice.code } : {}),
-        canonicalFailure: {
-          ...(notice.error ? { error: notice.error } : {}), turnId: notice.turnId,
-          instanceId: notice.instanceId, driverKind: notice.driverKind, allowRetry: notice.latestTurn,
-        } satisfies CanonicalFailureNoticeInput,
-      } } : {}),
+      content: automaticReviewFailure ? slackReviewFailureNotice.detail : notice.text, timestamp: notice.timestamp,
+      ...(automaticReviewFailure ? { slackRuleReceipt: slackReviewFailureNotice }
+        : notice.failed ? { metadata: {
+          ...(notice.code ? { canonicalFailureCode: notice.code } : {}),
+          canonicalFailure: {
+            ...(notice.error ? { error: notice.error } : {}), turnId: notice.turnId,
+            instanceId: notice.instanceId, driverKind: notice.driverKind, allowRetry: notice.latestTurn,
+          } satisfies CanonicalFailureNoticeInput,
+        } } : {}),
     });
   }
   return messages.filter(message => {

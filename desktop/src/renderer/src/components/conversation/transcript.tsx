@@ -359,7 +359,7 @@ function ConversationTurn({
       ) : turn.user ? <UserMessage message={turn.user} callbacks={scopedCallbacks} /> : null}
       <ChatContextReceipt context={turn.runContext} />
       <div data-agent-message-body={turn.id} className="min-w-0">
-      {!replyOnly && (hasWork || turn.active || (turn.final && (!projectSetup || !!turn.runIds?.length))) ? (
+      {!replyOnly && !turn.skipWorkReceipt && (hasWork || turn.active || (turn.final && (!projectSetup || !!turn.runIds?.length))) ? (
         <TurnReceipt
           startedAt={turn.startedAt}
           endedAt={turn.endedAt}

@@ -34,6 +34,13 @@ export interface SlackRuleNotice {
   sourceUrl?: string;
 }
 
+export const slackReviewFailureNotice = {
+  title: "Slack PR review",
+  detail: "I couldn't finish this Slack PR review. No verdict was posted.",
+} as const;
+
+const legacyReviewFailure = "I couldn't complete this PR review. Check the repository access and whether GitHub can provide the full diff.";
+
 function readableDuration(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
   const rest = seconds % 60;
@@ -58,7 +65,8 @@ const reviewSource = /^([^\n]{1,300})\n\n\[View Slack message\]\((https:\/\/app\
 function slackRuleNotice(content: string): SlackRuleNotice | undefined {
   if (content.startsWith(SLACK_REVIEW_NOTICE_HEADER)) {
     const review = reviewSource.exec(content.slice(SLACK_REVIEW_NOTICE_HEADER.length));
-    return review ? { title: "Slack PR review", detail: review[1], sourceUrl: review[2] } : undefined;
+    return review ? { title: slackReviewFailureNotice.title,
+      detail: review[1] === legacyReviewFailure ? slackReviewFailureNotice.detail : review[1], sourceUrl: review[2] } : undefined;
   }
   const header = receiptHeader.exec(content);
   const isDraft = content.startsWith(SLACK_RULE_DRAFT_HEADER);

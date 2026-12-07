@@ -102,6 +102,37 @@ it("preserves visible failure and cancellation notices in an automatic Slack tur
   expect(screen.getByText(/^Worked for /)).toBeTruthy();
 });
 
+it("shows the automatic review failure once without offering a generic retry", () => {
+  const detail = slackAutomationDetail();
+  const run = detail.runs[0]!;
+  detail.messages.splice(1);
+  detail.messages[0]!.parts = [{ type: "text", text: ROUTED_REVIEW_INSTRUCTION }];
+  run.status = "failed";
+  run.outcome = "failed";
+  detail.activities.push({
+    id: "activity_review_failed", chatId: run.chatId, runId: run.id, type: "run.error",
+    error: { code: "run_failed", safeMessage: "Run failed.", retryable: true, recoveryActions: ["retry"] },
+    occurredAt: run.updatedAt,
+  });
+  const transcript = () => createElement(ConversationTranscript, { turns: canonicalChatPresentation(detail), callbacks: { copyText: vi.fn(), performAction: vi.fn() } });
+  const webNotice = () => projectCanonicalTranscript(detail).find(message => message.id === `${run.id}:terminal`);
+  const failure = "I couldn't finish this Slack PR review. No verdict was posted.";
+  const view = render(transcript());
+  expect(screen.getByText(failure)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
+  expect(screen.queryByText(/^Worked for /)).toBeNull();
+  expect(webNotice()).toMatchObject({ slackRuleReceipt: { title: "Slack PR review", detail: failure } });
+
+  detail.turns[0]!.clientRequestId = "req_human_example";
+  view.rerender(transcript());
+  expect(screen.getByText("Agent work failed")).toBeTruthy();
+  expect(canonicalChatPresentation(detail)[0]?.final).toMatchObject({
+    actions: [{ kind: "retry", label: "Retry", turnId: detail.turns[0]!.id }],
+  });
+  expect(webNotice()).toMatchObject({ content: "The agent could not finish. Try again." });
+  expect(webNotice()?.slackRuleReceipt).toBeUndefined();
+});
+
 it.each(["running", "completed"] as const)("omits the saved Slack input for a %s run and preserves the reply", state => {
   const detail = slackAutomationDetail(state);
   const before = JSON.stringify(detail);

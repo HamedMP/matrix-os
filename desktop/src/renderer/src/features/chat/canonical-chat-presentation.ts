@@ -1,7 +1,7 @@
 import { canonicalChatApprovals, canonicalChatInputs, canonicalAssistantOutputMessages, canonicalAssistantOutputRootId } from "@matrix-os/contracts";
 import type { CanonicalChatMessage, CanonicalChatRun, CanonicalChatRunActivity, CanonicalChatTurn } from "@matrix-os/contracts";
-import { chatAgentAttribution, routineReceiptMessage, slackRuleReceiptMessage } from "@matrix-os/ui";
-import { isNativeScheduledInput, isPrivateAutomationInput, isSlackSummaryInput, nativeScheduledMessage } from "@matrix-os/ui/chat-scheduled-message";
+import { chatAgentAttribution, routineReceiptMessage, slackReviewFailureNotice, slackRuleReceiptMessage } from "@matrix-os/ui";
+import { isNativeScheduledInput, isPrivateAutomationInput, isSlackReviewInput, isSlackSummaryInput, nativeScheduledMessage } from "@matrix-os/ui/chat-scheduled-message";
 import type { ConversationTurnPresentation, ConversationWorkPresentation } from "../../components/conversation/presentation";
 import { historicalChatPresentation } from "./historical-chat-presentation";
 import { messagePresentation, messageWork, hasDisplayableMessageContent, promotedAssistantArtifacts, withoutAttachmentReferences } from "./canonical-chat-message-presentation";
@@ -66,6 +66,12 @@ export function canonicalChatPresentation(input: {
       turn.id === latestTurnId,
       run && input.harnessLabel?.(run),
     );
+    const automaticReviewFailure = live.failure?.tone === "failed" && userMessage
+      && isSlackReviewInput(userMessage, turn, messageContext.chatId);
+    const failure = live.failure && (automaticReviewFailure ? {
+      ...live.failure, label: slackReviewFailureNotice.title, markdown: slackReviewFailureNotice.detail,
+      actions: undefined, failureCode: undefined,
+    } : live.failure);
     const modelStatus = activeModelStatus(run);
     const promotedArtifacts = finalMessage
       ? promotedAssistantArtifacts(assistantMessages, finalMessage)
@@ -158,6 +164,7 @@ export function canonicalChatPresentation(input: {
       startedAt,
       endedAt,
       active: isActiveRun(run),
+      ...(automaticReviewFailure && work.length === 0 ? { skipWorkReceipt: true } : {}),
       ...(finalMessage?.state === "committed" && userMessage
         && isSlackSummaryInput(userMessage, turn, messageContext.chatId) ? { automaticSlackSummary: true } : {}),
       ...(userMessage && !hideUserMessage ? { user: { ...messagePresentation(userMessage, "commentary"), ...(scheduledMessage ? { scheduledMessage } : {}) } } : {}),
@@ -184,7 +191,7 @@ export function canonicalChatPresentation(input: {
           }
         : live.streamingFinal
           ? { final: live.streamingFinal }
-          : live.failure ? { final: live.failure } : {}),
+          : failure ? { final: failure } : {}),
     };
   });
   const orphans = input.messages.filter(message => !message.turnId && message.parts.some(part => part.type === "import_provenance"));
@@ -197,7 +204,7 @@ export function canonicalChatPresentation(input: {
     const timestamp = Date.parse(message.createdAt);
     views.push({ id: message.id, startedAt: timestamp, endedAt: timestamp, active: false, work: [],
       ...(receipt ? { routineReceipt: { receipt, text: message.parts.filter(part => part.type === "text").map(part => part.text).join("\n") } } : {}),
-      ...(slackReceipt ? { final: { kind: "notice", id: message.id, phase: "final", tone: "neutral", label: slackReceipt.title,
+      ...(slackReceipt ? { skipWorkReceipt: true, final: { kind: "notice", id: message.id, phase: "final", tone: "neutral", label: slackReceipt.title,
         markdown: (slackReceipt.detail ?? "") + (slackReceipt.sourceUrl ? `\n\n[View Slack message](${slackReceipt.sourceUrl})` : ""),
         ...(slackReceipt.plainText ? { bodyFormat: "plain" as const } : {}), timestamp } } : {}),
     });
