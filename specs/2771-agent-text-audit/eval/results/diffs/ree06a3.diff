@@ -1,0 +1,153 @@
+diff --git a/packages/gateway/src/chat/activity-repository.ts b/packages/gateway/src/chat/activity-repository.ts
+index 007dfd55..d60979d3 100644
+--- a/packages/gateway/src/chat/activity-repository.ts
++++ b/packages/gateway/src/chat/activity-repository.ts
+@@ -1,5 +1,5 @@
+ import { assertPrivateRoutineRun } from "./private-routine-authority.js";
+-import { CanonicalChatIdSchema, CanonicalChatRunActivitySchema, CanonicalOwnerScopeSchema, type CanonicalChatRunActivity } from "@matrix-os/contracts";
++import { CanonicalChatIdSchema, CanonicalChatRunActivitySchema, CanonicalOwnerScopeSchema, type CanonicalChatRunActivity, type ChatSubagent } from "@matrix-os/contracts";
+ import { sql } from "kysely";
+ import { assertInputClaim, getChatInputState, pendingInputTransition } from "./input-submission.js";
+ import { ChatConflictError, ChatNotFoundError, ChatRunNotActiveError } from "./errors.js";
+@@ -45,13 +45,25 @@ function canTransitionAgentActivity(
+   next: Extract<CanonicalChatRunActivity, { type: "agent.activity" }>,
+ ): boolean {
+   if (current.activityId !== next.activityId || current.kind !== next.kind || current.label !== next.label) return false;
++  if (current.subagent && next.subagent && !isSameChild(current.subagent, next.subagent)) return false;
+   if (current.status === "running") return true;
+   if (current.status === "partial") {
++    // A delegated child whose status was briefly "unknown" (stored as partial) may come
++    // back as running/waiting, but only with evidence for that same child.
++    if (next.status === "running") {
++      return current.kind === "delegation"
++        && current.subagent?.status === "unknown"
++        && next.subagent !== undefined;
++    }
+     return ["partial", "completed", "failed", "cancelled"].includes(next.status);
+   }
+   return current.status === next.status;
+ }
+ 
++function isSameChild(current: ChatSubagent, next: ChatSubagent): boolean {
++  return current.agentId === next.agentId && current.parentAgentId === next.parentAgentId;
++}
++
+ export async function appendRunActivities(deps: ActivityWriteDependencies,
+     ownerInput: ChatOwner,
+     chatId: string,
+diff --git a/tests/gateway/chat-repository.test.ts b/tests/gateway/chat-repository.test.ts
+index 1cfb228d..020f65aa 100644
+--- a/tests/gateway/chat-repository.test.ts
++++ b/tests/gateway/chat-repository.test.ts
+@@ -1995,6 +1995,111 @@ describe("ChatRepository", () => {
+     ]);
+   });
+ 
++  describe("delegated child that reports an unknown status", () => {
++    async function admitted(id: string) {
++      const created = await repository.create(owner, {
++        id,
++        clientRequestId: `req_create_${id}`,
++        title: "Delegated child",
++      });
++      const input = message(created.chat.id);
++      const acceptedTurn = turn(created.chat.id, input);
++      const acceptedRun = run(created.chat.id, acceptedTurn);
++      await repository.admitTurn(owner, {
++        chatId: created.chat.id,
++        baseRevision: 0,
++        message: input,
++        turn: acceptedTurn,
++        run: acceptedRun,
++      });
++      return { chatId: created.chat.id, runId: acceptedRun.id };
++    }
++
++    function child(
++      chatId: string,
++      runId: string,
++      status: "running" | "completed" | "partial",
++      subagentStatus: "running" | "waiting" | "completed" | "unknown",
++      agentId = "agent_child",
++    ): CanonicalChatRunActivity {
++      return {
++        id: "activity_delegation",
++        chatId,
++        runId,
++        occurredAt: now,
++        type: "agent.activity",
++        activityId: "agent_delegation",
++        kind: "delegation",
++        label: "explorer",
++        status,
++        subagent: { agentId, parentAgentId: "agent_parent", name: "explorer", status: subagentStatus },
++      };
++    }
++
++    it("lets the same child resume and complete as one activity", async () => {
++      const { chatId, runId } = await admitted("chat_child_resume");
++      const append = (activity: CanonicalChatRunActivity) =>
++        repository.appendRunActivities(owner, chatId, runId, [activity]);
++
++      await expect(append(child(chatId, runId, "running", "running"))).resolves.toBe(1);
++      await expect(append(child(chatId, runId, "partial", "unknown"))).resolves.toBe(1);
++      await expect(append(child(chatId, runId, "running", "waiting"))).resolves.toBe(1);
++      await expect(append(child(chatId, runId, "partial", "unknown"))).resolves.toBe(1);
++      await expect(append(child(chatId, runId, "running", "running"))).resolves.toBe(1);
++      await expect(append(child(chatId, runId, "completed", "completed"))).resolves.toBe(1);
++
++      expect((await repository.exportChat(owner, chatId))?.activities).toEqual([
++        { ...child(chatId, runId, "completed", "completed"), sequence: 1 },
++      ]);
++    });
++
++    it("refuses a resume that belongs to a different child", async () => {
++      const { chatId, runId } = await admitted("chat_child_other");
++      await repository.appendRunActivities(owner, chatId, runId, [child(chatId, runId, "partial", "unknown")]);
++
++      await expect(repository.appendRunActivities(owner, chatId, runId, [
++        child(chatId, runId, "running", "running", "agent_other"),
++      ])).rejects.toBeInstanceOf(ChatConflictError);
++      await expect(repository.appendRunActivities(owner, chatId, runId, [
++        child(chatId, runId, "completed", "completed", "agent_other"),
++      ])).rejects.toBeInstanceOf(ChatConflictError);
++      const { subagent: _subagent, ...withoutChild } = child(chatId, runId, "running", "running") as Extract<CanonicalChatRunActivity, { type: "agent.activity" }>;
++      await expect(repository.appendRunActivities(owner, chatId, runId, [withoutChild]))
++        .rejects.toBeInstanceOf(ChatConflictError);
++    });
++
++    it("keeps finished children finished", async () => {
++      const { chatId, runId } = await admitted("chat_child_finished");
++      await repository.appendRunActivities(owner, chatId, runId, [child(chatId, runId, "completed", "completed")]);
++
++      await expect(repository.appendRunActivities(owner, chatId, runId, [
++        child(chatId, runId, "running", "running"),
++      ])).rejects.toBeInstanceOf(ChatConflictError);
++      await expect(repository.appendRunActivities(owner, chatId, runId, [
++        child(chatId, runId, "partial", "unknown"),
++      ])).rejects.toBeInstanceOf(ChatConflictError);
++    });
++
++    it("keeps partial non-delegation activities from returning to running", async () => {
++      const { chatId, runId } = await admitted("chat_partial_command");
++      const partial: CanonicalChatRunActivity = {
++        id: "activity_partial_command",
++        chatId,
++        runId,
++        occurredAt: now,
++        type: "agent.activity",
++        activityId: "tool_partial_command",
++        kind: "command",
++        label: "Run command",
++        status: "partial",
++      };
++      await repository.appendRunActivities(owner, chatId, runId, [partial]);
++
++      await expect(repository.appendRunActivities(owner, chatId, runId, [{ ...partial, status: "running" }]))
++        .rejects.toBeInstanceOf(ChatConflictError);
++    });
++  });
++
+   it("commits assistant output with the terminal transition and rejects late Provider events", async () => {
+     const created = await repository.create(owner, {
+       id: "chat_terminal_output",
