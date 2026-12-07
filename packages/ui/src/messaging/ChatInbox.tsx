@@ -5,17 +5,7 @@ import type {
   MessagingBridgeNetwork,
 } from "@matrix-os/contracts/messaging-bridge";
 import { bridgeErrorText, isBridgeAbort, type MessagingBridgeClient } from "./bridge-client.js";
-import {
-  createClientTxnId,
-  deriveThreadEntries,
-  mergeConversations,
-  mergeFetchedMessages,
-  mergeRefreshedMessages,
-  mergeSentMessage,
-  type ConversationFilter,
-  type MessagePage,
-  type PendingSend,
-} from "./bridge-view.js";
+import { createClientTxnId, deriveThreadEntries, mergeConversations, mergeFetchedMessages, mergeRefreshedMessages, mergeSentMessage, type ConversationFilter, type MessagePage, type PendingSend } from "./inbox-view.js";
 import { ConversationList, type ConversationListState } from "./ConversationList.js";
 import { ConversationThread, type ThreadViewState } from "./ConversationThread.js";
 import { useMessagingBridgeChanges, type MessagingBridgeSubscribe } from "./use-bridge-changes.js";

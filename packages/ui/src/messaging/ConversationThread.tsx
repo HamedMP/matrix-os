@@ -3,7 +3,8 @@ import { ArrowLeft, MessageSquare } from "lucide-react";
 import { MESSAGING_BRIDGE_MESSAGE_BODY_MAX, type MessagingBridgeConversation } from "@matrix-os/contracts/messaging-bridge";
 import { Badge } from "../Badge.js";
 import { Button } from "../Button.js";
-import { formatMessageTime, networkLabel, threadBubbleView, type PendingSend, type ThreadEntry } from "./bridge-view.js";
+import { networkLabel } from "./bridge-view.js";
+import { formatMessageTime, threadBubbleView, type PendingSend, type ThreadEntry } from "./inbox-view.js";
 import { chatAppsStyles as s } from "./chat-apps-styles.js";
 
 export interface ThreadViewState {

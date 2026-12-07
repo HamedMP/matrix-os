@@ -2,7 +2,8 @@ import { MessagesSquare } from "lucide-react";
 import type { MessagingBridgeConversation, MessagingBridgeNetwork } from "@matrix-os/contracts/messaging-bridge";
 import { Badge } from "../Badge.js";
 import { Button } from "../Button.js";
-import { conversationFilterOptions, filterConversations, formatMessageTime, networkLabel, type ConversationFilter } from "./bridge-view.js";
+import { networkLabel } from "./bridge-view.js";
+import { conversationFilterOptions, filterConversations, formatMessageTime, type ConversationFilter } from "./inbox-view.js";
 import { chatAppsStyles as s } from "./chat-apps-styles.js";
 
 export interface ConversationListState {
