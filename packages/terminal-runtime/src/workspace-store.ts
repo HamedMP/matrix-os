@@ -27,6 +27,11 @@ import {
 } from "./limits.js";
 
 const MAX_STATE_BYTES = 16 * 1024 * 1024;
+const MAX_METADATA_REVISIONS = 10_000;
+
+function refKey(ref: TerminalRef): string {
+  return `${ref.workspaceId}:${ref.tabId}`;
+}
 const DEFAULT_SIZE = { cols: 120, rows: 36 } as const;
 const StartupCommandSchema = z.array(z.string().min(1).max(4096)).max(128);
 const InternalTabSchema = TerminalTabSchema.omit({}).extend({
@@ -109,6 +114,16 @@ export class TerminalWorkspaceStore {
   private writes: Promise<void> = Promise.resolve();
   /** The launch facts file as last written, so unchanged facts are not rewritten. */
   private writtenLaunchFacts: string | null = null;
+  /**
+   * Each tab's revision as of its last name or ui-state change. Output
+   * checkpoints advance a busy tab's revision several times a second, so a
+   * metadata edit conflicts only when it was read before the last metadata
+   * change. Kept in memory, not in the state file, whose strict schema the
+   * previous runtime reads after a host-bundle rollback. A tab first seen by
+   * this process starts at its current revision, so a revision read before a
+   * restart conflicts.
+   */
+  private readonly metadataRevisions = new Map<string, number>();
 
   constructor(options: TerminalWorkspaceStoreOptions) {
     this.statePath = options.statePath ?? join(options.homePath, "system", "terminal-workspaces.json");
@@ -359,6 +374,7 @@ export class TerminalWorkspaceStore {
       const tab = workspace?.tabs[ref.tabId];
       if (!workspace || !tab) throw new TerminalRuntimeError("not_found");
       delete workspace.tabs[ref.tabId];
+      this.metadataRevisions.delete(refKey(ref));
       Object.values(workspace.tabs)
         .sort((left, right) => left.order - right.order)
         .forEach((remaining, order) => { remaining.order = order; });
@@ -482,9 +498,10 @@ export class TerminalWorkspaceStore {
       const workspace = state.workspaces[ref.workspaceId];
       const tab = workspace?.tabs[ref.tabId];
       if (!workspace || !tab) throw new TerminalRuntimeError("not_found");
-      if (tab.revision !== baseRevision) throw new TerminalRuntimeError("conflict");
+      this.assertMetadataBase(ref, tab, baseRevision);
       tab.name = name;
       tab.revision += 1;
+      this.recordMetadataRevision(ref, tab.revision);
       tab.updatedAt = now;
       workspace.revision += 1;
       workspace.updatedAt = now;
@@ -528,7 +545,7 @@ export class TerminalWorkspaceStore {
       const workspace = state.workspaces[ref.workspaceId];
       const tab = workspace?.tabs[ref.tabId];
       if (!workspace || !tab) throw new TerminalRuntimeError("not_found");
-      if (tab.revision !== baseRevision) throw new TerminalRuntimeError("conflict");
+      this.assertMetadataBase(ref, tab, baseRevision);
       tab.uiState = {
         placement: input.placement ?? tab.uiState?.placement ?? "active",
         lastSeenSeq: input.lastSeenSeq === undefined ? tab.uiState?.lastSeenSeq ?? null : input.lastSeenSeq,
@@ -537,6 +554,7 @@ export class TerminalWorkspaceStore {
         ...(tab.uiState?.legacyTabs ? { legacyTabs: tab.uiState.legacyTabs } : {}),
       };
       tab.revision += 1;
+      this.recordMetadataRevision(ref, tab.revision);
       tab.updatedAt = now;
       workspace.revision += 1;
       workspace.updatedAt = now;
@@ -684,6 +702,7 @@ export class TerminalWorkspaceStore {
       }
       const state = StateSchema.parse(JSON.parse(await readFile(this.statePath, "utf8")));
       await this.applyLaunchFacts(state);
+      this.seedMetadataRevisions(state);
       return state;
     } catch (error) {
       if (isMissing(error)) return { schemaVersion: 2, revision: 0, workspaces: {} };
@@ -762,6 +781,31 @@ export class TerminalWorkspaceStore {
     return TerminalWorkspaceSchema.parse(workspace.scope === "main"
       ? { ...common, scope: "main" }
       : { ...common, scope: "project", projectId: workspace.projectId });
+  }
+
+  private seedMetadataRevisions(state: State): void {
+    for (const workspace of Object.values(state.workspaces)) {
+      for (const tab of Object.values(workspace.tabs)) {
+        const ref = { workspaceId: workspace.id, tabId: tab.id };
+        if (!this.metadataRevisions.has(refKey(ref))) this.recordMetadataRevision(ref, tab.revision);
+      }
+    }
+  }
+
+  private recordMetadataRevision(ref: TerminalRef, revision: number): void {
+    const key = refKey(ref);
+    this.metadataRevisions.delete(key);
+    this.metadataRevisions.set(key, revision);
+    // An evicted tab is seeded again at its current revision: only a conservative conflict.
+    while (this.metadataRevisions.size > MAX_METADATA_REVISIONS) {
+      this.metadataRevisions.delete(this.metadataRevisions.keys().next().value!);
+    }
+  }
+
+  /** A metadata edit read at `baseRevision` saw the tab's current name and ui-state. */
+  private assertMetadataBase(ref: TerminalRef, tab: InternalTab, baseRevision: number): void {
+    const since = this.metadataRevisions.get(refKey(ref)) ?? tab.revision;
+    if (baseRevision < since || baseRevision > tab.revision) throw new TerminalRuntimeError("conflict");
   }
 
   private toPublicTab(tab: InternalTab): TerminalTab {

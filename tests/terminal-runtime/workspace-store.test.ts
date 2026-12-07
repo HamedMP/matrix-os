@@ -175,6 +175,60 @@ describe("terminal workspace store", () => {
     expect((await restarted.getRuntimeWorkspace(workspace.id))?.tabs[tab.id]).not.toHaveProperty("zellijPaneAssignedAt");
   });
 
+  it("renames and pins a tab whose output moved its revision since the client read it", async () => {
+    const homePath = await mkdtemp(join(tmpdir(), "matrix-terminal-rename-output-"));
+    homes.push(homePath);
+    const store = new TerminalWorkspaceStore({ homePath });
+    const workspace = await store.ensureWorkspace();
+    const tab = await store.createTab(workspace.id, { name: "Terminal", cwd: "" });
+    const ref = { workspaceId: workspace.id, tabId: tab.id };
+    const listed = (await store.listWorkspaces())[0]!.tabs[0]!;
+
+    await store.checkpointTab(ref, { ansi: "one", viewport: [], scrollback: ["one"] });
+    await store.checkpointTab(ref, { ansi: "two", viewport: [], scrollback: ["two"] });
+
+    const renamed = await store.renameTab(ref, { name: "build", baseRevision: listed.revision });
+    expect(renamed.name).toBe("build");
+    await store.checkpointTab(ref, { ansi: "three", viewport: [], scrollback: ["three"] });
+    await expect(store.updateTabUiState(ref, { pinned: true, baseRevision: renamed.revision }))
+      .resolves.toMatchObject({ name: "build", uiState: { pinned: true } });
+  });
+
+  it("still rejects a rename or ui-state change read before the tab's last metadata change", async () => {
+    const homePath = await mkdtemp(join(tmpdir(), "matrix-terminal-rename-stale-"));
+    homes.push(homePath);
+    const store = new TerminalWorkspaceStore({ homePath });
+    const workspace = await store.ensureWorkspace();
+    const tab = await store.createTab(workspace.id, { name: "Terminal", cwd: "" });
+    const ref = { workspaceId: workspace.id, tabId: tab.id };
+    const stale = (await store.listWorkspaces())[0]!.tabs[0]!.revision;
+
+    const first = await store.renameTab(ref, { name: "first", baseRevision: stale });
+    await expect(store.renameTab(ref, { name: "second", baseRevision: stale })).rejects.toMatchObject({ code: "conflict" });
+    await expect(store.updateTabUiState(ref, { pinned: true, baseRevision: stale })).rejects.toMatchObject({ code: "conflict" });
+    await expect(store.renameTab(ref, { name: "future", baseRevision: first.revision + 1 })).rejects.toMatchObject({ code: "conflict" });
+    const pinned = await store.updateTabUiState(ref, { pinned: true, baseRevision: first.revision });
+    await expect(store.renameTab(ref, { name: "third", baseRevision: first.revision })).rejects.toMatchObject({ code: "conflict" });
+    await expect(store.renameTab(ref, { name: "third", baseRevision: pinned.revision })).resolves.toMatchObject({ name: "third" });
+  });
+
+  it("after a restart rejects revisions read before it but accepts a fresh read during output", async () => {
+    const homePath = await mkdtemp(join(tmpdir(), "matrix-terminal-rename-restart-"));
+    homes.push(homePath);
+    const store = new TerminalWorkspaceStore({ homePath });
+    const workspace = await store.ensureWorkspace();
+    const tab = await store.createTab(workspace.id, { name: "Terminal", cwd: "" });
+    const ref = { workspaceId: workspace.id, tabId: tab.id };
+    const beforeRestart = (await store.listWorkspaces())[0]!.tabs[0]!.revision;
+    await store.renameTab(ref, { name: "first", baseRevision: beforeRestart });
+
+    const restarted = new TerminalWorkspaceStore({ homePath });
+    await expect(restarted.renameTab(ref, { name: "stale", baseRevision: beforeRestart })).rejects.toMatchObject({ code: "conflict" });
+    const listed = (await restarted.listWorkspaces())[0]!.tabs[0]!.revision;
+    await restarted.checkpointTab(ref, { ansi: "one", viewport: [], scrollback: ["one"] });
+    await expect(restarted.renameTab(ref, { name: "fresh", baseRevision: listed })).resolves.toMatchObject({ name: "fresh" });
+  });
+
   it("advances presentation revision only for intentional snapshot replacement", async () => {
     const homePath = await mkdtemp(join(tmpdir(), "matrix-terminal-presentation-revision-"));
     homes.push(homePath);
