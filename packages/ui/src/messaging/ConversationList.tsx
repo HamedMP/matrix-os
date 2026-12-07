@@ -80,25 +80,11 @@ export function ConversationList({ networks, filter, list, onFilter, onOpen, onR
 function ConversationRow({ conversation, onOpen }: { conversation: MessagingBridgeConversation; onOpen: () => void }) {
   return (
     <li>
-      <button
-        type="button"
+      <Button
+        variant="ghost"
         onClick={onOpen}
         aria-label={`${conversation.displayName}, ${networkLabel(conversation.network)}${conversation.unreadCount > 0 ? `, ${conversation.unreadCount} unread` : ""}`}
-        className="matrix-btn matrix-btn-ghost"
-        style={{
-          width: "100%",
-          display: "flex",
-          alignItems: "center",
-          gap: 12,
-          padding: "10px 12px",
-          border: "none",
-          borderRadius: "var(--matrix-radius-md, 8px)",
-          background: "transparent",
-          color: "inherit",
-          textAlign: "left",
-          cursor: "pointer",
-          fontFamily: "var(--matrix-font-sans)",
-        }}
+        style={{ width: "100%", justifyContent: "flex-start", gap: 12, padding: "10px 12px", color: "inherit", fontWeight: "inherit", lineHeight: "inherit", textAlign: "left" }}
       >
         <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
           <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
@@ -113,7 +99,7 @@ function ConversationRow({ conversation, onOpen }: { conversation: MessagingBrid
           <span style={{ ...s.muted, fontSize: "0.75rem" }}>{formatMessageTime(conversation.lastEventAt)}</span>
           {conversation.unreadCount > 0 ? <Badge variant="success">{conversation.unreadCount > 99 ? "99+" : conversation.unreadCount}</Badge> : null}
         </span>
-      </button>
+      </Button>
     </li>
   );
 }
