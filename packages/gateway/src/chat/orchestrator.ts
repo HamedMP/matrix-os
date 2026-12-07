@@ -1,9 +1,9 @@
 import { createChatFollowUpEventFilter } from "./chat-follow-up-events.js";
 import type { ChatProviderPromptOverride } from "./chat-follow-up-prompt.js";
-import { assertSlackSummaryAdmission, SLACK_SUMMARY_DISPATCH } from "./slack-summary-admission.js";
 import { assertRoutineDirectAdmission, ROUTINE_DIRECT_DISPATCH } from "./routine-direct-admission.js";
 import { isRoutineDirectChatId } from "../bots/routine-direct-chat-identity.js";
 import { admitNativeScheduledPhase, parseNativeScheduledPhaseRequest, type NativeScheduledPhaseRequest } from "./native-scheduled-admission.js";
+import { assertSlackSummaryAdmission, SLACK_SUMMARY_DISPATCH } from "./slack-summary-admission.js";
 import type { RoutineCliActionController } from "../bots/routine-action-controller.js";
 import { registerBrowserApprovalRun } from "./browser-approval-registration.js";
 import { settleSteerCallbackFailure } from "./steering-delivery.js";
