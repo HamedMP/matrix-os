@@ -309,6 +309,16 @@ network:
 EOF
 }
 
+bridge_log_level() {
+  # mautrix logs a login's first step at INFO, including a QR login's raw
+  # pairing payload, so bridges that offer QR login log warnings and errors
+  # only. This drops their INFO lines (startup, login and connection events).
+  case "$1" in
+    whatsapp | telegram) printf 'warn' ;;
+    *) printf 'info' ;;
+  esac
+}
+
 render_bridge_config() {
   local network="$1" port label
   port="$(bridge_port "$network")"
@@ -486,7 +496,7 @@ encryption:
 env_config_prefix: null
 
 logging:
-  min_level: info
+  min_level: $(bridge_log_level "$network")
   writers:
     - type: stdout
       format: json

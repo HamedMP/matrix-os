@@ -74,7 +74,7 @@ interface BridgeConfig {
   double_puppet: { secrets: Record<string, string>; allow_discovery: boolean; servers: Record<string, string> };
   encryption: { allow: boolean; default: boolean; pickle_key: string };
   backfill: { enabled: boolean; max_initial_messages: number; max_catchup_messages: number };
-  logging: { min_level: string; writers: { type: string }[] };
+  logging: { min_level: string; writers: { type: string; min_level?: string }[] };
 }
 
 const SERVER = TEST_INPUTS.MBH_SERVER_NAME;
@@ -212,6 +212,14 @@ describe("bootstrap.sh render", () => {
     expect(config.backfill.enabled).toBe(true);
     expect(config.backfill.max_initial_messages).toBeLessThanOrEqual(100);
     expect(config.logging.writers.map((writer) => writer.type)).toEqual(["stdout"]);
+  });
+
+  // mautrix logs the first login step at INFO, including a QR login's raw pairing payload
+  // (bridgev2/matrix/provisioninglogin.go). The platform offers QR login for WhatsApp and Telegram.
+  it.each(["whatsapp", "telegram"])("keeps %s login pairing payloads out of the logs", (network) => {
+    const config = readYaml<BridgeConfig>(join(state, `bridges/${network}/config.yaml`));
+    expect(config.logging.min_level).toBe("warn");
+    for (const writer of config.logging.writers) expect(writer.min_level ?? "warn").toBe("warn");
   });
 
   it.each(NETWORKS)("enables only shared-secret provisioning for %s", (network) => {
