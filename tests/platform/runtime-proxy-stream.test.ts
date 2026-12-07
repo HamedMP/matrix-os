@@ -16,6 +16,11 @@ describe("runtime proxy response streaming", () => {
     // A ten-minute dictation transcribes for longer than the default budget.
     ["POST", "/api/speech/transcriptions", 92_000],
     ["GET", "/api/speech/capabilities", 30_000],
+    // Starting a chat-app link waits for the bridge's first QR or code, longer than the default budget.
+    ["POST", "/api/messages/bridge/whatsapp/link", 50_000],
+    ["POST", "/api/messages/bridge/linkedin/link", 50_000],
+    ["POST", "/api/messages/bridge/whatsapp/link/l1/step", 30_000],
+    ["POST", "/api/messages/bridge/other/link", 30_000],
   ])("bounds %s %s with the appropriate operation budget", async (method, path, expected) => {
     const timeout = vi.spyOn(AbortSignal, "timeout");
     vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ ok: true }));
