@@ -76,7 +76,7 @@ export function createFileBridgeSessionStore(options: { homePath: string; privat
       return parsed.data.ownerId === ownerId ? parsed.data.session : null;
     },
     async write(ownerId, session) {
-      await writeProviderJsonAtomic(path, SessionDocumentSchema.parse({ version: 1, ownerId, session }));
+      await writeProviderJsonAtomic(path, SessionDocumentSchema.parse({ version: 1, ownerId, session }), { uniqueTemporary: true });
     },
   };
 }

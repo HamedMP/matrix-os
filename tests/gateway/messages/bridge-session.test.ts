@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -68,6 +68,20 @@ describe("bridge session store and provider", () => {
     await expect(store.read(ownerId)).resolves.toEqual(sessionA);
     await expect(store.read("user_b")).resolves.toBeNull();
     expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({ version: 1, ownerId });
+  });
+
+  it("never touches another writer's in-flight temporary file", async () => {
+    const store = createFileBridgeSessionStore({ homePath: home });
+    await store.write(ownerId, sessionA);
+    const directory = join(root, ".matrix-private/home");
+    const otherWriter = join(directory, ".messaging-bridge-session.json.tmp");
+    await writeFile(otherWriter, "{\"partial", { mode: 0o600 });
+
+    await Promise.all([store.write(ownerId, sessionB), createFileBridgeSessionStore({ homePath: home }).write(ownerId, sessionA)]);
+
+    await expect(readFile(otherWriter, "utf8")).resolves.toBe("{\"partial");
+    expect((await readdir(directory)).sort()).toEqual([".messaging-bridge-session.json.tmp", "messaging-bridge-session.json"]);
+    expect([sessionA, sessionB]).toContainEqual(await store.read(ownerId));
   });
 
   it("refuses a session file that other users can read", async () => {
