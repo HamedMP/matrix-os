@@ -182,17 +182,9 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
       // Checked under the billing owner lock, which checkout creation also takes.
       await abandonExpiredUnattachedCheckout(trx, clerkUserId, FREE_RUNTIME_SLOT, at);
       if (await paidCheckoutPending(trx, clerkUserId, at)) return { kind: 'checkout_pending' };
-      if (free) {
-        // Already admitted: the invite was redeemed. An owner inside their build
-        // window, or holding a live computer, is counted and keeps their slot.
-        // One whose build never produced a computer stopped counting once the
-        // window closed (ENG-735), so they take a slot under the ceiling again.
-        await takeCapacityLock(trx);
-        if (!await countsAsFreeOwner(trx, clerkUserId, at) && await countFreeOwners(trx, at) >= config.maxRuntimes) {
-          return { kind: 'busy' };
-        }
-        return { kind: 'admitted' };
-      }
+      // Already admitted: the invite was redeemed. The ceiling is checked again
+      // when the build claims its slot (see claimFreeSlot).
+      if (free) return { kind: 'admitted' };
       // `free-tier-enabled` off: no new admissions; the caller answers as it does for any non-free owner.
       if (!admissionOpen) return { kind: 'plan_unavailable', reason: 'admission_closed' };
       if (inviteRequired) {
@@ -209,6 +201,21 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
       await writeFreeEntitlement(trx, buildFreeEntitlement(clerkUserId, at));
       return { kind: 'admitted', newly: { at, inviteRequired } };
     }, deps.env);
+  }
+
+  /**
+   * Runs in the metal claim transaction, before the runtime row is written
+   * (ENG-735). An owner who still counts (a live computer, or inside the build
+   * window) keeps their slot. One whose earlier build never produced a
+   * computer stopped counting when the window closed, so they take a slot
+   * under the ceiling again; the new row is written under the same lock, so
+   * concurrent returning owners cannot overfill it.
+   */
+  async function claimFreeSlot(trx: PlatformDB, clerkUserId: string): Promise<'busy' | null> {
+    const at = now();
+    await takeCapacityLock(trx);
+    if (await countsAsFreeOwner(trx, clerkUserId, at)) return null;
+    return await countFreeOwners(trx, at) >= config.maxRuntimes ? 'busy' : null;
   }
 
   async function reconcileExpired(clerkUserId: string): Promise<void> {
@@ -324,7 +331,7 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
       }
       const result = await deps.metal.provision({
         clerkUserId: input.clerkUserId, handle: input.handle, tier: 'free', runtimeSlot: FREE_RUNTIME_SLOT,
-      });
+      }, { admit: (trx) => claimFreeSlot(trx, input.clerkUserId) });
       if ('error' in result) {
         switch (result.error) {
           case 'busy':

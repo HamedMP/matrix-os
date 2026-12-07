@@ -416,6 +416,17 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     expect((await request(routes)).status).toBe(202);
   });
 
+  it('gives the last free slot to exactly one of two returning owners who no longer count', async () => {
+    const stranded = new Date(NOW.getTime() - FREE_ADMISSION_BUILD_WINDOW_MS - 60_000);
+    await upsertBillingEntitlement(db, buildFreeEntitlement(OWNER, stranded));
+    await upsertBillingEntitlement(db, buildFreeEntitlement('user_returning', stranded));
+    const { routes } = routesFor({ config: { maxRuntimes: 1, inviteRequired: true } });
+    const statuses = (await Promise.all([request(routes), request(routes, {}, 'user_returning')]))
+      .map((response) => response.status).sort();
+    expect(statuses).toEqual([202, 503]);
+    expect(await metalRows()).toHaveLength(1);
+  });
+
   it('keeps counting an owner inside their build window, so their retry skips the ceiling', async () => {
     await upsertBillingEntitlement(db, buildFreeEntitlement('user_other', NOW));
     await upsertBillingEntitlement(db, buildFreeEntitlement(OWNER, new Date(NOW.getTime() - 60_000)));
