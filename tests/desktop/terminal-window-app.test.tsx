@@ -156,6 +156,28 @@ describe("Terminal window", () => {
     expect(savedFold()).toBe(true);
   });
 
+  // Fault detected (Greptile, #3641): a filter matching only a Preview Computer that was still starting
+  // left its fold shut, since only available computers were counted, and the header then flipped the saved fold.
+  it("opens the Previews fold for a filter that matches a starting preview, and closes it for that filter only", async () => {
+    const starting = { ...manyComputers, items: [
+      ...manyComputers.items.filter((item) => item.kind !== "preview"),
+      { ...computer("pr-9", "pr9", "Preview Computer"), availability: "starting" },
+    ] };
+    const operator = installOperator({ ...base, "auth:status": () => signedIn, "runtime:list-computers": () => starting });
+    const previews = () => Array.from(document.querySelectorAll('ul[aria-label="Preview Computers"] > li[data-space]')).map((item) => item.getAttribute("data-space"));
+    const savedFold = () => JSON.parse(window.localStorage.getItem("matrix.terminal-window.sidebar.v1") ?? "{}").previewsOpen ?? false;
+    render(<TerminalWindowApp />);
+    expect(await screen.findByText("operator-two")).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox", { name: "Filter spaces" }), { target: { value: "pr-9" } });
+    expect(previews()).toEqual(["computer:pr9"]);
+    // Still starting, it takes no Ctrl+digit: there is nothing to switch to yet.
+    act(() => operator.emit("terminal-window:command", { command: "space", index: 1 }));
+    expect(screen.queryByRole("button", { name: /Show all machines/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Previews (1)" }));
+    expect(previews()).toEqual([]);
+    expect(savedFold()).toBe(false);
+  });
+
   // Fault detected (Greptile, #3641): with three machines or fewer the filter bar went away while a kind
   // stayed hidden, so the hidden machines could not be brought back.
   it("keeps the Spaces filter on screen while it hides anything", async () => {

@@ -193,13 +193,15 @@ export function useTerminalWindow() {
     });
   }, [cloud, local]);
 
-  // The machines whose spaces the sidebar lists, in the person's order: this device, its ssh machines, then every usable computer.
+  // The machines Spaces lists, in the person's order: this device, its ssh machines, then every computer
+  // not unavailable (a starting one too, as the sidebar shows it). Only available ones take Ctrl+1…9.
   const sshMachines = ssh.state.status === "ready" ? ssh.state.machines : null;
-  const spaceMachines = useMemo((): FilterableMachine[] => inOrder([
-    { id: here.id, name: here.name, group: "this" as const },
-    ...(sshMachines ?? []).map((machine) => ({ id: sshMachineId(machine.name), name: machine.name, group: "additional" as const })),
-    ...computers.filter((computer) => computer.availability === "available").map((computer) => ({
+  const spaceMachines = useMemo((): (FilterableMachine & { available: boolean })[] => inOrder([
+    { id: here.id, name: here.name, group: "this" as const, available: true },
+    ...(sshMachines ?? []).map((machine) => ({ id: sshMachineId(machine.name), name: machine.name, group: "additional" as const, available: true })),
+    ...computers.filter((computer) => computer.availability !== "unavailable").map((computer) => ({
       id: computerMachineId(computer.runtimeSlot), name: computer.handle, group: computerSpaceGroup(computer),
+      available: computer.availability === "available",
     })),
   ], (machine) => machine.id, sidebar.prefs.machineOrder), [computers, here.id, here.name, sidebar.prefs.machineOrder, sshMachines]);
   // The Spaces filter (typed text lasts while the window is open; kinds and the previews fold are kept).
@@ -218,9 +220,11 @@ export function useTerminalWindow() {
     else toggleSavedPreviews();
   }, [previewsOpen, spacesFilter.previews.length, spacesQuery, toggleSavedPreviews]);
   // Ctrl+1…9 follow the spaces as Spaces shows them: filtered, with previews after the rest.
-  const spaces = useMemo(() => spacesInOrder(shownMachineOrder(spacesFilter, previewsOpen), status.rows, sidebar.prefs.spaceOrder)
-    .filter((space) => !space.space || (spacesFilter.projectsOf(space.machineId)?.(space.space) ?? true)),
-  [previewsOpen, sidebar.prefs.spaceOrder, spacesFilter, status.rows]);
+  const spaces = useMemo(() => {
+    const available = new Set(spaceMachines.filter((machine) => machine.available).map((machine) => machine.id));
+    return spacesInOrder(shownMachineOrder(spacesFilter, previewsOpen).filter((id) => available.has(id)), status.rows, sidebar.prefs.spaceOrder)
+      .filter((space) => !space.space || (spacesFilter.projectsOf(space.machineId)?.(space.space) ?? true));
+  }, [previewsOpen, sidebar.prefs.spaceOrder, spaceMachines, spacesFilter, status.rows]);
 
   /** A terminal's ↗: show it, as a tab of its own space (its project, or its machine), and make that space active. */
   const openInTab = useCallback((key: string) => {
