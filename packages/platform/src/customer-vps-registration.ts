@@ -2,6 +2,7 @@
 import { sql } from 'kysely';
 import { initializeCustomerFundedStarterPolicy, lockCustomerFundedStarterActivation } from './customer-funded-starter-policy.js';
 import { completeUserMachineRegistration, getUserMachine, runInPlatformTransaction } from './db.js';
+import { replaceMachineTlsPin } from './database/user-machine-tls.js';
 import { registrationTokenMatches } from './customer-vps-auth.js';
 import { CustomerVpsError, logCustomerVpsError } from './customer-vps-errors.js';
 import { buildVpsMeta } from './customer-vps-r2.js';
@@ -200,6 +201,7 @@ export function createCustomerVpsRegistration(context: CustomerVpsContext) {
         }
         throw new CustomerVpsError(409, 'invalid_state', 'Machine cannot register');
       }
+      await replaceMachineTlsPin(trx, input.machineId, input.tlsSpkiSha256 ?? null);
       if (row.prebillingIntentId) {
         const markedReady = await markPrebillingIntentReady(trx, {
           intentId: row.prebillingIntentId,

@@ -6,8 +6,8 @@ import YAML from "yaml";
 type Step = { name?: string; run?: string };
 type Job = { env: Record<string, string>; steps: Step[] };
 
-const production = YAML.parse(readFileSync(".github/workflows/platform-cloud-run.yml", "utf8"))
-  .jobs.deploy as Job;
+const workflow = YAML.parse(readFileSync(".github/workflows/platform-cloud-run.yml", "utf8"));
+const production = workflow.jobs.deploy as Job;
 const preview = YAML.parse(readFileSync(".github/workflows/preview-platform.yml", "utf8"))
   .jobs.preview as Job;
 const helper = readFileSync("scripts/ci/platform-funded-upstream-env.sh", "utf8");
@@ -27,22 +27,36 @@ function step(job: Job, name: string): string {
   return script!;
 }
 
+const productionBedrockModelIds = [
+  "bedrock/openai.gpt-oss-120b-1:0",
+  "bedrock/nvidia.nemotron-super-3-120b",
+  "bedrock/qwen.qwen3-next-80b-a3b",
+  "bedrock/amazon.ergo-1.0",
+  "bedrock/openai.gpt-oss-20b-1:0",
+  "bedrock/moonshotai.kimi-k2.5",
+  "bedrock/moonshotai.kimi-k3.1",
+  "bedrock/deepseek.v3.2",
+];
+
 describe("funded upstream preference deployment", () => {
-  it.each([
-    ["production", production],
-    ["Preview", preview],
-  ])("keeps the %s cohort disabled unless its bounded environment configuration is explicit", (_name, job) => {
-    expect(job.env.AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED)
+  it("passes the selected deploy environment to the configuration helper", () => {
+    expect(workflow.on.push.paths).toContain("scripts/ci/platform-funded-upstream-env.sh");
+    const script = deployment(production);
+    expect(script).toContain('platform-funded-upstream-env.sh env-bindings "$DEPLOY_ENVIRONMENT"');
+    expect(script).toContain('platform-funded-upstream-env.sh secret-bindings "$DEPLOY_ENVIRONMENT"');
+  });
+
+  it("keeps the Preview cohort opt-in", () => {
+    expect(preview.env.AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED)
       .toBe("${{ vars.AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED || 'false' }}");
-    expect(job.env.AI_FUNDED_BEDROCK_MODEL_IDS)
+    expect(preview.env.AI_FUNDED_BEDROCK_MODEL_IDS)
       .toBe("${{ vars.AI_FUNDED_BEDROCK_MODEL_IDS }}");
-    expect(job.env.AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH)
+    expect(preview.env.AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH)
       .toBe("${{ vars.AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH }}");
 
-    const script = deployment(job);
-    const target = job === preview ? "preview" : "production";
-    expect(script).toContain(`scripts/ci/platform-funded-upstream-env.sh env-bindings ${target}`);
-    expect(script).toContain(`scripts/ci/platform-funded-upstream-env.sh secret-bindings ${target}`);
+    const script = deployment(preview);
+    expect(script).toContain("scripts/ci/platform-funded-upstream-env.sh env-bindings preview");
+    expect(script).toContain("scripts/ci/platform-funded-upstream-env.sh secret-bindings preview");
   });
 
   it("keeps owner IDs and selection proofs in environment-specific Secret Manager bindings", () => {
@@ -54,14 +68,61 @@ describe("funded upstream preference deployment", () => {
 
   it("fails deployment unless candidate revisions contain the exact bounded contract", () => {
     expect(step(production, "Verify deployed provisioning contract")).toContain(
-      "platform-funded-upstream-env.sh verify-revision production",
+      'platform-funded-upstream-env.sh verify-revision "$DEPLOY_ENVIRONMENT"',
     );
     expect(step(production, "Verify production provisioning contract")).toContain(
-      "platform-funded-upstream-env.sh verify-revision production",
+      'platform-funded-upstream-env.sh verify-revision "$DEPLOY_ENVIRONMENT"',
     );
     expect(deployment(preview)).toContain(
       "platform-funded-upstream-env.sh verify-revision preview",
     );
+  });
+
+  it("preserves the approved production Bedrock catalog without GitHub activation variables", () => {
+    const env = {
+      PATH: process.env.PATH,
+      MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED: "true",
+      MATRIX_FUNDED_AI_RUNTIME_ENABLED: "true",
+      POSTHOG_SERVER_FLAGS_ENABLED: "true",
+    };
+    const run = (mode: string, extra: Record<string, string> = {}, revision = "") =>
+      spawnSync("bash", [
+        "-c", 'printf "%s" "$REVISION_JSON" | scripts/ci/platform-funded-upstream-env.sh "$MODE" production',
+      ], {
+        encoding: "utf8", timeout: 5_000, env: { ...env, ...extra, MODE: mode, REVISION_JSON: revision },
+      });
+    const models = JSON.stringify(productionBedrockModelIds);
+    const expected = `|AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED=true|AI_FUNDED_BEDROCK_MODEL_IDS=${models}`;
+
+    expect(run("env-bindings").stdout).toBe(expected);
+    expect(run("env-bindings", {
+      AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED: "false",
+      AI_FUNDED_BEDROCK_MODEL_IDS: '["stale-model"]',
+    }).stdout).toBe(expected);
+    expect(run("secret-bindings").stdout)
+      .toBe(",AI_FUNDED_UPSTREAM_SELECTION_SECRET=ai-funded-upstream-selection-secret:latest");
+    expect(run("env-bindings", { POSTHOG_SERVER_FLAGS_ENABLED: "false" }).status).not.toBe(0);
+    expect(run("env-bindings", { MATRIX_FUNDED_AI_RUNTIME_ENABLED: "false" }).stdout).toBe(expected);
+
+    const secret = (name: string, binding: string) => ({
+      name, valueFrom: { secretKeyRef: { name: binding, key: "latest" } },
+    });
+    const candidate = (enabled: string, modelIds: string, runtime = "true") => JSON.stringify({ spec: { containers: [{ env: [
+      { name: "MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED", value: "true" },
+      { name: "MATRIX_FUNDED_AI_RUNTIME_ENABLED", value: runtime },
+      { name: "AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED", value: enabled },
+      { name: "AI_FUNDED_BEDROCK_MODEL_IDS", value: modelIds },
+      secret("AI_FUNDED_UPSTREAM_SELECTION_SECRET", "ai-funded-upstream-selection-secret"),
+      secret("POSTHOG_FEATURE_FLAGS_SECURE_API_KEY", "posthog-feature-flags-secure-api-key"),
+      secret("POSTHOG_PROJECT_TOKEN", "posthog-project-token"),
+    ] }] } });
+    expect(run("verify-revision", {}, candidate("true", models)).status).toBe(0);
+    expect(run("verify-revision", {}, candidate("false", models)).status).not.toBe(0);
+    expect(run("verify-revision", {}, candidate("true", '["stale-model"]')).status).not.toBe(0);
+    expect(run("verify-revision", {}, candidate("true", models, "false")).status).not.toBe(0);
+    expect(run("verify-revision", {
+      MATRIX_FUNDED_AI_RUNTIME_ENABLED: "false",
+    }, candidate("true", models, "false")).status).toBe(0);
   });
 
   it("emits only bounded canonical configuration and separate Preview secret names", () => {
@@ -90,12 +151,12 @@ describe("funded upstream preference deployment", () => {
     expect(production.env).not.toHaveProperty("AI_FUNDED_BEDROCK_DEFAULT_ENABLED");
     expect(preview.env).not.toHaveProperty("AI_FUNDED_BEDROCK_DEFAULT_ENABLED");
     const noCohort = { AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH: "" };
-    const standalone = run("env-bindings", "production", noCohort);
+    const standalone = run("env-bindings", "staging", noCohort);
     expect(standalone.status, standalone.stderr).toBe(0);
     expect(standalone.stdout.split("|")).toEqual(bindings.stdout.split("|").slice(0, -1));
-    expect(run("secret-bindings", "production", noCohort).stdout)
+    expect(run("secret-bindings", "staging", noCohort).stdout)
       .toBe(",AI_FUNDED_UPSTREAM_SELECTION_SECRET=ai-funded-upstream-selection-secret:latest");
-    expect(run("env-bindings", "production", {
+    expect(run("env-bindings", "staging", {
       AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH: "2020-01-01T00:00:00.000Z",
     }).status).toBe(0);
     const previewSecrets = run("secret-bindings", "preview").stdout.split(",");
@@ -106,10 +167,10 @@ describe("funded upstream preference deployment", () => {
       "POSTHOG_FEATURE_FLAGS_SECURE_API_KEY=posthog-feature-flags-secure-api-key-preview:latest",
       "POSTHOG_PROJECT_TOKEN=posthog-project-token-preview:latest",
     ]);
-    expect(run("secret-bindings", "production").stdout).toContain(
+    expect(run("secret-bindings", "staging").stdout).toContain(
       "AI_FUNDED_UPSTREAM_SELECTION_SECRET=ai-funded-upstream-selection-secret:latest",
     );
-    expect(run("env-bindings", "production", { POSTHOG_SERVER_FLAGS_ENABLED: "false" }).status).not.toBe(0);
+    expect(run("env-bindings", "staging", { POSTHOG_SERVER_FLAGS_ENABLED: "false" }).status).not.toBe(0);
 
     expect(run("env-bindings", "preview", { AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED: "false" }).stdout)
       .toBe("|AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED=false");
@@ -127,7 +188,7 @@ describe("funded upstream preference deployment", () => {
     ];
     const revision = (bindings = env) => JSON.stringify({ spec: { containers: [{ env: bindings }] } });
     const enabledRevision = revision();
-    const verify = (target: string, revision: string, extra: Record<string, string> = {}) => spawnSync(
+    const verify = (target: string, revision: string, extra: NodeJS.ProcessEnv = {}) => spawnSync(
       "bash",
       ["-c", 'printf "%s" "$REVISION_JSON" | scripts/ci/platform-funded-upstream-env.sh verify-revision "$TARGET"'],
       {
@@ -142,8 +203,8 @@ describe("funded upstream preference deployment", () => {
       && name !== "AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH"));
     expect(verify("preview", withoutCohort, noCohort).status).toBe(0);
     expect(verify("preview", enabledRevision, noCohort).status).not.toBe(0);
-    const productionRevision = enabledRevision.replaceAll('-preview"', '"');
-    expect(verify("production", productionRevision).status).toBe(0);
+    const stagingRevision = enabledRevision.replaceAll('-preview"', '"');
+    expect(verify("staging", stagingRevision).status).toBe(0);
     expect(verify("preview", enabledRevision.replace("POSTHOG_PROJECT_TOKEN", "UNRELATED_TOKEN")).status).not.toBe(0);
     expect(verify("preview", enabledRevision.replace(
       "posthog-feature-flags-secure-api-key-preview", "posthog-feature-flags-secure-api-key",
@@ -159,8 +220,8 @@ describe("funded upstream preference deployment", () => {
     const disabledRevision = JSON.stringify({ spec: { containers: [{ env: [
       { name: "AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED", value: "false" },
     ] }] } });
-    expect(verify("production", disabledRevision, disabledEnvironment).status).toBe(0);
-    expect(verify("production", enabledRevision, disabledEnvironment).status).not.toBe(0);
+    expect(verify("staging", disabledRevision, disabledEnvironment).status).toBe(0);
+    expect(verify("staging", enabledRevision, disabledEnvironment).status).not.toBe(0);
   });
 
   it.each([

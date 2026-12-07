@@ -11,7 +11,7 @@ import {
   type ToolChoice,
   type TokenUsage,
 } from "@aws-sdk/client-bedrock-runtime";
-import { fingerprintBedrockRoute, type BedrockRouteConfig } from "./funded-bedrock-route.js";
+import { fingerprintBedrockRoute, FUNDED_BEDROCK_ERGO_ID, type BedrockRouteConfig } from "./funded-bedrock-route.js";
 import type { BedrockGoogleCredentials } from "./funded-bedrock-identity.js";
 import type { FundedOpenAiRequest } from "./funded-relay-openai-request.js";
 import {
@@ -242,29 +242,41 @@ function validTokenCount(value: unknown): value is number {
   return Number.isSafeInteger(value) && Number(value) >= 0 && Number(value) <= 10_000_000;
 }
 
-function openAiUsage(usage: TokenUsage | undefined): Record<string, unknown> | null {
+function openAiUsage(usage: TokenUsage | undefined, usesErgoCache: boolean): Record<string, unknown> | null {
   if (!usage || !validTokenCount(usage.inputTokens) || !validTokenCount(usage.outputTokens)
-    || !validTokenCount(usage.totalTokens)
-    || usage.totalTokens !== usage.inputTokens + usage.outputTokens) return null;
+    || !validTokenCount(usage.totalTokens)) return null;
   const cacheRead = usage.cacheReadInputTokens ?? 0;
   const cacheWrite = usage.cacheWriteInputTokens ?? 0;
   if (!validTokenCount(cacheRead) || !validTokenCount(cacheWrite)) return null;
   let cacheWrite5m = 0;
+  const cacheDetails = usage.cacheDetails ?? [];
+  // Ergo's only cache-write tier is 30 minutes. Its stream can report the
+  // aggregate without a breakdown. An explicit breakdown must reconcile.
+  let cacheWrite30m = usesErgoCache && cacheDetails.length === 0 ? cacheWrite : 0;
   let cacheWrite1h = 0;
-  for (const detail of usage.cacheDetails ?? []) {
+  for (const detail of cacheDetails) {
     if (!validTokenCount(detail.inputTokens)) return null;
-    if (detail.ttl === "5m") cacheWrite5m += detail.inputTokens;
-    else if (detail.ttl === "1h") cacheWrite1h += detail.inputTokens;
+    const ttl = String(detail.ttl);
+    if (usesErgoCache && ttl !== "30m") return null;
+    if (ttl === "5m") cacheWrite5m += detail.inputTokens;
+    else if (ttl === "30m") cacheWrite30m += detail.inputTokens;
+    else if (ttl === "1h") cacheWrite1h += detail.inputTokens;
     else return null;
   }
-  if (cacheWrite5m + cacheWrite1h !== cacheWrite) return null;
+  if (cacheWrite5m + cacheWrite30m + cacheWrite1h !== cacheWrite) return null;
+  // Some Bedrock models report uncached input separately. Require the total
+  // to reconcile either the inclusive input count or the separate counts.
+  const promptTokens = usage.totalTokens - usage.outputTokens;
+  if (promptTokens < cacheRead + cacheWrite
+    || (promptTokens !== usage.inputTokens && promptTokens !== usage.inputTokens + cacheRead + cacheWrite)) return null;
   return {
-    prompt_tokens: usage.inputTokens,
+    prompt_tokens: promptTokens,
     completion_tokens: usage.outputTokens,
     total_tokens: usage.totalTokens,
     prompt_tokens_details: {
       cached_tokens: cacheRead,
       cache_write_5m_tokens: cacheWrite5m,
+      ...(cacheWrite30m > 0 ? { cache_write_30m_tokens: cacheWrite30m } : {}),
       cache_write_1h_tokens: cacheWrite1h,
     },
   };
@@ -273,6 +285,7 @@ function openAiUsage(usage: TokenUsage | undefined): Record<string, unknown> | n
 interface StreamState {
   readonly responseId: string;
   readonly clientModelId: string;
+  readonly usesErgoCache: boolean;
   readonly created: number;
   readonly toolIndexes: Map<number, number>;
   sawMessageStart: boolean;
@@ -351,7 +364,7 @@ function translateEvent(event: ConverseStreamOutput, state: StreamState): string
   if (event.metadata) {
     if (!state.sawMessageStop || state.sawMetadata) throw new BedrockUpstreamError("invalid_response");
     state.sawMetadata = true;
-    const usage = openAiUsage(event.metadata.usage);
+    const usage = openAiUsage(event.metadata.usage, state.usesErgoCache);
     return [
       ...(usage ? [sse({ ...base, choices: [], usage })] : []),
       "data: [DONE]\n\n",
@@ -366,6 +379,7 @@ function responseFromIterator(input: {
   controller: AbortController;
   requestId: string;
   clientModelId: string;
+  usesErgoCache: boolean;
   now: () => Date;
   maxResponseBytes: number;
 }): Response {
@@ -373,6 +387,7 @@ function responseFromIterator(input: {
   const state: StreamState = {
     responseId: `chatcmpl_${input.requestId}`,
     clientModelId: input.clientModelId,
+    usesErgoCache: input.usesErgoCache,
     created: Math.floor(input.now().getTime() / 1_000),
     toolIndexes: new Map(),
     sawMessageStart: false,
@@ -474,6 +489,7 @@ export function createBedrockFundedUpstream(
           controller,
           requestId: input.requestId,
           clientModelId: route.clientModelId,
+          usesErgoCache: route.canonicalModelId === FUNDED_BEDROCK_ERGO_ID,
           now,
           maxResponseBytes,
         }),

@@ -6,6 +6,7 @@ import {
   CanonicalChatSchema,
   CanonicalChatTurnSchema,
   CanonicalChatProviderBindingSchema,
+  ChatFollowUpSuggestionPartSchema,
   type CanonicalChat,
   type CanonicalChatMessage,
   type CanonicalChatLatestSuccessfulCompletion,
@@ -253,6 +254,15 @@ export function toMessage(row: Selectable<ChatMessagesTable>): CanonicalChatMess
     parts: parseJson(row.parts),
     createdAt: asIso(row.created_at),
   });
+}
+
+/** Attach private composer metadata to a response without widening storage. */
+export function withChatFollowUpSuggestion(message: CanonicalChatMessage, text: unknown): CanonicalChatMessage {
+  if (typeof text !== "string") return message;
+  const suggestion = ChatFollowUpSuggestionPartSchema.safeParse({ type: "follow_up_suggestion", text, grounded: true });
+  if (!suggestion.success) return message;
+  const projected = CanonicalChatMessageSchema.safeParse({ ...message, parts: [...message.parts, suggestion.data] });
+  return projected.success ? projected.data : message;
 }
 
 export function toTurn(row: Selectable<ChatTurnsTable>): CanonicalChatTurn {

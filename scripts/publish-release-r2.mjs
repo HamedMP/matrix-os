@@ -242,6 +242,15 @@ const incrementalObjects = incrementalRequiresFullBundle(incrementalManifest) &&
   ? []
   : incrementalObjectEntries(incrementalManifest);
 
+// Bundles that predate the declaration register without it and stay Ubuntu 24.04 only.
+function supportedImagesDeclaration(images) {
+  if (images === undefined) return {};
+  if (!Array.isArray(images) || !images.every((image) => typeof image === "string")) {
+    throw new Error("release supportedImages must be a list of image names");
+  }
+  return { supportedImages: images };
+}
+
 const registrationBody = {
   version,
   gitCommit: manifest.gitCommit || release.gitCommit || process.env.MATRIX_BUILD_SHA || "",
@@ -258,6 +267,7 @@ const registrationBody = {
   changelog: changelog || null,
   snapshotEligible,
   ...provenance,
+  ...supportedImagesDeclaration(manifest.supportedImages ?? release.supportedImages),
   ...(channel === "none" ? {} : { channel }),
 };
 

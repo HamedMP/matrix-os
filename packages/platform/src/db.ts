@@ -116,6 +116,9 @@ export interface UserMachinesTable {
   idle_guard_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   sleep_checked_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   wake_failures: Generated<number>;
+  tls_spki_sha256: Generated<string | null>;
+  tls_spki_next_sha256: Generated<string | null>;
+  tls_pin_updated_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
 export interface AiFundedGlobalPolicyTable {
@@ -423,6 +426,8 @@ export interface HostBundleReleasesTable {
   created_at: string;
   source_pr: number | null;
   source_author: string | null;
+  /** Base images this bundle supports; legacy releases default to Ubuntu 24.04 only. */
+  supported_images: Generated<string[]>;
 }
 
 export interface HostBundleChannelsTable {
@@ -907,6 +912,8 @@ export interface PlatformDatabase {
   free_tier_invites: import('./free-tier/invites.js').FreeTierInvitesTable;
   free_tier_admission_refusals: import('./free-tier/admission-refusals.js').FreeTierAdmissionRefusalsTable;
   billing_free_owner_compensations: import('./free-tier/free-owner-compensation.js').FreeOwnerCompensationsTable;
+  owned_machine_links: import('./owned-machines/types.js').OwnedMachineLinksTable;
+  owned_machine_enrollments: import('./owned-machines/types.js').OwnedMachineEnrollmentsTable;
   ai_funded_global_policy: AiFundedGlobalPolicyTable;
   ai_funded_global_upstream_audit: AiFundedGlobalUpstreamAuditTable;
   ai_funded_upstream_preferences: AiFundedUpstreamPreferencesTable;
@@ -1167,6 +1174,8 @@ export interface HostBundleReleaseRecord {
   /** Same-repository PR that produced this bundle (spec 537); null for other releases. */
   sourcePr: number | null;
   sourceAuthor: string | null;
+  /** Clean base images this bundle supports, sorted. */
+  supportedImages: string[];
 }
 
 export interface NewHostBundleRelease {
@@ -1188,6 +1197,8 @@ export interface NewHostBundleRelease {
   createdAt?: string;
   sourcePr?: number | null;
   sourceAuthor?: string | null;
+  /** Omitted: keep the recorded images, or Ubuntu 24.04 only for a new release. */
+  supportedImages?: readonly string[];
 }
 
 export interface HostBundleChannelRecord {

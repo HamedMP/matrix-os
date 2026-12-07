@@ -6,7 +6,7 @@ import { postWithProviderCatalogRecovery } from "../features/chat/provider-catal
 import { CanonicalUpdateChatReadStateRequestSchema, type CanonicalUpdateChatReadStateRequest } from "@matrix-os/contracts";
 import { createChatAgentClient, type ChatAgentClient } from "@matrix-os/ui";
 import { CanonicalSubmitChatInputRequestSchema, CanonicalChatInputSubmissionResponseSchema, type CanonicalSubmitChatInputRequest, type CanonicalChatInputSubmissionResponse } from "@matrix-os/contracts";
-import { botRoutineOriginReadAccept, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
+import { botRoutineOriginReadAccept, chatFollowUpSuggestionsUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
 import {
   CanonicalAcknowledgeChatCompletionRequestSchema,
   CanonicalCancelChatRunRequestSchema,
@@ -235,6 +235,7 @@ export function createCanonicalChatClient(
   options: {
     trackEvent?: (detail: DesktopAnalyticsDetail) => unknown;
     sideChatSession?: DesktopRequestSession;
+    followUpSuggestions?: boolean;
   } = {},
 ): CanonicalChatClient {
   const api: Pick<ApiClient, "get" | "post" | "patch" | "delete"> = {
@@ -407,10 +408,8 @@ export function createCanonicalChatClient(
     async getDetail(chatId, input = {}) {
       const parsedChatId = CanonicalChatIdSchema.parse(chatId);
       const parsed = CanonicalChatDetailInputSchema.parse(input);
-      const response = await api.get(chatMessageVersionUrl(withQuery(`/api/chats/${encodeURIComponent(parsedChatId)}`, {
-        limit: parsed.limit,
-        cursor: parsed.cursor,
-      }), true));
+      const path = withQuery(`/api/chats/${encodeURIComponent(parsedChatId)}`, { limit: parsed.limit, cursor: parsed.cursor });
+      const response = await api.get(chatMessageVersionUrl(chatFollowUpSuggestionsUrl(path, options.followUpSuggestions === true), true));
       return CanonicalChatDetailResponseSchema.parse(response);
     },
 
@@ -477,7 +476,9 @@ export function createCanonicalChatClient(
         const response = await (async () => {
           try {
             return CanonicalChatTurnAdmissionResponseSchema.parse(await api.post(
-              chatMessageVersionUrl(`/api/chats/${encodeURIComponent(parsedChatId)}/turns`, true), request,
+              chatMessageVersionUrl(withQuery(`/api/chats/${encodeURIComponent(parsedChatId)}/turns`, {
+                followUpSuggestions: options.followUpSuggestions ? "1" : undefined,
+              }), true), request,
               // Fresh funded observation has a 14s deadline; allow bounded transport margin.
               { timeoutMs: 30_000 },
             ));

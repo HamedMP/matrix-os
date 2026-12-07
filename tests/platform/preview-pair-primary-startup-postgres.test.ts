@@ -5,6 +5,7 @@ import { createPreviewPairPostgresFixture } from "./preview-pair-postgres-suppor
 import { createIsolatedPreviewPairDatabase } from "./preview-pair-isolated-postgres.js";
 import { createPreviewPairSourceFixture } from "./preview-pair-source-fixture.js";
 import { candidateRuntimeEnvironment } from "./preview-pair-candidate-env.js";
+import { createCustomerVpsTlsPolicy } from "../../packages/platform/src/customer-vps-tls.js";
 import { startPlatformServer, type StartPlatformServerOptions } from "../../packages/platform/src/platform-startup.js";
 
 const captured = vi.hoisted(() => ({ databases: [] as Array<{ destroy: ReturnType<typeof vi.fn> }>, sourcePorts: {} as Record<string, unknown> }));
@@ -43,7 +44,8 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("real Platform startup ow
         HOME: previous.HOME, PATH: previous.PATH };
       const unexpected = () => { throw new Error("Unexpected startup fixture dependency"); };
       const options: StartPlatformServerOptions = { port: 0, platformSecret: env.PLATFORM_SECRET!, platformJwtSecret: env.PLATFORM_JWT_SECRET!, codeServerPort: 8080,
-        containerProxyDispatcher: proxy, customerVpsProxyDispatcher: dispatcher, createApp: deps => {
+        containerProxyDispatcher: proxy, customerVpsProxyDispatcher: dispatcher,
+        customerVpsTls: createCustomerVpsTlsPolicy("observe"), createApp: deps => {
           expect(deps.previewPairs?.enabled).toBe(mode === "source" ? true : undefined);
           if (mode === "source") expect(typeof deps.previewPairs?.service?.report).toBe("function");
           throw marker;

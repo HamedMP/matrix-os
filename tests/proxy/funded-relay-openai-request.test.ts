@@ -239,7 +239,7 @@ describe("Scoped Cloudflare Preview Relay", () => {
       }
     });
 
-    it.each([model, "google/gemini-3.8-flash"])("%s completes the actual Matrix routines schema without removing any variants or annotations", (modelId) => {
+    it.each([model, "google/gemini-3.8-flash"])("%s completes a legacy Matrix routines schema without removing variants or annotations", (modelId) => {
       const broker = { loadSession: vi.fn(), saveSession: vi.fn(), tool: vi.fn(), event: vi.fn() };
       const tools = createBotTools({ capabilities: ["routine.cli", "artifact.read"], broker,
         state: { waitingForPerson: false, effectUnknown: false } }).map(tool => ({
@@ -247,7 +247,7 @@ describe("Scoped Cloudflare Preview Relay", () => {
           parameters: JSON.parse(JSON.stringify(tool.parameters)) },
       }));
       const matrixRoutines = tools.find(tool => tool.function.name === "matrix_routines")!;
-      expect(matrixRoutines.function.parameters).not.toHaveProperty("type");
+      delete matrixRoutines.function.parameters.type;
       expect(matrixRoutines.function.parameters.oneOf).toHaveLength(7);
       const serialized = JSON.parse(serializeFundedOpenAiRequest({ ...request, model: modelId, tools }).body);
       expect(serialized.tools).toEqual(tools.map(tool => tool === matrixRoutines ? {

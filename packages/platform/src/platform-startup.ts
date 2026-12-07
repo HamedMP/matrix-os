@@ -108,6 +108,8 @@ import { createPrivatePreviewSweep } from './private-preview-sweep.js';
 import { createFundedHostActivationRoutes, fundedPlatformOrigin } from './funded-host-activation.js';
 import { createManagedFeatureActivator, createManagedFeatureReconciliationPass, createManagedFeatureResumeTrigger, type ManagedFeatureActivator, type ManagedFeatureResumeTrigger } from './managed-feature-activation.js';
 import { registerPlatformWebSocketUpgradeHandler } from './platform-websocket-upgrade.js';
+import type { createCustomerVpsTlsPolicy } from './customer-vps-tls.js';
+import { loadCustomerVpsPins } from './database/user-machine-tls.js';
 import { createAiFundedPolicyRepository, type AiFundedPolicyRepository } from './ai-funded-policy-repository.js';
 import { cleanupExpiredReservations } from './ai-funded-reservation-cleanup.js';
 import { createAiFundedReservationCleanupWorker } from './ai-funded-reservation-cleanup-worker.js';
@@ -149,6 +151,8 @@ import { createPreviewRuntimeAccessActivator, type PreviewRuntimeAccessActivator
 import { createConfiguredWhatsAppRuntime } from './whatsapp/startup.js';
 import { createAccountDeletionIntegrationWebhookAdmission } from './account-deletion/integration-webhook.js';
 import { appOrigin } from './origins.js';
+import { createOwnedMachinesRuntime, type OwnedMachinesRuntime } from './owned-machines/runtime.js';
+import { selectProvisionIdentityForClerkUser } from './provisioning-identity.js';
 import { createPreviewPairRuntimeOnlyService } from './preview-pair/candidate-runtime.js';
 import { createPlatformGoogleCollectionAdmission, type InternalGoogleCollectionAdmission } from './google-collection-admission.js';
 
@@ -322,6 +326,7 @@ type CreatePlatformApp = (deps: {
   substrateRegistry?: SubstrateRegistry;
   freeTier?: FreeTierRuntime;
   ownerPlanSync?: Pick<import('./owner-plan-identity.js').OwnerPlanSync, 'schedule'>;
+  ownedMachineRoutes?: Hono;
   env?: NodeJS.ProcessEnv;
 }) => PlatformApp;
 
@@ -332,6 +337,7 @@ export interface StartPlatformServerOptions {
   codeServerPort: number;
   containerProxyDispatcher: Agent;
   customerVpsProxyDispatcher: Agent;
+  customerVpsTls: ReturnType<typeof createCustomerVpsTlsPolicy>;
   createApp: CreatePlatformApp;
   checkUnsafeDefaultSecrets(): string[];
   checkCustomerVpsPrimaryStorageEnv(): string[];
@@ -372,6 +378,7 @@ async function startPlatformServerWithCleanup(
     platformJwtSecret,
     codeServerPort,
     containerProxyDispatcher,
+    customerVpsTls,
     customerVpsProxyDispatcher,
     createApp: createPlatformApp,
     checkUnsafeDefaultSecrets,
@@ -419,6 +426,7 @@ async function startPlatformServerWithCleanup(
 
   const atsDatabaseUrl = resolveAtsDatabaseUrl(process.env);
   const db = createPlatformDb(runtimeConfig.platformDatabaseUrl);
+  customerVpsTls.bind((host) => loadCustomerVpsPins(db, host));
   let primaryDbClosing: Promise<void> | undefined;
   const closePrimaryDb = () => primaryDbClosing ??= db.destroy();
   registerCustomMcpStartupCleanup(closePrimaryDb);
@@ -1048,6 +1056,9 @@ async function startPlatformServerWithCleanup(
     event: 'matrix_vps_suspended' | 'matrix_vps_resumed',
     options: { properties: Record<string, string | number | boolean | undefined> },
   ) => void) | undefined;
+  let ownedMachines: OwnedMachinesRuntime | null = null;
+  // Hosted-VPS settings enrich owned machines when present; owned machines do not require them.
+  let ownedBase: Parameters<typeof createOwnedMachinesRuntime>[0]['base'] | undefined;
   if (runtimeConfig.customerVpsEnabled) {
     const [
       { createCustomerVpsService },
@@ -1061,6 +1072,14 @@ async function startPlatformServerWithCleanup(
       import('./customer-vps-cloud-init.js'),
     ]);
     const customerVpsConfig = loadCustomerVpsConfig();
+    ownedBase = {
+      publicUrl: appOrigin(),
+      platformInternalUrl: new URL(customerVpsConfig.platformRegisterUrl).origin,
+      platformSecret: customerVpsConfig.platformSecret,
+      fundedAiEnabled: customerVpsConfig.fundedAiEnabled,
+      fundedAiRelayUrl: customerVpsConfig.fundedAiRelayUrl,
+      platformSpeechEnabled: customerVpsConfig.platformSpeechEnabled,
+    };
     const cloudInitTemplate = await loadCustomerVpsCloudInitTemplate();
     const baseHetzner = createHetznerClient(customerVpsConfig);
     const hetzner = createStorageGatedHetznerClient(baseHetzner, async () => {
@@ -1075,6 +1094,8 @@ async function startPlatformServerWithCleanup(
         speechPlatformOrigin: new URL(customerVpsConfig.platformRegisterUrl).origin,
         relayOrigin: customerVpsConfig.fundedAiRelayUrl,
         fetchDispatcher: customerVpsProxyDispatcher,
+        // Metal previews have no public IPv4; reach them through the host ingress (spec 2712).
+        substrates: substrateRegistry,
       });
     }
     customerVpsDependencies = createCustomerVpsStartupDependencies({
@@ -1321,12 +1342,27 @@ async function startPlatformServerWithCleanup(
       : undefined,
   });
   registerCustomMcpStartupCleanup(async () => { await metalRuntime?.shutdown(); });
+  // `preview-vps` previews on metal (spec 2712); without metal they answer metal_unavailable.
+  customerVpsService?.setMetalPreviewProvisioner?.(metalRuntime?.provisioner);
   // ENG-520 launch guard: expire free owners' open paid Checkout sessions; cancel and refund late subscriptions.
   const freeOwnerBilling = createFreeOwnerBillingRuntime({ db, env: appEnv, backgroundWorkersEnabled });
   registerCustomMcpStartupCleanup(freeOwnerBilling.stop);
   const freeTier = createFreeTierRuntime({ db, config: freeTierConfig, metal: metalRuntime?.provisioner, flags: serverFlags,
     telemetry: ownerTelemetry.telemetry, planSync: ownerTelemetry.planSync,
     ...(freeOwnerBilling.afterAdmitted ? { afterAdmitted: freeOwnerBilling.afterAdmitted } : {}) });
+  ownedMachines = createOwnedMachinesRuntime({
+    db, env: process.env, clerkAuth, platformJwtSecret: process.env.PLATFORM_JWT_SECRET ?? '',
+    base: ownedBase ?? {
+      publicUrl: appOrigin(), platformInternalUrl: appOrigin(), platformSecret,
+      fundedAiEnabled: false, fundedAiRelayUrl: '', platformSpeechEnabled: false,
+    },
+    backgroundWorkersEnabled,
+    featureFlags: serverFlags,
+    resolveHandle: async (clerkUserId) =>
+      (await selectProvisionIdentityForClerkUser(db, clerkUserId, process.env))?.handle ?? null,
+    log: logPlatformRouteError,
+  });
+  registerCustomMcpStartupCleanup(async () => { await ownedMachines?.shutdown(); });
   const app = createPlatformApp({
     accountDeletion,
     db,
@@ -1369,6 +1405,7 @@ async function startPlatformServerWithCleanup(
     substrateRegistry,
     freeTier,
     ownerPlanSync: ownerTelemetry.planSync,
+    ownedMachineRoutes: ownedMachines?.routes,
     env: appEnv,
   });
   const processPosthogErrorTracker = createPostHogErrorTracker({
@@ -1400,6 +1437,8 @@ async function startPlatformServerWithCleanup(
     accountDeletion?.stop();
     customerVpsReconciliationWorker?.stop();
     previewPairRuntime?.stop();
+    // Stop and drain owned-machine tunnel work before the database closes.
+    const ownedMachinesDrained = ownedMachines?.shutdown();
     managedFeatureReconciliationWorker?.stop();
     activateResumedRuntime?.stop();
     metalRuntime?.stop();
@@ -1431,6 +1470,7 @@ async function startPlatformServerWithCleanup(
         await previewPairRuntime?.close();
         await managedFeatureReconciliationWorker?.drain();
         await activateResumedRuntime?.drain();
+        await ownedMachinesDrained;
         if (goldenSnapshotPromise) await goldenSnapshotPromise;
         // Drain the metal maintenance pass (DB writes, hostd deletes) and sleeper tick before the pool closes.
         await metalShutdown;
@@ -1479,6 +1519,7 @@ async function startPlatformServerWithCleanup(
     refuseAllWebSocketUpgrades(server as Server);
   } else {
     registerPlatformWebSocketUpgradeHandler({
+      customerVpsTls,
       server: server as Server,
       app,
       db,

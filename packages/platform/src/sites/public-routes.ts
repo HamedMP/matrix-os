@@ -152,8 +152,15 @@ export function createSitePublicRoutes(options: {
         // A private-to-public transition invalidates the database session. Clear
         // any path-scoped browser remnants on the next canonical page request.
         if (site.accessMode === 'public' && c.req.header('cookie')) clearSiteCookies(c, site.id);
-        const image = site.accessMode === 'public' ? await options.service.previewImage(site) : null;
-        return c.html(sitePage(site, image ? { image } : {}));
+        if (site.accessMode !== 'public') return c.html(sitePage(site));
+        const social = await options.service.publicSocial(site);
+        if (social) return c.html(sitePage(site, social));
+        // The owner changed the publication after `resolve`. Read it once more so a
+        // republish does not 404 a live page; never render the stale record.
+        const current = await options.service.resolve(site.id);
+        const currentSocial = current?.accessMode === 'public' ? await options.service.publicSocial(current) : null;
+        if (!current || !currentSocial) throw new SiteError('not_found');
+        return c.html(sitePage(current, currentSocial));
     });
     app.get('/:reference/frame', async (c) => { const reference = c.req.param('reference'); const site = await authorizedSite(c); if (!site?.activeVersion)
         throw new SiteError('not_found');

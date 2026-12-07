@@ -1,6 +1,6 @@
 import type { CanonicalChatModelSelection, CanonicalProviderCatalog } from "@matrix-os/contracts";
 import { useState } from "react";
-import { Text, View, useWindowDimensions } from "react-native";
+import { Platform, Text, View, useWindowDimensions } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
 import {
@@ -109,7 +109,14 @@ export function ModelPicker({
       ))}
       {notices.reserved.length > 0 ? <Text style={styles.note}>Your credit is reserved while usage is confirmed.</Text> : null}
       {notices.recovery ? <Text accessibilityRole="alert" style={styles.note}>{notices.recovery}</Text> : null}
-      <Sheet visible={sheet.open} onClose={closeSheet} testID="model-picker-sheet">
+      {/* Expo's full snap point fills the Android viewport. A tall, auto-sized sheet
+          can draw its expanded content without receiving touches. */}
+      <Sheet
+        visible={sheet.open}
+        onClose={closeSheet}
+        snapPoints={Platform.OS === "android" ? ["half", "full"] : undefined}
+        testID="model-picker-sheet"
+      >
         {sheet.openings > 0 ? (
           <ModelSheetWithCredit
             key={sheet.openings}

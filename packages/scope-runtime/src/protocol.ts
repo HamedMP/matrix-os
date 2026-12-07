@@ -30,6 +30,13 @@ const SandboxHostPathSchema = z.string().min(2).max(4_096).refine((value) =>
   && !value.includes(":") && !value.split("/").includes("..") && !value.endsWith("/"),
   "Invalid sandbox host path");
 
+export const WorkspaceMountIdentitySchema = z.string().regex(/^[0-9]{1,20}:[0-9]{1,20}$/);
+
+export const RegisteredFolderProjectSchema = z.object({
+  id: z.string().regex(/^proj_[A-Za-z0-9_-]{1,128}$/),
+  slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+}).strict();
+
 /**
  * S07 / T036: actor/scope/worktree mount manifest for a sandboxed run.
  * Strict, prompt-independent, and never wider than the fixed profile.
@@ -38,6 +45,7 @@ export const ScopeRuntimeSandboxManifestSchema = z.object({
   version: z.literal(1),
   scopeHandle: ScopeHandleSchema,
   actorId: SandboxActorIdSchema,
+  registeredProject: RegisteredFolderProjectSchema.optional(),
   worktree: z.object({
     hostPath: SandboxHostPathSchema,
     mode: z.enum(["ro", "rw"]),

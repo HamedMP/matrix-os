@@ -20,6 +20,7 @@ async function main(): Promise<void> {
     botRuntimeDirectory: "/opt/matrix/app/packages/bot-runtime/dist",
     botSandboxRoots: botSandboxRootsForHome(home),
     managedPiSandboxRoots: managedPiSandboxRootsForHome(home),
+    managedPiProjectHome: home,
   });
   const executionGeneration = await nextExecutionGeneration(`${STATE_DIRECTORY}/generation`);
   const controller = await createScopeRuntimeController({ launcher, executionGeneration });

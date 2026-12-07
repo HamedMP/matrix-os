@@ -6,6 +6,7 @@ import execContract from "../../packages/gateway/src/coding-agents/codex-exec-co
 import appServerContract from "../../packages/gateway/src/coding-agents/codex-app-server-contract.json" with { type: "json" };
 import { codexContractStatus } from "../../packages/gateway/src/coding-agents/codex-contract-version.js";
 import { codexProtocolMethodDigest, verifyCodexProviderContracts } from "../../scripts/lib/codex-provider-contract-check.mjs";
+import { codex0172ServerDigests } from "../fixtures/codex-0172/server-protocol-digests.js";
 
 const execBytes = readFileSync(new URL("../fixtures/codex-0158/exec-events.rs", import.meta.url));
 const schemaBytes = gunzipSync(readFileSync(new URL("../fixtures/codex-0167/app-server-schema-0167.json.gz", import.meta.url)));
@@ -22,7 +23,8 @@ const changedMethodDigests: Record<string, string> = {
 };
 
 const historicalAppServerContract = { ...appServerContract, requiredServerProtocolSchemaDigests: {
-  ...appServerContract.requiredServerProtocolSchemaDigests, ...changedMethodDigests,
+  ...appServerContract.requiredServerProtocolSchemaDigests,
+  "item/tool/call": codex0172ServerDigests["item/tool/call"], ...changedMethodDigests,
   // Unchanged from 0.167.x until 0.171.0 added an optional registration scope.
   "mcpServer/elicitation/request": "d164b1519690cfb0b5f353c8e6eb37087f720e7dcd81df4c145bc964f9416d05",
 } };

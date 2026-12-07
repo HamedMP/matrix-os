@@ -44,6 +44,8 @@
 .work-rail-group-create:hover { background: var(--matrix-chat-rail-current); }
 
 .work-rail-chat, .work-rail-project, .work-rail-top-action { border: 1px solid transparent; border-radius: 8px; }
+/* The other rows have a 1px border; this start padding puts Schedules' and Agents' icons on the same left edge. */
+.matrix-chat-work-rail .matrix-chat-agents-rail > .matrix-chat-agents-group-heading { padding-inline-start: 11px; }
 .work-rail-chat:hover, .work-rail-chat:focus-within, .work-rail-project:hover, .work-rail-project:focus-within { background: var(--matrix-chat-rail-hover); }
 .work-rail-chat[data-current="true"], .work-rail-project[data-current="true"], .work-rail-top-action[data-current="true"] { background: var(--matrix-chat-rail-current); border-color: var(--matrix-chat-rail-current-border); box-shadow: var(--matrix-chat-rail-current-shadow); }
 .work-rail-chat { height: 32px; }

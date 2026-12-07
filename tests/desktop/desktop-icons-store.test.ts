@@ -331,4 +331,42 @@ describe("native Desktop icon layout", () => {
       loaded: true,
     });
   });
+
+  it("tidies every icon with one saved change", async () => {
+    const messy = [{ path: "__chat__", x: 31, y: 27 }, { path: "__file-browser__", x: 12, y: 140 }];
+    const api = { get: vi.fn(async () => ({ desktopIcons: messy })), patch: vi.fn(async () => ({ ok: true })) };
+    await useDesktopIcons.getState().load(api as never, messy);
+
+    const result = await useDesktopIcons.getState().tidy(api as never, { width: 1280, height: 640 }, new Set(["__chat__", "__file-browser__"]));
+
+    expect(result?.previous).toEqual(messy);
+    expect(useDesktopIcons.getState().icons).toEqual([CHAT, { path: "__file-browser__", x: 20, y: 112 }]);
+    expect(api.patch).toHaveBeenCalledOnce();
+  });
+
+  it("puts the icons back when tidying cannot be saved", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const messy = [{ path: "__chat__", x: 31, y: 27 }];
+    const api = { get: vi.fn(async () => ({ desktopIcons: messy })), patch: vi.fn(async () => { throw new Error("offline"); }) };
+    await useDesktopIcons.getState().load(api as never, messy);
+
+    expect(await useDesktopIcons.getState().tidy(api as never, { width: 1280, height: 640 }, new Set(["__chat__", "__file-browser__"]))).toBeNull();
+    expect(useDesktopIcons.getState().icons).toEqual(messy);
+  });
+
+  it("undoes tidying only for icons still where it put them", async () => {
+    const messy = [{ path: "__chat__", x: 31, y: 27 }, { path: "__file-browser__", x: 12, y: 140 }];
+    const api = { get: vi.fn(async () => ({ desktopIcons: messy })), patch: vi.fn(async () => ({ ok: true })) };
+    await useDesktopIcons.getState().load(api as never, messy);
+    const { previous, tidied } = (await useDesktopIcons.getState().tidy(api as never, { width: 1280, height: 640 }, new Set(["__chat__", "__file-browser__"])))!;
+    await useDesktopIcons.getState().move("__chat__", 640, 320, api as never);
+    await useDesktopIcons.getState().add("apps/notes/index.html", api as never, { width: 1280, height: 640 });
+    const notes = useDesktopIcons.getState().icons.find((icon) => icon.path === "apps/notes/index.html");
+
+    expect(await useDesktopIcons.getState().restore(previous, tidied, api as never)).toBe(true);
+
+    expect(useDesktopIcons.getState().icons).toEqual([
+      { path: "__chat__", x: 640, y: 320 }, { path: "__file-browser__", x: 12, y: 140 }, notes,
+    ]);
+  });
 });

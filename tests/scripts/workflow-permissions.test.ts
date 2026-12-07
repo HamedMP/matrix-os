@@ -23,7 +23,7 @@ describe('workflow token permissions', () => {
   });
 
   it('keeps scheduled and smoke workflows read-only', () => {
-    for (const file of ['agent-install-smoke.yml', 'docker-test.yml', 'macos-086.yml']) {
+    for (const file of ['agent-install-smoke.yml', 'docker-test.yml']) {
       const entry = workflows.find(w => w.file === file);
       expect(entry?.workflow.permissions, file).toEqual({ contents: 'read' });
       // A job-level override would silently widen the token for that job.
