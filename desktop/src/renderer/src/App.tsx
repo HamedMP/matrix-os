@@ -13,6 +13,7 @@ import MissionControl from "./features/mission-control/MissionControl";
 import DesktopUpdateExperience from "./features/updates/DesktopUpdateExperience";
 import GetStartedHost from "./features/get-started/GetStartedHost";
 import OnboardingWidgetHost from "./features/onboarding-widget/OnboardingWidgetHost";
+import { useStudioSpike } from "./stores/studio-spike";
 import DesktopSupportWidget from "./features/support/DesktopSupportWidget";
 import { DesktopDefaultOrganization } from "./features/collaboration/DesktopDefaultOrganization";
 import { useAppearance } from "./stores/appearance";
@@ -23,6 +24,7 @@ import { SharedAppDeepLinkOpener, wireSharedAppDeepLinks } from "./features/coll
 
 export default function App() {
   const scope = useConnection((s) => JSON.stringify([s.platformHost, s.handle, s.runtimeSlot, s.authGeneration, s.status === "signed-out"]));
+  const studioSpike = useStudioSpike((s) => s.enabled);
   const status = useConnection((s) => s.status);
   const refresh = useConnection((s) => s.refresh);
   const loadAppearance = useAppearance((s) => s.load);
@@ -64,7 +66,7 @@ export default function App() {
       </div>
       <NativeChatBadge />
       <GetStartedHost>
-        <OnboardingWidgetHost />
+        {studioSpike ? null : <OnboardingWidgetHost />}
       </GetStartedHost>
       <DesktopSupportWidget />
       <DesktopUpdateExperience />

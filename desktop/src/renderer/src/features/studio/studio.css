@@ -87,3 +87,16 @@
 button.studio-status-item:hover { color: var(--text-primary); }
 .studio-online { width: 7px; height: 7px; border-radius: 999px; background: var(--danger); }
 .studio-online[data-online="true"] { background: var(--success); }
+
+/* Project tree */
+.studio-group { display: flex; flex-direction: column; gap: 1px; }
+.studio-group-row { padding: 0 4px 0 2px; gap: 2px; }
+.studio-group-toggle { width: 18px; height: 18px; flex: 0 0 18px; display: grid; place-items: center; border-radius: 4px; color: var(--text-tertiary); }
+.studio-group-toggle:hover { background: var(--studio-hover); color: var(--text-primary); }
+.studio-chevron { transition: transform 120ms; }
+.studio-chevron[data-open] { transform: rotate(90deg); }
+.studio-group-main { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; text-align: left; }
+.studio-group-count { font-size: 11px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+.studio-card-nested { margin-left: 18px; }
+.studio-tab-tools { display: flex; align-items: center; min-width: 0; }
+.studio-tab-tools .matrix-terminal-controls { background: transparent; border: 0; }

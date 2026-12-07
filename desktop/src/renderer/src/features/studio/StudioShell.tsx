@@ -2,7 +2,7 @@
 // rail, workspace sidebar, tabs in the title row, full-bleed workspace and a
 // full-width status bar — mounting the real panes through TabPane.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Folder, Globe2, LayoutGrid, MessageSquare, Monitor, PanelLeft, Plus, Search, Settings, SquareTerminal, X } from "@renderer/lib/hugeicons";
+import { ChevronRight, Folder, Globe2, LayoutGrid, MessageSquare, Monitor, PanelLeft, Plus, Search, Settings, SquareTerminal, X } from "@renderer/lib/hugeicons";
 import { useTabs, type Tab } from "../../stores/tabs";
 import { useBoard } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
@@ -12,7 +12,7 @@ import { useUi } from "../../stores/ui";
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
 import { createCanonicalChatClient } from "../../lib/canonical-chat-client";
 import { useWorkRailPage } from "../work/work-rail/use-work-rail-order";
-import { StudioPresentationContext } from "./studio-context";
+import { StudioPresentationContext, StudioTerminalControlsHost } from "./studio-context";
 import "./studio.css";
 
 type OpenSpec = Parameters<ReturnType<typeof useTabs.getState>["openTab"]>[0];
@@ -57,8 +57,19 @@ function tabIcon(tab: Tab): ReactNode {
   }
 }
 
+const GENERIC_NAMES = new Set(["terminal", "bash", "zsh", "sh", "shell"]);
+
+function shortPath(cwd?: string): string {
+  if (!cwd) return "";
+  const parts = cwd.replace(/\/+$/, "").split("/");
+  return parts.slice(-2).join("/") || cwd;
+}
+
 function sessionTitle(session: ShellSessionSummary): string {
-  return session.subtitle || session.project || session.name;
+  if (session.subtitle) return session.subtitle;
+  if (!GENERIC_NAMES.has(session.name.trim().toLowerCase())) return session.name;
+  const folder = session.cwd?.split("/").filter(Boolean).pop();
+  return folder ? `${folder}` : session.name;
 }
 
 export default function StudioShell() {
@@ -70,6 +81,8 @@ export default function StudioShell() {
   const handle = useConnection((s) => s.handle);
   const [filter, setFilter] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
+  const [controlsHost, setControlsHost] = useState<HTMLDivElement | null>(null);
   const runtimeSlot = useConnection((s) => s.runtimeSlot);
   const chatClient = useMemo(() => api ? createCanonicalChatClient(api) : null, [api]);
   const [chatVersion, setChatVersion] = useState(0);
@@ -92,6 +105,28 @@ export default function StudioShell() {
     if (tabs.length === 0) useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false });
   }, [tabs.length]);
 
+  // Keyboard: Cmd+1..9 jumps to a tab; Cmd+Shift+[ / ] moves between tabs.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.metaKey || event.altKey || event.ctrlKey) return;
+      const { tabs: current, activeTabId: activeId, focusTab } = useTabs.getState();
+      if (!event.shiftKey && /^[1-9]$/.test(event.key)) {
+        const target = event.key === "9" ? current[current.length - 1] : current[Number(event.key) - 1];
+        if (target) { event.preventDefault(); focusTab(target.id); }
+        return;
+      }
+      if (event.shiftKey && (event.key === "[" || event.key === "]" || event.key === "{" || event.key === "}")) {
+        const index = current.findIndex((tab) => tab.id === activeId);
+        if (index < 0 || current.length < 2) return;
+        const step = event.key === "[" || event.key === "{" ? -1 : 1;
+        event.preventDefault();
+        focusTab(current[(index + step + current.length) % current.length]!.id);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
   const open = (spec: OpenSpec) => useTabs.getState().openTab(spec);
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
   const query = filter.trim().toLowerCase();
@@ -99,7 +134,28 @@ export default function StudioShell() {
     .filter((s) => s.status !== "exited" && (!query || sessionTitle(s).toLowerCase().includes(query)))
     .sort((a, b) => (Date.parse(b.updatedAt ?? "") || 0) - (Date.parse(a.updatedAt ?? "") || 0))
     .slice(0, 60), [sessions, query]);
-  const visibleProjects = useMemo(() => projects.filter((p) => !query || p.name.toLowerCase().includes(query)).slice(0, 60), [projects, query]);
+  // Orca-style tree: terminals grouped under their project; home terminals first.
+  const projectGroups = useMemo(() => {
+    const byKey = new Map<string, { key: string; slug?: string; name: string; sessions: ShellSessionSummary[]; working: number; waiting: number }>();
+    const home = { key: "home", name: "Home", sessions: [] as ShellSessionSummary[], working: 0, waiting: 0 };
+    byKey.set("home", home);
+    for (const project of projects) {
+      byKey.set(project.id ?? project.slug, { key: project.id ?? project.slug, slug: project.slug, name: project.name, sessions: [], working: 0, waiting: 0 });
+      if (project.id && project.id !== project.slug) byKey.set(project.slug, byKey.get(project.id)!);
+    }
+    for (const session of liveSessions) {
+      const group = (session.projectId && byKey.get(session.projectId)) || home;
+      group.sessions.push(session);
+      const status = sessionStatus(session);
+      if (status === "running") group.working += 1;
+      if (status === "waiting") group.waiting += 1;
+    }
+    const groups = [...new Set(byKey.values())];
+    return groups
+      .filter((g) => g.key === "home" ? g.sessions.length > 0 : (!query || g.name.toLowerCase().includes(query) || g.sessions.length > 0))
+      .sort((a, b) => (a.key === "home" ? -1 : b.key === "home" ? 1 : 0) || (b.sessions.length > 0 ? 1 : 0) - (a.sessions.length > 0 ? 1 : 0))
+      .slice(0, 80);
+  }, [projects, liveSessions, query]);
   const working = sessions.filter((s) => sessionStatus(s) === "running").length;
   const waiting = sessions.filter((s) => sessionStatus(s) === "waiting").length;
 
@@ -156,48 +212,48 @@ export default function StudioShell() {
             </section>
             <section className="studio-section">
               <header className="studio-section-head">
-                <span>Terminals</span>
+                <span>Projects</span>
                 <button type="button" className="studio-icon-button" aria-label="New terminal" onClick={() => { void newTerminal(); }}><Plus size={14} /></button>
               </header>
-              {liveSessions.map((session) => {
-                const status = sessionStatus(session);
-                const active = activeTab?.kind === "terminal" && activeTab.sessionName === session.name;
-                const meta = [session.branch, session.agent, session.model].filter(Boolean).join(" · ") || session.cwd;
+              {projectGroups.map((group) => {
+                const collapsed = collapsedGroups.includes(group.key);
+                const projectActive = activeTab?.kind === "project" && group.slug !== undefined && activeTab.projectSlug === group.slug;
                 return (
-                  <button
-                    key={session.name}
-                    type="button"
-                    className="studio-card-row"
-                    data-active={active || undefined}
-                    onClick={() => open({ kind: "terminal", sessionName: session.name, title: sessionTitle(session) })}
-                  >
-                    <span className="studio-card-line">
-                      <span className="studio-card-title">{sessionTitle(session)}</span>
-                      <span className="studio-card-time">{ago(session.agentUpdatedAt ?? session.updatedAt)}</span>
-                    </span>
-                    <span className="studio-card-line studio-card-meta">
-                      <StatusMark status={status} />
-                      <span className="studio-card-meta-text">{status === "idle" ? meta : `${STATUS_LABEL[status]} · ${meta}`}</span>
-                    </span>
-                  </button>
+                  <div key={group.key} className="studio-group">
+                    <div className="studio-row studio-group-row" data-active={projectActive || undefined}>
+                      <button type="button" className="studio-group-toggle" aria-label={collapsed ? `Expand ${group.name}` : `Collapse ${group.name}`} aria-expanded={!collapsed}
+                        onClick={() => setCollapsedGroups((keys) => keys.includes(group.key) ? keys.filter((k) => k !== group.key) : [...keys, group.key])}>
+                        <ChevronRight size={12} className="studio-chevron" data-open={!collapsed || undefined} />
+                      </button>
+                      <button type="button" className="studio-group-main"
+                        onClick={() => group.slug ? open({ kind: "project", projectSlug: group.slug, title: group.name }) : undefined}>
+                        <span className="studio-project-badge">{group.name.slice(0, 1).toUpperCase()}</span>
+                        <span className="studio-row-label">{group.name}</span>
+                        {group.working > 0 ? <StatusMark status="running" /> : group.waiting > 0 ? <StatusMark status="waiting" /> : null}
+                        <span className="studio-group-count">{group.sessions.length || ""}</span>
+                      </button>
+                    </div>
+                    {collapsed ? null : group.sessions.map((session) => {
+                      const status = sessionStatus(session);
+                      const active = activeTab?.kind === "terminal" && activeTab.sessionName === session.name;
+                      const meta = [session.branch, session.agent, session.model].filter(Boolean).join(" · ") || shortPath(session.cwd);
+                      return (
+                        <button key={session.name} type="button" className="studio-card-row studio-card-nested" data-active={active || undefined}
+                          onClick={() => open({ kind: "terminal", sessionName: session.name, title: sessionTitle(session) })}>
+                          <span className="studio-card-line">
+                            <span className="studio-card-title">{sessionTitle(session)}</span>
+                            <span className="studio-card-time">{ago(session.agentUpdatedAt ?? session.updatedAt)}</span>
+                          </span>
+                          <span className="studio-card-line studio-card-meta">
+                            <StatusMark status={status} />
+                            <span className="studio-card-meta-text">{status === "idle" ? meta : `${STATUS_LABEL[status]} · ${meta}`}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 );
               })}
-              {liveSessions.length === 0 ? <p className="studio-empty">No terminals</p> : null}
-            </section>
-            <section className="studio-section">
-              <header className="studio-section-head"><span>Projects</span></header>
-              {visibleProjects.map((project) => (
-                <button
-                  key={project.slug}
-                  type="button"
-                  className="studio-row"
-                  data-active={(activeTab?.kind === "project" && activeTab.projectSlug === project.slug) || undefined}
-                  onClick={() => open({ kind: "project", projectSlug: project.slug, title: project.name })}
-                >
-                  <span className="studio-project-badge">{project.name.slice(0, 1).toUpperCase()}</span>
-                  <span className="studio-row-label">{project.name}</span>
-                </button>
-              ))}
             </section>
           </div>
         </aside>
@@ -220,6 +276,8 @@ export default function StudioShell() {
             </div>
           ))}
           <button type="button" className="studio-icon-button" aria-label="New terminal tab" onClick={() => { void newTerminal(); }}><Plus size={14} /></button>
+          <div className="flex-1" />
+          <div ref={setControlsHost} className="studio-tab-tools" />
         </div>
         <div className="studio-workspace">
           <StudioPresentationContext.Provider value={true}>
@@ -227,9 +285,11 @@ export default function StudioShell() {
               const active = tab.id === activeTabId;
               return (
                 <div key={tab.id} className="studio-pane" hidden={!active}>
-                  <TabErrorBoundary tabTitle={tab.title} onClose={() => useTabs.getState().closeTab(tab.id)}>
-                    <TabPane tab={tab} active={active} visible={active} />
-                  </TabErrorBoundary>
+                  <StudioTerminalControlsHost.Provider value={active ? controlsHost : null}>
+                    <TabErrorBoundary tabTitle={tab.title} onClose={() => useTabs.getState().closeTab(tab.id)}>
+                      <TabPane tab={tab} active={active} visible={active} />
+                    </TabErrorBoundary>
+                  </StudioTerminalControlsHost.Provider>
                 </div>
               );
             })}

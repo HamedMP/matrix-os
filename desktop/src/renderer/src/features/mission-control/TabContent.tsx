@@ -1,5 +1,6 @@
 import { Sparkles } from "@renderer/lib/hugeicons";
-import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Component, useContext, type ErrorInfo, type ReactNode } from "react";
+import { StudioTerminalControlsHost } from "../studio/studio-context";
 import { Button, EmptyState } from "../../design/primitives";
 import type { Tab } from "../../stores/tabs";
 import TaskWorkspace from "../workspace/TaskWorkspace";
@@ -64,6 +65,7 @@ export function TabPane({
   settingsSection?: SettingsSectionId;
   onSettingsSectionChange?: (section: SettingsSectionId) => void;
 }) {
+  const studioControlsHost = useContext(StudioTerminalControlsHost);
   switch (tab.kind) {
     case "home":
       return <HomeTab active={active} layoutRevision={layoutRevision} visualScale={visualScale} />;
@@ -111,7 +113,7 @@ export function TabPane({
       return tab.sharedScopeId
         ? <DesktopSharedTerminal scopeId={tab.sharedScopeId} />
         : tab.sessionName
-        ? <TerminalView sessionName={tab.sessionName} active={active} visualScale={visualScale} />
+        ? <TerminalView sessionName={tab.sessionName} active={active} visualScale={visualScale} {...(studioControlsHost !== undefined ? { controlsHost: studioControlsHost } : {})} />
         : null;
     case "settings":
       return <SettingsView automaticCreditRefreshEnabled={visible} active={active && visible} section={settingsSection} onSectionChange={onSettingsSectionChange} />;
