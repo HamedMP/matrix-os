@@ -14,7 +14,7 @@ export const INTEGRATION_LOGOS: Readonly<Record<string, string>> = {
   "quickbooks": "https://pipedream.com/s.v0/app_m02hWG/logo/96",
   "xero_accounting_api": "https://pipedream.com/s.v0/app_1dBh9j/logo/96",
   "zendesk": "https://developer.zendesk.com/icons/icon-96x96.png",
-  "intercom": "https://pipedream.com/s.v0/app_1pbh0B/logo/96",
+  "intercom": "https://www.intercom.com/intercom-marketing-site/favicons/favicon-32x32.png",
   "loops": "https://pipedream.com/s.v0/app_WnhP8N/logo/96",
   "lemlist": "https://pipedream.com/s.v0/app_1gKhnN/logo/96",
   "bokio": "https://www.bokio.se/assets/images/icons/favicon.ico",
