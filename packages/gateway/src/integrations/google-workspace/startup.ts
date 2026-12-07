@@ -18,6 +18,8 @@ import { createAirtableOAuth } from "../airtable/oauth.js";
 import { createAirtableAction } from "../airtable/transport.js";
 import { createClickUpConnectOAuth } from "../clickup-connect-apps/oauth.js";
 import { createClickUpConnectAction } from "../clickup-connect-apps/transport.js";
+import { createTodoistConnectOAuth } from "../todoist-connect-apps/oauth.js";
+import { createTodoistConnectAction } from "../todoist-connect-apps/transport.js";
 import { createAsanaConnectOAuth } from "../asana-connect-apps/oauth.js";
 import { createAsanaConnectAction } from "../asana-connect-apps/transport.js";
 import { createDiscordConnectOAuth } from "../discord-connect-apps/oauth.js";
@@ -69,18 +71,19 @@ export async function createConfiguredGoogleWorkspace(options: {
   asana?: ProviderConfig;
   intercom?: ProviderConfig;
   airtable?: ProviderConfig;
+  todoist?: ProviderConfig;
   clickup?: ProviderConfig;
   nativeMobileTarget?: NativeMobileTarget; maintenance?: boolean;
   isEnabled(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   isLegacyRetired?(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   admit<T>(owner: string, work: () => Promise<T>): Promise<T>;
 }) {
-  const { db, googleDrive, linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, airtable, clickup, isEnabled, isLegacyRetired, admit } = options;
+  const { db, googleDrive, linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, airtable, clickup, todoist, isEnabled, isLegacyRetired, admit } = options;
   const store = db.googleWorkspaceStore;
-  const first = googleDrive ?? linear ?? slack ?? discord ?? github ?? notion ?? jira ?? dropbox ?? box ?? zendesk ?? asana ?? intercom ?? airtable ?? clickup;
+  const first = googleDrive ?? linear ?? slack ?? discord ?? github ?? notion ?? jira ?? dropbox ?? box ?? zendesk ?? asana ?? intercom ?? airtable ?? clickup ?? todoist;
   if (!store || !first) throw new Error("Workspace integration storage unavailable");
   const browserOrigin = new URL(first.redirectUri).origin;
-  if ([linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, airtable, clickup].some(config => config && new URL(config.redirectUri).origin !== browserOrigin)) throw new Error("Integration origin mismatch");
+  if ([linear, slack, discord, github, notion, jira, dropbox, box, zendesk, asana, intercom, airtable, clickup, todoist].some(config => config && new URL(config.redirectUri).origin !== browserOrigin)) throw new Error("Integration origin mismatch");
   const runtime = createGoogleWorkspaceRuntime({ store,
     encryptionKey: googleDrive && parseCustomMcpEncryptionKey(googleDrive.encryptionKey),
     linearEncryptionKey: linear && parseCustomMcpEncryptionKey(linear.encryptionKey),
@@ -93,6 +96,7 @@ export async function createConfiguredGoogleWorkspace(options: {
     boxEncryptionKey: box && parseCustomMcpEncryptionKey(box.encryptionKey),
     intercomEncryptionKey: intercom && parseCustomMcpEncryptionKey(intercom.encryptionKey),
     airtableEncryptionKey: airtable && parseCustomMcpEncryptionKey(airtable.encryptionKey),
+    todoistEncryptionKey: todoist && parseCustomMcpEncryptionKey(todoist.encryptionKey),
     clickupEncryptionKey: clickup && parseCustomMcpEncryptionKey(clickup.encryptionKey),
     zendeskEncryptionKey: zendesk && parseCustomMcpEncryptionKey(zendesk.encryptionKey),
     asanaEncryptionKey: asana && parseCustomMcpEncryptionKey(asana.encryptionKey),
@@ -147,6 +151,7 @@ export async function createConfiguredGoogleWorkspace(options: {
       ...(box ? { box: { oauth: createBoxConnectOAuth(box), action: createBoxConnectAction() } } : {}),
       ...(asana ? { asana: { oauth: createAsanaConnectOAuth(asana), action: createAsanaConnectAction() } } : {}),
       ...(clickup ? { clickup: { oauth: createClickUpConnectOAuth(clickup), action: createClickUpConnectAction() } } : {}),
+      ...(todoist ? { todoist: { oauth: createTodoistConnectOAuth(todoist), action: createTodoistConnectAction() } } : {}),
       ...(airtable ? { airtable: { oauth: createAirtableOAuth(airtable), action: createAirtableAction() } } : {}),
       ...(intercom ? { intercom: { oauth: createIntercomConnectOAuth(intercom), action: createIntercomConnectAction() } } : {}),
       ...(zendesk ? { zendesk: { oauth: createZendeskConnectOAuth(zendesk), action: zendeskConnectAction } } : {}),

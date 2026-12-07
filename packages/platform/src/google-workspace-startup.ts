@@ -1,12 +1,12 @@
 import { z } from 'zod/v4';
-import { CLICKUP_CONNECT_CALLBACK_PATH, AIRTABLE_CALLBACK_PATH, ASANA_CONNECT_CALLBACK_PATH, BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, GITHUB_CONNECT_CALLBACK_PATH, INTERCOM_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, LINEAR_CALLBACK_PATH, NOTION_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH, ZENDESK_CONNECT_CALLBACK_PATH, type NativeMobileTarget, type WorkspaceOAuthService } from '@matrix-os/contracts';
+import { CLICKUP_CONNECT_CALLBACK_PATH, TODOIST_CONNECT_CALLBACK_PATH, AIRTABLE_CALLBACK_PATH, ASANA_CONNECT_CALLBACK_PATH, BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, GITHUB_CONNECT_CALLBACK_PATH, INTERCOM_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, LINEAR_CALLBACK_PATH, NOTION_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH, ZENDESK_CONNECT_CALLBACK_PATH, type NativeMobileTarget, type WorkspaceOAuthService } from '@matrix-os/contracts';
 import type { PlatformDB } from './db.js';
 import { withAccountDeletionOwnerLock } from './account-deletion/admission.js';
 import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type PlatformFeatureFlag, type ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { appOrigin } from './origins.js';
 
 export const isWorkspaceProviderAccount = (accountId: string) => accountId.startsWith('matrix_google_workspace_') || accountId.startsWith('matrix_linear_') || accountId.startsWith('matrix_slack_')
-  || accountId.startsWith('matrix_discord_') || accountId.startsWith('matrix_github_') || accountId.startsWith('matrix_notion_') || accountId.startsWith('matrix_jira_') || accountId.startsWith('matrix_dropbox_') || accountId.startsWith('matrix_box_') || accountId.startsWith('matrix_zendesk_') || accountId.startsWith('matrix_asana_') || accountId.startsWith('matrix_intercom_') || accountId.startsWith('matrix_airtable_') || accountId.startsWith('matrix_clickup_');
+  || accountId.startsWith('matrix_discord_') || accountId.startsWith('matrix_github_') || accountId.startsWith('matrix_notion_') || accountId.startsWith('matrix_jira_') || accountId.startsWith('matrix_dropbox_') || accountId.startsWith('matrix_box_') || accountId.startsWith('matrix_zendesk_') || accountId.startsWith('matrix_asana_') || accountId.startsWith('matrix_intercom_') || accountId.startsWith('matrix_airtable_') || accountId.startsWith('matrix_clickup_') || accountId.startsWith('matrix_todoist_');
 
 const clientId = z.string().max(512).regex(/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/).optional();
 const clientSecret = z.string().min(1).max(4096).regex(/^[^\s\x00-\x1f\x7f]+$/).optional();
@@ -293,6 +293,23 @@ export function loadClickUpConnectConfig(env: NodeJS.ProcessEnv) {
   return value.data;
 }
 
+const todoistConfig = jiraConfig.extend({ clientSecret: z.string().min(1).max(4096).regex(/^[!-~]+$/) });
+export function loadTodoistConnectConfig(env: NodeJS.ProcessEnv) {
+  const { TODOIST_CONNECT_OAUTH_CLIENT_ID, TODOIST_CONNECT_OAUTH_CLIENT_SECRET,
+    TODOIST_CONNECT_OAUTH_CALLBACK_URL, TODOIST_CONNECT_CREDENTIAL_ENCRYPTION_KEY } = env;
+  if (![TODOIST_CONNECT_OAUTH_CLIENT_ID, TODOIST_CONNECT_OAUTH_CLIENT_SECRET].some(Boolean)) return undefined;
+  const value = todoistConfig.safeParse({ clientId: TODOIST_CONNECT_OAUTH_CLIENT_ID, clientSecret: TODOIST_CONNECT_OAUTH_CLIENT_SECRET,
+    redirectUri: TODOIST_CONNECT_OAUTH_CALLBACK_URL, encryptionKey: TODOIST_CONNECT_CREDENTIAL_ENCRYPTION_KEY });
+  if (!value.success || value.data.redirectUri !== `${appOrigin(env)}${TODOIST_CONNECT_CALLBACK_PATH}`
+    || [env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY, env.GMAIL_CREDENTIAL_ENCRYPTION_KEY, env.LINEAR_CREDENTIAL_ENCRYPTION_KEY,
+      env.SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.DISCORD_CONNECT_CREDENTIAL_ENCRYPTION_KEY, env.JIRA_CONNECT_CREDENTIAL_ENCRYPTION_KEY,
+      env.MCP_CREDENTIAL_ENCRYPTION_KEY, env.PIPEDREAM_CLIENT_SECRET, env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET,
+      TODOIST_CONNECT_OAUTH_CLIENT_SECRET].some(secret => secret && secret === TODOIST_CONNECT_CREDENTIAL_ENCRYPTION_KEY)) {
+    throw new Error('Todoist integration configuration unavailable');
+  }
+  return value.data;
+}
+
 type WorkspaceProviderConfigs = {
   googleDrive?: ReturnType<typeof loadGoogleWorkspaceConfig>;
   linear?: ReturnType<typeof loadLinearConfig>;
@@ -307,6 +324,7 @@ type WorkspaceProviderConfigs = {
   asana?: ReturnType<typeof loadAsanaConnectConfig>;
   intercom?: ReturnType<typeof loadIntercomConnectConfig>;
   airtable?: ReturnType<typeof loadAirtableConfig>;
+  todoist?: ReturnType<typeof loadTodoistConnectConfig>;
   clickup?: ReturnType<typeof loadClickUpConnectConfig>;
 };
 
@@ -325,6 +343,7 @@ export function loadPlatformWorkspaceConfig(env: NodeJS.ProcessEnv): WorkspacePr
     asana: loadAsanaConnectConfig(env),
     intercom: loadIntercomConnectConfig(env),
     airtable: loadAirtableConfig(env),
+    todoist: loadTodoistConnectConfig(env),
     clickup: loadClickUpConnectConfig(env),
   };
   return Object.values(config).some(Boolean) ? config : undefined;
@@ -399,6 +418,10 @@ export async function createPlatformGoogleWorkspace(options: {
     clickup: config.clickup ? {
       consent: PLATFORM_FEATURE_FLAGS.clickupConnectOAuth,
       retirePipedream: PLATFORM_FEATURE_FLAGS.clickupConnectPipedreamRetired,
+    } : undefined,
+    todoist: config.todoist ? {
+      consent: PLATFORM_FEATURE_FLAGS.todoistConnectOAuth,
+      retirePipedream: PLATFORM_FEATURE_FLAGS.todoistConnectPipedreamRetired,
     } : undefined,
     airtable: config.airtable ? {
       consent: PLATFORM_FEATURE_FLAGS.airtableOAuth,

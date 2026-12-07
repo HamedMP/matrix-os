@@ -10,7 +10,7 @@
  * network edge are faked.
  */
 import { Hono } from "hono";
-import { CLICKUP_CONNECT_CALLBACK_PATH, ASANA_CONNECT_CALLBACK_PATH, BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, INTERCOM_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH } from "@matrix-os/contracts";
+import { CLICKUP_CONNECT_CALLBACK_PATH, TODOIST_CONNECT_CALLBACK_PATH, ASANA_CONNECT_CALLBACK_PATH, BOX_CONNECT_CALLBACK_PATH, DISCORD_CONNECT_CALLBACK_PATH, DROPBOX_CONNECT_CALLBACK_PATH, INTERCOM_CONNECT_CALLBACK_PATH, JIRA_CONNECT_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH } from "@matrix-os/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCoreConnectedApps } from "../../packages/gateway/src/integrations/custom-mcp/core-connected-apps.js";
 import { CORE_MAX_RESULT_BYTES, CORE_TRUNCATION_MARKER, CoreToolService } from "../../packages/gateway/src/integrations/custom-mcp/core-tools.js";
@@ -20,6 +20,8 @@ import { createIntercomConnectOAuth } from "../../packages/gateway/src/integrati
 import { createIntercomConnectAction } from "../../packages/gateway/src/integrations/intercom-connect-apps/transport.js";
 import { createClickUpConnectOAuth } from "../../packages/gateway/src/integrations/clickup-connect-apps/oauth.js";
 import { createClickUpConnectAction } from "../../packages/gateway/src/integrations/clickup-connect-apps/transport.js";
+import { createTodoistConnectOAuth, TODOIST_WRITE_SCOPE } from "../../packages/gateway/src/integrations/todoist-connect-apps/oauth.js";
+import { createTodoistConnectAction } from "../../packages/gateway/src/integrations/todoist-connect-apps/transport.js";
 import { createBoxConnectOAuth } from "../../packages/gateway/src/integrations/box-connect-apps/oauth.js";
 import { createBoxConnectAction } from "../../packages/gateway/src/integrations/box-connect-apps/transport.js";
 import { createAsanaConnectOAuth } from "../../packages/gateway/src/integrations/asana-connect-apps/oauth.js";
@@ -70,6 +72,7 @@ describe("Connect Apps through Matrix Core MCP", () => {
   let jira: ReturnType<typeof vi.fn<typeof fetch>>;
   let intercom: ReturnType<typeof vi.fn<typeof fetch>>;
   let clickup: ReturnType<typeof vi.fn<typeof fetch>>;
+  let todoist: ReturnType<typeof vi.fn<typeof fetch>>;
   let box: ReturnType<typeof vi.fn<typeof fetch>>;
   let dropbox: ReturnType<typeof vi.fn<typeof fetch>>;
 
@@ -92,14 +95,17 @@ describe("Connect Apps through Matrix Core MCP", () => {
     jira = vi.fn<typeof fetch>();
     dropbox = vi.fn<typeof fetch>();
     box = vi.fn<typeof fetch>();
+    todoist = vi.fn<typeof fetch>();
     clickup = vi.fn<typeof fetch>();
     intercom = vi.fn<typeof fetch>();
     const browserOrigin = "https://app.matrix-os.test";
     workspace = createGoogleWorkspaceRuntime({ store: fixture.db.googleWorkspaceStore!, slackEncryptionKey: Buffer.alloc(32, 99),
       browserOrigin, discordEncryptionKey: Buffer.alloc(32, 98), jiraEncryptionKey: Buffer.alloc(32, 97),
-      dropboxEncryptionKey: Buffer.alloc(32, 96), boxEncryptionKey: Buffer.alloc(32, 95), asanaEncryptionKey: Buffer.alloc(32, 94), intercomEncryptionKey: Buffer.alloc(32, 93), clickupEncryptionKey: Buffer.alloc(32, 11),
-      isEnabled: async (_id, service) => service === "slack" || service === "discord" || service === "jira" || service === "dropbox" || service === "box" || service === "asana" || service === "intercom" || service === "clickup",
+      dropboxEncryptionKey: Buffer.alloc(32, 96), boxEncryptionKey: Buffer.alloc(32, 95), asanaEncryptionKey: Buffer.alloc(32, 94), intercomEncryptionKey: Buffer.alloc(32, 93), todoistEncryptionKey: Buffer.alloc(32, 10), clickupEncryptionKey: Buffer.alloc(32, 11),
+      isEnabled: async (_id, service) => service === "slack" || service === "discord" || service === "jira" || service === "dropbox" || service === "box" || service === "asana" || service === "intercom" || service === "clickup" || service === "todoist",
       providers: {
+        todoist: { oauth: createTodoistConnectOAuth({ clientId: "matrix-todoist-id", clientSecret: "fixture-secret",
+          redirectUri: browserOrigin + TODOIST_CONNECT_CALLBACK_PATH, fetcher: todoist }), action: createTodoistConnectAction({ fetcher: todoist }) },
         clickup: { oauth: createClickUpConnectOAuth({ clientId: "matrix-clickup-id", clientSecret: "fixture-secret",
           redirectUri: browserOrigin + CLICKUP_CONNECT_CALLBACK_PATH, fetcher: clickup }),
           action: createClickUpConnectAction({ fetcher: clickup }) },
@@ -487,6 +493,36 @@ describe("Connect Apps through Matrix Core MCP", () => {
       expect.objectContaining({ method: "POST",
         body: JSON.stringify({ name: "Approved task", description: "Approved details", check_required_custom_fields: true }),
         headers: expect.objectContaining({ Authorization: "Bearer fixture-clickup-access" }) })]);
+    expect(calls).toEqual([]);
+  });
+
+  it("completes a recurring Todoist task once for the exact approved client and task", async () => {
+    await fixture.db.googleWorkspaceStore!.migrate();
+    const taskId = "recurring-task";
+    todoist.mockResolvedValueOnce(Response.json({ access_token: "fixture-todoist-access", refresh_token: "fixture-todoist-refresh",
+      expires_in: 3600, token_type: "Bearer", scope: TODOIST_WRITE_SCOPE }));
+    todoist.mockResolvedValueOnce(Response.json({ id: "1234567" }));
+    const state = new URL(await workspace.start(fixture.userId, "todoist", "Todoist Work")).searchParams.get("state")!;
+    const { proof } = await workspace.authorize(fixture.userId, state, "todoist");
+    const connected = await workspace.complete(state, proof, "temporary-code", undefined, "todoist");
+    const app = (await services()).find(entry => entry.serverId === connected?.connection.id)!;
+    const write = { service: app.service, tool: "complete_task", arguments: { taskId } };
+    const pending = JSON.parse((await tool("client-a", "call_tool", write)).text) as { status: string; approvalId: string };
+    expect(pending.status).toBe("pending_approval");
+    const approvedCall = { ...write, approval_id: pending.approvalId };
+    expect((await tool("client-a", "call_tool", approvedCall)).isError).toBe(true);
+    const approved = await owner.request(`/api/mcp-servers/core/external-approvals/${pending.approvalId}`, { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approve" }) });
+    expect(await approved.json()).toEqual({ status: "approved" });
+    expect((await tool("client-b", "call_tool", approvedCall)).isError).toBe(true);
+    expect((await tool("client-a", "call_tool", { ...approvedCall, arguments: { taskId: "different-task" } })).isError).toBe(true);
+    expect(todoist).toHaveBeenCalledTimes(2);
+    todoist.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    expect((await tool("client-a", "call_tool", approvedCall)).isError).toBe(false);
+    expect((await tool("client-a", "call_tool", approvedCall)).isError).toBe(true);
+    expect(todoist).toHaveBeenCalledTimes(3);
+    expect(todoist.mock.lastCall).toEqual([`https://api.todoist.com/api/v1/tasks/${taskId}/close`,
+      expect.objectContaining({ method: "POST", body: "{}", headers: expect.objectContaining({ Authorization: "Bearer fixture-todoist-access" }) })]);
     expect(calls).toEqual([]);
   });
 
