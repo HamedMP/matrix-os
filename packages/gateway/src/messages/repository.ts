@@ -24,6 +24,7 @@ import type {
 } from "./schemas.js";
 import { MessagingError } from "./errors.js";
 import { sanitizeAuditSummary, type MessagingAuditInput } from "./audit.js";
+import { claimReplyDispatchRow } from "./reply-dispatch.js";
 
 export interface MessagingOwnerScope {
   ownerId: string;
@@ -164,6 +165,8 @@ export interface MessagingRepository {
   listDrafts(scope: MessagingOwnerScope, options?: MessagingListOptions & { roomId?: string }): Promise<MessagingListResult<OutgoingReply>>;
   getReply(input: { ownerId: string; replyId: string }): Promise<OutgoingReply | null>;
   approveReply(input: ApproveReplyInput): Promise<ReplySendResult>;
+  /** Claims an approved reply for delivery; `claimed: false` returns its current state. See reply-dispatch.ts. */
+  claimReplyDispatch(input: { ownerId: string; replyId: string }): Promise<{ claimed: boolean; reply: OutgoingReply }>;
   cancelReply(input: CancelReplyInput): Promise<ReplySendResult>;
   enqueueHermesWork(input: EnqueueHermesWorkInput): Promise<HermesWorkItem>;
   listWorkItems(scope: MessagingOwnerScope & { roomId?: string }): Promise<HermesWorkItem[]>;
@@ -259,6 +262,8 @@ export interface MessagingOutgoingRepliesTable {
   matrix_event_id: string | null;
   failure_code: OutgoingReply["failureCode"] | null;
   cancel_reason: OutgoingReply["cancelReason"] | null;
+  /** Set when delivery of an approved reply begins; a revocation no longer cancels it. */
+  dispatch_started_at: ColumnType<Date | string | null, Date | string | null | undefined, Date | string | null>;
   created_at: ColumnType<Date | string, Date | string | undefined, Date | string>;
   updated_at: ColumnType<Date | string, Date | string | undefined, Date | string>;
 }
@@ -595,6 +600,7 @@ export class MessagingKyselyRepository implements MessagingRepository {
         UNIQUE(owner_id, client_txn_id)
       )
     `.execute(this.kysely);
+    await sql`ALTER TABLE messaging_outgoing_replies ADD COLUMN IF NOT EXISTS dispatch_started_at TIMESTAMPTZ`.execute(this.kysely);
     await sql`CREATE INDEX IF NOT EXISTS idx_messaging_replies_drafts ON messaging_outgoing_replies(owner_id, status, created_at DESC)`.execute(this.kysely);
 
     await sql`
@@ -852,12 +858,16 @@ export class MessagingKyselyRepository implements MessagingRepository {
           .execute();
       }
       if (replyRevoked || readRevoked) {
+        // A reply whose delivery already began records its real outcome (reply-dispatch.ts).
         await trx
           .updateTable("messaging_outgoing_replies")
           .set({ status: "cancelled", cancel_reason: "permission_revoked", updated_at: now })
           .where("owner_id", "=", input.ownerId)
           .where("room_id", "=", input.roomId)
-          .where("status", "in", ["draft", "approval_required", "sending"])
+          .where((eb) => eb.or([
+            eb("status", "in", ["draft", "approval_required"]),
+            eb.and([eb("status", "=", "sending"), eb("dispatch_started_at", "is", null)]),
+          ]))
           .execute();
       }
 
@@ -1029,7 +1039,7 @@ export class MessagingKyselyRepository implements MessagingRepository {
       if (!permission?.reply_enabled) throw new MessagingError("conflict", "reply permission missing", 409);
       return toReply(await trx
         .updateTable("messaging_outgoing_replies")
-        .set({ status: "sending", failure_code: null, updated_at: new Date().toISOString() })
+        .set({ status: "sending", failure_code: null, dispatch_started_at: null, updated_at: new Date().toISOString() })
         .where("owner_id", "=", input.ownerId)
         .where("id", "=", input.replyId)
         .where("status", "=", input.baseStatus)
@@ -1037,6 +1047,12 @@ export class MessagingKyselyRepository implements MessagingRepository {
         .executeTakeFirstOrThrow());
     });
     return { replyId: reply.id, status: reply.status, matrixEventId: reply.matrixEventId };
+  }
+
+  async claimReplyDispatch(input: { ownerId: string; replyId: string }): Promise<{ claimed: boolean; reply: OutgoingReply }> {
+    const { claimed, row } = await claimReplyDispatchRow(this.kysely, input);
+    if (!row) throw new MessagingError("not_found", "reply not found", 404);
+    return { claimed, reply: toReply(row) };
   }
 
   async cancelReply(input: CancelReplyInput): Promise<ReplySendResult> {

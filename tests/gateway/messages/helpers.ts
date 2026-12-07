@@ -58,6 +58,7 @@ export function createRepositoryMock(overrides: Partial<MessagingRepository> = {
     getReply: vi.fn().mockResolvedValue(null),
     cancelReply: vi.fn(),
     approveReply: vi.fn(),
+    claimReplyDispatch: vi.fn(),
     enqueueHermesWork: vi.fn(),
     listWorkItems: vi.fn().mockResolvedValue([]),
     createAutomationRule: vi.fn(),

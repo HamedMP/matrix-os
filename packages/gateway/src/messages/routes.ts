@@ -74,15 +74,9 @@ function handleMessagingRouteError(c: Context, err: unknown) {
 async function deliverApprovedReply(deps: MessagingRouteDeps, ownerId: string, approved: ReplySendResult): Promise<ReplySendResult> {
   const bridge = deps.bridge;
   if (approved.status !== "sending" || !bridge || bridge.ownerId !== ownerId) return approved;
-  const reply = await deps.repository.getReply({ ownerId, replyId: approved.replyId });
-  if (!reply) return approved;
-  // A permission revocation after approval cancels the reply; never send a reply that is no longer sending.
-  if (reply.status !== "sending") return { replyId: reply.id, status: reply.status };
-  const permission = await deps.repository.getPermission({ ownerId }, reply.roomId);
-  if (!permission?.replyEnabled) {
-    const denied = await deps.repository.markReplyFailed({ ownerId, replyId: reply.id, failureCode: "permission_denied" });
-    return { replyId: denied.id, status: denied.status };
-  }
+  // Never send a reply a revocation cancelled; once claimed, a revocation no longer cancels it.
+  const { claimed, reply } = await deps.repository.claimReplyDispatch({ ownerId, replyId: approved.replyId });
+  if (!claimed) return { replyId: reply.id, status: reply.status };
   try {
     const message = await bridge.deliver(ownerId, reply.roomId, { body: reply.body, clientTxnId: reply.id });
     if (message.delivery === "sent" && message.eventId) {
