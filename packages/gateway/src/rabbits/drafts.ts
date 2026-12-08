@@ -24,6 +24,11 @@ const SWEEP_CLAIMED_PAGES = 20;
  * once nothing is reserved any more.
  */
 const readable = (at: string) => sql`(expires_at > ${at} OR (hatch_request_id IS NOT NULL AND hatched_rabbit_id IS NULL))`;
+/**
+ * An unfinished draft: readable and not hatched. The cap counts exactly the drafts the list returns, so an
+ * interrupted hatch that outlived its expiry takes a slot for as long as the owner can still resume it.
+ */
+const unfinished = (at: string) => sql`(hatched_rabbit_id IS NULL AND ${readable(at)})`;
 
 type StoredDraft = HatchDraft & { hatchRequestId: string | null; templateId: string | null };
 
@@ -62,7 +67,7 @@ export class HatchDraftRepository {
       if (existing.rows[0]) return { draft: toDraft(existing.rows[0]), created: false };
       const at = this.now();
       const live = await sql<{ count: string | number }>`
-        SELECT count(*) AS count FROM rabbit_hatch_drafts WHERE owner_id = ${ownerId} AND hatched_rabbit_id IS NULL AND expires_at > ${at.toISOString()}`.execute(trx);
+        SELECT count(*) AS count FROM rabbit_hatch_drafts WHERE owner_id = ${ownerId} AND ${unfinished(at.toISOString())}`.execute(trx);
       if (Number(live.rows[0]?.count ?? 0) >= RABBIT_DRAFT_CAP) throw new RabbitError("capacity");
       const draftId = `hdr_${randomBytes(12).toString("hex")}`;
       const inserted = await sql<DraftRow>`
@@ -79,12 +84,18 @@ export class HatchDraftRepository {
     return result.rows[0] ? toDraft(result.rows[0]) : null;
   }
 
-  /** Unfinished drafts, newest first, including one held by an interrupted hatch; optionally only those from one template. */
+  /**
+   * Unfinished drafts, newest first; optionally only those from one template. The cap keeps these to ten. An owner
+   * with more (created before an expired interrupted hatch counted) still gets every interrupted hatch: those are
+   * chosen first, since the list is the only way back to the rabbit one reserved.
+   */
   async listLive(ownerId: string, filter: { templateId?: string } = {}) {
-    const result = await sql<DraftRow>`SELECT ${COLUMNS} FROM rabbit_hatch_drafts
-      WHERE owner_id = ${ownerId} AND hatched_rabbit_id IS NULL AND ${readable(this.now().toISOString())}
-        ${filter.templateId === undefined ? sql`` : sql`AND template_id = ${filter.templateId}`}
-      ORDER BY updated_at DESC LIMIT ${RABBIT_DRAFT_CAP}`.execute(this.db);
+    const result = await sql<DraftRow>`SELECT ${COLUMNS} FROM (
+        SELECT ${COLUMNS} FROM rabbit_hatch_drafts
+        WHERE owner_id = ${ownerId} AND ${unfinished(this.now().toISOString())}
+          ${filter.templateId === undefined ? sql`` : sql`AND template_id = ${filter.templateId}`}
+        ORDER BY (hatch_request_id IS NOT NULL) DESC, updated_at DESC, draft_id LIMIT ${RABBIT_DRAFT_CAP}
+      ) AS chosen ORDER BY updated_at DESC, draft_id`.execute(this.db);
     return result.rows.map(toDraft);
   }
 
@@ -106,7 +117,10 @@ export class HatchDraftRepository {
     throw new RabbitError(current.hatchedRabbitId ? "invalid_request" : "conflict");
   }
 
-  /** A claim older than any hatch call (2 minutes) is no longer a hatch in progress. */
+  /**
+   * A claim older than any hatch call (2 minutes) is no longer treated as a hatch in progress. A hatch slower than
+   * that is still safe: it re-reads its claim (`holdsClaim`) when it reserves its rabbit.
+   */
   private staleClaim(): string {
     return new Date(this.now().getTime() - 2 * 60_000).toISOString();
   }
@@ -125,9 +139,9 @@ export class HatchDraftRepository {
   }
 
   /**
-   * Deletes one unhatched draft unless a hatch still depends on it. The row is locked first, so a hatch retry (which
-   * re-claims the draft before it touches its operation) waits and then finds the draft gone, or has already
-   * refreshed the claim and keeps the draft. `baseRevision` is checked in the same locked read.
+   * Deletes one unhatched draft unless a hatch still depends on it. The row is locked first, and a hatch reserves its
+   * rabbit under the same row lock (`holdsClaim`): it either reserved already and keeps the draft, or waits, finds
+   * the draft gone and reserves nothing. `baseRevision` is checked in the same locked read.
    */
   private async removeUnheld(ownerId: string, draftId: string, baseRevision?: number, expiredAt?: string): Promise<boolean> {
     return this.db.transaction().execute(async (trx) => {
@@ -195,6 +209,17 @@ export class HatchDraftRepository {
     if (!current) return { kind: "conflict" };
     if (current.hatchedRabbitId && current.hatchRequestId === hatchRequestId) return { kind: "replayed", rabbitId: current.hatchedRabbitId };
     return current.hatchRequestId && current.hatchRequestId !== hatchRequestId ? { kind: "taken" } : { kind: "conflict" };
+  }
+
+  /**
+   * Whether this hatch request still holds the draft, read under the draft's row lock in the transaction that
+   * reserves its rabbit. Cleanup takes the same lock before it looks for a reserved rabbit, so it either removed the
+   * draft first (false here: nothing is reserved) or waits and then finds the reservation.
+   */
+  async holdsClaim(trx: Transaction<unknown>, ownerId: string, draftId: string, hatchRequestId: string): Promise<boolean> {
+    const result = await sql`SELECT 1 FROM rabbit_hatch_drafts
+      WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND hatch_request_id = ${hatchRequestId} FOR UPDATE`.execute(trx);
+    return result.rows.length > 0;
   }
 
   /** Records the hatch once, revision-checked. Returns false when another commit won. */

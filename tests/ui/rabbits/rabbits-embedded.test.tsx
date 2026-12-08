@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MATRIX_RABBIT_ID, MATRIX_RABBIT_LOOK, RabbitProfileSchema, RabbitSummarySchema, type RabbitSummary } from "../../../packages/contracts/src/rabbits/index.js";
 import { RabbitsHome } from "../../../packages/ui/src/rabbits/RabbitsHome.js";
@@ -48,6 +48,52 @@ describe("rabbitInventoryCount (Agents badge)", () => {
   it("is unavailable when no computer answered and nothing is known, never a confident zero", () => {
     expect(rabbitInventoryCount(inventory([slice({ state: "error", error: "unavailable", asOf: null })]))).toEqual({ state: "unavailable", count: 0 });
     expect(rabbitInventoryCount(inventory([]))).toEqual({ state: "unavailable", count: 0 });
+  });
+});
+
+describe("Retire inside Agents (Codex r6 P1-6)", () => {
+  it("keeps the 5 s Undo through an Agents tab switch, and the badge counts what the gallery shows", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const main = Object.assign(client(), { archive: vi.fn(async () => undefined) });
+      const computers = [{ id: "main", label: "Main", client: main }];
+      const hook = renderHook(() => useRabbitsInventorySource(computers));
+      await waitFor(() => expect(hook.result.current.inventory.rabbits).toHaveLength(2));
+      const gallery = render(<RabbitsHome computers={computers} source={hook.result.current} navigation="none" />);
+      fireEvent.contextMenu((await screen.findByRole("button", { name: /^Pixel, Assistant, Idle$/ })).closest("article")!);
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Retire" }));
+      await waitFor(() => expect(rabbitInventoryCount(hook.result.current.inventory).count).toBe(1));
+      // Switching to another Agents tab unmounts the gallery; the retire stays undoable and unsent.
+      gallery.unmount();
+      await act(async () => { await Promise.resolve(); });
+      expect(main.archive).not.toHaveBeenCalled();
+      expect(hook.result.current.retire.toast?.label).toBe("Pixel");
+      act(() => { hook.result.current.retire.undo(hook.result.current.retire.toast!.key); });
+      await waitFor(() => expect(rabbitInventoryCount(hook.result.current.inventory).count).toBe(2));
+      act(() => { vi.advanceTimersByTime(6_000); });
+      expect(main.archive).not.toHaveBeenCalled();
+      hook.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("a computer added to the source (Codex r6 P1-7)", () => {
+  it("counts as loading until it answers, so the badge never claims a complete count early", async () => {
+    const first = client();
+    let answer!: (value: Awaited<ReturnType<RabbitsClient["list"]>>) => void;
+    const second = client(() => new Promise((resolve) => { answer = resolve; }));
+    const one = [{ id: "main", label: "Main", client: first }];
+    const two = [...one, { id: "build", label: "build-server", client: second }];
+    const hook = renderHook(({ computers }) => useRabbitsInventorySource(computers), { initialProps: { computers: one } });
+    await waitFor(() => expect(rabbitInventoryCount(hook.result.current.inventory)).toEqual({ state: "ready", count: 2 }));
+    hook.rerender({ computers: two });
+    await waitFor(() => expect(second.list).toHaveBeenCalled());
+    expect(rabbitInventoryCount(hook.result.current.inventory).state).toBe("partial");
+    answer({ rabbits: [rabbit({ rabbitId: "bot_00000000000000aa", handle: "medic", name: "Medic" })], nextCursor: null, asOf: now });
+    await waitFor(() => expect(rabbitInventoryCount(hook.result.current.inventory)).toEqual({ state: "ready", count: 3 }));
+    hook.unmount();
   });
 });
 

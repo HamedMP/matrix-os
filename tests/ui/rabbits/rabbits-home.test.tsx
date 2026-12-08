@@ -23,6 +23,7 @@ function fakeClient(archive: RabbitsClient["archive"]) {
     list: vi.fn(async () => ({ rabbits: [theRabbit, pixel], nextCursor: null, asOf: now })),
     archive: vi.fn(archive),
     warrens: { list: vi.fn(async () => []) },
+    templates: vi.fn(async () => []),
   } as unknown as RabbitsClient & { archive: ReturnType<typeof vi.fn> };
 }
 
@@ -96,9 +97,11 @@ describe("Studio Rabbit navigation", () => {
     expect(sidebar.getByRole("button", { name: "Pixel, Idle" })).toBeTruthy();
     expect(sidebar.queryByRole("button", { name: "The rabbit, Idle" })).toBeNull();
     expect(screen.getByRole("button", { name: "The rabbit, Assistant, Idle" })).toBeTruthy();
+    // The sidebar reads the catalog size once; opening Templates loads the catalog exactly once more.
+    await waitFor(() => expect(client.templates).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole("button", { name: "Templates", exact: true }));
     expect(await screen.findByRole("button", { name: "Start from scratch" })).toBeTruthy();
-    expect(client.templates).toHaveBeenCalledOnce();
+    expect(client.templates).toHaveBeenCalledTimes(2);
     expect(client.drafts.list).not.toHaveBeenCalled();
     fireEvent.click(sidebar.getByRole("button", { name: "New rabbit" }));
     expect(await screen.findByLabelText("What is your rabbit for?")).toBeTruthy();

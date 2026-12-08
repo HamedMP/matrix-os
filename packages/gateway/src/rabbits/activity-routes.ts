@@ -2,7 +2,7 @@ import type { Context, Hono } from "hono";
 import { sql, type Kysely } from "kysely";
 import {
   RABBIT_ACTIVITY_PAGE, RABBIT_RUN_STEPS_MAX, RabbitActivityQuerySchema, RabbitIdSchema, RabbitNeedsYouItemSchema, RabbitRunDetailSchema,
-  RabbitRunSchema, RabbitRunStepSchema, RabbitTaskIdSchema, blockedTaskItem, skillLevel,
+  RabbitRunSchema, RabbitRunStepSchema, RabbitTaskIdSchema, approvalReviewFrom, blockedTaskItem, skillLevel,
   type RabbitNeedsYouItem, type RabbitRun, type RabbitSkill,
 } from "@matrix-os/contracts/rabbits";
 import { BotBlockedReasonSchema } from "@matrix-os/contracts/bots";
@@ -16,6 +16,23 @@ type Principal = { userId: string; scopes?: readonly string[] };
 interface RunRow {
   task_id: string; created_at: Date | string; active_ms: number | string; status: string; blocked_reason: string | null;
   parent_task_id: string | null; fired: boolean; approval: boolean;
+}
+
+/** SQL for "this task has an approval still waiting at `at`": pending and unexpired, the same rule the detail uses. */
+function pendingApproval(at: string) {
+  return sql<boolean>`EXISTS (SELECT 1 FROM bot_interactions i WHERE i.owner_id = t.owner_id AND i.task_id = t.task_id
+    AND i.kind = 'approval' AND i.status = 'pending' AND i.expires_at > ${at})`;
+}
+
+/** JSONB comes back parsed from pg and as text from some drivers; anything unreadable reviews in its chat. */
+function jsonValue(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
 }
 
 function toRun(row: RunRow): RabbitRun | null {
@@ -76,7 +93,7 @@ export function registerRabbitActivityRoutes(routes: Hono, options: {
     const rows = await sql<RunRow>`
       SELECT t.task_id, t.created_at, t.active_ms, t.status, t.blocked_reason, t.parent_task_id,
         EXISTS (SELECT 1 FROM bot_routine_fires f WHERE f.owner_id = t.owner_id AND f.task_id = t.task_id) AS fired,
-        EXISTS (SELECT 1 FROM bot_interactions i WHERE i.owner_id = t.owner_id AND i.task_id = t.task_id AND i.kind = 'approval' AND i.status = 'pending') AS approval
+        ${pendingApproval(new Date().toISOString())} AS approval
       FROM bot_tasks t
       WHERE t.owner_id = ${userId} AND t.bot_id = ${rabbitId}
         ${after ? sql`AND (t.created_at, t.task_id) < (${after.at}::timestamptz, ${after.id})` : sql``}
@@ -103,7 +120,7 @@ export function registerRabbitActivityRoutes(routes: Hono, options: {
     const row = (await sql<RunRow>`
       SELECT t.task_id, t.created_at, t.active_ms, t.status, t.blocked_reason, t.parent_task_id,
         EXISTS (SELECT 1 FROM bot_routine_fires f WHERE f.owner_id = t.owner_id AND f.task_id = t.task_id) AS fired,
-        EXISTS (SELECT 1 FROM bot_interactions i WHERE i.owner_id = t.owner_id AND i.task_id = t.task_id AND i.kind = 'approval' AND i.status = 'pending') AS approval
+        ${pendingApproval(at)} AS approval
       FROM bot_tasks t WHERE t.owner_id = ${userId} AND t.bot_id = ${rabbitId} AND t.task_id = ${taskId.data}`.execute(options.db)).rows[0];
     const run = row ? toRun(row) : null;
     if (!run) throw new RabbitError("not_found");
@@ -115,14 +132,14 @@ export function registerRabbitActivityRoutes(routes: Hono, options: {
       const parsed = RabbitRunStepSchema.safeParse({ capability: step.capability, effect: step.effect_class, phase: step.phase, at: new Date(step.created_at).toISOString() });
       return parsed.success ? [parsed.data] : [];
     });
-    const pending = (await sql<{ interaction_id: string; chat_id: string; revision: number | string; preview: string | null }>`
-      SELECT interaction_id, chat_id, revision, payload->>'preview' AS preview FROM bot_interactions
+    const pending = (await sql<{ interaction_id: string; chat_id: string; revision: number | string; payload: unknown }>`
+      SELECT interaction_id, chat_id, revision, payload FROM bot_interactions
       WHERE owner_id = ${userId} AND bot_id = ${rabbitId} AND task_id = ${taskId.data} AND kind = 'approval' AND status = 'pending' AND expires_at > ${at}
       ORDER BY created_at LIMIT 1`.execute(options.db)).rows[0];
     const detail = RabbitRunDetailSchema.parse({
       run, steps, truncated: checkpoints.rows.length > RABBIT_RUN_STEPS_MAX,
       approval: pending ? { interactionId: pending.interaction_id, chatId: pending.chat_id, baseRevision: Number(pending.revision),
-        preview: pending.preview?.replace(/\s+/g, " ").trim().slice(0, 200) ?? "" } : null,
+        review: approvalReviewFrom(jsonValue(pending.payload)) } : null,
     });
     return json(context, detail);
   });
@@ -132,8 +149,8 @@ export function registerRabbitActivityRoutes(routes: Hono, options: {
     const { userId, rabbitId } = read(context);
     await options.rabbits.get(userId, rabbitId);
     const at = new Date().toISOString();
-    const interactions = await sql<{ interaction_id: string; chat_id: string; kind: string; revision: number | string; created_at: Date | string; preview: string | null }>`
-      SELECT interaction_id, chat_id, kind, revision, created_at, payload->>'preview' AS preview FROM bot_interactions
+    const interactions = await sql<{ interaction_id: string; chat_id: string; kind: string; revision: number | string; created_at: Date | string; preview: string | null; payload: unknown }>`
+      SELECT interaction_id, chat_id, kind, revision, created_at, payload->>'preview' AS preview, payload FROM bot_interactions
       WHERE owner_id = ${userId} AND bot_id = ${rabbitId} AND status = 'pending' AND expires_at > ${at}
         AND (blocking OR kind IN ('approval', 'account_choice', 'connect_request'))
       ORDER BY created_at LIMIT 10`.execute(options.db);
@@ -144,10 +161,13 @@ export function registerRabbitActivityRoutes(routes: Hono, options: {
     const items: RabbitNeedsYouItem[] = [];
     for (const row of interactions.rows) {
       const since = new Date(row.created_at).toISOString();
-      const preview = row.preview?.replace(/\s+/g, " ").trim().slice(0, 200);
+      // The cause is a short summary; Approve is offered only with the whole action (`review`) in front of the owner.
+      const flat = row.preview?.replace(/\s+/g, " ").trim() ?? "";
+      const preview = flat.length > 200 ? `${flat.slice(0, 199)}…` : flat;
+      const review = row.kind === "approval" ? approvalReviewFrom(jsonValue(row.payload)) : null;
       const item = row.kind === "approval"
         ? { itemId: row.interaction_id, need: "permissions" as const, title: "Approve before it continues", cause: preview || "It wants to take a step that needs your OK.",
-          fix: { kind: "approve" as const, chatId: row.chat_id, interactionId: row.interaction_id, baseRevision: Number(row.revision) }, since }
+          fix: { kind: "approve" as const, chatId: row.chat_id, interactionId: row.interaction_id, baseRevision: Number(row.revision), ...(review ? { review } : {}) }, since }
         : row.kind === "question"
           ? { itemId: row.interaction_id, need: "information" as const, title: "It has a question", cause: "It is waiting for your answer before it continues.",
             fix: { kind: "answer" as const, chatId: row.chat_id }, since }

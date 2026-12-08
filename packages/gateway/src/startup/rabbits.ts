@@ -50,13 +50,13 @@ export interface StartRabbitsOptions {
 
 export function createRabbitHatcher(instantiation?: Pick<BotInstantiation, "createHatched">): RabbitHatcher {
   return {
-    async create(ownerId, input, initialize) {
+    async create(ownerId, input, steps) {
       if (!instantiation) throw new RabbitHatchRefusedError("unavailable");
       try {
         const result = await instantiation.createHatched(ownerId, input.draftId, {
           clientRequestId: input.clientRequestId, name: input.name, description: input.description, instructions: input.instructions,
           selection: { instanceId: MATRIX_PI_CHAT_INSTANCE_ID, model: FREE_MANAGED_MODEL_ID },
-        }, initialize, { resumeLegacy: input.resumeLegacy });
+        }, steps.initialize, { resumeLegacy: input.resumeLegacy, admitReservation: steps.admitReservation });
         return { agentId: result.agent.id, operation: result.operation };
       } catch (error: unknown) {
         const code = error instanceof BotInstantiationError ? error.code : null;
