@@ -151,7 +151,9 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
     try {
       return await connectHerdrCore(options);
     } catch (error: unknown) {
-      if (!this.options.mode.managed || !(error instanceof HerdrCoreUnavailableError) || error.reason !== "not_running") throw error;
+      // Not running: start it. Another version (the previous bundle's core): restart it onto the pinned one.
+      if (!this.options.mode.managed || !(error instanceof HerdrCoreUnavailableError)
+        || (error.reason !== "not_running" && !error.otherVersion)) throw error;
     }
     await ensureHerdrCore(options);
     return connectHerdrCore(options);
