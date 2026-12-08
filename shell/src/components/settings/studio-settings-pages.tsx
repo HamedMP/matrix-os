@@ -71,6 +71,11 @@ const PAGES: SettingsPage[] = [
     load: async () => (await import("./sections/MessagingSection")).MessagingSection,
   },
   {
+    // Same id as Electron (`runtime`); Web's old `computers` id redirects here. Self-hosted keeps it too.
+    id: "runtime", group: "workspace", order: 1, label: "Computers", icon: MonitorIcon, keywords: ["computers", "connect", "rename"],
+    load: async () => (await import("./sections/ComputersSection")).ComputersSection,
+  },
+  {
     id: "chat-import", group: "workspace", order: 0, label: "Import chats", icon: UploadIcon,
     load: async () => {
       const { ChatImportSection } = await import("./sections/ChatImportSection");
