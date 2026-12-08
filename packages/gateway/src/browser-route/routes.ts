@@ -14,6 +14,8 @@ export interface BrowserRouteDeps {
   requirePrincipal: (c: Context) => { userId: string };
   /** `studio_v2_ws9` on and the routed-browser kill switch off. */
   enabled: () => boolean | Promise<boolean>;
+  /** Product analytics: `ws9_route_state {state}` (an enum only). */
+  onRouteState?: (state: "routed" | "closed" | "route_lost" | "busy") => void;
   selfPorts: readonly number[];
   decide?: ReturnType<typeof createEgressPolicy>;
 }
@@ -74,6 +76,7 @@ export function registerBrowserRouteRoutes(deps: BrowserRouteDeps) {
           return;
         }
         if (sessions.size >= MAX_SESSIONS) {
+          deps.onRouteState?.("busy");
           ws.close(1013, "Route busy");
           return;
         }
@@ -93,17 +96,21 @@ export function registerBrowserRouteRoutes(deps: BrowserRouteDeps) {
       onMessage(event) {
         const bytes = bytesOf(event.data);
         if (!bytes) { session?.shutdown("closed"); return; }
+        const wasAuthed = session?.isAuthed() ?? false;
         session?.handle(bytes);
+        if (!wasAuthed && session?.isAuthed()) deps.onRouteState?.("routed");
       },
       onClose() {
         if (session) {
           sessions.delete(session);
+          if (session.isAuthed()) deps.onRouteState?.("closed");
           session.shutdown("closed");
         }
       },
       onError() {
         if (session) {
           sessions.delete(session);
+          if (session.isAuthed()) deps.onRouteState?.("route_lost");
           session.shutdown("route_lost");
         }
       },

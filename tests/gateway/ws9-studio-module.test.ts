@@ -92,4 +92,18 @@ describe("WS-9 flags through the composer's feature gate (D25)", () => {
     expect((await app.request("/api/browser/route-tickets", { method: "POST" })).status).toBe(503);
     await handle?.close();
   });
+
+  it("sends file-job product events through the composer's analytics port (enums only)", async () => {
+    const app = new Hono();
+    const captured: Array<[string, Record<string, unknown>]> = [];
+    const { ctx } = moduleCtx(app, { isEnabled: async () => true });
+    const ports = (ctx as { ports: { get: (port: { id: string }) => unknown } }).ports;
+    const original = ports.get;
+    ports.get = (port) => port.id === "gateway.productAnalytics" ? { capture: (event: string, props: Record<string, unknown>) => captured.push([event, props]) } : original(port);
+    const handle = await startDesktopFilesStudio(ctx);
+    const response = await app.request("/api/files/jobs/compress", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ paths: ["a.md"] }) });
+    expect(response.status).toBe(404);
+    expect(captured).toEqual([["ws9_file_job", { kind: "compress", outcome: "not_found" }]]);
+    await handle?.close();
+  });
 });

@@ -30,11 +30,13 @@ export function registerFileJobRoutes(app: Hono, deps: {
   homePath: string;
   enabled: () => boolean | Promise<boolean>;
   ownerOf: (c: Context) => string;
+  /** Product analytics: `ws9_file_job {kind, outcome}` (enums only, no paths). */
+  onJob?: (kind: "compress" | "extract" | "batch_rename", outcome: "ok" | FileJobError["code"]) => void;
 }): void {
   const running = new Map<string, number>();
   const limit = bodyLimit({ maxSize: FILES_JSON_MUTATION_BODY_LIMIT, onError: (c) => c.json({ error: "Request body too large" }, 413) });
 
-  async function job<T>(c: Context, schema: z.ZodType<T>, run: (body: T) => Promise<Record<string, unknown>>): Promise<Response> {
+  async function job<T>(c: Context, kind: "compress" | "extract" | "batch_rename", schema: z.ZodType<T>, run: (body: T) => Promise<Record<string, unknown>>): Promise<Response> {
     if (!(await deps.enabled())) return c.json({ error: "unavailable" }, 503);
     let ownerId: string;
     try {
@@ -56,8 +58,11 @@ export function registerFileJobRoutes(app: Hono, deps: {
     if (count >= FILE_JOBS_PER_OWNER) return c.json({ error: MESSAGES.busy.error }, 429);
     running.set(ownerId, count + 1);
     try {
-      return c.json({ ok: true, ...(await run(body.data)) });
+      const result = await run(body.data);
+      deps.onJob?.(kind, "ok");
+      return c.json({ ok: true, ...result });
     } catch (error: unknown) {
+      deps.onJob?.(kind, error instanceof FileJobError ? error.code : "unavailable");
       if (error instanceof FileJobError) {
         const mapped = MESSAGES[error.code];
         return c.json({ error: mapped.error }, mapped.status);
@@ -71,7 +76,7 @@ export function registerFileJobRoutes(app: Hono, deps: {
     }
   }
 
-  app.post("/api/files/jobs/compress", limit, (c) => job(c, FilesCompressRequestSchema, async (body) => ({ path: await compressFiles(deps.homePath, body.paths) })));
-  app.post("/api/files/jobs/extract", limit, (c) => job(c, FilesExtractRequestSchema, async (body) => ({ path: await extractArchive(deps.homePath, body.path) })));
-  app.post("/api/files/jobs/batch-rename", limit, (c) => job(c, FilesBatchRenameRequestSchema, async (body) => ({ renamed: await batchRename(deps.homePath, body.folder, body.renames) })));
+  app.post("/api/files/jobs/compress", limit, (c) => job(c, "compress", FilesCompressRequestSchema, async (body) => ({ path: await compressFiles(deps.homePath, body.paths) })));
+  app.post("/api/files/jobs/extract", limit, (c) => job(c, "extract", FilesExtractRequestSchema, async (body) => ({ path: await extractArchive(deps.homePath, body.path) })));
+  app.post("/api/files/jobs/batch-rename", limit, (c) => job(c, "batch_rename", FilesBatchRenameRequestSchema, async (body) => ({ renamed: await batchRename(deps.homePath, body.folder, body.renames) })));
 }

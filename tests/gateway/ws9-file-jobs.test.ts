@@ -151,4 +151,14 @@ describe("WS-9 B3 file job routes", () => {
     registerFileJobRoutes(off, { homePath: home, enabled: () => false, ownerOf: () => "owner-1" });
     expect((await off.request("/api/files/jobs/compress", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ paths: ["a.md"] }) })).status).toBe(503);
   });
+
+  it("reports each job's kind and outcome for product analytics, without paths", async () => {
+    const events: Array<[string, string]> = [];
+    const tracked = new Hono();
+    registerFileJobRoutes(tracked, { homePath: home, enabled: () => true, ownerOf: () => "owner-1", onJob: (kind, outcome) => events.push([kind, outcome]) });
+    const send = (path: string, body: unknown) => tracked.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    await send("/api/files/jobs/compress", { paths: ["a.md"] });
+    await send("/api/files/jobs/extract", { path: "missing.zip" });
+    expect(events).toEqual([["compress", "ok"], ["extract", "not_found"]]);
+  });
 });
