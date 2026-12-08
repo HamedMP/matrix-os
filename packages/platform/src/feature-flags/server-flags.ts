@@ -57,6 +57,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   messagingSlackRoutes: 'messaging-slack-routes',
   /** Studio v2 lifecycle (spec 2792, ENG-771): offers, device Deny and details, billing details. */
   studioV2Lifecycle: 'studio-v2-lifecycle',
+  /** Matrix Store rollout and kill switch: public catalog, machine routes, checks worker (spec 2786). */
+  matrixStore: 'matrix-store',
 } as const;
 
 export type PlatformFeatureFlag = (typeof PLATFORM_FEATURE_FLAGS)[keyof typeof PLATFORM_FEATURE_FLAGS];

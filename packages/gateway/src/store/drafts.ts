@@ -30,6 +30,11 @@ interface StoredDraft {
   submission?: StorePublishDraft["submission"];
   /** Set while an upload is in flight: other changes wait until the platform answered. */
   submitting?: boolean;
+  /**
+   * The id of the last submit attempt, kept until the platform's answer is saved. A retry after a
+   * lost reply reuses it, so the platform returns the version it already accepted.
+   */
+  pendingRequestId?: string;
 }
 
 function idleScrub(filesTotal: number): StoreScrubStatus {
@@ -325,9 +330,10 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
           visibility: draft.visibility, autoUpdate: draft.autoUpdate,
           scrubSummary: { removed: findings.filter(f => f.state === "removed").length, kept: findings.filter(f => f.state === "kept").length, filesChecked: Math.max(1, draft.scrub.filesChecked), findingHashes: findings.map(f => f.id).slice(0, 1000) },
           artifact: { sha256: createHash("sha256").update(artifact).digest("hex"), base64: artifact.toString("base64") },
+          requestId: draft.pendingRequestId ?? randomUUID(),
         };
         // Reserve the draft while the upload is in flight; edits and discard wait for the answer.
-        await persist({ ...draft, submitting: true });
+        await persist({ ...draft, submitting: true, pendingRequestId: submission.requestId });
         return { submission, revision: draft.revision };
       });
       let accepted: { listingId: string; versionId: string; version: string };
@@ -338,7 +344,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
       }
       return withLock(id, async () => {
         const draft = await get(id);
-        const next = { ...draft, submitting: false, revision: draft.revision + 1, step: "submitted" as const, submission: { listingId: accepted.listingId, versionId: accepted.versionId, version: accepted.version, submittedAt: new Date(now()).toISOString() }, updatedAt: new Date(now()).toISOString() };
+        const next = { ...draft, submitting: false, pendingRequestId: undefined, revision: draft.revision + 1, step: "submitted" as const, submission: { listingId: accepted.listingId, versionId: accepted.versionId, version: accepted.version, submittedAt: new Date(now()).toISOString() }, updatedAt: new Date(now()).toISOString() };
         await persist(next);
         return view(next);
       });

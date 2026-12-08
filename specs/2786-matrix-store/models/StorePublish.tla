@@ -142,7 +142,8 @@ Submitted == version \in {"checks", "in_review", "live"}
 (* No listing leaves the creator's computer while any finding in its bytes is unresolved:
    every included file's current bytes were scanned and every finding in them decided. *)
 NoUnresolvedFindingPublished ==
-    Submitted => \A f \in present : Included(f) => (f \in revealed /\ Resolved(f))
+    Submitted => /\ \A file \in Files \ excluded : file \in scanned
+                 /\ \A f \in present : Included(f) => (f \in revealed /\ Resolved(f))
 
 (* A locked secret is never published: it is rewritten out, or its file is left out; an
    unrewritable one only by leaving the file out or a rebuild that drops it. *)

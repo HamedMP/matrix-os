@@ -78,7 +78,7 @@ export function createStoreUpdates(options: { homePath: string; platform: StoreP
       return updates;
     },
     /** Installs the live version. Permission growth needs `allowNewAccess`; an edited app is refused. */
-    async update(slug: string, allowNewAccess: boolean): Promise<{ version: string }> {
+    async update(slug: string, allowNewAccess: boolean, expectedVersion?: string): Promise<{ version: string }> {
       if (!options.platform?.artifact) throw new StoreError("unavailable");
       const record = await readRecord(options.homePath, slug);
       if (!record) throw new StoreError("not_found");
@@ -86,6 +86,8 @@ export function createStoreUpdates(options: { homePath: string; platform: StoreP
       const signed = await options.platform.artifact(record.listingId);
       if (signed.versionId === record.versionId) return { version: record.version };
       const added = newAccess(record.capabilities, signed.capabilities);
+      // A release other than the one the owner reviewed asks again (the page refreshes what it shows).
+      if (expectedVersion && signed.version !== expectedVersion) throw new StoreError("approval_required");
       if (added.length > 0 && !allowNewAccess) throw new StoreError("approval_required");
       const { files, manifest } = verifySignedArtifact(signed, await options.keyring());
       await installCommunityApp({

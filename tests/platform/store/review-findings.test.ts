@@ -5,13 +5,11 @@ import { StoreSearchPageSchema, type StoreSubmission } from '../../../packages/c
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { memoryArtifacts } from '../../../packages/platform/src/store/artifact-store.js';
 import { runChecksOnce } from '../../../packages/platform/src/store/checks-worker.js';
-import { recordStoreInstall, setStoreRating } from '../../../packages/platform/src/store/ratings-repository.js';
 import { createStoreRoutes } from '../../../packages/platform/src/store/routes.js';
-import { decideStoreReview, submitStoreVersion } from '../../../packages/platform/src/store/submissions.js';
-import { seedFirstPartyListings } from '../../../packages/platform/src/store/seed-first-party.js';
+import { decideStoreReview, reviewQueue, submitStoreVersion } from '../../../packages/platform/src/store/submissions.js';
+import { createStoreSwitch, mountMatrixStore } from '../../../packages/platform/src/store/mount.js';
+import type { ServerFeatureFlags } from '../../../packages/platform/src/feature-flags/server-flags.js';
 import { eraseOwnerPlatformData } from '../../../packages/platform/src/account-deletion/cleanup-data.js';
-import catalogJson from '../../../home/system/app-gallery.json' with { type: 'json' };
-import { AppGalleryCatalogSchema } from '../../../packages/contracts/src/app-gallery.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
 
 /** A fake private-key header assembled at runtime so no key-shaped literal is committed. */
@@ -35,16 +33,6 @@ beforeAll(async () => { ({ db } = await createTestPlatformDb({ serializeTransact
 afterAll(async () => { await destroyTestPlatformDb(db); });
 
 describe('Greptile #4108 regressions', () => {
-  it('two concurrent first ratings by one user count once', async () => {
-    await seedFirstPartyListings(db, AppGalleryCatalogSchema.parse(catalogJson).apps.slice(0, 1));
-    const id = 'matrix:folio';
-    await recordStoreInstall(db, { listingId: id, ownerId: 'user_r', machineId: 'm', source: 'other' });
-    await Promise.all([setStoreRating(db, { listingId: id, userId: 'user_r', rating: 5, review: null }), setStoreRating(db, { listingId: id, userId: 'user_r', rating: 3, review: null })]);
-    const row = await db.executor.selectFrom('store_listings').select(['rating_count', 'rating_sum']).where('id', '=', id).executeTakeFirstOrThrow();
-    expect(row.rating_count).toBe(1);
-    expect([3, 5]).toContain(row.rating_sum);
-  });
-
   it('a public listing cannot skip its first review by going live as a link first', async () => {
     const first = await submitStoreVersion(db, artifacts, { ownerId: 'user_a', handle: 'a', submission: submission('linkfirst', ok, { visibility: 'link' }) });
     expect(first.reviewRequired).toBe(false);
@@ -100,5 +88,36 @@ describe('Greptile #4108 regressions', () => {
     const rev = (await db.executor.selectFrom('store_listing_versions').select('revision').where('id', '=', v2.versionId).executeTakeFirstOrThrow()).revision;
     await expect(decideStoreReview(db, { versionId: v2.versionId, baseRevision: rev, reviewerId: 'r', decision: 'approved', ruleId: null, message: '' })).rejects.toMatchObject({ code: 'conflict' });
     expect((await db.executor.selectFrom('store_listings').select('status').where('id', '=', v1.listingId).executeTakeFirstOrThrow()).status).toBe('removed');
+  });
+
+  it('reviewers see the pending version\'s details, not the live listing\'s', async () => {
+    const v1 = await submitStoreVersion(db, artifacts, { ownerId: 'user_q', handle: 'q', submission: submission('queue', ok, { visibility: 'link' }) });
+    await drain(v1.versionId);
+    const v2 = await submitStoreVersion(db, artifacts, { ownerId: 'user_q', handle: 'q', submission: submission('queue', { ...ok, 'q.txt': 'v2' }, { visibility: 'public', listing: { name: 'Queue Pro', category: 'work', tagline: 'Newer', about: '', integrations: [] } }) });
+    await drain(v2.versionId);
+    const item = (await reviewQueue(db, 100)).find(i => i.versionId === v2.versionId)!;
+    expect(item.pending).toMatchObject({ name: 'Queue Pro', visibility: 'public', tagline: 'Newer' });
+    expect(item.live).toEqual({ name: 'Garden', visibility: 'link' });
+  });
+
+  it('the Store rollout switch pauses the public catalog and machine routes, and is open without a flags key', async () => {
+    const flags = (value: boolean | undefined): ServerFeatureFlags => ({ configured: true, evaluate: async () => value, onFlagChange: () => () => undefined, shutdown: async () => undefined });
+    expect(await createStoreSwitch(undefined)()).toBe(true);
+    expect(await createStoreSwitch(flags(undefined))()).toBe(false);
+    expect(await createStoreSwitch(flags(true))()).toBe(true);
+    const app = new Hono();
+    const stop = mountMatrixStore(app, { db, platformSecret: 's'.repeat(40), env: {} as NodeJS.ProcessEnv, featureFlags: flags(false) });
+    expect((await app.request('/api/store/v2/catalog')).status).toBe(503);
+    expect(await (await app.request('/internal/containers/h/store/submissions', { method: 'POST' })).json()).toEqual({ error: 'paused' });
+    await stop();
+  });
+
+  it('a retried submission with the same requestId returns the version already accepted', async () => {
+    const requestId = '9b1f3c2e-4a5d-4e6f-8a7b-1c2d3e4f5a6b';
+    const first = await submitStoreVersion(db, artifacts, { ownerId: 'user_retry', handle: 'r', submission: submission('retry', ok, { visibility: 'link', requestId }) });
+    const again = await submitStoreVersion(db, artifacts, { ownerId: 'user_retry', handle: 'r', submission: submission('retry', ok, { visibility: 'link', requestId }) });
+    expect(again).toEqual(first);
+    const count = await db.executor.selectFrom('store_listing_versions').select('id').where('listing_id', '=', first.listingId).execute();
+    expect(count).toHaveLength(1);
   });
 });

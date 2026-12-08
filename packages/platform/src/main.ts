@@ -42,11 +42,9 @@ import {
 import type { Orchestrator } from './orchestrator.js';
 import { createSocialApi } from './social.js';
 import { createStoreApi } from './store-api.js';
-import { createStoreAdminRoutes, createStoreMachineRoutes, createStoreRoutes } from './store/routes.js';
-import { resolveStoreArtifacts } from './store/artifact-store.js';
-import { resolveStoreSigner } from './store/signing.js';
-import { createStoreChecksWorker } from './store/checks-worker.js';
-import { seedStoreFromBundledGallery } from './store/startup.js';
+import { createStoreAdminRoutes } from './store/routes.js';
+import { mountMatrixStore } from './store/mount.js';
+import type { ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { createSocialFeedApi } from './social-api.js';
 import type { ClerkAuth } from './clerk-auth.js';
 import type { MatrixProvisioner } from './matrix-provisioning.js';
@@ -344,6 +342,8 @@ export function createApp(deps: {
   /** Spec 2707: owned machine enrollment, machine and owner routes. */
   ownedMachineRoutes?: Hono;
   growthFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
+  /** PostHog runtime switches (the Store rollout switch reads it). */
+  featureFlags?: ServerFeatureFlags;
   env?: NodeJS.ProcessEnv;
 }) {
   const { db, docker, orchestrator, matrixProvisioner } = deps;
@@ -780,15 +780,8 @@ export function createApp(deps: {
     app.route('/internal/containers/:handle/sync', deps.internalSyncRoutes);
   }
 
-  // --- Matrix Store (spec 2786): public catalog and machine routes authenticate themselves and
-  // keep their own body limits (submissions carry an 8 MB artifact), so they mount before the
-  // session router and its generic 10 MiB guard. Legacy /api/store keeps its GETs until S-R2. ---
-  const storeSigner = resolveStoreSigner(process.env);
-  app.route('/api/store/v2', createStoreRoutes({ db, edgeSecret: appEnv.EDGE_ROUTER_SECRET, cursorSecret: platformSecret || undefined, keyring: storeSigner ? [{ id: storeSigner.keyId, publicKeyPem: storeSigner.publicKeyPem }] : [] }));
-  const storeArtifacts = resolveStoreArtifacts(deps.sitesObjectStore, process.env);
-  app.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db, platformSecret, artifacts: storeArtifacts, signer: storeSigner }));
-  if (storeArtifacts) { const storeChecks = createStoreChecksWorker({ db, artifacts: storeArtifacts }); app.shutdownStore = () => storeChecks.stop(); }
-  void db.ready.then(() => seedStoreFromBundledGallery(db)).catch((error: unknown) => console.warn('[store] first-party seed failed', error instanceof Error ? error.name : 'UnknownError'));
+  // Matrix Store (spec 2786): mounted before session routing and its 10 MiB guard (see store/mount.ts).
+  app.shutdownStore = mountMatrixStore(app, { db, edgeSecret: appEnv.EDGE_ROUTER_SECRET, platformSecret, sitesObjectStore: deps.sitesObjectStore, env: process.env, featureFlags: deps.featureFlags });
 
   // Session-based routing:
   // - app.matrix-os.com -> Clerk session -> Matrix OS shell/gateway

@@ -48,6 +48,13 @@ export async function submitStoreVersion(db: PlatformDB, artifacts: StoreArtifac
     }).onConflict(oc => oc.column('id').doNothing()).execute();
     const listing = await trx.executor.selectFrom('store_listings').select(['live_version_id', 'status']).where('id', '=', listingId).forUpdate().executeTakeFirstOrThrow();
     if (listing.status === 'removed') throw new StoreError('conflict');
+    // A retry of an accepted submission (its reply was lost) returns that version. The listing row
+    // lock above serializes submissions per listing, so this read cannot race an insert.
+    if (s.requestId) {
+      const accepted = await trx.executor.selectFrom('store_listing_versions').select(['id', 'version', 'review_required'])
+        .where('listing_id', '=', listingId).where(sql<boolean>`manifest->>'requestId' = ${s.requestId}`).executeTakeFirst();
+      if (accepted) return { listingId, versionId: accepted.id, version: accepted.version, reviewRequired: accepted.review_required };
+    }
     const versions = await trx.executor.selectFrom('store_listing_versions').select(['version', 'capabilities', 'state']).where('listing_id', '=', listingId).orderBy('submitted_at', 'desc').execute();
     if (versions.some(v => v.state === 'checks' || v.state === 'in_review')) throw new StoreError('conflict');
     if (versions.length >= 200) throw new StoreError('busy');
@@ -63,7 +70,7 @@ export async function submitStoreVersion(db: PlatformDB, artifacts: StoreArtifac
     const versionId = randomUUID();
     await trx.executor.insertInto('store_listing_versions').values({
       id: versionId, listing_id: listingId, version, risk: 'low', capabilities: JSON.stringify(capabilities),
-      manifest: JSON.stringify({ name: s.listing.name, tagline: s.listing.tagline, description: s.listing.about || s.listing.tagline, category: s.listing.category, visibility: s.visibility }),
+      manifest: JSON.stringify({ name: s.listing.name, tagline: s.listing.tagline, description: s.listing.about || s.listing.tagline, category: s.listing.category, visibility: s.visibility, ...(s.requestId ? { requestId: s.requestId } : {}) }),
       min_matrix_version: null, artifact_sha256: s.artifact.sha256, artifact_bytes: bytes.length, signature: null, signing_key_id: null,
       scrub_summary: JSON.stringify(s.scrubSummary), release_notes: null, state: 'checks', review_required: reviewRequired,
       auto_update: s.autoUpdate, submitted_at: now, decided_at: null,
@@ -94,10 +101,22 @@ export async function listPublisherListings(db: PlatformDB, ownerId: string): Pr
   return result;
 }
 
+/**
+ * The operator queue shows what an approval will publish: the pending version's own details
+ * (`pending`), next to what is live now (`live`, null for a first submission).
+ */
 export async function reviewQueue(db: PlatformDB, limit = 20) {
-  return db.executor.selectFrom('store_listing_versions as v').innerJoin('store_listings as l', 'l.id', 'v.listing_id')
-    .select(['v.id as versionId', 'v.version', 'v.revision', 'v.submitted_at as submittedAt', 'v.capabilities', 'l.id as listingId', 'l.name', 'l.visibility'])
+  const rows = await db.executor.selectFrom('store_listing_versions as v').innerJoin('store_listings as l', 'l.id', 'v.listing_id')
+    .select(['v.id as versionId', 'v.version', 'v.revision', 'v.submitted_at as submittedAt', 'v.capabilities', 'v.manifest', 'l.id as listingId', 'l.name', 'l.visibility', 'l.live_version_id'])
     .where('v.state', '=', 'in_review').orderBy('v.submitted_at', 'asc').limit(limit).execute();
+  return rows.map(({ manifest, name, visibility, live_version_id, ...row }) => {
+    const details = (typeof manifest === 'string' ? JSON.parse(manifest) : manifest) as { name?: string; tagline?: string; category?: string; visibility?: string };
+    return {
+      ...row,
+      pending: { name: details.name ?? name, tagline: details.tagline ?? null, category: details.category ?? null, visibility: details.visibility ?? visibility },
+      live: live_version_id ? { name, visibility } : null,
+    };
+  });
 }
 
 /**

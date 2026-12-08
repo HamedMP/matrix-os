@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -127,4 +127,14 @@ describe.skipIf(process.platform !== "linux")("Publishing journey (79.12 → 79.
     expect(await screen.findByText(/Trying again/, undefined, { timeout: 4000 })).toBeTruthy();
     expect(await screen.findByRole("heading", { name: "Review what the check found" }, { timeout: 8000 })).toBeTruthy();
   }, 20_000);
+
+  it("Discard draft frees the draft slot and returns to the app list (Greptile #4174)", async () => {
+    render(<Publishing client={client()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Publish" }));
+    await screen.findByRole("textbox", { name: /Name/ });
+    fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(await screen.findByRole("button", { name: "Publish" })).toBeTruthy();
+    expect(await readdir(join(homePath, "data/store-staging/drafts"))).toEqual([]);
+  });
 });

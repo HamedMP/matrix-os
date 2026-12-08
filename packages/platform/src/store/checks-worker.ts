@@ -92,13 +92,15 @@ export async function runChecksOnce(db: PlatformDB, artifacts: StoreArtifactStor
 }
 
 /** Runs every 15 s until stopped; stop() waits for the pass in flight, and a crash is reclaimed by the lease. */
-export function createStoreChecksWorker(options: { db: PlatformDB; artifacts: StoreArtifactStore; intervalMs?: number }) {
+/** `enabled` is the Store rollout switch: while it is closed the worker idles. */
+export function createStoreChecksWorker(options: { db: PlatformDB; artifacts: StoreArtifactStore; intervalMs?: number; enabled?: () => Promise<boolean> }) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
   let inFlight: Promise<unknown> = Promise.resolve();
   const tick = () => {
     if (stopped) return;
-    inFlight = runChecksOnce(options.db, options.artifacts)
+    inFlight = (options.enabled ? options.enabled() : Promise.resolve(true))
+      .then(open => (open ? runChecksOnce(options.db, options.artifacts) : null))
       .catch((error: unknown) => console.warn('[store] checks pass failed', error instanceof Error ? error.name : 'UnknownError'))
       .finally(() => { if (!stopped) timer = setTimeout(tick, options.intervalMs ?? 15_000); });
   };

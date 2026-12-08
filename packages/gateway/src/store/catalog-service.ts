@@ -18,6 +18,14 @@ import { StoreCatalogCache } from "./catalog-cache.js";
 import { listCommunityInstalls } from "./community-installs.js";
 import type { StorePlatformClient } from "./platform-client.js";
 
+/** Offset cursor for the bundled catalog when no platform is configured (`local.<offset>`). */
+function decodeLocalCursor(value: string | undefined): number {
+  if (!value) return 0;
+  const match = /^local\.(\d{1,4})$/.exec(value);
+  if (!match) throw new StoreError("invalid_request");
+  return Number(match[1]);
+}
+
 interface SearchCursor { o: number; r: string | null; s: number; d: boolean }
 
 function encodeSearchCursor(cursor: SearchCursor): string {
@@ -146,9 +154,11 @@ export function createStoreCatalogService(options: {
       const result = await community(query);
       if (result.failed) throw new StoreError("unavailable");
       if (!result.page) {
-        // No platform configured: the bundled starters are the whole catalog.
+        // No platform configured: the bundled starters are the whole catalog, paged 24 at a time.
         const items = local.filter(l => (!query.kind || l.kind === query.kind) && (!query.category || l.category === query.category));
-        return { items: query.cursor ? [] : items.slice(0, 24), nextCursor: null, asOf: new Date(now()).toISOString(), stale: false };
+        const offset = decodeLocalCursor(query.cursor);
+        const more = offset + 24 < items.length;
+        return { items: items.slice(offset, offset + 24), nextCursor: more ? `local.${offset + 24}` : null, asOf: new Date(now()).toISOString(), stale: false };
       }
       return { ...result.page, items: result.page.items.map(l => view(l, byId)) };
     },

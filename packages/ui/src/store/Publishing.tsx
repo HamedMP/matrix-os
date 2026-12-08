@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { storeErrorCopy, type StoreDraftPatch, type StorePublishDraft } from "@matrix-os/contracts/store";
 import { PrivacyProgress, PrivacyReview } from "./PublishPrivacy.js";
 import { SubmittedTimeline } from "./SubmittedTimeline.js";
@@ -85,6 +85,9 @@ export function Publishing({ client }: { client: StoreClient }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [pollFailures, setPollFailures] = useState(0);
+  // Bumped when the owner leaves a draft: replies to actions started before that are dropped, so a
+  // slow save or submit never reopens a draft the owner closed.
+  const session = useRef(0);
 
   // The check keeps running if this view closes; while it is open, progress is polled. A failed poll
   // shows why and tries again with a growing delay, so the view never stalls on "running".
@@ -101,17 +104,30 @@ export function Publishing({ client }: { client: StoreClient }) {
   }, [client, draft, pollFailures]);
 
   const run = async (action: () => Promise<StorePublishDraft>, nextStep?: Step) => {
+    const started = session.current;
+    const current = () => session.current === started;
     setBusy(true); setNotice(null);
-    try { const next = await action(); setDraft(next); if (nextStep) setStep(nextStep); }
+    try { const next = await action(); if (!current()) return; setDraft(next); if (nextStep) setStep(nextStep); }
     catch (error) {
+      if (!current()) return;
       const code = codeOf(error);
       // On a conflict the user's view is refreshed from the server and told why; nothing silently reverts.
       if (code === "conflict" && draft) {
         setNotice("Changed elsewhere · Review");
-        try { setDraft(await client.draftGet(draft.id, new AbortController().signal)); }
+        try { const reloaded = await client.draftGet(draft.id, new AbortController().signal); if (current()) setDraft(reloaded); }
         catch (reloadError) { console.warn("[store] draft reload failed", codeOf(reloadError)); }
       } else setNotice(storeErrorCopy(code));
     } finally { setBusy(false); }
+  };
+  // All apps is disabled while busy, so leaving never strands a busy flag.
+  const leave = () => { session.current += 1; setDraft(null); setStep(null); };
+  // The gateway keeps a few open drafts; discarding frees one (a submitted listing stays in Your listings).
+  const discard = async () => {
+    if (!draft) return;
+    setBusy(true); setNotice(null);
+    try { await client.draftDiscard(draft.id); leave(); }
+    catch (error) { setNotice(storeErrorCopy(codeOf(error))); }
+    finally { setBusy(false); }
   };
   const patch = (body: DraftPatchBody, nextStep?: Step) => draft && run(() => client.draftPatch(draft.id, { ...body, baseRevision: draft.revision } as StoreDraftPatch), nextStep);
 
@@ -128,7 +144,7 @@ export function Publishing({ client }: { client: StoreClient }) {
   const index = STEPS.findIndex(s => s.id === current);
   return (
     <section className="mxs-publishing" aria-labelledby="mxs-publishing-title">
-      <PublishHeader name={draft.listing.name} index={index} onBack={() => { setDraft(null); setStep(null); }}
+      <PublishHeader name={draft.listing.name} index={index} busy={busy} submitted={Boolean(draft.submission)} onBack={leave} onDiscard={discard}
         onStep={!draft.submission && draft.scrub.status !== "running" && !busy ? (s => setStep(s)) : undefined} />
       {notice ? <p className="mxs-banner" role="alert">{notice}</p> : null}
       <PublishStep current={current} draft={draft} busy={busy} client={client} run={run} patch={patch} setStep={setStep} />
@@ -137,12 +153,22 @@ export function Publishing({ client }: { client: StoreClient }) {
 }
 
 /** Earlier steps stay reachable: a done step is a button back to it (not after submitting, not mid-check). */
-function PublishHeader({ name, index, onBack, onStep }: { name: string; index: number; onBack(): void; onStep?: (step: Step) => void }) {
+function PublishHeader({ name, index, busy, submitted, onBack, onDiscard, onStep }: { name: string; index: number; busy: boolean; submitted: boolean; onBack(): void; onDiscard(): void; onStep?: (step: Step) => void }) {
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   return (
     <>
       <header className="mxs-publishing__head">
         <h2 id="mxs-publishing-title" className="mxs-page-title">Publish {name}</h2>
-        <button type="button" className="mxs-btn mxs-btn--ghost" onClick={onBack}>All apps</button>
+        <span className="mxs-publishing__head-actions">
+          {confirmDiscard ? (
+            <>
+              <span className="mxs-muted">{submitted ? "Close this draft? The listing stays in Your listings." : "Discard this draft? The app itself is not changed."}</span>
+              <button type="button" className="mxs-btn mxs-btn--soft" disabled={busy} onClick={onDiscard}>{submitted ? "Close draft" : "Discard"}</button>
+              <button type="button" className="mxs-btn mxs-btn--ghost" onClick={() => setConfirmDiscard(false)}>Cancel</button>
+            </>
+          ) : <button type="button" className="mxs-btn mxs-btn--ghost" disabled={busy} onClick={() => setConfirmDiscard(true)}>{submitted ? "Close draft" : "Discard draft"}</button>}
+          <button type="button" className="mxs-btn mxs-btn--ghost" disabled={busy} onClick={onBack}>All apps</button>
+        </span>
       </header>
       <ol className="mxs-stepper" aria-label="Publish steps">
         {STEPS.map((s, i) => {

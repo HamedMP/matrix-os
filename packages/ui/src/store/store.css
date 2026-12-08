@@ -235,3 +235,4 @@
 
 .mxs-stepper__back { display: inline-flex; align-items: center; gap: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .mxs-show-more { display: flex; align-items: center; gap: 8px; justify-content: center; margin-top: 12px; }
+.mxs-publishing__head-actions { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }

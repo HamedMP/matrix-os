@@ -159,6 +159,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   };
   const jobs = createStoreInstallJobs({
     gallery,
+    homePath: options.homePath,
     ...(platform?.artifact ? { community: { homePath: options.homePath, download: (listingId: string) => platform.artifact!(listingId), keyring } } : {}),
     // Analytics and update offers only (R-MY-3); the installed manifest stays the source of truth.
     onInstalled: job => {
@@ -243,7 +244,8 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   });
 
   const updates = createStoreUpdates({ homePath: options.homePath, platform, keyring });
-  const UpdateSchema = z.strictObject({ type: z.literal("update"), allowNewAccess: z.boolean() });
+  // `version` is the release the owner saw: a newer one (maybe with more access) asks again.
+  const UpdateSchema = z.strictObject({ type: z.literal("update"), allowNewAccess: z.boolean(), version: z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/).optional() });
 
   app.get("/api/store/updates", async c => {
     try { return c.json({ items: await updates.list() }); }
@@ -256,7 +258,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const slug = StoreSlugSchema.safeParse(c.req.param("slug"));
       const body = UpdateSchema.safeParse(await readBody(c));
       if (!slug.success || !body.success) throw new StoreError("invalid_request");
-      return c.json(await updates.update(slug.data, body.data.allowNewAccess));
+      return c.json(await updates.update(slug.data, body.data.allowNewAccess, body.data.version));
     } catch (error) { return mapStoreError(c, error); }
   });
 

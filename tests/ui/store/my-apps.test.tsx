@@ -102,4 +102,34 @@ describe("My apps (79.11)", () => {
     await screen.findByText("1 app installed on Maya's Matrix");
     expect(screen.queryByText("Updates available")).toBeNull();
   });
+
+  it("a failed update check says so and retries, instead of looking like no updates (Greptile #4111)", async () => {
+    let fail = true;
+    const port = { installed: async () => ({ items: [folio], nextCursor: null, computer: { name: "Maya's Matrix" } }), iconUrl: () => "", openApp: vi.fn(),
+      updates: async () => { if (fail) throw new StoreRequestError("unavailable"); return { items: [{ slug: "folio", name: "Folio", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [] }] }; } } as unknown as StorePort;
+    render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    expect(await screen.findByText(/Couldn't check for updates/)).toBeTruthy();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Updates available")).toBeTruthy();
+  });
+
+  it("when a newer release adds access mid-update, the page shows it before offering Allow (Greptile #4111)", async () => {
+    let list = [{ slug: "folio", name: "Folio", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [] as string[] }];
+    const calls: string[] = [];
+    const port = { installed: async () => ({ items: [folio], nextCursor: null, computer: { name: "Maya's Matrix" } }), iconUrl: () => "", openApp: vi.fn(),
+      updates: async () => ({ items: list }),
+      updateApp: async (slug: string, allow: boolean, version?: string) => {
+        calls.push(`${slug}:${allow}:${version}`);
+        if (version !== "1.2.0") { list = [{ ...list[0]!, toVersion: "1.2.0", newAccess: ["gmail.send_email"] }]; throw new StoreRequestError("approval_required"); }
+        return { version: "1.2.0" };
+      } } as unknown as StorePort;
+    render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Update" }));
+    expect(await screen.findByText("Adds access to gmail: send email")).toBeTruthy();
+    expect(screen.getByText("v1.0.0 → v1.2.0")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Allow and update" }));
+    await screen.findByText(/1 app installed/);
+    expect(calls).toEqual(["folio:false:1.1.0", "folio:true:1.2.0"]);
+  });
 });
