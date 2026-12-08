@@ -223,15 +223,13 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     try {
       const files = await makeCleanCopy(join(options.homePath, "apps", draft.appSlug), target);
       const state = applyFileHashes(draft.state, Object.fromEntries(files.map(f => [f.path, f.sha256])));
-      const analysis = await analyze(target, files);
       const scrub = idleScrub(files.length);
       if (step === "details") scrub.filesChecked = files.filter(f => state.files[f.path]?.scannedSha === f.sha256).length;
-      next = {
-        ...draft, cleanGeneration, files, state, scrub, step, analysis: analysisSummary(analysis),
-        listing: { ...draft.listing, integrations: declaredIntegrations(analysis, draft.listing.integrations) },
+      next = await withIncludedIntegrations({
+        ...draft, cleanGeneration, files, state, scrub, step,
         revision: draft.revision + 1, updatedAt: new Date(now()).toISOString(),
         ...(step === "details" ? { submission: null } : {}),
-      };
+      });
       // Only a committed pointer makes the replacement visible to readers.
       await persist(next);
     } catch (error) {
@@ -243,12 +241,14 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
   }
 
   /** Reads the clean copy's text files and finds the integrations the code calls. */
-  async function analyze(dir: string, files: readonly CleanFile[]): Promise<ReturnType<typeof analyzeAppCapabilities>> {
+  async function analyze(dir: string, files: readonly CleanFile[], excluded: readonly string[] = []): Promise<ReturnType<typeof analyzeAppCapabilities>> {
     // Every text file the platform will check, up to the upload's own size cap (a larger app cannot
     // be submitted anyway), so no integration call goes undeclared.
     const texts: { path: string; text: string }[] = [];
     let total = 0;
-    for (const file of files.filter(f => f.text)) {
+    const leftOut = new Set(excluded);
+    for (const file of files) {
+      if (!file.text || leftOut.has(file.path)) continue;
       total += file.bytes;
       if (total > STORE_ARTIFACT_MAX_BYTES) break;
       texts.push({ path: file.path, text: (await readFile(join(dir, file.path))).toString("utf8") });
@@ -269,6 +269,14 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
 
   function analysisSummary(analysis: ReturnType<typeof analyzeAppCapabilities>): StoredDraft["analysis"] {
     return { ok: analysis.ok, filesAnalyzed: analysis.filesAnalyzed, notes: analysis.notes.map(n => n.slice(0, 300)) };
+  }
+
+  async function withIncludedIntegrations(draft: StoredDraft): Promise<StoredDraft> {
+    const analysis = await analyze(cleanDir(draft), draft.files, draft.state.excluded);
+    return {
+      ...draft, analysis: analysisSummary(analysis),
+      listing: { ...draft.listing, integrations: declaredIntegrations(analysis, draft.listing.integrations) },
+    };
   }
 
   async function withLock<T>(id: string, fn: () => Promise<T>, caller: "request" | "worker" = "request"): Promise<T> {
@@ -434,7 +442,11 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
             case "visibility": next = { ...next, visibility: patch.visibility, autoUpdate: patch.autoUpdate, step: "ready" }; break;
             case "decide": next = { ...next, state: decide(draft.state, patch.findingId, patch.decision) }; break;
             case "seen": next = { ...next, state: markSeen(draft.state, patch.group) }; break;
-            case "leave_out": if (!draft.files.some(f => f.path === patch.file)) throw new StoreError("not_found"); next = { ...next, state: leaveOut(draft.state, patch.file) }; break;
+            case "leave_out": {
+              if (!draft.files.some(f => f.path === patch.file)) throw new StoreError("not_found");
+              next = await withIncludedIntegrations({ ...next, state: leaveOut(draft.state, patch.file) });
+              break;
+            }
             default: { const exhaustive: never = patch; throw new StoreError("invalid_request", exhaustive); }
           }
         } catch (error) {
@@ -492,12 +504,15 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
      */
     async submit(id: string, send: (submission: StoreSubmission) => Promise<{ listingId: string; versionId: string; version: string }>): Promise<StorePublishDraft> {
       const prepared = await withLock(id, async () => {
-        const draft = await get(id);
-        assertIdle(draft);
-        if (draft.submission) throw new StoreError("conflict");
+        const current = await get(id);
+        assertIdle(current);
+        if (current.submission) throw new StoreError("conflict");
         if (activeScrub === id) throw new StoreError("busy");
-        if (!submitGuard(draft.state).ok) throw new StoreError("conflict");
-        const excluded = new Set(draft.state.excluded);
+        if (!submitGuard(current.state).ok) throw new StoreError("conflict");
+        const excluded = new Set(current.state.excluded);
+        // Repair declarations saved by older gateways on first submit. A pending
+        // request has to use the exact listing it may already have published.
+        const draft = !current.pendingRequestId && excluded.size > 0 ? await withIncludedIntegrations(current) : current;
         const findings = draft.state.findings.filter(f => !excluded.has(f.file));
         // Findings are bounded by the clean copy's file cap and the scanner's per-file cap.
         const removals = Map.groupBy(findings.filter(f => f.state === "removed"), f => f.file);

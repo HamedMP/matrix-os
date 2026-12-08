@@ -212,8 +212,10 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect(done.findings.some(f => f.file === "index.html" && f.kind === "personal")).toBe(true);
   });
 
-  it("Check again scans new bytes of a previously excluded file and keeps unchanged exclusions", async () => {
+  it("declares only included integration actions, and restores them when Check again re-includes a file", async () => {
     const file = "dist/assets/index.js";
+    const integrationCalls = "MatrixOS.integrations.gmail.send_email({});\nMatrixOS.integrations.google_calendar.create_event({});";
+    await writeFile(join(appDir("garden"), file), `var s='${FAKE_STRIPE}';\n${integrationCalls}`);
     const app = build();
     const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
     const route = `/api/store/drafts/${created.id}`;
@@ -221,18 +223,55 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
       expect((await send(app, "POST", `${route}/scrub`, { type: "start" })).status).toBe(202);
       return waitScrub(app, created.id);
     };
+    const configured = StorePublishDraftSchema.parse(await (await send(app, "PATCH", route, {
+      type: "details", baseRevision: created.revision,
+      listing: { ...created.listing, integrations: created.listing.integrations.map(integration => integration.service === "google_calendar"
+        ? { ...integration, required: false, withoutIt: "Only local plans are shown" } : integration) },
+    })).json());
+    expect(configured.listing.integrations).toContainEqual(expect.objectContaining({ service: "gmail", actions: ["send_email"] }));
     const scanned = await scrub();
     expect(scanned.findings).toContainEqual(expect.objectContaining({ file, state: "blocked" }));
     const excluded = StorePublishDraftSchema.parse(await (await send(app, "PATCH", route, { type: "leave_out", file, baseRevision: scanned.revision })).json());
     expect(excluded.excludedFiles).toContain(file);
     const refresh = async () => StorePublishDraftSchema.parse(await (await send(app, "POST", `${route}/refresh`, { type: "refresh" })).json());
-    expect((await refresh()).excludedFiles).toContain(file);
+    const surviving = [{ service: "google_calendar", actions: ["list_events"], required: false, withoutIt: "Only local plans are shown" }];
+    expect(excluded.listing.integrations).toEqual(surviving);
+    const unchanged = await refresh();
+    expect(unchanged.excludedFiles).toContain(file);
+    expect(unchanged.listing.integrations).toEqual(surviving);
 
-    await writeFile(join(appDir("garden"), file), "const contact = 'maya@acme.studio';");
+    await writeFile(join(appDir("garden"), file), `${integrationCalls}\nconst contact = 'maya@acme.studio';`);
     const updated = await refresh();
     expect(updated.excludedFiles).not.toContain(file);
+    expect(updated.listing.integrations).toEqual(expect.arrayContaining([
+      { service: "gmail", actions: ["send_email"], required: true, withoutIt: "" },
+      { ...surviving[0], actions: expect.arrayContaining(["create_event", "list_events"]) },
+    ]));
     expect(updated.canSubmit.reason).toBe("scrub_incomplete");
     expect((await scrub()).findings).toContainEqual(expect.objectContaining({ file, kind: "personal", state: "unseen" }));
+  });
+
+  it("repairs stale declarations when submitting a draft with an existing exclusion", async () => {
+    submitted.length = 0;
+    await makeApp("legacy-integrations", { runtime: "static" }, {
+      "index.html": "<p>Public app</p>",
+      "mail.js": "MatrixOS.integrations.gmail.send_email({});",
+    });
+    const app = build("all", true);
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "legacy-integrations" })).json());
+    const route = `/api/store/drafts/${created.id}`;
+    expect((await send(app, "POST", `${route}/scrub`, { type: "start" })).status).toBe(202);
+    const scanned = await waitScrub(app, created.id);
+    const excluded = await send(app, "PATCH", route, { type: "leave_out", file: "mail.js", baseRevision: scanned.revision });
+    expect(excluded.status).toBe(200);
+    const draftPath = join(homePath, "data/store-staging/drafts", created.id, "draft.json");
+    const stored = JSON.parse(await readFile(draftPath, "utf8"));
+    // An older gateway saved the exclusion while leaving the original declaration on disk.
+    await writeFile(draftPath, JSON.stringify({ ...stored, listing: created.listing }));
+    const response = await send(build("all", true), "POST", `${route}/submit`, { type: "submit" });
+    expect(response.status).toBe(200);
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]!.body.listing.integrations).toEqual([]);
   });
 
   it("refuses symlinks, caps open drafts at 3, and the publish kill switch pauses mutations", async () => {
