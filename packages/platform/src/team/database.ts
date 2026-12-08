@@ -209,6 +209,7 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
     )
   `.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_organization_audit_org_created ON organization_audit(organization_id, created_at DESC)`.execute(db);
+  await sql`
     CREATE TABLE IF NOT EXISTS organization_access_requests (
       request_id UUID PRIMARY KEY,
       organization_id TEXT NOT NULL CHECK (char_length(organization_id) BETWEEN 1 AND 128),

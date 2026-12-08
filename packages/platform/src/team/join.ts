@@ -18,6 +18,8 @@ import { TeamOrgError } from "./http.js";
 import { hashInviteCode } from "./invite-codes.js";
 
 export const UPSTREAM_MAX_ATTEMPTS = 5;
+/** A claimed Clerk attempt (10 s timeout) owns its row for this long. */
+export const CLAIM_LEASE_MS = 60_000;
 export const NEW_INVITE_REQUESTS_PER_HOUR = 3;
 const HOUR_MS = 60 * 60_000;
 const NEW_INVITE_REQUEST_TTL_MS = 7 * 24 * HOUR_MS;
@@ -102,7 +104,9 @@ export class TeamJoin {
       .executeTakeFirst();
     const existing = await this.redemption(invite.invite_id, actorId);
     if (member) {
-      if (existing && existing.state !== "joined") await this.markJoined(invite, actorId);
+      // Already a member (Clerk agrees): finish a join that was only waiting on Clerk. A join waiting for
+      // an admin stays waiting, so its teams are never applied without approval.
+      if (existing?.state === "awaiting_upstream") await this.markJoined(invite, actorId);
       return { status: "joined", organizationId: invite.organization_id, organizationName };
     }
     if (existing) return this.resumeExisting(invite, actorId, existing.state, organizationName);
@@ -153,14 +157,24 @@ export class TeamJoin {
   /** Clerk membership, outside any transaction; then joined + invite groups in one transaction. */
   private async completeUpstream(invite: InviteRow, actorId: string, organizationName: string): Promise<AcceptInviteResult> {
     if (!this.deps.upstream) return { status: "pending", organizationName };
+    // Claim one attempt before calling Clerk: only while attempts remain, the invite is not revoked, and
+    // no other caller claimed it within the lease. The sweeper never fails a row inside its lease, so a
+    // seat cannot be returned while a Clerk call for it may still succeed.
+    const leaseStart = new Date(this.now().getTime() - CLAIM_LEASE_MS);
+    const claimed = await this.deps.db.updateTable("organization_invite_redemptions")
+      .set({ attempts: sql`attempts + 1`, updated_at: this.now() })
+      .where("invite_id", "=", invite.invite_id).where("actor_id", "=", actorId).where("state", "=", "awaiting_upstream")
+      .where("attempts", "<", UPSTREAM_MAX_ATTEMPTS)
+      .where((eb) => eb.or([eb("attempts", "=", 0), eb("updated_at", "<=", leaseStart)]))
+      .where((eb) => eb.exists(eb.selectFrom("organization_invites").select("invite_id")
+        .where("invite_id", "=", invite.invite_id).where("state", "<>", "revoked")))
+      .returning("attempts")
+      .executeTakeFirst();
+    if (!claimed) return { status: "pending", organizationName };
     try {
       await this.deps.upstream.createMembership(invite.organization_id, actorId, invite.role);
     } catch (error: unknown) {
       console.warn("[team] Clerk membership failed", error instanceof Error ? error.name : "UnknownError");
-      await this.deps.db.updateTable("organization_invite_redemptions")
-        .set({ attempts: sql`attempts + 1`, updated_at: this.now() })
-        .where("invite_id", "=", invite.invite_id).where("actor_id", "=", actorId).where("state", "=", "awaiting_upstream")
-        .execute();
       return { status: "pending", organizationName };
     }
     await this.markJoined(invite, actorId);
@@ -208,6 +222,8 @@ export class TeamJoin {
       .executeTakeFirst();
     if (!invite) throw new TeamOrgError("not_found", "Invite not found");
     const decided = await this.deps.db.transaction().execute(async (trx) => {
+      // Same lock order as revoke: the invite row before its redemptions (no deny/revoke deadlock).
+      await lockInviteRow(trx, input.inviteId);
       const row = await trx.updateTable("organization_invite_redemptions")
         .set({ state: input.decision === "approve" ? "awaiting_upstream" : "denied", decided_by: input.decidedBy, updated_at: this.now() })
         .where("invite_id", "=", input.inviteId).where("actor_id", "=", input.actorId).where("state", "=", "awaiting_approval")
@@ -234,15 +250,19 @@ export class TeamJoin {
     let retried = 0;
     let failed = 0;
     for (const row of stuck) {
-      if (Number(row.attempts) >= UPSTREAM_MAX_ATTEMPTS) {
-        await this.deps.db.transaction().execute(async (trx) => {
-          const marked = await trx.updateTable("organization_invite_redemptions")
+      if (Number(row.attempts) >= UPSTREAM_MAX_ATTEMPTS || row.state === "revoked") {
+        const leaseStart = new Date(this.now().getTime() - CLAIM_LEASE_MS);
+        const marked = await this.deps.db.transaction().execute(async (trx) => {
+          await lockInviteRow(trx, row.invite_id);
+          const updated = await trx.updateTable("organization_invite_redemptions")
             .set({ state: "failed", updated_at: this.now() })
             .where("invite_id", "=", row.invite_id).where("actor_id", "=", row.actor_id).where("state", "=", "awaiting_upstream")
+            .where("updated_at", "<=", leaseStart)
             .returning("actor_id").executeTakeFirst();
-          if (marked) await returnSeat(trx, row.invite_id);
+          if (updated) await returnSeat(trx, row.invite_id);
+          return Boolean(updated);
         });
-        failed += 1;
+        if (marked) failed += 1;
         continue;
       }
       await this.completeUpstream(row, row.actor_id, row.organization_name);
@@ -257,28 +277,33 @@ export class TeamJoin {
     if (!invite) return;
     const since = new Date(this.now().getTime() - HOUR_MS);
     const requesterEmail = email.trim().toLowerCase();
-    const [byEmail, byCode] = await Promise.all([
-      this.deps.db.selectFrom("organization_access_requests").select((eb) => eb.fn.countAll<string>().as("count"))
-        .where("kind", "=", "new_invite").where("requester_email", "=", requesterEmail).where("created_at", ">=", since).executeTakeFirstOrThrow(),
-      this.deps.db.selectFrom("organization_access_requests").select((eb) => eb.fn.countAll<string>().as("count"))
-        .where("kind", "=", "new_invite").where("subject_ref", "=", invite.invite_id).where("created_at", ">=", since).executeTakeFirstOrThrow(),
-    ]);
-    if (Number(byEmail.count) >= NEW_INVITE_REQUESTS_PER_HOUR || Number(byCode.count) >= NEW_INVITE_REQUESTS_PER_HOUR) return;
     const requestId = randomUUID();
-    const inserted = await this.deps.db.insertInto("organization_access_requests").values({
-      request_id: requestId,
-      organization_id: invite.organization_id,
-      kind: "new_invite",
-      subject_ref: invite.invite_id,
-      requester_email: requesterEmail,
-      requester_actor_id: null,
-      requested_level: null,
-      message: null,
-      state: "pending",
-      expires_at: new Date(this.now().getTime() + NEW_INVITE_REQUEST_TTL_MS),
-      decided_by: null,
-      created_at: this.now(),
-    }).onConflict((conflict) => conflict.doNothing()).returning("request_id").executeTakeFirst();
+    const inserted = await this.deps.db.transaction().execute(async (trx) => {
+      // Both caps are read and written under their own locks, taken in a fixed order (email, then code).
+      await sql`SELECT pg_advisory_xact_lock(hashtext(${`team-new-invite:email:${requesterEmail}`}))`.execute(trx);
+      await sql`SELECT pg_advisory_xact_lock(hashtext(${`team-new-invite:code:${invite.invite_id}`}))`.execute(trx);
+      const [byEmail, byCode] = await Promise.all([
+        trx.selectFrom("organization_access_requests").select((eb) => eb.fn.countAll<string>().as("count"))
+          .where("kind", "=", "new_invite").where("requester_email", "=", requesterEmail).where("created_at", ">=", since).executeTakeFirstOrThrow(),
+        trx.selectFrom("organization_access_requests").select((eb) => eb.fn.countAll<string>().as("count"))
+          .where("kind", "=", "new_invite").where("subject_ref", "=", invite.invite_id).where("created_at", ">=", since).executeTakeFirstOrThrow(),
+      ]);
+      if (Number(byEmail.count) >= NEW_INVITE_REQUESTS_PER_HOUR || Number(byCode.count) >= NEW_INVITE_REQUESTS_PER_HOUR) return undefined;
+      return trx.insertInto("organization_access_requests").values({
+        request_id: requestId,
+        organization_id: invite.organization_id,
+        kind: "new_invite",
+        subject_ref: invite.invite_id,
+        requester_email: requesterEmail,
+        requester_actor_id: null,
+        requested_level: null,
+        message: null,
+        state: "pending",
+        expires_at: new Date(this.now().getTime() + NEW_INVITE_REQUEST_TTL_MS),
+        decided_by: null,
+        created_at: this.now(),
+      }).onConflict((conflict) => conflict.doNothing()).returning("request_id").executeTakeFirst();
+    });
     if (inserted) {
       await this.deps.notifyNewInviteRequest?.({ organizationId: invite.organization_id, requestId }).catch((error: unknown) => {
         console.warn("[team] new-invite request notification failed", error instanceof Error ? error.name : "UnknownError");
@@ -287,12 +312,23 @@ export class TeamJoin {
   }
 }
 
+/** Takes the invite row lock first, matching revoke's order (invite, then redemptions). */
+async function lockInviteRow(trx: Kysely<TeamOrgDatabase>, inviteId: string) {
+  await trx.selectFrom("organization_invites").select("invite_id").where("invite_id", "=", inviteId).forUpdate().execute();
+}
+
 /** Gives a seat back: a used-up invite that is not past its expiry becomes pending again. */
 async function returnSeat(trx: Kysely<TeamOrgDatabase>, inviteId: string) {
   await trx.updateTable("organization_invites")
     .set({
       use_count: sql`greatest(use_count - 1, 0)`,
-      state: sql`CASE WHEN state = 'exhausted' AND expires_at > now() THEN 'pending' ELSE state END`,
+      // A used-up invite reopens only if it is still in date and no replacement invite for the same
+      // email is pending (the pending-email unique index would otherwise reject it).
+      state: sql`CASE WHEN state = 'exhausted' AND expires_at > now() AND NOT EXISTS (
+        SELECT 1 FROM organization_invites other
+        WHERE other.organization_id = organization_invites.organization_id AND other.state = 'pending'
+          AND other.email_lower = organization_invites.email_lower AND other.invite_id <> organization_invites.invite_id
+      ) THEN 'pending' ELSE state END`,
       revision: sql`revision + 1`,
     })
     .where("invite_id", "=", inviteId)

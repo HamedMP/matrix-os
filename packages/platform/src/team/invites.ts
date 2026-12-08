@@ -170,12 +170,19 @@ export class TeamInvites {
   /** Revokes at once. Returns the new revision for Undo. A second revoke is a no-op. */
   async revoke(input: { organizationId: string; inviteId: string; actorId: string }): Promise<{ revision: number }> {
     const row = await this.deps.db.transaction().execute(async (trx) => {
+      // Lock order on every path that touches both: the invite row first, then its redemptions.
       const revoked = await trx.updateTable("organization_invites")
         .set({ state: "revoked", revoked_at: this.now(), revision: sql`revision + 1` })
-        .where("invite_id", "=", input.inviteId).where("organization_id", "=", input.organizationId).where("state", "=", "pending")
+        .where("invite_id", "=", input.inviteId).where("organization_id", "=", input.organizationId).where("state", "in", ["pending", "exhausted"])
         .returning(["revision", "clerk_invitation_id"])
         .executeTakeFirst();
-      if (revoked) await recordOrgAudit(trx, { organizationId: input.organizationId, actorId: input.actorId, action: "team.invite.revoked", subjectRef: input.inviteId });
+      // Joins still waiting on an admin end with the invite; joins waiting on Clerk are failed by the
+      // sweeper once no claim can still be in flight (join.ts claims refuse a revoked invite).
+      if (revoked) {
+        await trx.updateTable("organization_invite_redemptions").set({ state: "denied", updated_at: this.now() })
+          .where("invite_id", "=", input.inviteId).where("state", "=", "awaiting_approval").execute();
+        await recordOrgAudit(trx, { organizationId: input.organizationId, actorId: input.actorId, action: "team.invite.revoked", subjectRef: input.inviteId });
+      }
       return revoked;
     });
     if (!row) {

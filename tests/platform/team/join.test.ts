@@ -169,7 +169,12 @@ describe("Join page and acceptance (spec 2789 A3)", () => {
     clerk.createMembership.mockRejectedValue(new Error("Clerk upstream responded 503"));
     actor = newcomer;
     expect(await (await call("POST", "/api/join/accept", { code })).json()).toEqual({ status: "pending", organizationName: "Northwind" });
-    for (let attempt = 0; attempt < 4; attempt += 1) await composition.join!.retryAwaitingUpstream();
+    // Each claim holds a 60 s lease; retries happen after it.
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      clock = new Date(clock.getTime() + 61_000);
+      await composition.join!.retryAwaitingUpstream();
+    }
+    clock = new Date(clock.getTime() + 61_000);
     expect(await composition.join!.retryAwaitingUpstream()).toEqual({ retried: 0, failed: 1 });
     const redemption = await db.selectFrom("organization_invite_redemptions").select("state").executeTakeFirstOrThrow();
     expect(redemption.state).toBe("failed");
@@ -196,5 +201,53 @@ describe("Join page and acceptance (spec 2789 A3)", () => {
     const { call } = await app();
     expect((await call("POST", "/api/join/landing", { code: "A".repeat(22) })).status).toBe(503);
     expect((await call("POST", "/api/join/request", { code: "A".repeat(22), email: "a@x.test" })).status).toBe(503);
+  });
+
+  describe("review fixes (#4126)", () => {
+    it("never returns a seat while a claimed Clerk call is still inside its lease", async () => {
+      const { call, composition } = await app();
+      const { code } = await createLink(call, { maxUses: 1 });
+      clerk.createMembership.mockRejectedValue(new Error("Clerk upstream responded 503"));
+      actor = newcomer;
+      await call("POST", "/api/join/accept", { code });
+      await db.updateTable("organization_invite_redemptions").set({ attempts: 5 }).execute();
+      // Inside the lease of the last claim: nothing fails yet.
+      expect(await composition.join!.retryAwaitingUpstream()).toEqual({ retried: 0, failed: 0 });
+      clock = new Date(clock.getTime() + 61_000);
+      expect(await composition.join!.retryAwaitingUpstream()).toEqual({ retried: 0, failed: 1 });
+    });
+
+    it("a revoked link admits nobody, even a join that was waiting on Clerk", async () => {
+      const { call, composition } = await app();
+      const { code, inviteId } = await createLink(call, { maxUses: 3 });
+      clerk.createMembership.mockRejectedValueOnce(new Error("Clerk upstream responded 503"));
+      actor = newcomer;
+      expect((await (await call("POST", "/api/join/accept", { code })).json()).status).toBe("pending");
+      actor = admin;
+      await call("DELETE", `/api/organizations/${org}/invites/${inviteId}`);
+      clock = new Date(clock.getTime() + 61_000);
+      actor = newcomer;
+      await call("POST", "/api/join/accept", { code });
+      await composition.join!.retryAwaitingUpstream();
+      expect(clerk.createMembership).toHaveBeenCalledTimes(1);
+      const redemption = await db.selectFrom("organization_invite_redemptions").select("state").executeTakeFirstOrThrow();
+      expect(redemption.state).toBe("failed");
+    });
+
+    it("an existing member's replay does not approve a join that waits for an admin", async () => {
+      const { call } = await app();
+      const group = OrganizationGroupSchema.parse(await (await call("POST", `/api/organizations/${org}/groups`, { name: "Finance" })).json());
+      const { code } = await createLink(call, { requireApproval: true, groupIds: [group.groupId] });
+      actor = newcomer;
+      expect((await (await call("POST", "/api/join/accept", { code })).json()).status).toBe("awaiting_approval");
+      upstreamMembers.push(newcomer);
+      await projection.reconcile(org);
+      expect((await (await call("POST", "/api/join/accept", { code })).json()).status).toBe("joined");
+      const redemption = await db.selectFrom("organization_invite_redemptions").select("state").executeTakeFirstOrThrow();
+      expect(redemption.state).toBe("awaiting_approval");
+      actor = admin;
+      const groups = OrganizationGroupListSchema.parse(await (await call("GET", `/api/organizations/${org}/groups`)).json());
+      expect(groups.groups[0]!.memberActorIds).not.toContain(newcomer);
+    });
   });
 });
