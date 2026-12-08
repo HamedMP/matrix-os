@@ -1,7 +1,7 @@
 // Outcome: Studio's on/off state and layout survive an Electron restart, while an older build that
 // only knows Desktop/Canvas never sees "studio" in desktopShell. Faults detected: Studio written into
 // desktopShell.mode (breaks downgrade), studioShell not round-tripping, a corrupt value crashing boot.
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -27,9 +27,8 @@ describe("Studio local state", () => {
     const root = await dir();
     const store = createLocalStore({ dir: root });
     await store.set("firstRun", { version: 1, completed: false, choice: null, facts: [] });
-    const file = (await import("node:fs/promises")).readFile;
     const path = join(root, "state.json");
-    const raw = JSON.parse(await file(path, "utf8").catch(() => "{}"));
+    const raw = JSON.parse(await readFile(path, "utf8"));
     raw.studioShell = { version: 1, active: "yes" };
     await writeFile(path, JSON.stringify(raw));
     const reopened = createLocalStore({ dir: root });
