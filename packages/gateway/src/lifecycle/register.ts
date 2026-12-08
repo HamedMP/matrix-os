@@ -15,11 +15,11 @@ import type { LifecycleFlag } from "@matrix-os/contracts/lifecycle";
 import { lifecycleFlagOn, type FlagReader } from "./gate.js";
 
 /** WS-4 calls this at the next turn boundary after a limit (spec 2792 LC-19, decision D20). */
-export const ACCOUNT_SWITCH_PORT: StudioV2Port<AccountSwitchPort> = { id: "ws15.account-switch" };
+export const ACCOUNT_SWITCH_PORT: StudioV2Port<AccountSwitchPort> = { id: "lifecycle.accountSwitch" };
 /** WS-4 provides session counts and idle sessions for the computer-full dialog (spec 2792 LC-24). */
 /** WS-2 provides it (decision D25); same id and shape as its token. */
 export const FEATURE_GATE_PORT: StudioV2Port<{ isEnabled(flag: string): Promise<boolean> }> = { id: "public-api.featureGate" };
-export const SESSION_CAPACITY_PORT: StudioV2Port<SessionCapacitySource> = { id: "ws4.session-capacity" };
+export const SESSION_CAPACITY_PORT: StudioV2Port<SessionCapacitySource> = { id: "agents.sessionCapacity" };
 /** WS-4 continues a paused session after 5.6b (interface gap, D20). */
 export const SESSION_CONTROL_PORT: StudioV2Port<SessionControlPort> = { id: "agents.sessionControl" };
 /** WS-16's Matrix AI credit state; credit is offered on 5.6b only when it reports a balance. */

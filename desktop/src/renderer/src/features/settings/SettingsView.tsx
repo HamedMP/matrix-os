@@ -49,7 +49,8 @@ import { studioLifecycleEnabledNow, useStudioLifecycleEnabled } from "./studio-l
 import DesktopVoiceSettings, { VoiceSettingsIcon, useVoiceSettingsVisible } from "../voice/DesktopVoiceSettings";
 import { lifecycleFlagsOn } from "@matrix-os/ui/billing";
 import "@matrix-os/ui/settings.css";
-import { ensureDesktopSettingsPages, INSTALLED_APPS_FLAG } from "./studio-settings-pages";
+import { ensureDesktopSettingsPages } from "./studio-settings-pages";
+import { useDesktopSettingsFlagOn } from "./desktop-settings-flags";
 import { ensureDesktopUsageSegment } from "./studio-status-usage";
 import { ensureDesktopSettingsCommands } from "./studio-commands";
 
@@ -150,6 +151,7 @@ export function SettingsSidebar({
   const viewsPluginsEnabled = useDesktopStudioFlag("studio_v2_api");
   const voiceVisible = useVoiceSettingsVisible();
   const studio = useStudioLifecycleEnabled();
+  const flagOn = useDesktopSettingsFlagOn();
   if (studio) {
     // The host's sidebar becomes the shared Settings nav (spec 2792 LC-11),
     // bounded to the sidebar so expanded groups scroll instead of overflowing.
@@ -158,7 +160,7 @@ export function SettingsSidebar({
         <SettingsRegistryNav
           activeId={section}
           onNavigate={(id) => onSectionChange(id as SettingsSectionId)}
-          flagOn={(flag) => flag !== INSTALLED_APPS_FLAG || installsAvailable}
+          flagOn={flagOn}
         />
       </div>
     );
@@ -209,8 +211,7 @@ function StudioSettingsView({ section, controlled, onNavigate, automaticCreditRe
   automaticCreditRefreshEnabled: boolean;
   active: boolean;
 }) {
-  const installsAvailable = useInstalledApps()?.available === true;
-  const flagOn = (flag: string) => flag !== INSTALLED_APPS_FLAG || installsAvailable;
+  const flagOn = useDesktopSettingsFlagOn();
   const context = { automaticCreditRefreshEnabled, active };
   return (
     <div className="flex min-h-0 flex-1">

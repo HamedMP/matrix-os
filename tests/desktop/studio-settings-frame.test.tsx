@@ -67,7 +67,7 @@ describe("Electron Settings with the Studio v2 frame", () => {
     expect(view.legacySettingsSectionId("usage")).toBe("ai-usage");
     expect(view.legacySettingsSectionId("integrations")).toBe("services");
     expect(view.legacySettingsSectionId("mcp")).toBe("mcps");
-    expect(view.legacySettingsSectionId("voice")).toBe("agents-providers");
+    expect(view.legacySettingsSectionId("no-such-page")).toBe("agents-providers");
     render(<><view.SettingsSidebar section={"usage" as never} onSectionChange={() => undefined} /><view.default section={"usage" as never} /></>);
     expect(await screen.findByText("Electron usage page")).toBeTruthy();
     const nav = screen.getByRole("navigation", { name: "Settings sections" });

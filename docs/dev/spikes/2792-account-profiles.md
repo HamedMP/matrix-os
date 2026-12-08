@@ -5,7 +5,7 @@ Question (spec 2792 Q7 / open question 27b): can two logins of the same harness 
 ## What is built
 
 - `resolveHarnessAccountEnv(home, harness, memberId)` returns `CLAUDE_CONFIG_DIR` (Claude Code) or `CODEX_HOME` (Codex) pointing at `~/.matrix/ai-accounts/<member-id>`, created with mode 0700, symlinks refused, the path built from the member UUID only.
-- WS-4/WS-5 spawners get it from the Studio port `ws15.account-switch`.
+- WS-4/WS-5 spawners get it from the Studio port `lifecycle.accountSwitch`.
 - Removing a pool member deletes its profile directory.
 
 ## What is verified
