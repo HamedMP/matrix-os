@@ -157,7 +157,7 @@ describe("races.diff and races.merge (service, real git)", () => {
           created.push(input.branch);
           return { ok: true, id: `wt${created.length}`, path };
         },
-        async remove() {},
+        async remove() { return true; },
       },
     });
     try {

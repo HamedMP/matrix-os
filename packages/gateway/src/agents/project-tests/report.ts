@@ -125,7 +125,11 @@ function pytest(lines: string[]): Omit<TestReport, "moreFailures"> | null {
   return { framework: "pytest", passed: num(summary, /(\d+) passed/), failed: num(summary, /(\d+) failed/) + num(summary, /(\d+) errors?/), failures, passedFiles: [] };
 }
 
-export function parseTestReport(raw: string): TestReport {
+/** Failures remembered for "Re-run failed", beyond the 50 a run shows. */
+export const MAX_REMEMBERED_FAILURES = 2_000;
+
+/** The report as shown (failures capped at 50) plus every parsed failure, for "Re-run failed". */
+export function parseTestRun(raw: string): { report: TestReport; allFailures: ProjectTestFailure[] } {
   const lines = raw.replace(ANSI, "").replace(/\r/g, "").split("\n");
   for (const parse of [vitest, jest, bun, pytest]) {
     const report = parse(lines);
@@ -133,14 +137,21 @@ export function parseTestReport(raw: string): TestReport {
     const ran = (report.passed ?? 0) + (report.failed ?? 0);
     const kept = report.failures.slice(0, PROJECT_TEST_MAX_FAILURES);
     return {
-      framework: report.framework,
-      // Vacuous truth: a run with no tests has no counts.
-      passed: ran > 0 ? report.passed : null,
-      failed: ran > 0 ? report.failed : null,
-      failures: kept,
-      moreFailures: Math.max(0, Math.max(report.failures.length, report.failed ?? 0) - kept.length),
-      passedFiles: report.passedFiles.slice(0, PROJECT_TEST_MAX_FILES),
+      report: {
+        framework: report.framework,
+        // Vacuous truth: a run with no tests has no counts.
+        passed: ran > 0 ? report.passed : null,
+        failed: ran > 0 ? report.failed : null,
+        failures: kept,
+        moreFailures: Math.max(0, Math.max(report.failures.length, report.failed ?? 0) - kept.length),
+        passedFiles: report.passedFiles.slice(0, PROJECT_TEST_MAX_FILES),
+      },
+      allFailures: report.failures.slice(0, MAX_REMEMBERED_FAILURES),
     };
   }
-  return { framework: null, passed: null, failed: null, failures: [], moreFailures: 0, passedFiles: [] };
+  return { report: { framework: null, passed: null, failed: null, failures: [], moreFailures: 0, passedFiles: [] }, allFailures: [] };
+}
+
+export function parseTestReport(raw: string): TestReport {
+  return parseTestRun(raw).report;
 }
