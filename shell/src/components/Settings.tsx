@@ -210,7 +210,7 @@ interface SettingsFrameProps extends SettingsProps {
 function SettingsFrame({
   open,
   onOpenChange,
-  defaultSection = "agents-providers",
+  defaultSection,
   navigationRequestId = 0,
   lockedSection,
   closeDisabled = false,
@@ -229,7 +229,7 @@ function SettingsFrame({
   const studioLifecycle = useStudioLifecycleEnabled();
   const onboardingMode = onboardingDefaultInstalls !== undefined;
   const mobile=useMobileViewport();
-  const canonicalDefaultSection = normalizeSettingsSectionId(defaultSection);
+  const canonicalDefaultSection = normalizeSettingsSectionId(defaultSection ?? "agents-providers");
   const canonicalLockedSection = lockedSection === undefined
     ? undefined
     : normalizeSettingsSectionId(lockedSection);
@@ -250,11 +250,9 @@ function SettingsFrame({
   // BillingGate uses lockedSection for setup admission. Inactive billing only
   // redirects a generic opening; an explicit Settings link such as the owner
   // write-approval pill must keep its destination.
-  const openingSection = resolvedLockedSection ?? (
-    showBillingSection && billingActive === false && resolvedDefaultSection === "agents-providers"
-      ? "billing"
-      : resolvedDefaultSection
-  );
+  const redirectToBilling = showBillingSection && billingActive === false && resolvedDefaultSection === "agents-providers"
+    && (!studioLifecycle || defaultSection === undefined);
+  const openingSection = resolvedLockedSection ?? (redirectToBilling ? "billing" : resolvedDefaultSection);
   const [mobileDetail, setMobileDetail] = useState(openingSection !== "appearance");
   const showMobileAccountFooter = mobile && mobileDetail
     && (Boolean(resolvedLockedSection) || onboardingMode || closeDisabled);
@@ -284,7 +282,7 @@ function SettingsFrame({
   // setState during render is the supported pattern.
   // react-doctor-disable-next-line react-doctor/no-derived-useState -- transition tracker for prior open/link state so the guarded render-time adjustment detects a new request
   // react-doctor-disable-next-line react-doctor/rerender-state-only-in-handlers -- intentionally state, not a ref: it IS read during render (in `justOpened` below) to drive the adjustment; the rule's "use useRef" advice would force ref reads/writes during render, which React Compiler flags as unoptimizable
-  const [previousNavigation, setPreviousNavigation] = useState({ open, requestId: navigationRequestId });
+  const [previousNavigation, setPreviousNavigation] = useState({ open, requestId: navigationRequestId, defaultSection });
   // Delayed unmount so the exit animation has time to play. `visible`
   // flips one frame after mount so the enter transition has a distinct
   // "from" state to animate out of. Same pattern as VocalPanel.
@@ -327,14 +325,22 @@ function SettingsFrame({
   // it — so it cannot be a pure render-time derivation.
   const justOpened = open && !previousNavigation.open;
   const sectionRequested = navigationRequestId !== previousNavigation.requestId;
-  if (open !== previousNavigation.open || sectionRequested) setPreviousNavigation({ open, requestId: navigationRequestId });
+  const defaultChanged = defaultSection !== previousNavigation.defaultSection;
+  if (open !== previousNavigation.open || sectionRequested || defaultChanged) {
+    setPreviousNavigation({ open, requestId: navigationRequestId, defaultSection });
+  }
   if (open && resolvedLockedSection) {
     if (activeSection !== resolvedLockedSection) setActiveSection(resolvedLockedSection);
     if (!mobileDetail) setMobileDetail(true);
-  } else if (open && (justOpened || sectionRequested)) {
-    setMobileDetail(openingSection !== "appearance");
-    if (activeSection !== openingSection) setActiveSection(openingSection);
-    if (studioSection !== openingSection) setStudioSection(openingSection);
+  } else if (open && (justOpened || sectionRequested || (defaultChanged && defaultSection !== undefined))) {
+    if (studioFrame) {
+      if ((defaultSection !== undefined || (justOpened && redirectToBilling)) && studioSection !== openingSection) {
+        setStudioSection(openingSection);
+      }
+    } else {
+      setMobileDetail(openingSection !== "appearance");
+      if (activeSection !== openingSection) setActiveSection(openingSection);
+    }
   } else if (!open) {
     if (activeSection !== resolvedDefaultSection) setActiveSection(resolvedDefaultSection);
   }

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitForElementToBeRemoved, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const billingState = vi.hoisted(() => ({
@@ -159,6 +159,42 @@ describe("Settings panel with the Studio v2 frame", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Account\s*\d/ }));
     fireEvent.click(screen.getByRole("button", { name: "Billing" }));
     expect(await screen.findByText("Billing settings settings")).toBeTruthy();
+  });
+
+  it("reopens the last visited Studio page and gives explicit links priority", { timeout: 60_000 }, async () => {
+    const { Settings } = await import("../../shell/src/components/Settings.js");
+    const { useSettingsNavigation } = await import("../../shell/src/hooks/useSettingsNavigation.js");
+    function Launcher() {
+      const { openSettings, toggleSettings, settingsOpen, setSettingsOpen, settingsDefaultSection, settingsNavigationRequestId } = useSettingsNavigation();
+      return (
+        <>
+          <button type="button" onClick={() => openSettings()}>Open Settings</button>
+          <button type="button" onClick={toggleSettings}>Toggle Settings</button>
+          <button type="button" onClick={() => openSettings("agents-providers")}>Open provider link</button>
+          <Settings open={settingsOpen} defaultSection={settingsDefaultSection}
+            navigationRequestId={settingsNavigationRequestId} onOpenChange={setSettingsOpen} />
+        </>
+      );
+    }
+
+    render(<Launcher />);
+    fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
+    await screen.findByText("Agents and providers settings");
+    fireEvent.click(screen.getByRole("button", { name: /^Workspace\s*\d/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Computers" }));
+    expect(await screen.findByText("Computers settings")).toBeTruthy();
+
+    const closed = waitForElementToBeRemoved(screen.getByText("Computers settings"), { timeout: 5000 });
+    fireEvent.click(screen.getByRole("button", { name: "Toggle Settings" }));
+    await closed;
+    fireEvent.click(screen.getByRole("button", { name: "Toggle Settings" }));
+    expect(await screen.findByText("Computers settings")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Toggle Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
+    expect(screen.getByText("Computers settings")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open provider link" }));
+    expect(await screen.findByText("Agents and providers settings")).toBeTruthy();
   });
 
   it("survives the pages module running twice (hot reload)", async () => {

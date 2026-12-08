@@ -104,7 +104,7 @@ vi.mock("../../shell/src/components/DotGrid.js", () => ({
 }));
 
 vi.mock("../../shell/src/components/Settings.js", () => ({
-  Settings: ({ open, defaultSection, onOpenChange }: { open: boolean; defaultSection: string; onOpenChange: (open: boolean) => void }) => open ? (
+  Settings: ({ open, defaultSection, onOpenChange }: { open: boolean; defaultSection?: string; onOpenChange: (open: boolean) => void }) => open ? (
     <section aria-label="Settings destination">
       <span>{defaultSection}</span>
       <button onClick={() => onOpenChange(false)}>Close Settings dialog</button>
@@ -274,7 +274,7 @@ describe("Desktop launcher dock button by mode", () => {
     vi.unstubAllGlobals();
   });
 
-  it.each(["command", "canvas dock"])("opens agent setup from the %s after closing Connect Apps", async (entry) => {
+  it.each(["command", "canvas dock"])("opens Settings without a requested page from the %s", async (entry) => {
     resetShellMode("canvas", true);
     renderDesktop();
     const openConnectApps = async () => {
@@ -292,12 +292,22 @@ describe("Desktop launcher dock button by mode", () => {
       else fireEvent.click(screen.getByTestId("dock-settings"));
     };
     toggle();
-    expect(screen.getByRole("region", { name: "Settings destination" }).textContent).toContain("agents-providers");
+    expect(screen.getByRole("region", { name: "Settings destination" }).textContent).toBe("Close Settings dialog");
     toggle();
     expect(screen.queryByRole("region", { name: "Settings destination" })).toBeNull();
 
     await openConnectApps();
     expect(screen.getByRole("region", { name: "Settings destination" }).textContent).toContain("integrations");
+  });
+
+  it("requests Agents and providers when Web Chat opens provider Settings", { timeout: 60_000 }, async () => {
+    resetShellMode("canvas", true);
+    renderDesktop();
+    const { openProviderSettings } = await import("../../shell/src/lib/canonical-provider-setup.js");
+    act(() => openProviderSettings());
+
+    const destination = await screen.findByRole("region", { name: "Settings destination" });
+    expect(destination.textContent).toContain("agents-providers");
   });
 
   it("opens one Chat after normal startup and never reopens it after manual close or a presentation switch", async () => {

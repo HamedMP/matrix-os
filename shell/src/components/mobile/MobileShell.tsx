@@ -26,6 +26,7 @@ import { AnimatePresence, motion, MotionConfig, type PanInfo } from "framer-moti
 import { toast } from "sonner";
 import { MobileLauncher } from "./MobileLauncher";
 import { useSharedLauncherApps } from "@/hooks/useSharedLauncherApps";
+import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
 import { MobileDock } from "./MobileDock";
 import { MobileAppIcon } from "./MobileAppIcon";
 import type { MobileApp } from "./mobile-app";
@@ -155,7 +156,7 @@ interface MobileShellProps {
   cacheScope?: ShellSnapshotScope | null;
 }
 
-// react-doctor-disable-next-line react-doctor/prefer-useReducer -- the five states (apps, openStack, view, settingsOpen, time) are independent concerns with separate update sites and lifecycles (registry load, foreground stack, view mode, settings dialog, clock tick), not one related state machine; collapsing them into a reducer would couple unrelated transitions and is not a mechanical, behavior-identical change.
+// react-doctor-disable-next-line react-doctor/prefer-useReducer -- app inventory, view, clock and terminal input have independent lifecycles.
 export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenCommandPalette, cacheScope }: MobileShellProps) {
   const chat = useChatContext();
   const sharedLauncher = useSharedLauncherApps(true);
@@ -166,8 +167,7 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
   ));
   const [openStack, setOpenStack] = useState<OpenApp[]>([]);
   const [view, setView] = useState<"launcher" | "app" | "switcher">("launcher");
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsDefaultSection, setSettingsDefaultSection] = useState<"appearance" | "agents-providers">("agents-providers");
+  const { settingsOpen, setSettingsOpen, settingsDefaultSection, settingsNavigationRequestId, openSettings } = useSettingsNavigation();
   const [time, setTime] = useState("--:--");
   const [terminalInputActiveId, setTerminalInputActiveId] = useState<string | null>(null);
   const stackRef = useRef(openStack);
@@ -192,13 +192,10 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
   }, []);
 
   useEffect(() => {
-    const openProviderSettings = () => {
-      setSettingsDefaultSection("agents-providers");
-      setSettingsOpen(true);
-    };
+    const openProviderSettings = () => openSettings("agents-providers");
     window.addEventListener(OPEN_PROVIDER_SETTINGS_EVENT, openProviderSettings);
     return () => window.removeEventListener(OPEN_PROVIDER_SETTINGS_EVENT, openProviderSettings);
-  }, []);
+  }, [openSettings]);
 
   useEffect(() => {
     const handleTerminalInputActive = (event: Event) => {
@@ -352,7 +349,7 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
     setSettingsOpen(false);
     setView("app");
     enqueueTerminalLaunch(action, id);
-  }, []);
+  }, [setSettingsOpen]);
 
   const openExistingProviderTerminal = useCallback((sessionId: string) => {
     const terminal = BUILT_IN_APPS.find((app) => app.path === "__terminal__");
@@ -368,7 +365,7 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
     setSettingsOpen(false);
     setView("app");
     enqueueExistingProviderTerminal(sessionId, id);
-  }, []);
+  }, [setSettingsOpen]);
 
   useCompanyDriveChatLaunch(()=>{const app=apps.find(item=>item.path==="__chat__");if(app)openApp(app);});
 
@@ -533,10 +530,7 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
                 sharedDirectory={sharedLauncher}
                 apps={[...displayApps, ...sharedLauncher.apps.map((app) => ({ ...app, id: app.path, iconSlug: "apps" }))]}
                 onOpen={(app) => app.sharedAppTarget ? openSharedApp(app.sharedAppTarget) : openApp(app)}
-                onOpenSettings={() => {
-                  setSettingsDefaultSection("agents-providers");
-                  setSettingsOpen(true);
-                }}
+                onOpenSettings={() => openSettings()}
                 openStackCount={openStack.length}
                 onShowSwitcher={showSwitcher}
                 onCloseAll={closeAll}
@@ -603,6 +597,7 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         defaultSection={settingsDefaultSection}
+        navigationRequestId={settingsNavigationRequestId}
         onOpenAgentTerminal={openAgentSetupTerminal}
         onOpenProviderTerminalSession={openExistingProviderTerminal}
         onOpenImportedChat={(chatId) => {
