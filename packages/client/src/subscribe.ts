@@ -15,6 +15,8 @@ export interface StreamHandlers<E> {
   onFrame(frame: StreamFrame<E>): void;
   /** The connection ended. Never called after `close()`. */
   onClose(): void;
+  /** The server refused the stream for good (unauthorized, denied, not found): stop, don't retry. */
+  onFatal?(code: "unauthorized" | "denied" | "not_found"): void;
 }
 export interface StreamConnection { close(): void }
 export type StreamConnector<E> = (after: StreamCursor | undefined, handlers: StreamHandlers<E>) => StreamConnection;
@@ -43,6 +45,8 @@ export interface SubscribeOptions<E> {
   resync(): Promise<StreamCursor | undefined>;
   connection?: ConnectionMonitor;
   timers?: SubscribeTimers;
+  /** The stream was refused for good; it will not reconnect. */
+  onError?(code: "unauthorized" | "denied" | "not_found"): void;
 }
 
 export interface Subscription {
@@ -105,6 +109,12 @@ export function subscribeWithResume<E>(options: SubscribeOptions<E>): Subscripti
         live = null;
         options.connection?.markLost();
         schedule(open);
+      },
+      onFatal(code) {
+        if (mine !== generation || closed) return;
+        closed = true;
+        live = null;
+        options.onError?.(code);
       },
     });
   }

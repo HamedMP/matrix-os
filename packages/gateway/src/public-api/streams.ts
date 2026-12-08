@@ -43,6 +43,8 @@ export function mountPublicStreams(routes: Hono, options: {
   const open = new Map<string, number>();
   let total = 0;
   const closers = new Set<() => void>();
+  /** Open stream closers per token id, so a revocation ends that token's streams at once. */
+  const byToken = new Map<string, Set<() => void>>();
 
   routes.get("/stream/:operation", options.guards[0], options.guards[1], async (context) => {
     const name = context.req.param("operation") ?? "";
@@ -66,42 +68,59 @@ export function mountPublicStreams(routes: Hono, options: {
     context.header("Cache-Control", "no-store");
     return streamSSE(context, async (stream) => {
       let closed = false;
-      let close: () => void = () => undefined;
-      const done = new Promise<void>((resolve) => {
-        close = () => { if (!closed) { closed = true; resolve(); } };
-        closers.add(close);
-        stream.onAbort(close);
-      });
-      const send = (frame: StreamFrame<unknown>) => {
+      let resolveDone: () => void = () => undefined;
+      const done = new Promise<void>((resolve) => { resolveDone = resolve; });
+      const close = () => { if (!closed) { closed = true; resolveDone(); } };
+      closers.add(close);
+      const tokenId = caller.kind === "token" ? caller.claims.tid : null;
+      if (tokenId) {
+        const set = byToken.get(tokenId) ?? new Set<() => void>();
+        set.add(close);
+        byToken.set(tokenId, set);
+      }
+      stream.onAbort(close);
+      // A token stream ends when its access JWT does; the client resumes with a fresh one (spec 2773 K4).
+      const expiresIn = caller.kind === "token" && caller.claims.exp ? caller.claims.exp * 1000 - Date.now() : null;
+      const expiry = expiresIn !== null ? setTimeout(close, Math.max(0, expiresIn)) : null;
+      let heartbeat: ReturnType<typeof setInterval> | null = null;
+      let unsubscribe: () => void = () => undefined;
+      const write = (event: string, data: string) => {
         if (closed) return;
-        void stream.writeSSE({ event: frame.type, data: JSON.stringify(frame) }).catch((error: unknown) => {
+        stream.writeSSE({ event, data }).catch((error: unknown) => {
           console.warn("[public-api] stream write failed", error instanceof Error ? error.name : "UnknownError");
-          closed = true;
+          close();
         });
       };
-      // Subscribe before replaying, holding live frames, so nothing falls between the two.
-      const held: (StreamFrame<unknown> & { type: "event" })[] = [];
-      let live = false;
-      const unsubscribe = source.subscribe(caller.principal, (frame) => {
-        if (live) send(frame);
-        else if (held.length < 1_000) held.push(frame);
-      });
-      const replay = log.since(after);
-      let lastSeq = 0;
-      if (replay.kind === "resync_required") send({ type: "resync_required" });
-      else for (const frame of replay.frames) { send(frame); lastSeq = frame.seq; }
-      for (const frame of held) if (frame.seq > lastSeq) send(frame);
-      live = true;
-      const heartbeat = setInterval(() => {
-        if (!closed) void stream.writeSSE({ event: "heartbeat", data: "{}" }).catch((error: unknown) => {
-          console.warn("[public-api] stream heartbeat failed", error instanceof Error ? error.name : "UnknownError");
-          closed = true;
+      const send = (frame: StreamFrame<unknown>) => write(frame.type, JSON.stringify(frame));
+      try {
+        // Subscribe before replaying, holding live frames, so nothing falls between the two.
+        const held: (StreamFrame<unknown> & { type: "event" })[] = [];
+        let live = false;
+        unsubscribe = source.subscribe(caller.principal, (frame) => {
+          if (live) send(frame);
+          else if (held.length < 1_000) held.push(frame);
+          else close();
         });
-      }, options.heartbeatMs ?? STREAM_HEARTBEAT_MS);
-      try { await done; }
-      finally {
-        clearInterval(heartbeat);
+        const replay = log.since(after);
+        let lastSeq = 0;
+        if (replay.kind === "resync_required") send({ type: "resync_required" });
+        else for (const frame of replay.frames) { send(frame); lastSeq = frame.seq; }
+        for (const frame of held) if (frame.seq > lastSeq) send(frame);
+        live = true;
+        heartbeat = setInterval(() => write("heartbeat", "{}"), options.heartbeatMs ?? STREAM_HEARTBEAT_MS);
+        await done;
+      } catch (error: unknown) {
+        console.warn("[public-api] stream failed", error instanceof Error ? error.name : "UnknownError");
+        close();
+      } finally {
+        if (heartbeat) clearInterval(heartbeat);
+        if (expiry) clearTimeout(expiry);
         closers.delete(close);
+        if (tokenId) {
+          const set = byToken.get(tokenId);
+          set?.delete(close);
+          if (set && set.size === 0) byToken.delete(tokenId);
+        }
         unsubscribe();
         total -= 1;
         const left = (open.get(key) ?? 1) - 1;
@@ -117,5 +136,9 @@ export function mountPublicStreams(routes: Hono, options: {
       closers.clear();
     },
     openCount: () => total,
+    /** Ends every stream of these tokens (revocation push, spec 2773 K4). */
+    closeTokenStreams(tokenIds: readonly string[]) {
+      for (const id of tokenIds) for (const close of [...(byToken.get(id) ?? [])]) close();
+    },
   };
 }
