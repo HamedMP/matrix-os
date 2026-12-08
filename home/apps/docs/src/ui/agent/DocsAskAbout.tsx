@@ -8,8 +8,8 @@
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
-  ASK_ABOUT_DEADLINE_MS, ASK_ABOUT_HISTORY_MAX, AskAboutCard, AskAboutChip, askCardTitle, askContextLabel, isAskAboutShortcut,
-  type AskCardStatus,
+  ASK_ABOUT_DEADLINE_MS, ASK_ABOUT_HISTORY_MAX, AskAboutCard, AskAboutChip, aiAccessMessage, askCardTitle, askContextLabel, isAskAboutShortcut,
+  useAiAccess, type AiAccessBridge, type AskCardStatus,
 } from "../../../../_shared/office-ui";
 import type { TextRange } from "../../../../_shared/office-engine/index";
 import { askDocument, type AgentGenerate, type AnswerResult } from "../../agent/index";
@@ -64,6 +64,10 @@ export function DocsAskAbout({ session, editor, assistantSlot, onOpenAssistant, 
   const [chipShown, setChipShown] = useState<TextRange | null>(null);
   const [card, setCard] = useState<CardState | null>(null);
   const controller = useRef<AbortController | null>(null);
+  /** Which ask is current: a cancelled or superseded ask never updates the card. */
+  const askId = useRef(0);
+  // The host answers only apps the owner allowed: ask before offering the card.
+  const access = useAiAccess(typeof window === "undefined" ? undefined : (window.MatrixOS as AiAccessBridge | undefined), generate !== undefined ? "available" : undefined);
   const history = useRef<Array<{ question: string; answer: string }>>([]);
 
   // The chip follows the selection, with a short grace so a brief overshoot does not flicker it away.
@@ -106,23 +110,30 @@ export function DocsAskAbout({ session, editor, assistantSlot, onOpenAssistant, 
   const ask = (question: string) => {
     if (!card) return;
     const model = generate ?? bridgeGenerate();
-    if (!model) {
-      setCard({ ...card, status: "failed", question, failure: "The assistant isn't available here" });
+    if (!model || access !== "available") {
+      setCard({ ...card, status: "failed", question, failure: aiAccessMessage(model ? access : "unavailable", "Docs", "docs") });
       return;
     }
     controller.current?.abort();
     const abort = new AbortController();
     controller.current = abort;
-    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(ASK_ABOUT_DEADLINE_MS)]);
+    const id = ++askId.current;
+    const selection = card.selection;
     setCard({ ...card, status: "asking", question, result: null, failure: null });
-    void askDocument({ session, generate: model, log: logAsk }, { question, selection: card.selection, signal }).then((result) => {
-      if (abort.signal.aborted && !signal.aborted) return;
+    // The 60 s deadline ends the wait even if the model call itself never returns.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<AnswerResult>((resolve) => {
+      timer = setTimeout(() => { abort.abort(); resolve({ status: "failed", reason: "unavailable", message: "No answer" }); }, ASK_ABOUT_DEADLINE_MS);
+    });
+    const work = askDocument({ session, generate: model, log: logAsk }, { question, selection, signal: abort.signal });
+    void Promise.race([work, deadline]).then((result) => {
+      clearTimeout(timer);
+      if (askId.current !== id) return;
       if (result.status === "answered") {
         history.current = [...history.current, { question, answer: result.text }].slice(-ASK_ABOUT_HISTORY_MAX);
         setCard((current) => current && { ...current, status: "answered", result, failure: null });
-      } else {
-        const failure = result.status === "failed" ? result.message : "No answer";
-        setCard((current) => current && { ...current, status: "failed", failure: signal.aborted ? "No answer" : failure });
+      } else if (result.status !== "cancelled") {
+        setCard((current) => current && { ...current, status: "failed", failure: result.status === "failed" ? result.message : "No answer" });
       }
     });
   };
@@ -158,9 +169,9 @@ export function DocsAskAbout({ session, editor, assistantSlot, onOpenAssistant, 
           failure={card.failure}
           suggestions={ASK_CONTEXT_SUGGESTIONS}
           onAsk={ask}
-          onCancel={() => { controller.current?.abort(); setCard((current) => current && { ...current, status: "failed", failure: "Stopped" }); }}
+          onCancel={() => { askId.current++; controller.current?.abort(); setCard((current) => current && { ...current, status: "failed", failure: "Stopped" }); }}
           onContinue={continueInAssistant}
-          onClose={() => { controller.current?.abort(); setCard(null); }}
+          onClose={() => { askId.current++; controller.current?.abort(); setCard(null); }}
         />
       )}
     </>

@@ -32,6 +32,7 @@ export interface DocsHomeScreenProps {
   onAskRabbit: (prompt: string) => void;
   /** Opens a .docx from this computer (the "This computer" source chip). */
   onOpenLocal?: () => void;
+  onNewFromMarkdown?: () => void;
 }
 
 const RABBIT_SUGGESTIONS = ["Turn last week's notes into a memo", "Draft a one-page project brief", "Write an offer letter"] as const;
@@ -40,7 +41,7 @@ function hostAi(): AiAccessBridge | undefined {
   return typeof window === "undefined" ? undefined : (window.MatrixOS as AiAccessBridge | undefined);
 }
 
-export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenPath, onResume, onOpenPicker, onNewBlank, onTemplate, onAskRabbit, onOpenLocal }: DocsHomeScreenProps) {
+export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenPath, onResume, onOpenPicker, onNewBlank, onTemplate, onAskRabbit, onOpenLocal, onNewFromMarkdown }: DocsHomeScreenProps) {
   const home = useOfficeHome(officeHome, "docs");
   const access = useAiAccess(hostAi());
   const { reload } = home;
@@ -60,6 +61,7 @@ export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenP
       noun="documents"
       home={home}
       templates={TEMPLATES}
+      startActions={onNewFromMarkdown ? [{ label: "New from Markdown…", onClick: onNewFromMarkdown }] : []}
       sources={{
         ...(onOpenLocal ? { onThisComputer: onOpenLocal } : {}),
         onConnectDrive: () => void openIntegrationsSettings(hostAi() as ConnectBridge | undefined, "google_drive"),
@@ -68,7 +70,7 @@ export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenP
         example: "Draft an NDA for Northwind from our template",
         suggestions: RABBIT_SUGGESTIONS,
         onSubmit: onAskRabbit,
-        busy: loading,
+        busy: loading || access === "checking",
         lead: "Ask a rabbit to start one",
         unavailable: access === "available" ? null : access === "checking" ? null : aiAccessMessage(access, "Docs", "docs"),
       }}

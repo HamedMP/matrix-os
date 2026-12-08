@@ -151,3 +151,4 @@
 .oui-home__source.is-active { background: var(--oui-active); cursor: default; }
 .oui-home__source:hover:not(.is-active) { background: var(--oui-hover); }
 .oui-home__source:focus-visible { outline: none; box-shadow: var(--oui-focus); }
+.oui-home__more { align-self: flex-start; }
