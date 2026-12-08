@@ -15,7 +15,8 @@ export const PROGRESS_SAMPLE_MS = 60_000;
 const PAGE = 200;
 /** A pass visits at most this many pages per scan (10,000 rows). */
 const MAX_PAGES = 50;
-const MAX_SAMPLES = 1_024;
+/** One sample per node a scan can reach: a stall needs two samples of the same node, so none may drop out between them. */
+const MAX_SAMPLES = PAGE * MAX_PAGES;
 const SOURCE_REF_MAX = 160;
 
 /**
@@ -40,7 +41,9 @@ export function stallSourceRef(nodeId: string): string {
  * The liveness watchdog (spec 2782 LIV-1..5): every 5 s, a working agent with no
  * progress for 10 min becomes a Stalled item (Nudge · Interrupt · Open), the item
  * clears when it moves again, and the wait graph is swept. Nothing waits forever.
- * Progress is a status change, a changed screen or a newer hook report.
+ * Progress is a status change, a changed screen or a newer hook report. With a progress
+ * probe, an agent is reported only once its screen was read and found unchanged; while
+ * the screen cannot be read its state is unknown, and it is not reported.
  */
 export function startWatchdog(options: {
   db: Kysely<AgentsDatabase>;
@@ -60,16 +63,31 @@ export function startWatchdog(options: {
   const now = options.now ?? (() => new Date());
   let running: Promise<unknown> | null = null;
   let stopped = false;
-  // Last screen seen per node, hashed. Bounded: the least recently sampled drop out.
-  const samples = new Map<string, { hash: string; at: number; unchanged: boolean }>();
+  // The latest probe per node: the screen's hash (null while no screen was ever read), when it
+  // was probed, and `unchanged` only when this probe read the screen and it equals the one
+  // before. Bounded: the least recently probed drop out.
+  const samples = new Map<string, { hash: string | null; at: number; unchanged: boolean }>();
+  // The last node the sampler probed. The next pass starts after it, so a pass that spends its
+  // whole budget (slow or failing probes) never starves the nodes behind it.
+  let probeCursor = "";
 
-  /** Working nodes (optionally only those quiet since `before`), every one of them, a page at a time. */
-  async function* workingNodes(before?: Date): AsyncGenerator<Selectable<AgentNodesTable>> {
-    let after = "";
+  function remember(nodeId: string, sample: { hash: string | null; at: number; unchanged: boolean }): void {
+    samples.delete(nodeId);
+    samples.set(nodeId, sample);
+    while (samples.size > MAX_SAMPLES) {
+      const oldest = samples.keys().next().value;
+      if (oldest === undefined) break;
+      samples.delete(oldest);
+    }
+  }
+
+  /** Working nodes with `after < id <= upTo` (optionally only those quiet since `before`), a page at a time. */
+  async function* workingNodes(before?: Date, after = "", upTo?: string): AsyncGenerator<Selectable<AgentNodesTable>> {
     for (let page = 0; page < MAX_PAGES; page += 1) {
       let query = db.selectFrom("agent_nodes").selectAll().where("owner_id", "=", ownerId).where("deleted_at", "is", null)
         .where("state", "=", "live").where("agent_status", "=", "working").where("id", ">", after);
       if (before) query = query.where("last_progress_at", "<", before);
+      if (upTo !== undefined) query = query.where("id", "<=", upTo);
       const rows = await query.orderBy("id").limit(PAGE).execute();
       yield* rows;
       if (rows.length < PAGE) return;
@@ -77,45 +95,58 @@ export function startWatchdog(options: {
     }
   }
 
+  /** Every working node once, starting after the probe cursor and wrapping round to it. */
+  async function* workingNodesFromCursor(): AsyncGenerator<Selectable<AgentNodesTable>> {
+    const start = probeCursor;
+    yield* workingNodes(undefined, start);
+    if (start) yield* workingNodes(undefined, "", start);
+  }
+
   /** Samples due nodes; a changed screen or a newer report moves `last_progress_at`. */
   async function sampleProgress(at: Date): Promise<void> {
     const probe = options.progressProbe;
     if (!probe) return;
     let probed = 0;
-    for await (const node of workingNodes()) {
+    for await (const node of workingNodesFromCursor()) {
       const previous = samples.get(node.id);
       if (previous && at.getTime() - previous.at < PROGRESS_SAMPLE_MS) continue;
-      if (probed >= PAGE) break;
+      if (probed >= PAGE) return;
       probed += 1;
+      probeCursor = node.id;
+      // Progress that could not be read is recorded as such: it is neither movement nor a stall.
+      const unread = { hash: previous?.hash ?? null, at: at.getTime(), unchanged: false };
       let facts: Awaited<ReturnType<ProgressProbe>>;
       try {
         facts = await probe({ workspaceId: node.workspace_id, tabId: node.tab_id });
       } catch (error: unknown) {
         console.warn("[agents] progress probe failed:", error instanceof Error ? error.name : "unknown_error");
+        remember(node.id, unread);
         continue;
       }
-      if (!facts) continue;
+      if (!facts) {
+        remember(node.id, unread);
+        continue;
+      }
       const last = (node.last_progress_at as Date).getTime();
       let progressAt = 0;
       const reported = facts.reportedAt ? Date.parse(facts.reportedAt) : Number.NaN;
       if (Number.isFinite(reported) && reported > last) progressAt = Math.min(reported, at.getTime());
-      if (facts.screen !== undefined) {
+      if (facts.screen === undefined) {
+        remember(node.id, unread);
+      } else {
         const hash = createHash("sha256").update(facts.screen).digest("hex");
-        const moved = previous !== undefined && previous.hash !== hash;
+        const seen = previous?.hash ?? null;
+        const moved = seen !== null && seen !== hash;
         if (moved) progressAt = at.getTime();
-        samples.delete(node.id);
-        samples.set(node.id, { hash, at: at.getTime(), unchanged: previous !== undefined && !moved });
-        while (samples.size > MAX_SAMPLES) {
-          const oldest = samples.keys().next().value;
-          if (oldest === undefined) break;
-          samples.delete(oldest);
-        }
+        remember(node.id, { hash, at: at.getTime(), unchanged: seen !== null && !moved });
       }
       if (progressAt > last) {
         await db.updateTable("agent_nodes").set({ last_progress_at: new Date(progressAt) }).where("owner_id", "=", ownerId).where("id", "=", node.id)
           .where("state", "=", "live").where("last_progress_at", "<", new Date(progressAt)).execute();
       }
     }
+    // The whole ring was visited within the budget.
+    probeCursor = "";
   }
 
   /** The Stalled item and, for a new stall, its event: one transaction, so neither exists alone. */
@@ -147,9 +178,13 @@ export function startWatchdog(options: {
     const stalledRefs = new Set<string>();
     for await (const node of workingNodes(cutoff)) {
       stalledRefs.add(stallSourceRef(node.id));
-      // A screen seen only once says nothing yet (after a restart): wait for the next sample.
-      const sample = samples.get(node.id);
-      if (sample && !sample.unchanged) continue;
+      if (options.progressProbe) {
+        // Quiet by its timestamp is not yet a stall (LIV-1): only a screen read within the stall
+        // window and equal to the one before confirms it. A node not probed lately, a failed
+        // probe, no screen, or a screen seen once is unknown; an item it already has stays open.
+        const sample = samples.get(node.id);
+        if (!sample?.unchanged || at.getTime() - sample.at > STALL_AFTER_MS) continue;
+      }
       try {
         const outcome = await report(node, at);
         changed ||= outcome.changed;

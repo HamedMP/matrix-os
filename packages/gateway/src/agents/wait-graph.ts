@@ -61,7 +61,10 @@ export interface WaitGraphService {
    * Every call stores its own edge: two waits on one pair end independently.
    */
   register(ownerId: string, edge: RegisterWaitEdgeRequest): Promise<WaitEdge>;
-  /** Extends a live lease. An expired edge is gone (not_found): the graph may have admitted a conflicting wait since. */
+  /**
+   * Extends a live lease under the owner's wait-graph lock. An edge that expired by the time
+   * the lock is held is gone (not_found): the graph may have admitted a conflicting wait since.
+   */
   renew(ownerId: string, edgeId: string): Promise<void>;
   release(ownerId: string, edgeId: string): Promise<void>;
   get(ownerId: string): Promise<WaitGraph>;
@@ -112,9 +115,10 @@ export function createWaitGraphService(options: {
 
   return {
     async register(ownerId, edge) {
-      const at = now();
       const result = await db.transaction().execute(async (trx) => {
         await lock(trx, ownerId);
+        // Read after the lock: time spent waiting for it must count against every lease.
+        const at = now();
         const rows = await liveEdges(trx, ownerId);
         if (rows.length >= MAX_WAIT_EDGES) throw new AgentsError("rate_limited");
         const names = new Map<Vertex, string>();
@@ -143,9 +147,14 @@ export function createWaitGraphService(options: {
     },
 
     async renew(ownerId, edgeId) {
-      const at = now();
-      const renewed = await db.updateTable("agent_wait_edges").set({ lease_expires_at: new Date(at.getTime() + WAIT_LEASE_MS) })
-        .where("owner_id", "=", ownerId).where("id", "=", edgeId).where("lease_expires_at", ">", at).returning("id").executeTakeFirst();
+      const renewed = await db.transaction().execute(async (trx) => {
+        // Serialized with `register`, and the clock is read once the lock is held: a renewal
+        // delayed past expiry finds its edge expired, whatever was admitted meanwhile.
+        await lock(trx, ownerId);
+        const at = now();
+        return trx.updateTable("agent_wait_edges").set({ lease_expires_at: new Date(at.getTime() + WAIT_LEASE_MS) })
+          .where("owner_id", "=", ownerId).where("id", "=", edgeId).where("lease_expires_at", ">", at).returning("id").executeTakeFirst();
+      });
       if (!renewed) throw new AgentsError("not_found");
     },
 

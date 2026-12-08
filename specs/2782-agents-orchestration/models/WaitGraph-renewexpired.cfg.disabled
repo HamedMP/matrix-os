@@ -6,4 +6,5 @@ CONSTANTS
   Leases = {1}
   UseLock = TRUE
   RenewExpired = TRUE
+  RenewUnderLock = TRUE
 INVARIANT Safety
