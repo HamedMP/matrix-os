@@ -65,8 +65,10 @@ export const TerminalSpawnRefSchema = z.object({
 export type TerminalSpawnRef = z.infer<typeof TerminalSpawnRefSchema>;
 
 export const TERMINAL_SPAWN_MAX_LABELS = 16;
-export const TerminalSpawnLabelKeySchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
-export const TerminalSpawnLabelsSchema = z.record(TerminalSpawnLabelKeySchema, z.string().max(128))
+/** Same rules as the gateway's agent registry, so a label the contract accepts is never refused after a spawn. */
+export const TerminalSpawnLabelKeySchema = z.string().regex(/^[a-z][a-z0-9_.-]{0,62}$/);
+export const TerminalSpawnLabelValueSchema = z.string().max(128).regex(/^[^\u0000-\u001f\u007f]*$/);
+export const TerminalSpawnLabelsSchema = z.record(TerminalSpawnLabelKeySchema, TerminalSpawnLabelValueSchema)
   .refine((labels) => Object.keys(labels).length <= TERMINAL_SPAWN_MAX_LABELS, { message: "Too many labels" });
 
 export const TerminalSpawnLifetimeSchema = z.enum(["outlives-parent", "dies-with-parent"]);
@@ -104,9 +106,15 @@ export const TerminalWaitRequestSchema = z.object({
 });
 export type TerminalWaitRequest = z.infer<typeof TerminalWaitRequestSchema>;
 
+/**
+ * Longest text one send types (the gateway's terminal send limit). With a `sender`,
+ * the sender envelope counts toward it; a send that no longer fits is refused with 413.
+ */
+export const TERMINAL_SEND_MAX_CHARS = 8 * 1024;
+
 /** `POST /api/terminal/send` (X3): one terminal, or up to 16 selected by label. */
 export const TerminalSendRequestSchema = z.object({
-  text: z.string().min(1).max(64 * 1024),
+  text: z.string().min(1).max(TERMINAL_SEND_MAX_CHARS),
   to: z.union([
     z.object({ ref: TerminalSpawnRefSchema }).strict(),
     z.object({ labels: TerminalSpawnLabelsSchema }).strict(),

@@ -17,6 +17,27 @@ describe("terminal wait graph", () => {
     expect(() => graph.begin("x", ["x"])).toThrow(WaitCycleError);
   });
 
+  // Fault detected (review of #4093): a children wait kept its first edges while it
+  // watched a new child, so the child could wait on its parent with no wait_cycle.
+  it("a wait that gains a target re-checks cycles and keeps its edges in sync", () => {
+    const graph = new WaitGraph();
+    const parent = graph.begin("a", ["b"]);
+    const child = graph.begin("c", ["a"]);
+    try {
+      parent.update(["b", "c"]);
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(WaitCycleError);
+      expect((error as WaitCycleError).cycle).toEqual(["a", "c", "a"]);
+    }
+    child.release();
+    parent.update(["b", "c"]);
+    expect(graph.size.edges).toBe(2);
+    expect(() => graph.begin("c", ["a"])).toThrow(WaitCycleError);
+    parent.update(["b"]);
+    expect(() => graph.begin("c", ["a"])).not.toThrow();
+  });
+
   it("released waits no longer block", () => {
     const graph = new WaitGraph();
     const wait = graph.begin("a", ["b"]);
