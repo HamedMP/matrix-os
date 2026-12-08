@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createTerminalAgentOrchestrationRoutes } from "../../packages/gateway/src/terminal-agent/agent-routes.js";
 import { TerminalRuntimeError } from "@matrix-os/terminal-runtime";
 import { TerminalAgentVerbError } from "../../packages/gateway/src/terminal-agent/verbs.js";
+import { createLaunchProjects } from "../../packages/gateway/src/terminal-agent/launch-project.js";
 
 // WS-1 L3 (#4087) adds TerminalRateLimitedError to @matrix-os/terminal-runtime; until it lands on this
 // branch, this mirrors its shape exactly (a "capacity" TerminalRuntimeError with its own name and delay).
@@ -38,6 +39,7 @@ function app(options: { userId?: string; agents?: Record<string, unknown> } = {}
     templates: { list: async () => [{ name: "reviewer", description: "Reviews", command: "secret-cmd --token x", body: "b", source: "matrix" as const }], get: async () => undefined },
     getPrincipal: () => ({ userId: options.userId ?? "user_owner", source: "jwt" as const }),
     terminalOwnerIds: ["user_owner"],
+    launchProjects: createLaunchProjects({ homePath: "/home/matrix", lookup: { bySlug: async () => null, slugs: async () => [] } }),
     projectAdmission: { withProject, withWorkspace } as never,
   }));
   return { hono, agents, withProject, withWorkspace };

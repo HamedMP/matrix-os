@@ -8,6 +8,7 @@ import { ProjectFenceError } from "../../../packages/gateway/src/collaboration/p
 import { createProjectRegistry } from "../../../packages/gateway/src/project-registry.js";
 import { createWorktreeManager } from "../../../packages/gateway/src/worktree-manager.js";
 import { createTerminalAgentServices } from "../../../packages/gateway/src/terminal-agent/services.js";
+import { createTerminalAgentOrchestrationRoutes } from "../../../packages/gateway/src/terminal-agent/agent-routes.js";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services.js";
 import { createAgentsRouteContext } from "../../../packages/gateway/src/agents/routes/context.js";
 import { createAgentsProjectTestsRoutes } from "../../../packages/gateway/src/agents/routes/project-tests.js";
@@ -132,6 +133,24 @@ describe("round 2 P0-3: the project fence follows the folder", () => {
     await built.admitted.run(launch(join(home, "scratch")));
     expect(created).toEqual([{ workspace: MAIN_WORKSPACE, cwd: join(home, "scratch") }]);
     expect(admission.calls.at(-1)).toEqual({ projectId: undefined, kind: "run" });
+  });
+
+  it("refuses a folder-only HTTP run in a fenced checkout", async () => {
+    const { home, built, created, admission } = await terminalServices(["proj_site1"]);
+    const app = new Hono();
+    app.route("/api/terminal", createTerminalAgentOrchestrationRoutes({
+      agents: built.agents, templates: built.templates,
+      launchProjects: built.launchProjects,
+      getPrincipal: () => ({ userId: "user_owner", source: "configured-container" }),
+      terminalOwnerIds: ["user_owner"], projectAdmission: admission,
+    }));
+    const run = (cwd: string) => app.request("/api/terminal/agents/run", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(launch(cwd)),
+    });
+    expect((await run(join(home, "worktrees/site/wt_0123456789abcdef"))).status).toBe(409);
+    expect(created).toEqual([]);
+    expect((await run(join(home, "scratch"))).status).toBe(201);
+    expect(created).toEqual([{ workspace: MAIN_WORKSPACE, cwd: join(home, "scratch") }]);
   });
 
   it("a project named by slug is admitted under its registered id; a folder of another project is refused", async () => {

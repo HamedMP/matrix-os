@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { createLaunchProjects, type LaunchProjectLookup } from "./launch-project.js";
+import { createLaunchProjects, type LaunchProjectLookup, type LaunchProjects } from "./launch-project.js";
 import type { TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
 import type { AgentOrchestrationKernelTools, TerminalAgentKernelTools } from "@matrix-os/kernel";
 import type { TerminalWorkspaceProjectAdmission } from "../shell/workspace-routes.js";
@@ -27,6 +27,7 @@ export interface TerminalAgentServices {
   events: TerminalEventHub;
   templates: TerminalTemplates;
   agents: TerminalAgents;
+  launchProjects: LaunchProjects;
   kernelTools: TerminalAgentKernelTools;
   /**
    * Agent orchestration (spec 2782) launches and writes only through these: each one passes
@@ -243,7 +244,7 @@ export function createTerminalAgentServices(options: {
     },
   };
   return {
-    inputActivity, status, verbs, waiter, events, templates, agents, kernelTools, admitted,
+    inputActivity, status, verbs, waiter, events, templates, agents, launchProjects, kernelTools, admitted,
     setOrchestration(tools, promptLookup) {
       orchestration = tools;
       hasOpenApproval = promptLookup;
