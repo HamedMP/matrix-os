@@ -21,6 +21,8 @@ export interface VoiceTransport {
 /** The parts of a browser WebSocket the controller uses. */
 export interface VoiceSocketLike {
   readonly readyState: number;
+  /** Bytes queued but not yet sent (browser WebSocket); audio is dropped past MAX_CLIENT_BUFFERED_BYTES. */
+  readonly bufferedAmount?: number;
   send(data: string): void;
   close(code?: number, reason?: string): void;
   onopen: ((event: unknown) => void) | null;
@@ -60,6 +62,12 @@ export interface TalkDefaults {
  * `voice_session_started`, `voice_session_ended`, `voice_barge_in`, `voice_error`.
  */
 export type TalkTrack = (event: "voice_session_started" | "voice_session_ended" | "voice_barge_in" | "voice_error", properties: Record<string, string | number | boolean>) => void;
+
+/**
+ * About 6 s of 16 kHz PCM16 as base64 JSON: room for the whole 3 s pre-roll burst at ready plus
+ * live audio; more queued than this means the link is stalled.
+ */
+const MAX_CLIENT_BUFFERED_BYTES = 256 * 1024;
 
 /** Joins PCM chunks, in order, into pieces of at most `limit` bytes (even, so samples never split). */
 function coalesce(chunks: readonly Uint8Array[], limit: number): Uint8Array[] {
@@ -184,6 +192,10 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     return true;
   };
   const sendAudio = (pcm: Uint8Array) => {
+    // Never queue speech into a stalled connection: drop it while the heartbeat is late or the
+    // socket's own send buffer is already past the cap.
+    if (store.getState().phase === "reconnecting") return;
+    if ((socket?.bufferedAmount ?? 0) > MAX_CLIENT_BUFFERED_BYTES) return;
     seq += 1;
     sendFrame({ type: "audio", seq, data: bytesToBase64(pcm) });
   };
@@ -387,7 +399,10 @@ export function createTalkController({ transport, audio, store, surface, onLevel
         heartbeat = timers.setInterval(() => {
           sendFrame({ type: "ping", t: Date.now() });
           const silentMs = Date.now() - lastPong;
-          store.dispatch({ type: "heartbeat", status: silentMs >= VOICE_SESSION_LIMITS.heartbeatOfflineMs ? "offline" : silentMs >= VOICE_SESSION_LIMITS.heartbeatIntervalMs + VOICE_SESSION_LIMITS.heartbeatReconnectingMs ? "reconnecting" : "ok" });
+          // A half-open socket still reports OPEN: past the offline mark the session ends (mic released,
+          // Try again offered) instead of queueing speech that would go out after recovery.
+          if (silentMs >= VOICE_SESSION_LIMITS.heartbeatOfflineMs) { fail(talkError("offline")); return; }
+          store.dispatch({ type: "heartbeat", status: silentMs >= VOICE_SESSION_LIMITS.heartbeatIntervalMs + VOICE_SESSION_LIMITS.heartbeatReconnectingMs ? "reconnecting" : "ok" });
         }, VOICE_SESSION_LIMITS.heartbeatIntervalMs);
       };
       opened.onmessage = (event) => onMessage(event.data, mine);
