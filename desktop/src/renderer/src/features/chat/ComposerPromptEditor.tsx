@@ -346,6 +346,7 @@ function $selectAbsoluteOffset(offset: number): void {
 
 export interface ComposerPromptEditorHandle {
   focus: () => void;
+  insertText: (text: string, cursor: number) => void;
   insertTextIfEmpty: (text: string) => boolean;
   insertToken: (token: ComposerReferenceToken, trigger?: string, cursor?: number) => void;
   removeTrigger: (trigger: string, cursor: number) => void;
@@ -513,6 +514,15 @@ function ComposerPromptEditorInner({
 
   useImperativeHandle(editorRef, () => ({
     focus: focusEditor,
+    insertText: (text, cursor) => {
+      if (!editor.isEditable()) return;
+      focusEditor();
+      editor.update(() => {
+        $selectAbsoluteOffset(cursor);
+        const selection = $getSelection();
+        if ($isRangeSelection(selection)) selection.insertText(text);
+      }, { discrete: true, tag: SKIP_SCROLL_INTO_VIEW_TAG });
+    },
     insertTextIfEmpty: (text) => {
       if (!editor.isEditable() || editor.getEditorState().read(() => $serializePrompt()) !== "") return false;
       focusEditor();

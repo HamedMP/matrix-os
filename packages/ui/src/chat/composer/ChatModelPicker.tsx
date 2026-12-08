@@ -13,6 +13,16 @@ import type { CanonicalProviderChoice } from "../../canonical-provider-choice.js
 import { ChatProviderLoadingIndicator } from "../../chat-provider-loading-indicator.js";
 import { CompactChatProviderChoices } from "../../compact-chat-provider-choices.js";
 
+function ChatModelPickerFooter({ children, settings }: { children?: ReactNode; settings: ReactNode }) {
+  if (!children && !settings) return null;
+  return (
+    <div className="flex items-center gap-2 border-t px-3 py-2.5" style={{ borderColor: "var(--border-default)" }}>
+      <div className="min-w-0 flex-1">{children}</div>
+      {settings}
+    </div>
+  );
+}
+
 /**
  * Composer-toolbar model and provider picker shared by Web and Electron Desktop
  * Chat. Hosts derive the label and status; this owns the trigger, the catalog
@@ -41,6 +51,7 @@ export function ChatModelPicker({
   openRequest = 0,
   compactLabel,
   menuFooter,
+  settingsInMenu = false,
 }: {
   catalog?: CanonicalProviderCatalog;
   choices: CanonicalProviderChoice[];
@@ -67,6 +78,7 @@ export function ChatModelPicker({
   compactLabel?: { model: string; effort?: string };
   /** Studio v2 (3034:346): rendered at the bottom of the menu, e.g. the effort control. */
   menuFooter?: ReactNode;
+  settingsInMenu?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const content = useRef<HTMLDivElement>(null);
@@ -75,6 +87,13 @@ export function ChatModelPicker({
   const escaped = useRef(false);
   useEffect(() => { if (openRequest > 0 && trigger.current?.getClientRects().length) setOpen(true); }, [openRequest]);
   const title = statusLabel ? `${label} · ${statusLabel}` : label;
+  const settings = <button type="button" aria-label="Open Agents & providers settings" title="Agents & providers"
+    className="flex size-8 shrink-0 items-center justify-center rounded-lg outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--composer-focus,var(--accent))]"
+    style={{ color: "var(--text-secondary)" }}
+    onClick={() => { setOpen(false); onOpenSettings(); }}>
+    <HugeiconsIcon icon={Settings02Icon} size={15} strokeWidth={1.5} aria-hidden />
+  </button>;
+  const [toolbarSettings, menuSettings] = settingsInMenu ? [null, settings] : [settings, null];
   return <><Popover.Root open={open && !disabled} onOpenChange={setOpen}>
     <Popover.Trigger asChild>
       <button type="button" ref={trigger} disabled={disabled} aria-label="Choose model and provider"
@@ -123,14 +142,9 @@ export function ChatModelPicker({
           onSelect(choice);
           setOpen(false);
         }} />
-      {menuFooter ? <div className="border-t px-3 py-2.5" style={{ borderColor: "var(--border-default)" }}>{menuFooter}</div> : null}
+      <ChatModelPickerFooter settings={menuSettings}>{menuFooter}</ChatModelPickerFooter>
     </Popover.Content></Popover.Portal>
   </Popover.Root>
-    <button type="button" aria-label="Open Agents & providers settings" title="Agents & providers"
-      className="flex size-8 shrink-0 items-center justify-center rounded-lg outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--composer-focus,var(--accent))]"
-      style={{ color: "var(--text-secondary)" }}
-      onClick={() => { setOpen(false); onOpenSettings(); }}>
-      <HugeiconsIcon icon={Settings02Icon} size={15} strokeWidth={1.5} aria-hidden />
-    </button>
+    {toolbarSettings}
   </>;
 }

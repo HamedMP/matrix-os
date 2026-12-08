@@ -21,6 +21,7 @@ it("asks one question about the project, offers a chat without a project, and th
   expect(screen.getByTestId("composer-context-row").textContent).toBe("matrix-osfix-ciAsk before commands");
   const starters = Array.from(document.querySelectorAll('[data-slot="chat-studio-starters"] button')).map((b) => b.textContent);
   expect(starters).toEqual(["Fix failing tests", "Explain this repo", "Review my last PR"]);
+  expect(document.querySelectorAll('[data-slot="chat-studio-starters"] button > svg[aria-hidden="true"]')).toHaveLength(3);
   fireEvent.click(screen.getByText("Review my last PR"));
   expect(onSelect).toHaveBeenCalledWith("Review my last PR");
 });

@@ -80,7 +80,7 @@ export function ChatPromptInput({
     <div
       className="prompt-card relative z-[1] flex flex-col rounded-[var(--radius-xl)] border"
       data-layout={layout}
-      style={{ background: "var(--bg-surface)" }}
+      style={{ background: "var(--chat-prompt-surface, var(--bg-surface))" }}
     >
       {attachments}
       {editor ?? (

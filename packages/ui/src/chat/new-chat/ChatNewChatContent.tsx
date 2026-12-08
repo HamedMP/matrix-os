@@ -1,6 +1,8 @@
 import { Bug, CircleCheck, Hammer, Search } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
+import { BookOpen, GitPullRequest, Wrench } from "lucide-react";
 import type { ReactNode } from "react";
+import { Button } from "../../Button.js";
 import { STUDIO_NEW_CHAT_STARTERS } from "./studio-starters.js";
 
 const STARTERS = [
@@ -10,16 +12,21 @@ const STARTERS = [
   { label: "Fix issues and failures", icon: Bug, tone: "var(--warning)" },
 ] as const;
 
+const STUDIO_STARTER_ICONS = {
+  "Fix failing tests": Wrench,
+  "Explain this repo": BookOpen,
+  "Review my last PR": GitPullRequest,
+} as const;
+
 function StudioStarterChips({ onSelect }: { onSelect: (prompt: string) => void }) {
   return (
     <div className="mt-3 flex flex-wrap justify-center gap-2" data-slot="chat-studio-starters">
-      {STUDIO_NEW_CHAT_STARTERS.map((label) => (
-        <button key={label} type="button" onClick={() => onSelect(label)}
-          className="rounded-lg border px-3 py-1.5 text-[13px] font-medium outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--composer-focus,var(--accent))]"
-          style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)", color: "var(--text-primary)" }}>
-          {label}
-        </button>
-      ))}
+      {STUDIO_NEW_CHAT_STARTERS.map((label) => {
+        const Icon = STUDIO_STARTER_ICONS[label];
+        return <Button key={label} tone="studio" variant="outline" size="sm" onClick={() => onSelect(label)}>
+          <Icon size={13} aria-hidden />{label}
+        </Button>;
+      })}
     </div>
   );
 }
@@ -95,7 +102,7 @@ export function ChatNewChatContent({ logo, layout, composer, inProject = false, 
           </div>,
         )}
         {/* Same key in both layouts: a pending transcript replacing the hero never remounts the composer. */}
-        <ChatComposerColumn key="composer" layout={layout}>{composer}{studio.contextRow}</ChatComposerColumn>
+        <ChatComposerColumn key="composer" layout={layout} studio>{composer}{studio.contextRow}</ChatComposerColumn>
         <StudioStarterChips onSelect={onSelect} />
       </div>
     );
@@ -130,9 +137,9 @@ export function ChatNewChatContent({ logo, layout, composer, inProject = false, 
 }
 
 /** The 808px column Electron Desktop and Web Chat put the composer in. */
-export function ChatComposerColumn({ layout, children }: { layout: "narrow" | "wide"; children: ReactNode }) {
+export function ChatComposerColumn({ layout, children, studio = false }: { layout: "narrow" | "wide"; children: ReactNode; studio?: boolean }) {
   return (
-    <div className={`mx-auto w-full max-w-[808px] shrink-0 ${layout === "narrow" ? "px-3 pb-3" : "px-6 pb-5"}`}>
+    <div className={`mx-auto w-full shrink-0 ${studio ? "max-w-[752px] px-4" : `max-w-[808px] ${layout === "narrow" ? "px-3 pb-3" : "px-6 pb-5"}`}`}>
       {children}
     </div>
   );

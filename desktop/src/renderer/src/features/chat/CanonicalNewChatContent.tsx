@@ -13,9 +13,11 @@ import { useDesktopStudioV2Chat } from "./use-desktop-studio-v2-chat";
  * orchestration. Once the first message is sent it shows as the transcript
  * (`pending`) while the Chat is created and its turn admitted.
  */
-export function CanonicalNewChatContent({ projectId, showWelcome = projectId === null, workspaceLayout, composer, onSelect, pending, introduction }: {
+export function CanonicalNewChatContent({ projectId, draftProjectName, onStartWithoutProject, showWelcome = projectId === null, workspaceLayout, composer, onSelect, pending, introduction }: {
   introduction?: ReactNode;
   projectId: string | null;
+  draftProjectName?: string;
+  onStartWithoutProject?: () => void;
   showWelcome?: boolean;
   workspaceLayout: "narrow" | "wide";
   composer: ReactNode;
@@ -42,7 +44,7 @@ export function CanonicalNewChatContent({ projectId, showWelcome = projectId ===
       wrapHero={(children) => <ChatProviderOnboarding>{children}</ChatProviderOnboarding>}
       onSelect={onSelect}
       body={transcript}
-      {...(studio ? { studio: {} } : {})}
+      {...(studio ? { studio: { projectName: draftProjectName, onStartWithoutProject } } : {})}
     />
   ) : (
     <div className={cn("flex min-h-0 flex-col pb-5", transcript && "flex-1", PROJECT_LANDING_CONTENT_CLASS)}>
