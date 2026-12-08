@@ -4,7 +4,7 @@ import { lstat, open, opendir, readdir, rename, rm, writeFile } from "node:fs/pr
 import { join } from "node:path";
 import { z } from "zod/v4";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
-import { GIT_FETCH_MAX_BYTES } from "./git-fetch.js";
+import { GIT_FETCH_MAX_BYTES, MAX_PREBUILT_FILES } from "./git-fetch.js";
 
 /**
  * What an installed view's folder holds and how half-done work is recovered
@@ -14,7 +14,6 @@ import { GIT_FETCH_MAX_BYTES } from "./git-fetch.js";
 
 /** Written into an installed view's folder: exactly the files the installer put there. */
 export const INSTALLED_RECORD = ".matrix-installed.json";
-export const MAX_PREBUILT_FILES = 5_000;
 const MAX_INSTALLED_FILES = MAX_PREBUILT_FILES + 1; // Includes the generated manifest.
 const MAX_INSTALLED_BYTES = GIT_FETCH_MAX_BYTES + 64 * 1024;
 const MAX_RECORD_BYTES = 16 * 1024 * 1024; // Worst-case JSON escaping for bounded path names.
