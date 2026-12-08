@@ -129,6 +129,32 @@ describe('milestone outbox', () => {
   });
 });
 
+it.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)('evicts abandoned completions before dropping fresh activity', async () => {
+  const fixture = await createRealCollaborationTestDatabase();
+  const { db } = fixture;
+  const at = new Date();
+  const outbox = createMilestoneOutbox({ db, platform: undefined, now: () => at });
+  try {
+    await bootstrapGrowthMilestones(db);
+    await sql`INSERT INTO growth_milestone_outbox (milestone, run_ref, occurred_at, failed_at)
+      SELECT 'agent_task_completed', 'abandoned_' || n, ${at}::timestamptz, ${at}::timestamptz
+      FROM generate_series(1, ${MILESTONE_OUTBOX_MAX_ROWS}) n`.execute(db);
+
+    await outbox.enqueue({ milestone: 'active_day', runRef: 'fresh-day', occurredAt: at.toISOString() });
+    await outbox.flush();
+
+    expect(await outbox.list()).toMatchObject({ pending: 1 });
+    const { rows } = await sql<{ total: string; failed: string }>`
+      SELECT count(*) AS total, count(failed_at) AS failed FROM growth_milestone_outbox
+    `.execute(db);
+    expect(Number(rows[0]!.total)).toBe(MILESTONE_OUTBOX_MAX_ROWS);
+    expect(Number(rows[0]!.failed)).toBe(MILESTONE_OUTBOX_MAX_ROWS - 1);
+  } finally {
+    await outbox.close();
+    await fixture.destroy();
+  }
+});
+
 it.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)('keeps the cap across two database connections at 255 rows', async () => {
   const fixture = await createRealCollaborationTestDatabase();
   const { db } = fixture;
