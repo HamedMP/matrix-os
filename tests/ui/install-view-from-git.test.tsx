@@ -51,3 +51,22 @@ describe("Install from Git URL (21.4)", () => {
     expect(screen.queryByLabelText("Permissions")).toBeNull();
   });
 });
+
+describe("Uninstall with Undo (E5)", () => {
+  it("uninstalls a sandboxed view and offers Undo; built-ins have no Uninstall", async () => {
+    const { InstalledViews } = await import("../../packages/ui/src/views-plugins");
+    const undo = vi.fn().mockResolvedValue(undefined);
+    const onUninstall = vi.fn().mockResolvedValue({ undo });
+    const views = { excluded: [], items: [
+      { id: "studio", title: "Studio", description: "d", icon: "app", tier: "builtin", publisher: "Matrix", publisherVerified: true, version: "1.0.0", enabled: true, isDefault: true, permissions: [], state: "ready", skin: false },
+      { id: "view:agents-first.main", title: "Agents first", description: "d", icon: "app", tier: "sandboxed", publisher: "nima-dev", publisherVerified: false, version: "1.0.0", enabled: true, isDefault: false, permissions: [], state: "ready", skin: false },
+    ] } as const;
+    render(<InstalledViews views={views as never} onToggle={vi.fn()} onUninstall={onUninstall} />);
+    expect(screen.queryByRole("button", { name: "Uninstall Studio" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Uninstall Agents first" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Uninstalled Agents first."));
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(undo).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Undo" })).toBeNull());
+  });
+});
