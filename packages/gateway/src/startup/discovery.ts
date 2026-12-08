@@ -4,7 +4,7 @@ import type { Kysely } from "kysely";
 import type { DiscoveryDb } from "../discovery/database.js";
 import { runDiscoveryMigrations } from "../discovery/database.js";
 import { pruneDiscoveryEvents } from "../discovery/events.js";
-import { createEnvDiscoveryFeatureGate, type DiscoveryFeatureGate } from "../discovery/feature-gate.js";
+import { createEnvDiscoveryFeatureGate, createPortedDiscoveryFeatureGate, FEATURE_GATE_PORT, type DiscoveryFeatureGate } from "../discovery/feature-gate.js";
 import { OverviewService, type OverviewSources } from "../discovery/overview-service.js";
 import { createOwnerPrincipalResolver, type DiscoveryPrincipalResolver } from "../discovery/principal.js";
 import { ProgrammeService, type DiscoveryRabbitsPort } from "../discovery/programme-service.js";
@@ -222,7 +222,7 @@ export async function startDiscoveryStudio(ctx: StudioV2ModuleContext): Promise<
     ownerIds: ctx.ownerIds,
     hostLabel: ctx.handle ?? "this computer",
     homePath: ctx.homePath,
-    gate: createEnvDiscoveryFeatureGate(ctx.env),
+    gate: createPortedDiscoveryFeatureGate(() => ctx.ports.get(FEATURE_GATE_PORT), createEnvDiscoveryFeatureGate(ctx.env)),
     getPrincipal: (c) => ctx.optionalPrincipal(c),
     voicePort: () => ctx.ports.get(VOICE_INTERVIEW_PORT),
     ...(ctx.env.MATRIX_SYNC_RUNTIME_TOKEN ? { relaySecret: ctx.env.MATRIX_SYNC_RUNTIME_TOKEN } : {}),

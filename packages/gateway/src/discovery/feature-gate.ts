@@ -1,3 +1,5 @@
+import type { StudioV2Port } from "../server/studio-v2-startup.js";
+
 /**
  * swarm-stub: featureGate from WS-2 (2773 F1, `packages/gateway/src/public-api/feature-gate.ts`,
  * `createFeatureGate({ env, ... }).isEnabled(flag)`). Same flag ids, same parent
@@ -46,4 +48,34 @@ export function createEnvDiscoveryFeatureGate(env: Readonly<Record<string, strin
 export async function discoveryEnabled(gate: DiscoveryFeatureGate): Promise<boolean> {
   const [studio, discover] = await Promise.all([gate.isEnabled(DISCOVERY_FLAGS.studioV2), gate.isEnabled(DISCOVERY_FLAGS.discover)]);
   return studio && discover;
+}
+
+/** WS-2's flag reader as other modules see it through the composer (program D25). */
+export interface PortFeatureGate {
+  isEnabled(flag: string): Promise<boolean>;
+}
+// Same id and shape as WS-2's port; import the producer's token once it is on main.
+export const FEATURE_GATE_PORT: StudioV2Port<PortFeatureGate> = { id: "public-api.featureGate" };
+
+/**
+ * D25: ask WS-2's gate (PostHog flags behind it) at request time; only when the port is
+ * absent fall back to the MATRIX_FLAGS stub. A gate that throws counts as off (fail closed).
+ */
+export function createPortedDiscoveryFeatureGate(
+  getPort: () => PortFeatureGate | null,
+  fallback: DiscoveryFeatureGate,
+  warn: (event: string, error: unknown) => void = (event, error) => console.warn(`[discovery] ${event}`, error instanceof Error ? error.name : "UnknownError"),
+): DiscoveryFeatureGate {
+  return {
+    async isEnabled(flag) {
+      const port = getPort();
+      if (!port) return fallback.isEnabled(flag);
+      try {
+        return (await port.isEnabled(flag)) === true;
+      } catch (error: unknown) {
+        warn("discovery_flag_read_failed", error);
+        return false;
+      }
+    },
+  };
 }
