@@ -44,7 +44,9 @@ export function applyFileHashes(state: ScrubState, hashes: Record<string, string
   const findings = state.findings.filter(f => !changed.has(f.file));
   // Groups that lost findings to a rebuild must be reviewed again (R-SC-8 applies again).
   const touchedKinds = new Set(state.findings.filter(f => changed.has(f.file)).map(f => f.kind));
-  return { files, findings, excluded: state.excluded.filter(p => p in hashes), seenGroups: state.seenGroups.filter(k => !touchedKinds.has(k)) };
+  // An exclusion applies to the bytes the owner reviewed, just like a scan decision.
+  const excluded = state.excluded.filter(path => Object.hasOwn(files, path) && !changed.has(path));
+  return { files, findings, excluded, seenGroups: state.seenGroups.filter(k => !touchedKinds.has(k)) };
 }
 
 /** Minified or vendored code cannot be rewritten safely, so a secret there blocks publishing (R-SC-9). */
