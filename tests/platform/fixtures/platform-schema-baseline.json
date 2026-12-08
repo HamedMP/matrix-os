@@ -1605,7 +1605,7 @@
     {"table_name":"slack_channel_grants","name":"slack_channel_grants_pkey","type":"p","definition":"PRIMARY KEY (app_id, team_id, channel_id, grant_id)"},
     {"table_name":"slack_channel_routes","name":"slack_channel_routes_pkey","type":"p","definition":"PRIMARY KEY (app_id, team_id, channel_id)"},
     {"table_name":"slack_channel_routes","name":"slack_channel_routes_revision_check","type":"c","definition":"CHECK ((revision > 0))"},
-    {"table_name":"slack_channel_routes","name":"slack_channel_routes_route_check","type":"c","definition":"CHECK ((route = ANY (ARRAY['org_agent'::text, 'disabled'::text])))"},
+    {"table_name":"slack_channel_routes","name":"slack_channel_routes_route_check","type":"c","definition":"CHECK ((route = ANY (ARRAY['org_agent'::text, 'disabled'::text, 'unbound'::text])))"},
     {"table_name":"slack_channel_routes","name":"slack_channel_routes_who_can_ask_check","type":"c","definition":"CHECK ((who_can_ask = ANY (ARRAY['members'::text, 'group'::text])))"},
     {"table_name":"slack_interaction_prompts","name":"slack_interaction_prompts_app_id_team_id_event_id_approval__key","type":"u","definition":"UNIQUE (app_id, team_id, event_id, approval_id)"},
     {"table_name":"slack_interaction_prompts","name":"slack_interaction_prompts_decision_check","type":"c","definition":"CHECK ((decision = ANY (ARRAY['approve'::text, 'decline'::text, 'opt_in'::text, 'skip'::text])))"},

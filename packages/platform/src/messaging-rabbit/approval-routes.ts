@@ -81,13 +81,13 @@ export function createApprovalRoutes(options: { links: ApprovalLinks; relay: App
     try {
       const decided = await options.relay({ owner: found.owner, machineId: claimed.machine_id, chatId: claimed.chat_id, runId: claimed.run_id,
         approvalId: claimed.approval_id, decision: input.data.decision, clientRequestId, ...(claimed.action_digest ? { actionDigest: claimed.action_digest } : {}) });
-      await options.links.settle(claimed.token_hash, 'decided', decided === 'applied' ? `${claimed.channel}_link` : 'another surface');
+      await options.links.settle(claimed.token_hash, claimed.revision, 'decided', decided === 'applied' ? `${claimed.channel}_link` : 'another surface');
       c.header('Cache-Control', 'no-store');
       return c.json({ decided, decision: input.data.decision });
     } catch (error: unknown) {
       console.warn('[messaging] approval relay failed', error instanceof Error ? error.name : 'UnknownError');
       // The token is not consumed: the page offers "Try again" and the next attempt decides once.
-      await options.links.settle(claimed.token_hash, 'retry', '');
+      await options.links.settle(claimed.token_hash, claimed.revision, 'retry', '');
       return fail(c, 'unavailable', 503);
     }
   });
