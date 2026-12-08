@@ -14,7 +14,7 @@ const MAX_BACKOFF_MS = 60_000;
  * error restarts with backoff (1 s → 60 s) and the catalog keeps answering
  * from disk meanwhile. `close()` stops everything (gateway shutdown).
  */
-export function startThemeWatcher(homePath: string): { close(): void } {
+export function startThemeWatcher(homePath: string, options: { onCatalogChange?: () => Promise<unknown> } = {}): { close(): void } {
   const log = createStreamReplayLog<ThemeEvent>({ epoch: `t${Date.now().toString(36)}`, maxEvents: 1_000 });
   const listeners = new Set<(frame: ReturnType<typeof log.append>) => void>();
   registerStreamSource<ThemeEvent>("themes.events", {
@@ -36,6 +36,9 @@ export function startThemeWatcher(homePath: string): { close(): void } {
     pending.add(kind);
     flushTimer ??= setTimeout(() => {
       flushTimer = null;
+      if (pending.has("catalog") && options.onCatalogChange) {
+        options.onCatalogChange().catch((error: unknown) => console.warn("[themes] catalog check failed", error instanceof Error ? error.name : "UnknownError"));
+      }
       for (const each of pending) {
         const frame = log.append({ kind: each });
         for (const listener of [...listeners]) {
