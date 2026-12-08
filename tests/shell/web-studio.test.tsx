@@ -211,6 +211,40 @@ describe("Web Studio", () => {
     }
   });
 
+  // Fault (P1 on 215a05d947): Web palettes read the shell command store, so commands registered in
+  // studioCommands (Team's "Open Team") showed "No commands found" on Web Desktop, Canvas and Studio.
+  it.each([false, true])("the Web palette lists registered Studio commands, flag-aware (Studio view %s)", async (inStudio) => {
+    const { registerStudioCommand } = await import("@matrix-os/ui/studio");
+    const { useCommandStore } = await import("../../shell/src/stores/commands");
+    const run = vi.fn();
+    const undoOn = registerStudioCommand({ id: "team.open", title: "Open Team", group: "Team", keywords: ["people"], flag: "studio_v2", run });
+    const undoOff = registerStudioCommand({ id: "hidden.cmd", title: "Hidden", group: "X", flag: "studio_v2_never", run: vi.fn() });
+    try {
+      useWebStudioShell.setState({ active: inStudio });
+      const view = render(<WebViewHost />);
+      await waitFor(() => expect(useCommandStore.getState().commands.has("studio:team.open")).toBe(true));
+      expect(useCommandStore.getState().commands.has("studio:hidden.cmd")).toBe(false);
+      act(() => { useCommandStore.getState().commands.get("studio:team.open")!.execute(); });
+      expect(run).toHaveBeenCalledTimes(1);
+      view.unmount();
+      expect(useCommandStore.getState().commands.has("studio:team.open")).toBe(false);
+    } finally {
+      undoOn();
+      undoOff();
+    }
+  });
+
+  // Hamed P0 (215a05d947): no way back to Studio from Desktop; ⌘K "Studio" found nothing.
+  it("⌘K offers Switch to Studio from Web Desktop and Canvas, and it opens Studio", async () => {
+    const { useCommandStore } = await import("../../shell/src/stores/commands");
+    render(<WebViewHost />);
+    await waitFor(() => expect(useCommandStore.getState().commands.has("view:studio")).toBe(true));
+    expect(useCommandStore.getState().commands.get("view:studio")!.label).toBe("Switch to Studio");
+    act(() => { useCommandStore.getState().commands.get("view:studio")!.execute(); });
+    expect(screen.getByTestId("web-studio")).toBeInTheDocument();
+    expect(useCommandStore.getState().commands.has("view:studio")).toBe(false);
+  });
+
   // Faults: Studio's palette loses the built-ins, and their launch links do nothing (Greptile #4105).
   // Faults: Terminal focusing a setup Terminal (typing goes to the wrong session); Connect Apps opening the wrong page.
   it("the palette's Terminal skips a setup Terminal, and Connect Apps opens Integrations", async () => {
