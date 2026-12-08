@@ -234,3 +234,86 @@ describe('device request time', () => {
     expect(requestedAtIso(1700000000000)).toBe('2023-11-14T22:13:20.000Z');
   });
 });
+
+describe('denial during a platform rollback', () => {
+  // Codex review P0: Deny set only denied_at, which the previous revision does
+  // not read, so during a rollback an approval tab left open could still bind
+  // a denied code. The denial now also expires the code in the same statement:
+  // the previous revision refuses an expired code on approve and on poll.
+  let db: PlatformDB;
+  let at: number;
+  const START = 1_800_000_000_000;
+
+  beforeEach(async () => {
+    ({ db } = await createTestPlatformDb());
+    at = START;
+  });
+  afterEach(async () => { await destroyTestPlatformDb(db); });
+
+  async function flow() {
+    const { createDeviceFlow } = await import('../../../packages/platform/src/device-flow.js');
+    return createDeviceFlow({
+      db, verificationBase: 'https://app.test', now: () => at, intervalSec: 5,
+      issueToken: async () => ({ token: 'issued', expiresAt: at + 1000, handle: 'alice' }),
+    });
+  }
+  async function row(deviceCode: string) {
+    return db.executor.selectFrom('device_codes').selectAll().where('device_code', '=', deviceCode).executeTakeFirst();
+  }
+
+  it('expires the code in the same write, so a revision that ignores denied_at refuses it too', async () => {
+    const f = await flow();
+    const code = await f.createDeviceCode();
+    at += 10_000;
+    expect(await f.denyDeviceCode(code.userCode)).toBe(true);
+    const stored = await row(code.deviceCode);
+    expect(Number(stored!.denied_at)).toBe(at);
+    // What the previous revision checks on approve and poll: `expires_at < now`.
+    expect(Number(stored!.expires_at)).toBeLessThan(at);
+    expect(Number(stored!.expires_at)).toBeLessThan(START);
+    expect(stored!.clerk_user_id).toBeNull();
+    await expect(f.approveDeviceCode(code.userCode, 'user_alice')).rejects.toThrow('Expired user_code');
+    expect((await row(code.deviceCode))?.clerk_user_id ?? null).toBeNull();
+  });
+
+  it('still tells the poller it was denied, after a refused approval, a repeat Deny and another code\'s cleanup', async () => {
+    const f = await flow();
+    const code = await f.createDeviceCode();
+    at += 10_000;
+    expect(await f.denyDeviceCode(code.userCode)).toBe(true);
+    await expect(f.approveDeviceCode(code.userCode, 'user_alice')).rejects.toThrow('Expired user_code');
+    // Repeat Deny changes nothing and reports nothing pending.
+    expect(await f.denyDeviceCode(code.userCode)).toBe(false);
+    expect(Number((await row(code.deviceCode))!.denied_at)).toBe(at);
+    at += 1_000;
+    await f.createDeviceCode(); // runs the expired-code cleanup
+    expect(await f.getApprovalDetails(code.userCode)).toBeNull();
+    expect(await f.pollDeviceCode(code.deviceCode)).toEqual({ status: 'denied' });
+    expect(await f.pollDeviceCode(code.deviceCode)).toEqual({ status: 'expired' });
+  });
+
+  it('drops an unpolled denial once the code\'s original lifetime has passed', async () => {
+    const f = await flow();
+    const code = await f.createDeviceCode();
+    at += 10_000;
+    expect(await f.denyDeviceCode(code.userCode)).toBe(true);
+    at += 899_000;
+    await f.createDeviceCode();
+    expect(await row(code.deviceCode)).toBeDefined();
+    at += 2_000;
+    await f.createDeviceCode();
+    expect(await row(code.deviceCode)).toBeUndefined();
+    expect(await f.pollDeviceCode(code.deviceCode)).toEqual({ status: 'expired' });
+  });
+
+  it('does not deny an approved or already expired code', async () => {
+    const f = await flow();
+    const approved = await f.createDeviceCode();
+    await f.approveDeviceCode(approved.userCode, 'user_alice');
+    expect(await f.denyDeviceCode(approved.userCode)).toBe(false);
+    expect(Number((await row(approved.deviceCode))!.expires_at)).toBe(START + 900_000);
+    const stale = await f.createDeviceCode();
+    at += 901_000;
+    expect(await f.denyDeviceCode(stale.userCode)).toBe(false);
+  });
+});
