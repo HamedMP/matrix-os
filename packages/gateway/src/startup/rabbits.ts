@@ -22,7 +22,7 @@ import { RabbitRelationshipService } from "../rabbits/relationships.js";
 
 export interface RabbitsRuntime {
   routes: Hono;
-  service?: RabbitService;
+  service: RabbitService;
   close(): Promise<void>;
 }
 
@@ -34,6 +34,8 @@ export interface StartRabbitsOptions {
   featureGate?: RabbitFeatureGate;
   /** Bot services; the hatch commit uses their managed-custom instantiation. */
   bots?: { instantiation?: { createCustom(ownerId: string, request: unknown): Promise<{ agent: { id: string }; operation: "created" | "replayed" }> } };
+  /** Test seam: replaces the schema migration step (single-flight either way). */
+  migrate?: (db: Kysely<unknown>) => Promise<unknown>;
   /** Test seam: replaces the bot instantiation behind the hatch commit. */
   hatcher?: RabbitHatcher;
   /** Called once with the runtime close; lets the host drain rabbits with bot services. */
@@ -92,13 +94,40 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   const hatching = { drafts, hatch: new RabbitHatchService({ drafts, rabbits: service, hatcher, db, lockOwner }) };
   let sweepTimer: ReturnType<typeof setInterval> | undefined;
   let sweeping: Promise<unknown> | undefined;
-  let enabled = false;
+  let closed = false;
+  /** Hourly TTL sweep of expired drafts; never overlaps itself, and close waits for it. */
+  const startSweeper = () => {
+    if (sweepTimer || closed) return;
+    sweepTimer = setInterval(() => {
+      sweeping ??= drafts.sweep().catch((error: unknown) => {
+        console.warn("[rabbits] draft sweep failed", error instanceof Error ? error.name : "UnknownError");
+      }).finally(() => { sweeping = undefined; });
+    }, 60 * 60 * 1000);
+    sweepTimer.unref();
+  };
+  // Migrations run once, on the first enabled request (or now, when the flag is already on),
+  // so a flag that turns on later needs no restart and a flag that stays off starts nothing.
+  let ready: Promise<void> | null = null;
+  const ensureReady = () => {
+    // Single-flight: concurrent first requests share this promise; a failure clears it so the next request retries.
+    ready ??= (options.migrate ?? runRabbitMigrations)(db).then(() => { startSweeper(); }, (error: unknown) => {
+      ready = null;
+      console.warn("[rabbits] migrations unavailable", error instanceof Error ? error.name : "UnknownError");
+      throw new RabbitError("unavailable");
+    });
+    return ready;
+  };
+  const requestGate: RabbitFeatureGate = {
+    async isEnabled(flag) {
+      if (!(await gate.isEnabled(flag))) return false;
+      await ensureReady();
+      return true;
+    },
+  };
   try {
-    enabled = await gate.isEnabled("studio_v2_rabbits");
-    if (enabled) await runRabbitMigrations(db);
+    if (await gate.isEnabled("studio_v2_rabbits")) await ensureReady();
   } catch (error: unknown) {
     console.warn("[rabbits] startup unavailable", error instanceof Error ? error.name : "UnknownError");
-    enabled = false;
   }
   const routes = createRabbitRoutes({
     service,
@@ -107,23 +136,14 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
     db,
     warrens: new RabbitWarrenService(db, lockOwner),
     relationships: new RabbitRelationshipService(db, lockOwner),
-    // Turning the flag off is live; turning it on needs a restart so the ledger migrates first.
-    gate: enabled ? gate : { isEnabled: async () => false },
+    gate: requestGate,
     getPrincipal: options.getPrincipal,
   });
-  if (enabled) {
-    // Hourly TTL sweep of expired drafts; never overlaps itself, and close waits for it.
-    sweepTimer = setInterval(() => {
-      sweeping ??= drafts.sweep().catch((error: unknown) => {
-        console.warn("[rabbits] draft sweep failed", error instanceof Error ? error.name : "UnknownError");
-      }).finally(() => { sweeping = undefined; });
-    }, 60 * 60 * 1000);
-    sweepTimer.unref();
-  }
   const runtime: RabbitsRuntime = {
     routes,
-    ...(enabled ? { service } : {}),
+    service,
     close: async () => {
+      closed = true;
       if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = undefined;
       await sweeping;

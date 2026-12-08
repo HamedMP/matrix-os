@@ -77,6 +77,7 @@ export function createRabbitRoutes(options: {
   };
 
   routes.get("/api/rabbits", async (context) => json(context, await list(options.getPrincipal(context), context.req.query())));
+  if (options.db) registerRabbitActivityRoutes(routes, { db: options.db, rabbits: options.service, getPrincipal: options.getPrincipal });
   if (options.warrens) registerRabbitWarrenRoutes(routes, { warrens: options.warrens, ...(options.relationships ? { relationships: options.relationships } : {}), rabbits: options.service, getPrincipal: options.getPrincipal, limit });
   if (options.hatching) registerRabbitHatchRoutes(routes, { ...options.hatching, getPrincipal: options.getPrincipal, limit });
   routes.get("/api/rabbits/resolve-handle", async (context) => {
@@ -99,7 +100,6 @@ export function createRabbitRoutes(options: {
     const body = await context.req.json() as { rabbitId?: unknown };
     return json(context, await get(principal, body?.rabbitId));
   });
-  if (options.db) registerRabbitActivityRoutes(routes, { db: options.db, rabbits: options.service, getPrincipal: options.getPrincipal });
   if (options.profiles) registerRabbitProfileRoutes(routes, { profiles: options.profiles, getPrincipal: options.getPrincipal, limit });
   return routes;
 }

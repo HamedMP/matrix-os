@@ -5,6 +5,7 @@ import { HatchFlow } from "./hatch/HatchFlow.js";
 import { TemplateGallery } from "./templates/TemplateGallery.js";
 import { WarrenView } from "./warren/WarrenView.js";
 import { RelationshipsGraph } from "./relationships/RelationshipsGraph.js";
+import { DailyRoutine } from "./routine/DailyRoutine.js";
 import { useWarrens } from "./use-warrens.js";
 import { RabbitProfileView } from "./RabbitProfileView.js";
 import { RabbitSidebar } from "./RabbitSidebar.js";
@@ -45,7 +46,8 @@ type HomeView =
   | { kind: "creating" }
   | { kind: "profile"; computerId: string; rabbitId: string }
   | { kind: "warren"; warrenId: string }
-  | { kind: "relationships" };
+  | { kind: "relationships" }
+  | { kind: "routine" };
 
 /** Rabbit actions shared by the gallery menu and the profile: pause/resume and retire with Undo. */
 function useRabbitActions(computers: readonly RabbitComputerSource[], refresh: () => void) {
@@ -101,6 +103,9 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
     case "relationships":
       if (!client) break;
       return <RelationshipsGraph client={client} rabbits={visible} onBack={back} />;
+    case "routine":
+      if (!client) break;
+      return <DailyRoutine client={client} rabbits={visible} onBack={back} />;
     case "warren":
       if (!client) break;
       return <WarrenView key={view.warrenId} client={client} warrenId={view.warrenId} rabbits={visible} onBack={() => { back(); warrens.refresh(); }} />;
@@ -119,7 +124,7 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
   }
   return <RabbitGallery slices={slices} rabbits={visible} onRetry={refresh} onOpen={onOpen} onNewRabbit={onNewRabbit}
     menu={{ onOpen, onPauseToggle: actions.onPauseToggle, onRetire }}
-    {...(client ? { onRelationships: () => setView({ kind: "relationships" }) } : {})} />;
+    {...(client ? { onRelationships: () => setView({ kind: "relationships" }), onRoutine: () => setView({ kind: "routine" }) } : {})} />;
 }
 
 export function RabbitsHome({ computers, initialView = "gallery", onOpenChat }: {
