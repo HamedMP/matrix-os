@@ -33,7 +33,8 @@
   }
 
   function load() {
-    return os.call("terminal.tabs.list", {}).then(render, function () {
+    return os.call("terminal.tabs.list", {}).then(render, function (error) {
+      console.warn("[agents-first] terminal list refused", error && error.code ? error.code : "unknown");
       notice.textContent = "Matrix didn't allow this view to see terminals. Check its permissions in Settings → Views & plugins.";
     });
   }
@@ -45,8 +46,9 @@
   load();
   // Refresh when tabs change; the stream resumes from its cursor after a drop.
   if (typeof os.subscribe === "function") {
-    Promise.resolve(os.subscribe("terminal.events", {}, { onEvent: function () { load(); } })).catch(function () {
+    Promise.resolve(os.subscribe("terminal.events", {}, { onEvent: function () { load(); } })).catch(function (error) {
       // Without the stream the list still works; it just doesn't update live.
+      console.warn("[agents-first] live updates unavailable", error && error.code ? error.code : "unknown");
       notice.textContent = notice.textContent || "Live updates are unavailable; reopen the view to refresh.";
     });
   }
