@@ -1,5 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { createMcpGatewayClient } from "./clients.js";
+import type { MatrixClient } from "@matrix-os/client";
+import { registerRegistryTools } from "./tools-from-registry.js";
 import { jsonResult, safeErrorResult } from "./errors.js";
 import { createMcpProfileContext, type McpProfileContext } from "./profile-context.js";
 import {
@@ -28,6 +30,8 @@ import {
 } from "./schemas.js";
 
 export interface MatrixMcpServerOptions {
+  /** Registry tools (spec 2773 M1) through `@matrix-os/client`; the hand-written tools stay as aliases. */
+  registry?: { client: MatrixClient; scopes: readonly string[] | null };
   context?: McpProfileContext;
   profileName?: string;
   configDir?: string;
@@ -382,5 +386,12 @@ export function createMatrixMcpServer(options: MatrixMcpServerOptions = {}): Mcp
     }) as Record<string, unknown>,
   }))));
 
+  if (options.registry) {
+    // Registry tools beside the 25 hand-written ones, which stay as aliases for one CLI minor release (spec 2773 M1).
+    registerRegistryTools(server, { ...options.registry, reserved: new Set(LEGACY_TOOL_NAMES) });
+  }
   return server;
 }
+
+/** The hand-written tools of `matrix mcp serve`; registry tools never take these names. */
+export const LEGACY_TOOL_NAMES = ["list_computers", "run_command", "list_terminals", "create_terminal", "list_terminal_tabs", "create_terminal_tab", "select_terminal_tab", "send_terminal_input", "list_terminal_workspaces", "get_terminal_tab", "read_terminal_tab", "send_terminal_tab", "press_terminal_keys", "interrupt_terminal_tab", "wait_terminal_tab", "list_terminal_templates", "run_terminal_agent", "label_terminal_tab", "list_files", "read_file", "download_file", "upload_file", "list_chats", "search_chats", "get_chat"] as const;
