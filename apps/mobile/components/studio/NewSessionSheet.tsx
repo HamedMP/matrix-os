@@ -29,7 +29,9 @@ export function NewSessionSheet({ visible, computers, defaultComputerId, busy, e
   const available = computers.filter((computer) => computer.availability === "available");
   const [kind, setKind] = useState<NewSessionKind>("terminal");
   const [picked, setPicked] = useState<string | null>(null);
-  const computerId = picked ?? (available.some((c) => c.id === defaultComputerId) ? defaultComputerId : available[0]?.id ?? null);
+  // A pick that went offline or away no longer counts: fall back to a computer that can start.
+  const pickedAvailable = picked !== null && available.some((c) => c.id === picked) ? picked : null;
+  const computerId = pickedAvailable ?? (available.some((c) => c.id === defaultComputerId) ? defaultComputerId : available[0]?.id ?? null);
   return (
     <Sheet visible={visible} onClose={onClose} testID="new-session-sheet">
       <View style={styles.body}>
