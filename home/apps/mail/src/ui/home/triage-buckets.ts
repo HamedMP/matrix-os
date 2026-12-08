@@ -39,7 +39,7 @@ export function bucketOf(thread: ThreadSummary, own: ReadonlySet<string>, now: n
   if (thread.bulk || thread.categories?.some((category) => NEWSLETTER_CATEGORIES.has(category))) return "newsletters";
   if (from === undefined) return null;
   if (own.has(from)) return now - Date.parse(thread.lastMessageAt) > WAITING_AFTER_MS ? "waitingOn" : null;
-  const toMe = thread.participants.some((participant) => own.has(participant.address.toLowerCase()));
+  const toMe = thread.lastRecipients?.some((recipient) => own.has(recipient.address.toLowerCase()));
   return toMe ? "needsReply" : null;
 }
 
@@ -61,14 +61,15 @@ export function triage(threads: readonly ThreadSummary[], ownAddresses: readonly
   return { buckets, basedOn: threads.length };
 }
 
-/** "6 need a reply, 3 are waiting on others, 12 newsletters." Counts come from code, never from a model. */
+/** Counts come from code over synced conversations. */
 export function triageSentence(summary: TriageSummary): string {
   if (summary.basedOn === 0) return "";
-  const { needsReply, waitingOn, newsletters } = summary.buckets;
+  const { needsReply, waitingOn, newsletters, receipts } = summary.buckets;
   const parts = [
     needsReply.length === 0 ? "Nothing needs a reply" : `${needsReply.length} ${needsReply.length === 1 ? "needs" : "need"} a reply`,
     `${waitingOn.length} ${waitingOn.length === 1 ? "is" : "are"} waiting on others`,
     `${newsletters.length} ${newsletters.length === 1 ? "newsletter" : "newsletters"}`,
+    `${receipts.length} ${receipts.length === 1 ? "receipt" : "receipts"}`,
   ];
   return `${parts.join(", ")}.`;
 }

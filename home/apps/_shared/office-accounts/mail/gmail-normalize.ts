@@ -241,6 +241,7 @@ export function summarizeGmailThread(raw: unknown, accountId: string): ThreadSum
   let hasAttachments = false;
   let snippet = "";
   let lastFrom: MailAddress | undefined;
+  let lastRecipients: MailAddress[] = [];
   let bulk = false;
   const categories = new Set<string>();
   for (const message of messages) {
@@ -249,7 +250,8 @@ export function summarizeGmailThread(raw: unknown, accountId: string): ThreadSum
     const labelIds = asArray(message.labelIds).map(asString);
     if (!subject) subject = decodeEncodedWords(headers.get("subject") ?? "");
     senders.push(parseAddress(headers.get("from")));
-    recipients.push(...parseAddressList(headers.get("to")), ...parseAddressList(headers.get("cc")));
+    const messageRecipients = [...parseAddressList(headers.get("to")), ...parseAddressList(headers.get("cc"))];
+    recipients.push(...messageRecipients);
     for (const id of gmailFolderIds(labelIds)) folderIds.add(id);
     unread ||= labelIds.includes("UNREAD");
     bulk ||= headers.has("list-unsubscribe");
@@ -264,6 +266,7 @@ export function summarizeGmailThread(raw: unknown, accountId: string): ThreadSum
       lastMs = ms;
       snippet = asString(message.snippet);
       lastFrom = senders[senders.length - 1];
+      lastRecipients = uniqueAddresses(messageRecipients);
     }
   }
   return {
@@ -279,6 +282,7 @@ export function summarizeGmailThread(raw: unknown, accountId: string): ThreadSum
     folderIds: [...folderIds],
     messageCount: messages.length,
     ...(lastFrom && lastFrom.address ? { lastFrom } : {}),
+    lastRecipients,
     ...(bulk ? { bulk } : {}),
     ...(categories.size > 0 ? { categories: [...categories].slice(0, 8) } : {}),
   };

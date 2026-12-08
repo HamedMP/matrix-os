@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMailStore } from "../../../../home/apps/mail/src/model/store";
 import { createDbMailCache, noMailCache } from "../../../../home/apps/mail/src/model/cache";
 import { threadKey } from "../../../../home/apps/mail/src/model/ids";
@@ -11,8 +11,14 @@ import { mailFakeDb } from "./fake-db";
 const k = (id: string, accountId = GMAIL.id) => threadKey(accountId, id);
 const quiet = () => undefined;
 const NOW = Date.parse("2026-11-12T12:00:00Z");
+const expireUndo = () => vi.advanceTimersByTimeAsync(5000);
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+});
+afterEach(() => vi.useRealTimers());
 
-async function setup(options: { outlook?: boolean; cache?: ReturnType<typeof createDbMailCache> } = {}) {
+async function setup(options: { outlook?: boolean; cache?: ReturnType<typeof createDbMailCache>; clock?: () => number } = {}) {
   const gmail = new FakeProvider(GMAIL_FOLDERS);
   const outlook = new FakeProvider(OUTLOOK_FOLDERS);
   gmail.pageSize = 10;
@@ -23,12 +29,55 @@ async function setup(options: { outlook?: boolean; cache?: ReturnType<typeof cre
   ];
   outlook.lists["inbox-id"] = [summary("o1", { accountId: OUTLOOK.id, folderIds: ["inbox-id"], lastMessageAt: "2026-11-10T09:00:00Z" })];
   const accounts = [{ account: GMAIL, provider: gmail }, ...(options.outlook ? [{ account: OUTLOOK, provider: outlook }] : [])];
-  const store = createMailStore({ accounts, cache: options.cache ?? noMailCache, logger: quiet, timeZone: "UTC", now: () => NOW });
+  const store = createMailStore({ accounts, cache: options.cache ?? noMailCache, logger: quiet, timeZone: "UTC", now: options.clock ?? Date.now });
   await store.start();
   return { store, gmail, outlook };
 }
 
 describe("optimistic triage", () => {
+  it("offers Undo immediately and cancels the Gmail mutation within five seconds", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    try {
+      const { store, gmail } = await setup({ clock: Date.now });
+      store.focus(k("t2"));
+      const pending = store.archive();
+      expect(store.visibleThreadKeys()).toEqual([k("t1"), k("t3")]);
+      expect(store.getSnapshot().undo?.label).toBe("Archived 1 conversation");
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(gmail.calls.modifyThreads).toEqual([]);
+      expect(await store.undo()).toBe(true);
+      expect(store.visibleThreadKeys()).toEqual([k("t1"), k("t2"), k("t3")]);
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(gmail.calls.modifyThreads).toEqual([]);
+      await store.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("commits once after five seconds and rolls back a failed write with a safe error", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    try {
+      const { store, gmail } = await setup({ clock: Date.now });
+      gmail.onModify = () => Promise.reject(new Error("private provider details"));
+      const pending = store.archive([k("t1")]);
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(gmail.calls.modifyThreads).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pending).toBe(false);
+      expect(gmail.calls.modifyThreads).toHaveLength(1);
+      expect(await store.undo()).toBe(false);
+      expect(store.visibleThreadKeys()).toEqual([k("t1"), k("t2"), k("t3")]);
+      expect(isAllowedMailErrorMessage(store.getSnapshot().error!.message)).toBe(true);
+      await store.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("archives at once, moves focus to the next row and records undo", async () => {
     const { store, gmail } = await setup();
     const pending = deferred<void>();
@@ -38,18 +87,22 @@ describe("optimistic triage", () => {
     expect(store.visibleThreadKeys()).toEqual([k("t2"), k("t3")]);
     expect(store.getSnapshot().focused).toBe(k("t2"));
     expect(store.getSnapshot().pending).toHaveLength(1);
+    expect(store.getSnapshot().undo).toMatchObject({ kind: "archive", label: "Archived 1 conversation" });
+    await expireUndo();
     pending.resolve();
     expect(await archiving).toBe(true);
     expect(gmail.calls.modifyThreads[0]).toEqual({ ids: ["t1"], change: { removeFolders: ["INBOX"] } });
     expect(store.getSnapshot().pending).toEqual([]);
-    expect(store.getSnapshot().undo).toMatchObject({ kind: "archive", label: "Archived 1 conversation" });
+    expect(store.getSnapshot().undo).toBeNull();
   });
 
   it("rolls back and shows a safe error when the provider fails", async () => {
     const { store, gmail } = await setup();
     gmail.onModify = () => Promise.reject(new Error("HTTP 500 from googleapis.com for me@example.com"));
     store.focus(k("t1"));
-    expect(await store.archive()).toBe(false);
+    const pending = store.archive();
+    await expireUndo();
+    expect(await pending).toBe(false);
     expect(store.visibleThreadKeys()).toEqual([k("t1"), k("t2"), k("t3")]);
     const error = store.getSnapshot().error!;
     expect(error).toMatchObject({ code: "failed", retryable: true });
@@ -57,28 +110,19 @@ describe("optimistic triage", () => {
     expect(store.getSnapshot().undo).toBeNull();
   });
 
-  it("undo sends the inverse change and brings the thread back", async () => {
-    const { store, gmail } = await setup();
-    store.focus(k("t2"));
-    await store.archive();
-    expect(await store.undo()).toBe(true);
-    expect(gmail.calls.modifyThreads[1]).toEqual({ ids: ["t2"], change: { addFolders: ["INBOX"] } });
-    expect(store.visibleThreadKeys()).toEqual([k("t1"), k("t2"), k("t3")]);
-    expect(store.getSnapshot().undo).toBeNull();
-    expect(await store.undo()).toBe(false);
-  });
-
   it("bulk triage across accounts rolls back only the account that failed", async () => {
     const { store, outlook } = await setup({ outlook: true });
     outlook.onModify = () => Promise.reject(new ProviderError("rate_limited"));
     store.toggleSelect(k("t1"));
     store.toggleSelect(k("o1", OUTLOOK.id));
-    expect(await store.markRead(false)).toBe(false);
+    const pending = store.markRead(false);
+    await expireUndo();
+    expect(await pending).toBe(false);
     const state = store.getSnapshot();
     expect(state.threads[k("t1")].unread).toBe(true);
     expect(state.threads[k("o1", OUTLOOK.id)].unread).toBe(false);
     expect(state.error?.code).toBe("rate_limited");
-    expect(state.undo?.changes).toEqual([{ key: k("t1"), change: { read: true } }]);
+    expect(state.undo).toBeNull();
     expect(state.selection.keys).toEqual([]);
   });
 
@@ -86,9 +130,11 @@ describe("optimistic triage", () => {
     const { store, gmail } = await setup();
     store.toggleSelect(k("t1"));
     store.selectRangeTo(k("t3"));
-    await store.archive();
-    expect(gmail.calls.modifyThreads).toEqual([{ ids: ["t1", "t2", "t3"], change: { removeFolders: ["INBOX"] } }]);
+    const pending = store.archive();
     expect(store.getSnapshot().undo?.label).toBe("Archived 3 conversations");
+    await expireUndo();
+    await pending;
+    expect(gmail.calls.modifyThreads).toEqual([{ ids: ["t1", "t2", "t3"], change: { removeFolders: ["INBOX"] } }]);
   });
 
   it("refuses a move that spans accounts and one with nothing selected", async () => {
@@ -104,8 +150,10 @@ describe("optimistic triage", () => {
 
   it("moves into a folder and flags", async () => {
     const { store, gmail } = await setup();
-    await store.moveTo("Label_1", [k("t3")]);
-    await store.setFlag(true, [k("t1")]);
+    const moving = store.moveTo("Label_1", [k("t3")]);
+    const flagging = store.setFlag(true, [k("t1")]);
+    await expireUndo();
+    await Promise.all([moving, flagging]);
     expect(gmail.calls.modifyThreads).toEqual([
       { ids: ["t3"], change: { addFolders: ["Label_1"], removeFolders: ["INBOX"] } },
       { ids: ["t1"], change: { flagged: true } },
@@ -121,12 +169,12 @@ describe("snooze", () => {
     store.focus(k("t1"));
     expect(store.snooze("2026-11-13T08:00:00Z")).toBe(true);
     expect(store.visibleThreadKeys()).toEqual([k("t2"), k("t3")]);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.advanceTimersByTimeAsync(0);
     expect(db.tables.mail_snoozes.map((row) => row.thread_key)).toEqual([k("t1")]);
     expect(await store.undo()).toBe(true);
     expect(store.visibleThreadKeys()).toEqual([k("t1"), k("t2"), k("t3")]);
     expect(gmail.calls.modifyThreads).toEqual([]);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.advanceTimersByTimeAsync(0);
     expect(db.tables.mail_snoozes).toEqual([]);
   });
 });
@@ -142,7 +190,9 @@ describe("keyboard commands", () => {
     await store.runCommand("toggleSelect");
     await store.runCommand("extendNext");
     expect(store.getSnapshot().selection.keys).toEqual([k("t1"), k("t2")]);
-    await store.runCommand("archive");
+    const archiving = store.runCommand("archive");
+    await expireUndo();
+    await archiving;
     expect(store.visibleThreadKeys()).toEqual([k("t3")]);
     expect(await store.runCommand("search")).toEqual({ handled: true, effect: "focusSearch" });
     expect(await store.runCommand("compose")).toEqual({ handled: true, effect: "showComposer" });
@@ -151,9 +201,13 @@ describe("keyboard commands", () => {
   it("toggles the flag on the focused thread", async () => {
     const { store } = await setup();
     store.focus(k("t1"));
-    await store.runCommand("toggleFlag");
+    const flagging = store.runCommand("toggleFlag");
+    await expireUndo();
+    await flagging;
     expect(store.getSnapshot().threads[k("t1")].flagged).toBe(true);
-    await store.runCommand("toggleFlag");
+    const unflagging = store.runCommand("toggleFlag");
+    await expireUndo();
+    await unflagging;
     expect(store.getSnapshot().threads[k("t1")].flagged).toBe(false);
   });
 });

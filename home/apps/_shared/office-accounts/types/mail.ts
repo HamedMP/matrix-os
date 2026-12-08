@@ -82,6 +82,8 @@ export interface ThreadSummary {
   messageCount: number;
   /** Sender of the newest message, for the Mail home triage (spec 2788 §8); absent when unknown. */
   lastFrom?: MailAddress;
+  /** To and Cc addresses of the newest message, when available. */
+  lastRecipients?: MailAddress[];
   /** True when a message carries `List-Unsubscribe` (a newsletter or other bulk mail). */
   bulk?: boolean;
   /** Provider categories, lower-case: `promotions`, `social`, `updates`, `forums`, `purchases`. */

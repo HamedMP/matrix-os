@@ -18,7 +18,7 @@ import { localId, threadKey, type ThreadKey } from "./ids";
 import { applyOptimistic, commitPending, focusAfterRemoval, providerOf, rollbackPending, setSnoozes } from "./reducers";
 import { selectTargetKeys, selectVisibleThreadKeys } from "./selectors";
 import type { StoreContext } from "./store-core";
-import { inverseChange, triageChangeFor } from "./thread-ops";
+import { triageChangeFor } from "./thread-ops";
 import type { MailState, PendingTriage, ThreadChangeItem, TriageKind } from "./types";
 
 export type ProviderTriageKind = Exclude<TriageKind, "snooze" | "unsnooze" | "undo">;
@@ -39,6 +39,7 @@ export interface TriageActions {
   unsnooze(keys?: ThreadKey[]): boolean;
   undo(): Promise<boolean>;
   dismissUndo(): void;
+  drain(): Promise<void>;
   wakeDueSnoozes(): void;
 }
 
@@ -49,6 +50,8 @@ const VERBS: Record<TriageKind, string> = {
 };
 
 const NEEDS_FOLDERS: ReadonlySet<TriageKind> = new Set(["archive", "trash", "move"]);
+export const TRIAGE_UNDO_MS = 5000;
+const MAX_PENDING_BATCHES = 16;
 
 export function triageLabel(kind: TriageKind, count: number): string {
   return `${VERBS[kind]} ${count} conversation${count === 1 ? "" : "s"}`;
@@ -59,6 +62,8 @@ function changeKey(change: ThreadChange): string {
 }
 
 export function createTriageActions(ctx: StoreContext): TriageActions {
+  const pending = new Map<string, { finish: (commit: boolean) => void; result: Promise<boolean> }>();
+
   /** Applies `state` changes and moves focus off rows that left the visible list. */
   function setWithFocus(update: (state: MailState) => MailState, keepSelection = false): void {
     ctx.set((state) => {
@@ -91,32 +96,50 @@ export function createTriageActions(ctx: StoreContext): TriageActions {
     return ops;
   }
 
-  /** Shows `items` at once, sends them, and rolls back the calls that fail. Returns the ops that succeeded. */
-  async function runChanges(kind: TriageKind, items: ThreadChangeItem[], quiet = false): Promise<{ succeeded: PendingTriage[]; error: MailError | null }> {
-    const ops = buildOps(kind, items, ctx.get());
-    if (ops.length === 0) return { succeeded: [], error: null };
-    setWithFocus((state) => ops.reduce(applyOptimistic, state), quiet);
-    ctx.markDirty(items.map((item) => item.key));
+  async function commitChanges(ops: PendingTriage[]): Promise<boolean> {
     const results = await Promise.allSettled(ops.map((op) => {
       const accountId = op.before[op.changes[0].key].accountId;
       const entry = ctx.entry(accountId);
       if (!entry) return Promise.reject(new ProviderError("not_connected"));
       return entry.provider.modifyThreads(op.changes.map((c) => op.before[c.key].id), op.changes[0].change);
     }));
-    const succeeded: PendingTriage[] = [];
     let error: MailError | null = null;
     ctx.set((state) => results.reduce((next, result, i) => {
       if (result.status === "fulfilled") {
-        succeeded.push(ops[i]);
         return commitPending(next, ops[i].id);
       }
       ctx.log("triage.failed", result.reason);
       error ??= toMailError(result.reason);
       return rollbackPending(next, ops[i].id);
     }, state));
-    ctx.markDirty(items.map((item) => item.key));
+    ctx.markDirty(ops.flatMap((op) => op.changes.map((item) => item.key)));
     if (error) ctx.fail(error);
-    return { succeeded, error };
+    return error === null;
+  }
+
+  function deferChanges(ops: PendingTriage[]): Promise<boolean> {
+    const id = ops[0].id;
+    let finish!: (commit: boolean) => void;
+    const result = new Promise<boolean>((resolve) => {
+      const timer = ctx.timers.setTimeout(() => finish(true), TRIAGE_UNDO_MS);
+      let completed = false;
+      finish = (commit) => {
+        if (completed) return;
+        completed = true;
+        ctx.timers.clearTimeout(timer);
+        ctx.set((state) => {
+          const next = state.undo?.id === id ? { ...state, undo: null } : state;
+          return commit ? next : ops.reduce((current, op) => rollbackPending(current, op.id), next);
+        });
+        resolve(commit ? commitChanges(ops) : true);
+      };
+    });
+    pending.set(id, { finish, result });
+    void result.then(() => pending.delete(id), (error: unknown) => {
+      pending.delete(id);
+      ctx.log("triage.commit.failed", error);
+    });
+    return result;
   }
 
   function itemsFor(kind: ProviderTriageKind, keys: ThreadKey[], options: TriageOptions): ThreadChangeItem[] | MailError {
@@ -164,7 +187,7 @@ export function createTriageActions(ctx: StoreContext): TriageActions {
     const entries = Object.fromEntries(targets.map((key) => [key, until]));
     setWithFocus((state) => ({
       ...setSnoozes(state, entries),
-      undo: { kind, label: triageLabel(kind, targets.length), changes: [], snoozes: previous, at: ctx.now() },
+      undo: { id: localId("snooze"), kind, label: triageLabel(kind, targets.length), snoozes: previous, at: ctx.now() },
     }));
     persistSnoozes(entries);
     return true;
@@ -178,17 +201,24 @@ export function createTriageActions(ctx: StoreContext): TriageActions {
         ctx.fail(items);
         return false;
       }
-      const { succeeded, error } = await runChanges(kind, items, options.recordUndo === false);
-      if (options.recordUndo !== false && succeeded.length > 0) {
-        const state = ctx.get();
-        const changes = succeeded.flatMap((op) => op.changes.map((item) => {
-          const before = op.before[item.key];
-          return { key: item.key, change: inverseChange(before, item.change, providerOf(state, before.accountId) ?? "gmail") };
-        }));
-        const count = changes.length;
-        ctx.set((s) => ({ ...s, undo: { kind, label: triageLabel(kind, count), changes, snoozes: {}, at: ctx.now() } }));
+      const state = ctx.get();
+      const keysInFlight = new Set(state.pending.flatMap((op) => op.changes.map((item) => item.key)));
+      const quiet = options.recordUndo === false;
+      if (pending.size >= MAX_PENDING_BATCHES || items.some((item) => keysInFlight.has(item.key))) {
+        if (!quiet) ctx.fail(localMailError("triage_pending"));
+        return false;
       }
-      return error === null;
+      const ops = buildOps(kind, items, state);
+      if (ops.length === 0) return true;
+      setWithFocus((current) => ops.reduce(applyOptimistic, current), quiet);
+      if (quiet) return commitChanges(ops);
+      const result = deferChanges(ops);
+      const count = ops.reduce((sum, op) => sum + op.changes.length, 0);
+      ctx.set((current) => ({
+        ...current,
+        undo: { id: ops[0].id, kind, label: triageLabel(kind, count), snoozes: {}, at: ctx.now() },
+      }));
+      return result;
     },
 
     snooze: (until, keys) => changeSnoozes("snooze", until, keys),
@@ -198,16 +228,25 @@ export function createTriageActions(ctx: StoreContext): TriageActions {
       const entry = ctx.get().undo;
       if (!entry) return false;
       ctx.set((s) => ({ ...s, undo: null }));
+      if (ctx.now() - entry.at >= TRIAGE_UNDO_MS) return false;
+      const batch = pending.get(entry.id);
+      if (batch) {
+        batch.finish(false);
+        return true;
+      }
       if (Object.keys(entry.snoozes).length) {
         setWithFocus((state) => setSnoozes(state, entry.snoozes));
         persistSnoozes(entry.snoozes);
       }
-      const { error } = await runChanges("undo", entry.changes);
-      return error === null;
+      return true;
     },
 
     dismissUndo() {
       ctx.set((s) => (s.undo ? { ...s, undo: null } : s));
+    },
+
+    async drain() {
+      await Promise.allSettled([...pending.values()].map(({ result }) => result));
     },
 
     wakeDueSnoozes() {

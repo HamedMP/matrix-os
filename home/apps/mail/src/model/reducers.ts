@@ -316,33 +316,38 @@ export function focusAfterRemoval(visibleBefore: readonly ThreadKey[], removed: 
   return null;
 }
 
-/** Drops summaries nothing refers to once there are more than `max`, oldest first. */
+/** Keeps the newest summaries, prioritizing the current view and work in flight. */
 export function pruneThreads(state: MailState, max = MAX_THREADS_IN_MEMORY): MailState {
   const keys = Object.keys(state.threads);
   if (keys.length <= max) return state;
-  const used = new Set<ThreadKey>();
-  for (const view of Object.values(state.views)) for (const key of view.threadKeys) used.add(key);
-  for (const op of state.pending) for (const item of op.changes) used.add(item.key);
-  for (const draft of Object.values(state.drafts)) if (draft.sourceThreadKey) used.add(draft.sourceThreadKey);
-  if (state.openThread) used.add(state.openThread.key);
-  for (const key of state.selection.keys) used.add(key);
-  const removable = sortKeysNewestFirst(keys.filter((key) => !used.has(key)), state.threads).reverse();
-  const excess = keys.length - max;
-  const drop = new Set(removable.slice(0, excess));
-  if (drop.size === 0) return state;
-  const threads: Record<ThreadKey, ThreadSummary> = {};
-  const replyMeta: Record<ThreadKey, ReplyMeta> = {};
-  for (const [key, summary] of Object.entries(state.threads)) if (!drop.has(key)) threads[key] = summary;
-  for (const [key, meta] of Object.entries(state.replyMeta)) if (!drop.has(key)) replyMeta[key] = meta;
-  return { ...state, threads, replyMeta };
+  const priority = [
+    ...(state.openThread ? [state.openThread.key] : []),
+    ...state.pending.flatMap((op) => op.changes.map((item) => item.key)),
+    ...Object.values(state.drafts).flatMap((draft) => draft.sourceThreadKey ? [draft.sourceThreadKey] : []),
+    ...(state.views[state.activeView]?.threadKeys ?? []),
+    ...sortKeysNewestFirst(Object.values(state.views).flatMap((view) => view.threadKeys), state.threads),
+    ...sortKeysNewestFirst(keys, state.threads),
+  ];
+  const keep = new Set([...new Set(priority.filter((key) => state.threads[key]))].slice(0, max));
+  const threads = Object.fromEntries([...keep].map((key) => [key, state.threads[key]]));
+  const replyMeta = Object.fromEntries(Object.entries(state.replyMeta).filter(([key]) => keep.has(key)));
+  const views = Object.fromEntries(Object.entries(state.views).map(([key, view]) => [key, {
+    ...view,
+    threadKeys: view.threadKeys.filter((thread) => keep.has(thread)),
+  }]));
+  const selection = {
+    keys: state.selection.keys.filter((key) => keep.has(key)),
+    anchor: state.selection.anchor && keep.has(state.selection.anchor) ? state.selection.anchor : null,
+  };
+  return { ...state, threads, replyMeta, views, selection, focused: state.focused && keep.has(state.focused) ? state.focused : null };
 }
 
-/** Drops the oldest search lists once there are more than `max` lists. The active list stays. */
+/** Drops the least recently opened lists, preserving the active list and the inbox. */
 export function pruneViews(state: MailState, max = MAX_VIEWS): MailState {
   const keys = Object.keys(state.views);
   if (keys.length <= max) return state;
   const removable = keys
-    .filter((key) => key !== state.activeView && state.views[key].descriptor.kind === "search")
+    .filter((key) => key !== state.activeView && key !== viewKeyOf(UNIFIED_INBOX))
     .sort((a, b) => (state.views[a].openedAt ?? 0) - (state.views[b].openedAt ?? 0));
   const drop = new Set(removable.slice(0, keys.length - max));
   if (drop.size === 0) return state;

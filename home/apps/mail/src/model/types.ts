@@ -85,10 +85,10 @@ export interface PendingTriage {
 
 /** How to reverse the last finished triage action. */
 export interface UndoEntry {
+  id: string;
   kind: TriageKind;
   /** Owner-facing, e.g. "Archived 3 conversations". */
   label: string;
-  changes: ThreadChangeItem[];
   /** Snooze state to restore: thread key to previous wake time, or null for "not snoozed". */
   snoozes: Record<ThreadKey, IsoInstant | null>;
   at: number;

@@ -156,9 +156,23 @@ describe("eviction", () => {
     expect(Object.keys(pruned.threads).sort()).toEqual([k("old10"), k("t0"), k("t1")].sort());
   });
 
-  it("keeps summaries a list still shows even above the cap", () => {
+  it("caps even referenced thread summaries, removing their list rows with them", () => {
     const state = applyListing(ready(), INBOX_KEY, [{ accountId: GMAIL.id, items: page("t", 5), nextCursor: null }], "replace", 1);
-    expect(Object.keys(pruneThreads(state, 2).threads)).toHaveLength(5);
+    const capped = pruneThreads(state, 2);
+    expect(Object.keys(capped.threads)).toHaveLength(2);
+    expect(capped.views[INBOX_KEY].threadKeys).toEqual([k("t0"), k("t1")]);
+  });
+
+  it("evicts old folder views, retaining the active folder and the home inbox", () => {
+    let state = ready();
+    for (let i = 1; i <= 30; i++) {
+      state = ensureView(state, { kind: "folder", accountId: GMAIL.id, folderId: `Label_${i}` });
+    }
+    const activeView = viewKeyOf({ kind: "folder", accountId: GMAIL.id, folderId: "Label_1" });
+    const capped = pruneViews({ ...state, activeView });
+    expect(Object.keys(capped.views)).toHaveLength(24);
+    expect(capped.views[activeView]).toBeDefined();
+    expect(capped.views[INBOX_KEY]).toBeDefined();
   });
 
   it("drops the least recently opened search lists but never the active one", () => {

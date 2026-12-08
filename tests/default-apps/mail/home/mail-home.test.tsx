@@ -4,9 +4,10 @@
  * buckets over the synced inbox only, counts from code, and the Home entry
  * above the mailboxes. Renderer tests over the real store with a fake provider.
  */
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { triage, triageSentence, bucketOf } from "../../../../home/apps/mail/src/ui/home/triage-buckets";
+import { summarizeGmailThread } from "../../../../home/apps/_shared/office-accounts/mail/gmail-normalize";
 import { GMAIL, message, summary, thread } from "../model/fixtures";
 import { NOW, renderWorkspace } from "../ui/harness";
 
@@ -17,7 +18,7 @@ const ada = { name: "Ada", address: "ada@example.com" };
 const hoursAgo = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
 
 const threads = [
-  summary("t1", { subject: "Invoice overdue", lastFrom: ada, participants: [ada, { address: OWNER }], lastMessageAt: hoursAgo(1) }),
+  summary("t1", { subject: "Invoice overdue", lastFrom: ada, participants: [ada, { address: OWNER }], lastRecipients: [{ address: OWNER }], lastMessageAt: hoursAgo(1) }),
   summary("t2", { subject: "Security review", lastFrom: { address: OWNER }, participants: [{ address: OWNER }, ada], lastMessageAt: hoursAgo(48) }),
   summary("t3", { subject: "Fresh reply", lastFrom: { address: OWNER }, participants: [{ address: OWNER }, ada], lastMessageAt: hoursAgo(2) }),
   summary("t4", { subject: "This week in tech", lastFrom: { address: "news@product.example" }, participants: [{ address: OWNER }], bulk: true, lastMessageAt: hoursAgo(3) }),
@@ -26,6 +27,21 @@ const threads = [
 ];
 
 describe("Mail triage buckets (§8)", () => {
+  it("counts a reply only when the latest Gmail message is addressed to the mailbox", () => {
+    const raw = {
+      id: "latest",
+      messages: [
+        { internalDate: "10", payload: { headers: [{ name: "To", value: OWNER }] } },
+        { internalDate: "20", payload: { headers: [
+          { name: "From", value: ada.address }, { name: "To", value: "someone-else@example.com" },
+        ] } },
+      ],
+    };
+    const normalized = summarizeGmailThread(raw, GMAIL.id);
+    expect(normalized.participants).toContainEqual({ address: OWNER });
+    expect(bucketOf(normalized, new Set([OWNER]), NOW)).toBeNull();
+  });
+
   // Fault: a bucket rule drifts (a newsletter counted as needs reply, a fresh own reply counted as waiting).
   it("puts each conversation in exactly the bucket the rules name", () => {
     const own = new Set([OWNER]);
@@ -37,11 +53,21 @@ describe("Mail triage buckets (§8)", () => {
     expect(triageSentence(triage([], [OWNER], NOW))).toBe("");
     const summaryOf = triage(threads, [OWNER], NOW);
     expect(summaryOf.basedOn).toBe(6);
-    expect(triageSentence(summaryOf)).toBe("1 needs a reply, 1 is waiting on others, 1 newsletter.");
+    expect(triageSentence(summaryOf)).toBe("1 needs a reply, 1 is waiting on others, 1 newsletter, 1 receipt.");
   });
 });
 
 describe("Mail home", () => {
+  it("labels the previous counts as saved data after refresh fails", async () => {
+    const { provider, store } = await renderWorkspace([threads[4]]);
+    fireEvent.click(screen.getByRole("button", { name: "Home" }));
+    expect(screen.getByText(/Nothing needs a reply/)).toBeTruthy();
+    provider.onListThreads = () => Promise.reject(new Error("network is unavailable"));
+    await act(async () => { await store.refresh(); });
+    expect(await screen.findByText(/Showing saved triage/)).toBeTruthy();
+    expect(screen.queryByText(/Nothing needs a reply/)).toBeNull();
+  });
+
   // Fault: the Home entry is missing, or the buckets do not render from the synced inbox.
   it("opens from the rail with the greeting, counts and bucket cards", async () => {
     await renderWorkspace(threads);

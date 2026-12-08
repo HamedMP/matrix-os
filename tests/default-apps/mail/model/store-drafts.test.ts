@@ -102,11 +102,26 @@ describe("autosave", () => {
     const id = store.compose()!;
     store.editDraft(id, { subject: "oops" });
     await vi.advanceTimersByTimeAsync(AUTOSAVE);
-    await store.discardDraft(id);
+    const discarding = store.discardDraft(id);
     slow.resolve({ ...gmail.calls.saveDraft[0], id: "srv-2" });
+    await discarding;
     await vi.advanceTimersByTimeAsync(0);
     expect(gmail.calls.deleteDraft).toEqual(["srv-2"]);
     expect(store.getSnapshot().drafts[id]).toBeUndefined();
+  });
+
+  it("keeps local edits and the provider draft ID when discard is rejected", async () => {
+    const { store, gmail } = await setup();
+    const id = store.compose()!;
+    store.editDraft(id, { subject: "Provider version" });
+    await store.saveDraft(id);
+    store.editDraft(id, { subject: "Unsaved local version" });
+    gmail.deleteDraft = async () => { throw new Error("private provider error"); };
+    await store.discardDraft(id);
+    expect(store.getSnapshot().drafts[id]).toMatchObject({
+      draft: { id: "draft-1", subject: "Unsaved local version" },
+      error: { code: "failed" },
+    });
   });
 
   it("does not save a draft the provider would reject", async () => {

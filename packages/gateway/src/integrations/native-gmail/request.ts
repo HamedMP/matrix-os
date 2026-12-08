@@ -22,11 +22,24 @@ export interface NativeGmailRequest {
   params?: Record<string, string>; body?: Record<string, unknown>; headers?: Record<string, string>;
 }
 const identity = z.string().min(1).max(160).regex(/^[A-Za-z0-9_.:@-]+$/);
-const readPath = /^\/gmail\/v1\/users\/me\/(?:profile|labels|labels\/Label_[A-Za-z0-9_-]{1,122}|history|messages|threads|messages\/[A-Za-z0-9_-]{1,128}|threads\/[A-Za-z0-9_-]{1,128}|messages\/[A-Za-z0-9_-]{1,128}\/attachments\/[A-Za-z0-9_-]{1,2048})$/;
-const writePath = /^\/gmail\/v1\/users\/me\/(?:labels|drafts|messages\/send|messages\/[A-Za-z0-9_-]{1,128}\/modify)$/;
+const readPath = /^\/gmail\/v1\/users\/me\/(?:profile|labels|labels\/Label_[A-Za-z0-9_-]{1,122}|labels\/[A-Z][A-Z0-9_]{1,63}|drafts|history|messages|threads|messages\/[A-Za-z0-9_-]{1,128}|threads\/[A-Za-z0-9_-]{1,128}|messages\/[A-Za-z0-9_-]{1,128}\/attachments\/[A-Za-z0-9_-]{1,2048})$/;
+const writePath = /^\/gmail\/v1\/users\/me\/(?:labels|drafts|drafts\/send|messages\/send|messages\/batchModify|messages\/[A-Za-z0-9_-]{1,128}\/modify)$/;
+/** One stored draft: replaced with PUT or discarded with DELETE (the Mail app's draft lifecycle). Draft ids never
+ * reach sent or received mail; `send` is the send endpoint, not a draft. */
+export const draftPath = /^\/gmail\/v1\/users\/me\/drafts\/(?!send$)[A-Za-z0-9_-]{1,128}$/;
+const threadListPath = '/gmail/v1/users/me/threads';
+const batchModifyPath = '/gmail/v1/users/me/messages/batchModify';
 const deleteLabelPath = /^\/gmail\/v1\/users\/me\/labels\/Label_[A-Za-z0-9_-]{1,122}$/;
-const queryKeys = new Set(['q', 'maxResults', 'pageToken', 'labelIds', 'startHistoryId', 'format', 'fields']);
+const queryKeys = new Set(['q', 'maxResults', 'pageToken', 'labelIds', 'startHistoryId', 'format', 'fields', 'includeSpamTrash']);
 const Attachment = z.object({ size: z.number().int().min(0).max(1024 * 1024), data: z.string().max(1398104).regex(/^[A-Za-z0-9_-]*={0,2}$/) });
+
+function allowedPath(method: string, pathname: string, nativeLabelCleanup: boolean): boolean {
+  if (method === 'GET') return readPath.test(pathname);
+  if (method === 'POST') return writePath.test(pathname);
+  if (method === 'PUT') return draftPath.test(pathname);
+  if (method === 'DELETE') return draftPath.test(pathname) || nativeLabelCleanup && deleteLabelPath.test(pathname);
+  return false;
+}
 
 export function gmailTarget(input: NativeGmailRequest, method: string): URL {
   if (!NATIVE_GMAIL_ACCOUNT.test(input.accountId)) throw new NativeGmailRequestError();
@@ -40,9 +53,10 @@ export function gmailApiTarget(input: Omit<NativeGmailRequest, 'accountId'>, met
   }
   const target = new URL(input.url);
   if (target.origin !== 'https://gmail.googleapis.com' || target.username || target.password || target.hash
-    || !(method === 'GET' ? readPath : method === 'POST' ? writePath : method === 'DELETE' && nativeLabelCleanup ? deleteLabelPath : /$a/).test(target.pathname)) {
+    || !allowedPath(method, target.pathname, nativeLabelCleanup)) {
     throw new NativeGmailRequestError();
   }
+  if (method === 'PUT' && input.body === undefined) throw new NativeGmailRequestError();
   if (method === 'DELETE' && (input.body !== undefined || Object.keys(input.params ?? {}).length || target.search)) throw new NativeGmailRequestError();
   for (const [key, value] of Object.entries(input.params ?? {})) target.searchParams.set(key, value);
   for (const [key, value] of target.searchParams) {
@@ -50,6 +64,7 @@ export function gmailApiTarget(input: Omit<NativeGmailRequest, 'accountId'>, met
     if (key === 'maxResults' && (!/^\d{1,3}$/.test(value) || Number(value) < 1 || Number(value) > 500)) throw new NativeGmailRequestError();
     if (key === 'startHistoryId' && !/^\d{1,20}$/.test(value)) throw new NativeGmailRequestError();
     if (key === 'format' && !['full', 'minimal', 'metadata'].includes(value)) throw new NativeGmailRequestError();
+    if (key === 'includeSpamTrash' && (value !== 'true' || method !== 'GET' || target.pathname !== threadListPath)) throw new NativeGmailRequestError();
   }
   // Gmail defaults list calls to 100; use one bounded page unless explicitly requested.
   if (method === 'GET' && /\/(messages|threads|history)$/.test(target.pathname) && !target.searchParams.has('maxResults')) target.searchParams.set('maxResults', '100');
@@ -57,6 +72,15 @@ export function gmailApiTarget(input: Omit<NativeGmailRequest, 'accountId'>, met
 }
 function cancel(body: ReadableStream<Uint8Array> | ReadableStreamDefaultReader<Uint8Array> | null): void {
   void body?.cancel().catch(error => console.warn('[native-gmail] Body cleanup failed:', error instanceof Error ? error.name : 'Unknown error'));
+}
+/** Gmail answers a delete and a batch label change with 204 and no body. True only for that exact reply;
+ * a 204 to any other request, or one that carries bytes, is never a success. */
+export function emptyGmailReply(response: Response, target: URL, method: string, signal: AbortSignal): boolean {
+  if (response.status !== 204 || method !== 'DELETE' && !(method === 'POST' && target.pathname === batchModifyPath)) return false;
+  signal.throwIfAborted();
+  const length = response.headers.get('content-length');
+  if (response.body || length !== null && length !== '0') { cancel(response.body); throw new NativeGmailRequestError(); }
+  return true;
 }
 
 /** End-to-end deadline includes credential resolution, fetch, and streamed bytes. No implicit retries. */
@@ -79,12 +103,7 @@ export function createNativeGmailRequest(options: { oauth: GmailTokenSource; fet
       signal.throwIfAborted();
       const response = await (options.fetcher ?? fetch)(target.href, { method, body, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
         headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) } });
-      if (method === 'DELETE' && response.status === 204) {
-        signal.throwIfAborted();
-        const length = response.headers.get('content-length');
-        if (response.body || length !== null && length !== '0') { cancel(response.body); throw new NativeGmailRequestError(); }
-        return {};
-      }
+      if (emptyGmailReply(response, target, method, signal)) return {};
       return readGmailResponse(response, target, maxBytes, signal);
     }, 10_000, callerSignal);
   };

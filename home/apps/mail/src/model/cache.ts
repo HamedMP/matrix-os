@@ -94,7 +94,11 @@ export function isThreadSummary(value: unknown): value is ThreadSummary {
     && Array.isArray(value.participants) && value.participants.every(isAddress)
     && isIsoInstant(value.lastMessageAt) && typeof value.unread === "boolean" && typeof value.flagged === "boolean"
     && typeof value.hasAttachments === "boolean" && Array.isArray(value.folderIds) && value.folderIds.every(isString)
-    && typeof value.messageCount === "number";
+    && typeof value.messageCount === "number"
+    && (value.lastFrom === undefined || isAddress(value.lastFrom))
+    && (value.lastRecipients === undefined || (Array.isArray(value.lastRecipients) && value.lastRecipients.every(isAddress)))
+    && (value.bulk === undefined || typeof value.bulk === "boolean")
+    && (value.categories === undefined || (Array.isArray(value.categories) && value.categories.every(isString)));
 }
 
 function isFolder(value: unknown): value is MailFolder {

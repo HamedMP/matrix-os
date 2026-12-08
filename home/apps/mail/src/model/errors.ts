@@ -24,6 +24,7 @@ export const MAIL_LOCAL_ERROR_MESSAGES = Object.freeze({
   cache_unavailable: "Saved mail could not be loaded.",
   attachments_too_large: "The attachments are too large to include in a draft here. Download them and send them another way.",
   not_a_draft: "That message is not a draft.",
+  triage_pending: "Mail is still applying a change. Try again in a moment.",
 } as const);
 
 export type MailLocalErrorCode = keyof typeof MAIL_LOCAL_ERROR_MESSAGES;

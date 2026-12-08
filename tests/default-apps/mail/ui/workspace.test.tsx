@@ -62,29 +62,29 @@ describe("thread list", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Archive selected" }));
     });
-    expect(provider.calls.modifyThreads).toEqual([{ ids: ["t0", "t1", "t2"], change: { removeFolders: ["INBOX"] } }]);
+    expect(provider.calls.modifyThreads).toEqual([]);
     expect(screen.queryByText("Subject t1")).toBeNull();
     expect(screen.getByRole("status").textContent).toContain("Archived 3 conversations");
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     });
-    expect(provider.calls.modifyThreads[1]).toEqual({ ids: ["t0", "t1", "t2"], change: { addFolders: ["INBOX"] } });
+    expect(provider.calls.modifyThreads).toEqual([]);
     await waitFor(() => expect(screen.getByText("Subject t1")).toBeTruthy());
   });
 
-  it("marks the selection read and flags it from the bulk bar", async () => {
-    const { provider } = await renderWorkspace([summary("t1", { unread: true }), summary("t2")]);
+  it("optimistically marks the selection read and flags it from the bulk bar", async () => {
+    const { store } = await renderWorkspace([summary("t1", { unread: true }), summary("t2")]);
     fireEvent.click(within(row("Subject t1")).getByRole("checkbox"));
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Mark selected as read" }));
     });
-    expect(provider.calls.modifyThreads.at(-1)).toEqual({ ids: ["t1"], change: { read: true } });
+    expect(Object.values(store.getSnapshot().threads).find((thread) => thread.id === "t1")?.unread).toBe(false);
     fireEvent.click(within(row("Subject t2")).getByRole("checkbox"));
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Flag selected" }));
     });
-    expect(provider.calls.modifyThreads.at(-1)).toEqual({ ids: ["t2"], change: { flagged: true } });
+    expect(Object.values(store.getSnapshot().threads).find((thread) => thread.id === "t2")?.flagged).toBe(true);
   });
 });
 
@@ -100,7 +100,7 @@ describe("keyboard triage", () => {
     await act(async () => {
       fireEvent.keyDown(document.body, { key: "e" });
     });
-    expect(provider.calls.modifyThreads).toEqual([{ ids: ["t0"], change: { removeFolders: ["INBOX"] } }]);
+    expect(provider.calls.modifyThreads).toEqual([]);
     expect(screen.queryByText("Subject t0")).toBeNull();
 
     fireEvent.keyDown(document.body, { key: "?" });

@@ -143,6 +143,7 @@ export function createMailStore(options: MailStoreOptions): MailStore {
       if (snoozeTimer !== null) ctx.timers.clearInterval(snoozeTimer);
       snoozeTimer = null;
       drafts.dispose();
+      await triage.drain();
       await ctx.flushCache();
       ctx.dispose();
     },

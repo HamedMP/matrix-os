@@ -35,6 +35,7 @@ function senderName(thread: ThreadSummary): string {
 export function MailHome({ state, store, ownAddresses, now, onOpenInbox, onAskRabbit }: MailHomeProps) {
   const inbox = state.views[viewKeyOf(UNIFIED_INBOX)];
   const synced = inbox !== undefined && inbox.loadedAt !== null;
+  const stale = inbox?.status === "error" || inbox?.error != null;
   const threads = useMemo(
     () => (inbox ? inbox.threadKeys.map((key) => state.threads[key]).filter((thread): thread is ThreadSummary => thread !== undefined) : []),
     [inbox, state.threads],
@@ -53,7 +54,8 @@ export function MailHome({ state, store, ownAddresses, now, onOpenInbox, onAskRa
       <header className="mail-home__greeting">
         <h2 className="mail-home__title">{greeting(new Date(now))}</h2>
         <p className="mail-home__sentence" aria-live="polite">
-          {!synced ? (inbox?.status === "error" ? "Your inbox couldn't be checked. Nothing was changed." : "Checking your inbox…")
+          {stale ? (synced ? "Couldn't refresh your inbox. Showing saved triage." : "Your inbox couldn't be checked.")
+            : !synced ? "Checking your inbox…"
             : summary.basedOn === 0 ? "Your inbox is empty."
               : <>{sentence} <span className="mail-home__basis">Based on the last {summary.basedOn} conversations.</span></>}
         </p>
@@ -75,7 +77,7 @@ export function MailHome({ state, store, ownAddresses, now, onOpenInbox, onAskRa
                 ) : (
                   <ul className="mail-home__rows">
                     {items.slice(0, BUCKET_PREVIEW).map((thread) => (
-                      <li key={thread.id}>
+                      <li key={threadKey(thread.accountId, thread.id)}>
                         <button type="button" className="mail-home__row" onClick={() => open(thread)}>
                           <span className="mail-home__from">{senderName(thread)}</span>
                           <span className="mail-home__subject">{thread.subject || "(no subject)"}</span>
