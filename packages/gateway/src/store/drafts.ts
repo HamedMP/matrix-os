@@ -51,20 +51,18 @@ function idleScrub(filesTotal: number): StoreScrubStatus {
  * resumes per file after a restart (a file's scan is committed with the draft).
  */
 /** The review shows at most 1000 findings, ones that still need a choice (or block) first. */
-const UTF8 = new TextDecoder("utf-8", { fatal: true });
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
  * A file with nothing to remove is sent byte for byte. A file that needs a rewrite must be valid
  * UTF-8 (the scanner and rewriter work on UTF-8 text); anything else blocks the submit instead of
  * changing unrelated bytes.
  */
-function rewriteBytes(path: string, bytes: Buffer, removed: ReadonlySet<string>): Buffer {
-  const text = bytes.toString("utf8");
-  const result = rewriteRemovedFindings(path, text, removed);
-  if (result.rewritten === 0) return bytes;
-  try { UTF8.decode(bytes); }
+function rewriteBytes(path: string, bytes: Buffer, removed: ReadonlySet<string>, starts: Readonly<Record<string, number>> | null): Buffer {
+  let text: string;
+  try { text = UTF8.decode(bytes); }
   catch (error) { throw new StoreError("conflict", error); }
-  return Buffer.from(result.text);
+  return Buffer.from(rewriteRemovedFindings(path, text, removed, starts).text);
 }
 
 /** Platform answers that prove a submission was not accepted. */
@@ -222,9 +220,13 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     return draft;
   }
 
-  async function readText(draft: StoredDraft, path: string): Promise<string> {
-    const handle = await openFile(join(root, draft.id, "clean", path), "r");
-    try { return (await handle.readFile()).toString("utf8"); } finally { await handle.close(); }
+  async function readText(draft: StoredDraft, file: CleanFile): Promise<string> {
+    const handle = await openFile(join(root, draft.id, "clean", file.path), "r");
+    try {
+      const bytes = await handle.readFile();
+      if (createHash("sha256").update(bytes).digest("hex") !== file.sha256) throw new StoreError("conflict");
+      return bytes.toString("utf8");
+    } finally { await handle.close(); }
   }
 
   function recountRows(draft: StoredDraft, tables: number): StoreScrubStatus["rows"] {
@@ -253,7 +255,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         if (file.text) {
           // The whole file is scanned at once (files are capped at 5 MB), exactly as the rewriter scans
           // it at submit: a match that crosses a chunk edge is still found, and finding ids match.
-          const text = await readText(draft, file.path);
+          const text = await readText(draft, file);
           hits.push(...scanDeterministicSecrets(text));
           chunk += Math.max(1, Math.ceil(file.bytes / STORE_SCRUB_CHUNK_BYTES));
         } else {
@@ -405,27 +407,33 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         assertIdle(draft);
         if (draft.submission) throw new StoreError("conflict");
         if (!submitGuard(draft.state).ok) throw new StoreError("conflict");
-        const removed = new Set(draft.state.findings.filter(f => f.state === "removed").map(f => f.id));
         const excluded = new Set(draft.state.excluded);
+        const findings = draft.state.findings.filter(f => !excluded.has(f.file));
+        // Findings are bounded by the clean copy's file cap and the scanner's per-file cap.
+        const removals = Map.groupBy(findings.filter(f => f.state === "removed"), f => f.file);
         const files: { path: string; base64: string }[] = [];
         let total = 0;
         for (const file of draft.files) {
           if (excluded.has(file.path)) continue;
           const bytes = await readFile(join(root, draft.id, "clean", file.path));
           // The bytes sent must be the bytes the scrub checked.
-          if (createHash("sha256").update(bytes).digest("hex") !== draft.state.files[file.path]?.scannedSha) throw new StoreError("conflict");
+          const checked = draft.state.files[file.path];
+          if (createHash("sha256").update(bytes).digest("hex") !== checked?.scannedSha) throw new StoreError("conflict");
           // Binary bytes leave the computer only on the owner's explicit Keep. This also holds a draft
           // back that was checked before binary files were reported (it has no such finding).
           if (!file.text && !draft.state.findings.some(f => f.file === file.path && f.ruleId === STORE_BINARY_UNCHECKED_RULE && f.state === "kept")) throw new StoreError("conflict");
           // R-SC-3: what the creator removed is rewritten out of the bytes that leave the computer.
-          const out = file.text ? rewriteBytes(file.path, bytes, removed) : bytes;
+          const selected = removals.get(file.path);
+          if (selected && !file.text) throw new StoreError("conflict");
+          const out = selected ? rewriteBytes(file.path, bytes, new Set(selected.map(f => f.id)), checked.findingStarts ?? null) : bytes;
+          removals.delete(file.path);
           total += out.length;
           if (total > STORE_ARTIFACT_MAX_BYTES) throw new StoreError("too_large");
           files.push({ path: file.path, base64: out.toString("base64") });
         }
+        if (removals.size) throw new StoreError("conflict");
         const artifact = Buffer.from(JSON.stringify({ format: "matrix-store-artifact/1", files }));
         if (artifact.length > STORE_ARTIFACT_MAX_BYTES) throw new StoreError("too_large");
-        const findings = draft.state.findings.filter(f => !excluded.has(f.file));
         const submission: StoreSubmission = {
           appSlug: draft.appSlug,
           listing: { ...draft.listing, integrations: draft.listing.integrations.map(i => ({ ...i, name: i.service.split("_").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ").slice(0, 60) })) },
