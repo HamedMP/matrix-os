@@ -4,6 +4,7 @@ import { MessagingRequestError, type MessagingClient } from "../messaging-client
 import { Switch } from "./MessagingSwitch.js";
 import { Button } from "../../Button.js";
 import { SlackChannelsTable } from "./SlackChannelsTable.js";
+import { SlackSpendTable } from "./SlackSpendTable.js";
 
 /**
  * Spec 2795 B1, Figma 42.2 (3141:87813): Slack status pill, Workspace group (3141:87783)
@@ -62,7 +63,7 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
   const [conflict, setConflict] = useState<SlackRouteSettings | null>(null);
   const [saveError, setSaveError] = useState(false);
   const pending = useRef<SlackRouteSettings | null>(null);
-  const [tab, setTab] = useState<"workspace" | "channels">("workspace");
+  const [tab, setTab] = useState<"workspace" | "channels" | "spend">("workspace");
 
   // The selected workspace survives refreshes; a removed one falls back to the first.
   const selected = useRef<string | null>(null);
@@ -158,14 +159,14 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
         </div>
       ) : null}
       <div role="tablist" aria-label="Slack settings" style={{ display: "flex", gap: 12, marginBottom: 16 }}>
-        {(["workspace", "channels"] as const).map((id) => (
+        {(["workspace", "channels", "spend"] as const).map((id) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
             style={{ fontSize: 13, fontWeight: tab === id ? 600 : 400, borderBottom: tab === id ? "2px solid currentColor" : "2px solid transparent", background: "none" }}>
-            {id === "workspace" ? "Workspace" : "Channels"}
+            {id === "workspace" ? "Workspace" : id === "channels" ? "Channels" : "Spend"}
           </button>
         ))}
       </div>
-      {tab === "channels" ? <SlackChannelsTable client={client} teamId={workspace.teamId} /> : <>
+      {tab === "spend" ? <SlackSpendTable client={client} teamId={workspace.teamId} /> : tab === "channels" ? <SlackChannelsTable client={client} teamId={workspace.teamId} /> : <>
       {readOnly ? <p style={{ ...muted, marginBottom: 12 }}>Only org admins can change these settings.</p> : null}
       {conflict ? (
         <div role="alert" style={{ ...group, padding: 12, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
@@ -180,32 +181,43 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
           <button type="button" onClick={() => void save(settings, settings.revision)}>Try again</button>
         </div>
       ) : null}
-      <h4 style={{ fontSize: 14, fontWeight: 600, margin: "0 0 8px" }}>Workspace</h4>
-      <div style={group}>
-        <Row title="Workspace" detail={installedLine(workspace)} divider={false} />
-        <Row title="Linked people" detail={linkedPeopleLine(workspace.linkedPeople)} divider />
-        <Row title="Connect DM for unlinked people" detail="One DM with a link; the original message is replayed after linking." divider>
-          <Switch label="Connect DM for unlinked people" checked={settings.connectDm} disabled={readOnly}
-            onCheckedChange={(checked) => change({ connectDm: checked })} />
-        </Row>
-        <Row title="Slack Connect guests" detail="External guests cannot use Matrix." divider>
-          <span style={{ fontSize: 13 }}>Denied</span>
-        </Row>
-      </div>
-      <h4 style={{ fontSize: 14, fontWeight: 600, margin: "0 0 8px" }}>Routes</h4>
-      <div style={group}>
-        {(Object.keys(SLACK_ROUTE_COPY) as SlackRoute[]).map((route, index) => {
-          const available = AVAILABLE_ROUTES.includes(route);
-          const copy = SLACK_ROUTE_COPY[route];
-          return (
-            <Row key={route} title={copy.title} detail={available ? copy.detail : copy.unavailable ?? copy.detail} divider={index > 0}>
-              <Switch label={copy.title} checked={available && settings.routes[route]} disabled={readOnly || !available}
-                onCheckedChange={(checked) => change({ route: [route, checked] })} />
-            </Row>
-          );
-        })}
-      </div>
+      <WorkspaceGroups workspace={workspace} settings={settings} readOnly={readOnly} change={change} />
       </>}
     </section>
+  );
+}
+
+type Change = (patch: Partial<Pick<SlackRouteSettings, "connectDm">> & { route?: [SlackRoute, boolean] }) => void;
+
+/** Workspace group (3141:87783) and Routes group (3141:87812). */
+function WorkspaceGroups({ workspace, settings, readOnly, change }: { workspace: SlackWorkspaceSummary; settings: SlackRouteSettings; readOnly: boolean; change: Change }) {
+  return (
+    <>
+        <h4 style={{ fontSize: 14, fontWeight: 600, margin: "0 0 8px" }}>Workspace</h4>
+        <div style={group}>
+          <Row title="Workspace" detail={installedLine(workspace)} divider={false} />
+          <Row title="Linked people" detail={linkedPeopleLine(workspace.linkedPeople)} divider />
+          <Row title="Connect DM for unlinked people" detail="One DM with a link; the original message is replayed after linking." divider>
+            <Switch label="Connect DM for unlinked people" checked={settings.connectDm} disabled={readOnly}
+              onCheckedChange={(checked) => change({ connectDm: checked })} />
+          </Row>
+          <Row title="Slack Connect guests" detail="External guests cannot use Matrix." divider>
+            <span style={{ fontSize: 13 }}>Denied</span>
+          </Row>
+        </div>
+        <h4 style={{ fontSize: 14, fontWeight: 600, margin: "0 0 8px" }}>Routes</h4>
+        <div style={group}>
+          {(Object.keys(SLACK_ROUTE_COPY) as SlackRoute[]).map((route, index) => {
+            const available = AVAILABLE_ROUTES.includes(route);
+            const copy = SLACK_ROUTE_COPY[route];
+            return (
+              <Row key={route} title={copy.title} detail={available ? copy.detail : copy.unavailable ?? copy.detail} divider={index > 0}>
+                <Switch label={copy.title} checked={available && settings.routes[route]} disabled={readOnly || !available}
+                  onCheckedChange={(checked) => change({ route: [route, checked] })} />
+              </Row>
+            );
+          })}
+        </div>
+    </>
   );
 }
