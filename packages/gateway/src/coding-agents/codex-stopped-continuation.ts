@@ -3,6 +3,7 @@ import { beginNativeBrowserBootstrap, markNativeBrowserCleanupUnconfirmed, nativ
 import { prepareCodexBrowser } from "./codex-browser-bootstrap-client.js";
 import { isSessionStopConfirmed } from "./session-start-cleanup-proof.js";
 import { recoverCodexWorkspace } from "./codex-workspace-recovery.js";
+import { withLaunchSandbox } from "./launch-sandbox.js";
 import type { CodingAgentProviderAdapter, CodingAgentProviderRunResult } from "./provider-adapter.js";
 import type { WorkspaceCodingAgentProviderOptions } from "./workspace-provider.js";
 import { boundedOperation } from "../bounded-operation.js";
@@ -67,7 +68,8 @@ export async function recoverStoppedCodexContinuation(
       : expectedBinding;
     if (binding !== expectedBinding) throw new Error("Selected Codex account is unavailable");
     await admission.validate(principal.userId, binding, sessionId);
-    let recoveredState = { ...resumeState, nativeAccountBinding: binding };
+    // The stopped session is relaunched below with this turn's sandbox.
+    let recoveredState = withLaunchSandbox({ ...resumeState, nativeAccountBinding: binding }, context.turn.sandboxMode);
     const browser = nativeBrowserExecution(principal.userId);
     if (browser && !control.prepareBrowser) throw new Error("Browser startup unavailable");
     const startup = browser ? beginNativeBrowserBootstrap(principal.userId) : undefined;
