@@ -139,3 +139,5 @@ export const MergeRaceResultSchema = z.discriminatedUnion("state", [
   }).strict(),
 ]);
 export type MergeRaceResult = z.infer<typeof MergeRaceResultSchema>;
+export const RaceDiffResponseSchema = z.object({ diff: RaceDiffSchema }).strict();
+export const MergeRaceResponseSchema = z.object({ result: MergeRaceResultSchema }).strict();

@@ -7,10 +7,10 @@
 import { randomRequestId } from "./request-id.js";
 import {
   AgentNodeSchema, ArchivedSessionsResponseSchema, RaceBenchmarkSchema, WaitGraphSchema,
-  ProjectCiSchema, ProjectTestsStateSchema, RunProjectTestsResponseSchema, DecisionResponseSchema, BroadcastResponseSchema, ReviewBatchResponseSchema, SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
+  ProjectCiSchema, ProjectTestsStateSchema, RunProjectTestsResponseSchema, DecisionResponseSchema, BroadcastResponseSchema, ReviewBatchResponseSchema, RaceDiffResponseSchema, MergeRaceResponseSchema, SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
   parseAgentsServerFrame,
   type ActivityInboxItem, type AgentsErrorCode, type AgentsServerFrame, type InboxActRequest, type InboxCounts,
-  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type RaceBenchmark, type WaitGraph, type ProjectCi, type ProjectTestRun, type ProjectTestsState, type ChooseDecisionRequest, type DecisionGate, type Broadcast, type BroadcastRequest, type ReviewBatch, type ReviewCommentInput, type DecideApprovalRequest, type DecideApprovalResponse,
+  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type RaceBenchmark, type WaitGraph, type ProjectCi, type ProjectTestRun, type ProjectTestsState, type ChooseDecisionRequest, type DecisionGate, type Broadcast, type BroadcastRequest, type ReviewBatch, type ReviewCommentInput, type RaceDiff, type MergeRaceRequest, type MergeRaceResult, type DecideApprovalRequest, type DecideApprovalResponse,
 } from "@matrix-os/contracts/agents-orchestration";
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -92,6 +92,9 @@ export interface AgentsClient {
     unpick(raceId: string, baseRevision: number): Promise<Race>;
     saveBenchmark(raceId: string): Promise<RaceBenchmark>;
     rerunBenchmark(benchmarkId: string): Promise<Race>;
+    /** RAC-5/RAC-7 compare diffs and merge the best parts. */
+    diff(raceId: string): Promise<RaceDiff>;
+    merge(raceId: string, request: MergeRaceRequest): Promise<MergeRaceResult>;
   };
   nodes: {
     list(): Promise<AgentNode[]>;
@@ -254,6 +257,12 @@ export function createAgentsClient(transport: AgentsTransport): AgentsClient {
     races: {
       async create(body) {
         return (await request("/api/agents/races", { method: "POST", body: JSON.stringify(body) }, (value) => RaceResponseSchema.parse(value))).race;
+      },
+      async diff(raceId) {
+        return (await request(`/api/agents/races/${encodeURIComponent(raceId)}/diff`, { method: "GET" }, (value) => RaceDiffResponseSchema.parse(value))).diff;
+      },
+      async merge(raceId, body) {
+        return (await request(`/api/agents/races/${encodeURIComponent(raceId)}/merge`, { method: "POST", body: JSON.stringify(body) }, (value) => MergeRaceResponseSchema.parse(value))).result;
       },
       list() {
         return request("/api/agents/races", { method: "GET" }, (value) => RacesListResponseSchema.parse(value).races);
