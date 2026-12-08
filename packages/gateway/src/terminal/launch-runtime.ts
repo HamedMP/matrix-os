@@ -12,10 +12,12 @@ import type { TerminalWorkspaceRouteRuntime } from "../shell/workspace-routes.js
 import { createCanonicalTerminalLaunch } from "./canonical-launch.js";
 import { createTerminalHostService } from "./host-service.js";
 import { createTerminalNativeLauncher } from "./native-launch.js";
+import type { TerminalTabCredentials } from "../terminal-agent/tab-credential.js";
 /** Startup preflight only. Missing proof/package/manager preserves ordinary fixed
  * native launching. No fallback is attempted after a host may have dispatched. */
 export async function createTerminalLaunchRuntime(options: {
   homePath: string; runtime: TerminalWorkspaceRouteRuntime; ownerIds: readonly string[]; computerId: string;
+  credentials?: TerminalTabCredentials;
   routines?: { runtime: RoutineCliRuntime; binPath: string; endpoint: string; ownerDb: Kysely<ChatDatabase> };
 }) {
   const runtimeRoot = process.env.MATRIX_TERMINAL_RUNTIME_ROOT ?? "/opt/matrix/terminal-runtime";
