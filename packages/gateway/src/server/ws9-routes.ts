@@ -81,7 +81,7 @@ export function registerWs9Routes(app: Hono, deps: Ws9RouteDeps = {}): Ws9Routes
   });
 
   const { homePath, ownerId, watcher, osViewState } = deps;
-  registerBrowserAgentTabRoutes(app, {
+  const agentTabs = registerBrowserAgentTabRoutes(app, {
     agentTabs: deps.browserAgentTabs,
     enabled: workstreamOn,
     ownerId,
@@ -89,7 +89,7 @@ export function registerWs9Routes(app: Hono, deps: Ws9RouteDeps = {}): Ws9Routes
   });
   if (homePath) registerFileVersionRoutes(app, { homePath, enabled: workstreamOn, ...(deps.admitWrite ? { admitWrite: deps.admitWrite } : {}) });
   if (!homePath || !ownerId || !watcher || !osViewState) {
-    return { close() {}, placer: null };
+    return { close: agentTabs.close, placer: null };
   }
   const placer = createNewAppPlacer({
     repository: osViewState,
@@ -101,7 +101,7 @@ export function registerWs9Routes(app: Hono, deps: Ws9RouteDeps = {}): Ws9Routes
   const placeNew: typeof placer.placeNew = async (...args) => (await workstreamOn()) ? placer.placeNew(...args) : "disabled";
   const appsCreated = createAppsCreatedWatcher({ watcher, homePath, placeNew });
   void appsCreated.reconcileRecent();
-  return { close: () => appsCreated.close(), placer: { placeNew } };
+  return { close: () => { agentTabs.close(); appsCreated.close(); }, placer: { placeNew } };
 }
 
 /** WS-9 entry in the Studio v2 startup composer (D18). */
