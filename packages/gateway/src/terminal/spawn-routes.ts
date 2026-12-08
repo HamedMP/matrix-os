@@ -22,8 +22,6 @@ import { terminalRuntimeOwnerAccess, type TerminalWorkspaceProjectAdmission } fr
 import {
   terminalAgentEnvelope,
   TerminalLabelsSchema,
-  type TerminalChildChange,
-  type TerminalChildrenWaitInput,
   type TerminalChildrenWaitResult,
   type TerminalRunInput,
   type TerminalRunResult,
@@ -56,6 +54,11 @@ function targetEvents(result: TerminalWaitResult): WaitUntil[] {
   return [];
 }
 
+type TerminalChildChange = Extract<TerminalChildrenWaitResult, { reason: "changed" }>;
+
+/** A children wait checks in this often, so the edges follow children added during the wait. */
+const CHILD_WAIT_CHUNK_MS = 5_000;
+
 function childEvents(change: TerminalChildChange): WaitUntil[] {
   if (change.exited) return ["exit"];
   // A report is the child telling its parent it is done or stuck.
@@ -68,7 +71,9 @@ interface TargetOutcome { target: TerminalRef; result: TerminalWaitResult; match
 export interface TerminalSpawnDeps {
   agents: {
     run(input: TerminalRunInput): Promise<TerminalRunResult>;
-    waitChildren(parent: TerminalRef, input: TerminalChildrenWaitInput): Promise<TerminalChildrenWaitResult>;
+    waitChildren(parent: TerminalRef, input: {
+      mode: "any" | "all"; timeoutMs: number; signal?: AbortSignal; cursor?: string;
+    }): Promise<TerminalChildrenWaitResult>;
   };
   verbs: { send(ref: TerminalRef, input: { text: string; signal?: AbortSignal }): Promise<{ sent: true; heldMs: number }> };
   /** One check-in waits at most WAIT_CHECK_IN_MAX_MS; longer waits check in again until their deadline. */
@@ -230,15 +235,7 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     c.req.raw.signal?.addEventListener("abort", () => controller.abort(), { once: true });
     try {
       if (!request.targets) {
-        // The edges follow the children the wait watches, so a child added during the
-        // wait that waits on this parent is a cycle: this wait ends with wait_cycle.
-        const result = await deps.agents.waitChildren(request.waiter, {
-          mode: "any",
-          timeoutMs: request.timeoutMs,
-          signal: controller.signal,
-          accept: (change) => childEvents(change).some((event) => until.has(event)),
-          watch: (children) => open.update(children.map(refKey)),
-        });
+        const result = await waitForChildren(request.waiter, until, deadline, controller.signal, open);
         return c.json({ kind: "children", result });
       }
       const outcome = await waitForTargets(request.targets, until, deadline, controller.signal);
@@ -252,6 +249,30 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
       open.release();
     }
   });
+
+  /**
+   * Children until one reaches a requested event. Checks in every CHILD_WAIT_CHUNK_MS with
+   * the wait's cursor, so no change between check-ins is lost; at each check-in the edges
+   * follow the current children, so a child added during the wait that waits on this
+   * parent is a cycle (WaitCycleError → 409). A change the caller did not ask for becomes
+   * the new baseline: the next check-in starts without a cursor.
+   */
+  async function waitForChildren(
+    parent: TerminalRef, until: ReadonlySet<WaitUntil>, deadline: number, signal: AbortSignal, open: OpenWaitHandle,
+  ): Promise<TerminalChildrenWaitResult> {
+    let cursor: string | undefined;
+    for (;;) {
+      open.update((await deps.registry.children(parent)).map((record) => refKey(record.ref)));
+      const remaining = deadline - now();
+      if (remaining <= 0 || signal.aborted) return { reason: "timeout", ...(cursor ? { cursor } : {}) };
+      const result = await deps.agents.waitChildren(parent, {
+        mode: "any", timeoutMs: Math.min(remaining, CHILD_WAIT_CHUNK_MS), signal, ...(cursor ? { cursor } : {}),
+      });
+      if (result.reason === "timeout") { cursor = result.cursor; continue; }
+      if (result.reason === "changed" && !childEvents(result).some((event) => until.has(event))) { cursor = undefined; continue; }
+      return result;
+    }
+  }
 
   /**
    * One target until it reaches a requested event, checking in at most every
