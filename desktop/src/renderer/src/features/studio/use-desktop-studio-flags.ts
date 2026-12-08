@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { create } from "zustand";
 import { parseMatrixFlagsList, productionSafeFlagOverrides } from "@matrix-os/contracts/studio";
 import { createRegistryFlagLookup, useRegistryFlagLookup, useStudioFlags, type RegistryFlagLookup, type StudioFlags } from "@matrix-os/ui/studio";
 import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
@@ -12,6 +13,19 @@ const LOCAL_FLAG_OVERRIDES = productionSafeFlagOverrides(parseMatrixFlagsList(en
 export function useDesktopStudioFlags(): StudioFlags {
   const [source] = useState(createDesktopFeatureFlagSource);
   return useStudioFlags(source, { overrides: LOCAL_FLAG_OVERRIDES });
+}
+
+/**
+ * The shell gate, subscribed once for the whole renderer: `DesktopStudioFlagsBridge` (mounted in App)
+ * publishes it here and every Studio tab pane reads it, so mounted tabs never exhaust the PostHog
+ * subscription limit and all follow a flag turned off.
+ */
+export const useDesktopStudioGate = create<{ shell: boolean | null }>(() => ({ shell: null }));
+
+export function DesktopStudioFlagsBridge(): null {
+  const { shell } = useDesktopStudioFlags();
+  useEffect(() => { useDesktopStudioGate.setState({ shell }); }, [shell]);
+  return null;
 }
 
 export function desktopStudioMaterial(): "vibrancy" | "flat" {
