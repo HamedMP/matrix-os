@@ -9,7 +9,7 @@ import { RabbitError } from "./errors.js";
 import type { GalleryCursor, RabbitProfileRow, RabbitRepository, RabbitTaskSignals } from "./repository.js";
 
 export interface RabbitAgentSource {
-  list(owner: { type: "personal"; ownerId: string }): Promise<ChatAgent[]>;
+  list(owner: { type: "personal"; ownerId: string }, includeArchived?: boolean): Promise<ChatAgent[]>;
 }
 
 export interface RabbitServiceOptions {
@@ -125,6 +125,16 @@ export class RabbitService {
     const [summary] = this.summary(row, live, signals.get(rabbitId), this.now());
     if (!summary) throw new RabbitError("not_found");
     return summary;
+  }
+
+  /** FR-37: `@pixel` → its live rabbit. Retired rabbits no longer resolve. Owner-scoped only. */
+  async resolveHandle(ownerId: string, handle: string): Promise<{ rabbitId: string; name: string; handle: string }> {
+    const live = await this.reconcile(ownerId);
+    const row = await this.options.repository.byHandle(ownerId, handle.replace(/^@/, "").toLowerCase());
+    if (!row) throw new RabbitError("not_found");
+    const name = row.is_matrix_rabbit ? MATRIX_RABBIT_NAME : live.get(row.rabbit_id)?.name;
+    if (!name) throw new RabbitError("not_found");
+    return { rabbitId: row.rabbit_id, name, handle: row.handle };
   }
 
   private summary(row: RabbitProfileRow, live: Map<string, ChatAgent>, signals: RabbitTaskSignals | undefined, now: Date): RabbitSummary[] {

@@ -9,6 +9,9 @@ import { runRabbitMigrations } from "../rabbits/migrations.js";
 import { RabbitRepository } from "../rabbits/repository.js";
 import { createRabbitRoutes } from "../rabbits/routes.js";
 import { RabbitService, type RabbitAgentSource } from "../rabbits/service.js";
+import { RabbitProfileRepository } from "../rabbits/profile-repository.js";
+import { RabbitProfileService } from "../rabbits/profile-service.js";
+import type { ChatAgentStore } from "../chat/agent-store.js";
 
 export interface RabbitsRuntime {
   routes: Hono;
@@ -18,7 +21,7 @@ export interface RabbitsRuntime {
 
 export interface StartRabbitsOptions {
   ownerDb: Kysely<ChatDatabase>;
-  agents: RabbitAgentSource;
+  agents: RabbitAgentSource & Pick<ChatAgentStore, "get" | "update">;
   getPrincipal(context: Context): RequestPrincipal;
   env?: Record<string, string | undefined>;
   featureGate?: RabbitFeatureGate;
@@ -41,6 +44,16 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
     lockOwner: (trx: Transaction<unknown>, ownerId: string) => lockChatAgentOwner(trx as unknown as Transaction<ChatDatabase>, { type: "personal", ownerId }),
     computerLabel: env.MATRIX_COMPUTER_LABEL?.trim() || "Matrix computer",
   });
+  const owner = (ownerId: string) => ({ type: "personal" as const, ownerId });
+  const profiles = new RabbitProfileService({
+    rabbits: service,
+    repository: new RabbitProfileRepository(db),
+    agents: {
+      get: (o, id) => options.agents.get(o, id),
+      listArchived: (o) => options.agents.list(owner(o.ownerId), true),
+      setArchived: async (o, id, baseRevision, archived) => { await options.agents.update(o, id, { baseRevision, archived }); },
+    },
+  });
   let enabled = false;
   try {
     enabled = await gate.isEnabled("studio_v2_rabbits");
@@ -51,6 +64,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   }
   const routes = createRabbitRoutes({
     service,
+    profiles,
     // Turning the flag off is live; turning it on needs a restart so the ledger migrates first.
     gate: enabled ? gate : { isEnabled: async () => false },
     getPrincipal: options.getPrincipal,
