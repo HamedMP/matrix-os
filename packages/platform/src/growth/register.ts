@@ -12,6 +12,8 @@ import { createClaimRoutes } from './claim-routes.js';
 import { createCampaignOperatorRoutes } from './campaign-operator-routes.js';
 import { seedFigmaFreeAiPolicy } from './campaign-seed.js';
 import { createMilestoneRuntimeRoutes } from './milestone-runtime-routes.js';
+import { pruneMilestoneReceipts } from './milestone-repository.js';
+import { setFreeAiPolicyGate } from './free-ai-policy.js';
 import { releaseExpiredHolds } from './holds-repository.js';
 import { paceInvites } from './invite-pacer.js';
 import { sendDueInvites } from './outbox-sender.js';
@@ -115,6 +117,7 @@ export function registerGrowthWorkers(input: {
   ];
   if (!gates.umbrellaOn || !loaded.ok) return startGrowthWorkers({ db: input.db, workers });
   workers.push(
+    { name: 'milestone-receipts-prune', intervalMs: 60 * 60_000, run: async (db, at) => { await pruneMilestoneReceipts(db, at); } },
     // Not single-flight: each invitation takes the owner's deletion lock, then the capacity lock, in its
     // own transaction. A pass-wide transaction would hold the capacity lock while taking the next
     // owner's lock and could deadlock with a free admission. Concurrent passes stay exact because room
