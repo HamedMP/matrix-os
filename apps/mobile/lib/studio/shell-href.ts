@@ -21,13 +21,26 @@ export async function openShell(router: { replace: (href: never) => void }, isCu
 
 
 /**
+ * The route part of a link: native links arrive as full URLs (`matrixos://agents`,
+ * `matrixos:///agents`, `https://app.matrix-os.com/agents`); a path stays as it is.
+ */
+function routeOf(path: string): string {
+  const match = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)([^#]*)/i.exec(path);
+  if (!match) return path;
+  const [, scheme = "", host = "", rest = ""] = match;
+  // A custom scheme's "host" is the first route segment; a web link's host is the site.
+  const route = /^https?$/i.test(scheme) || host === "" ? rest : `/${host}${rest}`;
+  return route.startsWith("/") ? route : `/${route}`;
+}
+
+/**
  * Old top-level URLs keep resolving under Studio v2 (MB-F2): `/agents` → Inbox,
  * `/terminal` → Studio, `/settings` and `/apps` → More. Deeper paths (a chat,
  * an agent thread) still open their screen. Before flags resolve, nothing moves.
  */
 export function legacyRouteRedirect(path: string, studioEnabled: boolean = cachedStudioV2Mobile): string {
   if (!studioEnabled) return path;
-  const [pathname = "", query] = path.split("?");
+  const [pathname = "", query] = routeOf(path).split("?");
   const normalized = pathname.replace(/\/+$/, "") || "/";
   const target = {
     "/agents": "/inbox",

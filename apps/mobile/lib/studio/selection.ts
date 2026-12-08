@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /** "all" or a computer id (`handle:slot`). */
 export type StudioSelection = string;
@@ -33,17 +33,21 @@ export async function writeStudioSelection(ownerId: string, selection: StudioSel
 /** The computer filter on Studio, remembered per user (MB-S1). */
 export function useStudioSelection(ownerId: string | null | undefined) {
   const [selection, setSelection] = useState<StudioSelection>(ALL_COMPUTERS);
+  // A pick made while the saved filter loads wins over it.
+  const picked = useRef(false);
   useEffect(() => {
     if (!ownerId) return;
+    picked.current = false;
     let active = true;
     void readStudioSelection(ownerId).then((value) => {
-      if (active) setSelection(value);
+      if (active && !picked.current) setSelection(value);
     });
     return () => {
       active = false;
     };
   }, [ownerId]);
   const select = useCallback((next: StudioSelection) => {
+    picked.current = true;
     setSelection(next);
     if (ownerId) void writeStudioSelection(ownerId, next);
   }, [ownerId]);

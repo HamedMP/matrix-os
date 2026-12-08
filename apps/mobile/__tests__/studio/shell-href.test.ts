@@ -14,6 +14,14 @@ describe("legacy route redirects under Studio v2", () => {
     expect(legacyRouteRedirect("/settings-detail/billing", true)).toBe("/settings-detail/billing");
   });
 
+  it("reads native links, which arrive as full URLs (Greptile #4130)", () => {
+    expect(legacyRouteRedirect("matrixos://agents", true)).toBe("/inbox");
+    expect(legacyRouteRedirect("matrixos:///terminal?tab=2", true)).toBe("/studio?tab=2");
+    expect(legacyRouteRedirect("https://app.matrix-os.com/settings", true)).toBe("/more");
+    expect(legacyRouteRedirect("matrixos://agents/abc", true)).toBe("matrixos://agents/abc");
+    expect(legacyRouteRedirect("matrixos://agents", false)).toBe("matrixos://agents");
+  });
+
   it("changes nothing with the flag off", () => {
     expect(legacyRouteRedirect("/agents", false)).toBe("/agents");
     expect(legacyRouteRedirect("/terminal", false)).toBe("/terminal");

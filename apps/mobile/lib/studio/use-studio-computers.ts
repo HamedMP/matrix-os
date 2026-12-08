@@ -60,7 +60,6 @@ export function useStudioComputers(): StudioComputersState {
     else if (query?.isError) states[computer.id] = { kind: "error" };
     else states[computer.id] = { kind: "loading" };
   });
-  const reachable = computers.filter((computer) => computer.availability === "available");
   const refetchComputers = computersQuery.refetch;
   const refresh = useCallback(async () => {
     await refetchComputers();
@@ -69,7 +68,8 @@ export function useStudioComputers(): StudioComputersState {
   return {
     computers,
     states,
-    totals: studioTotals(reachable.map((computer) => states[computer.id] ?? { kind: "loading" })),
+    // Every listed computer counts: one that cannot be reached is unknown, never absent (Greptile #4130).
+    totals: studioTotals(computers.map((computer) => states[computer.id] ?? { kind: "loading" })),
     loading: computersQuery.isPending,
     failed: computersQuery.isError && computers.length === 0,
     refresh,
