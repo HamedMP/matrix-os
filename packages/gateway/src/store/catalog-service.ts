@@ -62,7 +62,8 @@ const NEW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export interface StoreCatalogService {
   home(): Promise<StoreHome>;
   list(query: StoreCatalogQuery): Promise<Omit<StoreCatalogPage, "items"> & { items: StoreListingView[] }>;
-  listing(id: string): Promise<StoreListingView & Pick<InstallableListing, "minMatrixVersion">>;
+  /** `withPlatformCopy` (detail pages): a bundled app also gets its counts and link from the platform when it answers. */
+  listing(id: string, withPlatformCopy?: boolean): Promise<StoreListingView & Pick<InstallableListing, "minMatrixVersion">>;
   search(query: StoreSearchQuery): Promise<StoreSearchPage>;
 }
 
@@ -119,7 +120,7 @@ export function createStoreCatalogService(options: {
   }
   function view(listing: StoreListing, local: Map<string, StoreListingView>): StoreListingView {
     const mine = local.get(listing.id);
-    if (mine) return { ...mine, rating: listing.rating, installCount: listing.installCount };
+    if (mine) return { ...mine, rating: listing.rating, installCount: listing.installCount, ...(listing.permalink ? { permalink: listing.permalink } : {}) };
     const path = installedCommunity.get(listing.id);
     return path ? { ...listing, installed: true, launchPath: path } : { ...listing, installed: false };
   }
@@ -224,11 +225,19 @@ export function createStoreCatalogService(options: {
       };
     },
 
-    async listing(id) {
+    async listing(id, withPlatformCopy = false) {
       if (isFirstPartyListingId(id)) {
         const mine = (await firstParty()).find(l => l.id === id);
         if (!mine) throw new StoreError("not_found");
-        return mine;
+        if (!withPlatformCopy || !options.platform) return mine;
+        // A bundled app opens without the platform; only its counts and its link come from there.
+        try {
+          const copy = await options.platform.listing(id);
+          return copy ? view(copy, new Map([[mine.id, mine]])) : mine;
+        } catch (error) {
+          if (!(error instanceof StoreError)) throw error;
+          return mine;
+        }
       }
       if (!options.platform) throw new StoreError("not_found");
       await refreshCommunity();

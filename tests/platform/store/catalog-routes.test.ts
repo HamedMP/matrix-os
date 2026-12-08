@@ -4,7 +4,7 @@ import catalogJson from '../../../home/system/app-gallery.json' with { type: 'js
 import { AppGalleryCatalogSchema } from '../../../packages/contracts/src/app-gallery.js';
 import { StoreCatalogPageSchema, StoreListingSchema } from '../../../packages/contracts/src/store/index.js';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
-import { createStoreRoutes } from '../../../packages/platform/src/store/routes.js';
+import { createStorePermalinkRoutes, createStoreRoutes } from '../../../packages/platform/src/store/routes.js';
 import { seedFirstPartyListings } from '../../../packages/platform/src/store/seed-first-party.js';
 import { eraseOwnerPlatformData } from '../../../packages/platform/src/account-deletion/cleanup-data.js';
 import { createStoreApi } from '../../../packages/platform/src/store-api.js';
@@ -21,12 +21,12 @@ function app(options: { db?: PlatformDB | null; rate?: number; cursorSecret?: st
   return hono;
 }
 
-async function insertListing(id: string, opts: { visibility?: 'public' | 'org' | 'link'; status?: 'live' | 'draft' | 'removed'; installs?: number; publisher?: string; owner?: string } = {}) {
+async function insertListing(id: string, opts: { visibility?: 'public' | 'org' | 'link'; status?: 'live' | 'draft' | 'removed'; installs?: number; publisher?: string; owner?: string; slug?: string } = {}) {
   const publisher = opts.publisher ?? `pub-${id}`;
   await db.executor.insertInto('store_publishers').values({ id: publisher, owner_clerk_id: opts.owner ?? null, display_name: 'Sam', kind: 'person', org_id: null, created_at: NOW })
     .onConflict(oc => oc.column('id').doNothing()).execute();
   await db.executor.insertInto('store_listings').values({
-    id, publisher_id: publisher, slug: id, name: `App ${id}`, tagline: 'Does a thing', description: 'Does a thing well.', category: 'money',
+    id, publisher_id: publisher, slug: opts.slug ?? id, name: `App ${id}`, tagline: 'Does a thing', description: 'Does a thing well.', category: 'money',
     icon: JSON.stringify({ type: 'system', slug: 'folio' }), accent: null, works_with: '[]', highlights: '[]',
     visibility: opts.visibility ?? 'public', status: opts.status ?? 'live', live_version_id: `${id}@1`, install_count: opts.installs ?? 0,
     org_id: null, link_token_hash: null, published_at: NOW, created_at: NOW, updated_at: NOW,
@@ -181,5 +181,47 @@ describe('platform store account deletion', () => {
     expect(publisher.owner_clerk_id).toBeNull();
     const statuses = await db.executor.selectFrom('store_listings').select(['id', 'status']).where('publisher_id', '=', 'pub-owner').orderBy('id').execute();
     expect(statuses).toEqual([{ id: 'owner-org', status: 'removed' }, { id: 'owner-public', status: 'live' }]);
+  });
+});
+
+describe('platform store permalinks (Codex P1-14)', () => {
+  function platform() {
+    const hono = app({ rate: 1000 });
+    hono.route('/store', createStorePermalinkRoutes({ db, sourceKey: () => 'test', ratePerMinute: 1000 }));
+    return hono;
+  }
+
+  it('two publishers using one slug get different links, and each link opens its own listing', async () => {
+    await insertListing('aaaaaaaaaaaa:garden', { slug: 'garden', publisher: 'pub-garden-a' });
+    await insertListing('bbbbbbbbbbbb:garden', { slug: 'garden', publisher: 'pub-garden-b' });
+    const hono = platform();
+    const first = StoreListingSchema.parse(await (await hono.request('/api/store/v2/listings/aaaaaaaaaaaa:garden')).json());
+    const second = StoreListingSchema.parse(await (await hono.request('/api/store/v2/listings/bbbbbbbbbbbb:garden')).json());
+    expect([first.slug, second.slug, first.creator.handle, second.creator.handle]).toEqual(['garden', 'garden', undefined, undefined]);
+    expect(first.permalink).toBe('https://app.matrix-os.com/store/listing/aaaaaaaaaaaa:garden');
+    expect(second.permalink).toBe('https://app.matrix-os.com/store/listing/bbbbbbbbbbbb:garden');
+    // The same link in browse as in detail.
+    const browsed = StoreCatalogPageSchema.parse(await (await hono.request('/api/store/v2/catalog?sort=new')).json()).items;
+    expect(browsed.find(listing => listing.id === first.id)?.permalink).toBe(first.permalink);
+
+    for (const listing of [first, second]) {
+      const opened = await hono.request(new URL(listing.permalink!).pathname);
+      expect(opened.status).toBe(302);
+      expect(opened.headers.get('location')).toBe(`https://app.matrix-os.com/?store=${encodeURIComponent(listing.id)}`);
+    }
+  });
+
+  it('a link to a listing that is not public, or to nothing, opens nothing', async () => {
+    const hono = platform();
+    for (const id of ['org-live', 'link-live', 'draft-one', 'never-published']) {
+      const opened = await hono.request(`/store/listing/${id}`);
+      expect(opened.status, id).toBe(404);
+      expect(await opened.json()).toEqual({ error: 'not_found' });
+    }
+    expect((await hono.request('/store/listing/..%2Fetc')).status).toBe(400);
+    const limited = new Hono();
+    limited.route('/store', createStorePermalinkRoutes({ db, sourceKey: () => 'one-source', ratePerMinute: 1 }));
+    expect((await limited.request('/store/listing/pub-live')).status).toBe(302);
+    expect((await limited.request('/store/listing/pub-live')).status).toBe(429);
   });
 });

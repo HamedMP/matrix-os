@@ -13,6 +13,7 @@ import {
   type StoreListingDetail,
 } from '@matrix-os/contracts/store';
 import type { PlatformDB } from '../db.js';
+import { appOrigin } from '../origins.js';
 import { timingSafeTokenEquals } from '../platform-token.js';
 
 /** Rows the public catalog may ever return: live public listings with a live version. */
@@ -36,9 +37,21 @@ function json(value: unknown): unknown {
   return typeof value === 'string' ? JSON.parse(value) : value;
 }
 
+/** The path the permalink resolver is mounted at on the app origin (createStorePermalinkRoutes). */
+export const STORE_PERMALINK_PATH = '/store/listing';
+
+/**
+ * A listing's canonical public link. It names the listing id, which is unique across publishers,
+ * never the slug alone (two publishers can use one slug). The id's characters need no encoding.
+ */
+export function storeListingPermalink(listingId: string, env: NodeJS.ProcessEnv = process.env): string {
+  return `${appOrigin(env)}${STORE_PERMALINK_PATH}/${listingId}`;
+}
+
 /** Rows are validated on the way out: a bad row is dropped and logged, never served. */
 export function listingFromRow(row: ListingRow): StoreListing | null {
   const parsed = StoreListingSchema.safeParse({
+    permalink: storeListingPermalink(row.id),
     id: row.id, slug: row.slug, kind: row.kind, name: row.name, tagline: row.tagline, description: row.description,
     category: row.category, icon: json(row.icon), ...(row.accent ? { accent: row.accent } : {}),
     creator: { kind: row.publisher_kind, name: row.display_name }, firstParty: row.first_party, version: row.version,

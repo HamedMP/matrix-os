@@ -72,14 +72,24 @@ describe("Store app detail (79.4) and offline (79.27)", () => {
     expect(screen.queryByRole("radiogroup", { name: "Your rating" })).toBeNull();
   });
 
-  it("Share copies the public listing URL", async () => {
+  it("Share copies the listing's own link from the Store, never one put together from its name (Codex P1-14)", async () => {
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    // Two publishers, one slug and no creator handle: only the Store's link tells them apart.
+    const garden = (id: string): StoreListingView => ({ ...base, id, slug: "garden", name: "Garden", firstParty: false, creator: { kind: "person", name: "Sam" }, installed: false, permalink: `https://app.matrix-os.com/store/listing/${id}` });
+    const [first, second] = [garden("aaaaaaaaaaaa:garden"), garden("bbbbbbbbbbbb:garden")];
+    render(<StoreView port={port({ home: async () => home([first, second]), listing: async id => (id === first.id ? first : second) })} />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Garden details" }))[1]!);
+    fireEvent.click(await screen.findByRole("button", { name: "Share Garden" }));
+    await screen.findByText("Link copied");
+    expect(writeText.mock.calls).toEqual([["https://app.matrix-os.com/store/listing/bbbbbbbbbbbb:garden"]]);
+  });
+
+  it("a listing the Store gave no link for has no Share: a made-up link could open someone else's app", async () => {
     render(<StoreView port={port()} />);
     fireEvent.click((await screen.findAllByRole("button", { name: "Folio details" }))[0]!);
-    fireEvent.click(await screen.findByRole("button", { name: "Share Folio" }));
-    await screen.findByText("Link copied");
-    expect(writeText).toHaveBeenCalledWith("https://app.matrix-os.com/store/matrix/folio");
+    await screen.findByRole("heading", { name: "Folio" });
+    expect(screen.queryByRole("button", { name: "Share Folio" })).toBeNull();
   });
 
   it("going offline serves this computer's last home marked offline; a fresh client has nothing to fake", async () => {

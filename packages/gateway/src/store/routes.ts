@@ -160,7 +160,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     try {
       const id = StoreListingIdSchema.safeParse(c.req.param("id"));
       if (!id.success) throw new StoreError("invalid_request");
-      const { minMatrixVersion: _minimum, ...listing } = await catalog.listing(id.data);
+      const { minMatrixVersion: _minimum, ...listing } = await catalog.listing(id.data, true);
       return c.json(listing);
     } catch (error) { return mapStoreError(c, error); }
   });

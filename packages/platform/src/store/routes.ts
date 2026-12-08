@@ -11,6 +11,7 @@ import { decideOrgRequest, getOrgStore, listUserOrgs, orgInstallGate, requestOrg
 import { searchPublicCatalog, storeCursorKey } from './search-repository.js';
 import { applyKillAction, signedKillList } from './kill-list.js';
 import type { PlatformDB } from '../db.js';
+import { appOrigin } from '../origins.js';
 import { createBoundedRateLimiter, runtimeSelectionSourceKey } from '../request-admission.js';
 import { getPublicListing, listPublicCatalog } from './catalog-repository.js';
 
@@ -97,6 +98,33 @@ export function createStoreRoutes(options: StoreRoutesOptions): Hono {
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 
+  return app;
+}
+
+/**
+ * Resolves a listing's permalink, mounted at `/store` on the app origin (`/store/listing/:id`,
+ * storeListingPermalink). Public and rate-limited per source like the catalog. A live public
+ * listing redirects into the app with its id in `?store=`; anything else is `not_found`, so a
+ * link never tells whether a private listing exists.
+ */
+export function createStorePermalinkRoutes(options: Pick<StoreRoutesOptions, 'db' | 'edgeSecret' | 'sourceKey' | 'ratePerMinute'>): Hono {
+  const app = new Hono();
+  const limiter = createBoundedRateLimiter(options.ratePerMinute ?? 60);
+  const sourceKey = options.sourceKey ?? ((c: Context) => runtimeSelectionSourceKey(c, options.edgeSecret));
+  app.get('/listing/:id', async c => {
+    try {
+      if (!limiter.check(`store-link:${sourceKey(c)}`)) throw new StoreError('busy');
+      if (!options.db) throw new StoreError('unavailable');
+      const id = StoreListingIdSchema.safeParse(c.req.param('id'));
+      if (!id.success) throw new StoreError('invalid_request');
+      const listing = await getPublicListing(options.db, id.data);
+      if (!listing) throw new StoreError('not_found');
+      const target = new URL('/', appOrigin());
+      target.searchParams.set('store', listing.id);
+      c.header('Cache-Control', 'no-store');
+      return c.redirect(target.toString(), 302);
+    } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
+  });
   return app;
 }
 

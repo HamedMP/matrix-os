@@ -78,6 +78,11 @@ export const StoreListingSchema = z.strictObject({
   highlights: z.array(text(100)).max(4),
   publishedAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
+  /**
+   * The listing's canonical public link, issued by the platform and unique across publishers (two
+   * publishers can use one slug). Share uses it as given. Absent when the platform was not asked.
+   */
+  permalink: z.url({ protocol: /^https?$/ }).max(300).optional(),
 });
 export type StoreListing = z.infer<typeof StoreListingSchema>;
 

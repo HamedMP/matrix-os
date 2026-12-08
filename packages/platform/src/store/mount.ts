@@ -4,7 +4,8 @@ import type { CustomerVpsObjectStore } from '../customer-vps-r2.js';
 import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type RuntimeSwitch, type ServerFeatureFlags } from '../feature-flags/server-flags.js';
 import { resolveStoreArtifacts } from './artifact-store.js';
 import { createStoreChecksWorker } from './checks-worker.js';
-import { createStoreMachineRoutes, createStoreRoutes } from './routes.js';
+import { STORE_PERMALINK_PATH } from './catalog-repository.js';
+import { createStoreMachineRoutes, createStorePermalinkRoutes, createStoreRoutes } from './routes.js';
 import type { StoreSigner } from './signing.js';
 import { seedStoreFromBundledGallery } from './startup.js';
 
@@ -35,9 +36,10 @@ function pausedWhenClosed<E extends Env>(open: () => Promise<boolean>): Middlewa
 }
 
 /**
- * Mounts the public catalog and machine routes, starts the checks worker and seeds the bundled
- * catalog. Mount before session routing: both route groups authenticate themselves and keep their
- * own body limits (submissions carry encoded artifacts). Returns the shutdown for the worker.
+ * Mounts the public catalog, the permalink resolver and the machine routes, starts the checks
+ * worker and seeds the bundled catalog. Mount before session routing: the machine routes
+ * authenticate themselves and keep their own body limits (submissions carry encoded artifacts),
+ * and the public routes are rate-limited. Returns the shutdown for the worker.
  */
 export function mountMatrixStore<E extends Env>(app: Hono<E>, deps: {
   db: PlatformDB; edgeSecret?: string; platformSecret: string; sitesObjectStore?: CustomerVpsObjectStore;
@@ -51,6 +53,9 @@ export function mountMatrixStore<E extends Env>(app: Hono<E>, deps: {
   app.use('/internal/containers/:handle/store/*', pausedWhenClosed<E>(open));
   app.route('/api/store/v2', createStoreRoutes({ db: deps.db, edgeSecret: deps.edgeSecret, cursorSecret: deps.platformSecret || undefined, keyring, killSigner: signer }));
   app.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db: deps.db, platformSecret: deps.platformSecret, artifacts, signer }));
+  // Listing permalinks (`<app origin>/store/listing/<id>`): what Share copies resolves here.
+  app.use(`${STORE_PERMALINK_PATH}/*`, pausedWhenClosed<E>(open));
+  app.route('/store', createStorePermalinkRoutes({ db: deps.db, edgeSecret: deps.edgeSecret }));
   void deps.db.ready.then(() => seedStoreFromBundledGallery(deps.db))
     .catch((error: unknown) => console.warn('[store] first-party seed failed', error instanceof Error ? error.name : 'UnknownError'));
   if (!artifacts) return async () => undefined;
