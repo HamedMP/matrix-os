@@ -266,6 +266,26 @@ describe("terminal workspace store", () => {
       .resolves.toMatchObject({ name: "saved", uiState: { pinned: true } });
   });
 
+  it("rejects a stale rename after a save that landed on disk but then reported an error", async () => {
+    const homePath = await mkdtemp(join(tmpdir(), "matrix-terminal-rename-late-save-error-"));
+    homes.push(homePath);
+    const store = new TerminalWorkspaceStore({ homePath });
+    const workspace = await store.ensureWorkspace();
+    const tab = await store.createTab(workspace.id, { name: "Terminal", cwd: "" });
+    const ref = { workspaceId: workspace.id, tabId: tab.id };
+    const internals = store as unknown as { persist: (state: unknown) => Promise<void> };
+    const persist = internals.persist.bind(store);
+    internals.persist = async (state) => {
+      await persist(state);
+      throw new Error("directory sync failed");
+    };
+
+    await expect(store.renameTab(ref, { name: "saved", baseRevision: tab.revision })).rejects.toThrow("directory sync failed");
+    internals.persist = persist;
+    await expect(store.getTab(ref)).resolves.toMatchObject({ name: "saved" });
+    await expect(store.renameTab(ref, { name: "stale", baseRevision: tab.revision })).rejects.toMatchObject({ code: "conflict" });
+  });
+
   it("advances presentation revision only for intentional snapshot replacement", async () => {
     const homePath = await mkdtemp(join(tmpdir(), "matrix-terminal-presentation-revision-"));
     homes.push(homePath);

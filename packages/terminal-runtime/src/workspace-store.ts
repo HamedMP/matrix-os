@@ -369,12 +369,12 @@ export class TerminalWorkspaceStore {
   async removeTab(refInput: TerminalRef): Promise<void> {
     const ref = TerminalRefSchema.parse(refInput);
     const now = this.now().toISOString();
-    await this.mutate((state, afterSave) => {
+    await this.mutate((state, metadataChanged) => {
       const workspace = state.workspaces[ref.workspaceId];
       const tab = workspace?.tabs[ref.tabId];
       if (!workspace || !tab) throw new TerminalRuntimeError("not_found");
       delete workspace.tabs[ref.tabId];
-      afterSave(() => this.metadataRevisions.delete(refKey(ref)));
+      metadataChanged(ref, null);
       Object.values(workspace.tabs)
         .sort((left, right) => left.order - right.order)
         .forEach((remaining, order) => { remaining.order = order; });
@@ -468,7 +468,7 @@ export class TerminalWorkspaceStore {
   async archiveEndedTab(refInput: TerminalRef, inputRaw: TerminalEndedTabArchiveInput): Promise<TerminalTab> {
     const ref = TerminalRefSchema.parse(refInput);
     const input = TerminalEndedTabArchiveInputSchema.parse(inputRaw);
-    return this.mutate((state, afterSave) => {
+    return this.mutate((state, metadataChanged) => {
       const workspace = state.workspaces[ref.workspaceId];
       const tab = workspace?.tabs[ref.tabId];
       if (!workspace || !tab) throw new TerminalRuntimeError("not_found");
@@ -481,8 +481,7 @@ export class TerminalWorkspaceStore {
       }
       tab.name = input.name;
       tab.revision += 1;
-      const revision = tab.revision;
-      afterSave(() => this.recordMetadataRevision(ref, revision));
+      metadataChanged(ref, tab.revision);
       tab.updatedAt = this.now().toISOString();
       workspace.revision += 1;
       workspace.updatedAt = tab.updatedAt;
@@ -496,15 +495,14 @@ export class TerminalWorkspaceStore {
     const name = SafeDisplayStringSchema.parse(input.name);
     const baseRevision = z.number().int().min(0).parse(input.baseRevision);
     const now = this.now().toISOString();
-    return this.mutate((state, afterSave) => {
+    return this.mutate((state, metadataChanged) => {
       const workspace = state.workspaces[ref.workspaceId];
       const tab = workspace?.tabs[ref.tabId];
       if (!workspace || !tab) throw new TerminalRuntimeError("not_found");
       this.assertMetadataBase(ref, tab, baseRevision);
       tab.name = name;
       tab.revision += 1;
-      const revision = tab.revision;
-      afterSave(() => this.recordMetadataRevision(ref, revision));
+      metadataChanged(ref, tab.revision);
       tab.updatedAt = now;
       workspace.revision += 1;
       workspace.updatedAt = now;
@@ -544,7 +542,7 @@ export class TerminalWorkspaceStore {
     const ref = TerminalRefSchema.parse(refInput);
     const baseRevision = z.number().int().min(0).parse(input.baseRevision);
     const now = this.now().toISOString();
-    return this.mutate((state, afterSave) => {
+    return this.mutate((state, metadataChanged) => {
       const workspace = state.workspaces[ref.workspaceId];
       const tab = workspace?.tabs[ref.tabId];
       if (!workspace || !tab) throw new TerminalRuntimeError("not_found");
@@ -557,8 +555,7 @@ export class TerminalWorkspaceStore {
         ...(tab.uiState?.legacyTabs ? { legacyTabs: tab.uiState.legacyTabs } : {}),
       };
       tab.revision += 1;
-      const revision = tab.revision;
-      afterSave(() => this.recordMetadataRevision(ref, revision));
+      metadataChanged(ref, tab.revision);
       tab.updatedAt = now;
       workspace.revision += 1;
       workspace.updatedAt = now;
@@ -678,8 +675,15 @@ export class TerminalWorkspaceStore {
     }
   }
 
-  /** `afterSave` callbacks run only once the state file is saved, so in-memory records never get ahead of it. */
-  private async mutate<T>(operation: (state: State, afterSave: (callback: () => void) => void) => T | Promise<T>): Promise<T> {
+  /**
+   * `metadataChanged` records a tab's new metadata revision (null: removed) once the state file is saved.
+   * If saving fails, the file may or may not hold the change, so those tabs' records are dropped and the
+   * next load seeds them from whatever the file holds.
+   */
+  private async mutate<T>(operation: (
+    state: State,
+    metadataChanged: (ref: TerminalRef, revision: number | null) => void,
+  ) => T | Promise<T>): Promise<T> {
     let resolveResult!: (value: T | PromiseLike<T>) => void;
     let rejectResult!: (reason?: unknown) => void;
     const result = new Promise<T>((resolve, reject) => {
@@ -689,10 +693,18 @@ export class TerminalWorkspaceStore {
     this.writes = this.writes.then(async () => {
       try {
         const state = await this.load();
-        const saved: Array<() => void> = [];
-        const value = await operation(state, (callback) => { saved.push(callback); });
-        await this.persist(state);
-        for (const callback of saved) callback();
+        const changed: Array<{ ref: TerminalRef; revision: number | null }> = [];
+        const value = await operation(state, (ref, revision) => { changed.push({ ref, revision }); });
+        try {
+          await this.persist(state);
+        } catch (error) {
+          for (const { ref } of changed) this.metadataRevisions.delete(refKey(ref));
+          throw error;
+        }
+        for (const { ref, revision } of changed) {
+          if (revision === null) this.metadataRevisions.delete(refKey(ref));
+          else this.recordMetadataRevision(ref, revision);
+        }
         resolveResult(value);
       } catch (error) {
         rejectResult(error);
