@@ -251,7 +251,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
      * Starts talk, or an owner interview (Her onboarding) when `interview` names a
      * brief WS-7 registered: same ticket, socket and answer path as respondents.
      */
-    async start(requestedMode?: "hands_free" | "push_to_talk", requestedPersona?: VoicePersonaId, options: { interview?: { briefId: string } } = {}): Promise<void> {
+    async start(requestedMode?: "hands_free" | "push_to_talk", requestedPersona?: VoicePersonaId, options: { interview?: { briefId: string }; ticketed?: { sessionId: string; ticket: string; wsPath: string; epoch: number } } = {}): Promise<void> {
       const saved = defaults();
       const turnMode = requestedMode ?? saved.turnMode;
       const persona = requestedPersona ?? saved.persona;
@@ -277,9 +277,10 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       if (mine !== generation) { await mic.stop(); return; }
       if (pausedLocal) { const early = mic; mic = null; await early.stop(); }
       playback = audio.createPlayback((level) => { levels.output = level; onLevels?.(levels); });
-      let session: CreateVoiceSessionResponse;
+      let session: { sessionId: string; ticket: string; wsPath: string; epoch: number };
       try {
-        session = await transport.createSession(options.interview
+        // A session another service already opened (Discover interviews) comes with its own ticket.
+        session = options.ticketed ? options.ticketed : await transport.createSession(options.interview
           ? { mode: "interview", turnMode, surface, briefId: options.interview.briefId }
           : { mode: "talk", turnMode, surface }, signal);
       } catch (error: unknown) {
@@ -320,6 +321,10 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       if (trimmed) sendFrame({ type: "text_input", text: trimmed });
     },
     /** Push-to-talk boundaries. */
+    /** Joins a session a server-side service opened (WS-12 Discover), with its single-use ticket. */
+    attach(ticketed: { sessionId: string; ticket: string; wsPath: string; epoch: number }, turnMode: "hands_free" | "push_to_talk" = "hands_free"): Promise<void> {
+      return api.start(turnMode, undefined, { ticketed });
+    },
     /** A tap on the confirmation card; the gateway resolves it once, racing any spoken answer. */
     answerConfirmation(confirmationId: string, decision: "approve" | "cancel"): void {
       sendFrame({ type: "confirmation.answer", confirmationId, decision });

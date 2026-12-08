@@ -8,6 +8,8 @@ const VOICED_RMS = 900;
 const MIN_UTTERANCE_MS = 240;
 const END_SILENCE_MS = 600;
 const MAX_ECHO_MS = 8_000;
+/** Hands-free: an utterance with no pause ends here, so continuous input still gets a reply. */
+const MAX_UTTERANCE_MS = 12_000;
 const REPLY_DELAY_MS = 300;
 const CHUNK_BYTES = 3_200; // 100 ms
 
@@ -121,6 +123,7 @@ function createMockSession(turnMode: "hands_free" | "push_to_talk", emit: VoiceA
           lastProvisionalAt = voicedMs;
           emit({ type: "transcript.provisional", turnId, text: `Listening… ${(voicedMs / 1000).toFixed(1)} s` });
         }
+        if (turnMode === "hands_free" && voicedMs >= MAX_UTTERANCE_MS) { lastProvisionalAt = 0; finishUtterance(); }
       } else if (voicedMs > 0) {
         silenceMs += ms;
         if (turnMode === "hands_free" && silenceMs >= END_SILENCE_MS) { lastProvisionalAt = 0; finishUtterance(); }
