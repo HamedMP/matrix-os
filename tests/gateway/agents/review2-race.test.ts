@@ -193,6 +193,7 @@ describe("round 2: races", () => {
   let stopped: TabRef[];
   let spawnGate: Promise<void> | null;
   let codexSpawnGate: Promise<void> | null;
+  let testAdmission: (() => Promise<void>) | null;
   let headGate: Promise<void> | null;
   let snapshot: "clean" | "saved" | "failed" | "uncaptured";
   let testRuns: string[];
@@ -239,6 +240,7 @@ describe("round 2: races", () => {
         async forProject<T>(project: string, kind: "write" | "run", operation: () => Promise<T>) {
           admissions.push({ project, kind });
           if (fencedProjects.has(project)) throw new ProjectFenceError("fenced");
+          if (kind === "run") await testAdmission?.();
           return operation();
         },
         async forPath<T>(_path: string, _kind: "write" | "run", operation: () => Promise<T>) { return operation(); },
@@ -259,6 +261,7 @@ describe("round 2: races", () => {
     stopped = [];
     spawnGate = null;
     codexSpawnGate = null;
+    testAdmission = null;
     headGate = null;
     snapshot = "clean";
     testRuns = [];
@@ -382,6 +385,31 @@ describe("round 2: races", () => {
       expect(removed).toEqual([]);
     } finally {
       starting.resolve();
+    }
+  });
+
+  it("does not start a race test cancelled while queued for admission", async () => {
+    await boot({ admission: true });
+    const admission = deferred();
+    const queued = deferred();
+    testAdmission = () => { queued.resolve(); return admission.promise; };
+    const race = await createRace({ testCommand: "pnpm test" });
+    await vi.waitFor(async () => expect((await entryRows(race.id)).map((row) => row.state)).toEqual(["running", "running"]));
+    const [entry] = await entryRows(race.id);
+    await services.nodes.track(OWNER, { ref: { workspaceId: entry!.workspace_id!, tabId: entry!.tab_id! }, state: "finished", exitCode: 0 });
+    await services.races.advance();
+    await queued.promise;
+    const abort = vi.spyOn(AbortController.prototype, "abort");
+    const cancelled = services.races.cancel(OWNER, race.id, race.revision);
+    try {
+      await vi.waitFor(() => expect(abort).toHaveBeenCalled());
+      admission.resolve();
+      await cancelled;
+      expect(testRuns).toEqual([]);
+    } finally {
+      abort.mockRestore();
+      admission.resolve();
+      await cancelled;
     }
   });
 

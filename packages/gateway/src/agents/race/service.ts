@@ -285,7 +285,9 @@ export function createRaceService(options: {
   async function admittedTestRun(race: RaceRow, argv: readonly string[], cwd: string, signal: AbortSignal): Promise<Pick<TestRunResult, "exitCode" | "counts" | "timedOut">> {
     let started: { result: ReturnType<RaceTestRunner> };
     try {
-      started = await admit(race.project_id, "run", async () => ({ result: testRunner({ argv, cwd, signal }) }));
+      started = await admit(race.project_id, "run", async () => ({
+        result: signal.aborted ? Promise.resolve(NOT_STARTED) : testRunner({ argv, cwd, signal }),
+      }));
     } catch (error: unknown) {
       console.warn("[agents] race tests not admitted:", error instanceof Error ? error.name : "unknown_error");
       return NOT_STARTED;

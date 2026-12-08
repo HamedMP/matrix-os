@@ -56,6 +56,7 @@ export function runTests(options: {
   timeoutMs?: number;
   signal?: AbortSignal;
 }): Promise<TestRunResult> {
+  if (options.signal?.aborted) return Promise.resolve({ exitCode: null, counts: null, timedOut: false, output: "" });
   return new Promise((resolve) => {
     const env = {
       PATH: options.path ?? process.env.PATH ?? "/usr/bin:/bin",
