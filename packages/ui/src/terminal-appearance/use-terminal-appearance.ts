@@ -135,11 +135,26 @@ export function useTerminalAppearance(request: AppearanceRequest, options: { ref
   }, [load, flush]);
 
   const acceptTheirs = useCallback(async () => {
+    let document: TerminalAppearanceDocument | null = null;
+    try {
+      document = await fetchTerminalAppearance(request);
+    } catch (error: unknown) {
+      console.warn("[terminal-appearance] load failed", error instanceof Error ? error.name : "unknown_error");
+    }
+    if (!document) {
+      // The other device's settings were not read: keep the conflict and the user's edits.
+      setState((current) => (current.status === "ready" ? { ...current, error: true } : current));
+      return;
+    }
     queued.current = null;
     held.current = false;
-    await load();
-    setState((current) => (current.status === "ready" ? { ...current, conflict: false, saving: false } : current));
-  }, [load]);
+    adopt(document);
+    const latest = server.current ?? document;
+    setState({
+      status: "ready", appearance: overlay(latest.appearance, sending.current), revision: latest.revision,
+      saving: sending.current !== null, conflict: false, error: false,
+    });
+  }, [adopt, request]);
 
   return { state, update, keepMine, acceptTheirs, reload: load };
 }
