@@ -97,7 +97,11 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
       return await client.drafts.hatch(saved.draftId, { baseRevision: saved.revision, clientRequestId: hatchRequestId });
     } catch (failure: unknown) {
       console.warn("[rabbits] hatch failed", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
-      setError(failure instanceof RabbitsClientError && failure.code === "invalid_request" ? "Give your rabbit a purpose first." : "Hatch didn't finish. Try again.");
+      const code = failure instanceof RabbitsClientError ? failure.code : null;
+      setError(code === "invalid_request" ? "Give your rabbit a purpose first."
+        : code === "capacity" ? "You have 100 rabbits already. Retire one to hatch another."
+        : code === "unavailable" ? "This computer can't hatch rabbits right now (Matrix AI isn't running here). Your draft is saved."
+        : "Hatch didn't finish. Try again.");
       return null;
     } finally {
       setHatching(false);
