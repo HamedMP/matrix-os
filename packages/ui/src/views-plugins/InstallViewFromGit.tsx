@@ -56,7 +56,7 @@ export function InstallViewFromGit({ onPreview, onInstall, onInstalled }: Instal
     if (!preview) return;
     const result = await run("install", () => onInstall(preview.previewId, scopes));
     if (result) {
-      setDone(`Installed ${preview.title}.`);
+      setDone(`${preview.update ? "Updated" : "Installed"} ${preview.title}.`);
       setPreview(null);
       setGit("");
       onInstalled?.(result);
@@ -91,7 +91,7 @@ export function InstallViewFromGit({ onPreview, onInstall, onInstalled }: Instal
         <div className="flex flex-col gap-2" aria-label={`Install ${preview.title}`}>
           <div className="text-[14px] font-semibold" style={{ color: PRIMARY }}>{preview.title}</div>
           <div className="text-[12px]" style={{ color: SECONDARY }}>
-            {preview.publisher} · v{preview.version} · commit {preview.sha.slice(0, 12)} · {preview.views.length} {preview.views.length === 1 ? "view" : "views"}
+            {preview.update ? `Update from v${preview.update.fromVersion} · ` : ""}{preview.publisher} · v{preview.version} · commit {preview.sha.slice(0, 12)} · {preview.views.length} {preview.views.length === 1 ? "view" : "views"}
           </div>
           {preview.permissions.length === 0 ? (
             <p className="text-[13px]" style={{ color: SECONDARY }}>It asks for no permissions.</p>
@@ -106,6 +106,7 @@ export function InstallViewFromGit({ onPreview, onInstall, onInstalled }: Instal
                       onChange={(event) => setScopes((current) => event.target.checked ? [...current, permission.scope] : current.filter((scope) => scope !== permission.scope))}
                     />
                     {permission.title}
+                    {preview.update && permission.granted !== true ? <span className="text-[12px]" style={{ color: DANGER }}>· new</span> : null}
                     {permission.risky ? <span className="text-[12px]" style={{ color: SECONDARY }}>· asks you again at first use</span> : null}
                   </label>
                 </li>
@@ -115,7 +116,7 @@ export function InstallViewFromGit({ onPreview, onInstall, onInstalled }: Instal
           <div className="flex gap-2">
             <button type="button" onClick={() => { void install(); }} disabled={pending !== null}
               className="rounded-md px-3 py-1 text-[13px] disabled:opacity-50" style={{ background: PRIMARY, color: "var(--background, #ffffff)" }}>
-              {pending === "install" ? "Installing…" : "Install"}
+              {pending === "install" ? "Installing…" : preview.update ? "Update" : "Install"}
             </button>
             <button type="button" onClick={() => { setPreview(null); setError(null); }} disabled={pending !== null}
               className="rounded-md border px-3 py-1 text-[13px]" style={{ borderColor: LINE, color: PRIMARY }}>

@@ -87,6 +87,29 @@ export function createViewInstaller(options: {
   const previews = new Map<string, Preview>();
   const appsDir = resolveWithinHome(options.homePath, "apps");
 
+  /** An installed app at `slug`: a view installed from Git can be updated; anything else is a conflict. */
+  async function readInstalled(slug: string): Promise<{ version: string; commit: string | null; granted: string[] } | null> {
+    if (!appsDir || !SAFE_SLUG.test(slug)) throw new ViewInstallError("invalid");
+    const dir = join(appsDir, slug);
+    const stat = await lstat(dir).catch((error: unknown) => { if (isMissing(error)) return null; throw error; });
+    if (!stat) return null;
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new ViewInstallError("conflict");
+    let manifest: Record<string, unknown>;
+    try { manifest = JSON.parse(await readFile(join(dir, "matrix.json"), "utf8")) as Record<string, unknown>; }
+    catch (error: unknown) {
+      if (isMissing(error) || error instanceof SyntaxError) throw new ViewInstallError("conflict");
+      throw error;
+    }
+    const source = manifest.source as { git?: unknown; commit?: unknown } | undefined;
+    // Only a view this installer put there; never replace an app the owner or the agent built.
+    if (!source || typeof source.git !== "string") throw new ViewInstallError("conflict");
+    return {
+      version: typeof manifest.version === "string" ? manifest.version.slice(0, 32) : "",
+      commit: typeof source.commit === "string" && /^[0-9a-f]{40}$/.test(source.commit) ? source.commit : null,
+      granted: Array.isArray(manifest.permissions) ? manifest.permissions.filter((scope): scope is string => typeof scope === "string") : [],
+    };
+  }
+
   const drop = async (id: string) => {
     const preview = previews.get(id);
     previews.delete(id);
@@ -134,6 +157,7 @@ export function createViewInstaller(options: {
         if (!files.includes(posix.normalize(inOutput))) throw new ViewInstallError("not_prebuilt");
       }
       const declared = parsed.data.permissions.filter((scope): scope is AppOsScope => Object.hasOwn(APP_OS_SCOPES, scope));
+      const installed = await readInstalled(parsed.data.slug);
       const id = `vip_${randomBytes(18).toString("base64url").toLowerCase().replace(/[^a-z0-9]/g, "").padEnd(24, "0").slice(0, 24)}`;
       const expiresAt = now() + VIEW_INSTALL_PREVIEW_TTL_MS;
       const result: ViewInstallPreview = {
@@ -141,7 +165,11 @@ export function createViewInstaller(options: {
         app: parsed.data.slug, title: parsed.data.name.slice(0, 64), publisher: (parsed.data.author ?? parsed.data.slug).slice(0, 64),
         version: parsed.data.version.slice(0, 32), sha: fetched.sha, digest: await digestOf(outputDir, files),
         views: contributions.map((c) => ({ id: `view:${parsed.data.slug.slice(0, 32)}.${c.data!.id}` as never, title: c.data!.title })),
-        permissions: declared.map((scope) => ({ scope, title: APP_OS_SCOPES[scope].title, risky: APP_OS_SCOPES[scope].tier === "risky" })),
+        permissions: declared.map((scope) => ({
+          scope, title: APP_OS_SCOPES[scope].title, risky: APP_OS_SCOPES[scope].tier === "risky",
+          ...(installed ? { granted: installed.granted.includes(scope) } : {}),
+        })),
+        ...(installed ? { update: { fromVersion: installed.version, fromCommit: installed.commit } } : {}),
       };
       previews.set(id, { public: result, fetched, outputDir, manifest, declared, expiresAt, git: source.git });
       return result;
@@ -166,7 +194,13 @@ export function createViewInstaller(options: {
       const files = await listPrebuilt(preview.outputDir);
       if ((await digestOf(preview.outputDir, files)) !== preview.public.digest) throw new ViewInstallError("refused");
       const target = join(appsDir, preview.public.app);
-      if (await lstat(target).then(() => true, (error: unknown) => { if (isMissing(error)) return false; throw error; })) throw new ViewInstallError("conflict");
+      const exists = await lstat(target).then(() => true, (error: unknown) => { if (isMissing(error)) return false; throw error; });
+      // A fresh install needs an empty slot; an update needs the version it previewed to still be there.
+      if (exists !== Boolean(preview.public.update)) throw new ViewInstallError("conflict");
+      if (exists) {
+        const current = await readInstalled(preview.public.app);
+        if (!current || current.commit !== preview.public.update!.fromCommit) throw new ViewInstallError("conflict");
+      }
       const staging = join(appsDir, `.${preview.public.app}.installing-${randomUUID()}`);
       await mkdir(appsDir, { recursive: true });
       try {
@@ -189,7 +223,19 @@ export function createViewInstaller(options: {
           source: { git: preview.git, commit: preview.public.sha, digest: preview.public.digest },
         };
         await writeFile(join(staging, "matrix.json"), `${JSON.stringify(installed, null, 2)}\n`, { flag: "wx" });
-        await rename(staging, target);
+        if (exists) {
+          // Swap in the new version; on any failure the old one goes back.
+          const previous = join(appsDir, `.${preview.public.app}.previous-${randomUUID()}`);
+          await rename(target, previous);
+          try { await rename(staging, target); }
+          catch (error: unknown) {
+            await rename(previous, target);
+            throw error;
+          }
+          await rm(previous, { recursive: true, force: true });
+        } else {
+          await rename(staging, target);
+        }
       } catch (error: unknown) {
         await rm(staging, { recursive: true, force: true });
         if ((error as NodeJS.ErrnoException).code === "ENOTEMPTY" || (error as NodeJS.ErrnoException).code === "EEXIST") throw new ViewInstallError("conflict");
