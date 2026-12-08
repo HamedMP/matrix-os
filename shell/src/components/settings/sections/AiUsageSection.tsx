@@ -24,9 +24,9 @@ function ClerkUsageSection() {
   return <UsageSection owner={user?.id ?? null} />;
 }
 /** Same resolution as Electron Desktop: live index first, owner-bound export on computers without one. */
-function UsageSection({ owner }: { owner: string | null }) {
+export function useShellUsageLoader(owner: string | null) {
   const base = getGatewayUrl();
-  const load = useCallback(
+  return useCallback(
     async (signal: AbortSignal) => {
       const result = await loadMatrixUsage(
         {
@@ -50,6 +50,11 @@ function UsageSection({ owner }: { owner: string | null }) {
     },
     [base, owner],
   );
+}
+
+function UsageSection({ owner }: { owner: string | null }) {
+  const base = getGatewayUrl();
+  const load = useShellUsageLoader(owner);
   return (
     <AutomaticAiUsagePanel
       key={`${base}:${owner}`}
