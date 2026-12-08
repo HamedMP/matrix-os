@@ -14,7 +14,7 @@ import type { DiscoveryDb, DiscoveryProgrammeRabbitsTable, DiscoveryProgrammesTa
 import { DiscoveryError } from "./errors.js";
 import { appendDiscoveryEvent } from "./events.js";
 import { newDiscoveryId } from "./ids.js";
-import type { Selectable } from "kysely";
+import { sql, type Selectable } from "kysely";
 
 /**
  * swarm-stub: client.rabbits.drafts.{create,hatch} from WS-6 (source "discovery").
@@ -112,6 +112,10 @@ export class ProgrammeService {
     const at = this.now();
     const hatch = this.options.rabbits ? "pending" : "builtin";
     await this.options.db.transaction().execute(async (trx) => {
+      // Creates for one owner are serialised so the cap holds under concurrency.
+      await sql`SELECT pg_advisory_xact_lock(hashtext(${`discovery_programmes:${this.options.ownerId}`}))`.execute(trx);
+      const existing = await trx.selectFrom("discovery_programmes").select((eb) => eb.fn.countAll<string>().as("n")).where("owner_id", "=", this.options.ownerId).executeTakeFirstOrThrow();
+      if (Number(existing.n) >= PROGRAMME_LIMITS.programmesPerOwnerMax) throw new DiscoveryError("discovery_capacity");
       await trx
         .insertInto("discovery_programmes")
         .values({

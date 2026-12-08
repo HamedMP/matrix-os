@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
-import { ProgrammeDetailSchema, ProgrammeOverviewSchema, DiscoveryStatusSchema, DiscoveryEventPageSchema } from "../../../packages/contracts/src/discovery/index.js";
+import { PROGRAMME_LIMITS, ProgrammeDetailSchema, ProgrammeOverviewSchema, DiscoveryStatusSchema, DiscoveryEventPageSchema } from "../../../packages/contracts/src/discovery/index.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
 import { createTestDb, headerActor, programmeBody, req, staticGate } from "./helpers.js";
 
@@ -28,6 +28,19 @@ describe("/api/discovery programmes", () => {
     const detail = ProgrammeDetailSchema.parse(await res.json());
     expect(detail.programme.host).toEqual({ kind: "creator_computer", label: "Hamed's computer" });
     expect(detail.rabbits.map((r) => [r.name, r.role, r.hatch])).toEqual([["Tully", "interviewer", "builtin"], ["Ledger", "analyst", "builtin"], ["Quill", "writer", "builtin"]]);
+  });
+
+  it("caps programmes per owner", async () => {
+    const limits = PROGRAMME_LIMITS as { programmesPerOwnerMax: number };
+    const saved = limits.programmesPerOwnerMax;
+    limits.programmesPerOwnerMax = 2;
+    try {
+      const statuses: number[] = [];
+      for (let i = 0; i < 3; i++) statuses.push((await app.request(req("/api/discovery/programmes", { method: "POST", body: programmeBody }))).status);
+      expect(statuses).toEqual([201, 201, 429]);
+    } finally {
+      limits.programmesPerOwnerMax = saved;
+    }
   });
 
   it("answers 401 without a principal and 403 for a member on admin routes", async () => {
