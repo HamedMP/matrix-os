@@ -36,6 +36,7 @@ type ConnectionRow = WhatsAppDatabase['whatsapp_connections'];
 const ACTIVE = ['ready', 'leased', 'sending'];
 const LEASE_MS = 60_000;
 const DAY_MS = 86_400_000;
+const MAX_EXPIRED_SENDS_PER_PASS = 100;
 const maskSender = (sender: string): string => /^[1-9]\d+$/.test(sender) ? `••••${sender.slice(-4)}` : 'WhatsApp account';
 const connection = (row: ConnectionRow): WhatsAppConnection => ({
   id: row.id, owner: row.owner, sender: row.sender, chatId: row.chat_id,
@@ -91,9 +92,28 @@ export function createWhatsAppRepository(platform: PlatformDB, configuredKey: Bu
     await trx.updateTable('whatsapp_jobs').set({ state: 'expired', payload: null, fence: null, lease_expires_at: null, finished_at: time })
       .where('state', 'in', ACTIVE).where('expires_at', '<=', time).execute();
     // A request could have reached Meta even if the process lost its response.
-    // An expired sending lease is terminal and must never be delivered again.
-    await trx.updateTable('whatsapp_jobs').set({ state: 'unknown', payload: null, fence: null, lease_expires_at: null, finished_at: time })
-      .where('state', '=', 'sending').where('lease_expires_at', '<=', time).execute();
+    // Resume only an approval's run checkpoint. An uncertain reply is never sent again.
+    const expiredSends = await trx.selectFrom('whatsapp_jobs').select(['id', 'payload'])
+      .where('state', '=', 'sending').where('lease_expires_at', '<=', time)
+      .orderBy('lease_expires_at').limit(MAX_EXPIRED_SENDS_PER_PASS).execute();
+    const runs: string[] = [];
+    const replies: string[] = [];
+    for (const row of expiredSends) {
+      try {
+        const payload = row.payload && decodeJobPayload(row.payload, key);
+        if (payload && payload.kind === 'run') runs.push(row.id);
+        else replies.push(row.id);
+      } catch (error: unknown) {
+        if (!(error instanceof WhatsAppPayloadDecryptionError)) throw error;
+        replies.push(row.id);
+      }
+    }
+    if (runs.length) await trx.updateTable('whatsapp_jobs').set({
+      state: 'ready', fence: null, lease_expires_at: null, available_at: time, sequence: sql<number>`DEFAULT`,
+    }).where('id', 'in', runs).execute();
+    if (replies.length) await trx.updateTable('whatsapp_jobs').set({
+      state: 'unknown', payload: null, fence: null, lease_expires_at: null, finished_at: time,
+    }).where('id', 'in', replies).execute();
     await trx.updateTable('whatsapp_jobs').set({ state: 'ready', fence: null, lease_expires_at: null })
       .where('state', '=', 'leased').where('lease_expires_at', '<=', time).execute();
   }
@@ -392,9 +412,11 @@ export function createWhatsAppRepository(platform: PlatformDB, configuredKey: Bu
       return !!row;
     });
   }
-  async function markSending(id: string, fence: string): Promise<boolean> {
+  async function markSending(id: string, fence: string, continuation?: { kind: 'run' } & Record<string, unknown>): Promise<boolean> {
     return transaction(async (trx) => {
-      const row = await trx.updateTable('whatsapp_jobs').set({ state: 'sending', lease_expires_at: now() + LEASE_MS })
+      const row = await trx.updateTable('whatsapp_jobs').set({ state: 'sending', lease_expires_at: now() + LEASE_MS,
+        ...(continuation ? { payload: encryptWhatsAppPayload(continuation, key) } : {}),
+      })
         .where('id', '=', id).where('fence', '=', fence).where('state', '=', 'leased').where('lease_expires_at', '>', now()).where('expires_at', '>', now())
         .returning('id').executeTakeFirst();
       return !!row;
@@ -409,11 +431,14 @@ export function createWhatsAppRepository(platform: PlatformDB, configuredKey: Bu
       return !!row;
     });
   }
-  async function retry(id: string, fence: string, delayMs: number): Promise<boolean> {
+  async function retry(id: string, fence: string, delayMs: number, approvalWait?: { from: 'leased' | 'sending' }): Promise<boolean> {
     if (!Number.isSafeInteger(delayMs) || delayMs < 0 || delayMs > 60_000) throw new WhatsAppRepositoryError('invalid_input');
     return transaction(async (trx) => {
-      const row = await trx.updateTable('whatsapp_jobs').set({ state: 'ready', fence: null, lease_expires_at: null, available_at: now() + delayMs })
-        .where('id', '=', id).where('fence', '=', fence).where('state', '=', 'leased')
+      const row = await trx.updateTable('whatsapp_jobs').set({ state: 'ready', fence: null, lease_expires_at: null, available_at: now() + delayMs,
+        // Waiting for a person yields to queued messages from that sender without creating another job.
+        ...(approvalWait ? { sequence: sql<number>`DEFAULT` } : {}),
+      })
+        .where('id', '=', id).where('fence', '=', fence).where('state', '=', approvalWait?.from ?? 'leased')
         .where('lease_expires_at', '>', now()).where('expires_at', '>', now()).returning('id').executeTakeFirst();
       return !!row;
     });

@@ -313,6 +313,62 @@ describe('WhatsApp agent checkpoint and retry lifecycle', () => {
     expect(repo.checkpoint).toHaveBeenCalledWith('wamid.message', 'fence_1', expect.objectContaining({ failures: 0 }));
     expect(repo.retry).toHaveBeenCalledWith('wamid.message', 'fence_1', 2000); expect(send).not.toHaveBeenCalled();
   });
+  it.each(['sender queue full', 'maximum-length message ID', 'approval send release fails'])(
+    'delivers the final answer from the original job when %s', async (scenario) => {
+      const { db } = await createTestPlatformDb();
+      const durable = createWhatsAppRepository(db, config.encryptionKey, () => now);
+      const url = 'https://app.example.com/approve/test-link';
+      const runtime = createWhatsAppService({
+        config, repository: durable, agent, send, react, logError, now: () => now,
+        approvalLink: async () => url,
+      });
+      try {
+        await sql`INSERT INTO whatsapp_connections(id,owner,sender,machine_id,chat_id,consent_version,created_at)
+          VALUES(${connection.id},${owner},${sender},${checkpoint.machineId},${checkpoint.chatId},${connection.consentVersion},${now})`.execute(db.kysely);
+        const id = scenario === 'maximum-length message ID' ? 'a'.repeat(512) : 'wamid.approval';
+        const expiresAt = now + 120_000;
+        await durable.enqueue({ id, sender, payload: run(), expiresAt });
+        await durable.enqueue({ id: 'wamid.follow-up', sender, payload: incoming('HELP'), expiresAt });
+        if (scenario === 'sender queue full') {
+          await sql`INSERT INTO whatsapp_jobs(id,sender,payload,state,available_at,expires_at,created_at)
+            SELECT 'fixture:' || n, sender, payload, state, available_at, expires_at, created_at
+            FROM whatsapp_jobs CROSS JOIN generate_series(1,98) AS n WHERE id = 'wamid.follow-up'`.execute(db.kysely);
+        }
+        if (scenario === 'approval send release fails') {
+          vi.spyOn(durable, 'retry').mockRejectedValueOnce(new Error('Approval send could not be released'));
+        }
+        const approval = { state: 'approval', approval: { approvalId: 'approval_plan', title: 'Review the plan', risk: 'low' } };
+        agent.poll.mockResolvedValueOnce(approval).mockResolvedValueOnce(approval)
+          .mockResolvedValue({ state: 'complete', text: 'Final answer' });
+
+        await runtime.tick();
+        expect(send).toHaveBeenCalledExactlyOnceWith(sender, expect.stringContaining(url));
+        if (scenario === 'approval send release fails') {
+          const state = await sql<{ state: string }>`SELECT state FROM whatsapp_jobs WHERE id = ${id}`.execute(db.kysely);
+          expect(state.rows).toEqual([{ state: 'sending' }]);
+          now += 60_001;
+        }
+        const next = await durable.lease();
+        expect(next?.id).toBe('wamid.follow-up');
+        await durable.finish(next!.id, next!.fence, 'complete');
+        if (scenario === 'sender queue full') {
+          await sql`UPDATE whatsapp_jobs SET state = 'complete', payload = NULL WHERE id LIKE 'fixture:%'`.execute(db.kysely);
+        }
+        now += 5_001;
+        await runtime.tick();
+        expect(send).toHaveBeenCalledTimes(1);
+        now += 5_001;
+        await runtime.tick();
+        expect(send).toHaveBeenCalledTimes(2);
+        expect(send).toHaveBeenLastCalledWith(sender, 'Final answer');
+        const rows = await sql<{ id: string; state: string }>`SELECT id,state FROM whatsapp_jobs WHERE id NOT LIKE 'fixture:%' ORDER BY id`.execute(db.kysely);
+        expect(rows.rows).toEqual([{ id, state: 'complete' }, { id: 'wamid.follow-up', state: 'complete' }]);
+      } finally {
+        await runtime.shutdown();
+        await destroyTestPlatformDb(db);
+      }
+    },
+  );
   it('does not retry pending work when its checkpoint fence fails', async () => {
     repo.checkpoint.mockResolvedValue(false); await process(run()); expect(repo.retry).not.toHaveBeenCalled();
   });

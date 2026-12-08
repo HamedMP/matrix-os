@@ -43,7 +43,7 @@ beforeEach(async () => {
   service = createWhatsAppService({ react: async (to, messageId, emoji) => { reactions.push({ to, messageId, emoji }); }, config, repository: repo, agent, now: () => now,
     send: async (to, text) => { sends.push({ to, text }); return 'wamid.reply'; }, allowFullAccess: async () => fullAccess, enabled: async () => enabled,
   });
-  routes = createWhatsAppRoutes({ config, repository: repo, service,
+  routes = createWhatsAppRoutes({ config, repository: repo, service, enabled: async () => enabled,
     authenticate: async (token) => token === 'owner-token' ? owner : null,
     publishableKey: 'pk_test_example', now: () => now,
   });
@@ -239,7 +239,7 @@ describe('WhatsApp account linking and delivery', () => {
     service = createWhatsAppService({ react: vi.fn(async () => {}), config, repository: repo, agent, now: () => now,
       send: async (to, text) => { sends.push({ to, text }); return 'wamid.reply'; }, logError: () => {},
     });
-    routes = createWhatsAppRoutes({ config, repository: repo, service,
+    routes = createWhatsAppRoutes({ config, repository: repo, service, enabled: async () => enabled,
       authenticate: async () => owner, publishableKey: 'pk_test_example',
     });
     now += 1_000;
@@ -266,7 +266,7 @@ describe('WhatsApp account linking and delivery', () => {
     service = createWhatsAppService({ react: vi.fn(async () => {}), config, repository: repo, agent, now: () => now,
       send: async (to, text) => { sends.push({ to, text }); return 'wamid.reply'; }, logError: () => {},
     });
-    routes = createWhatsAppRoutes({ config, repository: repo, service,
+    routes = createWhatsAppRoutes({ config, repository: repo, service, enabled: async () => enabled,
       authenticate: async () => owner, publishableKey: 'pk_test_example',
     });
     now += 1_000;
@@ -284,7 +284,7 @@ describe('WhatsApp account linking and delivery', () => {
         react: async (to, messageId, emoji) => { reactions.push({ to, messageId, emoji }); },
         send: async (to, text) => { sends.push({ to, text }); return 'wamid.reply'; }, allowFullAccess: async () => fullAccess,
       });
-      routes = createWhatsAppRoutes({ config: production, repository: repo, service,
+      routes = createWhatsAppRoutes({ config: production, repository: repo, service, enabled: async () => enabled,
         authenticate: async (token) => token === 'owner-token' ? owner : null,
         publishableKey: 'pk_test_example', now: () => now,
       });

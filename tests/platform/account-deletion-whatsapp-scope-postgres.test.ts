@@ -87,7 +87,7 @@ describe.skipIf(!connectionString)('WhatsApp request transaction boundaries on P
         WHATSAPP_ENCRYPTION_KEY: key.toString('hex'), WHATSAPP_PUBLIC_URL: origin, WHATSAPP_ALLOWED_SENDERS: sender })!;
       const app = createWhatsAppRoutes({ config, repository: repo,
         service: { ingest: async () => {} } as unknown as WhatsAppService,
-        authenticate: async () => owner, publishableKey: 'pk_test_scope',
+        authenticate: async () => owner, publishableKey: 'pk_test_scope', enabled: async () => true,
         admissionMiddleware: createAccountDeletionMutationGuard({ db, env, resolveOwner: c => c.get('whatsappOwner') as string }),
       });
       const confirm = (code: string) => app.request('/api/whatsapp/confirm', { method: 'POST',

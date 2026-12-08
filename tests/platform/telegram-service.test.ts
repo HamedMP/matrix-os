@@ -10,6 +10,7 @@ import { sql } from "kysely";
 import { createCanonicalPlatformTestDb } from "./canonical-phase-postgres.js";
 import type { PlatformDB } from "../../packages/platform/src/db.js";
 import { readTelegramConfig } from "../../packages/platform/src/telegram/config.js";
+import { TelegramSendError } from "../../packages/platform/src/telegram/bot-api.js";
 import { createTelegramRepository, TELEGRAM_PER_MINUTE } from "../../packages/platform/src/telegram/repository.js";
 import { createTelegramService, TELEGRAM_TEXT } from "../../packages/platform/src/telegram/service.js";
 import { createTelegramLinkRoutes } from "../../packages/platform/src/messaging-rabbit/telegram-link-routes.js";
@@ -17,6 +18,7 @@ import { createMessagingFeatureGate } from "../../packages/platform/src/messagin
 import { eraseMessagingV2Owner } from "../../packages/platform/src/messaging-rabbit/account-deletion.js";
 import { messagingPayloadKeyId, resolveMessagingPayloadKeys } from "../../packages/platform/src/messaging-rabbit/payload-keys.js";
 import { encryptWhatsAppPayload } from "../../packages/platform/src/whatsapp/crypto.js";
+import { WhatsAppAgentClientError } from "../../packages/platform/src/whatsapp/agent-client.js";
 
 const owner = "user_owner";
 const secret = "s".repeat(40);
@@ -253,6 +255,81 @@ describe("Telegram STOP and checkpoints (codex P1-8, P1-9)", () => {
 });
 
 describe("Telegram queue recovery", () => {
+  it("keeps the first inbound turn queued while its Chat is busy", async () => {
+    const { routes, service, repository } = runtime();
+    await link(repository);
+    now += 1_000;
+    agent.start.mockRejectedValue(new WhatsAppAgentClientError("chat_busy"));
+
+    expect((await hook(routes, update(42, "First follow-up"))).status).toBe(200);
+    expect((await hook(routes, update(42, "Second follow-up"))).status).toBe(200);
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await service.tick();
+      now += 30_000;
+    }
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    expect(agent.start.mock.calls.map(([input]) => input.text)).toEqual(Array(6).fill("First follow-up"));
+
+    agent.start.mockResolvedValue({ machineId: "machine_1", chatId: "chat_1", runId: "run_1" });
+    await drain(service);
+    expect(agent.start.mock.calls.slice(6).map(([input]) => input.text)).toEqual(["First follow-up", "Second follow-up"]);
+    expect(api.sendMessage.mock.calls).toEqual([["42", "Booked for 7pm."], ["42", "Booked for 7pm."]]);
+  });
+
+  it("admits later Telegram messages in order while an earlier run awaits approval", async () => {
+    const approvalUrl = "https://app.matrix-os.com/approve/test-approval";
+    const approval = { state: "approval", approval: { approvalId: "approval_1", title: "Reserve the table", risk: "medium" } };
+    const { routes, service, repository } = runtime(async () => approvalUrl);
+    await link(repository);
+    now += 1_000;
+    let approved = false;
+    agent.start.mockImplementation(async ({ text }: { text: string }) => ({
+      machineId: "machine_1", chatId: "chat_1", runId: text === "Book dinner" ? "run_1" : text === "First follow-up" ? "run_2" : "run_3",
+    }));
+    agent.poll.mockImplementation(async (_owner: string, checkpoint: { runId: string }) => {
+      if (checkpoint.runId === "run_1" && !approved) return approval;
+      return { state: "complete", text: checkpoint.runId === "run_1" ? "Booked for 7pm." : checkpoint.runId };
+    });
+
+    expect((await hook(routes, update(42, "Book dinner"))).status).toBe(200);
+    await drain(service);
+    expect(api.sendMessage).toHaveBeenCalledExactlyOnceWith("42", expect.stringContaining(approvalUrl));
+    expect((await hook(routes, update(42, "First follow-up"))).status).toBe(200);
+    expect((await hook(routes, update(42, "Second follow-up"))).status).toBe(200);
+    await drain(service);
+    expect(agent.start.mock.calls.map(([input]) => input.text)).toEqual(["Book dinner", "First follow-up", "Second follow-up"]);
+    expect(api.sendMessage.mock.calls.slice(1)).toEqual([["42", "run_2"], ["42", "run_3"]]);
+
+    approved = true;
+    now += 5_000;
+    await drain(service);
+    expect(api.sendMessage).toHaveBeenLastCalledWith("42", "Booked for 7pm.");
+  });
+
+  it.each([[false, 2], [true, 1]] as const)("retries an approval notice only when Telegram confirms non-delivery (ambiguous=%s)", async (ambiguous, attempts) => {
+    const approvalUrl = "https://app.matrix-os.com/approve/test-approval";
+    const approval = { state: "approval", approval: { approvalId: "approval_1", title: "Reserve the table", risk: "medium" } };
+    const { routes, service, repository } = runtime(async () => approvalUrl);
+    await link(repository);
+    now += 1_000;
+    agent.poll.mockResolvedValue(approval);
+    api.sendMessage.mockRejectedValueOnce(new TelegramSendError(ambiguous));
+
+    expect((await hook(routes, update(42, "Book dinner"))).status).toBe(200);
+    await drain(service);
+    expect(api.sendMessage).toHaveBeenCalledExactlyOnceWith("42", expect.stringContaining(approvalUrl));
+    now += 30_000;
+    await drain(service);
+    expect(api.sendMessage).toHaveBeenCalledTimes(attempts);
+    expect(api.sendMessage).toHaveBeenLastCalledWith("42", expect.stringContaining(approvalUrl));
+
+    agent.poll.mockResolvedValue({ state: "complete", text: "Booked for 7pm." });
+    now += 5_000;
+    await drain(service);
+    expect(api.sendMessage).toHaveBeenCalledTimes(attempts + 1);
+    expect(api.sendMessage).toHaveBeenLastCalledWith("42", "Booked for 7pm.");
+  });
+
   it("does not restore queued content when erasure wins before enqueue", async () => {
     const { routes, repository } = runtime();
     await link(repository);
@@ -404,6 +481,10 @@ describe("Telegram rabbit (C2)", () => {
     expect(first?.id).toBe("tg:1");
     expect(second?.id).toBe("tg:3");
     expect(await repository.lease()).toBeNull();
+    expect(await repository.retry(first!.id, first!.fence, 2_000)).toBe(true);
+    expect(await repository.lease()).toBeNull();
+    now += 2_000;
+    expect((await repository.lease())?.id).toBe("tg:1");
   });
 
   it("limits one sender to 30 messages a minute", async () => {

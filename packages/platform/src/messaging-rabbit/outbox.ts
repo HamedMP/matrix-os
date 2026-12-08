@@ -1,4 +1,4 @@
-import { sql, type Kysely } from "kysely";
+import { sql, type Kysely, type Transaction } from "kysely";
 import { DEFAULT_RABBIT_PREFERENCES, type MessagingNotifyRequest, type RabbitPreferences } from "@matrix-os/contracts";
 import { encryptWhatsAppPayload } from "../whatsapp/crypto.js";
 import { createMessagingPayloadKeyRing, type MessagingPayloadKeys } from "./payload-keys.js";
@@ -25,6 +25,7 @@ export { messagingPayloadKeyId as outboxKeyId } from "./payload-keys.js";
 
 export type OutboxItem ={ id: string; owner: string; kind: MessagingNotifyRequest["kind"]; text: string; chatId?: string };
 export type DeliveryOutcome = { status: "sent"; channel: "whatsapp" | "telegram" } | { status: "no_channel" } | { status: "unknown"; channel: "whatsapp" | "telegram" } | { status: "failed" };
+type EnqueueOutcome = "queued" | "duplicate" | "disabled" | "full";
 
 /**
  * R-W6 messaging first. Pings are encrypted at rest, deduplicated by (owner, dedupeKey) for 7 days with
@@ -50,12 +51,12 @@ export function createRabbitOutbox(db: Kysely<RabbitOutboxDatabase>, keys: Rabbi
     return written ? "ok" : "conflict";
   }
 
-  async function enqueue(owner: string, request: MessagingNotifyRequest): Promise<"queued" | "duplicate" | "disabled" | "full"> {
-    const prefs = await preferences(owner);
-    if (!prefs.messageFirst) return "disabled";
+  async function enqueue(owner: string, request: MessagingNotifyRequest, transaction?: Transaction<RabbitOutboxDatabase>): Promise<EnqueueOutcome> {
     const at = now();
-    return db.transaction().execute(async (trx) => {
+    const write = async (trx: Transaction<RabbitOutboxDatabase>): Promise<EnqueueOutcome> => {
       await sql`SELECT pg_advisory_xact_lock(hashtext(${`rabbit-outbox:${owner}`}))`.execute(trx);
+      const prefs = await preferencesIn(trx, owner);
+      if (!prefs.messageFirst) return "disabled";
       const pending = await trx.selectFrom("messaging_rabbit_outbox").select(sql<string>`count(*)::text`.as("count")).where("owner", "=", owner)
         .where("state", "=", "pending").executeTakeFirstOrThrow();
       if (Number(pending.count) >= OUTBOX_PENDING_PER_OWNER) return "full";
@@ -64,7 +65,8 @@ export function createRabbitOutbox(db: Kysely<RabbitOutboxDatabase>, keys: Rabbi
         state: "pending", channel: null, reason: null, attempts: 0, key_id: keyId, available_at: quietUntil(at, prefs) ?? at, expires_at: new Date(at.getTime() + NOTIFY_TTL_MS),
         created_at: at, sent_at: null }).onConflict((oc) => oc.columns(["owner", "dedupe_key"]).doNothing()).returning("id").executeTakeFirst();
       return inserted ? "queued" : "duplicate";
-    });
+    };
+    return transaction ? write(transaction) : db.transaction().execute(write);
   }
 
   /** Claim the next due ping, or defer it when quiet hours or the rate limits apply. */
@@ -116,6 +118,17 @@ export function createRabbitOutbox(db: Kysely<RabbitOutboxDatabase>, keys: Rabbi
       quietEnd: row.quiet_end, timezone: row.timezone, revision: row.revision } : { ...DEFAULT_RABBIT_PREFERENCES };
   }
 
+  /** One final read covers the claimed item, the owner's preference and the exact channel link. */
+  async function authorizeDelivery(item: Pick<OutboxItem, "id" | "owner">, channel: "whatsapp" | "telegram", connectionId: string): Promise<boolean> {
+    const connections = channel === "whatsapp" ? "whatsapp_connections" : "telegram_connections";
+    const result = await sql`SELECT 1 FROM messaging_rabbit_outbox o
+      JOIN ${sql.table(connections)} c ON c.owner = o.owner
+      LEFT JOIN messaging_rabbit_preferences p ON p.owner = o.owner
+      WHERE o.id = ${item.id} AND o.owner = ${item.owner} AND o.state = 'sending' AND o.expires_at > ${now()}
+        AND c.id = ${connectionId} AND COALESCE(p.message_first, ${DEFAULT_RABBIT_PREFERENCES.messageFirst})`.execute(db);
+    return result.rows.length === 1;
+  }
+
   async function settle(id: string, outcome: DeliveryOutcome): Promise<void> {
     const at = now();
     const set = outcome.status === "sent" ? { state: "sent" as const, channel: outcome.channel, sent_at: at }
@@ -131,6 +144,6 @@ export function createRabbitOutbox(db: Kysely<RabbitOutboxDatabase>, keys: Rabbi
       .where("created_at", "<", new Date(at.getTime() - NOTIFY_TTL_MS)).execute();
     await db.deleteFrom("messaging_rabbit_outbox").where("created_at", "<", new Date(at.getTime() - NOTIFY_DEDUPE_MS)).execute();
   }
-  return { preferences, updatePreferences, enqueue, claim, settle, sweep };
+  return { preferences, updatePreferences, enqueue, claim, authorizeDelivery, settle, sweep };
 }
 export type RabbitOutbox = ReturnType<typeof createRabbitOutbox>;

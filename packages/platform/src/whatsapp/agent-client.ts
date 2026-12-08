@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod/v4";
 import { WhatsAppSenderSchema } from "./config.js";
 import {
-  CanonicalChatIdSchema, CanonicalChatRunIdSchema, CanonicalChatRecordSchema,
+  CanonicalChatIdSchema, CanonicalChatRunIdSchema, CanonicalChatRecordSchema, CanonicalChatSafeErrorSchema,
   CanonicalChatDetailResponseSchema, CanonicalChatTurnAdmissionResponseSchema,
   CanonicalCreateChatRequestSchema, CanonicalCreateChatTurnRequestSchema,
   CanonicalProviderCatalogSchema, CanonicalChatApprovalSubmissionResponseSchema, CanonicalChatApprovalOutcomeResponseSchema,
@@ -27,13 +27,14 @@ export interface WhatsAppAgentApproval { approvalId: string; actionDigest?: stri
 export type WhatsAppAgentDecisionOutcome = { decided: "applied" } | { decided: "already_decided"; decision: MessagingApprovalOutcome };
 export type WhatsAppAgentPoll ={ state: "pending" | "attention" } | { state: "approval"; approval: WhatsAppAgentApproval } | { state: "complete"; text: string };
 export class WhatsAppAgentClientError extends Error {
-  constructor(readonly code: "unavailable" | "runtime_changed" | "invalid_response" | "request_failed" | "chat_not_found" | "conflict", options?: ErrorOptions) {
+  constructor(readonly code: "unavailable" | "runtime_changed" | "invalid_response" | "request_failed" | "chat_not_found" | "chat_busy" | "conflict", options?: ErrorOptions) {
     super("Matrix is temporarily unavailable.", options);
     this.name = "WhatsAppAgentClientError";
   }
 }
 
 const reference = z.string().min(1).max(160).regex(/^[A-Za-z0-9_.:-]+$/);
+const ChatErrorResponseSchema = z.object({ error: CanonicalChatSafeErrorSchema }).strict();
 export const WhatsAppPreparedAdmissionSchema = z.object({
   machineId: reference, chatId: CanonicalChatIdSchema, replacedChatId: CanonicalChatIdSchema.optional(),
   request: CanonicalCreateChatTurnRequestSchema.omit({ executionRoot: true }).extend({
@@ -160,7 +161,7 @@ export function createWhatsAppAgentClient(
     return { ...target, gatewayUrl: url.origin };
   }
   async function request<T>(target: WhatsAppAgentTarget, path: string,
-    schema: Parameters<typeof parse<T>>[0], body?: unknown, allowMissingChat = false, allowConflict = false): Promise<T> {
+    schema: Parameters<typeof parse<T>>[0], body?: unknown, allowMissingChat = false, conflictMode?: "approval" | "telegram_turn"): Promise<T> {
     try {
       const response = await fetchImpl(`${target.gatewayUrl}${path}`, {
         method: body === undefined ? "GET" : "POST",
@@ -169,9 +170,12 @@ export function createWhatsAppAgentClient(
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(10_000), redirect: "error",
       });
-      // The canonical writer's 409 must survive as "conflict": the approval relay reconciles on it.
-      const value = await boundedJson(response, [...(allowMissingChat ? [404] : []), ...(allowConflict ? [409] : [])]);
+      const value = await boundedJson(response, [...(allowMissingChat ? [404] : []), ...(conflictMode ? [409] : [])]);
       if (!response.ok) {
+        if (response.status === 409 && conflictMode === "telegram_turn") {
+          const error = ChatErrorResponseSchema.safeParse(value);
+          throw new WhatsAppAgentClientError(error.success && error.data.error.code === "chat_busy" ? "chat_busy" : "request_failed");
+        }
         const missing = z.object({ error: z.object({ code: z.literal("chat_not_found"),
           safeMessage: z.literal("Chat not found."), retryable: z.literal(false) }).strict() }).strict();
         throw new WhatsAppAgentClientError(response.status === 404 && missing.safeParse(value).success ? "chat_not_found"
@@ -259,7 +263,8 @@ export function createWhatsAppAgentClient(
       if (authorizeAdmission && !await authorizeAdmission()) throw new WhatsAppAgentClientError("unavailable");
       const snapshot = parse(WhatsAppPreparedAdmissionSchema, { machineId: target.machineId, chatId, request: payload, ...replacement });
       if (persistAdmission && !await persistAdmission(snapshot)) throw new WhatsAppAgentClientError("unavailable");
-      const admitted = await request(target, `/api/chats/${chatId}/turns`, CanonicalChatTurnAdmissionResponseSchema, payload);
+      const admitted = await request(target, `/api/chats/${chatId}/turns`, CanonicalChatTurnAdmissionResponseSchema, payload,
+        false, channel === "telegram" ? "telegram_turn" : undefined);
       assertOwner(admitted.record, input.owner, chatId);
       if (admitted.turn.clientRequestId !== clientRequestId) throw new WhatsAppAgentClientError("invalid_response");
       return { machineId: target.machineId, chatId, runId: admitted.run.id, ...replacement };
@@ -273,7 +278,7 @@ export function createWhatsAppAgentClient(
         + `/approvals/${encodeURIComponent(parse(reference, input.approvalId))}`;
       try {
         await request(target, path, CanonicalChatApprovalSubmissionResponseSchema, { clientRequestId: input.clientRequestId, decision: input.decision,
-          ...(input.actionDigest ? { actionDigest: input.actionDigest } : {}) }, false, true);
+          ...(input.actionDigest ? { actionDigest: input.actionDigest } : {}) }, false, "approval");
         return { decided: "applied" };
       } catch (error: unknown) {
         // A 409 also covers "not allowed" or "not submittable now": only a resolved approval means another surface won (R-X3).

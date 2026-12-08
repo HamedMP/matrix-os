@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import { matrixChatHandoffUrl } from "@matrix-os/contracts";
-import { WhatsAppPreparedAdmissionSchema, type WhatsAppAgentClient, type WhatsAppAgentCheckpoint } from "../whatsapp/agent-client.js";
+import { WhatsAppAgentClientError, WhatsAppPreparedAdmissionSchema, type WhatsAppAgentClient, type WhatsAppAgentCheckpoint } from "../whatsapp/agent-client.js";
 import { TelegramSendError, type TelegramBotApi } from "./bot-api.js";
 import type { TelegramConfig } from "./config.js";
 import type { TelegramJob, TelegramRepository } from "./repository.js";
@@ -36,6 +36,9 @@ const UpdateSchema = z.object({
 }).passthrough();
 
 const START_COMMAND = /^\/start(?:@\w+)?(?:\s+([A-Za-z0-9_-]{1,64}))?$/;
+const APPROVAL_POLL_DELAY_MS = 5_000;
+const BUSY_CHAT_RETRY_DELAY_MS = 5_000;
+const MAX_APPROVAL_NOTICE_ATTEMPTS = 5;
 const FailuresSchema = z.number().int().min(0).max(10).optional();
 /** `connectionId` pins the current link only when it predates the provider's send time. */
 const IncomingSchema = z.object({ kind: z.literal("incoming"), text: z.string().max(4096).optional(), username: z.string().max(64).nullable(),
@@ -44,7 +47,9 @@ const IncomingSchema = z.object({ kind: z.literal("incoming"), text: z.string().
   preparedAdmission: WhatsAppPreparedAdmissionSchema.optional() }).strict();
 const RunSchema = z.object({ kind: z.literal("run"), owner: z.string().max(160), connectionId: z.string().max(160),
   checkpoint: z.object({ machineId: z.string().max(160), chatId: z.string().max(160), runId: z.string().max(160) }).strict(),
-  failures: FailuresSchema, notified: z.array(z.string().max(160)).max(20).optional() }).strict();
+  failures: FailuresSchema, notified: z.array(z.string().max(160)).max(20).optional(),
+  noticeRetry: z.object({ approvalId: z.string().max(160), attempts: z.number().int().min(1).max(MAX_APPROVAL_NOTICE_ATTEMPTS) }).strict().optional() }).strict();
+type ApprovalNotice = { run: z.infer<typeof RunSchema>; approvalId: string; attempt: number };
 /** A reply carries the link it answers, so an unlink before sending cancels it. */
 const ReplySchema = z.object({ kind: z.literal("reply"), text: z.string().min(1).max(4096), connectionId: z.string().max(160).nullable().default(null),
   failures: FailuresSchema }).strict();
@@ -126,10 +131,13 @@ export function createTelegramService(deps: {
     return saved;
   }
 
-  async function deliver(job: TelegramJob, text: string, connectionId: string | null, continuation?: z.infer<typeof RunSchema>): Promise<void> {
+  async function deliver(job: TelegramJob, text: string, connectionId: string | null, notice?: ApprovalNotice): Promise<void> {
     if (!await deps.enabled()) { await repo.finish(job.id, job.fence, "failed"); return; }
     // An answer for a link that was removed (or replaced) is never sent to the old account.
     if (connectionId && (await repo.getConnectionBySender(job.sender))?.id !== connectionId) { await repo.finish(job.id, job.fence, "failed"); return; }
+    // Record a possible delivery at the send fence in the same row, even when the queue is full.
+    const continuation = notice ? { ...notice.run, failures: 0, noticeRetry: undefined,
+      notified: [...(notice.run.notified ?? []), notice.approvalId].slice(-20) } : undefined;
     if (!await repo.markSending(job.id, job.fence, continuation)) return;
     let outcome: "complete" | "failed" | "unknown" = "complete";
     try {
@@ -139,8 +147,14 @@ export function createTelegramService(deps: {
       // An ambiguous send is never repeated (546 rule).
       outcome = error instanceof TelegramSendError && !error.ambiguous ? "failed" : "unknown";
     }
-    if (continuation) await repo.retry(job.id, job.fence, 5_000, "sending");
-    else await repo.finish(job.id, job.fence, outcome);
+    if (!notice) { await repo.finish(job.id, job.fence, outcome); return; }
+    if (outcome === "failed") {
+      // Only a confirmed rejection can clear the possible-delivery marker, atomically with requeueing.
+      const { run, approvalId, attempt } = notice;
+      await repo.retry(job.id, job.fence, Math.min(30_000, APPROVAL_POLL_DELAY_MS * 2 ** (attempt - 1)), {
+        state: "sending", payload: { ...run, failures: 0, noticeRetry: { approvalId, attempts: attempt } },
+      });
+    } else await repo.retry(job.id, job.fence, APPROVAL_POLL_DELAY_MS, { state: "sending" });
   }
 
   async function reply(job: TelegramJob, text: string, connectionId: string | null = null): Promise<void> {
@@ -160,15 +174,19 @@ export function createTelegramService(deps: {
       // A healthy poll resets the consecutive-failure count.
       if (result.state === "pending") { if (await saveCheckpoint(job, { ...payload, failures: 0 })) await repo.retry(job.id, job.fence, 2_000); return; }
       if (result.state === "approval" && result.approval.risk !== "high" && deps.approvalLink) {
-        if (payload.notified?.includes(result.approval.approvalId)) {
-          if (await saveCheckpoint(job, { ...payload, failures: 0 })) await repo.retry(job.id, job.fence, 5_000);
+        job.approvalPoll = true;
+        const { approvalId } = result.approval;
+        const attempts = payload.noticeRetry?.approvalId === approvalId ? payload.noticeRetry.attempts : 0;
+        if (payload.notified?.includes(approvalId) || attempts >= MAX_APPROVAL_NOTICE_ATTEMPTS) {
+          if (await saveCheckpoint(job, { ...payload, failures: 0 })) {
+            await repo.retry(job.id, job.fence, APPROVAL_POLL_DELAY_MS, { approvalPoll: true });
+          }
           return;
         }
         const url = await deps.approvalLink({ owner: payload.owner, ...payload.checkpoint, approval: result.approval });
         if (url) {
-          // Persist the continuation at the send fence in the same row, even when the queue is full.
           await deliver(job, approvalText(result.approval.title, url), payload.connectionId,
-            { ...payload, failures: 0, notified: [...(payload.notified ?? []), result.approval.approvalId].slice(-20) });
+            { run: payload, approvalId, attempt: attempts + 1 });
           return;
         }
       }
@@ -211,6 +229,11 @@ export function createTelegramService(deps: {
     if (!job) return;
     try { await process(job); }
     catch (error: unknown) {
+      if (job.payload.kind === "incoming" && error instanceof WhatsAppAgentClientError && error.code === "chat_busy") {
+        // The preceding canonical Run still owns the Chat. Keep this inbound turn in FIFO until it can be admitted.
+        await repo.retry(job.id, job.fence, BUSY_CHAT_RETRY_DELAY_MS);
+        return;
+      }
       log(error);
       // A rejected write can follow a committed checkpoint. Leave the lease to expire so the next worker
       // reads the persisted progress; writing the local payload here could undo it.
@@ -221,7 +244,9 @@ export function createTelegramService(deps: {
       if (failures >= 5) {
         if (job.payload.kind === "reply") await repo.finish(job.id, job.fence, "failed");
         else await reply(job, TELEGRAM_TEXT.unavailable, connectionId);
-      } else if (await saveCheckpoint(job, { ...job.payload, failures })) await repo.retry(job.id, job.fence, Math.min(30_000, 1_000 * 2 ** failures));
+      } else if (await saveCheckpoint(job, { ...job.payload, failures })) {
+        await repo.retry(job.id, job.fence, Math.min(30_000, 1_000 * 2 ** failures), { approvalPoll: job.approvalPoll });
+      }
     }
   }
   async function tick(): Promise<void> {

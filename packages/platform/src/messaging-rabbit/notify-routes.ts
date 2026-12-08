@@ -1,8 +1,13 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { MessagingNotifyRequestSchema, RabbitPreferencesSchema, RabbitPreferencesUpdateSchema, type MessagingErrorCode } from "@matrix-os/contracts";
+import type { Transaction } from "kysely";
+import { z } from "zod/v4";
+import { MatrixComputerHandleSchema, MessagingNotifyRequestSchema, RabbitPreferencesSchema, RabbitPreferencesUpdateSchema, SyncRuntimeSlotSchema, type MessagingErrorCode } from "@matrix-os/contracts";
+import type { PlatformDB } from "../db.js";
+import { buildPlatformSyncVerificationToken, timingSafeTokenEquals } from "../platform-token.js";
+import { AccountDeletionAdmissionError, withAccountDeletionAdmission } from "../account-deletion/admission.js";
 import type { MessagingFeatureGate } from "./feature-gate.js";
-import type { DeliveryOutcome, OutboxItem, RabbitOutbox } from "./outbox.js";
+import type { DeliveryOutcome, OutboxItem, RabbitOutbox, RabbitOutboxDatabase } from "./outbox.js";
 
 function fail(c: Context, error: MessagingErrorCode, status: 401 | 403 | 409 | 413 | 422 | 503) {
   c.header("Cache-Control", "no-store");
@@ -15,6 +20,35 @@ async function json(c: Context): Promise<unknown> {
   }
 }
 
+const NotifyRuntimeHeaders = z.object({
+  handle: MatrixComputerHandleSchema,
+  machineId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+  runtimeSlot: SyncRuntimeSlotSchema,
+  authorization: z.string().regex(/^Bearer [a-f0-9]{64}$/),
+});
+
+/**
+ * WS-4/WS-6 producers send Bearer MATRIX_SYNC_RUNTIME_TOKEN plus x-matrix-handle,
+ * x-matrix-machine-id and x-matrix-runtime-slot from their provisioned identity.
+ */
+export async function authenticateNotifyMachine(c: Context, db: PlatformDB, platformSecret: string): Promise<{ ownerId: string } | null> {
+  if (platformSecret.length < 32) return null;
+  const parsed = NotifyRuntimeHeaders.safeParse({
+    handle: c.req.header("x-matrix-handle"), machineId: c.req.header("x-matrix-machine-id"),
+    runtimeSlot: c.req.header("x-matrix-runtime-slot"), authorization: c.req.header("authorization"),
+  });
+  if (!parsed.success) return null;
+  const { authorization, ...identity } = parsed.data;
+  await db.ready;
+  const executor = db.executor;
+  const machine = await executor.selectFrom("user_machines").select(["clerk_user_id", "runtime_token_epoch"])
+    .where("machine_id", "=", identity.machineId).where("handle", "=", identity.handle).where("runtime_slot", "=", identity.runtimeSlot)
+    .where("status", "=", "running").where("activation_state", "=", "authorized").where("deleted_at", "is", null)
+    .$if(executor.isTransaction, (query) => query.forShare()).executeTakeFirst();
+  if (!machine || !timingSafeTokenEquals(authorization.slice(7), buildPlatformSyncVerificationToken(identity, platformSecret, machine.runtime_token_epoch))) return null;
+  return { ownerId: machine.clerk_user_id };
+}
+
 /**
  * Spec 2795 C4 (R-W6). `POST /internal/messaging/notify`: the owner computer (WS-4 inbox items, WS-6
  * `rabbit.needs_you`, routines) asks the rabbit to message first. The owner comes from the machine's
@@ -22,21 +56,35 @@ async function json(c: Context): Promise<unknown> {
  * message-first and quiet-hours settings (Clerk owner; exact Origin on writes; revision-checked).
  */
 export function createNotifyRoutes(options: {
-  outbox: RabbitOutbox; gate: MessagingFeatureGate; publicOrigin: string;
-  authenticateMachine(c: Context): Promise<{ ownerId: string } | null>;
+  outbox: RabbitOutbox; gate: MessagingFeatureGate; publicOrigin: string; db: PlatformDB; env: NodeJS.ProcessEnv;
+  authenticateMachine(c: Context, db: PlatformDB): Promise<{ ownerId: string } | null>;
   resolveOwner(c: Context): Promise<string | null>;
 }): Hono {
   const app = new Hono();
   const limit = bodyLimit({ maxSize: 16 * 1024, onError: (c) => fail(c, "invalid", 413) });
 
   app.post("/internal/messaging/notify", limit, async (c) => {
-    const machine = await options.authenticateMachine(c);
-    if (!machine) return fail(c, "forbidden", 401);
-    if (!await options.gate.isEnabled("studio_v2_messaging", machine.ownerId)) return fail(c, "unavailable", 503);
-    const input = MessagingNotifyRequestSchema.safeParse(await json(c));
-    if (!input.success) return fail(c, "invalid", 422);
-    c.header("Cache-Control", "no-store");
-    return c.json({ status: await options.outbox.enqueue(machine.ownerId, input.data) });
+    try {
+      const machine = await options.authenticateMachine(c, options.db);
+      if (!machine) return fail(c, "forbidden", 401);
+      if (!await options.gate.isEnabled("studio_v2_messaging", machine.ownerId)) return fail(c, "unavailable", 503);
+      const input = MessagingNotifyRequestSchema.safeParse(await json(c));
+      if (!input.success) return fail(c, "invalid", 422);
+      const status = await withAccountDeletionAdmission(options.db, machine.ownerId, async (trx) => {
+        // The authorized runtime may have changed during flag evaluation or while waiting for the owner lock.
+        const live = await options.authenticateMachine(c, trx);
+        if (live?.ownerId !== machine.ownerId) return null;
+        return options.outbox.enqueue(machine.ownerId, input.data, trx.executor as unknown as Transaction<RabbitOutboxDatabase>);
+      }, options.env);
+      if (status === null) return fail(c, "forbidden", 401);
+      c.header("Cache-Control", "no-store");
+      return c.json({ status });
+    } catch (error: unknown) {
+      if (error instanceof Error && error.name === "BodyLimitError") throw error;
+      if (error instanceof AccountDeletionAdmissionError) return fail(c, "conflict", 409);
+      console.warn("[messaging] notification admission failed", error instanceof Error ? error.name : "UnknownError");
+      return fail(c, "unavailable", 503);
+    }
   });
 
   const owner = async (c: Context, write: boolean) => {

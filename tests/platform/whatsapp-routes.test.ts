@@ -13,6 +13,7 @@ const config = readWhatsAppConfig({ WHATSAPP_APP_SECRET: 'app-secret', WHATSAPP_
 const connection = { id: 'connection', owner: 'owner', sender: '46701234567', consentVersion: 'whatsapp-general-agent-v1', chatId: null, machineId: null };
 let repository: ReturnType<typeof createWhatsAppRepository>;
 let service: WhatsAppService;
+let enabled: () => Promise<boolean>;
 let authenticate: ReturnType<typeof vi.fn>;
 let log: ReturnType<typeof vi.fn>;
 let routes: ReturnType<typeof createWhatsAppRoutes>;
@@ -20,8 +21,9 @@ beforeEach(() => {
   repository = { claim: vi.fn(async () => ({ maskedSender: '••••4567' })), confirm: vi.fn(async () => connection),
     getConnection: vi.fn(async () => null), disconnect: vi.fn(async () => {}) } as unknown as typeof repository;
   service = { ingest: vi.fn(async () => {}) } as unknown as WhatsAppService;
+  enabled = vi.fn(async () => true);
   authenticate = vi.fn(async () => 'owner'); log = vi.fn();
-  routes = createWhatsAppRoutes({ config, repository, service, authenticate, publishableKey: 'pk_test_example', logError: log });
+  routes = createWhatsAppRoutes({ config, repository, service, enabled, authenticate, publishableKey: 'pk_test_example', logError: log });
 });
 function call(path: string, method = 'GET', payload?: unknown, headers = {}) {
   return routes.request(path, { method, ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
@@ -54,6 +56,16 @@ describe('WhatsApp route authority and failures', () => {
     expect(authenticate).toHaveBeenCalledWith('owner-token');
     expect(repository.claim).toHaveBeenCalledWith(token, 'owner');
     expect(repository.confirm).toHaveBeenCalledWith(token, 'owner', '123456', 'whatsapp-general-agent-v1');
+  });
+  it('pauses both legacy enrollment steps without disabling status and revocation', async () => {
+    vi.mocked(enabled).mockResolvedValue(false);
+    expect((await call('/api/whatsapp/claim', 'POST', { token })).status).toBe(503);
+    expect((await call('/api/whatsapp/confirm', 'POST', { token, code: '123456',
+      consentVersion: 'whatsapp-general-agent-v1' })).status).toBe(503);
+    expect(repository.claim).not.toHaveBeenCalled();
+    expect(repository.confirm).not.toHaveBeenCalled();
+    expect((await call('/api/whatsapp/connection')).status).toBe(200);
+    expect((await call('/api/whatsapp/connection', 'DELETE')).status).toBe(200);
   });
   it('preserves 413 for oversized webhook streams without ingestion or operational-error logs', async () => {
     for (const headers of [{}, { 'content-length': '262145' }]) {
@@ -110,7 +122,7 @@ describe('WhatsApp route authority and failures', () => {
     const diagnostic = new Error('private authentication outage');
     const stderr = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      routes = createWhatsAppRoutes({ config, repository, service, authenticate, publishableKey: 'pk_test_example' });
+      routes = createWhatsAppRoutes({ config, repository, service, enabled, authenticate, publishableKey: 'pk_test_example' });
       authenticate.mockRejectedValueOnce(diagnostic);
       const response = await call('/api/whatsapp/connection');
       expect(response.status).toBe(503);

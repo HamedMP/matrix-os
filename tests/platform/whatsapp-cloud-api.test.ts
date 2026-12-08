@@ -206,8 +206,8 @@ describe("WhatsApp outgoing text", () => {
     await expect(sendWhatsAppText(config(), "46700000000", "Hello")).resolves.toBe("wamid.default");
     expect(fetcher).toHaveBeenCalledOnce();
   });
-  it("treats bodyless successful responses as ambiguous and bodyless rejections as definitive", async () => {
-    for (const [status, ambiguous] of [[200, true], [400, false]] as const) {
+  it("treats provider 5xx and bodyless successes as ambiguous and 4xx rejections as definitive", async () => {
+    for (const [status, ambiguous] of [[200, true], [400, false], [500, true], [503, true]] as const) {
       await expect(sendWhatsAppText(config(), "46700000000", "Hello", async () => new Response(null, { status }))).rejects.toMatchObject({ ambiguous });
     }
   });

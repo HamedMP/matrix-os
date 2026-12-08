@@ -191,7 +191,7 @@ async function sendWhatsAppMessage(config: WhatsAppConfig, to: string, payload: 
       if (response.body) void response.body.cancel().catch((error: unknown) => {
         console.error("WhatsApp rejected-response cleanup failed", error instanceof Error ? error.name : "UnknownError");
       });
-      throw new WhatsAppSendError(false);
+      throw new WhatsAppSendError(response.status >= 500);
     }
     const raw = await readBoundedResponse(response, signal);
     const parsed = sendResponseSchema.safeParse(JSON.parse(raw));

@@ -23,6 +23,23 @@ function fixture(options: { catalog?: unknown; owner?: string; status?: string; 
 }
 
 describe("WhatsApp general Matrix agent client", () => {
+  it.each([
+    ["telegram", "chat_busy", "chat_busy"],
+    ["telegram", "chat_conflict", "request_failed"],
+    ["whatsapp", "chat_busy", "request_failed"],
+  ] as const)("classifies a busy turn only for Telegram admission (%s, %s)", async (channel, code, expectedCode) => {
+    const { fetcher } = fixture();
+    const client = createWhatsAppAgentClient(async () => target, async (url, init) => {
+      if (String(url).endsWith("/turns")) return Response.json({ error: {
+        code, safeMessage: "This Chat already has an active Run.", retryable: false,
+      } }, { status: 409 });
+      return fetcher(url, init);
+    }, channel);
+
+    await expect(client.start({ ...input, sender: channel === "telegram" ? "tg:42" : input.sender }))
+      .rejects.toMatchObject({ code: expectedCode });
+  });
+
   it.each(["fetch", "stream"])("preserves a private %s failure cause behind the generic client error", async (failure) => {
     const diagnostic = new Error("private-token at /private/runtime connection failure");
     const fetcher = vi.fn(async () => {

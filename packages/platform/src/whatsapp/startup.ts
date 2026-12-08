@@ -11,11 +11,9 @@ import { createApprovalRoutes } from '../messaging-rabbit/approval-routes.js';
 import { createRabbitOutbox, type DeliveryOutcome, type OutboxItem, type RabbitOutboxDatabase } from '../messaging-rabbit/outbox.js';
 import { resolveMessagingPayloadKeys } from '../messaging-rabbit/payload-keys.js';
 import { createMessagingAnalytics } from '../messaging-rabbit/analytics.js';
-import { createNotifyRoutes, createRabbitNotifier } from '../messaging-rabbit/notify-routes.js';
+import { authenticateNotifyMachine, createNotifyRoutes, createRabbitNotifier } from '../messaging-rabbit/notify-routes.js';
 import { TelegramSendError } from '../telegram/bot-api.js';
 import { sendWhatsAppText, WhatsAppSendError } from './cloud-api.js';
-import { getRunningUserMachineByHandle } from '../db.js';
-import { buildPlatformVerificationToken, timingSafeTokenEquals } from '../platform-token.js';
 import { sql } from 'kysely';
 import { createPrimaryAgentTargetResolver } from './primary-target.js';
 import { createWhatsAppService } from './service.js';
@@ -76,7 +74,7 @@ export function createConfiguredWhatsAppRuntime(deps: {
   // Spec 2795 C4 (R-W6): pings the rabbit sends first, WhatsApp inside its 24 h window, else Telegram.
   const outboxKey = payloadKeyFor(deps.env, jwtSecret);
   const outbox = outboxKey ? createRabbitOutbox(deps.db.kysely as unknown as Kysely<RabbitOutboxDatabase>, outboxKey) : null;
-  let whatsappPing: ((owner: string, text: string) => Promise<boolean>) | null = null;
+  let whatsappPing: ((item: OutboxItem, text: string) => Promise<boolean>) | null = null;
   const notifier = outbox && createRabbitNotifier({ outbox, deliver: async (item) => {
     const outcome = await deliverPing(item);
     if (outcome.status === 'sent') analytics.capture(item.owner, { event: 'messaging_notify_sent', channel: outcome.channel, kind: item.kind, template: false });
@@ -85,23 +83,20 @@ export function createConfiguredWhatsAppRuntime(deps: {
   } });
   async function deliverPing(item: OutboxItem): Promise<DeliveryOutcome> {
     const text = item.kind === 'needs_you' && item.chatId ? `${item.text}\n${matrixChatHandoffUrl(publicOrigin, item.chatId)}` : item.text;
-    try { if (whatsappPing && await whatsappPing(item.owner, text)) return { status: 'sent', channel: 'whatsapp' }; }
+    try { if (whatsappPing && await whatsappPing(item, text)) return { status: 'sent', channel: 'whatsapp' }; }
     catch (error: unknown) {
       // An ambiguous send may have been delivered: it counts as sent-unknown, never as a drop or a Telegram retry.
       if (error instanceof WhatsAppSendError && error.ambiguous) return { status: 'unknown', channel: 'whatsapp' };
       console.warn('[messaging] WhatsApp ping refused', error instanceof Error ? error.name : 'UnknownError');
     }
-    try { return await telegram.sendToOwner(item.owner, text) ? { status: 'sent', channel: 'telegram' } : { status: 'no_channel' }; }
+    try {
+      const sent = outbox && await telegram.sendToOwner(item.owner, text, (connectionId) => outbox.authorizeDelivery(item, 'telegram', connectionId));
+      return sent ? { status: 'sent', channel: 'telegram' } : { status: 'no_channel' };
+    }
     catch (error: unknown) { return error instanceof TelegramSendError && !error.ambiguous ? { status: 'failed' } : { status: 'unknown', channel: 'telegram' }; }
   }
-  const notifyRoutes = !outbox ? misconfiguredNotifyRoutes() : createNotifyRoutes({ outbox, gate, publicOrigin, resolveOwner, authenticateMachine: async (c) => {
-    const handle = c.req.header('x-matrix-handle');
-    const platformSecret = deps.env.PLATFORM_SECRET ?? '';
-    if (!handle || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(handle) || platformSecret.length < 32) return null;
-    const machine = await getRunningUserMachineByHandle(deps.db, handle);
-    const bearer = c.req.header('authorization')?.replace(/^Bearer /, '');
-    return machine && timingSafeTokenEquals(bearer, buildPlatformVerificationToken(machine.handle, platformSecret)) ? { ownerId: machine.clerkUserId } : null;
-  } });
+  const notifyRoutes = !outbox ? misconfiguredNotifyRoutes() : createNotifyRoutes({ outbox, gate, publicOrigin, resolveOwner, db: deps.db, env: deps.env,
+    authenticateMachine: (c, db) => authenticateNotifyMachine(c, db, deps.env.PLATFORM_SECRET ?? '') });
   const withTelegram = <T extends { routes: Hono; start: () => void; shutdown: () => Promise<void> }>(runtime: T) => ({
     routes: runtime.routes.route('/', telegram.routes).route('/', approvalRoutes).route('/', notifyRoutes),
     start: () => { runtime.start(); telegram.start(); notifier?.start(); },
@@ -115,10 +110,11 @@ export function createConfiguredWhatsAppRuntime(deps: {
   const repository = createWhatsAppRepository(deps.db, config.encryptionKey);
   const agent = createWhatsAppAgentClient(createPrimaryAgentTargetResolver({ db: deps.db, env: deps.env, secret, publicUrl: config.publicUrl }));
   relayAgent = agent;
-  whatsappPing = async (owner, text) => {
+  whatsappPing = async (item, text) => {
     if (!await enabled()) return false;
-    const connection = await repository.getConnection(owner);
+    const connection = await repository.getConnection(item.owner);
     if (!connection || !await whatsappWindowOpen(deps.db, connection.sender)) return false;
+    if (!outbox || !await enabled() || !await outbox.authorizeDelivery(item, 'whatsapp', connection.id)) return false;
     // Inside the window a free-form message is allowed; outside it needs an approved template (not yet available).
     // A linked account may receive messages under the same policy as normal replies, even in allowlist mode.
     await sendWhatsAppText({ ...config, allowedSenders: [...config.allowedSenders, connection.sender] }, connection.sender, text);
@@ -137,7 +133,7 @@ export function createConfiguredWhatsAppRuntime(deps: {
     }
   };
   const service = createWhatsAppService({ config, repository, agent, enabled, codes, analytics, allowFullAccess, approvalLink: approvalLink('whatsapp') });
-  const routes = createWhatsAppRoutes({ config, repository, service, publishableKey,
+  const routes = createWhatsAppRoutes({ config, repository, service, publishableKey, enabled,
     admissionMiddleware: createAccountDeletionMutationGuard({ db: deps.db, env: deps.env,
       resolveOwner: (c) => c.get('whatsappOwner') as string | undefined }),
     authenticate: async (bearer) => {

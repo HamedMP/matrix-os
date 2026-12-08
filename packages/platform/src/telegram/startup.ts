@@ -32,11 +32,11 @@ export function createConfiguredTelegramRuntime(deps: {
       telegram: { repository, botUsername: config.botUsername }, ...(deps.analytics ? { analytics: deps.analytics } : {}) }));
   const api = createTelegramBotApi(config.botToken);
   /** C4: a ping to the owner's linked Telegram account; false when none is linked. Throws TelegramSendError. */
-  const sendToOwner = async (owner: string, text: string): Promise<boolean> => {
+  const sendToOwner = async (owner: string, text: string, authorize: (connectionId: string) => Promise<boolean>): Promise<boolean> => {
     // The kill switch (and its parents) fail closed for pings too.
     if (!await deps.gate.isEnabled('messaging_telegram_rabbit', 'platform:telegram')) return false;
     const connection = await repository.getConnection(owner);
-    if (!connection) return false;
+    if (!connection || !await authorize(connection.id)) return false;
     await api.sendMessage(connection.telegramUserId, text);
     return true;
   };

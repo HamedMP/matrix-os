@@ -15,6 +15,7 @@ const challengeSchema = z.object({ mode: z.literal('subscribe'), token: z.string
 
 export function createWhatsAppRoutes(deps: {
   config: WhatsAppConfig; repository: ReturnType<typeof createWhatsAppRepository>; service: WhatsAppService;
+  enabled: () => Promise<boolean>;
   authenticate: (bearer: string) => Promise<string | null>; publishableKey: string; now?: () => number;
   logError?: (error: unknown) => void;
   admissionMiddleware?: MiddlewareHandler;
@@ -85,6 +86,7 @@ export function createWhatsAppRoutes(deps: {
     try {
       const input = claimSchema.safeParse(await inputBody(c));
       if (!input.success) return c.json({ error: 'Invalid request' }, 400);
+      if (!await deps.enabled()) return c.json({ error: 'Connection unavailable' }, 503);
       return c.json(await deps.repository.claim(input.data.token, c.get('whatsappOwner')));
     }
     catch (error) { return failure(c, error); }
@@ -93,6 +95,7 @@ export function createWhatsAppRoutes(deps: {
     try {
       const input = confirmSchema.safeParse(await inputBody(c));
       if (!input.success) return c.json({ error: 'Invalid request' }, 400);
+      if (!await deps.enabled()) return c.json({ error: 'Connection unavailable' }, 503);
       const connection = await deps.repository.confirm(input.data.token, c.get('whatsappOwner'), input.data.code, input.data.consentVersion);
       return c.json({ connected: true, maskedSender: /^\d+$/.test(connection.sender) ? `••••${connection.sender.slice(-4)}` : 'your WhatsApp account' });
     } catch (error) { return failure(c, error); }

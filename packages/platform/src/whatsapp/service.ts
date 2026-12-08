@@ -30,6 +30,7 @@ const runSchema = z.object({ kind: z.literal('run'), owner: z.string().max(160),
 const replySchema = z.object({ kind: z.literal('reply'), text: z.string().min(1).max(4096), owner: z.string().max(160).optional(), connectionId: z.string().max(160).optional(), phone: WhatsAppPhoneSchema.optional(), reaction: z.enum(['✅', '❌']).optional() });
 const verificationSchema = z.object({ kind: z.literal('verification'), text: z.string().min(1).max(4096), owner: z.string().max(160), tokenHash: z.string().regex(/^[a-f0-9]{64}$/), phone: WhatsAppPhoneSchema.optional() });
 const payloadSchema = z.discriminatedUnion('kind', [inputSchema, runSchema, replySchema, verificationSchema]);
+const APPROVAL_POLL_DELAY_MS = 5_000;
 type Repository = ReturnType<typeof createWhatsAppRepository>;
 type Job = NonNullable<Awaited<ReturnType<Repository['lease']>>>;
 
@@ -139,7 +140,8 @@ export function createWhatsAppService(deps: {
     return saved;
   }
 
-  async function deliver(job: Job, payload: z.infer<typeof replySchema> | z.infer<typeof verificationSchema>) {
+  async function deliver(job: Job, payload: z.infer<typeof replySchema> | z.infer<typeof verificationSchema>,
+    continuation?: z.infer<typeof runSchema> & { failures: number }) {
     if (payload.kind === 'verification' && !await repo.isChallengeActive(payload.tokenHash, payload.owner)) {
       await repo.finish(job.id, job.fence, 'failed'); return;
     }
@@ -152,15 +154,18 @@ export function createWhatsAppService(deps: {
     }
     if (!await enabled()) { await repo.finish(job.id, job.fence, 'failed'); return; }
     // Record uncertainty BEFORE the external side effect. Expired sends are never replayed.
-    if (!await repo.markSending(job.id, job.fence)) return;
+    if (!await repo.markSending(job.id, job.fence, continuation)) return;
     try {
       await send(recipient, payload.text);
-      const finished = await repo.finish(job.id, job.fence, 'complete');
-      if (finished && payload.kind === 'reply' && payload.reaction) await processingReaction(job, payload.reaction);
+      if (!continuation) {
+        const finished = await repo.finish(job.id, job.fence, 'complete');
+        if (finished && payload.kind === 'reply' && payload.reaction) await processingReaction(job, payload.reaction);
+      }
     } catch (error) {
       log(error);
-      await repo.finish(job.id, job.fence, error instanceof WhatsAppSendError && !error.ambiguous ? 'failed' : 'unknown');
+      if (!continuation) await repo.finish(job.id, job.fence, error instanceof WhatsAppSendError && !error.ambiguous ? 'failed' : 'unknown');
     }
+    if (continuation) await repo.retry(job.id, job.fence, APPROVAL_POLL_DELAY_MS, { from: 'sending' });
   }
 
   async function reply(job: Job, text: string, owner?: string, connectionId?: string, reaction?: '✅' | '❌') {
@@ -186,15 +191,15 @@ export function createWhatsAppService(deps: {
       if (result.state === 'approval' && result.approval.risk !== 'high' && deps.approvalLink) {
         // Already sent: keep waiting for the decision and the answer.
         if (payload.notified?.includes(result.approval.approvalId)) {
-          if (await saveCheckpoint(job, { ...job.payload, failures: 0 })) await repo.retry(job.id, job.fence, 5_000);
+          if (await saveCheckpoint(job, { ...job.payload, failures: 0 })) await repo.retry(job.id, job.fence, APPROVAL_POLL_DELAY_MS, { from: 'leased' });
           return;
         }
         const url = await deps.approvalLink({ owner: payload.owner, ...payload.checkpoint, approval: result.approval });
         if (url) {
-          // A continuation keeps polling after the link goes out, so the owner still gets the result.
-          await repo.enqueue({ id: `${job.id}:after:${result.approval.approvalId}`.slice(0, 512), sender: job.sender, expiresAt: job.expiresAt,
-            payload: { ...payload, notified: [...(payload.notified ?? []), result.approval.approvalId].slice(-20) } });
-          await reply(job, approvalText(result.approval.title, url), payload.owner, payload.connectionId);
+          // Checkpoint the run at the send fence in its existing slot, even when the queue is full.
+          const continuation = { ...payload, failures: 0, notified: [...(payload.notified ?? []), result.approval.approvalId].slice(-20) };
+          await deliver(job, { kind: 'reply', text: approvalText(result.approval.title, url),
+            owner: payload.owner, connectionId: payload.connectionId, ...(payload.phone ? { phone: payload.phone } : {}) }, continuation);
           return;
         }
       }

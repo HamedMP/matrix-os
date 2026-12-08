@@ -10,6 +10,7 @@ export interface TelegramDatabase {
   telegram_link_challenges: { link_id: string; owner: string; code_hash: string; telegram_user_id: string | null; username: string | null;
     state: "open" | "bound" | "consumed" | "blocked"; expires_at: number; created_at: number };
   telegram_jobs: { id: string; sequence: ColumnType<number | string, never, never>; sender: string; payload: string | null; key_id: string | null;
+    approval_poll: ColumnType<boolean, boolean | undefined, boolean>;
     state: "ready" | "leased" | "sending" | "complete" | "failed" | "unknown" | "expired" | "revoked"; attempts: number; fence: string | null;
     lease_expires_at: number | null; available_at: number; expires_at: number; created_at: number; finished_at: number | null };
 }
@@ -17,7 +18,7 @@ type DB = Transaction<TelegramDatabase>;
 export interface TelegramConnection { id: string; owner: string; telegramUserId: string; username: string | null; chatId: string | null; machineId: string | null;
   /** When the link was confirmed (ms). */
   createdAt: number }
-export interface TelegramJob { id: string; sender: string; fence: string; attempts: number; expiresAt: number; payload: Record<string, unknown> }
+export interface TelegramJob { id: string; sender: string; fence: string; attempts: number; expiresAt: number; approvalPoll: boolean; payload: Record<string, unknown> }
 
 export const TELEGRAM_LINK_TTL_MS = 10 * 60_000;
 export const TELEGRAM_PER_MINUTE = 30;
@@ -201,7 +202,7 @@ export function createTelegramRepository(platform: PlatformDB, keys: MessagingPa
     });
   }
 
-  /** Oldest ready job whose sender has nothing in flight: per-sender order is serialized. */
+  /** One in-flight job per sender. Deferred inbound work preserves FIFO while approval polls wait independently. */
   async function lease(): Promise<TelegramJob | null> {
     // Commit each quarantine before looking again so a later failure cannot undo it.
     for (let quarantined = 0; quarantined < MAX_QUARANTINES_PER_LEASE; quarantined++) {
@@ -226,7 +227,7 @@ export function createTelegramRepository(platform: PlatformDB, keys: MessagingPa
         else unknownSends.push(job.id);
       }
       if (continuations.length) await trx.updateTable("telegram_jobs")
-        .set({ state: "ready", fence: null, lease_expires_at: null, available_at: time })
+        .set({ state: "ready", fence: null, lease_expires_at: null, available_at: time, approval_poll: true })
         .where("id", "in", continuations).where("state", "=", "sending").where("lease_expires_at", "<=", time).execute();
       if (unknownSends.length) await trx.updateTable("telegram_jobs")
         .set({ state: "unknown", payload: null, fence: null, lease_expires_at: null, finished_at: time })
@@ -236,8 +237,9 @@ export function createTelegramRepository(platform: PlatformDB, keys: MessagingPa
         .where(({ not, exists, selectFrom }) => not(exists(selectFrom("telegram_jobs as busy").select("busy.id")
           .whereRef("busy.sender", "=", "j.sender").where("busy.state", "in", ["leased", "sending"]))))
         .where(({ not, exists, selectFrom }) => not(exists(selectFrom("telegram_jobs as earlier").select("earlier.id")
-          .whereRef("earlier.sender", "=", "j.sender").where("earlier.state", "=", "ready").whereRef("earlier.sequence", "<", "j.sequence"))))
-        .orderBy("j.sequence").limit(1).executeTakeFirst();
+          .whereRef("earlier.sender", "=", "j.sender").where("earlier.state", "=", "ready")
+          .where("earlier.approval_poll", "=", false).whereRef("earlier.sequence", "<", "j.sequence"))))
+        .orderBy("j.available_at").orderBy("j.sequence").limit(1).executeTakeFirst();
       if (!job) return null;
       const payload = job.payload && open(job.payload, job.key_id);
       if (!payload) {
@@ -248,7 +250,7 @@ export function createTelegramRepository(platform: PlatformDB, keys: MessagingPa
       }
       const fence = randomBytes(16).toString("hex");
       await trx.updateTable("telegram_jobs").set({ state: "leased", fence, lease_expires_at: time + LEASE_MS, attempts: sql<number>`attempts + 1` }).where("id", "=", job.id).execute();
-      return { id: job.id, sender: job.sender, fence, attempts: job.attempts + 1, expiresAt: job.expires_at, payload };
+      return { id: job.id, sender: job.sender, fence, attempts: job.attempts + 1, expiresAt: job.expires_at, approvalPoll: job.approval_poll, payload };
     });
   }
 
@@ -259,7 +261,7 @@ export function createTelegramRepository(platform: PlatformDB, keys: MessagingPa
   }
   async function markSending(id: string, fence: string, continuation?: { kind: "run" } & Record<string, unknown>): Promise<boolean> {
     const row = await db.updateTable("telegram_jobs").set({ state: "sending", lease_expires_at: now() + LEASE_MS,
-      ...(continuation ? { payload: encryptWhatsAppPayload(continuation, key), key_id: keyId } : {}) }).where("id", "=", id).where("fence", "=", fence)
+      ...(continuation ? { payload: encryptWhatsAppPayload(continuation, key), key_id: keyId, approval_poll: true } : {}) }).where("id", "=", id).where("fence", "=", fence)
       .where("state", "=", "leased").returning("id").executeTakeFirst();
     return Boolean(row);
   }
@@ -268,9 +270,12 @@ export function createTelegramRepository(platform: PlatformDB, keys: MessagingPa
       .where("id", "=", id).where("fence", "=", fence).where("state", "in", ["leased", "sending"]).returning("id").executeTakeFirst();
     return Boolean(row);
   }
-  async function retry(id: string, fence: string, delayMs: number, state: "leased" | "sending" = "leased"): Promise<boolean> {
-    const row = await db.updateTable("telegram_jobs").set({ state: "ready", fence: null, lease_expires_at: null, available_at: now() + delayMs })
-      .where("id", "=", id).where("fence", "=", fence).where("state", "=", state).returning("id").executeTakeFirst();
+  async function retry(id: string, fence: string, delayMs: number,
+    options: { state?: "leased" | "sending"; approvalPoll?: boolean; payload?: Record<string, unknown> } = {}): Promise<boolean> {
+    const row = await db.updateTable("telegram_jobs").set({ state: "ready", fence: null, lease_expires_at: null, available_at: now() + delayMs,
+      ...(options.approvalPoll ? { approval_poll: true } : {}),
+      ...(options.payload ? { payload: encryptWhatsAppPayload(options.payload, key), key_id: keyId } : {}) })
+      .where("id", "=", id).where("fence", "=", fence).where("state", "=", options.state ?? "leased").returning("id").executeTakeFirst();
     return Boolean(row);
   }
   async function cleanup(): Promise<void> {

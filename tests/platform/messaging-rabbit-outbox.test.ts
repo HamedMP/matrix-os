@@ -8,17 +8,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import type { Kysely } from "kysely";
 import { createTestPlatformDb, destroyTestPlatformDb } from "./platform-db-test-helper.js";
-import type { PlatformDB } from "../../packages/platform/src/db.js";
+import { insertUserMachine, type PlatformDB } from "../../packages/platform/src/db.js";
 import { migrateMessagingV2 } from "../../packages/platform/src/database/migrations/messaging-v2.js";
 import { createRabbitOutbox, NOTIFY_PER_HOUR, type RabbitOutboxDatabase } from "../../packages/platform/src/messaging-rabbit/outbox.js";
 import { createNotifyRoutes, createRabbitNotifier } from "../../packages/platform/src/messaging-rabbit/notify-routes.js";
 import { quietUntil } from "../../packages/platform/src/messaging-rabbit/quiet-hours.js";
 import { createMessagingFeatureGate } from "../../packages/platform/src/messaging-rabbit/feature-gate.js";
+import { buildPlatformSyncVerificationToken, buildPlatformVerificationToken } from "../../packages/platform/src/platform-token.js";
+import { createConfiguredWhatsAppRuntime } from "../../packages/platform/src/whatsapp/startup.js";
+import { AccountDeletionRepository } from "../../packages/platform/src/account-deletion/repository.js";
 
 let db: PlatformDB;
 let clock: Date;
 const owner = "user_owner";
 const ping = (dedupeKey: string, kind: "reminder" | "done" | "needs_you" = "reminder") => ({ kind, text: `Ping ${dedupeKey}`, dedupeKey });
+const notifySecret = "test-platform-notify-secret-32-bytes";
+const notifyMachine = { handle: "notify-owner", machineId: "12345678-1234-4234-8234-123456789abc", runtimeSlot: "primary" };
+const notifyIdentityHeaders = { "x-matrix-handle": notifyMachine.handle, "x-matrix-machine-id": notifyMachine.machineId, "x-matrix-runtime-slot": notifyMachine.runtimeSlot };
+const notifyEpoch = 2;
 
 beforeEach(async () => {
   clock = new Date("2026-12-08T12:00:00Z");
@@ -30,6 +37,55 @@ const outbox = () => createRabbitOutbox(db.kysely as unknown as Kysely<RabbitOut
 async function preferences(o: ReturnType<typeof outbox>, overrides: object = {}) {
   await o.updatePreferences(owner, { voiceReplies: true, messageFirst: true, askBeforeActing: true, quietStart: "22:00", quietEnd: "08:00", timezone: "Europe/Berlin", baseRevision: 0, ...overrides });
 }
+
+describe("mounted notification ingress", () => {
+  async function seedMachine() {
+    await insertUserMachine(db, { ...notifyMachine, clerkUserId: owner, status: "running",
+      activationState: "authorized", runtimeTokenEpoch: notifyEpoch, provisionedAt: clock.toISOString() });
+  }
+  async function submitNotification(token: string, headers = notifyIdentityHeaders, env: NodeJS.ProcessEnv = {}) {
+    const runtime = createConfiguredWhatsAppRuntime({ db, env: {
+      PLATFORM_SECRET: notifySecret, PLATFORM_JWT_SECRET: "j".repeat(32), MATRIX_FLAGS: "all", ...env,
+    } });
+    try {
+      return await runtime.routes.request("/internal/messaging/notify", {
+        method: "POST", headers: { ...headers, authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify(ping("mounted-notify")),
+      });
+    } finally { await runtime.shutdown(); }
+  }
+  const rows = () => (db.kysely as unknown as Kysely<RabbitOutboxDatabase>)
+    .selectFrom("messaging_rabbit_outbox").select(["owner", "dedupe_key"]).execute();
+
+  it("refuses a legacy handle credential on notification ingress", async () => {
+    await seedMachine();
+    expect((await submitNotification(buildPlatformVerificationToken(notifyMachine.handle, notifySecret))).status).toBe(401);
+    expect(await rows()).toEqual([]);
+  });
+
+  it("admits the current sync runtime token for its exact machine and slot", async () => {
+    await seedMachine();
+    const token = buildPlatformSyncVerificationToken(notifyMachine, notifySecret, notifyEpoch);
+    const oldEpoch = buildPlatformSyncVerificationToken(notifyMachine, notifySecret, notifyEpoch - 1);
+    expect((await submitNotification(oldEpoch)).status).toBe(401);
+    expect((await submitNotification(token, { ...notifyIdentityHeaders, "x-matrix-machine-id": "" })).status).toBe(401);
+    expect((await submitNotification(token, { ...notifyIdentityHeaders, "x-matrix-runtime-slot": "secondary" })).status).toBe(401);
+    const response = await submitNotification(token);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: "queued" });
+    expect(await rows()).toEqual([{ owner, dedupe_key: "mounted-notify" }]);
+  });
+
+  it("blocks an authenticated machine from enqueueing new notifications once account deletion is scheduled", async () => {
+    await seedMachine();
+    const secret = "test-account-deletion-secret-32-bytes";
+    await new AccountDeletionRepository(db.kysely, { secret, now: () => clock }).accept({ clerkUserId: owner, appleTokens: [] }, false);
+    const token = buildPlatformSyncVerificationToken(notifyMachine, notifySecret, notifyEpoch);
+
+    expect((await submitNotification(token, notifyIdentityHeaders, { ACCOUNT_DELETION_SECRET: secret })).status).toBe(409);
+    expect(await rows()).toEqual([]);
+  });
+});
 
 describe("quiet hours", () => {
   it("defers inside a window that crosses midnight and passes outside it", () => {
@@ -143,7 +199,7 @@ describe("rabbit outbox (R-W6)", () => {
 
 describe("notify and preference routes", () => {
   function app(machine: { ownerId: string } | null, flags = "all") {
-    return new Hono().route("/", createNotifyRoutes({ outbox: outbox(), gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: flags } }),
+    return new Hono().route("/", createNotifyRoutes({ db, env: {}, outbox: outbox(), gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: flags } }),
       publicOrigin: "https://app.matrix-os.com", authenticateMachine: async () => machine, resolveOwner: async () => owner }));
   }
   const notify = (routes: Hono, body: unknown) => routes.request("/internal/messaging/notify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

@@ -29,11 +29,12 @@ function fail(c: Context, error: MessagingErrorCode, status: 401 | 403 | 409 | 4
 /**
  * Spec 2795 C1 (R-W1-R-W3, Figma 41.1): owner-facing WhatsApp link status, Matrix-code link
  * start and unlink. Clerk owner session; exact Origin and 16 KiB bodyLimit on writes (DELETE too);
- * 503 `unavailable` while `messaging_whatsapp_rabbit` is off.
+ * The kill switch pauses enrollment. Linked status and owner revocation remain available.
  */
 export function createRabbitLinkRoutes(options: RabbitLinkRouteOptions): Hono<{ Variables: { rabbitOwner: string } }> {
   const app = new Hono<{ Variables: { rabbitOwner: string } }>();
   const now = options.now ?? (() => new Date());
+  const enabled = () => options.gate.isEnabled("messaging_whatsapp_rabbit", "platform:whatsapp");
   const limit = bodyLimit({ maxSize: 16 * 1024, onError: (c) => fail(c, "invalid", 413) });
   app.use("/api/messaging/rabbit/whatsapp", limit);
   app.use("/api/messaging/rabbit/whatsapp/*", limit);
@@ -41,8 +42,6 @@ export function createRabbitLinkRoutes(options: RabbitLinkRouteOptions): Hono<{ 
     if (c.req.method !== "GET" && c.req.header("origin") !== options.publicOrigin) return fail(c, "forbidden", 403);
     const owner = await options.resolveOwner(c);
     if (!owner) return fail(c, "forbidden", 401);
-    // The kill switch is evaluated for the same subject as the worker, so Settings and delivery agree.
-    if (!await options.gate.isEnabled("messaging_whatsapp_rabbit", "platform:whatsapp")) return fail(c, "unavailable", 503);
     if (!options.whatsapp) return fail(c, "misconfigured", 503);
     c.set("rabbitOwner", owner);
     await next();
@@ -54,6 +53,7 @@ export function createRabbitLinkRoutes(options: RabbitLinkRouteOptions): Hono<{ 
     const owner = c.get("rabbitOwner");
     const whatsapp = options.whatsapp!;
     const connection = await whatsapp.getConnection(owner);
+    if (!connection && !await enabled()) return fail(c, "unavailable", 503);
     const pending = connection ? null : await whatsapp.codes.pending(owner);
     const status: RabbitConnectionStatus = {
       channel: "whatsapp",
@@ -70,6 +70,7 @@ export function createRabbitLinkRoutes(options: RabbitLinkRouteOptions): Hono<{ 
   });
 
   app.post("/api/messaging/rabbit/whatsapp/link", async (c) => {
+    if (!await enabled()) return fail(c, "unavailable", 503);
     let body: unknown;
     try { body = await c.req.json(); } catch (error: unknown) {
       if (error instanceof Error && error.name === "BodyLimitError") throw error;

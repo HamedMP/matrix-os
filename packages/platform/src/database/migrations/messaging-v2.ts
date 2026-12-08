@@ -271,4 +271,6 @@ export async function migrateMessagingV2(db: PlatformMigrationExecutor): Promise
   await sql`ALTER TABLE messaging_rabbit_outbox ADD COLUMN IF NOT EXISTS key_id TEXT`.execute(db);
   // codex run 2 rabbit: Telegram jobs pin their payload key. NULL denotes a pre-rotation row.
   await sql`ALTER TABLE telegram_jobs ADD COLUMN IF NOT EXISTS key_id TEXT`.execute(db);
+  // Background approval polling keeps its existing queue slot without holding the sender's inbound FIFO.
+  await sql`ALTER TABLE telegram_jobs ADD COLUMN IF NOT EXISTS approval_poll BOOLEAN NOT NULL DEFAULT false`.execute(db);
 }

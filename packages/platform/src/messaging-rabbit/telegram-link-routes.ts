@@ -14,7 +14,7 @@ function fail(c: Context, error: MessagingErrorCode, status: 401 | 403 | 409 | 4
 /**
  * Spec 2795 C2 (R-T2, Figma 41.4): Telegram link status, start (`t.me/<bot>?start=<code>`, 10 min),
  * owner confirm ("Link @handle?") and unlink. Clerk owner; exact Origin and bodyLimit on writes;
- * 503 `unavailable` while `messaging_telegram_rabbit` is off or the bot is not configured.
+ * The kill switch pauses enrollment. Linked status and owner revocation remain available.
  */
 export function createTelegramLinkRoutes(options: {
   resolveOwner(c: Context): Promise<string | null>;
@@ -26,13 +26,12 @@ export function createTelegramLinkRoutes(options: {
 }): Hono<Vars> {
   const app = new Hono<Vars>();
   const now = options.now ?? (() => new Date());
+  const enabled = () => options.gate.isEnabled("messaging_telegram_rabbit", "platform:telegram");
   const limit = bodyLimit({ maxSize: 16 * 1024, onError: (c) => fail(c, "invalid", 413) });
   const guard = async (c: Context<Vars>, next: () => Promise<void>) => {
     if (c.req.method !== "GET" && c.req.header("origin") !== options.publicOrigin) return fail(c, "forbidden", 403);
     const owner = await options.resolveOwner(c);
     if (!owner) return fail(c, "forbidden", 401);
-    // The kill switch is evaluated for the same subject as the worker, so Settings and delivery agree.
-    if (!await options.gate.isEnabled("messaging_telegram_rabbit", "platform:telegram")) return fail(c, "unavailable", 503);
     if (!options.telegram) return fail(c, "misconfigured", 503);
     c.set("rabbitOwner", owner);
     await next();
@@ -43,6 +42,7 @@ export function createTelegramLinkRoutes(options: {
     const owner = c.get("rabbitOwner");
     const { repository } = options.telegram!;
     const connection = await repository.getConnection(owner);
+    if (!connection && !await enabled()) return fail(c, "unavailable", 503);
     const pending = connection ? null : await repository.pending(owner);
     c.header("Cache-Control", "no-store");
     return c.json(RabbitConnectionStatusSchema.parse({
@@ -58,6 +58,7 @@ export function createTelegramLinkRoutes(options: {
   });
 
   app.post("/api/messaging/rabbit/telegram/link", async (c) => {
+    if (!await enabled()) return fail(c, "unavailable", 503);
     const { repository, botUsername } = options.telegram!;
     try {
       const started = await repository.startLink(c.get("rabbitOwner"));
@@ -68,6 +69,7 @@ export function createTelegramLinkRoutes(options: {
   });
 
   app.post("/api/messaging/rabbit/telegram/link/:linkId/confirm", async (c) => {
+    if (!await enabled()) return fail(c, "unavailable", 503);
     const params = TelegramLinkConfirmParamSchema.safeParse(c.req.param());
     if (!params.success) return fail(c, "invalid", 422);
     try {
