@@ -66,3 +66,23 @@ it("holds ephemeral context in memory only, drops it when the run settles, and b
   expect(tables.rows[0]?.count).toBe("0");
   s.close();
 });
+
+// Fault (WS-13): a source's context leaks across owners, a failing source breaks the run, or context is unbounded.
+it("reads registered sources by the turn's request id, owner-scoped, isolated and bounded", async () => {
+  const s = seams();
+  const turn = { id: "run_x", turnId: "cturn_seed_seams_1" };
+  expect(await s.ephemeralContext.forRun(h.owner(), turn)).toEqual([]);
+  s.ephemeralContext.registerSource("slack", (requestId) => requestId === "req_seed_1" ? "x".repeat(40_000) : null);
+  const unregisterBroken = s.ephemeralContext.registerSource("slack", () => { throw new Error("source bug"); });
+  const [entry, ...rest] = await s.ephemeralContext.forRun(h.owner(), turn);
+  expect(rest).toEqual([]);
+  expect(entry!.source).toBe("slack");
+  expect(new TextEncoder().encode(entry!.text).byteLength).toBeLessThanOrEqual(16 * 1024);
+  expect(await s.ephemeralContext.forRun({ type: "personal", ownerId: "someone_else" } as never, turn)).toEqual([]);
+  unregisterBroken();
+  s.ephemeralContext.put("run_x", { slackThread: "T1" });
+  expect((await s.ephemeralContext.forRun(h.owner(), turn)).map((e) => e.source)).toEqual(["slackThread", "slack"]);
+  for (let i = 0; i < SEAM_MAX_LISTENERS - 1; i++) s.ephemeralContext.registerSource("slack", () => null);
+  expect(() => s.ephemeralContext.registerSource("slack", () => null)).toThrow();
+  s.close();
+});
