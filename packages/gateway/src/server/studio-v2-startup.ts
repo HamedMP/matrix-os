@@ -54,6 +54,46 @@ export interface StudioV2StartupContext {
   aiProviders: Pick<AiProviderService, "getSnapshot">;
 }
 
+/**
+ * A typed service one module provides to others, e.g. WS-4 agent approvals for WS-17
+ * mobile push actions. The producer defines the token in its own files; a consumer
+ * that cannot import it yet may define a token with the same id and shape.
+ */
+export interface StudioV2Port<T> {
+  readonly id: string;
+  /** Type-only marker; never set. */
+  readonly __type?: T;
+}
+
+export function defineStudioV2Port<T>(id: string): StudioV2Port<T> {
+  return { id };
+}
+
+export interface StudioV2Ports {
+  /** Throws if another module already provides this port. */
+  provide<T>(port: StudioV2Port<T>, value: T): void;
+  /** The provided value, or null. Read lazily (at request time), not during start. */
+  get<T>(port: StudioV2Port<T>): T | null;
+}
+
+export const STUDIO_V2_MAX_PORTS = 64;
+
+function createStudioV2Ports(): StudioV2Ports {
+  const values = new Map<string, unknown>();
+  return {
+    provide(port, value) {
+      if (values.has(port.id)) throw new Error(`Studio v2 port already provided: ${port.id}`);
+      if (values.size >= STUDIO_V2_MAX_PORTS) throw new Error("Too many Studio v2 ports");
+      values.set(port.id, value);
+    },
+    get<T>(port: StudioV2Port<T>): T | null {
+      return values.has(port.id) ? (values.get(port.id) as T) : null;
+    },
+  };
+}
+
+export type StudioV2ModuleContext = StudioV2StartupContext & { ports: StudioV2Ports };
+
 export interface StudioV2ModuleHandle {
   close?: () => void | Promise<void>;
 }
@@ -61,7 +101,7 @@ export interface StudioV2ModuleHandle {
 export interface StudioV2Module {
   /** `ws<N>-<area>`, unique. */
   id: string;
-  start: (ctx: StudioV2StartupContext) => Promise<StudioV2ModuleHandle | void>;
+  start: (ctx: StudioV2ModuleContext) => Promise<StudioV2ModuleHandle | void>;
 }
 
 /**
@@ -92,7 +132,7 @@ class StudioV2ModuleTimeoutError extends Error {
   }
 }
 
-async function startWithTimeout(module: StudioV2Module, ctx: StudioV2StartupContext, ms: number) {
+async function startWithTimeout(module: StudioV2Module, ctx: StudioV2ModuleContext, ms: number) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new StudioV2ModuleTimeoutError(module.id, ms)), ms);
@@ -115,12 +155,13 @@ export async function runStudioV2Modules(
     ids.add(module.id);
   }
   const timeoutMs = options.startTimeoutMs ?? STUDIO_V2_MODULE_START_TIMEOUT_MS;
+  const moduleCtx: StudioV2ModuleContext = { ...ctx, ports: createStudioV2Ports() };
   const started: string[] = [];
   const failed: string[] = [];
   const handles: Array<{ id: string; handle: StudioV2ModuleHandle }> = [];
   for (const module of modules) {
     try {
-      const handle = await startWithTimeout(module, ctx, timeoutMs);
+      const handle = await startWithTimeout(module, moduleCtx, timeoutMs);
       started.push(module.id);
       if (handle) handles.push({ id: module.id, handle });
     } catch (error: unknown) {
