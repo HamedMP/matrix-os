@@ -55,7 +55,10 @@ export function MobileActionResponder() {
 
     // Flags are off: an answer was not sent. Say so, and open a screen that exists with or without Studio.
     const refuse = async (response: ActionResponse) => {
-      const studio = await resolveStudioV2Mobile().catch(() => false);
+      const studio = await resolveStudioV2Mobile().catch((error: unknown) => {
+        console.warn("[mobile] studio flag unavailable", error instanceof Error ? error.name : typeof error);
+        return false;
+      });
       if (!active) return;
       if (ANSWER_IDS.includes(response.actionIdentifier)) {
         await postLocalNotice(studio ? "Your answer wasn't sent. Open the Inbox to answer it." : "Your answer wasn't sent. Open Matrix to answer it.");
@@ -97,7 +100,10 @@ export function MobileActionResponder() {
     }
 
     void resolveWs17SubFlag("ws17_push_actions")
-      .catch(() => false)
+      .catch((error: unknown) => {
+        console.warn("[mobile] push-action flag unavailable", error instanceof Error ? error.name : typeof error);
+        return false;
+      })
       .then(async (on) => {
         if (!active) return;
         if (on) {
