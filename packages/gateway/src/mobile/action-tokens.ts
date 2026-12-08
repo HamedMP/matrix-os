@@ -62,23 +62,32 @@ type Row = MobileDatabase["mobile_action_tokens"];
 /** The notification table keeps the raw push token; the mobile tables keep its SHA-256. */
 const deliveryTokenHash = sql<string>`encode(sha256(convert_to(delivery.token, 'UTF8')), 'hex')`;
 
-/** `delivery` is the owner's registration of this device. */
+/**
+ * Only an iOS registration gets or uses action tokens: iOS holds a notification
+ * action behind the device unlock, and Expo's Android action builder does not
+ * enforce that option. A grant an older Android build left behind changes nothing.
+ */
+const deliveryTakesActions = sql<boolean>`delivery.platform = 'ios'`;
+
+/** `delivery` is the owner's registration of this device, and one that takes actions. */
 function deliveryOf(ownerId: string, deviceTokenHash: string) {
-  return sql<boolean>`delivery.owner_id = ${ownerId} AND ${deliveryTokenHash} = ${deviceTokenHash}`;
+  return sql<boolean>`delivery.owner_id = ${ownerId} AND ${deliveryTokenHash} = ${deviceTokenHash} AND ${deliveryTakesActions}`;
 }
 
 /**
- * True while the delivery registration a token was minted for is still there.
- * The notifications module keeps a row's `created_at` across refreshes and
- * writes a new one when a removed push token registers again, so the owner,
- * the push token and `created_at` together name one registration: a token
- * minted for an earlier one never matches, and neither does an unbound token.
+ * True while the delivery registration a token was minted for is still there
+ * and still takes actions. The notifications module keeps a row's `created_at`
+ * across refreshes and writes a new one when a removed push token registers
+ * again, so the owner, the push token and `created_at` together name one
+ * registration: a token minted for an earlier one never matches, and neither
+ * does an unbound token.
  */
 const registrationLive = sql<boolean>`EXISTS (
   SELECT 1 FROM notification_push_tokens AS delivery
   WHERE delivery.owner_id = mobile_action_tokens.owner_id
     AND ${deliveryTokenHash} = mobile_action_tokens.device_token_hash
     AND delivery.created_at = mobile_action_tokens.registration_created_at
+    AND ${deliveryTakesActions}
 )`;
 
 /**
