@@ -13,7 +13,7 @@ import type { CalendarState } from "../../model";
 import { addDays, dayKeyAt, dayStartMs, instantAtWall } from "../../model/dates";
 import type { CalendarView } from "../../model/ranges";
 import { formatTime, formatWeekdayShort } from "../format";
-import { freeBusyRows, todayTimeline, toApprove, upcoming, type TimelineEntry } from "./home-model";
+import { freeBusyRows, todayTimeline, toApprove, uncheckedAccounts, upcoming, type TimelineEntry } from "./home-model";
 import "./calendar-home.css";
 
 const RABBIT_SUGGESTIONS = ["Protect two focus blocks a day", "Move all 1:1s off Friday", "What's my week like?"] as const;
@@ -114,7 +114,10 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
 
   // "Free" needs today's events: the loaded range must hold now (not another week the owner visited).
   const rangeHasToday = instantToMs(state.range.start) <= now && now < instantToMs(state.range.end);
-  const answered = rangeHasToday && state.accountsStatus === "ready" && state.eventsStatus === "ready" && state.unreadAccounts.length === 0;
+  // An account counts as checked only when every one of its calendars is shown and its events loaded.
+  const unchecked = useMemo(() => uncheckedAccounts({ accounts: state.accounts, calendars: state.calendars, unreadAccounts: state.unreadAccounts, eventsStatus: state.eventsStatus }),
+    [state.accounts, state.calendars, state.unreadAccounts, state.eventsStatus]);
+  const answered = rangeHasToday && state.accountsStatus === "ready" && state.eventsStatus === "ready" && unchecked.length === 0;
   const timeline = useMemo(() => todayTimeline({ events: state.events, proposals: state.proposals, timeZone: state.timeZone, now, allAccountsAnswered: answered }),
     [state.events, state.proposals, state.timeZone, now, answered]);
   const upcomingEvents = useUpcomingEvents(readEvents, state, now);
@@ -133,8 +136,8 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
   const next = useMemo(() => upcoming(Array.isArray(upcomingEvents) ? upcomingEvents : [], state.proposals, state.timeZone, now), [upcomingEvents, state.proposals, state.timeZone, now]);
   const visibleCalendars = state.calendars.filter((calendar) => calendar.visible).length;
   const freeBusy = useMemo(() => freeBusyRows({
-    accounts: state.accounts, calendars: state.calendars, events: state.events, unreadAccounts: state.unreadAccounts, timeZone: state.timeZone, now,
-  }), [state.accounts, state.calendars, state.events, state.unreadAccounts, state.timeZone, now]);
+    accounts: state.accounts, calendars: state.calendars, events: state.events, unreadAccounts: unchecked, timeZone: state.timeZone, now,
+  }), [state.accounts, state.calendars, state.events, unchecked, state.timeZone, now]);
   const todayLabel = useMemo(() => new Intl.DateTimeFormat(undefined, { timeZone: state.timeZone, weekday: "short", month: "short", day: "numeric" }).format(new Date(now)), [state.timeZone, now]);
 
   const nav = (
@@ -206,8 +209,8 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
           ) : (
             <ol className="cal-home__timeline" aria-busy={state.eventsStatus === "loading"}>{timeline.map(row)}</ol>
           )}
-          {!answered && state.eventsStatus === "ready" && state.unreadAccounts.length > 0 && (
-            <p className="oui-home__muted">Free time isn't shown: {state.unreadAccounts.length === 1 ? "one account" : `${state.unreadAccounts.length} accounts`} couldn't be checked.</p>
+          {!answered && state.eventsStatus === "ready" && unchecked.length > 0 && (
+            <p className="oui-home__muted">Free time isn't shown: {unchecked.length === 1 ? "one account" : `${unchecked.length} accounts`} couldn't be fully checked (a calendar is hidden or couldn't be read).</p>
           )}
         </section>
         <div className="cal-home__side">
@@ -235,7 +238,8 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
               </ul>
             )}
           </section>
-          {state.eventsStatus === "ready" && freeBusy.length > 0 && (
+          {/* After a failed load every row reads "couldn't check": the section stays, it never goes blank. */}
+          {(state.eventsStatus === "ready" || state.eventsStatus === "error") && freeBusy.length > 0 && (
             <section className="cal-home__card" aria-labelledby="cal-home-freebusy">
               <h2 id="cal-home-freebusy" className="oui-home__heading cal-home__split">Free-busy across accounts <span className="oui-home__muted">8 AM – 6 PM</span></h2>
               <ul className="cal-home__freebusy">

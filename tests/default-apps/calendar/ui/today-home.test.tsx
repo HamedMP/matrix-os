@@ -90,6 +90,19 @@ describe("Calendar Today home", () => {
   });
 });
 
+describe("Calendar Today home coverage (Codex P1)", () => {
+  // Fault: a hidden calendar's meetings are never read, yet Today draws that time as Free.
+  it("shows no Free time while a calendar is hidden, and says why", async () => {
+    const { store } = await setup({ officeBridge: on });
+    await settle();
+    expect(screen.getAllByText(/^Free ·/).length).toBeGreaterThan(0);
+    act(() => { store.setCalendarVisible("family", false); });
+    await settle();
+    expect(screen.queryAllByText(/^Free ·/)).toHaveLength(0);
+    expect(screen.getByText(/Free time isn't shown/)).toBeTruthy();
+  });
+});
+
 describe("Calendar Today home Upcoming", () => {
   // Fault: with the grid left in Day view, Upcoming sees only today and says nothing else is on.
   it("lists the next days even when the grid was left in Day view", async () => {

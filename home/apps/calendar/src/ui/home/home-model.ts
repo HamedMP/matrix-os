@@ -131,6 +131,25 @@ export function upcoming(events: readonly CalendarEvent[], proposals: readonly P
   return items.filter((item) => item.day > today).sort((a, b) => a.start - b.start).slice(0, UPCOMING_MAX);
 }
 
+/**
+ * Accounts whose time Today cannot vouch for: calendars that could not be listed,
+ * any calendar not shown (hidden, or left out by the visible-calendar cap, so its
+ * events were never read), or every account when today's events failed to load.
+ * "Free" and free-busy bars are drawn only for the rest (CAL-4).
+ */
+export function uncheckedAccounts(input: {
+  accounts: ReadonlyArray<{ id: string }>;
+  calendars: ReadonlyArray<{ accountId: string; visible: boolean }>;
+  unreadAccounts: readonly string[];
+  eventsStatus: string;
+}): string[] {
+  return input.accounts
+    .filter((account) => input.eventsStatus !== "ready"
+      || input.unreadAccounts.includes(account.id)
+      || input.calendars.some((calendar) => calendar.accountId === account.id && !calendar.visible))
+    .map((account) => account.id);
+}
+
 export interface FreeBusyRow {
   accountId: string;
   label: string;
