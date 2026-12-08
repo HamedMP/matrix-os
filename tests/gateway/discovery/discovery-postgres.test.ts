@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Kysely } from "kysely";
 import { runDiscoveryMigrations } from "../../../packages/gateway/src/discovery/database.js";
 import { appendDiscoveryEvent, listDiscoveryEvents, pruneDiscoveryEvents } from "../../../packages/gateway/src/discovery/events.js";
@@ -36,7 +36,7 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: concurrency", () =>
     }
   });
 
-  it("never lets a cursor pass an event whose transaction commits later", async () => {
+  it("assigns a later cursor to an event whose transaction commits later", async () => {
     const db = connect();
     await runDiscoveryMigrations(db);
     const now = new Date();
@@ -53,26 +53,44 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: concurrency", () =>
     });
     await firstInserted;
     // A later writer is not blocked (no lock to deadlock on) and commits first.
-    await db.transaction().execute(async (trx) => appendDiscoveryEvent(trx, pid, "programme.updated", { n: 2 }, new Date()));
-    const early = await listDiscoveryEvents(db, pid, 0);
-    expect(early.items).toEqual([]);
-    expect(early.cursor).toBe(0);
-    releaseFirst();
-    await first;
-    expect((await delivered(db, pid, early.cursor, 2)).items.map((e) => e.payload.n)).toEqual([1, 2]);
+    let cursor = 0;
+    try {
+      await db.transaction().execute(async (trx) => appendDiscoveryEvent(trx, pid, "programme.updated", { n: 2 }, new Date()));
+      const early = await listDiscoveryEvents(db, pid, 0);
+      expect(early.items.map((e) => e.payload.n)).toEqual([2]);
+      cursor = early.cursor;
+    } finally {
+      releaseFirst();
+      await first;
+    }
+    expect((await listDiscoveryEvents(db, pid, cursor)).items.map((e) => [e.seq, e.payload.n])).toEqual([[2, 1]]);
   });
 
-  /**
-   * Reads until `count` events are delivered. Delivery waits for every older transaction on the
-   * database server to end, including ones from other suites sharing the test server, so a
-   * single read can be early; it can never be out of order.
-   */
-  const delivered = (db: Kysely<any>, pid: string, after: number, count: number) =>
-    vi.waitFor(async () => {
-      const page = await listDiscoveryEvents(db, pid, after);
-      expect(page.items).toHaveLength(count);
-      return page;
-    }, { timeout: 20_000, interval: 50 });
+  it("delivers and prunes committed events while an unrelated writer holds an older transaction", async () => {
+    const [db, unrelated] = [connect(), connect()];
+    await runDiscoveryMigrations(db);
+    const pid = await seedProgramme(db);
+    await sql`CREATE TABLE unrelated_writer (id INTEGER)`.execute(db);
+    const ready = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const held = unrelated.transaction().execute(async (trx) => {
+      await sql`INSERT INTO unrelated_writer VALUES (1)`.execute(trx);
+      ready.resolve();
+      await release.promise;
+    });
+    await ready.promise;
+    try {
+      const now = new Date();
+      const old = new Date(now.getTime() - 40 * 24 * 60 * 60 * 1000);
+      await db.transaction().execute(async (trx) => appendDiscoveryEvent(trx, pid, "programme.updated", { n: 1 }, old));
+      expect((await listDiscoveryEvents(db, pid, 0)).items.map((e) => e.payload.n)).toEqual([1]);
+      expect(await pruneDiscoveryEvents(db, now)).toBe(1);
+      expect(await listDiscoveryEvents(db, pid, "latest")).toEqual({ items: [], cursor: 1, gap: false });
+    } finally {
+      release.resolve();
+      await held;
+    }
+  });
 
   const seedProgramme = async (db: Kysely<any>) => {
     const now = new Date();
@@ -91,7 +109,7 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: concurrency", () =>
       await appendDiscoveryEvent(trx, pid, "programme.updated", { n: 1 }, old);
       await appendDiscoveryEvent(trx, pid, "programme.updated", { n: 2 }, now);
     });
-    await delivered(writer, pid, 0, 2);
+    expect((await listDiscoveryEvents(writer, pid, 0)).items).toHaveLength(2);
 
     // Let retention commit after a standalone watermark read, but before reading
     // any page rows. A combined read sees the post-prune state in one snapshot.
@@ -145,18 +163,18 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: concurrency", () =>
     // The older transaction is committed; the younger one, holding the lower insert position, is still open.
     let early: Awaited<ReturnType<typeof listDiscoveryEvents>>;
     try {
-      early = await delivered(db, pid, 0, 1);
+      early = await listDiscoveryEvents(db, pid, 0);
       expect(early.items.map((e) => e.payload.n)).toEqual([1]);
     } finally {
       youngerMayCommit.open();
       await younger;
     }
-    const late = await delivered(db, pid, early.cursor, 1);
+    const late = await listDiscoveryEvents(db, pid, early.cursor);
     expect(late.items.map((e) => e.payload.n)).toEqual([2]);
     expect(late.items[0]!.seq).toBeGreaterThan(early.cursor);
     expect(late.gap).toBe(false);
     // A reader starting over sees one gapless, ordered numbering.
-    expect((await delivered(db, pid, 0, 2)).items.map((e) => e.seq)).toEqual([1, 2]);
+    expect((await listDiscoveryEvents(db, pid, 0)).items.map((e) => e.seq)).toEqual([1, 2]);
   });
 
   it("numbers events once when readers race, and reports a gap after pruning", async () => {
@@ -167,10 +185,8 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: concurrency", () =>
     for (const n of [1, 2, 3]) await db.transaction().execute(async (trx) => appendDiscoveryEvent(trx, pid, "programme.updated", { n }, old));
     for (const n of [4, 5]) await db.transaction().execute(async (trx) => appendDiscoveryEvent(trx, pid, "programme.updated", { n }, new Date()));
     // Six readers race to number the events; they must all see the same, single numbering.
-    await vi.waitFor(async () => {
-      const pages = await Promise.all([0, 1, 2, 3, 4, 5].map(() => listDiscoveryEvents(db, pid, 0)));
-      for (const page of pages) expect(page.items.map((e) => [e.seq, e.payload.n])).toEqual([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]]);
-    }, { timeout: 20_000, interval: 50 });
+    const pages = await Promise.all([0, 1, 2, 3, 4, 5].map(() => listDiscoveryEvents(db, pid, 0)));
+    for (const page of pages) expect(page.items.map((e) => [e.seq, e.payload.n])).toEqual([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]]);
     expect(await pruneDiscoveryEvents(db, new Date())).toBe(3);
     expect((await listDiscoveryEvents(db, pid, 1)).gap).toBe(true);
     const rest = await listDiscoveryEvents(db, pid, 3);
@@ -178,10 +194,9 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: concurrency", () =>
     expect(rest.items.map((e) => e.seq)).toEqual([4, 5]);
     // Events nobody read are still numbered and pruned, and numbering never restarts.
     await db.transaction().execute(async (trx) => appendDiscoveryEvent(trx, pid, "programme.updated", { n: 6 }, old));
-    let pruned = 0;
-    await vi.waitFor(async () => { pruned += await pruneDiscoveryEvents(db, new Date()); expect(pruned).toBe(1); }, { timeout: 20_000, interval: 50 });
+    expect(await pruneDiscoveryEvents(db, new Date())).toBe(1);
     await db.transaction().execute(async (trx) => appendDiscoveryEvent(trx, pid, "programme.updated", { n: 7 }, new Date()));
-    const after = await delivered(db, pid, 5, 1);
+    const after = await listDiscoveryEvents(db, pid, 5);
     expect(after.items.map((e) => e.seq)).toEqual([7]);
     expect(after.gap).toBe(true);
   });

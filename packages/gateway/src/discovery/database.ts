@@ -54,7 +54,6 @@ export interface DiscoveryEventsTable {
   type: string;
   payload: Json<Record<string, unknown>>;
   at: Timestamp;
-  tx: Generated<string>;
   cursor_seq: ColumnType<string | null, never, never>;
 }
 

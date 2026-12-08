@@ -34,7 +34,7 @@ const ListQuerySchema = z.strictObject({
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 const EventsQuerySchema = z.strictObject({
-  after: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
+  after: z.union([z.literal("latest"), z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER)]).default(0),
   limit: z.coerce.number().int().min(1).max(200).default(200),
 });
 
@@ -88,12 +88,15 @@ export function createDiscoveryRoutes(deps: DiscoveryRouteDeps): Hono {
     if (!voice) degraded.push("voice_off");
     if (!capture) degraded.push("capture_off");
     if (!links) degraded.push("public_links_off");
-    const status: DiscoveryStatus = { enabled: true, role: actor.role, host: deps.host, degraded, counts: await deps.overview.counts() };
+    const counts = actor.role === "admin" ? await deps.overview.counts() : {
+      programmes: 0, interviews: 0, questionnaires: 0, captures: 0, processes: 0, sops: 0, opportunities: 0, adoption: 0,
+    };
+    const status: DiscoveryStatus = { enabled: true, role: actor.role, host: deps.host, degraded, counts };
     return c.json(status);
   });
 
   app.get("/programmes", async (c) => {
-    deps.resolveActor(c);
+    requireAdmin(deps.resolveActor(c));
     const query = parse(ListQuerySchema, c.req.query());
     return c.json(await deps.programmes.list(query.cursor, query.limit));
   });
@@ -105,7 +108,7 @@ export function createDiscoveryRoutes(deps: DiscoveryRouteDeps): Hono {
   });
 
   app.get("/programmes/:pid", async (c) => {
-    deps.resolveActor(c);
+    requireAdmin(deps.resolveActor(c));
     const pid = parse(ProgrammeIdSchema, c.req.param("pid"));
     return c.json(await deps.programmes.get(pid));
   });
@@ -125,13 +128,13 @@ export function createDiscoveryRoutes(deps: DiscoveryRouteDeps): Hono {
   });
 
   app.get("/programmes/:pid/overview", async (c) => {
-    deps.resolveActor(c);
+    requireAdmin(deps.resolveActor(c));
     const pid = parse(ProgrammeIdSchema, c.req.param("pid"));
     return c.json(await deps.overview.overview(pid));
   });
 
   app.get("/programmes/:pid/events", async (c) => {
-    deps.resolveActor(c);
+    requireAdmin(deps.resolveActor(c));
     const pid = parse(ProgrammeIdSchema, c.req.param("pid"));
     const query = parse(EventsQuerySchema, c.req.query());
     await deps.programmes.getRow(pid);
