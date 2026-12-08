@@ -6,7 +6,7 @@ import {
   type SettingsPage,
   type SettingsRegistry,
 } from "./registry.js";
-import { resolveSettingsSectionId } from "./section-redirects.js";
+import { resolveSettingsDeepLink, resolveSettingsSectionId } from "./section-redirects.js";
 import { SettingsNav } from "./SettingsNav.js";
 import { SettingsPageView } from "./SettingsPageView.js";
 
@@ -25,6 +25,12 @@ export function useVisibleSettingsPages({ flagOn, registry = settingsPages }: Re
 export function resolveActiveSettingsPage(pages: readonly SettingsPage[], activeId: string): SettingsPage | null {
   const wanted = resolveSettingsSectionId(activeId);
   return pages.find((page) => page.id === wanted) ?? pages[0] ?? null;
+}
+
+/** The tab a deep link named, only when the link landed on its own page (not the fallback). */
+function deepLinkTab(active: SettingsPage, activeId: string): string | undefined {
+  const link = resolveSettingsDeepLink(activeId);
+  return link.pageId === active.id ? link.tab : undefined;
 }
 
 /** The grouped nav alone, for hosts that place their own sidebar (Electron Desktop). */
@@ -61,7 +67,7 @@ export function SettingsPageArea({ activeId, context, ...registry }: RegistryPro
         <span className="mx-settings-breadcrumb__current">{active.label}</span>
       </header>
       <div className="mx-settings-column">
-        <SettingsPageView key={active.id} page={active} context={context} />
+        <SettingsPageView key={active.id} page={active} context={context} tab={deepLinkTab(active, activeId)} />
       </div>
     </div>
   );
