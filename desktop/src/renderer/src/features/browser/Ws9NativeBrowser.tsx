@@ -7,6 +7,7 @@ import { releaseParkedEmbed } from "../embeds/embed-parking";
 import { tabEmbedPersistence } from "../embeds/tab-embed-persistence";
 import { nativeFilesProvider } from "../files/Ws9NativeFiles";
 import type { FilesProvider } from "@matrix-os/ui/files-explorer";
+import type { ApiClient } from "../../lib/api";
 import BrowserTab from "./BrowserTab";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
@@ -15,6 +16,15 @@ import { useBrowserRouteState, wireBrowserRouteState } from "../../stores/browse
 
 const TABS_KEY = "matrix.ws9.browser.tabs.v1:native";
 const THIS_MAC = "local";
+
+/** `file://` providers: the active computer only, bound to its runtime and sign-in. */
+export function browserFileProviders(api: ApiClient | null, computers: BrowserComputer[], activeSlot: string, authGeneration: number): Map<string, FilesProvider> {
+  const providers = new Map<string, FilesProvider>();
+  if (!api) return providers;
+  const active = computers.find((entry) => entry.kind === "cloud" && entry.id === `computer:${activeSlot}`);
+  if (active) providers.set(active.id, nativeFilesProvider(api.forRuntime(activeSlot).forSession({ runtimeSlot: activeSlot, authGeneration })));
+  return providers;
+}
 
 type TabStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -80,16 +90,12 @@ function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { acti
     return [...matrix, { id: THIS_MAC, name: "This Mac", kind: "this_mac", status: "online", streamed: false }];
   }, [activeSlot, runtimeComputers]);
 
-  // C3 file:// on a Matrix computer reads its Files API; one provider per computer, stable across renders.
+  // C3 file:// reads the active computer's Files API only: the platform routes by the sign-in's
+  // computer, so another computer's tab would show this one's files (WS-3 #4193). Requests carry
+  // this computer and sign-in, and the main process cancels any that outlive them.
   const api = useConnection((state) => state.api);
-  const fileProviders = useMemo(() => {
-    const providers = new Map<string, FilesProvider>();
-    if (!api) return providers;
-    for (const entry of computers) {
-      if (entry.kind === "cloud") providers.set(entry.id, nativeFilesProvider(api.forRuntime(entry.id.slice("computer:".length))));
-    }
-    return providers;
-  }, [api, computers]);
+  const authGeneration = useConnection((state) => state.authGeneration);
+  const fileProviders = useMemo(() => browserFileProviders(api, computers, activeSlot, authGeneration), [activeSlot, api, authGeneration, computers]);
   const filesFor = useCallback((entry: BrowserComputer) => fileProviders.get(entry.id) ?? null, [fileProviders]);
   const routedTools = useMemo(() => ({
     networkLog: async (entry: BrowserComputer) => (await invoke("browser:network-log", { slot: entry.id.slice("computer:".length) })).entries,

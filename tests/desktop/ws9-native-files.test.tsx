@@ -18,15 +18,21 @@ import { useRuntimeComputers } from "../../desktop/src/renderer/src/stores/runti
 import { useFilesNavigation } from "../../desktop/src/renderer/src/stores/files-navigation";
 import { AppError } from "../../desktop/src/renderer/src/lib/errors";
 
-/** An ApiClient-shaped client whose GETs reach a real gateway per runtime slot. */
+/**
+ * An ApiClient-shaped client whose GETs reach a real gateway per runtime slot. A session-bound
+ * copy (forSession) records its session on every request, as the main process checks it.
+ */
+const sessionsSeen: Array<{ path: string; session: { runtimeSlot: string; authGeneration: number } | null }> = [];
 function apiFor(gateways: Record<string, Hono>, slot = "primary") {
-  const make = (target: string) => ({
+  const make = (target: string, session: { runtimeSlot: string; authGeneration: number } | null = null): Record<string, unknown> => ({
     get: vi.fn(async (path: string) => {
+      sessionsSeen.push({ path, session });
       const response = await gateways[target]!.request(path);
       if (!response.ok) throw new AppError("unknown", { httpStatus: response.status });
       return response.json();
     }),
-    forRuntime: (next: string) => make(next),
+    forRuntime: (next: string) => make(next, session),
+    forSession: (next: { runtimeSlot: string; authGeneration: number }) => make(target, next),
     baseUrl: "https://app.matrix-os.com",
   });
   return make(slot);
@@ -85,6 +91,23 @@ describe("WS-9 Files on Electron Desktop", () => {
     render(<Tooltip.Provider><FilesWorkspace /></Tooltip.Provider>);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(document.querySelector("[data-files-explorer]")).toBeNull();
+  });
+
+  it("binds every Files request to the computer and sign-in it started under (Codex r3 P0)", async () => {
+    // The main process cancels a request whose session no longer matches, so a request queued
+    // before a switch can't go out with the next computer's credential.
+    sessionsSeen.splice(0);
+    const gateways = { primary: gateway("all", ["main.md"]) };
+    useConnection.setState({ api: apiFor(gateways) as never, runtimeSlot: "primary", authGeneration: 7, status: "signed-in" } as never);
+    render(<Tooltip.Provider><FilesWorkspace /></Tooltip.Provider>);
+    await waitFor(() => expect(document.querySelector("[data-ws9-files] [data-file-row='main.md']")).toBeTruthy());
+    // Only what the WS-9 explorer sends (today's Files may list once before the flag answer arrives).
+    sessionsSeen.splice(0);
+    fireEvent.doubleClick(document.querySelector("[data-file-row='docs']")!);
+    await waitFor(() => expect(sessionsSeen.some((request) => request.path.includes("path=docs"))).toBe(true));
+    const files = sessionsSeen.filter((request) => request.path.startsWith("/api/files/"));
+    expect(files.length).toBeGreaterThan(0);
+    expect(files.filter(({ session }) => session?.runtimeSlot !== "primary" || session.authGeneration !== 7).map(({ path }) => path)).toEqual([]);
   });
 
   it("keeps Organization Drives links working: today's Files opens the drive (Codex r2 P1)", async () => {
