@@ -116,6 +116,16 @@ describe("RabbitChannelPanel (41.1)", () => {
     await act(async () => { vi.advanceTimersByTime(200); });
     expect(removed).toHaveBeenCalledTimes(1);
   });
+
+  it("still unlinks when the panel closes during the undo window (Greptile #4145)", async () => {
+    const removed = vi.fn();
+    const t = transport({ whatsapp: () => status({ state: "linked", maskedHandle: "+49 •••• 2210" }) }, undefined, removed);
+    const view = render(<RabbitChannelPanel client={createMessagingClient(t)} />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Unlink" }));
+    view.unmount();
+    await vi.waitFor(() => expect(removed).toHaveBeenCalledTimes(1));
+  });
 });
 
 describe("TelegramChannelPanel (41.4)", () => {
