@@ -9,8 +9,9 @@ out, agent fixes that rebuild any set of files, submit, automated checks and hum
 Run: `scripts/formal/check-models.sh specs/2786-matrix-store` (CI job "Formal Models").
 
 Invariants (`Safety`):
-- `NoUnresolvedFindingPublished`: nothing is submitted while any finding in the current bytes of an
-  included file is unrevealed or undecided (covers "rescan every changed file", R-SC-9).
+- `NoUnresolvedFindingPublished`: nothing is submitted unless every included file's current bytes
+  were scanned and every finding in them is revealed and decided (covers "rescan every changed
+  file", R-SC-9). The scan requirement holds even for a file with no findings.
 - `BlockedNeverPublished`: a locked secret (high confidence) is never published: it is rewritten out
   or its file is left out; an unrewritable one (minified or vendor code) only by leaving its file out
   or a rebuild that drops it (R-SC-7, R-SC-9).
@@ -22,6 +23,7 @@ Non-vacuity, checked with mutations on 2026-12-08 (each must produce a counterex
 | Mutation | Result |
 |---|---|
 | a rebuild keeps earlier scans and decisions | Safety violated |
+| submit no longer requires every included file scanned | Safety violated (added after Greptile #4110) |
 | checks settle before every check ran (live after the first pass) | Safety violated |
 | capability growth / first public publish skips review | Safety violated |
 | Remove allowed on unrewritable findings **and** Resolved ignores them | Safety violated |
