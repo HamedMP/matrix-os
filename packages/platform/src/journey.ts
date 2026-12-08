@@ -2,7 +2,7 @@ import { neverRegistered } from './substrates/metal-registration-window.js';
 import { takesOnDemandPath } from './substrates/substrate-wake.js';
 import { randomUUID } from 'node:crypto';
 import {
-  appendJourneyEvent,
+  appendJourneyTransition,
   getActiveUserMachineByClerkId,
   getSettlingCheckoutAttempt,
   getLatestJourneyEvent,
@@ -16,6 +16,7 @@ import {
 } from './db.js';
 import { getRuntimeAccessDecision, type BillingEntitlement } from './billing.js';
 import { resolveEffectiveBillingEntitlementForSlot } from './billing-entitlement-resolver.js';
+import { errorNameOf, logEvent } from './structured-log.js';
 import {
   getActivePrebillingIntent,
   type PrebillingProvisioningIntent,
@@ -317,7 +318,7 @@ export async function loadJourney(clerkUserId: string, deps: LoadJourneyDeps): P
   if (deps.recordTransition !== false) {
     await recordJourneyTransition(deps.db, clerkUserId, state, now).catch((err: unknown) => {
       // Telemetry is non-authoritative: never fail the read on a write error.
-      console.warn('[journey] transition record failed:', err instanceof Error ? err.name : typeof err);
+      logEvent('WARNING', 'journey.transition_record_failed', { clerkUserId, errorName: errorNameOf(err) });
     });
   }
 
@@ -350,10 +351,13 @@ export async function backfillFirstRunRecords(
     } catch (err: unknown) {
       // Unreachable / transient probe failure — log so systematic failures are
       // visible, then skip and retry on a later reconciler pass.
-      console.warn(
-        `[journey] first-run backfill probe failed machine=${machine.machineId}`,
-        err instanceof Error ? err.name : typeof err,
-      );
+      // INFO: the next pass retries, so a brief outage must not open a Guardian case.
+      logEvent('INFO', 'journey.first_run_backfill_probe_failed', {
+        clerkUserId: machine.clerkUserId,
+        handle: machine.handle,
+        machineId: machine.machineId,
+        errorName: errorNameOf(err),
+      });
       continue;
     }
     if (!result) continue;
@@ -375,14 +379,23 @@ export async function recordJourneyTransition(
   state: JourneyState,
   now: Date,
 ): Promise<void> {
+  // Unlocked fast path for the common unchanged read; the locked recheck below is authoritative.
   const last = await getLatestJourneyEvent(db, clerkUserId);
   if (last && last.toPhase === state.phase) return;
-  await appendJourneyEvent(db, {
+  const detail = state.settling?.delayed ? 'confirmation_delayed' : state.failure ? `attempt_${state.failure.attempt}` : null;
+  const accepted = await appendJourneyTransition(db, {
     id: randomUUID(),
     clerkUserId,
-    fromPhase: last?.toPhase ?? null,
     toPhase: state.phase,
-    detail: state.settling?.delayed ? 'confirmation_delayed' : state.failure ? `attempt_${state.failure.attempt}` : null,
+    detail,
     at: now.toISOString(),
+  });
+  if (!accepted) return;
+  logEvent('INFO', 'journey.phase', {
+    clerkUserId,
+    from: accepted.fromPhase ?? undefined,
+    to: state.phase,
+    phase: state.phase,
+    detail: detail ?? undefined,
   });
 }

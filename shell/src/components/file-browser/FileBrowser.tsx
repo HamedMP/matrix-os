@@ -20,6 +20,7 @@ import { FileDownloadProvider } from "./FileDownloadProvider";
 import { XpExplorer } from "./XpExplorer";
 import { useOrganizationDriveNavigation } from "@/stores/organization-drive-navigation";
 import { OrganizationDrivesView } from "./OrganizationDrivesView";
+import { useWebEditor } from "@/components/editor/web-editor-store";
 import { ShellFileAuthority } from "./ShellFileAuthority";
 import { FileResourceSharing } from "./FileResourceSharing";
 import { useCollaborationOrganization } from "@/lib/collaboration-organization-state";
@@ -33,6 +34,7 @@ interface FileBrowserProps {
   windowId: string;
   mobile?: boolean;
   active?: boolean;
+  onOpenApp?: (name: string, path: string) => void;
 }
 
 export function FileBrowser(props: FileBrowserProps) {
@@ -40,7 +42,7 @@ export function FileBrowser(props: FileBrowserProps) {
 }
 
 // react-doctor-disable-next-line react-doctor/no-high-complexity-react-function -- The browser coordinates keyboard shortcuts, trash, search and organization drives.
-function FileBrowserForAuthority({ windowId, mobile = false, active, identity, gatewayUrl }: FileBrowserProps & { identity: string; gatewayUrl: string }) {
+function FileBrowserForAuthority({ windowId, mobile = false, active, onOpenApp, identity, gatewayUrl }: FileBrowserProps & { identity: string; gatewayUrl: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const initialized = useRef(false);
   const [showingTrash, setShowingTrash] = useState(false);
@@ -96,6 +98,12 @@ function FileBrowserForAuthority({ windowId, mobile = false, active, identity, g
   // (flat/neumorphic/macos-glass/win11) keeps the classic chrome below.
   const isXpExplorer = themeStyle === "winxp" && !mobile;
 
+  const openInEditor = !mobile && onOpenApp ? (path: string) => {
+    const editor = useWebEditor.getState();
+    if (editor.scope?.identity !== identity) return;
+    void editor.openFile(path, identity);
+    onOpenApp("Editor", "__editor__");
+  } : undefined;
   const [openWithNotice, setOpenWithNotice] = useState<string | null>(null);
   const openInPreview = (path: string, options?: Omit<Parameters<typeof openFileTab>[1], "authority">) => {
     openFileTab(path, { ...options, authority: identity });
@@ -396,6 +404,7 @@ function FileBrowserForAuthority({ windowId, mobile = false, active, identity, g
           onStartRename={setRenamingPath}
           onCancelRename={() => setRenamingPath(null)}
           onOpenFile={openFile}
+          onOpenInEditor={openInEditor}
           showingTrash={showingTrash}
           onTrashClick={() => setShowingTrash(!showingTrash)}
           creationMenu={creationMenu}
@@ -410,7 +419,7 @@ function FileBrowserForAuthority({ windowId, mobile = false, active, identity, g
                 showingTrash={showingTrash}
               />
             )}
-            <FileContextMenu onOpenFile={openFile}>
+            <FileContextMenu onOpenFile={openFile} onOpenInEditor={!showingTrash ? openInEditor : undefined}>
               {/* ph-no-capture: the listing renders file names from the user home;
                   PostHog session replay blocks this element natively. */}
               <div className="ph-no-capture flex-1 min-w-0 overflow-auto">
