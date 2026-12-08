@@ -45,7 +45,7 @@ it("forks through the real routes and reuses its request id when retrying after 
   let failNext = true;
   const request = vi.fn(async (path: string, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", body?: unknown) => {
     const result = await h.request(path, method, body);
-    if (failNext) { failNext = false; throw Object.assign(new Error("lost"), { status: 503 }); }
+    if (failNext && method === "POST") { failNext = false; throw Object.assign(new Error("lost"), { status: 503 }); }
     return result;
   });
   const client = createWs5ChatClient(request);
@@ -57,7 +57,7 @@ it("forks through the real routes and reuses its request id when retrying after 
   await act(async () => { forked = await result.current.fork(ids[3]!); });
   expect(forked!.record.chat.title).toBe("Fork · Release notes");
   expect(forked!.copiedMessages).toBe(4);
-  const bodies = request.mock.calls.map((call) => (call[2] as { clientRequestId: string }).clientRequestId);
+  const bodies = request.mock.calls.filter((call) => call[1] === "POST").map((call) => (call[2] as { clientRequestId: string }).clientRequestId);
   expect(bodies[0]).toBe(bodies[1]);
   const forks = await h.fixture.db.selectFrom("chats").select("id").where("title", "=", "Fork · Release notes").execute();
   expect(forks).toHaveLength(1);
