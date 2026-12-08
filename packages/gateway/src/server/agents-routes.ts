@@ -27,6 +27,7 @@ const FEATURE_GATE_PORT = defineStudioV2Port<{ isEnabled(flag: string): Promise<
 import { AGENT_APPROVALS_PORT, createAgentApprovalsPort } from "../agents/approvals/push-port.js";
 import { createWaitObserver } from "../agents/wait-observer.js";
 import { createAgentOrchestrationKernelTools } from "../agents/kernel-tools.js";
+import { registerAgentOperations } from "../agents/operations.js";
 import type { AgentsAnalytics } from "../agents/analytics.js";
 import { AgentsError } from "../agents/errors.js";
 import { isInteractiveOwnerPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
@@ -231,6 +232,8 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   });
   // CLI-2: the kernel's agents_* tools, behind the same gate as the routes.
   ctx.terminalAgents.setOrchestration(createAgentOrchestrationKernelTools(async () => (await mount.enabled() ? mount.services() : null)));
+  // App OS operations (agents.* in public-api/domains/agents.ts): the SDK, CLI and MCP path.
+  registerAgentOperations({ services: () => mount.services(), ownerIds: ctx.ownerIds, env: ctx.env });
   // With the flag off or startup failed, the routes still answer 503, never 404.
   mount.mountRoutes();
   return {
