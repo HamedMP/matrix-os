@@ -1,3 +1,4 @@
+import { sanitizePinnedSlackRequest, slackMention } from "./stored-request.js";
 import { truncateSlackText } from "./text-boundary.js";
 import { matrixChatHandoffUrl, slackSpendLine, SLACK_SPEND_LINE, SLACK_CONTEXT_TRANSIENT_NOTE, SLACK_CONTEXT_UNAVAILABLE_NOTE, SLACK_EPHEMERAL_CONTEXT_MAX_BYTES, SLACK_TELEPORT_LABEL } from "@matrix-os/contracts";
 import type { SlackChecklistItem } from "./progress-reporter.js";
@@ -182,8 +183,7 @@ export class SlackCompanyService {
       proofs=(brain?.sources ?? []).map((source)=>({scopeId:project.scopeId,sourceId:source.sourceId,incarnation:source.incarnation,revision:source.revision}));
       // Only the message sent to Matrix is stored: the receipt, the Chat turn and the Brain capture.
       const mention=truncateSlackText(envelope.event.text,8000);
-      text = mention;
-      if (envelope.event.text.length > 8000) text += "\n(Slack message truncated.)";
+      text = slackMention(envelope.event.text);
       if (this.options.readThread) text += contextStaged ? SLACK_CONTEXT_TRANSIENT_NOTE : SLACK_CONTEXT_UNAVAILABLE_NOTE;
       if (envelope.companyPublicationApproved) {
         ingestion="unavailable";
@@ -211,25 +211,33 @@ export class SlackCompanyService {
     const revision = row.expected_revision ?? await this.revision(envelope,binding);
     const pinned = await this.repository.bind(row, envelope, binding, text, revision, proofs, ingestion);
     const current = await this.chat(envelope, binding);
-    // Pinned retries retain old text; verify its exact evidence before launching another run.
-    await this.verifySources(pinned,envelope);
-    const request = { clientRequestId: row.id, expectedRevision: pinned.expected_revision!, text: pinned.request_text! };
-    try {
-      const result = await this.options.execution.submit(current, request);
-      await this.repository.accepted(row, result.request.id);
-    } catch (error: unknown) {
-      if (!(error instanceof Error) || !("code" in error) || error.code !== "conflict" || !this.options.findAcceptedRequest) throw error;
-      const accepted = await this.options.findAcceptedRequest({ ownerId: envelope.ownerId, scopeId: binding.scopeId, chatId: binding.chatId, actorId: envelope.actorId, clientRequestId: row.id });
-      if (accepted) {
-        if (accepted.payloadHash !== slackIdentity(request)) throw new SlackCompanyError("conflict");
-        await this.repository.accepted(row, accepted.queuedTurnId);
-      } else {
-        const revision = await this.revision(envelope,binding);
-        await this.repository.refreshRevision(row, revision);
-        // No canonical request exists, so the same event may retry with the new revision safely.
-        throw new SlackCompanyError("unavailable");
+    const original = { clientRequestId: row.id, expectedRevision: pinned.expected_revision!, text: pinned.request_text! };
+    const request = { ...original, text: row.request_text === null ? original.text : sanitizePinnedSlackRequest(original.text, envelope.event.text) };
+    const findAccepted = () => this.options.findAcceptedRequest?.({ ownerId: envelope.ownerId, scopeId: binding.scopeId,
+      chatId: binding.chatId, actorId: envelope.actorId, clientRequestId: row.id });
+    // The pinned payload stays unchanged until acceptance, so a crash after a legacy admission
+    // can still reconcile its original hash. A new admission receives only the cleaned request.
+    const prior = request.text === original.text ? null : await findAccepted();
+    let queuedTurnId: string;
+    if (prior) {
+      if (prior.payloadHash !== slackIdentity(original) && prior.payloadHash !== slackIdentity(request)) throw new SlackCompanyError("conflict");
+      queuedTurnId = prior.queuedTurnId;
+    } else {
+      await this.verifySources(pinned,envelope);
+      try {
+        queuedTurnId = (await this.options.execution.submit(current, request)).request.id;
+      } catch (error: unknown) {
+        if (!(error instanceof Error) || !("code" in error) || error.code !== "conflict" || !this.options.findAcceptedRequest) throw error;
+        const accepted = await findAccepted();
+        if (!accepted) {
+          await this.repository.refreshRevision(row, await this.revision(envelope,binding));
+          throw new SlackCompanyError("unavailable");
+        }
+        if (accepted.payloadHash !== slackIdentity(request) && accepted.payloadHash !== slackIdentity(original)) throw new SlackCompanyError("conflict");
+        queuedTurnId = accepted.queuedTurnId;
       }
     }
+    await this.repository.accepted(row, queuedTurnId, request.text);
     this.report(envelope, [{ label: "Read your request", done: true }, { label: "Working on it", done: false }]);
     if (this.options.onAdmitted) {
       try { await this.options.onAdmitted(envelope); }

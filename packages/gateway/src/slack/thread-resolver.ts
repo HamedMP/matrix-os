@@ -21,6 +21,9 @@ export interface SlackThreadResolverOptions {
 }
 
 /** Stable Slack thread -> canonical owner Chat, deriving audience from the existing Project resolver. */
+/** Only this resolver mints Slack Chat IDs; clients cannot choose a Chat ID, so the prefix is durable Slack provenance. */
+export const SLACK_CHAT_ID_PREFIX = "chat_slack_";
+
 export function createSlackThreadResolver(options: SlackThreadResolverOptions) {
   const now = options.now ?? (() => new Date());
   const inheritance = createProjectInheritanceResolver({ db: options.db, now });
@@ -36,7 +39,7 @@ export function createSlackThreadResolver(options: SlackThreadResolverOptions) {
     const root = await options.executionRoots.resolve(owner, { kind: "project", projectId: project.resourceId });
     if (root.ref.kind !== "project" || root.ref.projectId !== project.resourceId) throw new SlackCompanyError("forbidden");
     const identity = [project.ownerId, project.scopeId, threadKey(envelope)];
-    const chatId = `chat_slack_${slackIdentity(identity).slice(0,40)}`;
+    const chatId = `${SLACK_CHAT_ID_PREFIX}${slackIdentity(identity).slice(0,40)}`;
     // Chat creation is separately atomic and idempotent. A crash may leave an owner-private orphan;
     // replay uses this same ID and resumes inheritance, without copying memberships or grants.
     const existingChat = await options.db.selectFrom("chats").select(["id","owner_type","owner_id","project_id","revision"])

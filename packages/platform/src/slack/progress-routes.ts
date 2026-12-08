@@ -2,12 +2,12 @@ import { createHash, randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { sql, type Kysely } from "kysely";
-import { SLACK_CHECKLIST_MAX_EDITS, SLACK_CHECKLIST_MIN_EDIT_MS, SLACK_PROMPT_COPY, SlackProgressRequestSchema, type SlackProgressRequest } from "@matrix-os/contracts";
+import { SLACK_ACTION_ID, SLACK_CHECKLIST_MAX_EDITS, SLACK_CHECKLIST_MIN_EDIT_MS, SLACK_PROMPT_COPY, SlackProgressRequestSchema, type SlackProgressRequest } from "@matrix-os/contracts";
 import { authorizeSlackDestination } from "./destination-authority.js";
 import { decryptSlackToken } from "./security.js";
-import { ActorIdSchema, type SlackBlock } from "./types.js";
+import { ActorIdSchema, type SlackBlock, type SlackReplyDestination } from "./types.js";
 import { SlackApiError, SlackApiRateLimitError } from "./api.js";
-import type { MessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
+import { SLACK_ROUTES_FLAG, type MessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
 import type { SlackAppRouteOptions } from "./routes.js";
 
 export interface SlackProgressDatabase {
@@ -16,9 +16,14 @@ export interface SlackProgressDatabase {
   slack_interaction_prompts: { token_hash: string; app_id: string; team_id: string; event_id: string; channel_id: string; message_ts: string | null;
     requester_slack_user: string; owner_id: string; kind: "approval" | "opt_in"; chat_id: string; run_id: string; approval_id: string;
     state: "pending" | "deciding" | "decided"; decision: "approve" | "decline" | "opt_in" | "skip" | null; lease_until: Date | string | null;
-    expires_at: Date | string; created_at: Date | string };
+    /** Names the one relay attempt that may settle a `deciding` prompt. */
+    claim_token: string | null;
+    expires_at: Date | string; created_at: Date | string;
+    post_state: "unsent" | "posting" | "posted" | null; post_lease_until: Date | string | null };
 }
 
+const PROMPT_POST_LEASE_MS = 30_000;
+const PROMPT_LOOKUP_PAGES = 3;
 export const SLACK_PROMPT_TTL_MS = 24 * 3_600_000;
 export const hashSlackActionToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
@@ -47,6 +52,75 @@ export function promptBlocks(summary: string, kind: "approval" | "opt_in", token
 export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: Kysely<SlackProgressDatabase>; gate?: MessagingFeatureGate }): Hono {
   const app = new Hono();
   const now = options.now ?? (() => new Date());
+  async function ensurePrompt(prompt: NonNullable<SlackProgressRequest["prompt"]>, destination: SlackReplyDestination, botUserId: string, token: string, at: Date): Promise<boolean> {
+    const { appId, teamId, eventId, channelId, threadTs } = destination;
+    const actionToken = randomBytes(32).toString("base64url");
+    const actionHash = hashSlackActionToken(actionToken);
+    const table = "slack_interaction_prompts";
+    // The row and approval identity survive a crash before any attempt is made. The token for that
+    // attempt is written only as a hash, in the same statement that takes the posting lease.
+    const inserted = await options.db.insertInto(table).values({ token_hash: actionHash, app_id: appId, team_id: teamId,
+      event_id: eventId, channel_id: channelId, message_ts: null, requester_slack_user: destination.slackUserId, owner_id: destination.ownerId, kind: prompt.kind,
+      chat_id: prompt.chatId, run_id: prompt.runId, approval_id: prompt.approvalId, state: "pending", decision: null, lease_until: null, claim_token: null,
+      post_state: "unsent", post_lease_until: null, expires_at: new Date(at.getTime() + SLACK_PROMPT_TTL_MS), created_at: at })
+      .onConflict((oc) => oc.columns(["app_id", "team_id", "event_id", "approval_id"]).doNothing()).returningAll().executeTakeFirst();
+    const row = inserted ?? await options.db.selectFrom(table).selectAll()
+      .where("app_id", "=", appId).where("team_id", "=", teamId).where("event_id", "=", eventId).where("approval_id", "=", prompt.approvalId).executeTakeFirst();
+    if (!row || row.message_ts || row.state !== "pending" || new Date(row.expires_at) <= at) return true;
+    if (row.chat_id !== prompt.chatId || row.run_id !== prompt.runId || row.kind !== prompt.kind || row.owner_id !== destination.ownerId
+      || row.requester_slack_user !== destination.slackUserId || row.channel_id !== channelId) return false;
+
+    const unsent = row.post_state === "unsent";
+    const postingHash = unsent ? actionHash : row.token_hash;
+    const posting = await options.db.updateTable(table).set({
+      token_hash: postingHash, post_state: "posting", post_lease_until: new Date(at.getTime() + PROMPT_POST_LEASE_MS),
+    }).where("token_hash", "=", row.token_hash).where("state", "=", "pending").where("message_ts", "is", null)
+      .where("post_state", row.post_state === null ? "is" : "=", row.post_state)
+      .where((eb) => eb.or([eb("post_lease_until", "is", null), eb("post_lease_until", "<=", at)]))
+      .returning("token_hash").executeTakeFirst();
+    if (!posting) return true;
+
+    let messageTs: string | null;
+    try {
+      if (unsent) {
+        const posted = await options.api.postMessage({ token, channelId, threadTs, text: prompt.summary,
+          blocks: promptBlocks(prompt.summary, prompt.kind, actionToken) });
+        messageTs = posted.ts;
+      } else {
+        // A missing timestamp on a legacy row or after a posting attempt is ambiguous.
+        // Look up the exact button token hash on an app-authored message, without reposting.
+        messageTs = await findPostedPrompt({ token, channelId, threadTs, botUserId, tokenHash: postingHash });
+      }
+    } catch (error: unknown) {
+      console.warn("[slack] approval prompt delivery unavailable", error instanceof Error ? error.name : "UnknownError");
+      if (unsent && (error instanceof SlackApiRateLimitError || (error instanceof SlackApiError && error.confirmedRejection))) {
+        await options.db.updateTable(table).set({ post_state: "unsent",
+          post_lease_until: error instanceof SlackApiRateLimitError ? new Date(at.getTime() + error.retryAfterSeconds * 1_000) : null })
+          .where("token_hash", "=", postingHash).where("post_state", "=", "posting").where("message_ts", "is", null).execute();
+      }
+      return false;
+    }
+    if (messageTs) await options.db.updateTable(table).set({ message_ts: messageTs, post_state: "posted", post_lease_until: null })
+      .where("token_hash", "=", postingHash).where("post_state", "=", "posting").where("message_ts", "is", null).execute();
+    return true;
+  }
+
+  async function findPostedPrompt(input: { token: string; channelId: string; threadTs: string; botUserId: string; tokenHash: string }): Promise<string | null> {
+    let cursor: string | undefined;
+    const signal = AbortSignal.timeout(10_000);
+    for (let count = 0; count < PROMPT_LOOKUP_PAGES; count++) {
+      const page = await options.api.replies({ token: input.token, channelId: input.channelId, ts: input.threadTs, cursor, includeActionIds: true, signal });
+      const found = page.messages.find((message) => message.user === input.botUserId && message.actionIds?.some((actionId) => {
+        const match = SLACK_ACTION_ID.exec(actionId);
+        return match && hashSlackActionToken(match[2]!) === input.tokenHash;
+      }));
+      if (found) return found.ts;
+      if (!page.nextCursor || cursor === page.nextCursor) break;
+      cursor = page.nextCursor;
+    }
+    return null;
+  }
+
   app.post("/internal/slack/progress", bodyLimit({ maxSize: 16 * 1024, onError: (c) => c.json({ error: "invalid" }, 413) }), async (c) => {
     c.header("Cache-Control", "no-store");
     if (!options.authenticateRuntime || !options.api.updateMessage) return c.json({ error: "unavailable" }, 503);
@@ -64,36 +138,13 @@ export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: 
     if (!authorized) return c.json({ error: "forbidden" }, 403);
     const { installed, destination } = authorized;
     // Messaging v2 is per organization; off is 503 (the owner computer keeps working without a checklist).
-    if (options.gate && !await options.gate.isEnabled("studio_v2_messaging", installed.organizationId)) return c.json({ error: "unavailable" }, 503);
+    if (options.gate && !await options.gate.isEnabled(SLACK_ROUTES_FLAG, installed.organizationId)) return c.json({ error: "unavailable" }, 503);
     const token = decryptSlackToken(installed.encryptedBotToken, options.config.tokenEncryptionKey, `${key.appId}:${key.teamId}`);
     const checklist = renderChecklist(parsed.data.items);
     const at = now();
 
     const prompt = parsed.data.prompt;
-    if (prompt) {
-      const actionToken = randomBytes(32).toString("base64url");
-      // One prompt per approval, posted as its own thread message so editing it never touches the checklist.
-      const inserted = await options.db.insertInto("slack_interaction_prompts").values({ token_hash: hashSlackActionToken(actionToken), app_id: key.appId, team_id: key.teamId,
-        event_id: key.eventId, channel_id: destination.channelId, message_ts: null, requester_slack_user: destination.slackUserId, owner_id: runtime.ownerId, kind: prompt.kind,
-        chat_id: prompt.chatId, run_id: prompt.runId, approval_id: prompt.approvalId, state: "pending", decision: null, lease_until: null,
-        expires_at: new Date(at.getTime() + SLACK_PROMPT_TTL_MS), created_at: at })
-        .onConflict((oc) => oc.columns(["app_id", "team_id", "event_id", "approval_id"]).doNothing()).returning("token_hash").executeTakeFirst();
-      if (inserted) {
-        try {
-          const posted = await options.api.postMessage({ token, channelId: destination.channelId, threadTs: destination.threadTs, text: prompt.summary,
-            blocks: promptBlocks(prompt.summary, prompt.kind, actionToken) });
-          await options.db.updateTable("slack_interaction_prompts").set({ message_ts: posted.ts }).where("token_hash", "=", inserted.token_hash).execute();
-        } catch (error: unknown) {
-          console.warn("[slack] approval prompt post failed", error instanceof Error ? error.name : "UnknownError");
-          // Only a confirmed "nothing posted" (a refusal or a 429) drops the token so a later poll posts again;
-          // an unknown result may have posted live buttons, so its token is kept.
-          if (error instanceof SlackApiRateLimitError || (error instanceof SlackApiError && error.confirmedRejection)) {
-            await options.db.deleteFrom("slack_interaction_prompts").where("token_hash", "=", inserted.token_hash).where("message_ts", "is", null).execute();
-          }
-          return c.json({ error: "unavailable" }, 503);
-        }
-      }
-    }
+    if (prompt && !await ensurePrompt(prompt, destination, installed.botUserId, token, at)) return c.json({ error: "unavailable" }, 503);
 
     const claim = await options.db.insertInto("slack_progress_messages").values({ ...{ app_id: key.appId, team_id: key.teamId, event_id: key.eventId },
       message_ts: null, state: "posting", edits: 0, last_edit_at: at, created_at: at })

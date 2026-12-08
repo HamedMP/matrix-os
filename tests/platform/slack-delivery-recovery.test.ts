@@ -4,6 +4,7 @@ import { KyselyPGlite } from "kysely-pglite";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapSlackDatabase, type SlackDatabase } from "../../packages/platform/src/slack/database.js";
+import { migrateMessagingV2 } from "../../packages/platform/src/database/migrations/messaging-v2.js";
 import { SlackRepository, SlackRepositoryError } from "../../packages/platform/src/slack/repository.js";
 import { createSlackAppRoutes, type SlackAppRouteOptions } from "../../packages/platform/src/slack/routes.js";
 import { createRealCollaborationTestDatabase } from "../gateway/collaboration-test-support.js";
@@ -48,6 +49,7 @@ beforeEach(async () => {
     const instance = await KyselyPGlite.create();
     db = new Kysely<SlackDatabase>({ dialect: instance.dialect }); destroyFixture = () => db.destroy();
   }
+  await migrateMessagingV2(db as never);
   await bootstrapSlackDatabase(db);
   repo = new SlackRepository(db, { now: () => clock });
   actor = "user_employee"; member = true; admin = true;
@@ -103,12 +105,12 @@ describe("Slack delivery recovery and dispatch fences", () => {
   it.each(["installation", "channel"])("does not dispatch after %s changes during destination persistence", async (change) => {
     await linkEmployee();
     const binding = { appId: "A123", teamId: "T123", organizationId: org, channelId: "C123", scopeId: "11111111-1111-4111-8111-111111111111", approvedOutput: true, configuredBy: "user_admin" };
-    await repo.saveChannelBinding(binding);
+    await repo.saveChannelBinding(binding, { baseRevision: 0 });
     const original = repo.recordDestination.bind(repo);
     vi.spyOn(repo, "recordDestination").mockImplementation(async (...args) => {
       await original(...args);
       if (change === "installation") await repo.revokeInstallation("A123", "T123");
-      else await repo.saveChannelBinding({ ...binding, scopeId: "22222222-2222-4222-8222-222222222222" });
+      else await repo.saveChannelBinding({ ...binding, scopeId: "22222222-2222-4222-8222-222222222222" }, { baseRevision: 1 });
     });
     expect((await app.request("/webhooks/slack/events", signed(envelope(mention)))).status).toBe(200);
     expect(dispatch).not.toHaveBeenCalled();

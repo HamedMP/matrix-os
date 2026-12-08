@@ -1,5 +1,5 @@
 import type { Kysely } from "kysely";
-import { createCollaborationTestDatabase, createRealCollaborationTestDatabase, collaborationActors as actors, collaborationIds as ids,
+import { createCollaborationTestDatabase, createRealCollaborationTestDatabase, collaborationActors as actors, collaborationIds,
   collaborationExecutionEligibility, type CollaborationTestDatabase } from "./collaboration-test-support.js";
 import { bootstrapChatDatabase } from "../../packages/gateway/src/chat/database.js";
 import { bootstrapCollaborationDatabase } from "../../packages/gateway/src/collaboration/database.js";
@@ -12,9 +12,12 @@ import { bootstrapSlackCompanyDatabase, type SlackCompanyDatabase } from "../../
 
 export const slackFixtureNow = new Date("2026-09-30T11:00:00.000Z");
 export const slackChildScopeId = "10000000-0000-4000-8000-000000000002";
+/** Same shape as the IDs the Slack thread resolver mints (`chat_slack_` + 40 hex). */
+export const slackFixtureChatId = `chat_slack_${"a".repeat(40)}`;
 
 /** One owner database with a shared company Project, its Slack thread Chat and a real Company Brain. */
 export async function createSlackMessagingFixture() {
+  const ids = { ...collaborationIds, chat: slackFixtureChatId };
   const fixture: CollaborationTestDatabase = await (process.env.MATRIX_TEST_POSTGRES_URL ? createRealCollaborationTestDatabase() : createCollaborationTestDatabase());
   const db = fixture.db;
   const now = slackFixtureNow;

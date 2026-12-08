@@ -1,11 +1,11 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
-  SlackChannelGrantUpdateSchema, SlackChannelIdParamSchema, SlackChannelPageQuerySchema, SlackChannelRouteUpdateSchema, SlackGrantIdSchema, SlackTeamParamSchema,
+  SlackChannelGrantRemoveQuerySchema, SlackChannelGrantUpdateSchema, SlackChannelIdParamSchema, SlackChannelPageQuerySchema, SlackChannelRouteUpdateSchema, SlackGrantIdSchema, SlackTeamParamSchema,
   type MessagingErrorCode, type SlackChannelRouteRow,
 } from "@matrix-os/contracts";
-import type { MessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
-import type { SlackRouteSettingsRepository } from "./route-settings.js";
+import { SLACK_ROUTES_FLAG, type MessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
+import type { SlackGrantWrite, SlackRouteSettingsRepository } from "./route-settings.js";
 import { SlackChannelNameCache } from "./channel-directory.js";
 import { decryptSlackToken } from "./security.js";
 import { ActorIdSchema } from "./types.js";
@@ -35,7 +35,7 @@ export function createSlackChannelRoutes(options: SlackAppRouteOptions & { route
     if (!installed || installed.state !== "active" || !await options.isCurrentMember({ actorId: actor.data, organizationId: installed.organizationId })) {
       return { error: fail(c, "forbidden", 403) } as const;
     }
-    if (!await options.gate.isEnabled("studio_v2_messaging", installed.organizationId)) return { error: fail(c, "unavailable", 503) } as const;
+    if (!await options.gate.isEnabled(SLACK_ROUTES_FLAG, installed.organizationId)) return { error: fail(c, "unavailable", 503) } as const;
     const admin = await options.requireOrgAdmin({ actorId: actor.data, organizationId: installed.organizationId });
     if (write && !admin) return { error: fail(c, "forbidden", 403) } as const;
     const token = decryptSlackToken(installed.encryptedBotToken, options.config.tokenEncryptionKey, `${installed.appId}:${installed.teamId}`);
@@ -80,11 +80,21 @@ export function createSlackChannelRoutes(options: SlackAppRouteOptions & { route
     if (!input.success) return fail(c, "invalid", 422);
     const found = await access(c, true);
     if ("error" in found) return found.error;
-    const result = await options.routeSettings.setChannelRoute(options.config.appId, found.teamId, params.data.channelId, input.data, found.actorId);
+    if (input.data.route === "org_agent") return fail(c, "invalid", 422);
+    const result = await options.routeSettings.setChannelRoute(options.config.appId, found.teamId, params.data.channelId, input.data, found.actorId, found.installed.generation);
+    if (result === "forbidden") return fail(c, "forbidden", 403);
     if (result === "conflict") return fail(c, "conflict", 409);
     c.header("Cache-Control", "no-store");
     return c.json({ saved: true });
   });
+  /** R-X2: a stale grant write changes nothing and is handed the channel's current route, revision and grants. */
+  function grantWritten(c: Context, result: SlackGrantWrite, removed: boolean) {
+    c.header("Cache-Control", "no-store");
+    if (result.status === "forbidden") return fail(c, "forbidden", 403);
+    if (result.status === "capacity") return fail(c, "rate_limited", 429);
+    if (result.status === "conflict") return c.json({ error: "conflict" satisfies MessagingErrorCode, current: result.current }, 409);
+    return removed ? c.body(null, 204) : c.json({ saved: true, revision: result.revision });
+  }
 
   app.put("/api/slack/workspaces/:teamId/channels/:channelId/grants/:grantId", limit, async (c) => {
     const params = SlackChannelIdParamSchema.safeParse({ teamId: c.req.param("teamId"), channelId: c.req.param("channelId") });
@@ -93,19 +103,19 @@ export function createSlackChannelRoutes(options: SlackAppRouteOptions & { route
     if (!params.success || !grantId.success || !input.success) return fail(c, "invalid", 422);
     const found = await access(c, true);
     if ("error" in found) return found.error;
-    const result = await options.routeSettings.setGrant(options.config.appId, found.teamId, params.data.channelId, grantId.data, input.data.access, found.actorId);
-    if (result === "capacity") return fail(c, "rate_limited", 429);
-    return c.json({ saved: true });
+    return grantWritten(c, await options.routeSettings.setGrant(options.config.appId, found.teamId, params.data.channelId, grantId.data, input.data.access, found.actorId,
+      { baseRevision: input.data.baseRevision, generation: found.installed.generation }), false);
   });
 
   app.delete("/api/slack/workspaces/:teamId/channels/:channelId/grants/:grantId", limit, async (c) => {
     const params = SlackChannelIdParamSchema.safeParse({ teamId: c.req.param("teamId"), channelId: c.req.param("channelId") });
     const grantId = SlackGrantIdSchema.safeParse(c.req.param("grantId"));
-    if (!params.success || !grantId.success) return fail(c, "invalid", 422);
+    const query = SlackChannelGrantRemoveQuerySchema.safeParse(c.req.query());
+    if (!params.success || !grantId.success || !query.success) return fail(c, "invalid", 422);
     const found = await access(c, true);
     if ("error" in found) return found.error;
-    await options.routeSettings.removeGrant(options.config.appId, found.teamId, params.data.channelId, grantId.data);
-    return c.body(null, 204);
+    return grantWritten(c, await options.routeSettings.removeGrant(options.config.appId, found.teamId, params.data.channelId, grantId.data, found.actorId,
+      { baseRevision: query.data.baseRevision, generation: found.installed.generation }), true);
   });
   return app;
 }

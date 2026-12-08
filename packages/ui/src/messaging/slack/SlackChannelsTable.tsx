@@ -27,8 +27,13 @@ function RouteCell({ row, canEdit, bound, onChange }: { row: SlackChannelRouteRo
       options={[{ value: "unbound", label: RUNS_ON.project }, { value: "disabled", label: RUNS_ON.disabled }]}
       onChange={(value) => onChange(value as "disabled" | "unbound")} />;
   }
-  return <MessagingSelect label={label} value={row.route}
-    options={[{ value: "org_agent", label: RUNS_ON.org_agent }, { value: "disabled", label: RUNS_ON.disabled }, { value: "unbound", label: RUNS_ON.unbound }]}
+  // The org agent computer (route 3) is not built yet, so it is never offered; a channel that already has it
+  // shows it as its current value, so an admin can move it away.
+  const options = [
+    ...(row.route === "org_agent" ? [{ value: "org_agent", label: `${RUNS_ON.org_agent} (not available yet)` }] : []),
+    { value: "disabled", label: RUNS_ON.disabled }, { value: "unbound", label: RUNS_ON.unbound },
+  ];
+  return <MessagingSelect label={label} value={row.route} options={options}
     onChange={(value) => onChange(value as "org_agent" | "disabled" | "unbound")} />;
 }
 
@@ -57,6 +62,7 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [conflict, setConflict] = useState<{ channelId: string; route: "org_agent" | "disabled" | "unbound" } | null>(null);
   const [failed, setFailed] = useState(false);
+  const [grantsChanged, setGrantsChanged] = useState(false);
   // Channels the server reported as project-bound keep that binding while disabled.
   const [projectBound, setProjectBound] = useState<ReadonlySet<string>>(new Set());
 
@@ -119,11 +125,16 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
   };
   const grant = async (row: SlackChannelRouteRow, grantId: string, add: boolean) => {
     setFailed(false);
+    setGrantsChanged(false);
     try {
-      if (add) await client.slack.grants.set(teamId, row.channelId, grantId, "read");
-      else await client.slack.grants.remove(teamId, row.channelId, grantId);
+      // Every grant write carries the channel revision this table holds (R-X2).
+      const result = add ? await client.slack.grants.set(teamId, row.channelId, grantId, "read", row.revision)
+        : await client.slack.grants.remove(teamId, row.channelId, grantId, row.revision);
+      // Changed elsewhere: nothing was written, so show what is there now instead of a merged guess.
+      if (result === "conflict") { setGrantsChanged(true); await refresh(); return; }
       // The row changes only after the server confirms.
-      patchRow(row.channelId, { grants: add ? [...row.grants.filter((g) => g.grantId !== grantId), { grantId, access: "read" }] : row.grants.filter((g) => g.grantId !== grantId) });
+      patchRow(row.channelId, { revision: row.revision + 1,
+        grants: add ? [...row.grants.filter((g) => g.grantId !== grantId), { grantId, access: "read" }] : row.grants.filter((g) => g.grantId !== grantId) });
     } catch (error: unknown) {
       console.warn("[messaging] Slack grant save failed", error instanceof Error ? error.name : "UnknownError");
       setFailed(true);
@@ -154,6 +165,7 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
           <Button size="sm" variant="secondary" type="button" onClick={() => { setConflict(null); void refresh(); }}>Use theirs</Button>
         </div>
       ) : null}
+      {grantsChanged ? <p role="alert" style={{ fontSize: 12 }}>Changed elsewhere. This is the latest; make your change again.</p> : null}
       {failed ? <p role="alert" style={{ fontSize: 12 }}>Couldn't save. Your change is still shown; try again.</p> : null}
       <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid var(--matrix-border, var(--border))", borderRadius: 12 }}>
         <thead><tr><th style={head}>Channel</th><th style={head}>Runs on</th><th style={head}>Tool grants</th><th style={head}>Who can ask</th></tr></thead>

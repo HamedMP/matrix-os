@@ -26,6 +26,14 @@ describe("durable private Slack personal transport",()=>{
   expect(text.isWellFormed()).toBe(true);
   expect(text).toBe("a".repeat(prefix)+(prefix===7998?"😀":"")+"\n(Slack message truncated.)");
  });
+ it("ends a DM reply with the live-session line when the Matrix origin is known (Codex P2)",async()=>{
+  await service.close();
+  service=new SlackPersonalService({db,ownerId:envelope.ownerId,now:()=>now,resolvePersonalChat,submitPersonal,sendReply,teleportOrigin:"https://app.matrix-os.com",
+   readResult:async()=>({status:"completed",requestingActorId:envelope.ownerId,runId:"run_private",text:"Done."})});
+  await service.receive(envelope);await service.drain();await service.drain();
+  expect(sendReply).toHaveBeenCalledTimes(1);
+  expect(sendReply.mock.calls[0][0].text).toMatch(/^Done\.\n\nOpen the live session in Matrix: https:\/\/app\.matrix-os\.com\/open\?chat=chat_private/);
+ });
  it("durably deduplicates before ACK and keeps one personal Chat across restart",async()=>{
   expect(await service.receive(envelope)).toMatchObject({accepted:true,duplicate:false});expect(await service.receive(envelope)).toMatchObject({accepted:true,duplicate:true});expect(submitPersonal).not.toHaveBeenCalled();
   await service.drain();expect(submitPersonal).toHaveBeenCalledTimes(1);await service.close();service=create();completed=true;await service.drain();await service.drain();
