@@ -1,16 +1,21 @@
-import type { AppAiRouteRuntime } from "../../app-ai/runtime.js";
+import type { AppAiRouteRuntime, BuiltInAppAiId } from "../../app-ai/runtime.js";
 import type { BrainAnswerPort, BrainAnswerRoute } from "./service.js";
 
 /**
- * Brain's identity in the owner's app-AI policy (`system/app-ai.json`).
+ * Brain's reserved built-in identity in the owner's app-AI policy (`system/app-ai.json`).
  *
- * Grant decision: Brain needs the same owner grant as any other app. The only first-party rule the
- * app-AI runtime has is the default for the shipped office apps, which applies while no owner policy
- * exists and the installed copy under `~/apps` is the trusted first-party one. Brain is a built-in,
- * not an installed app, so that rule cannot vouch for it, and no default is invented here: until the
- * owner lists `brain` under app AI, Ask has no route and answers `no_route`.
+ * Grant decision (owner decision, 2026-12-08): Brain Ask is on by default and the owner can turn it
+ * off. Brain is a built-in, not an installed app, so its grant is `builtIn.brain` in the policy and
+ * not an entry in `apps`:
+ *
+ *   { "apps": [...], "builtIn": { "brain": false } }   // Ask off; absent or true means on
+ *
+ * The two namespaces never meet. The app bridge identifies an installed app by its slug and checks
+ * `apps` only, so an installed app named `brain` gets nothing from this grant, and `"brain"` in
+ * `apps` grants that app and nothing to Ask. The full policy shape is documented on the schema in
+ * `app-ai/runtime.ts`.
  */
-export const BRAIN_APP_AI_ID = "brain";
+export const BRAIN_BUILT_IN_AI_ID: BuiltInAppAiId = "brain";
 
 const UNAVAILABLE: BrainAnswerRoute = { available: false, label: "", allowsGoogleData: false };
 
@@ -33,7 +38,7 @@ export function createKernelBrainAnswer(options: { appAi: () => AppAiRouteRuntim
       const appAi = options.appAi();
       if (!appAi) return UNAVAILABLE;
       try {
-        const route = await appAi.resolveRoute(BRAIN_APP_AI_ID, signal);
+        const route = await appAi.resolveRoute(BRAIN_BUILT_IN_AI_ID, signal);
         return route ? { available: true, label: route.label, allowsGoogleData: false, routeId: route.id } : UNAVAILABLE;
       } catch (error: unknown) {
         // An unreadable policy or provider state is not a route: fail closed, keep the cause server-side.
@@ -45,7 +50,7 @@ export function createKernelBrainAnswer(options: { appAi: () => AppAiRouteRuntim
       const appAi = options.appAi();
       if (!appAi || !route?.available || !route.routeId) throw new Error("BrainAskRouteUnavailable");
       try {
-        return (await appAi.generateOnRoute({ app: BRAIN_APP_AI_ID, routeId: route.routeId, prompt }, signal)).text;
+        return (await appAi.generateOnRoute({ builtIn: BRAIN_BUILT_IN_AI_ID, routeId: route.routeId, prompt }, signal)).text;
       } catch (error: unknown) {
         // One generic failure for the caller; the route and its provider are never named.
         console.warn("[brain] ask completion refused or failed:", error instanceof Error ? error.name : typeof error);

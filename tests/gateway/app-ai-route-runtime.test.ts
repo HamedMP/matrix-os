@@ -42,55 +42,54 @@ beforeEach(async () => {
 });
 afterEach(async () => { await rm(home, { recursive: true, force: true }); });
 
-it("resolves the granted app's selected route with a stable id and label", async () => {
-  await grant({ apps: ["brain"] });
+it("resolves the built-in's selected route with a stable id and label", async () => {
+  await grant({ apps: [] });
   expect(await runtime().resolveRoute("brain", signal())).toEqual({
     id: appAiRouteId(selection(A)), label: `Matrix AI · ${A}`, selection: selection(A),
   });
   expect(fetchImpl).not.toHaveBeenCalled();
 });
 
-it("resolves no route without a grant, for a legacy fixed-model grant, or without a selection", async () => {
-  expect(await runtime().resolveRoute("brain", signal())).toBeNull();
-  await grant({ apps: ["notes"] });
+it("resolves no route when the owner turned the built-in off, for a legacy fixed-model policy, or without a selection", async () => {
+  await grant({ apps: ["brain"], builtIn: { brain: false } });
   expect(await runtime().resolveRoute("brain", signal())).toBeNull();
   await grant({ apps: ["brain"], model: "claude-sonnet-5" });
   expect(await runtime().resolveRoute("brain", signal())).toBeNull();
-  await grant({ apps: ["brain"] });
+  await grant({ apps: [] });
   active = null;
   expect(await runtime().resolveRoute("brain", signal())).toBeNull();
 });
 
 it("generates on exactly the resolved route", async () => {
-  await grant({ apps: ["brain"] });
+  await grant({ apps: [] });
   const api = runtime();
   const route = (await api.resolveRoute("brain", signal()))!;
-  expect(await api.generateOnRoute({ app: "brain", routeId: route.id, prompt: "notes" }, signal())).toEqual({ text: "result" });
+  expect(await api.generateOnRoute({ builtIn: "brain", routeId: route.id, prompt: "notes" }, signal())).toEqual({ text: "result" });
   expect(sentModel()).toBe(A);
 });
 
 it("sends nothing when the selection, the fixed policy route or the grant changed after resolving", async () => {
-  await grant({ apps: ["brain"] });
+  await grant({ apps: [] });
   const api = runtime();
   const route = (await api.resolveRoute("brain", signal()))!;
   active = B;
-  await expect(api.generateOnRoute({ app: "brain", routeId: route.id, prompt: "notes" }, signal())).rejects.toThrow();
+  await expect(api.generateOnRoute({ builtIn: "brain", routeId: route.id, prompt: "notes" }, signal())).rejects.toThrow();
   active = A;
   await grant({ apps: ["brain"], route: selection(B) });
-  await expect(api.generateOnRoute({ app: "brain", routeId: route.id, prompt: "notes" }, signal())).rejects.toThrow();
-  await grant({ apps: [] });
-  await expect(api.generateOnRoute({ app: "brain", routeId: route.id, prompt: "notes" }, signal())).rejects.toThrow();
+  await expect(api.generateOnRoute({ builtIn: "brain", routeId: route.id, prompt: "notes" }, signal())).rejects.toThrow();
+  await grant({ apps: ["brain"], builtIn: { brain: false } });
+  await expect(api.generateOnRoute({ builtIn: "brain", routeId: route.id, prompt: "notes" }, signal())).rejects.toThrow();
   await grant({ apps: ["brain"], model: "claude-sonnet-5" });
-  await expect(api.generateOnRoute({ app: "brain", routeId: route.id, prompt: "notes" }, signal())).rejects.toThrow();
+  await expect(api.generateOnRoute({ builtIn: "brain", routeId: route.id, prompt: "notes" }, signal())).rejects.toThrow();
   expect(fetchImpl).not.toHaveBeenCalled();
 });
 
 it("refuses work once the shared app-AI lifetime is shutting down", async () => {
-  await grant({ apps: ["brain"] });
+  await grant({ apps: [] });
   const shutdown = new AbortController();
   const api = runtime({ signal: shutdown.signal, track: (operation) => operation() });
   const route = (await api.resolveRoute("brain", signal()))!;
   shutdown.abort();
-  await expect(api.generateOnRoute({ app: "brain", routeId: route.id, prompt: "notes" }, signal())).rejects.toThrow();
+  await expect(api.generateOnRoute({ builtIn: "brain", routeId: route.id, prompt: "notes" }, signal())).rejects.toThrow();
   expect(fetchImpl).not.toHaveBeenCalled();
 });
