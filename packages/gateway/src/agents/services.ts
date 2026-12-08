@@ -146,15 +146,19 @@ export async function createAgentOrchestrationServices(options: {
   for (const source of sources) source.start();
 
   const maintenance = setInterval(() => {
-    void Promise.all([inbox.sweep(), stream.sweepEvents(), sessions.sweep(ownerId), decisions.sweep(ownerId)]).catch((error: unknown) => {
+    void Promise.all([inbox.sweep(), stream.sweepEvents(), sessions.sweep(ownerId)]).catch((error: unknown) => {
       console.warn("[agents] maintenance sweep failed:", error instanceof Error ? error.name : "unknown_error");
     });
   }, MAINTENANCE_MS);
   maintenance.unref?.();
-  // Holds pass even when no bridge polls (a killed hook): expire them so nothing waits forever (LIV).
+  // Holds and decision deadlines pass even when nobody polls (a killed hook, an unread gate):
+  // expire them within seconds so nothing waits on a dead card (LIV, ORC-3).
   const holdSweep = setInterval(() => {
     void approvals.sweep(ownerId).catch((error: unknown) => {
       console.warn("[agents] approval sweep failed:", error instanceof Error ? error.name : "unknown_error");
+    });
+    void decisions.sweep(ownerId).catch((error: unknown) => {
+      console.warn("[agents] decision sweep failed:", error instanceof Error ? error.name : "unknown_error");
     });
   }, 5_000);
   holdSweep.unref?.();
