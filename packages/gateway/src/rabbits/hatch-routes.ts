@@ -7,8 +7,9 @@ import { RabbitError } from "./errors.js";
 import { publicDraft, type HatchDraftRepository } from "./drafts.js";
 import type { RabbitHatchService } from "./hatch-service.js";
 import { templatePayload, templateSummaries } from "./template-catalog.js";
+import { isInteractiveOwnerPrincipal, type RequestPrincipal } from "../request-principal.js";
 
-type Principal = { userId: string; scopes?: readonly string[] };
+type Principal = RequestPrincipal & { scopes?: readonly string[] };
 
 /** Hatch drafts and the hatch commit (FR-6, FR-11). Mount before `/api/rabbits/:rabbitId`. */
 export function registerRabbitHatchRoutes(routes: Hono, options: {
@@ -66,9 +67,11 @@ export function registerRabbitHatchRoutes(routes: Hono, options: {
     return json(context, { discarded: true });
   });
   routes.post("/api/rabbits/drafts/:draftId/hatch", options.limit, async (context) => {
-    const { userId } = principal(context, "rabbits.write");
+    const value = principal(context, "rabbits.write");
     const request = await body(context, HatchCommitRequestSchema);
-    const result = await options.hatch.hatch(userId, draftId(context), request);
+    // Like /autonomy, only an owner session may choose the new rabbit's autonomy.
+    const ownerSession = !value.scopes && isInteractiveOwnerPrincipal(context, value);
+    const result = await options.hatch.hatch(value.userId, draftId(context), request, { ownerSession });
     return json(context, result, result.operation === "created" ? 201 : 200);
   });
 }
