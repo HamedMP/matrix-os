@@ -119,7 +119,43 @@ describe("member text interviews: consent, answer, review and share", () => {
     const invitations = await (await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/invitations`))).json();
     expect(invitations.items[0]).toMatchObject({ status: "in_progress", progress: "Finished · reviewing" });
     const overview = await (await app.request(req(`/api/discovery/programmes/${pid}/overview`))).json();
-    expect(overview.stats[0]).toMatchObject({ value: 0, detail: "of 1 invited · 1 awaiting release" });
+    expect(overview.stats[0]).toMatchObject({ value: 0, detail: "of 1 invited" });
+  });
+
+  it("records completion at Share and shows a hidden-name completion from the next UTC day, never at Share time", async () => {
+    const sessions = new SessionService({ db: handle.db as never, interviews: runtime.interviews!, now: () => clock });
+    const stat = async () => (await (await app.request(req(`/api/discovery/programmes/${pid}/overview`))).json()).stats[0];
+    const events = async () => DiscoveryEventPageSchema.parse(await (await app.request(req(`/api/discovery/programmes/${pid}/events`))).json()).items;
+    const jonas = async () => (await invitationRows()).find(({ participant }) => participant.displayName === "Person jonas");
+    await invite("member:waiting");
+    await invite("member:jonas");
+    let session = RespondentSessionSchema.parse(await (await postStart("member:jonas")).json());
+    session = RespondentSessionSchema.parse(await (await control(session, "end", "member:jonas")).json());
+    const reviewing = { home: await stat(), row: await jonas(), events: await events() };
+    expect(reviewing.home).toMatchObject({ value: 0, detail: "of 2 invited" });
+
+    clock = new Date("2026-12-08T09:12:00.000Z");
+    expect((await share(session, "member:jonas")).status).toBe(200);
+    // Completion is on record, apart from any release.
+    expect(await handle.db.selectFrom("discovery_invitations").select("completed_at").where("id", "=", reviewing.row!.id).executeTakeFirstOrThrow()).toEqual({ completed_at: clock });
+    // Nothing the organiser can read moved when Share was pressed: no count, no status, no event.
+    expect({ home: await stat(), row: await jonas(), events: await events() }).toEqual(reviewing);
+    clock = new Date("2026-12-08T23:59:59.000Z");
+    expect(await sessions.discloseCompletions()).toBe(0);
+    expect(await stat()).toEqual(reviewing.home);
+
+    // From the next UTC day the completion counts, although no transcript has been released.
+    clock = new Date("2026-12-09T00:00:00.000Z");
+    expect(await sessions.discloseCompletions()).toBe(1);
+    expect(await sessions.discloseCompletions()).toBe(0);
+    expect(await stat()).toMatchObject({ value: 1, detail: "of 2 invited" });
+    expect(await jonas()).toMatchObject({ status: "done", progress: "Done" });
+    expect(await transcriptList()).toEqual({ items: [], nextCursor: null, aggregate: { completed: 1, minimumGroup: 3 } });
+    // An open Home is told to refresh, with the day only.
+    expect((await events()).slice(reviewing.events.length)).toMatchObject([{ type: "session.state", payload: { interviewId: iid }, at: "2026-12-09T00:00:00.000Z" }]);
+    clock = new Date("2026-12-11T09:00:00.000Z");
+    const reminded = await (await app.request(req(`${interviewPath()}/invitations/remind`, { method: "POST", body: { invitationIds: [reviewing.row!.id] } }))).json();
+    expect(reminded).toMatchObject({ reminded: [], skipped: [{ id: reviewing.row!.id, reason: "not_open" }] });
   });
 
   /** Start (an admin enrols themselves), answer once, end and Share. */

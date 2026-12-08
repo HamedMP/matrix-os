@@ -113,6 +113,9 @@ describe("discovery migrations (owner Postgres)", () => {
       expect(released.map(({ released_attribution }) => released_attribution)).toEqual([null, "Clerk, Finance", "Clerk, Finance", "Clerk, Finance", null]);
       expect(await handle.db.selectFrom("discovery_consents").selectAll().orderBy("id").execute()).toEqual(before.consents);
       expect(await invitations()).toEqual(before.invitations);
+      // Every share counts as a completion from when it was made, released or not.
+      const completed = await handle.db.selectFrom("discovery_invitations").select("completed_at").orderBy("id").execute();
+      expect(completed.map((row) => row.completed_at)).toEqual([null, at(11), at(12), at(13), at(14)]);
       const index = await sql<{ n: string }>`SELECT count(*)::text AS n FROM pg_indexes WHERE indexname = 'idx_discovery_sessions_pending_release'`.execute(handle.db);
       expect(index.rows[0]!.n).toBe("1");
     });

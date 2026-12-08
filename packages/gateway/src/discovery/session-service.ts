@@ -94,13 +94,33 @@ export class SessionService {
     this.now = options.now ?? (() => new Date());
   }
 
-  /** Programme-wide completion count without identifying anyone awaiting release. */
-  async completedAwaitingPublication(programmeId: string): Promise<number> {
-    const row = await this.options.db.selectFrom("discovery_interview_sessions")
-      .select((eb) => eb.fn.countAll<string>().as("total"))
-      .where("programme_id", "=", programmeId).where("state", "=", "shared").where("released_at", "is", null)
-      .executeTakeFirstOrThrow();
-    return Number(row.total);
+  /**
+   * Shows recorded completions to the organiser. Completion is stored at Share
+   * (`completed_at`) and is independent of release, but a hidden-name completion becomes
+   * visible (roster status, Home counts, the transcript aggregate) only from the next UTC day,
+   * in one step with everyone else who shared that day. Pressing Share therefore changes
+   * nothing an organiser can observe at that moment, and the step is not tied to any cohort.
+   * The hourly sweep calls this; each programme gets one day-stamped event so Home refreshes.
+   */
+  async discloseCompletions(now: Date = this.now(), batch = 200): Promise<number> {
+    const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const due = await this.options.db.selectFrom("discovery_invitations").select("programme_id").distinct()
+      .where("completed_at", "<", dayStart).where("status", "<>", "done").limit(batch).execute();
+    let disclosed = 0;
+    for (const { programme_id: programmeId } of due) {
+      disclosed += await this.options.db.transaction().execute(async (trx) => {
+        await lockDiscoveryProgramme(trx, programmeId);
+        const rows = await trx.updateTable("discovery_invitations")
+          .set({ status: "done", progress: "Done", updated_at: now })
+          .where("programme_id", "=", programmeId).where("completed_at", "<", dayStart).where("status", "<>", "done")
+          .returning("interview_id").execute();
+        for (const interviewId of new Set(rows.map((row) => row.interview_id))) {
+          await appendDiscoveryEvent(trx, programmeId, "session.state", { interviewId }, now);
+        }
+        return rows.length;
+      });
+    }
+    return disclosed;
   }
 
   /** The consent card for a draft, with the hash an agreement must send back and the record stores. */
@@ -414,11 +434,12 @@ export class SessionService {
         policy_version: CONSENT_POLICY_VERSION, text_sha256: sha256(shareConsentText(choices)), channel: "matrix", at,
         show_name: choices.showName, keep_audio: choices.keepAudio,
       }).execute();
-      // Someone who shows their name is published under it now, so the roster can say so.
-      // A hidden-name share leaves the roster as it was: see the release policy.
-      if (choices.showName) {
-        await trx.updateTable("discovery_invitations").set({ status: "done", progress: "Done", updated_at: at }).where("id", "=", row.invitation_id).execute();
-      }
+      // Completion is recorded now, whatever happens to the transcript. Someone who shows their
+      // name is published under it in this transaction, so the roster can say so at once.
+      // A hidden-name share changes nothing the organiser can read: see discloseCompletions.
+      await trx.updateTable("discovery_invitations")
+        .set({ completed_at: at, ...(choices.showName ? { status: "done" as const, progress: "Done", updated_at: at } : {}) })
+        .where("id", "=", row.invitation_id).execute();
       await publishSharedTranscripts(trx, row.programme_id, row.interview_id, at);
     });
     return this.get(sessionId, actorId);

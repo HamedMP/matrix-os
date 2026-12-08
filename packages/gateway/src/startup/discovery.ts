@@ -99,10 +99,8 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
   const interviews = new InterviewService({ db, hostKey: loadHostKey, inbox: options.inbox ?? null, mailer: options.mailer ?? null, now, warn });
   const sessions = new SessionService({ db, interviews, now });
   const overview = new OverviewService(programmes, {
-    interviews: async (pid) => {
-      const [coverage, awaitingRelease] = await Promise.all([interviews.coverage(pid), sessions.completedAwaitingPublication(pid)]);
-      return { ...coverage, awaitingRelease };
-    },
+    // One statement, so the count, its detail and the team rows come from one snapshot.
+    interviews: (pid) => interviews.coverage(pid),
     counts: async () => ({ interviews: await interviews.countAll(await programmes.activeIds()) }),
     ...options.sources,
   }, now);
@@ -130,6 +128,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     sweeping = Promise.allSettled([
       pruneDiscoveryEvents(db, now()).catch((error: unknown) => warn("discovery_event_prune_failed", error)),
       sessions.sweepExpired(now()).catch((error: unknown) => warn("discovery_session_sweep_failed", error)),
+      sessions.discloseCompletions(now()).catch((error: unknown) => warn("discovery_completion_disclosure_failed", error)),
       interviews.reconcileReminders(now()).catch((error: unknown) => warn("discovery_reminder_reconcile_failed", error)),
       ...(homePath ? [sweepDiscoveryHostKeyTemps(homePath).catch((error: unknown) => warn("discovery_host_key_sweep_failed", error))] : []),
     ]).finally(() => {

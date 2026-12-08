@@ -23,7 +23,11 @@ export interface TeamCounts {
  * home shows the 78.35 empty state instead of an invented number.
  */
 export interface OverviewSources {
-  interviews?(programmeId: string): Promise<{ done: number; invited: number; awaitingRelease?: number; byTeam: Record<string, { invited: number; done: number }> }>;
+  /**
+   * `done` is completions the roster shows by name. It must come from one snapshot with
+   * `byTeam`, and must not carry an exact count of shares not yet shown or released.
+   */
+  interviews?(programmeId: string): Promise<{ done: number; invited: number; byTeam: Record<string, { invited: number; done: number }> }>;
   responses?(programmeId: string): Promise<{ total: number; open: number }>;
   captures?(programmeId: string): Promise<{ total: number; hours: number; byTeam: Record<string, number> }>;
   processes?(programmeId: string): Promise<{ total: number; endToEnd: number }>;
@@ -57,7 +61,7 @@ export class OverviewService {
     const { programme, rabbits } = detail;
     const pid = programme.id;
     const [interviews, responses, captures, processes, sops, opportunities, needsCredit] = await Promise.all([
-      this.sources.interviews?.(pid) ?? { done: 0, invited: 0, awaitingRelease: 0, byTeam: {} as Record<string, { invited: number; done: number }> },
+      this.sources.interviews?.(pid) ?? { done: 0, invited: 0, byTeam: {} as Record<string, { invited: number; done: number }> },
       this.sources.responses?.(pid) ?? { total: 0, open: 0 },
       this.sources.captures?.(pid) ?? { total: 0, hours: 0, byTeam: {} as Record<string, number> },
       this.sources.processes?.(pid) ?? { total: 0, endToEnd: 0 },
@@ -71,9 +75,7 @@ export class OverviewService {
         key: "interviews",
         label: "Interviews",
         value: interviews.done,
-        detail: interviews.invited > 0
-          ? `of ${interviews.invited} invited${interviews.awaitingRelease ? ` · ${interviews.awaitingRelease} awaiting release` : ""}`
-          : null,
+        detail: interviews.invited > 0 ? `of ${interviews.invited} invited` : null,
         href: { view: "interviews", programmeId: pid, filter: { status: "done" } },
       },
       {

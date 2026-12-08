@@ -54,6 +54,8 @@ export async function claimReminders(
       .where("interview_id", "=", interviewId)
       .where("id", "in", ids)
       .where("status", "in", ["invited", "in_progress", "abandoned"])
+      // Eligibility follows the completion record, not what the roster shows yet.
+      .where("completed_at", "is", null)
       .where(sql<boolean>`progress IS DISTINCT FROM ${INVITATION_REVIEW_PROGRESS}`)
       .where("remind_count", "<", INTERVIEW_LIMITS.remindMaxPerPerson)
       .where((eb) => eb(eb.fn.coalesce("last_reminded_at", "invited_at"), "<=", cooldownCutoff))
