@@ -123,6 +123,8 @@ export const ThemeActiveSchema = z.object({
   fellBack: z.boolean(),
   /** The applied file or app theme's data, so any renderer can derive its palette (Electron, mobile). */
   dataTheme: ThemeFileSchema.nullable().optional(),
+  /** Set after the applied theme file disappeared and Matrix switched to Matrix (E7); renderers toast it once while fresh. */
+  notice: z.object({ kind: z.literal("theme_missing"), themeId: ThemeIdSchema, at: z.string().max(40) }).optional(),
 });
 export type ThemeActive = z.infer<typeof ThemeActiveSchema>;
 

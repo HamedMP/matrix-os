@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
-import { BUILTIN_THEMES, themeSourceOf, type ThemeActive, type ThemeFile } from "@matrix-os/contracts/theme-file";
+import { BUILTIN_THEMES, THEME_ID_PATTERN, themeSourceOf, type ThemeActive, type ThemeFile } from "@matrix-os/contracts/theme-file";
 import { readAppTheme, readThemeFile, summarizeThemeFile } from "./catalog.js";
 import { capturePublicApiEvent } from "../public-api/analytics.js";
 
@@ -69,7 +69,11 @@ export function createThemeStore(homePath: string) {
     const mode = appearance.mode === "dark" || appearance.mode === "system" ? appearance.mode : "light";
     const accent = typeof appearance.accent === "string" && HEX.test(appearance.accent) ? appearance.accent.toLowerCase() : null;
     const revision = typeof json.revision === "number" && Number.isSafeInteger(json.revision) && json.revision >= 0 ? json.revision : 0;
-    return { themeId, mode, accent, revision, fellBack, dataTheme };
+    const raw = json.notice as { kind?: unknown; themeId?: unknown; at?: unknown } | undefined;
+    const notice = raw && raw.kind === "theme_missing" && typeof raw.themeId === "string" && THEME_ID_PATTERN.test(raw.themeId)
+      && raw.themeId.length <= 120 && typeof raw.at === "string" && raw.at.length <= 40 && Number.isFinite(Date.parse(raw.at))
+      ? { kind: "theme_missing" as const, themeId: raw.themeId, at: raw.at } : null;
+    return { themeId, mode, accent, revision, fellBack, dataTheme, ...(notice ? { notice } : {}) };
   }
 
   async function apply(patch: { baseRevision: number; themeId?: string; mode?: "light" | "dark" | "system"; accent?: string | null }) {
