@@ -46,3 +46,11 @@ export function joinNames(names: readonly string[]): string {
   if (names.length <= 1) return names.join("");
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
+
+/**
+ * How to give an installed app a service it was installed without. Connecting the service later
+ * only links the account: the app's access is set at install, so it has to be installed again.
+ */
+export function restoreAccessCopy(names: readonly string[]): string {
+  return `To add access later, connect ${joinNames(names)}, then uninstall the app in My apps and install it again. Its data is kept.`;
+}

@@ -13,7 +13,7 @@ import { Dialog } from "../Dialog.js";
 import { StoreAppIcon, StoreIntegrationChip } from "./StoreParts.js";
 import { StoreRequestError, type StoreClient, type StorePort } from "./store-port.js";
 import { OrgApprovalRequest } from "./OrgApprovalRequest.js";
-import { humanizeAction, installSteps, isServiceConnected, isTerminal, joinNames, progressLines, reviewedSkips, skippedServices, type InstallStep } from "./install-model.js";
+import { humanizeAction, installSteps, isServiceConnected, isTerminal, joinNames, progressLines, restoreAccessCopy, reviewedSkips, skippedServices, type InstallStep } from "./install-model.js";
 import { Button } from "../Button.js";
 
 const JOB_POLL_MS = 400;
@@ -100,7 +100,7 @@ function IntegrationsStep({ plan, inventory, gate, connect, onConnect, onRetryIn
         })}
       </ul>
       <InventoryNotice gate={gate} onRetry={onRetryInventory} />
-      {missing.length > 0 && gate === "ready" ? <p className="mxs-muted">Without {joinNames(missing.map(s => s.name))}, the app runs in limited mode until you connect {missing.length === 1 ? "it" : "them"}.</p> : null}
+      {missing.length > 0 && gate === "ready" ? <p className="mxs-muted">Without {joinNames(missing.map(s => s.name))}, the app is installed with limited access. {restoreAccessCopy(missing.map(s => s.name))}</p> : null}
       <p className="mxs-muted mxs-dialog__foot-note">Uses Matrix integrations. Revoke any time in Settings → Integrations.</p>
       <div className="mxs-dialog__actions">
         {missing.length > 0 && gate !== "loading" ? <Button variant="ghost" size="sm" onClick={onSkip}>Install without {joinNames(missing.map(s => s.name))}</Button> : null}
@@ -129,8 +129,9 @@ function PermissionsStep({ plan, skipped, gate, onRetryInventory, onInstall, bus
         </ul>
       )}
       {skipped.map(service => (
-        <p key={service.id} className="mxs-banner" role="note">{service.name} isn't connected. {plan.name} works in limited mode until you connect it.</p>
+        <p key={service.id} className="mxs-banner" role="note">{service.name} isn't connected, so {plan.name} is installed without it.</p>
       ))}
+      {skipped.length > 0 ? <p className="mxs-muted">Connecting later doesn't give {plan.name} access. {restoreAccessCopy(skipped.map(s => s.name))}</p> : null}
       <InventoryNotice gate={gate} onRetry={onRetryInventory} />
       <p className="mxs-muted">Runs on {plan.computer.name}, in the sandboxed app runtime. Its data lives in your Matrix database.</p>
       <div className="mxs-dialog__actions">
@@ -171,7 +172,7 @@ function ProgressStep({ plan, job, onHide, onRetry, onOpen }: { plan: StoreInsta
         ))}
       </ol>
       {done && job.limitedBy.length > 0 ? (
-        <p className="mxs-banner" role="note">Limited until you connect {joinNames(limitedNames(plan, job))}.</p>
+        <p className="mxs-banner" role="note">Installed without {joinNames(limitedNames(plan, job))}, so {plan.name} stays limited. {restoreAccessCopy(limitedNames(plan, job))}</p>
       ) : null}
       <div className="mxs-dialog__actions">
         {done ? <Button variant="primary" size="sm" onClick={onOpen}>Open {plan.name}</Button>

@@ -137,7 +137,28 @@ describe("Store install dialog (79.5-79.8)", () => {
     fireEvent.click(await within(dialog).findByRole("button", { name: "Install without Gmail and Slack" }));
     expect(within(dialog).getByText(/Gmail isn't connected/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Allow and install" }));
-    await within(dialog).findByText("Limited until you connect Gmail.", {}, { timeout: 4000 });
+    await within(dialog).findByText(/^Installed without Gmail, so Folio stays limited\./, {}, { timeout: 4000 });
+  });
+
+  // Codex r4 P1-2. Fault: promising that connecting a skipped integration later lifts the limit.
+  // Connecting only links the account; the installed app's access does not change.
+  it("never promises that connecting a skipped integration later restores the app, and says how to add access", async () => {
+    const restore = "To add access later, connect Gmail and Slack, then uninstall the app in My apps and install it again. Its data is kept.";
+    const { port } = setup();
+    render(<StoreView port={port} />);
+    const dialog = await openGet("Folio");
+    await within(dialog).findByRole("button", { name: "Install without Gmail and Slack" });
+    expect(within(dialog).getByText(`Without Gmail and Slack, the app is installed with limited access. ${restore}`)).toBeTruthy();
+    expect(dialog.textContent).not.toMatch(/until you connect/i);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Install without Gmail and Slack" }));
+    expect(within(dialog).getByText("Gmail isn't connected, so Folio is installed without it.")).toBeTruthy();
+    expect(within(dialog).getByText(`Connecting later doesn't give Folio access. ${restore}`)).toBeTruthy();
+    expect(dialog.textContent).not.toMatch(/until you connect/i);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Allow and install" }));
+    await within(dialog).findByRole("heading", { name: /Folio is installed/ }, { timeout: 4000 });
+    // Only the required service limits the app; the optional one is not named.
+    expect(within(dialog).getByText("Installed without Gmail, so Folio stays limited. To add access later, connect Gmail, then uninstall the app in My apps and install it again. Its data is kept.")).toBeTruthy();
+    expect(dialog.textContent).not.toMatch(/until you connect/i);
   });
 
   // Codex r4 P1-1. Fault: a sign-in that finishes after the owner chose to install without the
