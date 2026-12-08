@@ -88,12 +88,30 @@ describe("ChatGPT export upload in the import panel (D2)", () => {
     };
   }
 
-  it("offers only the ChatGPT row, uploads the chosen file and reports what was imported", async () => {
+  it("uploads a Claude export from the Claude row to the Claude import route", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const transport = fakeTransport({ state: "done", imported: 2, deduplicated: 0, failed: 0 });
+    transport.json = async function (method: "GET" | "POST" | "DELETE", path: string) {
+      this.calls.push(`${method} ${path}`);
+      if (method === "POST" && path === "/api/chats/imports/claude") return { jobId: "b".repeat(32), partBytes: 8 * 1024 * 1024, partCount: 1 };
+      if (method === "GET") return { state: "done", imported: 2, deduplicated: 0, failed: 0 };
+      return {};
+    };
+    const { container } = await panel(transport);
+    const input = container.querySelectorAll('input[type="file"]')[1] as HTMLInputElement;
+    expect(input.accept).toContain(".json");
+    await act(async () => { fireEvent.change(input, { target: { files: [new File(["[]"], "conversations.json", { type: "application/json" })] } }); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+    expect(transport.calls[0]).toBe("POST /api/chats/imports/claude");
+    expect(screen.getByRole("status")).toHaveTextContent("Imported 2 chats.");
+  });
+
+  it("offers the ChatGPT and Claude rows (not Gemini), uploads the chosen file and reports what was imported", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const transport = fakeTransport({ state: "done", imported: 3, deduplicated: 1, failed: 0 });
     const { container } = await panel(transport);
     const buttons = screen.getAllByRole("button", { name: "Choose file" });
-    expect(buttons.map((button) => (button as HTMLButtonElement).disabled)).toEqual([false, true, true]);
+    expect(buttons.map((button) => (button as HTMLButtonElement).disabled)).toEqual([false, false, true]);
     const input = container.querySelector('input[type="file"][accept=".zip,application/zip"]') as HTMLInputElement;
     await act(async () => { fireEvent.change(input, { target: { files: [new File(["zipbytes"], "export.zip", { type: "application/zip" })] } }); });
     await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
@@ -108,7 +126,7 @@ describe("ChatGPT export upload in the import panel (D2)", () => {
     const input = container.querySelector('input[type="file"][accept=".zip,application/zip"]') as HTMLInputElement;
     await act(async () => { fireEvent.change(input, { target: { files: [new File(["x"], "notes.zip")] } }); });
     await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
-    expect(screen.getByRole("alert")).toHaveTextContent("That file isn't a ChatGPT export.");
+    expect(screen.getByRole("alert")).toHaveTextContent("That file isn't a chat export.");
   });
 
   it("keeps every export row 'coming soon' without an upload transport", async () => {

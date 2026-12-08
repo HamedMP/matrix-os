@@ -6,10 +6,12 @@
  * hash so a re-import of an unchanged conversation can be skipped.
  */
 import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { open, stat } from 'node:fs/promises';
 import type { Readable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import {
-  CHATGPT_EXPORT_LIMITS, ChatGptExportError, mapChatGptConversation, type ChatGptImportedConversation,
+  CHATGPT_EXPORT_LIMITS, ChatGptExportError, mapChatGptConversation, mapClaudeConversation, type ChatGptImportedConversation,
 } from '@matrix-os/contracts/growth';
 import { openZipArchive, type ZipLimits } from './zip-reader.js';
 
@@ -99,37 +101,72 @@ function hashConversation(conversation: ChatGptImportedConversation): string {
   return hash.digest('hex');
 }
 
-/** Yields every conversation in a staged export, in file order. */
-export async function* readChatGptExport(path: string, options: ReadChatGptExportOptions = {}): AsyncGenerator<ChatGptExportConversation> {
+/** Which export a staged file is: picks the mapper (and whether a bare JSON file is accepted). */
+export type ChatExportKind = 'chatgpt_export' | 'claude_export';
+
+const MAPPERS: Record<ChatExportKind, (raw: unknown) => ChatGptImportedConversation> = {
+  chatgpt_export: mapChatGptConversation,
+  claude_export: mapClaudeConversation,
+};
+
+async function isZip(path: string): Promise<boolean> {
+  const handle = await open(path, 'r');
+  try {
+    const head = Buffer.alloc(4);
+    const { bytesRead } = await handle.read(head, 0, 4, 0);
+    return bytesRead === 4 && head[0] === 0x50 && head[1] === 0x4b && (head[2] === 0x03 || head[2] === 0x05);
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Yields every conversation in a staged export, in file order. Claude also accepts a bare conversations.json. */
+export async function* readChatExport(path: string, options: ReadChatGptExportOptions & { kind: ChatExportKind }): AsyncGenerator<ChatGptExportConversation> {
   const maxConversations = options.limits?.maxConversations ?? CHATGPT_EXPORT_LIMITS.maxConversations;
   const maxConversationBytes = options.limits?.maxConversationBytes ?? CHATGPT_EXPORT_LIMITS.maxConversationBytes;
+  const map = MAPPERS[options.kind];
+  let count = 0;
+  async function* fromStream(stream: Readable): AsyncGenerator<ChatGptExportConversation> {
+    try {
+      for await (const element of splitJsonArray(stream, maxConversationBytes)) {
+        if (options.signal?.aborted) return;
+        count += 1;
+        if (count > maxConversations) throw new ChatGptExportError('import_too_large', 'conversation count');
+        let raw: unknown;
+        try {
+          raw = JSON.parse(element);
+        } catch (error: unknown) {
+          throw new ChatGptExportError('import_invalid_archive', error instanceof SyntaxError ? 'conversation JSON' : 'conversation');
+        }
+        const conversation = map(raw);
+        yield { ...conversation, sourceHash: hashConversation(conversation) };
+      }
+    } finally {
+      stream.destroy();
+    }
+  }
+
+  if (options.kind === 'claude_export' && !await isZip(path)) {
+    const { size } = await stat(path);
+    if (size > (options.limits?.maxArchiveBytes ?? CHATGPT_EXPORT_LIMITS.maxArchiveBytes)) throw new ChatGptExportError('import_too_large', 'file size');
+    yield* fromStream(createReadStream(path));
+    return;
+  }
   const archive = await openZipArchive(path, options.limits);
   try {
     const files = archive.entries.filter((entry) => CONVERSATION_FILE.test(entry.name))
       .sort((a, b) => a.name.localeCompare(b.name));
     if (files.length === 0) throw new ChatGptExportError('import_invalid_archive', 'no conversations.json');
-    let count = 0;
     for (const file of files) {
-      const stream = await archive.stream(file);
-      try {
-        for await (const element of splitJsonArray(stream, maxConversationBytes)) {
-          if (options.signal?.aborted) return;
-          count += 1;
-          if (count > maxConversations) throw new ChatGptExportError('import_too_large', 'conversation count');
-          let raw: unknown;
-          try {
-            raw = JSON.parse(element);
-          } catch (error: unknown) {
-            throw new ChatGptExportError('import_invalid_archive', error instanceof SyntaxError ? 'conversation JSON' : 'conversation');
-          }
-          const conversation = mapChatGptConversation(raw);
-          yield { ...conversation, sourceHash: hashConversation(conversation) };
-        }
-      } finally {
-        stream.destroy();
-      }
+      if (options.signal?.aborted) return;
+      yield* fromStream(await archive.stream(file));
     }
   } finally {
     await archive.close();
   }
+}
+
+/** Yields every conversation in a staged ChatGPT export (zip only), in file order. */
+export function readChatGptExport(path: string, options: ReadChatGptExportOptions = {}): AsyncGenerator<ChatGptExportConversation> {
+  return readChatExport(path, { ...options, kind: 'chatgpt_export' });
 }

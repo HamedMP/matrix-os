@@ -5,13 +5,16 @@
  */
 import { open, stat } from "node:fs/promises";
 import {
-  createFetchChatGptUploadTransport, runChatGptExportUpload, type ChatGptImportResult, type ChatGptUploadProgress,
+  createFetchChatGptUploadTransport, EXPORT_IMPORT_PATHS, runChatGptExportUpload, type ChatGptImportResult, type ChatGptUploadProgress,
+  type UploadableExportKind,
 } from "@matrix-os/contracts/growth";
 
 export type { ChatGptImportResult } from "@matrix-os/contracts/growth";
 
 export async function uploadChatGptExport(input: {
   path: string;
+  /** Which export the file is (default ChatGPT). */
+  kind?: UploadableExportKind;
   gatewayUrl: string;
   token: string;
   fetchImpl?: typeof fetch;
@@ -23,7 +26,7 @@ export async function uploadChatGptExport(input: {
   const handle = await open(input.path, "r");
   try {
     return await runChatGptExportUpload({
-      size, signal: input.signal, ...(input.pollMs === undefined ? {} : { pollMs: input.pollMs }), ...(input.onProgress ? { onProgress: input.onProgress } : {}),
+      size, signal: input.signal, path: EXPORT_IMPORT_PATHS[input.kind ?? "chatgpt_export"], ...(input.pollMs === undefined ? {} : { pollMs: input.pollMs }), ...(input.onProgress ? { onProgress: input.onProgress } : {}),
       transport: createFetchChatGptUploadTransport({
         baseUrl: input.gatewayUrl, headers: () => ({ authorization: `Bearer ${input.token}` }),
         ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}), ...(input.signal ? { signal: input.signal } : {}),

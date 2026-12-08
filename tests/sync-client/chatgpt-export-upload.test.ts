@@ -52,6 +52,17 @@ describe('ChatGPT export upload (CLI)', () => {
     expect(await readdir(join(home, '.cache', 'imports'))).toEqual([]);
   });
 
+  it('imports a Claude conversations.json through the Claude route (matrix chats import claude-export)', async () => {
+    const path = join(home, 'conversations.json');
+    await writeFile(path, JSON.stringify([{ uuid: '1b4e28ba-2fa1-41d2-883f-0016d3cca427', name: 'Launch', chat_messages: [
+      { uuid: 'm1', sender: 'human', text: 'Hi', content: [{ type: 'text', text: 'Hi' }], created_at: '2026-11-30T10:00:00Z' },
+    ] }]));
+    const result = await uploadChatGptExport({ path, kind: 'claude_export', gatewayUrl: 'http://computer.test', token: 'cli-token', fetchImpl, pollMs: 20 });
+    expect(result).toMatchObject({ state: 'done', imported: 1 });
+    const items = (await chats.list({ type: 'personal', ownerId: OWNER }, { limit: 10 })).items;
+    expect(items.map((item) => item.importSource?.harness)).toEqual(['claude_ai']);
+  });
+
   it('reports a typed failure for a file that is not an export', async () => {
     const path = join(home, 'notes.zip');
     await writeFile(path, buildZip([{ name: 'notes.txt', data: 'hello' }]));

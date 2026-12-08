@@ -7,6 +7,11 @@
  */
 
 export const CHATGPT_IMPORT_PATH = "/api/chats/imports/chatgpt";
+export const CLAUDE_IMPORT_PATH = "/api/chats/imports/claude";
+
+/** The gateway route for each uploadable export kind. */
+export const EXPORT_IMPORT_PATHS = { chatgpt_export: CHATGPT_IMPORT_PATH, claude_export: CLAUDE_IMPORT_PATH } as const;
+export type UploadableExportKind = keyof typeof EXPORT_IMPORT_PATHS;
 
 export type ChatGptImportState = "done" | "failed" | "cancelled";
 
@@ -50,6 +55,8 @@ export function chatGptUploadErrorCode(error: unknown): string {
 
 export async function runChatGptExportUpload(input: {
   size: number;
+  /** The export's import route (default ChatGPT). */
+  path?: string;
   readPart(start: number, end: number): Promise<Uint8Array | Blob>;
   transport: ChatGptUploadTransport;
   signal?: AbortSignal;
@@ -64,14 +71,16 @@ export async function runChatGptExportUpload(input: {
     if (input.signal?.aborted) throw new ChatGptUploadError("cancelled");
   };
   if (!Number.isSafeInteger(input.size) || input.size <= 0) throw new ChatGptUploadError("invalid_request");
-  const begun = await input.transport.json("POST", CHATGPT_IMPORT_PATH, { sizeBytes: input.size });
+  const route = input.path ?? CHATGPT_IMPORT_PATH;
+  if (route !== CHATGPT_IMPORT_PATH && route !== CLAUDE_IMPORT_PATH) throw new ChatGptUploadError("invalid_request");
+  const begun = await input.transport.json("POST", route, { sizeBytes: input.size });
   const jobId = String(begun.jobId);
   const partBytes = Number(begun.partBytes);
   const partCount = Number(begun.partCount);
   if (!JOB_ID.test(jobId) || !Number.isSafeInteger(partBytes) || partBytes <= 0 || partCount !== Math.ceil(input.size / partBytes)) {
     throw new ChatGptUploadError("unavailable");
   }
-  const job = `${CHATGPT_IMPORT_PATH}/${jobId}`;
+  const job = `${route}/${jobId}`;
   try {
     for (let index = 0; index < partCount; index += 1) {
       aborted();

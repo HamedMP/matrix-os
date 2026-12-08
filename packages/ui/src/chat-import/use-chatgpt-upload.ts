@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  chatGptUploadErrorCode, runChatGptExportUpload, type ChatGptImportResult, type ChatGptUploadTransport,
+  chatGptUploadErrorCode, EXPORT_IMPORT_PATHS, runChatGptExportUpload, type ChatGptImportResult, type ChatGptUploadTransport,
+  type UploadableExportKind,
 } from "@matrix-os/contracts/growth";
 
 /** ChatGPT export upload from the import panel (spec 2793 D2, 81.10): progress, result, cancel. */
@@ -14,7 +15,7 @@ export type ChatGptUploadState =
 const MESSAGES: Record<string, string> = {
   import_too_large: "That file is too large to import.",
   import_disk_full: "Your computer doesn't have room for this import.",
-  import_invalid_archive: "That file isn't a ChatGPT export. Choose the .zip from Settings → Data controls → Export data.",
+  import_invalid_archive: "That file isn't a chat export. Choose the export file from your ChatGPT or Claude settings.",
   busy: "Another import is running. Try again when it finishes.",
   cancelled: "Import cancelled.",
   timeout: "Your computer took too long to answer. Try again.",
@@ -31,14 +32,14 @@ export function useChatGptExportUpload(transport: ChatGptUploadTransport | null)
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => { controller.current?.abort(); }, [transport]);
 
-  const start = useCallback(async (file: File) => {
+  const start = useCallback(async (file: File, kind: UploadableExportKind = "chatgpt_export") => {
     if (!transport || controller.current) return;
     const current = new AbortController();
     controller.current = current;
     setState({ phase: "uploading", percent: 0 });
     try {
       const result = await runChatGptExportUpload({
-        size: file.size, transport, signal: current.signal,
+        size: file.size, transport, signal: current.signal, path: EXPORT_IMPORT_PATHS[kind],
         readPart: async (start, end) => file.slice(start, end),
         onProgress: (progress) => {
           if (current.signal.aborted) return;

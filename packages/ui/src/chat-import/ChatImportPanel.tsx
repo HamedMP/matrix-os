@@ -64,7 +64,10 @@ function ReviewActions({ state, discovers, ready, failed, canImport }: {
     </div>;
 }
 
-/** 3g.7 source list plus the D2 ChatGPT export upload and its status. */
+/** Exports that import today (D2): ChatGPT and Claude; Gemini says "coming soon". */
+const UPLOADABLE_EXPORTS = ["chatgpt_export", "claude_export"] as const;
+
+/** 3g.7 source list plus the D2 export upload (ChatGPT, Claude) and its status. */
 function SourcesV2({ library, deviceLabel, chatgptUpload, onOpenChats, onImportLocal }: {
     library: React.ComponentProps<typeof ImportSourcesList>["library"]; deviceLabel?: string;
     chatgptUpload?: ChatGptUploadTransport; onOpenChats?: () => void; onImportLocal?: (harness: "codex" | "claude") => void;
@@ -72,8 +75,8 @@ function SourcesV2({ library, deviceLabel, chatgptUpload, onOpenChats, onImportL
     const exportUpload = useChatGptExportUpload(chatgptUpload ?? null);
     const running = exportUpload.state.phase === "uploading" || exportUpload.state.phase === "importing";
     return <>
-        <ImportSourcesList library={library} exportsEnabled={chatgptUpload ? ["chatgpt_export"] : false} deviceLabel={deviceLabel} onImportLocal={onImportLocal}
-            onUploadFile={chatgptUpload && !running ? (_kind, file) => { void exportUpload.start(file); } : undefined}/>
+        <ImportSourcesList library={library} exportsEnabled={chatgptUpload ? UPLOADABLE_EXPORTS : false} deviceLabel={deviceLabel} onImportLocal={onImportLocal}
+            onUploadFile={chatgptUpload && !running ? (kind, file) => { if (kind !== "gemini_takeout") void exportUpload.start(file, kind); } : undefined}/>
         <ChatGptExportStatus state={exportUpload.state} onCancel={exportUpload.cancel} onOpenChats={onOpenChats}/>
     </>;
 }

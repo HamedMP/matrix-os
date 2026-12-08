@@ -39,7 +39,7 @@ function useDelayed(active: boolean, ms = 150): boolean {
 function UploadButton({ kind, enabled, onUploadFile }: { kind: ExportSourceKind; enabled: boolean; onUploadFile: ImportSourcesListProps["onUploadFile"] }) {
   const input = useRef<HTMLInputElement>(null);
   return <>
-    <input ref={input} type="file" accept=".zip,application/zip" hidden aria-hidden="true" tabIndex={-1}
+    <input ref={input} type="file" accept={kind === "claude_export" ? ".zip,.json,application/zip,application/json" : ".zip,application/zip"} hidden aria-hidden="true" tabIndex={-1}
       onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) onUploadFile?.(kind, file); }}/>
     <button type="button" className="matrix-import-button" disabled={!enabled || !onUploadFile} onClick={() => input.current?.click()}>Choose file</button>
   </>;

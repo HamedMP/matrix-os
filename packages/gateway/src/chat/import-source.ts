@@ -5,9 +5,11 @@ import type { ChatDatabase } from "./database.js";
 import type { ChatOwner } from "./records.js";
 
 /** Embed in a list statement so source projection adds no per-Chat round trips. */
-export function chatImportHarnessSql(owner: ChatOwner, chatId: RawBuilder<string>): RawBuilder<"claude" | "codex" | null> {
+type ImportSourceHarness = CanonicalChatImportSource["harness"];
+
+export function chatImportHarnessSql(owner: ChatOwner, chatId: RawBuilder<string>): RawBuilder<ImportSourceHarness | null> {
   if (owner.type !== "personal") return sql<null>`NULL`;
-  return sql<"claude" | "codex" | null>`COALESCE(
+  return sql<ImportSourceHarness | null>`COALESCE(
     (SELECT j.harness FROM local_chat_import_jobs j
       WHERE j.owner_id=${owner.ownerId} AND j.chat_id=${chatId} AND j.status='published'
       ORDER BY j.created_at,j.id LIMIT 1),
@@ -16,7 +18,7 @@ export function chatImportHarnessSql(owner: ChatOwner, chatId: RawBuilder<string
         AND l.source_kind='codex_jsonl' AND l.verification_status='verified' LIMIT 1)
   )`;
 }
-export function chatImportSource(harness: "claude" | "codex" | null): CanonicalChatImportSource | undefined {
+export function chatImportSource(harness: ImportSourceHarness | null): CanonicalChatImportSource | undefined {
   return harness ? { harness } : undefined;
 }
 export async function readChatImportSource(db: Kysely<ChatDatabase> | Transaction<ChatDatabase>, owner: ChatOwner,
