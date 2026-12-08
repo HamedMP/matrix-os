@@ -138,3 +138,36 @@ describe("a request that changed before the answer arrived (Codex run 2 P1)", ()
     expect(mockDecide.mock.calls[0]![1].clientRequestId).not.toBe(mockDecide.mock.calls[1]![1].clientRequestId);
   });
 });
+
+describe("a reopened approval asks again (Codex run 3 P1-5)", () => {
+  beforeEach(() => { mockDecide.mockClear(); });
+
+  it("drops 'Already answered' once the approval is pending at a newer revision, and answers it as a new decision", async () => {
+    mockResult = async () => ({ outcome: "stale", decision: "allow_once", decidedVia: "Mac" });
+    const { result } = renderHook(() => useDecide());
+    const asked = { ...item, id: "r1" };
+    await act(async () => { await result.current.decide(asked, "deny"); });
+    expect(result.current.viewOf(asked)).toMatchObject({ phase: "elsewhere" });
+    // Same approval, same revision: still answered elsewhere.
+    expect(result.current.viewOf({ ...asked })).toMatchObject({ phase: "elsewhere" });
+    // The Mac undid its answer: WS-4 reopens the same row at a newer revision.
+    const reopened = { ...asked, approval: { ...asked.approval!, revision: 9 } };
+    expect(result.current.viewOf(reopened)).toBeUndefined();
+    mockResult = async () => ({ outcome: "applied", decisionId: "dec_r1", revision: 10 });
+    await act(async () => { await result.current.decide(reopened, "deny"); });
+    expect(mockDecide.mock.calls[1]![1]).toMatchObject({ revision: 9 });
+    expect(mockDecide.mock.calls[1]![1].clientRequestId).not.toBe(mockDecide.mock.calls[0]![1].clientRequestId);
+    expect(result.current.viewOf(reopened)).toMatchObject({ phase: "applied", revision: 10 });
+  });
+
+  it("keeps an applied answer while the list still shows the revision it answered", async () => {
+    mockResult = async () => ({ outcome: "applied", decisionId: "dec_r2", revision: 8 });
+    const { result } = renderHook(() => useDecide());
+    const asked = { ...item, id: "r2" };
+    await act(async () => { await result.current.decide(asked, "allow_once"); });
+    expect(result.current.viewOf({ ...asked, approval: { ...asked.approval!, revision: 8 } })).toMatchObject({ phase: "applied" });
+    expect(result.current.viewOf({ ...asked, approval: { ...asked.approval!, revision: 11 } })).toBeUndefined();
+    // A different approval on the same row is a new question too.
+    expect(result.current.viewOf({ ...asked, approval: { ...asked.approval!, approvalId: "apr_other" } })).toBeUndefined();
+  });
+});
