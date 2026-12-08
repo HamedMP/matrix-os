@@ -141,8 +141,11 @@ describe("race review findings", () => {
       spawnGate = gate.promise;
       const race = (await (await create()).json()).race;
       await settle();
-      await services.races.cancel(OWNER, race.id, race.revision);
+      // Round 2 P1-1: cancel now waits for launches that already hold their claim, so it settles after the gate opens.
+      const cancelling = services.races.cancel(OWNER, race.id, race.revision);
+      await settle();
       gate.resolve();
+      await cancelling;
       await settle(120);
       expect(launches).toBe(2);
       expect(stopped.map((ref) => ref.tabId).sort()).toEqual(["r1", "r2"]);

@@ -133,8 +133,12 @@ export function createTerminalStatusInboxSource(options: {
       enqueue(async () => {
         for (const tab of frame.tabs) {
           // After a restart a finished tab reports no status: its done/failed item is an
-          // unreviewed result, kept until the person handles it.
-          if (tab.state === "finished" && !tab.agentStatus) continue;
+          // unreviewed result, kept until the person handles it. Its node still learns that it
+          // ended and with which exit code (it may have ended while the gateway was down).
+          if (tab.state === "finished" && !tab.agentStatus) {
+            await options.nodes?.track(ownerId, { ref: tab.ref, state: "finished", exitCode: tab.exitCode ?? null });
+            continue;
+          }
           await apply(tab);
         }
         // Items whose tab is gone from the snapshot point nowhere: clear them.
@@ -165,16 +169,17 @@ export function createTerminalStatusInboxSource(options: {
       }
     } else if (event.kind === "finished") {
       const tab = tabs.get(key);
-      // Spawned nodes learn they ended even when their tab never reported a status.
-      if (!tab?.agentStatus) void options.nodes?.track(ownerId, { ref: event.ref, state: "finished", exitCode: event.exitCode ?? null }).catch((error: unknown) => {
-        console.warn("[agents] node finish failed:", error instanceof Error ? error.name : "unknown_error");
-      });
-      // Only agent tabs become items; a plain shell exiting is not activity.
       if (tab?.agentStatus) {
-        const next: TerminalTabFacts = { ...tab, state: "finished", agentStatus: event.exitCode === 0 ? "done" : "error",
+        // Only agent tabs become items; a plain shell exiting is not activity. The exit code goes
+        // with the facts: the node (and a race reading it) must tell a failed exit from a clean one.
+        const next: TerminalTabFacts = { ...tab, state: "finished", exitCode: event.exitCode, agentStatus: event.exitCode === 0 ? "done" : "error",
           statusMessage: event.exitCode === 0 ? "exited 0" : `exited ${event.exitCode ?? "?"}` };
         remember(next);
         enqueue(() => apply(next));
+      } else {
+        // Spawned nodes learn they ended even when their tab never reported a status.
+        if (tab) remember({ ...tab, state: "finished", exitCode: event.exitCode });
+        enqueue(async () => { await options.nodes?.track(ownerId, { ref: event.ref, state: "finished", exitCode: event.exitCode ?? null }); });
       }
     } else if (event.kind === "removed") {
       tabs.delete(key);

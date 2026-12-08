@@ -292,6 +292,11 @@ export interface AgentRaceEntriesTable {
   tests_exit_code: ColumnType<number | null, number | null | undefined, number | null>;
   /** RAC-6: what cleanup did with a losing worktree ('kept' when removing it could lose work). */
   cleanup: ColumnType<string | null, string | null | undefined, string | null>;
+  /**
+   * Set under the race row lock just before the entry's terminal starts: from then on a cancel
+   * waits for (or, after a restart, reconciles) this launch instead of assuming nothing runs.
+   */
+  launch_claimed_at: OptionalTimestamp;
 }
 
 export interface AgentRaceBenchmarksTable {
@@ -528,6 +533,13 @@ async function allowParallelWaitEdges(trx: Transaction<AgentsDatabase>): Promise
   await sql`CREATE INDEX agent_wait_edges_pair ON agent_wait_edges(owner_id, waiter_kind, waiter_id, target_kind, target_id)`.execute(trx);
 }
 
+/** Review round 2 (#4180): the launch claim a racer takes before its terminal starts. */
+async function addRaceLaunchClaim(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`ALTER TABLE agent_race_entries ADD COLUMN launch_claimed_at timestamptz`.execute(trx);
+  // Entries that already started (or failed after their launch) held that claim in effect.
+  await sql`UPDATE agent_race_entries SET launch_claimed_at = COALESCE(started_at, now()) WHERE node_id IS NOT NULL`.execute(trx);
+}
+
 /** BRD-1 broadcasts (C5). */
 async function createBroadcasts(trx: Transaction<AgentsDatabase>): Promise<void> {
   await sql`CREATE TABLE agent_broadcasts (
@@ -719,7 +731,8 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 11, name: "race_merges", up: addRaceMerges },
   { version: 12, name: "race_cleanup_and_test_status", up: addRaceCleanupAndTestStatus },
   { version: 13, name: "parallel_wait_edges", up: allowParallelWaitEdges },
-  // v14 and v15 belong to other round-2 fixes; versions apply in ascending order whichever lands first.
+  { version: 14, name: "race_launch_claim", up: addRaceLaunchClaim },
+  // v15 belongs to the approval hook lease; versions apply in ascending order whichever lands first.
   { version: 16, name: "broadcast_attempt_claims", up: addBroadcastAttemptClaims },
 ];
 

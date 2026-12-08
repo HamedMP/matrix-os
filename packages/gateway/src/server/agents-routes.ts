@@ -110,6 +110,11 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
     defaultBranch: async (projectSlug) => (await projectRegistry.readConfig(projectSlug))?.defaultBranch ?? null,
   }) : undefined;
   const interrupt = admitted ? (ref: TabRef) => admitted.interrupt(ref) : undefined;
+  // Work that starts no terminal passes the same fence: race worktrees and test commands, the Tests tab's runs.
+  const projectAdmission = admitted?.forProject && admitted.forPath ? {
+    forProject: <T>(projectId: string, kind: "write" | "run", operation: () => Promise<T>) => admitted.forProject(projectId, kind, operation),
+    forPath: <T>(path: string, kind: "write" | "run", operation: () => Promise<T>) => admitted.forPath(path, kind, operation),
+  } : undefined;
   // LIV-1: the watchdog's progress signals (reads only, so no fence). The screen is only hashed in memory, never stored.
   const progressProbe = terminalAgents ? async (ref: TabRef) => {
     const [read, status] = await Promise.all([terminalAgents.verbs.read(ref, { lines: 0 }), terminalAgents.status.get(ref)]);
@@ -147,6 +152,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
       ...(interrupt ? { interrupt } : {}),
       ...(progressProbe ? { progressProbe } : {}),
       ...(worktrees ? { worktrees } : {}),
+      ...(projectAdmission ? { projectAdmission } : {}),
       ...(options.analytics ? { analytics: options.analytics } : {}),
     }).catch((error: unknown) => {
       console.error("[agents] startup failed:", error instanceof Error ? error.name : "unknown_error", error instanceof Error ? error.message : "");

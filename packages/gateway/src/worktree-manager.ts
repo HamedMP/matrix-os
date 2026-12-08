@@ -584,6 +584,12 @@ export function createWorktreeManager(options: {
       projectSlug: string;
       worktreeId: string;
       confirmDirtyDelete?: boolean;
+      /**
+       * Remove only when no file can be lost: refuses a worktree with any uncommitted,
+       * untracked or ignored file, lets git itself refuse (no `--force`), and never deletes
+       * the folder when git did not. Overrides `confirmDirtyDelete`.
+       */
+      neverForce?: boolean;
       ownerScope?: OwnerScope;
     }): Promise<{ ok: true } | Failure> {
       if (!SlugSchema.safeParse(input.projectSlug).success || !WorktreeIdSchema.safeParse(input.worktreeId).success) {
@@ -610,6 +616,38 @@ export function createWorktreeManager(options: {
           lease = await recoverInvalidLeaseUnderLock(homePath, input.projectSlug, input.worktreeId);
         }
         if (lease) return failure(409, "worktree_locked", "Worktree is locked");
+
+        if (input.neverForce) {
+          try {
+            // Ignored files count: `git worktree remove` deletes them without asking.
+            const status = await runCommand("git", ["status", "--porcelain", "--ignored"], {
+              cwd: path,
+              timeout: DEFAULT_TIMEOUT_MS,
+            });
+            if (status.stdout.trim().length > 0) {
+              return failure(409, "dirty_worktree_confirmation_required", "Worktree still holds files that are not committed");
+            }
+          } catch (err: unknown) {
+            if (err instanceof Error) console.warn("[worktree-manager] Failed to inspect dirty state:", err.message);
+            return failure(409, "dirty_state_unknown", "Worktree state could not be read");
+          }
+          try {
+            // Straight after the check and without --force: git refuses a tree that changed in between.
+            await runCommand("git", ["worktree", "remove", "--", path], {
+              cwd: project.localPath,
+              timeout: DEFAULT_TIMEOUT_MS,
+            });
+          } catch (err: unknown) {
+            if (err instanceof Error) console.warn("[worktree-manager] Git kept the worktree:", err.message);
+            return failure(409, "worktree_remove_refused", "Worktree was kept");
+          }
+          if (await pathExists(path)) return failure(409, "worktree_remove_refused", "Worktree was kept");
+          await rm(join(createProjectRegistry({ homePath }).worktreesDir(input.projectSlug), input.worktreeId), {
+            recursive: true,
+            force: true,
+          });
+          return { ok: true };
+        }
 
         let dirtyCount = 0;
         try {

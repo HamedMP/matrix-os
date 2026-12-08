@@ -13,6 +13,7 @@ import { buildPatch, findOverlaps, parseUnifiedDiff, type DiffFile, type PickedH
 import type { AgentRaceEntriesTable, AgentRacesTable, AgentsDatabase } from "../database.js";
 import { appendAgentEvent } from "../events.js";
 import { AgentsError } from "../errors.js";
+import { fenceAgentsError } from "../terminal-errors.js";
 import type { SpawnService } from "../spawn-service.js";
 import type { NodesService } from "../nodes-service.js";
 import { parseTestCommand, runTests, type TestRunResult } from "./test-runner.js";
@@ -21,9 +22,13 @@ const execFileAsync = promisify(execFile);
 const GIT_TIMEOUT_MS = 10_000;
 const MAX_DIFF_FILES = 500;
 const MAX_DIFF_BYTES = 2 * 1024 * 1024;
-/** Untracked files whose lines are counted into the change totals; larger or binary ones count as a file only. */
-const MAX_UNTRACKED_COUNTED = 200;
+/** New (untracked) files shown and counted as part of a racer's diff; larger, binary or oddly named ones are left out of both. */
+const MAX_UNTRACKED_FILES = 200;
 const MAX_UNTRACKED_BYTES = 1024 * 1024;
+const PLAIN_PATH = /^[^\u0000-\u001f\u007f"\\]+$/;
+/** How long a cancel waits for launches that already hold their claim; after it they stop themselves. */
+const LAUNCH_DRAIN_MS = 15_000;
+const RECONCILE_MAX_ENTRIES = 200;
 /** Staging and committing a loser's uncommitted work may touch many files. */
 const SNAPSHOT_TIMEOUT_MS = 60_000;
 /** The service's own reconcile: entries follow their agents, tests start, due cleanups run. */
@@ -57,14 +62,16 @@ export interface RaceWorktrees {
 /** `git` in a worktree with a timeout and an output cap; nothing from input reaches argv but a commit hash. */
 export interface RaceGit {
   headCommit(cwd: string): Promise<string | null>;
-  /** Tracked changes against the base plus untracked files (new files count too). */
+  /** The totals of `diff`: what the race counts is exactly what Compare and Merge can show. */
   numstat(cwd: string, baseCommit: string): Promise<{ files: number; additions: number; deletions: number } | null>;
   /**
    * RAC-6: commits everything uncommitted (untracked files included) onto the worktree's own
-   * branch, so removing the worktree loses nothing. "failed" means the work is not saved.
+   * branch. "clean" and "saved" mean nothing is left in the worktree that its branch does not
+   * hold; "uncaptured" means files a commit cannot take (ignored ones) remain, and "failed"
+   * that the work is not saved. Only the first two allow removing the worktree.
    */
-  snapshot?(cwd: string): Promise<"clean" | "saved" | "failed">;
-  /** RAC-5: the unified diff of the worktree against the base (2 MiB cap), or null. */
+  snapshot?(cwd: string): Promise<"clean" | "saved" | "failed" | "uncaptured">;
+  /** RAC-5: the unified diff of the worktree against the base, new files included (2 MiB cap), or null. */
   diff?(cwd: string, baseCommit: string): Promise<string | null>;
   /** RAC-7: apply a patch to the index and commit; leaves the worktree untouched when it does not apply. */
   applyAndCommit?(cwd: string, patch: string, message: string): Promise<{ ok: true; commit: string } | { ok: false }>;
@@ -94,7 +101,8 @@ export const defaultRaceGit: RaceGit = {
     if (!/^[0-9a-f]{40}$/.test(baseCommit)) return null;
     try {
       const { stdout } = await execFileAsync("git", ["diff", "--no-color", "--no-ext-diff", "--unified=3", baseCommit, "--"], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_DIFF_BYTES });
-      return stdout;
+      // `git diff` leaves out files git does not track yet: a racer that only adds files is not "no changes".
+      return stdout + await untrackedDiff(cwd, MAX_DIFF_BYTES - stdout.length);
     } catch (error: unknown) {
       console.warn("[agents] race diff failed:", error instanceof Error ? error.name : "unknown_error");
       return null;
@@ -125,38 +133,30 @@ export const defaultRaceGit: RaceGit = {
     }
   },
   async numstat(cwd, baseCommit) {
-    if (!/^[0-9a-f]{40}$/.test(baseCommit)) return null;
-    try {
-      const { stdout } = await execFileAsync("git", ["diff", "--numstat", baseCommit, "--"], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_DIFF_BYTES });
-      let files = 0, additions = 0, deletions = 0;
-      for (const line of stdout.split("\n").slice(0, MAX_DIFF_FILES)) {
-        const [add, del] = line.split("\t");
-        if (add === undefined || del === undefined || !line.trim()) continue;
-        files += 1;
-        additions += Number.parseInt(add, 10) || 0;
-        deletions += Number.parseInt(del, 10) || 0;
-      }
-      // `git diff` leaves out files git does not track yet: a racer that only adds files is not "no changes".
-      const untracked = await execFileAsync("git", ["ls-files", "--others", "--exclude-standard", "-z"], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_DIFF_BYTES });
-      const paths = untracked.stdout.split("\0").filter(Boolean).slice(0, Math.max(0, MAX_DIFF_FILES - files));
-      for (const [index, path] of paths.entries()) {
-        files += 1;
-        if (index < MAX_UNTRACKED_COUNTED) additions += await countLines(join(cwd, path));
-      }
-      return { files, additions, deletions };
-    } catch (error: unknown) {
-      console.warn("[agents] race diff failed:", error instanceof Error ? error.name : "unknown_error");
-      return null;
-    }
+    // Counted from the same diff Compare and Merge read, so the totals never name a change they cannot show.
+    const text = await defaultRaceGit.diff!(cwd, baseCommit);
+    if (text === null) return null;
+    const files = parseUnifiedDiff(text).slice(0, MAX_DIFF_FILES);
+    const hunks = files.flatMap((file) => file.hunks);
+    return {
+      files: files.length,
+      additions: hunks.reduce((sum, hunk) => sum + hunk.additions, 0),
+      deletions: hunks.reduce((sum, hunk) => sum + hunk.deletions, 0),
+    };
   },
   async snapshot(cwd) {
     try {
       const status = await execFileAsync("git", ["status", "--porcelain"], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_DIFF_BYTES });
-      if (!status.stdout.trim()) return "clean";
-      await execFileAsync("git", ["add", "-A"], { cwd, timeout: SNAPSHOT_TIMEOUT_MS, maxBuffer: 64 * 1024 });
-      await execFileAsync("git", ["-c", "user.name=Matrix race", "-c", "user.email=race@matrix.invalid", "commit", "--no-verify", "-q", "-m", "Race snapshot: uncommitted work"],
-        { cwd, timeout: SNAPSHOT_TIMEOUT_MS, maxBuffer: 64 * 1024 });
-      return "saved";
+      const dirty = status.stdout.trim().length > 0;
+      if (dirty) {
+        await execFileAsync("git", ["add", "-A"], { cwd, timeout: SNAPSHOT_TIMEOUT_MS, maxBuffer: 64 * 1024 });
+        await execFileAsync("git", ["-c", "user.name=Matrix race", "-c", "user.email=race@matrix.invalid", "commit", "--no-verify", "-q", "-m", "Race snapshot: uncommitted work"],
+          { cwd, timeout: SNAPSHOT_TIMEOUT_MS, maxBuffer: 64 * 1024 });
+      }
+      // A commit never takes ignored files, and something may have been written meanwhile: whatever is left keeps the worktree.
+      const left = await execFileAsync("git", ["status", "--porcelain", "--ignored"], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_DIFF_BYTES });
+      if (left.stdout.trim().length > 0) return "uncaptured";
+      return dirty ? "saved" : "clean";
     } catch (error: unknown) {
       console.warn("[agents] race snapshot failed:", error instanceof Error ? error.name : "unknown_error");
       return "failed";
@@ -164,20 +164,44 @@ export const defaultRaceGit: RaceGit = {
   },
 };
 
-/** Lines of one untracked file (a regular, small, text file); 0 for anything else. */
-async function countLines(path: string): Promise<number> {
+/** New files as new-file hunks, within `budget` bytes; regular, small text files with plain names only. */
+async function untrackedDiff(cwd: string, budget: number): Promise<string> {
+  const listed = await execFileAsync("git", ["ls-files", "--others", "--exclude-standard", "-z"], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_DIFF_BYTES });
+  let out = "";
+  for (const path of listed.stdout.split("\0").filter(Boolean).slice(0, MAX_UNTRACKED_FILES)) {
+    const text = PLAIN_PATH.test(path) ? await newFileDiff(cwd, path) : null;
+    if (text === null) continue;
+    if (out.length + text.length > budget) break;
+    out += text;
+  }
+  return out;
+}
+
+/** One untracked file as the patch `git diff` would print for it once added; null when it is not a small text file. */
+async function newFileDiff(cwd: string, path: string): Promise<string | null> {
   try {
-    const stat = await lstat(path);
-    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_UNTRACKED_BYTES) return 0;
-    const data = await readFile(path);
-    if (data.includes(0)) return 0;
-    let lines = 0;
-    for (const byte of data) if (byte === 10) lines += 1;
-    return data[data.length - 1] === 10 ? lines : lines + 1;
+    const stat = await lstat(join(cwd, path));
+    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_UNTRACKED_BYTES) return null;
+    const data = await readFile(join(cwd, path));
+    const text = data.toString("utf8");
+    // Binary or not UTF-8: a text patch would not reproduce the file.
+    if (data.includes(0) || !Buffer.from(text, "utf8").equals(data)) return null;
+    const lines = text.split("\n");
+    const endsWithNewline = lines.at(-1) === "";
+    if (endsWithNewline) lines.pop();
+    return `${[
+      `diff --git a/${path} b/${path}`, `new file mode ${stat.mode & 0o111 ? "100755" : "100644"}`, "--- /dev/null", `+++ b/${path}`,
+      `@@ -0,0 +1,${lines.length} @@`, ...lines.map((line) => `+${line}`), ...(endsWithNewline ? [] : ["\\ No newline at end of file"]),
+    ].join("\n")}\n`;
   } catch (error: unknown) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn("[agents] race untracked file unreadable:", (error as NodeJS.ErrnoException).code ?? "unknown_error");
-    return 0;
+    return null;
   }
+}
+
+/** The spawn request id of an entry's one launch: a restart finds the node that launch saved by it. */
+function launchRequestId(entryId: string): string {
+  return `race-${entryId.replaceAll("-", "")}`.slice(0, 64);
 }
 
 function iso(value: Date | string | null): string | null {
@@ -215,6 +239,13 @@ export interface RaceService {
 /** What a race needs from a test run (the captured output stays with the runner). */
 export type RaceTestRunner = (input: { argv: readonly string[]; cwd: string; signal: AbortSignal }) => Promise<Pick<TestRunResult, "exitCode" | "counts" | "timedOut">>;
 
+/**
+ * The project's execution fence (collaboration), by project slug: runs `operation` once the
+ * project admits it and throws when the project refuses. It is one queue per project and not
+ * re-entrant, so nothing admitted here calls it again (terminal launches and stops admit themselves).
+ */
+export type RaceProjectAdmission = <T>(projectId: string, kind: "write" | "run", operation: () => Promise<T>) => Promise<T>;
+
 export function createRaceService(options: {
   db: Kysely<AgentsDatabase>;
   spawn: SpawnService;
@@ -223,6 +254,10 @@ export function createRaceService(options: {
   git?: RaceGit;
   /** RAC-4 test runs; the default spawns argv in the worktree (tests inject a fake). */
   testRunner?: RaceTestRunner;
+  /** Worktree operations and test starts pass it; without it (no collaboration database) they run unfenced. */
+  admitProject?: RaceProjectAdmission;
+  /** How long a cancel waits for launches that hold their claim (tests shorten it). */
+  launchDrainMs?: number;
   homePath?: string;
   now?: () => Date;
   onChange?: (ownerId: string) => void;
@@ -239,8 +274,24 @@ export function createRaceService(options: {
   const testing = new Map<string, { raceId: string; controller: AbortController; done: Promise<void> }>();
   // One per pick still inside its undo window; bounded by the 50 races an owner keeps listed.
   const undoTimers = new Set<NodeJS.Timeout>();
+  // Launches this process is running, by entry; an entry lives only while its launch does (at most 3 races × 4 entries).
+  const launching = new Map<string, Promise<void>>();
   let closed = false;
   const testRunner: RaceTestRunner = options.testRunner ?? ((input) => runTests({ ...input, home: options.homePath ?? input.cwd }));
+  const admit: RaceProjectAdmission = options.admitProject ?? ((_projectId, _kind, operation) => operation());
+  const NOT_STARTED = { exitCode: null, counts: null, timedOut: false } as const;
+
+  /** Starts the test command under the project's fence (the start, not the whole run); a refusal is a run that did not start. */
+  async function admittedTestRun(race: RaceRow, argv: readonly string[], cwd: string, signal: AbortSignal): Promise<Pick<TestRunResult, "exitCode" | "counts" | "timedOut">> {
+    let started: { result: ReturnType<RaceTestRunner> };
+    try {
+      started = await admit(race.project_id, "run", async () => ({ result: testRunner({ argv, cwd, signal }) }));
+    } catch (error: unknown) {
+      console.warn("[agents] race tests not admitted:", error instanceof Error ? error.name : "unknown_error");
+      return NOT_STARTED;
+    }
+    return started.result;
+  }
 
   /** RAC-4: when a racer is done, run the race's test command once in its worktree. */
   function startTests(ownerId: string, race: RaceRow, entry: EntryRow): void {
@@ -251,8 +302,8 @@ export function createRaceService(options: {
     const argv = parseTestCommand(race.test_command);
     const controller = new AbortController();
     const run: Promise<Pick<TestRunResult, "exitCode" | "counts" | "timedOut">> = argv
-      ? testRunner({ argv, cwd: entry.worktree_path, signal: controller.signal })
-      : Promise.resolve({ exitCode: null, counts: null, timedOut: false });
+      ? admittedTestRun(race, argv, entry.worktree_path, controller.signal)
+      : Promise.resolve(NOT_STARTED);
     const done = run.then(async (result) => {
       if (controller.signal.aborted) return;
       // The run is saved as finished whatever its output: null counts must not start it again.
@@ -360,37 +411,71 @@ export function createRaceService(options: {
     }
   }
 
+  /** The node an entry's launch saved (spawn records it under the launch's request id), if it got that far. */
+  async function launchedNodeId(ownerId: string, entryId: string): Promise<string | null> {
+    const request = await db.selectFrom("agent_spawn_requests").select("node_id").where("owner_id", "=", ownerId)
+      .where("client_request_id", "=", launchRequestId(entryId)).executeTakeFirst();
+    return request?.node_id ?? null;
+  }
+
+  /** Waits for the launches to settle, at most `ms`. */
+  async function settledWithin(launches: ReadonlyArray<Promise<void>>, ms: number): Promise<void> {
+    if (launches.length === 0) return;
+    let timer: NodeJS.Timeout | undefined;
+    const bound = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); });
+    await Promise.race([Promise.allSettled(launches), bound]);
+    clearTimeout(timer);
+  }
+
   /** One entry: worktree, then the agent in it. Failures stay on this entry (RAC-1). */
   async function launch(ownerId: string, race: RaceRow, entry: EntryRow): Promise<void> {
-    const worktree = await options.worktrees.create({ projectSlug: race.project_id, branch: entry.branch, baseRef: race.base_ref });
-    if (!worktree.ok) {
+    // The worktree and its branch are written into the project: a fenced or shared project refuses them.
+    const made = await admit(race.project_id, "write", () => options.worktrees.create({ projectSlug: race.project_id, branch: entry.branch, baseRef: race.base_ref }))
+      .catch((error: unknown): { ok: false } => {
+        console.warn("[agents] race worktree not admitted:", error instanceof Error ? error.name : "unknown_error");
+        return { ok: false };
+      });
+    if (!made.ok) {
       await changeEntry(ownerId, entry.id, "pending", { state: "failed", failure: "worktree" });
       return;
     }
-    const current = await db.selectFrom("agent_races").select("state").where("id", "=", race.id).executeTakeFirst();
-    if (current?.state !== "running") {
-      // Cancelled or picked while the worktree was being created: no agent starts, and the empty worktree goes.
-      try {
-        await options.worktrees.remove?.({ projectSlug: race.project_id, worktreeId: worktree.id });
-      } catch (error: unknown) {
-        console.warn("[agents] unused race worktree not removed:", error instanceof Error ? error.name : "unknown_error");
+    const worktree = { id: made.id, path: made.path };
+    // Every read happens before the claim, so nothing asynchronous sits between the claim and the terminal start.
+    const commit = await git.headCommit(worktree.path);
+    if (commit) await db.updateTable("agent_races").set({ base_commit: commit }).where("id", "=", race.id).where("base_commit", "is", null).execute();
+    // The launch claim, under the race row lock that cancel and pick also take: either they committed
+    // first (no terminal ever starts), or they see this claim and wait for the launch it stands for.
+    const claim = await db.transaction().execute(async (trx) => {
+      const locked = await trx.selectFrom("agent_races").select("state").where("id", "=", race.id).forUpdate().executeTakeFirst();
+      if (locked?.state !== "running") return "lost";
+      const row = await trx.updateTable("agent_race_entries").set({ launch_claimed_at: now(), worktree_id: worktree.id, worktree_path: worktree.path })
+        .where("id", "=", entry.id).where("state", "=", "pending").where("launch_claimed_at", "is", null).returning("id").executeTakeFirst();
+      return row ? "claimed" : "taken";
+    });
+    if (claim !== "claimed") {
+      // Cancelled or picked before the claim: no agent starts, and the empty worktree goes (never forced).
+      if (claim === "lost") {
+        try {
+          await admit(race.project_id, "write", async () => { await options.worktrees.remove?.({ projectSlug: race.project_id, worktreeId: worktree.id }); });
+        } catch (error: unknown) {
+          console.warn("[agents] unused race worktree not removed:", error instanceof Error ? error.name : "unknown_error");
+        }
       }
       return;
     }
-    const commit = await git.headCommit(worktree.path);
-    if (commit) await db.updateTable("agent_races").set({ base_commit: commit }).where("id", "=", race.id).where("base_commit", "is", null).execute();
     let node: { id: string; workspaceId: string; tabId: string };
     try {
+      // The terminal launch passes the project fence itself, resolved from the worktree folder.
       ({ node } = await options.spawn.spawn(ownerId, {
         target: "tab", harness: entry.harness as SpawnHarness, name: `${entry.harness} · race`, task: race.task,
         labels: { race: race.id.slice(0, 6), racer: entry.harness }, cwd: worktree.path, background: true,
-        lifetime: "outlive", keep: true, pinSide: false, clientRequestId: `race-${entry.id.replaceAll("-", "")}`.slice(0, 64),
+        lifetime: "outlive", keep: true, pinSide: false, clientRequestId: launchRequestId(entry.id),
         // Another computer is refused by spawn (XC-3), never run here by mistake.
         ...(entry.computer_id ? { computerId: entry.computer_id } : {}),
       }, { kind: "user" }));
     } catch (error: unknown) {
       console.warn("[agents] race entry spawn failed:", error instanceof Error ? error.name : "unknown_error");
-      await changeEntry(ownerId, entry.id, "pending", { state: "failed", failure: "spawn", worktree_id: worktree.id, worktree_path: worktree.path });
+      await changeEntry(ownerId, entry.id, "pending", { state: "failed", failure: "spawn" });
       return;
     }
     // Registration is fenced on the race row: a cancel or pick either sees this entry running (and
@@ -476,10 +561,17 @@ export function createRaceService(options: {
       try {
         await abortTests((entryId) => entryId === loser.id);
         const stopped = !loser.node_id || await confirmStopped(ownerId, loser.node_id);
-        if (stopped && loser.worktree_id && loser.worktree_path && options.worktrees.remove) {
-          const saved = git.snapshot ? await git.snapshot(loser.worktree_path) : "clean";
-          // `remove` never forces: a worktree that is still dirty (or unreadable) stays.
-          if (saved !== "failed" && await options.worktrees.remove({ projectSlug: race.project_id, worktreeId: loser.worktree_id })) outcome = "removed";
+        const { worktree_id: worktreeId, worktree_path: worktreePath } = loser;
+        const { worktrees } = options;
+        if (stopped && worktreeId && worktreePath && worktrees.remove) {
+          // The snapshot commit and the removal write into the project: both pass its fence, in one admission.
+          const gone = await admit(race.project_id, "write", async () => {
+            const saved = git.snapshot ? await git.snapshot(worktreePath) : "clean";
+            // Anything the branch does not hold (a failed snapshot, ignored files) keeps the worktree. `remove`
+            // checks again right before it removes and never forces: a file written meanwhile stays too.
+            return (saved === "clean" || saved === "saved") && await worktrees.remove!({ projectSlug: race.project_id, worktreeId });
+          });
+          if (gone) outcome = "removed";
         }
       } catch (error: unknown) {
         console.warn("[agents] race loser cleanup failed:", error instanceof Error ? error.name : "unknown_error");
@@ -589,8 +681,12 @@ export function createRaceService(options: {
         for (const entry of entries) {
           const task = launch(ownerId, result.race, entry).catch((error: unknown) => {
             console.warn("[agents] race entry launch failed:", error instanceof Error ? error.name : "unknown_error");
-          }).finally(() => background.delete(task));
+          }).finally(() => {
+            background.delete(task);
+            launching.delete(entry.id);
+          });
           background.add(task);
+          launching.set(entry.id, task);
         }
       }
       return { race: toRace(result.race, entries), replayed: !result.fresh };
@@ -620,11 +716,24 @@ export function createRaceService(options: {
         await appendAgentEvent(trx, { ownerId, type: "race.state", subjectKind: "race", subjectId: raceId, revision: row.revision, payload: { raceId, state: "cancelled" }, at: now() });
         return row;
       });
-      // Read after the commit: a launch that registered before it is seen here; one after it stops itself.
+      // Read after the commit. A launch takes its claim under the race row lock, so from here on no
+      // new claim exists: an entry either never launches, or holds a claim and is still starting.
+      const claimed = (await db.selectFrom("agent_race_entries").select(["id"]).where("race_id", "=", raceId)
+        .where("state", "=", "pending").where("launch_claimed_at", "is not", null).execute()).map((entry) => entry.id);
+      // A claim nothing here is launching was left by a gateway that exited: its agent, if it started, is stopped below.
+      const orphaned = claimed.filter((id) => !launching.has(id));
+      // Claims this process holds are waited for: each such launch sees the cancelled race when it
+      // registers and stops its own agent before it settles. One that outlasts the wait still does.
+      await settledWithin(claimed.flatMap((id) => launching.get(id) ?? []), options.launchDrainMs ?? LAUNCH_DRAIN_MS);
       const entries = await db.selectFrom("agent_race_entries").selectAll().where("race_id", "=", raceId).execute();
+      const toStop = entries.filter((entry) => entry.node_id && entry.state === "running").map((entry) => entry.node_id!);
+      for (const id of orphaned) {
+        const nodeId = entries.find((entry) => entry.id === id)?.node_id ?? await launchedNodeId(ownerId, id);
+        if (nodeId) toStop.push(nodeId);
+      }
       // Outside the transaction: the race's test commands and racers stop; worktrees and branches stay for review.
       await abortTests((_entryId, testRaceId) => testRaceId === raceId);
-      await Promise.all(entries.filter((entry) => entry.node_id && entry.state === "running").map((entry) => confirmStopped(ownerId, entry.node_id!)));
+      await Promise.all(toStop.map((nodeId) => confirmStopped(ownerId, nodeId)));
       changed(ownerId);
       return toRace(updated, entries);
     },
@@ -732,13 +841,18 @@ export function createRaceService(options: {
       const conflicts = findOverlaps(picks);
       if (conflicts.length) return { state: "conflict", conflicts };
       const branch = `race/${race.id.slice(0, 6)}/merged`;
-      const worktree = await options.worktrees.create({ projectSlug: race.project_id, branch, baseRef: race.base_commit });
-      if (!worktree.ok) throw new AgentsError("unavailable");
-      const applied = git.applyAndCommit ? await git.applyAndCommit(worktree.path, buildPatch(picks), `Merge the best parts of race ${race.id.slice(0, 6)}`) : { ok: false as const };
-      // A scratch worktree: it only ever held the picked hunks, which now live on the merged branch (or did not apply).
-      await options.worktrees.remove?.({ projectSlug: race.project_id, worktreeId: worktree.id, discardChanges: true }).catch((error: unknown) => {
-        console.warn("[agents] merged worktree cleanup failed:", error instanceof Error ? error.name : "unknown_error");
-      });
+      const baseCommit = race.base_commit;
+      // The merged branch is written into the project: one admission around the scratch worktree, the commit and its removal.
+      const applied = await admit(race.project_id, "write", async () => {
+        const worktree = await options.worktrees.create({ projectSlug: race.project_id, branch, baseRef: baseCommit });
+        if (!worktree.ok) throw new AgentsError("unavailable");
+        const result = git.applyAndCommit ? await git.applyAndCommit(worktree.path, buildPatch(picks), `Merge the best parts of race ${race.id.slice(0, 6)}`) : { ok: false as const };
+        // A scratch worktree: it only ever held the picked hunks, which now live on the merged branch (or did not apply).
+        await options.worktrees.remove?.({ projectSlug: race.project_id, worktreeId: worktree.id, discardChanges: true }).catch((error: unknown) => {
+          console.warn("[agents] merged worktree cleanup failed:", error instanceof Error ? error.name : "unknown_error");
+        });
+        return result;
+      }).catch((error: unknown) => { throw fenceAgentsError(error); });
       // git could not apply them together even without overlapping ranges: show every picked file as the conflict.
       if (!applied.ok) return { state: "conflict", conflicts: [...new Set(picks.map((pick) => pick.path))].map((path) => ({ path, hunks: picks.filter((pick) => pick.path === path).map((pick) => ({ entryId: pick.entryId, hunkId: pick.hunk.id })) })) };
       await db.transaction().execute(async (trx) => {
@@ -752,16 +866,29 @@ export function createRaceService(options: {
     },
 
     async reconcile(ownerId) {
-      const stuck = await db.transaction().execute(async (trx) => {
-        const rows = await trx.updateTable("agent_race_entries").set({ state: "failed", failure: "crash" })
-          .where("state", "=", "pending")
-          .where("race_id", "in", trx.selectFrom("agent_races").select("id").where("owner_id", "=", ownerId).where("state", "=", "running"))
-          .returningAll().execute();
-        for (const row of rows) await appendProgress(trx, ownerId, row);
-        return rows;
-      });
-      if (stuck.length > 0) changed(ownerId);
-      return stuck.length;
+      // Entries a previous gateway left pending. Each is checked against what its launch saved (the
+      // claim with its worktree, and the node spawn recorded) before anything is called a failure.
+      const pending = await db.selectFrom("agent_race_entries as e").innerJoin("agent_races as r", "r.id", "e.race_id")
+        .select(["e.id", "e.launch_claimed_at", "r.state as race_state"]).where("r.owner_id", "=", ownerId).where("e.state", "=", "pending")
+        .where((eb) => eb.or([eb("r.state", "=", "running"), eb("e.launch_claimed_at", "is not", null)]))
+        .orderBy("r.created_at", "asc").limit(RECONCILE_MAX_ENTRIES).execute();
+      let settled = 0;
+      for (const entry of pending.filter((candidate) => !launching.has(candidate.id))) {
+        const nodeId = entry.launch_claimed_at === null ? null : await launchedNodeId(ownerId, entry.id);
+        const node = nodeId ? await db.selectFrom("agent_nodes").select(["id", "workspace_id", "tab_id"]).where("owner_id", "=", ownerId).where("id", "=", nodeId).executeTakeFirst() : undefined;
+        const refs = node ? { node_id: node.id, workspace_id: node.workspace_id, tab_id: node.tab_id } : null;
+        if (entry.race_state === "running") {
+          // Its agent started: the racer runs on. Otherwise nothing runs for it (spawn's own reconcile ended any unsaved terminal).
+          const row = await changeEntry(ownerId, entry.id, "pending", refs ? { ...refs, state: "running", started_at: now() } : { state: "failed", failure: "crash" });
+          if (row) settled += 1;
+        } else if (refs) {
+          // Launched for a race that was cancelled or picked meanwhile: the cancel is finished here.
+          await db.updateTable("agent_race_entries").set(refs).where("id", "=", entry.id).where("state", "=", "pending").execute();
+          if (!await confirmStopped(ownerId, refs.node_id)) console.warn("[agents] race agent outlived its race: stop it from Running");
+          settled += 1;
+        }
+      }
+      return settled;
     },
 
     async close() {
