@@ -42,7 +42,9 @@ export function MobileRabbitFab({ zIndex, onHoldStart, onHoldEnd, bottomClearanc
     className="matrix-agent-bubble matrix-agent-fab"
     style={{ zIndex, ...(bottomClearancePx !== undefined ? { bottom: `calc(env(safe-area-inset-bottom, 0px) + ${Math.max(0, Math.round(bottomClearancePx)) + 16}px)` } : {}) }}
     onContextMenu={(event) => event.preventDefault()}
-    onPointerDown={() => {
+    onPointerDown={(event) => {
+      // Capture so a mouse released outside the rabbit still ends the hold.
+      event.currentTarget.setPointerCapture?.(event.pointerId);
       clear();
       holding.current = false;
       if (onHoldStart) timer.current = setTimeout(() => { holding.current = true; onHoldStart(); }, HOLD_TO_TALK_MS);
@@ -53,6 +55,7 @@ export function MobileRabbitFab({ zIndex, onHoldStart, onHoldEnd, bottomClearanc
       store.open({ surface: "overlay" });
     }}
     onPointerCancel={() => { clear(); if (holding.current) { holding.current = false; onHoldEnd?.(); } }}
+    onLostPointerCapture={() => { clear(); if (holding.current) { holding.current = false; onHoldEnd?.(); } }}
     onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); store.open({ surface: "overlay" }); } }}
     // Screen readers activate with a bare click (detail 0); pointer taps were handled on release.
     onClick={(event) => { if (event.detail === 0) store.open({ surface: "overlay" }); }}>

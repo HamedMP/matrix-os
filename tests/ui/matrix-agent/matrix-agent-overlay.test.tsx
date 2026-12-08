@@ -35,6 +35,8 @@ describe("MatrixAgentOverlay", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     act(() => store.open({ context: CONTEXT }));
     const dialog = screen.getByRole("dialog", { name: "Matrix" });
+    // Chat text never enters session replay.
+    expect(dialog).toHaveClass("ph-no-capture");
     expect(dialog).toHaveStyle({ zIndex: "665" });
     expect(screen.getByRole("heading", { name: "Hey Hamed" })).toBeInTheDocument();
     for (const chip of CONTEXT) expect(screen.getByRole("button", { name: `Remove ${chip.label} from this message` })).toBeInTheDocument();
