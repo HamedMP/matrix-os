@@ -92,6 +92,20 @@ describe("Electron Studio root", () => {
     expect(screen.getAllByRole("tab")).toHaveLength(2);
   });
 
+  // Fault: a tab hidden by ⌘W in Studio and reopened while in Desktop stays active but invisible in Studio.
+  it("a hidden tab reopened while Studio was away shows when Studio comes back", () => {
+    useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false });
+    useTabs.getState().openTab({ kind: "notes", title: "Notes" });
+    const first = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const chat = useTabs.getState().tabs.find((t) => t.kind === "work")!;
+    act(() => { useTabs.getState().focusTab(chat.id); runStudioShortcut("tabs.close"); });
+    first.unmount();
+    act(() => { useTabs.getState().focusTab(chat.id); });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("Chat");
+  });
+
   it("closing the last (non-closable) tab shows Nothing open and it stays closed", () => {
     useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false });
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);

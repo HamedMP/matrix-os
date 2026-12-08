@@ -80,7 +80,8 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
     return () => useUi.getState().releaseRendererOverlay();
   }, [sheetOpen]);
 
-  const previousActive = useRef(activeTabId);
+  // On mount the active tab always shows: it may have been reopened while Desktop or Canvas was on screen.
+  const previousActive = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     // Only a new focus action shows a hidden tab; closing the last tab must not bring it straight back.
     if (activeTabId !== previousActive.current && activeTabId && useStudioTabsView.getState().hidden.includes(activeTabId)) {
