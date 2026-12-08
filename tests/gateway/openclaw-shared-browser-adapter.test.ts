@@ -78,8 +78,13 @@ it("retains an unknown native guard when sending throws after the dispatch bound
     throw new Error("Unexpected native method");
   });
   try {
-    expect((await collect(adapter.start(input))).at(-1)).toMatchObject({ type: "run.completed", outcome: "failed" });
-    expect((await collect(adapter.start({ ...input, runId: "run_retry" }))).at(-1))
+    const first = await collect(adapter.start(input));
+    expect(first.at(-1)).toMatchObject({ type: "run.completed", outcome: "failed" });
+    // The retry resumes the ambiguous run's session from its checkpoint, where that run may still be executing.
+    const checkpoint = first.find((row): row is { type: "state.updated"; state: { sessionKey: string } } =>
+      (row as { type?: string }).type === "state.updated");
+    expect(checkpoint).toBeDefined();
+    expect((await collect(adapter.resume!({ ...input, runId: "run_retry", resumeState: checkpoint!.state }))).at(-1))
       .toMatchObject({ type: "run.completed", outcome: "failed" });
     expect(rpc.call.mock.calls.filter(call => call[0] === "agent")).toHaveLength(1);
   } finally { stopPlugin(); }
