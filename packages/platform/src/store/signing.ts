@@ -1,7 +1,12 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { storeSignaturePayload } from '@matrix-os/contracts/store';
 
-export interface StoreSigner { keyId: string; publicKeyPem: string; sign(input: { listingId: string; versionId: string; artifactSha256: string; reviewState: string }): string }
+export interface StoreSigner {
+  keyId: string; publicKeyPem: string;
+  sign(input: { listingId: string; versionId: string; artifactSha256: string; reviewState: string }): string;
+  /** Signs another Store payload (the kill list) with the same key. */
+  signPayload(payload: string): string;
+}
 
 function fromKey(keyId: string, privateKey: KeyObject): StoreSigner {
   const publicKeyPem = createPublicKey(privateKey).export({ type: 'spki', format: 'pem' }).toString();
@@ -9,6 +14,7 @@ function fromKey(keyId: string, privateKey: KeyObject): StoreSigner {
     keyId,
     publicKeyPem,
     sign: input => sign(null, Buffer.from(storeSignaturePayload(input)), privateKey).toString('base64url'),
+    signPayload: payload => sign(null, Buffer.from(payload), privateKey).toString('base64url'),
   };
 }
 

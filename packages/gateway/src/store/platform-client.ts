@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { StoreCatalogPageSchema, StoreError, StoreListingSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreOrgStoreSchema, StoreOrgMembershipSchema, type StoreOrgStore, type StoreOrgAction, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreListing, type StoreSearchPage, type StoreSearchQuery } from "@matrix-os/contracts/store";
+import { StoreCatalogPageSchema, StoreError, StoreListingSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreOrgStoreSchema, StoreOrgMembershipSchema, type StoreOrgStore, type StoreOrgAction, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreListing, type StoreSearchPage, type StoreSearchQuery, StoreKillListSchema, type StoreKillList } from "@matrix-os/contracts/store";
 
 export const STORE_PLATFORM_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 512 * 1024;
@@ -17,6 +17,8 @@ export interface StorePlatformClient {
   publisherListings?(): Promise<StorePublisherListing[]>;
   artifact?(listingId: string): Promise<StoreSignedArtifact>;
   keys?(): Promise<{ id: string; publicKeyPem: string }[]>;
+  /** The signed kill list (public); the gateway verifies it before trusting it. */
+  killList?(): Promise<StoreKillList>;
   orgs?(): Promise<{ id: string; name: string; role: "admin" | "member" }[]>;
   orgStore?(orgId: string): Promise<StoreOrgStore>;
   orgGate?(orgId: string, listingId: string): Promise<{ decision: "instant" | "approval_required"; risk: "low" | "broad"; reasons: string[] }>;
@@ -124,6 +126,11 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
       if (!machine) throw new StoreError("unavailable");
       const body = await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/listings/${encodeURIComponent(listingId)}/artifact`, { runtimeSlot: machine.runtimeSlot }, false, { method: "GET", timeoutMs: 30_000, maxBytes: MAX_ARTIFACT_RESPONSE_BYTES });
       const parsed = StoreSignedArtifactSchema.safeParse(body);
+      if (!parsed.success) throw new StoreError("unavailable", parsed.error);
+      return parsed.data;
+    },
+    async killList() {
+      const parsed = StoreKillListSchema.safeParse(await get("/api/store/v2/kill-list", {}, false));
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
       return parsed.data;
     },

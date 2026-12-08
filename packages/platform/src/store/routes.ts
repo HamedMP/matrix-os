@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/v4';
-import { StoreCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreInstallRecordSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
+import { StoreCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreInstallRecordSchema, StoreKillActionSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
 import { authenticateStoreMachine } from './machine-auth.js';
 import { listStoreReviews, recordStoreInstall, setStoreRating } from './ratings-repository.js';
 import type { StoreArtifactStore } from './artifact-store.js';
@@ -9,6 +9,7 @@ import { decideStoreReview, listPublisherListings, reviewQueue, signedArtifactFo
 import type { StoreSigner } from './signing.js';
 import { decideOrgRequest, getOrgStore, listUserOrgs, orgInstallGate, requestOrgApproval, setOrgApproval, setOrgPolicy } from './org-store.js';
 import { searchPublicCatalog, storeCursorKey } from './search-repository.js';
+import { applyKillAction, signedKillList } from './kill-list.js';
 import type { PlatformDB } from '../db.js';
 import { createBoundedRateLimiter, runtimeSelectionSourceKey } from '../request-admission.js';
 import { getPublicListing, listPublicCatalog } from './catalog-repository.js';
@@ -19,6 +20,8 @@ export interface StoreRoutesOptions {
   cursorSecret?: string;
   /** Public keys of the artifact keyring (`GET /keys`); computers pin them. */
   keyring?: { id: string; publicKeyPem: string }[];
+  /** Signs the kill list; without one (production without a key) the kill list is unavailable. */
+  killSigner?: StoreSigner | null;
   edgeSecret?: string;
   /** Test seam; production keys by the trusted client address. */
   sourceKey?: (c: Context) => string;
@@ -66,6 +69,14 @@ export function createStoreRoutes(options: StoreRoutesOptions): Hono {
   });
 
   app.get('/keys', c => c.json({ keys: options.keyring ?? [] }));
+  // Public and signed: a computer trusts it only after checking the signature and the sequence.
+  app.get('/kill-list', async c => {
+    try {
+      if (!options.db || !options.killSigner) throw new StoreError('unavailable');
+      c.header('Cache-Control', 'no-store');
+      return c.json(await signedKillList(options.db, options.killSigner));
+    } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
+  });
 
   app.get('/listings/:id/reviews', async c => {
     try {
@@ -223,6 +234,15 @@ export function createStoreAdminRoutes(options: { db: PlatformDB | null }): Hono
       const body = StoreReviewDecisionSchema.safeParse(await readJson(c));
       if (!versionId.success || !body.success) throw new StoreError('invalid_request');
       return c.json(await decideStoreReview(options.db, { versionId: versionId.data, baseRevision: body.data.baseRevision, reviewerId: 'operator', decision: body.data.decision, ruleId: body.data.ruleId, message: body.data.message }));
+    } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
+  });
+  // Quarantine or release a listing; computers pick it up from the signed kill list.
+  app.post('/kill-list', async c => {
+    try {
+      if (!options.db) throw new StoreError('unavailable');
+      const body = StoreKillActionSchema.safeParse(await readJson(c));
+      if (!body.success) throw new StoreError('invalid_request');
+      return c.json(await applyKillAction(options.db, body.data, 'operator'));
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
   return app;

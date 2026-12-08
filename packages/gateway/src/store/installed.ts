@@ -3,6 +3,7 @@ import type { AppGalleryService } from "../app-gallery/service.js";
 import { fileDelete, trashList, trashRestore } from "../trash.js";
 import { FIRST_PARTY_PUBLISHED_AT } from "./catalog-service.js";
 import { listCommunityInstalls } from "./community-installs.js";
+import { quarantinedListings } from "./kill-list.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -37,13 +38,14 @@ export function createStoreInstalled(options: { homePath: string; gallery: AppGa
     }));
     const verified: typeof apps = [];
     for (const app of apps) if (app.installed && await isGalleryInstall(options.homePath, app.id, app.launchPath)) verified.push(app);
+    const killed = await quarantinedListings(options.homePath);
     return [...community, ...verified.map(app => {
       const listing = firstPartyListingFromGalleryApp(app, FIRST_PARTY_PUBLISHED_AT);
       return {
         slug: app.id, listingId: listing.id, name: app.installedName ?? app.name, version: listing.version, creator: listing.creator,
         icon: listing.icon, worksWith: listing.worksWith, launchPath: app.launchPath!, firstParty: true,
       };
-    })];
+    })].map(app => (killed.has(app.listingId) ? { ...app, quarantined: true } : app));
   }
   return {
     list,

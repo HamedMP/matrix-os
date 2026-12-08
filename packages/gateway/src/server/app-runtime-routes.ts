@@ -22,6 +22,7 @@ import {
   PortPool,
   APP_PORT_RANGE,
 } from "../app-runtime/index.js";
+import { storeQuarantineGuard } from "../store/kill-list.js";
 
 const APP_SESSION_BODY_LIMIT_BYTES = 4096;
 const HANDLE_PATTERN = /^[a-z][a-z0-9-]{2,30}$/;
@@ -293,6 +294,8 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
   });
   deps.browserLab?.onRegistered?.(browserLab);
 
+  // Matrix Store kill list (spec 2786): a quarantined app's documents are refused, its data kept.
+  app.use("/apps/:slug/*", storeQuarantineGuard(homePath));
   // Below this point every /apps/ response is app content, not an OS surface.
   app.use("/apps/:slug/*", appDocumentIsolation((slug) => deriveAppSessionKey(appSessionMasterSecret, slug)));
 

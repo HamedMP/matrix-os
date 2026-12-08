@@ -115,7 +115,11 @@ export interface OrgStoreRequestsTable {
 }
 export interface OrgStoreListingApprovalsTable { org_id: string; listing_id: string; enabled: Generated<boolean>; revision: Generated<number> }
 
+/** Quarantined listings (kill list); `seq` is the published list's sequence when this row last changed. */
+export interface StoreKillListTable { listing_id: string; quarantined: boolean; reason: Generated<string>; seq: string | number; actor: string; updated_at: string }
+
 export interface StoreTables {
+  store_kill_list: StoreKillListTable;
   org_store_policies: OrgStorePoliciesTable;
   org_store_requests: OrgStoreRequestsTable;
   org_store_listing_approvals: OrgStoreListingApprovalsTable;
