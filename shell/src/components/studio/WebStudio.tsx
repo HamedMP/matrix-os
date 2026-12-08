@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
@@ -16,6 +16,7 @@ import { WebAppsPage } from "./WebAppsPage";
 import { Settings } from "@/components/Settings";
 import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
 import { useWebStudioStartup, type WebStudioStartupProps } from "./use-web-studio-startup";
+import { useWebStudioIntegration } from "./use-web-studio-integration";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { webChats, webCurrentComputer, webTabViews } from "./web-studio-model";
 
@@ -62,8 +63,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   }), [activeWindow]);
   const health = fleetHealth([{ id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection }], true);
 
-  const open = (name: string, path: string) => useWindowManager.getState().openWindow(name, path, 0);
-  const activate = (id: string) => useWindowManager.getState().restoreAndFocusWindow(id);
+  // Opening or activating a tab closes a full page over it, so the requested tab is visible.
+  const open = useCallback((name: string, path: string) => { setPage(null); useWindowManager.getState().openWindow(name, path, 0); }, []);
+  const activate = (id: string) => { setPage(null); useWindowManager.getState().restoreAndFocusWindow(id); };
+  const integration = useWebStudioIntegration({ openSettings, openApp: open });
   const close = (id: string) => useWindowManager.getState().closeWindow(id);
 
   useEffect(() => studioHost.bind({
@@ -139,6 +142,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         main={(
           <>
             {page === "apps" ? <div className="st-page-overlay"><WebAppsPage onBack={() => setPage(null)} onOpen={(app) => { open(app.name, app.path); setPage(null); }} /></div> : null}
+            <div className="st-page-covered" inert={page !== null} aria-hidden={page !== null ? true : undefined}>
             <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} />
             <div className="st-tab-panels">
               {windows.length === 0 ? (
@@ -156,6 +160,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                   <WebTabSurface win={win} chat={chat} active={win.id === activeId} />
                 </div>
               ))}
+            </div>
             </div>
           </>
         )}
@@ -176,9 +181,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         onOpenChange={setSettingsOpen}
         defaultSection={settingsDefaultSection}
         navigationRequestId={settingsNavigationRequestId}
-        onOpenAgentTerminal={() => { setSettingsOpen(false); open("Terminal", "__terminal__"); }}
-        onOpenProviderTerminalSession={() => { setSettingsOpen(false); open("Terminal", "__terminal__"); }}
-        onOpenGithubDisconnectTerminal={() => { setSettingsOpen(false); open("Terminal", "__terminal__"); }}
+        onOpenAgentTerminal={(action) => { setSettingsOpen(false); integration.openSetupTerminal(action); }}
+        onOpenProviderTerminalSession={(sessionId) => { setSettingsOpen(false); integration.openExistingProviderTerminal(sessionId); }}
+        onOpenGithubDisconnectTerminal={(sessionId) => { setSettingsOpen(false); integration.openExistingProviderTerminal(sessionId); }}
         onOpenImportedChat={(chatId) => { chat?.switchConversation(chatId); setSettingsOpen(false); open("Chat", "__chat__"); }}
       />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup} /> : null}
