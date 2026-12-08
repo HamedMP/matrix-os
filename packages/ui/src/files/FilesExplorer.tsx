@@ -29,6 +29,7 @@ import { FilesPreviewPane } from "./FilesPreviewPane";
 import { FilesColumnView, FilesGalleryView, FilesIconView, FilesQuickLook } from "./FilesViews";
 import { createFilesViewPreferences, type FilesViewMode, type FilesViewPreferences } from "./view-preferences";
 import { useFileActions, type FileActionsHost } from "./use-file-actions";
+import { SearchAllResults } from "./SearchAllResults";
 import { DesktopContextMenu } from "../desktop/DesktopContextMenu";
 import { DesktopUndoToast } from "../desktop/DesktopDialogs";
 
@@ -377,6 +378,13 @@ export function FilesExplorer({ computers, initialLocation, onOpenFile, variant 
   const preferences = viewPreferences ?? fallbackPreferences;
   const [, setPreferenceRevision] = useState(0);
   const [quickLook, setQuickLook] = useState(false);
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchContent, setSearchContent] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSearchQuery(searchInput.trim().slice(0, 500)), 250);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
   const firstComputer = computers.find((computer) => computer.id === initialLocation?.computerId) ?? computers[0];
   const [location, setLocation] = useState<FilesLocation>(() => ({ computerId: firstComputer?.id ?? "", path: initialLocation?.path ?? "" }));
   const [history, setHistory] = useState<{ back: FilesLocation[]; forward: FilesLocation[] }>({ back: [], forward: [] });
@@ -517,6 +525,26 @@ export function FilesExplorer({ computers, initialLocation, onOpenFile, variant 
             ))}
           </nav>
           {variant === "window" ? (
+            <div className="flex items-center gap-1">
+              <input
+                type="search"
+                aria-label="Search all computers"
+                placeholder="Search all computers"
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+                onKeyDown={(event) => { if (event.key === "Escape") setSearchInput(""); }}
+                className="h-7 w-[200px] rounded-md px-2 text-[12px] outline-none focus-visible:ring-2"
+                style={{ background: "var(--bg-hover, rgba(0,0,0,.05))" }}
+              />
+              {searchInput ? (
+                <button type="button" aria-pressed={searchContent} onClick={() => setSearchContent((value) => !value)} className="rounded px-1.5 text-[11px]"
+                  style={{ background: searchContent ? "var(--bg-selected, rgba(0,0,0,.08))" : undefined }}>
+                  Contents
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          {variant === "window" ? (
             <div role="group" aria-label="View" className="flex items-center">
               {VIEW_BUTTONS.map(({ mode: buttonMode, label, Icon }) => (
                 <button key={buttonMode} type="button" aria-label={label} aria-pressed={mode === buttonMode} onClick={() => setMode(buttonMode)}
@@ -543,7 +571,19 @@ export function FilesExplorer({ computers, initialLocation, onOpenFile, variant 
               else if (!visibleSelection.selected.includes(name)) setSelection(applySelectionGesture(visibleSelection, order, { kind: "click", name }));
             }}
           >
-            {computer.provider === null ? (
+            {searchQuery ? (
+              <SearchAllResults
+                computers={computers}
+                query={searchQuery}
+                content={searchContent}
+                onOpen={(target, folder, name, type) => {
+                  setSearchInput("");
+                  setSearchQuery("");
+                  go({ computerId: target.id, path: type === "directory" ? (folder ? `${folder}/${name}` : name) : folder });
+                  if (type === "file") setSelection({ selected: [name], anchor: name, focus: name });
+                }}
+              />
+            ) : computer.provider === null ? (
               <FilesState icon={<Server size={28} />} headline="Files aren't available on this computer yet" body={`${computer.name} is connected over SSH only. Its files will appear here once Matrix can read them.`} />
             ) : mode === "columns" && effectiveListing.status !== "error" ? (
               <FilesColumnView

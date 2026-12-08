@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import {
   FileVersionsResponseSchema,
   FilesListPageSchema,
+  FilesSearchResultSchema,
   FilesVersionRestoreResponseSchema,
   type MatrixComputer,
 } from "@matrix-os/contracts";
@@ -54,6 +55,14 @@ function nativeFilesProvider(api: ApiClient): FilesProvider {
     async read(path, maxBytes, signal) {
       try {
         return await api.getBlob(`/api/files/blob?${new URLSearchParams({ path })}`, { maxBytes, signal });
+      } catch (error: unknown) {
+        throw asFilesError(error);
+      }
+    },
+    async search(query, options) {
+      try {
+        const params = new URLSearchParams({ q: query, limit: "100", ...(options.content ? { content: "true" } : {}) });
+        return FilesSearchResultSchema.parse(await api.get<unknown>(`/api/files/search?${params}`, { signal: options.signal }));
       } catch (error: unknown) {
         throw asFilesError(error);
       }
