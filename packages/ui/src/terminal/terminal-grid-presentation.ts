@@ -267,7 +267,16 @@ export function createTerminalGridPresentation(options: GridPresentationOptions)
       // focused textarea; all deliberate panning belongs to the outer host.
       Object.assign(stage.style, { position: "relative", overflow: "clip", flexShrink: "0" });
       root.before(stage);
-      stage.append(root);
+      // Attachment may already have focused xterm before the first layout frame.
+      if (root.isConnected && "moveBefore" in stage && typeof stage.moveBefore === "function") {
+        stage.moveBefore(root, null);
+      } else {
+        const doc = root.ownerDocument;
+        const focused = doc.activeElement;
+        const hadFocus = focused instanceof HTMLElement && root.contains(focused);
+        stage.append(root);
+        if (hadFocus && doc.activeElement === doc.body) focused.focus({ preventScroll: true });
+      }
     }
     if (Math.abs(fontSize - layout.fontSize) > 0.01) terminal.options.fontSize = layout.fontSize;
     // Use measured cell metrics after font changes; glyph metrics are rounded
