@@ -6,6 +6,8 @@ name: Terminal Perf
 on:
   pull_request:
     paths:
+      - "desktop/src/renderer/src/lib/shell-socket.ts"
+      - "packages/gateway/src/server/terminal-ws-routes.ts"
       - "packages/terminal-runtime/**"
       - "packages/herdr-core-client/**"
       - "tests/terminal-runtime/**"
@@ -17,6 +19,8 @@ on:
   push:
     branches: [main]
     paths:
+      - "desktop/src/renderer/src/lib/shell-socket.ts"
+      - "packages/gateway/src/server/terminal-ws-routes.ts"
       - "packages/terminal-runtime/**"
       - "packages/herdr-core-client/**"
       - "tests/terminal-runtime/**"

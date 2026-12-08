@@ -48,9 +48,10 @@ test.skipIf(skip || !binary)("keeps a real Zellij foreground command, then moves
     const pane = () => zellij.migrationPane(session!, source.zellijTabId!, source.zellijPaneId!, source.zellijTabName);
     await expect.poll(pane).toMatchObject({ command: "sleep 60", cwd: join(home, "changed") });
     await expect.poll(() => renderer!.screen()).toContain("known-scrollback-line");
+    let elapsedIdleMs = 0;
     const migration = new TerminalEngineMigration({
       homePath: home, directory: join(home, "migration"), seed: resolve("distro/customer-vps/host-bin/matrix-terminal-seed"),
-      store, runtime, herdr, zellij, requestedEngine: "herdr",
+      store, runtime, herdr, zellij, requestedEngine: "herdr", now: () => Date.now() + elapsedIdleMs,
       readStatus: async () => undefined, stopZellijUnits: async () => undefined,
     });
     expect(await migration.run()).toMatchObject({ moved: 0, reasons: { busy: 1 } });
@@ -66,9 +67,12 @@ test.skipIf(skip || !binary)("keeps a real Zellij foreground command, then moves
     expect(text).toContain("Moved to the new terminal engine");
     await expect.poll(() => renderer!.attachments, { timeout: 10_000 }).toBe(2);
     await expect.poll(() => renderer!.screen()).toContain("Moved to the new terminal engine");
-    await herdr.writeToPane(target, internal.zellijPaneId!, Buffer.from("printf 'after-%s\\n' forward\r"), source.zellijTabName);
+    renderer.sendInput("printf 'after-%s\\n' forward\r");
     await expect.poll(() => renderer!.screen()).toContain("after-forward");
     phase = "rollback";
+    // The production runtime records the forwarded keystroke. Advance the migration
+    // clock past its idle window only after the open renderer drew the evaluated output.
+    elapsedIdleMs = 61_000;
     await migration.rollback();
     const restored = (await store.getRuntimeWorkspace(workspace.id))!.tabs[created.id]!;
     expect(restored.engine).toBeUndefined();
@@ -77,6 +81,8 @@ test.skipIf(skip || !binary)("keeps a real Zellij foreground command, then moves
       .toContain("Moved back to Zellij");
     await expect.poll(() => renderer!.attachments, { timeout: 10_000 }).toBe(3);
     await expect.poll(() => renderer!.screen()).toContain("Moved back to Zellij");
+    renderer.sendInput("printf 'after-%s\\n' reverse\r");
+    await expect.poll(() => renderer!.screen()).toContain("after-reverse");
   } catch (error) {
     throw new Error(`Scratch cutover failed during ${phase}: ${(error as { stderr?: string }).stderr ?? ""}`, { cause: error });
   } finally {

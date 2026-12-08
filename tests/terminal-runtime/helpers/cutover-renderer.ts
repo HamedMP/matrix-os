@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import type { Duplex } from "node:stream";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
@@ -33,6 +34,12 @@ export async function connectCutoverRenderer(homePath: string, runtime: Terminal
     logUnexpectedJsonParseFailure: console.warn, logUnexpectedWsSendFailure: console.warn,
   });
   const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
+  const upgrades = new Set<Duplex>();
+  server.on("upgrade", (_request, connection) => {
+    if (upgrades.size >= 8) { connection.destroy(); return; }
+    upgrades.add(connection);
+    connection.once("close", () => upgrades.delete(connection));
+  });
   ws.injectWebSocket(server);
   if (!server.listening) await once(server, "listening");
   const address = server.address();
@@ -50,14 +57,16 @@ export async function connectCutoverRenderer(homePath: string, runtime: Terminal
   socket.connect();
   return {
     get attachments() { return attachments; },
+    sendInput(data: string) { socket.sendInput(data); },
     screen() {
       const buffer = terminal.buffer.active;
       return Array.from({ length: buffer.length }, (_, i) => buffer.getLine(i)?.translateToString(true)).join("\n");
     },
     async close() {
       socket.dispose();
-      await unix.close();
+      for (const connection of upgrades) connection.destroy();
       await new Promise<void>((done) => server.close(() => done()));
+      await unix.close();
       ownership.close();
       bridge.close();
       terminal.dispose();

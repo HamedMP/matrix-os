@@ -184,23 +184,24 @@ describe('customer VPS host bundle', () => {
     expect(permissionChange).toBeGreaterThan(digestCheck);
   });
 
-  it('retains the previously staged binary if a replacement fails verification', () => {
+  it.each(['checksum', 'version'] as const)('retains the staged binary if the replacement %s fails verification', (fault) => {
     const root = mkdtempSync(join(tmpdir(), 'zellij-stage-'));
     try {
       const bin = join(root, 'stage/bin');
       mkdirSync(bin, { recursive: true });
       writeFileSync(join(bin, 'zellij'), 'previous build');
-      writeFileSync(join(root, 'zellij'), '#!/bin/sh\necho "zellij 1.2.3"\n', { mode: 0o755 });
+      const binary = '#!/bin/sh\necho "zellij 1.2.2"\n';
+      writeFileSync(join(root, 'zellij'), binary, { mode: 0o755 });
       const archive = join(root, 'fixture.tgz');
       expect(spawnSync('tar', ['czf', archive, '-C', root, 'zellij']).status).toBe(0);
       writeFileSync(join(root, 'curl'), '#!/bin/sh\nfor dest do :; done\ncp "$FIXTURE_ARCHIVE" "$dest"\n', { mode: 0o755 });
       const result = spawnSync('bash', ['scripts/build-host-bundle.sh', '--stage-zellij'], {
         encoding: 'utf8', env: { ...process.env, HOST_BUNDLE_DIST_DIR: root,
-          HOST_BUNDLE_ZELLIJ_VERSION: '1.2.3', HOST_BUNDLE_ZELLIJ_BINARY_SHA256: '0'.repeat(64),
+          HOST_BUNDLE_ZELLIJ_VERSION: '1.2.3', HOST_BUNDLE_ZELLIJ_BINARY_SHA256: fault === 'version' ? sha256(binary) : '0'.repeat(64),
           PATH: root + ':' + process.env.PATH, FIXTURE_ARCHIVE: archive },
       });
       expect(result.status).toBe(1);
-      expect(result.stderr).toMatch(/checksum/i);
+      expect(result.stderr).toContain(fault);
       expect(readFileSync(join(bin, 'zellij'), 'utf8')).toBe('previous build');
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
