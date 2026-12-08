@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHistoryReports } from "@matrix-os/contracts/ai-usage";
 import { AiUsagePage } from "../../../packages/ui/src/settings/ai-usage/AiUsagePage.js";
@@ -62,6 +62,33 @@ describe("AiUsagePage", () => {
     expect(cost("claude-opus-5")?.textContent).toMatch(/\$0\.53.*Partial.*1 unpriced request/);
     expect(cost("claude-unknown")?.textContent).toContain("1 unpriced request");
     expect(cost("gpt-5.5")?.textContent).toBe("$0.08");
+  });
+
+  it("reloads hourly on one schedule and stops after unmount", async () => {
+    vi.useFakeTimers();
+    try {
+      const hour = 60 * 60 * 1_000;
+      const load = vi.fn(async () => snapshot([]));
+      const { unmount } = render(<AiUsagePage computers={computers} load={load} timeZone="UTC" />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(load).toHaveBeenCalledTimes(2);
+
+      await act(() => vi.advanceTimersByTimeAsync(hour - 1));
+      expect(load).toHaveBeenCalledTimes(2);
+      fireEvent.click(screen.getByRole("radio", { name: "7d" }));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(load).toHaveBeenCalledTimes(4);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(load).toHaveBeenCalledTimes(6);
+
+      await act(() => vi.advanceTimersByTimeAsync(hour));
+      expect(load).toHaveBeenCalledTimes(8);
+      unmount();
+      await act(() => vi.advanceTimersByTimeAsync(2 * hour));
+      expect(load).toHaveBeenCalledTimes(8);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows cache writes as a separate category that reconciles to processed tokens", async () => {

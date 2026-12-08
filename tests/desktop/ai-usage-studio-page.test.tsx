@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHistoryReports } from "@matrix-os/contracts/ai-usage";
 
-const { invoke, get, identity } = vi.hoisted(() => ({
+const { invoke, onEvent, get, identity } = vi.hoisted(() => ({
+  onEvent: vi.fn(),
   invoke: vi.fn<(channel: string, payload: unknown) => Promise<unknown>>(),
   identity: { owner: "user_a" as string | null, authGeneration: 3 },
   get: vi.fn<(path: string) => Promise<unknown>>(),
 }));
-vi.mock("../../desktop/src/renderer/src/lib/operator", () => ({ invoke }));
+vi.mock("../../desktop/src/renderer/src/lib/operator", () => ({ invoke, onEvent }));
 vi.mock("../../desktop/src/renderer/src/stores/connection", () => {
   const api = { forRuntime: () => api, get };
   const state = { api, userId: "user_a", runtimeSlot: "studio", authGeneration: 3 };
@@ -41,6 +42,7 @@ function indexedUsage(hasMacRun: boolean) {
 beforeAll(() => { Element.prototype.scrollIntoView = vi.fn(); });
 
 beforeEach(() => {
+  onEvent.mockReset().mockReturnValue(() => undefined);
   identity.owner = "user_a";
   identity.authGeneration = 3;
   invoke.mockReset().mockResolvedValue(synced);
@@ -127,6 +129,27 @@ describe("Electron Studio AI usage", () => {
     fireEvent.keyDown(await screen.findByRole("option", { name: /Matrix history/ }), { key: "Enter" });
     expect(await screen.findByText("No AI usage yet")).toBeTruthy();
     expect(screen.queryByText("claude-opus-5")).toBeNull();
+  });
+
+  it("reloads Matrix history and clears a failed status when background sync succeeds", async () => {
+    invoke.mockRejectedValueOnce(new Error("Transfer failed"));
+    const { default: AiUsageStudioPage } = await import("../../desktop/src/renderer/src/features/settings/sections/AiUsageStudioPage");
+    render(<AiUsageStudioPage />);
+    expect(await screen.findByText("No AI usage yet")).toBeTruthy();
+    expect(await screen.findByText("Mac usage sync failed. It will retry automatically.")).toBeTruthy();
+
+    const listener = onEvent.mock.calls.find(([event]) => event === "runtime:ai-usage-synced")?.[1];
+    expect(listener).toBeTypeOf("function");
+    const completion = { ownerId: "user_a", runtimeSlot: "studio", authGeneration: 3, syncedAt: synced.syncedAt };
+    await act(async () => listener({ ...completion, authGeneration: 2 }));
+    expect(screen.getByText("Mac usage sync failed. It will retry automatically.")).toBeTruthy();
+    expect(screen.queryByText("gpt-5.5")).toBeNull();
+
+    await act(async () => listener(completion));
+    expect(await screen.findByText("gpt-5.5")).toBeTruthy();
+    expect(screen.getByText("Usage synced from this Mac.")).toBeTruthy();
+    expect(screen.queryByText("Mac usage sync failed. It will retry automatically.")).toBeNull();
+    expect(invoke).toHaveBeenCalledTimes(1);
   });
 
   it("keeps computer usage on a failed sync and forces a retry on Refresh", async () => {

@@ -17,3 +17,12 @@ export const AI_USAGE_INVOKE = {
     response: UsageExportSchema,
   },
 } as const;
+
+export const AI_USAGE_EVENTS = {
+  "runtime:ai-usage-synced": ChatImportSessionSchema.extend({
+    ownerId: z.string().min(1).max(256),
+    syncedAt: z.iso.datetime(),
+  }),
+} as const;
+
+export type AiUsageSyncedEvent = z.infer<(typeof AI_USAGE_EVENTS)["runtime:ai-usage-synced"]>;
