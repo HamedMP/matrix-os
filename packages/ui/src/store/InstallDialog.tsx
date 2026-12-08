@@ -1,0 +1,243 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  STORE_CONNECT_FAILURE_COPY,
+  storeErrorCopy,
+  type StoreConnectFailure,
+  type StoreConnection,
+  type StoreInstallJob,
+  type StoreInstallPlan,
+  type StoreListingView,
+} from "@matrix-os/contracts/store";
+import { Dialog } from "../Dialog.js";
+import { StoreAppIcon, StoreIntegrationChip } from "./StoreParts.js";
+import { StoreRequestError, type StoreClient, type StorePort } from "./store-port.js";
+import { humanizeAction, installSteps, isServiceConnected, isTerminal, joinNames, progressLines, skippedServices, type InstallStep } from "./install-model.js";
+
+const JOB_POLL_MS = 400;
+
+export interface InstallDialogProps {
+  listing: StoreListingView;
+  client: StoreClient;
+  port: Pick<StorePort, "connect" | "iconUrl">;
+  inventory: StoreConnection[] | null | undefined;
+  refreshInventory(): void;
+  onInstalled(job: StoreInstallJob): void;
+  onOpen(path: string, name: string): void;
+  onClose(): void;
+}
+
+type ConnectState = { service: string; status: "connecting" } | { service: string; status: "failed"; reason: StoreConnectFailure } | null;
+
+function codeOf(error: unknown): string {
+  return error instanceof StoreRequestError ? error.code : "unknown";
+}
+
+function Stepper({ steps, current }: { steps: InstallStep[]; current: InstallStep }) {
+  const labels: Record<InstallStep, string> = { integrations: "Integrations", permissions: "Permissions", progress: "Install" };
+  const index = steps.indexOf(current);
+  return (
+    <ol className="mxs-stepper" aria-label="Install steps">
+      {steps.map((step, i) => (
+        <li key={step} data-state={i < index ? "done" : i === index ? "current" : "todo"} aria-current={i === index ? "step" : undefined}>
+          <span className="mxs-stepper__dot" aria-hidden="true">{i < index ? "✓" : i + 1}</span>{labels[step]}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function IntegrationsStep({ plan, inventory, connect, onConnect, onSkip, onContinue }: {
+  plan: StoreInstallPlan; inventory: InstallDialogProps["inventory"]; connect: ConnectState;
+  onConnect(service: string): void; onSkip(): void; onContinue(): void;
+}) {
+  const connected = plan.integrations.filter(s => isServiceConnected(s.id, inventory));
+  const missing = skippedServices(plan.integrations, inventory);
+  return (
+    <section aria-labelledby="mxs-install-integrations">
+      <h3 id="mxs-install-integrations" className="mxs-dialog__heading">
+        It works with {plan.integrations.length} integration{plan.integrations.length === 1 ? "" : "s"}.{inventory ? ` ${connected.length} ${connected.length === 1 ? "is" : "are"} already connected.` : ""}
+      </h3>
+      <ul className="mxs-install-list">
+        {plan.integrations.map(service => {
+          const accounts = (inventory ?? []).filter(c => c.service === service.id && c.status === "active");
+          const state = inventory === null || inventory === undefined ? "unknown" : accounts.length > 0 ? "connected" : service.optional ? "optional" : "needs_connecting";
+          const failed = connect?.service === service.id && connect.status === "failed" ? connect.reason : null;
+          return (
+            <li key={service.id} className="mxs-install-row" data-failed={failed ? "" : undefined}>
+              <div className="mxs-install-row__main">
+                <StoreIntegrationChip service={service} state={failed ? "failed" : state} />
+                {failed ? <p className="mxs-install-row__error" role="alert">{service.name} didn't connect. {STORE_CONNECT_FAILURE_COPY[failed]}</p> : null}
+              </div>
+              {state !== "connected" ? (
+                <button type="button" className="mxs-btn mxs-btn--soft" disabled={connect?.status === "connecting"} aria-busy={connect?.service === service.id && connect.status === "connecting"} onClick={() => onConnect(service.id)}>
+                  {connect?.service === service.id && connect.status === "connecting" ? "Waiting for sign-in…" : failed ? "Try again" : `Connect ${service.name}`}
+                </button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      {missing.length > 0 ? <p className="mxs-muted">Without {joinNames(missing.map(s => s.name))}, the app runs in limited mode until you connect {missing.length === 1 ? "it" : "them"}.</p> : null}
+      <p className="mxs-muted mxs-dialog__foot-note">Uses Matrix integrations. Revoke any time in Settings → Integrations.</p>
+      <div className="mxs-dialog__actions">
+        {missing.length > 0 ? <button type="button" className="mxs-btn mxs-btn--ghost" onClick={onSkip}>Install without {joinNames(missing.map(s => s.name))}</button> : null}
+        <button type="button" className="mxs-btn mxs-btn--primary" disabled={missing.length > 0 && connect?.status === "connecting"} onClick={onContinue}>Continue</button>
+      </div>
+    </section>
+  );
+}
+
+function PermissionsStep({ plan, inventory, onInstall, busy }: { plan: StoreInstallPlan; inventory: InstallDialogProps["inventory"]; onInstall(): void; busy: boolean }) {
+  const skipped = skippedServices(plan.integrations, inventory);
+  return (
+    <section aria-labelledby="mxs-install-permissions">
+      <h3 id="mxs-install-permissions" className="mxs-dialog__heading">Allow {plan.name} to…</h3>
+      {/* R-IN-5: never "no permissions" while the app has some. */}
+      {plan.permissions.length === 0 ? <p className="mxs-muted">This app uses only its own tables.</p> : (
+        <ul className="mxs-install-list">
+          {plan.permissions.map(permission => (
+            <li key={permission.service} className="mxs-permission">
+              <strong>{permission.serviceName}</strong>
+              <span className="mxs-muted">{permission.actions.map(humanizeAction).join(" · ")}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {skipped.map(service => (
+        <p key={service.id} className="mxs-banner" role="note">{service.name} isn't connected. {plan.name} works in limited mode until you connect it.</p>
+      ))}
+      <p className="mxs-muted">Runs on {plan.computer.name}, in the sandboxed app runtime. Its data lives in your Matrix database.</p>
+      <div className="mxs-dialog__actions">
+        <button type="button" className="mxs-btn mxs-btn--primary" disabled={busy} onClick={onInstall}>{plan.alreadyInstalled ? "Reinstall" : "Allow and install"}</button>
+      </div>
+    </section>
+  );
+}
+
+function ProgressStep({ plan, job, onHide, onRetry, onOpen }: { plan: StoreInstallPlan; job: StoreInstallJob; onHide(): void; onRetry(): void; onOpen(): void }) {
+  const lines = progressLines(job, plan.integrations);
+  const done = job.state === "installed";
+  const failed = job.state === "failed";
+  return (
+    <section aria-labelledby="mxs-install-progress" aria-live="polite">
+      {done ? (
+        <h3 id="mxs-install-progress" className="mxs-dialog__heading mxs-settle">{plan.name} is installed · On {plan.computer.name} · version {job.version}</h3>
+      ) : failed ? (
+        <h3 id="mxs-install-progress" className="mxs-dialog__heading">{plan.name} didn't install · Nothing was changed on {plan.computer.name}</h3>
+      ) : (
+        <h3 id="mxs-install-progress" className="mxs-dialog__heading">Installing {plan.name}…</h3>
+      )}
+      {!done ? <div className="mxs-progress" role="progressbar" aria-valuemin={0} aria-valuemax={lines.length} aria-valuenow={job.stepsDone}><span style={{ width: `${(job.stepsDone / lines.length) * 100}%` }} /></div> : null}
+      <ol className="mxs-progress-lines">
+        {lines.map((line, i) => (
+          <li key={line} data-state={i < job.stepsDone ? "done" : failed && job.failedStep === i ? "failed" : "todo"}>{line}{failed && job.failedStep === i ? " · didn't finish" : ""}</li>
+        ))}
+      </ol>
+      {done && job.limitedBy.length > 0 ? (
+        <p className="mxs-banner" role="note">Limited until you connect {joinNames(plan.integrations.filter(s => job.limitedBy.includes(s.id)).map(s => s.name))}.</p>
+      ) : null}
+      <div className="mxs-dialog__actions">
+        {done ? <button type="button" className="mxs-btn mxs-btn--primary" onClick={onOpen}>Open {plan.name}</button>
+          : failed ? <button type="button" className="mxs-btn mxs-btn--primary" onClick={onRetry}>Try again</button>
+          : <><span className="mxs-muted">You can close this. It keeps installing.</span><button type="button" className="mxs-btn mxs-btn--ghost" onClick={onHide}>Hide</button></>}
+      </div>
+    </section>
+  );
+}
+
+export function InstallDialog({ listing, client, port, inventory, refreshInventory, onInstalled, onOpen, onClose }: InstallDialogProps) {
+  const [plan, setPlan] = useState<StoreInstallPlan | null>(null);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [step, setStep] = useState<InstallStep | null>(null);
+  const [job, setJob] = useState<StoreInstallJob | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [connect, setConnect] = useState<ConnectState>(null);
+  const [attempt, setAttempt] = useState(0);
+  const connectAbort = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setPlan(null); setPlanError(null); setJob(null);
+    client.installPlan(listing.id, controller.signal).then(
+      next => { if (controller.signal.aborted) return; setPlan(next); setStep(installSteps(next)[0]!); },
+      (error: unknown) => { if (!controller.signal.aborted) setPlanError(codeOf(error)); },
+    );
+    return () => controller.abort();
+  }, [client, listing.id, attempt]);
+
+  useEffect(() => () => connectAbort.current?.abort(), []);
+
+  // Install is never optimistic: progress comes only from the job the gateway reports.
+  useEffect(() => {
+    if (!job || isTerminal(job)) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      client.installJob(job.id, controller.signal).then(
+        next => { if (!controller.signal.aborted) setJob(next); },
+        (error: unknown) => { if (!controller.signal.aborted) console.warn("[store] install status unavailable", codeOf(error)); setJob(current => current ? { ...current } : current); },
+      );
+    }, JOB_POLL_MS);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [client, job]);
+
+  const installedJobId = useRef<string | null>(null);
+  useEffect(() => {
+    if (job?.state === "installed" && installedJobId.current !== job.id) { installedJobId.current = job.id; onInstalled(job); }
+  }, [job, onInstalled]);
+
+  const startConnect = (service: string) => {
+    connectAbort.current?.abort();
+    const controller = new AbortController();
+    connectAbort.current = controller;
+    setConnect({ service, status: "connecting" });
+    port.connect(service, controller.signal).then(
+      result => {
+        if (controller.signal.aborted) return;
+        if (result === "connected") { setConnect(null); refreshInventory(); }
+        else setConnect({ service, status: "failed", reason: result });
+      },
+      () => { if (!controller.signal.aborted) setConnect({ service, status: "failed", reason: "unknown" }); },
+    );
+  };
+
+  const install = () => {
+    if (!plan) return;
+    setStarting(true);
+    client.installStart({ type: "start", planId: plan.planId, planRevision: plan.planRevision, skipped: skippedServices(plan.integrations, inventory).map(s => s.id), shareWithOrg: false }).then(
+      next => { setJob(next); setStep("progress"); setStarting(false); },
+      (error: unknown) => { setStarting(false); setPlanError(codeOf(error)); },
+    );
+  };
+
+  const steps = plan ? installSteps(plan) : [];
+  return (
+    <Dialog open onClose={onClose} aria-label={`Install ${listing.name}`} className="matrix-store mxs-dialog" style={{ maxWidth: 560 }}>
+      <header className="mxs-dialog__head">
+        <StoreAppIcon src={port.iconUrl(listing.icon)} name={listing.name} size={40} />
+        <div><h2 className="mxs-dialog__title">Get {listing.name}</h2>{plan ? <p className="mxs-muted">Installs on {plan.computer.name}</p> : null}</div>
+        <button type="button" className="mxs-btn mxs-btn--ghost mxs-dialog__close" aria-label="Close" onClick={onClose}>✕</button>
+      </header>
+      {planError ? (
+        <div className="mxs-error" role="alert">
+          <p>{storeErrorCopy(planError)}</p>
+          <button type="button" className="mxs-btn mxs-btn--soft" onClick={() => setAttempt(n => n + 1)}>Try again</button>
+        </div>
+      ) : !plan || !step ? (
+        <p className="mxs-muted" aria-busy="true">Preparing the install…</p>
+      ) : plan.incompatible ? (
+        <div className="mxs-banner" role="alert">Needs Matrix {plan.incompatible.minVersion} or newer · {plan.computer.name} runs {plan.incompatible.currentVersion}. Update {plan.computer.name} from Settings → System.</div>
+      ) : (
+        <>
+          <Stepper steps={steps} current={step} />
+          {step === "integrations" ? (
+            <IntegrationsStep plan={plan} inventory={inventory} connect={connect} onConnect={startConnect} onSkip={() => setStep("permissions")} onContinue={() => setStep("permissions")} />
+          ) : step === "permissions" ? (
+            <PermissionsStep plan={plan} inventory={inventory} onInstall={install} busy={starting} />
+          ) : job ? (
+            <ProgressStep plan={plan} job={job} onHide={onClose} onRetry={() => { setJob(null); setAttempt(n => n + 1); }} onOpen={() => { if (job.launchPath) onOpen(job.launchPath, plan.name); onClose(); }} />
+          ) : null}
+        </>
+      )}
+    </Dialog>
+  );
+}

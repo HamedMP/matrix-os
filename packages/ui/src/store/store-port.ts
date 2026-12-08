@@ -1,5 +1,11 @@
 import { z } from "zod/v4";
 import {
+  StoreInstallJobSchema,
+  StoreInstallPlanSchema,
+  type StoreConnectFailure,
+  type StoreInstallJob,
+  type StoreInstallPlan,
+  type StoreInstallStart,
   StoreCatalogPageSchema,
   StoreHomeSchema,
   StoreListingViewSchema,
@@ -26,6 +32,15 @@ export interface StorePort {
   connections(signal: AbortSignal): Promise<unknown>;
   iconUrl(icon: StoreIcon): string;
   openApp(path: string, name: string): void;
+  installPlan(listingId: string, signal: AbortSignal): Promise<unknown>;
+  installStart(body: StoreInstallStart): Promise<unknown>;
+  installJob(jobId: string, signal: AbortSignal): Promise<unknown>;
+  /**
+   * R-IN-3: opens the integration's sign-in (Electron: the system browser through the existing
+   * connect flow; Web: a popup) and resolves once a new active connection lands, or with an
+   * allowlisted failure. Hosts poll for at most 5 minutes.
+   */
+  connect(service: string, signal: AbortSignal): Promise<"connected" | StoreConnectFailure>;
 }
 
 /** A failed Store request. `code` is only ever an allowlisted Store code. */
@@ -52,6 +67,9 @@ export interface StoreClient {
   listing(id: string, signal: AbortSignal): Promise<StoreListingView>;
   /** null when the inventory could not be read: callers hide Made for you instead of showing it empty. */
   connections(signal: AbortSignal): Promise<StoreConnection[] | null>;
+  installPlan(listingId: string, signal: AbortSignal): Promise<StoreInstallPlan>;
+  installStart(body: StoreInstallStart): Promise<StoreInstallJob>;
+  installJob(jobId: string, signal: AbortSignal): Promise<StoreInstallJob>;
 }
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -74,6 +92,9 @@ export function createStoreClient(port: StorePort): StoreClient {
     home: async signal => parse(StoreHomeSchema, await port.home(signal)),
     catalog: async (query, signal) => parse(CatalogViewPageSchema, await port.catalog(query, signal)),
     listing: async (id, signal) => parse(StoreListingViewSchema, await port.listing(id, signal)),
+    installPlan: async (listingId, signal) => parse(StoreInstallPlanSchema, await port.installPlan(listingId, signal)),
+    installStart: async body => parse(StoreInstallJobSchema, await port.installStart(body)),
+    installJob: async (jobId, signal) => parse(StoreInstallJobSchema, await port.installJob(jobId, signal)),
     async connections(signal) {
       try {
         return parse(ConnectionsSchema, await port.connections(signal)).map(c => ({ service: c.service, status: c.status }));

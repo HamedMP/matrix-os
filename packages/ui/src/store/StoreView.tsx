@@ -7,6 +7,7 @@ import {
   type StoreListingView,
 } from "@matrix-os/contracts/store";
 import { StoreDiscover } from "./StoreDiscover.js";
+import { InstallDialog } from "./InstallDialog.js";
 import { StoreAppIcon, StoreAppRow, StoreGetButton, StoreIntegrationChip, StoreMeta, StoreCreatorAvatar } from "./StoreParts.js";
 import { createStoreClient, type StoreClient, type StorePort } from "./store-port.js";
 import { useDelayedTrue, useStoreLoad, type Loadable, type StoreInventory } from "./use-store-data.js";
@@ -18,8 +19,6 @@ type Route =
 
 export interface StoreViewProps {
   port: StorePort;
-  /** Host override for Get; defaults to opening the listing. */
-  onGet?(listing: StoreListingView): void;
 }
 
 function Skeleton({ loading }: { loading: boolean }) {
@@ -111,17 +110,19 @@ function ListingPage({ client, id, inventory, iconUrl, actions }: {
   });
 }
 
-export function StoreView({ port, onGet }: StoreViewProps) {
+export function StoreView({ port }: StoreViewProps) {
   const client = useMemo(() => createStoreClient(port), [port]);
   const [route, setRoute] = useState<Route>({ kind: "discover" });
   const [home, retryHome] = useStoreLoad("home", signal => client.home(signal));
-  const [inventory] = useStoreLoad("inventory", signal => client.connections(signal));
+  const [inventory, refreshInventory] = useStoreLoad("inventory", signal => client.connections(signal));
+  const [installing, setInstalling] = useState<StoreListingView | null>(null);
+  const [listingRevision, setListingRevision] = useState(0);
   const inventoryValue = inventory.status === "ready" ? inventory.value : inventory.status === "error" ? null : undefined;
   const iconUrl = (listing: StoreListingView) => port.iconUrl(listing.icon);
   const select = (listing: StoreListingView) => setRoute(current => ({ kind: "listing", id: listing.id, from: current.kind === "listing" ? current.from : current }));
   const actions = {
     onSelect: select,
-    onGet: onGet ?? select,
+    onGet: (listing: StoreListingView) => setInstalling(listing),
     onOpen: (listing: StoreListingView) => { if (listing.launchPath) port.openApp(listing.launchPath, listing.name); },
   };
 
@@ -145,9 +146,21 @@ export function StoreView({ port, onGet }: StoreViewProps) {
         )) : route.kind === "category" ? (
           <CategoryPage client={client} category={route.category} iconUrl={iconUrl} actions={actions} />
         ) : (
-          <ListingPage client={client} id={route.id} inventory={inventoryValue} iconUrl={iconUrl} actions={actions} />
+          <ListingPage key={listingRevision} client={client} id={route.id} inventory={inventoryValue} iconUrl={iconUrl} actions={actions} />
         )}
       </main>
+      {installing ? (
+        <InstallDialog
+          listing={installing}
+          client={client}
+          port={port}
+          inventory={inventoryValue}
+          refreshInventory={refreshInventory}
+          onInstalled={() => { retryHome(); setListingRevision(n => n + 1); }}
+          onOpen={(path, name) => port.openApp(path, name)}
+          onClose={() => setInstalling(null)}
+        />
+      ) : null}
     </div>
   );
 }
