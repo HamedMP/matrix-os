@@ -67,3 +67,26 @@ describe("studio registries", () => {
     warn.mockRestore();
   });
 });
+
+describe("tab surface registration", () => {
+  it("accepts any __name__ built-in, refuses retired __workspace__ and bad paths", async () => {
+    const { registerTabSurface, tabSurfaces, resolveTabSurface } = await import("@matrix-os/ui/studio");
+    const component = () => null;
+    try {
+      const off = registerTabSurface({ id: "brain", kind: "builtin", path: "__brain__", component });
+      expect(resolveTabSurface({ kind: "builtin", computerId: "local", path: "__brain__" })?.id).toBe("brain");
+      expect(() => registerTabSurface({ id: "brain-2", kind: "builtin", path: "__brain__", component })).toThrow(/duplicates/);
+      expect(() => registerTabSurface({ id: "ws", kind: "builtin", path: "__workspace__", component })).toThrow(/invalid built-in/);
+      expect(() => registerTabSurface({ id: "bad", kind: "builtin", path: "../x", component })).toThrow(/invalid built-in/);
+      off();
+    } finally {
+      tabSurfaces.clear();
+    }
+  });
+
+  it("tab refs accept new built-ins and refuse __workspace__", async () => {
+    const { StudioTabRefSchema } = await import("@matrix-os/contracts/studio");
+    expect(StudioTabRefSchema.safeParse({ kind: "builtin", computerId: "local", path: "__discover__" }).success).toBe(true);
+    expect(StudioTabRefSchema.safeParse({ kind: "builtin", computerId: "local", path: "__workspace__" }).success).toBe(false);
+  });
+});
