@@ -75,9 +75,9 @@ export function LinkedRow({ channel, label, maskedHandle, client, onUnlinked }: 
         </div>
         {undoing ? (
           <span style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12 }}>
-            Unlinking… <button type="button" onClick={undo}>Undo</button>
+            Unlinking… <Button size="sm" variant="secondary" type="button" onClick={undo}>Undo</Button>
           </span>
-        ) : <button type="button" onClick={unlink}>Unlink</button>}
+        ) : <Button size="sm" variant="secondary" type="button" onClick={unlink}>Unlink</Button>}
       </div>
       {failed ? <p role="alert" style={alertStyle}>Couldn't unlink. Try again.</p> : null}
     </>
