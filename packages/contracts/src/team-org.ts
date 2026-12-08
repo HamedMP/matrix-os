@@ -283,7 +283,12 @@ export const AppViewerSchema = z.discriminatedUnion("state", [
     organizationName: z.string().min(1).max(200),
     /** Set when the owner stopped sharing (L9.4). */
     removed: z.object({ by: z.string().min(1).max(200), at: z.iso.datetime() }).strict().optional(),
-    pendingRequest: z.object({ requestId: AccessRequestIdSchema, createdAt: z.iso.datetime() }).strict().optional(),
+    /** The viewer's open request. `approving`: the owner approved and the org share is being turned on. */
+    pendingRequest: z.object({
+      requestId: AccessRequestIdSchema,
+      createdAt: z.iso.datetime(),
+      state: z.enum(["pending", "approving"]),
+    }).strict().optional(),
   }).strict(),
   /** The owner, while the org share is not live: their app opens from their own Desktop, not the shared route. */
   z.object({
@@ -308,7 +313,11 @@ export const AccessRequestSchema = z.object({
   /** Creator-hosted apps can only grant Can use (org audience on); higher levels are shown, not offered. */
   grantableLevel: z.literal("use"),
   message: z.string().max(ACCESS_REQUEST_MESSAGE_MAX).optional(),
-  state: z.enum(["pending", "approved", "denied", "expired"]),
+  /**
+   * `approving` is approved-pending-activation: the owner approved, and the request becomes `approved`
+   * only once the owner's computer has turned the org audience on. Until then nobody gained access.
+   */
+  state: z.enum(["pending", "approving", "approved", "denied", "expired"]),
   createdAt: z.iso.datetime(),
   expiresAt: z.iso.datetime(),
   revision: z.number().int().positive(),
@@ -317,7 +326,8 @@ export const AccessRequestSchema = z.object({
 export const AccessRequestListSchema = z.object({ requests: z.array(AccessRequestSchema).max(ACCESS_REQUESTS_PER_APP) }).strict();
 
 export const AccessDecisionInputSchema = z.discriminatedUnion("decision", [
-  z.object({ decision: z.literal("approve"), revision: z.number().int().positive() }).strict(),
+  /** Approving a creator-hosted app turns its org audience on: the owner confirms "Everyone in <org> can open it". */
+  z.object({ decision: z.literal("approve"), revision: z.number().int().positive(), confirmOrgWide: z.literal(true) }).strict(),
   z.object({ decision: z.literal("deny"), revision: z.number().int().positive() }).strict(),
 ]);
 
