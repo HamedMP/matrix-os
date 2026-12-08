@@ -124,6 +124,7 @@ it("syncs while the app is open without a Settings view, coalesces Refresh, and 
       finish = r;
     });
   });
+  const onSynced = vi.fn();
   const service = createUsageSyncService({
     home: "/mac",
     pairingFile: "/private/config",
@@ -138,13 +139,18 @@ it("syncs while the app is open without a Settings view, coalesces Refresh, and 
     },
     readPairing: async () => pairing,
     transfer,
+    onSynced,
   });
   await vi.advanceTimersByTimeAsync(0);
   expect(transfer).toHaveBeenCalledOnce();
+  expect(onSynced).not.toHaveBeenCalled();
   const manual = service.sync({ runtimeSlot: "primary", authGeneration: 1 });
   expect(transfer).toHaveBeenCalledOnce();
   finish();
   await manual;
+  expect(onSynced).toHaveBeenCalledExactlyOnceWith({
+    ownerId: "owner", runtimeSlot: "primary", authGeneration: 1, syncedAt: new Date().toISOString(),
+  });
   await vi.advanceTimersByTimeAsync(60 * 60 * 1000 - 1);
   expect(transfer).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(1);
@@ -157,6 +163,7 @@ it("syncs while the app is open without a Settings view, coalesces Refresh, and 
   await service.dispose();
   await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
   expect(transfer).toHaveBeenCalledTimes(2);
+  expect(onSynced).toHaveBeenCalledTimes(1);
 });
 it("backs up only allowlisted history, preserves changed versions, then waits for Matrix verification/indexing", async () => {
   const home = await mkdtemp(join(tmpdir(), "usage-sync-"));

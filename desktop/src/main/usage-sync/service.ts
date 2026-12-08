@@ -1,3 +1,4 @@
+import type { AiUsageSyncedEvent } from "../../shared/ai-usage-ipc";
 import {
   readUsageSyncPairing,
   transferUsageHistory,
@@ -18,6 +19,7 @@ export function createUsageSyncService(options: {
   auth: { getStatus(): Owner; getGatewayOrigin(): string };
   readPairing?: (path: string) => Promise<UsageSyncPairing | null>;
   transfer?: typeof transferUsageHistory;
+  onSynced?(event: AiUsageSyncedEvent): void;
 }) {
   type Result = { status: "synced"; syncedAt: string } | { status: "unpaired" };
   let disposed = false,
@@ -57,8 +59,9 @@ export function createUsageSyncService(options: {
       start.authGeneration !== request.authGeneration
     )
       throw new Error("Usage sync unavailable");
+    const ownerId = start.userId;
     const key = JSON.stringify([
-      start.userId,
+      ownerId,
       start.runtimeSlot,
       start.authGeneration,
       origin,
@@ -120,6 +123,12 @@ export function createUsageSyncService(options: {
         syncedAt: new Date().toISOString(),
       };
       completed = { key, value, at: Date.now() };
+      options.onSynced?.({
+        ownerId,
+        runtimeSlot: start.runtimeSlot,
+        authGeneration: start.authGeneration,
+        syncedAt: value.syncedAt,
+      });
       return value;
     })();
     pendingKey = key;

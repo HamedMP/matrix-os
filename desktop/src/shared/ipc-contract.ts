@@ -13,7 +13,7 @@ import { z } from "zod/v4";
 import { DesktopNotificationOpenSchema, DesktopNotificationSessionSchema, DesktopNotificationViewSchema } from "./notification-ipc";
 import { NAVIGATION_CACHE_INVOKE } from "./navigation-cache-ipc";
 import { CHATGPT_PLAN_INVOKE } from "./chatgpt-plan-ipc";
-import {AI_USAGE_INVOKE} from "./ai-usage-ipc";
+import { AI_USAGE_EVENTS, AI_USAGE_INVOKE } from "./ai-usage-ipc";
 import { LOCAL_CHAT_IMPORT_INVOKE, LOCAL_CHAT_IMPORT_EVENTS } from "./local-chat-import-ipc";
 import { CHAT_ELECTRON_PREVIEW_INVOKE } from "./chat-electron-preview-ipc";
 import { MAC_TERMINAL_PROBE_INVOKE } from "./mac-terminal-probe-ipc";
@@ -572,6 +572,7 @@ export const INVOKE_CHANNELS = {
 } as const;
 
 export const EVENT_CHANNELS = {
+  ...AI_USAGE_EVENTS,
   ...LOCAL_TERMINAL_EVENTS,
   ...TERMINAL_WINDOW_EVENTS,
   ...SHARED_APP_DEEP_LINK_EVENTS,

@@ -8,8 +8,10 @@ import {
   type UsageSnapshot,
 } from "../../ai-usage/fleet-usage.js";
 
+const RELOAD_INTERVAL_MS = 60 * 60 * 1000;
+
 /**
- * Loads every computer once per range (and on Refresh). Answers are keyed by
+ * Loads every computer once per range, hourly, and on Refresh. Answers are keyed by
  * the range they were loaded for: a Refresh keeps showing the same range's
  * last answers, but a range switch shows loading until that range arrives.
  */
@@ -43,6 +45,11 @@ export function useFleetUsage(input: {
     const current = cache.current;
     return () => current.clear();
   }, [cache]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setRevision((value) => value + 1), RELOAD_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, []);
 
   return { parts, loading, refresh: () => setRevision((value) => value + 1) };
 }

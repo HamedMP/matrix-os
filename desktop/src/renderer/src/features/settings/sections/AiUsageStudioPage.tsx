@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 import { AiUsagePage } from "@matrix-os/ui/settings";
 import { loadMatrixUsage } from "../../../lib/ai-usage-history";
 import type { ApiClient } from "../../../lib/api";
-import { invoke } from "../../../lib/operator";
+import { invoke, onEvent } from "../../../lib/operator";
 import { useConnection } from "../../../stores/connection";
 import { useRuntimeComputers } from "../../../stores/runtime-computers";
+import type { AiUsageSyncedEvent } from "../../../../../shared/ai-usage-ipc";
 
 /**
  * Electron Desktop · AI usage (spec 2792 LC-16, Figma 3g.2) on the shared
@@ -51,6 +52,13 @@ function RuntimeUsage({ api, owner, runtimeSlot, authGeneration, computers }: {
     status: "synced" | "unpaired" | "failed";
     syncedAt: string | null;
   } | null>(null);
+
+  const handleSynced = useEffectEvent((event: AiUsageSyncedEvent) => {
+    if (event.ownerId !== owner || event.runtimeSlot !== runtimeSlot || event.authGeneration !== authGeneration) return;
+    setResult({ attempt, status: "synced", syncedAt: event.syncedAt });
+  });
+
+  useEffect(() => onEvent("runtime:ai-usage-synced", (event) => handleSynced(event)), []);
 
   useEffect(() => {
     if (!api || !owner) return;
