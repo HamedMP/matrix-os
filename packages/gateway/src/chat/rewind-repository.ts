@@ -6,7 +6,7 @@ import {
 } from "@matrix-os/contracts";
 import type { ChatDatabase } from "./database.js";
 import { ChatBusyError, ChatConflictError, ChatNotFoundError } from "./errors.js";
-import type { ChatOwner, ChatRecord } from "./records.js";
+import { visibleChatMessagePredicate, type ChatOwner, type ChatRecord } from "./records.js";
 import type { ChatRepository } from "./repository.js";
 
 /** Undo is no longer possible (a turn was admitted since), or there is nothing after the chosen reply. */
@@ -69,31 +69,29 @@ export class ChatRewindRepository {
       const activeRunId = await this.activeRunId(tx, chatId);
       if (activeRunId) throw new ChatBusyError(chatId, activeRunId);
       await this.assertRewindBoundary(tx, chatId, chat, request);
-      const target = await sql<{ seq: string; search_text: string }>`SELECT seq::text AS seq, search_text FROM chat_messages
-        WHERE chat_id=${chatId} AND id=${request.throughMessageId} AND state='committed' AND rewound_by IS NULL`.execute(tx);
-      if (!target.rows[0]) throw new ChatRewindUnavailableError("target");
+      const target = await this.rewindTarget(tx, chatId, request.throughMessageId);
       const id = `rwd_${randomUUID().replaceAll("-", "")}`;
       const hidden = await sql<{ id: string }>`UPDATE chat_messages SET rewound_by=${id}
-        WHERE chat_id=${chatId} AND seq > ${target.rows[0].seq}::bigint AND rewound_by IS NULL RETURNING id`.execute(tx);
+        WHERE chat_id=${chatId} AND seq > ${target.seq}::bigint AND rewound_by IS NULL RETURNING id`.execute(tx);
       const hiddenCount = hidden.rows.length;
       if (hiddenCount === 0) throw new ChatRewindUnavailableError("nothing_to_rewind");
       // The stale native session must never be resumed: the next run starts fresh with canonical replay.
       await sql`UPDATE chat_run_adapter_state SET invalidated_at=now()
         WHERE invalidated_at IS NULL AND run_id IN (SELECT id FROM chat_runs WHERE chat_id=${chatId})`.execute(tx);
       const revisionAfter = chat.revision + 1;
-      await sql`UPDATE chats SET revision=${revisionAfter}, last_message_preview=${target.rows[0].search_text.slice(0, 280) || null},
+      await sql`UPDATE chats SET revision=${revisionAfter}, last_message_preview=${target.search_text.slice(0, 280) || null},
         updated_at=now() WHERE id=${chatId} AND revision=${chat.revision}`.execute(tx);
       await sql`INSERT INTO chat_rewinds (id, chat_id, owner_type, owner_id, client_request_id, through_message_id, through_seq,
           hidden_messages, revision_after, status)
         VALUES (${id}, ${chatId}, ${owner.type}, ${owner.ownerId}, ${request.clientRequestId}, ${request.throughMessageId},
-          ${target.rows[0].seq}::bigint, ${hiddenCount}, ${revisionAfter}, 'applied')`.execute(tx);
+          ${target.seq}::bigint, ${hiddenCount}, ${revisionAfter}, 'applied')`.execute(tx);
       await scoped.appendOutboxEvent(owner, chatId, revisionAfter, "chat.updated", { rewound: hiddenCount });
       return id;
     });
     return this.result(owner, chatId, rewindId);
   }
 
-  /** Validate before calling the external canceller. The write repeats the boundary check under the same lock. */
+  /** Validate before calling the external canceller. The write repeats validation under the chat lock. */
   async runToCancel(owner: ChatOwner, chatId: string, request: CanonicalRewindChatRequest): Promise<string | undefined> {
     if (!request.cancelRunId) return undefined;
     return this.chats.withTransaction(async (scoped) => {
@@ -105,8 +103,21 @@ export class ChatRewindRepository {
       const activeRunId = await this.activeRunId(tx, chatId);
       if (activeRunId && activeRunId !== request.cancelRunId) throw new ChatConflictError(chatId, chat.revision);
       await this.assertRewindBoundary(tx, chatId, chat, request);
+      await this.rewindTarget(tx, chatId, request.throughMessageId);
       return activeRunId;
     });
+  }
+
+  private async rewindTarget(tx: Transaction<ChatDatabase>, chatId: string, messageId: string) {
+    const result = await sql<{ seq: string; search_text: string; has_suffix: boolean }>`SELECT target.seq::text AS seq, target.search_text,
+      EXISTS (SELECT 1 FROM chat_messages suffix WHERE suffix.chat_id = target.chat_id AND suffix.seq > target.seq
+        AND ${visibleChatMessagePredicate("suffix")}) AS has_suffix
+      FROM chat_messages target WHERE target.chat_id = ${chatId} AND target.id = ${messageId}
+        AND target.state = 'committed' AND ${visibleChatMessagePredicate("target")}`.execute(tx);
+    const target = result.rows[0];
+    if (!target) throw new ChatRewindUnavailableError("target");
+    if (!target.has_suffix) throw new ChatRewindUnavailableError("nothing_to_rewind");
+    return target;
   }
 
   private async activeRunId(tx: Transaction<ChatDatabase>, chatId: string): Promise<string | undefined> {
