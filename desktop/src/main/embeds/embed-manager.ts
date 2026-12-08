@@ -124,6 +124,8 @@ export class EmbedManager {
       sharedAppTarget?: CollaborativeAppDirectoryItem;
       ownerAppParticipant?: import("@matrix-os/contracts").CollaborativeAppParticipant | null;
       retainOnFailure?: boolean;
+      /** Browser only: a routed computer partition (WS-9); otherwise `persist:browser`. */
+      partition?: string;
       onState?: (state: "loading" | "ready" | "failed") => void;
       onDispose?: () => void;
     },
@@ -140,7 +142,7 @@ export class EmbedManager {
         : kind === "code-editor"
           ? "persist:code-editor"
         : kind === "browser"
-          ? "persist:browser"
+          ? options?.partition ?? "persist:browser"
           : kind === "shared-app"
             ? this.sharedAppPartition(slug, id)
           : this.appPartition(options?.routeSlug ?? slug);

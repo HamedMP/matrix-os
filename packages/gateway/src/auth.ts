@@ -123,6 +123,7 @@ const WS_QUERY_TOKEN_PATHS = [
   "/ws/voice",
   "/ws/voice/session",
   "/ws/terminal/tab",
+  "/ws/browser/route",
   "/ws/terminal/herdr",
   "/ws/terminal/events",
   "/ws/app-os",
