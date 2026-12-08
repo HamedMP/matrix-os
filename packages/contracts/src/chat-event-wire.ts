@@ -5,9 +5,9 @@ import type { CanonicalChatTransportFrame } from "#canonical-chat-content";
 /**
  * Stream clients validate event types strictly, and released desktop and
  * mobile builds reject unknown ones. Bot event types reach a client only when
- * it opts into event wire v1; older clients see `chat.updated` and refetch.
+ * it opts into event wire v1. Memory notices require v2. Earlier clients receive `chat.updated`.
  */
-export const ChatEventWireVersionSchema = z.enum(["0", "1"]).default("0");
+export const ChatEventWireVersionSchema = z.enum(["0", "1", "2"]).default("0");
 export type ChatEventWireVersion = z.infer<typeof ChatEventWireVersionSchema>;
 
 const EVENT_WIRE_V1_TYPES: ReadonlySet<CanonicalChatOutboxEventType> = new Set<CanonicalChatOutboxEventType>([
@@ -23,8 +23,9 @@ export function projectChatEventTypeForWire(
   eventType: CanonicalChatOutboxEventType,
   version: ChatEventWireVersion,
 ): CanonicalChatOutboxEventType {
-  if (version === "1" || !EVENT_WIRE_V1_TYPES.has(eventType)) return eventType;
-  return "chat.updated";
+  if (eventType === "chat.memory.remembered" && version !== "2") return "chat.updated";
+  if (version === "0" && EVENT_WIRE_V1_TYPES.has(eventType)) return "chat.updated";
+  return eventType;
 }
 
 /** Applied to every live and replayed frame by both event delivery routes. */
@@ -35,9 +36,10 @@ export function projectChatEventFrame(
   if (frame.type !== "chat.event" && frame.type !== "chat.content") return frame;
   const eventType = projectChatEventTypeForWire(frame.event.eventType, version);
   if (eventType === frame.event.eventType) return frame;
-  return { ...frame, event: { ...frame.event, eventType } };
+  const { memoryId: _memoryId, ...metadata } = frame.event;
+  return { ...frame, event: { ...metadata, eventType } };
 }
 
-export function chatEventVersionUrl(path: string): string {
-  return `${path}${path.includes("?") ? "&" : "?"}eventVersion=1`;
+export function chatEventVersionUrl(path: string, version: ChatEventWireVersion = "1"): string {
+  return `${path}${path.includes("?") ? "&" : "?"}eventVersion=${version}`;
 }
