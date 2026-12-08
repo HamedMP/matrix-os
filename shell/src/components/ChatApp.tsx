@@ -4,7 +4,7 @@ import { WebForkProvenance, WebMessageActions } from "./chat/WebMessageActions";
 import { WebChatBranchingScope } from "./chat/WebChatBranchingScope";
 import { useWebRecoveryFork } from "./chat/use-web-row-fork";
 import { routeBtw } from "./chat/web-btw-requests";
-import { withWebReply } from "./chat/web-reply-target";
+import { sendWithWebReply } from "./chat/web-reply-target";
 import { useWebArchiveStudio } from "./chat/use-web-archive-studio";
 import { PROJECT_SETUP_COLUMN_CLASS, PROJECT_SETUP_COMPOSER_CLASS } from "@matrix-os/ui";
 import { useWebProjectSetup } from "./chat/useWebProjectSetup";
@@ -1056,7 +1056,7 @@ function ChatAppContent({
                 busy={busy || projectSetup.pending}
                 activeRunId={activeRunId}
                 onAbortCurrent={onAbortCurrent}
-                onSubmit={(text, files, options) => routeBtw(sessionId, text) ? Promise.resolve(true) : submitWithHermesSetup(text, files, withWebReply(sessionId, options))}
+                onSubmit={(text, files, options) => routeBtw(sessionId, text) ? Promise.resolve(true) : sendWithWebReply(sessionId, options, (prepared) => submitWithHermesSetup(text, files, prepared))}
                 draftRequest={activeDraftRequest}
                 onDraftConsumed={consumeDraftRequest}
                 setupAnswer={setupAnswer}
