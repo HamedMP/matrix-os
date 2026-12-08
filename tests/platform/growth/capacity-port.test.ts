@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { sql } from 'kysely';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
+import { migrateGrowth } from '../../../packages/platform/src/database/migrations/growth.js';
 import { createFreeCapacityPort, readRegionOccupancy } from '../../../packages/platform/src/growth/capacity-port.js';
 import { updateFreeRegion } from '../../../packages/platform/src/growth/regions-repository.js';
 import { admitFreeOwners, destroyTestPlatformDb, growthDb, REGION } from './growth-test-db.js';
@@ -16,6 +18,16 @@ describe('free capacity port', () => {
   let db: PlatformDB;
   beforeEach(async () => { db = await growthDb(2); });
   afterEach(async () => { await destroyTestPlatformDb(db); });
+
+  it('upgrades the legacy owner index for paginated waitlist exports', async () => {
+    await sql`DROP INDEX growth_waitlist_entries_owner`.execute(db.executor);
+    await sql`CREATE INDEX growth_waitlist_entries_owner ON growth_waitlist_entries (clerk_user_id)`.execute(db.executor);
+    await db.transaction(trx => migrateGrowth(trx.executor));
+
+    const { rows } = await sql<{ indexdef: string }>`SELECT indexdef FROM pg_indexes
+      WHERE schemaname = current_schema() AND indexname = 'growth_waitlist_entries_owner'`.execute(db.executor);
+    expect(rows).toEqual([{ indexdef: expect.stringContaining('(clerk_user_id, id)') }]);
+  });
 
   it('admits under the cap and answers busy once admitted owners reach it', async () => {
     const port = createFreeCapacityPort({ regionId: REGION.id });
@@ -41,7 +53,7 @@ describe('free capacity port', () => {
   it('peek gives the same answer as admit, read-only, for open, full, closed and unconfigured regions', async () => {
     const port = createFreeCapacityPort({ regionId: REGION.id });
     const both = async (owner: string) => [
-      await port.peek!(db, { clerkUserId: owner, at: T0 }),
+      await port.peek(db, { clerkUserId: owner, at: T0 }),
       await db.transaction((trx) => port.admit(trx, { clerkUserId: owner, at: T0 })),
     ];
     expect(await both('user_new')).toEqual(['ok', 'ok']);
@@ -50,7 +62,7 @@ describe('free capacity port', () => {
     const region = await readRegionOccupancy(db, { regionId: REGION.id, at: T0 });
     await updateFreeRegion(db, { id: REGION.id, baseRevision: region!.region.revision, patch: { open: false, cap: 50 }, updatedBy: 'ops' });
     expect(await both('user_new')).toEqual(['busy', 'busy']);
-    expect(await createFreeCapacityPort({ regionId: 'us-east' }).peek!(db, { clerkUserId: 'user_new', at: T0 })).toBe('ok');
+    expect(await createFreeCapacityPort({ regionId: 'us-east' }).peek(db, { clerkUserId: 'user_new', at: T0 })).toBe('ok');
   });
 
   it('refuses a stale cap edit (optimistic concurrency in the write)', async () => {
