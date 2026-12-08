@@ -8,6 +8,11 @@ type Harness = Awaited<ReturnType<typeof createRabbitHarness>>;
 let harness: Harness | undefined;
 afterEach(async () => { await harness?.close(); harness = undefined; });
 
+/** A canonical bot approval payload (the same shape the broker stores). */
+const approvalPayload = (preview: string, service = "github") => ({
+  kind: "approval", tool: "integration.call", argsDigest: "c".repeat(64), account: { service, label: "Work" }, audience: "direct", preview, policyRevision: 1,
+});
+
 const skills = async (h: Harness, id: string) => RabbitSkillsResponseSchema.parse(await (await h.request(`/api/rabbits/${id}/skills`)).json()).skills;
 
 describe("measured skills (A6)", () => {
@@ -71,7 +76,7 @@ describe("activity (FR-19, 3d.3)", () => {
           now() - ${`${4 - index} minutes`}::interval, now())`.execute(harness.db);
     }
     await sql`INSERT INTO bot_interactions (interaction_id, owner_id, bot_id, chat_id, task_id, kind, payload, responder_actor_id, blocking, status, expires_at, created_at)
-      VALUES ('in_detail00001', ${OWNER}, ${pixel.id}, 'chat_rundetail1', 'task_detail001', 'approval', ${JSON.stringify({ preview: "Push   fix/header" })}::jsonb,
+      VALUES ('in_detail00001', ${OWNER}, ${pixel.id}, 'chat_rundetail1', 'task_detail001', 'approval', ${JSON.stringify(approvalPayload("Push fix/header"))}::jsonb,
         ${OWNER}, true, 'pending', now() + interval '1 hour', now())`.execute(harness.db);
 
     const response = await harness.request(`/api/rabbits/${pixel.id}/activity/task_detail001`);
@@ -85,13 +90,68 @@ describe("activity (FR-19, 3d.3)", () => {
       { capability: "integration.describe", effect: "read", phase: "observed_complete", at: expect.any(String) },
       { capability: "github.developer", effect: "write", phase: "dispatched", at: expect.any(String) },
     ]);
-    expect(detail.approval).toEqual({ interactionId: "in_detail00001", chatId: "chat_rundetail1", baseRevision: expect.any(Number), preview: "Push fix/header" });
+    expect(detail.approval).toEqual({ interactionId: "in_detail00001", chatId: "chat_rundetail1", baseRevision: expect.any(Number),
+      review: { tool: "integration.call", account: { service: "github", label: "Work" }, audience: "direct", preview: "Push fix/header" } });
 
     // Another owner, another rabbit's run, and malformed IDs never read it.
     expect((await harness.request(`/api/rabbits/${pixel.id}/activity/task_detail001`, { user: OTHER })).status).toBe(404);
     expect((await harness.request(`/api/rabbits/${scout.id}/activity/task_detail001`)).status).toBe(404);
     expect((await harness.request(`/api/rabbits/${pixel.id}/activity/task_missing0001`)).status).toBe(404);
     expect((await harness.request(`/api/rabbits/${pixel.id}/activity/not-a-task`)).status).toBe(400);
+  });
+});
+
+describe("approvals show everything they authorize (Codex r6 P0, P1-5)", () => {
+  const attendees = Array.from({ length: 30 }, (_, index) => `guest${index}@example.com`).join(", ");
+  const longPreview = `Create the event "Launch review" and email every attendee: ${attendees}`;
+
+  async function seed(h: Harness, botId: string, rows: Array<{ id: string; task: string; payload: unknown; expires: string }>) {
+    await insertChat(h.db, "chat_review0001", OWNER);
+    for (const task of new Set(rows.map((row) => row.task))) {
+      await sql`INSERT INTO bot_tasks (task_id, owner_id, bot_id, chat_id, status, budget, active_ms, created_at, updated_at)
+        VALUES (${task}, ${OWNER}, ${botId}, 'chat_review0001', 'waiting_person', '{}'::jsonb, 10, now(), now())`.execute(h.db);
+    }
+    for (const row of rows) {
+      await sql`INSERT INTO bot_interactions (interaction_id, owner_id, bot_id, chat_id, task_id, kind, payload, responder_actor_id, blocking, status, expires_at, created_at)
+        VALUES (${row.id}, ${OWNER}, ${botId}, 'chat_review0001', ${row.task}, 'approval', ${JSON.stringify(row.payload)}::jsonb, ${OWNER}, true, 'pending',
+          now() + ${row.expires}::interval, now() - interval '2 hours')`.execute(h.db);
+    }
+  }
+
+  it("returns the full action, never a cut preview, from both Needs you and the run detail", async () => {
+    const { RabbitNeedsYouResponseSchema, RabbitRunDetailSchema } = await import("../../../packages/contracts/src/rabbits/index.js");
+    harness = await createRabbitHarness();
+    const pixel = await harness.createAgent(OWNER, "Pixel", 1);
+    await seed(harness, pixel.id, [{ id: "in_review00001", task: "task_review001", payload: approvalPayload(longPreview, "google_calendar"), expires: "1 hour" }]);
+    const review = { tool: "integration.call", account: { service: "google_calendar", label: "Work" }, audience: "direct", preview: longPreview };
+    const items = RabbitNeedsYouResponseSchema.parse(await (await harness.request(`/api/rabbits/${pixel.id}/needs/items`)).json()).items;
+    expect(items[0]!.fix).toMatchObject({ kind: "approve", interactionId: "in_review00001", review });
+    const detail = RabbitRunDetailSchema.parse(await (await harness.request(`/api/rabbits/${pixel.id}/activity/task_review001`)).json());
+    expect(detail.approval?.review).toEqual(review);
+  });
+
+  it("sends an action too large to show inline to its chat instead of one-click Approve", async () => {
+    const { RabbitNeedsYouResponseSchema, RabbitRunDetailSchema } = await import("../../../packages/contracts/src/rabbits/index.js");
+    harness = await createRabbitHarness();
+    const pixel = await harness.createAgent(OWNER, "Pixel", 1);
+    await seed(harness, pixel.id, [{ id: "in_review00002", task: "task_review002", payload: { ...approvalPayload("x".repeat(5000)), tool: "routine.activate" }, expires: "1 hour" }]);
+    const items = RabbitNeedsYouResponseSchema.parse(await (await harness.request(`/api/rabbits/${pixel.id}/needs/items`)).json()).items;
+    expect(items[0]!.fix.kind).toBe("approve");
+    expect(items[0]!.fix.review).toBeUndefined();
+    const detail = RabbitRunDetailSchema.parse(await (await harness.request(`/api/rabbits/${pixel.id}/activity/task_review002`)).json());
+    expect(detail.approval).toMatchObject({ interactionId: "in_review00002", review: null });
+  });
+
+  it("never reports an expired approval as waiting, in the run list or the run detail", async () => {
+    const { RabbitActivityResponseSchema, RabbitRunDetailSchema } = await import("../../../packages/contracts/src/rabbits/index.js");
+    harness = await createRabbitHarness();
+    const pixel = await harness.createAgent(OWNER, "Pixel", 1);
+    await seed(harness, pixel.id, [{ id: "in_review00003", task: "task_review003", payload: approvalPayload("Merge PR #7"), expires: "-1 minute" }]);
+    const list = RabbitActivityResponseSchema.parse(await (await harness.request(`/api/rabbits/${pixel.id}/activity`)).json());
+    expect(list.runs[0]).toMatchObject({ taskId: "task_review003", pendingApproval: false });
+    const detail = RabbitRunDetailSchema.parse(await (await harness.request(`/api/rabbits/${pixel.id}/activity/task_review003`)).json());
+    expect(detail.run.pendingApproval).toBe(false);
+    expect(detail.approval).toBeNull();
   });
 });
 

@@ -111,4 +111,22 @@ describe("RabbitSidebar (R.1)", () => {
     expect(row.textContent).toContain("—");
     expect(screen.queryByText("Org rabbits")).toBeNull();
   });
+
+  it("shows the template catalog size next to Rabbit templates, as R.1 does", () => {
+    render(<RabbitSidebar rabbits={[theRabbit]} onOpen={() => undefined} onTemplates={() => undefined} templateCount={24} />);
+    expect(screen.getByRole("button", { name: /Rabbit templates/ }).textContent).toBe("Rabbit templates · 24");
+  });
+});
+
+describe("plain plush heads in the gallery and sidebar (live Figma R.1, R.13)", () => {
+  it("draws no status marker on card or sidebar avatars; status reads from the pill and the name dot", () => {
+    const working = rabbit({ status: { state: "working", asOf: now.toISOString() } });
+    const needsYou = rabbit({ rabbitId: "bot_00000000000000ab", handle: "medic", name: "Medic", status: { state: "needs_you", asOf: now.toISOString() } });
+    const gallery = renderGallery([slice([theRabbit, working, needsYou])]);
+    expect(gallery.container.querySelectorAll(".matrix-rabbit-avatar-dot")).toHaveLength(0);
+    expect(screen.getAllByText("Needs you").length).toBeGreaterThan(0);
+    cleanup();
+    const sidebar = render(<RabbitSidebar rabbits={[theRabbit, working, needsYou]} onOpen={() => undefined} />);
+    expect(sidebar.container.querySelectorAll(".matrix-rabbit-avatar-dot")).toHaveLength(0);
+  });
 });

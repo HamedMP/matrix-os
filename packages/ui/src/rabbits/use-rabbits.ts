@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitsClientError, type RabbitsClient } from "./rabbits-client.js";
+import { useRetireUndo, visibleRabbitRows, type RabbitRetireUndo } from "./use-retire-undo.js";
 
 /** One Matrix computer that can hold rabbit records (spec "Where rabbits live"). */
 export interface RabbitComputerSource {
@@ -93,7 +94,16 @@ export function useRabbits(computers: readonly RabbitComputerSource[]) {
     // Forget computers the host no longer lists, so their rabbits leave and the cache stays capped.
     const current = new Set(computers.slice(0, RABBIT_MAX_COMPUTERS).map((computer) => computer.id));
     for (const id of [...latest.current.keys()]) if (!current.has(id)) latest.current.delete(id);
-    setSlices((slices) => slices.every((slice) => current.has(slice.computerId)) ? slices : slices.filter((slice) => current.has(slice.computerId)));
+    // Reconcile with the current computers: drop the ones the host no longer lists and show a newly listed one as
+    // loading at once, so a count never reads complete while it has not answered yet (Codex r6 P1-7).
+    setSlices((slices) => {
+      const known = new Set(slices.map((slice) => slice.computerId));
+      const added = computers.slice(0, RABBIT_MAX_COMPUTERS).filter((computer) => !known.has(computer.id)).map((computer): RabbitSlice => ({
+        computerId: computer.id, label: computer.label, state: "loading", rabbits: [], asOf: null, stale: false,
+      }));
+      if (added.length === 0 && slices.every((slice) => current.has(slice.computerId))) return slices;
+      return [...slices.filter((slice) => current.has(slice.computerId)), ...added];
+    });
     fetchRabbitSlices(computers, latest.current, {
       signal: controller.signal,
       onSlice: (slice) => {
@@ -127,12 +137,17 @@ export type RabbitInventory = ReturnType<typeof useRabbits>;
 /** One inventory subscription a host shares between a count badge and an embedded gallery (Agents 3c.1). */
 export interface RabbitsInventorySource {
   computers: readonly RabbitComputerSource[];
+  /** `rabbits` are the visible rows: a pending or just-committed Retire is already left out, as the gallery shows. */
   inventory: RabbitInventory;
+  /** Retire with Undo, owned here so a pending retire and its window outlive the embedded gallery (Codex r6 P1-6). */
+  retire: RabbitRetireUndo;
 }
 
 export function useRabbitsInventorySource(computers: readonly RabbitComputerSource[]): RabbitsInventorySource {
-  const inventory = useRabbits(computers);
-  return useMemo(() => ({ computers, inventory }), [computers, inventory]);
+  const raw = useRabbits(computers);
+  const retire = useRetireUndo(raw.refresh);
+  const inventory = useMemo(() => ({ ...raw, rabbits: visibleRabbitRows(raw.rabbits, raw.slices, retire.hidden) }), [raw, retire.hidden]);
+  return useMemo(() => ({ computers, inventory, retire }), [computers, inventory, retire]);
 }
 
 export type RabbitInventoryCountState = "loading" | "ready" | "partial" | "unavailable";

@@ -6,7 +6,7 @@ import {
 } from "@matrix-os/contracts/rabbits";
 import type { ChatAgent } from "@matrix-os/contracts";
 import type { Kysely, Transaction } from "kysely";
-import { BotInstantiationError, type BotActivationInitializer } from "../bots/instantiation.js";
+import { BotInstantiationError, type BotActivationInitializer, type BotReservationAdmission } from "../bots/instantiation.js";
 import { RabbitError } from "./errors.js";
 import type { HatchDraftRepository } from "./drafts.js";
 import { pickRabbitName } from "./name-picker.js";
@@ -20,9 +20,16 @@ import type { RabbitService } from "./service.js";
 /** A hatcher refusal confirmed before any agent was created (capacity, invalid request, no instantiation service). */
 export class RabbitHatchRefusedError extends RabbitError {}
 
+/** The two points where a hatch re-reads its draft: when the rabbit is reserved, and when it is activated. */
+export interface RabbitHatchSteps {
+  /** In the reservation transaction; refuses when this request no longer holds the draft. */
+  admitReservation: BotReservationAdmission;
+  initialize: BotActivationInitializer;
+}
+
 export interface RabbitHatcher {
   create(ownerId: string, input: { draftId: string; clientRequestId: string; name: string; description: string; instructions: string; resumeLegacy: boolean },
-    initialize: BotActivationInitializer):
+    steps: RabbitHatchSteps):
     Promise<{ agentId: string; operation: "created" | "replayed" }>;
 }
 
@@ -71,11 +78,18 @@ export class RabbitHatchService {
     const confirmedSettings = claim.confirmedSettings === true;
     const initialize: BotActivationInitializer = (db, agent) => this.initializeProfile(db as unknown as Transaction<unknown>, ownerId, draftId,
       request, agent, { payload, name, career, instructions, confirmedSettings, source: draft.source });
+    // Everything up to the reservation can be slow, and a claim with no reserved rabbit is removable after two
+    // minutes. A draft discarded meanwhile reserves nothing: no operation, no agent file.
+    const admitReservation: BotReservationAdmission = async (db) => {
+      if (!await this.options.drafts.holdsClaim(db as unknown as Transaction<unknown>, ownerId, draftId, request.clientRequestId)) {
+        throw new BotInstantiationError("conflict");
+      }
+    };
     try {
       const created = await this.options.hatcher.create(ownerId, {
         draftId, clientRequestId: request.clientRequestId, name, description: payload.purpose.slice(0, 400), instructions,
         resumeLegacy: claim.confirmedSettings === null,
-      }, initialize);
+      }, { admitReservation, initialize });
       return { rabbitId: created.agentId, draftId, operation: created.operation };
     } catch (error: unknown) {
       // Only a refusal confirmed before any agent was created frees the draft; otherwise the claim (and its saved name)

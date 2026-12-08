@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { createMatrixClient } from "@matrix-os/client";
 import { MATRIX_RABBIT_ID } from "../../../packages/contracts/src/rabbits/index.js";
 import { createRabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-client.js";
 import { fetchRabbitSlices, mergeRabbitSlices, type RabbitSlice } from "../../../packages/ui/src/rabbits/use-rabbits.js";
-import { createRabbitHarness, OWNER } from "../../gateway/rabbits/support.js";
+import { createRabbitPublicApiHarness, OWNER } from "../../gateway/rabbits/support.js";
 
-type Harness = Awaited<ReturnType<typeof createRabbitHarness>>;
+type Harness = Awaited<ReturnType<typeof createRabbitPublicApiHarness>>;
 let harness: Harness | undefined;
 afterEach(async () => { await harness?.close(); harness = undefined; });
 
@@ -22,10 +23,15 @@ const hangingFetch: typeof fetch = ((_input: RequestInfo | URL, init?: RequestIn
   init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
 })) as typeof fetch;
 
+function sdkRabbits(fetcher: typeof fetch, timeoutMs?: number) {
+  const matrix = createMatrixClient({ platformUrl: "", gatewayUrl: "http://computer.local", localSlot: "build", auth: { kind: "session" }, fetch: fetcher });
+  return createRabbitsClient(matrix.computer("build").rabbits, timeoutMs);
+}
+
 describe("work fields through the client", () => {
   it("round-trips draft and profile work fields and sends both employee filters", async () => {
-    harness = await createRabbitHarness();
-    const client = createRabbitsClient({ fetch: gatewayFetch(harness) });
+    harness = await createRabbitPublicApiHarness();
+    const client = sdkRabbits(gatewayFetch(harness));
     const draft = await client.drafts.create({
       clientRequestId: "req_client_work_draft",
       payload: { name: "Pixel", purpose: "Watch CI", role: "Release lead" },
@@ -49,8 +55,8 @@ describe("work fields through the client", () => {
 
 describe("revision-checked deletes through the client", () => {
   it("keeps a draft and a card that changed since the caller's revision, and removes them at the current one", async () => {
-    harness = await createRabbitHarness();
-    const client = createRabbitsClient({ fetch: gatewayFetch(harness) });
+    harness = await createRabbitPublicApiHarness();
+    const client = sdkRabbits(gatewayFetch(harness));
     const draft = await client.drafts.create({ clientRequestId: "req_client_discard" });
     const saved = await client.drafts.update(draft.draftId, { baseRevision: draft.revision, payload: { purpose: "Watch CI" } });
     await expect(client.drafts.discard(draft.draftId, draft.revision)).rejects.toMatchObject({ code: "conflict" });
@@ -68,8 +74,8 @@ describe("revision-checked deletes through the client", () => {
   });
 
   it("keeps a warren whose board changed since the caller's revision, and removes it at the current one", async () => {
-    harness = await createRabbitHarness();
-    const client = createRabbitsClient({ fetch: gatewayFetch(harness) });
+    harness = await createRabbitPublicApiHarness();
+    const client = sdkRabbits(gatewayFetch(harness));
     const warren = await client.warrens.create({ clientRequestId: "req_client_warren_gone", name: "Release crew" });
     const seen = await client.warrens.get(warren.warrenId);
     await client.warrens.addMemory(warren.warrenId, "Ship on Friday");
@@ -84,8 +90,8 @@ describe("revision-checked deletes through the client", () => {
 
 describe("template drafts through the client", () => {
   it("finds the unfinished draft for a template, and none for another", async () => {
-    harness = await createRabbitHarness();
-    const client = createRabbitsClient({ fetch: gatewayFetch(harness) });
+    harness = await createRabbitPublicApiHarness();
+    const client = sdkRabbits(gatewayFetch(harness));
     const draft = await client.drafts.create({ clientRequestId: "req_client_template", source: "template", templateId: "pr-reviewer" });
     expect(draft.templateId).toBe("pr-reviewer");
     await client.drafts.create({ clientRequestId: "req_client_blank" });
@@ -97,9 +103,9 @@ describe("template drafts through the client", () => {
 
 describe("rabbit gallery fan-out across computers", () => {
   it("follows the cursor so a computer's later rabbits appear", async () => {
-    harness = await createRabbitHarness();
+    harness = await createRabbitPublicApiHarness();
     for (let index = 0; index < 3; index += 1) await harness.createAgent(OWNER, `Rabbit ${index}`, index + 1);
-    const live = createRabbitsClient({ fetch: gatewayFetch(harness) });
+    const live = sdkRabbits(gatewayFetch(harness));
     // Pages of two, to cross page boundaries with a small fixture.
     const paged = { ...live, list: (query: { cursor?: string } = {}, signal?: AbortSignal) => live.list({ ...query, limit: 2 }, signal) };
     const [slice] = await fetchRabbitSlices([{ id: "main", label: "Main", client: paged }], new Map());
@@ -107,11 +113,11 @@ describe("rabbit gallery fan-out across computers", () => {
   });
 
   it("parses real gateway output and marks only the unreachable computer", async () => {
-    harness = await createRabbitHarness();
+    harness = await createRabbitPublicApiHarness();
     await harness.createAgent(OWNER, "Pixel", 1);
     const computers = [
-      { id: "main", label: "Main", client: createRabbitsClient({ fetch: gatewayFetch(harness) }) },
-      { id: "lab", label: "Lab", client: createRabbitsClient({ fetch: hangingFetch, timeoutMs: 50 }) },
+      { id: "main", label: "Main", client: sdkRabbits(gatewayFetch(harness)) },
+      { id: "lab", label: "Lab", client: sdkRabbits(hangingFetch, 50) },
     ];
     const slices = await fetchRabbitSlices(computers, new Map());
     expect(slices.map((slice) => [slice.computerId, slice.state, slice.error])).toEqual([["main", "ready", undefined], ["lab", "error", "timeout"]]);
@@ -119,32 +125,38 @@ describe("rabbit gallery fan-out across computers", () => {
   });
 
   it("keeps a computer's earlier rabbits, marked stale, when its next fetch fails", async () => {
-    harness = await createRabbitHarness();
+    harness = await createRabbitPublicApiHarness();
     await harness.createAgent(OWNER, "Pixel", 1);
-    const live = createRabbitsClient({ fetch: gatewayFetch(harness) });
+    const live = sdkRabbits(gatewayFetch(harness));
     const [first] = await fetchRabbitSlices([{ id: "main", label: "Main", client: live }], new Map());
     const previous = new Map<string, RabbitSlice>([["main", first!]]);
-    const [second] = await fetchRabbitSlices([{ id: "main", label: "Main", client: createRabbitsClient({ fetch: hangingFetch, timeoutMs: 20 }) }], previous);
+    const [second] = await fetchRabbitSlices([{ id: "main", label: "Main", client: sdkRabbits(hangingFetch, 20) }], previous);
     expect(second).toMatchObject({ state: "ready", stale: true, error: "timeout" });
     expect(second!.rabbits.map((rabbit) => rabbit.rabbitId)[0]).toBe(MATRIX_RABBIT_ID);
   });
 
   it("surfaces the gateway's flag-off answer as a typed error, not an empty gallery", async () => {
-    harness = await createRabbitHarness({ env: { MATRIX_FLAGS: "" } });
-    const [slice] = await fetchRabbitSlices([{ id: "main", label: "Main", client: createRabbitsClient({ fetch: gatewayFetch(harness) }) }], new Map());
+    harness = await createRabbitPublicApiHarness({ env: { MATRIX_FLAGS: "" } });
+    const [slice] = await fetchRabbitSlices([{ id: "main", label: "Main", client: sdkRabbits(gatewayFetch(harness)) }], new Map());
     expect(slice).toMatchObject({ state: "error", error: "unavailable", rabbits: [] });
+  });
+
+  it("propagates the caller’s abort reason through an in-flight SDK read", async () => {
+    const controller = new AbortController();
+    const reason = new Error("host closed");
+    const read = sdkRabbits(hangingFetch).list({}, controller.signal);
+    controller.abort(reason);
+    await expect(read).rejects.toBe(reason);
   });
 
   it("never runs more than 6 computers at once", async () => {
     let inFlight = 0;
     let peak = 0;
-    const slow = createRabbitsClient({
-      fetch: (async () => {
-        inFlight += 1; peak = Math.max(peak, inFlight);
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        inFlight -= 1;
-        return new Response(JSON.stringify({ rabbits: [], nextCursor: null, asOf: new Date().toISOString() }), { status: 200 });
-      }) as typeof fetch,
+    const slow = sdkRabbits(async () => {
+      inFlight += 1; peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight -= 1;
+      return Response.json({ ok: true, result: { rabbits: [], nextCursor: null, asOf: new Date().toISOString() } });
     });
     const computers = Array.from({ length: 10 }, (_, index) => ({ id: `c${index}`, label: `C${index}`, client: slow }));
     const slices = await fetchRabbitSlices(computers, new Map());

@@ -58,6 +58,11 @@
   background: var(--card, var(--bg-raised, var(--background)));
 }
 .matrix-rabbit-card[data-stale] { opacity: 0.72; }
+/* R.1 shows a calm card: its actions appear on hover, keyboard focus or while the menu is open (right-click still works). */
+.matrix-rabbit-card .matrix-rabbit-menu-trigger { opacity: 0; transition: opacity 120ms ease; }
+.matrix-rabbit-card:hover .matrix-rabbit-menu-trigger, .matrix-rabbit-card:focus-within .matrix-rabbit-menu-trigger,
+.matrix-rabbit-card .matrix-rabbit-menu-trigger[data-state="open"] { opacity: 1; }
+@media (hover: none) { .matrix-rabbit-card .matrix-rabbit-menu-trigger { opacity: 1; } }
 .matrix-rabbit-card-skeleton { background: var(--secondary); border-color: transparent; }
 .matrix-rabbit-card-open { position: absolute; inset: 0; border: 0; border-radius: inherit; background: transparent; cursor: pointer; }
 .matrix-rabbit-card-open:hover:not(:disabled) { background: var(--bg-hover, transparent); }
@@ -250,6 +255,12 @@
 .matrix-rabbit-run-steps { margin: 8px 0 0; padding-left: 18px; font-size: 13px; display: grid; gap: 4px; }
 .matrix-rabbit-run-approval { margin-top: 10px; display: grid; gap: 6px; font-size: 13px; }
 .matrix-rabbit-run-approval p { margin: 0; color: var(--muted-foreground); }
+.matrix-rabbit-approval-review { display: grid; gap: 6px; margin-top: 4px; font-size: 13px; }
+.matrix-rabbit-approval-preview { margin: 0; max-height: 240px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--muted); color: var(--foreground); }
+.matrix-rabbit-approval-review dl { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; color: var(--muted-foreground); }
+.matrix-rabbit-approval-review dl div { display: flex; gap: 6px; }
+.matrix-rabbit-approval-review dt { font-weight: 500; }
+.matrix-rabbit-approval-review dd { margin: 0; color: var(--foreground); }
 .matrix-rabbit-simple { display: flex; flex-direction: column; gap: 16px; max-width: 640px; }
 .matrix-rabbit-advanced { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 0; font-size: 13px; }
 .matrix-rabbit-advanced dt { font-size: 11px; color: var(--muted-foreground); }

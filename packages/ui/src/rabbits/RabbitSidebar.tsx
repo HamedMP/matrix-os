@@ -6,7 +6,6 @@ import { Input } from "../Input.js";
 import { RabbitAvatar } from "./RabbitAvatar.js";
 import { RabbitStatusDot } from "./RabbitStatePill.js";
 import { RABBIT_STATE_LABEL, formatRabbitToday, rabbitRoleLine } from "./rabbit-format.js";
-import { avatarStatusFor } from "./rabbit-presentation.js";
 
 /** R.1 sidebar pane: Your rabbits, Org rabbits (Wave 3) and Templates. */
 function WarrensSection({ warrens, rabbits, onOpenWarren, onNewWarren }: {
@@ -64,7 +63,9 @@ function WarrensSection({ warrens, rabbits, onOpenWarren, onNewWarren }: {
   );
 }
 
-export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onTemplates, onHatchByChat, warrens = [], onOpenWarren, onNewWarren }: {
+export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onTemplates, onHatchByChat, warrens = [], onOpenWarren, onNewWarren, templateCount }: {
+  /** Size of the template catalog (R.1 "Rabbit templates · 24"); omitted until it loads. */
+  templateCount?: number;
   warrens?: readonly WarrenSummary[];
   onOpenWarren?: (warrenId: string) => void;
   /** Resolves to null once created, or to safe copy explaining the failure. */
@@ -85,7 +86,7 @@ export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onTempl
     <li key={rabbit.rabbitId}>
       <button type="button" className="matrix-rabbit-row" aria-current={rabbit.rabbitId === currentId ? "page" : undefined}
         aria-label={`${rabbit.name}, ${RABBIT_STATE_LABEL[rabbit.status.state]}`} onClick={() => onOpen?.(rabbit)} disabled={!onOpen}>
-        <RabbitAvatar look={rabbit.look} status={avatarStatusFor(rabbit.status.state)} size={26} />
+        <RabbitAvatar look={rabbit.look} size={26} />
         <span className="matrix-rabbit-row-copy">
           <span className="matrix-rabbit-row-name">{rabbit.name}<RabbitStatusDot status={rabbit.status} /></span>
           <span className="matrix-rabbit-row-role">{rabbit.isMatrixRabbit ? `${rabbit.career} · everywhere` : rabbitRoleLine(rabbit)}</span>
@@ -115,7 +116,7 @@ export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onTempl
       {onTemplates ? <>
         <h2 className="matrix-rabbits-sidebar-heading">Templates</h2>
         <Button variant="ghost" size="sm" className="matrix-rabbits-navigation-action" onClick={onTemplates}>
-          <LayoutGrid aria-hidden="true" size={14} />Rabbit templates
+          <LayoutGrid aria-hidden="true" size={14} />Rabbit templates{templateCount ? ` · ${templateCount}` : ""}
         </Button>
       </> : null}
     </nav>

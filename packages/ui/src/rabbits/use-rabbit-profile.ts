@@ -46,6 +46,9 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
   // The newest profile the server returned; queued autonomy changes build on it.
   const saved = useRef<RabbitProfile | null>(null);
   const remember = (profile: RabbitProfile) => { revision.current = profile.revision; saved.current = profile; };
+  // The fields the last successful save carried. The server holds them, so a leave-time save never sends them again
+  // over a newer value from another window (Codex r6 P1-1, the same rule as the reducer's `saved`).
+  const acknowledged = useRef<{ rabbitId: string; fields: Record<string, unknown> } | null>(null);
   // The edit waiting for its debounce, sent at once if the view closes first.
   const waiting = useRef<{ rabbitId: string; patch: NonNullable<ReturnType<typeof pendingPatch>> } | null>(null);
 
@@ -87,6 +90,10 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
         (result) => {
           remember(result.ok ? result.profile : result.conflict);
           if (!result.ok) conflicted.current = true;
+          if (result.ok) {
+            const { baseRevision: _base, ...fields } = patch;
+            acknowledged.current = { rabbitId, fields };
+          }
           dispatch(result.ok ? { type: "saved", profile: result.profile } : { type: "conflict", current: result.conflict });
         },
         (error: unknown) => {
@@ -114,8 +121,12 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
     queue.current = (queue.current ?? Promise.resolve()).then(async () => {
       // Checked after any running save settles, so a conflict it reports also stops this save.
       if (revision.current === null || conflicted.current) { keepUnsaved(client, last.rabbitId, last.fields); return; }
-      const result = await client.update(last.rabbitId, { baseRevision: revision.current, ...last.fields } as RabbitPatchRequest);
-      if (!result.ok) keepUnsaved(client, last.rabbitId, last.fields);
+      // Only edits made after the running save was sent: what it carried is acknowledged, whatever its readback says.
+      const sent = acknowledged.current?.rabbitId === last.rabbitId ? acknowledged.current.fields : {};
+      const fresh = Object.fromEntries(Object.entries(last.fields).filter(([key, value]) => !(key in sent && JSON.stringify(sent[key]) === JSON.stringify(value))));
+      if (Object.keys(fresh).length === 0) return;
+      const result = await client.update(last.rabbitId, { baseRevision: revision.current, ...fresh } as RabbitPatchRequest);
+      if (!result.ok) keepUnsaved(client, last.rabbitId, fresh as RabbitProfileFields);
     }).catch((error: unknown) => {
       keepUnsaved(client, last.rabbitId, last.fields);
       console.warn("[rabbits] profile save on leave failed", error instanceof RabbitsClientError ? error.code : "UnknownError");

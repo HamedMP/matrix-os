@@ -122,6 +122,11 @@ export async function ensureBotWorkspace(homePath: string, botId: string): Promi
 }
 
 export type BotActivationInitializer = (db: Kysely<OwnerBotDatabase>, agent: ChatAgent) => Promise<void>;
+/**
+ * Runs in the transaction that reserves a creation, before the operation row is written. It locks whatever the
+ * caller's cleanup also locks and throws to refuse, so no operation (and no agent file) outlives that record.
+ */
+export type BotReservationAdmission = (db: Kysely<OwnerBotDatabase>) => Promise<void>;
 
 export function createBotInstantiation(deps: {
   db: BotExecutor;
@@ -244,7 +249,7 @@ export function createBotInstantiation(deps: {
   }
 
   async function instantiate(ownerId: string, requestValue: unknown, custom?: import("@matrix-os/contracts").CreateManagedCustomBotRequest,
-    initialize?: BotActivationInitializer): Promise<InstantiateBotResponse> {
+    initialize?: BotActivationInitializer, admit?: BotReservationAdmission): Promise<InstantiateBotResponse> {
       const parsed = InstantiateBotRequestSchema.safeParse(requestValue);
       if (!parsed.success) throw new BotInstantiationError("invalid_request");
       const request = parsed.data;
@@ -283,7 +288,12 @@ export function createBotInstantiation(deps: {
       if (!existing && await deps.agents.count(scope) >= 100) throw new BotInstantiationError("rate_limited");
       let reserved: { operation: BotOperation; created: boolean };
       try {
-        reserved = await operations.reserve({ ownerId, clientRequestId: request.clientRequestId, payloadHash, now: now() });
+        const reservation = { ownerId, clientRequestId: request.clientRequestId, payloadHash, now: now() };
+        // Admission and the operation row commit together: the caller's cleanup either sees the operation or
+        // has already removed what admission checks for.
+        reserved = admit
+          ? await deps.db.transaction().execute(async (trx) => { await admit(trx); return operations.reserve(reservation, trx); })
+          : await operations.reserve(reservation);
       } catch (error: unknown) {
         if (error instanceof BotStateError && error.code === "conflict") throw new BotInstantiationError("conflict");
         throw error;
@@ -365,7 +375,7 @@ export function createBotInstantiation(deps: {
     },
     /** Internal entry point. User-supplied creation requests cannot reach the Hatch operation namespace. */
     async createHatched(ownerId: string, draftId: string, requestValue: unknown, initialize: BotActivationInitializer,
-      options: { resumeLegacy?: boolean } = {}): Promise<InstantiateBotResponse> {
+      options: { resumeLegacy?: boolean; admitReservation?: BotReservationAdmission } = {}): Promise<InstantiateBotResponse> {
       const input = parseCustom(requestValue);
       const initializeExact: BotActivationInitializer = async (trx, agent) => {
         if (!isDeepStrictEqual(agent.selection, input.selection) || !isDeepStrictEqual(agent.recipe, input.recipe)) throw new BotInstantiationError("conflict");
@@ -374,7 +384,7 @@ export function createBotInstantiation(deps: {
       // Old drafts used ordinary managed-custom IDs. Replay that exact payload where it exists rather than create a duplicate.
       const legacy = options.resumeLegacy ? await operations.get(ownerId, managedCustomOperationRequestId(ownerId, input.clientRequestId)) : undefined;
       const requestId = legacy?.clientRequestId ?? managedCustomHatchRequestId(ownerId, draftId, input.clientRequestId);
-      const result = await instantiate(ownerId, customRequest(requestId, input), input, initializeExact);
+      const result = await instantiate(ownerId, customRequest(requestId, input), input, initializeExact, options.admitReservation);
       if (legacy && result.operation === "replayed") {
         // The old release may have activated the operation without publishing the draft.
         // The initializer verifies the claim and file and is also safe if another retry already completed it.

@@ -89,6 +89,9 @@ function limitBody(maxSize: number): MiddlewareHandler {
 /** Operations that carry larger documents (Codex P1): the view-state envelope fits a 256 KiB document. */
 export const PUBLIC_API_OPERATION_BODY_LIMITS: Readonly<Partial<Record<string, number>>> = Object.freeze({
   "views.state.patch": 300 * 1024,
+  // Hatch's bounded 32 KiB draft payload plus its request envelope.
+  "rabbits.drafts.create": 64 * 1024,
+  "rabbits.drafts.update": 64 * 1024,
 });
 
 /** The body limit of the operation named in the path, applied before the body is read. */

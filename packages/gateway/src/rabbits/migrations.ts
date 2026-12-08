@@ -244,6 +244,16 @@ export const RABBIT_MIGRATIONS: readonly RabbitMigration[] = [
       await sql`ALTER TABLE rabbit_hatch_drafts ADD COLUMN IF NOT EXISTS hatch_settings_confirmed BOOLEAN`.execute(trx);
     },
   },
+  {
+    version: 11,
+    name: "bot_tool_checkpoint_task_steps",
+    // The run detail reads one task's steps in creation order. An index on a bot table, like version 2: older bundles
+    // ignore it and the bot ledger is untouched. The bot tables exist by now (rabbits start after bots).
+    async up(trx) {
+      await sql`CREATE INDEX IF NOT EXISTS idx_bot_tool_checkpoints_task_steps
+        ON bot_tool_checkpoints(owner_id, task_id, created_at, checkpoint_id)`.execute(trx);
+    },
+  },
 ];
 
 export type RabbitSchemaMode = "current" | "read_compatible";

@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { BotInteractionPayloadSchema } from "#bots/interactions";
 import { BotBlockedReasonSchema } from "#bots/tasks";
 
 /** One meter: 0–100, or null when there is nothing to measure. A blocking meter shows at most 10. */
@@ -92,6 +93,33 @@ export function anyNeedBlocking(needs: RabbitNeeds): boolean {
 export const RABBIT_FIX_KINDS = ["answer", "approve", "grant", "raise_budget", "connect", "start_computer", "retry_task"] as const;
 export const RabbitNeedFixKindSchema = z.enum(RABBIT_FIX_KINDS);
 
+/** The longest approval preview a one-click Approve may show inline; anything larger is reviewed in its chat. */
+export const RABBIT_INLINE_APPROVAL_PREVIEW_MAX = 4096;
+
+/**
+ * Everything an approval authorizes, as the canonical bot approval stores it: the tool, the account it acts as, who
+ * sees it and the whole preview. A one-click Approve is offered only with this in front of the owner (Codex r6 P0).
+ */
+export const RabbitApprovalReviewSchema = z.object({
+  tool: z.string().min(1).max(128),
+  account: z.object({ service: z.string().min(1).max(64), label: z.string().min(1).max(480) }).strict().nullable(),
+  audience: z.string().min(1).max(160),
+  preview: z.string().max(RABBIT_INLINE_APPROVAL_PREVIEW_MAX),
+}).strict();
+export type RabbitApprovalReview = z.infer<typeof RabbitApprovalReviewSchema>;
+
+/** The inline review of a stored approval payload, or null when it must be reviewed in its chat (too large or unreadable). */
+export function approvalReviewFrom(payload: unknown): RabbitApprovalReview | null {
+  const parsed = BotInteractionPayloadSchema.safeParse(payload);
+  if (!parsed.success || parsed.data.kind !== "approval") return null;
+  const approval = parsed.data;
+  if (approval.tool === "routine.activate" || approval.preview.length > RABBIT_INLINE_APPROVAL_PREVIEW_MAX) return null;
+  const review = RabbitApprovalReviewSchema.safeParse({
+    tool: approval.tool, account: approval.account ?? null, audience: approval.audience, preview: approval.preview,
+  });
+  return review.success ? review.data : null;
+}
+
 /** R.10 item: a title, a cause and one fix. IDs and allowlisted copy only. */
 export const RabbitNeedsYouItemSchema = z.object({
   itemId: z.string().min(1).max(80),
@@ -104,6 +132,8 @@ export const RabbitNeedsYouItemSchema = z.object({
     /** Present for approve: the interaction and the revision to resolve against. */
     interactionId: z.string().regex(/^in_[A-Za-z0-9_-]{8,64}$/).optional(),
     baseRevision: z.number().int().min(1).optional(),
+    /** For approve: the whole action when it fits inline. Absent, the owner reviews it in its chat (no one-click Approve). */
+    review: RabbitApprovalReviewSchema.optional(),
   }).strict(),
   since: z.iso.datetime({ offset: true }),
 }).strict();

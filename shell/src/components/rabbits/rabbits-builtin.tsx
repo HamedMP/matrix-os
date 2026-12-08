@@ -1,7 +1,7 @@
 "use client";
 
-import { createRabbitsClient } from "@matrix-os/ui/rabbits";
-import { getGatewayUrl } from "@/lib/gateway";
+import type { ClientFlags } from "@matrix-os/client";
+import { getShellMatrixClient } from "@/lib/matrix-client";
 import { useCommandStore } from "@/stores/commands";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { registerBuiltinSurface } from "@/components/desktop/ws9-builtins";
@@ -14,15 +14,20 @@ registerBuiltinSurface(RABBITS_BUILTIN_PATH, (props) => (
   <ShellRabbitsTab windowId={props.windowId} initialView={props.path === `${RABBITS_BUILTIN_PATH}:hatch` ? "hatch" : "gallery"} />
 ));
 
+const COMMAND_IDS = ["action:open-rabbits", "action:new-rabbit"];
+
 /**
- * Adds "Open Rabbits" to the shell command palette once the gateway confirms
- * studio_v2 + studio_v2_rabbits (swarm-stub: client.flags.get from WS-2; the
- * command moves to WS-3 registerStudioCommand when the Studio shell renders it).
+ * "Open Rabbits" and "New rabbit" in the shell command palette, present exactly while WS-2's `system.describe` flags
+ * (`client.flags`) have studio_v2 and studio_v2_rabbits on. Off, or before the first answer, Rabbits stays hidden
+ * (never shown disabled). Returns a stop function that unsubscribes and removes the commands.
  */
-let registration: Promise<void> | null = null;
-export function registerRabbitsShellCommand(): Promise<void> {
-  if (typeof window === "undefined") return Promise.resolve();
-  registration ??= createRabbitsClient({ baseUrl: getGatewayUrl() }).list({ default: true, limit: 1 }).then(() => {
+export function registerRabbitsShellCommand(flags: ClientFlags = getShellMatrixClient().flags): () => void {
+  let registered = false;
+  const apply = () => {
+    const on = flags.get("studio_v2") && flags.get("studio_v2_rabbits");
+    if (on === registered) return;
+    registered = on;
+    if (!on) { useCommandStore.getState().unregister(COMMAND_IDS); return; }
     useCommandStore.getState().register([{
       id: "action:open-rabbits",
       label: "Open Rabbits",
@@ -36,10 +41,15 @@ export function registerRabbitsShellCommand(): Promise<void> {
       keywords: ["rabbit", "hatch", "create", "agent"],
       execute: () => { useWindowManager.getState().openWindow("New rabbit", `${RABBITS_BUILTIN_PATH}:hatch`, 0); },
     }]);
-  }, (error: unknown) => {
-    // Flag off or gateway unreachable: Rabbits stays hidden (never shown disabled).
-    console.info("[rabbits] not available on this computer", error instanceof Error ? error.name : "UnknownError");
-  });
-  return registration;
+  };
+  const unsubscribe = flags.subscribe(apply);
+  apply();
+  if (!flags.loaded) void flags.refresh();
+  return () => {
+    unsubscribe();
+    if (registered) useCommandStore.getState().unregister(COMMAND_IDS);
+    registered = false;
+  };
 }
-void registerRabbitsShellCommand();
+
+if (typeof window !== "undefined") registerRabbitsShellCommand();

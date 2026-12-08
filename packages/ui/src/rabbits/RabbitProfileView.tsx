@@ -243,7 +243,7 @@ export function RabbitProfileView({ client, rabbitId, onBack, onRetire, onOpenCh
       <div className="matrix-rabbit-tabs" role="tablist" aria-label="Rabbit views">
         {VIEWS.map((entry) => <button key={entry.id} type="button" role="tab" aria-selected={view === entry.id} onClick={() => setView(entry.id)}>{entry.label}</button>)}
       </div>
-      {view === "activity" ? <ActivityTab client={client} rabbitId={rabbitId} /> : null}
+      {view === "activity" ? <ActivityTab client={client} rabbitId={rabbitId} {...(onOpenChat ? { onOpenChat } : {})} /> : null}
       {view === "simple" ? <SimpleProfileView profile={profile} edit={state.edit} /> : null}
       {view === "profile" ? <FullProfile profile={profile} state={state} client={client} rabbitId={rabbitId} /> : null}
     </div>
