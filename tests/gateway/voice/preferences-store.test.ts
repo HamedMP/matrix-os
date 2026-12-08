@@ -74,6 +74,21 @@ describe("voice preferences store", () => {
     expect(onDisk.voice.captions).toBe(false);
     expect(onDisk.voice.pitch).toBe(1.1);
   });
+
+  it("loads and preserves stored fields whose names overlap Object.prototype", async () => {
+    await mkdir(join(home, "system"), { recursive: true });
+    const stored = JSON.parse('{"version":1,"revision":2,"__proto__":{"topLevel":true},"voice":{"constructor":"new","toString":"text","__proto__":{"inside":true}}}');
+    await writeFile(join(home, "system", VOICE_PREFERENCES_FILE), JSON.stringify(stored));
+    const store = createVoicePreferencesStore({ homePath: home });
+    expect(await store.load()).toMatchObject({ revision: 2, voice: DEFAULT_VOICE_PREFERENCES.voice });
+    await store.update({ voice: { captions: false } }, 2);
+    const onDisk = JSON.parse(await readFile(join(home, "system", VOICE_PREFERENCES_FILE), "utf8"));
+    expect(Object.hasOwn(onDisk, "__proto__")).toBe(true);
+    expect(onDisk.__proto__).toEqual({ topLevel: true });
+    expect(Object.hasOwn(onDisk.voice, "__proto__")).toBe(true);
+    expect(onDisk.voice.__proto__).toEqual({ inside: true });
+    expect(onDisk.voice).toMatchObject({ captions: false, constructor: "new", toString: "text" });
+  });
 });
 
 describe("voice preferences routes", () => {

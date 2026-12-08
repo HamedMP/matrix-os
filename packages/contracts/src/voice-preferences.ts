@@ -91,11 +91,8 @@ export function readStoredVoicePreferences(raw: unknown): {
   unknownInSections: Partial<Record<(typeof SECTIONS)[number], Record<string, unknown>>>;
 } {
   const record = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
-  const unknown: Record<string, unknown> = {};
+  const unknown = Object.fromEntries(Object.entries(record).filter(([key]) => !["version", "revision", ...SECTIONS].includes(key)));
   const unknownInSections: Partial<Record<(typeof SECTIONS)[number], Record<string, unknown>>> = {};
-  for (const [key, value] of Object.entries(record)) {
-    if (!["version", "revision", ...SECTIONS].includes(key)) unknown[key] = value;
-  }
   const revision = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).safeParse(record.revision);
   const preferences = { ...DEFAULT_VOICE_PREFERENCES, revision: revision.success ? revision.data : 0 } as Record<string, unknown>;
   for (const section of SECTIONS) {
@@ -103,14 +100,14 @@ export function readStoredVoicePreferences(raw: unknown): {
     if (!value || typeof value !== "object" || Array.isArray(value)) continue;
     const shape = VoicePreferencesSchema.shape[section].shape as Record<string, z.ZodType>;
     const kept: Record<string, unknown> = { ...DEFAULT_VOICE_PREFERENCES[section] };
-    const extra: Record<string, unknown> = {};
+    const extra: [string, unknown][] = [];
     for (const [key, field] of Object.entries(value as Record<string, unknown>)) {
-      const schema = shape[key];
-      if (!schema) extra[key] = field;
+      const schema = Object.hasOwn(shape, key) ? shape[key] : undefined;
+      if (!schema) extra.push([key, field]);
       else if (schema.safeParse(field).success) kept[key] = field;
     }
     preferences[section] = kept;
-    if (Object.keys(extra).length > 0) unknownInSections[section] = extra;
+    if (extra.length > 0) unknownInSections[section] = Object.fromEntries(extra);
   }
   return { preferences: VoicePreferencesSchema.parse(preferences), unknown, unknownInSections };
 }
