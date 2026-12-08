@@ -1,10 +1,11 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { askOutcome, captureFiledLabel, type StoreCard, type StudioComputer, type Ws7AskResult } from "@matrix-os/contracts/mobile";
 
 import { Button } from "@/components/ui/button";
+import { WebBrainToday } from "./WebBrainToday";
 import { WebFeatureUnsupportedError } from "./web-mobile-data";
 import { askBrain, captureToBrain, homeComputer, readStoreHome, searchStore, undoBrainCapture } from "./web-mobile-reach";
 
@@ -25,6 +26,10 @@ export function BrainTab({ computers }: { computers: readonly StudioComputer[] }
   const [text, setText] = useState("");
   const [filed, setFiled] = useState<{ id: string; label: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [opened] = useState(() => new Date());
+  const queryClient = useQueryClient();
+  // A capture or its Undo changes today's note.
+  const refreshToday = () => { if (home) void queryClient.invalidateQueries({ queryKey: ["web-mobile-brain-daily", home.id] }); };
   const ask = async () => {
     if (!home || !question.trim()) return;
     setNotice(null);
@@ -42,6 +47,7 @@ export function BrainTab({ computers }: { computers: readonly StudioComputer[] }
       const saved = await captureToBrain(home, text.trim());
       setText("");
       setFiled({ id: saved.id, label: captureFiledLabel(saved.targetPath) });
+      refreshToday();
     } catch (error: unknown) {
       console.warn("[web-mobile] capture failed", error instanceof Error ? error.name : typeof error);
       setNotice("Couldn't save that. Your text is still here.");
@@ -62,6 +68,7 @@ export function BrainTab({ computers }: { computers: readonly StudioComputer[] }
           {outcome.kind === "answer" ? <p className="mt-2 flex flex-wrap gap-1 text-xs">{answer?.sources.map((source) => <span key={source.n} className="rounded-full bg-background px-2 py-1">{`[${source.n}] ${source.title}`}</span>)}</p> : null}
         </div>
       ) : null}
+      {home ? <WebBrainToday home={home} now={opened} /> : null}
       <div className="flex flex-col gap-2 px-4">
         <textarea aria-label="Quick capture" value={text} onChange={(event) => setText(event.target.value)} maxLength={8_000} placeholder="Capture a thought, a todo, a person…" className="min-h-20 rounded-md border p-3" />
         <Button variant="secondary" className="min-h-11" disabled={!home || !text.trim()} onClick={() => void capture()}>Capture</Button>
@@ -69,7 +76,7 @@ export function BrainTab({ computers }: { computers: readonly StudioComputer[] }
       {filed ? (
         <div role="status" className="mx-4 flex items-center justify-between rounded-md bg-secondary px-3 py-2 text-sm">
           {filed.label}
-          <button type="button" className="min-h-11 px-2 font-medium" onClick={() => { const id = filed.id; setFiled(null); if (home) void undoBrainCapture(home, id); }}>Undo</button>
+          <button type="button" className="min-h-11 px-2 font-medium" onClick={() => { const id = filed.id; setFiled(null); if (home) void undoBrainCapture(home, id).then(refreshToday); }}>Undo</button>
         </div>
       ) : null}
       {notice ? <p role="alert" className="mx-4 text-sm">{notice}</p> : null}

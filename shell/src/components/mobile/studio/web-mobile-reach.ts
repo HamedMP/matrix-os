@@ -3,6 +3,7 @@ import {
   Ws6RabbitSchema,
   Ws7AskResultSchema,
   Ws7CaptureSchema,
+  Ws7DailySchema,
   Ws8PageSchema,
   localStamp,
   parseListings,
@@ -15,6 +16,7 @@ import {
   type StudioComputer,
   type Ws7AskResult,
   type Ws7Capture,
+  type Ws7Daily,
 } from "@matrix-os/contracts/mobile";
 
 import { WebFeatureUnsupportedError } from "./web-mobile-data";
@@ -55,6 +57,11 @@ export async function askBrain(computer: StudioComputer, question: string, fetch
 export async function captureToBrain(computer: StudioComputer, text: string, fetchImpl: typeof fetch = fetch): Promise<Ws7Capture> {
   const body = { clientCaptureId: globalThis.crypto.randomUUID(), text, channel: "app", ...localStamp(new Date()) };
   return Ws7CaptureSchema.parse(await call(endpoint(computer.baseUrl, "/api/brain/captures"), { method: "POST", body }, fetchImpl));
+}
+
+/** Today's daily note and what was captured into it (WS-7 `/api/brain/daily/:date`). */
+export async function readBrainDaily(computer: StudioComputer, date: string, fetchImpl: typeof fetch = fetch): Promise<Ws7Daily> {
+  return Ws7DailySchema.parse(await call(endpoint(computer.baseUrl, `/api/brain/daily/${encodeURIComponent(date)}`), { method: "GET" }, fetchImpl));
 }
 
 export async function undoBrainCapture(computer: StudioComputer, captureId: string, fetchImpl: typeof fetch = fetch): Promise<void> {
