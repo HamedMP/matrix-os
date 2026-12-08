@@ -30,7 +30,7 @@ const electron = vi.hoisted(() => {
     }
   });
   return {
-    contextBridge: { exposeInMainWorld, executeInMainWorld }, ipcRenderer: { invoke: vi.fn() },
+    contextBridge: { exposeInMainWorld, executeInMainWorld }, ipcRenderer: { invoke: vi.fn(), on: vi.fn() },
     mainWorld: () => mainWorld, resetMainWorld: () => { mainWorld = {}; },
   };
 });

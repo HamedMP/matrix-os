@@ -32,6 +32,8 @@ import type { NativeAppBridge } from "./native-app-bridge";
 import { createBrowserLabViewerAdmission, type BrowserLabViewerAuth } from "./browser-lab-viewer-admission";
 import { nativeBrowserProduct } from "../../shared/browser-products";
 import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
+import { EmbedPresentationStore } from "./studio-presentation";
+import type { StudioPresentation } from "../../shared/studio-presentation";
 
 export type EmbedState = "loading" | "ready" | "auth-required" | "host-offline" | "access-ended" | "needs-recheck" | "failed";
 
@@ -96,6 +98,7 @@ export class EmbedService {
   private readonly browserForwards = new Map<string, PortForwardHandle>();
   // Bridge senders registered by embed views; the bridge itself caps senders at 64.
   private readonly bridgeSenders = new Set<number>();
+  private readonly presentations = new EmbedPresentationStore();
   private hostedShellRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   private hostedShellHandoffInFlight: Promise<HandoffResult> | null = null;
   private hostedShellHandoffInFlightGeneration: number | null = null;
@@ -112,6 +115,7 @@ export class EmbedService {
       maxLive: 3,
       getAllowedOrigins: () => [this.deps.getGatewayOrigin()],
       createView: ({
+        id,
         partition,
         kind,
         slug,
@@ -161,7 +165,7 @@ export class EmbedService {
               getToken: this.deps.getToken,
             },
           } : {}),
-          ...(bridge ? { appBridge: bridge } : {}),
+          ...(bridge ? { appBridge: bridge, presentation: { read: () => this.presentations.get(id) } } : {}),
         });
       },
     });
@@ -206,6 +210,16 @@ export class EmbedService {
 
   setScale(embedId: string, factor: number): boolean {
     return this.manager.setScale(embedId, factor);
+  }
+
+  /** Remembers and forwards the theme presentation of a bridged app embed; false for any other embed. */
+  setPresentation(embedId: string, presentation: StudioPresentation): boolean {
+    const pendingApp = this.pendingApps.has(embedId);
+    if (!pendingApp && !this.manager.has(embedId)) return false;
+    if (!this.presentations.set(embedId, presentation)) return false;
+    if (pendingApp || this.manager.sendPresentation(embedId)) return true;
+    this.presentations.delete(embedId);
+    return false;
   }
 
   setActive(embedId: string, active: boolean): boolean {
@@ -269,6 +283,7 @@ export class EmbedService {
     const wasPendingBrowser = this.pendingBrowsers.delete(embedId);
     const browserForward = this.browserForwards.get(embedId);
     this.pendingActive.delete(embedId);
+    this.presentations.delete(embedId);
     const wasHostedShell = this.hostedShellIds.delete(embedId);
     const wasCodeEditor = this.codeEditorIds.delete(embedId);
     if (wasHostedShell && this.hostedShellIds.size === 0) {
@@ -296,6 +311,7 @@ export class EmbedService {
     this.pendingCodeEditors.clear();
     this.pendingBrowsers.clear();
     this.pendingActive.clear();
+    this.presentations.clear();
     this.hostedShellIds.clear();
     this.codeEditorIds.clear();
     this.clearHostedShellRefreshTimer();
@@ -951,6 +967,7 @@ export class EmbedService {
       if (!oldest) break;
       this.pendingApps.delete(oldest);
       this.pendingActive.delete(oldest);
+      this.presentations.delete(oldest);
     }
   }
 
@@ -981,6 +998,8 @@ export class EmbedService {
       routeSlug: slug,
       ownerAppParticipant,
       onState: (state) => this.deps.emitState(embedId, state),
+      // The manager also disposes records it evicts at its total cap.
+      onDispose: () => this.presentations.delete(embedId),
     });
     return "loading";
   }
