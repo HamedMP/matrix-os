@@ -84,16 +84,25 @@ it.for([
   ["explicit", "pre-generation"], ["recovery", "pre-generation"], ["explicit", "admitted"], ["recovery", "admitted"],
   ["recovery", "failed-startup"],
   ["health", "verified"], ["health", "stale-holder"],
+  ["explicit", "late-refusal"], ["recovery", "late-refusal"],
 ] as const)("preserves the mixed workspace during %s with a %s install", async ([entry, format], context) => {
-  const reachable = format === "admitted" || format === "verified" || format === "stale-holder";
+  const reachable = format === "admitted" || format === "verified" || format === "stale-holder" || format === "late-refusal";
   context.skip(reachable && !process.env.MATRIX_TEST_ZELLIJ_BIN, "needs pinned Zellij and hc");
   const root = await mkdtemp(join(tmpdir(), "mx-downgrade-"));
   context.onTestFinished(() => rm(root, { recursive: true, force: true }));
   const home = join(root, "home");
   const socketPath = join(root, "runtime.sock");
   const store = new TerminalWorkspaceStore({ homePath: home });
-  const mixed = await prepareMixedWorkspace(home, store);
+  const mixed = await prepareMixedWorkspace(home, store, format === "late-refusal");
   const zellij = mixed.zellij ?? new ZellijCliRuntimeAdapter({ homePath: home });
+  let replacementCount = 0;
+  if (format === "late-refusal") {
+    const create = zellij.createTab.bind(zellij);
+    vi.spyOn(zellij, "createTab").mockImplementation((...args) => {
+      if (++replacementCount === 2) throw new Error("Fixture host could not allocate a second replacement pane");
+      return create(...args);
+    });
+  }
   const coreSocket = reachable ? mixed.coreSocket! : join(root, "unavailable.sock");
   const herdr = reachable ? mixed.herdr! :
     new HerdrCoreRuntimeAdapter({ homePath: home, socketPath: coreSocket, mode: { managed: false } });
@@ -201,6 +210,7 @@ it.for([
       expect(dispatch, stdout + stderr).toHaveBeenCalledWith("rollback");
     }
     expect(stdout).not.toContain("SERVICE_STOP");
+    if (format === "late-refusal") expect(replacementCount).toBe(2);
     expect(await readFile(join(root, "app/BUNDLE_VERSION"), "utf8")).toBe(installed + "\n");
     expect(await readFile(join(root, "release.json"), "utf8")).toBe(metadata);
     expect(await readFile(snapshot, "utf8")).toBe("previous release launcher\n");

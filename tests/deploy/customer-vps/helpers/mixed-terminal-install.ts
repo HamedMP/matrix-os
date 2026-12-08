@@ -10,7 +10,7 @@ import { initializeMatrixZellijConfig } from "../../../../packages/terminal-runt
 import { createScratchCore, resolveRealHc } from "../../../terminal-runtime/helpers/real-hc.js";
 
 /** When the lane stages Zellij, keep real shell processes on both engines throughout admission. */
-export async function prepareMixedWorkspace(home: string, store: TerminalWorkspaceStore) {
+export async function prepareMixedWorkspace(home: string, store: TerminalWorkspaceStore, twoHerdrTabs = false) {
   const workspace = await store.ensureWorkspace();
   const session = (await store.getRuntimeWorkspace(workspace.id))!.zellijSessionName;
   const targetSession = engineSessionName(session, "herdr");
@@ -38,15 +38,18 @@ export async function prepareMixedWorkspace(home: string, store: TerminalWorkspa
       await zellij.ensureSession(session);
       startedZellij = true;
     }
-    for (const [index, name] of ["Zellij", "Herdr"].entries()) {
+    const names = twoHerdrTabs ? ["Zellij", "Herdr", "Herdr 2"] : ["Zellij", "Herdr"];
+    for (const [index, name] of names.entries()) {
       const tab = await store.createTab(workspace.id, { name, cwd: "" });
       const ref = { workspaceId: workspace.id, tabId: tab.id };
       const internalName = (await store.getRuntimeWorkspace(workspace.id))!.tabs[tab.id]!.zellijTabName;
-      const adapter = name === "Herdr" ? herdr : zellij;
-      const sessionName = name === "Herdr" ? targetSession : session;
+      const adapter = index === 0 ? zellij : herdr;
+      const sessionName = index === 0 ? session : targetSession;
       const ids = adapter ? await adapter.createTab(sessionName, { internalName, cwd: "" }) : { tabId: index, paneId: "terminal_" + index };
       await store.activateTab(ref, ids);
-      if (name === "Herdr") {
+      if (index === 1) {
+        // Moving the first Herdr tab changes the workspace default. A second
+        // Herdr tab is already born on that engine and has no previous holder.
         const saved = (await store.getRuntimeWorkspace(workspace.id))!.tabs[tab.id]!;
         await store.commitEngineMove(ref, saved, { engine: "herdr", ...ids, cwd: "" }, () => undefined);
         await store.clearPreviousEngine(ref, internalName, "zellij");
@@ -74,7 +77,7 @@ export async function prepareMixedWorkspace(home: string, store: TerminalWorkspa
         readers.push(readPid);
       }
     }
-    if (core) expect(readers).toHaveLength(2);
+    if (core) expect(readers).toHaveLength(names.length);
     const pids = await Promise.all(readers.map((read) => read()));
     return { workspaceId: workspace.id, close, herdr, zellij, coreSocket: core?.socketPath, async verifyProjected() {
       if (!core || !zellij) throw new Error("Missing real engines for rollback qualification");
