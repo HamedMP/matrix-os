@@ -4,7 +4,9 @@
 #   *.als                            -> every `check` must be UNSAT (no counterexample),
 #                                       every `run` must be SAT (not vacuous)
 # Usage: scripts/formal/check-models.sh [specs/<dir> ...]   (default: all specs)
-# FORMAL_ALLOW_EMPTY=1 prints SKIP instead of failing when no model is found.
+# FORMAL_ALLOW_EMPTY=1 prints SKIP instead of failing when no model file is found at all.
+# A .tla with no <name>.cfg / <name>-*.cfg fails, unless its first line is
+# "\\* check-models: helper" (a module only EXTENDed by other models).
 # Needs Java 17+. Jars are downloaded once, pinned by sha256, into ~/.cache/matrix-os-tla.
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -37,9 +39,15 @@ mapfile -t als < <(grep '\.als$' "$out/found" | sort)
 checked=0; failed=0
 
 for m in "${tla[@]}"; do
-  cfgs=("${m%.tla}.cfg" "${m%.tla}"-*.cfg)
+  cfgs=()
+  for cfg in "${m%.tla}.cfg" "${m%.tla}"-*.cfg; do [ -f "$cfg" ] && cfgs+=("$cfg"); done
+  if [ ${#cfgs[@]} -eq 0 ]; then
+    if head -n 1 "$m" | grep -q 'check-models: helper'; then echo "SKIP  TLC   ${m#$repo/} (helper module)"; continue; fi
+    failed=$((failed+1)); checked=$((checked+1))
+    echo "FAIL  TLC   ${m#$repo/}: no ${m##*/}-matching .cfg (add <name>.cfg, or mark a helper module on line 1)"
+    continue
+  fi
   for cfg in "${cfgs[@]}"; do
-    [ -f "$cfg" ] || continue
     fetch "$tlc" "$tlc_sha" "$tlc_url"
     log="$out/$(basename "$cfg").log"
     rc=0
