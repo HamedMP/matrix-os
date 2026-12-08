@@ -84,7 +84,7 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   });
   app.route(PUBLIC_API_PREFIX, handle.routes);
   bindPublicApi(handle);
-  registerViewOperations({ kysely: ownerDb });
+  registerViewOperations({ kysely: ownerDb, homePath: deps.homePath ?? null });
   app.route(REVOCATION_PATH, createRevocationRoutes({
     machineToken: () => deps.env.UPGRADE_TOKEN, onRevoked: (tokenIds) => handle.closeTokenStreams(tokenIds),
   }));
