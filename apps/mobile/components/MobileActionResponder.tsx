@@ -4,55 +4,117 @@ import { useEffect } from "react";
 
 import { capture } from "@/lib/analytics";
 import { ACTION_IDS, answerPushAction, ensureMobileActionCategory, isActionResponse, postLocalNotice, registerMobileActionTask } from "@/lib/notifications/mobile-actions";
-import { resolveWs17SubFlag } from "@/lib/ws17-flags";
+import { LEGACY_SHELL_HREF } from "@/lib/studio/shell-href";
+import { resolveStudioV2Mobile, resolveWs17SubFlag } from "@/lib/ws17-flags";
+
+const MAX_SEEN = 64;
+const ANSWER_IDS: readonly string[] = [ACTION_IDS.approve, ACTION_IDS.deny];
+const OUR_IDS: readonly string[] = [ACTION_IDS.approve, ACTION_IDS.deny, ACTION_IDS.open];
+
+type ActionResponse = Parameters<typeof answerPushAction>[0];
+
+function responseKey(response: ActionResponse): string {
+  return `${response.notification.request.identifier}:${response.actionIdentifier}`;
+}
+
+/** Clears the launch response only when it is the one just handled, so a later launch does not answer it again. */
+function clearIfLast(key: string): void {
+  try {
+    const last = Notifications.getLastNotificationResponse();
+    if (last && isActionResponse(last) && responseKey(last) === key) Notifications.clearLastNotificationResponse();
+  } catch (error: unknown) {
+    console.warn("[mobile] action response not cleared", error instanceof Error ? error.name : typeof error);
+  }
+}
 
 /**
  * Approve, Deny and Open in Matrix on an approval push (spec 2794 MB-I7,
  * M4.11), behind `ws17_push_actions`, while the app runs; the background task
  * in push-action-task.ts answers them when it is closed. Renders nothing.
  * Default taps stay with NotificationRouter.
+ *
+ * It listens at mount, before any await: a tap while flags resolve is held
+ * and handled once they do. The launch response and the listener may deliver
+ * the same tap; it is handled once (Codex run 3 P1-1).
  */
 export function MobileActionResponder() {
   const router = useRouter();
   useEffect(() => {
     let active = true;
-    let subscription: Notifications.EventSubscription | null = null;
+    let enabled: boolean | null = null;
+    const held: ActionResponse[] = [];
+    const seen: string[] = [];
 
-    const handle = async (response: Notifications.NotificationResponse) => {
-      if (!isActionResponse(response)) return;
+    const open = (href: string) => {
+      try {
+        router.push(href as never);
+      } catch (error: unknown) {
+        console.warn("[mobile] action route unavailable", error instanceof Error ? error.name : typeof error);
+      }
+    };
+
+    // Flags are off: an answer was not sent. Say so, and open a screen that exists with or without Studio.
+    const refuse = async (response: ActionResponse) => {
+      const studio = await resolveStudioV2Mobile().catch(() => false);
+      if (!active) return;
+      if (ANSWER_IDS.includes(response.actionIdentifier)) {
+        await postLocalNotice(studio ? "Your answer wasn't sent. Open the Inbox to answer it." : "Your answer wasn't sent. Open Matrix to answer it.");
+      }
+      open(studio ? "/inbox" : LEGACY_SHELL_HREF);
+    };
+
+    const answer = async (response: ActionResponse) => {
       const answered = await answerPushAction(response, {
         onOutcome: (outcome) => capture("mobile_approval_decided", { source: "push", result: outcome.result }),
       });
-      if (answered === "open") router.push("/inbox" as never);
+      if (active && answered === "open") open("/inbox");
     };
 
-    // A cold start from an action button: capture its response now, before any await, so it
-    // always gets an outcome even if the flag check fails or times out.
-    const launch = Notifications.getLastNotificationResponse();
+    const handle = (response: ActionResponse) => {
+      const key = responseKey(response);
+      if (seen.includes(key)) return;
+      seen.push(key);
+      if (seen.length > MAX_SEEN) seen.shift();
+      void (enabled ? answer(response) : refuse(response)).finally(() => clearIfLast(key));
+    };
 
-    void resolveWs17SubFlag("ws17_push_actions").then(async (enabled) => {
-      if (!active) return;
-      if (!enabled) {
-        if (launch && isActionResponse(launch) && (launch.actionIdentifier === ACTION_IDS.approve || launch.actionIdentifier === ACTION_IDS.deny)) {
-          await postLocalNotice("Your answer wasn't sent. Open the Inbox to answer it.");
-          router.push("/inbox" as never);
-        }
+    const receive = (response: Notifications.NotificationResponse) => {
+      if (!isActionResponse(response) || !OUR_IDS.includes(response.actionIdentifier)) return;
+      if (enabled === null) {
+        if (held.length < MAX_SEEN) held.push(response);
         return;
       }
-      try {
-        await ensureMobileActionCategory();
-        await registerMobileActionTask();
-      } catch (error: unknown) {
-        console.warn("[mobile] approval category unavailable", error instanceof Error ? error.name : typeof error);
-      }
-      if (!active) return;
-      subscription = Notifications.addNotificationResponseReceivedListener((response) => void handle(response));
-      // A cold start from an action button delivers the response before any listener existed.
-      if (launch) void handle(launch);
-    });
+      handle(response);
+    };
+
+    const subscription = Notifications.addNotificationResponseReceivedListener(receive);
+    // A cold start from an action button delivers the response before any listener existed.
+    try {
+      const launch = Notifications.getLastNotificationResponse();
+      if (launch) receive(launch);
+    } catch (error: unknown) {
+      console.warn("[mobile] launch action unavailable", error instanceof Error ? error.name : typeof error);
+    }
+
+    void resolveWs17SubFlag("ws17_push_actions")
+      .catch(() => false)
+      .then(async (on) => {
+        if (!active) return;
+        if (on) {
+          try {
+            await ensureMobileActionCategory();
+            await registerMobileActionTask();
+          } catch (error: unknown) {
+            console.warn("[mobile] approval category unavailable", error instanceof Error ? error.name : typeof error);
+          }
+        }
+        if (!active) return;
+        enabled = on;
+        for (const response of held.splice(0)) handle(response);
+      });
     return () => {
       active = false;
-      subscription?.remove();
+      subscription.remove();
     };
   }, [router]);
   return null;
