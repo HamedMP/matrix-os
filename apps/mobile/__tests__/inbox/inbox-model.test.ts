@@ -55,7 +55,7 @@ describe("merged inbox (MB-I1, MB-I2)", () => {
   });
 
   it("offers a decision only before the hold expires", () => {
-    const approval = { approvalId: "ap1", revision: 1, actionDigest: "a".repeat(64), sessionGeneration: 1, actionSummary: "edit 3 files", options: ["allow_once" as const, "deny" as const], expiresAt: NOW + 1 };
+    const approval = { approvalId: "ap1", revision: 1, actionDigest: "a".repeat(64), sessionGeneration: "gen-1", actionSummary: "edit 3 files", options: ["allow_once" as const, "deny" as const], expiresAt: NOW + 1 };
     expect(canDecide(item("x", { approval }), NOW)).toBe(true);
     expect(canDecide(item("x", { approval: { ...approval, expiresAt: NOW } }), NOW)).toBe(false);
     expect(canDecide(item("x"), NOW)).toBe(false);
