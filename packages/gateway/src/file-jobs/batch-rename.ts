@@ -38,6 +38,12 @@ const JournalSchema = z.object({
   })).max(FILE_BATCH_RENAME_MAX),
   phase: z.union([z.literal(1), z.literal(2)]),
   done: z.number().int().min(0),
+  /**
+   * D55: Brain recorded these moves before publication. Brain may reconcile on start before Files
+   * does and settle an entry it sees published, so after a crash in phase 2 (the commit point) the
+   * batch rolls forward instead of back.
+   */
+  tracked: z.boolean().optional(),
   /** Rollback progress, so a recovery that is itself interrupted never repeats a step (a swap would swap back). */
   rollback: z.object({
     undone: z.array(z.number().int().min(0)).max(FILE_BATCH_RENAME_MAX),
@@ -210,7 +216,37 @@ async function rollBack(homePath: string, journalPath: string, journal: Journal,
   }
 }
 
-/** On gateway start: rolls back a batch rename a crash interrupted. True when one was found. */
+/**
+ * Completes a tracked batch a crash interrupted after its commit point: every entry still at its
+ * temporary name moves to its target. A target someone took meanwhile is never replaced; that entry
+ * goes back to its original name (or beside it). Progress is recorded after each step.
+ */
+async function rollForward(homePath: string, journalPath: string, journal: Journal, fs: BatchRenameFs): Promise<void> {
+  const folder = batchFolder(homePath, journal.folder).full;
+  const move = folderMove(folder, fs);
+  for (let index = journal.done; index < journal.items.length; index += 1) {
+    const item = journal.items[index]!;
+    const temp = tempName(journal, index);
+    if (await exists(join(folder, temp))) {
+      try {
+        await move(temp, item.to, item.node);
+      } catch (error: unknown) {
+        if (error instanceof SourceChangedError) {
+          console.warn("[file-jobs] A staged entry was replaced meanwhile; it was left in place");
+        } else if (isConflict(error)) {
+          console.warn("[file-jobs] A tracked batch target was taken meanwhile; that entry went back");
+          await restore(folder, temp, item.from, move, item.node);
+        } else {
+          throw error;
+        }
+      }
+    }
+    journal.done = index + 1;
+    await writeJournal(journalPath, journal);
+  }
+}
+
+/** On gateway start: rolls back (or, for a tracked batch past its commit point, completes) a batch rename a crash interrupted. True when one was found. */
 export async function recoverBatchRenames(homePath: string, fs: BatchRenameFs = fsFor(homePath)): Promise<boolean> {
   const journalPath = join(homePath, ...JOURNAL);
   let raw: string;
@@ -228,7 +264,11 @@ export async function recoverBatchRenames(homePath: string, fs: BatchRenameFs = 
     parsed = null;
   }
   const journal = JournalSchema.safeParse(parsed);
-  if (journal.success) await rollBack(homePath, journalPath, journal.data, fs);
+  if (journal.success) {
+    // A rollback already under way is finished as a rollback.
+    if (journal.data.tracked && journal.data.phase === 2 && !journal.data.rollback) await rollForward(homePath, journalPath, journal.data, fs);
+    else await rollBack(homePath, journalPath, journal.data, fs);
+  }
   // Only the first, exclusive write can be torn, and nothing is renamed before it completes.
   else console.warn("[file-jobs] Unreadable rename journal removed");
   await rm(journalPath, { force: true });
@@ -301,7 +341,7 @@ export async function batchRename(
   };
 
   const journalPath = join(homePath, ...JOURNAL);
-  const journal: Journal = { folder: rel, id: randomBytes(6).toString("hex"), items, phase: 1, done: 0 };
+  const journal: Journal = { folder: rel, id: randomBytes(6).toString("hex"), items, phase: 1, done: 0, ...(tracked ? { tracked: true } : {}) };
   await mkdir(join(homePath, JOURNAL[0], JOURNAL[1]), { recursive: true });
   try {
     await writeFile(journalPath, JSON.stringify(journal), { flag: "wx" });
