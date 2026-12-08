@@ -4,9 +4,12 @@ import { Hono } from 'hono';
 import { StoreSearchPageSchema, type StoreSubmission } from '../../../packages/contracts/src/store/index.js';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { memoryArtifacts } from '../../../packages/platform/src/store/artifact-store.js';
-import { runChecksOnce } from '../../../packages/platform/src/store/checks-worker.js';
+import { runChecksOnce, runStoreChecks } from '../../../packages/platform/src/store/checks-worker.js';
 import { createStoreRoutes } from '../../../packages/platform/src/store/routes.js';
-import { decideStoreReview, listPublisherListings, reviewQueue, submitStoreVersion } from '../../../packages/platform/src/store/submissions.js';
+import { decideStoreReview, listPublisherListings, reviewQueue, signedArtifactFor, submitStoreVersion } from '../../../packages/platform/src/store/submissions.js';
+import { resolveStoreSigner } from '../../../packages/platform/src/store/signing.js';
+import { bootstrapPlatformOrganizationDatabase } from '../../../packages/platform/src/organizations/database.js';
+import { sql } from 'kysely';
 import { createStoreSwitch, mountMatrixStore } from '../../../packages/platform/src/store/mount.js';
 import type { ServerFeatureFlags } from '../../../packages/platform/src/feature-flags/server-flags.js';
 import { eraseOwnerPlatformData } from '../../../packages/platform/src/account-deletion/cleanup-data.js';
@@ -129,5 +132,81 @@ describe('Greptile #4108 regressions', () => {
     await drain(newer.versionId);
     await submitStoreVersion(db, artifacts, { ownerId: 'user_many', handle: 'm', submission: submission('older', { ...ok, 'u.txt': 'v2' }, { visibility: 'link' }), now: t(3) });
     expect((await listPublisherListings(db, 'user_many'))[0]!.slug).toBe('older');
+  });
+});
+
+describe('server rescan and binary files (Codex P0)', () => {
+  /** A fake key in the Anthropic key shape, assembled at runtime so no key-shaped literal is committed. */
+  const FAKE_KEY = ['sk', 'ant', 'api03', 'abcdefghijklmnopqrstuvwxyz0123'].join('-');
+  const text = (path: string, value: string) => ({ path, bytes: Buffer.from(value) });
+  const sqlite = { path: 'data.sqlite', bytes: Buffer.concat([Buffer.from('SQLite format 3\0'), Buffer.from(FAKE_KEY)]) };
+
+  it('reports how many binary files it did not scan instead of counting them as checked', () => {
+    const rows = runStoreChecks([text('index.html', '<html>Garden</html>'), sqlite], [], 100);
+    expect(rows.find(r => r.checkId === 'secret_rescan')).toEqual({ checkId: 'secret_rescan', status: 'passed', detail: '1_text_files_1_binary_not_scanned' });
+  });
+
+  it('still fails on a secret in a text file next to a binary one', () => {
+    const rows = runStoreChecks([text('index.html', '<html>Garden</html>'), text('src/key.ts', `const k = '${FAKE_KEY}';`), sqlite], [], 100);
+    expect(rows.find(r => r.checkId === 'secret_rescan')).toMatchObject({ status: 'failed', detail: 'high_confidence_secret' });
+  });
+});
+
+/**
+ * Codex P0: an artifact is the app itself. Who may download it follows the listing's visibility:
+ * public for anyone, link for the publisher only (no share-token flow yet), org for current members.
+ */
+describe('store artifact entitlement (Codex P0)', () => {
+  const NOW = '2026-12-08T03:00:00.000Z';
+  const signer = resolveStoreSigner({ NODE_ENV: 'test' })!;
+  const bytes = Buffer.from(JSON.stringify({ format: 'matrix-store-artifact/1', files: [{ path: 'index.html', base64: Buffer.from('<html>private</html>').toString('base64') }] }));
+  const sha = createHash('sha256').update(bytes).digest('hex');
+  async function listing(id: string, visibility: 'public' | 'org' | 'link', orgId: string | null = null) {
+    await db.executor.insertInto('store_publishers').values({ id: 'pub-sam', owner_clerk_id: 'user_sam', display_name: 'Sam', kind: 'person', org_id: null, created_at: NOW }).onConflict(oc => oc.column('id').doNothing()).execute();
+    await db.executor.insertInto('store_listings').values({ id, publisher_id: 'pub-sam', slug: id, name: id, tagline: 't', description: 'd', category: 'work', icon: '{"type":"system","slug":"app"}', accent: null, works_with: '[]', highlights: '[]', visibility, status: 'live', live_version_id: `${id}@1`, org_id: orgId, link_token_hash: null, published_at: NOW, created_at: NOW, updated_at: NOW }).execute();
+    await db.executor.insertInto('store_listing_versions').values({ id: `${id}@1`, listing_id: id, version: '1.0.0', manifest: '{}', capabilities: '[]', state: 'live', submitted_at: NOW, decided_at: NOW, min_matrix_version: null, artifact_sha256: sha, artifact_bytes: bytes.length, signature: null, signing_key_id: null, scrub_summary: null, release_notes: null }).execute();
+  }
+  const download = (listingId: string, userId: string) => signedArtifactFor(db, artifacts, signer, listingId, userId);
+
+  beforeAll(async () => {
+    await artifacts.put(sha, bytes);
+    await bootstrapPlatformOrganizationDatabase(db.kysely as never);
+    await sql`INSERT INTO organizations (organization_id, name, slug, ai_submission, lifecycle, source_updated_at) VALUES ('org_acme', 'Acme Studio', 'acme', 'members', 'active', now())`.execute(db.executor);
+    for (const [actor, membership] of [['user_maya', 'active'], ['user_left', 'removed']]) {
+      await sql`INSERT INTO organization_memberships (organization_id, actor_id, membership_id, role, state, membership_epoch, source_updated_at) VALUES ('org_acme', ${actor}, ${`m_${actor}`}, 'org:member', ${membership}, 1, now())`.execute(db.executor);
+    }
+  });
+
+  it('a public listing is served to any computer', async () => {
+    await listing('open-app', 'public');
+    await expect(download('open-app', 'user_stranger')).resolves.toMatchObject({ listingId: 'open-app', artifactSha256: sha });
+  });
+
+  it('a link-only listing is served to its publisher and to nobody who merely knows its id', async () => {
+    await listing('link-app', 'link');
+    await expect(download('link-app', 'user_sam')).resolves.toMatchObject({ listingId: 'link-app' });
+    await expect(download('link-app', 'user_stranger')).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('a public listing switched to link stops being served to others', async () => {
+    await listing('was-public', 'public');
+    await expect(download('was-public', 'user_stranger')).resolves.toMatchObject({ listingId: 'was-public' });
+    await db.executor.updateTable('store_listings').set({ visibility: 'link' }).where('id', '=', 'was-public').execute();
+    await expect(download('was-public', 'user_stranger')).rejects.toMatchObject({ code: 'not_found' });
+    await expect(download('was-public', 'user_sam')).resolves.toMatchObject({ listingId: 'was-public' });
+  });
+
+  it('an org listing is served to current members of its org only', async () => {
+    await listing('org-app', 'org', 'org_acme');
+    await expect(download('org-app', 'user_maya')).resolves.toMatchObject({ listingId: 'org-app' });
+    await expect(download('org-app', 'user_sam')).resolves.toMatchObject({ listingId: 'org-app' });
+    await expect(download('org-app', 'user_left')).rejects.toMatchObject({ code: 'not_found' });
+    await expect(download('org-app', 'user_stranger')).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('an org listing with no org on record is served to its publisher only', async () => {
+    await listing('org-orphan', 'org', null);
+    await expect(download('org-orphan', 'user_maya')).rejects.toMatchObject({ code: 'not_found' });
+    await expect(download('org-orphan', 'user_sam')).resolves.toMatchObject({ listingId: 'org-orphan' });
   });
 });
