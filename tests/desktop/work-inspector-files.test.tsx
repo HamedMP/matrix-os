@@ -154,7 +154,7 @@ describe("Work Files inspector composition", () => {
     expect(await screen.findByRole("complementary", { name: "Chat inspector" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Files" })).toBeTruthy();
     expect(await screen.findByTestId("files-listing")).toBeTruthy();
-    expect(screen.getByText("Matrix Home")).toBeTruthy();
+    expect(screen.getByText("Matrix home")).toBeTruthy();
     await waitFor(() => expect(useConnection.getState().api!.get).toHaveBeenCalledWith("/api/files/list?path="));
   });
 

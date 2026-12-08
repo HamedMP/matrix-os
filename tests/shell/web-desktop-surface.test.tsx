@@ -107,6 +107,13 @@ describe("WebDesktopSurface", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Focus Terminal" }));
     expect(onActivateWindow).toHaveBeenCalledWith("terminal-window");
+
+    // Copy pass (visual-copy-desktop.md #2): names wrap to two lines, full name on hover.
+    const whiteboard = screen.getByRole("button", { name: "Whiteboard" });
+    const label = [...whiteboard.querySelectorAll("span")].find((span) => span.textContent === "Whiteboard")!;
+    expect(label.className).toContain("line-clamp-2");
+    expect(label.className).not.toContain("truncate");
+    expect(whiteboard.getAttribute("title")).toBe("Whiteboard");
   });
 
   it("removes a configured Desktop icon from its context menu", async () => {
