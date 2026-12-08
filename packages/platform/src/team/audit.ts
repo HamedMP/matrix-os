@@ -11,7 +11,8 @@ export type OrgAuditAction =
   | "team.group.created" | "team.group.renamed" | "team.group.deleted" | "team.group.member_added" | "team.group.member_removed"
   | "team.invite.created" | "team.invite_link.created" | "team.invite.revoked" | "team.invite.restored" | "team.invite.resent"
   | "fleet.payer.requested" | "fleet.payer.approved" | "fleet.payer.denied" | "fleet.payer.changed"
-  | "fleet.handover.completed";
+  | "fleet.handover.completed"
+  | "team.join.approved" | "team.join.denied";
 
 export async function recordOrgAudit(db: Kysely<TeamOrgDatabase>, entry: {
   organizationId: string;

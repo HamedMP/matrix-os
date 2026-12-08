@@ -209,4 +209,11 @@ describe("per-customer payer (spec 2789 D5)", () => {
     }
     expect(billing.setOrganizationPayer).not.toHaveBeenCalled();
   });
+
+  it("says so when the requested payer is already the payer", async () => {
+    const call = await app();
+    const response = await call("POST", `/api/organizations/${customer}/payer`, { kind: "customer", revision: (await read(call)).revision });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "Already the payer" });
+  });
 });
