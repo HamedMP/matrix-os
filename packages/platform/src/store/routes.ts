@@ -1,7 +1,8 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { setCookie } from 'hono/cookie';
 import { z } from 'zod/v4';
-import { STORE_ARTIFACT_HTTP_MAX_BYTES, StorePlatformCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreInstallRecordSchema, StoreKillActionSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreListingLookupRequestSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
+import { STORE_ARTIFACT_HTTP_MAX_BYTES, STORE_LINK_COOKIE, STORE_LINK_MAX_AGE_SECONDS, STORE_LINK_PARAM,StorePlatformCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreInstallRecordSchema, StoreKillActionSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreListingLookupRequestSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
 import { authenticateStoreMachine, type StoreMachine } from './machine-auth.js';
 import { listStoreReviews, recordStoreInstall, recordStoreUninstall, setStoreRating } from './ratings-repository.js';
 import type { StoreArtifactStore } from './artifact-store.js';
@@ -107,6 +108,11 @@ export function createStoreRoutes(options: StoreRoutesOptions): Hono {
  * storeListingPermalink). Public and rate-limited per source like the catalog. A live public
  * listing redirects into the app with its id in `?store=`; anything else is `not_found`, so a
  * link never tells whether a private listing exists.
+ *
+ * Sign-in and choosing a computer keep only allowlisted return addresses, so the query is lost
+ * for a recipient who is signed out. The checked id therefore also rides in a 30 minute cookie on
+ * the app origin (STORE_LINK_COOKIE), readable by the shell, which opens the Store on that
+ * listing and removes both (useWebStoreLink). The value is a public listing id, nothing else.
  */
 export function createStorePermalinkRoutes(options: Pick<StoreRoutesOptions, 'db' | 'edgeSecret' | 'sourceKey' | 'ratePerMinute'>): Hono {
   const app = new Hono();
@@ -121,7 +127,8 @@ export function createStorePermalinkRoutes(options: Pick<StoreRoutesOptions, 'db
       const listing = await getPublicListing(options.db, id.data);
       if (!listing) throw new StoreError('not_found');
       const target = new URL('/', appOrigin());
-      target.searchParams.set('store', listing.id);
+      target.searchParams.set(STORE_LINK_PARAM, listing.id);
+      setCookie(c, STORE_LINK_COOKIE, listing.id, { path: '/', maxAge: STORE_LINK_MAX_AGE_SECONDS, sameSite: 'Lax', secure: target.protocol === 'https:' });
       c.header('Cache-Control', 'no-store');
       return c.redirect(target.toString(), 302);
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }

@@ -31,11 +31,37 @@ export const StoreSlugSchema = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
  * Slugs no computer installs a community app under, so no listing is published with one:
  * - a bundled starter's or a system app's name (the app bridges give those names more access);
  * - PostgreSQL's own schema names (an app's slug names its storage).
- * One rule for the publish list on the computer, submission and promotion on the platform, and
- * the installer.
+ * One rule for the publish list on the computer and for submission and promotion on the
+ * platform; installCommunityApp refuses the same names.
  */
 export function isReservedStoreSlug(slug: string): boolean {
   return slug === "public" || slug === "information_schema" || slug.startsWith("pg_") || isReservedAppBridgeIdentity(slug);
+}
+
+/**
+ * How a share link reaches the Store. The platform resolves `/store/listing/<id>` for a live
+ * public listing and sends the browser to the app with the id in the `store` query parameter
+ * and in a cookie of 30 minutes (sign-in and choosing a computer drop the query). The shell
+ * reads either one once, removes both, and opens the Store on that listing.
+ */
+export const STORE_LINK_PARAM = "store";
+export const STORE_LINK_COOKIE = "matrix_store_link";
+export const STORE_LINK_MAX_AGE_SECONDS = 30 * 60;
+
+/**
+ * The listing id a share link left on this page: from `location.search`, else from
+ * `document.cookie`. Only a well-formed listing id is returned; it is a public id, and the
+ * Store still decides whether there is such a listing.
+ */
+export function storeLinkListingId(search: string, cookie: string): string | null {
+  const candidates = [new URLSearchParams(search).get(STORE_LINK_PARAM)];
+  for (const part of cookie.split(";")) {
+    const [name, ...value] = part.trim().split("=");
+    if (name !== STORE_LINK_COOKIE) continue;
+    try { candidates.push(decodeURIComponent(value.join("="))); }
+    catch (error) { if (!(error instanceof URIError)) throw error; }
+  }
+  return candidates.find((candidate): candidate is string => candidate !== null && StoreListingIdSchema.safeParse(candidate).success) ?? null;
 }
 export const StoreServiceIdSchema = z.string().regex(/^[a-z][a-z0-9_]{0,47}$/);
 export const StoreVersionNumberSchema = z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/);

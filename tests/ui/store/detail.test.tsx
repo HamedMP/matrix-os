@@ -85,6 +85,16 @@ describe("Store app detail (79.4) and offline (79.27)", () => {
     expect(writeText.mock.calls).toEqual([["https://app.matrix-os.com/store/listing/bbbbbbbbbbbb:garden"]]);
   });
 
+  it("a Store opened from a share link starts on that listing's detail, and Back goes to Discover (Codex r4 P1-14)", async () => {
+    const asked: string[] = [];
+    const shared: StoreListingView = { ...notInstalled, permalink: `https://app.matrix-os.com/store/listing/${notInstalled.id}` };
+    render(<StoreView port={port({ listing: async id => { asked.push(id); return shared; } })} initialListingId={shared.id} />);
+    expect(await screen.findByRole("button", { name: "Share Notes" })).toBeTruthy();
+    expect(asked).toEqual([shared.id]);
+    fireEvent.click(screen.getByRole("button", { name: "← Back" }));
+    expect((await screen.findAllByRole("button", { name: "Folio details" })).length).toBeGreaterThan(0);
+  });
+
   it("an app this computer is too old for shows what it needs instead of Get; once installed it still opens (Codex P1-7)", async () => {
     const incompatible = { minVersion: "2026.12.2", currentVersion: "2026.12.1" };
     const openApp = vi.fn();

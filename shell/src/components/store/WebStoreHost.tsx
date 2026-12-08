@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { StoreView, storeViewFromParams, storeViewFromPath } from "@matrix-os/ui/store";
+import { StoreView, storeListingFromParams, storeListingFromPath, storeViewFromParams, storeViewFromPath } from "@matrix-os/ui/store";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { useSocket } from "@/hooks/useSocket";
 import { routeAppBridgeLaunch } from "@/lib/builtin-apps";
@@ -20,6 +20,9 @@ export function WebStoreHost({ path, tabRef }: { path?: string; tabRef?: { kind:
     send({ type: "message", text: prompt });
     useWindowManager.getState().openWindow("Chat", "__chat__", 0);
   }), [send]);
-  const view = path !== undefined ? storeViewFromPath(path) : storeViewFromParams(tabRef?.kind === "builtin" ? tabRef.params : undefined);
-  return <StoreView key={view} port={port} initialView={view} />;
+  const params = tabRef?.kind === "builtin" ? tabRef.params : undefined;
+  const view = path !== undefined ? storeViewFromPath(path) : storeViewFromParams(params);
+  // A share link opens the Store on one listing (`__matrix-store__:listing:<id>`, or `{ listing }` in a tab).
+  const listing = path !== undefined ? storeListingFromPath(path) : storeListingFromParams(params);
+  return <StoreView key={`${view}:${listing ?? ""}`} port={port} initialView={view} initialListingId={listing} />;
 }
