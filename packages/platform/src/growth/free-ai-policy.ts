@@ -14,6 +14,33 @@ import { claimCampaignInTransaction, type CampaignClaimResult, type CampaignLedg
 
 type Executor = PlatformDB['executor'];
 
+/**
+ * The live switch for the policy (growth umbrella + `growth-starter-campaigns`),
+ * registered by the growth composition. Unset means off (fail closed): the
+ * saved policy then changes nothing and today's daily allowance applies.
+ */
+let policyGate: (() => Promise<boolean>) | null = null;
+
+export function setFreeAiPolicyGate(gate: (() => Promise<boolean>) | null): void {
+  policyGate = gate;
+}
+
+async function policyLive(): Promise<boolean> {
+  if (!policyGate) return false;
+  try {
+    return await policyGate();
+  } catch (error: unknown) {
+    console.warn('[growth] free AI policy gate failed', error instanceof Error ? error.name : 'unknown');
+    return false;
+  }
+}
+
+/** The saved policy as it applies right now: an off switch reads as the inert policy. */
+export async function getLiveFreeAiPolicy(executor: Executor): Promise<FreeAiPolicy> {
+  const policy = await getFreeAiPolicy(executor);
+  return await policyLive() ? policy : { ...policy, dailyOwnerCapMicrousd: null, starterCampaignId: null };
+}
+
 export async function getFreeAiPolicy(executor: Executor): Promise<FreeAiPolicy> {
   const row = await executor.selectFrom('growth_free_ai_policy')
     .select(['daily_owner_cap_microusd', 'starter_campaign_id', 'revision'])
@@ -80,7 +107,7 @@ export async function enforceFreeOwnerDailyCap(executor: Executor, input: {
   ownerId: string; promotionalMicrousd: number; addonBalanceMicrousd: number; at: Date;
 }): Promise<void> {
   if (input.promotionalMicrousd <= 0 || input.addonBalanceMicrousd > 0) return;
-  const { dailyOwnerCapMicrousd: cap } = await getFreeAiPolicy(executor);
+  const { dailyOwnerCapMicrousd: cap } = await getLiveFreeAiPolicy(executor);
   if (cap === null) return;
   const spent = await readOwnerPromotionalSpendToday(executor, input.ownerId, input.at);
   if (spent + input.promotionalMicrousd > cap) {
@@ -98,7 +125,7 @@ export async function claimFreeStarterIfConfigured(
   trx: PlatformDB,
   input: { identity: { ownerId: string; machineId: string; runtimeSlot: string }; at: Date; grant: CampaignLedgerGrant },
 ): Promise<CampaignClaimResult | null> {
-  const policy = await getFreeAiPolicy(trx.executor);
+  const policy = await getLiveFreeAiPolicy(trx.executor);
   if (!policy.starterCampaignId) return null;
   // Refusals (exhausted/inactive) are results, not rollbacks: the caller's
   // funding read still succeeds when the starter budget is used up.
