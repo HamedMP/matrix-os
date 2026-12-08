@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { bootstrapNotificationDatabase, type NotificationDatabase } from "../../../packages/gateway/src/notifications/schema.js";
 import { createActionTokenStore } from "../../../packages/gateway/src/mobile/action-tokens.js";
+import { sha256Hex } from "../../../packages/gateway/src/mobile/device-proof.js";
 import { MOBILE_MIGRATIONS, bootstrapMobileDatabase, type MobileDatabase } from "../../../packages/gateway/src/mobile/schema.js";
 import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 
@@ -32,12 +33,19 @@ describe("mobile schema upgrades a database that ran the first migration (Grepti
     db = new Kysely<MobileDatabase>({ dialect: pglite.dialect });
     await bootstrapNotificationDatabase(db as unknown as Kysely<NotificationDatabase>);
     for (const statement of ORIGINAL_V1) await statement.execute(db);
+    // A device with a live registration, and a token an older bundle minted for it.
+    const device = sha256Hex("ExponentPushToken[upgrade]");
+    await db.insertInto("notification_push_tokens").values({ token: "ExponentPushToken[upgrade]", owner_id: "u", platform: "ios", created_at: new Date(500), last_seen_at: new Date(500) }).execute();
+    await sql`INSERT INTO mobile_action_tokens (token_hash, owner_id, device_token_hash, approval_id, approval_revision, action_digest, session_generation, allowed, expires_at)
+      VALUES (${"a".repeat(64)}, 'u', ${device}, 'apr_0', 1, ${"d".repeat(64)}, 1, ARRAY['approve','deny'], ${new Date(60_000)})`.execute(db);
     const { applied } = await bootstrapMobileDatabase(db);
     expect(applied).toEqual(MOBILE_MIGRATIONS.filter((m) => m.version > 1).map((m) => m.version));
     expect(applied.length).toBeGreaterThan(0);
     const store = createActionTokenStore({ db, now: () => 1_000 });
+    // That token is bound to no registration, so it never claims (Codex run 2 P0-3).
+    await expect(store.claim("a".repeat(64), "approve")).resolves.toEqual({ kind: "unregistered" });
     const approval = { approvalId: "apr_1", revision: 1, actionDigest: "d".repeat(64), sessionGeneration: "gen-3" };
-    const minted = await store.mint({ ownerId: "u", deviceTokenHash: "e".repeat(64), approval, allowed: ["approve", "deny"], expiresAt: 60_000 });
+    const minted = await store.mint({ ownerId: "u", deviceTokenHash: device, approval, allowed: ["approve", "deny"], expiresAt: 60_000 });
     await expect(store.claim(minted!.tokenHash, "approve")).resolves.toMatchObject({ kind: "claimed" });
     await expect(store.consume(minted!.tokenHash, { result: "applied" })).resolves.toBe(true);
     await expect(store.claim(minted!.tokenHash, "approve")).resolves.toEqual({ kind: "settled", result: { result: "applied" } });
