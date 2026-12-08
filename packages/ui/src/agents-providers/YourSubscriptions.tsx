@@ -9,7 +9,14 @@ import type { LocalChatgptPlanClient } from "./local-chatgpt-plan-client.js";
 import { MatrixAnthropicConnectionCard } from "./MatrixAnthropicConnectionCard.js";
 import type { MatrixAnthropicConnectionClient } from "./matrix-anthropic-connection-client.js";
 
+import type { ReportAccountTarget } from "./studio-account-target.js";
+
 type Props = {
+  accountRefs?: {
+    chatgpt: ReportAccountTarget;
+    anthropic: ReportAccountTarget;
+    openai: ReportAccountTarget;
+  };
   snapshot: ProviderSettingsSnapshot;
   capabilities: readonly ProviderWorkflowUICapability[];
   client?: ProviderWorkflowClient;
@@ -26,17 +33,17 @@ type Props = {
 };
 
 /** Personal Matrix connections retain their own payment and execution authority. */
-export function YourSubscriptions({snapshot, capabilities, client, localChatgptClient, matrixAnthropicClient, localChatgptRefreshRevision, operationIds, workflowStatus, forbidden, disabled, onOpen, onRefresh, onLocalChatgptChanged}: Props) {
+export function YourSubscriptions({accountRefs, snapshot, capabilities, client, localChatgptClient, matrixAnthropicClient, localChatgptRefreshRevision, operationIds, workflowStatus, forbidden, disabled, onOpen, onRefresh, onLocalChatgptChanged}: Props) {
   const title = matrixAnthropicClient ? "Your connections" : "Your subscriptions";
   return <section className="matrix-ap-subscriptions" aria-label={title}>
     <h3>{title}</h3>
     <p className="matrix-ap-help">{matrixAnthropicClient ? "ChatGPT sign-in or API keys."
       : "Subscriptions are billed separately from Matrix AI credit."}</p>
     <div className="matrix-ap-subscription-list">
-      <LocalChatgptSubscription client={localChatgptClient} refreshRevision={localChatgptRefreshRevision} disabled={disabled} readOnly={forbidden || snapshot.access.mode === "read_only"} onChanged={onLocalChatgptChanged ?? onRefresh}/>
-      {client?.matrixOpenAi ? <MatrixAnthropicConnectionCard provider="openai" client={client.matrixOpenAi} initialStatus={snapshot.matrixOpenAiConnection ?? null} refreshRevision={localChatgptRefreshRevision}
+      <LocalChatgptSubscription actionRef={accountRefs?.chatgpt} client={localChatgptClient} refreshRevision={localChatgptRefreshRevision} disabled={disabled} readOnly={forbidden || snapshot.access.mode === "read_only"} onChanged={onLocalChatgptChanged ?? onRefresh}/>
+      {client?.matrixOpenAi ? <MatrixAnthropicConnectionCard actionRef={accountRefs?.openai} provider="openai" client={client.matrixOpenAi} initialStatus={snapshot.matrixOpenAiConnection ?? null} refreshRevision={localChatgptRefreshRevision}
         disabled={disabled} readOnly={forbidden || snapshot.access.mode === "read_only"} onChanged={onRefresh}/> : null}
-      {matrixAnthropicClient ? <MatrixAnthropicConnectionCard client={matrixAnthropicClient} initialStatus={snapshot.matrixAnthropicConnection ?? null} refreshRevision={localChatgptRefreshRevision}
+      {matrixAnthropicClient ? <MatrixAnthropicConnectionCard actionRef={accountRefs?.anthropic} client={matrixAnthropicClient} initialStatus={snapshot.matrixAnthropicConnection ?? null} refreshRevision={localChatgptRefreshRevision}
         disabled={disabled} readOnly={forbidden || snapshot.access.mode === "read_only"} onChanged={onRefresh}/> : null}
       {(["codex"] as const).flatMap(kind => {
         // Native Codex key/account shortcuts remain a separate route. Never

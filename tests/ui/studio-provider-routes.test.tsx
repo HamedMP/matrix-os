@@ -3,6 +3,9 @@ import React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { AgentsProvidersView } from "../../packages/ui/src/agents-providers/AgentsProvidersView";
+import { projectProviderSettings } from "../../packages/gateway/src/ai-providers/provider-settings-projector";
+import { initialProviderSettingsConfiguration } from "../../packages/gateway/src/ai-providers/provider-settings-persistence";
+import { providerSettingsCanonicalFixture, providerSettingsFundingSummaryFixture, PROVIDER_SETTINGS_NOW } from "../gateway/provider-settings-test-support";
 import { snapshot } from "./provider-managed-credit-fixture";
 
 it("opens the selected route from the Studio table while keeping account management reachable", () => {
@@ -62,14 +65,20 @@ it("opens the advertised harness connection flow without starting sign-in automa
     billingKind:"subscription", executionKind:"native", availability:"available"};
   const client = { capabilities: vi.fn().mockResolvedValue([{harnessInstanceId: harness.id, harness: harness.harness, displayName: harness.displayName,
     installState: "installed", loginMethods: ["browser"], apiKeyProviders: [], install:false, uninstall:false, logs:false, connectionOptions:[option]}]),
-    start:vi.fn(), startConnection:vi.fn(), get:vi.fn(), cancel:vi.fn(), submitKey:vi.fn(), logs:vi.fn() };
+    start:vi.fn(), startConnection:vi.fn().mockResolvedValue({id:"login-test", harnessInstanceId: harness.id, kind:"login",
+      state:"running", expiresAt:new Date(Date.now()+60_000).toISOString(), terminalSessionId:null, deviceCode:null,
+      authorizationUrl:null, safeFailure:null, connectionOption:option}), submitCode:vi.fn(), get:vi.fn(), cancel:vi.fn(), submitKey:vi.fn(), logs:vi.fn() };
   render(<AgentsProvidersView studioRoutes snapshot={data} workflowClient={client} selectedHarnessId={null} onSelectHarness={vi.fn()}
     onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
   const add = screen.getByRole("button", {name: "Add account"});
   await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(add);
-  expect(await screen.findByRole("button", {name: /Claude account · Sign in in browser/})).toBeTruthy();
+  const signIn = await screen.findByRole("button", {name: /Claude account · Sign in in browser/});
+  await waitFor(() => expect(document.activeElement).toBe(signIn));
   expect(client.startConnection).not.toHaveBeenCalled();
+  fireEvent.click(signIn);
+  expect(client.startConnection).toHaveBeenCalledWith(expect.objectContaining({harnessInstanceId: harness.id, optionId: option.id}), expect.any(AbortSignal));
+  await screen.findByText("Finish signing in to Claude");
 });
 
 it("does not label an expired observation Ready in a retained provider snapshot", () => {
@@ -114,4 +123,93 @@ it("lets a read-only viewer retry unavailable chat credit without opening checko
   fireEvent.click(region.getByRole("button", {name: "Retry credit check"}));
   expect(refresh).toHaveBeenCalledOnce();
   expect(buy).not.toHaveBeenCalled();
+});
+
+it("keeps a funded Pi route unavailable when a quiet policy update revokes its selected model", () => {
+  const data = snapshot();
+  const source = data.accessSources[0]!;
+  source.eligibleModelIds.push("opus");
+  source.readiness.staleAfter = new Date(Date.now() + 60_000).toISOString();
+  const harness = data.harnesses[0]!;
+  Object.assign(harness, { harness: "pi", displayName: "Pi", enabled: true, configuredEnabled: true,
+    authState: "authenticated", accessSourceId: source.id, configuredAccessSourceId: source.id,
+    route: {kind: "configurable", providerId: "anthropic", modelId: "opus"} });
+  data.gatewayPolicy!.allowedModelIds = ["opus", "sonnet"];
+  data.gatewayPolicy!.effectiveAllowedModelIds = ["sonnet"];
+  data.modelProviders.find(p => p.id === "anthropic")!.models.push({id: "opus", displayName: "Opus", enabled: true});
+  const props = { studioRoutes: true, snapshot: data, selectedHarnessId: null, onSelectHarness: vi.fn(),
+    onRefresh: vi.fn(), onMutate: vi.fn(), onOpenTerminal: vi.fn(), onOpenBrowser: vi.fn(), onAddCredit: vi.fn() };
+  render(<AgentsProvidersView {...props} />);
+  const row = within(screen.getByRole("row", {name: /^Pi /}));
+  expect(row.getByText("Route unavailable")).toBeTruthy();
+  expect(row.getByText("Opus")).toBeTruthy();
+  expect(row.queryByText("Ready")).toBeNull();
+});
+
+it("uses catalog setup status when Hermes is also discovered by the workflow inventory", async () => {
+  const data = snapshot();
+  const entry = data.harnessCatalog!.find(item => item.harness === "hermes")!;
+  Object.assign(entry, {displayName: "Hermes", available: true, runnable: false, installState: "installed", safeReason: "setup_required"});
+  const item = {harnessInstanceId: "hermes_default", harness: "hermes", displayName: "Hermes", installState: "installed",
+    loginMethods: [], apiKeyProviders: [], install: false, uninstall: false, logs: false};
+  const client = { capabilities: vi.fn().mockResolvedValue([item]), start:vi.fn(), get:vi.fn(), cancel:vi.fn(), submitKey:vi.fn(), logs:vi.fn() };
+  render(<AgentsProvidersView studioRoutes snapshot={data} workflowClient={client} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  await waitFor(() => expect(document.getElementById("matrix-ap-details-hermes_default-trigger")).toBeTruthy());
+  expect(within(screen.getByRole("row", {name: /^Hermes /})).getByText("Setup required")).toBeTruthy();
+});
+
+it("opens the actual ChatGPT connection action without a harness workflow or starting sign-in", async () => {
+  const local = {status: vi.fn().mockResolvedValue({state:"disconnected", scope:"this_device", models:[],
+    grant:{revision:0,enabled:false,background:false}, bridgeConnected:false, revocation:"none"}),
+    connect:vi.fn(), cancel:vi.fn(), disconnect:vi.fn(), refreshModels:vi.fn(), setGrant:vi.fn()};
+  render(<AgentsProvidersView studioRoutes snapshot={snapshot()} localChatgptClient={local} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  const add = screen.getByRole("button", {name: "Add account"});
+  await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(add);
+  const connect = screen.getByRole("button", {name: "Continue with ChatGPT"});
+  await waitFor(() => expect(document.activeElement).toBe(connect));
+  expect(local.connect).not.toHaveBeenCalled();
+});
+
+it("renders an effective Pi route and a rejected native Claude binding from the V3 projector", async () => {
+  const now = PROVIDER_SETTINGS_NOW;
+  const canonical = providerSettingsCanonicalFixture();
+  canonical.drivers.push({...canonical.drivers[1]!, id: "pi", displayName: "Pi"});
+  const config = initialProviderSettingsConfiguration(canonical);
+  const claude = config.harnesses.find(item => item.harness === "claude")!;
+  claude.accessSourceId = "matrix_included";
+  claude.route = {kind: "configurable", providerId: "anthropic", modelId: "claude-sonnet-5"};
+  const pi = {...claude, id: "pi_account", driverId: "pi", harness: "pi" as const, displayName: "Pi", enabled: true};
+  config.harnesses = [claude, pi];
+  const {funding, policy} = providerSettingsFundingSummaryFixture();
+  const data = await projectProviderSettings({canonical, config, supportedActions: [], now, fundingSummary: funding,
+    fundedPolicy: policy, fundedPolicyAuthoritative: true, chatAvailability: {contractVersion: 1, asOf: now.toISOString(),
+      eligibleBalanceMicrousd: funding.remainingBalanceMicrousd, availableBalanceMicrousd: funding.remainingBalanceMicrousd}});
+  expect(data.harnesses.find(row => row.id === pi.id)?.accessSourceId).toBe("matrix_included");
+  expect(data.harnesses.find(row => row.id === claude.id)?.accessSourceId).toBeNull();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now.getTime());
+  try {
+    render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+      onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+    expect(within(screen.getByRole("row", {name:/^Pi /})).getByText("Ready")).toBeTruthy();
+    expect(within(screen.getByRole("row", {name:/Claude Code/})).getByText("Route unavailable")).toBeTruthy();
+  } finally { clock.mockRestore(); }
+});
+
+it("opens the Web API-key form from the advertised Matrix connection independently of native workflows", async () => {
+  const data = snapshot();
+  data.matrixAnthropicConnection = {connectionId:"matrix_anthropic_api",providerId:"anthropic",executionKind:"direct_pi",
+    billingKind:"api_key",revision:0,enabled:false,credentialGeneration:null,sourceCredentialGeneration:null,
+    state:"disconnected",models:[],actions:["connect"],checkedAt:null,staleAfter:null,supports:{rootChat:true,recipeBots:true}};
+  const api = {status:vi.fn(),connect:vi.fn(),refresh:vi.fn(),disconnect:vi.fn()};
+  render(<AgentsProvidersView studioRoutes snapshot={data} matrixAnthropicClient={api} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", {name: "Add account"}));
+  const open = screen.getByRole("button", {name: "Connect Claude"});
+  expect(document.activeElement).toBe(open);
+  fireEvent.click(open);
+  expect(screen.getByLabelText("Anthropic API key")).toBeTruthy();
+  expect(api.connect).not.toHaveBeenCalled();
 });

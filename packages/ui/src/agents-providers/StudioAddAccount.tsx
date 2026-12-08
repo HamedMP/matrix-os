@@ -1,24 +1,54 @@
+import type { StudioAccountTarget } from "./studio-account-target.js";
 import { Plus } from "lucide-react";
+import { useEffect, useRef } from "react";
+import type { ProviderHarnessInstance } from "@matrix-os/contracts";
 import { Button } from "../Button.js";
 import { Menu } from "../studio/shell/Menu.js";
 import type { ProviderWorkflowClient, ProviderWorkflowUICapability } from "./types.js";
 
-export function StudioAddAccount({ capabilities, client, disabled, open }: {
+export function StudioAddAccount({ capabilities, client, personal, harnesses, disabled, open }: {
   capabilities: ProviderWorkflowUICapability[];
   client?: ProviderWorkflowClient;
+  personal: readonly (StudioAccountTarget | null)[];
+  harnesses: readonly ProviderHarnessInstance[];
   disabled: boolean;
   open: (capability: ProviderWorkflowUICapability) => void;
 }) {
-  const choices = capabilities.filter(item => item.installState === "installed" && item.connectionOptions?.some(option =>
-    option.availability === "available" && (option.authKind === "api_key" ? client?.submitConnectionKey : client?.startConnection)));
+  const frame = useRef<number | null>(null);
+  useEffect(() => () => { if (frame.current !== null) cancelAnimationFrame(frame.current); }, [client]);
+  const choices = personal.flatMap((target) => {
+    if (!target) return [];
+    const {label, element: action} = target;
+    return [{ id: label, label, onSelect: () => {
+      if (!action.isConnected || action.matches(":disabled")) return;
+      const disclosure = action.closest("details");
+      if (disclosure) disclosure.open = true;
+      action.focus();
+    } }];
+  });
+  for (const item of capabilities) {
+    if (!client || item.installState !== "installed") continue;
+    const available = item.connectionOptions
+      ? item.connectionOptions.some(option => option.availability === "available" &&
+        (option.authKind === "api_key" ? client.submitConnectionKey : client.startConnection))
+      : item.loginMethods.some(method => method !== "browser" || (item.harness === "claude" && client.submitCode))
+        || (item.apiKeyProviders.length > 0 && !!client.submitKey);
+    if (!available) continue;
+    const harness = harnesses.find(row => row.id === item.harnessInstanceId);
+    const manage = harness?.authState === "authenticated" && harness.selectedAccountId;
+    choices.push({ id: item.harnessInstanceId, label: manage ? `Manage ${item.displayName} connection` : `Connect ${item.displayName}`,
+      onSelect: () => open(item) });
+  }
   const single = choices.length === 1 ? choices[0] : undefined;
   const trigger = <Button tone="studio" variant="secondary" size="sm" disabled={disabled || choices.length === 0}
     title={!choices.length ? "No supported account connection on this computer" : undefined}
-    onClick={single ? () => open(single) : undefined}><Plus size={12} aria-hidden />Add account</Button>;
+    onClick={single?.onSelect}><Plus size={12} aria-hidden />Add account</Button>;
   if (choices.length < 2) return trigger;
-  return <Menu trigger={trigger} label="Choose a harness" align="end" sections={[{
-    id: "harnesses", label: "Choose a harness", items: choices.map(item => ({
-      id: item.harnessInstanceId, label: item.displayName, onSelect: () => open(item),
-    })),
+  return <Menu trigger={trigger} label="Choose a connection" align="end" sections={[{
+    id: "connections", items: choices.map(choice => ({...choice, onSelect: () => {
+      // Move focus after the menu has returned it to its trigger.
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      frame.current = requestAnimationFrame(choice.onSelect);
+    }})),
   }]} />;
 }

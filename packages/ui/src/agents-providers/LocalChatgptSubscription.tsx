@@ -1,3 +1,4 @@
+import { useAccountTarget, type ReportAccountTarget } from "./studio-account-target.js";
 import { useEffect, useRef, useState } from "react";
 import type { LocalChatgptPlanClient, LocalChatgptPlanStatus } from "./local-chatgpt-plan-client.js";
 
@@ -5,7 +6,8 @@ const ACTION_ERROR = "Couldn’t update the ChatGPT connection.";
 const REVOKE_ERROR = "Saving could not be confirmed. Retry turning background access off before restarting the app.";
 
 /** This source is independent of the selected Computer's native Codex/API-key accounts. */
-export function LocalChatgptSubscription({ client, disabled, readOnly, refreshRevision = 0, onChanged }: {
+export function LocalChatgptSubscription({ actionRef, client, disabled, readOnly, refreshRevision = 0, onChanged }: {
+  actionRef?: ReportAccountTarget;
   client?: LocalChatgptPlanClient; disabled: boolean; readOnly: boolean; refreshRevision?: number; onChanged(): void;
 }) {
   const [retryRevision, setRetryRevision] = useState(0);
@@ -122,13 +124,15 @@ export function LocalChatgptSubscription({ client, disabled, readOnly, refreshRe
   }
   const connected = status?.state === "connected" && !!status.account;
   const blocked = disabled || readOnly || busy;
+  const targetRef = useAccountTarget(connected ? "Manage ChatGPT connection" : "Connect ChatGPT", actionRef);
   const revocationUnconfirmed = !!status?.grantSaveUnconfirmed || !!pendingRevocation && pendingRevocation.client === client && pendingRevocation.accountId === status?.account?.id;
   const retryRevocation = revocationUnconfirmed;
   const errorText = revocationUnconfirmed ? REVOKE_ERROR : error?.client === client ? error?.text : undefined;
   const canRevokeBackground = !!status?.account && (status.grant.background || retryRevocation);
   const label = !client ? "Unavailable on this surface" : !status ? error && error.client === client ? "Unavailable" : "Checking connection…"
     : connecting ? "Connecting" : connected ? "Connected on this device" : "Not connected";
-  return <article className="matrix-ap-subscription" aria-label="ChatGPT subscription">
+  return <article className="matrix-ap-subscription" aria-label="ChatGPT subscription"
+    ref={connected && !blocked ? targetRef : undefined} tabIndex={connected && actionRef ? -1 : undefined}>
     <div className="matrix-ap-subscription-head"><strong>Codex · ChatGPT subscription</strong>
       <span className="matrix-ap-status-chip" data-state={connected ? "ready" : "attention"}><i aria-hidden="true"/>{label}</span>
     </div>
@@ -145,7 +149,7 @@ export function LocalChatgptSubscription({ client, disabled, readOnly, refreshRe
     </> : null}
     {client && !readOnly ? <div className="matrix-ap-workflow-actions matrix-ap-subscription-actions">
       {connecting ? <button className="matrix-ap-button" type="button" disabled={disabled || readOnly} onClick={() => void act(signal => client.cancel(signal), "cancel")}>Cancel ChatGPT connection</button>
-        : !connected ? <button type="button" className="matrix-ap-button" disabled={blocked || !status} onClick={() => void act(signal => client.connect({ purpose: "personal_local" }, signal), "connect")}>Continue with ChatGPT</button>
+        : !connected ? <button ref={status && !blocked ? targetRef : undefined} type="button" className="matrix-ap-button" disabled={blocked || !status} onClick={() => void act(signal => client.connect({ purpose: "personal_local" }, signal), "connect")}>Continue with ChatGPT</button>
         : <>
           {status.bridgeFailure === "device_conflict" && client.rebind ? <button className="matrix-ap-button" type="button" disabled={blocked} onClick={() => void act(signal => client.rebind!({ purpose: "replace_device" }, signal), "rebind")}>Use this device</button> : null}
           {!status.grant.enabled ? <button className="matrix-ap-button" type="button" disabled={blocked} onClick={() => void act(signal => client.connect({ purpose: "personal_local" }, signal), "connect")}>Reconnect ChatGPT</button> : null}

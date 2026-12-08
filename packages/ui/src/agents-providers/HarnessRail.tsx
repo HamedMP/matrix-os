@@ -32,10 +32,10 @@ export function HarnessRail({
   renderInventory,
   catalog = [],
   renderCatalog,
-  studioModelProviders,
+  studioSnapshot,
   studioActions,
 }: {
-  studioModelProviders?: ProviderSettingsSnapshot["modelProviders"];
+  studioSnapshot?: ProviderSettingsSnapshot;
   studioActions?: ReactNode;
   harnesses: ProviderHarnessInstance[];
   inventory?: ProviderWorkflowCapability[];
@@ -57,7 +57,7 @@ export function HarnessRail({
   const now = useLocalObservationExpiry([
     ...sources.map(item => item.localObservation?.staleAfter), ...harnesses.map(item => item.localObservation?.staleAfter),
     ...accounts.map(nativeClaudeAuthenticationExpiry),
-    ...(studioModelProviders ? sources.flatMap(source => [source.readiness.staleAfter, gatewayCreditStaleAfter(source)]) : []),
+    ...(studioSnapshot ? sources.flatMap(source => [source.readiness.staleAfter, gatewayCreditStaleAfter(source)]) : []),
   ]);
   const rows: HarnessRow[] = harnesses.map(harness => {
     const source = resolveHarnessConnection(harness, accounts, sources).source;
@@ -67,7 +67,7 @@ export function HarnessRail({
       id: harness.id, harness: harness.harness,
       name: harness.harness === "claude" && harness.displayName === "Claude" ? "Claude Code" : harness.displayName,
       status: native ? "Connected" : connection,
-      ...(studioModelProviders ? studioRoutePresentation(harness, sources, studioModelProviders, connection, now ?? Date.now()) : {}),
+      ...(studioSnapshot ? studioRoutePresentation(harness, sources, studioSnapshot, statusOverride?.[harness.id] === "Connecting" ? "Connecting" : connection, now ?? Date.now()) : {}),
       accent: harness.accentColor ?? "none",
       expanded: harness.id === selectedId,
       onToggle: () => onSelect(harness.id),
@@ -79,9 +79,10 @@ export function HarnessRail({
     ...catalog.map(item => ({ item, id: `catalog:${item.harness}`, details: renderCatalog?.(item) })),
   ];
   for (const { item, id, details } of observed) {
+    const entry = studioSnapshot?.harnessCatalog?.find(candidate => candidate.harness === item.harness);
     rows.push({
       id, harness: item.harness, name: item.displayName,
-      status: studioModelProviders && "runnable" in item ? studioCatalogStatus(item, statusOverride?.[id]) : capabilityRowStatus(item.installState, statusOverride?.[id]),
+      status: entry ? studioCatalogStatus(entry, statusOverride?.[id]) : capabilityRowStatus(item.installState, statusOverride?.[id]),
       expanded: id === selectedId, onToggle: () => onSelect(id), children: details,
     });
   }
@@ -92,7 +93,7 @@ export function HarnessRail({
   const order = groups.flatMap(group => group.kinds);
   const position = (kind: ProviderHarnessKind) => order.includes(kind) ? order.indexOf(kind) : order.length;
   rows.sort((a, b) => position(a.harness) - position(b.harness));
-  if (studioModelProviders) return <StudioRoutesTable rows={rows} actions={studioActions} />;
+  if (studioSnapshot) return <StudioRoutesTable rows={rows} actions={studioActions} />;
   return (
     <section className="matrix-ap-agent-groups" aria-label="Installed agents">
       {groups.map(({name, kinds}) => {

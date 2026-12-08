@@ -46,7 +46,7 @@ export function CodexAccountActions({ account, harnessId, scopeOwner, disabled, 
   // Secondary actions share the panel's single connection action row.
   return <div className="matrix-ap-action-group" role="group" aria-label="Codex account actions">
     <button className="matrix-ap-button" type="button" disabled={blocked} onClick={onRefresh}>Check again</button>
-    {canLogout && canChangeAccount ? <button className="matrix-ap-button" type="button" disabled={blocked}
+    {canLogout && canChangeAccount ? <button data-studio-connection-action className="matrix-ap-button" type="button" disabled={blocked}
       onClick={() => setState(value => ({ ...value, intent: "change", error: false }))}>Change account</button> : null}
     {canLogout ? <button className="matrix-ap-button" type="button" aria-label={`Log out ${account.displayName}`} disabled={blocked}
       onClick={() => setState(value => ({ ...value, intent: "logout", error: false }))}>Log out</button> : null}

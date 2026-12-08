@@ -1,3 +1,4 @@
+import type { StudioAccountTarget } from "./studio-account-target.js";
 import {BotUseAuthorizationPanel} from "./BotUseAuthorizationPanel.js";
 import { StudioAddAccount } from "./StudioAddAccount.js";
 import { Button } from "../Button.js";
@@ -66,6 +67,9 @@ export function AgentsProvidersView({
   speechClient,
 }: AgentsProvidersViewProps) {
   const root = useRef<HTMLDivElement>(null);
+  const [chatgptAction, setChatgptAction] = useState<StudioAccountTarget | null>(null);
+  const [anthropicAction, setAnthropicAction] = useState<StudioAccountTarget | null>(null);
+  const [openaiAction, setOpenaiAction] = useState<StudioAccountTarget | null>(null);
   const capabilityRefreshKey = capabilityRefreshRevision ?? snapshot.refreshedAt;
   const nativeObservationTime = useNativeObservationClock(snapshot.refreshedAt, snapshot.accounts);
   const [localChatgptRefreshRevision, setLocalChatgptRefreshRevision] = useState(0);
@@ -149,11 +153,14 @@ export function AgentsProvidersView({
     if (!subscriptionTarget || resolvedExpandedId !== subscriptionTarget) return;
     const trigger = root.current?.ownerDocument.getElementById(`matrix-ap-details-${subscriptionTarget}-trigger`);
     if (trigger && root.current?.contains(trigger)) {
-      trigger.scrollIntoView?.({block: "nearest"});
-      trigger.focus({preventScroll: true});
+      const panel = root.current.ownerDocument.getElementById(`matrix-ap-details-${subscriptionTarget}`);
+      const action = studioRoutes && panel?.querySelector<HTMLElement>("[data-studio-connection-action]:not(:disabled)");
+      const target = action || trigger;
+      target.scrollIntoView?.({block: "nearest"});
+      target.focus({preventScroll: true});
     }
     setSubscriptionTarget(null);
-  }, [subscriptionTarget, resolvedExpandedId]);
+  }, [subscriptionTarget, resolvedExpandedId, studioRoutes]);
 
   const harness = selectedHarness(snapshot, selectedHarnessId);
   const actions = supportedActions(snapshot);
@@ -206,7 +213,7 @@ export function AgentsProvidersView({
         <Button tone="studio" variant="secondary" size="sm" onClick={refreshSettings} disabled={busy}>Refresh provider status</Button>
         {supports("add_harness") && configurationHarnessKinds.length > 0 && <Button tone="studio" variant="secondary" size="sm" onClick={() => setAddOpen(true)} disabled={mutationsDisabled}>Add agent</Button>}
       </div> : undefined}
-      subscriptions={<YourSubscriptions snapshot={snapshot} capabilities={workflowCapabilities} client={workflowClient}
+      subscriptions={<YourSubscriptions accountRefs={studioRoutes ? {chatgpt: setChatgptAction, anthropic: setAnthropicAction, openai: setOpenaiAction} : undefined} snapshot={snapshot} capabilities={workflowCapabilities} client={workflowClient}
         localChatgptClient={localChatgptClient} localChatgptRefreshRevision={localChatgptRefreshRevision} onLocalChatgptChanged={onLocalChatgptChanged}
         matrixAnthropicClient={matrixAnthropicClient}
         operationIds={operationIds} workflowStatus={workflowStatus} forbidden={workflowPermission === "forbidden"}
@@ -243,10 +250,11 @@ export function AgentsProvidersView({
       <div className="matrix-ap-workspace">
         {!studioRoutes && gatewayPanel}
         <HarnessRail
-          studioModelProviders={studioRoutes ? snapshot.modelProviders : undefined}
+          studioSnapshot={studioRoutes ? snapshot : undefined}
           studioActions={studioRoutes && !readOnly ? <StudioAddAccount
             capabilities={workflowCapabilities.filter(item => rowIdentities.some(row => row.id === item.harnessInstanceId))}
-            client={workflowClient} disabled={mutationsDisabled || workflowPermission !== "available"}
+            client={workflowPermission === "available" ? workflowClient : undefined} disabled={mutationsDisabled || workflowPermission === "forbidden"}
+            personal={[chatgptAction, anthropicAction, openaiAction]} harnesses={snapshot.harnesses}
             open={item => openHarness(item.harnessInstanceId, item.harness)} /> : null}
           harnesses={snapshot.harnesses}
           inventory={inventoryHarnesses}
