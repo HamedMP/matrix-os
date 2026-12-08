@@ -21,7 +21,7 @@ const RESTRICTED = /\b(?:gmail|google\s*drive|drive\.google\.com|docs\.google\.c
 
 const RULES: Array<[RemovalKind, RegExp]> = [
   // Secrets: provider-shaped keys, bearer values, long hex or base64 blobs.
-  ['token', /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}\b|\b(?:ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{20,}\b|\bxox[abposr]-[A-Za-z0-9-]{10,}\b|\bAKIA[0-9A-Z]{16}\b|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b|(?:bearer|token|key|secret|password)[=:\s]+[^\s'"]{8,}|\b[a-f0-9]{32,}\b|\b[A-Za-z0-9+/]{40,}={0,2}/gi],
+  ['token', /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}\b|\b(?:ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{20,}\b|\bxox[abposr]-[A-Za-z0-9-]{10,}\b|\bAKIA[0-9A-Z]{16}\b|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b|(?:bearer|token|key|secret|password)[=:\s]+[^\s'"\]]{8,}|\b[a-f0-9]{32,}\b|\b[A-Za-z0-9+/]{40,}={0,2}/gi],
   // Repositories: git remotes and owner/repo slugs on code hosts.
   ['repository', /\bgit@[A-Za-z0-9.-]+:[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+(?:\.git)?|\bhttps?:\/\/(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org)\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+[^\s]*/gi],
   ['email', /\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}\b/g],

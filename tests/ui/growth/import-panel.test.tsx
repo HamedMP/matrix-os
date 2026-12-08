@@ -1,0 +1,67 @@
+// @vitest-environment jsdom
+import React from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
+import { deriveImportSources } from "../../../packages/contracts/src/growth/index.js";
+import { ImportSourcesList } from "../../../packages/ui/src/chat-import/ImportSourcesList.js";
+import type { LocalChatLibraryState } from "../../../packages/ui/src/chat-import/import-state.js";
+
+/**
+ * 3g.7 / 81.10 source list (spec 2793 R-IMP-1, R-IMP-3). Faults detected: a
+ * row that does not say where it looks or what it found, a missing source
+ * shown as ready, zero shown as success, a count skeleton that flashes, export
+ * uploads offered before export import exists, and the web offering local
+ * discovery it cannot do.
+ */
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+function library(partial: Partial<LocalChatLibraryState> = {}): LocalChatLibraryState {
+  const sources = [
+    ...Array.from({ length: 214 }, (_, index) => ({ sourceKey: `c${index}`, harness: "codex" as const, title: "t", rawBytes: 1, updatedAt: "2026-12-08T00:00:00.000Z" })),
+  ];
+  return { sources, loading: false, error: null, limited: false, refresh: vi.fn(), ...partial };
+}
+
+describe("deriveImportSources", () => {
+  it("states where each source looks and what it found; zero is 'not found' with the path", () => {
+    const rows = deriveImportSources({ discovery: { loading: false, error: false, counts: { codex: 214 } }, exportsEnabled: false, deviceLabel: "this Mac" });
+    expect(rows.map((row) => row.detail)).toEqual([
+      "Upload the .zip from Settings → Data controls → Export data · coming soon",
+      "Upload conversations.json or the .zip from Settings → Privacy → Export data · coming soon",
+      "Upload the Takeout archive with Gemini Apps selected · coming soon",
+      "Found 214 sessions in ~/.codex",
+      "Not found on this computer · looks in ~/.claude",
+    ]);
+    expect(rows[3]).toMatchObject({ title: "Codex sessions on this Mac", state: "found", count: 214 });
+    expect(rows[4]).toMatchObject({ state: "not_found", count: 0 });
+  });
+
+  it("offers no local discovery on the web", () => {
+    const rows = deriveImportSources({ discovery: null, exportsEnabled: true });
+    expect(rows.filter((row) => row.kind.endsWith("_local")).every((row) => row.action === "none")).toBe(true);
+    expect(rows.filter((row) => row.action === "upload").every((row) => row.action === "upload" && row.enabled)).toBe(true);
+  });
+});
+
+describe("ImportSourcesList", () => {
+  it("imports only from a found source and never from a missing one", () => {
+    const onImportLocal = vi.fn();
+    render(<ImportSourcesList library={library()} exportsEnabled={false} onImportLocal={onImportLocal}/>);
+    const buttons = screen.getAllByRole("button", { name: "Import" });
+    expect(buttons[0]).toBeEnabled();
+    expect(buttons[1]).toBeDisabled();
+    fireEvent.click(buttons[0]!);
+    expect(onImportLocal).toHaveBeenCalledWith("codex");
+    for (const button of screen.getAllByRole("button", { name: "Choose file" })) expect(button).toBeDisabled();
+    expect(screen.getByText("Imports go to your Main computer only. Nothing is shared.")).toBeInTheDocument();
+  });
+
+  it("shows the counting copy only after 150 ms", async () => {
+    vi.useFakeTimers();
+    render(<ImportSourcesList library={library({ loading: true, sources: [] })} exportsEnabled={false}/>);
+    expect(screen.queryByText("Looking in ~/.codex…")).not.toBeInTheDocument();
+    await act(async () => { vi.advanceTimersByTime(160); });
+    expect(screen.getByText("Looking in ~/.codex…")).toBeInTheDocument();
+  });
+});

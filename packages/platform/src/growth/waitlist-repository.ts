@@ -9,6 +9,7 @@ import {
   type WaitlistUseCase,
 } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
+import { withAccountDeletionAdmission } from '../account-deletion/admission.js';
 
 /**
  * Waitlist entries (spec 2793 R-WL-2, R-WL-3). One active entry per owner and
@@ -45,12 +46,16 @@ export type JoinResult =
 
 export async function joinWaitlist(db: PlatformDB, input: {
   regionId: string; clerkUserId: string; emailHmac: string; useCase: WaitlistUseCase; now: Date;
+  env?: NodeJS.ProcessEnv;
 }): Promise<JoinResult> {
-  return db.transaction(async (trx) => {
+  // The account-deletion fence first (program lock order): a join that races an
+  // account deletion either lands before the erasure or is refused after it.
+  return withAccountDeletionAdmission(db, input.clerkUserId, async (trx) => {
     const existing = await getActiveEntry(trx, input.clerkUserId, input.regionId);
     if (existing) return { kind: 'existing', entry: existing };
-    // The region cap on the waitlist itself; a racing join may pass it by the
-    // number of concurrent joiners, which the 10k bound tolerates.
+    // Joins in one region are serialised, so the 10,000-entry cap is exact and
+    // every stored position stays inside the contract.
+    await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`growth-waitlist:${input.regionId}`}, 0))`.execute(trx.executor);
     const waiting = await countWaiting(trx, input.regionId);
     if (waiting >= WAITLIST_MAX_ENTRIES_PER_REGION) return { kind: 'waitlist_full' };
     const at = input.now.toISOString();
@@ -72,7 +77,7 @@ export async function joinWaitlist(db: PlatformDB, input: {
     const winner = await getActiveEntry(trx, input.clerkUserId, input.regionId);
     if (!winner) throw new Error('waitlist entry conflict without an active row');
     return { kind: 'existing', entry: winner };
-  });
+  }, input.env);
 }
 
 export async function getActiveEntry(db: PlatformDB, clerkUserId: string, regionId: string): Promise<WaitlistEntryRecord | null> {
@@ -97,6 +102,9 @@ export async function listActiveEntries(db: PlatformDB, clerkUserId: string, now
     .where((eb) => eb.or([
       eb('status', 'in', ACTIVE),
       eb.and([eb('status', '=', 'expired'), eb(sql<string>`updated_at::timestamptz`, '>=', sql<string>`${since}::timestamptz`)]),
+      // Claimed but not admitted yet: the owner can still continue setup after a reload.
+      eb.and([eb('status', '=', 'claimed'), eb(sql<boolean>`NOT EXISTS (SELECT 1 FROM billing_entitlements e
+        WHERE e.clerk_user_id = growth_waitlist_entries.clerk_user_id AND e.source = 'free')`, '=', sql<boolean>`true`)]),
     ]))
     .orderBy('updated_at', 'desc').limit(32).execute();
   const byRegion = new Map<string, (typeof rows)[number]>();

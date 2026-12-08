@@ -99,7 +99,6 @@ export default defineConfig({
       "@matrix-os/contracts/app-gallery-inventory": path.resolve(__dirname, "packages/contracts/src/app-gallery-inventory.ts"),
       "@matrix-os/contracts/app-gallery": path.resolve(__dirname, "packages/contracts/src/app-gallery.ts"),
       "@matrix-os/contracts/codex-chat-import": path.resolve(__dirname, "packages/contracts/src/codex-chat-import.ts"),
-      "@matrix-os/contracts/codex-chat-import-client": path.resolve(__dirname, "packages/contracts/src/codex-chat-import-client.ts"),
       "@matrix-os/contracts/collaboration": path.resolve(__dirname, "packages/contracts/src/collaboration.ts"),
       "@matrix-os/contracts/ai-usage/node": path.resolve(__dirname, "packages/contracts/src/ai-usage/node.ts"),
       "@matrix-os/contracts/ai-usage": path.resolve(__dirname, "packages/contracts/src/ai-usage/index.ts"),
