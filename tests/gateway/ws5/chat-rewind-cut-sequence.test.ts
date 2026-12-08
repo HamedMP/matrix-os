@@ -1,0 +1,102 @@
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { sql } from "kysely";
+import {
+  CanonicalChatDetailResponseSchema, type CanonicalChatMessage, type CanonicalChatRun, type CanonicalChatRunActivity, type CanonicalChatTurn,
+} from "@matrix-os/contracts";
+import { createWs5TestApp } from "./ws5-test-app.js";
+
+const now = "2026-12-08T12:00:00.000Z";
+const chatId = "chat_rewind_cut";
+let h: Awaited<ReturnType<typeof createWs5TestApp>>;
+beforeEach(async () => {
+  h = await createWs5TestApp();
+  await h.chats.create(h.owner(), { id: chatId, clientRequestId: "req_rewind_cut", title: "Budget" });
+});
+afterEach(async () => { await h?.destroy(); });
+
+const revision = async () => (await h.chats.get(h.owner(), chatId))!.chat.revision;
+
+/** One admitted Turn with an accepted Run, ready for activity and replies. */
+async function admit() {
+  const message: CanonicalChatMessage = { id: "msg_cut_input", chatId, seq: 1, role: "user", state: "committed", purpose: "ai_request",
+    turnId: "cturn_cut_1", parts: [{ type: "text", text: "quarterly plan" }], createdAt: now };
+  const turn: CanonicalChatTurn = { id: "cturn_cut_1", chatId, clientRequestId: "req_turn_cut_1", baseMessageSeq: 0,
+    inputMessageId: message.id, status: "accepted", createdAt: now, updatedAt: now };
+  const run: CanonicalChatRun = {
+    id: "run_cut_1", chatId, turnId: turn.id, attempt: 1, driverKind: "codex", instanceId: "codex_default",
+    selection: { instanceId: "codex_default", model: "gpt-5.6-sol" }, interactionMode: "default", permissionMode: "supervised",
+    status: "accepted", historyBoundarySeq: 0,
+    capabilitySnapshot: { revision: "catalog_1", rootChat: true, attachments: ["file"], resources: ["file"], tools: ["read"],
+      approvals: true, userInput: true, resume: true, cancellation: true, steering: "same_run", worktrees: "optional",
+      interactionModes: ["default"], permissionModes: ["supervised"] },
+    createdAt: now, updatedAt: now,
+  };
+  await h.chats.admitTurn(h.owner(), { chatId, baseRevision: await revision(), message, turn, run });
+  return run.id;
+}
+
+const status = (runId: string, id: string): CanonicalChatRunActivity =>
+  ({ id, chatId, runId, occurredAt: now, type: "run.status", status: "running" });
+const tool = (runId: string, status: "running" | "completed", preview: string): CanonicalChatRunActivity =>
+  ({ id: "activity_cut_tool", chatId, runId, occurredAt: now, type: "agent.activity", activityId: "tool_cut", kind: "command",
+    label: "Run command", status, preview, previewKind: "command" });
+const reply = (runId: string, messageId: string, delta: string) =>
+  h.chats.appendAssistantDelta(h.owner(), { chatId, runId, messageId, delta, createdAt: now });
+const finish = (runId: string) => h.chats.finishRun(h.owner(), { chatId, runId, outcome: "completed", completedAt: now });
+
+async function rewindThrough(messageId: string, requestId: string) {
+  const body = await h.request(`/api/chats/${chatId}/rewind`, "POST", { clientRequestId: requestId, baseRevision: await revision(), throughMessageId: messageId });
+  return (body as { rewind: { id: string; revisionAfter: number } }).rewind;
+}
+const undo = (rewind: { id: string; revisionAfter: number }) =>
+  h.request(`/api/chats/${chatId}/rewinds/${rewind.id}/undo`, "POST", { baseRevision: rewind.revisionAfter });
+
+/** What detail and export show of the Chat's runs and activity, side by side. */
+async function views() {
+  const detail = CanonicalChatDetailResponseSchema.parse(await h.request(`/api/chats/${chatId}`, "GET"));
+  const exported = (await h.chats.exportChat(h.owner(), chatId))!;
+  const summary = (runs: CanonicalChatRun[], activities: CanonicalChatRunActivity[]) => ({
+    runs: runs.map((run) => run.id),
+    activities: activities.map((activity) => activity.type === "agent.activity" ? `${activity.id}:${activity.status}` : activity.id),
+  });
+  return { detail: summary(detail.runs, detail.activities), export: summary(exported.runs, exported.activities) };
+}
+
+// Fault: an attachment-only reply has no activity sequence, so detail shows the Run's later tools while export drops the Run.
+it("cuts a Run at an attachment-only reply the same way in detail and export", async () => {
+  const runId = await admit();
+  await h.chats.appendRunActivities(h.owner(), chatId, runId, [status(runId, "activity_cut_before")]);
+  const attached = await h.chats.appendAssistantAttachment(h.owner(), {
+    chatId, runId, messageId: "msg_cut_attached", createdAt: now,
+    attachment: { id: "att_cut_chart", kind: "image", label: "chart.png", path: "files/chart.png", mimeType: "image/png" },
+  });
+  await h.chats.appendRunActivities(h.owner(), chatId, runId, [status(runId, "activity_cut_after")]);
+  await reply(runId, "msg_cut_later", "later reply");
+  await finish(runId);
+
+  const rewind = await rewindThrough(attached.id, "req_rw_cut_attached");
+  const cut = { runs: [runId], activities: ["activity_cut_before"] };
+  expect(await views()).toEqual({ detail: cut, export: cut });
+  await undo(rewind);
+  const all = { runs: [runId], activities: ["activity_cut_before", "activity_cut_after"] };
+  expect(await views()).toEqual({ detail: all, export: all });
+});
+
+// Fault: a reply stored before activity sequences existed lets detail show the Run's later activity while export drops the Run.
+it("hides all of a Run's activity at a cut to a reply with no stored sequence, in detail and export", async () => {
+  const runId = await admit();
+  await h.chats.appendRunActivities(h.owner(), chatId, runId, [status(runId, "activity_cut_before")]);
+  const retained = await reply(runId, "msg_cut_legacy", "first reply");
+  await h.chats.appendRunActivities(h.owner(), chatId, runId, [status(runId, "activity_cut_after")]);
+  await reply(runId, "msg_cut_later", "later reply");
+  await finish(runId);
+  // Rows written before the column existed carry no sequence, so nothing proves which activity preceded them.
+  await sql`UPDATE chat_messages SET run_activity_seq = NULL WHERE chat_id = ${chatId}`.execute(h.fixture.db);
+
+  const rewind = await rewindThrough(retained.id, "req_rw_cut_legacy");
+  const cut = { runs: [runId], activities: [] };
+  expect(await views()).toEqual({ detail: cut, export: cut });
+  await undo(rewind);
+  const all = { runs: [runId], activities: ["activity_cut_before", "activity_cut_after"] };
+  expect(await views()).toEqual({ detail: all, export: all });
+});

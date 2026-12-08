@@ -21,6 +21,7 @@ import {
 } from "./errors.js";
 import {
   asIso,
+  currentRunActivitySeq,
   jsonb,
   messageAttribution,
   messageSearchText,
@@ -422,6 +423,8 @@ export class ChatSteeringRepository {
           search_text: messageSearchText(message),
           ...messageAttribution(message),
           created_at: message.createdAt,
+          // A steer joins the Run mid-way: a rewind to it keeps only the Run's activity recorded before it.
+          run_activity_seq: currentRunActivitySeq(runId),
         }).execute();
         for (const part of message.parts) {
           if (part.type !== "attachment_reference") continue;

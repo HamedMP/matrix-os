@@ -139,14 +139,14 @@ export class ChatRewindRepository {
     const after = attempts.rows[0]?.after ?? null;
     const through = attempts.rows[0]?.through ?? null;
     const hidesAttempts = after !== null && through !== null && Number(through) > Number(after);
-    const retainsRun = target.run_id !== null && target.run_activity_seq !== null
-      && hidden.some((row) => row.run_id === target.run_id);
+    const retainsRun = target.run_id !== null && hidden.some((row) => row.run_id === target.run_id);
     return {
       anchorTurnId: hidesAttempts ? target.turn_id : null,
       hiddenAfterAttempt: hidesAttempts ? Number(after) : null,
       hiddenThroughAttempt: hidesAttempts ? Number(through) : null,
       retainedRunId: retainsRun ? target.run_id : null,
-      retainedRunSeq: retainsRun ? target.run_activity_seq : null,
+      // A reply stored before sequences were stamped proves no activity preceded it, so the cut keeps none.
+      retainedRunSeq: retainsRun ? target.run_activity_seq ?? "0" : null,
     };
   }
 
