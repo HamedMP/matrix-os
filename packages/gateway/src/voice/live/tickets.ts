@@ -4,10 +4,17 @@ import { VOICE_SESSION_LIMITS, type CreateVoiceSessionRequest } from "@matrix-os
 export const MAX_VOICE_TICKETS = 64;
 
 export interface VoiceTicketGrant {
+  /** The principal the ticket was issued to: the computer's owner, or the respondent of a respondent grant. */
   ownerId: string;
   sessionId: string;
   epoch: number;
   request: CreateVoiceSessionRequest;
+  /**
+   * Set only by the host-internal `openForRespondent`: the holder is an interview
+   * respondent the caller authorized and need not own the computer. Never set from
+   * an HTTP route.
+   */
+  respondent?: true;
 }
 
 /**

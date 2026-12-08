@@ -33,8 +33,8 @@ function runtime(env: NodeJS.ProcessEnv = ENV_ON, isOwner = true) {
   return voice;
 }
 
-async function gateway(env: NodeJS.ProcessEnv = ENV_ON) {
-  const voice = runtime(env);
+async function gateway(env: NodeJS.ProcessEnv = ENV_ON, isOwner = true) {
+  const voice = runtime(env, isOwner);
   const app = new Hono();
   const ws = createNodeWebSocket({ app });
   app.use("*", authMiddleware(TOKEN));
@@ -166,6 +166,48 @@ describe("voice session routes and socket (real Hono route, real ws client)", ()
     const second = connect(port, talk.body.ticket);
     await second.opened;
     await expect.poll(() => client.frames.at(-1)).toMatchObject({ type: "ended", reason: "superseded" });
+  });
+
+  const START = JSON.stringify({ type: "start", turnMode: "hands_free", input: { codec: "pcm_s16le", sampleRateHz: 16000 } });
+
+  it("admits a respondent who does not own the computer on the ticket issued to them, once", async () => {
+    // The connecting principal (`voice-owner` from the gateway's auth) is not this computer's owner.
+    const { port, voice } = await gateway(ENV_ON, false);
+    expect((await createSession(port)).status).toBe(403);
+    voice.registerBrief("guest-brief");
+    const answers: unknown[] = [];
+    voice.onInterviewAnswer((answer) => answers.push(answer));
+    const granted = voice.openForRespondent({ principalId: OWNER, briefId: "guest-brief" });
+    const client = connect(port, granted.ticket);
+    await client.opened;
+    client.socket.send(START);
+    await expect.poll(() => client.frames.find((frame) => frame.type === "ready")).toMatchObject({ sessionId: granted.sessionId });
+    client.socket.send(JSON.stringify({ type: "text_input", text: "I met her at work" }));
+    await expect.poll(() => answers).toEqual([expect.objectContaining({ ownerId: OWNER, briefId: "guest-brief", answer: "I met her at work", source: "typed" })]);
+    const replay = connect(port, granted.ticket);
+    await expect.poll(() => replay.state.closed).toBe(true);
+    expect(replay.frames).toEqual([expect.objectContaining({ type: "error", code: "invalid_ticket" })]);
+  });
+
+  it("refuses a respondent ticket for another principal or a withdrawn brief, and an owner's talk ticket from a non-owner", async () => {
+    const { port, voice } = await gateway(ENV_ON, false);
+    const withdraw = voice.registerBrief("guest-brief");
+    const refused = async (ticket: string) => {
+      const client = connect(port, ticket);
+      await expect.poll(() => client.state.closed).toBe(true);
+      return client.frames;
+    };
+    const invalidTicket = [expect.objectContaining({ type: "error", code: "invalid_ticket" })];
+    // Issued to someone else: an exact principal match is required, and the attempt burns the ticket.
+    expect(await refused(voice.openForRespondent({ principalId: "someone-else", briefId: "guest-brief" }).ticket)).toEqual(invalidTicket);
+    // A talk ticket is an owner's ticket: holding one does not make a non-owner admissible.
+    const talk = voice.tickets.issue({ ownerId: OWNER, sessionId: "vs_talk", epoch: 1, request: { mode: "talk", turnMode: "hands_free", surface: "web_desktop" } });
+    expect(await refused(talk)).toEqual(invalidTicket);
+    // The brief's service withdrew it before the respondent connected.
+    const late = voice.openForRespondent({ principalId: OWNER, briefId: "guest-brief" });
+    withdraw();
+    expect(await refused(late.ticket)).toEqual(invalidTicket);
+    expect(voice.registry.size()).toBe(0);
   });
 
   it("refuses a frame over 32 KiB from its header, before the payload is received", async () => {

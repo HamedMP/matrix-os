@@ -200,24 +200,31 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
 
   /**
    * Upgrade-time admission for `/ws/voice/session?ticket=`: the normal gateway auth
-   * already ran; the single-use ticket must also belong to this principal. Returns the
-   * handlers for one socket; an invalid ticket closes before any audio is read.
+   * already ran; the single-use ticket must also belong to this principal. A ticket
+   * from the owner-only HTTP route needs the computer's owner. A respondent grant
+   * (`openForRespondent`) needs exactly the principal it was issued to and its brief
+   * still registered. Returns the handlers for one socket; an invalid ticket closes
+   * before any audio is read.
    */
   async function openSocket(c: Context): Promise<{
     onOpen(socket: VoiceSocket): void; onMessage(data: string | ArrayBuffer | Uint8Array): void; onClose(): void; onError(): void;
   }> {
-    let principalId: string | null = null;
+    let principal: RequestPrincipal | null = null;
     let denied: "unavailable" | "invalid_ticket" | null = null;
     if (!(await enabled()) || !selected.adapter) denied = "unavailable";
     else {
       try {
-        const principal = options.getPrincipal(c);
-        if (options.isOwner(principal)) principalId = principal.userId;
+        principal = options.getPrincipal(c);
       } catch (error: unknown) {
         if (!isRequestPrincipalError(error)) throw error;
       }
     }
-    const grant = principalId && !denied ? tickets.consume(c.req.query("ticket"), principalId) : null;
+    // The store hands a ticket only to the principal it was issued to, and only once.
+    const presented = principal && !denied ? tickets.consume(c.req.query("ticket"), principal.userId) : null;
+    const admissible = presented !== null && principal !== null && (presented.respondent
+      ? presented.request.mode === "interview" && briefs.has(presented.request.briefId ?? "")
+      : options.isOwner(principal));
+    const grant = admissible ? presented : null;
     if (!denied && !grant) denied = "invalid_ticket";
     let host: VoiceSessionHost | null = null;
     return {
@@ -281,13 +288,15 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
     /**
      * Host-internal `voice.sessions.openForRespondent` (D1): a ticket for an interview
      * session bound to `principalId`, with an opaque brief id. Who may be a respondent
-     * is the caller's decision (WS-12 public links, WS-7 onboarding for the owner).
+     * is the caller's decision (WS-12 public links, WS-7 onboarding for the owner), so
+     * the ticket is a respondent grant: the socket admits exactly that principal, owner
+     * of this computer or not, once, within the ticket's 60 s, for this brief only.
      */
     openForRespondent(input: { principalId: string; briefId: string; turnMode?: "hands_free" | "push_to_talk"; locale?: string }) {
       if (!briefs.has(input.briefId)) throw new Error("Unknown interview brief");
       const request = CreateVoiceSessionRequestSchema.parse({ mode: "interview", turnMode: input.turnMode ?? "hands_free", surface: "web_desktop", briefId: input.briefId, ...(input.locale ? { locale: input.locale } : {}) });
       const sessionId = newSessionId();
-      const ticket = tickets.issue({ ownerId: input.principalId, sessionId, epoch: 1, request });
+      const ticket = tickets.issue({ ownerId: input.principalId, sessionId, epoch: 1, request, respondent: true });
       return { sessionId, ticket, wsPath: VOICE_SESSION_WS_PATH, epoch: 1 };
     },
     registry,
