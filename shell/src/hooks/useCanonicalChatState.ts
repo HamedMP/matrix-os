@@ -617,13 +617,10 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
           if (sourceIsSelected()) setSafeError("Select a terminal in the current Chat again.");
           return false;
         }
-        const sourceDetail = detailRef.current;
-        const sameProject = sourceDetail?.record.chat.id === record.chat.id && sourceDetail.record.projectId === record.projectId;
-        const continuingWorktree = sameProject ? webChatWorktreeRoot(sourceDetail) : undefined;
-        const executionRoot = managedTerminal?.executionRoot ?? (projectSkillProjectId
-          ? { kind: "project" as const, projectId: projectSkillProjectId }
-          : continuingWorktree);
-        record = advanceChatRecordForRoutineReceipts(record, sourceDetail);
+        // Ordinary turns use the Gateway's Chat default, including recovery when that worktree was deleted.
+        const executionRoot = managedTerminal?.executionRoot
+          ?? (projectSkillProjectId ? { kind: "project" as const, projectId: projectSkillProjectId } : undefined);
+        record = advanceChatRecordForRoutineReceipts(record, detailRef.current);
         admissionAttempted = true;
         const parts: CanonicalChatMessagePart[] = [
           ...(text.trim() ? [{ type: "text" as const, text: options.promptText?.trim() || text.trim() }] : []),
