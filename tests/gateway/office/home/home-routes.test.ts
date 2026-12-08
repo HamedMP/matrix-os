@@ -200,6 +200,30 @@ describe("/api/office/home", () => {
     expect(viaBridge.status).toBe(422);
   });
 
+  // Fault (Codex r9 P1 5): Show more pinned appended a page read after a pin swap, and the count still matched.
+  it("carries one pinsVersion on every view and page, and a new one after a pin swap that keeps the count", async () => {
+    await writeFile(join(home, "docs", "other.docx"), "x");
+    type Item = { id: string; revision: number };
+    const open = async (path: string) => ((await (await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path, edited: false })).json()) as { item: Item }).item;
+    const pin = async (item: Item, pinned: boolean) => ((await (await bridge({ app: "docs", input: { kind: "home.pin", id: item.id, pinned, baseRevision: item.revision } })).json()) as { item: Item }).item;
+    const list = async (input: Record<string, unknown>) => OfficeHomeListResponseSchema.parse(await (await bridge({ app: "docs", input: { kind: "home.list", ...input } })).json());
+    const [a, b] = [await open("docs/plan.docx"), await open("docs/other.docx")];
+    const pinnedA = await pin(a, true);
+    const first = await list({ view: "recent", limit: 1 });
+    expect(first.nextCursor).not.toBeNull();
+    const before = first.pinsVersion;
+    expect((await list({ view: "recent", limit: 1, cursor: first.nextCursor })).pinsVersion).toBe(before);
+    expect((await list({ view: "pinned" })).pinsVersion).toBe(before);
+    const rest = OfficeHomeListResponseSchema.parse(await (await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "pinned" })).json());
+    expect(rest.pinsVersion).toBe(before);
+    await pin(pinnedA, false);
+    await pin(b, true);
+    const after = await list({ view: "pinned" });
+    expect(after.counts.pinned).toBe(rest.counts.pinned);
+    expect(after.pinsVersion).not.toBe(before);
+    expect((await list({ view: "recent", limit: 1, cursor: first.nextCursor })).pinsVersion).toBe(after.pinsVersion);
+  });
+
   // Fault: a stale pin is accepted over the REST route.
   it("maps a stale pin to 409 with a generic body", async () => {
     const { item } = await (await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", edited: false })).json() as { item: { id: string; revision: number } };
@@ -391,7 +415,7 @@ describe("/api/bridge/office", () => {
     const queried = Promise.withResolvers<void>();
     const query = Promise.withResolvers<void>();
     const repository = new OfficeHomeRepository(db);
-    vi.spyOn(repository, "countPinned").mockResolvedValue(0);
+    vi.spyOn(repository, "pinState").mockResolvedValue({ count: 0, version: "0:0" });
     vi.spyOn(repository, "page").mockImplementation(async () => {
       queried.resolve();
       await query.promise;

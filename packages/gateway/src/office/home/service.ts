@@ -129,7 +129,7 @@ export class OfficeHomeService {
     return withinOfficeHomeDeadline(deadline, async () => {
       const [page, pinned] = await Promise.all([
         this.options.repository.page(ownerId, input.app, input.view as "recent" | "pinned", { limit: input.limit, ...(after ? { after } : {}), ...(input.source ? { source: input.source } : {}) }),
-        this.options.repository.countPinned(ownerId, input.app),
+        this.options.repository.pinState(ownerId, input.app),
         this.requireHome(),
       ]);
       // Only as many rows as fit the reply: the next page starts right after the last one kept.
@@ -145,8 +145,8 @@ export class OfficeHomeService {
       const unknown = checked.filter(({ file }) => file.state === "unknown");
       if (unknown.length > 0) console.warn("[office-home] file state unknown", { files: unknown.length, reason: unknown[0]?.file.reason });
       const items = checked.map(({ record, file }) => withState(record, LISTED_STATE[file.state]));
-      const counts: OfficeHomeCounts = { pinned, shared: null, org: null, trash: null };
-      return { items, nextCursor: last ? encodeOfficeHomeCursor(last) : null, counts, asOf: this.clock().toISOString() };
+      const counts: OfficeHomeCounts = { pinned: pinned.count, shared: null, org: null, trash: null };
+      return { items, nextCursor: last ? encodeOfficeHomeCursor(last) : null, counts, pinsVersion: pinned.version, asOf: this.clock().toISOString() };
     });
   }
 
