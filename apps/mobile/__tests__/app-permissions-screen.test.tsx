@@ -68,7 +68,8 @@ describe("finding the computer", () => {
   /** Answers the computer list with `computers`, and the gateway with one app. */
   function discover(computers: () => Response | Promise<Response>) {
     mockGateway = null;
-    request.mockImplementation(async (url) => String(url).endsWith("/api/auth/computers") ? computers() : reply(list()));
+    // The list also asks for owned computers (`?include=owned`), so match the path alone.
+    request.mockImplementation(async (url) => new URL(String(url)).pathname.endsWith("/api/auth/computers") ? computers() : reply(list()));
   }
 
   it("tries the computer again when that is what failed", async () => {
