@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open as openFile, readFile, readdir, rename, rm, writeFile, type FileHandle } from "node:fs/promises";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { Unzip, UnzipInflate, zip, type Zippable } from "fflate";
 import { FILE_EXTRACT_MAX_RATIO, FILE_JOB_MAX_BYTES, FILE_JOB_MAX_ENTRIES } from "@matrix-os/contracts";
@@ -132,10 +132,14 @@ function safeEntryName(name: string): boolean {
 /**
  * Extract (F-11): a zip into a new folder next to it. The whole archive is
  * checked first (no `..`, absolute or symlink entries, entry and byte caps,
- * at most 100:1 expansion), then inflated into a temporary folder with the
- * bytes counted as they arrive, and only a complete result is moved into place.
+ * at most 100:1 expansion), then inflated into a temporary folder a bounded
+ * slice of input at a time, with the bytes counted as they arrive and a
+ * deadline, and only a complete result is moved into place.
  */
-export async function extractArchive(homePath: string, path: string): Promise<string> {
+export const EXTRACT_INPUT_CHUNK_BYTES = 16 * 1024;
+const EXTRACT_DEADLINE_MS = 60_000;
+
+export async function extractArchive(homePath: string, path: string, options: { deadlineMs?: number } = {}): Promise<string> {
   const archive = checkedJobPath(homePath, path, false);
   const folder = dirname(archive.full);
   checkedJobPath(homePath, relative(homePath, join(folder, "x")), true);
@@ -156,42 +160,80 @@ export async function extractArchive(homePath: string, path: string): Promise<st
   const known = new Set(entries.map((entry) => entry.name));
   const limit = Math.min(FILE_JOB_MAX_BYTES, Math.max(1, data.byteLength) * FILE_EXTRACT_MAX_RATIO);
 
+  const deadline = Date.now() + (options.deadlineMs ?? EXTRACT_DEADLINE_MS);
   const temp = join(folder, `.extract-${randomBytes(6).toString("hex")}`);
   await mkdir(temp);
+  // Every write to the staging folder, in order. Each step waits for the chain, so at most one
+  // step's output is in memory, and the chain has settled before the folder is renamed or removed.
+  let writes: Promise<void> = Promise.resolve();
+  let failure: unknown = null;
+  let open: FileHandle | null = null;
+  const fail = (error: unknown) => { failure ??= error; };
+  const queue = (step: () => Promise<void>) => {
+    writes = writes.then(async () => {
+      if (failure === null) await step();
+    }).catch(fail);
+  };
   try {
-    const writes: Array<Promise<void>> = [];
     let written = 0;
-    let failure: FileJobError | null = null;
     const unzipper = new Unzip((file) => {
+      if (failure !== null) return;
       // Local headers must name the same safe entries the central directory listed.
-      if (!known.has(file.name) || !safeEntryName(file.name)) { failure ??= new FileJobError("unsafe_archive"); return; }
+      if (!known.has(file.name) || !safeEntryName(file.name)) { fail(new FileJobError("unsafe_archive")); return; }
       const target = join(temp, file.name);
-      if (file.name.endsWith("/")) { writes.push(mkdir(target, { recursive: true }).then(() => undefined)); return; }
-      const chunks: Uint8Array[] = [];
-      writes.push(new Promise<void>((resolve, reject) => {
-        file.ondata = (error, chunk, final) => {
-          if (error) { reject(new FileJobError("unsafe_archive")); return; }
-          written += chunk.byteLength;
-          // Bytes are counted as they inflate, so a header that lies about sizes still stops here.
-          if (written > limit) { failure ??= new FileJobError("too_large"); file.terminate(); resolve(); return; }
-          chunks.push(chunk);
+      if (file.name.endsWith("/")) { queue(async () => { await mkdir(target, { recursive: true }); }); return; }
+      queue(async () => {
+        await mkdir(dirname(target), { recursive: true });
+        open = await openFile(target, "wx");
+      });
+      file.ondata = (error, chunk, final) => {
+        if (error) { fail(new FileJobError("unsafe_archive")); return; }
+        if (failure !== null) return;
+        written += chunk.byteLength;
+        // Bytes are counted as they inflate, so a header that lies about sizes still stops here.
+        if (written > limit) { fail(new FileJobError("too_large")); file.terminate(); return; }
+        queue(async () => {
+          if (chunk.byteLength > 0) await open!.writeFile(chunk);
           if (final) {
-            mkdir(dirname(target), { recursive: true })
-              .then(() => writeFile(target, Buffer.concat(chunks), { flag: "wx" }))
-              .then(resolve, reject);
+            await open!.close();
+            open = null;
           }
-        };
-        file.start();
-      }));
+        });
+      };
+      file.start();
     });
     unzipper.register(UnzipInflate);
-    unzipper.push(data, true);
-    await Promise.all(writes);
-    if (failure) throw failure;
+    // The inflater turns each call's input into output before it returns. A bounded slice per
+    // call bounds that output (deflate expands at most ~1032:1), lets the limit above stop the
+    // job between slices, and gives the event loop a turn so other requests are served.
+    for (let offset = 0; failure === null; offset += EXTRACT_INPUT_CHUNK_BYTES) {
+      if (Date.now() >= deadline) { fail(new FileJobError("too_large")); break; }
+      const last = offset + EXTRACT_INPUT_CHUNK_BYTES >= data.byteLength;
+      try {
+        unzipper.push(data.subarray(offset, offset + EXTRACT_INPUT_CHUNK_BYTES), last);
+      } catch (error: unknown) {
+        console.warn("[file-jobs] Archive could not be read:", error instanceof Error ? error.name : "UnknownError");
+        fail(new FileJobError("unsafe_archive"));
+      }
+      await writes;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if (last) break;
+    }
+    await writes;
+    if (failure !== null) throw failure;
+    if (open !== null) throw new FileJobError("unsafe_archive");
     const name = await freeName(folder, basename(archive.full).replace(/\.zip$/i, "") || "Archive", "");
     await rename(temp, join(folder, name));
     return relative(homePath, join(folder, name)).split(sep).join("/");
   } catch (error: unknown) {
+    // Pending writes finish (or fail) first: nothing may still be writing into a folder being removed.
+    await writes;
+    const unfinished = open as FileHandle | null;
+    if (unfinished) {
+      await unfinished.close().catch((closeError: unknown) => {
+        console.warn("[file-jobs] Staged file close failed:", closeError instanceof Error ? closeError.name : "UnknownError");
+      });
+    }
     await rm(temp, { recursive: true, force: true });
     throw error;
   }
