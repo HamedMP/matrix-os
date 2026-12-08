@@ -77,6 +77,7 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
   // Bumped by Try again after a failed start: same request id, so a create that did land is replayed, not doubled.
   const [startTry, setStartTry] = useState(0);
   const [resumed, setResumed] = useState(false);
+  const [resumeChoices, setResumeChoices] = useState<HatchDraft[]>([]);
 
   const rebase = useCallback((edits: DraftEdits, current: HatchDraft) => {
     const rebased = rebaseDraftEdits(edits.base.payload, edits.changes, current.payload);
@@ -87,20 +88,21 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
     return rebased.conflict;
   }, []);
 
+  const adopt = useCallback((created: HatchDraft, wasResumed: boolean) => {
+    latest.current = created;
+    setDraft(created);
+    setResumed(wasResumed);
+    setResumeChoices([]);
+    setError(null);
+    if (wasResumed) setStep(created.step);
+    // Restore unsaved edits after a failed close unless the server has already claimed the draft.
+    const kept = created.hatchRequestId ? undefined : takeUnsavedDraft(client, created.draftId);
+    if (kept) rebase({ ...kept, changes: { ...kept.changes, ...dirty.current } }, created);
+    else setPayload({ ...created.payload, ...dirty.current });
+  }, [client, rebase]);
+
   useEffect(() => {
     let cancelled = false;
-    const adopt = (created: HatchDraft, wasResumed: boolean) => {
-      if (cancelled) return;
-      latest.current = created;
-      setDraft(created);
-      setResumed(wasResumed);
-      // A resumed draft opens where it was left.
-      if (wasResumed) setStep(created.step);
-      // Input that failed to save after the last close comes back and is saved again (not for a claimed draft).
-      const kept = created.hatchRequestId ? undefined : takeUnsavedDraft(client, created.draftId);
-      if (kept) rebase({ ...kept, changes: { ...kept.changes, ...dirty.current } }, created);
-      else setPayload({ ...created.payload, ...dirty.current });
-    };
     const create = () => client.drafts.create(templateId
       ? { clientRequestId: `${createRequestId}_${attempt}`, source: "template", templateId }
       : { clientRequestId: `${createRequestId}_${attempt}`, source: "blank" });
@@ -113,17 +115,24 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
       if (attempt === 0) {
         const drafts = await client.drafts.list(undefined, templateId ? { templateId } : undefined);
         if (cancelled) return;
-        const unfinished = drafts.find((entry) => entry.hatchedRabbitId === null && (!templateId || entry.templateId === templateId));
+        const unfinished = drafts.find((entry) => entry.hatchedRabbitId === null &&
+          (templateId ? entry.templateId === templateId : entry.source === "blank"));
         if (unfinished) return adopt(unfinished, true);
       }
-      adopt(await create(), false);
+      const created = await create();
+      if (!cancelled) adopt(created, false);
     };
     start().catch(async (failure: unknown) => {
       if (failure instanceof RabbitsClientError && failure.code === "capacity") {
-        // At the draft cap, pick up the newest unfinished draft; nothing is ever deleted for the owner.
+        // The cap spans all sources. Let the owner choose before opening a different workflow's draft.
         try {
-          const newest = (await client.drafts.list()).find((entry) => entry.hatchedRabbitId === null);
-          if (newest) { adopt(newest, true); return; }
+          const choices = (await client.drafts.list()).filter((entry) => entry.hatchedRabbitId === null);
+          if (cancelled) return;
+          if (choices.length) {
+            setResumeChoices(choices);
+            setError("Your drafts are full. Choose a rabbit to continue.");
+            return;
+          }
         } catch (listFailure: unknown) {
           console.warn("[rabbits] draft list failed", listFailure instanceof RabbitsClientError ? listFailure.code : "UnknownError");
         }
@@ -133,7 +142,7 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
       if (!cancelled) setError("Hatch couldn't start. Try again.");
     });
     return () => { cancelled = true; };
-  }, [client, templateId, createRequestId, attempt, startTry, rebase]);
+  }, [client, templateId, createRequestId, attempt, startTry, adopt]);
 
   /** After a failed start: tries the same start again (no draft is discarded). */
   const retryStart = useCallback(() => { setError(null); setStartTry((value) => value + 1); }, []);
@@ -322,5 +331,6 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
 
   // An interrupted hatch holds this draft: fields lock and the only action is to finish (or Start over later).
   const claimed = Boolean(draft?.hatchRequestId);
-  return { ready: draft !== null, payload, work, step, error, hatching, resumed, claimed, hasConflict, update, go, hatch, startOver, retryStart, resolveConflict };
+  return { ready: draft !== null, payload, work, step, error, hatching, resumed, claimed, hasConflict, update, go, hatch, startOver,
+    retryStart, resolveConflict, resumeChoices, resumeDraft: (choice: HatchDraft) => adopt(choice, true) };
 }

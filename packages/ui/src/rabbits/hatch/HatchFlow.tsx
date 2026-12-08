@@ -122,7 +122,7 @@ export function HatchFlow({ client, onHatched, onCancel, templateId }: {
         <div className="matrix-hatch-main">
           <DraftNotice claimed={hatch.claimed} resumed={hatch.resumed} hatching={hatch.hatching}
             onFinish={() => void commit()} onStartOver={() => void hatch.startOver()} />
-          <fieldset className="matrix-hatch-fields" disabled={hatch.hatching || hatch.claimed || hatch.hasConflict}>
+          <fieldset className="matrix-hatch-fields" disabled={!hatch.ready || hatch.hatching || hatch.claimed || hatch.hasConflict}>
             <StepBody hatch={hatch} />
           </fieldset>
           {hatch.hasConflict ? <div className="matrix-rabbits-stale" role="alert">
@@ -132,7 +132,12 @@ export function HatchFlow({ client, onHatched, onCancel, templateId }: {
           </div> : hatch.error ? (
             <div className="matrix-rabbits-stale" role="alert">
               {hatch.error}
-              {!hatch.ready ? <> <button type="button" className="matrix-rabbit-back" onClick={hatch.retryStart}>Try again</button></> : null}
+              {hatch.resumeChoices.map((choice) => (
+                <button key={choice.draftId} type="button" className="matrix-rabbit-back" onClick={() => hatch.resumeDraft(choice)}>
+                  Resume {choice.payload.name || choice.payload.purpose || `untitled ${choice.source} rabbit`}
+                </button>
+              ))}
+              {!hatch.ready && !hatch.resumeChoices.length ? <button type="button" className="matrix-rabbit-back" onClick={hatch.retryStart}>Try again</button> : null}
             </div>
           ) : null}
           <AdvancedPanel payload={hatch.payload} />

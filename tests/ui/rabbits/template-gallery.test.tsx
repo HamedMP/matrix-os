@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HatchDraftSchema, RabbitTemplateSummarySchema, type HatchDraftPayload } from "../../../packages/contracts/src/rabbits/index.js";
 import { RabbitsHome } from "../../../packages/ui/src/rabbits/RabbitsHome.js";
-import type { RabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-client.js";
+import { RabbitsClientError, type RabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-client.js";
 
 afterEach(cleanup);
 const at = new Date().toISOString();
@@ -54,12 +54,30 @@ describe("New rabbit from a template (34.1 → R.3)", () => {
     expect(client.drafts.create).not.toHaveBeenCalled();
   });
 
-  it("starts from scratch with an empty draft", async () => {
+  const discoveryDraft = HatchDraftSchema.parse({ draftId: "hdr_fedcba9876543210", step: "purpose", source: "discovery", revision: 3,
+    createdAt: at, updatedAt: at, expiresAt: at, hatchedRabbitId: null, payload: { name: "Scout", purpose: "Find new projects" } });
+
+  it("starts from scratch with an empty draft when another workflow has an unfinished draft", async () => {
     const client = fakeClient();
+    vi.mocked(client.drafts.list).mockResolvedValue([discoveryDraft]);
     openTemplates(client);
     fireEvent.click(await screen.findByRole("button", { name: "Start from scratch" }));
     const purpose = await screen.findByLabelText("What is your rabbit for?");
+    await vi.waitFor(() => expect(client.drafts.create).toHaveBeenCalledWith(expect.objectContaining({ source: "blank" })));
     expect((purpose as HTMLTextAreaElement).value).toBe("");
-    expect(client.drafts.create).toHaveBeenCalledWith(expect.objectContaining({ source: "blank" }));
+  });
+
+  it("asks the owner which draft to open at capacity", async () => {
+    const client = fakeClient();
+    vi.mocked(client.drafts.list).mockResolvedValue([discoveryDraft]);
+    client.drafts.create.mockRejectedValue(new RabbitsClientError("capacity"));
+    openTemplates(client);
+    fireEvent.click(await screen.findByRole("button", { name: "Start from scratch" }));
+    const resume = await screen.findByRole("button", { name: /Resume Scout/ });
+    expect(screen.queryByText(/Picked up your unfinished rabbit/)).toBeNull();
+    fireEvent.click(resume);
+    expect(await screen.findByText(/Picked up your unfinished rabbit/)).toBeTruthy();
+    expect(screen.getByLabelText("What is your rabbit for?")).toHaveProperty("value", "Find new projects");
+    expect(client.drafts.discard).not.toHaveBeenCalled();
   });
 });
