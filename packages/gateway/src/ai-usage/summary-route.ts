@@ -55,11 +55,32 @@ export function createUsageSummaryRoutes(options: UsageSummaryRouteOptions) {
   const timer = setInterval(() => sweep(), SUMMARY_CACHE_TTL_MS);
   timer.unref?.();
 
-  async function compute(timeZone: string): Promise<UsageStatusSummary> {
+  async function readSnapshot(timeZone: string) {
     const raw = options.history
       ? await options.history.read(timeZone)
       : await scan(usageRoots(options.homePath), AbortSignal.timeout(30_000));
-    const snapshot = readUsageExport(raw);
+    return readUsageExport(raw);
+  }
+
+  /** This calendar month's daily spend in micro-USD, oldest first (budgets, spec 2792 LC-20). */
+  async function readMonthDaily(timeZone: string): Promise<{ today: string; daily: Array<{ day: string; microUsd: number }> }> {
+    const snapshot = await readSnapshot(timeZone);
+    const today = usageDay(now().toISOString(), timeZone);
+    const report31 = snapshot.history?.reports.find((report) => report.id === "30" && report.agent === "");
+    const summary = report31 && !snapshot.events.length
+      ? report31.summary
+      : summarizeUsage(snapshot.events, { timeZone, endDay: today, days: 31 });
+    const month = today.slice(0, 7);
+    return {
+      today,
+      daily: summary.daily
+        .filter((day) => day.day.startsWith(month) && day.day <= today)
+        .map((day) => ({ day: day.day, microUsd: Math.round((day.estimatedUsd ?? 0) * 1_000_000) })),
+    };
+  }
+
+  async function compute(timeZone: string): Promise<UsageStatusSummary> {
+    const snapshot = await readSnapshot(timeZone);
     const at = now();
     const endDay = usageDay(at.toISOString(), timeZone);
     const report30 = snapshot.history?.reports.find((report) => report.id === "30" && report.agent === "");
@@ -115,6 +136,7 @@ export function createUsageSummaryRoutes(options: UsageSummaryRouteOptions) {
 
   return {
     routes,
+    readMonthDaily,
     cacheSize: () => cache.size,
     sweep,
     close() {
