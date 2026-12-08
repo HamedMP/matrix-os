@@ -53,9 +53,13 @@ let appRegistry: { register(app: Registered): Promise<void> } | null;
 
 /** What this computer told the platform about its installs, in order. */
 let installReports: string[];
+let reportAttempts: string[];
+let reportsOffline: boolean;
 
 beforeEach(async () => {
   installReports = [];
+  reportAttempts = [];
+  reportsOffline = false;
   registered = [];
   appRegistry = { register: async app => { registered.push({ slug: app.slug, tables: app.tables }); } };
   root = await mkdtemp(join(await realpath(tmpdir()), "matrix-store-community-"));
@@ -63,7 +67,7 @@ beforeEach(async () => {
   await mkdir(join(homePath, "system"), { recursive: true });
   await writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify({ apps: { "my-crm": { services: { hubspot: ["list_contacts"] } } } }));
 });
-afterEach(async () => { orgGate = null; await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { orgGate = null; await runtime?.close(); await rm(root, { recursive: true, force: true }); });
 
 let currentListing: InstallableListing;
 /** The Store of the last build(): one gateway process. */
@@ -79,8 +83,15 @@ function build(artifact: StoreSignedArtifact | (() => StoreSignedArtifact | Prom
       const path = decodeURIComponent(new URL(String(url)).pathname);
       if (path.endsWith("/artifact")) return Response.json(typeof artifact === "function" ? await artifact() : artifact);
       if (path === `/api/store/v2/listings/${currentListing.id}`) return Response.json(currentListing);
-      if (path.endsWith("/store/installs")) { installReports.push(`installed ${(JSON.parse(String(init?.body)) as { listingId: string }).listingId}`); return Response.json({ recorded: true }); }
-      if (init?.method === "DELETE" && path.endsWith("/install")) { installReports.push(`uninstalled ${path.split("/").at(-2)}`); return Response.json({ removed: true }); }
+      if (path.endsWith("/store/installs") || (init?.method === "DELETE" && path.endsWith("/install"))) {
+        const report = init?.method === "DELETE"
+          ? `uninstalled ${path.split("/").at(-2)}`
+          : `installed ${(JSON.parse(String(init?.body)) as { listingId: string }).listingId}`;
+        reportAttempts.push(report);
+        if (reportsOffline) return Response.json({ error: "unavailable" }, { status: 503 });
+        installReports.push(report);
+        return Response.json({ recorded: true, removed: true });
+      }
       if (path.endsWith("/store/orgs")) return Response.json({ items: orgGate ? [{ id: "org_acme", name: "Acme Studio", role: "member" }] : [] });
       if (path.endsWith("/store/gate")) return Response.json(orgGate);
       return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
@@ -587,6 +598,30 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     for (let i = 0; i < 50 && installReports.length < 3; i += 1) await new Promise(r => setTimeout(r, 10));
     // The platform decides who may rate from these: uninstalled ends it, the Undo restores it.
     expect(installReports).toEqual([`installed ${LISTING_ID}`, `uninstalled ${LISTING_ID}`, `installed ${LISTING_ID}`]);
+  });
+
+  it("retries rating eligibility reports after a platform outage and gateway restart, in order", async () => {
+    const artifact = signed(GOOD);
+    const app = build(artifact);
+    expect((await install(app)).state).toBe("installed");
+    const initial = `installed ${LISTING_ID}`;
+    const removed = `uninstalled ${LISTING_ID}`;
+    await vi.waitFor(() => expect(installReports).toEqual([initial]));
+    reportsOffline = true;
+    const response = await app.request("/api/store/installed/garden", {
+      method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "uninstall", data: "keep" }),
+    });
+    const { undo } = await response.json() as { undo: { trashPath: string; entryId: string } };
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => expect(reportAttempts).toContain(removed));
+    expect((await post(app, "/api/store/installed/garden/restore", { type: "restore", trashPath: undo.trashPath, entryId: undo.entryId })).status).toBe(200);
+    await runtime.close();
+    expect(installReports).toEqual([initial]);
+    expect(reportAttempts).not.toEqual([initial, removed, initial]);
+
+    reportsOffline = false;
+    build(artifact);
+    await vi.waitFor(() => expect(installReports).toEqual([initial, removed, initial]), { timeout: 3500 });
   });
 
   describe("an install the gateway stopped in the middle of is put back at the next start (Codex P1)", () => {

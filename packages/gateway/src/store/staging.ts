@@ -29,6 +29,57 @@ export function enterStage(stage: string): () => void {
   return () => { activeStages.delete(stage); };
 }
 
+/** Small gateway state files. All IO uses pinned directories and one crash-recoverable temp name. */
+export function createStoreStateFile<T>(
+  homePath: string, area: "jobs" | null, name: "state.json" | "reports.json", schema: z.ZodType<T>, maxBytes: number,
+) {
+  async function access<R>(create: boolean, operation: (directory: PinnedDirectory) => Promise<R>): Promise<R | undefined> {
+    const directories: PinnedDirectory[] = [];
+    try {
+      let directory = await pinDirectory(homePath);
+      directories.push(directory);
+      for (const component of ["data", "store-staging", ...(area ? [area] : [])]) {
+        directory = await (create ? directory.ensureChild(component) : directory.child(component));
+        directories.push(directory);
+      }
+      return await operation(directory);
+    } catch (error) {
+      if (!create && isFsError(error, "ENOENT")) return undefined;
+      throw error;
+    } finally {
+      for (const directory of directories.reverse()) await directory.close();
+    }
+  }
+
+  return {
+    read: () => access(false, async directory => schema.parse(JSON.parse((await directory.readFile(name, maxBytes)).toString("utf8")))),
+    async write(value: T): Promise<void> {
+      const serialized = JSON.stringify(value);
+      if (Buffer.byteLength(serialized) > maxBytes) throw new StoreError("busy");
+      await access(true, async directory => {
+        const path = join(directory.path, name);
+        const temporary = `${path}.tmp`;
+        const info = await lstat(temporary).catch((error: unknown) => {
+          if (isFsError(error, "ENOENT")) return null;
+          throw error;
+        });
+        if (info) {
+          if (!info.isFile() || info.nlink !== 1) throw new StoreError("unavailable");
+          await rm(temporary);
+        }
+        let written = false;
+        try {
+          await writeFile(temporary, serialized, { flag: "wx", mode: 0o600 });
+          await rename(temporary, path);
+          written = true;
+        } finally {
+          if (!written) await rm(temporary, { force: true });
+        }
+      });
+    },
+  };
+}
+
 /**
  * What an install or update changes besides the app folder, saved before the first change so a
  * gateway that stops before the publish can put it back at its next start
