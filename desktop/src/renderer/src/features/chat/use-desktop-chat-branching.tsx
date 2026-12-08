@@ -11,6 +11,7 @@ export function desktopWs5Request(api: ApiClient): Ws5ChatRequest {
       case "GET": return api.get(path);
       case "POST": return api.post(path, body ?? {});
       case "PATCH": return api.patch(path, body ?? {});
+      case "PUT": return api.put(path, body ?? {});
       case "DELETE": return api.delete(path, body);
     }
   };
