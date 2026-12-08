@@ -358,6 +358,15 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
       )`.execute(trx);
     },
   },
+  {
+    id: "0022_derived_note_publication",
+    async up(trx) {
+      // NULL denotes a historical artifact whose writer did not record its publication outcome.
+      await sql`ALTER TABLE brain_source_artifacts ADD COLUMN note_publication text
+        CHECK (kind = 'note' AND note_publication IN ('prepared', 'publishing', 'published') OR note_publication IS NULL),
+        ADD COLUMN note_base_etag text`.execute(trx);
+    },
+  },
 ];
 
 // Single-connection owner databases cannot start overlapping transactions on the same handle.
