@@ -84,7 +84,8 @@ export function createStoreStateFile<T>(
  * What an install or update changes besides the app folder, saved before the first change so a
  * gateway that stops before the publish can put it back at its next start
  * (reconcileInterruptedInstalls). One file per app: data/store-staging/checkpoints/<slug>.json,
- * written tmp + rename, removed after the publish or after a complete rollback.
+ * written tmp + rename, removed after the publish (after the commit of its tables, when it has
+ * any) or after a complete rollback.
  */
 const CheckpointSchema = z.strictObject({
   slug: StoreSlugSchema,
@@ -97,6 +98,12 @@ const CheckpointSchema = z.strictObject({
   previousRecord: z.string().max(4 * 1024 * 1024).nullable(),
   /** Where the previous app went, known only once the move returned. */
   trash: z.strictObject({ trashPath: z.string().regex(/^\.trash\/[0-9a-f-]{36}$/), entryId: z.uuid() }).nullable(),
+  /**
+   * Set when the app is published inside the transaction that creates its tables. The checkpoint
+   * then stays until that transaction committed: `token` is its commit marker in the owner
+   * database, `versionId` the version that was published. Absent in older checkpoints.
+   */
+  commit: z.strictObject({ token: z.uuid(), versionId: z.string().min(1).max(120) }).nullable().optional(),
 });
 export type InstallCheckpoint = z.infer<typeof CheckpointSchema>;
 

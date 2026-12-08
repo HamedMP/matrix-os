@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAppDb, type AppDb } from "../../packages/gateway/src/app-db.js";
-import { createAppRegistry, type AppRegistry } from "../../packages/gateway/src/app-db-registry.js";
+import { createAppRegistry, hasAppCommit, type AppRegistry } from "../../packages/gateway/src/app-db-registry.js";
 
 const url = process.env.MATRIX_TEST_POSTGRES_URL;
 
@@ -16,6 +16,8 @@ describe.skipIf(!url)("app registration is one transaction on the real PostgreSQ
   let db: AppDb;
   let reader: AppDb;
   let registry: AppRegistry;
+  /** Asked on another connection, as a gateway does after a restart. */
+  let committedFor: (token: string) => Promise<boolean>;
   const V1 = { tasks: { columns: { title: "text" } }, tags: { columns: { label: "text" } } };
   const V2 = {
     tasks: { columns: { title: "text", due: "date" }, uniqueIndexes: ["title"] },
@@ -28,7 +30,9 @@ describe.skipIf(!url)("app registration is one transaction on the real PostgreSQ
     slug = `reg_${randomUUID().replaceAll("-", "")}`;
     const created = createAppDb(url!);
     db = created.db;
-    reader = createAppDb(url!).db;
+    const second = createAppDb(url!);
+    reader = second.db;
+    committedFor = token => hasAppCommit(second.kysely, slug, token);
     await db.bootstrap();
     registry = createAppRegistry(db, created.kysely);
     await registry.register({ slug, name: "Todo", version: "1.0.0", tables: V1 });
@@ -55,6 +59,31 @@ describe.skipIf(!url)("app registration is one transaction on the real PostgreSQ
     expect(await state()).toEqual(before);
     // The installed version still works as before: two tasks may share a title.
     await db.raw(`INSERT INTO "${slug}"."tasks" (title) VALUES ('same'), ('same')`);
+  });
+
+  it("a registration's commit marker exists for other connections exactly when it committed (Codex r4 P1-3)", async () => {
+    const rolledBack = randomUUID();
+    const kept = randomUUID();
+    try {
+      let during: boolean | undefined;
+      await expect(registry.register({ slug, name: "Todo", version: "2.0.0", tables: V2, commitToken: rolledBack }, async () => {
+        during = await committedFor(rolledBack);
+        throw new Error("gateway stopped");
+      })).rejects.toThrow("gateway stopped");
+      expect(during).toBe(false);
+      expect(await committedFor(rolledBack)).toBe(false);
+
+      await registry.register({ slug, name: "Todo", version: "2.0.0", tables: V2, commitToken: kept }, async () => { during = await committedFor(kept); });
+      expect(during).toBe(false);
+      expect(await committedFor(kept)).toBe(true);
+      expect(await committedFor(rolledBack)).toBe(false);
+      // The marker is the last registration's: an older token is no longer "committed and current".
+      const later = randomUUID();
+      await registry.register({ slug, name: "Todo", version: "2.0.1", tables: V2, commitToken: later });
+      expect(await committedFor(later)).toBe(true);
+    } finally {
+      await db.raw("DELETE FROM public._app_commits WHERE slug = $1", [slug]); // bootstrap created the table
+    }
   });
 
   it("nothing is visible to other connections until beforeCommit succeeded, and nothing is kept when it fails", async () => {

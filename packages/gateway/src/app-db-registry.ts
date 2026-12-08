@@ -1,5 +1,5 @@
 import { type Kysely, sql } from "kysely";
-import { createAppSchemaOn, createAppTableOn, type AppDb } from "./app-db.js";
+import { createAppCommitMarkersOn, createAppSchemaOn, createAppTableOn, type AppDb } from "./app-db.js";
 import { parseAppSlug, type AppSlug, type TableDef } from "./app-db-types.js";
 
 export type { TableDef };
@@ -12,6 +12,28 @@ export interface RegisterOpts {
   author?: string;
   category?: string;
   tables: Record<string, TableDef>;
+  /**
+   * Written as this app's commit marker in the registration's transaction: it exists exactly when
+   * the transaction committed. A caller that publishes files in `beforeCommit` keeps it, so that
+   * after a stop it can ask which side of the commit the stop was on (hasAppCommit).
+   */
+  commitToken?: string;
+}
+
+/**
+ * Whether the registration that carried `token` for this app committed. False when it rolled
+ * back (a failure, or a connection lost before the commit). It rejects when the database cannot
+ * answer: that is not "no".
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a Kysely<any> or a Transaction<any>; the statements are raw SQL.
+export async function hasAppCommit(executor: Kysely<any>, slug: string, token: string): Promise<boolean> {
+  // No marker table: no registration with a marker has ever committed here.
+  const table = await sql<{ present: boolean }>`SELECT to_regclass('public._app_commits') IS NOT NULL AS present`.execute(executor);
+  if (table.rows[0]?.present !== true) return false;
+  const marker = await sql<{ present: boolean }>`
+    SELECT EXISTS (SELECT 1 FROM public._app_commits WHERE slug = ${slug} AND token = ${token}) AS present
+  `.execute(executor);
+  return marker.rows[0]?.present === true;
 }
 
 export interface AppRecord {
@@ -72,6 +94,14 @@ export function createAppRegistry(db: AppDb, kysely: Kysely<any>): AppRegistry {
             tables = EXCLUDED.tables,
             updated_at = now()
         `.execute(trx);
+        if (opts.commitToken) {
+          // Normally there since bootstrap; an owner database from before markers gets it here.
+          await createAppCommitMarkersOn(trx);
+          await sql`
+            INSERT INTO public._app_commits (slug, token) VALUES (${slug}, ${opts.commitToken})
+            ON CONFLICT (slug) DO UPDATE SET token = EXCLUDED.token, committed_at = now()
+          `.execute(trx);
+        }
         await beforeCommit?.();
       });
     },
@@ -79,8 +109,7 @@ export function createAppRegistry(db: AppDb, kysely: Kysely<any>): AppRegistry {
     async unregister(slug: string): Promise<void> {
       const validSlug = parseAppSlug(slug);
       await db.dropAppSchema(validSlug);
-      await sql`DELETE FROM public._apps WHERE slug = ${validSlug}`.execute(kysely);
-    },
+      await sql`DELETE FROM public._apps WHERE slug = ${validSlug}`.execute(kysely);    },
 
     async get(slug: string): Promise<AppRecord | null> {
       const result = await sql<AppRecord>`

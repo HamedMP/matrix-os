@@ -56,6 +56,21 @@ export async function createAppSchemaOn(executor: Kysely<any>, slug: string): Pr
 }
 
 /**
+ * The commit markers of app registrations: one row per app, the token of the last registration
+ * that asked for one (app-db-registry: `commitToken`, `hasAppCommit`).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- see createAppSchemaOn.
+export async function createAppCommitMarkersOn(executor: Kysely<any>): Promise<void> {
+  await sql`
+    CREATE TABLE IF NOT EXISTS public._app_commits (
+      slug         text PRIMARY KEY,
+      token        text NOT NULL,
+      committed_at timestamptz NOT NULL DEFAULT now()
+    )
+  `.execute(executor);
+}
+
+/**
  * Creates the table, adds newly declared columns and creates the declared indexes, on `executor`.
  * `strict` is for a transaction: a column that cannot be added fails the call (a failed statement
  * has already aborted the transaction). Without it, such a column is logged and skipped.
@@ -245,6 +260,8 @@ export function createAppDb(opts: string | { dialect: any }, options: { connecti
           PRIMARY KEY (app, key)
         )
       `.execute(kysely);
+
+      await createAppCommitMarkersOn(kysely);
 
       await sql`
         CREATE TABLE IF NOT EXISTS public.users (
