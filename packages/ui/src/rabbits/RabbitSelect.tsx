@@ -1,6 +1,6 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 
-/** Rabbits' pickers on the shared Studio Select (Figma 03 `3030:209`). An empty value shows the placeholder. */
+/** Rabbits' pickers on the shared Select. An empty value shows the placeholder. */
 export function RabbitSelect<Value extends string>({ label, value, options, onChange, placeholder, disabled }: {
   label: string;
   value: Value | "";
@@ -11,7 +11,7 @@ export function RabbitSelect<Value extends string>({ label, value, options, onCh
 }) {
   return (
     <Select value={value} onValueChange={(next) => onChange(next as Value)} disabled={disabled}>
-      <SelectTrigger tone="studio" aria-label={label}>
+      <SelectTrigger size="sm" aria-label={label}>
         <SelectValue placeholder={placeholder ?? label} />
       </SelectTrigger>
       <SelectContent>
