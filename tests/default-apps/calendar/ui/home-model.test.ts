@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+import { freeBusyRows, toApprove, todayTimeline, upcoming } from "../../../../home/apps/calendar/src/ui/home/home-model";
+import type { Proposal } from "../../../../home/apps/calendar/src/model/proposals";
+import { event } from "../model/fixtures";
+
+/** Monday 23 November 2026, 10:00 in New York. */
+const NOW = Date.parse("2026-11-23T15:00:00Z");
+const ZONE = "America/New_York";
+const events = [
+  event({ id: "a", calendarId: "work", title: "Standup", start: "2026-11-23T14:00:00Z", end: "2026-11-23T14:30:00Z" }),
+  event({ id: "b", calendarId: "work", title: "Dentist", start: "2026-11-23T18:00:00Z", end: "2026-11-23T19:00:00Z" }),
+  event({ id: "c", calendarId: "work", title: "Board prep", start: "2026-11-24T15:00:00Z", end: "2026-11-24T16:00:00Z" }),
+];
+function proposal(id: string, start: string, end: string, title = "Kickoff"): Proposal {
+  return { id: `agent:${id}`, source: "agent", start, end, title, attendees: [], note: "Ana asked for a kickoff" };
+}
+
+describe("Calendar Today home model (CAL-3)", () => {
+  // Fault: "Free" is drawn while an account could not be checked (vacuous free time).
+  it("draws free gaps only when every account answered", () => {
+    const answered = todayTimeline({ events, proposals: [], timeZone: ZONE, now: NOW, allAccountsAnswered: true });
+    expect(answered.some((entry) => entry.kind === "free")).toBe(true);
+    const unchecked = todayTimeline({ events, proposals: [], timeZone: ZONE, now: NOW, allAccountsAnswered: false });
+    expect(unchecked.some((entry) => entry.kind === "free")).toBe(false);
+  });
+
+  // Fault: the Now marker sits in the wrong place, or a gap overlaps a busy event.
+  it("orders the timeline with Now between past and future, and free gaps around busy time", () => {
+    const timeline = todayTimeline({ events, proposals: [], timeZone: ZONE, now: NOW, allAccountsAnswered: true });
+    expect(timeline.map((entry) => entry.kind === "free" ? `free@${entry.minute}+${entry.minutes}` : entry.kind === "now" ? "now" : (entry as { title: string }).title))
+      .toEqual(["Standup", "now", "free@600+180", "Dentist", "free@840+240"]);
+  });
+
+  // Fault: an expired proposal is still offered, or a clash is not named.
+  it("offers only future proposals and names a clash", () => {
+    const items = toApprove([
+      proposal("old", "2026-11-23T13:00:00Z", "2026-11-23T13:30:00Z", "Too late"),
+      proposal("clash", "2026-11-23T18:30:00Z", "2026-11-23T19:30:00Z", "Design review"),
+      proposal("ok", "2026-11-25T19:00:00Z", "2026-11-25T19:30:00Z"),
+    ], events, NOW);
+    expect(items.map((item) => [item.proposal.title, item.clash])).toEqual([["Design review", "Clashes with Dentist"], ["Kickoff", null]]);
+  });
+
+  // Fault: Upcoming repeats today or loses proposals.
+  it("lists later days with proposals marked", () => {
+    const next = upcoming(events, [proposal("p", "2026-11-25T19:00:00Z", "2026-11-25T19:30:00Z")], ZONE, NOW);
+    expect(next.map((item) => [item.title, item.proposed])).toEqual([["Board prep", false], ["Kickoff", true]]);
+  });
+});
+
+describe("free-busy across accounts (CAL-4)", () => {
+  const accounts = [{ id: "acc-work", displayName: "Work Gmail", address: "me@work.example" }, { id: "acc-home", displayName: "Personal", address: "me@home.example" }];
+  const calendars = [{ id: "work", accountId: "acc-work" }, { id: "home", accountId: "acc-home" }];
+
+  // Fault: an account that could not be read is drawn as free.
+  it("marks an unreadable account couldn't check, never free", () => {
+    const rows = freeBusyRows({ accounts, calendars, events, unreadAccounts: ["acc-home"], timeZone: ZONE, now: NOW });
+    expect(rows.find((row) => row.accountId === "acc-home")?.busy).toBeNull();
+    expect(rows.find((row) => row.accountId === "acc-work")?.busy?.length).toBe(2);
+  });
+
+  // Fault: busy bars land outside the workday or in the wrong place.
+  it("places today's busy time as fractions of 8:00–18:00", () => {
+    const [work] = freeBusyRows({ accounts, calendars, events, unreadAccounts: [], timeZone: ZONE, now: NOW });
+    expect(work?.busy).toEqual([{ from: 0.1, to: 0.15 }, { from: 0.5, to: 0.6 }]);
+  });
+});

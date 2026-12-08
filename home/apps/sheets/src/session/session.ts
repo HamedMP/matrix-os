@@ -95,7 +95,7 @@ export class SheetSession {
     this.calcComplete = this.calculate().complete;
     this.recorder = new Recorder(this.wb, () => this.onUntracked());
     this.activeSheet = this.firstVisibleSheet();
-    this.recents = createRecentFiles(deps.db, { now: this.now, log: this.log });
+    this.recents = createRecentFiles(deps.db, { now: this.now, log: this.log, ...(deps.recentsMirror ? { mirror: deps.recentsMirror } : {}) });
     this.saver = new SaveController(
       {
         serialize: (format, csv) => serializeWorkbook(this.wb, format, csv),

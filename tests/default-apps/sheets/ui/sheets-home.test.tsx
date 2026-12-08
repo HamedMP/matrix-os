@@ -1,0 +1,131 @@
+// @vitest-environment jsdom
+/**
+ * The Sheets home (spec 2788 HOME-1, HOME-2, HOME-5; Figma H.2, H.5) behind
+ * `studio_v2 && studio_v2_office`: the flag picks the home or the shipped
+ * start screen, the H.5 empty state has one primary action plus Import CSV,
+ * the old recents slot is imported once, and opens reach the office home.
+ * Renderer tests: the bridge is faked.
+ */
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import React from "react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { OfficeHomeItem } from "../../../../home/apps/_shared/matrix-os";
+import { ToastProvider } from "../../../../home/apps/_shared/office-ui";
+import { clearOfficeHomeMemory } from "../../../../home/apps/_shared/office-ui/home/office-home-client";
+import { SheetsApp } from "../../../../home/apps/sheets/src/ui/SheetsApp";
+import { settle } from "../session/fakes";
+import { FakeBridge, renderApp, workbookBytes } from "./harness";
+
+afterEach(() => { cleanup(); clearOfficeHomeMemory(); });
+
+let uuid = 0;
+function row(path: string): OfficeHomeItem {
+  uuid++;
+  return {
+    id: `00000000-0000-4000-8000-${String(uuid).padStart(12, "0")}`, app: "sheets", path, name: path.split("/").pop() as string,
+    source: "matrix_home", sourceLabel: "Matrix home", lastOpenedAt: new Date().toISOString(), lastEditedAt: null, lastEditedBy: null,
+    pinnedAt: null, anchor: null, revisionCount: null, trackChanges: null, state: "ok", revision: 1,
+  };
+}
+
+function withOfficeHome(bridge: FakeBridge, flag: boolean | null, rows: OfficeHomeItem[] = []) {
+  const calls = { imports: [] as unknown[], touches: [] as string[] };
+  Object.assign(bridge, {
+    features: { office_v2: flag },
+    officeHome: {
+      enabled: async () => ({ enabled: true }),
+      list: async () => ({ items: rows, nextCursor: null, counts: { pinned: 0, shared: null, org: null, trash: null }, asOf: new Date().toISOString() }),
+      touch: async ({ path }: { path: string }) => { calls.touches.push(path); return { item: row(path) }; },
+      pin: async () => { throw new Error("not used"); },
+      remove: async () => ({ removed: true, revision: 2 }),
+      import: async (entries: unknown[]) => { calls.imports.push(entries); return { imported: entries.length }; },
+      thumbnail: async () => ({ thumbnail: { kind: "sheet", cols: 2, rows: 2, filled: "1111", headerRow: true } }),
+    },
+  });
+  return calls;
+}
+
+describe("Sheets home flag (HOME-1)", () => {
+  // Fault: an undecided or off flag shows the new home.
+  it("renders the shipped start screen while the flag is undecided or off", async () => {
+    await renderApp((bridge) => { withOfficeHome(bridge, null, [row("model.xlsx")]); });
+    expect(await screen.findByRole("heading", { name: "Recent workbooks" })).toBeTruthy();
+    cleanup();
+    await renderApp((bridge) => { withOfficeHome(bridge, false, [row("model.xlsx")]); });
+    expect(await screen.findByRole("heading", { name: "Recent workbooks" })).toBeTruthy();
+  });
+
+  // Fault: the flag on keeps the shipped start screen.
+  it("renders the H.2 home with the flag on", async () => {
+    await renderApp((bridge) => { withOfficeHome(bridge, true, [row("model.xlsx")]); });
+    expect(await screen.findByRole("navigation", { name: "Sheets home" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New workbook" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Recent workbooks" })).toBeNull();
+  });
+});
+
+describe("Sheets home empty state (HOME-5)", () => {
+  // Fault: a fresh owner sees an empty grid that reads as success, or the actions do nothing.
+  it("shows No workbooks yet with New workbook and Import CSV", async () => {
+    await renderApp((bridge) => { withOfficeHome(bridge, true, []); });
+    const region = await screen.findByRole("region", { name: "No workbooks yet" });
+    expect(region.textContent).toContain("Start blank, import a CSV");
+    fireEvent.click(screen.getByRole("button", { name: "Import CSV" }));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+  });
+});
+
+describe("Sheets recents move to the office home", () => {
+  // Fault: the slot import runs more than once or not at all.
+  it("imports the old recents slot once", async () => {
+    let calls!: ReturnType<typeof withOfficeHome>;
+    const app = await renderApp(async (bridge) => {
+      calls = withOfficeHome(bridge, true, []);
+      await bridge.db.bulkInsert("recent_files", [{ slot: "recent", payload: { entries: [{ path: "old.xlsx", name: "old.xlsx", openedAt: "2026-11-01T09:00:00.000Z" }] } }]);
+    });
+    await waitFor(() => expect(calls.imports).toHaveLength(1));
+    await waitFor(() => expect(app.bridge.kv.office_home_migrated).toBeTruthy());
+  });
+
+  // Fault: opening a workbook does not reach the office home (no dual-write).
+  it("records an opened workbook in the office home", async () => {
+    const bridge = new FakeBridge();
+    const calls = withOfficeHome(bridge, false);
+    bridge.fileStore.put("Budget.xlsx", await workbookBytes());
+    bridge.pendingRequest = { path: "Budget.xlsx", requestedAt: new Date(0).toISOString(), nonce: "n1" };
+    render(<ToastProvider><SheetsApp bridge={bridge} /></ToastProvider>);
+    await act(async () => { await settle(); });
+    await waitFor(() => expect(calls.touches).toContain("Budget.xlsx"));
+  });
+});
+
+describe("Sheets Ask a rabbit (HOME-7)", () => {
+  // Fault: the request is lost on the way to the new workbook, or something is saved without a click.
+  it("opens a new workbook and runs the request in the Assistant without saving", async () => {
+    const prompts: string[] = [];
+    const app = await renderApp((bridge) => {
+      withOfficeHome(bridge, true, [row("model.xlsx")]);
+      Object.assign(bridge, {
+        capabilities: async () => ({ ai: true }),
+        ai: { generate: async ({ prompt }: { prompt: string }) => { prompts.push(prompt); return { text: "{}" }; } },
+      });
+    });
+    const box = await screen.findByRole("region", { name: "Ask a rabbit" });
+    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "Build a monthly budget" } });
+    fireEvent.click(within(box).getByRole("button", { name: /Draft it/ }));
+    await waitFor(() => expect(prompts.some((prompt) => prompt.includes("Build a monthly budget"))).toBe(true));
+    expect(app.host.session).not.toBeNull();
+    expect(app.bridge.fileStore.writes).toHaveLength(0);
+  });
+});
+
+describe("Sheets keyboard shortcut sheet (X-4)", () => {
+  // Fault: Sheets has no shortcut help.
+  it("opens with ? on the home", async () => {
+    await renderApp((bridge) => { withOfficeHome(bridge, true, [row("model.xlsx")]); });
+    await screen.findByRole("navigation", { name: "Sheets home" });
+    fireEvent.keyDown(document.body, { key: "?" });
+    const sheet = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+    expect(within(sheet).getByText("Ask about this (cell)")).toBeTruthy();
+  });
+});

@@ -1,0 +1,133 @@
+// @vitest-environment jsdom
+/**
+ * The Calendar Today home (spec 2788 CAL-2, CAL-3; Figma H.4) behind the
+ * office flag: it opens first with the flag on and never with it off, Approve
+ * opens the composer without creating anything, and Decline waits 5 s with
+ * Undo before the proposal is dismissed.
+ */
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { clearOfficeHomeMemory } from "../../../../home/apps/_shared/office-ui/home/office-home-client";
+import { setup, settle } from "./helpers";
+
+afterEach(() => { cleanup(); clearOfficeHomeMemory(); vi.useRealTimers(); });
+
+const on = { features: { office_v2: true } };
+const proposal = { id: "p1", start: "2026-11-25T16:00:00Z", end: "2026-11-25T16:30:00Z", title: "Kickoff with Ana", note: "Ana asked for a kickoff" };
+
+describe("Calendar Today home", () => {
+  // Fault: the flag off (or undecided) still shows the new home.
+  it("keeps the shipped week view with the flag off or undecided", async () => {
+    await setup({ officeBridge: { features: { office_v2: null } } });
+    expect(screen.queryByRole("heading", { name: /^Today/ })).toBeNull();
+    expect(screen.getByRole("toolbar", { name: "Calendar" })).toBeTruthy();
+  });
+
+  // Fault: the flag on does not open on Today, or Today misses its sections.
+  it("opens on Today with the timeline, To approve and Upcoming", async () => {
+    const { store } = await setup({ officeBridge: on });
+    act(() => { store.receiveProposals([proposal]); });
+    await settle();
+    expect(screen.getByRole("heading", { name: /^Today/ })).toBeTruthy();
+    expect(screen.getByText("Standup")).toBeTruthy();
+    expect(screen.getByText("Now")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /To approve/ }).textContent).toContain("1");
+    expect(screen.getByRole("heading", { name: "Upcoming" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open week view" }));
+    expect(screen.getByRole("toolbar", { name: "Calendar" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Today home" }));
+    expect(screen.getByRole("heading", { name: /^Today/ })).toBeTruthy();
+  });
+
+  // Fault: Approve creates an event or sends an invite without the owner's confirm.
+  it("Approve opens the composer and creates nothing", async () => {
+    const { store, provider } = await setup({ officeBridge: on });
+    act(() => { store.receiveProposals([proposal]); });
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    const form = screen.getByRole("form", { name: /New event/ });
+    expect((form.querySelector("input[aria-label='Title'], input") as HTMLInputElement).value).toBe("Kickoff with Ana");
+    expect(provider.callsTo("createEvent")).toHaveLength(0);
+  });
+
+  // Fault: Decline dismisses at once with no undo, or Undo does not bring it back.
+  it("Decline waits 5 s with Undo before dismissing the proposal", async () => {
+    const { store } = await setup({ officeBridge: on });
+    act(() => { store.receiveProposals([proposal]); });
+    await settle();
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    expect(screen.queryByText("Kickoff with Ana", { selector: ".cal-home__approval-title" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.getByText("Kickoff with Ana", { selector: ".cal-home__approval-title" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    act(() => { vi.advanceTimersByTime(4_900); });
+    expect(store.getSnapshot().proposals).toHaveLength(1);
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(store.getSnapshot().proposals).toHaveLength(0);
+  });
+});
+
+describe("Calendar Ask a rabbit", () => {
+  // Fault: the request is dropped, or the home stays over the grid.
+  it("opens the Agent beside the week with the request", async () => {
+    const prompts: string[] = [];
+    (window as unknown as { MatrixOS: unknown }).MatrixOS = { ai: { generate: async ({ prompt }: { prompt: string }) => { prompts.push(prompt); return { text: "{}" }; } } };
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await setup({ officeBridge: on });
+    const box = screen.getByRole("region", { name: "Ask a rabbit" });
+    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "Find an hour with Ana" } });
+    fireEvent.click(within(box).getByRole("button", { name: /Draft it/ }));
+    expect(screen.getByRole("toolbar", { name: "Calendar" })).toBeTruthy();
+    await waitFor(() => expect(prompts.some((prompt) => prompt.includes("Find an hour with Ana"))).toBe(true));
+    delete (window as unknown as { MatrixOS?: unknown }).MatrixOS;
+  });
+});
+
+describe("Calendar H.5 empty state", () => {
+  // Fault: a fresh owner sees an empty timeline that reads as a free day.
+  it("shows Connect a calendar, opening Settings, when no account is connected", async () => {
+    const openApp = vi.fn();
+    await setup({ accounts: false, officeBridge: { ...on, openApp } as never });
+    const card = screen.getByRole("region", { name: "Connect a calendar" });
+    expect(within(card).getByText(/free-busy and proposals/)).toBeTruthy();
+    expect(screen.queryByText("Now")).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Connect a calendar" }));
+    expect(openApp).toHaveBeenCalledWith("Settings", "settings://integrations?connect=google_calendar");
+  });
+});
+
+describe("Calendar keyboard shortcut sheet (X-4)", () => {
+  // Fault: the calendar key map is not discoverable.
+  it("opens with ? and lists the grid keys", async () => {
+    await setup({ officeBridge: on });
+    fireEvent.keyDown(document.body, { key: "?" });
+    const sheet = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+    expect(within(sheet).getByText("New event")).toBeTruthy();
+  });
+});
+
+describe("Expired agent proposals (CAL-2)", () => {
+  const past = { id: "old", start: "2026-11-23T13:00:00Z", end: "2026-11-23T13:30:00Z", title: "Missed sync" };
+
+  // Fault: a proposal whose start has passed can still be added from the grid.
+  it("shows Expired on the grid and opens no composer with the flag on", async () => {
+    const { store } = await setup({ officeBridge: on });
+    act(() => { store.receiveProposals([past]); });
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Open week view" }));
+    const block = screen.getByRole("button", { name: /^Expired proposal .*Missed sync/ });
+    expect(block.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(block);
+    expect(screen.queryByRole("form", { name: /New event/ })).toBeNull();
+  });
+
+  // Fault: the flag off changes the shipped grid.
+  it("keeps the shipped behaviour with the flag off", async () => {
+    const { store } = await setup({ officeBridge: { features: { office_v2: false } } });
+    act(() => { store.receiveProposals([past]); });
+    await settle();
+    expect(screen.queryByRole("button", { name: /^Expired proposal/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Suggested time .*Missed sync/ })).toBeTruthy();
+  });
+});

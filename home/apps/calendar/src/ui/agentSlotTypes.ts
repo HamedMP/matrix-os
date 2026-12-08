@@ -18,4 +18,6 @@ export interface AgentSlotPanelProps {
   onHighlight?: (target: AgentHighlight) => void;
   onClose?: () => void;
   now?: () => number;
+  /** A request from the Today home's Ask a rabbit; each new object runs once. */
+  initialRequest?: { text: string } | null;
 }
