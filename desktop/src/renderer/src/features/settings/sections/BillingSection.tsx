@@ -13,7 +13,7 @@ import {
   type MatrixBillingStatus,
 } from "@matrix-os/contracts";
 import { BillingOffersSchema, type BillingOffers } from "@matrix-os/contracts/lifecycle";
-import { checkoutRefusalMessage, isBillingPlanOffered, UNAVAILABLE_SAVED_CHECKOUT_MESSAGE } from "@matrix-os/ui/billing";
+import { checkoutRefusalMessage, isBillingPlanOffered, UNAVAILABLE_SAVED_CHECKOUT_MESSAGE, type CheckoutMessage } from "@matrix-os/ui/billing";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { z } from "zod/v4";
 import { AppError } from "../../../../../shared/app-error";
@@ -41,7 +41,7 @@ interface BillingUiState {
   plan: BillingPlan | null;
   interval: BillingInterval;
   region: BillingRegion;
-  actionError: string | null;
+  actionError: CheckoutMessage | null;
   actionLoading: BillingAction | null;
 }
 
@@ -50,7 +50,7 @@ type BillingUiAction =
   | { type: "set-region"; region: BillingRegion }
   | { type: "start-action"; action: BillingAction }
   | { type: "finish-action" }
-  | { type: "fail-action"; message: string };
+  | ({ type: "fail-action" } & CheckoutMessage);
 
 const INITIAL_BILLING_UI_STATE: BillingUiState = {
   plan: null,
@@ -124,7 +124,7 @@ function billingUiReducer(state: BillingUiState, action: BillingUiAction): Billi
     case "finish-action":
       return { ...state, actionLoading: null };
     case "fail-action":
-      return { ...state, actionError: action.message, actionLoading: null };
+      return { ...state, actionError: { message: action.message, contact: action.contact }, actionLoading: null };
   }
 }
 
@@ -241,7 +241,11 @@ export default function BillingSection() {
       console.warn("[billing] checkout unavailable:", err instanceof Error ? err.message : String(err));
       // Builder full, 64 GB by request, or a plan this region lacks: say what to do, not "unavailable".
       const refusal = err instanceof AppError && err.httpStatus === 409 ? checkoutRefusalMessage({ error: err.detail }) : null;
-      dispatchUi({ type: "fail-action", message: refusal?.message ?? "Checkout is unavailable. Try again in a moment." });
+      dispatchUi({
+        type: "fail-action",
+        message: refusal?.message ?? "Checkout is unavailable. Try again in a moment.",
+        contact: refusal?.contact,
+      });
     }
   }
 
@@ -454,7 +458,12 @@ export default function BillingSection() {
 
         {ui.actionError ? (
           <p role="alert" className="text-sm" style={{ color: "var(--danger-text)" }}>
-            {ui.actionError}
+            {ui.actionError.message}
+            {ui.actionError.contact ? (
+              <span className="mt-1 block">
+                {ui.actionError.contact.label} by emailing <span className="select-text">{ui.actionError.contact.email}</span>.
+              </span>
+            ) : null}
           </p>
         ) : null}
       </Card>

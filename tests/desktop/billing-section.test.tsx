@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import BillingSection from "../../desktop/src/renderer/src/features/settings/sections/BillingSection";
 import SettingsView from "../../desktop/src/renderer/src/features/settings/SettingsView";
 import { useConnection } from "../../desktop/src/renderer/src/stores/connection";
+import { AppError } from "../../desktop/src/shared/app-error";
 import { mockBrowserTimeZone } from "../helpers/browser-timezone.js";
 
 const activeBilling = {
@@ -293,6 +294,25 @@ describe("desktop billing settings", () => {
     expect(api.post).toHaveBeenCalledWith("/billing/checkout", {
       planSlug: "matrix_starter", interval: "monthly", regionSlug: "region_ash",
     });
+  });
+
+  it("shows a selectable waitlist address without opening an external link when Builder is full", async () => {
+    const api = makeApi({
+      access: { runtimeProxyAllowed: false, reason: "no_entitlement" },
+      entitlement: null,
+      trialOffer: { eligible: false, durationDays: 3 },
+    });
+    api.post.mockRejectedValueOnce(new AppError("server", { httpStatus: 409, detail: "builder_waitlist" }));
+    useConnection.setState({ api: api as never });
+    render(<BillingSection />);
+    await screen.findByText("Billing required");
+    fireEvent.change(screen.getByRole("combobox", { name: "Plan" }), { target: { value: "matrix_builder" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue to checkout" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Builder is full right now");
+    expect(alert.textContent).toMatch(/Join the waitlist.*support@matrix-os\.com/);
+    expect(within(alert).queryByRole("link")).toBeNull();
+    expect(window.operator.invoke).not.toHaveBeenCalledWith("shell:open-external", expect.anything());
   });
 
   it("selects Starter when billing status defaults past the waitlisted Builder", async () => {
