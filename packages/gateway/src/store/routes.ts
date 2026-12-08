@@ -11,6 +11,7 @@ import { isStoreEnabled, isStoreFlagEnabled } from "./feature-gate.js";
 import { createStoreInstallPlans } from "./install-plan.js";
 import { createStoreInstalled } from "./installed.js";
 import { createStoreDrafts, type StoreDrafts } from "./drafts.js";
+import { keyringFromEnv } from "./artifact-verify.js";
 import { createStoreInstallJobs, type StoreInstallJobs } from "./install-jobs.js";
 
 export interface StoreRouteOptions {
@@ -65,7 +66,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   const owners = options.ownerIds ?? [env.MATRIX_USER_ID, env.MATRIX_CLERK_USER_ID].filter((id): id is string => Boolean(id));
   const gallery = options.gallery;
   const platform = options.platform === undefined ? platformFromEnv(env) : options.platform;
-  const catalog = options.catalog ?? createStoreCatalogService({ gallery, platform });
+  const catalog = options.catalog ?? createStoreCatalogService({ gallery, platform, homePath: options.homePath });
 
   const smallBody = bodyLimit({ maxSize: 4096, onError: c => c.json({ error: "too_large" }, 413) });
   const UuidSchema = z.uuid();
@@ -146,8 +147,18 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   });
 
   const plans = createStoreInstallPlans({ computer: options.computer ?? (() => ({ name: env.MATRIX_HANDLE || "This computer", version: "unknown" })) });
+  let keyCache: { at: number; keys: Map<string, string> } | null = null;
+  const keyring = async () => {
+    if (keyCache && Date.now() - keyCache.at < 10 * 60_000) return keyCache.keys;
+    const keys = keyringFromEnv(env);
+    // Development pins the platform's ephemeral key; production trusts only bundled and configured keys.
+    if (env.NODE_ENV !== "production" && platform?.keys) for (const key of await platform.keys()) keys.set(key.id, key.publicKeyPem);
+    keyCache = { at: Date.now(), keys };
+    return keys;
+  };
   const jobs = createStoreInstallJobs({
     gallery,
+    ...(platform?.artifact ? { community: { homePath: options.homePath, download: (listingId: string) => platform.artifact!(listingId), keyring } } : {}),
     // Analytics and update offers only (R-MY-3); the installed manifest stays the source of truth.
     onInstalled: job => {
       if (!platform?.recordInstall) return;
@@ -263,6 +274,24 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       return c.json(await drafts.refresh(id));
     } catch (error) { return mapStoreError(c, error); }
   });
+  app.post("/api/store/drafts/:id/submit", smallBody, async c => {
+    try {
+      requirePublishSwitch();
+      const id = draftId(c);
+      if (!ActionSchema("submit").safeParse(await readBody(c)).success) throw new StoreError("invalid_request");
+      const submit = platform?.submit;
+      if (!submit) throw new StoreError("unavailable");
+      return c.json(await drafts.submit(id, submission => submit(submission)));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.get("/api/store/publisher/listings", async c => {
+    try {
+      if (!platform?.publisherListings) return c.json({ items: [] , available: false });
+      return c.json({ items: await platform.publisherListings(), available: true });
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
   app.delete("/api/store/drafts/:id", smallBody, async c => {
     try {
       requirePublishSwitch();

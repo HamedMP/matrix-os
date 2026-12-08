@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
 import { storeErrorCopy, type StoreDraftPatch, type StorePublishDraft } from "@matrix-os/contracts/store";
 import { PrivacyProgress, PrivacyReview } from "./PublishPrivacy.js";
+import { SubmittedTimeline } from "./SubmittedTimeline.js";
+import { YourListings } from "./YourListings.js";
 import { PublishDetails, PublishIntegrations } from "./PublishDetails.js";
 import { StoreRequestError, type StoreClient } from "./store-port.js";
 import { useStoreLoad } from "./use-store-data.js";
 
-type Step = "details" | "integrations" | "privacy" | "review" | "visibility" | "ready";
+type Step = "details" | "integrations" | "privacy" | "review" | "visibility" | "ready" | "submitted";
 const STEPS: { id: Step; label: string }[] = [
   { id: "details", label: "Details" }, { id: "integrations", label: "Integrations" }, { id: "privacy", label: "Privacy check" },
-  { id: "review", label: "Review" }, { id: "visibility", label: "Visibility" }, { id: "ready", label: "Submit" },
+  { id: "review", label: "Review" }, { id: "visibility", label: "Visibility" }, { id: "ready", label: "Submit" }, { id: "submitted", label: "In review" },
 ];
 
 /** A patch without its base revision, kept as a union so each variant keeps its own fields. */
@@ -114,12 +116,13 @@ export function Publishing({ client }: { client: StoreClient }) {
   if (!draft) {
     return (
       <>
+        <YourListings client={client} />
         <PickApp client={client} busy={busy} onPick={slug => run(() => client.draftCreate(slug)).then(() => setStep(null))} />
         {notice ? <p className="mxs-inline-error" role="alert">{notice}</p> : null}
       </>
     );
   }
-  const current: Step = step ?? (draft.scrub.status === "running" ? "privacy" : draft.step === "privacy" && draft.scrub.status === "done" ? "review" : draft.step);
+  const current: Step = draft.submission ? "submitted" : step ?? (draft.scrub.status === "running" ? "privacy" : draft.step === "privacy" && draft.scrub.status === "done" ? "review" : draft.step);
   const index = STEPS.findIndex(s => s.id === current);
   return (
     <section className="mxs-publishing" aria-labelledby="mxs-publishing-title">
@@ -166,7 +169,9 @@ function PublishStep({ current, draft, busy, client, run, patch, setStep }: {
     case "visibility":
       return <Visibility draft={draft} busy={busy} onSave={(visibility, autoUpdate) => patch({ type: "visibility", visibility, autoUpdate }, "ready")} />;
     case "ready":
-      return <ReadyToSubmit draft={draft} />;
+      return <ReadyToSubmit draft={draft} busy={busy} onSubmit={() => run(() => client.draftAction(draft.id, "submit"), "submitted")} />;
+    case "submitted":
+      return <SubmittedTimeline client={client} draft={draft} />;
     default: {
       const exhaustive: never = current;
       return exhaustive;
@@ -174,7 +179,7 @@ function PublishStep({ current, draft, busy, client, run, patch, setStep }: {
   }
 }
 
-function ReadyToSubmit({ draft }: { draft: StorePublishDraft }) {
+function ReadyToSubmit({ draft, busy, onSubmit }: { draft: StorePublishDraft; busy: boolean; onSubmit(): void }) {
   const removed = draft.findings.filter(f => f.state === "removed").length;
   const kept = draft.findings.filter(f => f.state === "kept").length;
   return (
@@ -185,8 +190,8 @@ function ReadyToSubmit({ draft }: { draft: StorePublishDraft }) {
         <li>Integrations: {draft.listing.integrations.length === 0 ? "none" : draft.listing.integrations.map(i => `${i.service} (${i.required ? "required" : "optional"})`).join(", ")}</li>
         <li>Privacy check: {removed} removed · {kept} kept · {draft.scrub.filesChecked} files checked</li>
       </ul>
-      {/* Submission to review (S-B4) lands next; until then the draft is kept here, never reported as submitted. */}
-      <p className="mxs-muted">Submitting to the Matrix Store review opens in the next update. Your draft and its check are saved on this computer.</p>
+      <p className="mxs-muted">Matrix uploads the checked copy only. Every listing gets automated checks{draft.visibility === "public" ? ", and a public app gets a human review on first publish" : ""}.</p>
+      <div className="mxs-dialog__actions"><button type="button" className="mxs-btn mxs-btn--primary" disabled={busy || !draft.canSubmit.ok} onClick={onSubmit}>Submit for review</button></div>
     </section>
   );
 }

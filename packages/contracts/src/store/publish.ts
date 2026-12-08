@@ -64,7 +64,7 @@ export const StorePublishDraftSchema = z.strictObject({
   id: StoreDraftIdSchema,
   appSlug: StoreSlugSchema,
   revision: z.number().int().min(1),
-  step: z.enum(["details", "integrations", "privacy", "review", "visibility", "ready"]),
+  step: z.enum(["details", "integrations", "privacy", "review", "visibility", "ready", "submitted"]),
   listing: StoreListingDetailsSchema,
   analysis: z.strictObject({ ok: z.boolean(), filesAnalyzed: z.number().int().min(0), notes: z.array(z.string().max(300)).max(20) }),
   scrub: StoreScrubStatusSchema,
@@ -74,6 +74,8 @@ export const StorePublishDraftSchema = z.strictObject({
   visibility: z.enum(["public", "org", "link"]),
   autoUpdate: z.boolean(),
   /** The submit guard (model invariant NoUnresolvedFindingPublished). */
+  /** Set once the platform accepted the submission. */
+  submission: z.strictObject({ listingId: z.string().max(96), versionId: z.string().max(120), version: z.string().max(16), submittedAt: z.iso.datetime() }).nullable(),
   canSubmit: z.strictObject({ ok: z.boolean(), reason: z.enum(["ok", "scrub_incomplete", "unresolved", "blocked", "unseen_groups"]) }),
   updatedAt: z.iso.datetime(),
 });

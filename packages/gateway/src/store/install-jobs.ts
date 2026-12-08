@@ -3,6 +3,9 @@ import { StoreError, type StoreInstallFailureCode, type StoreInstallJob } from "
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
 import type { StoredPlan } from "./install-plan.js";
+import type { StoreSignedArtifact } from "@matrix-os/contracts/store";
+import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
+import { installCommunityApp } from "./community-installer.js";
 
 export const MAX_RUNNING_INSTALLS = 2;
 export const MAX_QUEUED_INSTALLS = 8;
@@ -17,10 +20,16 @@ const MAX_RETAINED_JOBS = 64;
  * `store_install_jobs` table lands with community installs (S-A5); a gateway restart
  * forgets finished jobs, and the installed app itself stays the source of truth.
  */
-export function createStoreInstallJobs(options: { gallery: AppGalleryService; now?: () => number; onChange?: (job: StoreInstallJob) => void; onInstalled?: (job: StoreInstallJob) => void }) {
+export interface CommunityInstallDeps {
+  homePath: string;
+  download(listingId: string): Promise<StoreSignedArtifact>;
+  keyring(): Promise<StoreKeyring>;
+}
+
+export function createStoreInstallJobs(options: { gallery: AppGalleryService; community?: CommunityInstallDeps; now?: () => number; onChange?: (job: StoreInstallJob) => void; onInstalled?: (job: StoreInstallJob) => void }) {
   const now = options.now ?? Date.now;
   const jobs = new Map<string, StoreInstallJob>();
-  const queue: { id: string; stored: StoredPlan }[] = [];
+  const queue: { id: string; stored: StoredPlan; skipped: readonly string[] }[] = [];
   let running = 0;
   let closed = false;
 
@@ -66,18 +75,50 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; no
     }
   }
 
+  /** R-IN-9b: download, verify, stage, grants, publish; any failure leaves no visible app. */
+  async function runCommunity(id: string, stored: StoredPlan, skipped: readonly string[]): Promise<void> {
+    const community = options.community;
+    let step = 0;
+    const advance = (state: StoreInstallJob["state"], stepsDone: number) => { if (closed) return; step = stepsDone; const job = jobs.get(id)!; transition(id, job.revision, { state, stepsDone }); };
+    try {
+      if (!community) throw new StoreError("unavailable");
+      advance("downloading", 0);
+      const signed = await community.download(stored.listing.id);
+      if (closed) return;
+      advance("verifying", 1);
+      const { files, manifest } = verifySignedArtifact(signed, await community.keyring());
+      advance("staging", 2);
+      const result = await installCommunityApp({
+        homePath: community.homePath, signed, files, manifest, skipped, jobId: id,
+        onProgress: phase => { if (phase === "staged") advance("tables", 3); if (phase === "grants") advance("grants", 4); },
+      });
+      if (closed) return;
+      const job = jobs.get(id)!;
+      const done = transition(id, job.revision, { state: "installed", stepsDone: 5, launchPath: result.path });
+      options.onInstalled?.(done);
+    } catch (error) {
+      if (closed) return;
+      const codes: StoreInstallFailureCode[] = ["download_failed", "verify_failed", "tables_failed", "grants_failed", "publish_failed"];
+      const code = codes[Math.min(step, 4)]!;
+      console.warn("[store] community install failed", code, error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");
+      const current = jobs.get(id)!;
+      transition(id, current.revision, { state: "failed", errorCode: error instanceof StoreError && error.code === "busy" ? "busy" : code, failedStep: Math.min(step, 4) });
+    }
+  }
+
   function pump(): void {
     while (!closed && running < MAX_RUNNING_INSTALLS && queue.length > 0) {
       const next = queue.shift()!;
       running += 1;
-      void runFirstParty(next.id, next.stored).finally(() => { running -= 1; pump(); });
+      const work = next.stored.listing.firstParty ? runFirstParty(next.id, next.stored) : runCommunity(next.id, next.stored, next.skipped);
+      void work.finally(() => { running -= 1; pump(); });
     }
   }
 
   return {
     start(stored: StoredPlan, skipped: readonly string[]): StoreInstallJob {
       if (closed) throw new StoreError("busy");
-      if (!stored.listing.firstParty) throw new StoreError("unavailable");
+      if (!stored.listing.firstParty && !options.community) throw new StoreError("unavailable");
       for (const job of jobs.values()) {
         if (job.listingId === stored.listing.id && job.version === stored.listing.version && job.state !== "installed" && job.state !== "failed") return job;
       }
@@ -91,7 +132,7 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; no
       };
       jobs.set(job.id, job);
       evictFinished();
-      queue.push({ id: job.id, stored });
+      queue.push({ id: job.id, stored, skipped });
       pump();
       return jobs.get(job.id)!;
     },

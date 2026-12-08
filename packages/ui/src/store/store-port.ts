@@ -3,6 +3,8 @@ import {
   StoreInstallJobSchema,
   StoreSearchPageSchema,
   StorePublishDraftSchema,
+  StorePublisherListingSchema,
+  type StorePublisherListing,
   StorePublishableAppSchema,
   type StoreDraftPatch,
   type StorePublishDraft,
@@ -50,7 +52,8 @@ export interface StorePort {
   draftCreate(appSlug: string): Promise<unknown>;
   draftGet(id: string, signal: AbortSignal): Promise<unknown>;
   draftPatch(id: string, patch: StoreDraftPatch): Promise<unknown>;
-  draftAction(id: string, action: "scrub" | "refresh" | "discard"): Promise<unknown>;
+  draftAction(id: string, action: "scrub" | "refresh" | "discard" | "submit"): Promise<unknown>;
+  publisherListings(signal: AbortSignal): Promise<unknown>;
   uninstall(slug: string): Promise<unknown>;
   restore(slug: string, undo: { trashPath: string; entryId: string }): Promise<unknown>;
   setRating(listingId: string, body: StoreRatingSet): Promise<unknown>;
@@ -101,7 +104,9 @@ export interface StoreClient {
   draftCreate(appSlug: string): Promise<StorePublishDraft>;
   draftGet(id: string, signal: AbortSignal): Promise<StorePublishDraft>;
   draftPatch(id: string, patch: StoreDraftPatch): Promise<StorePublishDraft>;
-  draftAction(id: string, action: "scrub" | "refresh"): Promise<StorePublishDraft>;
+  draftAction(id: string, action: "scrub" | "refresh" | "submit"): Promise<StorePublishDraft>;
+  /** null when this computer cannot reach the Store platform (never an empty success). */
+  publisherListings(signal: AbortSignal): Promise<StorePublisherListing[] | null>;
   draftDiscard(id: string): Promise<void>;
   uninstall(slug: string): Promise<StoreUninstallResult>;
   restore(slug: string, undo: { trashPath: string; entryId: string }): Promise<void>;
@@ -149,6 +154,10 @@ export function createStoreClient(port: StorePort): StoreClient {
     draftGet: async (id, signal) => parse(StorePublishDraftSchema, await port.draftGet(id, signal)),
     draftPatch: async (id, patch) => parse(StorePublishDraftSchema, await port.draftPatch(id, patch)),
     draftAction: async (id, action) => parse(StorePublishDraftSchema, await port.draftAction(id, action)),
+    async publisherListings(signal) {
+      const page = parse(z.object({ items: z.array(StorePublisherListingSchema).max(50), available: z.boolean() }), await port.publisherListings(signal));
+      return page.available ? page.items : null;
+    },
     draftDiscard: async id => { await port.draftAction(id, "discard"); },
     installed: async signal => parse(StoreInstalledPageSchema, await port.installed(signal)),
     uninstall: async slug => parse(StoreUninstallResultSchema, await port.uninstall(slug)),

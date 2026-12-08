@@ -1,7 +1,9 @@
-import { StoreCatalogPageSchema, StoreError, StoreListingSchema, StoreSearchPageSchema, StoreReviewPageSchema, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreListing, type StoreSearchPage, type StoreSearchQuery } from "@matrix-os/contracts/store";
+import { z } from "zod/v4";
+import { StoreCatalogPageSchema, StoreError, StoreListingSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreListing, type StoreSearchPage, type StoreSearchQuery } from "@matrix-os/contracts/store";
 
 export const STORE_PLATFORM_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 512 * 1024;
+const MAX_ARTIFACT_RESPONSE_BYTES = 12 * 1024 * 1024;
 
 export interface StorePlatformClient {
   catalog(query: StoreCatalogQuery): Promise<StoreCatalogPage>;
@@ -11,6 +13,10 @@ export interface StorePlatformClient {
   /** Machine-bound calls: need the computer's runtime credential; absent credentials are `unavailable`. */
   setRating?(id: string, body: StoreRatingSet): Promise<{ average: number; count: number }>;
   recordInstall?(listingId: string, source: "search" | "category" | "made_for_you" | "link" | "org" | "other"): Promise<void>;
+  submit?(submission: StoreSubmission): Promise<{ listingId: string; versionId: string; version: string; reviewRequired: boolean }>;
+  publisherListings?(): Promise<StorePublisherListing[]>;
+  artifact?(listingId: string): Promise<StoreSignedArtifact>;
+  keys?(): Promise<{ id: string; publicKeyPem: string }[]>;
 }
 
 export interface StorePlatformClientOptions {
@@ -21,7 +27,7 @@ export interface StorePlatformClientOptions {
   fetchImpl?: typeof fetch;
 }
 
-async function readBounded(response: Response): Promise<unknown> {
+async function readBounded(response: Response, maxBytes = MAX_RESPONSE_BYTES): Promise<unknown> {
   const reader = response.body?.getReader();
   if (!reader) throw new StoreError("unavailable");
   const chunks: Uint8Array[] = [];
@@ -31,7 +37,7 @@ async function readBounded(response: Response): Promise<unknown> {
       const part = await reader.read();
       if (part.done) break;
       size += part.value.length;
-      if (size > MAX_RESPONSE_BYTES) { await reader.cancel(); throw new StoreError("unavailable"); }
+      if (size > maxBytes) { await reader.cancel(); throw new StoreError("unavailable"); }
       chunks.push(part.value);
     }
   } finally { reader.releaseLock(); }
@@ -48,7 +54,7 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
   const doFetch = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? STORE_PLATFORM_TIMEOUT_MS;
 
-  async function get(path: string, params: Record<string, string | undefined>, missingIsNull: boolean, init?: { method: "PUT" | "POST"; body: unknown }): Promise<unknown | null> {
+  async function get(path: string, params: Record<string, string | undefined>, missingIsNull: boolean, init?: { method: "PUT" | "POST" | "GET"; body?: unknown; timeoutMs?: number; maxBytes?: number }): Promise<unknown | null> {
     const target = new URL(path, base);
     for (const [key, value] of Object.entries(params)) if (value !== undefined) target.searchParams.set(key, value);
     try {
@@ -58,11 +64,12 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
         headers.authorization = `Bearer ${options.machine.token}`;
         headers["content-type"] = "application/json";
       }
-      const response = await doFetch(target, { method: init?.method ?? "GET", headers, ...(init ? { body: JSON.stringify(init.body) } : {}), signal: AbortSignal.timeout(timeoutMs), redirect: "error" });
+      const response = await doFetch(target, { method: init?.method ?? "GET", headers, ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}), signal: AbortSignal.timeout(init?.timeoutMs ?? timeoutMs), redirect: "error" });
+      if (response.status === 409 && init) { await response.body?.cancel(); throw new StoreError("conflict"); }
       if (response.status === 403 && init) { await response.body?.cancel(); throw new StoreError("forbidden"); }
       if (response.status === 404 && missingIsNull) { await response.body?.cancel(); return null; }
       if (!response.ok) { await response.body?.cancel(); throw new StoreError("unavailable"); }
-      return await readBounded(response);
+      return await readBounded(response, init?.maxBytes);
     } catch (error) {
       if (error instanceof StoreError) throw error;
       console.warn("[store] Platform catalog request failed", error instanceof Error ? error.name : "UnknownError");
@@ -96,6 +103,36 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
       const parsed = StoreRatingSummarySchema.safeParse(body);
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
       return parsed.data;
+    },
+    async submit(submission) {
+      const machine = options.machine;
+      if (!machine) throw new StoreError("unavailable");
+      // R2 put on the platform side is bounded at 30 s; the upload gets the same budget.
+      const body = await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/submissions`, { runtimeSlot: machine.runtimeSlot }, false, { method: "POST", body: submission, timeoutMs: 30_000 });
+      const parsed = z.object({ listingId: z.string().max(96), versionId: z.string().max(120), version: z.string().max(16), reviewRequired: z.boolean() }).safeParse(body);
+      if (!parsed.success) throw new StoreError("unavailable", parsed.error);
+      return parsed.data;
+    },
+    async artifact(listingId) {
+      const machine = options.machine;
+      if (!machine) throw new StoreError("unavailable");
+      const body = await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/listings/${encodeURIComponent(listingId)}/artifact`, { runtimeSlot: machine.runtimeSlot }, false, { method: "GET", timeoutMs: 30_000, maxBytes: MAX_ARTIFACT_RESPONSE_BYTES });
+      const parsed = StoreSignedArtifactSchema.safeParse(body);
+      if (!parsed.success) throw new StoreError("unavailable", parsed.error);
+      return parsed.data;
+    },
+    async keys() {
+      const parsed = StoreKeyringSchema.safeParse(await get("/api/store/v2/keys", {}, false));
+      if (!parsed.success) throw new StoreError("unavailable", parsed.error);
+      return parsed.data.keys;
+    },
+    async publisherListings() {
+      const machine = options.machine;
+      if (!machine) throw new StoreError("unavailable");
+      const body = await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/publisher/listings`, { runtimeSlot: machine.runtimeSlot }, false, { method: "GET" });
+      const parsed = z.object({ items: z.array(StorePublisherListingSchema).max(50) }).safeParse(body);
+      if (!parsed.success) throw new StoreError("unavailable", parsed.error);
+      return parsed.data.items;
     },
     async recordInstall(listingId, source) {
       const machine = options.machine;

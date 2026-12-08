@@ -1,9 +1,12 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/v4';
-import { StoreCatalogQuerySchema, StoreError, StoreInstallRecordSchema, StoreListingIdSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
+import { StoreCatalogQuerySchema, StoreError, StoreInstallRecordSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
 import { authenticateStoreMachine } from './machine-auth.js';
 import { listStoreReviews, recordStoreInstall, setStoreRating } from './ratings-repository.js';
+import type { StoreArtifactStore } from './artifact-store.js';
+import { decideStoreReview, listPublisherListings, reviewQueue, signedArtifactFor, submitStoreVersion } from './submissions.js';
+import type { StoreSigner } from './signing.js';
 import { searchPublicCatalog } from './search-repository.js';
 import type { PlatformDB } from '../db.js';
 import { createBoundedRateLimiter, runtimeSelectionSourceKey } from '../request-admission.js';
@@ -11,6 +14,8 @@ import { getPublicListing, listPublicCatalog } from './catalog-repository.js';
 
 export interface StoreRoutesOptions {
   db: PlatformDB | null;
+  /** Public keys of the artifact keyring (`GET /keys`); computers pin them. */
+  keyring?: { id: string; publicKeyPem: string }[];
   edgeSecret?: string;
   /** Test seam; production keys by the trusted client address. */
   sourceKey?: (c: Context) => string;
@@ -56,6 +61,8 @@ export function createStoreRoutes(options: StoreRoutesOptions): Hono {
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 
+  app.get('/keys', c => c.json({ keys: options.keyring ?? [] }));
+
   app.get('/listings/:id/reviews', async c => {
     try {
       const id = StoreListingIdSchema.safeParse(c.req.param('id'));
@@ -94,9 +101,12 @@ async function readJson(c: Context): Promise<unknown> {
  * Machine routes, mounted at `/internal/containers/:handle/store` (spec 2786 auth matrix): the
  * computer's machine-bound bearer names the owner; bodies are capped at 32 KB.
  */
-export function createStoreMachineRoutes(options: { db: PlatformDB | null; platformSecret: string | undefined }): Hono {
+export function createStoreMachineRoutes(options: { db: PlatformDB | null; platformSecret: string | undefined; artifacts?: StoreArtifactStore | null; signer?: StoreSigner | null }): Hono {
   const app = new Hono();
-  app.use('*', bodyLimit({ maxSize: 32 * 1024, onError: c => c.json({ error: 'too_large' }, 413) }));
+  const small = bodyLimit({ maxSize: 32 * 1024, onError: c => c.json({ error: 'too_large' }, 413) });
+  const submission = bodyLimit({ maxSize: 12 * 1024 * 1024, onError: c => c.json({ error: 'too_large' }, 413) });
+  // Submissions carry the artifact (8 MB as base64); every other machine route stays at 32 KB.
+  app.use('*', (c, next) => (c.req.path.endsWith('/submissions') ? submission : small)(c, next));
   app.use('*', async (c, next) => { c.header('Cache-Control', 'no-store'); await next(); });
 
   app.post('/installs', async c => {
@@ -106,6 +116,33 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
       if (!body.success) throw new StoreError('invalid_request');
       const recorded = await recordStoreInstall(options.db!, { listingId: body.data.listingId, ownerId: machine.ownerId, machineId: machine.machineId, source: body.data.source });
       return c.json({ recorded });
+    } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
+  });
+
+  app.post('/submissions', async c => {
+    try {
+      const machine = await authenticateStoreMachine(c, options.db, options.platformSecret);
+      if (!options.artifacts) throw new StoreError('unavailable');
+      const body = StoreSubmissionSchema.safeParse(await readJson(c));
+      if (!body.success) throw new StoreError('invalid_request');
+      return c.json(await submitStoreVersion(options.db!, options.artifacts, { ownerId: machine.ownerId, handle: machine.handle, submission: body.data }), 201);
+    } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
+  });
+
+  app.get('/listings/:id/artifact', async c => {
+    try {
+      const machine = await authenticateStoreMachine(c, options.db, options.platformSecret);
+      const id = StoreListingIdSchema.safeParse(c.req.param('id'));
+      if (!id.success) throw new StoreError('invalid_request');
+      if (!options.artifacts || !options.signer) throw new StoreError('unavailable');
+      return c.json(await signedArtifactFor(options.db!, options.artifacts, options.signer, id.data, machine.ownerId));
+    } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
+  });
+
+  app.get('/publisher/listings', async c => {
+    try {
+      const machine = await authenticateStoreMachine(c, options.db, options.platformSecret);
+      return c.json({ items: await listPublisherListings(options.db!, machine.ownerId) });
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 
@@ -120,5 +157,30 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 
+  return app;
+}
+
+/**
+ * Operator review queue, mounted at `/admin/store` behind the platform admin bearer. The Clerk
+ * reviewer console with the `STORE_REVIEWER_USER_IDS` allowlist (spec 2786 Q2) replaces it.
+ */
+export function createStoreAdminRoutes(options: { db: PlatformDB | null }): Hono {
+  const app = new Hono();
+  app.use('*', bodyLimit({ maxSize: 16 * 1024, onError: c => c.json({ error: 'too_large' }, 413) }));
+  app.get('/reviews', async c => {
+    try {
+      if (!options.db) throw new StoreError('unavailable');
+      return c.json({ items: await reviewQueue(options.db) });
+    } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
+  });
+  app.post('/reviews/:versionId/decision', async c => {
+    try {
+      if (!options.db) throw new StoreError('unavailable');
+      const versionId = z.uuid().safeParse(c.req.param('versionId'));
+      const body = StoreReviewDecisionSchema.safeParse(await readJson(c));
+      if (!versionId.success || !body.success) throw new StoreError('invalid_request');
+      return c.json(await decideStoreReview(options.db, { versionId: versionId.data, baseRevision: body.data.baseRevision, reviewerId: 'operator', decision: body.data.decision, ruleId: body.data.ruleId, message: body.data.message }));
+    } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
+  });
   return app;
 }
