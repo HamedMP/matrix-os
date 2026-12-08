@@ -28,6 +28,21 @@ beforeEach(() => { vi.stubGlobal("ResizeObserver", class { observe() {} unobserv
 afterEach(cleanup);
 
 describe("signed-out Studio", () => {
+  // P0 (Hamed, bugs/electron-signed-out-studio-visual.md): on a Mac the "vibrancy" material made the rail,
+  // titlebar and status bar transparent over a window that has no vibrancy (light, while content was dark),
+  // and the traffic-light inset was tied to that material.
+  it("on a Mac: one flat material, the traffic-light inset, and an open sidebar with a valid width", () => {
+    vi.stubGlobal("navigator", { ...navigator, platform: "MacIntel" });
+    const { container } = render(<SignedOutStudio onSignIn={vi.fn()} onAddSsh={vi.fn()} />);
+    expect(document.documentElement.getAttribute("data-studio-material")).toBe("flat");
+    expect(container.querySelector(".st-titlebar")).toHaveAttribute("data-traffic-lights", "native");
+    const shell = container.querySelector<HTMLElement>(".st-shell")!;
+    expect(shell).toHaveAttribute("data-sidebar", "open");
+    expect(shell.style.getPropertyValue("--st-sidebar-w")).toMatch(/^\d+px$/);
+    vi.unstubAllGlobals();
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  });
+
   it("says Not signed in, offers sign-in, and opens a new terminal as a tab", async () => {
     const onSignIn = vi.fn();
     render(<SignedOutStudio onSignIn={onSignIn} onAddSsh={vi.fn()} />);

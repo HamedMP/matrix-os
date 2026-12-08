@@ -11,7 +11,7 @@ import type { AttachManager } from "../terminal/attach-manager";
 import { localSessionName, useLocalTerminals } from "../terminal-window/use-local-terminals";
 import { useSshMachines } from "../terminal-window/use-ssh-machines";
 import { useStudioShell } from "../../stores/studio/studio-shell";
-import { desktopStudioMaterial, useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
+import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
 import { useFirstRun } from "./first-run-store";
 import { localStudioComputers } from "./local-studio-model";
 import type { LocalMachine, LocalTerminalFact } from "../../../../shared/local-terminals";
@@ -94,7 +94,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
         sidebarWidth={layout.sidebarWidth}
         sidebarCollapsed={layout.sidebarCollapsed}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
-        titlebar={<Titlebar signedIn={false} trafficLights={desktopStudioMaterial() === "vibrancy" ? "native" : "none"} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
+        titlebar={<Titlebar signedIn={false} trafficLights={desktopTrafficLights()} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
         rail={<Rail activeId="studio" isFlagOn={isFlagOn} onSelect={() => undefined} />}
         sidebar={(
           <StudioSidebar
