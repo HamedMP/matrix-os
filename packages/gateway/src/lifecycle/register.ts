@@ -61,6 +61,7 @@ export async function startLifecycleStudio(ctx: StudioV2StartupContext): Promise
     ...(ctx.usageHistory ? { history: ctx.usageHistory } : {}),
     homeMirrorStatus: () => ctx.homeMirrorReadiness.getStatus(),
     ...(ctx.kysely ? { ownerDb: ctx.kysely } : {}),
+    providerAccounts: async () => (await ctx.aiProviders.getSnapshot()).accounts,
     env: ctx.env as NodeJS.ProcessEnv,
   });
 }
