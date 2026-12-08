@@ -84,4 +84,3 @@ export function approvalFor(store: AgentsInboxStore, row: InboxRowModel, device:
   if (row.item.target.kind !== "approval" || !client) return undefined;
   return <ApprovalCard client={client} approvalId={row.item.target.approvalId} device={device} autoFocus={autoFocus} />;
 }
-

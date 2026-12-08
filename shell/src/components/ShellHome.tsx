@@ -22,6 +22,7 @@ import { CommandPalette } from "@/components/CommandPalette";
 import { createNotificationChatPresence, NotificationChatPresenceContext } from "@/components/notifications/NotificationChatPresence";
 import { ShellOwnerNotifications } from "@/components/notifications/WebNotifications";
 import { ApprovalDialog } from "@/components/ApprovalDialog";
+import { AgentNotificationHost } from "@/components/agents/AgentNotificationHost";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { createShellSnapshotScope } from "@/lib/shell-snapshot-cache";
 import { createShellChatNavigationScope } from "@/lib/chat-navigation-scope";
@@ -250,6 +251,8 @@ function ShellHomeBody({
 
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
         <ApprovalDialog />
+        {/* WS-4 agent toasts, above the Desktop/Studio switch so Web Studio gets them too. */}
+        {!isMobile && <AgentNotificationHost />}
       </div>
     </NotificationChatPresenceContext>
     </ChatProvider>

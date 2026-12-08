@@ -56,7 +56,9 @@ export function applyInboxPage(state: ComputerInboxState, items: readonly Activi
   }
   return {
     ...state, status: "ready", errorCode: null, items: capped(next), counts,
-    cursor: Math.max(state.cursor, counts.seq), answeredAt: now,
+    // A replacing page is the authoritative snapshot (after resync the log may have been reset to
+    // a lower seq); a merged page only moves the cursor forward.
+    cursor: replace ? counts.seq : Math.max(state.cursor, counts.seq), answeredAt: now,
   };
 }
 
@@ -132,10 +134,15 @@ export function summarizeInbox(computers: readonly ComputerInboxState[]): InboxS
   }
   if (answered.length === 0 && failed.length === 0) return { kind: "loading" };
   if (computers.length === 1 && failed.length === 1) return { kind: "error", code: computers[0]!.errorCode ?? "unknown" };
-  if (failed.length > 0 || pending.length > 0) {
+  // An answer from a computer that has since gone offline is stale: it is unreachable, not empty.
+  const offline = answered.filter((computer) => computer.connection === "offline");
+  if (failed.length > 0 || pending.length > 0 || offline.length > 0) {
     // A computer still loading has not answered: it never counts as empty.
-    return { kind: "partial", answered: answered.length, total: computers.length, unreachable: [...unreachable, ...pending.map((computer) => computer.name)] };
+    return { kind: "partial", answered: answered.length - offline.length, total: computers.length,
+      unreachable: [...unreachable, ...pending.map((computer) => computer.name), ...offline.map((computer) => computer.name)] };
   }
+  // The server says items are open that we have not loaded: never "caught up".
+  if (answered.some((computer) => (computer.counts?.open ?? 0) > 0)) return { kind: "loading" };
   return { kind: "caught_up", scope: computers.length === 1 ? "single" : "all" };
 }
 

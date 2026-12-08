@@ -17,6 +17,10 @@ const RECONNECT_BACKOFF_MS = [500, 1_000, 2_000, 5_000, 10_000] as const;
 const PING_MS = 20_000;
 const UNAVAILABLE_RETRY_MS = 5 * 60_000;
 const FIRST_PAGE = 100;
+/** Pages read per load (500 items), within INBOX_CLIENT_MAX_ROWS. */
+const MAX_PAGES = 5;
+/** Frames held while a resync reload is in flight; the resume after it replays the rest. */
+const RESYNC_BUFFER_MAX = 500;
 
 export interface AgentsInboxComputer {
   computerId: string;
@@ -113,13 +117,26 @@ export function createAgentsInboxStore(options: {
       }
     }
 
+    /** The first page and, following `nextCursor`, up to MAX_PAGES more, as one snapshot. */
+    async function listPages() {
+      const first = await computer.client.inbox.list({ limit: FIRST_PAGE });
+      const items = [...first.items];
+      let cursor = first.nextCursor;
+      for (let pages = 1; cursor && pages < MAX_PAGES && !stopped; pages += 1) {
+        const next = await computer.client.inbox.list({ limit: FIRST_PAGE, cursor });
+        items.push(...next.items);
+        cursor = next.nextCursor;
+      }
+      return { ...first, items };
+    }
+
     /** Returns whether the page landed. */
     async function load(): Promise<boolean> {
       const mine = ++generation;
       update(computer.computerId, (state) => ({ ...state, status: state.status === "ready" ? "ready" : "loading" }));
       try {
         const [page, nodes] = await Promise.all([
-          computer.client.inbox.list({ limit: FIRST_PAGE }),
+          listPages(),
           // Nodes are optional: an older gateway without them still shows the inbox.
           computer.client.nodes.list().catch((error: unknown) => {
             console.warn("[agents] nodes unavailable:", errorCode(error));
@@ -193,7 +210,12 @@ export function createAgentsInboxStore(options: {
             clearLost();
             set("live");
             buffering = [];
-            void load();
+            // Refetch, then resume the stream from the snapshot's seq so everything after it replays.
+            void load().then((landed) => {
+              if (!landed || stopped) return;
+              const cursor = states.find((candidate) => candidate.computerId === computer.computerId)?.cursor;
+              if (cursor !== undefined) socket?.send({ type: "resume", cursor });
+            });
             return;
           }
           if (frame.type === "error") {
@@ -201,8 +223,10 @@ export function createAgentsInboxStore(options: {
             return;
           }
           if (frame.type === "shutdown") return;
-          if (buffering) buffering.push(frame);
-          else applyFrame(frame);
+          // Bounded while reloading: anything past the cap replays through the resume above.
+          if (buffering) {
+            if (buffering.length < RESYNC_BUFFER_MAX) buffering.push(frame);
+          } else applyFrame(frame);
         },
         onClose() {
           socket = null;
