@@ -82,7 +82,27 @@ export interface OrganizationAuditTable {
   created_at: Generated<Date>;
 }
 
+export type AccessRequestKind = "app_access" | "new_invite";
+export type AccessRequestState = "pending" | "approved" | "denied" | "expired";
+
+export interface OrganizationAccessRequestsTable {
+  request_id: string;
+  organization_id: string;
+  kind: AccessRequestKind;
+  subject_ref: string;
+  requester_actor_id: string | null;
+  requester_email: string | null;
+  requested_level: string | null;
+  message: string | null;
+  state: AccessRequestState;
+  expires_at: Timestamp;
+  decided_by: string | null;
+  created_at: Timestamp;
+  revision: Generated<number>;
+}
+
 export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
+  organization_access_requests: OrganizationAccessRequestsTable;
   organization_audit: OrganizationAuditTable;
   organization_groups: OrganizationGroupsTable;
   organization_group_members: OrganizationGroupMembersTable;
@@ -92,8 +112,8 @@ export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
 }
 
 export const TEAM_ORG_SCHEMA_REVISION = {
-  generation: 1,
-  fingerprint: "ws11-team-org-a2-groups-invites-audit-v1",
+  generation: 2,
+  fingerprint: "ws11-team-org-a3-access-requests-audit-v2",
 } as const;
 
 export async function bootstrapTeamOrgDatabase(db: Kysely<TeamOrgDatabase>): Promise<void> {
@@ -189,6 +209,35 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
     )
   `.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_organization_audit_org_created ON organization_audit(organization_id, created_at DESC)`.execute(db);
+    CREATE TABLE IF NOT EXISTS organization_access_requests (
+      request_id UUID PRIMARY KEY,
+      organization_id TEXT NOT NULL CHECK (char_length(organization_id) BETWEEN 1 AND 128),
+      kind TEXT NOT NULL CHECK (kind IN ('app_access', 'new_invite')),
+      subject_ref TEXT NOT NULL CHECK (char_length(subject_ref) BETWEEN 1 AND 256),
+      requester_actor_id TEXT CHECK (requester_actor_id IS NULL OR char_length(requester_actor_id) BETWEEN 1 AND 128),
+      requester_email TEXT CHECK (requester_email IS NULL OR char_length(requester_email) BETWEEN 3 AND 320),
+      requested_level TEXT CHECK (requested_level IS NULL OR requested_level IN ('view', 'use', 'edit', 'own')),
+      message TEXT CHECK (message IS NULL OR char_length(message) <= 280),
+      state TEXT NOT NULL CHECK (state IN ('pending', 'approved', 'denied', 'expired')),
+      expires_at TIMESTAMPTZ NOT NULL,
+      decided_by TEXT CHECK (decided_by IS NULL OR char_length(decided_by) BETWEEN 1 AND 128),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+      CHECK (requester_actor_id IS NOT NULL OR requester_email IS NOT NULL)
+    )
+  `.execute(db);
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_organization_access_requests_pending
+      ON organization_access_requests(kind, subject_ref, coalesce(requester_actor_id, requester_email)) WHERE state = 'pending'
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_organization_access_requests_email_created
+      ON organization_access_requests(requester_email, created_at)
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_organization_access_requests_subject_created
+      ON organization_access_requests(subject_ref, created_at)
+  `.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS organization_settings (
       organization_id TEXT PRIMARY KEY CHECK (char_length(organization_id) BETWEEN 1 AND 128),

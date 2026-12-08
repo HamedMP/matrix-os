@@ -175,6 +175,35 @@ export class ClerkOrganizationUpstreamClient implements ClerkOrganizationUpstrea
     return { invitationId: body.id };
   }
 
+  /** Adds a member directly (link invites, spec 2789 R-17). An existing membership is success. */
+  async createMembership(organizationId: string, actorId: string, role: OrganizationManagementRole): Promise<void> {
+    const id = ClerkOrganizationIdSchema.parse(organizationId);
+    const response = await this.fetchImpl(`${CLERK_API_BASE}/organizations/${encodeURIComponent(id)}/memberships`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${this.options.secretKey}`, accept: "application/json", "content-type": "application/json" },
+      body: JSON.stringify({ user_id: ClerkActorIdSchema.parse(actorId), role: OrganizationManagementRoleSchema.parse(role) }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      redirect: "error",
+    });
+    await response.body?.cancel();
+    // 422 "already a member" is the idempotent outcome of a retried accept.
+    if (!response.ok && response.status !== 422) throw new Error(`Clerk upstream responded ${response.status}`);
+  }
+
+  /** Lower-cased verified email addresses of a user (email invites must match one). */
+  async listVerifiedEmails(actorId: string): Promise<string[]> {
+    const body = await this.getJson(`${CLERK_API_BASE}/users/${encodeURIComponent(ClerkActorIdSchema.parse(actorId))}`);
+    const parsed = z.object({
+      email_addresses: z.array(z.object({
+        email_address: z.string().max(320),
+        verification: z.object({ status: z.string().max(64) }).loose().nullable().optional(),
+      }).loose()).max(100),
+    }).loose().parse(body);
+    return parsed.email_addresses
+      .filter((entry) => entry.verification?.status === "verified")
+      .map((entry) => entry.email_address.trim().toLowerCase());
+  }
+
   async resendInvitation(organizationId: string, invitationId: string): Promise<void> {
     const invitation = (await this.listPendingInvitations(organizationId))
       .find((candidate) => candidate.invitationId === InvitationIdSchema.parse(invitationId));
