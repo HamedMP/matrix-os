@@ -24,7 +24,8 @@ function devOverride(env: Env): Map<string, boolean> {
     const off = item.startsWith("-");
     const name = off ? item.slice(1) : item;
     if (name === "all") {
-      for (const flag of Object.keys(PARENTS)) values.set(flag, !off);
+      // `all` turns features on; a kill switch is only ever set by name.
+      for (const flag of Object.keys(PARENTS)) if (!flag.endsWith("_kill")) values.set(flag, !off);
     } else if (name in PARENTS) {
       values.set(name, !off);
     }

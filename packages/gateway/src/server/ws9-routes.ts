@@ -5,6 +5,7 @@ import { createAppsCreatedWatcher } from "../apps-created/watcher.js";
 import { createNewAppPlacer, type NewAppPlacementRepository } from "../apps-created/placement.js";
 import { ws9FlagEnabled } from "../os-view-state/ws9-feature-gate.js";
 import { registerFileVersionRoutes } from "../files/versions-routes.js";
+import { registerBrowserRouteRoutes } from "../browser-route/routes.js";
 import type { FileChangeEvent } from "../watcher.js";
 import type { StudioV2ModuleHandle, StudioV2StartupContext } from "./studio-v2-startup.js";
 
@@ -60,7 +61,21 @@ export function registerWs9Routes(app: Hono, deps: Ws9RouteDeps = {}): Ws9Routes
 }
 
 /** WS-9 entry in the Studio v2 startup composer (D18). */
+/** Routed browser on: the workstream flag, and neither the kill flag nor `MATRIX_WS9_ROUTED_BROWSER=off`. */
+export function routedBrowserEnabled(env: Readonly<Record<string, string | undefined>>): boolean {
+  return ws9FlagEnabled(WS9_FLAGS.workstream, env)
+    && !ws9FlagEnabled(WS9_FLAGS.routedBrowserKill, env)
+    && env.MATRIX_WS9_ROUTED_BROWSER?.trim().toLowerCase() !== "off";
+}
+
 export async function startDesktopFilesStudio(ctx: StudioV2StartupContext): Promise<StudioV2ModuleHandle> {
+  const browserRoute = registerBrowserRouteRoutes({
+    app: ctx.app,
+    upgradeWebSocket: ctx.upgradeWebSocket,
+    requirePrincipal: ctx.requirePrincipal,
+    enabled: () => routedBrowserEnabled(ctx.env),
+    selfPorts: [Number(ctx.env.PORT ?? 4000), Number(ctx.env.MATRIX_SHELL_PORT ?? 3000)].filter((port) => Number.isInteger(port) && port > 0),
+  });
   const routes = registerWs9Routes(ctx.app, {
     env: ctx.env,
     homePath: ctx.homePath,
@@ -69,5 +84,10 @@ export async function startDesktopFilesStudio(ctx: StudioV2StartupContext): Prom
     osViewState: ctx.osViewState,
     onOsViewChanged: (ownerId, state) => ctx.broadcastToOwner(ownerId, { type: "os-view:changed", revision: state.revision, updatedAt: state.updatedAt }),
   });
-  return { close: () => routes.close() };
+  return {
+    close: () => {
+      browserRoute.close();
+      routes.close();
+    },
+  };
 }
