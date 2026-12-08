@@ -202,7 +202,7 @@ export function createStoreInstallJobs(options: {
     if (error instanceof GalleryError && error.status === 503 && /busy/i.test(error.message)) return "busy";
     if (error instanceof StoreError && error.code === "busy") return "busy";
     // The slug is taken (an app folder, or another listing's kept data): retrying cannot help.
-    if (error instanceof StoreError && error.code === "conflict") return "conflict";
+    if ((error instanceof StoreError && error.code === "conflict") || (error instanceof GalleryError && error.status === 409)) return "conflict";
     return "publish_failed";
   }
 
@@ -225,7 +225,12 @@ export function createStoreInstallJobs(options: {
       const alreadyInstalled = async () => {
         signal.throwIfAborted();
         await assertSlugNotHeldByAnotherListing(homePath, slug, listing.id);
-        if (!await pathExists(target)) return false;
+        if (!await pathExists(target)) {
+          // The gallery index can reserve the same slug from a nested owner app.
+          const listed = (await options.gallery.list()).find(app => app.id === slug);
+          if (listed?.installed) throw new StoreError("conflict");
+          return false;
+        }
         if (!await isGalleryInstall(homePath, slug, launchPath)) throw new StoreError("conflict");
         return true;
       };
@@ -275,7 +280,11 @@ export function createStoreInstallJobs(options: {
       const result = await options.gallery.install(slug);
       // The app was already there, so nothing was installed: what the owner set for it (a
       // revocation included) and its install record stay exactly as they were.
-      if (result.status === "already_installed") await restoreGrant();
+      if (result.status === "already_installed") {
+        await restoreGrant();
+        restoreGrant = null;
+        if (!await isGalleryInstall(homePath, slug, result.path)) throw new StoreError("conflict");
+      }
       restoreGrant = null;
       await removeInstallCheckpoint(homePath, slug).catch((error: unknown) => console.warn("[store] install checkpoint not removed", error instanceof Error ? error.name : "UnknownError"));
       return { launchPath: result.path, stepsDone: 4 };

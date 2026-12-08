@@ -5,7 +5,7 @@ import { Hono } from "hono";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { GalleryAppListing } from "../../../packages/contracts/src/app-gallery.js";
 import type { StoreConnectFailure } from "../../../packages/contracts/src/store/index.js";
 import type { AppGalleryService } from "../../../packages/gateway/src/app-gallery/service.js";
@@ -15,14 +15,18 @@ import { StoreView } from "../../../packages/ui/src/store/StoreView.js";
 import { storeRequestErrorFromBody, type StorePort } from "../../../packages/ui/src/store/store-port.js";
 
 let homePath = "";
-afterAll(async () => { if (homePath) await rm(homePath, { recursive: true, force: true }); });
-beforeAll(async () => {
+beforeEach(async () => {
   homePath = await mkdtemp(join(await realpath(tmpdir()), "matrix-store-dialog-"));
+});
+beforeAll(() => {
   // jsdom has no modal dialogs; the shared Dialog drives the native element.
   HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
   HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
 });
-afterEach(cleanup);
+afterEach(async () => {
+  cleanup();
+  await rm(homePath, { recursive: true, force: true });
+});
 
 const base = { collection: "personal" as const, category: "Finance", description: "A ledger for receipts", tagline: "Your spending", accent: "forest" as const, view: "finance" as const, entity: "Expense", fields: [{ key: "amount", label: "Amount", kind: "money" as const }], importGoal: "Extract receipts", highlights: ["Currency totals"] };
 const apps = [
@@ -39,6 +43,12 @@ function setup(options: { connectResult?: "connected" | StoreConnectFailure; fai
     async install(id) {
       if (options.failInstall) throw new Error("disk full at /home/matrix");
       if (options.gate) await options.gate;
+      const dir = join(homePath, "apps", id);
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "matrix.json"), JSON.stringify({
+        slug: id, name: apps.find(app => app.id === id)!.name, icon: `gallery-${id}`, listingTrust: "first_party",
+        runtime: "static", runtimeVersion: "^1.0.0", version: "1.0.0",
+      }));
       installed.add(id);
       return { status: "installed", slug: id, name: id, path: `apps/${id}` };
     },
@@ -200,7 +210,6 @@ describe("Store install dialog (79.5-79.8)", () => {
   it("an install that finishes while My apps is open shows up there (Greptile #4111)", async () => {
     let release!: () => void;
     const { port } = setup({ gate: new Promise<void>(r => { release = r; }) });
-    // The harness gallery writes no files, so count My apps reloads instead of looking for the row.
     let installedLoads = 0;
     const counting: StorePort = { ...port, installed: signal => { installedLoads += 1; return port.installed(signal); } };
     render(<StoreView port={counting} />);
@@ -212,6 +221,7 @@ describe("Store install dialog (79.5-79.8)", () => {
     await waitFor(() => expect(installedLoads).toBe(1));
     release();
     await waitFor(() => expect(installedLoads).toBe(2), { timeout: 5000 });
+    expect(await screen.findByRole("button", { name: "Open Notes" })).toBeTruthy();
   }, 10_000);
 
   it("closing the dialog while the start request is pending still turns Get into Open (Greptile #4111)", async () => {

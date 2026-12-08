@@ -287,6 +287,24 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
     expect(JSON.parse(await readFile(join(homePath, "apps/folio/matrix.json"), "utf8")).name).toBe("My Folio");
   });
 
+  it.each(["apps/folio", "apps/projects/folio"])("shows Get and refuses the install when an owner app at %s takes the slug", async path => {
+    const ownerDir = join(homePath, path);
+    await mkdirP(ownerDir, { recursive: true });
+    const ownerManifest = { name: "My Folio", slug: "folio", runtime: "static", runtimeVersion: "^1.0.0", version: "1.0.0", listingTrust: "first_party" };
+    await writeFile(join(ownerDir, "matrix.json"), JSON.stringify(ownerManifest));
+    await writeFile(join(ownerDir, "index.html"), "<html>Owner app</html>");
+    const app = build();
+    const listing = await (await app.request("/api/store/listings/matrix:folio")).json();
+    expect(listing).toMatchObject({ installed: false });
+    expect(listing).not.toHaveProperty("launchPath");
+    const home = await (await app.request("/api/store/catalog/home")).json();
+    expect(home.sections.madeByMatrix.items).toContainEqual(expect.objectContaining({ id: "matrix:folio", installed: false }));
+    const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: "matrix:folio" })).json());
+    expect(plan.alreadyInstalled).toBe(false);
+    expect(await waitForTerminal(app, (await startJob(app, "folio")).id)).toMatchObject({ state: "failed", errorCode: "conflict" });
+    expect(JSON.parse(await readFile(join(ownerDir, "matrix.json"), "utf8"))).toEqual(ownerManifest);
+  });
+
   it("an Undo token for another app restores nothing (Greptile #4109)", async () => {
     const app = build();
     for (const id of ["notes", "folio"]) {
