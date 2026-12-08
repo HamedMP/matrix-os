@@ -16,6 +16,8 @@ export interface InboxState {
   states: Record<string, ComputerInboxState>;
   loading: boolean;
   inventoryFailed: boolean;
+  /** Computers whose last Inbox read failed, even when earlier items are still shown. */
+  failing?: readonly string[];
   refresh: () => Promise<void>;
 }
 
@@ -35,8 +37,11 @@ export function useInbox(studio: StudioComputersState, now: number): InboxState 
     })),
   });
   const states: Record<string, ComputerInboxState> = {};
+  // A refresh that failed leaves the last items on screen, but the computer did not answer.
+  const failing: string[] = [];
   reachable.forEach((computer, index) => {
     const query = queries[index];
+    if (query?.isError) failing.push(computer.id);
     if (query?.data) states[computer.id] = { kind: "ok", items: query.data.items, asOf: query.data.asOf, complete: query.data.nextCursor === null };
     else if (query?.error instanceof FeatureUnsupportedError) states[computer.id] = { kind: "unsupported" };
     else if (query?.isError) states[computer.id] = { kind: "error" };
@@ -50,6 +55,7 @@ export function useInbox(studio: StudioComputersState, now: number): InboxState 
     states,
     loading: studio.loading || (queries.length > 0 && queries.every((query) => query.isPending)),
     inventoryFailed: studio.failed,
+    failing,
     refresh,
   };
 }
