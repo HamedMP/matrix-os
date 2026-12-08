@@ -82,9 +82,13 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="web-mobile-studio">
+      <div className="relative flex min-h-0 flex-1 flex-col">
       {tab === "studio" ? <StudioTab data={data} now={now} onOpen={open} /> : null}
       {tab === "studio" ? (
-        <WebPushPrePrompt agentStarted={allSessions(data.states).some((session) => Boolean(session.agent))} needsYouNow={needsYouCount(data.inbox) > 0} />
+        // Over Studio, never in its flow: the prompt appears after data loads and must not move the list (UX: no layout shift).
+        <div data-testid="web-push-overlay" className="pointer-events-none absolute inset-x-0 bottom-0 z-10">
+          <WebPushPrePrompt agentStarted={allSessions(data.states).some((session) => Boolean(session.agent))} needsYouNow={needsYouCount(data.inbox) > 0} />
+        </div>
       ) : null}
       {tab === "inbox" ? <InboxTab data={data} decisions={decisions} now={now} onOpenSession={(computerId, sessionRef) => open({ id: sessionRef, computerId } as StudioSession)} /> : null}
       {tab === "rabbits" || tab === "brain" ? (
@@ -108,6 +112,7 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
           ))}
         </div>
       ) : null}
+      </div>
       <WebMobileTabBar active={tab} inboxCount={needsYouCount(data.inbox)} onSelect={setTab} />
     </div>
   );

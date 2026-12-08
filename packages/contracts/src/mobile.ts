@@ -574,6 +574,8 @@ export interface MergedInbox {
   unsupported: string[];
   /** Computers whose list was cut at the memory cap: later items may need you. */
   partial: string[];
+  /** The account has more computers than its list returned: those were not checked. */
+  listIncomplete?: boolean;
 }
 
 /** Needs-you first, oldest first, across every computer (MB-I1); the rest newest first under "Earlier". */
@@ -581,6 +583,7 @@ export function mergeInbox(
   computers: readonly { id: string; label: string }[],
   states: Readonly<Record<string, ComputerInboxState>>,
   now: number,
+  options: { listIncomplete?: boolean } = {},
 ): MergedInbox {
   const needsYou: MergedInboxItem[] = [];
   const earlier: MergedInboxItem[] = [];
@@ -609,7 +612,7 @@ export function mergeInbox(
   }
   needsYou.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   earlier.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
-  return { needsYou, earlier, answered, unreachable, unsupported, partial };
+  return { needsYou, earlier, answered, unreachable, unsupported, partial, ...(options.listIncomplete ? { listIncomplete: true } : {}) };
 }
 
 /**
@@ -627,6 +630,13 @@ export function inboxEmptyMessage(merged: MergedInbox): { title: string; detail:
     return {
       title: `${silent.length} ${silent.length === 1 ? "computer" : "computers"} unreachable: can't confirm`,
       detail: `Nothing needs you on ${merged.answered} of ${merged.answered + silent.length}. Not heard from: ${names}.`,
+      caughtUp: false,
+    };
+  }
+  if (merged.listIncomplete) {
+    return {
+      title: "Can't confirm every computer",
+      detail: `Nothing needs you on the ${merged.answered === 1 ? "computer" : `${merged.answered} computers`} checked. Your other computers were not listed.`,
       caughtUp: false,
     };
   }
