@@ -122,13 +122,13 @@ describe("hatch commit (FR-11)", () => {
   });
 
   it("locks a draft while it hatches, and frees it again when the hatcher refuses", async () => {
-    const { RabbitError } = await import("../../../packages/gateway/src/rabbits/errors.js");
+    const { RabbitHatchRefusedError } = await import("../../../packages/gateway/src/rabbits/hatch-service.js");
     let release: () => void = () => undefined;
     let refuse = false;
     harness = await createRabbitHarness({
       wrapHatcher: (inner) => ({
         async create(ownerId, input) {
-          if (refuse) throw new RabbitError("capacity");
+          if (refuse) throw new RabbitHatchRefusedError("capacity");
           await new Promise<void>((resolve) => { release = resolve; });
           return inner.create(ownerId, input);
         },
@@ -162,6 +162,22 @@ describe("hatch commit (FR-11)", () => {
     expect(profile.autonomy).toBe("ask_risky");
     expect(profile.name.length).toBeLessThanOrEqual(80);
     expect(profile.name.endsWith(" 2")).toBe(true);
+  });
+
+  it("keeps the claim after an ambiguous failure, so the same request finishes one rabbit with its name", async () => {
+    const { RabbitError } = await import("../../../packages/gateway/src/rabbits/errors.js");
+    let fail = true;
+    harness = await createRabbitHarness({ wrapHatcher: (inner) => ({ async create(ownerId, input) {
+      const created = await inner.create(ownerId, input);
+      if (fail) { fail = false; throw new RabbitError("unavailable"); }
+      return created;
+    } }) });
+    const { draft: created } = await draft(harness, "req_ambiguous", { purpose: "Watch CI" });
+    const body = { baseRevision: created.revision, clientRequestId: "req_hatch_amb" };
+    expect((await send(harness, "POST", `/api/rabbits/drafts/${created.draftId}/hatch`, body)).status).toBe(503);
+    expect((await send(harness, "PATCH", `/api/rabbits/drafts/${created.draftId}`, { baseRevision: created.revision, payload: { purpose: "Other" } })).status).toBe(409);
+    expect((await send(harness, "POST", `/api/rabbits/drafts/${created.draftId}/hatch`, body)).status).toBe(200);
+    expect(await harness.agents.list({ type: "personal", ownerId: OWNER })).toHaveLength(1);
   });
 
   it("gives two concurrent hatches different default names", async () => {

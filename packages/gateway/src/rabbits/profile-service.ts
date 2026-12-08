@@ -95,26 +95,34 @@ export class RabbitProfileService {
   }
 
   /** Character edits reach the runs: recompile and store the instructions on the agent. */
+  /**
+   * Character edits reach the runs. Each attempt compiles from the newest saved profile and writes it; if the
+   * profile moved on meanwhile, it compiles again, so an older save can never leave older instructions behind.
+   */
   private async syncInstructions(ownerId: string, profile: RabbitProfile): Promise<void> {
     const owner = { type: "personal" as const, ownerId };
-    const instructions = compileRabbitInstructions({
-      name: profile.name, career: profile.career, purpose: profile.purpose ?? "", aspirations: profile.aspirations,
-      traitChips: profile.traitChips, sliders: profile.sliders,
-    });
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const agent = await this.options.agents.get(owner, profile.rabbitId);
+    let latest = profile;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const instructions = compileRabbitInstructions({
+        name: latest.name, career: latest.career, purpose: latest.purpose ?? "", aspirations: latest.aspirations,
+        traitChips: latest.traitChips, sliders: latest.sliders,
+      });
+      const agent = await this.options.agents.get(owner, latest.rabbitId);
       if (!agent || agent.archived) throw new RabbitError("not_found");
       try {
-        await this.options.agents.setInstructions(owner, profile.rabbitId, agent.revision, instructions);
-        return;
+        await this.options.agents.setInstructions(owner, latest.rabbitId, agent.revision, instructions);
       } catch (error: unknown) {
-        // One retry covers a concurrent agent write; anything else is reported, the saved profile stays.
-        if (attempt === 1) {
-          console.warn("[rabbits] instructions sync failed", error instanceof Error ? error.name : "UnknownError");
-          throw new RabbitError("unavailable");
-        }
+        // A concurrent agent write: try again from the newest profile; the saved profile always stays.
+        console.warn("[rabbits] instructions write retried", error instanceof Error ? error.name : "UnknownError");
+        latest = await this.profile(ownerId, latest.rabbitId);
+        continue;
       }
+      const now = await this.profile(ownerId, latest.rabbitId);
+      if (now.revision === latest.revision) return;
+      latest = now;
     }
+    console.warn("[rabbits] instructions sync did not settle");
+    throw new RabbitError("unavailable");
   }
 
   /** FR-16 human-only: the route rejects every token before this runs. */
