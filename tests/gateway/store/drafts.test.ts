@@ -703,13 +703,16 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     const dir = join(homePath, "data/store-staging/drafts", created.id);
     await writeFile(join(dir, `draft.json.${crypto.randomUUID()}.tmp`), "{");
     const stored = JSON.parse(await readFile(join(dir, "draft.json"), "utf8")) as Record<string, unknown> & { cleanGeneration?: string };
+    const original = await readFile(join(appDir("garden"), "index.html"));
     await rename(join(dir, stored.cleanGeneration!), join(dir, "clean.old"));
     delete stored.cleanGeneration;
     await writeFile(join(dir, "draft.json"), JSON.stringify(stored));
     await mkdir(join(dir, "clean"));
+    await writeFile(join(dir, "clean/index.html"), "<p>Uncommitted replacement</p>");
     await mkdir(join(dir, "clean.next"));
     const fresh = build();
     expect((await fresh.request(`/api/store/drafts/${created.id}`)).status).toBe(200);
     expect((await readdir(dir)).sort()).toEqual(["clean", "draft.json"]);
+    expect(await readFile(join(dir, "clean/index.html"))).toEqual(original);
   });
 });
