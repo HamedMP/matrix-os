@@ -61,4 +61,10 @@ describe("rabbit action gate (FR-16 enforcement)", () => {
     await on.assert({ ownerId: OWNER, chatId: "chat_1", runId: "run_1", kind: "managed_chat" } as never, push);
     expect(check).not.toHaveBeenCalled();
   });
+
+  it("treats a computer with no rabbit ledger yet as having no deny rules", async () => {
+    const missing = Object.assign(new Error("relation does not exist"), { code: "42P01" });
+    const gate = createRabbitActionGate({ check: vi.fn(async () => { throw missing; }) }, { enabled: async () => true });
+    await expect(gate.assert(bot("bot_aaaaaaaaaaaaaaaa"), push)).resolves.toBeUndefined();
+  });
 });

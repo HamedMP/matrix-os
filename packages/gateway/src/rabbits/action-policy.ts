@@ -42,7 +42,7 @@ function pathOverride(overrides: RabbitActionOverrides, action: string): RabbitA
   return best ? { ...overrides, [action]: best } : overrides;
 }
 
-export function createRabbitActionPolicy(db: Kysely<unknown>, options: {
+export function createRabbitActionPolicy<Database>(db: Kysely<Database>, options: {
   /** Owner approval rules (34.13); added with the approval-rules table. */
   ownerRules?: (ownerId: string) => Promise<Partial<Record<string, "ask" | "deny">>>;
   /** Org policy denies (WS-11). */
