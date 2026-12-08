@@ -43,6 +43,9 @@ export interface AccountTerminalLook {
   ligatures: boolean;
   cursorStyle: TerminalCursorStyle;
   cursorBlink: boolean;
+  lineHeight?: number;
+  scrollback?: number;
+  optionAsMeta?: boolean;
 }
 
 interface TerminalSettings {
