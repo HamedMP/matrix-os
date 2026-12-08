@@ -1,4 +1,5 @@
-import { FileCode2, FolderTree, X } from "@renderer/lib/hugeicons";
+import { EditorFileTabs } from "@matrix-os/ui";
+import { FileCode2, FolderTree } from "@renderer/lib/hugeicons";
 import { useEffect, useState } from "react";
 import { Button, Dialog, EmptyState } from "../../design/primitives";
 import RetainedPane from "../../design/RetainedPane";
@@ -60,22 +61,12 @@ export default function DesktopEditorWorkspace() {
         />
       </aside>
       <section aria-label="Editor workspace" className="flex min-w-0 flex-1 flex-col">
-        <div role="tablist" aria-label="Open editor files" className="flex h-10 shrink-0 items-end gap-1 overflow-x-auto border-b px-2" style={{ borderColor: "var(--border-subtle)", background: "var(--bg-app)" }}>
-          {paths.map((path) => {
-            const active = path === activePath;
-            const dirty = dirtyPaths.includes(path);
-            return (
-              <div key={path} className="flex h-8 shrink-0 items-center rounded-t-lg border border-b-0" style={{ borderColor: "var(--border-subtle)", background: active ? "var(--bg-surface)" : "transparent" }}>
-                <button type="button" role="tab" aria-selected={active} aria-label={basename(path)} title={path} onClick={() => setActive(path)} className="flex h-full max-w-56 items-center gap-2 px-3 text-xs outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]" style={{ color: active ? "var(--text-primary)" : "var(--text-tertiary)" }}>
-                  <FileCode2 size={13} aria-hidden />
-                  <span className="truncate">{basename(path)}</span>
-                  {dirty ? <span aria-label="Unsaved" className="size-1.5 shrink-0 rounded-full bg-[var(--accent)]" /> : null}
-                </button>
-                <button type="button" aria-label={`Close ${basename(path)}`} onClick={() => requestClose(path)} className="mr-1 flex size-6 items-center justify-center rounded hover:bg-[var(--bg-hover)]" style={{ color: "var(--text-tertiary)" }}><X size={12} /></button>
-              </div>
-            );
-          })}
-        </div>
+        <EditorFileTabs
+          tabs={paths.map(path => ({ path, dirty: dirtyPaths.includes(path) }))}
+          activePath={activePath}
+          onSelect={setActive}
+          onClose={requestClose}
+        />
         {error ? (
           <div role="alert" className="flex items-center justify-between gap-3 border-b px-3 py-2 text-xs" style={{ borderColor: "var(--border-subtle)", color: "var(--danger-text)" }}>
             <span>{error}</span><Button variant="ghost" onClick={clearError}>Dismiss</Button>
