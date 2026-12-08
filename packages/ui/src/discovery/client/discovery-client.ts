@@ -1,6 +1,11 @@
 import type { z } from "zod/v4";
 import { z as zod } from "zod/v4";
 import {
+  CONSENT_POLICY_VERSION,
+  DELETE_CONFIRMATION,
+  MyInterviewSchema,
+  RespondentSessionSchema,
+  SharedTranscriptListSchema,
   InterviewListSchema,
   InterviewSchema,
   InvitationBatchResultSchema,
@@ -122,10 +127,26 @@ export function createDiscoveryClient(options: DiscoveryClientOptions) {
       remind: (programmeId: string, interviewId: string, invitationIds: string[]) =>
         call(RemindResultSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/invitations/remind`, { method: "POST", body: { invitationIds } }),
     },
+    sessions: {
+      mine: (programmeId: string, interviewId: string, signal?: AbortSignal) => call(MyInterviewSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/mine`, { signal }),
+      start: (programmeId: string, interviewId: string) =>
+        call(RespondentSessionSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/sessions`, { method: "POST", body: { mode: "text", consent: { decision: "agreed", policyVersion: CONSENT_POLICY_VERSION } } }),
+      decline: (programmeId: string, interviewId: string, followUp: "none" | "remind_friday" | "talk_to_person" = "none") =>
+        call(OkSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/decline`, { method: "POST", body: { policyVersion: CONSENT_POLICY_VERSION, followUp } }),
+      get: (sessionId: string, signal?: AbortSignal) => call(RespondentSessionSchema, `/sessions/${enc(sessionId)}`, { signal }),
+      answer: (sessionId: string, baseRevision: number, text: string) => call(RespondentSessionSchema, `/sessions/${enc(sessionId)}/answers`, { method: "POST", body: { baseRevision, text } }),
+      control: (sessionId: string, baseRevision: number, action: "pause" | "resume" | "end") => call(RespondentSessionSchema, `/sessions/${enc(sessionId)}/${action}`, { method: "POST", body: { baseRevision } }),
+      editSegment: (sessionId: string, seq: number, baseRevision: number, text: string) => call(RespondentSessionSchema, `/sessions/${enc(sessionId)}/segments/${seq}`, { method: "PATCH", body: { baseRevision, text } }),
+      share: (sessionId: string, baseRevision: number, choices: { showName: boolean; keepAudio: boolean }) => call(RespondentSessionSchema, `/sessions/${enc(sessionId)}/share`, { method: "POST", body: { baseRevision, ...choices } }),
+      deleteEverything: (sessionId: string, confirm: string) => call(OkSchema, `/sessions/${enc(sessionId)}`, { method: "DELETE", body: { confirm } }),
+      transcripts: (programmeId: string, interviewId: string, signal?: AbortSignal) => call(SharedTranscriptListSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/transcripts`, { signal }),
+    },
   };
 }
 
 const enc = encodeURIComponent;
+const OkSchema = zod.strictObject({ ok: zod.literal(true) });
+export { DELETE_CONFIRMATION };
 const PersonaListSchema = zod.strictObject({ items: zod.array(zod.string().max(40)).max(20) });
 
 export type DiscoveryClient = ReturnType<typeof createDiscoveryClient>;

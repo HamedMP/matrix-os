@@ -7,12 +7,15 @@ import { StatusPill } from "../primitives/StatusPill.js";
 import { useSingleKeyShortcut } from "../use-shortcut.js";
 import { InterviewWizard } from "./InterviewWizard.js";
 import { InviteManager } from "./InviteManager.js";
+import { RespondentFlow } from "../respond/RespondentFlow.js";
 
 type Mode = { kind: "list" } | { kind: "edit"; interview: Interview | null } | { kind: "detail"; interviewId: string };
 
 const STATUS_TONE = { draft: "neutral", published: "success", archived: "neutral" } as const;
 const STATUS_LABEL = { draft: "Draft", published: "Published", archived: "Archived" } as const;
-const TABS = [{ id: "invite", label: "Invite" }, { id: "responses", label: "Responses" }, { id: "results", label: "Results" }] as const;
+const ADMIN_TABS = [{ id: "invite", label: "Invite" }, { id: "mine", label: "My interview" }, { id: "responses", label: "Responses" }, { id: "results", label: "Results" }] as const;
+const MEMBER_TABS = [{ id: "mine", label: "My interview" }] as const;
+type DetailTab = (typeof ADMIN_TABS)[number]["id"];
 
 /** Interviews for one programme: list, 78.2 create/edit, 78.3 invite. `N` starts a new interview. */
 export function InterviewsView({ client, programme, isAdmin, now }: { client: DiscoveryClient; programme: Programme; isAdmin: boolean; now: () => number }) {
@@ -66,7 +69,7 @@ export function InterviewsView({ client, programme, isAdmin, now }: { client: Di
   if (items.length === 0) {
     return <div className="mdisc-tile-wrap"><EmptyTile kind="interviews" {...(isAdmin ? { onAction: startNew } : {})} actionDisabledReason="Only programme admins plan interviews" /></div>;
   }
-  return <InterviewList items={items} isAdmin={isAdmin} onNew={startNew} onOpen={(item) => setMode(item.status === "draft" && isAdmin ? { kind: "edit", interview: item } : { kind: "detail", interviewId: item.id })} />;
+  return <InterviewList items={isAdmin ? items : items.filter((item) => item.status === "published")} isAdmin={isAdmin} onNew={startNew} onOpen={(item) => setMode(item.status === "draft" && isAdmin ? { kind: "edit", interview: item } : { kind: "detail", interviewId: item.id })} />;
 }
 
 function InterviewList({ items, isAdmin, onNew, onOpen }: { items: Interview[]; isAdmin: boolean; onNew: () => void; onOpen: (item: Interview) => void }) {
@@ -95,7 +98,8 @@ function InterviewList({ items, isAdmin, onNew, onOpen }: { items: Interview[]; 
 function InterviewDetail({ client, programme, interview, isAdmin, now, onBack, onEdit }: {
   client: DiscoveryClient; programme: Programme; interview: Interview; isAdmin: boolean; now: () => number; onBack: () => void; onEdit: () => void;
 }) {
-  const [tab, setTab] = useState<"invite" | "responses" | "results">("invite");
+  const [tab, setTab] = useState<DetailTab>(isAdmin ? "invite" : "mine");
+  const tabs = isAdmin ? ADMIN_TABS : MEMBER_TABS;
   return (
     <div className="mdisc-detail">
       <header className="mdisc-card-head">
@@ -104,17 +108,22 @@ function InterviewDetail({ client, programme, interview, isAdmin, now, onBack, o
         <h3>{interview.draft.title || "Untitled interview"}</h3>
         <span className="mdisc-muted">{STATUS_LABEL[interview.status]} · {interview.draft.interviewer.maxMinutes} min · {interview.draft.interviewer.name}</span>
         {isAdmin ? <button type="button" className="mdisc-button mdisc-push" onClick={onEdit}><Pencil size={14} aria-hidden="true" /> Edit</button> : null}
+        {isAdmin && interview.status === "published" ? <button type="button" className="mdisc-button mdisc-button-dark" onClick={() => setTab("mine")}>Start my own interview</button> : null}
       </header>
       <div className="mdisc-tabs" role="tablist" aria-label="Interview">
-        {TABS.map((t) => <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>)}
+        {tabs.map((t) => <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>)}
       </div>
-      {tab !== "invite" ? (
-        <div className="mdisc-tile-wrap"><EmptyTile kind={tab === "responses" ? "responses" : "interviews"} /></div>
-      ) : isAdmin ? (
-        <InviteManager client={client} programmeId={programme.id} interview={interview} teams={programme.teams} now={now} />
-      ) : (
-        <p className="mdisc-muted">Only programme admins manage invitations.</p>
-      )}
+      <DetailTabBody tab={tab} client={client} programme={programme} interview={interview} isAdmin={isAdmin} now={now} />
     </div>
   );
+}
+
+function DetailTabBody({ tab, client, programme, interview, isAdmin, now }: { tab: DetailTab; client: DiscoveryClient; programme: Programme; interview: Interview; isAdmin: boolean; now: () => number }) {
+  if (tab === "mine") {
+    if (interview.status !== "published") return <p className="mdisc-muted">Publish the interview to take it yourself.</p>;
+    return <RespondentFlow client={client} programmeId={programme.id} interviewId={interview.id} interviewer={interview.draft.interviewer.name} title={interview.draft.title} voiceAvailable={false} now={now} />;
+  }
+  if (tab !== "invite") return <div className="mdisc-tile-wrap"><EmptyTile kind={tab === "responses" ? "responses" : "interviews"} /></div>;
+  if (!isAdmin) return <p className="mdisc-muted">Only programme admins manage invitations.</p>;
+  return <InviteManager client={client} programmeId={programme.id} interview={interview} teams={programme.teams} now={now} />;
 }

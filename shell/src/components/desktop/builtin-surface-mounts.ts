@@ -5,4 +5,6 @@ import "../agents/agents-builtin";
 import "@/components/rabbits/rabbits-builtin";
 import "../brain/register-brain-surface";
 import "@/components/store/web-store-surface";
+import "@/components/discovery/discover-builtin";
+
 export {};

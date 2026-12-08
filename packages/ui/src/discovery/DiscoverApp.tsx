@@ -31,12 +31,14 @@ export interface DiscoverAppProps {
   hideNav?: boolean;
   now?: () => number;
   pollMs?: number;
+  /** The view to open on (a Studio tab's `params.view`). */
+  initialView?: DiscoveryView;
 }
 
 type DiscoveryState = ReturnType<typeof useDiscovery>;
 
 /** The `__discover__` built-in: Discovery home, first run and the Discovery views (spec 2790). */
-export function DiscoverApp({ baseUrl = "", client: injected, captureAvailable = false, hideNav = false, now = Date.now, pollMs }: DiscoverAppProps) {
+export function DiscoverApp({ baseUrl = "", client: injected, captureAvailable = false, hideNav = false, now = Date.now, pollMs, initialView = "programmes" }: DiscoverAppProps) {
   const client = useMemo(() => injected ?? createDiscoveryClient({ baseUrl }), [injected, baseUrl]);
   const state = useDiscovery(client, pollMs ? { pollMs } : {});
   const showSkeleton = useDelayedFlag(state.load.kind === "loading");
@@ -50,11 +52,11 @@ export function DiscoverApp({ baseUrl = "", client: injected, captureAvailable =
   if (state.load.kind === "loading" || !state.status) {
     return <div className="mdisc-root" aria-busy="true">{showSkeleton ? <div className="mdisc-skeleton" aria-label="Loading Discover" /> : null}</div>;
   }
-  return <DiscoverWorkspace state={state} client={client} captureAvailable={captureAvailable} hideNav={hideNav} now={now} />;
+  return <DiscoverWorkspace key={initialView} state={state} client={client} captureAvailable={captureAvailable} hideNav={hideNav} now={now} initialView={initialView} />;
 }
 
-function DiscoverWorkspace({ state, client, captureAvailable, hideNav, now }: { state: DiscoveryState; client: DiscoveryClient; captureAvailable: boolean; hideNav: boolean; now: () => number }) {
-  const [view, setView] = useState<DiscoveryView>("programmes");
+function DiscoverWorkspace({ state, client, captureAvailable, hideNav, now, initialView }: { state: DiscoveryState; client: DiscoveryClient; captureAvailable: boolean; hideNav: boolean; now: () => number; initialView: DiscoveryView }) {
+  const [view, setView] = useState<DiscoveryView>(initialView);
   const [creating, setCreating] = useState(false);
   const afterCreate = useRef<DiscoveryView>("programmes");
   const status = state.status!;

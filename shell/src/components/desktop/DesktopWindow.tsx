@@ -28,7 +28,6 @@ import "./builtin-surface-mounts";
 import { RegisteredBuiltinSurface } from "./ws9-builtins";
 import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
 import { sharedAppWindowPath, sharedAppWindowTitle } from "@/lib/shared-app-target";
-import { DiscoverWindow } from "@/components/discovery/DiscoverWindow";
 
 export function hasActiveWindowInteraction(
   drag: unknown | null,
