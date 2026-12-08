@@ -86,8 +86,10 @@ export async function bootstrapChatImports<Database extends ChatImportDatabase>(
   await sql`ALTER TABLE local_chat_import_jobs ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ`.execute(db);
   // ChatGPT, Claude and Gemini exports (spec 2793 D2, R-IMP-7) publish through the same jobs; widen an older check once.
   await sql`DO $$ BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'local_chat_import_jobs_harness_check'
-        AND pg_get_constraintdef(oid) LIKE '%gemini%') THEN
+    IF NOT COALESCE((
+      SELECT pg_get_constraintdef(oid) LIKE '%gemini%' FROM pg_constraint
+      WHERE conrelid = 'local_chat_import_jobs'::regclass AND conname = 'local_chat_import_jobs_harness_check'
+    ), FALSE) THEN
       ALTER TABLE local_chat_import_jobs DROP CONSTRAINT IF EXISTS local_chat_import_jobs_harness_check;
       ALTER TABLE local_chat_import_jobs ADD CONSTRAINT local_chat_import_jobs_harness_check CHECK (harness IN ('codex','claude','chatgpt','claude_ai','gemini'));
     END IF;
