@@ -36,3 +36,12 @@ it("applies a pause that commits first: a concurrent remember after it stores no
   await memory.setSettings(owner, { baseRevision: 0, paused: true });
   await expect(memory.remember(owner, { content: "Late fact", kind: "fact", source, state: "active" })).rejects.toMatchObject({ reason: "paused" });
 });
+
+it("imports legacy kernel memories once when two gateways race at boot", async () => {
+  const { importLegacyKernelMemories } = await import("../../../packages/gateway/src/memory/legacy-kernel-import.js");
+  const rows = Array.from({ length: 20 }, (_, i) => ({ id: `legacy-${i}`, content: `Legacy fact ${i}`, category: "fact", createdAt: null }));
+  const results = await Promise.all([0, 1, 2].map(() => importLegacyKernelMemories(fixture.db as never, owner, () => rows)));
+  expect(results.reduce((sum, r) => sum + r.imported, 0)).toBe(20);
+  const count = await sql<{ count: string }>`SELECT count(*)::text AS count FROM memory_items WHERE legacy_id IS NOT NULL`.execute(fixture.db);
+  expect(count.rows[0]?.count).toBe("20");
+});

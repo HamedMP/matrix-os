@@ -75,6 +75,7 @@ export { buildSafeModePrompt, safeModeAgentDef } from "./safe-mode.js";
 export { loadHandle, saveIdentity, deriveAiHandle } from "./identity.js";
 export type { Identity } from "./identity.js";
 export { createMemoryStore, extractMemories } from "./memory.js";
+export { kernelMemoryKind, type KernelMemoryPort, type KernelMemoryItem, type KernelMemoryKind } from "./memory-port.js";
 export type { MemoryStore, MemoryEntry, MemoryCandidate } from "./memory.js";
 export { createImageClient, DEFAULT_ICON_STYLE, loadIconStyle, buildIconPrompt, generateIconBatch } from "./image-gen.js";
 export type { ImageClient, ImageResult, IconBatchResult } from "./image-gen.js";

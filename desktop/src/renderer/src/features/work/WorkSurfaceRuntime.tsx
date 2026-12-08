@@ -1,3 +1,4 @@
+import { useDesktopArchiveStudio } from "../chat/use-desktop-archive-studio";
 import type { Project } from "../../stores/board";
 import { chatImportSourceVersionUrl } from "@matrix-os/ui";
 import { useWorkAgentDraftRequest } from "./use-work-agent-draft-request";
@@ -133,11 +134,12 @@ export function WorkArchiveProvider({ children }: { children: ReactNode }) {
 }
 
 export function WorkArchiveOutlet({ client, projects, children }: { client: CanonicalChatClient | null; projects: readonly Project[]; children: ReactNode }) {
+  const archiveStudio = useDesktopArchiveStudio();
   const archive = useWorkArchiveNavigation();
   const showingArchive = Boolean(archive?.open && client);
   return <>
     <div hidden={showingArchive} className={showingArchive ? "hidden" : "contents"}>{children}</div>
-    {showingArchive && client && archive ? <ArchivedChatsPage client={client} projects={projects} onChanged={() => archive.changed("page")} refreshVersion={archive.version}/> : null}
+    {showingArchive && client && archive ? <ArchivedChatsPage client={client} projects={projects} onChanged={() => archive.changed("page")} refreshVersion={archive.version} {...(archiveStudio ? { studio: archiveStudio } : {})}/> : null}
   </>;
 }
 
