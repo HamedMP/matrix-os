@@ -1,12 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { useUsageStatus, type UsageSummaryLoader } from "./use-usage-status.js";
 import { Gauge } from "lucide-react";
-import {
-  UsageStatusSummarySchema,
-  usageStatusIsStale,
-  type UsageStatusSummary,
-} from "@matrix-os/contracts/ai-usage";
+import { usageStatusIsStale, type UsageStatusSummary } from "@matrix-os/contracts/ai-usage";
 import { StatusItem } from "../studio/primitives/StatusItem.js";
-import { registerStatusSegment } from "../studio/registry/registries.js";
 import { agentName } from "./format.js";
 
 /**
@@ -14,39 +10,8 @@ import { agentName } from "./format.js";
  * today's spend, hidden until something was recorded, marked stale after 10
  * minutes. Its popover compares today with 30 days and links to AI usage.
  */
-export const USAGE_SEGMENT_POLL_MS = 60_000;
 const usd = new Intl.NumberFormat("en", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
 const micro = (value: number | null) => (value === null ? "Unpriced" : usd.format(value / 1_000_000));
-
-export type UsageSummaryLoader = (signal: AbortSignal) => Promise<unknown>;
-
-export function useUsageStatus(load: UsageSummaryLoader, pollMs = USAGE_SEGMENT_POLL_MS): UsageStatusSummary | null {
-  const [summary, setSummary] = useState<UsageStatusSummary | null>(null);
-  useEffect(() => {
-    let controller = new AbortController();
-    const read = () => {
-      controller.abort();
-      controller = new AbortController();
-      const { signal } = controller;
-      load(AbortSignal.any([signal, AbortSignal.timeout(10_000)]))
-        .then((value) => {
-          const parsed = UsageStatusSummarySchema.safeParse(value);
-          if (!signal.aborted && parsed.success) setSummary(parsed.data);
-        })
-        .catch((error: unknown) => {
-          // Keep the last value; it turns stale on its own after 10 minutes.
-          if (!signal.aborted) console.warn("[ai-usage] status summary unavailable", error instanceof Error ? error.name : typeof error);
-        });
-    };
-    read();
-    const timer = setInterval(read, pollMs);
-    return () => {
-      clearInterval(timer);
-      controller.abort();
-    };
-  }, [load, pollMs]);
-  return summary;
-}
 
 function Sparkline({ points }: { points: readonly number[] }) {
   const max = Math.max(...points, 0);
@@ -111,15 +76,4 @@ export function StatusUsageSegment({ load, onOpenUsage, now = () => new Date() }
       {open ? <UsagePopover summary={summary} onOpenUsage={onOpenUsage ? () => { setOpen(false); onOpenUsage(); } : undefined} /> : null}
     </div>
   );
-}
-
-/** Registers the segment on the right of the Studio status bar, behind the lifecycle flag. */
-export function registerUsageStatusSegment(load: UsageSummaryLoader, onOpenUsage?: () => void): () => void {
-  return registerStatusSegment({
-    id: "ws15-usage-today",
-    side: "right",
-    order: 40,
-    flag: "studio_v2_lifecycle",
-    component: function UsageToday() { return <StatusUsageSegment load={load} onOpenUsage={onOpenUsage} />; },
-  });
 }
