@@ -5,7 +5,8 @@
 // open terminal follows the account look; the footer shows the theme gallery.
 // With the flag off the route answers 503: nothing changes and the legacy
 // picker stays (spec C2).
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
+import { Popover as PopoverPrimitive } from "radix-ui";
 import type { TerminalAppearancePatch } from "@matrix-os/contracts/terminal-appearance";
 import { BUILTIN_TERMINAL_THEMES, resolveTerminalTheme, xtermTheme } from "@matrix-os/terminal-themes";
 import {
@@ -19,6 +20,7 @@ import {
 } from "@matrix-os/ui/terminal-appearance";
 import { useTheme } from "@/hooks/useTheme";
 import { getGatewayUrl } from "@/lib/gateway";
+import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { useTerminalSettings } from "@/stores/terminal-settings";
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -36,7 +38,9 @@ interface AppearanceController {
   acceptTheirs(): Promise<void>;
 }
 
-// One controller per Terminal app; the footer reads it. At most a few listeners (mounted footers).
+// The shared look has one owner: the first mounted Terminal app loads it and
+// publishes the controller the footers read. Closing a window hands ownership
+// to the next one; only closing the last clears the account look.
 let current: AppearanceController | null = null;
 const listeners = new Set<() => void>();
 function publish(next: AppearanceController | null): void {
@@ -48,8 +52,41 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** Mounted once in the Terminal app: loads the account appearance and applies it to every pane. */
-export function TerminalAccountAppearanceSync(): null {
+// Mounted Terminal apps in mount order; one entry per open Terminal window.
+const instances: string[] = [];
+const ownerListeners = new Set<() => void>();
+function notifyOwners(): void {
+  for (const listener of ownerListeners) listener();
+}
+function subscribeOwner(listener: () => void): () => void {
+  ownerListeners.add(listener);
+  return () => ownerListeners.delete(listener);
+}
+function currentOwner(): string | null {
+  return instances[0] ?? null;
+}
+
+/** Mounted in every Terminal app; the first one owns loading and applying the account look. */
+export function TerminalAccountAppearanceSync(): ReactElement | null {
+  const id = useId();
+  const setAccount = useTerminalSettings((s) => s.setAccount);
+  useEffect(() => {
+    instances.push(id);
+    notifyOwners();
+    return () => {
+      instances.splice(instances.indexOf(id), 1);
+      if (instances.length === 0) {
+        setAccount(null);
+        publish(null);
+      }
+      notifyOwners();
+    };
+  }, [id, setAccount]);
+  const owner = useSyncExternalStore(subscribeOwner, currentOwner, () => null);
+  return owner === id ? <AccountAppearanceOwner /> : null;
+}
+
+function AccountAppearanceOwner(): null {
   const appearance = useTerminalAppearance(shellAppearanceRequest, { refreshOnFocus: true });
   const theme = useTheme();
   const setAccount = useTerminalSettings((s) => s.setAccount);
@@ -57,6 +94,8 @@ export function TerminalAccountAppearanceSync(): null {
   const { state } = appearance;
 
   useEffect(() => {
+    // While a new owner loads, the look the previous owner applied stays.
+    if (state.status === "loading") return;
     if (state.status !== "ready") { setAccount(null); return; }
     const look = resolveTerminalTheme({ appearance: state.appearance, mode });
     setAccount({
@@ -73,13 +112,10 @@ export function TerminalAccountAppearanceSync(): null {
     });
   }, [state, mode, setAccount]);
 
-  useEffect(() => () => setAccount(null), [setAccount]);
-
   const controller = useMemo<AppearanceController>(() => ({
     state, update: appearance.update, keepMine: appearance.keepMine, acceptTheirs: appearance.acceptTheirs,
   }), [state, appearance.update, appearance.keepMine, appearance.acceptTheirs]);
-  useEffect(() => { publish(controller); }, [controller]);
-  useEffect(() => () => publish(null), []);
+  useEffect(() => { if (controller.state.status !== "loading") publish(controller); }, [controller]);
   return null;
 }
 
@@ -92,47 +128,37 @@ export function TerminalThemeFooterControl({ fallback }: { fallback: ReactNode }
   const controller = useAppearanceController();
   const accountThemeId = useTerminalSettings((s) => s.account?.themeId ?? null);
   const [open, setOpen] = useState(false);
-  const panelRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (panelRef.current && event.target instanceof Node && !panelRef.current.contains(event.target)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
 
   if (!controller || controller.state.status !== "ready") return <>{fallback}</>;
   const { state } = controller;
   const selected = accountThemeId ?? state.appearance.darkThemeId;
 
   return (
-    <div ref={panelRef} style={{ position: "relative" }}>
-      <button
-        type="button"
-        aria-label="Terminal theme"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        className="rounded px-2 py-1 text-xs"
-        style={{ color: "var(--terminal-drawer-muted)" }}
-      >
-        Theme
-      </button>
-      {open ? (
-        <div
+    <PopoverPrimitive.Root open={open} onOpenChange={setOpen}>
+      <PopoverPrimitive.Trigger asChild>
+        <button
+          type="button"
+          aria-label="Terminal theme"
+          className="rounded px-2 py-1 text-xs"
+          style={{ color: "var(--terminal-drawer-muted)" }}
+        >
+          Theme
+        </button>
+      </PopoverPrimitive.Trigger>
+      {/* Portalled to <body> so the narrow, clipped sessions sidebar never cuts the panel off. */}
+      <PopoverPrimitive.Portal>
+        <PopoverPrimitive.Content
           role="dialog"
           aria-label="Terminal theme"
+          side="top"
+          align="start"
+          sideOffset={8}
+          collisionPadding={16}
           style={{
-            position: "absolute", bottom: "calc(100% + 8px)", left: 0, width: "min(560px, 80vw)", maxHeight: "70vh", overflowY: "auto",
+            width: "min(560px, calc(100vw - 32px))", maxHeight: "min(70vh, var(--radix-popover-content-available-height))", overflowY: "auto",
             padding: 16, display: "flex", flexDirection: "column", gap: 16, borderRadius: 14,
             background: "var(--matrix-popover)", color: "var(--matrix-popover-fg)", border: "1px solid var(--matrix-border)",
-            boxShadow: "0 16px 48px rgb(0 0 0 / 0.22)", zIndex: 40,
+            boxShadow: "0 16px 48px rgb(0 0 0 / 0.22)", zIndex: SHELL_Z_INDEX.popover,
           }}
         >
           {state.conflict ? (
@@ -153,8 +179,8 @@ export function TerminalThemeFooterControl({ fallback }: { fallback: ReactNode }
             }}
           />
           <FontCursorBehavior appearance={state.appearance} onChange={controller.update} />
-        </div>
-      ) : null}
-    </div>
+        </PopoverPrimitive.Content>
+      </PopoverPrimitive.Portal>
+    </PopoverPrimitive.Root>
   );
 }
