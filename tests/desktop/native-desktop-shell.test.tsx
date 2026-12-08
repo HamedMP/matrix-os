@@ -922,6 +922,46 @@ describe("native desktop shell", () => {
       && element.classList.contains("w-px"))).toHaveLength(0);
   });
 
+  it("shows the Figma 8.3 Studio dock while studio_v2_ws9 is on, and opens a pinned app from it", async () => {
+    const api = {
+      get: vi.fn(async (path: string) => {
+        if (path === "/api/ws9/flags") {
+          return { flags: { studio_v2: true, studio_v2_ws9: true, ws9_routed_browser_kill: false, ws9_file_transfer_kill: false } };
+        }
+        if (path === "/api/apps") return { apps: [] };
+        return {};
+      }),
+      ...boundCopies,
+    };
+    useConnection.setState({ api: api as never, runtimeSlot: "studio-dock-on", authGeneration: 1 });
+    render(<NativeDesktopShell overlayOpen={false} />);
+
+    await waitFor(() => expect(document.querySelector("[data-studio-dock]")).toBeTruthy());
+    const dock = screen.getByRole("navigation", { name: "Running apps" });
+    expect([...dock.querySelectorAll("button")].map((button) => button.getAttribute("title")))
+      .toEqual(["App Launcher", "Chat", "Terminal", "Files", "Browser", "Settings"]);
+
+    fireEvent.click(within(dock).getByRole("button", { name: "Open Terminal" }));
+    expect(screen.getByRole("dialog", { name: "Terminal window" })).toBeTruthy();
+    expect(within(screen.getByRole("navigation", { name: "Running apps" })).getByRole("button", { name: "Focus Terminal" })
+      .parentElement?.querySelector("[data-taskbar-running-indicator]")).toBeTruthy();
+  });
+
+  it("keeps today's dock while studio_v2_ws9 is off", async () => {
+    const api = {
+      get: vi.fn(async (path: string) => path === "/api/ws9/flags"
+        ? { flags: { studio_v2: false, studio_v2_ws9: false, ws9_routed_browser_kill: false, ws9_file_transfer_kill: false } }
+        : {}),
+      ...boundCopies,
+    };
+    useConnection.setState({ api: api as never, runtimeSlot: "studio-dock-off", authGeneration: 1 });
+    render(<NativeDesktopShell overlayOpen={false} />);
+
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith("/api/ws9/flags"));
+    expect(document.querySelector("[data-studio-dock]")).toBeNull();
+    expect(screen.getByTestId("desktop-taskbar-files")).toBeTruthy();
+  });
+
   it("keeps Files pinned in the static Dock section and marks it when the surface is open", () => {
     render(<NativeDesktopShell overlayOpen={false} />);
 
