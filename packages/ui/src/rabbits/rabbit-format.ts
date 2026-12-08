@@ -1,4 +1,9 @@
-import type { RabbitState, RabbitStatus, RabbitSummary } from "@matrix-os/contracts/rabbits";
+import { RABBIT_CHARACTER_BEGIN, RABBIT_CHARACTER_END, type RabbitState, type RabbitStatus, type RabbitSummary } from "@matrix-os/contracts/rabbits";
+
+/** The compiled character for display: the block's marker lines are plumbing, not something the owner reads. */
+export function characterPreview(block: string): string {
+  return block.split("\n").filter((line) => line.trim() !== RABBIT_CHARACTER_BEGIN && line.trim() !== RABBIT_CHARACTER_END).join("\n");
+}
 
 /** FR-17 copy; status is always also text, never colour alone. */
 export const RABBIT_STATE_LABEL: Record<RabbitState, string> = {

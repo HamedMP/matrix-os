@@ -603,8 +603,8 @@ describe("group bot broker fencing", () => {
 });
 
 describe("rabbit action gate seam (FR-16)", () => {
-  const gateFor = (rule: "allow" | "ask" | "deny" | Error) => createRabbitActionGate({
-    check: vi.fn(async () => { if (rule instanceof Error) throw rule; return rule; }),
+  const gateFor = (rule: "allow" | "ask" | "deny" | Error, profiled = true) => createRabbitActionGate({
+    decide: vi.fn(async () => { if (rule instanceof Error) throw rule; return { rule, profiled }; }),
   }, { enabled: async () => true });
 
   it("refuses a denied action before preflight, checkpoint or dispatch", async () => {
@@ -625,15 +625,37 @@ describe("rabbit action gate seam (FR-16)", () => {
   });
 
   it("refuses every tool call of a paused rabbit", async () => {
-    const gate = createRabbitActionGate({ check: vi.fn(async () => "allow" as const) }, { enabled: async () => true, paused: async () => true });
+    const gate = createRabbitActionGate({ decide: vi.fn(async () => ({ rule: "allow" as const, profiled: true })) }, { enabled: async () => true, paused: async () => true });
     const { actions, tools } = setup({ actionGate: gate });
     await expect(actions.handleFrame(tool())).resolves.toMatchObject({ ok: false, code: "not_granted" });
     expect(tools.dispatch).not.toHaveBeenCalled();
     expect(await db.selectFrom("bot_tool_checkpoints").selectAll().execute()).toEqual([]);
   });
 
-  it("leaves ask and allow to the capability's own flow", async () => {
-    const { actions, tools } = setup({ actionGate: gateFor("ask") });
+  it("refuses a rabbit's ask on a file write before preflight, checkpoint or dispatch, since nothing would ask the owner", async () => {
+    const prepare = vi.fn(async () => undefined);
+    const { actions, tools } = setup({ actionGate: gateFor("ask"), tools: { prepare } });
+    await expect(actions.handleFrame(tool())).resolves.toMatchObject({ ok: false, code: "not_granted" });
+    expect(prepare).not.toHaveBeenCalled();
+    expect(tools.dispatch).not.toHaveBeenCalled();
+    expect(await db.selectFrom("bot_tool_checkpoints").selectAll().execute()).toEqual([]);
+  });
+
+  it("leaves an ask to a capability that asks the owner itself, and an allow to run", async () => {
+    binding.capabilities = ["github.developer", "artifact.write"];
+    const prepare = vi.fn(async () => undefined);
+    const { actions, tools } = setup({ actionGate: gateFor("ask"), tools: { prepare } });
+    await expect(actions.handleFrame(tool({ capability: "github.developer", args: { action: "push", path: "repo", expectedHead: "a".repeat(40) } })))
+      .resolves.toMatchObject({ ok: true });
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(tools.dispatch).toHaveBeenCalledOnce();
+    const allowed = setup({ actionGate: gateFor("allow") });
+    await expect(allowed.actions.handleFrame(tool({ toolCallId: "call_2" }))).resolves.toMatchObject({ ok: true });
+    expect(allowed.tools.dispatch).toHaveBeenCalledOnce();
+  });
+
+  it("does not refuse a file write of a bot that has no rabbit profile", async () => {
+    const { actions, tools } = setup({ actionGate: gateFor("ask", false) });
     await expect(actions.handleFrame(tool())).resolves.toMatchObject({ ok: true });
     expect(tools.dispatch).toHaveBeenCalledOnce();
   });

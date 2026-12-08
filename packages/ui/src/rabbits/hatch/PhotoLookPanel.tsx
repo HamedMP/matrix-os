@@ -26,6 +26,8 @@ export function PhotoLookPanel({ onUse, readPixels = readPhotoPixels }: {
   const attempt = useRef(0);
   const preview = state.kind === "ready" ? state.preview : null;
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
+  // Closing the panel invalidates a decode in flight, so it never creates a preview URL nobody revokes.
+  useEffect(() => () => { attempt.current += 1; }, []);
 
   const choose = () => input.current?.click();
   const read = async (file: File) => {

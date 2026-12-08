@@ -9,6 +9,28 @@ export const PROFILE_SAVE_DEBOUNCE_MS = 400;
 
 const SAFE_ERROR = "That didn't save. Your change is still here; try again.";
 
+/**
+ * Edits that could not be saved when their profile closed (an unresolved conflict, or a leave-time save that was
+ * refused). Reopening that rabbit shows them again as a conflict, so the owner decides; never saved silently.
+ * In memory only, capped, oldest dropped first.
+ */
+const UNSAVED_CAP = 20;
+// Per client (one per computer), since rabbit ids are per computer; a client that goes away takes its entries along.
+const unsavedByClient = new WeakMap<RabbitsClient, Map<string, RabbitProfileFields>>();
+function keepUnsaved(client: RabbitsClient, rabbitId: string, fields: RabbitProfileFields): void {
+  const unsaved = unsavedByClient.get(client) ?? new Map<string, RabbitProfileFields>();
+  unsavedByClient.set(client, unsaved);
+  unsaved.delete(rabbitId);
+  unsaved.set(rabbitId, fields);
+  while (unsaved.size > UNSAVED_CAP) unsaved.delete(unsaved.keys().next().value!);
+}
+function takeUnsaved(client: RabbitsClient, rabbitId: string): RabbitProfileFields | undefined {
+  const unsaved = unsavedByClient.get(client);
+  const fields = unsaved?.get(rabbitId);
+  unsaved?.delete(rabbitId);
+  return fields;
+}
+
 /** Profile data plus optimistic, revision-checked edits for one rabbit (FR-4). */
 export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
   const [state, dispatch] = useReducer(profileEditReducer, initialProfileEdit);
@@ -34,7 +56,8 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
       client.profile(rabbitId, controller.signal).then((profile) => {
         if (cancelled) return;
         remember(profile);
-        dispatch({ type: "loaded", profile });
+        const kept = takeUnsaved(client, rabbitId);
+        dispatch(kept ? { type: "restore", fields: kept, current: profile } : { type: "loaded", profile });
       }),
       client.memory.list(rabbitId, controller.signal).then((items) => {
         if (!cancelled) setMemories(items);
@@ -87,11 +110,13 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
     const last = local.current;
     waiting.current = null;
     if (Object.keys(last.fields).length === 0) return;
-    queue.current = (queue.current ?? Promise.resolve()).then(() => {
+    queue.current = (queue.current ?? Promise.resolve()).then(async () => {
       // Checked after any running save settles, so a conflict it reports also stops this save.
-      if (revision.current === null || conflicted.current) return undefined;
-      return client.update(last.rabbitId, { baseRevision: revision.current, ...last.fields } as RabbitPatchRequest);
+      if (revision.current === null || conflicted.current) { keepUnsaved(client, last.rabbitId, last.fields); return; }
+      const result = await client.update(last.rabbitId, { baseRevision: revision.current, ...last.fields } as RabbitPatchRequest);
+      if (!result.ok) keepUnsaved(client, last.rabbitId, last.fields);
     }).catch((error: unknown) => {
+      keepUnsaved(client, last.rabbitId, last.fields);
       console.warn("[rabbits] profile save on leave failed", error instanceof RabbitsClientError ? error.code : "UnknownError");
     });
   }, [client]);

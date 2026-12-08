@@ -17,6 +17,8 @@ describe("compileRruleSubset (FR-21)", () => {
     "FREQ=MONTHLY;BYDAY=MO;BYSETPOS=1", "FREQ=DAILY;COUNT=5", "FREQ=DAILY;INTERVAL=2", "FREQ=MINUTELY;INTERVAL=7", "FREQ=YEARLY",
     "FREQ=WEEKLY;BYDAY=XX", "FREQ=DAILY;UNTIL=20270101T000000Z", "FREQ=DAILY;BYMONTHDAY=15;BYHOUR=9",
     "FREQ=WEEKLY;BYDAY=MO;BYMONTHDAY=1", "FREQ=HOURLY;BYMONTHDAY=3", "FREQ=DAILY;BYDAY=MO",
+    // Malformed or out-of-range parts are refused, never coerced (Codex P1).
+    "FREQ=MONTHLY;BYMONTHDAY=0", "FREQ=DAILY;BYMINUTE=5,", "FREQ=DAILY;BYHOUR=,9", "FREQ=WEEKLY;BYDAY=MO,", "FREQ=DAILY;BYMINUTE=1.5",
   ])("refuses %s with the user-facing message", (rrule) => {
     expect(() => compileRruleSubset(rrule)).toThrow(RruleUnsupportedError);
     expect(() => compileRruleSubset(rrule)).toThrow("This schedule can't repeat that way yet");

@@ -1,7 +1,8 @@
 import { sql } from "kysely";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  MATRIX_RABBIT_ID, RABBIT_PAUSED_INDEFINITELY, RabbitConflictBodySchema, RabbitMemoryItemResponseSchema,
+  HatchCommitResponseSchema, HatchDraftResponseSchema, MATRIX_RABBIT_ID, RABBIT_CHARACTER_BEGIN, RABBIT_CHARACTER_END,
+  RABBIT_PAUSED_INDEFINITELY, RabbitConflictBodySchema, RabbitMemoryItemResponseSchema,
   RabbitMemoryListResponseSchema, RabbitProfileResponseSchema,
 } from "../../../packages/contracts/src/rabbits/index.js";
 import { createRabbitHarness, OTHER, OWNER } from "./support.js";
@@ -13,6 +14,12 @@ afterEach(async () => { await harness?.close(); harness = undefined; });
 const send = (h: Harness, method: string, path: string, body: unknown, init: { user?: string; scopes?: string } = {}) =>
   h.request(path, { method, body: JSON.stringify(body), headers: { "content-type": "application/json" }, ...init });
 const profileOf = async (h: Harness, id: string) => RabbitProfileResponseSchema.parse(await (await h.request(`/api/rabbits/${id}/profile`)).json()).profile;
+/** The one generated character block in an agent's instructions; fails when there is none or more than one. */
+function characterBlock(instructions: string): string {
+  expect(instructions.split(RABBIT_CHARACTER_BEGIN)).toHaveLength(2);
+  expect(instructions.split(RABBIT_CHARACTER_END)).toHaveLength(2);
+  return instructions.slice(instructions.indexOf(RABBIT_CHARACTER_BEGIN), instructions.indexOf(RABBIT_CHARACTER_END) + RABBIT_CHARACTER_END.length);
+}
 
 async function withPixel() {
   harness = await createRabbitHarness();
@@ -33,6 +40,62 @@ describe("profile edits (FR-4)", () => {
     const after = RabbitProfileResponseSchema.parse(await response.json()).profile;
     expect((await send(h, "PATCH", `/api/rabbits/${id}`, { baseRevision: after.revision, look: { ...after.look, colour: "sky" } })).status).toBe(200);
     expect((await h.agents.get({ type: "personal", ownerId: OWNER }, id))?.instructions).toBe(before);
+  });
+
+  it("keeps the instructions the owner wrote when a backfilled rabbit's character is edited", async () => {
+    harness = await createRabbitHarness();
+    const h = harness;
+    const own = "You review pull requests for the storefront.\n\n- Always run the tests first.\n- Reply in French.";
+    const agent = await h.agents.create({ type: "personal", ownerId: OWNER }, {
+      clientRequestId: "req_rabbit_own", name: "Reviewer", description: "", instructions: own, selection: { instanceId: "hermes_default", model: "openai:gpt-5.6-sol" },
+    });
+    const stored = async () => (await h.agents.get({ type: "personal", ownerId: OWNER }, agent.id))!.instructions;
+    // The gallery read backfills the profile; the agent still holds only what the owner wrote.
+    expect((await h.request("/api/rabbits")).status).toBe(200);
+    const profile = await profileOf(h, agent.id);
+    const first = await send(h, "PATCH", `/api/rabbits/${agent.id}`, { baseRevision: profile.revision, traitChips: ["Meticulous"], sliders: { ...profile.sliders, careful_bold: 10 } });
+    expect(first.status).toBe(200);
+    expect(await stored()).toBe(`${own}\n\n${characterBlock(await stored())}`);
+    expect(characterBlock(await stored())).toContain("Meticulous");
+    expect(characterBlock(await stored())).toContain("Very careful.");
+    // A second edit replaces that block; it does not stack another one under it.
+    const saved = RabbitProfileResponseSchema.parse(await first.json()).profile;
+    expect((await send(h, "PATCH", `/api/rabbits/${agent.id}`, { baseRevision: saved.revision, traitChips: ["Bold"] })).status).toBe(200);
+    expect(await stored()).toBe(`${own}\n\n${characterBlock(await stored())}`);
+    expect(characterBlock(await stored())).toContain("Bold");
+    expect(await stored()).not.toContain("Meticulous");
+  });
+
+  it("replaces a hatched rabbit's character block when its character is edited", async () => {
+    harness = await createRabbitHarness();
+    const h = harness;
+    const draft = HatchDraftResponseSchema.parse(await (await send(h, "POST", "/api/rabbits/drafts", {
+      clientRequestId: "req_draft_block", source: "blank", payload: { name: "Pixel", purpose: "Keep the landing page polished", traitChips: ["Tidy"] },
+    })).json()).draft;
+    const hatched = HatchCommitResponseSchema.parse(await (await send(h, "POST", `/api/rabbits/drafts/${draft.draftId}/hatch`, { baseRevision: draft.revision, clientRequestId: "req_hatch_block" })).json());
+    const stored = async () => (await h.agents.get({ type: "personal", ownerId: OWNER }, hatched.rabbitId))!.instructions;
+    expect(await stored()).toBe(characterBlock(await stored()));
+    const profile = await profileOf(h, hatched.rabbitId);
+    expect((await send(h, "PATCH", `/api/rabbits/${hatched.rabbitId}`, { baseRevision: profile.revision, purpose: "Keep CI green" })).status).toBe(200);
+    expect(await stored()).toBe(characterBlock(await stored()));
+    expect(await stored()).toContain('<owner-text kind="purpose">Keep CI green</owner-text>');
+    expect(await stored()).not.toContain("Keep the landing page polished");
+  });
+
+  it("refuses a character edit that cannot fit beside the owner's instructions, and saves nothing", async () => {
+    harness = await createRabbitHarness();
+    const h = harness;
+    const own = `Follow the house style guide. ${"Long owner rule. ".repeat(480)}`.slice(0, 7_900);
+    const agent = await h.agents.create({ type: "personal", ownerId: OWNER }, {
+      clientRequestId: "req_rabbit_long", name: "Reviewer", description: "", instructions: own, selection: { instanceId: "hermes_default", model: "openai:gpt-5.6-sol" },
+    });
+    const profile = await profileOf(h, agent.id);
+    const refused = await send(h, "PATCH", `/api/rabbits/${agent.id}`, { baseRevision: profile.revision, traitChips: ["Meticulous"] });
+    expect(refused.status).toBe(400);
+    expect((await h.agents.get({ type: "personal", ownerId: OWNER }, agent.id))?.instructions).toBe(own);
+    expect(await profileOf(h, agent.id)).toMatchObject({ revision: profile.revision, traitChips: [] });
+    // An edit that leaves the instructions alone still saves.
+    expect((await send(h, "PATCH", `/api/rabbits/${agent.id}`, { baseRevision: profile.revision, pronouns: "they/them" })).status).toBe(200);
   });
 
   it("lets a retire and an edit on the same revision race with exactly one winner", async () => {
