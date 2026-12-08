@@ -20,7 +20,7 @@ import {
   NATIVE_APP_COLLABORATION_CHANNEL, NATIVE_COLLABORATION_ERROR_KEY, NativeAppCollaborationError, NativeAppCollaborationRequestSchema,
   NativeAppCollaborationStateSchema, type NativeAppCollaborationRequest,
 } from "../../shared/native-app-collaboration";
-import { CollaborationAppActionResponseSchema, CollaborativeAppQueryResponseSchema } from "@matrix-os/contracts";
+import { CollaborationAppActionResponseSchema, CollaborativeAppQueryResponseSchema, parseSettingsConnectLink, type SettingsConnectLink } from "@matrix-os/contracts";
 
 import {
   NATIVE_APP_GATEWAY_CHANNEL,
@@ -89,6 +89,8 @@ interface NativeAppBridgeOptions {
   gatewayOrigin: () => string;
   resolveApp?: (request: NativeAppOpenRequest) => Promise<NativeAppOpenTarget>;
   openApp?: (app: NativeAppOpenTarget, isCurrent: () => boolean) => void | Promise<void>;
+  /** D29: Settings › Connect Apps with a service, the only Settings link an app may open. */
+  openSettings?: (link: SettingsConnectLink, isCurrent: () => boolean) => void | Promise<void>;
   openChat?: (request: NativeAppOpenChatRequest, signal: AbortSignal, isCurrent: () => boolean) => Promise<void>;
   maxSenders?: number;
   getSenderLifecycle?: (senderId: number) => NativeAppDocumentLifecycle | undefined;
@@ -518,6 +520,12 @@ export class NativeAppBridge {
     identity.openCount++;
     this.pendingOpens++;
     try {
+      const settings = parseSettingsConnectLink(request.path);
+      if (settings) {
+        if (!this.options.openSettings) throw new Error("Settings navigation is unavailable");
+        await this.options.openSettings(settings, authorized);
+        return;
+      }
       const productIdentity = request.path === "matrix-app:matrix-browser" ? "matrix-browser"
         : request.path === "matrix-app:matrix-cloud-desktop" ? "matrix-cloud-desktop" : null;
       const product = productIdentity && nativeBrowserProduct(identity.appIdentity, identity.routeSlug)

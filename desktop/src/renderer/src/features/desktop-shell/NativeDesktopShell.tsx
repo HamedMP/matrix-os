@@ -53,6 +53,8 @@ import {
   toggleShowDesktop,
 } from "./app-switching";
 import { moveAppWindow } from "./window-tiling";
+import { buildAppMenuItems, GetInfoDialog, RenameDialog, type DesktopItemInfo } from "@matrix-os/ui/desktop";
+import { useNativeDesktopExtras } from "./use-native-desktop-extras";
 
 function currentViewport(): DesktopViewport {
   if (typeof window === "undefined") return { width: 1280, height: 720 };
@@ -337,6 +339,32 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
 
   const { moveIcon, tidyIcons } = useDesktopIconActions({ api, viewport, shown: effectiveDesktopIcons });
 
+  const extras = useNativeDesktopExtras(api);
+  const extrasState = extras.status === "ready" ? extras.state : null;
+  const [info, setInfo] = useState<DesktopItemInfo | null>(null);
+  const [renaming, setRenaming] = useState<{ slug: string; name: string } | null>(null);
+  const sortEntries = useMemo(() => effectiveDesktopIcons.flatMap((icon) => {
+    const destination = destinations.find((candidate) => candidate.path === icon.path);
+    return destination ? [{ path: icon.path, name: destination.name, kind: destination.id.startsWith("installed:") ? "App" : "Built-in app" }] : [];
+  }), [destinations, effectiveDesktopIcons]);
+  const openSettingsSection = useCallback((section: string) => {
+    openRoot(() => {
+      useUi.getState().requestSettingsSection(section);
+      openTab({ kind: "settings", title: "Settings" });
+    });
+  }, [openRoot, openTab]);
+  const renameInstalledApp = useCallback(async (slug: string, name: string): Promise<boolean> => {
+    if (!api) return false;
+    try {
+      await api.put(`/api/apps/${encodeURIComponent(slug)}/rename`, { name });
+      await refetchInstalledApps();
+      return true;
+    } catch (error: unknown) {
+      console.warn("[desktop] App rename failed:", error instanceof Error ? error.name : "UnknownError");
+      return false;
+    }
+  }, [api, refetchInstalledApps]);
+
   const removeIcon = useCallback((path: string) => {
     if (api) {
       void removeDesktopIcon(path, api);
@@ -353,6 +381,29 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
     focusApp(tabId);
     setDrawerOpen(false);
   }, [setDrawerOpen]);
+
+  const appMenuItemsFor = useCallback((destination: DesktopDestination) => {
+    const installedSlug = destination.id.startsWith("installed:") ? destination.id.slice("installed:".length) : null;
+    return buildAppMenuItems(destination.name, {
+      open: destination.open,
+      ...(extrasState && installedSlug ? { rename: () => setRenaming({ slug: installedSlug, name: destination.name }) } : {}),
+      ...(extrasState ? {
+        getInfo: () => {
+          const meta = extrasState.desktopExtras.iconMeta[destination.path];
+          setInfo({
+            name: destination.name,
+            kind: installedSlug ? "App" : "Built-in app",
+            computer: "This computer",
+            path: destination.path,
+            addedAt: meta?.addedAt,
+            openedAt: meta?.openedAt,
+          });
+        },
+      } : {}),
+      remove: () => removeIcon(destination.path),
+    });
+  }, [extrasState, removeIcon]);
+  const desktopPreferences = extrasState?.desktopExtras.preferences;
 
   const tabWorkspaceActive = desktopMode === "desktop"
     && workspaceView === "tabs"
@@ -375,12 +426,26 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
       />
       {desktopModeHydrated ? (
         <>
-      {desktopMode === "desktop" && !tabWorkspaceActive ? (
-        <DesktopIconGrid destinations={destinations} placements={effectiveDesktopIcons} onMove={moveIcon} onRemove={removeIcon} />
+      {desktopMode === "desktop" && !tabWorkspaceActive && desktopPreferences?.showIcons !== false ? (
+        <DesktopIconGrid destinations={destinations} placements={effectiveDesktopIcons} onMove={moveIcon} onRemove={removeIcon} menuItemsFor={appMenuItemsFor} iconSize={desktopPreferences?.iconSize} />
       ) : null}
-      <DesktopBackgroundMenu onTidy={() => void tidyIcons()}>
+      <GetInfoDialog info={info} onClose={() => setInfo(null)} />
+      <RenameDialog
+        open={renaming !== null}
+        currentName={renaming?.name ?? ""}
+        onClose={() => setRenaming(null)}
+        onRename={(name) => renaming ? renameInstalledApp(renaming.slug, name) : Promise.resolve(false)}
+      />
+      <DesktopBackgroundMenu
+        onTidy={() => void tidyIcons()}
+        extras={desktopMode === "desktop" ? extras : undefined}
+        entries={sortEntries}
+        bounds={viewport}
+        onOpenInFiles={() => openFilesApp()}
+        onDisplaySettings={() => openSettingsSection("appearance")}
+      >
         <DesktopWorkspacePlane mode={desktopMode} onBackgroundClick={toggleShowDesktop}>
-          {desktopMode === "canvas" ? <DesktopIconGrid destinations={destinations} placements={effectiveDesktopIcons} onMove={moveIcon} onRemove={removeIcon} /> : null}
+          {desktopMode === "canvas" ? <DesktopIconGrid destinations={destinations} placements={effectiveDesktopIcons} onMove={moveIcon} onRemove={removeIcon} menuItemsFor={appMenuItemsFor} /> : null}
           {displayTabs.map((tab) => {
           const surface = surfaces[tab.id];
           if (!surface) return null;

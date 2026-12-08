@@ -1,7 +1,7 @@
 "use client";
 
 import { RemoteBrowserView } from "./RemoteBrowserView";
-import { remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
+import { isSettingsDeepLink, parseSettingsConnectLink, remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
 import { BrowserLabView } from "./BrowserLabView";
 import { resolveAppBridgeLaunch } from "@/lib/app-bridge-launch";
 import { prepareBridgeFetchRequest, resolveBridgeFetchUrl } from "./app-viewer-bridge-request";
@@ -341,6 +341,11 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
       fetchData: bridgeDataHandler,
       openApp(name, requestedPath) {
         if (!onOpenApp || launches.size >= 8) return;
+        // D29: a Settings link isn't an app; only the exact Connect Apps link goes to the launch router.
+        if (isSettingsDeepLink(requestedPath)) {
+          if (parseSettingsConnectLink(requestedPath)) onOpenApp(name, requestedPath);
+          return;
+        }
         const controller = new AbortController();
         launches.add(controller);
         void resolveAppBridgeLaunch(name, requestedPath, controller.signal)

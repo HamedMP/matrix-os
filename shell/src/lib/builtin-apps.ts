@@ -1,6 +1,7 @@
 import type { LayoutWindow } from "@/hooks/useWindowManager";
-import { canonicalOsViewCatalogPath } from "@matrix-os/contracts";
+import { canonicalOsViewCatalogPath, isSettingsDeepLink, parseSettingsConnectLink } from "@matrix-os/contracts";
 import { useDesktopMode } from "@/stores/desktop-mode";
+import { useSettingsLinkRequests } from "@/stores/settings-link-requests";
 import { getCodeEditorUrl } from "./feature-flags";
 import { openWebAppBridgeWindow, resolveWebDesktopBuiltInLaunch } from "./web-desktop-app-launch";
 
@@ -75,6 +76,12 @@ export function routeAppBridgeLaunch(
   requestedPath: string,
   openWindow: (name: string, path: string) => void,
 ): void {
+  // D29: the only Settings link an app may open is Connect Apps with one service; the shell opens it.
+  if (isSettingsDeepLink(requestedPath)) {
+    const link = parseSettingsConnectLink(requestedPath);
+    if (link) useSettingsLinkRequests.getState().open(link);
+    return;
+  }
   const path = normalizeAppBridgeLaunchPath(requestedPath);
   if (isRetiredBuiltInAppPath(path)) return;
   const destination = resolveWebDesktopBuiltInLaunch(path);

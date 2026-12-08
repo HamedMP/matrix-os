@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { parseSettingsConnectLink } from "@matrix-os/contracts";
 
 export const NATIVE_APP_OPEN_CHANNEL = "native-app:open";
 const AppIdentity = z.string().max(256).regex(/^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*$/);
@@ -6,6 +7,8 @@ const AppIdentity = z.string().max(256).regex(/^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9]
 // their stable manifest identity. Never treat a folder spelling as an app ID.
 const AppPath = z.string().min(1).max(4096).refine((value) => {
   if (value.startsWith("matrix-app:")) return /^matrix-app:[a-z0-9][a-z0-9-]{0,63}$/.test(value);
+  // D29: the only Settings link an app may open; every other settings:// path is refused.
+  if (value.startsWith("settings://")) return parseSettingsConnectLink(value) !== null;
   const path = value.replace(/^(?:~\/|\/files\/)/, "").replace(/\/$/, "");
   if (!path.startsWith("apps/") || /[\\\u0000-\u001f\u007f%?#:]/.test(path)) return false;
   const parts = path.split("/");
