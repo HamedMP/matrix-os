@@ -158,17 +158,15 @@ export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
 }
 
 export const TEAM_ORG_SCHEMA_REVISION = {
-  // Dev was 4, then 7 (round-1 review fixes). The stack's own layers use 5 to 8 with other
-  // fingerprints, so dev moves above them and skips 8 and 9. Never reuse a generation with a
-  // different fingerprint.
-  generation: 10,
-  fingerprint: "ws11-team-org-dev-codex-r2-v10",
+  // Dev generation 10 and stack generation 9 have different DDL.
+  generation: 11,
+  fingerprint: "ws11-team-org-dev-codex-r3-quarantine-v11",
 } as const;
 
 export async function bootstrapTeamOrgDatabase(db: Kysely<TeamOrgDatabase>): Promise<void> {
   await runPlatformMigration(db, (transaction) => createTeamOrgTables(transaction), {
     scope: "team-org",
-    revision: TEAM_ORG_SCHEMA_REVISION,
+    // Record generation 11 only once all its DDL has been ported.
   });
 }
 
@@ -334,6 +332,23 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
     )
   `.execute(db);
   await addAccessApprovalActivation(db);
+  await addMembershipHardening(db);
+}
+
+/**
+ * Layer C0 (generation 11 on dev). Expand-only indexes for the sweeper's bounded
+ * passes: retention of deleted teams and audit entries, and expiry of link approval requests.
+ */
+async function addMembershipHardening(db: Transaction<TeamOrgDatabase>): Promise<void> {
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_organization_groups_deleted
+      ON organization_groups(deleted_at) WHERE deleted_at IS NOT NULL
+  `.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_organization_audit_created ON organization_audit(created_at)`.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_organization_invite_redemptions_awaiting_approval
+      ON organization_invite_redemptions(updated_at) WHERE state = 'awaiting_approval'
+  `.execute(db);
 }
 
 /**
