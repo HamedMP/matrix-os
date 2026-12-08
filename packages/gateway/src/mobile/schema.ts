@@ -83,13 +83,22 @@ export const MOBILE_MIGRATIONS: readonly MobileMigration[] = [
           claimed_decision TEXT NULL CHECK (claimed_decision IN ('approve', 'deny')),
           claimed_at TIMESTAMPTZ NULL,
           consumed_at TIMESTAMPTZ NULL,
-          outcome TEXT NULL CHECK (outcome IN ('applied', 'already_decided', 'expired')),
-          outcome_decision TEXT NULL CHECK (outcome_decision IN ('approve', 'deny')),
-          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-          CHECK ((consumed_at IS NULL) = (outcome IS NULL))
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         )
       `.execute(trx);
       await sql`CREATE INDEX IF NOT EXISTS idx_mobile_action_tokens_owner_expiry ON mobile_action_tokens(owner_id, expires_at)`.execute(trx);
+    },
+  },
+  {
+    // Applied migrations never change: later columns arrive as new versions.
+    version: 2,
+    name: "action_token_outcome",
+    async up(trx) {
+      await sql`ALTER TABLE mobile_action_tokens ADD COLUMN IF NOT EXISTS outcome TEXT NULL CHECK (outcome IN ('applied', 'already_decided', 'expired'))`.execute(trx);
+      await sql`ALTER TABLE mobile_action_tokens ADD COLUMN IF NOT EXISTS outcome_decision TEXT NULL CHECK (outcome_decision IN ('approve', 'deny'))`.execute(trx);
+      // A token used before this column existed reads as already decided (winner unknown).
+      await sql`UPDATE mobile_action_tokens SET outcome = 'already_decided' WHERE consumed_at IS NOT NULL AND outcome IS NULL`.execute(trx);
+      await sql`ALTER TABLE mobile_action_tokens ADD CONSTRAINT mobile_action_tokens_outcome_with_use CHECK ((consumed_at IS NULL) = (outcome IS NULL))`.execute(trx);
     },
   },
 ];
