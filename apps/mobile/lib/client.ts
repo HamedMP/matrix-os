@@ -19,6 +19,16 @@ import {
   type ApprovalRevokeResult,
   type InboxListResponse,
 } from "@/lib/inbox/contract";
+import {
+  NodeChildrenResponseSchema,
+  NodeSendRequestSchema,
+  SpawnRequestSchema,
+  SpawnResultSchema,
+  type NodeChildrenResponse,
+  type NodeSendRequest,
+  type SpawnRequest,
+  type SpawnResult,
+} from "@matrix-os/contracts/mobile";
 import { fetchComputers } from "@/lib/requests/computers";
 import { buildGatewayRequestUrl, fetchAuthenticatedResponse } from "@/lib/requests/http";
 import {
@@ -63,6 +73,7 @@ export interface MobileClientDeps {
   terminalConnector: (baseUrl: string, token: () => Promise<string | null>) => TerminalConnector;
   inboxList: (baseUrl: string, token: () => Promise<string | null>) => Promise<InboxListResponse>;
   decideApproval: (baseUrl: string, token: () => Promise<string | null>, approvalId: string, request: ApprovalDecisionRequest) => Promise<ApprovalDecisionResult>;
+  agentsJson: <T>(baseUrl: string, token: () => Promise<string | null>, path: string, init: { method: "GET" | "POST"; body?: unknown }, parse: (value: unknown) => T) => Promise<T>;
   revokeApproval: (baseUrl: string, token: () => Promise<string | null>, approvalId: string, request: ApprovalRevokeRequest) => Promise<ApprovalRevokeResult>;
   now: () => number;
 }
@@ -79,6 +90,12 @@ export interface ComputerClient {
   // swarm-stub: agents.inbox.list and agents.approvals.decide from WS-4 (spec 2782 INB-1, APR-2/3)
   agents: {
     inbox: { list(): Promise<InboxListResponse> };
+    // swarm-stub: WS-4 agents.spawn and agents.nodes.{children,send} (spec 2782 SPN-1, SPN-6, BRD-1 send verb)
+    spawn(request: SpawnRequest): Promise<SpawnResult>;
+    nodes: {
+      children(nodeId: string): Promise<NodeChildrenResponse>;
+      send(nodeId: string, request: NodeSendRequest): Promise<void>;
+    };
     approvals: {
       decide(approvalId: string, request: ApprovalDecisionRequest): Promise<ApprovalDecisionResult>;
       revoke(approvalId: string, request: ApprovalRevokeRequest): Promise<ApprovalRevokeResult>;
@@ -105,6 +122,7 @@ export interface MobileMatrixClient {
 
 const COMPUTER_UNAVAILABLE = "Computer unavailable.";
 const UNSUPPORTED = Symbol("unsupported");
+const AGENTS_UNAVAILABLE = "Agents unavailable. Try again.";
 const INBOX_UNAVAILABLE = "Inbox unavailable. Try again.";
 const DECISION_UNAVAILABLE = "Couldn't send your answer. Try again.";
 
@@ -188,6 +206,20 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
     };
     return {
       agents: {
+        spawn: async (request) => {
+          const entry = entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/agents/spawn", { method: "POST", body: SpawnRequestSchema.parse(request) }, (value) => SpawnResultSchema.parse(value));
+        },
+        nodes: {
+          children: async (nodeId) => {
+            const entry = entryOf();
+            return deps.agentsJson(entry.computer.baseUrl, entry.token, `/api/agents/nodes/${encodeURIComponent(nodeId)}/children`, { method: "GET" }, (value) => NodeChildrenResponseSchema.parse(value));
+          },
+          send: async (nodeId, request) => {
+            const entry = entryOf();
+            await deps.agentsJson(entry.computer.baseUrl, entry.token, `/api/agents/nodes/${encodeURIComponent(nodeId)}/send`, { method: "POST", body: NodeSendRequestSchema.parse(request) }, () => undefined);
+          },
+        },
         inbox: {
           list: () => limit(async () => {
             const entry = entryOf();
@@ -267,6 +299,22 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>):
       const result = await fetchAuthenticatedResponse(
         { url: buildGatewayRequestUrl(baseUrl, "/api/agents/inbox", { limit: "100" }), token, errorMessage: INBOX_UNAVAILABLE, timeoutMs: 10_000, expectedStatuses: [404] },
         async (response) => (response.status === 404 ? UNSUPPORTED : InboxListResponseSchema.parse(await response.json())),
+      );
+      if (result === UNSUPPORTED) throw new FeatureUnsupportedError();
+      return result;
+    },
+    agentsJson: async (baseUrl, token, path, init, parse) => {
+      const result = await fetchAuthenticatedResponse(
+        {
+          url: buildGatewayRequestUrl(baseUrl, path),
+          token,
+          errorMessage: AGENTS_UNAVAILABLE,
+          timeoutMs: 10_000,
+          method: init.method,
+          ...(init.body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(init.body) }),
+          expectedStatuses: [404],
+        },
+        async (response) => (response.status === 404 ? UNSUPPORTED : parse(await response.json())),
       );
       if (result === UNSUPPORTED) throw new FeatureUnsupportedError();
       return result;

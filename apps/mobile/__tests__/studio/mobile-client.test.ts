@@ -26,6 +26,7 @@ function deps(over: Partial<MobileClientDeps> = {}): MobileClientDeps {
     inboxList: async () => ({ items: [], nextCursor: null }),
     decideApproval: async () => ({ outcome: "applied" as const }),
     revokeApproval: async () => ({ outcome: "revoked" as const }),
+    agentsJson: async () => { throw new Error("unused"); },
     now: () => 5_000,
     ...over,
   };

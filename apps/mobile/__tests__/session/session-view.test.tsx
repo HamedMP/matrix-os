@@ -1,5 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react-native";
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
 import { SessionView } from "../../components/session/SessionView";
 import type { MobileTerminalConnectOptions } from "../../lib/terminal-client";
 
@@ -23,8 +25,15 @@ const mockConnect = jest.fn(async (options: MobileTerminalConnectOptions) => {
     detach: () => { socket.open = false; return true; },
   };
 });
-const mockClient = { computer: () => ({ terminals: { connect: mockConnect } }) };
-jest.mock("../../lib/client", () => ({ useMobileClient: () => mockClient }));
+const mockChildren = jest.fn(async () => ({ children: [] as unknown[] }));
+const mockSend = jest.fn(async () => undefined);
+const mockSpawn = jest.fn(async () => ({ nodeId: "n2" }));
+const mockClient = { computer: () => ({ terminals: { connect: mockConnect }, agents: { nodes: { children: mockChildren, send: mockSend }, spawn: mockSpawn } }) };
+jest.mock("../../lib/client", () => ({ useMobileClient: () => mockClient, FeatureUnsupportedError: class FeatureUnsupportedError extends Error {} }));
+jest.mock("../../components/ui/Sheet", () => {
+  const { View } = require("react-native");
+  return { Sheet: ({ visible, children }: { visible: boolean; children: React.ReactNode }) => (visible ? <View>{children}</View> : null) };
+});
 
 const last = () => sockets[sockets.length - 1]!;
 const attach = async (ownership: "writer" | "observer") => {
@@ -35,6 +44,7 @@ const attach = async (ownership: "writer" | "observer") => {
 
 function renderView() {
   return render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <SessionView
       computerId="alice:primary"
       computerLabel="Main computer"
@@ -42,7 +52,9 @@ function renderView() {
       session={{ id: REF, computerId: "alice:primary", kind: "terminal", name: "fix-ci", agent: "claude", status: "working" }}
       siblings={[]}
       onRestart={async () => "next"}
-    />,
+      computers={[{ id: "alice:primary", label: "Main computer", online: true }, { id: "alice:mac", label: "This Mac", online: true }]}
+    />
+    </QueryClientProvider>,
   );
 }
 
@@ -50,6 +62,7 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
   beforeEach(() => {
     sockets.length = 0;
     mockConnect.mockClear();
+    mockReplace.mockClear();
   });
   afterEach(cleanup);
 
@@ -149,5 +162,26 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     expect(screen.getByText("Ended · exit 2")).toBeTruthy();
     await act(async () => { fireEvent.press(screen.getByTestId("session-restart")); });
     expect(mockReplace).toHaveBeenCalledWith("/session/alice%3Aprimary/next");
+  });
+
+  it("shows children, steers without stopping the run, and spawns in the background", async () => {
+    mockChildren.mockImplementation(async () => ({ children: [
+      { id: "c1", name: "lint", status: "needs_you", where: { label: "Main computer" }, sessionRef: `tws_${"c".repeat(32)}:tt_${"d".repeat(32)}`, startedAt: 1 },
+      { id: "c2", name: "docs", status: "done", where: { label: "This Mac" }, startedAt: 2 },
+    ] }));
+    renderView();
+    expect(await screen.findByTestId("child-card-c1")).toBeTruthy();
+    expect(screen.getByText("1 finished · docs done")).toBeTruthy();
+    fireEvent.press(screen.getByTestId("session-steer"));
+    fireEvent.changeText(screen.getByTestId("steer-input"), "use the staging db");
+    fireEvent.press(screen.getByTestId("steer-queue"));
+    await act(async () => { fireEvent.press(screen.getByTestId("steer-send")); });
+    expect(mockSend).toHaveBeenCalledWith(`terminal:${REF}`, expect.objectContaining({ text: "use the staging db", mode: "queue" }));
+    expect(screen.getByText("Queued. The agent reads it after the current tool call.")).toBeTruthy();
+    fireEvent.press(screen.getByTestId("session-spawn"));
+    fireEvent.press(screen.getByTestId("spawn-harness-codex"));
+    await act(async () => { fireEvent.press(screen.getByTestId("spawn-start")); });
+    expect(mockSpawn).toHaveBeenCalledWith(expect.objectContaining({ target: "tab", harness: "codex", parentNodeId: `terminal:${REF}`, background: true }));
+    expect(mockReplace).not.toHaveBeenCalled();
   });
 });
