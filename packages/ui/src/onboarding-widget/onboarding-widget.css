@@ -4,6 +4,8 @@
   --mxo-surface: #ffffff;
   --mxo-border: #eceae8;
   --mxo-ink: #0d0c0c;
+  --mxo-action-fill: var(--mxo-ink);
+  --mxo-action-text: #ffffff;
   --mxo-text: #242323;
   --mxo-muted: #6e6969;
   --mxo-placeholder: #999494;
@@ -43,6 +45,8 @@
   --mxo-surface: var(--bg-raised, var(--card, var(--bg-surface)));
   --mxo-border: var(--border-subtle, var(--border));
   --mxo-ink: var(--text-primary, var(--foreground));
+  --mxo-action-fill: var(--mxo-ink);
+  --mxo-action-text: var(--mxo-bg);
   --mxo-text: var(--text-primary, var(--foreground));
   --mxo-muted: var(--text-secondary, var(--muted-foreground));
   --mxo-placeholder: var(--text-tertiary, var(--muted-foreground));
@@ -212,8 +216,8 @@
   align-items: center;
   justify-content: center;
   border-radius: 999px;
-  background: var(--mxo-ink);
-  color: #ffffff;
+  background: var(--mxo-action-fill);
+  color: var(--mxo-action-text);
 }
 
 /* Figma "Agent avatar / Matrix": mark inset 20.31% vertical, 27.06% horizontal. */
@@ -427,8 +431,8 @@
 .mxo-btn--outline:hover { background: var(--mxo-soft); }
 .mxo-chip[aria-pressed="true"] {
   border-color: var(--mxo-ink);
-  background: var(--mxo-ink);
-  color: #ffffff;
+  background: var(--mxo-action-fill);
+  color: var(--mxo-action-text);
 }
 
 .mxo-btn-row {
@@ -453,8 +457,8 @@
   padding: 7px 14px;
   border: 0;
   border-radius: 8px;
-  background: var(--mxo-ink);
-  color: #ffffff;
+  background: var(--mxo-action-fill);
+  color: var(--mxo-action-text);
 }
 
 .mxo-btn--outline { border-radius: 8px; }
@@ -652,8 +656,8 @@
 }
 
 .mxo-filter[aria-pressed="true"] {
-  background: var(--mxo-ink);
-  color: #ffffff;
+  background: var(--mxo-action-fill);
+  color: var(--mxo-action-text);
 }
 
 .mxo-app-list {
@@ -739,8 +743,8 @@
   height: 28px;
   border: 0;
   border-radius: 999px;
-  background: var(--mxo-ink);
-  color: #ffffff;
+  background: var(--mxo-action-fill);
+  color: var(--mxo-action-text);
 }
 
 .mxo-send:disabled { opacity: 1; }
