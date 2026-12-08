@@ -65,7 +65,8 @@ export function ViewerCard({ viewer, onOpen, onRequest }: {
       <Frame>
         <h1 style={{ fontSize: 18, margin: "0 0 6px" }}>{viewer.appName}</h1>
         <p style={muted}>{viewer.level === "Owner" ? `Your app, shared with ${viewer.organizationName}.` : `${viewer.sharedBy} shared this with ${viewer.organizationName}.`}</p>
-        <p style={{ ...muted, marginTop: 8 }}>Your access: {viewer.level}</p>
+        {/* No level until the owner's computer has published it; never promise "Can use". */}
+        {viewer.level ? <p style={{ ...muted, marginTop: 8 }}>Your access: {viewer.level}</p> : null}
         <div style={{ marginTop: 16 }}><Button onClick={() => onOpen(viewer.openPath)}>Open</Button></div>
       </Frame>
     );
@@ -80,7 +81,10 @@ export function ViewerCard({ viewer, onOpen, onRequest }: {
         </>
       ) : <p style={muted}>{viewer.sharedBy} hasn't shared this with {viewer.organizationName} right now.</p>}
       {viewer.pendingRequest
-        ? <p role="status" style={{ ...muted, marginTop: 14 }}>You asked for access {formatWhen(viewer.pendingRequest.createdAt)}. The owner hasn't answered yet.</p>
+        ? <p role="status" style={{ ...muted, marginTop: 14 }}>{viewer.pendingRequest.state === "approving"
+          // Approved, but access exists only once the owner's share with the organization is on.
+          ? `${viewer.sharedBy} allowed your request. You can open it as soon as sharing with ${viewer.organizationName} is back on.`
+          : `You asked for access ${formatWhen(viewer.pendingRequest.createdAt)}. The owner hasn't answered yet.`}</p>
         : <RequestForm onRequest={onRequest} />}
     </Frame>
   );

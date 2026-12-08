@@ -68,5 +68,5 @@ function useShareAudienceFlag(): boolean {
 configureShareAudienceLayout(useShareAudienceFlag);
 configureShareAccessRequests({
   listMine: (appId) => client.apps.accessRequests.listMine(appId),
-  decide: (requestId, decision, revision) => client.apps.accessRequests.decide(requestId, decision, revision),
+  decide: (requestId, input) => client.apps.accessRequests.decide(requestId, input),
 });

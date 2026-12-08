@@ -25,6 +25,25 @@ describe("viewer card (L9.2, L9.4)", () => {
     expect(onOpen).toHaveBeenCalledWith(`/shared/app/${scopeId}`);
   });
 
+  it("shows View only for a read-only share, and no level at all while none is published", () => {
+    const open = { state: "open" as const, scopeId, appName: "Expense approvals", sharedBy: "Maya Chen", organizationName: "Northwind", openPath: `/shared/app/${scopeId}` };
+    const view = render(<ViewerCard viewer={{ ...open, level: "View only" }} onOpen={vi.fn()} onRequest={vi.fn()} />);
+    expect(screen.getByText("Your access: View only")).toBeTruthy();
+    view.rerender(<ViewerCard viewer={open} onOpen={vi.fn()} onRequest={vi.fn()} />);
+    expect(document.body.textContent).not.toMatch(/Your access|Can use/);
+    expect(screen.getByText("Open")).toBeTruthy();
+  });
+
+  it("tells a requester whose request was allowed that access waits for sharing to come back on", () => {
+    render(<ViewerCard viewer={{
+      state: "request", scopeId, appName: "Expense approvals", sharedBy: "Maya Chen", organizationName: "Northwind",
+      pendingRequest: { requestId: request.requestId, createdAt: request.createdAt, state: "approving" },
+    }} onOpen={vi.fn()} onRequest={vi.fn()} />);
+    expect(screen.getByRole("status").textContent).toBe("Maya Chen allowed your request. You can open it as soon as sharing with Northwind is back on.");
+    expect(document.body.textContent).not.toMatch(/hasn't answered/);
+    expect(screen.queryByText("Request access")).toBeNull();
+  });
+
   it("names nothing for a viewer without access", () => {
     render(<ViewerCard viewer={{ state: "no_access" }} onOpen={vi.fn()} onRequest={vi.fn()} />);
     expect(screen.getByText("You don't have access to this app")).toBeTruthy();
@@ -53,8 +72,45 @@ describe("request banner in the share dialog (L9.3, creator-hosted)", () => {
     expect(screen.queryByText("Allow edit")).toBeNull();
     fireEvent.click(screen.getByText("Allow use only"));
     expect(enable).toHaveBeenCalledOnce();
-    await waitFor(() => expect(source.decide).toHaveBeenCalledWith(request.requestId, "approve", 1));
+    await waitFor(() => expect(source.decide).toHaveBeenCalledWith(request.requestId, { decision: "approve", revision: 1, confirmOrgWide: true }));
     await waitFor(() => expect(screen.queryByTestId("share-requests")).toBeNull());
+  });
+
+  it("keeps an approval that is still waiting for the org share and tells the owner to turn sharing on", async () => {
+    const approving = { ...request, state: "approving" as const, revision: 2 };
+    const source = {
+      listMine: vi.fn(async () => [request]),
+      decide: vi.fn(async (_id: string, input: { decision: "approve" | "deny" }) => (input.decision === "approve" ? approving : { ...request, state: "denied" as const, revision: 3 })),
+    };
+    render(<RequestsBanner source={source} appId="expenses" organizationName="Northwind" orgShared={false} enableOrgShare={vi.fn()} />);
+    fireEvent.click(await screen.findByText("Allow use only"));
+    expect(await screen.findByText("Allowed, but not shared yet. Turn on sharing with Northwind below to give access.")).toBeTruthy();
+    // Nobody has access yet, so the request is still listed; it cannot be allowed twice, only denied.
+    expect(screen.getByText("Leo Park asks to edit")).toBeTruthy();
+    expect(screen.queryByText("Allow use only")).toBeNull();
+    fireEvent.click(screen.getByText("Deny"));
+    await waitFor(() => expect(source.decide).toHaveBeenLastCalledWith(request.requestId, { decision: "deny", revision: 2 }));
+    await waitFor(() => expect(screen.queryByTestId("share-requests")).toBeNull());
+  });
+
+  it("shows an approval in flight when the dialog opens, and reads again once the org share is on", async () => {
+    const approving = { ...request, state: "approving" as const, revision: 2 };
+    const listMine = vi.fn(async () => [approving]);
+    const source = { listMine, decide: vi.fn() };
+    const view = render(<RequestsBanner source={source} appId="expenses" organizationName="Northwind" orgShared={false} enableOrgShare={vi.fn()} />);
+    expect(await screen.findByText("Allowed, but not shared yet. Turn on sharing with Northwind below to give access.")).toBeTruthy();
+    // The share comes on: the platform settles the approval on the next read, and the request is gone.
+    listMine.mockResolvedValue([]);
+    view.rerender(<RequestsBanner source={source} appId="expenses" organizationName="Northwind" orgShared enableOrgShare={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByTestId("share-requests")).toBeNull());
+    expect(listMine).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends a denial without the org-wide confirmation", async () => {
+    const source = { listMine: vi.fn(async () => [request]), decide: vi.fn(async () => ({ ...request, state: "denied" as const, revision: 2 })) };
+    render(<RequestsBanner source={source} appId="expenses" organizationName="Northwind" orgShared enableOrgShare={vi.fn()} />);
+    fireEvent.click(await screen.findByText("Deny"));
+    await waitFor(() => expect(source.decide).toHaveBeenCalledWith(request.requestId, { decision: "deny", revision: 1 }));
   });
 
   it("keeps the request and says it changed elsewhere when someone else decided first", async () => {

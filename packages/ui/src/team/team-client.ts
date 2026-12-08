@@ -26,6 +26,7 @@ import {
   HandoverSchema,
   InviteLandingSchema,
   JoinRequestNewResultSchema,
+  JoinRequestPageSchema,
   OrganizationGroupListSchema,
   OrganizationGroupSchema,
   OrganizationInviteListSchema,
@@ -35,10 +36,13 @@ import {
   RevokeInviteResultSchema,
   TeamRosterPageSchema,
   type AcceptInviteResult,
+  type AccessDecisionInput,
   type AccessRequest,
   type AppViewer,
   type CreateInviteLinkInput,
   type InviteLanding,
+  type InviteRedemptionDecisionInput,
+  type JoinRequestPage,
   type SharedWithMeInput,
   type SharedWithMePage,
   type ShareLinkDefaults,
@@ -218,7 +222,10 @@ export interface TeamClient {
     revoke(organizationId: string, inviteId: string): Promise<{ revision: number }>;
     undoRevoke(organizationId: string, inviteId: string, revision: number): Promise<OrganizationInvite>;
     resend(organizationId: string, inviteId: string): Promise<OrganizationInvite>;
-    decide(organizationId: string, inviteId: string, actorId: string, decision: "approve" | "deny"): Promise<AcceptInviteResult>;
+    /** People waiting on approval links (admins). Each entry carries the revision its decision must send. */
+    joinRequests(organizationId: string, input?: { cursor?: string; limit?: number }): Promise<JoinRequestPage>;
+    /** Applies only at the revision the join-request queue returned; a stale one is a conflict. */
+    decide(organizationId: string, inviteId: string, input: InviteRedemptionDecisionInput): Promise<AcceptInviteResult>;
   };
   apps: {
     viewer(appRef: string): Promise<AppViewer>;
@@ -227,7 +234,11 @@ export interface TeamClient {
       list(appRef: string): Promise<AccessRequest[]>;
       /** Pending requests on the caller's own apps, optionally for one app id. */
       listMine(appId?: string): Promise<AccessRequest[]>;
-      decide(requestId: string, decision: "approve" | "deny", revision: number): Promise<AccessRequest>;
+      /**
+       * An approval confirms the app is shared with the whole organization (`confirmOrgWide`). It
+       * may answer `approving`: nobody has access until the owner's org share is on.
+       */
+      decide(requestId: string, input: AccessDecisionInput): Promise<AccessRequest>;
     };
   };
   sharing: {
@@ -317,7 +328,15 @@ export function createTeamClient(transport: TeamTransport): TeamClient {
       revoke: async (organizationId, inviteId) => parsed(RevokeInviteResultSchema, await call(transport, "DELETE", `${orgPath(organizationId)}/invites/${encodeURIComponent(inviteId)}`)),
       undoRevoke: async (organizationId, inviteId, revision) => parsed(OrganizationInviteSchema, await call(transport, "POST", `${orgPath(organizationId)}/invites/${encodeURIComponent(inviteId)}/undo-revoke`, { revision })),
       resend: async (organizationId, inviteId) => parsed(OrganizationInviteSchema, await call(transport, "POST", `${orgPath(organizationId)}/invites/${encodeURIComponent(inviteId)}/resend`, {})),
-      decide: async (organizationId, inviteId, actorId, decision) => parsed(AcceptInviteResultSchema, await call(transport, "POST", `${orgPath(organizationId)}/invites/${encodeURIComponent(inviteId)}/decide`, { decision, actorId })),
+      async joinRequests(organizationId, input = {}) {
+        const query = new URLSearchParams();
+        if (input.cursor) query.set("cursor", input.cursor);
+        if (input.limit) query.set("limit", String(input.limit));
+        const suffix = query.size > 0 ? `?${query.toString()}` : "";
+        return parsed(JoinRequestPageSchema, await call(transport, "GET", `${orgPath(organizationId)}/join-requests${suffix}`));
+      },
+      decide: async (organizationId, inviteId, input) => parsed(AcceptInviteResultSchema, await call(transport, "POST", `${orgPath(organizationId)}/invites/${encodeURIComponent(inviteId)}/decide`,
+        { actorId: input.actorId, decision: input.decision, revision: input.revision })),
     },
     apps: {
       viewer: async (appRef) => parsed(AppViewerSchema, await call(transport, "GET", `/api/team/apps/${encodeURIComponent(appRef)}/viewer`)),
@@ -325,7 +344,10 @@ export function createTeamClient(transport: TeamTransport): TeamClient {
         create: async (appRef, input) => parsed(AccessRequestSchema, await call(transport, "POST", `/api/team/apps/${encodeURIComponent(appRef)}/access-requests`, input)),
         list: async (appRef) => parsed(AccessRequestListSchema, await call(transport, "GET", `/api/team/apps/${encodeURIComponent(appRef)}/access-requests`)).requests,
         listMine: async (appId) => parsed(AccessRequestListSchema, await call(transport, "GET", `/api/team/access-requests${appId ? `?appId=${encodeURIComponent(appId)}` : ""}`)).requests,
-        decide: async (requestId, decision, revision) => parsed(AccessRequestSchema, await call(transport, "POST", `/api/team/access-requests/${encodeURIComponent(requestId)}/decide`, { decision, revision })),
+        decide: async (requestId, input) => parsed(AccessRequestSchema, await call(transport, "POST", `/api/team/access-requests/${encodeURIComponent(requestId)}/decide`,
+          input.decision === "approve"
+            ? { decision: input.decision, revision: input.revision, confirmOrgWide: input.confirmOrgWide }
+            : { decision: input.decision, revision: input.revision })),
       },
     },
     sharing: {
