@@ -33,3 +33,11 @@ it("retries on the next boot when reading the legacy store fails", async () => {
   await expect(importLegacyKernelMemories(h.fixture.db as never, h.owner(), () => { throw new Error("sqlite busy"); })).rejects.toThrow();
   expect((await importLegacyKernelMemories(h.fixture.db as never, h.owner(), () => legacy)).imported).toBe(2);
 });
+
+// Fault: a fact the owner forgot for good in Postgres comes back from the legacy store on first import.
+it("skips legacy memories the owner already suppressed", async () => {
+  const { item } = await memory.remember(h.owner(), { content: "Lives in Stockholm", kind: "fact", source: { kind: "chat", label: "x" }, state: "active" });
+  await memory.forget(h.owner(), item.id, { baseRevision: item.revision, suppress: true, clientRequestId: "req_mem_legacy_supp" });
+  expect(await importLegacyKernelMemories(h.fixture.db as never, h.owner(), () => legacy)).toEqual({ imported: 1, skipped: false });
+  expect((await memory.list(h.owner(), {})).items.map((row) => row.content)).toEqual(["Prefers dark mode"]);
+});

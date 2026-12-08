@@ -26,6 +26,10 @@ export async function importLegacyKernelMemories(db: Kysely<unknown>, owner: Mem
     for (const row of readLegacy().slice(0, LEGACY_IMPORT_LIMIT)) {
       const content = row.content.trim();
       if (!content || new TextEncoder().encode(content).byteLength > 4096) continue;
+      // A fact the owner forgot for good stays forgotten: never re-import a suppressed text.
+      const suppressed = await sql`SELECT 1 FROM memory_suppressions WHERE owner_type = ${owner.type} AND owner_id = ${owner.ownerId}
+        AND content_hash = ${memoryContentHash(content)}`.execute(tx);
+      if (suppressed.rows.length) continue;
       const created = row.createdAt && !Number.isNaN(Date.parse(row.createdAt)) ? new Date(row.createdAt).toISOString() : new Date().toISOString();
       const inserted = await sql<{ id: string }>`INSERT INTO memory_items
           (id, owner_type, owner_id, kind, content, content_hash, scope, source, state, legacy_id, created_at, updated_at)

@@ -206,11 +206,14 @@ function useArchivedChatActions(client: ChatArchiveClient, removeRows: (ids: rea
     if (holdTimer.current !== null) window.clearTimeout(holdTimer.current);
     setDeleting(null);
     setHeldDelete(rows);
-    holdTimer.current = window.setTimeout(() => {
+    // A confirmed deletion waits for a running archive action instead of being dropped by its lock.
+    const fire = () => {
+      if (locked.current) { holdTimer.current = window.setTimeout(fire, 250); return; }
       holdTimer.current = null;
       setHeldDelete(null);
       void apply(rows, "delete");
-    }, ARCHIVE_DELETE_HOLD_MS);
+    };
+    holdTimer.current = window.setTimeout(fire, ARCHIVE_DELETE_HOLD_MS);
   };
   const cancelHeldDelete = () => {
     if (holdTimer.current !== null) window.clearTimeout(holdTimer.current);

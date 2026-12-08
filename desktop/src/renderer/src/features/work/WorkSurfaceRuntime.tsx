@@ -133,9 +133,10 @@ export function WorkArchiveProvider({ children }: { children: ReactNode }) {
   return <ArchiveNavigation.Provider value={value}>{children}</ArchiveNavigation.Provider>;
 }
 
-export function WorkArchiveOutlet({ client, projects, children }: { client: CanonicalChatClient | null; projects: readonly Project[]; children: ReactNode }) {
-  const archiveStudio = useDesktopArchiveStudio();
+export function WorkArchiveOutlet({ client, projects, children, onOpenChat }: { client: CanonicalChatClient | null; projects: readonly Project[]; children: ReactNode; onOpenChat?(chatId: string): void }) {
   const archive = useWorkArchiveNavigation();
+  // Studio "Open" after a restore closes the archive and opens the restored chat, as on Web.
+  const archiveStudio = useDesktopArchiveStudio(onOpenChat ? (chatId) => { archive?.close(); onOpenChat(chatId); } : undefined);
   const showingArchive = Boolean(archive?.open && client);
   return <>
     <div hidden={showingArchive} className={showingArchive ? "hidden" : "contents"}>{children}</div>

@@ -9,7 +9,7 @@ beforeEach(async () => {
   h = await createWs5TestApp();
   await h.chats.create(h.owner(), { id: chatId, clientRequestId: "req_seams", title: "Seams" });
   await seedChatMessages(h.fixture.db, chatId, 2);
-  await sql`UPDATE chat_messages SET run_id = 'run_seams_1', parts = '[{"type":"text","text":"x"},{"type":"tool_call","toolCallId":"t1"},{"type":"tool_call","toolCallId":"t2"}]'::jsonb
+  await sql`UPDATE chat_messages SET run_id = 'run_seams_1', parts = '[{"type":"text","text":"x"},{"type":"tool_request","toolCallId":"t1","name":"read","label":"Read file"},{"type":"tool_request","toolCallId":"t2","name":"edit","label":"Edit file"}]'::jsonb
     WHERE chat_id = ${chatId} AND seq = 2`.execute(h.fixture.db);
 });
 afterEach(async () => { await h?.destroy(); });

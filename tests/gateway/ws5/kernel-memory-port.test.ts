@@ -55,3 +55,21 @@ it("has no port without a chat database or a valid owner id", () => {
   expect(createKernelMemoryPort(h.chats, undefined)).toBeUndefined();
   expect(createKernelMemoryPort(h.chats, "../../etc")).toBeUndefined();
 });
+
+// Fault: with the Studio flags off, owners lose the shipped kernel remember (the Postgres port refuses by default).
+it("keeps the legacy kernel store when the flags are off", () => {
+  vi.stubEnv("MATRIX_FLAGS", "");
+  expect(createKernelMemoryPort(h.chats, "user_ws5_owner", {})).toBeUndefined();
+});
+
+// Fault: the category argument is ignored on Postgres, so a request for preferences returns facts too.
+it("filters recall and list by category before the limit", async () => {
+  const tool = await kernelTools();
+  const memory = new MemoryRepository(h.fixture.db as never);
+  await memory.remember(h.owner(), { content: "Prefers metric units", kind: "preference", source: { kind: "chat", label: "x" }, state: "active" });
+  await memory.remember(h.owner(), { content: "Lives in metric Sweden", kind: "fact", source: { kind: "chat", label: "x" }, state: "active" });
+  const prefs = JSON.parse((await tool("list_memories")({ category: "preference" })).content[0]!.text) as Array<{ content: string }>;
+  expect(prefs.map((item) => item.content)).toEqual(["Prefers metric units"]);
+  const recalled = JSON.parse((await tool("recall")({ query: "metric", category: "fact" })).content[0]!.text) as Array<{ content: string }>;
+  expect(recalled.map((item) => item.content)).toEqual(["Lives in metric Sweden"]);
+});
