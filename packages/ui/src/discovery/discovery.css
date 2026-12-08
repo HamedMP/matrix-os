@@ -256,8 +256,8 @@
 .mdisc-interview-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 2fr) auto; align-items: center; gap: 12px; width: 100%; padding: 14px 12px; border: 1px solid var(--mdisc-border); border-radius: var(--mdisc-radius); background: var(--mdisc-card); color: inherit; font: inherit; text-align: left; cursor: pointer; margin-bottom: 8px; }
 .mdisc-interview-row:hover { border-color: var(--mdisc-muted); }
 .mdisc-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-@media (max-width: 900px) {
-  .mdisc-wizard-grid, .mdisc-two { grid-template-columns: 1fr; }
+@container mdisc-frame (max-width: 900px) {
+  .mdisc-wizard-grid, .mdisc-two { grid-template-columns: minmax(0, 1fr); }
   .mdisc-invitations li { grid-template-columns: 1fr auto; }
   .mdisc-invitations li > .mdisc-muted { display: none; }
 }
@@ -302,7 +302,7 @@
 .mdisc-review-lines p { margin: 0; }
 .mdisc-review-side { display: flex; flex-direction: column; gap: 12px; }
 .mdisc-review-actions { display: flex; align-items: center; gap: 10px; }
-@media (max-width: 900px) {
+@container mdisc-frame (max-width: 900px) {
   .mdisc-live-grid, .mdisc-review { grid-template-columns: 1fr; }
   .mdisc-live-side { border-left: 0; padding-left: 0; }
   .mdisc-topics { margin-left: 0; }
@@ -326,7 +326,7 @@
 .mdisc-invite-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 16px; align-items: start; }
 .mdisc-share { display: flex; flex-direction: column; gap: 10px; }
 .mdisc-share input[readonly] { font-family: var(--matrix-font-mono, ui-monospace, monospace); font-size: 12px; }
-@media (max-width: 900px) { .mdisc-invite-grid { grid-template-columns: 1fr; } }
+@container mdisc-frame (max-width: 900px) { .mdisc-invite-grid { grid-template-columns: 1fr; } }
 .mdisc-name-requests { list-style: none; margin: 0; padding: 0; }
 .mdisc-name-requests li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--mdisc-border); }
 .mdisc-name-requests p { margin: 4px 0 0; }

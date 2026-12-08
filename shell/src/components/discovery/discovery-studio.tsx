@@ -1,8 +1,7 @@
 "use client";
 
 import { useOrganization } from "@clerk/nextjs";
-import { useMemo } from "react";
-import { createDiscoveryClient, DiscoverApp, DiscoverTabNavigation, DiscoverTeamSlot, discoverTabRef, discoverViewFromRef, registerDiscoveryStudio } from "@matrix-os/ui/discovery";
+import { DiscoverApp, DiscoverTabNavigation, DiscoverTeamSlot, discoverTabRef, discoverViewFromRef, registerDiscoveryStudio } from "@matrix-os/ui/discovery";
 import "@matrix-os/ui/discovery.css";
 import type { StudioHost, TabSurfaceProps } from "@matrix-os/ui/studio";
 import { getGatewayUrl } from "@/lib/gateway";
@@ -21,9 +20,8 @@ function DiscoverTab({ tabRef, active }: TabSurfaceProps) {
 export function registerDiscoveryWebStudio(host: StudioHost): void {
   function Sidebar({ organizationId }: { organizationId: string }) {
     const collapsed = useWebStudioShell((state) => state.layout.sidebarCollapsed);
-    const client = useMemo(() => createDiscoveryClient({ baseUrl: getGatewayUrl() }), []);
     if (collapsed) return null;
-    return <DiscoverTeamSlot key={organizationId} organizationId={organizationId} client={client} onOpen={(view) => host.openTab(discoverTabRef(view, organizationId), { title: "Discover" })} />;
+    return <DiscoverTeamSlot key={organizationId} organizationId={organizationId} onOpen={(view) => host.openTab(discoverTabRef(view, organizationId), { title: "Discover" })} />;
   }
   registerDiscoveryStudio(host, { surface: DiscoverTab, sidebar: Sidebar });
 }

@@ -43,7 +43,8 @@ export function PublicInterview({ slug, baseUrl = "", now = Date.now }: { slug: 
 }
 
 function PublicShell({ children }: { children?: React.ReactNode }) {
-  return <div className="mdisc-root mdisc-public"><main className="mdisc-main"><div className="mdisc-scroll">{children}</div></main></div>;
+  // The frame is the width container for Discover's narrow layout (here, the page width).
+  return <div className="mdisc-frame"><div className="mdisc-root mdisc-public"><main className="mdisc-main"><div className="mdisc-scroll">{children}</div></main></div></div>;
 }
 
 function Notice({ title, body }: { title: string; body: string }) {

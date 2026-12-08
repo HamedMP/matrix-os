@@ -146,11 +146,12 @@ describe("DiscoverApp against the real gateway routes", () => {
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Title" }));
   });
 
-  it("shows live counts in the Team launcher while no Discover tab is active (R41)", async () => {
-    await runtime.programmes!.create("owner_1", { title: "Finance ops discovery", teams: ["Finance"], weeks: 4 });
-    render(<DiscoverTeamSlot organizationId="org_A" client={client()} onOpen={() => undefined} />);
+  it("shows no computer-wide counts in another organization's Team launcher", () => {
+    // `/status` counts every programme on the computer; until the organization's Discover host
+    // can scope them, the launcher must not show one organization's totals under another.
+    render(<DiscoverTeamSlot organizationId="org_B" onOpen={() => undefined} />);
     const launcher = screen.getByRole("navigation", { name: "Discovery" });
-    await waitFor(() => expect(within(launcher).getByRole("button", { name: /^Programmes/ }).textContent).toMatch(/1$/));
+    expect(launcher.querySelector(".mdisc-nav-count")).toBeNull();
     expect(within(launcher).queryAllByRole("button").some((row) => row.getAttribute("aria-current"))).toBe(false);
   });
 

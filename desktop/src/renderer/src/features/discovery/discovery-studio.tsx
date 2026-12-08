@@ -1,6 +1,6 @@
 import { DiscoverTabNavigation, DiscoverTeamSlot, discoverTabRef, discoverViewFromRef, registerDiscoveryStudio } from "@matrix-os/ui/discovery";
 import type { StudioHost, TabSurfaceProps } from "@matrix-os/ui/studio";
-import DiscoveryRoute, { useDesktopDiscoveryClient } from "./DiscoveryRoute";
+import DiscoveryRoute from "./DiscoveryRoute";
 import { useConnection } from "../../stores/connection";
 import { useStudioShell } from "../../stores/studio/studio-shell";
 
@@ -17,9 +17,8 @@ function DiscoverTab({ tabRef, active }: TabSurfaceProps) {
 export function registerDiscoveryDesktopStudio(host: StudioHost): void {
   function Sidebar({ organizationId }: { organizationId: string }) {
     const collapsed = useStudioShell((state) => state.layout.sidebarCollapsed);
-    const client = useDesktopDiscoveryClient();
     if (collapsed) return null;
-    return <DiscoverTeamSlot key={organizationId} organizationId={organizationId} client={client} onOpen={(view) => host.openTab(discoverTabRef(view, organizationId), { title: "Discover" })} />;
+    return <DiscoverTeamSlot key={organizationId} organizationId={organizationId} onOpen={(view) => host.openTab(discoverTabRef(view, organizationId), { title: "Discover" })} />;
   }
   registerDiscoveryStudio(host, { surface: DiscoverTab, sidebar: Sidebar });
 }

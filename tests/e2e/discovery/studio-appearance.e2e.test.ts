@@ -9,6 +9,9 @@ import { TopOpportunities } from "../../../packages/ui/src/discovery/home/TopOpp
 import { CreateProgrammeDialog } from "../../../packages/ui/src/discovery/home/CreateProgrammeDialog.js";
 import { DiscoveryStudioContext } from "../../../packages/ui/src/discovery/primitives/studio-context.js";
 import { Button } from "../../../packages/ui/src/Button.js";
+import { InterviewWizard } from "../../../packages/ui/src/discovery/interviews/InterviewWizard.js";
+import type { DiscoveryClient } from "../../../packages/ui/src/discovery/client/discovery-client.js";
+import { defaultInterviewDraft } from "../../../packages/contracts/src/discovery/interview.js";
 import { ShellLayout } from "../../../packages/ui/src/studio/shell/ShellLayout.js";
 
 const root = resolve(__dirname, "../../..");
@@ -74,6 +77,31 @@ it("keeps the Home actions inside a narrow Web Desktop window in a wide browser"
       expect(box.x + box.width).toBeLessThanOrEqual(320);
     }
     expect(await page.locator(".mdisc-main").evaluate(node => node.getBoundingClientRect().width)).toBeGreaterThanOrEqual(280);
+  } finally {
+    await browser.close();
+  }
+});
+
+it("lays the interview wizard out in one column in a narrow Web Desktop window", async () => {
+  const css = await readFile(resolve(root, "packages/ui/src/discovery/discovery.css"), "utf8");
+  const wizard = renderToStaticMarkup(createElement(InterviewWizard, {
+    client: {} as DiscoveryClient, programmeId: "p1", teams: ["Finance"],
+    initial: { interview: null, draft: defaultInterviewDraft(["Finance"]) },
+    onSaved: () => undefined, onPublished: () => undefined, onDetached: () => undefined, onClose: () => undefined,
+  }));
+  const browser = await chromium.launch({
+    headless: true,
+    ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}),
+  });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    await page.setContent(`<html><style>*{box-sizing:border-box}${css}</style><div style="width:320px;height:700px"><div class="mdisc-frame"><div class="mdisc-root"><main class="mdisc-main"><div class="mdisc-scroll">${wizard}</div></main></div></div></div></html>`);
+    const grid = page.locator(".mdisc-wizard-grid");
+    // One column: the side column (interviewer, privacy) stacks below the main form.
+    const [main, side] = await grid.evaluate((node) => [...node.children].map((child) => child.getBoundingClientRect()).map(({ top, bottom }) => ({ top, bottom })));
+    expect(side!.top).toBeGreaterThanOrEqual(main!.bottom);
+    expect(await grid.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect((await page.getByRole("textbox", { name: "Title" }).boundingBox())!.width).toBeGreaterThanOrEqual(200);
   } finally {
     await browser.close();
   }
