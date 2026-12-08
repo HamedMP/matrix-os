@@ -6,9 +6,8 @@ import { invoke, onEvent } from '../lib/operator';
 import { desktopPlatform } from '../lib/desktop-platform';
 import { syncsNativeTitlebarOverlay } from '../lib/titlebar-chrome';
 import type { ThemeActive } from '@matrix-os/contracts/theme-file';
-import { watchAccountAppearance } from './appearance-account-sync';
+import { accountThemeWriter, watchAccountAppearance } from './appearance-account-sync';
 import { isMatrixClientError } from '@matrix-os/client';
-import { matrixClientFor } from '../lib/matrix-client';
 import { paintActiveTheme, takeThemeNotice } from './appearance-server-theme';
 import { hostedAppTheme, type AppliedAppearanceTheme } from './appearance-app-theme';
 import { toast } from 'sonner';
@@ -153,7 +152,7 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
         serverWritePending = true;
         set({ pending: true, error: null });
         try {
-          const next = await matrixClientFor(session.api).themes.apply({
+          const next = await accountThemeWriter(session.api).apply({
             baseRevision: server.revision,
             ...(patch.themeId !== undefined ? { themeId: patch.themeId } : {}),
             ...(patch.mode !== undefined ? { mode: patch.mode } : {}),

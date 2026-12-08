@@ -4,6 +4,8 @@ import type { ThemeActive, ThemeList } from "@matrix-os/contracts/theme-file";
 import { ThemeGallery } from "@matrix-os/ui/theme-gallery";
 import { useConnection } from "../../../stores/connection";
 import { useAppearance } from "../../../stores/appearance";
+import { accountThemeWriter } from "../../../stores/appearance-account-sync";
+import { themeEventRefresh } from "../../../stores/theme-event-refresh";
 import { matrixClientFor, useDesktopStudioFlag } from "../../../lib/matrix-client";
 
 type Patch = { themeId?: string; mode?: ThemeActive["mode"]; accent?: string | null };
@@ -25,6 +27,7 @@ export default function StudioThemesBlock({ children }: { children?: (galleryRea
   const binding = useRef(0);
   const committed = useRef<ThemeActive | null>(null);
   const writing = useRef(false);
+  const [pending, setPending] = useState(false);
   const showCommitted = useCallback((theme: ThemeActive) => {
     if (committed.current && committed.current.revision > theme.revision) return;
     committed.current = theme;
@@ -53,8 +56,8 @@ export default function StudioThemesBlock({ children }: { children?: (galleryRea
 
   useEffect(() => {
     if (!enabled || !api) return;
-    // load owns the visible error. The SDK needs the rejection only on resync.
-    const reload = () => { void load().catch((error: unknown) => console.warn("[themes] catalog read failed", isMatrixClientError(error) ? error.code : "unknown")); };
+    const { reload, cancel } = themeEventRefresh(load);
+    setPending(false);
     reload();
     const subscription = matrixClientFor(api).subscribe("themes.events", {
       onEvent: reload,
@@ -67,6 +70,7 @@ export default function StudioThemesBlock({ children }: { children?: (galleryRea
       binding.current++;
       committed.current = null;
       writing.current = false;
+      cancel();
       subscription.close();
     };
   }, [enabled, api, load]);
@@ -74,19 +78,21 @@ export default function StudioThemesBlock({ children }: { children?: (galleryRea
   const apply = useCallback((patch: Patch) => {
     if (!api || !active || writing.current) return;
     writing.current = true;
+    setPending(true);
     const previous = active;
     setActive({ ...active, ...(patch.themeId ? { themeId: patch.themeId, fellBack: false } : {}), ...(patch.mode ? { mode: patch.mode } : {}), ...(patch.accent !== undefined ? { accent: patch.accent } : {}) });
     setError(null);
     const client = matrixClientFor(api);
     const origin = binding.current;
+    const writer = accountThemeWriter(api);
     const isCurrent = () => origin === binding.current && useConnection.getState().api === api
       && client.flags.get("studio_v2") && client.flags.get("studio_v2_api");
     const attempt = async (baseRevision: number) => {
-      if (isCurrent()) return client.themes.apply({ baseRevision, ...patch });
+      if (isCurrent()) return writer.apply({ baseRevision, ...patch });
     };
     attempt(previous.revision)
       .catch((err: unknown) => isCurrent() && isMatrixClientError(err) && err.code === "conflict"
-        ? client.themes.active().then((latest) => attempt(latest.revision))
+        ? writer.active().then((latest) => attempt(latest.revision))
         : Promise.reject(err))
       .then(
         (next) => {
@@ -99,13 +105,19 @@ export default function StudioThemesBlock({ children }: { children?: (galleryRea
           setActive(committed.current ?? previous);
           setError(clientErrorMessage(isMatrixClientError(err) ? err.code : "unknown"));
         },
-      ).finally(() => { if (binding.current === origin) writing.current = false; });
+      ).finally(() => {
+        if (binding.current !== origin) return;
+        writing.current = false;
+        setPending(false);
+      });
   }, [api, active, refreshServerTheme, showCommitted]);
 
   const themes = catalog && catalog.api === api ? catalog.themes : null;
   const galleryReady = Boolean(enabled && themes && active);
   return <>
-    {galleryReady && <ThemeGallery themes={themes} active={active} onApply={apply} />}
+    {galleryReady && <fieldset style={{ display: "contents" }} disabled={pending} aria-busy={pending}>
+      <ThemeGallery themes={themes} active={active} onApply={apply} />
+    </fieldset>}
     {enabled && error && <p role="alert" className="text-[12px]" style={{ color: "#dc2626" }}>{error}</p>}
     {children?.(galleryReady)}
   </>;

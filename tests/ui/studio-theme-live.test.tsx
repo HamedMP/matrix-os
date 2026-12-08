@@ -14,7 +14,7 @@ const io = vi.hoisted(() => ({
   enabled: true,
   list: vi.fn(),
   subscribe: vi.fn((_operation: string, _events: { onLive(): void }) => ({ close: vi.fn() })),
-  connection: { api: {} },
+  connection: { api: { forSession: vi.fn(() => ({})) }, authGeneration: 12, runtimeSlot: "primary" },
   appearance: { refreshServerTheme: vi.fn() },
 }));
 
@@ -48,7 +48,8 @@ it.each(["runtime", "flag"])("stops a conflict retry when the %s changes during 
   const button = await screen.findByRole("radio", { name: "dark" });
   await act(async () => { fireEvent.click(button); });
   expect(io.active).toHaveBeenCalledTimes(2);
-  if (change === "runtime") io.connection.api = {};
+  expect(io.connection.api.forSession).toHaveBeenCalledWith({ authGeneration: 12, runtimeSlot: "primary" });
+  if (change === "runtime") io.connection.api = { forSession: vi.fn(() => ({})) };
   else io.enabled = false;
   await act(async () => { recovering.resolve(active("light", 2)); });
   expect(io.apply).toHaveBeenCalledTimes(1);

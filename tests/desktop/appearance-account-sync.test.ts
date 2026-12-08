@@ -123,20 +123,44 @@ it('retains the newer live snapshot and lets the stream retry a failed resync', 
   expect(document.documentElement.dataset.theme).toBe('light');
 });
 
+it('re-reads a selected file theme when its catalog entry changes at the same revision', async () => {
+  const owner = account('dark');
+  owner.snapshot.themeId = 'file:custom';
+  select(owner);
+  useConnection.setState({ api: owner.api });
+  await vi.waitFor(() => expect(document.documentElement.dataset.theme).toBe('dark'));
+  owner.active.mockResolvedValueOnce({ ...owner.snapshot, mode: 'light' });
+  owner.subscribe.mock.calls[0]![1].onEvent({ kind: 'catalog' });
+  await vi.waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'));
+});
+
+it('retries an interrupted active-event read on the still selected computer', async () => {
+  const owner = account('dark');
+  select(owner);
+  useConnection.setState({ api: owner.api });
+  await vi.waitFor(() => expect(document.documentElement.dataset.theme).toBe('dark'));
+  owner.active.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ ...owner.snapshot, mode: 'light' });
+  owner.subscribe.mock.calls[0]![1].onEvent({ kind: 'active' });
+  await vi.waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'), { timeout: 2000 });
+});
+
 it('uses the selected client envelopes for account reads, writes and conflict recovery', async () => {
   const { matrixClientFor: realClient } = await vi.importActual<typeof import('../../desktop/src/renderer/src/lib/matrix-client')>('../../desktop/src/renderer/src/lib/matrix-client');
   vi.mocked(matrixClientFor).mockImplementation(realClient);
   let snapshot: ThemeActive = { themeId: 'paper', mode: 'dark', revision: 3, fellBack: false, accent: null };
   let rejectWrite = false;
   let enabled = false;
+  let reachable = false;
   const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
     if (path.endsWith('/system.describe')) {
+      if (!reachable) throw new TypeError('offline');
       const flags = Object.fromEntries(STUDIO_V2_FLAG_NAMES.map(name => [name, name === 'studio_v2_api' || (name === 'studio_v2' && enabled)]));
       return Response.json({ ok: true, result: { apiVersion: 1, server: 'gateway', version: 'test', flagSource: 'platform', operations: [], flags } });
     }
     if (path.endsWith('/themes.events')) return new Response(null, { status: 403 });
     if (path.endsWith('/themes.apply')) {
+      expect(new Headers(init?.headers).get('X-Matrix-Session')).toBe('[17,"primary"]');
       if (rejectWrite) return Response.json({ ok: false, error: { code: 'conflict' } }, { status: 409 });
       const patch = JSON.parse(String(init?.body));
       expect(patch.baseRevision).toBe(snapshot.revision);
@@ -145,12 +169,14 @@ it('uses the selected client envelopes for account reads, writes and conflict re
     return Response.json({ ok: true, result: snapshot });
   });
   const api = createApiClient({ baseUrl: 'https://test.invalid', getRuntimeSlot: () => 'main', fetchFn });
-  useConnection.setState({ api });
+  useConnection.setState({ api, authGeneration: 17, runtimeSlot: 'primary' });
   const client = realClient(api);
   await client.flags.refresh();
+  expect(client.flags.loaded).toBe(false);
   expect(useAppearance.getState().serverTheme).toBeNull();
+  reachable = true;
   enabled = true;
-  await client.flags.refresh();
+  window.dispatchEvent(new Event('online'));
   await vi.waitFor(() => expect(useAppearance.getState().serverTheme?.revision).toBe(3));
   await useAppearance.getState().setMode('light');
   expect(useAppearance.getState().serverTheme?.revision).toBe(4);
