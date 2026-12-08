@@ -559,7 +559,7 @@ Installed-state truth stays in the manifest's `installed_from` field.
 | OAuth wait | 5 min |
 | Install job | 90 s without progress |
 | Total install | 10 min |
-| Platform-change poll, kill-list poll, update poll | 10 s each; a failure backs off to the next interval and marks `asOf` stale |
+| Kill-list poll, update poll | 10 s each. A failure backs off to the next interval and marks `asOf` stale. |
 | Link-token resolve, report, rating | 5 s |
 | Platform R2 get (artifact download proxy) | 30 s |
 | Blocked-secret agent task (WS-5) | 30 min |
