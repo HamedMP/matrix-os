@@ -37,6 +37,13 @@ export interface MobileTerminalConnectOptions {
   fromSeq?: number;
   /** "observe" attaches without taking the writer lease (Studio v2 opens sessions this way). Default "exclusive". */
   ownership?: "exclusive" | "observe";
+  /**
+   * What a reconnect after a dropped socket asks for. "observe" never takes the
+   * writer lease back by itself: the computer cannot tell this device whether
+   * another one wrote meanwhile (Studio v2 sessions reconnect this way).
+   * Default: whatever this connection held when it dropped.
+   */
+  reconnectOwnership?: "observe";
   onMessage: (frame: TerminalServerFrame) => void;
   onStatus?: (status: "connecting" | "open" | "closed" | "error") => void;
 }
@@ -182,6 +189,7 @@ export class MobileTerminalConnection {
       if (this.ws !== ws || this.disposed) return;
       this.attached = false;
       this.clearHeartbeat();
+      if (this.options.reconnectOwnership) this.requestedOwnership = this.options.reconnectOwnership;
       this.options.onStatus?.("closed");
       this.scheduleReconnect();
     };

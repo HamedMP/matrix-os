@@ -342,6 +342,53 @@ describe("mobile terminal client", () => {
     jest.useRealTimers();
   });
 
+  it("a writer that reconnects watching never asks for the lease again by itself, and cannot type until it is granted one (Codex run 2 P0-2)", async () => {
+    jest.useFakeTimers();
+    const ws = new MockWebSocket();
+    const next = new MockWebSocket();
+    const reconnect = jest.fn().mockResolvedValue(next as unknown as WebSocket);
+    const connection = new MobileTerminalConnection(ws as unknown as WebSocket, {
+      sessionId: SESSION_ID,
+      ownership: "exclusive",
+      reconnectOwnership: "observe",
+      onMessage: jest.fn(),
+    }, reconnect);
+    connection.attach();
+    ws.onopen?.();
+    ws.onmessage?.({
+      data: JSON.stringify({ type: "attached", terminalRef: TERMINAL_REF, canonicalSize: { cols: 80, rows: 24 }, revision: 1, nextSeq: 0, ownership: "writer", leaseEpoch: 1 }),
+    });
+    expect(connection.sendInput("a")).toBe(true);
+
+    ws.onclose?.();
+    await jest.advanceTimersByTimeAsync(60_000);
+
+    expect(reconnect).toHaveBeenCalledTimes(1);
+    expect(reconnect.mock.calls[0]?.[1]).toBe("observe");
+    // The new socket is open but only watching: nothing typed goes out on it.
+    next.onopen?.();
+    expect(connection.sendInput("b")).toBe(false);
+    expect(next.sent).toEqual([]);
+    connection.close();
+    jest.useRealTimers();
+  });
+
+  it("a writer keeps reconnecting as the writer when nothing says otherwise", async () => {
+    jest.useFakeTimers();
+    const ws = new MockWebSocket();
+    const reconnect = jest.fn().mockResolvedValue(new MockWebSocket() as unknown as WebSocket);
+    const connection = new MobileTerminalConnection(ws as unknown as WebSocket, { sessionId: SESSION_ID, onMessage: jest.fn() }, reconnect);
+    connection.attach();
+    ws.onopen?.();
+
+    ws.onclose?.();
+    await jest.advanceTimersByTimeAsync(60_000);
+
+    expect(reconnect.mock.calls[0]?.[1]).toBe("exclusive");
+    connection.close();
+    jest.useRealTimers();
+  });
+
   it("aborts a reconnect that is still waiting when the terminal closes", async () => {
     jest.useFakeTimers();
     const ws = new MockWebSocket() as unknown as WebSocket;
