@@ -1,5 +1,6 @@
-import { useCallback } from "react";
-import { MinimizedRabbit, useMatrixAgentInboxFeed, type AgentInboxTarget } from "@matrix-os/ui/matrix-agent";
+import { useCallback, useEffect, useMemo } from "react";
+import { MatrixAgentOverlay, MinimizedRabbit, matrixAgentStore, useMatrixAgentInboxFeed, useMatrixAgentShortcut, type AgentInboxTarget } from "@matrix-os/ui/matrix-agent";
+import { OWNED_SHORTCUT_EVENT } from "../mission-control/shortcuts";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { invoke } from "../../lib/operator";
 import { openCodingAgentThread } from "../../lib/project-chat";
@@ -7,6 +8,9 @@ import { openTerminalSession } from "../mission-control/navigation-roots";
 import { useConnection } from "../../stores/connection";
 import { useNativeDesktopMode } from "../../stores/native-desktop-mode";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
+import { useHermesChat } from "../../stores/hermes-chat";
+import { openProviderSettings } from "../settings/open-provider-settings";
+import { desktopMatrixAgentPort, overlayTranscript } from "./desktop-matrix-agent-port";
 import { useDesktopMatrixAgentEnabled } from "./use-desktop-matrix-agent-enabled";
 
 function openTarget(target: AgentInboxTarget | undefined): void {
@@ -36,5 +40,21 @@ function EnabledHost({ generation, runtimeSlot }: { generation: number; runtimeS
     return invoke("runtime:get-summary", {});
   }, [generation, runtimeSlot]);
   useMatrixAgentInboxFeed({ load, terminalTabs });
-  return <MinimizedRabbit view={mode === "canvas" ? "canvas" : "desktop"} zIndex={DESKTOP_Z_INDEX.matrixAgent} onOpenTarget={openTarget} />;
+  useMatrixAgentShortcut();
+  useEffect(() => {
+    // On macOS the main process takes Cmd+J before the page and announces agent.toggle.
+    const onShortcut = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: unknown }>).detail;
+      if (detail?.id === "agent.toggle") matrixAgentStore.toggle();
+    };
+    window.addEventListener(OWNED_SHORTCUT_EVENT, onShortcut);
+    return () => window.removeEventListener(OWNED_SHORTCUT_EVENT, onShortcut);
+  }, []);
+  const messages = useHermesChat((state) => state.messages);
+  const working = useHermesChat((state) => state.status !== "idle");
+  const transcript = useMemo(() => overlayTranscript(messages), [messages]);
+  return <>
+    <MinimizedRabbit view={mode === "canvas" ? "canvas" : "desktop"} zIndex={DESKTOP_Z_INDEX.matrixAgent} onOpenTarget={openTarget} />
+    <MatrixAgentOverlay port={desktopMatrixAgentPort} zIndex={DESKTOP_Z_INDEX.matrixAgent} transcript={transcript} working={working} onChangeModel={openProviderSettings} />
+  </>;
 }

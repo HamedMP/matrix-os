@@ -18,3 +18,8 @@ export { MinimizedRabbit } from "./MinimizedRabbit.js";
 export { AttentionPeek } from "./AttentionPeek.js";
 export { PEEK_VISIBLE_MS, COMPOSER_SELECTOR, peekText } from "./peek.js";
 export type { AgentInboxTarget } from "../agent-inbox-model.js";
+export { MatrixAgentOverlay, MatrixAgentPanel, MatrixAgentBody, type MatrixAgentBodyProps } from "./MatrixAgentOverlay.js";
+export { useMatrixAgentShortcut } from "./use-matrix-agent-shortcut.js";
+export { MAX_OVERLAY_TRANSCRIPT, type MatrixAgentChatPort, type MatrixAgentTranscriptItem } from "./chat-port.js";
+export { formatContextPreamble } from "./context.js";
+export { MATRIX_AGENT_QUICK_STARTS } from "./quick-starts.js";
