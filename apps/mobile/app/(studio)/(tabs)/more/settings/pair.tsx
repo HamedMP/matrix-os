@@ -159,7 +159,7 @@ const styles = StyleSheet.create((theme) => ({
   error: { ...theme.v2.text.label, color: theme.v2.colors.danger, paddingBottom: theme.v2.space[8] },
   title: { ...theme.v2.text.headline, color: theme.v2.colors.textDefault },
   verified: { ...theme.v2.text.footnote, color: theme.v2.colors.success },
-  card: { borderRadius: theme.v2.radius.card, borderWidth: 1, borderColor: theme.v2.colors.border, paddingHorizontal: mTokens.margin },
+  card: { borderRadius: theme.v2.radius.card, borderWidth: 1, borderColor: theme.v2.colors.borderSubtle, paddingHorizontal: mTokens.margin },
   row: { paddingVertical: theme.v2.space[8], gap: 2 },
   rowLabel: { ...theme.v2.text.footnote, color: theme.v2.colors.textSubtle },
   rowValue: { ...theme.v2.text.labelMedium, color: theme.v2.colors.textDefault },
