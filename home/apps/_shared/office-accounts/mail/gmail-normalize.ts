@@ -240,6 +240,9 @@ export function summarizeGmailThread(raw: unknown, accountId: string): ThreadSum
   let flagged = false;
   let hasAttachments = false;
   let snippet = "";
+  let lastFrom: MailAddress | undefined;
+  let bulk = false;
+  const categories = new Set<string>();
   for (const message of messages) {
     const parts = walkParts(message.payload);
     const headers = parts[0]?.headers ?? new Map<string, string>();
@@ -249,6 +252,8 @@ export function summarizeGmailThread(raw: unknown, accountId: string): ThreadSum
     recipients.push(...parseAddressList(headers.get("to")), ...parseAddressList(headers.get("cc")));
     for (const id of gmailFolderIds(labelIds)) folderIds.add(id);
     unread ||= labelIds.includes("UNREAD");
+    bulk ||= headers.has("list-unsubscribe");
+    for (const id of labelIds) if (id.startsWith("CATEGORY_") && id !== "CATEGORY_PERSONAL") categories.add(id.slice("CATEGORY_".length).toLowerCase());
     flagged ||= labelIds.includes("STARRED");
     hasAttachments ||= parts.some((part) => {
       const attachment = attachmentOf(part);
@@ -258,6 +263,7 @@ export function summarizeGmailThread(raw: unknown, accountId: string): ThreadSum
     if (ms >= lastMs) {
       lastMs = ms;
       snippet = asString(message.snippet);
+      lastFrom = senders[senders.length - 1];
     }
   }
   return {
@@ -272,5 +278,8 @@ export function summarizeGmailThread(raw: unknown, accountId: string): ThreadSum
     hasAttachments,
     folderIds: [...folderIds],
     messageCount: messages.length,
+    ...(lastFrom && lastFrom.address ? { lastFrom } : {}),
+    ...(bulk ? { bulk } : {}),
+    ...(categories.size > 0 ? { categories: [...categories].slice(0, 8) } : {}),
   };
 }

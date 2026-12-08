@@ -3,7 +3,7 @@
  * Folders show unread counts and accept dragged conversations.
  */
 import { useState, type DragEvent, type ReactNode } from "react";
-import { AlertCircle, Archive, File, Folder, Inbox, Send, ShieldAlert, Star, Trash2 } from "lucide-react";
+import { AlertCircle, Archive, File, Folder, House, Inbox, Send, ShieldAlert, Star, Trash2 } from "lucide-react";
 import { Avatar, Badge, Skeleton } from "../../../_shared/office-ui";
 import type { MailFolder, MailFolderRole } from "../../../_shared/office-accounts/types/mail";
 import { selectFolderTree, selectInboxUnread, type AccountState, type FolderNode, type MailState, type ViewDescriptor } from "../model";
@@ -36,7 +36,7 @@ interface FolderRowProps {
 }
 
 function FolderRow({ state, accountId, node }: FolderRowProps) {
-  const { store, dragKeys, notify } = useMailUi();
+  const { store, dragKeys, notify, leaveHome } = useMailUi();
   const [over, setOver] = useState(false);
   const { folder } = node;
   const descriptor: ViewDescriptor = { kind: "folder", accountId, folderId: folder.id };
@@ -72,7 +72,10 @@ function FolderRow({ state, accountId, node }: FolderRowProps) {
         style={{ paddingInlineStart: 10 + node.depth * 14 }}
         aria-current={active ? "page" : undefined}
         data-folder-id={folder.id}
-        onClick={() => void store.openView(descriptor)}
+        onClick={() => {
+          leaveHome?.();
+          void store.openView(descriptor);
+        }}
         onDragOver={onDragOver}
         onDragLeave={() => setOver(false)}
         onDrop={onDrop}
@@ -122,19 +125,28 @@ function AccountSection({ state, entry }: { state: MailState; entry: AccountStat
   );
 }
 
-export function FolderRail({ state }: { state: MailState }) {
-  const { store } = useMailUi();
+export function FolderRail({ state, homeActive = false, onHome }: { state: MailState; homeActive?: boolean; onHome?: () => void }) {
+  const { store, leaveHome } = useMailUi();
   const unified: ViewDescriptor = { kind: "unified", role: "inbox" };
   const unread = Object.values(selectInboxUnread(state)).reduce((sum, n) => sum + n, 0);
-  const active = isActive(state, unified);
+  const active = !homeActive && isActive(state, unified);
   return (
     <nav className="mail-rail" aria-label="Mailboxes">
+      {onHome && (
+        <button type="button" className={`mail-folder mail-folder--unified${homeActive ? " is-active" : ""}`} aria-current={homeActive ? "page" : undefined} onClick={onHome}>
+          <span className="mail-folder__icon" aria-hidden="true"><House size={15} /></span>
+          <span className="mail-folder__name">Home</span>
+        </button>
+      )}
       {state.accounts.length > 1 && (
         <button
           type="button"
           className={`mail-folder mail-folder--unified${active ? " is-active" : ""}`}
           aria-current={active ? "page" : undefined}
-          onClick={() => void store.openView(unified)}
+          onClick={() => {
+            leaveHome?.();
+            void store.openView(unified);
+          }}
         >
           <span className="mail-folder__icon" aria-hidden="true"><Inbox size={15} /></span>
           <span className="mail-folder__name">All inboxes</span>

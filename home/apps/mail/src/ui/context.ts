@@ -19,6 +19,8 @@ export interface MailUi {
   ownAddresses: readonly string[];
   /** Keys being dragged right now; `dragover` cannot read the payload. */
   dragKeys: MutableRefObject<ThreadKey[]>;
+  /** Leaves the Mail home for a list (spec 2788 MAIL-7); absent when the home is off. */
+  leaveHome?: () => void;
   /** Shows a short message. */
   notify: (title: string, tone?: "info" | "success" | "warning" | "danger", action?: { label: string; onClick: () => void }) => void;
 }

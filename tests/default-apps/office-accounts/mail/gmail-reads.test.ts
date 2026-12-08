@@ -87,6 +87,8 @@ describe("gmail listThreads and search", () => {
       hasAttachments: true,
       folderIds: ["INBOX", "STARRED", "Label_12"],
       messageCount: 2,
+      // The newest message's sender, for the Mail home triage (spec 2788 §8).
+      lastFrom: { name: "Bob Stone", address: "bob@example.com" },
     });
     // An inline image is not a listed attachment.
     expect(page.items[0].hasAttachments).toBe(false);
