@@ -46,8 +46,24 @@ terminal_target_activates_generation() {
 }
 
 admit_terminal_engine_downgrade() {
-  local target="$1" system_dir="${MATRIX_HOME:-/home/matrix/home}/system" path
-  if ! terminal_target_activates_generation "$target"; then
+  local target="$1" staged_root="${2:-}" system_dir="${MATRIX_HOME:-/home/matrix/home}/system" path generation retained
+  if terminal_target_activates_generation "$target"; then
+    # The installed verifier checks both bytes the updater will consume: the
+    # extracted payload and any generation already retained under that ID.
+    if terminal_app_has_engine_support "$APP_DIR" || [ -f "$APP_DIR/$TERMINAL_RUNTIME_GENERATION_FILE" ]; then
+      IFS= read -r generation <"$target/$TERMINAL_RUNTIME_GENERATION_FILE" || return 1
+      retained="$TERMINAL_RUNTIME_ROOT/generations/$generation"
+      if [ -n "$staged_root" ] && [ "$(terminal_runtime_generation_for_dir "$staged_root/$generation")" != "$generation" ]; then
+        log "ERROR: rollback target terminal generation payload could not be verified"
+        return 1
+      fi
+      if { [ -z "$staged_root" ] || [ -e "$retained" ] || [ -L "$retained" ]; } &&
+        [ "$(terminal_runtime_generation_for_dir "$retained")" != "$generation" ]; then
+        log "ERROR: retained terminal generation could not be verified"
+        return 1
+      fi
+    fi
+  else
     for path in terminal-workspaces.json terminal-workspaces.staged.json terminal-workspaces terminal-runtimes terminal-migration-journal.json; do
       if [ -e "$system_dir/$path" ] || [ -L "$system_dir/$path" ]; then
         log "ERROR: rollback target cannot restore the installed terminal generation's workspace data"

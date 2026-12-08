@@ -6,8 +6,10 @@ import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { syncAgentHarnessSource } from "./helpers/sync-agent-source.js";
 
+import { stageTerminalTargetGeneration } from "./helpers/terminal-target-generation.js";
+
 const exec = promisify(execFile);
-const generation = "gen_" + "c".repeat(64) + "\n";
+
 
 it.each(["pre-generation", "dormant", "no-health", "active-zellij"] as const)(
   "checks a %s target before converting generation-owned sessions", async (format) => {
@@ -18,6 +20,7 @@ it.each(["pre-generation", "dormant", "no-health", "active-zellij"] as const)(
       for (const dir of ["app", "bin", "home/system/terminal-runtimes", "target/packages/terminal-runtime/src"]) {
         await mkdir(join(root, dir), { recursive: true });
       }
+      const generation = await stageTerminalTargetGeneration(root, join(root, "terminal-runtime/generations"));
       // The Zellij-only source owns a generation descriptor even if its workspace index is missing.
       await writeFile(join(home, "system/terminal-runtimes/fixture.json"), JSON.stringify({ generation: generation.trim() }));
       await writeFile(join(root, "app/TERMINAL_RUNTIME_GENERATION"), generation);

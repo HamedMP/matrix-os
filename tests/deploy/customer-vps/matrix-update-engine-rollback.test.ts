@@ -15,6 +15,7 @@ import { TerminalRuntimeSocketServer } from "../../../packages/terminal-runtime/
 import { TerminalWorkspaceStore } from "../../../packages/terminal-runtime/src/workspace-store.js";
 import { ZellijCliRuntimeAdapter } from "../../../packages/terminal-runtime/src/zellij-adapter.js";
 import { syncAgentHarnessSource } from "./helpers/sync-agent-source.js";
+import { stageTerminalTargetGeneration } from "./helpers/terminal-target-generation.js";
 import { prepareMixedWorkspace } from "./helpers/mixed-terminal-install.js";
 
 const exec = promisify(execFile);
@@ -91,9 +92,10 @@ it.for([
   ["recovery", "failed-startup"],
   ["health", "verified"], ["health", "stale-holder"],
   ["explicit", "late-refusal"], ["recovery", "late-refusal"],
+  ["explicit", "bad-payload"], ["recovery", "bad-payload"],
   ["explicit", "waiting-shell"], ["recovery", "waiting-shell"],
 ] as const)("preserves the mixed workspace during %s with a %s install", async ([entry, format], context) => {
-  const reachable = format === "admitted" || format === "verified" || format === "stale-holder" || format === "late-refusal" || format === "waiting-shell";
+  const reachable = format === "bad-payload" || format === "admitted" || format === "verified" || format === "stale-holder" || format === "late-refusal" || format === "waiting-shell";
   context.skip(reachable && !process.env.MATRIX_TEST_ZELLIJ_BIN, "needs pinned Zellij and hc");
   const root = await mkdtemp(join(tmpdir(), "mx-downgrade-"));
   context.onTestFinished(() => rm(root, { recursive: true, force: true }));
@@ -139,7 +141,14 @@ it.for([
     }
     if (format !== "markerless") await writeFile(join(root, "app", "TERMINAL_ENGINE_ROLLBACK"), "1\n");
     await symlink(resolve("packages/terminal-runtime/src/engine-migration.ts"), join(root, "app/packages/terminal-runtime/src/engine-migration.ts"));
-    const generation = "gen_" + "b".repeat(64) + "\n";
+    const generationRoot = join(root, "terminal-runtime/generations");
+    const archiveRoot = join(root, "archive/terminal-runtime/generations");
+    const generation = await stageTerminalTargetGeneration(root, generationRoot);
+    await stageTerminalTargetGeneration(root, archiveRoot);
+    if (format === "bad-payload") {
+      const badRoot = entry === "explicit" ? archiveRoot : generationRoot;
+      await writeFile(join(badRoot, generation.trim(), "zellij"), "damaged payload");
+    }
     await writeFile(join(root, "app", "TERMINAL_RUNTIME_GENERATION"), generation);
     if (format !== "pre-generation") {
       for (const dir of ["app.rollback", "archive/app"]) {
@@ -196,7 +205,7 @@ it.for([
     if (entry === "explicit") {
       await exec(join(root, "bin/matrix-update"), ["--no-tail", older], { env });
       expect(await readFile(join(root, "app/.update-version"), "utf8")).toBe(older);
-      await exec("tar", ["-czf", join(root, "archive.tgz"), "-C", join(root, "archive"), "app", "release.json"]);
+      await exec("tar", ["-czf", join(root, "archive.tgz"), "-C", join(root, "archive"), "app", "release.json", "terminal-runtime"]);
       const archive = await readFile(join(root, "archive.tgz"));
       await writeFile(join(root, "app/.update-available.json"), JSON.stringify({
         version: older, sha256: createHash("sha256").update(archive).digest("hex"), size: archive.length, url: "fixture",
@@ -230,7 +239,7 @@ it.for([
     if (entry === "health") {
       expect(health, stdout + stderr).toHaveBeenCalledOnce();
       expect(stdout.includes("HEALTH_PASSED"), stdout + stderr).toBe(format === "verified");
-    } else if (format === "pre-generation") {
+    } else if (format === "pre-generation" || format === "bad-payload") {
       expect(dispatch, "the older format cannot represent these live sessions").not.toHaveBeenCalled();
       expect(stdout + stderr).toMatch(/generation/i);
     } else if (format === "failed-startup") {
