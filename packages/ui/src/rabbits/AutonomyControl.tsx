@@ -1,4 +1,5 @@
 import type { RabbitProfile } from "@matrix-os/contracts/rabbits";
+import { RabbitSelect } from "./RabbitSelect.js";
 
 const LEVELS: ReadonlyArray<{ value: RabbitProfile["autonomy"]; label: string; detail: string }> = [
   { value: "ask_all", label: "Ask me first", detail: "Asks before every change." },
@@ -16,6 +17,8 @@ const OVERRIDES: ReadonlyArray<{ action: string; label: string; threshold?: numb
 ];
 
 /** R.11 Autonomy: four levels plus per-action Ask/Allow. Changing it is human-only on the server. */
+const OVERRIDE_RULES = [{ value: "default", label: "Use level" }, { value: "ask", label: "Ask" }, { value: "allow", label: "Allow" }] as const;
+
 export function AutonomyControl({ profile, onChange }: {
   profile: RabbitProfile;
   onChange: (autonomy: RabbitProfile["autonomy"], overrides: RabbitProfile["actionOverrides"]) => void;
@@ -43,12 +46,8 @@ export function AutonomyControl({ profile, onChange }: {
           return (
             <li key={entry.action}>
               <span>{entry.label}</span>
-              <select aria-label={entry.label} value={current ?? "default"}
-                onChange={(event) => setOverride(entry.action, event.target.value === "default" ? null : (event.target.value as "ask" | "allow"), entry.threshold)}>
-                <option value="default">Use level</option>
-                <option value="ask">Ask</option>
-                <option value="allow">Allow</option>
-              </select>
+              <RabbitSelect label={entry.label} value={current === "ask" || current === "allow" ? current : "default"} options={OVERRIDE_RULES}
+                onChange={(rule) => setOverride(entry.action, rule === "default" ? null : rule, entry.threshold)} />
             </li>
           );
         })}

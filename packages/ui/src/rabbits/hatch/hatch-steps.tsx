@@ -7,6 +7,7 @@ import {
 import { RabbitFlatAvatar } from "../RabbitFlatAvatar.js";
 import { DEFAULT_HATCH_LOOK, RABBIT_CAREERS } from "./careers.js";
 import { PhotoLookPanel } from "./PhotoLookPanel.js";
+import { RabbitSelect } from "../RabbitSelect.js";
 
 export interface StepProps { payload: HatchDraftPayload; update: (fields: HatchDraftPayload) => void }
 const label = (value: string) => value.replace(/_/g, " ").replace(/^./, (first) => first.toUpperCase());
@@ -32,6 +33,8 @@ function ChipList({ items, onRemove, onAdd, max, placeholder, validate }: {
 }
 
 /** R.3 Purpose: free text, aspirations, career, template quick picks (B5). */
+const CAREER_OPTIONS = RABBIT_CAREERS.map((entry) => ({ value: entry.career, label: entry.career }));
+
 export function PurposeStep({ payload, update }: StepProps) {
   const aspirations = payload.aspirations ?? [];
   return (
@@ -50,16 +53,13 @@ export function PurposeStep({ payload, update }: StepProps) {
         <ChipList items={aspirations} max={8} placeholder="Add an aspiration" validate={(value) => RabbitAspirationSchema.safeParse(value).success}
           onAdd={(value) => update({ aspirations: [...aspirations, value] })} onRemove={(value) => update({ aspirations: aspirations.filter((item) => item !== value) })} />
       </div>
-      <label className="matrix-hatch-field">
+      <div className="matrix-hatch-field">
         <span>Career</span>
-        <select value={payload.career ?? ""} onChange={(event) => {
-          const match = RABBIT_CAREERS.find((entry) => entry.career === event.target.value);
-          update({ career: event.target.value, ...(match && !payload.look ? { look: match.look } : {}) });
-        }}>
-          <option value="" disabled>Choose a career</option>
-          {RABBIT_CAREERS.map((entry) => <option key={entry.career} value={entry.career}>{entry.career}</option>)}
-        </select>
-      </label>
+        <RabbitSelect label="Career" placeholder="Choose a career" value={payload.career ?? ""} options={CAREER_OPTIONS} onChange={(career) => {
+          const match = RABBIT_CAREERS.find((entry) => entry.career === career);
+          update({ career, ...(match && !payload.look ? { look: match.look } : {}) });
+        }} />
+      </div>
     </div>
   );
 }

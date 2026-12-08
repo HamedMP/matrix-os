@@ -6,6 +6,7 @@ import { RabbitProfileSchema, type RabbitPatchRequest, type RabbitProfile } from
 import { RabbitProfileView } from "../../../packages/ui/src/rabbits/RabbitProfileView.js";
 import type { RabbitMutation, RabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-client.js";
 import { PROFILE_SAVE_DEBOUNCE_MS } from "../../../packages/ui/src/rabbits/use-rabbit-profile.js";
+import { chooseOption } from "./select-support.js";
 
 const at = new Date().toISOString();
 const profile = (revision: number, overrides: Partial<RabbitProfile> = {}) => RabbitProfileSchema.parse({
@@ -103,7 +104,8 @@ describe("AutonomyControl (R.11)", () => {
     const setAutonomy = vi.fn(async () => ({ ok: true as const, profile: profile(4, { autonomy: "act_report", actionOverrides: { merge_pr: { rule: "ask" } } }) }));
     (view as unknown as { setAutonomy: typeof setAutonomy }).setAutonomy = setAutonomy;
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
-    fireEvent.change(await screen.findByRole("combobox", { name: "Merge a pull request" }), { target: { value: "ask" } });
+    await screen.findByRole("combobox", { name: "Merge a pull request" });
+    await chooseOption("Merge a pull request", "Ask");
     await act(async () => { await Promise.resolve(); });
     expect(setAutonomy).toHaveBeenCalledWith("bot_0123456789abcdef", { baseRevision: 3, autonomy: "act_report", overrides: { merge_pr: { rule: "ask" } } });
     expect(await screen.findByText(/Act and report/, { selector: "[role=radio][aria-checked=true]" })).toBeTruthy();
