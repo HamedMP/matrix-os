@@ -23,7 +23,7 @@ import {
   Search01Icon,
 } from "@hugeicons/core-free-icons";
 import type { IconSvgElement } from "@hugeicons/react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { connectedServices, newlyConnectedNames } from "./helpers.js";
 import { AppLogo, ButtonRow, Chips, Icon, ResultCard, WorkLog } from "./parts.js";
 import type { OnboardingAppCategory, OnboardingWidgetProps } from "./types.js";
@@ -101,13 +101,14 @@ const APP_FILTERS: { id: OnboardingAppCategory | "all"; label: string }[] = [
   { id: "dev", label: "Dev" },
 ];
 
-export function AppsScreen({ apps, actions, query, onQuery, connectedBefore }: Pick<OnboardingWidgetProps, "apps" | "actions"> & {
+export function AppsScreen({ apps, actions, query, onQuery, filter, onFilter, connectedBefore }: Pick<OnboardingWidgetProps, "apps" | "actions"> & {
+  filter: OnboardingAppCategory | "all";
+  onFilter(filter: OnboardingAppCategory | "all"): void;
   query: string;
   onQuery(query: string): void;
   /** Apps already connected when this visit started, so Done names only new connections. */
   connectedBefore: readonly string[];
 }) {
-  const [filter, setFilter] = useState<OnboardingAppCategory | "all">("all");
   const visible = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     return apps.filter((app) => (filter === "all" || app.category === filter) && (!needle || app.name.toLocaleLowerCase().includes(needle)));
@@ -123,7 +124,7 @@ export function AppsScreen({ apps, actions, query, onQuery, connectedBefore }: P
         </label>
         <div className="mxo-filters" role="group" aria-label="Filter apps">
           {APP_FILTERS.map((item) => (
-            <button key={item.id} type="button" aria-pressed={filter === item.id} className="mxo-filter" onClick={() => setFilter(item.id)}>
+            <button key={item.id} type="button" aria-pressed={filter === item.id} className="mxo-filter" onClick={() => onFilter(item.id)}>
               {item.label}
             </button>
           ))}
@@ -147,7 +148,7 @@ export function AppsScreen({ apps, actions, query, onQuery, connectedBefore }: P
               <span className="mxo-tile mxo-tile--neutral"><Icon icon={Search01Icon} size={16} /></span>
               <span className="mxo-result__title">No apps match</span>
               <span className="mxo-muted">Try another name or filter.</span>
-              <button type="button" className="mxo-link" onClick={() => { onQuery(""); setFilter("all"); }}>Clear search</button>
+              <button type="button" className="mxo-link" onClick={() => { onQuery(""); onFilter("all"); }}>Clear search</button>
             </li>
           ) : null}
         </ul>

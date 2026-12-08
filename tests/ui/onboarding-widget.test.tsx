@@ -12,7 +12,9 @@ import {
   type OnboardingWidgetEvent,
   type OnboardingWidgetState,
 } from "../../packages/contracts/src/index.js";
-import { DEFAULT_ONBOARDING_POSITION, OnboardingWidget } from "../../packages/ui/src/onboarding-widget/index.js";
+import { GettingStartedVisibilityProvider } from "../../packages/ui/src/getting-started-visibility.js";
+import { createMatrixAgentStore, MatrixAgentOverlay, MatrixAgentStoreProvider } from "../../packages/ui/src/matrix-agent/index.js";
+import { DEFAULT_ONBOARDING_POSITION, OnboardingChatContent, OnboardingChatSlot, OnboardingWidget } from "../../packages/ui/src/onboarding-widget/index.js";
 import type {
   OnboardingWidgetActions,
   OnboardingWidgetApp,
@@ -46,10 +48,11 @@ function makeActions(): OnboardingWidgetActions {
 const REPOS = [{ name: "portfolio", url: "https://github.com/sahar/portfolio", updatedLabel: "2h ago" }];
 
 function Harness({
-  actions, initial, runView = null, creditsExhausted = false, events = [], aiSignInNeedsCode = false,
+  actions, initial, inline = false, runView = null, creditsExhausted = false, events = [], aiSignInNeedsCode = false,
   appsUnavailable = false, apps = APPS, repos = REPOS, activeAi = "matrix", followUpAi = null, matrixAvailable = true, connectedProviders = [], aiDetail, connectionLabels,
   prefs = { keepInCorner: true, position: DEFAULT_ONBOARDING_POSITION, showOnLogin: true }, onSizeChange,
 }: {
+  inline?: boolean;
   prefs?: OnboardingWidgetPrefs;
   onSizeChange?: OnboardingWidgetProps["onSizeChange"];
   repos?: OnboardingWidgetProps["repos"];
@@ -80,8 +83,9 @@ function Harness({
       dispatch(event);
     },
   };
+  const Presentation = inline ? OnboardingChatContent : OnboardingWidget;
   return (
-    <OnboardingWidget
+    <Presentation
       state={state}
       actions={wired}
       userName="Sahar"
@@ -104,6 +108,34 @@ function Harness({
 }
 
 describe("OnboardingWidget", () => {
+  it.each([false, true])("opens the admitted custom task conversation from the rabbit (failed=%s)", (failed) => {
+    const actions = makeActions();
+    const store = createMatrixAgentStore();
+    const settlement: OnboardingWidgetEvent[] = failed ? [{ type: "run.settled", runId: "agenda_run", outcome: "failed" }] : [];
+    const view = (started: boolean) => <GettingStartedVisibilityProvider scope="test">
+      <Harness key={String(started)} inline actions={actions} events={started ? [
+        { type: "freeform.submitted", text: "Summarize my agenda" },
+        { type: "run.admitted", requestId: 1, chatId: "agenda_chat", runId: "agenda_run" },
+        ...settlement,
+      ] : []} />
+      <MatrixAgentStoreProvider store={store}>
+        <MatrixAgentOverlay zIndex={1} port={{ openChatTab: () => true }} onboardingContent={<OnboardingChatSlot />} />
+      </MatrixAgentStoreProvider>
+    </GettingStartedVisibilityProvider>;
+    const mounted = render(view(false));
+    act(() => store.open());
+    fireEvent.click(screen.getByRole("button", { name: "Pick up where we left off" }));
+    fireEvent.click(screen.getByRole("button", { name: "Describe a task" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Task description" }), { target: { value: "Summarize my agenda" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start task" }));
+    expect(actions.dispatch).toHaveBeenCalledWith({ type: "freeform.submitted", text: "Summarize my agenda" });
+    mounted.rerender(view(true));
+    fireEvent.click(screen.getByRole("button", { name: failed ? "I couldn't finish this one" : "Working…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open task chat" }));
+    expect(actions.openFullChat).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("shows a working step before the agent reports any tool activity", () => {
     const research: OnboardingWidgetEvent[] = [
       { type: "task.selected", taskId: "research", connectedServices: [] },

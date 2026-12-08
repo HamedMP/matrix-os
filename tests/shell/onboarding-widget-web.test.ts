@@ -89,6 +89,7 @@ describe("web onboarding widget host", () => {
     fireEvent.change(chat.getByRole("textbox", { name: "Message Matrix" }), { target: { value: "my draft" } });
     fireEvent.click(await chat.findByRole("button", { name: "Pick up where we left off" }));
     fireEvent.click(chat.getByRole("button", { name: "Connect apps first" }));
+    fireEvent.click(chat.getByRole("button", { name: "Dev", exact: true }));
     fireEvent.change(chat.getByRole("textbox", { name: "Search apps" }), { target: { value: "calendar" } });
     fireEvent.keyDown(chat.getByRole("textbox", { name: "Search apps" }), { key: "Escape" });
     expect(document.querySelector(".mxo-root")).toBeNull();
@@ -97,6 +98,7 @@ describe("web onboarding widget host", () => {
     act(() => store.setSurface("panel"));
     const panel = within(screen.getByRole("region", { name: "Matrix" }));
     expect((await panel.findByRole("textbox", { name: "Search apps" }) as HTMLInputElement).value).toBe("calendar");
+    expect(panel.getByRole("button", { name: "Dev", exact: true }).getAttribute("aria-pressed")).toBe("true");
     expect((panel.getByRole("textbox", { name: "Message Matrix" }) as HTMLTextAreaElement).value).toBe("my draft");
     expect(screen.getAllByRole("textbox", { name: "Message Matrix" })).toHaveLength(1);
   });
