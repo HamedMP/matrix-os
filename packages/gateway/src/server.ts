@@ -288,7 +288,6 @@ import { registerTerminalSockets } from "./server/terminal-sockets.js";
 import { mountAgentOrchestration, type AgentOrchestrationMount } from "./server/agents-routes.js";
 import { createLocalTerminalAgentToken, type LocalTerminalAgentToken } from "./terminal-agent/local-token.js";
 import { createTerminalAgentServices, type TerminalAgentServices } from "./terminal-agent/services.js";
-import { registerGrowth, type GatewayGrowth } from "./growth/register.js";
 import { createHerdrSessionsFromEnv } from "./herdr/register.js";
 import { createTerminalWorkspaceProjectAdmission } from "./shell/workspace-routes.js";
 import type { GatewayConfig, ServerMessage } from "./server/types.js";
@@ -859,7 +858,6 @@ export async function createGateway(config: GatewayConfig) {
     ...(herdrSessions ? { herdr: herdrSessions } : {}),
   });
   terminalAgentServices = terminalAgents;
-  growthRuntime = await registerGrowth({ app, db: chatRepository?.kysely ?? null });
   herdrSessions?.start();
   try {
     localTerminalAgentToken = await createLocalTerminalAgentToken({ homePath });

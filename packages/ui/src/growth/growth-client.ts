@@ -2,6 +2,8 @@ import {
   FreeCapacitySchema,
   GrowthErrorCodeSchema,
   HoldClaimResponseSchema,
+  CelebrationResponseSchema,
+  MilestoneListSchema,
   HoldViewSchema,
   MyWaitlistSchema,
   WaitlistEntrySchema,
@@ -10,6 +12,8 @@ import {
   type HoldClaimRequest,
   type HoldClaimResponse,
   type HoldView,
+  type CelebrationResponse,
+  type MilestoneList,
   type MyWaitlist,
   type WaitlistEntry,
   type WaitlistJoinRequest,
@@ -38,6 +42,13 @@ export interface GrowthClient {
   claimHold(input: HoldClaimRequest): Promise<HoldClaimResponse>;
 }
 
+/** Calls served by the owner's computer (gateway, same origin as the shell). */
+export interface GatewayGrowthClient {
+  getCelebration(): Promise<CelebrationResponse>;
+  acknowledgeCelebration(): Promise<void>;
+  listMilestones(): Promise<MilestoneList>;
+}
+
 export interface GrowthClientOptions {
   /** Platform origin; empty for same-origin. */
   baseUrl?: string;
@@ -58,6 +69,11 @@ async function errorCode(response: Response): Promise<GrowthErrorCode> {
     void error;
     return "unavailable";
   }
+}
+
+export function createGatewayGrowthClient(options: GrowthClientOptions = {}): GatewayGrowthClient {
+  const client = createGrowthClient(options) as GrowthClient & GatewayGrowthClient;
+  return { getCelebration: client.getCelebration, acknowledgeCelebration: client.acknowledgeCelebration, listMilestones: client.listMilestones };
 }
 
 export function createGrowthClient(options: GrowthClientOptions = {}): GrowthClient {
@@ -97,7 +113,7 @@ export function createGrowthClient(options: GrowthClientOptions = {}): GrowthCli
     return result.data;
   }
 
-  return {
+  const api: GrowthClient & GatewayGrowthClient = {
     async getFreeCapacity(input = {}) {
       const query = input.region ? `?region=${encodeURIComponent(input.region)}` : "";
       return parsed(await request(`/api/growth/free-capacity${query}`), FreeCapacitySchema);
@@ -114,8 +130,18 @@ export function createGrowthClient(options: GrowthClientOptions = {}): GrowthCli
     async claimHold(input) {
       return parsed(await request("/api/growth/waitlist/claim", { method: "POST", body: input }), HoldClaimResponseSchema);
     },
+    async getCelebration() {
+      return parsed(await request("/api/growth/celebration"), CelebrationResponseSchema);
+    },
+    async acknowledgeCelebration() {
+      await request("/api/growth/celebration/ack", { method: "POST", body: {} });
+    },
+    async listMilestones() {
+      return parsed(await request("/api/growth/milestones"), MilestoneListSchema);
+    },
     async leaveWaitlist(input) {
       await request(`/api/growth/waitlist/me?region=${encodeURIComponent(input.region)}`, { method: "DELETE" });
     },
   };
+  return api;
 }

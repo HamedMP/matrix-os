@@ -39,8 +39,11 @@ export async function bootstrapGrowthMilestones(db: Db): Promise<void> {
     failed_at TIMESTAMPTZ,
     first_time BOOLEAN,
     activated BOOLEAN,
+    celebrated_at TIMESTAMPTZ,
     PRIMARY KEY (milestone, run_ref)
   )`.execute(db);
+  // Expand for outboxes created before the celebration flag (B1 → B2).
+  await sql`ALTER TABLE growth_milestone_outbox ADD COLUMN IF NOT EXISTS celebrated_at TIMESTAMPTZ`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS growth_milestone_outbox_due ON growth_milestone_outbox (next_at)
     WHERE confirmed_at IS NULL AND failed_at IS NULL`.execute(db);
 }
@@ -66,6 +69,10 @@ export interface MilestoneOutbox {
   /** One delivery pass; returns how many were confirmed. */
   flush(): Promise<number>;
   list(): Promise<{ milestones: MilestoneEvent[]; pending: number }>;
+  /** The confirmed activation not yet celebrated on any surface (81.5 shows once per owner). */
+  pendingCelebration(): Promise<MilestoneEvent | null>;
+  /** Marks the activation celebrated; later reads return null. */
+  acknowledgeCelebration(): Promise<void>;
   /** Confirmed milestones, as they are confirmed. */
   onConfirmed(listener: (event: MilestoneEvent) => void): () => void;
   start(): void;
@@ -182,6 +189,19 @@ export function createMilestoneOutbox(input: {
         milestones: rows.map(toEvent).filter((event): event is MilestoneEvent => event !== null),
         pending: Math.min(MILESTONE_OUTBOX_MAX_ROWS, Number(pending?.count ?? 0)),
       };
+    },
+    async pendingCelebration() {
+      const row = (await sql<Row>`
+        SELECT milestone, run_ref, harness, occurred_at, duration_seconds, attempts, created_at, confirmed_at, first_time, activated
+        FROM growth_milestone_outbox
+        WHERE activated = true AND confirmed_at IS NOT NULL AND celebrated_at IS NULL
+        ORDER BY confirmed_at LIMIT 1
+      `.execute(input.db)).rows[0];
+      return row ? toEvent(row) : null;
+    },
+    async acknowledgeCelebration() {
+      await sql`UPDATE growth_milestone_outbox SET celebrated_at = ${now().toISOString()}::timestamptz
+        WHERE activated = true AND celebrated_at IS NULL`.execute(input.db);
     },
     onConfirmed(listener) {
       if (listeners.size >= MAX_LISTENERS) {
