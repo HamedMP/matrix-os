@@ -37,6 +37,18 @@ export interface ApiTokenRouteDeps {
   pushRevocation?: (owner: string, tokenId: string) => Promise<unknown>;
   /** The edge secret that makes forwarded client addresses trustworthy. */
   edgeSecret?: string;
+  /**
+   * Local dev build only: the owner to act as when there is no Clerk. Honoured only with
+   * MATRIX_AUTH_ALLOW_INSECURE_DEV=1 outside production (see devTokenOwner).
+   */
+  devOwner?: string;
+}
+
+/** The dev-build owner, or undefined. Never set in production, whatever the env says. */
+export function devTokenOwner(env: Readonly<Record<string, string | undefined>>): string | undefined {
+  if (env.NODE_ENV === 'production' || env.MATRIX_AUTH_ALLOW_INSECURE_DEV !== '1') return undefined;
+  const owner = env.MATRIX_PLATFORM_DEV_OWNER?.trim();
+  return owner && /^[A-Za-z0-9_-]{1,64}$/.test(owner) ? owner : undefined;
 }
 
 /**
@@ -59,6 +71,10 @@ export function createApiTokenRoutes(deps: ApiTokenRouteDeps): Hono {
     if (!deps.platformJwtSecret && !deps.clerkAuth) return fail(c, 503, 'Unavailable');
     // A token never manages tokens (K3), whatever a session verifier would make of it.
     if (/^Bearer\s+mtx_/i.test(c.req.header('authorization') ?? '')) return fail(c, 401, 'Unauthorized');
+    if (deps.devOwner && !c.req.header('authorization')) {
+      if (!(await deps.gate.resolved(deps.devOwner)).studio_v2_api) return fail(c, 503, 'Unavailable');
+      return deps.devOwner;
+    }
     try {
       const identity = await resolveIdentity({
         authHeader: c.req.header('authorization'), cookieHeader: c.req.header('cookie'), clerkAuth: deps.clerkAuth, db: deps.db,
