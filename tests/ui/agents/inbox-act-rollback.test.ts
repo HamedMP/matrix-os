@@ -3,7 +3,7 @@ import type { ActivityInboxItem, AgentsServerFrame, InboxCounts } from "@matrix-
 import { createAgentsInboxStore } from "../../../packages/ui/src/agents/inbox-store";
 import type { AgentsClient } from "../../../packages/ui/src/agents/agents-client";
 
-const counts = (seq: number): InboxCounts => ({ needsYou: 1, open: 1, byFilter: { all: 1, agents: 1, rabbits: 0, computers: 0 }, seq });
+const counts = (seq: number, open = 1): InboxCounts => ({ needsYou: open, open, byFilter: { all: open, agents: open, rabbits: 0, computers: 0 }, seq });
 const item = (overrides: Partial<ActivityInboxItem> = {}): ActivityInboxItem => ({
   id: "a", source: "terminal", sourceRef: "w1:a", kind: "question", state: "open", revision: 1, title: "a", preview: null, harness: null,
   computerId: "main", target: { kind: "none" }, actions: [], suggestedReplies: [], readAt: null, readDevice: null, snoozedUntil: null,
@@ -13,13 +13,14 @@ const item = (overrides: Partial<ActivityInboxItem> = {}): ActivityInboxItem => 
 
 function harness(act: () => Promise<ActivityInboxItem>) {
   let onFrame!: (frame: AgentsServerFrame) => void;
+  const list = vi.fn(async () => ({ items: [item()], nextCursor: null, counts: counts(1) }));
   const client = {
-    inbox: { list: vi.fn(async () => ({ items: [item()], nextCursor: null, counts: counts(1) })), act: vi.fn(act) },
+    inbox: { list, act: vi.fn(act) },
     nodes: { list: vi.fn(async () => []) },
     stream: { open: (input: { onFrame(frame: AgentsServerFrame): void; onOpen?(): void }) => { onFrame = input.onFrame; input.onOpen?.(); return { send: () => undefined, close: () => undefined }; } },
   } as unknown as AgentsClient;
   const store = createAgentsInboxStore({ computers: [{ computerId: "main", name: "Main", client }] });
-  return { store, frame: (f: AgentsServerFrame) => onFrame(f), ready: () => vi.waitFor(() => expect(onFrame).toBeTypeOf("function")) };
+  return { store, list, frame: (f: AgentsServerFrame) => onFrame(f), ready: () => vi.waitFor(() => expect(onFrame).toBeTypeOf("function")) };
 }
 
 const resolved = (seq: number) => ({
@@ -51,6 +52,7 @@ describe("inbox store: failed action after the stream confirmed it", () => {
     await vi.waitFor(() => expect(h.store.getSnapshot()[0]!.items.a).toBeDefined());
     await expect(h.store.act("main", item(), { type: "dismiss", baseRevision: 1 } as never)).rejects.toThrow("network");
     expect(h.store.getSnapshot()[0]!.items.a).toMatchObject({ state: "open", revision: 1 });
+    expect(h.store.getSnapshot()[0]!.counts?.open).toBe(1);
     h.store.stop();
   });
 
@@ -71,5 +73,39 @@ describe("inbox store: failed action after the stream confirmed it", () => {
     await acting;
     expect(h.store.getSnapshot()[0]!.items.a).toBeUndefined();
     h.store.stop();
+  });
+
+  it.each(["lost dismissal reply", "late undo reply"] as const)("keeps a card cleared after resync despite a %s", async (scenario) => {
+    const reply = Promise.withResolvers<ActivityInboxItem>();
+    const h = harness(() => reply.promise);
+    h.store.start();
+    try {
+      await h.ready();
+      const current = item();
+      const undo = scenario === "late undo reply";
+      if (undo) h.frame(resolved(2));
+      const action = undo
+        ? h.store.act("main", item({ state: "dismissed", revision: 2, seq: 2 }), { type: "reopen", baseRevision: 2 })
+        : h.store.act("main", current, { type: "dismiss", baseRevision: 1 });
+
+      // The gateway's new snapshot already reflects the dismissal. The missing
+      // event never arrived, so the stream's per-item revision alone is insufficient.
+      h.list.mockResolvedValueOnce({ items: [], nextCursor: null, counts: counts(4, 0) });
+      h.frame({ type: "resync_required", seq: 4 });
+      await vi.waitFor(() => expect(h.store.getSnapshot()[0]!.cursor).toBe(4));
+      expect(h.store.getSnapshot()[0]!.items.a).toBeUndefined();
+
+      if (undo) {
+        reply.resolve(item({ revision: 3, seq: 3 }));
+        await action;
+      } else {
+        const rejected = expect(action).rejects.toThrow("network");
+        reply.reject(new Error("network"));
+        await rejected;
+      }
+      expect(h.store.getSnapshot()[0]!.items.a).toBeUndefined();
+    } finally {
+      h.store.stop();
+    }
   });
 });

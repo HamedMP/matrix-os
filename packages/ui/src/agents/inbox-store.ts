@@ -5,7 +5,7 @@
  * event is lost or applied twice. Connection loss shows "reconnecting" after
  * 800 ms and "offline" after 5 s (coyote time), never on a blip.
  */
-import type { ActivityInboxItem, AgentNode, AgentsServerFrame, InboxActRequest } from "@matrix-os/contracts/agents-orchestration";
+import type { ActivityInboxItem, AgentNode, AgentsServerFrame, InboxActRequest, InboxCounts } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsClientError, type AgentsClient } from "./agents-client.js";
 import {
   applyNode, applyNodeList, applyInboxItem, applyInboxPage, applyReadMarks, emptyComputerInbox, type ComputerInboxState, type InboxConnection,
@@ -46,6 +46,12 @@ export interface AgentsInboxStore {
 
 type Timer = ReturnType<typeof setTimeout>;
 
+interface InboxController {
+  readonly snapshot: InboxCounts | null;
+  stop(): void;
+  reload(): void;
+}
+
 function errorCode(error: unknown): string {
   if (error instanceof AgentsClientError) return error.code;
   return "unknown";
@@ -73,7 +79,7 @@ export function createAgentsInboxStore(options: {
   };
   let states: ComputerInboxState[] = options.computers.map((computer) => emptyComputerInbox(computer.computerId, computer.name));
   const listeners = new Set<() => void>();
-  const controllers = new Map<string, { stop(): void; reload(): void }>();
+  const controllers = new Map<string, InboxController>();
   let running = false;
 
   function publish(): void {
@@ -101,7 +107,7 @@ export function createAgentsInboxStore(options: {
     publish();
   }
 
-  function controller(computer: AgentsInboxComputer) {
+  function controller(computer: AgentsInboxComputer): InboxController {
     let socket: ReturnType<AgentsClient["stream"]["open"]> | null = null;
     let stopped = false;
     let attempt = 0;
@@ -110,6 +116,7 @@ export function createAgentsInboxStore(options: {
     let pingTimer: ReturnType<typeof setInterval> | null = null;
     let buffering: AgentsServerFrame[] | null = null;
     let generation = 0;
+    let snapshot: InboxCounts | null = null;
 
     const set = (connection: InboxConnection) => update(computer.computerId, (state) => (state.connection === connection ? state : { ...state, connection }));
     const clearLost = () => {
@@ -162,6 +169,7 @@ export function createAgentsInboxStore(options: {
           }),
         ]);
         if (stopped || mine !== generation) return false;
+        snapshot = page.counts;
         update(computer.computerId, (state) => {
           const next = applyInboxPage(state, page.items, page.counts, now(), true);
           return nodes ? applyNodeList(next, nodes) : next;
@@ -262,6 +270,7 @@ export function createAgentsInboxStore(options: {
     pingTimer = setInterval(() => socket?.send({ type: "ping" }), PING_MS);
     void bootstrap();
     return {
+      get snapshot() { return snapshot; },
       reload() {
         attempt = 0;
         if (!socket) {
@@ -307,21 +316,26 @@ export function createAgentsInboxStore(options: {
       const computer = options.computers.find((candidate) => candidate.computerId === computerId);
       if (!computer) throw new AgentsClientError("not_found");
       const started = now();
+      const initialSnapshot = controllers.get(computerId)?.snapshot;
+      const replacementSnapshot = () => {
+        const latest = controllers.get(computerId)?.snapshot;
+        return latest === initialSnapshot ? null : latest;
+      };
       const optimisticState = request.type === "dismiss" ? "dismissed" : request.type === "snooze" ? "snoozed" : request.type === "resolve" ? "resolved" : "open";
       update(computerId, (state) => applyInboxItem(state, { ...item, state: optimisticState, revision: item.revision }, null, now()));
       try {
         const next = await computer.client.inbox.act(item.id, request);
-        // A reply older than what the stream already delivered must not bring a removed card back.
-        if ((streamRevisions.get(revisionKey(computerId, item.id)) ?? 0) <= next.revision) {
+        // A replacement snapshot can already reflect an action whose event was skipped during resync.
+        const snapshot = replacementSnapshot();
+        if ((!snapshot || next.seq > snapshot.seq) && (streamRevisions.get(revisionKey(computerId, item.id)) ?? 0) <= next.revision) {
           update(computerId, (state) => applyInboxItem(state, next, null, now()));
         }
         capture("agents_inbox_action", { kind: item.kind, action: request.type, latency_ms: Math.max(0, now() - started) });
         return next;
       } catch (error: unknown) {
-        // Never silently revert: restore the row so the person sees it, and let the caller show why,
-        // unless the stream already delivered a newer revision (the action committed; only the reply was lost).
-        if ((streamRevisions.get(revisionKey(computerId, item.id)) ?? 0) <= item.revision) {
-          update(computerId, (state) => ({ ...state, items: { ...state.items, [item.id]: state.items[item.id] ?? item } }));
+        // Restore the prior row and its count only if no snapshot or newer event reconciled the action.
+        if (!replacementSnapshot() && (streamRevisions.get(revisionKey(computerId, item.id)) ?? 0) <= item.revision) {
+          update(computerId, (state) => applyInboxItem(state, item, null, now()));
         }
         throw error;
       }
