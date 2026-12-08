@@ -131,6 +131,17 @@ describe("terminal directory", () => {
     expect((await directory.list()).map((entry) => entry.localAddress)).toEqual(["site/1"]);
   });
 
+  // Fault detected (review of #4088): Chat-scoped tabs were listed, but an address
+  // link attaches without Chat context, so the WebSocket route refused them.
+  it("leaves Chat-scoped tabs out, since an address link cannot attach to them", async () => {
+    const { store: s } = await store();
+    const workspace = await s.ensureWorkspace();
+    await s.createTab(workspace.id, { name: "mine", cwd: "" });
+    await s.createTab(workspace.id, { name: "chat", cwd: "", accessScope: "chat" });
+    const directory = createTerminalDirectory({ store: s });
+    expect((await directory.list()).map((entry) => entry.name)).toEqual(["mine"]);
+  });
+
   it("prefers the agent's reported status for live tabs", async () => {
     const { store: s } = await store();
     const workspace = await s.ensureWorkspace();
