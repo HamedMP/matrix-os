@@ -45,8 +45,6 @@ export async function reconcileVault(homePath: string, vault: VaultService, inde
     }
     await new Promise((done) => setImmediate(done));
   }
-  if (!truncated) {
-    for (const path of indexed.keys()) { await index.removeNote(path); removed++; }
-  }
+  if (!truncated) removed = await index.removeNotes([...indexed.keys()]);
   return { indexed: changed, removed, truncated };
 }
