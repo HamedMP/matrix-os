@@ -33,3 +33,4 @@ export { FlaskConical as TestsCiIcon } from "lucide-react";
 export { DecisionCard } from "./DecisionCard.js";
 export { ReviewBatchPanel } from "./ReviewBatchPanel.js";
 export { reviewFooter, commentLocation } from "./review-model.js";
+export { resolveOpenTarget } from "./open-target.js";

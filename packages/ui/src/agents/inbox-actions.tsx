@@ -6,6 +6,7 @@ import { DeadlockCard } from "./DeadlockCard.js";
 import { DecisionCard } from "./DecisionCard.js";
 import type { InboxRowModel } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
+import { resolveOpenTarget } from "./open-target.js";
 
 const UNDO_MS = 5_000;
 
@@ -28,7 +29,7 @@ export function useInboxActions(store: AgentsInboxStore, onOpen: InboxOpenHandle
   async function run(row: InboxRowModel, type: InboxActionType) {
     setNotice(null);
     if (type === "open") {
-      onOpen(row.item.target, { computerId: row.computerId, item: row.item });
+      onOpen(resolveOpenTarget(store, row.computerId, row.item.target), { computerId: row.computerId, item: row.item });
       return;
     }
     if (type === "nudge" || type === "interrupt") {
@@ -44,7 +45,7 @@ export function useInboxActions(store: AgentsInboxStore, onOpen: InboxOpenHandle
     }
     if (type !== "dismiss" && type !== "snooze") {
       // Approve, reply and friends arrive with their own layers (A2+): open the source instead.
-      onOpen(row.item.target, { computerId: row.computerId, item: row.item });
+      onOpen(resolveOpenTarget(store, row.computerId, row.item.target), { computerId: row.computerId, item: row.item });
       return;
     }
     try {
