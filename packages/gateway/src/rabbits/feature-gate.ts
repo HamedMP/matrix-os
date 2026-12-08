@@ -26,7 +26,8 @@ function parseMatrixFlags(value: string | undefined): Partial<Record<RabbitFlag,
     if (!item) continue;
     const off = item.startsWith("-");
     const name = off ? item.slice(1) : item;
-    if (name === "all") for (const flag of RABBIT_FLAGS) values[flag] = !off;
+    // `all` never turns on a kill switch (program D19); those need their explicit name.
+    if (name === "all") for (const flag of RABBIT_FLAGS) { if (!flag.endsWith("_kill")) values[flag] = !off; }
     else if (name in RABBIT_FLAG_PARENTS) values[name as RabbitFlag] = !off;
   }
   return values;
