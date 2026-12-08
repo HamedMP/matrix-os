@@ -84,11 +84,12 @@ describe('platform store installs and ratings (R-DT-5)', () => {
     const put = (handle: string, token?: string) => app.request(`/internal/containers/${handle}/store/listings/b/rating`, { method: 'PUT', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ type: 'rate', rating: 5, review: null }) });
     expect((await put('maya')).status).toBe(403);
     expect((await put('maya', 'forged')).status).toBe(403);
-    // Reporting an uninstall is a machine call too, and its body is limited like every other one.
+    // Reporting an uninstall is a machine call too: the bearer is checked before its body is
+    // looked at (the size limit for a valid computer is in submission-admission.test.ts).
     const removed = (init: RequestInit = {}) => app.request('/internal/containers/maya/store/listings/b/install', { method: 'DELETE', ...init });
     expect((await removed()).status).toBe(403);
     expect((await removed({ headers: { authorization: 'Bearer forged' } })).status).toBe(403);
-    expect((await removed({ headers: { 'content-type': 'text/plain', 'content-length': String(40 * 1024) }, body: 'x'.repeat(40 * 1024) })).status).toBe(413);
+    expect((await removed({ headers: { 'content-type': 'text/plain', 'content-length': String(40 * 1024) }, body: 'x'.repeat(40 * 1024) })).status).toBe(403);
     const noSecret = new Hono();
     noSecret.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db, platformSecret: undefined }));
     expect((await noSecret.request('/internal/containers/maya/store/installs', { method: 'POST', body: '{}' })).status).toBe(503);

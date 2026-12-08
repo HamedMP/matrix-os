@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/v4';
 import { STORE_ARTIFACT_HTTP_MAX_BYTES, StorePlatformCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreInstallRecordSchema, StoreKillActionSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
-import { authenticateStoreMachine } from './machine-auth.js';
+import { authenticateStoreMachine, type StoreMachine } from './machine-auth.js';
 import { listStoreReviews, recordStoreInstall, recordStoreUninstall, setStoreRating } from './ratings-repository.js';
 import type { StoreArtifactStore } from './artifact-store.js';
 import { decideStoreReview, listPublisherListings, reviewQueue, signedArtifactFor, submitStoreVersion } from './submissions.js';
@@ -112,21 +112,69 @@ async function readJson(c: Context): Promise<unknown> {
   }
 }
 
+/** Submission bodies held in memory at once, across all computers: three of the largest. */
+export const STORE_UPLOAD_BUDGET_BYTES = 3 * STORE_ARTIFACT_HTTP_MAX_BYTES;
+const STORE_UPLOADS_MAX = 32;
+
+/**
+ * Admission for submission uploads, per platform instance. An upload reserves its declared size
+ * (a streamed body of unknown size reserves the largest allowed) until its request ends.
+ * - One upload per owner at a time (`busy`), so one owner cannot hold the whole budget.
+ * - At most 32 uploads and `budgetBytes` in total; over either, the caller gets `unavailable`.
+ */
+function createUploadAdmission(budgetBytes: number) {
+  const owners = new Set<string>(); // At most STORE_UPLOADS_MAX entries; an entry leaves when its request ends.
+  let reserved = 0;
+  return (ownerId: string, bytes: number): (() => void) => {
+    if (owners.has(ownerId)) throw new StoreError('busy');
+    if (owners.size >= STORE_UPLOADS_MAX || reserved + bytes > budgetBytes) throw new StoreError('unavailable');
+    owners.add(ownerId);
+    reserved += bytes;
+    return () => { if (owners.delete(ownerId)) reserved -= bytes; };
+  };
+}
+
+type StoreMachineEnv = { Variables: { machine: StoreMachine } };
+
 /**
  * Machine routes, mounted at `/internal/containers/:handle/store` (spec 2786 auth matrix): the
- * computer's machine-bound bearer names the owner; bodies are capped at 32 KB.
+ * computer's machine-bound bearer names the owner. In order, for every request:
+ * 1. the bearer is checked, before any body byte is read;
+ * 2. the body is limited: 32 KB, or for a submission the encoded artifact limit within the
+ *    instance's upload budget (`uploadBudgetBytes`).
  */
-export function createStoreMachineRoutes(options: { db: PlatformDB | null; platformSecret: string | undefined; artifacts?: StoreArtifactStore | null; signer?: StoreSigner | null }): Hono {
-  const app = new Hono();
+export function createStoreMachineRoutes(options: { db: PlatformDB | null; platformSecret: string | undefined; artifacts?: StoreArtifactStore | null; signer?: StoreSigner | null; uploadBudgetBytes?: number }): Hono<StoreMachineEnv> {
+  const app = new Hono<StoreMachineEnv>();
   const small = bodyLimit({ maxSize: 32 * 1024, onError: c => c.json({ error: 'too_large' }, 413) });
   const submission = bodyLimit({ maxSize: STORE_ARTIFACT_HTTP_MAX_BYTES, onError: c => c.json({ error: 'too_large' }, 413) });
-  // Submissions carry the encoded artifact. Every other machine route stays at 32 KB.
-  app.use('*', (c, next) => (c.req.path.endsWith('/submissions') ? submission : small)(c, next));
+  const admitUpload = createUploadAdmission(options.uploadBudgetBytes ?? STORE_UPLOAD_BUDGET_BYTES);
   app.use('*', async (c, next) => { c.header('Cache-Control', 'no-store'); await next(); });
+  app.use('*', async (c, next) => {
+    try { c.set('machine', await authenticateStoreMachine(c, options.db, options.platformSecret)); }
+    catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
+    await next();
+  });
+  // Submissions carry the encoded artifact. Every other machine route stays at 32 KB.
+  app.use('*', async (c, next) => {
+    if (c.req.method !== 'POST' || !c.req.path.endsWith('/submissions')) return small(c, next);
+    const declared = c.req.header('transfer-encoding') ? undefined : c.req.header('content-length');
+    const size = declared === undefined ? STORE_ARTIFACT_HTTP_MAX_BYTES : /^\d{1,12}$/.test(declared) ? Number(declared) : Number.NaN;
+    if (Number.isNaN(size)) return c.json({ error: 'invalid_request' }, 400);
+    if (size > STORE_ARTIFACT_HTTP_MAX_BYTES) return c.json({ error: 'too_large' }, 413);
+    let release: () => void;
+    try { release = admitUpload(c.get('machine').ownerId, size); }
+    catch (error) {
+      // Over the budget is a short wait, not an outage: say when to try again.
+      if (error instanceof StoreError && error.code === 'unavailable') c.header('Retry-After', '5');
+      return mapPlatformStoreError(c, wrapDb(error));
+    }
+    try { return await submission(c, next); }
+    finally { release(); }
+  });
 
   app.post('/installs', async c => {
     try {
-      const machine = await authenticateStoreMachine(c, options.db, options.platformSecret);
+      const machine = c.get('machine');
       const body = StoreInstallRecordSchema.safeParse(await readJson(c));
       if (!body.success) throw new StoreError('invalid_request');
       const recorded = await recordStoreInstall(options.db!, { listingId: body.data.listingId, ownerId: machine.ownerId, machineId: machine.machineId, source: body.data.source });
@@ -136,7 +184,7 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
 
   app.post('/submissions', async c => {
     try {
-      const machine = await authenticateStoreMachine(c, options.db, options.platformSecret);
+      const machine = c.get('machine');
       if (!options.artifacts) throw new StoreError('unavailable');
       const body = StoreSubmissionSchema.safeParse(await readJson(c));
       if (!body.success) throw new StoreError('invalid_request');
@@ -146,7 +194,7 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
 
   app.get('/listings/:id/artifact', async c => {
     try {
-      const machine = await authenticateStoreMachine(c, options.db, options.platformSecret);
+      const machine = c.get('machine');
       const id = StoreListingIdSchema.safeParse(c.req.param('id'));
       if (!id.success) throw new StoreError('invalid_request');
       if (!options.artifacts || !options.signer) throw new StoreError('unavailable');
@@ -157,7 +205,7 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
   // The computer uninstalled the app: its owner stops being eligible to rate it (R-DT-5).
   app.delete('/listings/:id/install', async c => {
     try {
-      const machine = await authenticateStoreMachine(c, options.db, options.platformSecret);
+      const machine = c.get('machine');
       const id = StoreListingIdSchema.safeParse(c.req.param('id'));
       if (!id.success) throw new StoreError('invalid_request');
       return c.json({ removed: await recordStoreUninstall(options.db!, { listingId: id.data, ownerId: machine.ownerId, machineId: machine.machineId }) });
@@ -168,19 +216,19 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
   const orgId = (c: Context) => { const id = StoreOrgIdSchema.safeParse(c.req.param('orgId')); if (!id.success) throw new StoreError('invalid_request'); return id.data; };
   app.get('/orgs', async c => {
     try {
-      const machine = await authenticateStoreMachine(c, options.db, options.platformSecret);
+      const machine = c.get('machine');
       return c.json({ items: await listUserOrgs(options.db!, machine.ownerId) });
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
   app.get('/orgs/:orgId/store', async c => {
     try {
-      const machine = await authenticateStoreMachine(c, options.db, options.platformSecret);
+      const machine = c.get('machine');
       return c.json(await getOrgStore(options.db!, machine.ownerId, orgId(c)));
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
   app.get('/orgs/:orgId/store/gate', async c => {
     try {
-      const machine = await authenticateStoreMachine(c, options.db, options.platformSecret);
+      const machine = c.get('machine');
       const listingId = StoreListingIdSchema.safeParse(c.req.query('listingId'));
       if (!listingId.success) throw new StoreError('invalid_request');
       return c.json(await orgInstallGate(options.db!, machine.ownerId, orgId(c), listingId.data));
@@ -188,7 +236,7 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
   });
   app.post('/orgs/:orgId/store/actions', async c => {
     try {
-      const machine = await authenticateStoreMachine(c, options.db, options.platformSecret);
+      const machine = c.get('machine');
       const id = orgId(c);
       const action = StoreOrgActionSchema.safeParse(await readJson(c));
       if (!action.success) throw new StoreError('invalid_request');
@@ -205,14 +253,14 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
 
   app.get('/publisher/listings', async c => {
     try {
-      const machine = await authenticateStoreMachine(c, options.db, options.platformSecret);
+      const machine = c.get('machine');
       return c.json({ items: await listPublisherListings(options.db!, machine.ownerId) });
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 
   app.put('/listings/:id/rating', async c => {
     try {
-      const machine = await authenticateStoreMachine(c, options.db, options.platformSecret);
+      const machine = c.get('machine');
       const id = StoreListingIdSchema.safeParse(c.req.param('id'));
       const body = StoreRatingSetSchema.safeParse(await readJson(c));
       if (!id.success || !body.success) throw new StoreError('invalid_request');
