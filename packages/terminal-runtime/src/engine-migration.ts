@@ -21,7 +21,7 @@ interface Dependencies {
   store: TerminalWorkspaceStore;
   runtime: TerminalRuntime;
   herdr: Pick<HerdrCoreRuntimeAdapter, "createMigrationTab" | "migrationTerminals" | "closeTab" | "findTabByInternalName" | "dumpPaneText">;
-  zellij: ZellijRuntimeAdapter & { closeMigrationSource?(session: string, name: string): Promise<void> };
+  zellij: ZellijRuntimeAdapter & { closeMigrationSource?(session: string, name: string, expected?: RuntimeIds): Promise<void> };
   stopZellijUnits(): Promise<void>;
   readStatus(session: string, tab: TerminalRuntimeTabState): Promise<AgentStatus | undefined>;
   homePath: string;
@@ -283,12 +283,20 @@ export class TerminalEngineMigration {
   }
 
   private async reconcileOrphans(workspaces: TerminalRuntimeWorkspaceState[], deadline = Infinity): Promise<void> {
-    const saved = new Set(workspaces.flatMap((workspace) => Object.values(workspace.tabs)
-      .filter((tab) => storedTabEngine(workspace, tab) === "herdr")
-      .map((tab) => `${engineSessionName(workspace.zellijSessionName, "herdr")}:${tab.zellijTabName}:${tab.zellijPaneId}`)));
+    const owned = await this.deps.store.listRuntimeWorkspaces(true);
+    const saved = new Set<string>();
+    const uncertain = new Set<string>();
+    for (const workspace of owned) for (const tab of Object.values(workspace.tabs)) {
+      const key = `${engineSessionName(workspace.zellijSessionName, "herdr")}:${tab.zellijTabName}`;
+      if (storedTabEngine(workspace, tab) === "herdr") saved.add(`${key}:${tab.zellijPaneId}`);
+      if (tab.previousEngine === "herdr") {
+        if (tab.previousBinding) saved.add(`${key}:${tab.previousBinding.paneId}`);
+        else uncertain.add(key);
+      }
+    }
     for (const entry of await this.step(() => this.deps.herdr.migrationTerminals())) {
       if (this.stopping || this.now() >= deadline) return;
-      if (!saved.has(`${entry.session}:${entry.name}:${entry.paneId}`)) {
+      if (!uncertain.has(`${entry.session}:${entry.name}`) && !saved.has(`${entry.session}:${entry.name}:${entry.paneId}`)) {
         await this.step(() => this.deps.herdr.closeTab(entry.session, entry.tabId, entry.name));
       }
     }
@@ -302,18 +310,42 @@ export class TerminalEngineMigration {
   }
 
   private async closePrevious(workspace: TerminalRuntimeWorkspaceState, ref: TerminalRef, name: string, engine: TerminalEngine, seed?: string) {
-    await this.closeEngineTab(engineSessionName(workspace.zellijSessionName, engine), name, engine);
+    const tab = (await this.deps.store.getRuntimeWorkspace(ref.workspaceId))?.tabs[ref.tabId];
+    if (!tab || tab.zellijTabName !== name || tab.previousEngine !== engine || !tab.previousBinding) {
+      throw new Error("Terminal migration source cannot be verified");
+    }
+    const source = tab.previousBinding;
+    const targetEngine = storedTabEngine(workspace, tab);
+    const lookup = (which: TerminalEngine) => this.step(() => {
+      const adapter = this.deps[which];
+      const find = which === "zellij" ? this.deps.zellij.findTabByInternalNameReadOnly : undefined;
+      if (find) return find.call(this.deps.zellij, engineSessionName(workspace.zellijSessionName, which), name);
+      if (!adapter.findTabByInternalName) throw new Error("Terminal inventory unavailable");
+      return adapter.findTabByInternalName(engineSessionName(workspace.zellijSessionName, which), name);
+    });
+    const holder = await lookup(engine);
+    if (holder && (source.tabId !== holder.tabId || source.paneId !== holder.paneId)) throw new Error("Terminal source changed");
+    const destination = await lookup(targetEngine);
+    if (!destination && holder) {
+      await this.deps.runtime.recoverEngineSource(ref, tab);
+      return;
+    }
+    if (!destination || destination.tabId !== tab.zellijTabId || destination.paneId !== tab.zellijPaneId) {
+      throw new Error("Terminal destination cannot be verified");
+    }
+    if (holder) await this.closeEngineTab(engineSessionName(workspace.zellijSessionName, engine), name, engine, source);
     if (seed) await releaseMigrationSeed(this.deps.directory, seed);
     await this.deps.store.clearPreviousEngine(ref, name, engine);
   }
 
-  private async closeEngineTab(session: string, name: string, engine: TerminalEngine): Promise<void> {
+  private async closeEngineTab(session: string, name: string, engine: TerminalEngine, expected?: RuntimeIds): Promise<void> {
     await this.step(async () => {
       if (engine === "zellij" && this.deps.zellij.closeMigrationSource) {
-        await this.deps.zellij.closeMigrationSource(session, name);
+        await this.deps.zellij.closeMigrationSource(session, name, expected);
       } else {
         const adapter = this.deps[engine];
         const ids = await adapter.findTabByInternalName?.(session, name, { includeEnded: true });
+        if (ids && expected && (ids.tabId !== expected.tabId || ids.paneId !== expected.paneId)) throw new Error("Terminal source changed");
         if (ids) await adapter.closeTab!(session, ids.tabId, name);
       }
     });

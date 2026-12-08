@@ -609,9 +609,10 @@ export class ZellijCliRuntimeAdapter implements ZellijRuntimeAdapter {
     return { cwd: pane.pane_cwd, command: pane.pane_command };
   }
 
-  async closeMigrationSource(session: string, name: string): Promise<void> {
+  async closeMigrationSource(session: string, name: string, expected?: { tabId: number; paneId: string }): Promise<void> {
     try {
-      const current = await this.findTabByInternalNameReadOnly(session, name);
+      const current = await this.findTabByInternalNameReadOnly(session, name, expected);
+      if (current && expected && (current.tabId !== expected.tabId || current.paneId !== expected.paneId)) throw new Error("Terminal source changed");
       if (current) await this.closeTab(session, current.tabId);
     } catch (error) {
       if (!isMissingZellijSessionFailure(error)) throw error;

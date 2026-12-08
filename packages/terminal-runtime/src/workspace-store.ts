@@ -47,6 +47,11 @@ const StartupCommandSchema = z.array(z.string().min(1).max(4096)).max(128);
 const InternalTabSchema = TerminalTabSchema.omit({}).extend({
   engine: TerminalEngineSchema.optional(),
   previousEngine: TerminalEngineSchema.optional(),
+  previousBinding: z.object({
+    tabId: z.number().int().nonnegative(), paneId: z.string().regex(/^terminal_[0-9]+$/),
+    cwd: TerminalTabSchema.shape.cwd, status: TerminalTabSchema.shape.status,
+    assignedAt: z.string().datetime({ offset: true }).optional(),
+  }).strict().optional(),
   migrationSeed: z.string().regex(/^seed-[a-f0-9-]{36}$/).optional(),
   zellijTabName: z.string().regex(/^matrix-tab-[0-9a-f]{32}$/),
   zellijTabId: z.number().int().min(0).nullable(),
@@ -402,9 +407,10 @@ export class TerminalWorkspaceStore {
   }
 
   /** Every workspace's runtime state from one read of the state file. */
-  async listRuntimeWorkspaces(): Promise<InternalWorkspace[]> {
+  async listRuntimeWorkspaces(includeHidden = false): Promise<InternalWorkspace[]> {
     const state = await this.load();
-    return Object.values(state.workspaces)
+    const hidden = includeHidden ? Object.values(this.hiddenHerdrWorkspaces.get(state) ?? {}) : [];
+    return [...Object.values(state.workspaces), ...hidden]
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
       .map((workspace) => structuredClone(workspace));
   }
@@ -476,6 +482,9 @@ export class TerminalWorkspaceStore {
       if (!workspace || !tab || tab.revision !== expected.revision || tab.zellijTabName !== expected.zellijTabName
         || tab.zellijTabId !== expected.zellijTabId || tab.zellijPaneId !== expected.zellijPaneId
         || tab.engine !== expected.engine || tab.nativeHost || tab.previousEngine) throw new TerminalRuntimeError("conflict");
+      if (tab.zellijTabId === null || tab.zellijPaneId === null) throw new TerminalRuntimeError("conflict");
+      tab.previousBinding = { tabId: tab.zellijTabId, paneId: tab.zellijPaneId, cwd: tab.cwd, status: tab.status,
+        ...(tab.zellijPaneAssignedAt && { assignedAt: tab.zellijPaneAssignedAt }) };
       tab.previousEngine = storedTabEngine(workspace, tab);
       if (target.migrationSeed) tab.migrationSeed = target.migrationSeed;
       tab.engine = target.engine;
@@ -490,11 +499,38 @@ export class TerminalWorkspaceStore {
     }, guard);
   }
 
+  async restorePreviousBinding(ref: TerminalRef, expected: InternalTab): Promise<void> {
+    await this.mutate((state) => {
+      const workspace = state.workspaces[ref.workspaceId];
+      const tab = workspace?.tabs[ref.tabId];
+      if (!workspace || !tab?.previousBinding || !tab.previousEngine || tab.revision !== expected.revision
+        || tab.zellijTabName !== expected.zellijTabName || tab.previousEngine !== expected.previousEngine
+        || tab.zellijPaneId !== expected.zellijPaneId) throw new TerminalRuntimeError("conflict");
+      const source = tab.previousBinding;
+      tab.engine = tab.previousEngine;
+      tab.zellijTabId = source.tabId;
+      tab.zellijPaneId = source.paneId;
+      tab.cwd = source.cwd;
+      tab.status = source.status;
+      if (source.assignedAt) tab.zellijPaneAssignedAt = source.assignedAt;
+      else delete tab.zellijPaneAssignedAt;
+      delete tab.exitCode;
+      delete tab.previousBinding;
+      delete tab.previousEngine;
+      delete tab.migrationSeed;
+      workspace.status = "running";
+      tab.revision++;
+      workspace.revision++;
+      state.revision++;
+    });
+  }
+
   async clearPreviousEngine(ref: TerminalRef, internalName: string, engine: TerminalEngine): Promise<void> {
     await this.mutate((state) => {
       const tab = state.workspaces[ref.workspaceId]?.tabs[ref.tabId];
       if (tab?.zellijTabName === internalName && tab.previousEngine === engine) {
         delete tab.previousEngine;
+        delete tab.previousBinding;
         delete tab.migrationSeed;
         delete tab.heldOnExit;
         delete tab.exitRecorded;
@@ -1091,6 +1127,7 @@ export class TerminalWorkspaceStore {
     const {
       engine: _engine,
       previousEngine: _previousEngine,
+      previousBinding: _previousBinding,
       migrationSeed: _migrationSeed,
       zellijTabName: _tabName,
       zellijTabId: _tabId,

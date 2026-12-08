@@ -1,6 +1,7 @@
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TerminalWorkspaceStore as PreviousStore } from "./fixtures/pre-2706-workspace-store.js";
 import { createEngineMigrationControl } from "../../packages/terminal-runtime/src/engine-migration-service.js";
 import { TerminalEngineMigration } from "../../packages/terminal-runtime/src/engine-migration.js";
 import { createEngineRoutingAdapter, engineSessionName } from "../../packages/terminal-runtime/src/engine-routing-adapter.js";
@@ -257,6 +258,35 @@ describe.skipIf(skip)("terminal engine migration with real herdr-core", () => {
     expect((await h.current()).zellijPaneId).not.toBe(orphan.paneId);
     expect(await h.herdr.migrationTerminals()).toHaveLength(1);
     expect(h.zellij.closeTab).toHaveBeenCalledOnce();
+  });
+
+  it("recovers the surviving source when a committed destination disappears on restart", async () => {
+    const h = await setup();
+    h.zellij.closeTab.mockRejectedValueOnce(new Error("source still open"));
+    expect(await h.migration.run()).toMatchObject({ moved: 1 });
+    const moved = await h.current();
+    await h.herdr.closeTab(h.session, moved.zellijTabId!, h.internalName);
+    await h.runtime.restoreAll();
+    await h.migration.run();
+    expect(h.zellij.closeTab).toHaveBeenCalledTimes(1);
+    expect(await h.current()).toMatchObject({ status: "running", zellijTabId: 7, zellijPaneId: "terminal_7", cwd: "" });
+    expect((await h.current()).previousEngine).toBeUndefined();
+    expect(h.stop).not.toHaveBeenCalled();
+  });
+
+  it("preserves a migration holder owned by a hidden workspace", async () => {
+    const h = await setup();
+    h.store.setNewWorkspaceEngine("herdr");
+    const workspace = await h.store.ensureWorkspace({ projectId: "hidden" });
+    const tab = await h.store.createTab(workspace.id, { cwd: "", name: "hidden shell" });
+    const saved = (await h.store.getRuntimeWorkspace(workspace.id))!;
+    const name = saved.tabs[tab.id]!.zellijTabName;
+    const ids = await h.herdr.createMigrationTab(saved.zellijSessionName, { internalName: name, cwd: "" });
+    await h.store.activateTab({ workspaceId: workspace.id, tabId: tab.id }, ids);
+    await new PreviousStore({ homePath: h.core.root }).ensureWorkspace({ projectId: "hidden" });
+    expect(await h.store.getRuntimeWorkspace(workspace.id)).toBeUndefined();
+    await h.migration.run();
+    expect(await h.herdr.findTabByInternalName(saved.zellijSessionName, name)).toEqual(ids);
   });
 
   it("closes a leftover Zellij tab after a crash mid-migration and rolls back", async () => {

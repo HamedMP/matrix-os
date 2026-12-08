@@ -533,7 +533,7 @@ export class TerminalRuntime {
         const session = tabSessionName(workspace, tab);
         const recoveredTabs = recoveries.get(session);
         // Stop fences survive restart. Restore must never rerun a native launch or recover proof.
-        if (tab.nativeHost?.stopRequested) continue;
+        if (tab.previousEngine || tab.nativeHost?.stopRequested) continue;
         const nativeHost = tab.nativeHost;
         if (nativeHost && (!this.nativeHosts
           || (await sessionScoped(() => this.nativeHosts!.inspect(nativeHost, options))).status !== "running")) {
@@ -1029,9 +1029,19 @@ export class TerminalRuntime {
     });
   }
 
+  recoverEngineSource(ref: TerminalRef, expected: TerminalRuntimeTabState): Promise<void> {
+    return this.runWorkspaceMutation(async () => {
+      await this.store.restorePreviousBinding(ref, expected);
+      await this.restartObserver(ref.workspaceId).catch((error: unknown) => {
+        this.restoreRetries.fail(ref.workspaceId, error);
+        this.queueMissingObserverRetry();
+      });
+    });
+  }
+
   stopZellijWhenUnused(stop: () => Promise<void>): Promise<boolean> {
     return this.runWorkspaceMutation(async () => {
-      const workspaces = await this.store.listRuntimeWorkspaces();
+      const workspaces = await this.store.listRuntimeWorkspaces(true);
       if (workspaces.some((workspace) => Object.values(workspace.tabs).some((tab) => tab.previousEngine === "zellij"
         || storedTabEngine(workspace, tab) === "zellij" && tabOccupiesAdmission(tab)))) return false;
       await this.store.promoteEmptyZellijWorkspaces();
@@ -1392,7 +1402,7 @@ export class TerminalRuntime {
     await this.runWorkspaceMutation(async () => {
       const workspace = await this.requireRuntimeWorkspace(ref.workspaceId);
       const tab = workspace.tabs[ref.tabId];
-      if (!tab || tab.status === "exited" || tab.status === "failed"
+      if (!tab || tab.previousEngine || tab.status === "exited" || tab.status === "failed"
         || tabSessionName(workspace, tab) !== session || tab.zellijPaneId !== paneId) return;
       const replacement = await this.zellij.findTabByInternalName?.(
         session,
