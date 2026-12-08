@@ -284,6 +284,17 @@ it("accepts only routes the owner's Provider V3 catalog offers, and fails closed
     for (const value of ["false", "true"]) expect((await boolPut(path, value, current)).status).toBe(400);
   }
 
+  // Fault (WS-15 D61 R2 P3): a listed bot-only recipe route (supports.rootChat false) was accepted as a default, but no
+  // composer can start a Chat on it.
+  const botOnly = chatDefaultsCatalog((catalog) => { catalog.instances[0]!.supports.rootChat = false; });
+  const botApp = new Hono();
+  botApp.route("/", createChatDefaultsRoutes({ repository: new ChatDefaultsRepository(h.fixture.db as never),
+    getPrincipal: () => principal, env: WS5_TEST_ENV, providerCatalog: { getCatalog: async () => botOnly } }));
+  const botPut = (path: string, baseRevision: number) => botApp.request(path, { method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ baseRevision, selection: { instanceId: "codex_fixture", model: "gpt-5.6-sol" } }) });
+  for (const path of ["/api/chat/defaults/new-chat", "/api/chat/defaults/projects/proj_bot"]) expect((await botPut(path, current)).status).toBe(400);
+
   const unwired = new Hono();
   unwired.route("/", createChatDefaultsRoutes({ repository: new ChatDefaultsRepository(h.fixture.db as never),
     getPrincipal: () => principal, env: WS5_TEST_ENV }));

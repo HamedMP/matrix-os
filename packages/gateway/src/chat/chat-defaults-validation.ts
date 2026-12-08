@@ -8,7 +8,8 @@ import type { CanonicalProviderCatalog, ChatDefaultSelection } from "@matrix-os/
  */
 export function chatDefaultRouteOffered(catalog: CanonicalProviderCatalog, selection: ChatDefaultSelection): boolean {
   const instance = catalog.instances.find((candidate) => candidate.id === selection.instanceId);
-  if (!instance || !instance.models.some((model) => model.id === selection.model)) return false;
+  // A bot-only recipe route (no root Chat) is listed but can never start a Chat, so it is never a default.
+  if (!instance || !instance.supports.rootChat || !instance.models.some((model) => model.id === selection.model)) return false;
   for (const option of selection.options ?? []) {
     const descriptor = instance.options.find((candidate) => candidate.id === option.id);
     if (!descriptor) return false;
