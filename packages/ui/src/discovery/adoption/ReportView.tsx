@@ -105,7 +105,7 @@ export function ReportView({ client, programmeId, isAdmin }: { client: Discovery
 
   if (!versions) return message ? <p className="mdisc-error" role="alert">{message}</p> : null;
   return (
-    <div className="mdisc-results">
+    <div className="mdisc-results mdisc-report-view">
       <header className="mdisc-card-head">
         <h3>Report</h3>
         {isAdmin ? <button type="button" className="mdisc-button mdisc-primary mdisc-push" disabled={busy} onClick={() => void create()}>Create report v{(versions[0]?.version ?? 0) + 1}</button> : null}

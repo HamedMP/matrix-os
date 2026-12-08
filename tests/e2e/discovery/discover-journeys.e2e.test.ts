@@ -31,6 +31,7 @@ const spacedTitle = "A very long programme title for the quarterly accounts paya
 const unbrokenTitle = "ProgrammeReference".repeat(6);
 const findingStatement = "InvoiceReference".repeat(16);
 const opportunityTitle = "Automate supplier reconciliation and exception routing";
+const unbrokenOpportunityTitle = "SupplierReconciliationReference".repeat(4);
 let publicRelay: Awaited<ReturnType<typeof mountPublicRelay>>;
 
 beforeAll(async () => {
@@ -71,11 +72,13 @@ beforeAll(async () => {
   const document = (studio: boolean, webWindow = false) => `<!doctype html><html${studio ? " data-studio-v2 data-studio-theme=\"light\"" : ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>*{box-sizing:border-box}body{margin:0}${webWindow ? webWindowCss : ""}\n${css}\n${output("css")}</style></head><body><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
   app.get("/", (c) => c.html(document(c.req.query("studio") === "1", c.req.query("host") !== undefined)));
   app.get("/talk/:slug", (c) => c.html(document(false)));
-  const opportunity = await app.request(`/api/discovery/programmes/${programmeId}/ideas`, {
-    method: "POST", headers: { "content-type": "application/json", "x-test-actor": "admin" },
-    body: JSON.stringify({ title: opportunityTitle, problem: "Manual routing", teams: ["Finance"], impact: 3, effort: 1, hoursPerWeek: 99, valuePerYear: null, setupCost: null, risks: [], assumption: "", findingIds: [] }),
-  });
-  expect(opportunity.status).toBe(201);
+  for (const title of [opportunityTitle, unbrokenOpportunityTitle]) {
+    const opportunity = await app.request(`/api/discovery/programmes/${programmeId}/ideas`, {
+      method: "POST", headers: { "content-type": "application/json", "x-test-actor": "admin" },
+      body: JSON.stringify({ title, problem: "Manual routing", teams: ["Finance"], impact: 3, effort: 1, hoursPerWeek: 99, valuePerYear: null, setupCost: null, risks: [], assumption: "", findingIds: [] }),
+    });
+    expect(opportunity.status).toBe(201);
+  }
   server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
   await new Promise<void>((done) => server.once("listening", () => done()));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -189,13 +192,29 @@ it.each(["desktop", "canvas"])("reaches Home and its actions through a minimum-s
     const host = await hostBox(page);
     expect(box.y + box.height).toBeLessThanOrEqual(host.y + host.height);
     expect(await viewport.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+
+    await action.click();
+    const title = page.getByRole("textbox", { name: "Title" });
+    await expect.poll(() => title.evaluate((node) => node === document.activeElement)).toBe(true);
+    const titleBox = (await title.boundingBox())!;
+    expect.soft(titleBox.y).toBeGreaterThanOrEqual(clip.y);
+    expect.soft(titleBox.y + titleBox.height).toBeLessThanOrEqual(clip.y + clip.height);
+    expect.soft(await viewport.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+
+    await page.getByRole("button", { name: /^Programmes/ }).click();
+    await page.getByRole("button", { name: "Share report", exact: true }).click();
+    const reportTab = page.getByRole("tab", { name: "Report", exact: true });
+    await expect.poll(() => reportTab.evaluate((node) => node === document.activeElement)).toBe(true);
+    const tabBox = (await reportTab.boundingBox())!;
+    expect(tabBox.y).toBeGreaterThanOrEqual(clip.y);
+    expect(tabBox.y + tabBox.height).toBeLessThanOrEqual(clip.y + clip.height);
   } finally {
     await page.close();
   }
 });
 
 it("keeps a saved report and its actions inside a 320px Web window", async () => {
-  const page = await open("w=320&h=700");
+  const page = await open("host=desktop&w=320&h=420");
   try {
     // The smallest Web Desktop window (useWindowManager min width 320) keeps every header action.
     const header = page.locator(".mdisc-header");
@@ -219,6 +238,12 @@ it("keeps a saved report and its actions inside a 320px Web window", async () =>
       const box = (await action.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(host.x + host.width);
     }
+    await page.getByRole("link", { name: "Summary", exact: true }).click();
+    const summary = page.getByRole("heading", { name: "Summary", exact: true });
+    expect(await summary.evaluate((node) => {
+      const { x, y, height } = node.getBoundingClientRect();
+      return document.elementFromPoint(x + 2, y + height / 2)?.closest("h3") === node;
+    })).toBe(true);
   } finally {
     await page.close();
   }
@@ -234,6 +259,19 @@ it("keeps a populated opportunity title above its hours and Automate action at 3
     const hours = (await row.getByText("≈ 99 h/week").boundingBox())!;
     expect(title.width).toBeGreaterThanOrEqual(150);
     expect(Math.min(automate.y, hours.y)).toBeGreaterThanOrEqual(title.y + title.height);
+    expect(await row.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  } finally {
+    await page.close();
+  }
+});
+
+it("wraps an unbroken opportunity title in a 500px Web window", async () => {
+  const page = await open("host=desktop&w=500&h=700");
+  try {
+    const row = page.locator(".mdisc-opp").filter({ hasText: unbrokenOpportunityTitle });
+    await row.waitFor();
+    const title = row.getByRole("button", { name: new RegExp(unbrokenOpportunityTitle) });
+    expect(await title.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
     expect(await row.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   } finally {
     await page.close();
@@ -307,12 +345,18 @@ it("saves a long edited answer via the /talk relay and keeps it inside a 320px p
 });
 
 it.each([spacedTitle, unbrokenTitle])("keeps the Studio picker title on one line and preserves its chevron (%s)", async (title) => {
-  const page = await open("studio=1&w=900&h=700");
+  const page = await open("studio=1&w=600&h=700");
   try {
+    await page.setViewportSize({ width: 600, height: 900 });
     const picker = page.getByRole("combobox", { name: "Programme" });
     await expect.poll(() => picker.isVisible()).toBe(true);
     await picker.click();
-    await page.getByRole("option", { name: title, exact: true }).click();
+    const option = page.getByRole("option", { name: title, exact: true });
+    const menuBox = (await page.getByRole("listbox").boundingBox())!;
+    expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(600);
+    const optionText = option.getByText(title, { exact: true });
+    expect(await optionText.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    await option.click();
     await expect.poll(() => picker.textContent()).toBe(title);
     const box = (await picker.boundingBox())!;
     expect(box.width).toBeLessThanOrEqual(240.5);

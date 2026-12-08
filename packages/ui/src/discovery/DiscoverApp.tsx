@@ -90,10 +90,18 @@ function useDestination(initialView: DiscoveryView) {
   const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!homeAction) return;
-    // The destination reuses Home's scroller: open it at the top, then focus without scrolling sideways.
+    // Reset Home's offsets, then reveal a focused control that falls below a short viewport.
     const pane = scrollRef.current;
-    if (pane) { pane.scrollTop = 0; pane.scrollLeft = 0; }
-    pane?.querySelector<HTMLElement>(HOME_ACTION_FOCUS[homeAction])?.focus({ preventScroll: true });
+    if (pane) {
+      pane.scrollTop = 0;
+      pane.scrollLeft = 0;
+      const target = pane.querySelector<HTMLElement>(HOME_ACTION_FOCUS[homeAction]);
+      if (target) {
+        target.focus({ preventScroll: true });
+        const hiddenBy = target.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom;
+        if (hiddenBy > 0) pane.scrollTop = hiddenBy + 8;
+      }
+    }
     setDestination(current => current === destination ? { view } : current);
   }, [destination, homeAction, view]);
   const go = useCallback((next: DiscoveryView) => setDestination({ view: next }), []);
