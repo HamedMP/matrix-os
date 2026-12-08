@@ -13,8 +13,8 @@ import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
  * client metadata a new device code records.
  *
  * Both routes need a verified Clerk bearer in the `Authorization` header (a
- * session cookie is not accepted) and are throttled per verified request
- * source. The public approval page carries no request metadata: it fetches
+ * session cookie is not accepted) and have independent limits per verified
+ * request source. The public approval page carries no request metadata: it fetches
  * `GET /auth/device/details` after sign-in. Deny also needs the double-submit
  * CSRF, compares the user code, and is limited to 10 per minute per signed-in
  * owner. The next poll then answers `access_denied`.
@@ -33,10 +33,11 @@ export interface DeviceDenyRouteDeps {
   readCsrfCookie(cookieHeader: string | undefined): string | null;
   csrfMatches(cookieValue: string, formValue: string): boolean;
   /**
-   * The route group's shared limiter, keyed on the verified request source
+   * Independent source budgets, keyed on the verified request source
    * (`runtimeSelectionSourceKey`), never on caller-supplied forwarding headers.
    */
-  allowSource(c: Context): boolean;
+  allowDetailsSource(c: Context): boolean;
+  allowDenySource(c: Context): boolean;
   now?: () => number;
 }
 
@@ -81,7 +82,7 @@ export function registerDeviceDenyRoute(app: Hono, deps: DeviceDenyRouteDeps): v
   // and anyone handed the approval URL would otherwise read it.
   app.get('/auth/device/details', async (c) => {
     c.header('Cache-Control', 'no-store');
-    if (!deps.allowSource(c)) return c.json({ error: 'too_many_requests' }, 429);
+    if (!deps.allowDetailsSource(c)) return c.json({ error: 'too_many_requests' }, 429);
     if (!deps.clerkAuth) return c.json({ error: 'unavailable' }, 503);
     if (!await verifiedBearerOwner(c, deps.clerkAuth)) return c.json({ error: 'unauthorized' }, 401);
     // The page's switch identity, as for Deny below.
@@ -99,7 +100,7 @@ export function registerDeviceDenyRoute(app: Hono, deps: DeviceDenyRouteDeps): v
   });
 
   app.post('/auth/device/deny', bodyLimit({ maxSize: DENY_BODY_LIMIT }), async (c) => {
-    if (!deps.allowSource(c)) return c.json({ error: 'too_many_requests' }, 429);
+    if (!deps.allowDenySource(c)) return c.json({ error: 'too_many_requests' }, 429);
     if (!deps.clerkAuth) return c.json({ error: 'unavailable' }, 503);
     const owner = await verifiedBearerOwner(c, deps.clerkAuth);
     if (!owner) return c.json({ error: 'unauthorized' }, 401);

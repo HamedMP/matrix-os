@@ -232,6 +232,8 @@ function logDeviceApprovalAuthFailure(
 export function createAuthRoutes(config: AuthRoutesConfig): Hono {
   const app = new Hono();
   const rateLimit = createRateLimiter();
+  const deviceDetailsRateLimit = createRateLimiter();
+  const deviceDenyRateLimit = createRateLimiter();
 
   function captureAuthEvent(
     event: string,
@@ -554,7 +556,16 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
     },
   );
 
-  registerDeviceDenyRoute(app, { flow, clerkAuth: config.clerkAuth, env: process.env, flags: config.flags, readCsrfCookie, csrfMatches: csrfCookieMatchesForm, allowSource: (c) => rateLimit.check(runtimeSelectionSourceKey(c, process.env.EDGE_ROUTER_SECRET)) });
+  registerDeviceDenyRoute(app, {
+    flow,
+    clerkAuth: config.clerkAuth,
+    env: process.env,
+    flags: config.flags,
+    readCsrfCookie,
+    csrfMatches: csrfCookieMatchesForm,
+    allowDetailsSource: (c) => deviceDetailsRateLimit.check(runtimeSelectionSourceKey(c, process.env.EDGE_ROUTER_SECRET)),
+    allowDenySource: (c) => deviceDenyRateLimit.check(runtimeSelectionSourceKey(c, process.env.EDGE_ROUTER_SECRET)),
+  });
   registerSupportIdentityRoute(app, config);
 
   // GET /api/me -- authed via sync JWT. Returns handle + gatewayUrl.
