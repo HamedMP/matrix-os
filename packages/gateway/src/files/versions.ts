@@ -12,7 +12,7 @@ const FIELD = "\u001f";
 const RECORD = "\u001e";
 
 export class FileVersionsError extends Error {
-  constructor(readonly code: "invalid_path" | "not_found" | "no_history" | "unavailable") {
+  constructor(readonly code: "invalid_path" | "not_found" | "no_history" | "too_large" | "unavailable") {
     super(`File versions: ${code}`);
     this.name = "FileVersionsError";
   }
@@ -97,6 +97,7 @@ export function createFileVersions(homePath: string) {
       return (await runGit(homePath, ["show", `${commit}:${safe}`], VERSION_READ_MAX_BYTES)).stdout;
     } catch (error: unknown) {
       if ((error as { code?: unknown }).code === 128) throw new FileVersionsError("not_found");
+      if ((error as { code?: unknown }).code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw new FileVersionsError("too_large");
       console.warn("[file-versions] Read failed:", error instanceof Error ? error.name : "UnknownError");
       throw new FileVersionsError("unavailable");
     }
