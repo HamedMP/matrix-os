@@ -75,7 +75,7 @@ Three GitHub native stacks with 6, 4 and 6 layers. Every layer:
 - **Failing tests first:**
   - `tests/gateway/agents/database-bootstrap.test.ts`: two concurrent bootstraps apply each version once; an older ledger leaves the tables usable.
   - `tests/gateway/agents/inbox-service.test.ts`: an upsert with the same `(source, sourceRef)` updates the row and does not duplicate it; a dismiss with a stale revision gets 409; the 2,000 open-item cap resolves the oldest `done` item.
-  - `tests/gateway/agents/stream.test.ts`: resuming from a cursor replays in order; two transactions committing out of seq-allocation order are still seen in commit order (two real connections); an evicted cursor gets `snapshot-required`; a backlog over 1 MiB forces a resnapshot; a failed send evicts that subscriber only; shutdown drains before the database closes; a 65th subscriber evicts the stalest.
+  - `tests/gateway/agents/stream.test.ts`: resuming from a cursor replays in order; two transactions committing out of seq-allocation order are still seen in commit order (two real connections); an evicted `after` cursor gets `resync_required`, and the real `@matrix-os/client` SDK refetches the inbox and nodes and resumes with no gap and no duplicate; a backlog over 1 MiB forces the same `resync_required`; a failed send evicts that subscriber only; shutdown drains before the database closes; a 65th subscriber evicts the stalest.
   - `tests/contracts/agents/stream-frames.test.ts`: frames produced by the real stream hub parse with the client's real parser; a malformed client frame is rejected.
   - `tests/gateway/agents/database-ledger-gaps.test.ts`: a ledger holding v1 and v6 still applies v2–v5.
   - `tests/gateway/agents/inbox-routes.test.ts`: auth matrix; `bodyLimit` 413; invalid cursor/limit/filter gets 400 with a generic code; flag off gets 503 `feature_disabled`; missing database gets 503 `unavailable` (not 404); preview principal gets 404.
@@ -106,7 +106,7 @@ Three GitHub native stacks with 6, 4 and 6 layers. Every layer:
   - Migration v2 (`agent_approvals`), plus the reserved notifications version
   - Behind the flag, the top-bar inbox entry switches to `ActivityInbox`.
 - **Failing tests first:**
-  - `tests/gateway/agents/approvals-cas.test.ts`: two concurrent decisions give one 200 and one 409 `stale_approval`; a wrong digest gets 409; the same `clientRequestId` gets the same response.
+  - `tests/gateway/agents/approvals-cas.test.ts`: two concurrent decisions give one 200 and one 409 `stale_approval`; a wrong digest gets 409; the same `clientRequestId` gets the stored result with `replayed: true` and no second apply, including after a simulated crash between decide and the caller's own commit (APR-8).
   - `tests/gateway/agents/approvals-authority.test.ts`: a local-token, agent or CLI-token principal gets 403 on `decision`; a terminal cannot register, await or mark applied another terminal's approval.
   - `tests/gateway/agents/approvals-restart.test.ts`: restart with an approval held; the re-await applies once.
   - `tests/gateway/agents/notification-bridge.test.ts`: an `agents` row needs `agent_item_id`; a `coding_agent` thread item does not push twice; an older-bundle `canonical_chat` insert still passes the widened CHECK.
@@ -306,7 +306,7 @@ Three GitHub native stacks with 6, 4 and 6 layers. Every layer:
   - CLI/MCP `matrix review addressed`
   - Migration v7 (`agent_review_batches`, `agent_review_comments`, `agent_broadcasts`)
 - **Failing tests first:**
-  - `tests/gateway/agents/broadcast.test.ts`: 20 recipients max; per-agent outcomes; partial failure never reports "sent to all"; a retry with the same `clientRequestId` re-sends only to failed recipients; chat-backed sessions go through WS-5 queue/steer.
+  - `tests/gateway/agents/broadcast.test.ts`: 20 recipients max; per-agent outcomes; partial failure never reports "sent to all"; a retry with the same `clientRequestId` re-sends only to failed recipients; a crash injected after the terminal accepts the text but before `delivered` is saved leaves that recipient `uncertain` on retry, with no automatic resend (the terminal receives the note exactly once) until a deliberate Send again; chat-backed sessions go through WS-5 queue/steer.
   - `tests/gateway/agents/review-batches.test.ts`: 100-comment cap; `addressed` needs the commit sha and the agent's own principal; counts are correct.
   - `tests/e2e/agents/broadcast.spec.ts`, `tests/e2e/agents/review-batch.spec.ts`.
 - **Frames:** 3c.6 (3096:50432), 3h.4 (3095:50701).
@@ -342,3 +342,12 @@ The program critical path runs through A1 → A2 (inbox) and then A3 + B1 (spawn
 - `tests/perf/agents/**`: a new required `Agents Perf` job, path-gated on WS-4 files, hard budget assertions.
 - `tests/e2e/agents/**`: the Playwright Web lane and the Electron lane, with the real gateway, Postgres and terminal runtime and the fake harness; C1/C3 cross-computer specs run in the preview-VPS lane on two gateways.
 - Each lane fails on zero collected tests.
+
+## Public docs deliverable
+
+Required by the constitution (documentation-driven development) and the 2780 quality bar §7.
+
+- **What:** a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` covering the agent inbox and approvals, race and compare, spawning agents, the wait graph, and notes between agents. Copy follows the shipped UI; no provider names or internal paths.
+- **Owner:** the WS-4 builder (ENG-760), reviewed by Hamed. ENG-702 (website) does not cover it.
+- **When:** drafted with the last user-visible layer of each stack, merged before `studio_v2_agents` passes internal rollout.
+- **Done when:** the pages are live on matrix-os.com/docs and the site PR is linked from ENG-760 and from that last layer's PR body.

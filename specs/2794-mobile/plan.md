@@ -127,10 +127,10 @@ Until an interface lands, a layer uses a typed fake behind the same SDK type, an
 - **Failing tests first:**
   - `__tests__/session-mode.test.tsx`: opening attaches as observer; Take control takes the lease; `lease-revoked` falls back to observe with Resume here.
   - `__tests__/key-accessory-bar.test.tsx`: page 1 and page 2 keys match `3211:470`; ctrl arms for one key; swipe pages; hold repeats; each key produces the `buildTerminalControlSequence` bytes.
-  - `__tests__/held-input.test.ts`: keys typed while reconnecting replay in order; at 4 KiB or 256 frames input pauses with the visible message.
+  - `__tests__/held-input.test.ts`: keys typed during a short reconnect (under 5 s) replay in order, once; keys typed during an outage longer than 5 s are dropped with "N keystrokes were not sent" and never arrive (fake timers); at 4 KiB or 256 frames input pauses with the visible message.
   - `__tests__/tab-tiles.test.tsx`: swipe-up close with 5 s Undo; split tab renders stacked panes; zoom.
   - `__tests__/perf/terminal-echo.perf.test.ts`.
-  - `m3-session.yaml` against a real gateway: type a command, see its output; restart the gateway mid-typing and see the held keys applied once.
+  - `m3-session.yaml` against a real gateway: type a command, see its output; restart the gateway mid-typing and see the held keys applied once; hold the gateway down for 10 s and see the not-sent notice and no late input.
 - **Acceptance:** a typed command runs on the computer; the warm-attach of the likely-next session is requested; a failed session shows exit code with Restart and Ask Medic.
 - **Frames:** M3.1 `3218:190225`, M3.2 `3218:190349`, M3.3 `3218:190517`, M3.4 `3218:190550`, M3.5 `3218:190648`, M3.6 `3218:190749`, M3.11 `3218:191545`, M3.12 `3218:191624`, M3.13 `3218:191704`; `3211:470`, `3212:226823`, `3210:191070`, `3210:191045`.
 - **Size:** ~30 files, ~2,500 additions.
@@ -159,9 +159,9 @@ Until an interface lands, a layer uses a typed fake behind the same SDK type, an
   - `apps/mobile/lib/inbox/{use-merged-inbox,use-decide,pending-decision}.ts`;
   - `apps/mobile/e2e/flows/{m4-inbox-approve,perf-approve}.yaml`.
 - **Failing tests first:**
-  - `__tests__/inbox-merge.test.ts`: oldest first across computers; ≤ 2,000 per computer; `snapshot-required` refetches.
+  - `__tests__/inbox-merge.test.ts`: oldest first across computers; ≤ 2,000 per computer; `resync_required` (WS-2 S5) refetches the inbox and resumes from the new `seq`.
   - `__tests__/inbox-empty-truth.test.tsx`: "All caught up" only when every computer is fresh; otherwise "N unreachable".
-  - `__tests__/decide-optimistic.test.tsx`: paints in the same act; sent after the 5 s Undo or at once on backgrounding; the request carries `actionDigest`, `sessionGeneration`, `baseRevision` and the reused `clientRequestId`; `stale_approval` shows "Already answered"; offline disables the decision; past the hold only Open shows.
+  - `__tests__/decide-optimistic.test.tsx`: paints in the same act; sent after the 5 s Undo or at once on backgrounding; the request carries `revision`, `decision`, `actionDigest`, `sessionGeneration` and the reused `clientRequestId` (2782 APR-8); a retry after a crash gets `replayed: true` and shows the same outcome; `stale_approval` shows "Already answered"; offline disables the decision; past the hold only Open shows.
   - `__tests__/diff-comments.test.tsx`: one file at a time, line comments batch into one review batch.
   - `__tests__/hitstop.test.tsx`: 70 ms settle plus haptic, none under reduced motion.
   - `__tests__/race-pick.test.tsx`: only finished runs with tests are pickable; zero finished → disabled with the reason.
@@ -451,3 +451,12 @@ C1–C5 land as an approved prefix in Wave 2; C6 lands when WS-14's native voice
 - Frame-gated layers (B4, B5, E3, E4, and the frameless parts of D3) slip to the next wave if their Figma section is not drawn by the wave start; the coordinator records the slip.
 - B2 must reach TestFlight before Wave 2 UI layers need their targets on a device. OTA cannot add native targets.
 - A quality week (bugs, perf, polish) follows each wave; a WS-17 high bug blocks new layers until fixed.
+
+## Public docs deliverable
+
+Required by the constitution (documentation-driven development) and the 2780 quality bar §7.
+
+- **What:** a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` covering installing the mobile app, approvals from push and the Lock Screen, widgets, Live Activities, and what Web Mobile offers. Copy follows the shipped UI; no provider names or internal paths.
+- **Owner:** the WS-17 builder (ENG-773), reviewed by Hamed. ENG-702 (website) does not cover it.
+- **When:** drafted with the last user-visible layer of each stack, merged before `studio_v2_mobile` passes internal rollout.
+- **Done when:** the pages are live on matrix-os.com/docs and the site PR is linked from ENG-773 and from that last layer's PR body.
