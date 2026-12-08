@@ -2,6 +2,9 @@
 import { ChatBusyIndicator } from "./chat/ChatBusyIndicator";
 import { WebForkProvenance, WebMessageActions } from "./chat/WebMessageActions";
 import { WebChatBranchingScope } from "./chat/WebChatBranchingScope";
+import { useWebRecoveryFork } from "./chat/use-web-row-fork";
+import { routeBtw } from "./chat/web-btw-requests";
+import { useWebArchiveStudio } from "./chat/use-web-archive-studio";
 import { PROJECT_SETUP_COLUMN_CLASS, PROJECT_SETUP_COMPOSER_CLASS } from "@matrix-os/ui";
 import { useWebProjectSetup } from "./chat/useWebProjectSetup";
 import { useRoutineOrigin, routineApprovalPlacement, RoutineOriginApprovals, RoutineReceipt, routineOriginChatEligible } from "@matrix-os/ui";
@@ -339,6 +342,7 @@ function ChatAppContent({
     setProjectFocus({ identity: webProjects.identity, id: project.id });
     if (!mobile && projectHome?.id !== project.id) startNewChat(project.id);
   };
+  const archiveStudio = useWebArchiveStudio((id) => onSwitchConversation(id));
   const onSwitchConversation = (id: string) => { if (isCurrentAuthority && !isCurrentAuthority()) return; botDraftNavigation.clearNotice(); agentsNavigation?.close(); setArchivesOpen(false); switchConversation(id); };
   const composer = useChatComposerDraft(composerScope, draftIdentity, composerKey);
   const botDraftNavigation = useWebBotDraftNavigation({client:summaryClient,identityKey:authorityKey ?? projectGatewayUrl,scope:composerScope,sourceChatId:sessionId,newChatSequence,seed:composer.seedChatDraft,open:onSwitchConversation,
@@ -457,7 +461,7 @@ function ChatAppContent({
   const [modelPickerRequest, setModelPickerRequest] = useState(0);
   // react-doctor-disable-next-line react-hooks-js/refs -- lazy initializer performs one bounded localStorage read.
   const [channels] = useState(() => new Set(getInitialHermesSetup().channels));
-  const providerState = useChatProviderState(providerSelection, boundProviderInstanceId, { chatId: sessionId, scopeKey: authorityKey, executionControls });
+  const providerState = useChatProviderState(providerSelection, boundProviderInstanceId, { chatId: sessionId, scopeKey: authorityKey, executionControls }); const recoveryFork = useWebRecoveryFork(sessionId, onSwitchConversation);
   const agentProviderCatalog = useMemo(() => createAgentProviderCatalogSource({
     catalog: providerState.catalog,
     hasTrustedCatalog: providerState.hasTrustedCatalog,
@@ -792,7 +796,7 @@ function ChatAppContent({
         onClose={() => setSearchOpen(false)} onSelect={onSwitchConversation} onProject={openProjectHome} onShared={onOpenSharedHome ? () => { if (isCurrentAuthority && !isCurrentAuthority()) return; setArchivesOpen(false); onOpenSharedHome(); } : undefined}
         onOpenArchived={() => setArchivesOpen(true)} onRestored={onRestored}/> : null}
       {!mobile && archivesOpen && archiveClient ? <div className="relative flex min-w-0 flex-1">{windowControls || !sidebarOpen ? <div className="absolute left-3 top-2 z-10 flex items-center">{windowControls}{!sidebarOpen ? sidebarToggle : null}</div> : null}<ArchivedChatsPage key={JSON.stringify([authorityKey, projectGatewayUrl])}
-        client={pageClient!} projects={webProjects.projects} onChanged={historyChanged} refreshVersion={projectArchiveVersion}/></div> : null}
+        client={pageClient!} projects={webProjects.projects} onChanged={historyChanged} refreshVersion={projectArchiveVersion} studio={archiveStudio}/></div> : null}
       {/* Main content */}
       <div hidden={archivesOpen && !mobile} className={archivesOpen && !mobile ? "hidden" : "contents"}><BotModelRecoveryProvider agentId={directBotId} client={agentClient} onSetup={openProviderSettings} onRefreshCatalog={providerState.refresh}><ChatAgentsContent client={agentClient} scopeKey={JSON.stringify([authorityKey, sessionId ?? "draft"])} onOpenBotChat={onSwitchConversation}
         providerCatalog={agentProviderCatalog} headerLeading={<>{windowControls}{sidebarToggle}</>}>
@@ -914,9 +918,9 @@ function ChatAppContent({
             projectHomeFullBleed={projectHome !== undefined && projectHomeView === "board"}
           /></>
         ) : (
-          <div className="flex flex-1 flex-col min-h-0">
+          <div className="relative flex flex-1 flex-col min-h-0">
             <ChatContextMenu chatId={sessionId} zIndex={SHELL_Z_INDEX.popover}>
-            <WebChatBranchingScope chatId={sessionId} refreshKey={messages.length}>
+            <WebChatBranchingScope chatId={sessionId} refreshKey={messages.length} onSendToMain={(text) => composer.setText(text)}>
             <Conversation className={setupView ? "min-h-0" : undefined}>
               <ConversationContent className={setupView
                 ? `${PROJECT_SETUP_COLUMN_CLASS} justify-start gap-4 py-4`
@@ -957,7 +961,7 @@ function ChatAppContent({
                           retry: onRetryTurn ? async (turnId) => { if (!await onRetryTurn(turnId)) throw new Error("RetryUnavailable"); } : undefined,
                           open_setup_terminal: collaborationView ? undefined : openProviderSettings,
                           select_provider: composerToolbar ? () => setModelPickerRequest((request) => request + 1) : undefined,
-                          start_new_chat: () => startComposingChat(chatProjectId ?? (mobile ? undefined : focusedProject?.id)),
+                          fork_chat: recoveryFork, start_new_chat: () => startComposingChat(chatProjectId ?? (mobile ? undefined : focusedProject?.id)),
                         }} />
                       ) : msg.role === "system" ? (
                         <CanonicalApprovalMessage
@@ -1051,7 +1055,7 @@ function ChatAppContent({
                 busy={busy || projectSetup.pending}
                 activeRunId={activeRunId}
                 onAbortCurrent={onAbortCurrent}
-                onSubmit={submitWithHermesSetup}
+                onSubmit={(text, files, options) => routeBtw(sessionId, text) ? Promise.resolve(true) : submitWithHermesSetup(text, files, options)}
                 draftRequest={activeDraftRequest}
                 onDraftConsumed={consumeDraftRequest}
                 setupAnswer={setupAnswer}

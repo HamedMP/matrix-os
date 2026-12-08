@@ -114,6 +114,8 @@ export interface ChatSideMessagesTable {
   content: string;
   client_request_id: string;
   created_at: Timestamp;
+  /** The anchor this message was asked under (null: the whole chat). Added by `bootstrapChatBranching`. */
+  forked_from_seq?: string | number | null;
 }
 
 /** Encrypted assistant-prose values are never projected into normal Chat rows. */

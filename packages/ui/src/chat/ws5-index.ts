@@ -8,6 +8,7 @@ export { ChatForkProvenance, ForkProvenanceBanner } from "./ForkProvenanceBanner
 export { useChatBranching, FORK_FAILED, FORK_TOO_LARGE } from "./use-chat-branching.js";
 export { useStudioV2Chat, STUDIO_V2_FLAG, STUDIO_V2_CHAT_FLAG } from "./studio-v2-chat-flag.js";
 export { RewindConfirm, RewindMarker } from "./RewindMarker.js";
+export { wholeChatForkRequestId, wholeChatForkSettled } from "./fork-request-ids.js";
 export { REWIND_FAILED, REWIND_BUSY, REWIND_CHANGED, UNDO_EXPIRED } from "./use-chat-branching.js";
 export { PlanModeControl } from "./composer/PlanModeControl.js";
 export { planAwaitingApproval, planModeSupported, nextPlanInteractionMode, PLAN_INTERACTION_MODE, ACT_INTERACTION_MODE, PLAN_MODE_SENTENCE, APPROVE_PLAN_TEXT, PLAN_MODE_UNAVAILABLE } from "./composer/plan-mode.js";
@@ -16,3 +17,5 @@ export { useChatMemoryLearning, MEMORY_OFF_SENTENCE, MEMORY_SWITCH_FAILED } from
 export { chatMenuItems, type ChatMenuHandlers, type ChatMenuKind } from "./chat-menu-items.js";
 export { MemoryRememberedNotices, REMEMBERED_NOTICE_WINDOW_MS } from "./MemoryRememberedNotices.js";
 export { forkErrorCopy } from "./use-chat-branching.js";
+export { BtwSheet } from "./BtwSheet.js";
+export { useBtwSideChat, parseBtwCommand, BTW_FAILED } from "./use-btw-side-chat.js";

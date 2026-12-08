@@ -19,6 +19,7 @@ import {
 } from "./ipc.js";
 import { loadSkillBody } from "./skills.js";
 import { createMemoryStore } from "./memory.js";
+import { kernelMemoryKind, liveKernelMemoryPort, type KernelMemoryPort } from "./memory-port.js";
 import { createImageClient } from "./image-gen.js";
 import { listConversationSummaries, getConversationMessages } from "./conversation-history.js";
 import { searchMemories } from "./memory-search.js";
@@ -76,6 +77,7 @@ export async function createIpcServer(
   ownerAudioTranscriber?: OwnerAudioTranscriber,
   terminalTools?: TerminalAgentKernelTools,
   documentTools?: DocumentKernelTools,
+  memoryPort?: KernelMemoryPort,
 ) {
   const { createSdkMcpServer, tool } = await import("@anthropic-ai/claude-agent-sdk");
   const transcribeOwnerAudio = homePath && ownerAudioTranscriber
@@ -607,6 +609,11 @@ export async function createIpcServer(
           category: z.enum(["preference", "fact", "context", "instruction"]).optional().describe("Memory category (default: fact)"),
         },
         async ({ content, category }) => {
+          const port = await liveKernelMemoryPort(memoryPort);
+          if (port) {
+            const result = await port.remember(content, kernelMemoryKind(category));
+            return { ...(result.stored ? {} : { isError: true }), content: [{ type: "text" as const, text: result.text }] };
+          }
           const store = createMemoryStore(db);
           const id = store.remember(content, { category });
           return {
@@ -624,8 +631,10 @@ export async function createIpcServer(
           category: z.enum(["preference", "fact", "context", "instruction"]).optional().describe("Filter by category"),
         },
         async ({ query, limit, category }) => {
-          const store = createMemoryStore(db);
-          const results = store.recall(query, { limit, category });
+          const port = await liveKernelMemoryPort(memoryPort);
+          const results = port
+            ? await port.recall(query, Math.min(24, limit ?? 10), category ? kernelMemoryKind(category) : undefined)
+            : createMemoryStore(db).recall(query, { limit, category });
           return {
             content: [{
               type: "text" as const,
@@ -644,6 +653,11 @@ export async function createIpcServer(
           id: z.string().describe("The memory ID to remove"),
         },
         async ({ id }) => {
+          const port = await liveKernelMemoryPort(memoryPort);
+          if (port) {
+            const forgotten = await port.forget(id);
+            return { ...(forgotten ? {} : { isError: true }), content: [{ type: "text" as const, text: forgotten ? `Forgot memory: ${id}` : "That memory could not be forgotten." }] };
+          }
           const store = createMemoryStore(db);
           store.forget(id);
           return {
@@ -659,8 +673,8 @@ export async function createIpcServer(
           category: z.enum(["preference", "fact", "context", "instruction"]).optional().describe("Filter by category"),
         },
         async ({ category }) => {
-          const store = createMemoryStore(db);
-          const results = store.listAll({ category });
+          const port = await liveKernelMemoryPort(memoryPort);
+          const results = port ? await port.list(100, category ? kernelMemoryKind(category) : undefined) : createMemoryStore(db).listAll({ category });
           return {
             content: [{
               type: "text" as const,
@@ -1020,7 +1034,10 @@ export async function createIpcServer(
           if (!homePath) {
             return { content: [{ type: "text" as const, text: "Memory search not available (no home path)" }] };
           }
-          const results = searchMemories(db, homePath, { query, scope, limit });
+          // After cutover the owner's Postgres memory is the only memory source; the SQLite copy may hold forgotten facts.
+          const port = await liveKernelMemoryPort(memoryPort);
+          const live = port && scope !== "conversations" && query.trim() ? await port.recall(query, Math.min(24, Math.max(1, limit ?? 10))) : [];
+          const results = searchMemories(db, homePath, { query, scope, limit }, port ? live : undefined);
           if (results.length === 0) {
             return { content: [{ type: "text" as const, text: "No relevant memories found." }] };
           }

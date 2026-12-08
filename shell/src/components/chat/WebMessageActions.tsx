@@ -22,6 +22,7 @@ export function WebMessageActions({ messageId, onOpenChat }: { messageId: string
           error={branching.errorFor(messageId)}
           onFork={() => { void branching.fork(messageId).then((result) => { if (result) onOpenChat(result.record.chat.id); }); }}
           onRewind={() => { void branching.rewindTo(messageId); }}
+          onAskSide={() => branching.askSide(messageId)}
         />
       </div>
       {branching.pendingRewindConfirm?.messageId === messageId
