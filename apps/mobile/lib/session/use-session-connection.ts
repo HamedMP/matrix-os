@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { AppState } from "react-native";
 
 import { useMobileClient } from "@/lib/client";
 import {
@@ -59,6 +60,20 @@ export function useSessionConnection(
   const connection = useRef<MobileTerminalConnection | null>(null);
   const grid = useRef({ cols: 80, rows: 24 });
   const wantsControl = mode.wantsControl;
+  // A locked phone or another app: the socket and its writer lease go at once, not when the OS
+  // drops them. Coming back attaches watching, like any reconnect (Codex run 3 P1-4).
+  const [foreground, setForeground] = useState(() => AppState.currentState !== "background");
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "background") {
+        dispatch({ type: "release-control" });
+        setForeground(false);
+      } else if (state === "active") {
+        setForeground(true);
+      }
+    });
+    return () => subscription.remove();
+  }, []);
 
   const onFrame = useCallback((frame: TerminalServerFrame) => {
     const view = surface.current;
@@ -104,7 +119,7 @@ export function useSessionConnection(
 
   // An ended terminal is not attached again until Restart or Retry (Greptile #4132).
   const ended = mode.phase === "ended";
-  const attached = active;
+  const attached = foreground && active;
   useEffect(() => {
     if (ended || !attached) return;
     let active = true;
