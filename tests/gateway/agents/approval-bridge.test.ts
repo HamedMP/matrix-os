@@ -28,7 +28,7 @@ describe("approval bridge (real bridge client, real routes, loopback server)", (
     const app = new Hono();
     app.route("/api/agents", createAgentsApprovalRoutes(createAgentsRouteContext({
       enabled: true, services: async () => services, getPrincipal: () => ({ userId: OWNER, source: "configured-container" }), ownerIds: [OWNER],
-      resolveCaller: async (caller) => (caller.paneId === CALLER.paneId ? { workspaceId: "w1", tabId: "t1" } : undefined),
+      resolveCaller: async (caller) => (caller.paneId === CALLER.paneId ? { workspaceId: "w1", tabId: "t1", incarnation: `ti_${"2".repeat(32)}` } : undefined),
       isHuman: () => false,
     })));
     const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });

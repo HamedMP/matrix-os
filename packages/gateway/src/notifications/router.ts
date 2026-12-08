@@ -21,6 +21,8 @@ export interface NotificationRouterOptions {
   preferences(): Promise<NotificationPreferences>; transport: NotificationTransport;
   threads?: CodingAgentThreadStore; presence?: NotificationPresenceRegistry;
   now?: () => number; enabled?: () => boolean; logger?: Pick<Console, "warn">;
+  /** The agents (WS-4) switch for agent items; default: the gate the agents module binds at startup. */
+  agentsEnabled?: () => Promise<boolean>;
 }
 export function createNotificationRouter(options: NotificationRouterOptions) {
   const source = createAttentionRequestSource(options.db, options.ownerId);
@@ -28,7 +30,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
   const repository = createNotificationRepository(options.db, options.ownerId);
   const eventStatus = createNotificationEventStatus(options.db, options.ownerId);
   const threadSource = options.threads && createThreadNotificationSource(options.db, options.threads, options.ownerId);
-  const agentSource = createAgentNotificationSource(options.db, options.ownerId);
+  const agentSource = createAgentNotificationSource(options.db, options.ownerId, options.agentsEnabled);
   const now = options.now ?? Date.now;
   const startedAt = now();
   const enabled = () => !closed && (options.enabled?.() ?? true);

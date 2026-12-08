@@ -67,6 +67,8 @@ export interface AgentApprovalsTable {
   created_at: Timestamp;
   decided_at: Timestamp | null;
   applied_at: Timestamp | null;
+  /** The card takes an answer only until this (the hook renews it while it waits); null until the hook's next poll. */
+  hook_lease_until: Timestamp | null;
 }
 
 export interface AgentNodesTable {
@@ -525,6 +527,11 @@ async function allowParallelWaitEdges(trx: Transaction<AgentsDatabase>): Promise
   await sql`CREATE INDEX agent_wait_edges_pair ON agent_wait_edges(owner_id, waiter_kind, waiter_id, target_kind, target_id)`.execute(trx);
 }
 
+/** APR-4: a card is answerable only while its hook's lease runs (additive; older rows have none until their hook polls again). */
+async function addApprovalHookLease(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`ALTER TABLE agent_approvals ADD COLUMN hook_lease_until timestamptz`.execute(trx);
+}
+
 /** BRD-1 broadcasts (C5). */
 async function createBroadcasts(trx: Transaction<AgentsDatabase>): Promise<void> {
   await sql`CREATE TABLE agent_broadcasts (
@@ -711,6 +718,7 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 11, name: "race_merges", up: addRaceMerges },
   { version: 12, name: "race_cleanup_and_test_status", up: addRaceCleanupAndTestStatus },
   { version: 13, name: "parallel_wait_edges", up: allowParallelWaitEdges },
+  { version: 15, name: "approval_hook_lease", up: addApprovalHookLease },
 ];
 
 const SCHEMA_LOCK = "matrix-agents-schema";

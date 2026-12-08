@@ -2,7 +2,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { safeAnalytics, type AgentsAnalytics } from "./analytics.js";
 import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
 import {
-  AgentApprovalSchema, APPROVAL_AWAIT_MAX_MS, APPROVAL_HOLD_DEFAULT_MS, DEFAULT_APPROVAL_OPTIONS,
+  AgentApprovalSchema, APPROVAL_AWAIT_MAX_MS, APPROVAL_HOLD_DEFAULT_MS, APPROVAL_HOOK_LEASE_MS, DEFAULT_APPROVAL_OPTIONS,
   type AgentApproval, type ApprovalActor, type AwaitApprovalResponse, type DecideApprovalRequest,
   type DecideApprovalResponse, type RegisterApprovalRequest, type RevokeApprovalRequest,
 } from "@matrix-os/contracts/agents-orchestration";
@@ -17,6 +17,8 @@ export const MAX_PENDING_APPROVALS = 256;
 export const MAX_HELD_AWAITS = 256;
 /** A decision that was never applied stops being returned after this. */
 const DECIDED_EXPIRY_MS = 30 * 60_000;
+/** A hook that hung up mid-poll gets this long to poll again (a retry after a blip) before its card stops answering. */
+const ABANDONED_POLL_LEASE_MS = 5_000;
 const SOURCE = "approval";
 
 type Row = Selectable<AgentApprovalsTable>;
@@ -58,13 +60,14 @@ export interface ApprovalsService {
   await(ownerId: string, approvalId: string, hook: ApprovalHookCaller, timeoutMs: number, signal?: AbortSignal): Promise<AwaitApprovalResponse>;
   applied(ownerId: string, approvalId: string, hook: ApprovalHookCaller, revision: number): Promise<AgentApproval>;
   /**
-   * The pane answered (a later hook of the same agent session in the same tab): its pending
-   * approvals resolve elsewhere and its expired "Answer in the pane" items close. Returns how many.
+   * The pane answered (a later hook of the same agent session in the same tab). Only the prompts
+   * that hook names (`requests`: public request ids) are touched: a pending one resolves elsewhere,
+   * an expired one closes its "Answer in the pane" item. Returns how many.
    */
-  paneResolved(ownerId: string, tab: TerminalTabRef, sessionGeneration: string): Promise<number>;
+  paneResolved(ownerId: string, tab: TerminalTabRef, sessionGeneration: string, requests: readonly string[]): Promise<number>;
   /** The tab has an open approval item (pending, or expired to "Answer in the pane"): its terminal "blocked" item stays away. */
   hasOpenItemForTab(ownerId: string, tab: TerminalTabRef): Promise<boolean>;
-  /** Holds that passed: pending → expired with "Answer in the pane". */
+  /** Holds that passed and cards whose hook stopped waiting: pending → expired with "Answer in the pane". */
   sweep(ownerId: string): Promise<number>;
   /** Polls held right now and approvals with a waiter entry (both bounded by MAX_HELD_AWAITS). */
   stats(): { heldAwaits: number; waiterEntries: number };
@@ -122,20 +125,30 @@ export function createApprovalsService(options: {
     if (row.node_id !== nodeIdOf(hook) || !timingSafeEqual(digestOf(row.request_id), digestOf(hook.requestId))) throw new AgentsError("forbidden");
   }
 
-  /** Expires one hold in its own transaction; whoever wins the CAS wakes the bridge and counts it, once. */
+  /** Expires one card in its own transaction; whoever wins the CAS wakes the bridge and counts it, once. */
   async function expire(ownerId: string, row: Row): Promise<Row | null> {
     const expired = await db.transaction().execute((trx) => expireIn(trx, ownerId, row));
-    if (!expired) return null;
-    wake(row.id);
-    changed(ownerId);
-    capture("agents_approval_decided", { harness: expired.harness, outcome: "expired" });
+    if (expired) expiredNow(ownerId, expired);
     return expired;
   }
 
-  /** pending → expired inside a transaction, and the item becomes "Answer in the pane" (APR-4). */
+  function expiredNow(ownerId: string, expired: Row): void {
+    wake(expired.id);
+    changed(ownerId);
+    capture("agents_approval_decided", { harness: expired.harness, outcome: "expired" });
+  }
+
+  /**
+   * pending → expired inside a transaction, and the item becomes "Answer in the pane" (APR-4).
+   * Only when the hold passed or the hook's lease lapsed, checked in the write: a hook that
+   * polled again in the meantime keeps its card.
+   */
   async function expireIn(trx: Transaction<AgentsDatabase>, ownerId: string, row: Row): Promise<Row | null> {
+    const at = now();
     const expired = await trx.updateTable("agent_approvals").set({ state: "expired", revision: sql<number>`revision + 1` })
-      .where("id", "=", row.id).where("state", "=", "pending").returningAll().executeTakeFirst();
+      .where("id", "=", row.id).where("state", "=", "pending")
+      .where((eb) => eb.or([eb("hold_until", "<=", at), eb("hook_lease_until", "<=", at)]))
+      .returningAll().executeTakeFirst();
     if (!expired) return null;
     await inbox.upsertIn(trx, ownerId, {
       source: SOURCE, sourceRef: row.id, kind: "question", title: "Answer in the pane",
@@ -152,6 +165,7 @@ export function createApprovalsService(options: {
       const at = now();
       const holdMs = input.holdMs ?? APPROVAL_HOLD_DEFAULT_MS;
       const nodeId = nodeIdOf(tab);
+      const lease = new Date(at.getTime() + APPROVAL_HOOK_LEASE_MS);
       const result = await db.transaction().execute(async (trx) => {
         const pending = await trx.selectFrom("agent_approvals").select(sql<string>`count(*)`.as("n"))
           .where("owner_id", "=", ownerId).where("state", "=", "pending").executeTakeFirstOrThrow();
@@ -164,9 +178,15 @@ export function createApprovalsService(options: {
           options: JSON.stringify(input.options ?? DEFAULT_APPROVAL_OPTIONS), state: "pending", decision: null,
           decided_via: null, client_request_id: null, revision: 1, hold_until: new Date(at.getTime() + holdMs),
           expires_at: new Date(at.getTime() + DECIDED_EXPIRY_MS), created_at: at, decided_at: null, applied_at: null,
+          hook_lease_until: lease,
         }).onConflict((conflict) => conflict.columns(["owner_id", "node_id", "request_id"]).doNothing()).returningAll().executeTakeFirst();
-        if (!inserted) return { row: await trx.selectFrom("agent_approvals").selectAll().where("owner_id", "=", ownerId)
-          .where("node_id", "=", nodeId).where("request_id", "=", input.requestId).executeTakeFirstOrThrow(), fresh: false };
+        if (!inserted) {
+          // The hook never saw the first reply and asks again: the same card, and proof that the hook still waits.
+          const renewed = await trx.updateTable("agent_approvals").set({ hook_lease_until: lease }).where("owner_id", "=", ownerId)
+            .where("node_id", "=", nodeId).where("request_id", "=", input.requestId).where("state", "=", "pending").returningAll().executeTakeFirst();
+          return { row: renewed ?? await trx.selectFrom("agent_approvals").selectAll().where("owner_id", "=", ownerId)
+            .where("node_id", "=", nodeId).where("request_id", "=", input.requestId).executeTakeFirstOrThrow(), fresh: false };
+        }
         // Push previews never carry command text (spec Security: third-party data flow); the card shows the summary.
         // One item per blocked tab: the structured approval replaces the terminal's "blocked" item.
         await inbox.resolveIn(trx, ownerId, "terminal", `${tab.workspaceId}:${tab.tabId}`);
@@ -198,16 +218,26 @@ export function createApprovalsService(options: {
         holdExpired,
       });
       if (row.state !== "pending") return respond(row, row.state === "expired");
-      const holdLeft = (row.hold_until as Date).getTime() - now().getTime();
+      const at = now();
+      const holdLeft = (row.hold_until as Date).getTime() - at.getTime();
       if (holdLeft <= 0) {
         return respond(await expire(ownerId, row) ?? await load(db, ownerId, approvalId), true);
       }
       if (closed) throw new AgentsError("unavailable");
       if (heldCount >= MAX_HELD_AWAITS) throw new AgentsError("rate_limited");
       const wait = Math.max(0, Math.min(timeoutMs, APPROVAL_AWAIT_MAX_MS, holdLeft));
+      // The poll is the hook's proof that it waits: the card answers for the poll and a little after.
+      // No revision change: the card a person is looking at stays the one they can answer.
+      const leased = await db.updateTable("agent_approvals").set({ hook_lease_until: new Date(at.getTime() + wait + APPROVAL_HOOK_LEASE_MS) })
+        .where("id", "=", approvalId).where("state", "=", "pending").returning("id").executeTakeFirst();
+      if (!leased) {
+        const current = await load(db, ownerId, approvalId);
+        return respond(current, current.state === "expired");
+      }
       heldCount += 1;
       try {
-        await new Promise<void>((resolve) => {
+        let finish!: () => void;
+        const held = new Promise<void>((resolve) => {
           const done = () => {
             clearTimeout(timer);
             signal?.removeEventListener("abort", done);
@@ -216,6 +246,7 @@ export function createApprovalsService(options: {
             if (current?.delete(done) && current.size === 0) waiters.delete(approvalId);
             resolve();
           };
+          finish = done;
           const timer = setTimeout(done, wait);
           signal?.addEventListener("abort", done, { once: true });
           let set = waiters.get(approvalId);
@@ -225,12 +256,27 @@ export function createApprovalsService(options: {
           }
           set.add(done);
         });
+        // A decision that committed after the reads above woke nobody (no waiter yet): look once
+        // more now that one is registered, so it is handed over at once and not when the poll ends.
+        const settled = await load(db, ownerId, approvalId).then((fresh) => fresh.state !== "pending", (error: unknown) => {
+          finish();
+          throw error;
+        });
+        if (settled) finish();
+        await held;
       } finally {
         heldCount -= 1;
       }
       const after = await load(db, ownerId, approvalId);
-      if (after.state === "pending" && (after.hold_until as Date).getTime() <= now().getTime()) {
+      if (after.state !== "pending") return respond(after, false);
+      if ((after.hold_until as Date).getTime() <= now().getTime()) {
         return respond(await expire(ownerId, after) ?? await load(db, ownerId, approvalId), true);
+      }
+      if (signal?.aborted) {
+        // The hook hung up. If it does not poll again shortly, it is gone and the pane has the prompt.
+        await db.updateTable("agent_approvals")
+          .set({ hook_lease_until: sql<Date>`LEAST(hook_lease_until, ${new Date(now().getTime() + ABANDONED_POLL_LEASE_MS)}::timestamptz)` })
+          .where("id", "=", approvalId).where("state", "=", "pending").execute();
       }
       return respond(after, false);
     },
@@ -245,11 +291,16 @@ export function createApprovalsService(options: {
         }).where("owner_id", "=", ownerId).where("id", "=", approvalId).where("state", "=", "pending")
           .where("revision", "=", request.revision).where("action_digest", "=", request.actionDigest)
           .where("session_generation", "=", request.sessionGeneration).where("hold_until", ">", at)
+          // No hook is waiting any more (it fell back to the pane): nothing would apply this answer.
+          .where("hook_lease_until", ">", at)
           .returningAll().executeTakeFirst();
         if (!row) {
           const current = await load(trx, ownerId, approvalId);
           // The same request again: return what it did, never apply twice (APR-8).
           if (current.client_request_id === request.clientRequestId) return { row: current, replayed: true };
+          // Still pending means the hold or the lease ran out: the card becomes "Answer in the pane" now, not at the next sweep.
+          const lapsed = current.state === "pending" ? await expireIn(trx, ownerId, current) : null;
+          if (lapsed) return { row: lapsed, replayed: false, lapsed: true };
           throw new AgentsError("stale_approval", { approval: approvalFromRow(current) });
         }
         await inbox.resolveIn(trx, ownerId, SOURCE, row.id);
@@ -265,6 +316,11 @@ export function createApprovalsService(options: {
         }
         throw error;
       });
+      if ("lapsed" in result) {
+        // Committed first, refused after: the expiry must outlive this refusal.
+        expiredNow(ownerId, result.row);
+        throw new AgentsError("stale_approval", { approval: approvalFromRow(result.row) });
+      }
       if (!result.replayed) {
         wake(approvalId);
         changed(ownerId);
@@ -334,25 +390,27 @@ export function createApprovalsService(options: {
       return Boolean(row);
     },
 
-    async paneResolved(ownerId, tab, sessionGeneration) {
+    async paneResolved(ownerId, tab, sessionGeneration, requests) {
       const nodeId = nodeIdOf(tab);
+      const named = new Set(requests);
       const result = await db.transaction().execute(async (trx) => {
-        const resolved = await trx.updateTable("agent_approvals").set({ state: "resolved_elsewhere", revision: sql<number>`revision + 1` })
+        // This pane's prompts of this agent session, newest first; only the ones the hook names are touched.
+        const prompts = (await trx.selectFrom("agent_approvals").select(["id", "request_id", "state"])
           .where("owner_id", "=", ownerId).where("node_id", "=", nodeId).where("session_generation", "=", sessionGeneration)
-          .where("state", "=", "pending").returningAll().execute();
+          .where("state", "in", ["pending", "expired"]).orderBy("created_at", "desc").limit(MAX_PENDING_APPROVALS).execute())
+          .filter((row) => named.has(publicRequestId(row.request_id)));
+        const pending = prompts.filter((row) => row.state === "pending").map((row) => row.id);
+        const resolved = pending.length === 0 ? [] : await trx.updateTable("agent_approvals")
+          .set({ state: "resolved_elsewhere", revision: sql<number>`revision + 1` })
+          .where("owner_id", "=", ownerId).where("id", "in", pending).where("state", "=", "pending").returningAll().execute();
         for (const row of resolved) {
           await inbox.resolveIn(trx, ownerId, SOURCE, row.id);
           await event(trx, ownerId, row, "approval.expired");
         }
         // A hold that already passed left "Answer in the pane" open: the answer closes that item.
         // The approval itself stays expired (no decision ever reached the hook).
-        const answered = await trx.selectFrom("agent_approvals as a")
-          .innerJoin("agent_inbox_items as i", (join) => join.on(sql`a.id::text`, "=", sql.ref("i.source_ref")).onRef("a.owner_id", "=", "i.owner_id"))
-          .select("a.id").where("a.owner_id", "=", ownerId).where("a.node_id", "=", nodeId).where("a.session_generation", "=", sessionGeneration)
-          .where("a.state", "=", "expired").where("i.source", "=", SOURCE).where("i.state", "in", ["open", "snoozed"])
-          .limit(MAX_PENDING_APPROVALS).execute();
         let cleared = 0;
-        for (const row of answered) if (await inbox.resolveIn(trx, ownerId, SOURCE, row.id)) cleared += 1;
+        for (const row of prompts) if (row.state === "expired" && await inbox.resolveIn(trx, ownerId, SOURCE, row.id)) cleared += 1;
         return { resolved, cleared };
       });
       for (const row of result.resolved) {
@@ -365,8 +423,9 @@ export function createApprovalsService(options: {
     },
 
     async sweep(ownerId) {
-      const due = await db.selectFrom("agent_approvals").selectAll().where("owner_id", "=", ownerId)
-        .where("state", "=", "pending").where("hold_until", "<=", now()).limit(100).execute();
+      const at = now();
+      const due = await db.selectFrom("agent_approvals").selectAll().where("owner_id", "=", ownerId).where("state", "=", "pending")
+        .where((eb) => eb.or([eb("hold_until", "<=", at), eb("hook_lease_until", "<=", at)])).limit(100).execute();
       let count = 0;
       for (const row of due) if (await expire(ownerId, row)) count += 1;
       // A decision the bridge never applied (the hook died) stops being handed out: decided → stale.

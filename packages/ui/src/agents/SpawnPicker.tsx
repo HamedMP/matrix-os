@@ -1,8 +1,9 @@
-import { useState, type CSSProperties } from "react";
+import { useRef, useState, type CSSProperties } from "react";
 import type { AgentNode, SpawnTarget } from "@matrix-os/contracts/agents-orchestration";
 import { StudioDialog } from "../studio/shell/StudioDialog.js";
 import { Switch } from "../studio/primitives/Switch.js";
 import { AgentsClientError, type AgentsClient } from "./agents-client.js";
+import { randomRequestId } from "./request-id.js";
 import { defaultSpawnForm, parseLabel, SPAWN_HARNESSES, SPAWN_TARGETS, spawnRequestFrom, type SpawnFormState } from "./spawn-form.js";
 
 const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
@@ -31,10 +32,13 @@ export function SpawnPicker({ open, onClose, client, parent, initialTarget, onSp
   const [draftLabel, setDraftLabel] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const set = <K extends keyof SpawnFormState>(key: K, value: SpawnFormState[K]) => setForm((current) => ({ ...current, [key]: value }));
+  const submissionId = useRef<string | null>(null);
+  const set =<K extends keyof SpawnFormState>(key: K, value: SpawnFormState[K]) => setForm((current) => ({ ...current, [key]: value }));
 
   async function submit() {
-    const built = spawnRequestFrom({ ...form, labels: draftLabel.trim() ? [...form.labels, draftLabel] : form.labels }, parent?.id);
+    // One id from the first try until an agent exists: a retry after a lost answer finds that agent.
+    submissionId.current ??= randomRequestId();
+    const built = spawnRequestFrom({ ...form, labels: draftLabel.trim() ? [...form.labels, draftLabel] : form.labels }, parent?.id, submissionId.current);
     if (!built.ok) {
       setError(built.field === "name" ? "Give it a name" : built.field === "labels" ? "Labels are key=value, lowercase" : built.field === "target" ? "Needs cross-computer link" : "Check the folder");
       return;
@@ -43,6 +47,7 @@ export function SpawnPicker({ open, onClose, client, parent, initialTarget, onSp
     setError(null);
     try {
       const { node } = await client.spawn(built.request);
+      submissionId.current = null;
       onSpawned(node);
       setForm(defaultSpawnForm(initialTarget));
       setDraftLabel("");

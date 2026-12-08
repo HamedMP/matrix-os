@@ -35,7 +35,7 @@ const MAX_REPORT_COUNTS = 4_096;
 export interface TerminalAgentRuntime {
   listWorkspaces(): Promise<TerminalWorkspace[]>;
   ensureWorkspace(input?: { projectId?: string }): Promise<TerminalWorkspace>;
-  createTab(workspaceId: string, input: { name: string; cwd: string; command?: string[]; accessScope?: TerminalTab["accessScope"] }): Promise<TerminalTab>;
+  createTab(workspaceId: string, input: { tabId?: string; name: string; cwd: string; command?: string[]; accessScope?: TerminalTab["accessScope"] }): Promise<TerminalTab>;
   terminateTab(ref: TerminalRef, expectedIncarnation?: string): Promise<void>;
   getSnapshot(ref: TerminalRef): Promise<unknown>;
   captureScreen?(ref: TerminalRef, lines: number): Promise<unknown>;
@@ -64,6 +64,11 @@ export interface TerminalRunInput {
   noParent?: boolean;
   outliveParent?: boolean;
   labels?: Record<string, string>;
+  /**
+   * The id the tab is created under. A caller that derives it from its own request can find
+   * the tab again from the moment it exists, with no label or record written yet.
+   */
+  tabId?: string;
   /** Longest wait for the agent to be ready for its task (1 to 60 s; default 60 s). */
   readyTimeoutMs?: number;
   /** Called once the tab exists and is registered, before its first message (spec 2782 SPN-1: spawn answers at once). */
@@ -320,6 +325,7 @@ export function createTerminalAgents(options: {
       const workspace = await options.runtime.ensureWorkspace(input.projectId ? { projectId: input.projectId } : {});
       const command = template ? ["sh", "-lc", template.command] : input.argv;
       const tab = await options.runtime.createTab(workspace.id, {
+        ...(input.tabId ? { tabId: input.tabId } : {}),
         name: input.name,
         cwd: input.cwd,
         accessScope: "owner",
@@ -381,7 +387,7 @@ export function createTerminalAgents(options: {
       for (const record of await options.registry.list()) {
         if (record.labels[key] !== value) continue;
         const tab = await findTab(record.ref);
-        if (!tab || (record.incarnation && tab.incarnation !== record.incarnation)) continue;
+        if (!tab || tab.status === "exited" || tab.status === "failed" || (record.incarnation && tab.incarnation !== record.incarnation)) continue;
         found.push({ ref: record.ref, ...(record.incarnation ? { incarnation: record.incarnation } : {}) });
       }
       return found;

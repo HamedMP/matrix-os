@@ -56,10 +56,28 @@ function missingAgentsSchema(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "42P01";
 }
 
-export function createAgentNotificationSource(db: Kysely<NotificationDatabase>, ownerId: string) {
+/**
+ * The WS-4 switch (spec 2782 Flags), bound by the agents module when it starts. The router is
+ * built before that module and outlives a rollback, so it asks here on every pass: unbound or
+ * off, agent items enter no ledger and go out as no push, though they stay in the database.
+ */
+let boundGate: (() => Promise<boolean>) | null = null;
+export function bindAgentNotificationGate(gate: () => Promise<boolean>): () => void {
+  boundGate = gate;
+  return () => { if (boundGate === gate) boundGate = null; };
+}
+const boundGateEnabled = async () => (boundGate ? boundGate() : false);
+
+export function createAgentNotificationSource(db: Kysely<NotificationDatabase>, ownerId: string, enabled: () => Promise<boolean> = boundGateEnabled) {
   let unavailableUntil = 0;
   async function query(now: number, extra: ReturnType<typeof sql>): Promise<ItemRow[]> {
     if (now < unavailableUntil) return [];
+    // Fail closed: a gate that cannot answer pushes nothing.
+    const on = await enabled().catch((error: unknown) => {
+      console.warn("[notifications] agents gate unavailable:", error instanceof Error ? error.name : "unknown_error");
+      return false;
+    });
+    if (!on) return [];
     try {
       const result = await sql<ItemRow>`SELECT i.id, i.source, i.source_ref, i.kind, i.state, i.created_at, a.hold_until
         FROM agent_inbox_items i

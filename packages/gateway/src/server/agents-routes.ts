@@ -33,6 +33,7 @@ export const AGENT_SESSION_CONTROL_PORT = defineStudioV2Port<AgentSessionControl
 const FEATURE_GATE_PORT = defineStudioV2Port<{ isEnabled(flag: string): Promise<boolean> }>("public-api.featureGate");
 import { AGENT_APPROVALS_PORT, createAgentApprovalsPort, gateAgentApprovalsPort } from "../agents/approvals/push-port.js";
 import { createWaitObserver } from "../agents/wait-observer.js";
+import { bindAgentNotificationGate } from "../notifications/agent-source.js";
 import { createAgentOrchestrationKernelTools } from "../agents/kernel-tools.js";
 import { createSessionControl, type AgentSessionControl } from "../agents/session-control.js";
 import type { AgentsAnalytics } from "../agents/analytics.js";
@@ -46,6 +47,11 @@ export interface AgentOrchestrationMount {
   services(): Promise<AgentOrchestrationServices | null>;
   /** The request-time gate (featureGate port, else the MATRIX_FLAGS stub; the kill switch wins). */
   enabled(): Promise<boolean>;
+  /**
+   * The same gate for background work that asks often (every terminal wait, every notification
+   * pass): the last answer is reused for a few seconds, so a rollback reaches it that soon.
+   */
+  enabledRecently(): Promise<boolean>;
   /** The services if something already started them, else null (never starts them). */
   started(): Promise<AgentOrchestrationServices | null> | null;
   /** With `deferRoutes`, mounts the routes (call after every fallible step). */
@@ -58,6 +64,9 @@ export interface AgentOrchestrationMount {
  * Routes always exist: with the flag off they answer 503 `unavailable` (featureGate contract), and
  * without an owner database 503 `unavailable`. Data is kept either way.
  */
+/** How long background paths reuse the gate's last answer. */
+const BACKGROUND_GATE_TTL_MS = 5_000;
+
 /** The terminal side WS-4 builds on, as server.ts has it. */
 export interface AgentTerminalDeps {
   /** `admitted` for every launch and write (project fence); `verbs`/`status` only to read progress. */
@@ -130,6 +139,11 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
       return false;
     }
   };
+  let recent: { at: number; answer: Promise<boolean> } | null = null;
+  const enabledRecently = (): Promise<boolean> => {
+    if (!recent || Date.now() - recent.at >= BACKGROUND_GATE_TTL_MS) recent = { at: Date.now(), answer: isEnabled() };
+    return recent.answer;
+  };
   const owners = [...new Set(options.ownerIds.map((id) => id.trim()).filter(Boolean))];
   const computerId = env.MATRIX_HANDLE?.trim() || null;
   const startable = !killed && options.db !== null && owners.length === 1;
@@ -181,6 +195,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   return {
     services: start,
     enabled: isEnabled,
+    enabledRecently,
     started: () => ready,
     mountRoutes,
     async close() {
@@ -258,11 +273,14 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
     },
   }, mount.enabled));
   // LIV-3: real child waits become wait-graph edges while they run (once WS-4 is running).
+  // After a rollback the services may still be up: the gate decides, not their existence.
   const stopObserving = ctx.terminalAgents.agents.observeWaits(async (parent, children) => {
-    const services = await mount.started();
+    const services = await mount.enabledRecently() ? await mount.started() : null;
     if (!services) return async () => undefined;
     return createWaitObserver({ ownerId: services.ownerId, spawn: services.spawn, waitGraph: services.waitGraph })(parent, children);
   });
+  // INB-10: agent items push only while WS-4 is on (the router asks on every pass).
+  const unbindNotifications = bindAgentNotificationGate(mount.enabledRecently);
   // D20 'agents.sessionControl': false while WS-4 is off or not started, never throws.
   ctx.ports.provide(AGENT_SESSION_CONTROL_PORT, createSessionControl({ services: async () => (await mount.enabled() ? mount.services() : null) }));
   // CLI-2: the kernel's agents_* tools, behind the same gate as the routes.
@@ -270,6 +288,7 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   // With the flag off or startup failed, the routes still answer 503, never 404.
   const close = async () => {
     stopObserving();
+    unbindNotifications();
     ctx.terminalAgents.setOrchestration(null);
     await mount.close();
   };

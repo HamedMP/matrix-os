@@ -11,8 +11,8 @@ import { createAgentApprovalsPort } from "../../../packages/gateway/src/agents/a
 const DIGEST = "a".repeat(64);
 const CALLER_A = { sessionName: `matrix-w-${"1".repeat(32)}`, paneId: "1" };
 const CALLER_B = { sessionName: `matrix-w-${"1".repeat(32)}`, paneId: "2" };
-const TAB_A = { workspaceId: "w1", tabId: "ta" };
-const TAB_B = { workspaceId: "w1", tabId: "tb" };
+const TAB_A = { workspaceId: "w1", tabId: "ta", incarnation: `ti_${"a".repeat(32)}` };
+const TAB_B = { workspaceId: "w1", tabId: "tb", incarnation: `ti_${"b".repeat(32)}` };
 
 function registration(overrides: Partial<RegisterApprovalRequest> = {}): RegisterApprovalRequest {
   return { caller: CALLER_A, harness: "claude", requestId: "req-1", sessionGeneration: "gen-1", actionSummary: "Bash: git push", actionDigest: DIGEST, ...overrides };
@@ -125,7 +125,7 @@ describe("agent approvals", () => {
 
   it("resolves elsewhere when the pane answered first, clearing every surface (APR-5)", async () => {
     const { approval } = await (await post("/api/agents/approvals", registration())).json();
-    const moved = await (await post("/api/agents/approvals/pane-resolved", { caller: CALLER_A, sessionGeneration: "gen-1" })).json();
+    const moved = await (await post("/api/agents/approvals/pane-resolved", { caller: CALLER_A, sessionGeneration: "gen-1", requests: [approval.requestId] })).json();
     expect(moved.resolved).toBe(1);
     expect((await services.approvals.get(OWNER, approval.id)).state).toBe("resolved_elsewhere");
     expect((await services.inbox.list(OWNER, { filter: "all", limit: 10 })).items).toHaveLength(0);
