@@ -64,7 +64,7 @@ function makeApi(overrides?: ApiOverrides) {
   );
   const getBlob = vi.fn(async () => new Blob([new Uint8Array([1, 2, 3, 4])], { type: "image/png" }));
   const post = vi.fn(async (_path: string, _body: unknown, _options?: { signal?: AbortSignal }) => ({ ok: true }));
-  return { get, getText, getBlob, post, forRuntime: vi.fn(() => ({ post })), baseUrl: "https://app.matrix-os.com" };
+  return { get, getText, getBlob, post, forRuntime: vi.fn(() => ({ post })), forSession: vi.fn(() => ({ post })), baseUrl: "https://app.matrix-os.com" };
 }
 
 async function flushMicrotasks(): Promise<void> {
@@ -270,6 +270,190 @@ describe("Files workspace", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "Matrix home" }));
     expect(await screen.findByRole("button", { name: "Open README.md" })).toBeTruthy();
+  });
+
+  async function chooseFileAction(target: HTMLElement, name: string) {
+    fireEvent.contextMenu(target);
+    fireEvent.click(await screen.findByRole("menuitem", { name, exact: true }));
+  }
+
+  it("uses the preview dialog, ordinary Open, and the Web-relative Copy Path from a file menu", async () => {
+    const writeText = vi.fn(async (_value: string) => undefined);
+    vi.stubGlobal("navigator", Object.create(navigator, { clipboard: { value: { writeText } } }));
+    try {
+      render(<Tooltip.Provider><FilesWorkspace /></Tooltip.Provider>);
+      const readme = await screen.findByRole("button", { name: "Open README.md" });
+      await chooseFileAction(readme, "Quick Look");
+      const quickLook = await screen.findByRole("dialog", { name: "Quick Look" });
+      expect(await within(quickLook).findByText(/A remote home you can inspect/)).toBeTruthy();
+      fireEvent.click(within(quickLook).getByRole("button", { name: "Close Quick Look" }));
+      expect(screen.queryByRole("region", { name: "File preview" })).toBeNull();
+
+      await chooseFileAction(readme, "Copy Path");
+      expect(writeText).toHaveBeenCalledExactlyOnceWith("README.md");
+      await chooseFileAction(readme, "Open");
+      expect(await screen.findByRole("region", { name: "File preview" })).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("refreshes both folder tabs after Copy, Cut, and Duplicate, and consumes only a confirmed Cut", async () => {
+    const root = [{ name: "README.md", type: "file" }, { name: "empty", type: "directory" }];
+    const empty: typeof root = [];
+    api.get.mockImplementation(async (path) => ({
+      entries: path === "/api/files/list?path=" ? root
+        : path === "/api/files/list?path=empty" ? empty : [],
+    }));
+    api.post.mockImplementation(async (path, body) => {
+      if (path === "/api/files/copy" && JSON.stringify(body) === JSON.stringify({ from: "README.md", to: "empty/README.md" })) {
+        empty.push({ name: "README.md", type: "file" });
+      } else if (path === "/api/files/rename" && JSON.stringify(body) === JSON.stringify({ from: "empty/README.md", to: "README.md" })) {
+        if (root.some((entry) => entry.name === "README.md")) throw new AppError("server", { httpStatus: 409 });
+        root.push(empty.pop()!);
+      } else if (path === "/api/files/duplicate" && JSON.stringify(body) === JSON.stringify({ path: "README.md" })) {
+        root.push({ name: "README copy.md", type: "file" });
+      } else {
+        throw new Error("Unexpected Files action in fixture");
+      }
+      return { ok: true };
+    });
+
+    render(<Tooltip.Provider><FilesWorkspace /></Tooltip.Provider>);
+    const activeListing = () => within(screen.getByTestId("files-home-content"))
+      .getAllByTestId("files-listing").find((listing) => listing.closest('[data-active="true"]'))!;
+    await chooseFileAction(await screen.findByRole("button", { name: "Open README.md" }), "Copy");
+    await chooseFileAction(screen.getByRole("button", { name: "Open empty" }), "Open in new tab");
+    await screen.findByText("This folder is empty.");
+    await chooseFileAction(activeListing(), "Paste");
+    const copied = await screen.findByRole("button", { name: "Open README.md" });
+    expect(empty).toEqual([{ name: "README.md", type: "file" }]);
+
+    await chooseFileAction(copied, "Cut");
+    fireEvent.click(screen.getByRole("tab", { name: "Matrix home" }));
+    await screen.findByRole("button", { name: "Open README.md" });
+    await chooseFileAction(activeListing(), "Paste");
+    await waitFor(() => expect(api.get.mock.calls.filter(([path]) => path === "/api/files/list?path=").length).toBeGreaterThan(2));
+    expect(empty).toHaveLength(1);
+    expect(root.filter((entry) => entry.name === "README.md")).toHaveLength(1);
+
+    // Remove the conflict in the fixture, then retry from the clipboard.
+    root.splice(root.findIndex((entry) => entry.name === "README.md"), 1);
+    await screen.findByRole("button", { name: "Open README.md" });
+    await chooseFileAction(activeListing(), "Paste");
+    await waitFor(() => expect(empty).toHaveLength(0));
+    const moved = await screen.findByRole("button", { name: "Open README.md" });
+    await chooseFileAction(moved, "Duplicate");
+    expect(await screen.findByRole("button", { name: "Open README copy.md" })).toBeTruthy();
+    expect(api.forSession).toHaveBeenCalledWith({ runtimeSlot: "pr-919", authGeneration: 3 });
+    fireEvent.contextMenu(activeListing());
+    await screen.findByRole("menuitem", { name: "New folder…" });
+    expect(screen.queryByRole("menuitem", { name: "Paste" })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+
+    fireEvent.click(screen.getByRole("tab", { name: "empty" }));
+    expect(await screen.findByText("This folder is empty.")).toBeTruthy();
+  });
+
+  it("keeps a retained tab usable when another tab moves its parent folder", async () => {
+    let moved = false;
+    api.get.mockImplementation(async (route) => {
+      if (moved) {
+        if (route.startsWith("/api/files/list?path=workspaces%2Fmatrix-os")) {
+          throw new AppError("server", { httpStatus: 404 });
+        }
+        if (route === "/api/files/list?path=workspaces") {
+          return { entries: LIST[route]!.entries.filter((entry) => entry.name !== "matrix-os") };
+        }
+        if (route === "/api/files/list?path=empty") return { entries: [{ name: "matrix-os", type: "directory" }] };
+        if (route.startsWith("/api/files/list?path=empty%2Fmatrix-os")) {
+          return LIST[route.replace("empty%2Fmatrix-os", "workspaces%2Fmatrix-os")] ?? { entries: [] };
+        }
+      }
+      return LIST[route] ?? { entries: [] };
+    });
+    api.post.mockImplementation(async (route, body) => {
+      expect(route).toBe("/api/files/rename");
+      expect(body).toEqual({ from: "workspaces/matrix-os", to: "empty/matrix-os" });
+      moved = true;
+      return { ok: true };
+    });
+
+    render(<Tooltip.Provider><FilesWorkspace /></Tooltip.Provider>);
+    await chooseFileAction(await screen.findByRole("button", { name: "Open workspaces" }), "Open in new tab");
+    await chooseFileAction(await screen.findByRole("button", { name: "Open matrix-os" }), "Open in new tab");
+    fireEvent.doubleClick(await screen.findByRole("button", { name: "Open packages" }));
+    await screen.findByRole("button", { name: "Open gateway" });
+
+    fireEvent.click(screen.getByRole("tab", { name: "workspaces" }));
+    await chooseFileAction(await screen.findByRole("button", { name: "Open matrix-os" }), "Cut");
+    fireEvent.click(screen.getByRole("tab", { name: "Matrix home" }));
+    await chooseFileAction(await screen.findByRole("button", { name: "Open empty" }), "Open in new tab");
+    const emptyFolder = await screen.findByText("This folder is empty.");
+    await chooseFileAction(emptyFolder, "Paste");
+    await screen.findByRole("button", { name: "Open matrix-os" });
+
+    fireEvent.click(screen.getByRole("tab", { name: "packages" }));
+    expect(await screen.findByRole("button", { name: "Open gateway" })).toBeTruthy();
+    expect(api.get).toHaveBeenCalledWith("/api/files/list?path=empty%2Fmatrix-os%2Fpackages");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "workspaces" }));
+    expect(await screen.findByRole("button", { name: "Open app.ts" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open matrix-os" })).toBeNull();
+  });
+
+  it("keeps managed items read-only and discards a personal clipboard after visiting Organization drives", async () => {
+    api.get.mockResolvedValueOnce({ entries: [
+      { name: "README.md", type: "file" },
+      { name: "system", type: "directory" },
+    ] });
+    render(<Tooltip.Provider><FilesWorkspace /></Tooltip.Provider>);
+    await chooseFileAction(await screen.findByRole("button", { name: "Open README.md" }), "Copy");
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Open system" }));
+    await screen.findByRole("menuitem", { name: "Open", exact: true });
+    for (const name of ["Copy", "Cut", "Duplicate", "Move to Trash"]) {
+      expect(screen.queryByRole("menuitem", { name, exact: true })).toBeNull();
+    }
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open", exact: true }));
+    await screen.findByText("This folder is empty.");
+    fireEvent.contextMenu(screen.getByTestId("files-listing"));
+    expect(screen.queryByRole("menuitem", { name: "Paste", exact: true })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Paste", exact: true })).toBeNull());
+    const menu = screen.queryByRole("menu");
+    if (menu) fireEvent.keyDown(menu, { key: "Escape" });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Organization drives" }));
+    await screen.findByRole("heading", { name: "Organization drives" });
+    fireEvent.click(screen.getByRole("tab", { name: "system" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await screen.findByRole("button", { name: "Open README.md" });
+    fireEvent.contextMenu(screen.getByTestId("files-listing"));
+    await screen.findByRole("menuitem", { name: "New folder…" });
+    expect(screen.queryByRole("menuitem", { name: "Paste", exact: true })).toBeNull();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("aborts an in-flight paste on another computer and discards the old clipboard", async () => {
+    let finish!: (value: { ok: boolean }) => void;
+    api.post.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    render(<Tooltip.Provider><FilesWorkspace /></Tooltip.Provider>);
+    await chooseFileAction(await screen.findByRole("button", { name: "Open README.md" }), "Cut");
+    await chooseFileAction(screen.getByRole("button", { name: "Open empty" }), "Open");
+    await screen.findByText("This folder is empty.");
+    await chooseFileAction(screen.getByTestId("files-listing"), "Paste");
+
+    const signal = api.post.mock.calls[0]?.[2]?.signal;
+    expect(signal?.aborted).toBe(false);
+    const second = makeApi();
+    act(() => useConnection.setState({ runtimeSlot: "other", authGeneration: 4, api: second as never }));
+    expect(signal?.aborted).toBe(true);
+    await act(async () => finish({ ok: true }));
+    await screen.findByRole("button", { name: "Open README.md" });
+    fireEvent.contextMenu(screen.getByTestId("files-listing"));
+    await screen.findByRole("menuitem", { name: "New folder…" });
+    expect(screen.queryByRole("menuitem", { name: "Paste", exact: true })).toBeNull();
+    expect(second.post).not.toHaveBeenCalled();
   });
 
   it("creates a named file in the current writable folder and opens the exact path for editing", async () => {

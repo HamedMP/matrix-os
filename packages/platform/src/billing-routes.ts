@@ -85,6 +85,7 @@ export type {
   StripeRecurringPriceProjection,
   StripeWebhookEvent,
 } from './billing/stripe-client.js';
+import { errorCodeOf, errorNameOf, logEvent, logOperatorDetail } from './structured-log.js';
 
 const BILLING_BODY_LIMIT = 16 * 1024;
 const STRIPE_WEBHOOK_BODY_LIMIT = 1024 * 1024;
@@ -192,8 +193,9 @@ export function createBillingRoutes(options: {
     try {
       options.captureEvent(event, captureOptions);
     } catch (err: unknown) {
-      const kind = err instanceof Error ? err.name : typeof err;
-      console.warn(`[billing] telemetry capture failed for ${event}: ${kind}`);
+      logEvent('WARNING', 'billing.telemetry_capture_failed', {
+        clerkUserId: captureOptions?.distinctId, telemetryEvent: event, errorName: errorNameOf(err),
+      });
     }
   }
 
@@ -201,7 +203,7 @@ export function createBillingRoutes(options: {
     try {
       return await options.resolveClerkUserId(c);
     } catch (err: unknown) {
-      console.warn(`[billing] ${route} auth resolution failed:`, err instanceof Error ? err.name : typeof err);
+      logEvent('WARNING', 'billing.auth_resolution_failed', { route, errorName: errorNameOf(err) });
       return null;
     }
   }
@@ -290,7 +292,7 @@ export function createBillingRoutes(options: {
     try {
       if (await ownerOnFreePlan(options.db, clerkUserId)) return refuseFreeOwner();
     } catch (err: unknown) {
-      console.error('[billing] checkout free plan check failed:', err instanceof Error ? err.name : typeof err);
+      logEvent('ERROR', 'billing.checkout_free_plan_check_failed', { clerkUserId, errorName: errorNameOf(err) });
       return c.json(BILLING_UNAVAILABLE_RESPONSE, 503);
     }
 
@@ -492,7 +494,7 @@ export function createBillingRoutes(options: {
             now: currentTime.toISOString(),
           });
         } catch (err: unknown) {
-          console.warn('[billing] prebilling intent unavailable:', err instanceof Error ? err.name : typeof err);
+          logEvent('WARNING', 'billing.prebilling_intent_unavailable', { clerkUserId, errorName: errorNameOf(err) });
         }
       }
       if (options.prebilling && parsed.data.runtimeSlot === 'primary' && !preparation) {
@@ -539,10 +541,10 @@ export function createBillingRoutes(options: {
             stripeSessionExpiresAt: session.expiresAt ?? preparation.expiresAt,
           });
           if (!started) {
-            console.warn('[billing] prebilling preparation deferred');
+            logEvent('INFO', 'billing.prebilling_preparation_deferred', { clerkUserId });
           }
         } catch (err: unknown) {
-          console.warn('[billing] prebilling preparation unavailable:', err instanceof Error ? err.name : typeof err);
+          logEvent('WARNING', 'billing.prebilling_preparation_unavailable', { clerkUserId, errorName: errorNameOf(err) });
         }
       }
       emitTelemetry(BILLING_CHECKOUT_CREATED_EVENT, {
@@ -552,7 +554,10 @@ export function createBillingRoutes(options: {
       return c.json({ url: session.url }, 200);
     } catch (err: unknown) {
       if (err instanceof FreeUpgradeUnavailableError) return refuseFreeOwner();
-      console.error('[billing] checkout creation failed:', err instanceof Error ? err.message : String(err));
+      logOperatorDetail('[billing] checkout creation failed', err);
+      logEvent('ERROR', 'billing.checkout_creation_failed', {
+        clerkUserId, errorName: errorNameOf(err), errorCode: errorCodeOf(err),
+      });
       emitTelemetry(BILLING_CHECKOUT_FAILED_EVENT, {
         distinctId: clerkUserId,
         properties: {
@@ -637,7 +642,10 @@ export function createBillingRoutes(options: {
       }
       return c.json({ abandoned }, 200);
     } catch (err: unknown) {
-      console.error('[billing] checkout abandonment failed:', err instanceof Error ? err.message : String(err));
+      logOperatorDetail('[billing] checkout abandonment failed', err);
+      logEvent('ERROR', 'billing.checkout_abandonment_failed', {
+        clerkUserId, errorName: errorNameOf(err), errorCode: errorCodeOf(err),
+      });
       return c.json(BILLING_UNAVAILABLE_RESPONSE, 503);
     }
   });
@@ -673,7 +681,7 @@ export function createBillingRoutes(options: {
       }
       return preparedCheckoutResponse(c, clerkUserId, attempt);
     } catch (err: unknown) {
-      console.error('[billing] checkout status failed:', err instanceof Error ? err.name : typeof err);
+      logEvent('ERROR', 'billing.checkout_status_failed', { clerkUserId, errorName: errorNameOf(err) });
       return c.json(BILLING_UNAVAILABLE_RESPONSE, 503);
     }
   });
@@ -707,7 +715,10 @@ export function createBillingRoutes(options: {
       });
       return c.json({ url: session.url }, 200);
     } catch (err: unknown) {
-      console.error('[billing] portal creation failed:', err instanceof Error ? err.message : String(err));
+      logOperatorDetail('[billing] portal creation failed', err);
+      logEvent('ERROR', 'billing.portal_creation_failed', {
+        clerkUserId, errorName: errorNameOf(err), errorCode: errorCodeOf(err),
+      });
       return c.json(BILLING_UNAVAILABLE_RESPONSE, 503);
     }
   });
