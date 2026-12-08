@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { allSessions, needsYouCount, type StudioSession } from "@matrix-os/contracts/mobile";
 
 import { TerminalApp } from "@/components/terminal/TerminalApp";
+import { parseTerminalRefKey } from "@/components/terminal/terminal-session-id";
 import { getGatewayUrl } from "@/lib/gateway";
 import { useMobileShellStore } from "@/stores/mobile-shell-store";
 import { WebMobileTabBar } from "../m/TabBar";
@@ -32,8 +33,6 @@ const SESSION_PARAM = "mobileSession";
  * the gateway accepts `term-layout_<32 hex>` ids. Fixed, so the phone view reuses one record.
  */
 export const WEB_MOBILE_TERMINAL_LAYOUT = "term-layout_7765622d6d6f62696c652d7374756469";
-/** A terminal session ref: `<workspaceId>:<tabId>`, ids of letters, digits, `_` and `-`. */
-const SESSION_REF = /^[A-Za-z0-9_-]{1,128}:[A-Za-z0-9_-]{1,128}$/;
 
 const MORE_LINKS = [
   { id: "classic", label: "Classic launcher", detail: "Apps, Chat, Files and Settings as before" },
@@ -62,7 +61,8 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
     if (ref === null) return;
     url.searchParams.delete(SESSION_PARAM);
     window.history.replaceState(window.history.state, "", url.toString());
-    if (SESSION_REF.test(ref)) openSessionView(`here/${ref}`);
+    // Only a reference the terminal accepts: anything else would open a blank terminal.
+    if (parseTerminalRefKey(ref)) openSessionView(`here/${ref}`);
   }, [openSessionView]);
 
   const open = (session: StudioSession) => {
@@ -99,9 +99,13 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="web-mobile-studio">
       <WebMobileOverlays openChat={onClassic} />
-      {tab === "studio" ? <StudioTab data={data} now={now} onOpen={open} /> : null}
       {tab === "studio" ? (
-        <WebPushPrePrompt agentStarted={allSessions(data.states).some((session) => Boolean(session.agent))} needsYouNow={needsYouCount(data.inbox) > 0} />
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <StudioTab data={data} now={now} onOpen={open} />
+          <div data-testid="web-push-overlay" className="pointer-events-none absolute inset-x-0 bottom-0 z-10">
+            <WebPushPrePrompt agentStarted={allSessions(data.states).some((session) => Boolean(session.agent))} needsYouNow={needsYouCount(data.inbox) > 0} />
+          </div>
+        </div>
       ) : null}
       {tab === "inbox" ? <InboxTab data={data} decisions={decisions} now={now} onOpenSession={(computerId, sessionRef) => open({ id: sessionRef, computerId } as StudioSession)} /> : null}
       {tab === "rabbits" ? <RabbitsTab computers={data.computers} /> : null}

@@ -61,20 +61,27 @@ const takeControl = async (leaseEpoch?: number) => {
   await attach("writer", leaseEpoch);
 };
 
-function renderView() {
-  return render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+const testQueryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+
+function sessionView(queryClient: QueryClient, onRestart: (() => Promise<string | null>) | null = async () => "next", active = true) {
+  return (
+    <QueryClientProvider client={queryClient}>
     <SessionView
       computerId="alice:primary"
       computerLabel="Main computer"
       sessionId={REF}
       session={{ id: REF, computerId: "alice:primary", kind: "terminal", name: "fix-ci", agent: "claude", status: "working" }}
       siblings={[]}
-      onRestart={async () => "next"}
+      onRestart={onRestart ?? undefined}
+      active={active}
       computers={[{ id: "alice:primary", label: "Main computer", online: true }, { id: "alice:mac", label: "This Mac", online: true }]}
     />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+}
+
+function renderView(onRestart?: () => Promise<string | null>) {
+  return render(sessionView(testQueryClient(), onRestart));
 }
 
 describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
@@ -276,6 +283,93 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     expect(screen.getByText("Ended · exit 2")).toBeTruthy();
     await act(async () => { fireEvent.press(screen.getByTestId("session-restart")); });
     expect(mockReplace).toHaveBeenCalledWith("/session/alice%3Aprimary/next");
+  });
+
+  it("leaves an ended writer detached until Restart", async () => {
+    renderView();
+    await act(async () => undefined);
+    await attach("observer");
+    await takeControl();
+    const writer = last();
+    const attempts = mockConnect.mock.calls.length;
+
+    await act(async () => { writer.options.onMessage({ type: "exit", exitCode: 0 }); });
+
+    expect(writer.open).toBe(false);
+    expect(mockConnect).toHaveBeenCalledTimes(attempts);
+    expect(screen.getByTestId("session-restart")).toBeTruthy();
+  });
+
+  it("detaches on screen blur and attaches as a watcher when it regains focus", async () => {
+    const queryClient = testQueryClient();
+    const { rerender } = render(sessionView(queryClient));
+    await act(async () => undefined);
+    await attach("observer");
+    await takeControl();
+    const writer = last();
+    const attempts = mockConnect.mock.calls.length;
+
+    rerender(sessionView(queryClient, undefined, false));
+    await act(async () => undefined);
+    expect(writer.open).toBe(false);
+    expect(mockConnect).toHaveBeenCalledTimes(attempts);
+
+    rerender(sessionView(queryClient));
+    await act(async () => undefined);
+    expect(mockConnect).toHaveBeenCalledTimes(attempts + 1);
+    expect(last().options.ownership).toBe("observe");
+  });
+
+  it("releases control on background and watches again in the foreground", async () => {
+    const { AppState } = jest.requireActual("react-native");
+    const listeners = new Set<(state: string) => void>();
+    const addEventListener = AppState.addEventListener;
+    AppState.addEventListener = (_type: string, listener: (state: string) => void) => {
+      listeners.add(listener);
+      return { remove: () => listeners.delete(listener) };
+    };
+    try {
+      renderView();
+      await act(async () => undefined);
+      await attach("observer");
+      await takeControl();
+      const writer = last();
+      const attempts = mockConnect.mock.calls.length;
+
+      await act(async () => { for (const listener of listeners) listener("background"); });
+      expect(writer.open).toBe(false);
+      expect(mockConnect).toHaveBeenCalledTimes(attempts);
+
+      await act(async () => { for (const listener of listeners) listener("active"); });
+      expect(mockConnect).toHaveBeenCalledTimes(attempts + 1);
+      expect(last().options.ownership).toBe("observe");
+    } finally {
+      AppState.addEventListener = addEventListener;
+    }
+  });
+
+  it("keeps the ended session visible and reports a failed restart", async () => {
+    renderView(async () => null);
+    await act(async () => undefined);
+    await attach("observer");
+    await act(async () => { last().options.onMessage({ type: "exit", exitCode: 2 }); });
+
+    await act(async () => { fireEvent.press(screen.getByTestId("session-restart")); });
+
+    expect(screen.getByTestId("session-ended")).toBeTruthy();
+    expect(screen.getByText("Could not restart this session. Try again.")).toBeTruthy();
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it("shows Restart unavailable when launch details cannot be replayed", async () => {
+    render(sessionView(testQueryClient(), null));
+    await act(async () => undefined);
+    await attach("observer");
+    await act(async () => { last().options.onMessage({ type: "exit", exitCode: 2 }); });
+
+    expect(screen.getByText("Restart unavailable")).toBeTruthy();
+    expect(screen.queryByTestId("session-restart")).toBeNull();
+    expect(mockReplace).not.toHaveBeenCalled();
   });
 
   it("shows children, steers without stopping the run, and spawns in the background", async () => {

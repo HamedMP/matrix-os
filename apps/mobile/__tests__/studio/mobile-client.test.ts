@@ -1,6 +1,6 @@
 import type { MatrixComputerList } from "@matrix-os/contracts";
 
-import { createMobileMatrixClient, type MobileClientDeps } from "../../lib/client";
+import { createMobileMatrixClient, GatewayChangedError, type MobileClientDeps } from "../../lib/client";
 
 const inventory: MatrixComputerList = {
   items: [
@@ -79,6 +79,26 @@ describe("mobile Matrix client adapter", () => {
     await client.computer("alice:mac").sessions.rename({ id: "w:7", revision: 4 }, "new name");
     expect(renameTerminal).toHaveBeenCalledWith("https://app.matrix-os.com/vm/alice?runtime=mac", expect.any(Function), { workspaceId: "w", tabId: "7", revision: 4 }, "new name");
     await expect(client.computer("alice:mac").sessions.rename({ id: "bad", revision: 1 }, "x")).rejects.toThrow();
+  });
+
+  it("keeps queued rename requests on the gateway that owns the session", async () => {
+    let url = "https://a.example";
+    const renameTerminal = jest.fn(async (_baseUrl: string) => undefined);
+    const client = createMobileMatrixClient(deps({
+      isHosted: () => false,
+      getConnection: async () => ({ id: "self", url, name: "Box", addedAt: 0, token: "Basic x" }),
+      renameTerminal,
+    }));
+    await client.computers.list();
+    const sessions = client.computer("self:primary").sessions;
+    const terminal = { id: "w:t", revision: 1 };
+    await sessions.rename(terminal, "one", { gateway: url });
+    url = "https://b.example";
+    await client.computers.list();
+
+    await expect(sessions.rename(terminal, "two", { gateway: "https://a.example" })).rejects.toBeInstanceOf(GatewayChangedError);
+    expect(renameTerminal).toHaveBeenCalledTimes(1);
+    expect(renameTerminal.mock.calls[0]![0]).toBe("https://a.example");
   });
 
   it("lists a computer's rabbits through the WS-6 routes and posts revision-checked actions", async () => {

@@ -20,6 +20,7 @@ import { MAX_INBOX_ITEMS_PER_COMPUTER } from "@/lib/inbox/model";
 import {
   Ws4ApprovalSchema,
   Ws4InboxItemSchema,
+  isWaitingWs4Item,
   Ws4InboxListSchema,
   decisionResultFromWs4,
   inboxItemFromWs4,
@@ -154,8 +155,12 @@ export interface ComputerClient {
   };
   studio: { computerSummary(): Promise<ComputerSummary> };
   sessions: {
-    /** Revision-checked rename of a terminal tab. */
-    rename(session: Pick<StudioSession, "id" | "revision">, name: string): Promise<void>;
+    /**
+     * Revision-checked rename of a terminal tab. With `gateway`, it is sent only
+     * to that gateway: a queued edit never lands on another one listed under the
+     * same computer id (`self:primary`).
+     */
+    rename(session: Pick<StudioSession, "id" | "revision">, name: string, options?: { gateway?: string }): Promise<void>;
   };
   terminals: {
     /** Creates a terminal tab in the computer's `main` workspace; returns its session id. */
@@ -191,6 +196,14 @@ export class SessionRefusedError extends Error {
   constructor() {
     super("Session edit refused.");
     this.name = "SessionRefusedError";
+  }
+}
+
+/** The computer id now names another gateway than the one an edit was made for. */
+export class GatewayChangedError extends Error {
+  constructor() {
+    super("Gateway changed.");
+    this.name = "GatewayChangedError";
   }
 }
 
@@ -385,10 +398,11 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         }),
       },
       sessions: {
-        rename: async (session, name) => {
+        rename: async (session, name, options) => {
           const entry = await knownEntry(computerId);
           const [workspaceId, tabId] = session.id.split(":");
           if (!entry || !workspaceId || !tabId || session.revision === undefined) throw new Error(COMPUTER_UNAVAILABLE);
+          if (options?.gateway !== undefined && entry.computer.baseUrl !== options.gateway) throw new GatewayChangedError();
           // A name the computer would reject is refused here, before it can be queued or sent.
           if (!isValidTerminalSessionName(name)) throw new SessionRefusedError();
           try {
@@ -447,7 +461,7 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>, 
       ));
       const list = await read("/api/agents/inbox", (value) => Ws4InboxListSchema.parse(value), cursor ? { limit: "100", cursor } : { limit: "100" });
       if (list === UNSUPPORTED) throw new FeatureUnsupportedError();
-      const wires = list.items.map((item) => Ws4InboxItemSchema.safeParse(item)).flatMap((parsed) => (parsed.success && parsed.data.state === "open" ? [parsed.data] : []));
+      const wires = list.items.map((item) => Ws4InboxItemSchema.safeParse(item)).flatMap((parsed) => (parsed.success && isWaitingWs4Item(parsed.data) ? [parsed.data] : []));
       // The card needs the approval itself (digest, generation, hold); at most 4 reads at a time.
       const approvals = await mapWithConcurrency(wires, 4, async (wire) => {
         const id = wire.target.kind === "approval" ? wire.target.approvalId : undefined;

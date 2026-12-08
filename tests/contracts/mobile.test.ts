@@ -283,3 +283,14 @@ describe("an approval that changed before the answer arrived (Codex run 2 P1)", 
     expect(viewForResult("allow_once", result)).toEqual({ phase: "changed" });
   });
 });
+
+describe("snoozed items that are due (Codex run 3 P1)", () => {
+  it("counts an open item and a due snooze as waiting, never a future snooze or a resolved one", async () => {
+    const { isWaitingWs4Item } = await import("../../packages/contracts/src/mobile.js");
+    const now = Date.parse("2026-12-08T12:00:00.000Z");
+    expect(isWaitingWs4Item({ state: "open", snoozedUntil: null }, now)).toBe(true);
+    expect(isWaitingWs4Item({ state: "snoozed", snoozedUntil: "2026-12-08T11:59:00.000Z" }, now)).toBe(true);
+    expect(isWaitingWs4Item({ state: "snoozed", snoozedUntil: "2026-12-08T12:30:00.000Z" }, now)).toBe(false);
+    expect(isWaitingWs4Item({ state: "resolved", snoozedUntil: null }, now)).toBe(false);
+  });
+});

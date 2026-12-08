@@ -1,6 +1,7 @@
 import { useRouter } from "expo-router";
 import { useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet } from "react-native-unistyles";
 
@@ -30,20 +31,22 @@ export interface SessionViewProps {
   sessionId: string;
   /** Other tabs in the same workspace (M3.5). */
   siblings: readonly StudioSession[];
-  onRestart: () => Promise<string | null>;
+  onRestart?: () => Promise<string | null>;
+  active?: boolean;
 }
 
 // The mask is a View that also hides its contents from session replay; typed as one so it takes a style.
 const MaskedView = AnalyticsMask as unknown as typeof View;
 
 /** M3 Session view: observe (M3.1), take control with the key bar (M3.2), tabs (M3.5), reconnect (M3.11), failed (M3.12), attaching (M3.13). */
-export function SessionView({ computerId, computerLabel, session, sessionId, siblings, onRestart, computers = [] }: SessionViewProps) {
+export function SessionView({ computerId, computerLabel, session, sessionId, siblings, onRestart, computers = [], active = true }: SessionViewProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const surface = useRef<TerminalSurfaceHandle | null>(null);
-  const connection = useSessionConnection(computerId, sessionId, surface);
+  const connection = useSessionConnection(computerId, sessionId, surface, active);
   const [ctrlArmed, setCtrlArmed] = useState(false);
   const [restarting, setRestarting] = useState(false);
+  const [restartFailed, setRestartFailed] = useState(false);
   const { mode } = connection;
   const showAttaching = useAfter(mode.phase === "attaching", mTokens.skeletonDelayMs);
   const showReconnecting = useAfter(mode.phase === "reconnecting", RECONNECTING_AFTER_MS);
@@ -58,7 +61,7 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
   };
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={[styles.screen, { paddingTop: insets.top }]}>
+    <KeyboardAvoidingView behavior="padding" style={[styles.screen, { paddingTop: insets.top }]}>
       <View style={styles.header}>
         <PressableScale accessibilityRole="button" accessibilityLabel="Back" onPress={() => router.back()} style={styles.iconButton}>
           <Icon icon={BackIcon} size={22} />
@@ -146,22 +149,27 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
             <Text style={styles.overlayText}>
               {mode.phase === "ended" ? "Its output stays on the computer." : "The computer didn't answer in time."}
             </Text>
-            {mode.phase === "ended" ? (
+            {mode.phase === "ended" && onRestart ? (
               <Button
                 testID="session-restart"
                 label="Restart"
                 loading={restarting}
                 onPress={() => {
+                  setRestartFailed(false);
                   setRestarting(true);
                   void onRestart().then((next) => {
                     setRestarting(false);
                     if (next) router.replace(sessionHref(computerId, next) as never);
+                    else setRestartFailed(true);
                   });
                 }}
               />
-            ) : (
+            ) : null}
+            {mode.phase === "ended" && !onRestart ? <Text style={styles.overlayText}>Restart unavailable</Text> : null}
+            {mode.phase === "failed" ? (
               <Button testID="session-retry" label="Retry" onPress={connection.retry} />
-            )}
+            ) : null}
+            {restartFailed && <Text accessibilityRole="alert" style={styles.overlayText}>Could not restart this session. Try again.</Text>}
           </View>
         ) : null}
       </MaskedView>

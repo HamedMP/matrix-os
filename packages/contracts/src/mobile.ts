@@ -703,6 +703,30 @@ export function withDecisionView(current: Record<string, DecisionView>, key: str
   return next;
 }
 
+/** The approval a decision answered: its id and the revision the request carried. */
+export type DecisionScope = { approvalId: string; revision: number };
+
+export function decisionScopeOf(item: InboxItem): DecisionScope | null {
+  return item.approval ? { approvalId: item.approval.approvalId, revision: item.approval.revision } : null;
+}
+
+/**
+ * Whether a decision view still describes the item's approval. A different
+ * approval, or the same one pending again past the revision answered
+ * (decided and undone elsewhere), is a new question: its controls show again.
+ */
+export function decisionViewApplies(view: DecisionView, scope: DecisionScope | null | undefined, item: InboxItem): boolean {
+  if (view.phase === "sending" || !scope || !item.approval || item.state !== "needs_you") return true;
+  if (item.approval.approvalId !== scope.approvalId) return false;
+  const answered = view.phase === "applied" && view.revision !== null ? Math.max(view.revision, scope.revision) : scope.revision;
+  return item.approval.revision <= answered;
+}
+
+/** The key one clientRequestId belongs to: a retry of the same revision reuses it, a new revision gets its own. */
+export function decisionRequestKey(key: string, scope: DecisionScope): string {
+  return `${key}#${scope.approvalId}@${scope.revision}`;
+}
+
 /** Insertion order is the decision order: keep the newest `count`. */
 export function keepNewest<T>(record: Record<string, T>, count: number): Record<string, T> {
   const keys = Object.keys(record);
@@ -1016,9 +1040,20 @@ export function ws4ItemState(kind: string): InboxItem["state"] {
   return kind.includes(".") ? "needs_you" : "done";
 }
 
-/** Open WS-4 items become rows; an approval target brings its approval for the card (null when unreadable). */
-export function inboxItemFromWs4(wire: Ws4InboxItem, approval: Ws4Approval | null): InboxItem | null {
-  if (wire.state !== "open") return null;
+/**
+ * Whether a WS-4 item waits on the person: open, or snoozed with its snooze already
+ * due (WS-4 lists due snoozes with state "snoozed"). One predicate for Native and Web.
+ */
+export function isWaitingWs4Item(wire: { state: string; snoozedUntil?: unknown }, now: number = Date.now()): boolean {
+  if (wire.state === "open") return true;
+  if (wire.state !== "snoozed" || typeof wire.snoozedUntil !== "string") return false;
+  const due = Date.parse(wire.snoozedUntil);
+  return Number.isFinite(due) && due <= now;
+}
+
+/** Waiting WS-4 items become rows; an approval target brings its approval for the card (null when unreadable). */
+export function inboxItemFromWs4(wire: Ws4InboxItem, approval: Ws4Approval | null, now: number = Date.now()): InboxItem | null {
+  if (!isWaitingWs4Item(wire, now)) return null;
   const createdAt = Date.parse(wire.createdAt);
   const target = wire.target;
   const sessionRef = target.workspaceId && target.tabId ? `${target.workspaceId}:${target.tabId}` : undefined;

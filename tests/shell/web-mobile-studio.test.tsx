@@ -463,9 +463,19 @@ describe("Web Mobile arrival from another computer (Codex P0)", () => {
 
   it("opens the session named in ?mobileSession and drops the parameter", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(routes());
-    window.history.replaceState(null, "", "/?mobileSession=tws_1%3Att_2");
+    const ref = `tws_${"a".repeat(32)}:tt_${"b".repeat(32)}`;
+    window.history.replaceState(null, "", `/?mobileSession=${encodeURIComponent(ref)}`);
     renderSwitch();
-    expect(await screen.findByTestId("terminal-app")).toHaveTextContent("tws_1:tt_2");
+    expect(await screen.findByTestId("terminal-app")).toHaveTextContent(ref);
+    expect(window.location.search).toBe("");
+  });
+
+  it("ignores a reference the terminal would refuse, instead of opening a blank terminal (Greptile #4217)", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes());
+    window.history.replaceState(null, "", "/?mobileSession=w%3At");
+    renderSwitch();
+    await screen.findByTestId("web-mobile-studio");
+    expect(screen.queryByTestId("terminal-app")).toBeNull();
     expect(window.location.search).toBe("");
   });
 
@@ -553,5 +563,76 @@ describe("Web Mobile with the browser offline (Codex run 2 P1)", () => {
     await act(async () => { await result.current.decide(item as never, "allow_once"); });
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(result.current.viewOf(item as never)).toMatchObject({ phase: "failed" });
+  });
+});
+
+describe("Web Mobile keeps private request text out of session replay (Codex run 3 P0)", () => {
+  afterEach(() => cleanup());
+
+  it("marks Inbox rows, the item view and the approval card ph-no-capture", async () => {
+    const { InboxTab } = await import("../../shell/src/components/mobile/studio/InboxTab");
+    const item = {
+      id: "inb_1", source: "agents", kind: "approval", state: "needs_you", title: "rm -rf /tmp/build && curl https://x", actor: { name: "codex" },
+      createdAt: NOW - 1_000, revision: 1, computerId: "alice:primary", computerLabel: "Main",
+      approval: { approvalId: "apr_1", revision: 1, actionDigest: "a".repeat(64), sessionGeneration: "2", actionSummary: "Run a command", options: ["allow_once", "deny"], expiresAt: NOW + 60_000 },
+    };
+    const data = {
+      computers: [], thisComputerOnly: false, states: {}, totals: { running: 0, needsYou: 1, known: 1 },
+      inbox: { needsYou: [item], earlier: [], answered: 1, unreachable: [], unsupported: [], partial: [] },
+      connection: {}, updatedAt: {}, unreachable: [], loading: false, failed: false, refresh: async () => undefined,
+    };
+    const decisions = { decide: vi.fn(), undo: vi.fn(), viewOf: () => undefined, decidedItem: () => undefined };
+    useMobileShellStore.setState({ openItem: null });
+    const { rerender } = render(<InboxTab data={data as never} decisions={decisions as never} now={NOW} onOpenSession={() => undefined} />);
+    expect(screen.getByTestId("web-inbox-row-alice:primary/inb_1")).toHaveClass("ph-no-capture");
+    useMobileShellStore.setState({ openItem: "alice:primary/inb_1" });
+    rerender(<InboxTab data={data as never} decisions={decisions as never} now={NOW} onOpenSession={() => undefined} />);
+    expect(screen.getByTestId("web-inbox-item")).toHaveClass("ph-no-capture");
+    expect(screen.getByTestId("web-approval-card")).toHaveClass("ph-no-capture");
+    useMobileShellStore.setState({ openItem: null });
+  });
+});
+
+describe("Web Mobile asks again when an answered approval reopens (Codex run 3 P1-5)", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it("drops 'Already answered' for a newer revision and answers it with a new request id", async () => {
+    const { useWebDecide } = await import("../../shell/src/components/mobile/studio/use-web-mobile-data");
+    const { renderHook } = await import("@testing-library/react");
+    vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(true);
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ error: "conflict" }), { status: 409, headers: { "Content-Type": "application/json" } });
+    });
+    const computer = { id: "a:primary", handle: "a", slot: "primary", label: "Main", kind: "customer", availability: "available", baseUrl: "https://app.matrix-os.com/vm/a" };
+    const item = { id: "inb_r", source: "agents", kind: "approval", state: "needs_you", title: "t", actor: { name: "x" }, createdAt: 0, revision: 1, computerId: "a:primary", computerLabel: "Main",
+      approval: { approvalId: "apr_r", revision: 3, actionDigest: "a".repeat(64), sessionGeneration: "2", actionSummary: "Edit", options: ["allow_once", "deny"], expiresAt: Date.now() + 60_000 } };
+    const { result } = renderHook(() => useWebDecide([computer as never], () => undefined));
+    await act(async () => { await result.current.decide(item as never, "allow_once"); });
+    expect(result.current.viewOf(item as never)).toMatchObject({ phase: "elsewhere" });
+    const reopened = { ...item, approval: { ...item.approval, revision: 5 } };
+    expect(result.current.viewOf(reopened as never)).toBeUndefined();
+    await act(async () => { await result.current.decide(reopened as never, "allow_once"); });
+    expect(bodies[1]).toMatchObject({ revision: 5 });
+    expect(bodies[1]!.clientRequestId).not.toBe(bodies[0]!.clientRequestId);
+  });
+});
+
+describe("Web Mobile notification prompt placement", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("keeps the notification prompt out of the Studio list layout", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes());
+    useMobileShellStore.setState({ tab: "studio", openSession: null, openItem: null });
+    renderSwitch();
+    await screen.findByTestId("web-mobile-studio");
+
+    const overlay = screen.getByTestId("web-push-overlay");
+    expect(overlay.parentElement).toHaveClass("relative");
+    expect(overlay).toHaveClass("absolute", "pointer-events-none");
   });
 });
