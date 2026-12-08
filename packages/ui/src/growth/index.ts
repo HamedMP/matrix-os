@@ -3,3 +3,6 @@ export { WaitlistCard, type WaitlistCardProps } from "./WaitlistCard.js";
 export { createGrowthClient, GrowthClientError, type GrowthClient, type GrowthClientOptions } from "./growth-client.js";
 export { deriveWaitlistView, type WaitlistView } from "./waitlist-view.js";
 export { ClaimHoldCard, type ClaimHoldCardProps } from "./ClaimHoldCard.js";
+export { ActivationCelebration, type ActivationCelebrationProps } from "./ActivationCelebration.js";
+export { deriveCelebration, formatDuration, type CelebrationView } from "./celebration.js";
+export { createGatewayGrowthClient, type GatewayGrowthClient } from "./growth-client.js";

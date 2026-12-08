@@ -849,7 +849,7 @@ export async function createGateway(config: GatewayConfig) {
     ...(herdrSessions ? { herdr: herdrSessions } : {}),
   });
   terminalAgentServices = terminalAgents;
-  growthRuntime = await registerGrowth({ app, db: chatRepository?.kysely ?? null });
+  growthRuntime = await registerGrowth({ app, db: chatRepository?.kysely ?? null, terminals: terminalAgents });
   herdrSessions?.start();
   try {
     localTerminalAgentToken = await createLocalTerminalAgentToken({ homePath });

@@ -64,3 +64,14 @@ export const MilestoneListSchema = z.strictObject({
   pending: z.number().int().min(0).max(256),
 });
 export type MilestoneList = z.infer<typeof MilestoneListSchema>;
+
+/** 81.5: the confirmed, not yet celebrated activation; null when there is none. */
+export const CelebrationResponseSchema = z.strictObject({
+  celebration: MilestoneEventSchema.nullable(),
+});
+export type CelebrationResponse = z.infer<typeof CelebrationResponseSchema>;
+
+export const HARNESS_LABELS: Record<HarnessId, string> = {
+  opencode: "OpenCode", claude: "Claude Code", codex: "Codex", pi: "Pi", hermes: "Hermes", antigravity: "Antigravity",
+  other: "Your agent",
+};
