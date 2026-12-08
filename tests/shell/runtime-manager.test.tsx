@@ -264,7 +264,7 @@ describe("RuntimeManager", () => {
     expect(screen.getByText("Current")).toBeTruthy();
     expect(screen.getByText("🐇")).toBeTruthy();
     expect(screen.getByText("🧪")).toBeTruthy();
-    expect(screen.getByText(/Preview Computer/)).toBeTruthy();
+    expect(screen.getByText(/Preview computer/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Get another computer" })).toBeTruthy();
     expect(screen.getByText("Studio").className).toContain("font-medium");
     const manageAccount = screen.getByRole("button", { name: "Manage account" });
