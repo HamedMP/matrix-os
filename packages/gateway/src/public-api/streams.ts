@@ -179,8 +179,8 @@ export function mountPublicStreams(routes: Hono, options: {
       if (active.closed) return publicApiError(context, "unavailable");
 
       context.header("Content-Type", "text/event-stream; charset=UTF-8");
-      context.header("Cache-Control", "no-store");
-      if (name === "views.events") context.header("X-Accel-Buffering", "no");
+      context.header("Cache-Control", "no-cache");
+      context.header("X-Accel-Buffering", "no");
       return context.body(active.body);
     } catch (error: unknown) {
       console.warn("[public-api] stream open failed", error instanceof Error ? error.name : "UnknownError");

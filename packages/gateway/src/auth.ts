@@ -396,10 +396,6 @@ export function authMiddleware(
         ? readApiJwtKeyConfig(process.env, await options?.readApiPublicKey?.()) : null;
       const claims = bearer && apiKey ? await verifyApiAccessJwt(bearer, apiKey) : null;
       if (claims) {
-        if (c.req.method === "GET" && normalizedPath.startsWith("/api/v1/stream/")) {
-          // The VPS reverse proxy otherwise buffers small SSE events.
-          c.header("X-Accel-Buffering", "no");
-        }
         c.set(API_TOKEN_CLAIMS_CONTEXT_KEY as never, claims as never);
         return nextWithReady(c, next);
       }
