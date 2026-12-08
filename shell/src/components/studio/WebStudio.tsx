@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
@@ -15,6 +15,7 @@ import { WebTabSurface } from "./WebTabSurfaces";
 import { Settings } from "@/components/Settings";
 import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
 import { useWebStudioStartup, type WebStudioStartupProps } from "./use-web-studio-startup";
+import { useWebStudioIntegration } from "./use-web-studio-integration";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { webChats, webCurrentComputer, webTabViews } from "./web-studio-model";
 
@@ -52,8 +53,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? null;
   const health = fleetHealth([{ id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection }], true);
 
-  const open = (name: string, path: string) => useWindowManager.getState().openWindow(name, path, 0);
+  const open = useCallback((name: string, path: string) => useWindowManager.getState().openWindow(name, path, 0), []);
   const activate = (id: string) => useWindowManager.getState().restoreAndFocusWindow(id);
+  const integration = useWebStudioIntegration({ openSettings, openApp: open });
   const close = (id: string) => useWindowManager.getState().closeWindow(id);
 
   useEffect(() => studioHost.bind({
@@ -147,9 +149,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         onOpenChange={setSettingsOpen}
         defaultSection={settingsDefaultSection}
         navigationRequestId={settingsNavigationRequestId}
-        onOpenAgentTerminal={() => { setSettingsOpen(false); open("Terminal", "__terminal__"); }}
-        onOpenProviderTerminalSession={() => { setSettingsOpen(false); open("Terminal", "__terminal__"); }}
-        onOpenGithubDisconnectTerminal={() => { setSettingsOpen(false); open("Terminal", "__terminal__"); }}
+        onOpenAgentTerminal={(action) => { setSettingsOpen(false); integration.openSetupTerminal(action); }}
+        onOpenProviderTerminalSession={(sessionId) => { setSettingsOpen(false); integration.openExistingProviderTerminal(sessionId); }}
+        onOpenGithubDisconnectTerminal={(sessionId) => { setSettingsOpen(false); integration.openExistingProviderTerminal(sessionId); }}
         onOpenImportedChat={(chatId) => { chat?.switchConversation(chatId); setSettingsOpen(false); open("Chat", "__chat__"); }}
       />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup} /> : null}

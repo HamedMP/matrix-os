@@ -6,7 +6,13 @@
 // launcher entry visible with the flags off.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+function render(ui: React.ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return rtlRender(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-desktop" /> }));
@@ -90,6 +96,17 @@ describe("Web Studio", () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(screen.getByText("settings open")).toBeInTheDocument();
   });
+
+  it("Chat's provider-settings event opens Settings, and installed apps join the command palette", async () => {
+    const { OPEN_PROVIDER_SETTINGS_EVENT } = await import("../../shell/src/lib/canonical-provider-setup");
+    const { useCommandStore } = await import("../../shell/src/stores/commands");
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    act(() => { window.dispatchEvent(new Event(OPEN_PROVIDER_SETTINGS_EVENT)); });
+    expect(screen.getByText("settings open")).toBeInTheDocument();
+    await waitFor(() => expect(useCommandStore.getState().commands.has("app:apps/notes/index.html")).toBe(true));
+  });
+
 
   it("a corrupt stored value falls back to defaults", async () => {
     localStorage.setItem("matrix.studio.shell.v1", JSON.stringify({ state: { version: 1, active: "yes" }, version: 0 }));
