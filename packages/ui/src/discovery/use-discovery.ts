@@ -1,0 +1,147 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { CreateProgrammeRequest, DiscoveryStatus, Programme, ProgrammeOverview, ProgrammeRabbitRole } from "@matrix-os/contracts/discovery";
+import { DiscoveryClientError, type DiscoveryClient } from "./client/discovery-client.js";
+
+export const DISCOVERY_EVENT_POLL_MS = 5_000;
+export const SKELETON_DELAY_MS = 150;
+
+export type DiscoveryLoad =
+  | { kind: "loading" }
+  | { kind: "unavailable" }
+  | { kind: "error"; message: string }
+  | { kind: "ready" };
+
+function errorClass(error: unknown): string {
+  return error instanceof DiscoveryClientError ? error.code : error instanceof Error ? error.name : "UnknownError";
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof DiscoveryClientError ? error.message : "Something went wrong. Try again.";
+}
+
+/**
+ * Discover state for one window. Reads status and programmes, then the
+ * selected programme's overview, and follows the programme's event cursor
+ * (swarm-stub: polls until WS-2's `discovery.events` subscription lands).
+ */
+export function useDiscovery(client: DiscoveryClient, options: { pollMs?: number } = {}) {
+  const [load, setLoad] = useState<DiscoveryLoad>({ kind: "loading" });
+  const [status, setStatus] = useState<DiscoveryStatus | null>(null);
+  const [programmes, setProgrammes] = useState<Programme[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [overview, setOverview] = useState<ProgrammeOverview | null>(null);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [stale, setStale] = useState(false);
+  const cursor = useRef(0);
+  const markOffline = useCallback((error: unknown) => {
+    console.warn("[discover] event stream unavailable", errorClass(error));
+    setStale(true);
+  }, []);
+
+  const refreshRoot = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const [nextStatus, list] = await Promise.all([client.status(signal), client.programmes.list({ limit: 100 }, signal)]);
+      setStatus(nextStatus);
+      setProgrammes(list.items);
+      setSelectedId((current) => (current && list.items.some((p) => p.id === current) ? current : list.items.find((p) => p.status === "active")?.id ?? list.items[0]?.id ?? null));
+      setLoad({ kind: "ready" });
+    } catch (error: unknown) {
+      if (signal?.aborted) return;
+      if (error instanceof DiscoveryClientError && error.code === "unavailable" && error.status === 503) setLoad({ kind: "unavailable" });
+      else setLoad({ kind: "error", message: messageOf(error) });
+    }
+  }, [client]);
+
+  const refreshOverview = useCallback(async (programmeId: string, signal?: AbortSignal) => {
+    try {
+      const next = await client.programmes.overview(programmeId, signal);
+      setOverview(next);
+      setOverviewError(null);
+      setStale(false);
+    } catch (error: unknown) {
+      if (signal?.aborted) return;
+      // An offline host keeps the last overview visible, marked stale.
+      setStale(true);
+      setOverviewError(messageOf(error));
+    }
+  }, [client]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void refreshRoot(controller.signal);
+    return () => controller.abort();
+  }, [refreshRoot]);
+
+  useEffect(() => {
+    if (!selectedId) {
+      setOverview(null);
+      return;
+    }
+    const controller = new AbortController();
+    cursor.current = 0;
+    setOverview((current) => (current?.programme.id === selectedId ? current : null));
+    void (async () => {
+      try {
+        // Take the cursor before reading the overview, so a change landing in between is
+        // replayed by the next poll instead of being skipped.
+        let page = await client.programmes.events(selectedId, 0, controller.signal);
+        while (page.items.length === 200) page = await client.programmes.events(selectedId, page.cursor, controller.signal);
+        cursor.current = page.cursor;
+      } catch (error: unknown) {
+        if (!controller.signal.aborted) markOffline(error);
+      }
+      await refreshOverview(selectedId, controller.signal);
+    })();
+    const timer = setInterval(async () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      try {
+        const page = await client.programmes.events(selectedId, cursor.current, controller.signal);
+        cursor.current = page.cursor;
+        if (page.items.length || page.gap) {
+          await Promise.all([refreshOverview(selectedId, controller.signal), refreshRoot(controller.signal)]);
+        } else {
+          setStale(false);
+        }
+      } catch (error: unknown) {
+        if (!controller.signal.aborted) markOffline(error);
+      }
+    }, options.pollMs ?? DISCOVERY_EVENT_POLL_MS);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [client, selectedId, refreshOverview, refreshRoot, markOffline, options.pollMs]);
+
+  const createProgramme = useCallback(async (body: CreateProgrammeRequest) => {
+    const detail = await client.programmes.create(body);
+    setProgrammes((current) => [detail.programme, ...current.filter((p) => p.id !== detail.programme.id)]);
+    setSelectedId(detail.programme.id);
+    void refreshRoot();
+    return detail;
+  }, [client, refreshRoot]);
+
+  const retryHatch = useCallback(async (role: ProgrammeRabbitRole) => {
+    if (!selectedId) return;
+    try {
+      await client.programmes.retryHatch(selectedId, role);
+    } finally {
+      await refreshOverview(selectedId);
+    }
+  }, [client, selectedId, refreshOverview]);
+
+  return { load, status, programmes, selectedId, setSelectedId, overview, overviewError, stale, createProgramme, retryHatch, reload: refreshRoot };
+}
+
+/** True once a wait has lasted long enough to justify a skeleton (never flash one). */
+export function useDelayedFlag(active: boolean, delayMs = SKELETON_DELAY_MS): boolean {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setShown(false);
+      return;
+    }
+    const timer = setTimeout(() => setShown(true), delayMs);
+    return () => clearTimeout(timer);
+  }, [active, delayMs]);
+  return shown;
+}

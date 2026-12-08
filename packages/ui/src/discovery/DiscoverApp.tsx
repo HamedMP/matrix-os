@@ -1,0 +1,170 @@
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { Plus } from "lucide-react";
+import { DISCOVERY_VIEW_LABELS, programmeWeek, type CreateProgrammeRequest, type DiscoveryLink, type DiscoveryView, type Programme } from "@matrix-os/contracts/discovery";
+import { createDiscoveryClient, DiscoveryClientError, type DiscoveryClient } from "./client/discovery-client.js";
+import { EmptyTile } from "./empty/EmptyTiles.js";
+import type { EmptyTileKind } from "./empty/empty-tiles-copy.js";
+import { CreateProgrammeDialog } from "./home/CreateProgrammeDialog.js";
+import { DiscoveryHome } from "./home/DiscoveryHome.js";
+import { FirstDiscovery } from "./home/FirstDiscovery.js";
+import { DiscoverySidebarGroup } from "./sidebar/DiscoverySidebarGroup.js";
+import { InterviewsView } from "./interviews/InterviewsView.js";
+import type { FirstDiscoveryPath } from "./home/FirstDiscovery.js";
+import { useDelayedFlag, useDiscovery } from "./use-discovery.js";
+
+const VIEW_EMPTY: Partial<Record<DiscoveryView, EmptyTileKind>> = {
+  interviews: "interviews",
+  questionnaires: "responses",
+  captures: "captures",
+  processes: "processes",
+  sops: "sops",
+  opportunities: "ideas",
+};
+
+export interface DiscoverAppProps {
+  /** Gateway origin plus any `/vm/<handle>` prefix; "" for same-origin. */
+  baseUrl?: string;
+  client?: DiscoveryClient;
+  /** Electron Desktop records captures; Web shows "Open Matrix Desktop". */
+  captureAvailable?: boolean;
+  /** Hide the in-window Discovery nav when the Team rail renders it. */
+  hideNav?: boolean;
+  now?: () => number;
+  pollMs?: number;
+}
+
+type DiscoveryState = ReturnType<typeof useDiscovery>;
+
+/** The `__discover__` built-in: Discovery home, first run and the Discovery views (spec 2790). */
+export function DiscoverApp({ baseUrl = "", client: injected, captureAvailable = false, hideNav = false, now = Date.now, pollMs }: DiscoverAppProps) {
+  const client = useMemo(() => injected ?? createDiscoveryClient({ baseUrl }), [injected, baseUrl]);
+  const state = useDiscovery(client, pollMs ? { pollMs } : {});
+  const showSkeleton = useDelayedFlag(state.load.kind === "loading");
+
+  if (state.load.kind === "unavailable") {
+    return <Centered title="Discover is off on this computer" body="Turn on Studio v2 and Discover to find the work worth automating." />;
+  }
+  if (state.load.kind === "error") {
+    return <Centered title="Discover could not load" body={state.load.message} action={<button type="button" className="mdisc-button" onClick={() => void state.reload()}>Try again</button>} />;
+  }
+  if (state.load.kind === "loading" || !state.status) {
+    return <div className="mdisc-root" aria-busy="true">{showSkeleton ? <div className="mdisc-skeleton" aria-label="Loading Discover" /> : null}</div>;
+  }
+  return <DiscoverWorkspace state={state} client={client} captureAvailable={captureAvailable} hideNav={hideNav} now={now} />;
+}
+
+function DiscoverWorkspace({ state, client, captureAvailable, hideNav, now }: { state: DiscoveryState; client: DiscoveryClient; captureAvailable: boolean; hideNav: boolean; now: () => number }) {
+  const [view, setView] = useState<DiscoveryView>("programmes");
+  const [creating, setCreating] = useState(false);
+  const afterCreate = useRef<DiscoveryView>("programmes");
+  const status = state.status!;
+  const isAdmin = status.role === "admin";
+  const programme = state.programmes.find((p) => p.id === state.selectedId) ?? null;
+  const open = (link: DiscoveryLink) => {
+    if (link.programmeId && link.programmeId !== state.selectedId) state.setSelectedId(link.programmeId);
+    setView(link.view);
+  };
+
+  return (
+    <div className="mdisc-root">
+      {hideNav ? null : (
+        <aside className="mdisc-aside">
+          <DiscoverySidebarGroup title="Discovery" counts={status.counts} active={view} onSelect={setView} />
+          <ProgrammePicker state={state} />
+        </aside>
+      )}
+      <main className="mdisc-main">
+        {programme ? <ProgrammeHeader programme={programme} now={now} stale={state.stale} onNew={isAdmin ? () => setCreating(true) : null} /> : null}
+        <div className="mdisc-scroll">
+          <ViewContent view={view} state={state} client={client} programme={programme} isAdmin={isAdmin} captureAvailable={captureAvailable} now={now} onOpen={open} onCreate={(path) => { afterCreate.current = path === "interviews" ? "interviews" : "programmes"; setCreating(true); }} />
+        </div>
+      </main>
+      {creating ? <CreateProgramme state={state} hostLabel={status.host.label} onDone={() => { setCreating(false); setView(afterCreate.current); afterCreate.current = "programmes"; }} onCancel={() => setCreating(false)} /> : null}
+    </div>
+  );
+}
+
+function ViewContent({ view, state, client, programme, isAdmin, captureAvailable, now, onOpen, onCreate }: {
+  view: DiscoveryView;
+  state: DiscoveryState;
+  client: DiscoveryClient;
+  programme: Programme | null;
+  isAdmin: boolean;
+  captureAvailable: boolean;
+  now: () => number;
+  onOpen: (link: DiscoveryLink) => void;
+  onCreate: (path: FirstDiscoveryPath) => void;
+}) {
+  if (!programme) {
+    return isAdmin
+      ? <FirstDiscovery captureAvailable={captureAvailable} onChoose={onCreate} />
+      : <EmptyState title="No discovery programmes yet" body="An admin starts a programme. You will get an inbox item when you are invited." />;
+  }
+  if (view === "programmes") {
+    if (state.overview?.programme.id === programme.id) {
+      return <DiscoveryHome overview={state.overview} now={now()} onOpen={onOpen} onRetryHatch={(role) => void state.retryHatch(role)} />;
+    }
+    return state.overviewError ? <EmptyState title="Home could not load" body={state.overviewError} /> : null;
+  }
+  if (view === "interviews") return <InterviewsView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} now={now} />;
+  const empty = VIEW_EMPTY[view];
+  if (empty) return <div className="mdisc-tile-wrap"><EmptyTile kind={empty} /></div>;
+  return <EmptyState title={DISCOVERY_VIEW_LABELS[view]} body="Nothing here yet for this programme." />;
+}
+
+function ProgrammeHeader({ programme, now, stale, onNew }: { programme: Programme; now: () => number; stale: boolean; onNew: (() => void) | null }) {
+  const teams = `${programme.teams.length} ${programme.teams.length === 1 ? "team" : "teams"}`;
+  return (
+    <header className="mdisc-header">
+      <h2>{programme.title}</h2>
+      <span className="mdisc-muted">Week {programmeWeek(programme.startedAt, programme.weeks, new Date(now()))} of {programme.weeks} · {teams} · Runs on {programme.host.label}</span>
+      {stale ? <span className="mdisc-muted mdisc-stale" role="status">Offline · showing the last saved view</span> : null}
+      {onNew ? <button type="button" className="mdisc-button mdisc-push" onClick={onNew}><Plus size={14} aria-hidden="true" /> New programme</button> : null}
+    </header>
+  );
+}
+
+function ProgrammePicker({ state }: { state: DiscoveryState }) {
+  if (state.programmes.length < 2) return null;
+  return (
+    <label className="mdisc-field mdisc-programme-pick">
+      <span>Programme</span>
+      <select value={state.selectedId ?? ""} onChange={(event) => state.setSelectedId(event.target.value)}>
+        {state.programmes.map((p) => <option key={p.id} value={p.id}>{p.title}{p.status === "archived" ? " (archived)" : ""}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function CreateProgramme({ state, hostLabel, onDone, onCancel }: { state: DiscoveryState; hostLabel: string; onDone: () => void; onCancel: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const create = async (body: CreateProgrammeRequest) => {
+    setBusy(true);
+    try {
+      await state.createProgramme(body);
+      setError(null);
+      onDone();
+    } catch (cause: unknown) {
+      setError(cause instanceof DiscoveryClientError ? cause.message : "Something went wrong. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <CreateProgrammeDialog open hostLabel={hostLabel} busy={busy} error={error} onClose={onCancel} onCreate={(body) => void create(body)} />;
+}
+
+function Centered({ title, body, action }: { title: string; body: string; action?: ReactNode }) {
+  return <div className="mdisc-root"><div className="mdisc-center"><EmptyState title={title} body={body} />{action}</div></div>;
+}
+
+function EmptyState({ title, body }: { title: string; body: string }) {
+  return (
+    <div className="mdisc-center">
+      <div className="mdisc-empty-state">
+        <strong>{title}</strong>
+        <p className="mdisc-muted">{body}</p>
+      </div>
+    </div>
+  );
+}

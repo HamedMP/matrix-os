@@ -1,6 +1,7 @@
 "use client";
 
 import { AppWindowResizeControls } from "../window/AppWindowResizeControls";
+import { DiscoverWindow } from "@/components/discovery/DiscoverWindow";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useCanvasTransform, INTERACTION_THRESHOLD } from "@/hooks/useCanvasTransform";
 import { useWindowManager, type AppWindow } from "@/hooks/useWindowManager";
@@ -507,6 +508,7 @@ export function CanvasWindow({ win, iconUrl, hidden = false, deferAppContent = f
             },
           }}
         />
+      ) : win.path === "__discover__" ? (<DiscoverWindow />
       ) : win.path === "__file-browser__" ? (
         <FileBrowser windowId={win.id} mobile={isMobile} onOpenApp={openCanvasApp} />
       ) : win.path === "__editor__" ? (
