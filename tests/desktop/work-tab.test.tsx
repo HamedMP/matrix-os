@@ -436,7 +436,7 @@ describe("WorkTab rail integration", () => {
         baseUrl: "https://matrix.test",
         get,
         // A project chat looks up its board ticket; these chats have none.
-        forRuntime: () => ({
+        forSession: () => ({
           fetchGateway: vi.fn(async (url: string) => new URL(url).pathname.endsWith("/tasks")
             ? Response.json({ tasks: [], nextCursor: null }) : new Response("{}", { status: 404 })),
         }),
