@@ -82,8 +82,8 @@ export interface OfficeHomeState {
   remove: (item: OfficeHomeItem) => void;
   /** The last removal the owner can still undo. */
   removed: OfficeHomeItem | null;
-  /** A remove or its undo failed; the list was reloaded from the server. */
-  removeFailed: boolean;
+  /** Why a remove or its undo failed (the list was reloaded from the server), or null. */
+  removeFailed: string | null;
   undoRemove: () => void;
   dismissRemoved: () => void;
 }
@@ -173,7 +173,8 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
   }, [reload]);
 
   const [removed, setRemoved] = useState<{ item: OfficeHomeItem; revision: number } | null>(null);
-  const [removeError, setRemoveError] = useState(false);
+  /** Why the last remove or undo failed, shown in the undo bar; null when nothing failed. */
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const remove = useCallback((item: OfficeHomeItem) => {
     if (!officeHome) return;
     // Optimistic: the card goes at once; a failure puts it back and says so.
@@ -184,7 +185,7 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
       (error: unknown) => {
         console.warn("[office-home] remove failed", error instanceof Error ? error.name : "UnknownError");
         if (!live.current) return;
-        setRemoveError(true);
+        setRemoveError("Couldn't remove · Your list was refreshed");
         reload();
       },
     );
@@ -202,11 +203,12 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
       () => { if (live.current) reload(); },
       (error: unknown) => {
         console.warn("[office-home] undo failed", error instanceof Error ? error.name : "UnknownError");
-        if (live.current) { setRemoveError(true); reload(); }
+        const conflict = (error as { code?: string } | null)?.code === "conflict";
+        if (live.current) { setRemoveError(conflict ? "Couldn't undo · Changed elsewhere" : "Couldn't undo · Try again"); reload(); }
       },
     );
   }, [removed, officeHome, reload]);
-  const dismissRemoved = useCallback(() => { setRemoved(null); setRemoveError(false); }, []);
+  const dismissRemoved = useCallback(() => { setRemoved(null); setRemoveError(null); }, []);
 
   const at = now();
   const visible = withPendingPins(items, pending, at);

@@ -6,7 +6,7 @@
  * until the owner saves there. Decline waits 5 s with Undo before it applies.
  */
 import { CalendarDays, CalendarRange, Grid2x2, House, List, Plus, Users } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useMemo, useState, type ReactNode } from "react";
 import { AppFrame } from "../../../../_shared/office-ui";
 import { instantToMs } from "../../../../_shared/office-accounts/types/calendar";
 import type { CalendarState } from "../../model";
@@ -43,14 +43,15 @@ const NAV: Array<{ id: "today" | CalendarView; label: string; icon: ReactNode }>
 
 export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline }: CalendarHomeProps) {
   const [declining, setDeclining] = useState<string | null>(null);
+  const decline = useEffectEvent((proposalId: string) => onDecline(proposalId));
   useEffect(() => {
     if (declining === null) return undefined;
     const timer = setTimeout(() => {
-      onDecline(declining);
+      decline(declining);
       setDeclining(null);
     }, DECLINE_UNDO_MS);
     return () => clearTimeout(timer);
-  }, [declining, onDecline]);
+  }, [declining]);
 
   const answered = state.accountsStatus === "ready" && state.eventsStatus === "ready" && state.unreadAccounts.length === 0;
   const timeline = useMemo(() => todayTimeline({ events: state.events, proposals: state.proposals, timeZone: state.timeZone, now, allAccountsAnswered: answered }),
@@ -59,7 +60,7 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
     [state.proposals, state.events, now, declining]);
   const next = useMemo(() => upcoming(state.events, state.proposals, state.timeZone, now), [state.events, state.proposals, state.timeZone, now]);
   const visibleCalendars = state.calendars.filter((calendar) => calendar.visible).length;
-  const todayLabel = new Intl.DateTimeFormat(undefined, { timeZone: state.timeZone, weekday: "short", month: "short", day: "numeric" }).format(new Date(now));
+  const todayLabel = useMemo(() => new Intl.DateTimeFormat(undefined, { timeZone: state.timeZone, weekday: "short", month: "short", day: "numeric" }).format(new Date(now)), [state.timeZone, now]);
 
   const nav = (
     <div className="cal-home__nav">

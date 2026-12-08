@@ -60,13 +60,13 @@ export interface DocsWorkspaceProps {
   pickDocument: (options?: { title?: string }) => Promise<string | null>;
   /** Opened from the home's Continue card: go to the anchor, and open the Assistant when asked (spec 2788 HOME-3). */
   resume?: ResumeRequest | null;
-  /** The block the caret is in, so the home can record where the owner left off. */
-  onCaret?: (blockId: string | null) => void;
+  /** Called with the block the caret is in when the owner leaves for the home, so it can record where they left off. */
+  onLeave?: (caretBlockId: string | null) => void;
   /** "Ask about this" on a selection (spec 2788 ASK-1), on with `studio_v2_office`. */
   askAbout?: boolean;
 }
 
-export function DocsWorkspace({ session, state, file, pickDocument, resume, onCaret, askAbout = false }: DocsWorkspaceProps) {
+export function DocsWorkspace({ session, state, file, pickDocument, resume, onLeave, askAbout = false }: DocsWorkspaceProps) {
   const toast = useToast();
   const [editor, setEditor] = useState<DocumentEditorController | null>(null);
   const snapshot = useEditorSnapshot(editor);
@@ -195,7 +195,7 @@ export function DocsWorkspace({ session, state, file, pickDocument, resume, onCa
     saveCopy: () => void saveCopy(),
     downloadCopy: () => void downloadCopy(),
     exportAs,
-    close: file.home,
+    close: () => { onLeave?.(editor?.getSnapshot().selection?.focus.blockId ?? null); file.home(); },
   };
   const tabs = useDocsRibbon({ session, state, editor, snapshot, review, contentVersion, derivedVersion, controls, file: fileControls });
 
@@ -213,7 +213,6 @@ export function DocsWorkspace({ session, state, file, pickDocument, resume, onCa
 
   const readOnly = snapshot.readOnly && editor !== null;
   const caretBlockId = snapshot.selection?.focus.blockId ?? null;
-  useEffect(() => { onCaret?.(caretBlockId); }, [caretBlockId, onCaret]);
   const resumed = useRef<ResumeRequest | null>(null);
   useEffect(() => {
     if (!resume || resumed.current === resume || editor === null || session.document === null) return;
@@ -253,7 +252,7 @@ export function DocsWorkspace({ session, state, file, pickDocument, resume, onCa
     <div className="docs-workspace" onKeyDown={onKeyDown}>
       <AppFrame
         titleBar={
-          <DocumentTitleBar appName="Docs" onHome={file.home} name={state.name} leading={<FileText size={16} />} actions={<TitleBarActions state={state} onSave={() => void save()} />} />
+          <DocumentTitleBar appName="Docs" onHome={fileControls.close} name={state.name} leading={<FileText size={16} />} actions={<TitleBarActions state={state} onSave={() => void save()} />} />
         }
         toolbar={
           <Ribbon

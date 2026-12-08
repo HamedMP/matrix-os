@@ -206,7 +206,7 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
           )}
           {home.removeFailed && !home.removed && (
             <div className="oui-home__undo" role="alert">
-              <span>That change didn't go through. Your list was refreshed.</span>
+              <span>{home.removeFailed}</span>
               <button type="button" className="oui-button oui-button--ghost" onClick={home.dismissRemoved}>Dismiss</button>
             </div>
           )}
