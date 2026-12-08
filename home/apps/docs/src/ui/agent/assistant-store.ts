@@ -51,6 +51,7 @@ import {
 } from "./card-revisions";
 import { joinCards, sharesRevisions } from "./card-join";
 import type { DocumentChange, DocumentSession } from "../../session/index";
+import { selectionText } from "../../agent/assistant";
 
 export const MAX_MESSAGES = 40;
 export const MAX_CARDS = 20;
@@ -112,6 +113,8 @@ export const ASK_CONTEXT_SUGGESTIONS: readonly string[] = ["What does this mean?
 export interface AskContext {
   label: string;
   selection: TextRange;
+  /** The pinned words when pinned; set by the store, so a later edit that moves them is noticed. */
+  quote?: string | null;
 }
 
 export interface AssistantState {
@@ -226,13 +229,33 @@ export class AssistantStore {
 
   ask(question: string): Promise<void> {
     this.say("user", question);
-    const selection = this.state.askContext?.selection ?? this.links.getSelection();
+    const pinned = this.currentAskContext();
+    const selection = pinned?.selection ?? this.links.getSelection();
     return this.run("Answer", (signal, onProgress) => askDocument(this.deps(), { question, selection, signal, onProgress }));
   }
 
   /** Pins (or clears) the "Ask about this" selection and switches to Ask. */
   setAskContext(context: AskContext | null): void {
-    this.patch(context ? { askContext: context, mode: "ask" } : { askContext: null });
+    if (!context) { this.patch({ askContext: null }); return; }
+    const doc = this.options.session.document;
+    const quote = doc ? selectionText(doc, context.selection, this.options.log) : null;
+    this.patch({ askContext: { ...context, quote }, mode: "ask" });
+  }
+
+  /**
+   * The pinned selection if its words are still where they were pinned. Edits
+   * move text but not the stored offsets, so a pin whose words changed is
+   * dropped (with a note) rather than asking about different text.
+   */
+  private currentAskContext(): AskContext | null {
+    const context = this.state.askContext;
+    if (!context) return null;
+    const doc = this.options.session.document;
+    const now = doc ? selectionText(doc, context.selection, this.options.log) : null;
+    if (context.quote && now === context.quote) return context;
+    this.patch({ askContext: null });
+    this.say("agent", "The pinned text changed, so it was unpinned. Select it again to ask about it.");
+    return null;
   }
 
   /**

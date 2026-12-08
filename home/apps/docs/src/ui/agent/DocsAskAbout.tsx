@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
   ASK_ABOUT_DEADLINE_MS, ASK_ABOUT_HISTORY_MAX, AskAboutCard, AskAboutChip, aiAccessMessage, askCardTitle, askContextLabel, isAskAboutShortcut,
-  useAiAccess, type AiAccessBridge, type AskCardStatus,
+  placeAskCard, useAiAccess, type AiAccessBridge, type AskCardStatus,
 } from "../../../../_shared/office-ui";
 import type { TextRange } from "../../../../_shared/office-engine/index";
 import { askDocument, type AgentGenerate, type AnswerResult } from "../../agent/index";
@@ -77,21 +77,35 @@ export function DocsAskAbout({ session, editor, assistantSlot, onOpenAssistant, 
     return () => clearTimeout(timer);
   }, [selection]);
 
-  const anchorOf = useCallback((target: TextRange): { top: number; left: number } | null => {
+  /** The selection's last line box in window coordinates, or null. */
+  const anchorOf = useCallback((target: TextRange): { top: number; bottom: number; left: number } | null => {
     const rects = editor?.getRangeRects(target) ?? [];
     // Without line boxes (a collapsed layout), the paragraph itself anchors the chip.
     const last = rects[rects.length - 1] ?? editor?.getBlockElement(target.end.blockId)?.getBoundingClientRect();
     if (!last) return null;
-    return { top: last.bottom + CHIP_GAP, left: Math.max(8, last.left) };
+    return { top: last.top, bottom: last.bottom, left: last.left };
   }, [editor]);
+  const viewport = () => ({ width: window.innerWidth, height: window.innerHeight });
+
+  // While the card is open it follows its selection when the page scrolls or the window resizes.
+  const [, setLayoutTick] = useState(0);
+  const cardOpen = card !== null;
+  useEffect(() => {
+    if (!cardOpen) return undefined;
+    const relayout = () => setLayoutTick((tick) => tick + 1);
+    window.addEventListener("scroll", relayout, true);
+    window.addEventListener("resize", relayout);
+    return () => { window.removeEventListener("scroll", relayout, true); window.removeEventListener("resize", relayout); };
+  }, [cardOpen]);
 
   const open = useCallback(() => {
     const live = editor?.getSnapshot().selection ?? null;
     const target = live !== null && !live.collapsed ? { start: live.start, end: live.end } : chipShown;
     if (!editor || !target) return;
     const quote = editor.getSelectedText().replace(/\s+/g, " ").trim().slice(0, 4_000);
-    const at = anchorOf(target);
-    if (!at || quote === "") return;
+    const rect = anchorOf(target);
+    if (!rect || quote === "") return;
+    const at = placeAskCard(rect, viewport(), CHIP_GAP);
     setCard({ selection: target, quote, label: askContextLabel({ kind: "text", text: quote, anchor: { label: "", ref: "" } }), at, status: "idle", question: "", result: null, failure: null });
   }, [chipShown, editor, anchorOf]);
 
@@ -154,14 +168,17 @@ export function DocsAskAbout({ session, editor, assistantSlot, onOpenAssistant, 
     onOpenAssistant();
   };
 
-  const chipAt = !card && chipShown ? anchorOf(chipShown) : null;
+  const chipRect = !card && chipShown ? anchorOf(chipShown) : null;
+  const chipAt = chipRect ? { top: chipRect.bottom + CHIP_GAP, left: Math.max(8, chipRect.left) } : null;
+  const cardRect = card ? anchorOf(card.selection) : null;
+  const cardAt = card ? (cardRect ? placeAskCard(cardRect, viewport(), CHIP_GAP) : card.at) : null;
   const fixed = (at: { top: number; left: number }): CSSProperties => ({ position: "fixed", top: at.top, left: at.left });
   return (
     <>
       {chipAt && <AskAboutChip style={fixed(chipAt)} onAsk={open} shortcut={shortcutLabel()} />}
       {card && (
         <AskAboutCard
-          style={fixed(card.at)}
+          style={fixed(cardAt ?? card.at)}
           title={askCardTitle("text")}
           quote={card.quote}
           status={card.status}

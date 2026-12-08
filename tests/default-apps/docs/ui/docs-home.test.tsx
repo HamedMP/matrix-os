@@ -190,6 +190,27 @@ describe("Docs home content (HOME-2)", () => {
     await waitFor(() => expect(screen.queryByText(/Changed elsewhere/)).toBeNull());
   });
 
+  // Fault: keep mine cannot find a row reached through Show more and drops the choice.
+  it("keeps mine on a row beyond the first page", async () => {
+    const { state } = installOfficeHome(true, { rows: Array.from({ length: 52 }, (_, i) => row(`Documents/q-${i}.docx`)) });
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { list: (input: { view: string; cursor?: string; limit?: number }) => Promise<unknown> } } }).MatrixOS.officeHome;
+    officeHome.list = async ({ view, cursor, limit = 24 }) => {
+      const rows = view === "pinned" ? state.rows.filter((r) => r.pinnedAt) : state.rows;
+      const start = cursor ? Number(cursor) : 0;
+      return { items: rows.slice(start, start + limit), nextCursor: start + limit < rows.length ? String(start + limit) : null, counts: { pinned: 0, shared: null, org: null, trash: null }, asOf: new Date().toISOString() };
+    };
+    renderApp();
+    await screen.findByRole("button", { name: "Open q-0.docx" });
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await screen.findByRole("button", { name: "Open q-30.docx" });
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    state.conflictNext = true;
+    fireEvent.click(await screen.findByRole("button", { name: "Pin q-51.docx" }));
+    expect(await screen.findByText(/Changed elsewhere/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "keep mine" }));
+    await waitFor(() => expect(state.rows[51]?.pinnedAt).not.toBeNull());
+  });
+
   // Fault: removing from Recent has no undo, or Undo does not bring the file back.
   it("removes from Recent at once and offers Undo", async () => {
     const { state } = installOfficeHome(true, { rows: [row("Documents/a.docx"), row("Documents/b.docx")] });
