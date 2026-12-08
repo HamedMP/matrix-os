@@ -7,6 +7,7 @@ import { z } from "zod/v4";
  */
 
 export * from "./mobile-rows.js";
+export * from "./mobile-pairing.js";
 
 const BASE64URL_32_BYTES = /^[A-Za-z0-9_-]{43}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;

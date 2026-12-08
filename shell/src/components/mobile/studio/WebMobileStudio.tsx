@@ -14,6 +14,7 @@ import { BrainTab, RabbitsTab } from "./ReachTabs";
 import { useWebMobileStoreFlag } from "./use-web-mobile-studio-flag";
 import { homeComputer } from "./web-mobile-reach";
 import { WebMobileStoreMount } from "./web-mobile-store-mount";
+import { PairComputer } from "./PairComputer";
 import { StudioTab } from "./StudioTab";
 import { useWebDecide, useWebMobileData } from "./use-web-mobile-data";
 import { WebMobileOverlays } from "./web-mobile-overlays";
@@ -54,7 +55,7 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
   const openSession = useMobileShellStore((state) => state.openSession);
   const openSessionView = useMobileShellStore((state) => state.openSessionView);
   const gateway = getGatewayUrl();
-  const [storeOpen, setStoreOpen] = useState(false);
+  const [moreScreen, setMoreScreen] = useState<"list" | "store" | "pair">("list");
   const storeEnabled = useWebMobileStoreFlag();
   const openInClassic = useMobileShellStore((state) => state.openInClassic);
   // The Store installs on and opens apps from this page's own computer (its launcher is here).
@@ -131,23 +132,29 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
       {tab === "inbox" ? <InboxTab data={data} decisions={decisions} now={now} onOpenSession={(computerId, sessionRef) => open({ id: sessionRef, computerId } as StudioSession)} /> : null}
       {tab === "rabbits" ? <RabbitsTab computers={data.computers} /> : null}
       {tab === "brain" ? <BrainTab computers={data.computers} /> : null}
-      {tab === "more" && storeOpen && storeHome ? (
+      {tab === "more" && moreScreen === "store" && storeHome ? (
         <WebMobileStoreMount
           baseUrl={storeHome.baseUrl}
-          onBack={() => setStoreOpen(false)}
+          onBack={() => setMoreScreen("list")}
           onOpenApp={(path) => openInClassic(path)}
           // swarm-stub: Chat does not take a prompt from Web Mobile yet; Build with Matrix opens Chat.
           onBuildWithMatrix={() => openInClassic("__chat__")}
         />
       ) : null}
-      {tab === "more" && !(storeOpen && storeHome) ? (
+      {tab === "more" && moreScreen === "pair" ? <PairComputer onBack={() => setMoreScreen("list")} /> : null}
+      {tab === "more" && (moreScreen === "list" || (moreScreen === "store" && !storeHome)) ? (
         <div className="flex flex-1 flex-col overflow-y-auto px-4 pt-[max(env(safe-area-inset-top),12px)]">
           <h1 className="pb-2 text-[30px] font-semibold leading-[41px]">More</h1>
+          <h2 className="pt-2 text-xs font-medium text-muted-foreground">Computers</h2>
+          <button type="button" onClick={() => setMoreScreen("pair")} className="flex min-h-[60px] flex-col justify-center text-left">
+            <span className="text-base">Add a computer</span>
+            <span className="text-xs text-muted-foreground">Pair a laptop, server or Pi with its code</span>
+          </button>
           <h2 className="pt-2 text-xs font-medium text-muted-foreground">Notifications</h2>
           <WebPushSettingsRow />
           <h2 className="pt-4 text-xs font-medium text-muted-foreground">Apps</h2>
           {storeEnabled && storeHome ? (
-            <button type="button" onClick={() => setStoreOpen(true)} className="flex min-h-[60px] flex-col justify-center text-left">
+            <button type="button" onClick={() => setMoreScreen("store")} className="flex min-h-[60px] flex-col justify-center text-left">
               <span className="text-base">Store</span>
               <span className="text-xs text-muted-foreground">Free apps for your computer</span>
             </button>
