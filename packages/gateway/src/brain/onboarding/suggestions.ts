@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { sql, type Kysely } from "kysely";
 import {
   BRAIN_UNDO_WINDOW_MS, type BrainNotedChip, type BrainOnboardingState, type BrainOnboardingSummary, type BrainSuggestion, type BrainSuggestionsResponse,
-  BrainSuggestableAppSchema,
+  BrainOnboardingStateSchema, BrainSuggestableAppSchema,
 } from "@matrix-os/contracts/brain";
 import type { BrainDatabase } from "../database.js";
 import { BrainError } from "../errors.js";
@@ -100,25 +100,8 @@ export class BrainSuggestionService {
       // Never report an app as set up when it is not there to open.
       if (!target || !(await this.installed(target.key))) throw new BrainError("not_found");
     }
-    const query = this.db.updateTable("brain_suggestions").where("id", "=", id).where("owner_id", "=", ownerId).where("revision", "=", baseRevision)
-      .where((eb) => eb.exists(eb.selectFrom("brain_onboarding_sessions").select("id")
-        .whereRef("id", "=", "brain_suggestions.session_id").where("owner_id", "=", ownerId)
-        .where("stage", "=", "suggestions").where("status", "=", "active").where("expires_at", ">", this.now())
-        .forUpdate()));
-    const row = decision === "undo"
-      ? await query.set({ status: sql`coalesce(previous_status, 'pending')`, previous_status: null, undo_until: null, revision: sql`revision + 1` })
-        .where("undo_until", ">", new Date(now.getTime() - UNDO_GRACE_MS)).returningAll().executeTakeFirst()
-      : await query.set({ previous_status: sql`status`, status: decision === "accept" ? "accepted" : "declined",
-        undo_until: new Date(now.getTime() + BRAIN_UNDO_WINDOW_MS), revision: sql`revision + 1` }).returningAll().executeTakeFirst();
-    if (!row) {
-      const current = await this.db.selectFrom("brain_suggestions").select(["id", "payload", "status", "revision", "undo_until"])
-        .where("id", "=", id).where("owner_id", "=", ownerId).executeTakeFirst();
-      if (!current) throw new BrainError("not_found");
-      throw new BrainSuggestionConflict(toSuggestion(current));
-    }
-    const suggestion = toSuggestion(row);
-    // Placement runs after the decision committed; it is idempotent (WS-9), and a failure leaves the
-    // decision standing: the app opens from the launcher either way.
+    const suggestion = await this.db.transaction().execute((trx) => this.recordDecision(trx, ownerId, id, decision, baseRevision, now));
+    // Desktop placement is an independent, idempotent effect. The app is available from the launcher even if placement fails.
     const placer = suggestion.status === "accepted" ? this.placer() : null;
     if (placer) {
       const placed = await placer.placeNew(suggestion.app).catch((error: unknown) => {
@@ -130,14 +113,32 @@ export class BrainSuggestionService {
     return suggestion;
   }
 
-  /** Seeds the People app with Noted people when People is accepted (see seed-apps.ts). */
-  async seedPeople(noted: readonly BrainNotedChip[]): Promise<number> {
-    try {
-      return await seedPeopleApp(this.db, noted);
-    } catch (error: unknown) {
-      console.warn("[brain] People app seed failed:", error instanceof Error ? error.name : typeof error);
-      return 0;
+  private async recordDecision(db: Kysely<BrainDatabase>, ownerId: string, id: string, decision: "accept" | "not_now" | "undo", baseRevision: number, now: Date) {
+    const query = db.updateTable("brain_suggestions").where("id", "=", id).where("owner_id", "=", ownerId).where("revision", "=", baseRevision)
+      .where((eb) => eb.exists(eb.selectFrom("brain_onboarding_sessions").select("id")
+        .whereRef("id", "=", "brain_suggestions.session_id").where("owner_id", "=", ownerId)
+        .where("stage", "=", "suggestions").where("status", "=", "active").where("expires_at", ">", this.now())
+        .forUpdate()));
+    const row = decision === "undo"
+      ? await query.set({ status: sql`coalesce(previous_status, 'pending')`, previous_status: null, undo_until: null, revision: sql`revision + 1` })
+        .where("undo_until", ">", new Date(now.getTime() - UNDO_GRACE_MS)).returningAll().executeTakeFirst()
+      : await query.set({ previous_status: sql`status`, status: decision === "accept" ? "accepted" : "declined",
+        undo_until: new Date(now.getTime() + BRAIN_UNDO_WINDOW_MS), revision: sql`revision + 1` }).returningAll().executeTakeFirst();
+    if (!row) {
+      const current = await db.selectFrom("brain_suggestions").select(["id", "payload", "status", "revision", "undo_until"])
+        .where("id", "=", id).where("owner_id", "=", ownerId).executeTakeFirst();
+      if (!current) throw new BrainError("not_found");
+      throw new BrainSuggestionConflict(toSuggestion(current));
     }
+    const suggestion = toSuggestion(row);
+    if (suggestion.status === "accepted" && suggestion.app === "brain-people") {
+      const session = await db.selectFrom("brain_onboarding_sessions").select(["confirmed_people", "noted"])
+        .where("id", "=", row.session_id).where("owner_id", "=", ownerId).executeTakeFirstOrThrow();
+      // Older completed reviews predate the confirmed_people snapshot.
+      const people = BrainOnboardingStateSchema.shape.noted.parse(session.confirmed_people ?? session.noted);
+      await seedPeopleApp(db, people);
+    }
+    return suggestion;
   }
 
   /** C8: only accepted apps, read back from the database, plus true counts. */

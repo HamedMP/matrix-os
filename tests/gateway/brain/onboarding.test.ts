@@ -171,6 +171,40 @@ describe("Her onboarding writes person notes (O-4)", () => {
 });
 
 describe("Accepting People seeds the People app (C6 → D2)", () => {
+  it("uses the reviewed people from the accepted suggestion if another interview opens during placement", async () => {
+    const { sql } = await import("kysely");
+    let openNextInterview: () => Promise<void>;
+    const h = await createBrainHarness({ appPlacer: {
+      placeNew: async () => { await openNextInterview(); return "added"; },
+    } });
+    try {
+      await sql`CREATE SCHEMA "brain-people"`.execute(h.db);
+      await sql`CREATE TABLE "brain-people".people (name text, relation text)`.execute(h.db);
+      const start = () => h.request("/onboarding/start", { method: "POST" }).then(session);
+      const first = await start();
+      const withMia = await session(await h.request("/onboarding/answers", { method: "POST", body: json({
+        sessionId: first.id, baseRevision: first.revision, text: "My daughter Mia.",
+      }) }));
+      const reviewed = await confirmAfterTalk(h, withMia);
+      let nextId: string | undefined;
+      openNextInterview = async () => {
+        await session(await h.request("/onboarding/complete", { method: "POST", body: json({
+          sessionId: reviewed.id, baseRevision: reviewed.revision,
+        }) }));
+        nextId = (await start()).id;
+      };
+      const { suggestions } = await (await h.request("/onboarding/suggestions")).json();
+      const people = suggestions.find((s: { app: string }) => s.app === "brain-people");
+      const response = await h.request(`/onboarding/suggestions/${people.id}/decision`, {
+        method: "POST", body: json({ decision: "accept", baseRevision: people.revision }),
+      });
+      expect(response.status).toBe(200);
+      expect(nextId).toBeDefined();
+      expect(nextId).not.toBe(first.id);
+      expect((await sql`SELECT name, relation FROM "brain-people".people`.execute(h.db)).rows)
+        .toEqual([{ name: "Mia", relation: "daughter" }]);
+    } finally { await h.close(); }
+  });
   it("adds each Noted person once, with relation, and skips people already there", async () => {
     const { sql } = await import("kysely");
     const { mkdir, writeFile } = await import("node:fs/promises");
