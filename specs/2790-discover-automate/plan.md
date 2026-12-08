@@ -21,7 +21,7 @@ Spec: `spec.md` · Ticket: ENG-768 (all stacks share it; each PR links ENG-768 a
 - `packages/contracts/package.json`: export `"./discovery"`.
 - The WS-2 App OS registry (`packages/contracts/src/app-os/operations.ts`, its `PUBLIC_API_BINDINGS`, and `scopes.ts` for `discovery.automation`; PR #3948): one import line each, with the Discover operations defined in `packages/contracts/src/discovery/operations.ts` (owned here).
 - `packages/gateway/src/server.ts`: `startDiscovery(...)` plus one shutdown line.
-- `packages/gateway/src/auth.ts`: `/ws/discovery/live` in `WS_QUERY_TOKEN_PATHS` (line 118).
+- `packages/gateway/src/auth.ts`: one pattern for `/ws/discovery/live/{sessionId}` (session id validated by its schema) in `WS_QUERY_TOKEN_PATH_PATTERNS` (line 129), because `WS_QUERY_TOKEN_PATHS` matches exact paths only.
 - `packages/platform/src/main.ts`: route-registration line.
 - `packages/platform/src/feature-flags/server-flags.ts`: the Discover flags in `PLATFORM_FEATURE_FLAGS` (line 21).
 - `shell/src/components/Desktop.tsx` and `shell/src/components/canvas/CanvasWindow.tsx`: one `__discover__` case each.
@@ -121,7 +121,7 @@ Every layer: failing tests (red proof recorded in the PR) → implementation →
   - WS-14's `mock` adapter provides captions and barge-in, and every frame Discover forwards parses with the real `VoiceServerFrame`/`VoiceClientFrame` schemas;
   - no WS-14 session is opened (and no audio leaves the browser) before the consent row commits;
   - `allowance_exhausted` pauses the session, keeps the transcript and offers writing;
-  - the member path `/ws/discovery/live` rejects a ticket bound to another principal;
+  - a browser connection to `/ws/discovery/live/<sessionId>` with a query ticket is accepted through the pattern list, a malformed session id is refused, and the member path rejects a ticket bound to another principal;
   - a fault injection drops the socket → reconnecting at 800 ms, lost at 5 s, resume at the same topic;
   - hard stop at limit + 2 min.
 - Acceptance: E2 (through live), E4; the voice perf budgets with the fake adapter.

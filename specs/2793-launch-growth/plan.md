@@ -93,7 +93,7 @@ The gates per layer: `typecheck`, `check:patterns`, `test`, react-doctor (when `
   - `ui/src/growth/ClaimHoldCard.tsx`;
   - events `matrix_waitlist_{invited,claimed,hold_expired}`.
 - **Failing tests first:**
-  - `holds-repository.test.ts`: a hold counts against the cap; the hold and its `free_tier_invites` row commit together; 20 concurrent claims of one token give exactly one success; an expired hold is refused after the 2 min grace.
+  - `holds-repository.test.ts`: a hold counts against the cap; the hold and its `free_tier_invites` row commit together; 20 concurrent claims of one token give exactly one success; a claim received before expiry but committed within the 2 min grace succeeds; a claim received after `expires_at` is refused with `hold_expired` even inside the grace; any claim is refused after the grace.
   - `hold-sweeper.test.ts`: single-flight across two workers; released within 60 s; idempotent on rerun.
   - `outbox-sender.test.ts`: 10 s provider timeout; at most 5 attempts; no address in logs; missing provider → hold still valid, in-app notice shown.
   - `claim-routes.test.ts`: owner mismatch returns 403; the token is compared by hash.
