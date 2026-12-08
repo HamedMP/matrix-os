@@ -1,12 +1,18 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createViewInstaller } from "../../packages/gateway/src/views/install";
 import { INSTALLED_RECORD } from "../../packages/gateway/src/views/install-store";
 
 const source = { git: "https://github.com/acme/view" };
+const { rename: realRename } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...fs, rename: vi.fn(fs.rename) };
+});
+
 let home: string;
 let installer: ReturnType<typeof createViewInstaller>;
 let appDir: string;
@@ -37,6 +43,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.mocked(rename).mockReset();
   await installer.close();
   await rm(home, { recursive: true, force: true });
 });
@@ -59,6 +66,38 @@ describe("updates preserve changes to installed views", () => {
     await mutate(appDir);
     await expect(installer.commit(preview.previewId, [])).rejects.toMatchObject({ code: "conflict" });
     expect(JSON.parse(await readFile(join(appDir, "matrix.json"), "utf8")).version).toBe("1.0.0");
+  });
+
+  it("restores the installed app when a write lands between verification and the swap", async () => {
+    const preview = await installer.preview(source);
+    vi.mocked(rename).mockImplementation(async (from, to) => {
+      if (from === appDir) await writeFile(join(appDir, "assets", "app.js"), "concurrent edit");
+      await realRename(from, to);
+    });
+    await expect(installer.commit(preview.previewId, [])).rejects.toMatchObject({ code: "conflict" });
+    expect(await readFile(join(appDir, "assets", "app.js"), "utf8")).toBe("concurrent edit");
+    expect(JSON.parse(await readFile(join(appDir, "matrix.json"), "utf8")).version).toBe("1.0.0");
+  });
+
+  it("keeps a write after the second verification recoverable across restart", async () => {
+    const preview = await installer.preview(source);
+    let movedAside: string | undefined;
+    vi.mocked(rename).mockImplementation(async (from, to) => {
+      if (from === appDir) movedAside = String(to);
+      if (movedAside && to === appDir) await writeFile(join(movedAside, "notes.txt"), "late edit");
+      await realRename(from, to);
+    });
+    await installer.commit(preview.previewId, []);
+    vi.mocked(rename).mockReset();
+    await installer.close();
+    installer = createViewInstaller({ homePath: home, stagingRoot: join(home, "staging") });
+    await installer.ready();
+    const trash = join(home, "system", "view-trash");
+    const [undoRecord] = (await readdir(trash)).filter((name) => name.endsWith(".json"));
+    expect(undoRecord).toBeDefined();
+    await installer.uninstall("view:example.main");
+    await installer.undo(undoRecord!.slice(0, -5));
+    expect(await readFile(join(appDir, "notes.txt"), "utf8")).toBe("late edit");
   });
 
   it("records the hashes of shipped files and the generated manifest on every install and update", async () => {

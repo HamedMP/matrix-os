@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, opendir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, open, opendir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod/v4";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
@@ -83,16 +83,23 @@ export async function hashInstalledFiles(dir: string): Promise<InstalledFile[] |
   return files.sort((a, b) => a.path < b.path ? -1 : Number(a.path > b.path));
 }
 
-/** Unknown contents (including old path-only records) are treated as locally changed. */
-export async function hasLocalChanges(dir: string): Promise<boolean> {
-  if (!await realDirectory(dir)) return true;
+export async function readInstalledRecord(dir: string) {
+  if (!await realDirectory(dir)) return null;
   const record = await readBoundedJsonFileWithIdentity(join(dir, INSTALLED_RECORD), MAX_RECORD_BYTES);
   const parsed = InstalledRecordSchema.safeParse(record?.value);
-  if (!parsed.success) return true;
-  const actual = await hashInstalledFiles(dir);
-  const expected = parsed.data.files;
-  return !actual || actual.length !== expected.length || actual.some((file, i) =>
-    file.path !== expected[i]!.path || file.sha256 !== expected[i]!.sha256);
+  return parsed.success ? parsed.data : null;
+}
+
+function sameFiles(actual: InstalledFile[] | null, expected: InstalledFile[]): boolean {
+  return actual !== null && actual.length === expected.length && actual.every((file, i) =>
+    file.path === expected[i]!.path && file.sha256 === expected[i]!.sha256);
+}
+
+/** Unknown contents (including old path-only records) are treated as locally changed. */
+export async function hasLocalChanges(dir: string, expected: NonNullable<Awaited<ReturnType<typeof readInstalledRecord>>>): Promise<boolean> {
+  const record = await readInstalledRecord(dir);
+  return record?.digest !== expected.digest || !sameFiles(record.files, expected.files)
+    || !sameFiles(await hashInstalledFiles(dir), expected.files);
 }
 
 const PREVIOUS = /^\.([a-z0-9][a-z0-9-]{0,63})\.previous-[0-9a-f-]{36}$/;
@@ -144,24 +151,27 @@ export async function sweepStaging(
   }
 }
 
-/** An uninstall that can be undone, persisted next to the moved folder so it survives a restart. */
-export interface UndoRecord { token: string; app: string; path: string; expiresAt: number }
-const UndoRecordSchema = z.object({ token: z.string().regex(/^vun_[a-z0-9]{24}$/), app: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/), expiresAt: z.number().int() });
+/** A displaced installation, persisted next to the moved folder so it survives a restart. */
+const UndoRecordSchema = z.object({
+  token: z.string().regex(/^vun_[a-z0-9]{24}$/),
+  app: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+  expiresAt: z.number().int(),
+  stagingId: z.uuid().optional(),
+});
+export type UndoRecord = z.infer<typeof UndoRecordSchema> & { path: string };
 
 export async function writeUndoRecord(undoRoot: string, record: UndoRecord): Promise<void> {
-  await writeFile(join(undoRoot, `${record.token}.json`), JSON.stringify({ token: record.token, app: record.app, expiresAt: record.expiresAt }), { flag: "wx" });
+  if (!await realDirectory(undoRoot)) throw new Error("Missing view undo directory");
+  const { token, app, expiresAt, stagingId } = record;
+  await writeFile(join(undoRoot, `${token}.json`), JSON.stringify({ token, app, expiresAt, stagingId }), { flag: "wx" });
 }
 
 export async function readUndoRecord(undoRoot: string, token: string): Promise<UndoRecord | null> {
-  if (!/^vun_[a-z0-9]{24}$/.test(token)) return null;
-  try {
-    const parsed = UndoRecordSchema.safeParse(JSON.parse(await readFile(join(undoRoot, `${token}.json`), "utf8")));
-    if (!parsed.success || parsed.data.token !== token) return null;
-    return { ...parsed.data, path: join(undoRoot, `${token}-${parsed.data.app}`) };
-  } catch (error: unknown) {
-    if (isMissing(error) || error instanceof SyntaxError) return null;
-    throw error;
-  }
+  if (!/^vun_[a-z0-9]{24}$/.test(token) || !await realDirectory(undoRoot)) return null;
+  const file = await readBoundedJsonFileWithIdentity(join(undoRoot, `${token}.json`), 1024);
+  const parsed = UndoRecordSchema.safeParse(file?.value);
+  if (!parsed.success || parsed.data.token !== token) return null;
+  return { ...parsed.data, path: join(undoRoot, `${token}-${parsed.data.app}`) };
 }
 
 export async function removeUndo(undoRoot: string, record: Pick<UndoRecord, "token" | "path">): Promise<void> {
@@ -171,6 +181,7 @@ export async function removeUndo(undoRoot: string, record: Pick<UndoRecord, "tok
 
 /** Every undo record in the trash, for the sweep. A moved folder without a record is judged by `orphanMaxAgeMs`. */
 export async function listUndo(undoRoot: string): Promise<{ records: UndoRecord[]; orphans: string[] }> {
+  if (!await realDirectory(undoRoot)) return { records: [], orphans: [] };
   let names: string[];
   try { names = await readdir(undoRoot); }
   catch (error: unknown) { if (isMissing(error)) return { records: [], orphans: [] }; throw error; }
@@ -182,6 +193,20 @@ export async function listUndo(undoRoot: string): Promise<{ records: UndoRecord[
   }
   const orphans = names.filter((n) => /^vun_[a-z0-9]{24}-[a-z0-9][a-z0-9-]{0,63}$/.test(n) && !tokens.has(n.slice(0, 28))).map((n) => join(undoRoot, n));
   return { records, orphans };
+}
+
+/** A surviving staging directory identifies an update that did not publish its new version. */
+export async function recoverInterruptedUpdates(appsDir: string, undoRoot: string): Promise<void> {
+  const { records } = await listUndo(undoRoot);
+  for (const record of records) {
+    if (!record.stagingId || !await realDirectory(record.path)) continue;
+    if (!await realDirectory(join(appsDir, `.${record.app}.installing-${record.stagingId}`))) continue;
+    const target = join(appsDir, record.app);
+    const targetStat = await lstat(target).catch((error: unknown) => { if (isMissing(error)) return null; throw error; });
+    if (targetStat) continue;
+    await rename(record.path, target);
+    await rm(join(undoRoot, `${record.token}.json`), { force: true });
+  }
 }
 
 /** One operation at a time per key (an app slug): installs, updates and uninstalls of one app never interleave. */
