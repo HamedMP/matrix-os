@@ -8,7 +8,8 @@ import { useCommandStore } from "@/stores/commands";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { setWebStudioAvailable } from "@/lib/web-desktop-app-launch";
 import { WebStudio } from "./WebStudio";
-import { useShellStudioFlags } from "./use-shell-studio-flags";
+import { useShellFlagLookup, useShellStudioFlags } from "./use-shell-studio-flags";
+import { useWebStudioCommandMirror } from "./use-web-studio-command-mirror";
 
 const openStudio = () => useWebStudioShell.getState().setView("studio");
 
@@ -22,6 +23,8 @@ export function WebViewHost(props: ComponentProps<typeof Desktop>) {
   const setView = useWebStudioShell((s) => s.setView);
   useStudioRootAttributes(flags.shell === true);
   usePublishStudioViewMenu(flags.shell === true ? openStudio : null);
+  const isFlagOn = useShellFlagLookup();
+  useWebStudioCommandMirror(flags.shell === true, isFlagOn);
 
   useEffect(() => {
     setWebStudioAvailable(flags.shell === true);
