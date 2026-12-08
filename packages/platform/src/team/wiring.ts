@@ -20,7 +20,7 @@ import { createTeamOrgGate, type TeamOrgGate } from "./feature-gate.js";
 import { TeamGroups } from "./groups.js";
 import { createTeamInviteRoutes } from "./invite-routes.js";
 import { TeamInvites, type TeamInviteUpstream } from "./invites.js";
-import { TeamAppAccess } from "./app-access.js";
+import { TeamAppAccess, type TeamAppAccessDeps } from "./app-access.js";
 import { createTeamAppAccessRoutes } from "./app-access-routes.js";
 import { createTeamJoinRoutes } from "./join-routes.js";
 import { TeamJoin, type JoinUpstream } from "./join.js";
@@ -68,6 +68,8 @@ export async function createTeamOrg(options: {
   resolveMemberProfiles?(actorIds: readonly string[]): Promise<Map<string, TeamMemberProfile>>;
   inviteUpstream?: TeamInviteUpstream;
   joinUpstream?: JoinUpstream;
+  /** Platform-to-home activation of an approved org share; unwired until the gateway offers the endpoint. */
+  activateOrgAudience?: TeamAppAccessDeps["activateOrgAudience"];
   startTimers?: boolean;
   now?: () => Date;
 }): Promise<TeamOrgComposition> {
@@ -131,6 +133,7 @@ export async function createTeamOrg(options: {
       db: options.db,
       now,
       isCurrentMember: (input) => access.projection.isCurrentMember(input),
+      ...(options.activateOrgAudience ? { activateOrgAudience: options.activateOrgAudience } : {}),
       ...(resolveProfiles ? { resolveNames: async (actorIds: readonly string[]) => new Map([...(await resolveProfiles(actorIds)).entries()]
         .flatMap(([actorId, profile]) => (profile.displayName ? [[actorId, profile.displayName] as const] : []))) } : {}),
     });
@@ -163,7 +166,7 @@ export async function createTeamOrg(options: {
     const requests = appAccess;
     sweepTimer = setInterval(() => {
       if (sweeping) return;
-      sweeping = Promise.all([sweeper.expireDue(), joiner.retryAwaitingUpstream(), joiner.settleProjectedEmailInvites(), cleaner.run(), sweepRevokes?.(), requests.expireDue()])
+      sweeping = Promise.all([sweeper.expireDue(), joiner.retryAwaitingUpstream(), joiner.settleProjectedEmailInvites(), cleaner.run(), sweepRevokes?.(), requests.sweep()])
         .catch((error: unknown) => console.warn("[team] invite expiry sweep failed", error instanceof Error ? error.name : "UnknownError"))
         .finally(() => { sweeping = undefined; });
     }, INVITE_SWEEP_INTERVAL_MS);

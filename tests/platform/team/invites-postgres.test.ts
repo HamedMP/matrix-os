@@ -314,8 +314,54 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("team groups and invites 
     ]);
     expect(decisions.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     const row = await db.selectFrom("organization_access_requests").select(["state", "revision"]).where("request_id", "=", request.requestId).executeTakeFirstOrThrow();
-    expect(["approved", "denied"]).toContain(row.state);
+    // The share is stopped, so a winning approve is an intent (`approving`), never `approved`.
+    expect(["approving", "denied"]).toContain(row.state);
     expect(row.revision).toBe(request.revision + 1);
+  });
+
+  it("access requests: an approval settles exactly once against concurrent settles, a deny and the directory event", async () => {
+    await bootstrapPlatformCollaborationDatabase(db as never);
+    const access = new TeamAppAccess({ db, isCurrentMember: async () => true });
+    const auditCount = async (scopeId: string, action: string) => Number((await db.selectFrom("organization_audit").select((eb) => eb.fn.countAll<string>().as("count"))
+      .where("subject_ref", "=", scopeId).where("action", "=", action).executeTakeFirstOrThrow()).count);
+    for (let round = 0; round < 6; round += 1) {
+      const scopeId = randomUUID();
+      const requester = `user_settle${String(round).padStart(15, "0")}`;
+      await sql`INSERT INTO collaboration_directory (scope_id, runtime_id, owner_id, kind, organization_id, audience, authority_generation, metadata_revision, last_event_id, updated_at, app_id, app_name, app_state)
+        VALUES (${scopeId}, 'vps:owner', ${admin}, 'app', ${org}, NULL, 1, 1, ${randomUUID()}, now(), 'expenses', 'Expenses', 'stopped')`.execute(db);
+      const request = await access.createRequest({ actorId: requester, scopeId, level: "use" });
+      const approving = await access.decide({ actorId: admin, requestId: request.requestId, decision: "approve", revision: request.revision });
+      expect(approving.state).toBe("approving");
+      await Promise.allSettled([
+        sql`UPDATE collaboration_directory SET app_state = 'active', audience = 'current_membership' WHERE scope_id = ${scopeId}`.execute(db),
+        access.settleActivations({ scopeId }),
+        access.decide({ actorId: admin, requestId: request.requestId, decision: "deny", revision: approving.revision }),
+        access.settleActivations({ scopeId }),
+        access.settleActivations({ ownerId: admin }),
+      ]);
+      await access.settleActivations({ scopeId });
+      const row = await db.selectFrom("organization_access_requests").select(["state", "revision"]).where("request_id", "=", request.requestId).executeTakeFirstOrThrow();
+      expect(["approved", "denied"]).toContain(row.state);
+      expect(row.revision).toBe(request.revision + 2);
+      expect(await auditCount(scopeId, "team.access_request.approved")).toBe(row.state === "approved" ? 1 : 0);
+      expect(await auditCount(scopeId, "team.access_request.denied")).toBe(row.state === "denied" ? 1 : 0);
+    }
+  });
+
+  it("access requests: two approvals of a live share at one revision record one decision and one audit entry", async () => {
+    await bootstrapPlatformCollaborationDatabase(db as never);
+    const scopeId = randomUUID();
+    await sql`INSERT INTO collaboration_directory (scope_id, runtime_id, owner_id, kind, organization_id, audience, authority_generation, metadata_revision, last_event_id, updated_at, app_id, app_name, app_state)
+      VALUES (${scopeId}, 'vps:owner', ${admin}, 'app', ${org}, 'current_membership', 1, 1, ${randomUUID()}, now(), 'expenses', 'Expenses', 'active')`.execute(db);
+    const access = new TeamAppAccess({ db, isCurrentMember: async () => true });
+    const request = await access.createRequest({ actorId: "user_requester000000000000", scopeId, level: "use" });
+    const decisions = await Promise.allSettled(Array.from({ length: 4 }, () =>
+      access.decide({ actorId: admin, requestId: request.requestId, decision: "approve", revision: request.revision })));
+    expect(decisions.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    const audit = await db.selectFrom("organization_audit").select("action").where("subject_ref", "=", scopeId).execute();
+    expect(audit).toEqual([{ action: "team.access_request.approved" }]);
+    expect((await db.selectFrom("organization_access_requests").select(["state", "revision"]).where("request_id", "=", request.requestId).executeTakeFirstOrThrow()))
+      .toEqual({ state: "approved", revision: request.revision + 1 });
   });
 
   it("deny and revoke of the same invite at once both finish (one lock order, no deadlock)", async () => {
