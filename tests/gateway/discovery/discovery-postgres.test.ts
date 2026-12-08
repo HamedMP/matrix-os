@@ -366,15 +366,16 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and sessi
     expect((await db.selectFrom("discovery_interview_sessions").select("state").where("id", "=", session.id).executeTakeFirstOrThrow()).state).toBe("active");
   });
 
-  it("keeps a reminder unspent while the adapter is pending and dispatches a double click once", async () => {
+  it("keeps one unspent reminder dispatch pending even when a retry waits past five minutes", async () => {
     await agree("member:reminder");
     const [invitation] = (await runtime.interviews!.invitations(pid, iid)).items;
     const other = pg.connect(1);
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     let deliveries = 0;
+    let clock = new Date(Date.now() + 2 * 86_400_000);
     const options = {
-      now: () => new Date(Date.now() + 2 * 86_400_000),
+      now: () => clock,
       hostKey: async () => hostKeyFromBytes(randomBytes(32)),
       inbox: { push: async () => {
         deliveries += 1;
@@ -390,6 +391,8 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and sessi
     try {
       await Promise.race([entered.promise, first.then(() => { throw new Error("expected a pending delivery"); })]);
       expect((await duplicate.invitations(pid, iid)).items[0]).toMatchObject({ remindCount: 0, lastRemindedAt: null });
+      expect(await duplicate.remind(pid, iid, [invitation!.id])).toMatchObject({ reminded: [], delivered: 0 });
+      clock = new Date(clock.getTime() + 6 * 60_000);
       expect(await duplicate.remind(pid, iid, [invitation!.id])).toMatchObject({ reminded: [], delivered: 0 });
       expect(deliveries).toBe(1);
     } finally {
