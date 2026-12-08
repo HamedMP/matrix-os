@@ -5,6 +5,19 @@ import type { ComputersNamespace } from "./computers.js";
 import { createClientFlags, type ClientFlags } from "./flags.js";
 import { buildNamespaces, callOperation, GATEWAY_CALL_NAMES, type GatewayCallName, type GatewayNamespaces } from "./namespaces.js";
 import type { CallOptions, ClientTransport } from "./transport.js";
+import type { AppOsSubscribeName } from "@matrix-os/contracts/app-os";
+import type { StreamCursor } from "@matrix-os/contracts/public-api";
+import { sseConnector } from "./stream-sse.js";
+import { subscribeWithResume, type Subscription } from "./subscribe.js";
+
+export interface SubscribeHandlers<E> {
+  /** Resume point, usually the cursor your snapshot returned. */
+  after?: StreamCursor;
+  onEvent(event: E, frame: { seq: number; cursor: StreamCursor }): void;
+  /** Refetch your snapshot after a gap; resolve with its cursor. */
+  resync(): Promise<StreamCursor | undefined>;
+}
+export type SubscribeFn = <E = unknown>(operation: AppOsSubscribeName, handlers: SubscribeHandlers<E>) => Subscription;
 import { httpTransport, type ClientAuth } from "./transport-http.js";
 
 /** One computer: the gateway namespaces, its own flags and its own connection state (spec 2773 S1, S4). */
@@ -14,20 +27,48 @@ export type ComputerClient = GatewayNamespaces & {
   readonly flags: ClientFlags;
   describe(options?: CallOptions): Promise<AppOsOutput<"system.describe">>;
   call<N extends GatewayCallName>(name: N, input?: unknown, options?: CallOptions): Promise<AppOsOutput<N>>;
+  /** A `subscribe` operation with the S5 rules: resumes from its cursor, resyncs on a gap (spec 2773 S5). */
+  subscribe: SubscribeFn;
   dispose(): void;
 };
 
-export function createComputerClient(slot: string, transport: ClientTransport, connection: ConnectionMonitor): ComputerClient {
+export function createComputerClient(slot: string, transport: ClientTransport, connection: ConnectionMonitor, subscribe: SubscribeFn = unavailableSubscribe): ComputerClient {
   const describe = (options?: CallOptions) => callOperation(transport, "system.describe", {}, options);
   const flags = createClientFlags(async () => (await describe()).flags as Partial<Record<StudioV2Flag, boolean>>);
   return Object.assign(buildNamespaces(GATEWAY_CALL_NAMES, transport), {
-    slot, connection, flags, describe,
+    slot, connection, flags, describe, subscribe,
     call: <N extends GatewayCallName>(name: N, input?: unknown, options?: CallOptions) => callOperation(transport, name, input, options),
     dispose: () => connection.dispose(),
   }) as unknown as ComputerClient;
 }
 
 export const MAX_COMPUTER_CLIENTS = 64;
+
+const unavailableSubscribe: SubscribeFn = (_operation, handlers) => {
+  void handlers.resync().catch((error: unknown) => console.warn("[matrix-client] resync failed", error instanceof Error ? error.name : "UnknownError"));
+  return { cursor: () => handlers.after, close: () => undefined };
+};
+
+/** Subscriptions over SSE against one gateway base URL. */
+export function sseSubscribe(base: () => Promise<string>, auth: ClientAuth, connection: ConnectionMonitor, fetcher?: typeof fetch): SubscribeFn {
+  return (operation, handlers) => {
+    let connector: ReturnType<typeof sseConnector> | null = null;
+    return subscribeWithResume({
+      ...(handlers.after ? { after: handlers.after } : {}),
+      onEvent: handlers.onEvent as never, resync: handlers.resync, connection,
+      connect: (after, streamHandlers) => {
+        let inner: { close(): void } | null = null;
+        let closed = false;
+        void base().then((baseUrl) => {
+          if (closed) return;
+          connector ??= sseConnector({ baseUrl, operation, auth, connection, ...(fetcher ? { fetch: fetcher } : {}) });
+          inner = connector(after, streamHandlers as never);
+        }, () => streamHandlers.onClose());
+        return { close: () => { closed = true; inner?.close(); } };
+      },
+    });
+  };
+}
 
 /**
  * Resolves `client.computer(slot)`. A computer's gateway is reached through
@@ -40,7 +81,7 @@ export function createComputerDirectory(options: {
   fetch?: typeof fetch;
   computers: ComputersNamespace;
   /** The computer this renderer is served from, reached at `gatewayUrl` without a lookup. */
-  local?: { slot: string; transport: ClientTransport; connection: ConnectionMonitor };
+  local?: { slot: string; transport: ClientTransport; connection: ConnectionMonitor; subscribe?: SubscribeFn };
 }) {
   const clients = new Map<string, ComputerClient>();
   function lazyTransport(slot: string, connection: ConnectionMonitor): ClientTransport {
@@ -68,8 +109,12 @@ export function createComputerDirectory(options: {
       return cached;
     }
     const client = options.local && options.local.slot === slot
-      ? createComputerClient(slot, options.local.transport, options.local.connection)
-      : (() => { const connection = createConnectionMonitor(); return createComputerClient(slot, lazyTransport(slot, connection), connection); })();
+      ? createComputerClient(slot, options.local.transport, options.local.connection, options.local.subscribe)
+      : (() => {
+        const connection = createConnectionMonitor();
+        const base = () => options.computers.get(slot).then((computer) => `${options.platformUrl.replace(/\/+$/, "")}${computer.gatewayPath}`);
+        return createComputerClient(slot, lazyTransport(slot, connection), connection, sseSubscribe(base, options.auth, connection, options.fetch));
+      })();
     if (clients.size >= MAX_COMPUTER_CLIENTS) {
       const [oldest, evicted] = clients.entries().next().value!;
       clients.delete(oldest);
