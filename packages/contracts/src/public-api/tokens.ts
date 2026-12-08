@@ -9,6 +9,8 @@ import { APP_OS_SCOPE_NAMES, APP_OS_SCOPES, type AppOsScope } from "#app-os/scop
 export const API_TOKEN_AUDIENCE = "matrix-os-api";
 export const API_TOKEN_ISSUER = "matrix-os-platform";
 export const API_ACCESS_TTL_SEC = 300;
+/** Clock skew a computer accepts on an access JWT; issuance keeps every JWT this far inside its parent token's life. */
+export const API_VERIFIER_CLOCK_TOLERANCE_SEC = 30;
 export const API_TOKEN_PREFIX = "mtx_live_";
 export const API_TOKEN_SECRET_PATTERN = /^mtx_live_[a-z2-7]{52}[0-9a-f]{8}$/;
 export const API_TOKEN_ID_PATTERN = /^tok_[a-z0-9]{20}$/;

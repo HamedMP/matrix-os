@@ -175,6 +175,8 @@ export function createApiTokenRoutes(deps: ApiTokenRouteDeps): Hono {
       if (!token) return fail(c, 401, 'Unauthorized');
       if (!(await deps.gate.resolved(token.owner)).studio_v2_api) return fail(c, 503, 'Unavailable');
       const issued = await issueApiAccessJwt({ secret: deps.platformJwtSecret, owner: token.owner, token });
+      // The token ends within the verifier's clock tolerance: nothing safe to issue.
+      if (!issued) return fail(c, 401, 'Unauthorized');
       c.header('Cache-Control', 'no-store');
       return c.json(issued);
     } catch (err: unknown) {

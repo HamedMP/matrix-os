@@ -1,6 +1,6 @@
 import { jwtVerify } from "jose";
 import {
-  API_TOKEN_AUDIENCE, API_TOKEN_ISSUER, ApiAccessClaimsSchema, type ApiAccessClaims,
+  API_TOKEN_AUDIENCE, API_TOKEN_ISSUER, API_VERIFIER_CLOCK_TOLERANCE_SEC, ApiAccessClaimsSchema, type ApiAccessClaims,
 } from "@matrix-os/contracts/public-api";
 import type { JwtKeyConfig } from "../auth-jwt.js";
 
@@ -34,7 +34,7 @@ export async function verifyApiAccessJwt(token: string, key: JwtKeyConfig): Prom
     if (!material || (key.secret && key.secret.length < 32)) return null;
     const { payload } = await jwtVerify(token, material, {
       issuer: API_TOKEN_ISSUER, audience: API_TOKEN_AUDIENCE,
-      algorithms: key.publicKey ? ["RS256"] : ["HS256"], clockTolerance: 30,
+      algorithms: key.publicKey ? ["RS256"] : ["HS256"], clockTolerance: API_VERIFIER_CLOCK_TOLERANCE_SEC,
     });
     const claims = ApiAccessClaimsSchema.safeParse(payload);
     if (!claims.success || isApiTokenRevoked(claims.data.tid)) return null;
