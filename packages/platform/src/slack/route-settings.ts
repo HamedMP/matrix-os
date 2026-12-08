@@ -75,7 +75,15 @@ export class SlackRouteSettingsRepository {
     return state(await this.db.selectFrom("slack_route_settings").selectAll().where("app_id", "=", appId).where("team_id", "=", teamId).executeTakeFirst());
   }
 
-  async update(appId: string, teamId: string, input: SlackRouteSettingsUpdate, actorId: string, generation: number):
+  async getForInstallation(appId: string, teamId: string, generation: number): Promise<SlackRouteState | null> {
+    return this.db.transaction().execute(async (trx) => {
+      if (!await lockSlackInstallationGeneration(trx, appId, teamId, generation)) return null;
+      return state(await trx.selectFrom("slack_route_settings").selectAll()
+        .where("app_id", "=", appId).where("team_id", "=", teamId).executeTakeFirst());
+    });
+  }
+
+  async update(appId: string, teamId: string, input: Omit<SlackRouteSettingsUpdate, "generation">, actorId: string, generation: number):
     Promise<{ status: "ok" | "conflict"; settings: SlackRouteState } | { status: "forbidden" }> {
     const values = { route_dm: input.routes.dm, route_bound: input.routes.bound, route_unbound: input.routes.unbound, route_rabbit: input.routes.rabbit,
       connect_dm: input.connectDm, updated_by: actorId, updated_at: this.now() };

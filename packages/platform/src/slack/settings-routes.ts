@@ -40,8 +40,8 @@ export function createSlackSettingsRoutes(options: SlackSettingsRouteOptions): H
     if (!await options.gate.isEnabled(SLACK_ROUTES_FLAG, installation.organization_id)) return { error: fail(c, "unavailable", 503) } as const;
     return { installation, teamId: params.data.teamId } as const;
   }
-  function view(state: SlackRouteState, canEdit: boolean): SlackRouteSettings {
-    return { ...state, guests: "denied", canEdit };
+  function view(state: SlackRouteState, generation: number, canEdit: boolean): SlackRouteSettings {
+    return { ...state, generation, guests: "denied", canEdit };
   }
 
   const guard = async (c: Context, next: () => Promise<void>) => {
@@ -74,7 +74,7 @@ export function createSlackSettingsRoutes(options: SlackSettingsRouteOptions): H
         }
         if (access === "gated") gated += 1;
         if (access !== "member") continue;
-        workspaces.push({ teamId: row.team_id, teamName: null, state: row.state, installedAt: new Date(row.updated_at).toISOString(),
+        workspaces.push({ teamId: row.team_id, organizationId: row.organization_id, teamName: null, state: row.state, installedAt: new Date(row.updated_at).toISOString(),
           linkedPeople: await options.routeSettings.linkedPeople(options.appId, row.team_id), checkedAt });
       }
       if (rows.length < 200) break;
@@ -89,7 +89,7 @@ export function createSlackSettingsRoutes(options: SlackSettingsRouteOptions): H
     const actorId = (await actor(c))!;
     const found = await workspace(c, actorId);
     if ("error" in found) return found.error;
-    const summary: SlackWorkspaceSummary = { teamId: found.teamId, teamName: null, state: found.installation.state,
+    const summary: SlackWorkspaceSummary = { teamId: found.teamId, organizationId: found.installation.organization_id, teamName: null, state: found.installation.state,
       installedAt: new Date(found.installation.updated_at).toISOString(), linkedPeople: await options.routeSettings.linkedPeople(options.appId, found.teamId),
       checkedAt: now().toISOString() };
     c.header("Cache-Control", "no-store");
@@ -101,8 +101,11 @@ export function createSlackSettingsRoutes(options: SlackSettingsRouteOptions): H
     const found = await workspace(c, actorId);
     if ("error" in found) return found.error;
     const canEdit = await options.requireOrgAdmin({ actorId, organizationId: found.installation.organization_id });
+    const generation = found.installation.generation;
+    const state = await options.routeSettings.getForInstallation(options.appId, found.teamId, generation);
+    if (!state) return fail(c, "forbidden", 403);
     c.header("Cache-Control", "no-store");
-    return c.json(view(await options.routeSettings.get(options.appId, found.teamId), canEdit));
+    return c.json(view(state, generation, canEdit));
   });
 
   app.put("/api/slack/workspaces/:teamId/routes", limit, async (c) => {
@@ -117,11 +120,17 @@ export function createSlackSettingsRoutes(options: SlackSettingsRouteOptions): H
     const input = SlackRouteSettingsUpdateSchema.safeParse(body);
     if (!input.success) return fail(c, "invalid", 422);
     if (!await options.requireOrgAdmin({ actorId, organizationId: found.installation.organization_id })) return fail(c, "forbidden", 403);
-    const result = await options.routeSettings.update(options.appId, found.teamId, input.data, actorId, found.installation.generation);
-    if (result.status === "forbidden") return fail(c, "forbidden", 403);
+    const generation = found.installation.generation;
     c.header("Cache-Control", "no-store");
-    if (result.status === "conflict") return c.json({ error: "conflict", current: view(result.settings, true) }, 409);
-    return c.json(view(result.settings, true));
+    if (input.data.generation !== generation) {
+      const current = await options.routeSettings.getForInstallation(options.appId, found.teamId, generation);
+      if (!current) return fail(c, "forbidden", 403);
+      return c.json({ error: "conflict", current: view(current, generation, true) }, 409);
+    }
+    const result = await options.routeSettings.update(options.appId, found.teamId, input.data, actorId, generation);
+    if (result.status === "forbidden") return fail(c, "forbidden", 403);
+    if (result.status === "conflict") return c.json({ error: "conflict", current: view(result.settings, generation, true) }, 409);
+    return c.json(view(result.settings, generation, true));
   });
   return app;
 }

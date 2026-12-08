@@ -25,6 +25,8 @@ export interface SlackProgressDatabase {
 
 const PROMPT_POST_LEASE_MS = 30_000;
 const PROMPT_LOOKUP_PAGES = 3;
+type AuthorityResult = "allowed" | "forbidden" | "unavailable";
+type VerifyProgressAuthority = (audience: "thread" | "private") => Promise<AuthorityResult>;
 export const SLACK_PROMPT_TTL_MS = 24 * 3_600_000;
 export const hashSlackActionToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
@@ -53,7 +55,8 @@ export function promptBlocks(summary: string, kind: "approval" | "opt_in", token
 export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: Kysely<SlackProgressDatabase>; gate?: MessagingFeatureGate }): Hono {
   const app = new Hono();
   const now = options.now ?? (() => new Date());
-  async function ensurePrompt(prompt: NonNullable<SlackProgressRequest["prompt"]>, destination: SlackReplyDestination, botUserId: string, token: string, at: Date): Promise<boolean> {
+  async function ensurePrompt(prompt: NonNullable<SlackProgressRequest["prompt"]>, destination: SlackReplyDestination, botUserId: string,
+    token: string, at: Date, verifyAuthority: VerifyProgressAuthority): Promise<AuthorityResult> {
     const { appId, teamId, eventId, channelId, threadTs } = destination;
     const actionToken = randomBytes(32).toString("base64url");
     const actionHash = hashSlackActionToken(actionToken);
@@ -67,9 +70,9 @@ export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: 
       .onConflict((oc) => oc.columns(["app_id", "team_id", "event_id", "approval_id"]).doNothing()).returningAll().executeTakeFirst();
     const row = inserted ?? await options.db.selectFrom(table).selectAll()
       .where("app_id", "=", appId).where("team_id", "=", teamId).where("event_id", "=", eventId).where("approval_id", "=", prompt.approvalId).executeTakeFirst();
-    if (!row || row.message_ts || row.post_state === "posted" || row.state !== "pending" || new Date(row.expires_at) <= at) return true;
+    if (!row || row.message_ts || row.post_state === "posted" || row.state !== "pending" || new Date(row.expires_at) <= at) return "allowed";
     if (row.chat_id !== prompt.chatId || row.run_id !== prompt.runId || row.kind !== prompt.kind || row.owner_id !== destination.ownerId
-      || row.requester_slack_user !== destination.slackUserId || row.channel_id !== channelId) return false;
+      || row.requester_slack_user !== destination.slackUserId || row.channel_id !== channelId) return "unavailable";
 
     const unsent = row.post_state === "unsent";
     const postingHash = unsent ? actionHash : row.token_hash;
@@ -80,22 +83,31 @@ export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: 
       .where("post_state", row.post_state === null ? "is" : "=", row.post_state)
       .where((eb) => eb.or([eb("post_lease_until", "is", null), eb("post_lease_until", "<=", at)]))
       .returning("token_hash").executeTakeFirst();
-    if (!posting) return true;
+    if (!posting) return "allowed";
 
     const settlePost = options.db.updateTable(table).where("token_hash", "=", postingHash).where("post_state", "=", "posting")
       .where("post_lease_until", "=", leaseUntil).where("message_ts", "is", null);
+    const authority = await verifyAuthority("thread");
+    const remaining = leaseUntil.getTime() - now().getTime();
+    if (authority !== "allowed" || remaining <= 0) {
+      await settlePost.set({ post_state: unsent ? "unsent" : "posting", post_lease_until: null }).execute();
+      return authority === "allowed" ? "unavailable" : authority;
+    }
     let messageTs: string | null;
     try {
       if (unsent) {
         const posted = await options.api.postMessage({ token, channelId, threadTs, text: prompt.summary,
-          blocks: promptBlocks(prompt.summary, prompt.kind, actionToken) });
+          blocks: promptBlocks(prompt.summary, prompt.kind, actionToken), signal: AbortSignal.timeout(Math.min(remaining, 10_000)) });
         messageTs = posted.ts;
       } else {
         messageTs = await findPostedPrompt({ token, channelId, threadTs, botUserId, tokenHash: postingHash }).catch((error: unknown) => {
           console.warn("[slack] approval prompt lookup unavailable", error instanceof Error ? error.name : "UnknownError");
           return null;
         });
-        if (!messageTs && !await sendPromptHandoff(destination, row.chat_id, postingHash, leaseUntil)) return false;
+        if (!messageTs) {
+          const handoff = await sendPromptHandoff(destination, row.chat_id, postingHash, leaseUntil, token, verifyAuthority);
+          if (handoff !== "allowed") return handoff;
+        }
       }
     } catch (error: unknown) {
       console.warn("[slack] approval prompt delivery unavailable", error instanceof Error ? error.name : "UnknownError");
@@ -103,32 +115,32 @@ export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: 
         await settlePost.set({ post_state: unsent ? "unsent" : "posting",
           post_lease_until: error instanceof SlackApiRateLimitError ? new Date(now().getTime() + error.retryAfterSeconds * 1_000) : null }).execute();
       }
-      return false;
+      return "unavailable";
     }
     // A settled handoff is a private message, so there is no thread message timestamp to edit.
     await settlePost.set({ message_ts: messageTs, post_state: "posted", post_lease_until: null }).execute();
-    return true;
+    return "allowed";
   }
 
-  async function sendPromptHandoff(destination: SlackReplyDestination, chatId: string, tokenHash: string, leaseUntil: Date): Promise<boolean> {
-    const { appId, teamId, eventId, ownerId, slackUserId, installationGeneration, organizationId } = destination;
+  async function sendPromptHandoff(destination: SlackReplyDestination, chatId: string, tokenHash: string, leaseUntil: Date,
+    token: string, verifyAuthority: VerifyProgressAuthority): Promise<AuthorityResult> {
+    const { slackUserId, organizationId } = destination;
     const url = matrixChatHandoffUrl(options.config.publicBaseUrl, chatId);
-    if (options.gate && !await options.gate.isEnabled(SLACK_ROUTES_FLAG, organizationId)) return false;
+    if (options.gate && !await options.gate.isEnabled(SLACK_ROUTES_FLAG, organizationId)) return "unavailable";
     const current = await options.db.selectFrom("slack_interaction_prompts").select("token_hash")
       .where("token_hash", "=", tokenHash).where("state", "=", "pending").where("post_state", "=", "posting")
       .where("post_lease_until", "=", leaseUntil).where("expires_at", ">", now()).executeTakeFirst();
-    if (!current) return false;
+    if (!current) return "unavailable";
     // The thread lookup can outlast an unlink or reinstall. Recheck before addressing the requester.
-    const live = await authorizeSlackDestination(options, { appId, teamId, eventId }, ownerId);
-    if (!live || live.destination.slackUserId !== slackUserId || live.installed.generation !== installationGeneration) return false;
+    const authority = await verifyAuthority("private");
+    if (authority !== "allowed") return authority;
     const remaining = leaseUntil.getTime() - now().getTime();
-    if (remaining <= 0) return false;
-    const token = decryptSlackToken(live.installed.encryptedBotToken, options.config.tokenEncryptionKey, `${appId}:${teamId}`);
+    if (remaining <= 0) return "unavailable";
     // Keep an ambiguous original post's buttons valid. The handoff can only open the same canonical Chat.
     await options.api.postMessage({ token, channelId: slackUserId, text: `Your Matrix request needs your decision. ${url}`,
       blocks: [{ type: "actions", elements: [{ type: "button", action_id: "matrix_open_approval",
         text: { type: "plain_text", text: "Open Matrix Chat" }, url }] }], signal: AbortSignal.timeout(remaining) });
-    return true;
+    return "allowed";
   }
 
   async function findPostedPrompt(input: { token: string; channelId: string; threadTs: string; botUserId: string; tokenHash: string }): Promise<string | null> {
@@ -149,8 +161,9 @@ export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: 
 
   app.post("/internal/slack/progress", bodyLimit({ maxSize: 16 * 1024, onError: (c) => c.json({ error: "invalid" }, 413) }), async (c) => {
     c.header("Cache-Control", "no-store");
-    if (!options.authenticateRuntime || !options.api.updateMessage) return c.json({ error: "unavailable" }, 503);
-    const runtime = await options.authenticateRuntime(c);
+    const authenticate = options.authenticateScopedRuntime;
+    if (!authenticate || !options.api.updateMessage) return c.json({ error: "unavailable" }, 503);
+    const runtime = await authenticate(c);
     if (!runtime || !ActorIdSchema.safeParse(runtime.ownerId).success) return c.json({ error: "forbidden" }, 401);
     let body: unknown;
     try { body = await c.req.json(); } catch (error: unknown) {
@@ -160,22 +173,53 @@ export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: 
     const parsed = SlackProgressRequestSchema.safeParse(body);
     if (!parsed.success) return c.json({ error: "invalid" }, 422);
     const key = { appId: options.config.appId, teamId: parsed.data.teamId, eventId: parsed.data.eventId };
-    const authorized = await authorizeSlackDestination(options, key, runtime.ownerId);
+    const authorized = await authorizeSlackDestination(options, key, runtime.ownerId, undefined, { runtimeId: runtime.runtimeId });
     if (!authorized) return c.json({ error: "forbidden" }, 403);
     const { installed, destination } = authorized;
     // Messaging v2 is per organization; off is 503 (the owner computer keeps working without a checklist).
     if (options.gate && !await options.gate.isEnabled(SLACK_ROUTES_FLAG, installed.organizationId)) return c.json({ error: "unavailable" }, 503);
     const token = decryptSlackToken(installed.encryptedBotToken, options.config.tokenEncryptionKey, `${key.appId}:${key.teamId}`);
+    const verifyAuthority: VerifyProgressAuthority = async (audience) => {
+      try {
+        const live = await authorizeSlackDestination(options, key, runtime.ownerId, undefined, {
+          runtimeId: runtime.runtimeId,
+          verify: async (current) => {
+            if (JSON.stringify(current.destination) !== JSON.stringify(destination)) return false;
+            if (audience === "thread") {
+              const channel = await options.api.conversationInfo({ token, channelId: destination.channelId });
+              if (!channel.canAccess || channel.isExternalShared) return false;
+            }
+            const principal = await authenticate(c);
+            return principal?.runtimeId === runtime.runtimeId && principal.ownerId === runtime.ownerId;
+          },
+        });
+        return live ? "allowed" : "forbidden";
+      } catch (error: unknown) {
+        console.warn("[slack] progress authority unavailable", error instanceof Error ? error.name : "UnknownError");
+        return "unavailable";
+      }
+    };
+    const refuse = (error: Exclude<AuthorityResult, "allowed">) => c.json({ error }, error === "forbidden" ? 403 : 503);
     const checklist = renderChecklist(parsed.data.items);
     const at = now();
 
     const prompt = parsed.data.prompt;
-    if (prompt && !await ensurePrompt(prompt, destination, installed.botUserId, token, at)) return c.json({ error: "unavailable" }, 503);
+    if (prompt) {
+      const authority = await ensurePrompt(prompt, destination, installed.botUserId, token, at, verifyAuthority);
+      if (authority !== "allowed") return refuse(authority);
+    }
 
     const claim = await options.db.insertInto("slack_progress_messages").values({ ...{ app_id: key.appId, team_id: key.teamId, event_id: key.eventId },
       message_ts: null, state: "posting", edits: 0, last_edit_at: at, created_at: at })
       .onConflict((oc) => oc.columns(["app_id", "team_id", "event_id"]).doNothing()).returning("event_id").executeTakeFirst();
     if (claim) {
+      const authority = await verifyAuthority("thread");
+      if (authority !== "allowed") {
+        // The provider was never called, so a later valid update can take the first posting claim.
+        await options.db.deleteFrom("slack_progress_messages").where("app_id", "=", key.appId).where("team_id", "=", key.teamId)
+          .where("event_id", "=", key.eventId).where("state", "=", "posting").where("last_edit_at", "=", at).execute();
+        return refuse(authority);
+      }
       try {
         const posted = await options.api.postMessage({ token, channelId: destination.channelId, threadTs: destination.threadTs, text: checklist });
         await options.db.updateTable("slack_progress_messages").set({ message_ts: posted.ts, state: "posted" })
@@ -199,6 +243,8 @@ export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: 
         .where("app_id", "=", key.appId).where("team_id", "=", key.teamId).where("event_id", "=", key.eventId).executeTakeFirst();
       return c.json({ status: row && row.edits >= SLACK_CHECKLIST_MAX_EDITS ? "capped" : "throttled" });
     }
+    const authority = await verifyAuthority("thread");
+    if (authority !== "allowed") return refuse(authority);
     try {
       await options.api.updateMessage({ token, channelId: destination.channelId, ts: edit.message_ts, text: checklist });
       return c.json({ status: "updated" });

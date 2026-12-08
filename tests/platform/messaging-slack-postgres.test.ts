@@ -19,20 +19,25 @@ const routes = { dm: true, bound: true, unbound: false, rabbit: false };
 describe.skipIf(!url)("messaging v2 Slack races on PostgreSQL", () => {
   let db: Kysely<SlackMessagingV2Database>;
   let destroy: () => Promise<void>;
+  let generation: number;
   beforeEach(async () => {
     const fixture = await createRealCollaborationTestDatabase();
     db = fixture.db as unknown as Kysely<SlackMessagingV2Database>; destroy = fixture.destroy;
     await migrateMessagingV2(db as never);
+    await bootstrapSlackDatabase(db as never);
+    const slack = new SlackRepository(db as never);
+    await slack.saveInstallation({ appId: "A1", teamId: "T1", organizationId: "org_1", installedBy: "user_admin", botUserId: "UBOT", encryptedBotToken: "sealed" });
+    generation = (await slack.getInstallation("A1", "T1"))!.generation;
   });
   afterEach(async () => { await destroy(); });
 
   it("lets exactly one of two concurrent writers win each revision", async () => {
     const repo = new SlackRouteSettingsRepository(db);
-    const first = await Promise.all([repo.update("A1", "T1", { routes, connectDm: true, baseRevision: 0 }, "a"),
-      repo.update("A1", "T1", { routes: { ...routes, dm: false }, connectDm: true, baseRevision: 0 }, "b")]);
+    const first = await Promise.all([repo.update("A1", "T1", { routes, connectDm: true, baseRevision: 0 }, "a", generation),
+      repo.update("A1", "T1", { routes: { ...routes, dm: false }, connectDm: true, baseRevision: 0 }, "b", generation)]);
     expect(first.map((r) => r.status).sort()).toEqual(["conflict", "ok"]);
-    const second = await Promise.all([repo.update("A1", "T1", { routes, connectDm: false, baseRevision: 1 }, "a"),
-      repo.update("A1", "T1", { routes, connectDm: true, baseRevision: 1 }, "b")]);
+    const second = await Promise.all([repo.update("A1", "T1", { routes, connectDm: false, baseRevision: 1 }, "a", generation),
+      repo.update("A1", "T1", { routes, connectDm: true, baseRevision: 1 }, "b", generation)]);
     expect(second.map((r) => r.status).sort()).toEqual(["conflict", "ok"]);
     expect((await repo.get("A1", "T1")).revision).toBe(2);
   });
@@ -40,7 +45,7 @@ describe.skipIf(!url)("messaging v2 Slack races on PostgreSQL", () => {
   it("holds at most three messages per user when twelve holds race", async () => {
     const store = new SlackReplayStore(db, loadMessagingPayloadKeys({}, Buffer.alloc(32, 7).toString("base64")));
     const base = { appId: "A1", teamId: "T1", userId: "U1", channelId: "D1", kind: "direct_message" as const, text: "hi" };
-    const outcomes = await Promise.all(Array.from({ length: 12 }, (_, i) => store.hold({ ...base, eventId: `EvR${i}`, ts: `${i + 1}.0` })));
+    const outcomes = await Promise.all(Array.from({ length: 12 }, (_, i) => store.hold({ ...base, eventId: `EvR${i}`, ts: `${i + 1}.0` }, generation)));
     expect(outcomes.filter((o) => o === "held")).toHaveLength(3);
   });
 
@@ -50,18 +55,18 @@ describe.skipIf(!url)("messaging v2 Slack races on PostgreSQL", () => {
     const current = Buffer.alloc(32, 9).toString("base64");
     const before = new SlackReplayStore(db, [{ id: "slack-k-" + "0".repeat(20), key: Buffer.from(previous, "base64") }]);
     const event = { appId: "A1", teamId: "T1", userId: "U1", channelId: "D1", kind: "direct_message" as const, text: "held before rotation", eventId: "EvOld", ts: "1.0" };
-    await before.hold(event);
+    expect(await before.hold(event, generation)).toBe("held");
     const after = new SlackReplayStore(db, loadMessagingPayloadKeys({ MESSAGING_PAYLOAD_KEY: current, MESSAGING_PAYLOAD_KEY_PREVIOUS: previous }, fallback));
     const newer = { ...event, eventId: "EvNew", text: "held after rotation", ts: "2.0" };
-    await after.hold(newer);
-    expect((await after.claim("A1", "T1", "U1")).map((row) => row.event)).toEqual([event, newer]);
+    expect(await after.hold(newer, generation)).toBe("held");
+    expect((await after.claim("A1", "T1", "U1", generation)).map((row) => row.event)).toEqual([event, newer]);
   });
 
   it("leases each held message to exactly one of eight racing replay workers and deletes nothing up front (codex P0-3)", async () => {
     const store = new SlackReplayStore(db, loadMessagingPayloadKeys({}, Buffer.alloc(32, 7).toString("base64")));
     const base = { appId: "A1", teamId: "T1", userId: "U1", channelId: "D1", kind: "direct_message" as const, text: "hi" };
-    for (let i = 0; i < 3; i++) await store.hold({ ...base, eventId: `EvL${i}`, ts: `${i + 1}.0` });
-    const claimed = (await Promise.all(Array.from({ length: 8 }, () => store.claim("A1", "T1", "U1")))).flat();
+    for (let i = 0; i < 3; i++) expect(await store.hold({ ...base, eventId: `EvL${i}`, ts: `${i + 1}.0` }, generation)).toBe("held");
+    const claimed = (await Promise.all(Array.from({ length: 8 }, () => store.claim("A1", "T1", "U1", generation)))).flat();
     expect(claimed.map((message) => message.event.eventId).sort()).toEqual(["EvL0", "EvL1", "EvL2"]);
     // A crash here loses nothing: every row is still stored.
     expect(await db.selectFrom("slack_pending_replays").select("event_id").execute()).toHaveLength(3);
@@ -69,7 +74,7 @@ describe.skipIf(!url)("messaging v2 Slack races on PostgreSQL", () => {
     const [done, back, ...rest] = claimed;
     expect((await Promise.all([store.complete(done!), store.complete(done!)])).sort()).toEqual([false, true]);
     await store.release(back!);
-    const again = (await Promise.all(Array.from({ length: 8 }, () => store.claim("A1", "T1", "U1")))).flat();
+    const again = (await Promise.all(Array.from({ length: 8 }, () => store.claim("A1", "T1", "U1", generation)))).flat();
     expect(again.map((message) => message.event.eventId)).toEqual([back!.event.eventId]);
     expect(rest).toHaveLength(1);
     expect(await db.selectFrom("slack_pending_replays").select("event_id").execute()).toHaveLength(2);
@@ -77,10 +82,7 @@ describe.skipIf(!url)("messaging v2 Slack races on PostgreSQL", () => {
 
   // Codex P1-11. Faults: two admins at the same channel revision both writing grants, or both binding a project.
   it("lets exactly one of two concurrent grant or binding writers win a revision", async () => {
-    await bootstrapSlackDatabase(db as never);
     const slack = new SlackRepository(db as never);
-    await slack.saveInstallation({ appId: "A1", teamId: "T1", organizationId: "org_1", installedBy: "user_admin", botUserId: "UBOT", encryptedBotToken: "sealed" });
-    const generation = (await slack.getInstallation("A1", "T1"))!.generation;
     const repo = new SlackRouteSettingsRepository(db);
     const grants = await Promise.all(["hubspot", "linear", "notion", "jira"].map((grantId) =>
       repo.setGrant("A1", "T1", "C1", grantId, "read", "user_admin", { baseRevision: 0, generation })));

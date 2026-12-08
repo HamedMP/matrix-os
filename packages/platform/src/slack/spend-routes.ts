@@ -77,13 +77,21 @@ export function createSlackSpendRoutes(options: SlackAppRouteOptions & { spend: 
 
   app.post("/internal/slack/spend", limit, async (c) => {
     c.header("Cache-Control", "no-store");
-    if (!options.authenticateRuntime) return fail(c, "unavailable", 503);
-    const runtime = await options.authenticateRuntime(c);
+    const authenticate = options.authenticateScopedRuntime;
+    if (!authenticate) return fail(c, "unavailable", 503);
+    const runtime = await authenticate(c);
     if (!runtime || !ActorIdSchema.safeParse(runtime.ownerId).success) return fail(c, "forbidden", 401);
     const input = SlackSpendSettleSchema.safeParse(await json(c));
     if (!input.success) return fail(c, "invalid", 422);
     const key = { appId: options.config.appId, teamId: input.data.teamId, eventId: input.data.eventId };
-    if (!await authorizeSlackDestination(options, key, runtime.ownerId)) return fail(c, "forbidden", 403);
+    const authorized = await authorizeSlackDestination(options, key, runtime.ownerId, undefined, {
+      runtimeId: runtime.runtimeId,
+      verify: async () => {
+        const current = await authenticate(c);
+        return current?.runtimeId === runtime.runtimeId && current.ownerId === runtime.ownerId;
+      },
+    });
+    if (!authorized) return fail(c, "forbidden", 403);
     return c.json(await options.spend.settle(key, input.data.microusd));
   });
   return app;

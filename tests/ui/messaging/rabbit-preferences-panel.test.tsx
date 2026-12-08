@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
  * Spec 2795 R-U1/R-U2 (Figma 41.1, 3g.3). Outcomes: voice notes, message first with quiet hours and
- * ask-before-acting toggle at once and save with the server revision; quiet hours hide when message
- * first is off; a conflict shows the latest values and says so.
+ * quiet hours save with the server revision; quiet hours hide when message first is off;
+ * a conflict shows the latest values and says so.
  */
 import React from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -18,6 +18,14 @@ const prefs = (overrides: object = {}) => ({ voiceReplies: true, messageFirst: t
 stubPointerCapture();
 
 describe("RabbitPreferencesPanel", () => {
+  it("withholds the approval control until both channel workers can enforce it", async () => {
+    const t: MessagingTransport = { get: vi.fn(async () => prefs()), put: vi.fn(), post: vi.fn(), delete: vi.fn() };
+    render(<RabbitPreferencesPanel client={createMessagingClient(t)} />);
+    await flush();
+    expect(screen.getByRole("switch", { name: "Matrix can message first" })).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Ask before acting on messages" })).toBeNull();
+  });
+
   it("toggles message first at once, saves with the revision and hides quiet hours when off", async () => {
     let release!: (value: unknown) => void;
     const t: MessagingTransport = { get: vi.fn(async () => prefs()), put: vi.fn(() => new Promise((resolve) => { release = resolve; })), post: vi.fn(), delete: vi.fn() };

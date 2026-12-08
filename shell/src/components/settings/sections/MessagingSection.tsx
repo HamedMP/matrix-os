@@ -5,6 +5,8 @@ import { useAuth } from "@clerk/nextjs";
 import { isSelfHostedRuntime } from "@/lib/self-host-mode";
 import { WHATSAPP_SETTINGS_PATH } from "@matrix-os/contracts";
 import { useMemo, useState, useSyncExternalStore } from "react";
+import { useBrowserOrigin } from "@/hooks/useBrowserOrigin";
+import { useShellCollaborationApi } from "@/lib/collaboration-organization";
 const subscribeRuntime = () => () => {};
 const serverRuntime = () => null;
 const platformOrigin = process.env.NEXT_PUBLIC_MATRIX_APP_URL;
@@ -38,12 +40,15 @@ function ManagedMessaging() {
   const { userId, sessionId, getToken } = useAuth();
   const [flagSource] = useState(getShellFeatureFlagSource);
   const messagingV2 = useMessagingV2(flagSource);
+  const origin = useBrowserOrigin();
+  const scope = JSON.stringify([userId, sessionId]);
+  const collaboration = useShellCollaborationApi(origin, Boolean(messagingV2 && userId), scope);
   const messagingClient = useMemo(() => createMessagingClient(createFetchMessagingTransport(() => getToken())), [getToken]);
   return (
     <MessagingContent>
       {messagingV2 === null ? <p>Checking connection…</p> : messagingV2 ? (
         <>
-          <MessagingOverviewList key={JSON.stringify([userId, sessionId])} client={messagingClient} />
+          <MessagingOverviewList key={scope} client={messagingClient} collaboration={collaboration} />
           <SlackStorageNotice />
         </>
       ) : (

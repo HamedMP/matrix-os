@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { SLACK_CHANNELS_EMPTY, type SlackChannelRouteRow } from "@matrix-os/contracts";
-import type { MessagingClient } from "../messaging-client.js";
+import { MessagingRequestError, type MessagingClient } from "../messaging-client.js";
 import { Button } from "../../Button.js";
 import { Input } from "../../Input.js";
-import { MessagingSelect } from "../MessagingSelect.js";
+import { MessagingSelect, type MessagingSelectOption } from "../MessagingSelect.js";
 
 /**
  * Spec 2795 B3 (R-S10), Figma 42.3 (3141:88153): channels the bot is in, what each runs on, its
@@ -58,7 +58,9 @@ function GrantsCell({ row, canEdit, onAdd, onRemove }: { row: SlackChannelRouteR
   );
 }
 
-export function SlackChannelsTable({ client, teamId }: { client: MessagingClient; teamId: string }) {
+export function SlackChannelsTable({ client, teamId, installationGeneration, loadProjects }: {
+  client: MessagingClient; teamId: string; installationGeneration?: number; loadProjects?: () => Promise<MessagingSelectOption[]>;
+}) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [conflict, setConflict] = useState<{ channelId: string; route: "org_agent" | "disabled" | "unbound" } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -169,7 +171,17 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
           {load.rows.map((row) => (
             <tr key={row.channelId} style={{ borderTop: "1px solid var(--matrix-border, var(--border))" }}>
               <td style={{ ...cell, fontWeight: 500 }}>{`# ${row.name ?? row.channelId}`}</td>
-              <td style={cell}><RouteCell row={row} canEdit={load.canEdit} onChange={(route) => void changeRoute(row, route)} /></td>
+              <td style={cell}>
+                <RouteCell row={row} canEdit={load.canEdit} onChange={(route) => void changeRoute(row, route)} />
+                {load.canEdit && row.route === "unbound" && loadProjects && installationGeneration !== undefined ? (
+                  <SlackProjectBinding row={row} loadProjects={loadProjects} onBind={async (scopeId) => {
+                    const revision = await client.slack.channels.bindProject(teamId, row.channelId, {
+                      scopeId, generation: installationGeneration, baseRevision: row.revision,
+                    });
+                    patchRow(row.channelId, { route: "project", projectBound: true, revision });
+                  }} onConflict={() => { setGrantsChanged(true); void refresh(); }} />
+                ) : null}
+              </td>
               <td style={cell}><GrantsCell row={row} canEdit={load.canEdit} onAdd={(id) => void grant(row, id, true)} onRemove={(id) => void grant(row, id, false)} /></td>
               <td style={cell}>{row.route === "disabled" ? "—" : row.whoCanAsk === "group" ? "One group" : "Channel members"}</td>
             </tr>
@@ -178,5 +190,62 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
       </table>
       {load.nextCursor ? <Button size="sm" variant="secondary" type="button" onClick={() => void more()} style={{ marginTop: 8 }}>Load more channels</Button> : null}
     </section>
+  );
+}
+
+function SlackProjectBinding({ row, loadProjects, onBind, onConflict }: {
+  row: SlackChannelRouteRow;
+  loadProjects: () => Promise<MessagingSelectOption[]>;
+  onBind: (scopeId: string) => Promise<void>;
+  onConflict: () => void;
+}) {
+  const [choices, setChoices] = useState<MessagingSelectOption[] | null>(null);
+  const [selection, setSelection] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(false);
+  const name = `#${row.name ?? row.channelId}`;
+  const open = async () => {
+    setPending(true);
+    setError(false);
+    try { setChoices(await loadProjects()); }
+    catch (failure: unknown) {
+      console.warn("[messaging] Slack project choices unavailable", failure instanceof Error ? failure.name : "UnknownError");
+      setError(true);
+    } finally { setPending(false); }
+  };
+  const bind = async () => {
+    setPending(true);
+    setError(false);
+    try { await onBind(selection); }
+    catch (failure: unknown) {
+      if (failure instanceof MessagingRequestError && failure.status === 409) {
+        setChoices(null);
+        setSelection("");
+        onConflict();
+      } else {
+        console.warn("[messaging] Slack project binding failed", failure instanceof Error ? failure.name : "UnknownError");
+        setError(true);
+      }
+    } finally { setPending(false); }
+  };
+  return (
+    <div style={{ marginTop: 6 }}>
+      {choices ? (
+        <>
+          {choices.length ? (
+            <>
+              <p>Choose a project for {name}.</p>
+              <MessagingSelect label={`Project for ${name}`} value={selection} options={choices} onChange={setSelection} disabled={pending} />
+              <p>Matrix can reply to channel members in {name}.</p>
+              <Button size="sm" type="button" disabled={!selection || pending} onClick={() => void bind()}>Bind and allow replies</Button>
+            </>
+          ) : <p>No shared projects you manage in this organization.</p>}
+          <Button size="sm" variant="secondary" type="button" disabled={pending}
+            onClick={() => { setChoices(null); setSelection(""); setError(false); }}>Cancel</Button>
+        </>
+      ) : <Button size="sm" variant="secondary" type="button" disabled={pending}
+        aria-label={`Bind project to ${name}`} onClick={() => void open()}>Bind project</Button>}
+      {error ? <p role="alert">Couldn't {choices ? "bind the project" : "load projects"}. Try again.</p> : null}
+    </div>
   );
 }

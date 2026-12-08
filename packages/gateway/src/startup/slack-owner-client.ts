@@ -1,19 +1,32 @@
 import { z } from "zod/v4";
 import type { SlackBridgeEnvelope } from "@matrix-os/contracts/slack-bridge";
-import { SlackProgressResultSchema, SlackSpendSettleResultSchema } from "@matrix-os/contracts";
+import { SlackProgressResultSchema, SlackSpendSettleResultSchema, SyncRuntimeSlotSchema } from "@matrix-os/contracts";
 
 const ContextSchema=z.object({available:z.literal(true),untrusted:z.literal(true),partial:z.boolean(),messages:z.array(z.object({
   user:z.string().max(80).optional(),ts:z.string().max(32),thread_ts:z.string().max(32).optional(),text:z.string().max(16_384).optional(),
 }).strict()).max(20)}).strict();
-export function createSlackOwnerClient(options:{platformUrl:string;handle:string;token:string;fetchImpl?:typeof fetch}) {
+const RuntimeCredentialSchema = z.object({
+  token: z.string().regex(/^[a-f0-9]{64}$/),
+  machineId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+  runtimeSlot: SyncRuntimeSlotSchema,
+});
+export function createSlackOwnerClient(options:{platformUrl:string;handle:string;token:string;fetchImpl?:typeof fetch;
+  scopedRuntime?: { token?: string; machineId?: string; runtimeSlot?: string };
+}) {
   const origin=new URL(options.platformUrl);
   const local=["localhost","127.0.0.1","[::1]"].includes(origin.hostname);
   if((origin.protocol!=="https:" && !(origin.protocol==="http:" && local)) || origin.username || origin.password || origin.search || origin.hash || origin.pathname!=="/"
     || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(options.handle) || !/^[a-f0-9]{64}$/.test(options.token))throw new Error("Slack transport unavailable");
   const fetchImpl=options.fetchImpl??fetch;
-  async function rpc(path:string,payload:unknown){
+  const scopedRuntime = RuntimeCredentialSchema.safeParse(options.scopedRuntime);
+  const scopedHeaders = scopedRuntime.success ? {
+    authorization: `Bearer ${scopedRuntime.data.token}`,
+    "x-matrix-machine-id": scopedRuntime.data.machineId,
+    "x-matrix-runtime-slot": scopedRuntime.data.runtimeSlot,
+  } : null;
+  async function rpc(path:string,payload:unknown, credential = { authorization: `Bearer ${options.token}` }){
     const response=await fetchImpl(`${origin.origin}${path}`,{method:"POST",body:JSON.stringify(payload),redirect:"error",signal:AbortSignal.timeout(10_000),
-      headers:{"content-type":"application/json",authorization:`Bearer ${options.token}`,"x-matrix-handle":options.handle}});
+      headers:{"content-type":"application/json","x-matrix-handle":options.handle,...credential}});
     if(!response.ok && response.status!==503){
       const header=response.headers.get("retry-after");
       const seconds=header!==null && /^\d{1,6}$/.test(header)?Number(header):60;
@@ -40,14 +53,16 @@ export function createSlackOwnerClient(options:{platformUrl:string;handle:string
     },
     /** Spec 2795 R-S4: post or edit this request's progress checklist. */
     async progress(envelope:SlackBridgeEnvelope,items:Array<{label:string;done:boolean}>,prompt?:{kind:"approval"|"opt_in";chatId:string;runId:string;approvalId:string;summary:string}){
-      const result=await rpc("/internal/slack/progress",{teamId:envelope.event.teamId,eventId:envelope.event.eventId,items,...(prompt?{prompt}:{})});
+      if (!scopedHeaders) throw new Error("SlackProgressUnavailable");
+      const result=await rpc("/internal/slack/progress",{teamId:envelope.event.teamId,eventId:envelope.event.eventId,items,...(prompt?{prompt}:{})},scopedHeaders);
       const parsed=SlackProgressResultSchema.safeParse(result.body);
       if(result.status<200 || result.status>=300 || !parsed.success)throw new Error("SlackProgressUnavailable");
       return parsed.data.status;
     },
     /** Spec 2795 R-S11: settle this request's cost against the requester's monthly cap. */
     async settleSpend(envelope:SlackBridgeEnvelope,microusd:number|null){
-      const result=await rpc("/internal/slack/spend",{teamId:envelope.event.teamId,eventId:envelope.event.eventId,microusd});
+      if (!scopedHeaders) throw new Error("SlackSpendUnavailable");
+      const result=await rpc("/internal/slack/spend",{teamId:envelope.event.teamId,eventId:envelope.event.eventId,microusd},scopedHeaders);
       const parsed=SlackSpendSettleResultSchema.safeParse(result.body);
       if(result.status<200 || result.status>=300 || !parsed.success)throw new Error("SlackSpendUnavailable");
       return parsed.data;

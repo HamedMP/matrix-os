@@ -1,13 +1,14 @@
 import { withAccountDeletionAdmission } from "./account-deletion/admission.js";
 import { Hono } from "hono";
 import { createHash } from "node:crypto";
+import { MatrixComputerHandleSchema, SyncRuntimeSlotSchema } from "@matrix-os/contracts";
 import type { Kysely } from "kysely";
 import type { Agent } from "undici";
 import type { ClerkAuth } from "./clerk-auth.js";
 import type { ServerFeatureFlags } from "./feature-flags/server-flags.js";
 import { getRunningUserMachineByClerkId, getRunningUserMachineByHandle, getUserMachine, type PlatformDB } from "./db.js";
 import { createJourneyUserResolver } from "./journey-routes.js";
-import { buildPlatformVerificationToken, timingSafeTokenEquals } from "./platform-token.js";
+import { buildPlatformSyncVerificationToken, buildPlatformVerificationToken, timingSafeTokenEquals } from "./platform-token.js";
 import type { PlatformCollaborationComposition } from "./collaboration/wiring.js";
 import { createSlackApp, loadSlackAppConfig } from "./slack/wiring.js";
 import type { SlackDatabase } from "./slack/database.js";
@@ -86,11 +87,23 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
       const bearer=c.req.header("authorization")?.replace(/^Bearer /,"");
       return isSlackMachineAvailable(machine,previewHandle) && timingSafeTokenEquals(bearer,buildPlatformVerificationToken(machine.handle,options.platformSecret))?{ownerId:machine.clerkUserId}:null;
     },
-    authorizeReply:async({destination,ownerId,publication})=>{
+    authenticateScopedRuntime: async c => {
+      const handle = MatrixComputerHandleSchema.safeParse(c.req.header("x-matrix-handle"));
+      const runtimeSlot = SyncRuntimeSlotSchema.safeParse(c.req.header("x-matrix-runtime-slot"));
+      const machineId = c.req.header("x-matrix-machine-id");
+      const bearer = /^Bearer ([a-f0-9]{64})$/.exec(c.req.header("authorization") ?? "")?.[1];
+      if (!handle.success || !runtimeSlot.success || !machineId || !/^[A-Za-z0-9_-]{1,128}$/.test(machineId) || !bearer) return null;
+      const machine = await getUserMachine(options.db, machineId);
+      if (!isSlackMachineAvailable(machine, previewHandle) || machine.activationState !== "authorized"
+        || machine.handle !== handle.data || machine.runtimeSlot !== runtimeSlot.data) return null;
+      const token = buildPlatformSyncVerificationToken({ handle: handle.data, machineId, runtimeSlot: runtimeSlot.data }, options.platformSecret, machine.runtimeTokenEpoch);
+      return timingSafeTokenEquals(bearer, token) ? { ownerId: machine.clerkUserId, runtimeId: machine.machineId } : null;
+    },
+    authorizeReply:async({destination,ownerId,runtimeId,publication})=>{
       if(destination.ownerId!==ownerId || !await organizations.projection.isCurrentMember({actorId:destination.actorId,organizationId:destination.organizationId}))return false;
       if(!destination.scopeId)return ownerId===destination.actorId && destination.channelId.startsWith("D");
       const home=await homeFor(destination.actorId,destination.scopeId,destination.organizationId);
-      if(home.ownerId!==ownerId)return false;
+      if(home.ownerId!==ownerId || (runtimeId !== undefined && home.runtimeId !== runtimeId))return false;
       return (await rpc(home,"authorize",{ownerId,organizationId:destination.organizationId,actorId:destination.actorId,scopeId:destination.scopeId,
         ...(publication?{action:"publish_reply",appId:destination.appId,teamId:destination.teamId,eventId:destination.eventId,textDigest:publication.textDigest}:{action:"discuss"})})).allowed===true;
     },

@@ -4,7 +4,7 @@
  *
  * Usage (on a test VPS):
  *   GATEWAY_DATABASE_URL=postgres://... bun run scripts/messaging/slack-storage-audit.ts
- * Exit code 0 when the total is 0, 1 when rows remain, 2 on misuse.
+ * Exit code 0 when the total is 0, 1 when confirmed or unverified rows remain, 2 on misuse.
  */
 import { Kysely, PostgresDialect } from "kysely";
 import { Pool } from "pg";

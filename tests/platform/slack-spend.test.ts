@@ -9,10 +9,14 @@ import { KyselyPGlite } from "kysely-pglite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createRealCollaborationTestDatabase } from "../gateway/collaboration-test-support.js";
 import { migrateMessagingV2 } from "../../packages/platform/src/database/migrations/messaging-v2.js";
+import { bootstrapSlackDatabase, type SlackDatabase } from "../../packages/platform/src/slack/database.js";
+import { SlackRepository } from "../../packages/platform/src/slack/repository.js";
 import { SlackSpendRepository, spendMonths, type SlackSpendDatabase } from "../../packages/platform/src/slack/spend.js";
 import { slackSpendLine, SLACK_SPEND_LINE } from "@matrix-os/contracts";
 
 let db: Kysely<SlackSpendDatabase>;
+let receipts: Kysely<SlackDatabase>;
+let slack: SlackRepository;
 let clock: Date;
 let spend: SlackSpendRepository;
 const key = (eventId: string) => ({ appId: "A1", teamId: "T1", eventId, orgId: "org_1", actorId: "user_theo" });
@@ -22,6 +26,9 @@ beforeEach(async () => {
   const instance = await KyselyPGlite.create();
   db = new Kysely<SlackSpendDatabase>({ dialect: instance.dialect });
   await migrateMessagingV2(db as never);
+  receipts = db as unknown as Kysely<SlackDatabase>;
+  await bootstrapSlackDatabase(receipts);
+  slack = new SlackRepository(receipts, { now: () => clock });
   spend = new SlackSpendRepository(db, { now: () => clock });
 });
 afterEach(async () => { await db.destroy(); });
@@ -72,16 +79,35 @@ describe("Slack spend per requester (R-S11)", () => {
     expect(await policy).toBe("ok");
   });
 
-  it("keeps an unknown-cost reservation against the cap until the 24 h sweep (codex P1-1 fail closed)", async () => {
+  it.each(["confirmed", "ambiguous", "missing receipt"])("keeps the original month's hold after 24 hours with %s dispatch", async (dispatch) => {
+    clock = new Date("2026-12-30T03:00:00Z");
+    const request = key("Ev1");
     await spend.setCap("org_1", "user_theo", { capMicrousd: 2_000_000, baseRevision: 0 }, "user_admin");
-    expect((await spend.reserve(key("Ev1"))).status).toBe("reserved");
-    // The run finished but no cost was captured: it never settles as $0 and still blocks the next request.
-    expect(await spend.settle(key("Ev1"), null)).toEqual({ status: "settled", microusd: null, capMicrousd: 2_000_000 });
+    if (dispatch === "missing receipt") {
+      expect((await spend.reserve(request)).status).toBe("reserved");
+    } else {
+      const claim = await slack.claimEvent(request, "a".repeat(64));
+      if (claim.outcome !== "claimed") throw new Error("Expected Slack receipt claim");
+      expect((await spend.reserve(request, { onlyWithSavedControls: false, leaseToken: claim.leaseToken })).status).toBe("reserved");
+      // The late transport fence has committed, before the home acknowledgment.
+      await receipts.updateTable("slack_event_receipts").set({ dispatch_started: true })
+        .where("app_id", "=", request.appId).where("team_id", "=", request.teamId).where("event_id", "=", request.eventId).execute();
+      if (dispatch === "confirmed") {
+        expect(await slack.settleEvent(request, claim.leaseToken, true)).toBe(true);
+        expect(await spend.settle(request, null)).toEqual({ status: "settled", microusd: null, capMicrousd: 2_000_000 });
+      }
+    }
     expect((await spend.reserve(key("Ev2"))).status).toBe("at_cap");
     clock = new Date(clock.getTime() + 24 * 3_600_000 + 1);
     await spend.sweep();
-    expect((await spend.list("org_1", "2026-12", undefined)).rows[0]).toMatchObject({ reservedMicrousd: 0, spendMicrousd: 0 });
-    expect((await spend.reserve(key("Ev3"))).status).toBe("reserved");
+    expect((await spend.list("org_1", "2026-12", undefined)).rows[0]).toMatchObject({ requests: 1, reservedMicrousd: 2_000_000, spendMicrousd: 0 });
+    expect((await spend.reserve(key("Ev3"))).status).toBe("at_cap");
+    clock = new Date("2027-01-01T03:00:00Z");
+    expect((await spend.reserve(key("EvJanuary"))).status).toBe("reserved");
+    expect(await spend.settle(request, 40_000)).toMatchObject({ status: "settled", microusd: 40_000 });
+    expect(await spend.settle(request, 80_000)).toMatchObject({ status: "settled", microusd: 40_000 });
+    expect((await spend.list("org_1", "2026-12", undefined)).rows[0]).toMatchObject({ requests: 1, reservedMicrousd: 0, spendMicrousd: 40_000 });
+    expect((await spend.list("org_1", "2027-01", undefined)).rows[0]).toMatchObject({ requests: 1, reservedMicrousd: 2_000_000, spendMicrousd: 0 });
   });
 
   it("keeps an unknown-cost request counted against the cap instead of settling it at $0", async () => {
@@ -93,12 +119,38 @@ describe("Slack spend per requester (R-S11)", () => {
     expect((await spend.list("org_1", "2026-12", undefined)).rows[0]).toMatchObject({ reservedMicrousd: 0, spendMicrousd: 40_000 });
   });
 
-  it("releases a leaked reservation after 24 hours", async () => {
-    await spend.reserve(key("Ev1"));
+  it("releases a proven unused reservation after 24 hours and requires a new hold on retry", async () => {
+    const request = key("Ev1");
+    const digest = "a".repeat(64);
+    const claim = await slack.claimEvent(request, digest);
+    if (claim.outcome !== "claimed") throw new Error("Expected Slack receipt claim");
+    await spend.reserve(request, { onlyWithSavedControls: false, leaseToken: claim.leaseToken });
     clock = new Date(clock.getTime() + 24 * 3_600_000 + 1);
+    const retry = await slack.claimEvent(request, digest);
+    if (retry.outcome !== "claimed") throw new Error("Expected Slack retry claim");
+    // A worker still owns the request, so the sweep cannot remove its reservation.
     await spend.sweep();
-    expect((await spend.list("org_1", "2026-12", undefined)).rows[0]).toMatchObject({ reservedMicrousd: 0, spendMicrousd: 0 });
-    expect(await spend.settle(key("Ev1"), 100)).toMatchObject({ status: "settled", microusd: null });
+    expect((await spend.list("org_1", "2026-12", undefined)).rows[0]).toMatchObject({ requests: 1, reservedMicrousd: 2_000_000 });
+    clock = new Date(clock.getTime() + 5_001);
+    await spend.sweep();
+    expect((await spend.list("org_1", "2026-12", undefined)).rows[0]).toMatchObject({ requests: 0, reservedMicrousd: 0, spendMicrousd: 0 });
+    const redelivery = await slack.claimEvent(request, digest);
+    if (redelivery.outcome !== "claimed") throw new Error("Expected Slack redelivery claim");
+    expect((await spend.reserve(request, { onlyWithSavedControls: false, leaseToken: redelivery.leaseToken })).status).toBe("reserved");
+    expect((await spend.list("org_1", "2026-12", undefined)).rows[0]).toMatchObject({ requests: 1, reservedMicrousd: 2_000_000 });
+  });
+
+  it("expires unresolved event holds at 90 days and preserves monthly request and settled spend history", async () => {
+    await spend.reserve(key("EvKnown"));
+    await spend.settle(key("EvKnown"), 240_000);
+    await spend.reserve(key("EvUnknown"));
+    clock = new Date(clock.getTime() + 89 * 86_400_000);
+    await spend.sweep();
+    expect((await spend.list("org_1", "2026-12", undefined)).rows[0]).toMatchObject({ requests: 2, reservedMicrousd: 2_000_000, spendMicrousd: 240_000 });
+    clock = new Date(clock.getTime() + 86_400_000 + 1);
+    await spend.sweep();
+    expect(await db.selectFrom("slack_spend_events").select("event_id").execute()).toEqual([]);
+    expect((await spend.list("org_1", "2026-12", undefined)).rows[0]).toMatchObject({ requests: 2, reservedMicrousd: 0, spendMicrousd: 240_000 });
   });
 
   it("keeps the cap's revision when it returns to the default, so a stale page still conflicts (Greptile #4149)", async () => {

@@ -41,10 +41,11 @@ function signed(payload: unknown) {
     "x-slack-signature": `v0=${createHmac("sha256", config.signingSecret).update(`v0:${timestamp}:${body}`).digest("hex")}` } };
 }
 const envelope = (event: object, eventId: string) => ({ type: "event_callback", api_app_id: config.appId, team_id: "T123", event_id: eventId, event });
-const dm = (text: string, ts = "123.456") => ({ type: "message", channel_type: "im", user: "U123", channel: "D123", text, ts });
-const mention = (channel = "C123", ts = "123.456") => ({ type: "app_mention", user: "U123", channel, text: "<@UBOT> summarize", ts });
+const eventTs = (offsetMs = 456) => ((clock.getTime() + offsetMs) / 1000).toFixed(6);
+const dm = (text: string, ts = eventTs()) => ({ type: "message", channel_type: "im", user: "U123", channel: "D123", text, ts });
+const mention = (channel = "C123", ts = eventTs()) => ({ type: "app_mention", user: "U123", channel, text: "<@UBOT> summarize", ts });
 const event = (payload: object, id: string) => app.request("/webhooks/slack/events", signed(envelope(payload, id)));
-const put = (body: unknown) => app.request("/api/slack/workspaces/T123/routes", { method: "PUT", headers: { "content-type": "application/json", origin: config.publicBaseUrl }, body: JSON.stringify(body) });
+const put = (body: object) => app.request("/api/slack/workspaces/T123/routes", { method: "PUT", headers: { "content-type": "application/json", origin: config.publicBaseUrl }, body: JSON.stringify({ generation: 1, ...body }) });
 const routesOn = (overrides: object = {}) => ({ routes: { dm: true, bound: true, unbound: false, rabbit: false, ...overrides }, connectDm: true });
 
 function makeApp(spend?: SlackSpendRepository, gate: MessagingFeatureGate = createMessagingFeatureGate({ env: { MATRIX_FLAGS: flags } })) {
@@ -96,6 +97,31 @@ async function reinstallWorkspace() {
 }
 
 describe("Slack route switches (R-S1, R-X2)", () => {
+  it("refuses a stale Settings snapshot after reinstall even when the revision matches", async () => {
+    const snapshot = await (await app.request("/api/slack/workspaces/T123/routes")).json();
+    await reinstallWorkspace();
+
+    const response = await put({ ...routesOn(), baseRevision: snapshot.revision, generation: snapshot.generation });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: "conflict", current: { generation: 3, revision: 0 } });
+    expect(await routeSettings.get("A123", "T123")).toMatchObject({ revision: 0, routes: { dm: false, bound: false } });
+  });
+
+  it("keeps an old replay worker from borrowing a replacement installation's queue or settling its receipt", async () => {
+    const key = { appId: "A123", teamId: "T123", eventId: "EvR1" };
+    const old = await repo.claimEvent(key, "digest", { replayGeneration: 1 });
+    expect(old.outcome).toBe("claimed");
+    if (old.outcome !== "claimed") throw new Error("Missing replay lease");
+    await reinstallWorkspace();
+    expect(await replay.hold({ ...key, userId: "U123", channelId: "D123", kind: "direct_message", text: "question", ts: eventTs() }, 3)).toBe("held");
+
+    expect(await replay.claim("A123", "T123", "U123", 1)).toEqual([]);
+    expect(await repo.settleEvent(key, old.leaseToken, true, 1)).toBe(false);
+    expect(await db.selectFrom("slack_event_receipts").select("state").where("event_id", "=", key.eventId).executeTakeFirst()).toEqual({ state: "pending" });
+    expect(await repo.claimEvent({ ...key, eventId: "EvR2" }, "digest", { replayGeneration: 1 })).toEqual({ outcome: "conflict" });
+    expect(await replay.claim("A123", "T123", "U123", 3)).toHaveLength(1);
+  });
+
   it("starts with every route off, lets an admin switch them, and refuses a stale write with the current state", async () => {
     const initial = await (await app.request("/api/slack/workspaces/T123/routes")).json();
     expect(initial).toMatchObject({ routes: { dm: false, bound: false, unbound: false, rabbit: false }, connectDm: true, revision: 0, guests: "denied", canEdit: true });
@@ -135,12 +161,12 @@ describe("Slack route switches (R-S1, R-X2)", () => {
   it("answers a disabled route once per channel per day and dispatches nothing", async () => {
     await link();
     expect((await event(mention(), "Ev1")).status).toBe(200);
-    expect((await event(mention("C123", "124.000"), "Ev2")).status).toBe(200);
+    expect((await event(mention("C123", eventTs(789)), "Ev2")).status).toBe(200);
     expect(dispatch).not.toHaveBeenCalled();
     expect(api.postMessage).toHaveBeenCalledTimes(1);
-    expect(api.postMessage.mock.calls[0][0]).toMatchObject({ channelId: "C123", threadTs: "123.456", text: SLACK_ROUTE_DISABLED_NOTICE.unbound });
+    expect(api.postMessage.mock.calls[0][0]).toMatchObject({ channelId: "C123", threadTs: eventTs(), text: SLACK_ROUTE_DISABLED_NOTICE.unbound });
     clock = new Date(clock.getTime() + 24 * 3_600_000 + 1_000);
-    expect((await event(mention("C123", "125.000"), "Ev3")).status).toBe(200);
+    expect((await event(mention(), "Ev3")).status).toBe(200);
     expect(api.postMessage).toHaveBeenCalledTimes(2);
   });
 
@@ -201,7 +227,7 @@ describe("Slack route switches (R-S1, R-X2)", () => {
 describe("Connect DM and replay for unlinked people (R-S2)", () => {
   it("sends one connect DM per day, holds up to three messages, and replays them exactly once after linking", async () => {
     await routeSettings.update("A123", "T123", { ...routesOn(), baseRevision: 0 }, "user_admin", 1);
-    for (const [index, id] of ["Ev1", "Ev2", "Ev3", "Ev4"].entries()) expect((await event(dm(`question ${index}`, `12${index}.000`), id)).status).toBe(200);
+    for (const [index, id] of ["Ev1", "Ev2", "Ev3", "Ev4"].entries()) expect((await event(dm(`question ${index}`, eventTs(-10_000 + index)), id)).status).toBe(200);
     expect(api.postMessage).toHaveBeenCalledTimes(1);
     expect(api.postMessage.mock.calls[0][0].text).toContain("https://app.matrix-os.com/slack/link?token=");
     expect(dispatch).not.toHaveBeenCalled();
@@ -219,7 +245,7 @@ describe("Connect DM and replay for unlinked people (R-S2)", () => {
     expect(dispatch.mock.calls.every((call) => /^EvR/.test(call[0].event.eventId) && call[0].destination.eventId === call[0].event.eventId)).toBe(true);
     expect(await (db as unknown as Kysely<SlackMessagingV2Database>).selectFrom("slack_pending_replays").selectAll().execute()).toEqual([]);
     // A second link completion finds nothing to replay.
-    expect(await replay.claim("A123", "T123", "U123")).toEqual([]);
+    expect(await replay.claim("A123", "T123", "U123", 1)).toEqual([]);
   });
 
   it("lists a workspace that sorts after the first 200 installations (Greptile #4144)", async () => {
@@ -281,7 +307,7 @@ describe("Connect DM and replay for unlinked people (R-S2)", () => {
   it("replays nothing after 24 hours", async () => {
     await replay.hold({ appId: "A123", teamId: "T123", userId: "U123", channelId: "D123", kind: "direct_message", text: "late", eventId: "EvL", ts: "1.0" }, 1);
     clock = new Date(clock.getTime() + 24 * 3_600_000);
-    expect(await replay.claim("A123", "T123", "U123")).toEqual([]);
+    expect(await replay.claim("A123", "T123", "U123", 1)).toEqual([]);
     expect(await replay.sweep()).toBe(1);
   });
 
@@ -356,19 +382,19 @@ describe("Connect DM and replay for unlinked people (R-S2)", () => {
     expect(await replay.pendingUsers()).toEqual([]);
     await sql`INSERT INTO slack_employee_links (app_id, team_id, slack_user_id, actor_id, organization_id, created_at)
       VALUES ('A123', 'T123', 'U123', 'user_employee', ${org}, ${clock})`.execute(db);
-    const first = await replay.claim("A123", "T123", "U123");
+    const first = await replay.claim("A123", "T123", "U123", 1);
     expect(first.map((message) => message.event.text)).toEqual(["question"]);
     // The first worker crashed without releasing: the row is still there, leased.
-    expect(await replay.claim("A123", "T123", "U123")).toEqual([]);
+    expect(await replay.claim("A123", "T123", "U123", 1)).toEqual([]);
     expect(await replay.pendingUsers()).toEqual([]);
     clock = new Date(clock.getTime() + 5 * 60_000);
     expect(await replay.pendingUsers()).toEqual([{ appId: "A123", teamId: "T123", slackUserId: "U123" }]);
-    const second = await replay.claim("A123", "T123", "U123");
+    const second = await replay.claim("A123", "T123", "U123", 1);
     expect(second).toHaveLength(1);
     // The lapsed lease cannot delete or release the row the new worker holds.
     expect(await replay.complete(first[0]!)).toBe(false);
     await replay.release(first[0]!);
-    expect(await replay.claim("A123", "T123", "U123")).toEqual([]);
+    expect(await replay.claim("A123", "T123", "U123", 1)).toEqual([]);
     const rows = await (db as unknown as Kysely<SlackMessagingV2Database>).selectFrom("slack_pending_replays").select("expires_at").execute();
     expect(rows.map((row) => new Date(row.expires_at).getTime())).toEqual([expiry]);
     expect(await replay.complete(second[0]!)).toBe(true);
@@ -379,13 +405,13 @@ describe("Connect DM and replay for unlinked people (R-S2)", () => {
     await replay.hold(held("Ev1", "1.0"), 1);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const rotated = new SlackReplayStore(db as unknown as Kysely<SlackMessagingV2Database>, [{ id: "p2", key: Buffer.alloc(32, 9) }], { now: () => clock });
-    expect(await rotated.claim("A123", "T123", "U123")).toEqual([]);
+    expect(await rotated.claim("A123", "T123", "U123", 1)).toEqual([]);
     expect(warn).toHaveBeenCalledWith("[slack] held message key unavailable");
     warn.mockRestore();
     expect(await heldIds()).toEqual(["Ev1"]);
     // Once the key is back the message is still replayable, after the unreadable backoff.
     clock = new Date(clock.getTime() + 61 * 60_000);
-    expect((await replay.claim("A123", "T123", "U123")).map((message) => message.event.text)).toEqual(["question"]);
+    expect((await replay.claim("A123", "T123", "U123", 1)).map((message) => message.event.text)).toEqual(["question"]);
     // Past its 24 h expiry the sweep removes it like any other.
     clock = new Date(clock.getTime() + 24 * 3_600_000);
     expect(await replay.sweep()).toBe(1);
@@ -417,7 +443,7 @@ describe("Connect DM and replay for unlinked people (R-S2)", () => {
     expect(dispatch).toHaveBeenCalledTimes(1);
   });
 
-  it("retains a held message when the requester unlinks while replay pins its destination", async () => {
+  it("does not retarget a held message after its replay pins the link and the requester relinks", async () => {
     await routeSettings.update("A123", "T123", { ...routesOn(), baseRevision: 0 }, "user_admin", 1);
     await replay.hold(held("EvRace", "1.0"), 1);
     await link();
@@ -436,8 +462,9 @@ describe("Connect DM and replay for unlinked people (R-S2)", () => {
     await repo.completeLink({ hash: "a".repeat(64), actorId: "user_employee", organizationId: org });
     app = makeApp();
     await app.replayPending();
-    await vi.waitFor(async () => expect(await heldIds()).toEqual([]));
-    expect(dispatch).toHaveBeenCalledOnce();
+    await app.shutdownSlack();
+    expect(await heldIds()).toEqual(["EvRace"]);
+    expect(dispatch).not.toHaveBeenCalled();
   });
 
   it("keeps a held message when the person is no longer linked at replay time (codex P0-3)", async () => {
@@ -462,7 +489,7 @@ describe("Connect DM and replay for unlinked people (R-S2)", () => {
     await routeSettings.update("A123", "T123", { routes: { dm: true, bound: true, unbound: false, rabbit: false }, connectDm: false, baseRevision: 0 }, "user_admin", 1);
     await event(dm("hello"), "Ev1");
     expect(api.postMessage).not.toHaveBeenCalled();
-    expect(await replay.claim("A123", "T123", "U123")).toEqual([]);
+    expect(await replay.claim("A123", "T123", "U123", 1)).toEqual([]);
   });
 
   it("purges held messages and settings on uninstall", async () => {

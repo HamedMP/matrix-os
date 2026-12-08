@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import type { RabbitConnectionStatus, SlackWorkspaceSummary } from "@matrix-os/contracts";
+import type { CollaborationDirectApi } from "../collaboration/direct-api.js";
 import { MessagingRequestError, type MessagingClient } from "./messaging-client.js";
 import { RabbitChannelPanel } from "./RabbitChannelPanel.js";
 import { TelegramChannelPanel } from "./TelegramChannelPanel.js";
@@ -81,7 +82,9 @@ export function slackRowDetail(row: Row<SlackWorkspaceSummary[]>): { detail: str
   return { detail: count === 1 ? "Connected to one workspace" : `Connected to ${count} workspaces`, badge: "Connected", action: "manage" };
 }
 
-export function MessagingOverviewList({ client, computerName, onOpen }: { client: MessagingClient; computerName?: string | null; onOpen?: (url: string) => void }) {
+export function MessagingOverviewList({ client, computerName, onOpen, collaboration }: {
+  client: MessagingClient; computerName?: string | null; onOpen?: (url: string) => void; collaboration?: CollaborationDirectApi | null;
+}) {
   const loadTelegram = useCallback(() => client.rabbit.status("telegram"), [client]);
   const loadWhatsApp = useCallback(() => client.rabbit.status("whatsapp"), [client]);
   const [telegram, refreshTelegram] = useRow(loadTelegram);
@@ -123,7 +126,7 @@ export function MessagingOverviewList({ client, computerName, onOpen }: { client
         ) : null}
         <ChannelRow name="Slack" detail={sl.detail} badge={sl.badge} divider stale={stale(slack)}
           action={action(sl.action, "slack", refreshSlack, "Slack")} />
-        {open === "slack" ? <div style={{ padding: "0 14px 14px" }}><SlackWorkspacePanel client={client} /></div> : null}
+        {open === "slack" ? <div style={{ padding: "0 14px 14px" }}><SlackWorkspacePanel client={client} onOpen={onOpen} collaboration={collaboration} /></div> : null}
         <ChannelRow name="Your chat apps" detail="Read and reply to your own chats in Matrix. Invite-only for now." divider />
       </div>
       <h3 style={{ fontSize: 16, fontWeight: 600, margin: "0 0 8px" }}>Who can message Matrix</h3>

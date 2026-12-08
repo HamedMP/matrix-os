@@ -42,8 +42,9 @@ function signed(payload: unknown) {
     "x-slack-signature": `v0=${createHmac("sha256", config.signingSecret).update(`v0:${timestamp}:${body}`).digest("hex")}` } };
 }
 const envelope = (event: object, eventId: string) => ({ type: "event_callback", api_app_id: config.appId, team_id: "T123", event_id: eventId, event });
-const dm = (text: string, ts = "123.456") => ({ type: "message", channel_type: "im", user: "U123", channel: "D123", text, ts });
-const mention = (channel = "C123", ts = "123.456") => ({ type: "app_mention", user: "U123", channel, text: "<@UBOT> summarize", ts });
+const eventTs = (offsetMs = 456) => ((clock.getTime() + offsetMs) / 1000).toFixed(6);
+const dm = (text: string, ts = eventTs()) => ({ type: "message", channel_type: "im", user: "U123", channel: "D123", text, ts });
+const mention = (channel = "C123", ts = eventTs()) => ({ type: "app_mention", user: "U123", channel, text: "<@UBOT> summarize", ts });
 const event = (payload: object, id: string) => app.request("/webhooks/slack/events", signed(envelope(payload, id)));
 const put = (body: unknown) => app.request("/api/slack/workspaces/T123/routes", { method: "PUT", headers: { "content-type": "application/json", origin: config.publicBaseUrl }, body: JSON.stringify(body) });
 const routesOn = (overrides: object = {}) => ({ routes: { dm: true, bound: true, unbound: false, rabbit: false, ...overrides }, connectDm: true });
@@ -238,9 +239,9 @@ describe("Slack channels, routes and grants (42.3)", () => {
     await bindProject("C100");
     await bindProject("C300");
     expect((await setRoute("C300", "disabled", 1)).status).toBe(200);
-    await event(mention("C100", "130.000"), "Ev10");
+    await event(mention("C100", eventTs(130)), "Ev10");
     expect(dispatch).toHaveBeenCalledTimes(1);
-    await event(mention("C300", "131.000"), "Ev11");
+    await event(mention("C300", eventTs(131)), "Ev11");
     expect(dispatch).toHaveBeenCalledTimes(1);
     expect(api.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ channelId: "C300", text: SLACK_ROUTE_DISABLED_NOTICE.unbound }));
   });

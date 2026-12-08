@@ -19,12 +19,15 @@ import { createMessagingFeatureGate } from "../../packages/platform/src/messagin
 import type { SlackProgressDatabase } from "../../packages/platform/src/slack/progress-routes.js";
 import { createSlackInteractionRoutes } from "../../packages/platform/src/slack/interaction-routes.js";
 import { SLACK_PROMPT_COPY } from "@matrix-os/contracts";
+import { SlackSpendRepository, type SlackSpendDatabase } from "../../packages/platform/src/slack/spend.js";
 
 let clock = new Date("2026-09-30T10:00:00Z");
 const config = { appId: "A123", clientId: "123.456", clientSecret: "c".repeat(32), signingSecret: "s".repeat(32), tokenEncryptionKey: Buffer.alloc(32, 42).toString("base64"), publicBaseUrl: "https://app.matrix-os.com" };
 let db: Kysely<SlackDatabase>;
 let repo: SlackRepository;
 let app: ReturnType<typeof createSlackAppRoutes>;
+let scopedRuntimeId: string | null;
+let spend: SlackSpendRepository;
 const api = { exchangeCode: vi.fn(), postMessage: vi.fn(), replies: vi.fn(), history: vi.fn(), addReaction: vi.fn(), conversationInfo: vi.fn(),
   updateMessage: vi.fn(), postEphemeral: vi.fn() };
 const relay = vi.fn();
@@ -33,6 +36,7 @@ const prompt = { kind: "approval" as const, chatId: "chat_1", runId: "run_1", ap
 
 beforeEach(async () => {
   clock = new Date("2026-09-30T10:00:00Z");
+  scopedRuntimeId = "runtime_1";
   vi.resetAllMocks();
   const instance = await KyselyPGlite.create();
   db = new Kysely<SlackDatabase>({ dialect: instance.dialect });
@@ -52,11 +56,14 @@ beforeEach(async () => {
   api.postMessage.mockImplementation(async () => ({ ts: `200.00000${++ts}` }));
   api.updateMessage.mockResolvedValue(undefined);
   api.postEphemeral.mockResolvedValue(undefined);
+  api.conversationInfo.mockResolvedValue({ isExternalShared: false, canAccess: true });
   const v2 = db as unknown as Kysely<SlackMessagingV2Database>;
+  spend = new SlackSpendRepository(db as unknown as Kysely<SlackSpendDatabase>, { now: () => clock });
   app = createSlackAppRoutes({ config, repository: repo, api, resolveActor: async () => null, now: () => clock,
     resolveDestination: async () => ({ ownerId: "user_employee", runtimeId: "runtime_1" }), requireOrgAdmin: async () => false, isCurrentMember: async () => true,
     authorizeChannelBinding: async () => true, authenticateRuntime: async () => ({ ownerId: "user_employee" }), authorizeReply: async () => true, dispatch: vi.fn(),
-    messaging: { gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: "all" } }), routeSettings: new SlackRouteSettingsRepository(v2, { now: () => clock }),
+    authenticateScopedRuntime: async () => scopedRuntimeId ? { ownerId: "user_employee", runtimeId: scopedRuntimeId } : null,
+    messaging: { spend, gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: "all" } }), routeSettings: new SlackRouteSettingsRepository(v2, { now: () => clock }),
       replay: new SlackReplayStore(v2, loadMessagingPayloadKeys({}, config.tokenEncryptionKey)), db: db as unknown as Kysely<SlackProgressDatabase>, relayDecision: relay } });
 });
 afterEach(async () => { await app.shutdownSlack(); await db.destroy(); });
@@ -90,6 +97,43 @@ async function linkAs(actorId: string, hash: string) {
 }
 
 describe("Slack progress checklist (R-S4)", () => {
+  it("binds progress and spend to the exact receipt runtime", async () => {
+    const settle = () => app.request("/internal/slack/spend", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ teamId: key.teamId, eventId: key.eventId, microusd: null }) });
+    scopedRuntimeId = null;
+    expect(await Promise.all([progress({ items: items(false) }), settle()]).then((responses) => responses.map(({ status }) => status))).toEqual([401, 401]);
+    scopedRuntimeId = "runtime_2";
+    expect(await Promise.all([progress({ items: items(false) }), settle()]).then((responses) => responses.map(({ status }) => status))).toEqual([403, 403]);
+    expect(api.postMessage).not.toHaveBeenCalled();
+    scopedRuntimeId = "runtime_1";
+    expect((await settle()).status).toBe(200);
+  });
+
+  it("checks the live audience after the posting claim and can retry a blocked checklist", async () => {
+    api.conversationInfo.mockImplementationOnce(async () => {
+      expect((await sql`SELECT state FROM slack_progress_messages`.execute(db)).rows).toEqual([{ state: "posting" }]);
+      return { isExternalShared: true, canAccess: true };
+    });
+    expect((await progress({ items: items(false) })).status).toBe(403);
+    expect(api.postMessage).not.toHaveBeenCalled();
+    expect(await (await progress({ items: items(false) })).json()).toEqual({ status: "posted" });
+    clock = new Date(clock.getTime() + 1_500);
+    api.conversationInfo.mockResolvedValueOnce({ isExternalShared: false, canAccess: false });
+    expect((await progress({ items: items(true) })).status).toBe(403);
+    expect(api.updateMessage).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the runtime and suppresses an approval prompt when authority changes during the audience lookup", async () => {
+    api.conversationInfo.mockImplementationOnce(async () => {
+      scopedRuntimeId = null;
+      return { isExternalShared: false, canAccess: true };
+    });
+    expect((await progress({ items: items(false), prompt })).status).toBe(403);
+    expect(api.postMessage).not.toHaveBeenCalled();
+    scopedRuntimeId = "runtime_1";
+    await postPrompt();
+  });
+
   it("posts once, then edits in place at most every 1.5 s and 40 times", async () => {
     expect(await (await progress({ items: items(false) })).json()).toEqual({ status: "posted" });
     expect(await (await progress({ items: items(true) })).json()).toEqual({ status: "throttled" });
@@ -126,6 +170,7 @@ describe("Slack progress checklist (R-S4)", () => {
     app = createSlackAppRoutes({ config, repository: repo, api, resolveActor: async () => null, now: () => clock,
       resolveDestination: async () => ({ ownerId: "x", runtimeId: "r" }), requireOrgAdmin: async () => false, isCurrentMember: async () => true,
       authorizeChannelBinding: async () => true, authenticateRuntime: async () => ({ ownerId: "user_other" }), authorizeReply: async () => true, dispatch: vi.fn(),
+      authenticateScopedRuntime: async () => ({ ownerId: "user_other", runtimeId: "runtime_1" }),
       messaging: { gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: "all" } }), routeSettings: new SlackRouteSettingsRepository(v2), replay: new SlackReplayStore(v2, loadMessagingPayloadKeys({}, config.tokenEncryptionKey)),
         db: db as unknown as Kysely<SlackProgressDatabase>, relayDecision: relay } });
     expect((await progress({ items: items(false) })).status).toBe(403);

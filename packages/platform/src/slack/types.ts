@@ -14,7 +14,7 @@ export interface SlackInstallation {
   appId: string; teamId: string; organizationId: string; installedBy: string;
   botUserId: string; encryptedBotToken: string; generation: number; state: "active" | "revoked";
 }
-export interface SlackEmployeeLink { appId: string; teamId: string; slackUserId: string; actorId: string; organizationId: string; generation: string }
+export interface SlackEmployeeLink { appId: string; teamId: string; slackUserId: string; actorId: string; organizationId: string; generation: string; createdAt: Date }
 export class SlackHomeAuthorityRevoked extends Error {}
 export interface SlackChannelBinding { appId: string; teamId: string; channelId: string; organizationId: string; scopeId: string; approvedOutput: boolean; configuredBy: string }
 /** R-X2: `revision` is the channel's revision after the write (null for a write that sent no base revision). */
@@ -59,7 +59,9 @@ export interface SlackAuthorityDependencies {
   /** After lookups and signing, verify authority immediately before sending. A resolved promise acknowledges durable admission by app/team/eventId. */
   dispatch(input: { installation: SlackInstallation; link: SlackEmployeeLink; binding: SlackChannelBinding | null; event: SlackInboundEvent; destination: SlackReplyDestination; signal: AbortSignal; verifyAuthority: () => Promise<boolean> }): Promise<{ ownerId: string }>;
   authenticateRuntime?(c: Context): Promise<{ ownerId: string } | null>;
-  authorizeReply?(input: { installation: SlackInstallation; destination: SlackReplyDestination; ownerId: string; publication?: { textDigest: string } }): Promise<boolean>;
+  /** Progress and spend require the current machine, slot and credential epoch. */
+  authenticateScopedRuntime?(c: Context): Promise<{ ownerId: string; runtimeId: string } | null>;
+  authorizeReply?(input: { installation: SlackInstallation; destination: SlackReplyDestination; ownerId: string; runtimeId?: string; publication?: { textDigest: string } }): Promise<boolean>;
 }
 
 export interface SlackReplyDestination { runtimeId?: string; appId: string; teamId: string; eventId: string; ownerId: string; actorId: string; slackUserId: string; organizationId: string; channelId: string; threadTs: string; eventTs?: string; scopeId: string | null; installationGeneration: number; linkGeneration?: string }

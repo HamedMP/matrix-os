@@ -5,8 +5,11 @@ import { createDesktopFeatureFlagSource } from "../../support/desktop-feature-fl
 import { WHATSAPP_SETTINGS_PATH } from "@matrix-os/contracts";
 import { useConnection } from "../../../stores/connection";
 import { invoke } from "../../../lib/operator";
+import { useDesktopCollaborationApi } from "../../collaboration/DesktopCollaborationOrganization";
 export default function MessagingSection() {
   const api = useConnection((s) => s.api);
+  // Messaging connections and Slack settings use the account's platform routes.
+  const platformApi = useMemo(() => api?.forRuntime("primary") ?? null, [api]);
   const userId = useConnection((s) => s.userId);
   const generation = useConnection((s) => s.authGeneration);
   const platformOrigin = useConnection((s) => s.platformHost) || null;
@@ -14,7 +17,8 @@ export default function MessagingSection() {
   const allowDevelopmentOrigin = import.meta.env.DEV;
   const [flagSource] = useState(createDesktopFeatureFlagSource);
   const messagingV2 = useMessagingV2(flagSource);
-  const messagingClient = useMemo(() => createMessagingClient(desktopMessagingTransport(api)), [api]);
+  const collaboration = useDesktopCollaborationApi(platformOrigin ?? "", Boolean(messagingV2 && userId), scope);
+  const messagingClient = useMemo(() => createMessagingClient(desktopMessagingTransport(platformApi)), [platformApi]);
   const open = async (url: string) => {
     await invoke("shell:open-external", { url });
   };
@@ -26,7 +30,7 @@ export default function MessagingSection() {
       </p>
       {messagingV2 === null ? <p className="text-sm">Checking connection…</p> : messagingV2 ? (
         <>
-          <MessagingOverviewList key={scope} client={messagingClient} onOpen={(url) => { void open(url); }} />
+          <MessagingOverviewList key={scope} client={messagingClient} collaboration={collaboration} onOpen={(url) => { void open(url); }} />
           <SlackStorageNotice />
         </>
       ) : (
@@ -36,8 +40,8 @@ export default function MessagingSection() {
           key={String(Boolean(api))}
           scope={scope}
           load={async () => {
-            if (!api) throw new Error("Connection unavailable");
-            return api.get(WHATSAPP_SETTINGS_PATH, { maxBytes: 4096 });
+            if (!platformApi) throw new Error("Connection unavailable");
+            return platformApi.get(WHATSAPP_SETTINGS_PATH, { maxBytes: 4096 });
           }}
           onOpen={open}
         />

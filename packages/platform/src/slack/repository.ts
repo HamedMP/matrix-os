@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { SlackDatabase } from "./database.js";
-import { claimSlackChannelRevision, type SlackMessagingV2Database } from "./route-settings.js";
+import { claimSlackChannelRevision, lockSlackInstallationGeneration, type SlackMessagingV2Database } from "./route-settings.js";
 import type { SlackChannelBinding, SlackChannelBindingWrite, SlackEmployeeLink, SlackInstallation, SlackReplyDestination } from "./types.js";
 
 export class SlackRepositoryError extends Error {
@@ -154,7 +154,8 @@ export class SlackRepository {
   }
   async getLink(appId: string, teamId: string, slackUserId: string): Promise<SlackEmployeeLink | null> {
     const row = await this.db.selectFrom("slack_employee_links").selectAll().where("app_id", "=", appId).where("team_id", "=", teamId).where("slack_user_id", "=", slackUserId).executeTakeFirst();
-    return row ? { appId, teamId, slackUserId, actorId: row.actor_id, organizationId: row.organization_id, generation: row.generation } : null;
+    return row ? { appId, teamId, slackUserId, actorId: row.actor_id, organizationId: row.organization_id,
+      generation: row.generation, createdAt: new Date(row.created_at) } : null;
   }
   async removeLink(appId: string, teamId: string, actorId: string): Promise<void> {
     await this.db.deleteFrom("slack_employee_links").where("app_id", "=", appId).where("team_id", "=", teamId).where("actor_id", "=", actorId).execute();
@@ -183,32 +184,38 @@ export class SlackRepository {
     const row = await this.db.selectFrom("slack_channel_bindings").selectAll().where("app_id", "=", appId).where("team_id", "=", teamId).where("channel_id", "=", channelId).executeTakeFirst();
     return row ? binding(row) : null;
   }
-  async claimEvent(key: SlackReceiptKey, digest: string, options: { replay?: boolean } = {}): Promise<SlackReceiptClaim> {
+  async claimEvent(key: SlackReceiptKey, digest: string, options: { replayGeneration?: number } = {}): Promise<SlackReceiptClaim> {
     return this.db.transaction().execute(async (trx) => {
+      const generation = options.replayGeneration;
+      if (generation !== undefined && !await lockSlackInstallationGeneration(trx, key.appId, key.teamId, generation)) return { outcome: "conflict" };
       const now = this.now();
       const leaseToken = randomUUID();
       await trx.insertInto("slack_event_receipts").values({ app_id: key.appId, team_id: key.teamId, event_id: key.eventId,
-        digest, destination_owner_id: null, destination_runtime_id: null, actor_id: null, slack_user_id: null, organization_id: null, channel_id: null, thread_ts: null, event_ts: null, scope_id: null, installation_generation: null,
+        digest, destination_owner_id: null, destination_runtime_id: null, actor_id: null, slack_user_id: null, organization_id: null, channel_id: null, thread_ts: null, event_ts: null, scope_id: null, installation_generation: generation ?? null,
         link_generation: null, dispatch_started: false, state: "pending", lease_token: leaseToken, lease_until: now, expires_at: new Date(now.getTime() + RECEIPT_RETENTION_MS) })
         .onConflict((oc) => oc.columns(["app_id", "team_id", "event_id"]).doNothing()).execute();
       const row = await trx.selectFrom("slack_event_receipts").selectAll().where("app_id", "=", key.appId).where("team_id", "=", key.teamId)
         .where("event_id", "=", key.eventId).forUpdate().executeTakeFirstOrThrow();
-      if (row.digest !== digest) return { outcome: "conflict" };
-      if (row.state === "completed" && !options.replay) return { outcome: "completed" };
+      if (row.digest !== digest || (generation !== undefined && row.installation_generation !== null && row.installation_generation !== generation)) return { outcome: "conflict" };
+      if (row.state === "completed" && generation === undefined) return { outcome: "completed" };
       if (new Date(row.lease_until).getTime() > now.getTime()) return { outcome: "busy" };
-      await trx.updateTable("slack_event_receipts").set({ state: "pending", lease_token: leaseToken, lease_until: new Date(now.getTime() + 5_000) })
+      await trx.updateTable("slack_event_receipts").set({ state: "pending", lease_token: leaseToken, lease_until: new Date(now.getTime() + 5_000),
+        installation_generation: generation ?? row.installation_generation })
         .where("app_id", "=", key.appId).where("team_id", "=", key.teamId).where("event_id", "=", key.eventId).execute();
       return { outcome: "claimed", leaseToken };
     });
   }
   /** True only when this lease still owned the receipt and settled it. */
-  async settleEvent(key: SlackReceiptKey, leaseToken: string, completed: boolean): Promise<boolean> {
+  async settleEvent(key: SlackReceiptKey, leaseToken: string, completed: boolean, replayGeneration?: number): Promise<boolean> {
     const now = this.now();
-    const settled = await this.db.updateTable("slack_event_receipts").set({ state: completed ? "completed" : "pending", lease_until: now })
+    const settle = (db: Kysely<SlackDatabase>) => db.updateTable("slack_event_receipts").set({ state: completed ? "completed" : "pending", lease_until: now })
       .where("app_id", "=", key.appId).where("team_id", "=", key.teamId).where("event_id", "=", key.eventId).where("lease_token", "=", leaseToken)
       .where("state", "=", "pending").where("lease_until", ">", now)
+      .$if(replayGeneration !== undefined, (query) => query.where("installation_generation", "=", replayGeneration!))
       .returning("event_id").executeTakeFirst();
-    return Boolean(settled);
+    if (replayGeneration === undefined) return Boolean(await settle(this.db));
+    return this.db.transaction().execute(async (trx) =>
+      await lockSlackInstallationGeneration(trx, key.appId, key.teamId, replayGeneration) && Boolean(await settle(trx)));
   }
   async recordDestination(key: SlackReceiptKey, leaseToken: string, destination: Omit<SlackReplyDestination, "appId" | "teamId" | "eventId">): Promise<void> {
     const row = await this.db.updateTable("slack_event_receipts").set({ destination_owner_id: destination.ownerId, destination_runtime_id: destination.runtimeId ?? null,
@@ -219,13 +226,17 @@ export class SlackRepository {
     if (!row) throw new SlackRepositoryError("conflict");
   }
   /** Fence the prepared transport and record that the home call may reach its destination. */
-  async beginDispatch(input: { destination: SlackReplyDestination; leaseToken: string; linkGeneration: string; checkChannelRoute: boolean }): Promise<boolean> {
-    const { destination: d, leaseToken, linkGeneration, checkChannelRoute } = input;
+  async beginDispatch(input: { destination: SlackReplyDestination; leaseToken: string; linkGeneration: string; checkChannelRoute: boolean; workspaceDefaultEnabled?: boolean }): Promise<boolean> {
+    const { destination: d, leaseToken, linkGeneration, checkChannelRoute, workspaceDefaultEnabled } = input;
     const at = this.now();
     const channelEnabled = checkChannelRoute ? sql`AND NOT EXISTS (
       SELECT 1 FROM slack_channel_routes c WHERE c.app_id = r.app_id AND c.team_id = r.team_id
         AND c.channel_id = r.channel_id AND c.route IN ('disabled', 'org_agent')
     )` : sql``;
+    const workspaceEnabled = workspaceDefaultEnabled === undefined ? sql`` : sql`AND COALESCE((
+      SELECT CASE WHEN r.scope_id IS NULL THEN s.route_dm ELSE s.route_bound END
+      FROM slack_route_settings s WHERE s.app_id = r.app_id AND s.team_id = r.team_id
+    ), ${workspaceDefaultEnabled})`;
     const written = await sql<{ event_id: string }>`UPDATE slack_event_receipts AS r
       SET dispatch_started = TRUE, link_generation = ${linkGeneration}::uuid
       FROM slack_employee_links l, slack_installations i
@@ -242,7 +253,7 @@ export class SlackRepository {
         AND (r.scope_id IS NULL OR EXISTS (SELECT 1 FROM slack_channel_bindings b
           WHERE b.app_id = r.app_id AND b.team_id = r.team_id AND b.channel_id = r.channel_id
             AND b.organization_id = r.organization_id AND b.scope_id = r.scope_id AND b.approved_output))
-        ${channelEnabled}
+        ${channelEnabled} ${workspaceEnabled}
       RETURNING r.event_id`.execute(this.db);
     return written.rows.length === 1;
   }

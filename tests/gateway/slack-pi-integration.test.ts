@@ -246,10 +246,10 @@ async function setupSlack(s: Awaited<ReturnType<typeof setup>>, beforeMetadata?:
   let bridge: ReturnType<typeof createSlackBridgeRoutes>;
   const home = { ownerId: actors.owner, origin: "https://owner.test", token: TOKEN };
   const homeRpc = createSlackHomeTransport({ fetchImpl: (async (url, init) => bridge.request(new Request(String(url), init))) as typeof fetch });
-  const posts = vi.fn(async () => ({ ts: "1790766001.000001" }));
+  const posts = vi.fn(async () => ({ ts: (Date.now() / 1000).toFixed(6) }));
   const platform = await createSlackApp({ db: platformFixture.db as unknown as Kysely<SlackDatabase>, config, startCleanup: false,
     api: { exchangeCode: async () => { throw new Error("unused"); }, postMessage: posts, conversationInfo: async () => { await beforeMetadata?.(); return { isExternalShared: false, canAccess: true }; },
-    replies: async () => ({ messages: [{ user: "U123", ts: "1790766000.000001", text: "Launch is Monday" }], hasMore: false }),
+    replies: async () => ({ messages: [{ user: "U123", ts: eventTs, text: "Launch is Monday" }], hasMore: false }),
     history: async () => ({ messages: [], hasMore: false }), addReaction: async () => undefined },
     resolveActor: async () => actors.owner, requireOrgAdmin: async () => true, isCurrentMember: async () => true,
     authorizeChannelBinding: async input => (await homeRpc(home, "authorize", { ownerId: actors.owner, organizationId: ORG, actorId: input.actorId, scopeId: input.scopeId, action: "manage_members" })).allowed === true,
@@ -277,8 +277,9 @@ async function setupSlack(s: Awaited<ReturnType<typeof setup>>, beforeMetadata?:
   await platform.repository.createChallenge({ hash: "d".repeat(64), appId: "A123", teamId: "T123", slackUserId: "U123" });
   await platform.repository.completeLink({ hash: "d".repeat(64), actorId: actors.editor, organizationId: ORG });
   await platform.repository.saveChannelBinding({ appId: "A123", teamId: "T123", organizationId: ORG, channelId: "C123", scopeId: ids.scope, approvedOutput: true, configuredBy: actors.owner }, { baseRevision: 0 });
+  const eventTs = ((Date.now() + 1) / 1000).toFixed(6);
   const payload = { type: "event_callback", api_app_id: "A123", team_id: "T123", event_id: "EvPI123",
-    event: { type: "app_mention", user: "U123", channel: "C123", text: "<@UBOT> When is the company launch?", ts: "1790766000.000001" } };
+    event: { type: "app_mention", user: "U123", channel: "C123", text: "<@UBOT> When is the company launch?", ts: eventTs } };
   const signed = () => {
     const body = JSON.stringify(payload); const timestamp = String(Math.floor(Date.now() / 1000));
     return { method: "POST", body, headers: { "content-type": "application/json", "x-slack-request-timestamp": timestamp,

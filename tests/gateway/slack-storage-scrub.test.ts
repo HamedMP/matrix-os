@@ -25,7 +25,10 @@ describe("Slack storage scrub (spec 2795 A2)", () => {
     f = await createSlackMessagingFixture();
     const db = f.db;
     for (let index = 0; index < 3; index++) {
-      await db.insertInto("slack_company_inbox" as never).values({ id: `30000000-0000-4000-8000-00000000000${index}`, owner_id: f.actors.owner, envelope: JSON.stringify({ actorId: f.actors.owner, event: { text: mention } }),
+      await db.insertInto("slack_company_inbox" as never).values({ id: `30000000-0000-4000-8000-00000000000${index}`, owner_id: f.actors.owner, envelope: JSON.stringify({
+        actorId: f.actors.owner, organizationId: "org_team", channelScopeId: f.ids.scope,
+        event: { appId: "A123", teamId: "T123", channelId: "C123", eventId: `Ev${index + 1}`, text: mention },
+      }),
         payload_hash: "h", state: "completed", attempts: 1, lease: null, lease_until: null, chat_id: f.ids.chat, scope_id: f.childScopeId,
         request_text: legacyRequest, expected_revision: "1", queued_turn_id: null, source_proofs: JSON.stringify([]), ingestion_status: "captured",
         created_at: f.now, updated_at: f.now } as never).execute();
@@ -38,7 +41,7 @@ describe("Slack storage scrub (spec 2795 A2)", () => {
     await proveSlackMessage("msg_legacy_slack", 0);
     await f.brain.captureSlackMention(f.ids.scope, f.childScopeId, f.actors.owner, {
       approval: { ownerId: f.actors.owner, organizationId: "org_team", scopeId: f.ids.scope }, appId: "A123", teamId: "T123", channelId: "C123",
-      eventId: "Ev1", ts: "1790766000.000001", text: `Summarize the launch\nBounded thread context:\n[{"text":"${THREAD}"}]` });
+      eventId: "Ev3", ts: "1790766000.000001", text: `Summarize the launch\nBounded thread context:\n[{"text":"${THREAD}"}]` });
   });
   afterEach(async () => { vi.restoreAllMocks(); await f.fixture.destroy(); });
 
@@ -67,7 +70,7 @@ describe("Slack storage scrub (spec 2795 A2)", () => {
 
   it("removes legacy thread context everywhere, keeps the mention, and bumps the Brain revision", async () => {
     expect(await storedText()).toContain(THREAD);
-    expect(await auditSlackStoredContext(f.db as never)).toEqual({ inbox: 3, brain: 1, chatMessages: 1, queuedTurns: 0, previews: 0, total: 5 });
+    expect(await auditSlackStoredContext(f.db as never)).toEqual({ inbox: 3, brain: 1, chatMessages: 1, queuedTurns: 0, previews: 0, unverified: 0, total: 5 });
     const result = await runSlackStorageScrub({ db: f.db as never, ownerId: f.actors.owner, brain: f.brain, batchSize: 2 });
     expect(result).toMatchObject({ skipped: false, inbox: 3, brain: 1, chatMessages: 1, failures: 0 });
     expect((await auditSlackStoredContext(f.db as never)).total).toBe(0);

@@ -1,10 +1,17 @@
 import type { SlackReceiptKey } from "./repository.js";
 import type { SlackAppRouteOptions } from "./routes.js";
+import type { SlackInstallation, SlackReplyDestination } from "./types.js";
+
+type RuntimeScope = {
+  runtimeId: string;
+  verify?: (metadata: { installed: SlackInstallation; destination: SlackReplyDestination }) => Promise<boolean>;
+};
 
 /** Shared by context reads and publication. The scope resolver rechecks live resource grants and output audience. */
-export async function authorizeSlackDestination(options: SlackAppRouteOptions, key: SlackReceiptKey, ownerId: string, publication?: { textDigest: string }) {
+export async function authorizeSlackDestination(options: SlackAppRouteOptions, key: SlackReceiptKey, ownerId: string,
+  publication?: { textDigest: string }, scope?: RuntimeScope) {
   const destination = await options.repository.getReplyDestination(key);
-  if (!destination || destination.ownerId !== ownerId) return null;
+  if (!destination || destination.ownerId !== ownerId || (scope && destination.runtimeId !== scope.runtimeId)) return null;
   const pinned = destination;
   async function currentMetadata() {
     if (!await options.isCurrentMember({ actorId: pinned.actorId, organizationId: pinned.organizationId })) return null;
@@ -23,8 +30,9 @@ export async function authorizeSlackDestination(options: SlackAppRouteOptions, k
     return { destination: current, installed };
   }
   const metadata = await currentMetadata();
-  if (!metadata || !options.authorizeReply || !await options.authorizeReply({ installation: metadata.installed, destination: metadata.destination, ownerId, ...(publication ? { publication } : {}) })) return null;
-  // Owner authorization can wait on a home RPC. Unlink, uninstall or rebinding during
-  // that wait must invalidate the stale response without issuing another home RPC.
+  if (!metadata || !options.authorizeReply || !await options.authorizeReply({ installation: metadata.installed,
+    destination: metadata.destination, ownerId, ...(publication ? { publication } : {}), ...(scope ? { runtimeId: scope.runtimeId } : {}) })) return null;
+  if (scope?.verify && !await scope.verify(metadata)) return null;
+  // Recheck local fences after home authorization and any audience lookup.
   return currentMetadata();
 }

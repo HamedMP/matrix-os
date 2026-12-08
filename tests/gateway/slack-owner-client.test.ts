@@ -9,6 +9,33 @@ import {describe,it,expect,vi} from "vitest";
 import {createSlackOwnerClient} from "../../packages/gateway/src/startup/slack-owner-client.js";
 describe("Slack owner client",()=>{
   const envelope={event:{teamId:"T123",eventId:"Ev123"}} as never;
+  it("sends the scoped identity only for progress and spend", async () => {
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(Response.json({ status: "posted" }))
+      .mockResolvedValueOnce(Response.json({ status: "not_billed", microusd: null, capMicrousd: null }))
+      .mockResolvedValueOnce(Response.json({ reacted: true }));
+    const scopedRuntime = { token: "b".repeat(64), machineId: "runtime_1", runtimeSlot: "primary" };
+    const client = createSlackOwnerClient({ platformUrl: "https://platform.example", handle: "alice", token: "a".repeat(64), scopedRuntime, fetchImpl });
+    await client.progress(envelope, [{ label: "Completed", done: true }]);
+    await client.settleSpend(envelope, null);
+    await client.react(envelope);
+    const headers = fetchImpl.mock.calls.map(([, request]) => new Headers(request.headers));
+    for (const header of headers.slice(0, 2)) {
+      expect(header.get("authorization")).toBe(`Bearer ${scopedRuntime.token}`);
+      expect(header.get("x-matrix-machine-id")).toBe(scopedRuntime.machineId);
+      expect(header.get("x-matrix-runtime-slot")).toBe(scopedRuntime.runtimeSlot);
+    }
+    expect(headers[2]!.get("authorization")).toBe(`Bearer ${"a".repeat(64)}`);
+    expect(headers[2]!.has("x-matrix-machine-id")).toBe(false);
+  });
+
+  it("keeps scoped operations local when a verified runtime identity is unavailable", async () => {
+    const fetchImpl = vi.fn().mockImplementation(() => Response.json({ status: "posted" }));
+    const client = createSlackOwnerClient({ platformUrl: "https://platform.example", handle: "alice", token: "a".repeat(64), fetchImpl });
+    await expect(client.progress(envelope, [])).rejects.toThrow("SlackProgressUnavailable");
+    await expect(client.settleSpend(envelope, null)).rejects.toThrow("SlackSpendUnavailable");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
   it("rejects remote plaintext origins before any bearer token can be sent",()=>{
     const fetchImpl=vi.fn();
     for(const platformUrl of ["http://platform.example", "http://10.0.0.2", "http://localhost.example", "http://127.0.0.1.example"]){
@@ -65,7 +92,7 @@ describe("Slack owner client",()=>{
       await repository.createChallenge({ hash: "f".repeat(64), appId: "A123", teamId: "T123", slackUserId: "U123" });
       await repository.completeLink({ hash: "f".repeat(64), actorId: "user_employee", organizationId: "org_company" });
       const body = JSON.stringify({ type: "event_callback", api_app_id: "A123", team_id: "T123", event_id: "Ev123",
-        event: { type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello", ts: "123.456" } });
+        event: { type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello", ts: ((clock.getTime() + 456) / 1000).toFixed(6) } });
       const timestamp = String(clock.getTime() / 1000);
       expect((await app.request("/webhooks/slack/events", { method: "POST", body, headers: { "content-type": "application/json",
         "x-slack-request-timestamp": timestamp, "x-slack-signature": `v0=${createHmac("sha256", config.signingSecret).update(`v0:${timestamp}:${body}`).digest("hex")}` } })).status).toBe(200);

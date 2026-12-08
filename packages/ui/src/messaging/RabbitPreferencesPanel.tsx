@@ -6,8 +6,8 @@ import { panelBox, panelDivider, panelMuted, panelRow } from "./RabbitChannelPan
 import { MessagingSelect } from "./MessagingSelect.js";
 
 /**
- * Spec 2795 R-U2 (Figma 41.1 rows 3140:86634, 3140:86640) and R-U1 ("Ask before acting on messages"):
- * voice replies, "Matrix can message first" with quiet hours, and asking before acting. Changes apply at
+ * Spec 2795 R-U2 (Figma 41.1 rows 3140:86634, 3140:86640):
+ * voice replies and "Matrix can message first" with quiet hours. Changes apply at
  * once and reconcile with the server revision; a conflict shows the latest values and says so.
  */
 const HOURS = Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, "0")}:00`);
@@ -69,10 +69,6 @@ export function RabbitPreferencesPanel({ client }: { client: MessagingClient }) 
           </span>
         </div>
       ) : null}
-      <div style={panelDivider}>
-        <div><p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>Ask before acting on messages</p><p style={panelMuted}>Matrix asks before running anything a message asks for.</p></div>
-        <Switch label="Ask before acting on messages" checked={prefs.askBeforeActing} onCheckedChange={(askBeforeActing) => void change({ askBeforeActing })} />
-      </div>
       {notice ? <p role="alert" style={{ ...panelMuted, padding: "0 14px 12px" }}>{notice}</p> : null}
     </div>
   );

@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { CollaborationOrganizationIdSchema } from "#collaboration-identity";
 
 /**
  * Messaging v2 (spec 2795). Slack storage rule R-S8: Matrix stores only the
@@ -44,6 +45,7 @@ export const SlackRouteSettingsSchema = z.object({
   routes: SlackRouteSwitchesSchema,
   /** R-S2: the "connect" DM (and the held-message replay) for unlinked people. */
   connectDm: z.boolean(),
+  generation: z.number().int().positive(),
   revision: z.number().int().min(0),
   updatedAt: z.string().datetime().nullable(),
   /** Read-only in v1 (Q5): Slack Connect guests and external-shared channels are denied. */
@@ -55,6 +57,7 @@ export type SlackRouteSettings = z.infer<typeof SlackRouteSettingsSchema>;
 export const SlackRouteSettingsUpdateSchema = z.object({
   routes: SlackRouteSwitchesSchema,
   connectDm: z.boolean(),
+  generation: z.number().int().positive(),
   baseRevision: z.number().int().min(0),
 }).strict();
 export type SlackRouteSettingsUpdate = z.infer<typeof SlackRouteSettingsUpdateSchema>;
@@ -62,6 +65,7 @@ export const DEFAULT_SLACK_ROUTE_SWITCHES = { dm: false, bound: false, unbound: 
 
 export const SlackWorkspaceSummarySchema = z.object({
   teamId: z.string().regex(/^T[A-Z0-9]{2,63}$/),
+  organizationId: CollaborationOrganizationIdSchema,
   teamName: z.string().max(120).nullable(),
   state: z.enum(["active", "revoked"]),
   installedAt: z.string().datetime().nullable(),

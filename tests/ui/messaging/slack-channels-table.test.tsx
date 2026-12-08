@@ -27,6 +27,24 @@ function transport(get: () => unknown, put: (path: string, body: unknown) => unk
 stubPointerCapture();
 
 describe("SlackChannelsTable (42.3)", () => {
+  it("binds a project only after the admin approves replies in the named channel", async () => {
+    const project = { value: "11111111-1111-4111-8111-111111111111", label: "Launch" };
+    const t = transport(() => page({ channels: [{ ...rows[2], route: "unbound" }] }), () => ({ connected: true, revision: 2 }));
+    render(<SlackChannelsTable client={createMessagingClient(t)} teamId="T123" installationGeneration={4}
+      loadProjects={async () => [project]} />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Bind project to #general" }));
+    await flush();
+    expect(t.put).not.toHaveBeenCalled();
+    await choose("Project for #general", "Launch");
+    fireEvent.click(screen.getByRole("button", { name: "Bind and allow replies" }));
+    await flush();
+    expect(t.put).toHaveBeenCalledWith("/api/slack/workspaces/T123/channels/C300", {
+      scopeId: project.value, approvedOutput: true, baseRevision: 1, generation: 4,
+    });
+    expect(screen.getByRole("combobox", { name: "Runs on for #general" }).textContent).toBe("Project computer");
+  });
+
   it("shows routes, grants and who can ask, with Not enabled and — for a disabled channel", async () => {
     render(<SlackChannelsTable client={createMessagingClient(transport(() => page()))} teamId="T123" />);
     await flush();

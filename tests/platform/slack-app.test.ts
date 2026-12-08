@@ -16,6 +16,7 @@ import { SlackRouteSettingsRepository, type SlackMessagingV2Database } from "../
 import { SlackSpendRepository, type SlackSpendDatabase } from "../../packages/platform/src/slack/spend.js";
 
 const clock = new Date("2026-09-30T10:00:00Z");
+const eventTs = `${clock.getTime() / 1000}.456000`;
 const config = { appId: "A123", clientId: "123.456", clientSecret: "c".repeat(32), signingSecret: "s".repeat(32), tokenEncryptionKey: Buffer.alloc(32, 42).toString("base64"), publicBaseUrl: "https://app.matrix-os.com" };
 const org = "org_company";
 let db: Kysely<SlackDatabase>;
@@ -37,7 +38,7 @@ function signedBody(body:string,timestamp=String(clock.getTime()/1000)) {
     "x-slack-signature": `v0=${createHmac("sha256", config.signingSecret).update(`v0:${timestamp}:${body}`).digest("hex")}` } };
 }
 function envelope(event: object, eventId = "Ev123") { return { type: "event_callback", api_app_id: config.appId, team_id: "T123", event_id: eventId, event }; }
-const mention = { type: "app_mention", user: "U123", channel: "C123", text: "<@UBOT> summarize", ts: "123.456" };
+const mention = { type: "app_mention", user: "U123", channel: "C123", text: "<@UBOT> summarize", ts: eventTs };
 function makeApp(overrides:Partial<SlackAppRouteOptions>={}) { return createSlackAppRoutes({ config, repository:repo, api, resolveActor:async()=>actor,
   resolveDestination:async({event})=>({ownerId:event.kind==="direct_message"?"user_employee":"user_admin",runtimeId:"runtime_original"}),
   requireOrgAdmin:async()=>admin,isCurrentMember:async()=>member,authorizeChannelBinding,authenticateRuntime:async()=>({ownerId:actor!}),authorizeReply,dispatch,now:()=>clock,...overrides }); }
@@ -58,7 +59,7 @@ async function boundRoute() {
   await repo.saveChannelBinding(binding, { baseRevision: 0 });
   app = makeApp({ messaging: { gate, routeSettings, replay, spend } });
   expect((await mutation("/api/slack/workspaces/T123/routes", "PUT",
-    { routes: { dm: true, bound: true, unbound: false, rabbit: false }, connectDm: true, baseRevision: 0 })).status).toBe(200);
+    { routes: { dm: true, bound: true, unbound: false, rabbit: false }, connectDm: true, generation: 1, baseRevision: 0 })).status).toBe(200);
   return { spend, binding };
 }
 
@@ -82,7 +83,7 @@ beforeEach(async () => {
     return member;
   });
   api.conversationInfo.mockResolvedValue({ isExternalShared: false, canAccess: true });
-  api.replies.mockResolvedValue({ messages: [{ user: "U123", ts: "123.456", text: "original thread" }], hasMore: false });
+  api.replies.mockResolvedValue({ messages: [{ user: "U123", ts: eventTs, text: "original thread" }], hasMore: false });
   api.postMessage.mockResolvedValue({ ts: "123.999" });
   api.exchangeCode.mockResolvedValue({ appId: "A123", teamId: "T123", botUserId: "UBOT", botToken: "xoxb-secret" });
   dispatch.mockImplementation(async (input) => ({ ownerId: input.event.kind === "direct_message" ? "user_employee" : "user_admin" }));
@@ -273,7 +274,7 @@ describe("Slack app ingress", () => {
   it("returns retryable failure after a failed home enqueue, and never reacts to bots", async () => {
     await repo.createChallenge({ hash: "b".repeat(64), appId: "A123", teamId: "T123", slackUserId: "U123" });
     await repo.completeLink({ hash: "b".repeat(64), actorId: "user_employee", organizationId: org });
-    const dm = { type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello", ts: "123.456" };
+    const dm = { type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello", ts: eventTs };
     dispatch.mockRejectedValueOnce(new Error("private-path-secret"));
     const failed = await app.request("/webhooks/slack/events", signed(envelope(dm)));
     expect(failed.status).toBe(503);
@@ -294,10 +295,55 @@ describe("Slack app ingress", () => {
       await rpc({ ownerId: "user_employee", origin: "https://192.0.2.1", token: "a".repeat(64) }, "events", {}, signal, verifyAuthority);
       return { ownerId: "user_employee" };
     });
-    const dm = { type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello", ts: "123.456" };
+    const dm = { type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello", ts: eventTs };
     expect((await app.request("/webhooks/slack/events", signed(envelope(dm)))).status).toBe(200);
     expect(dispatch).toHaveBeenCalledOnce();
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+  it.each(["legacy", "routes"] as const)("fences live events at the link boundary in %s mode", async (mode) => {
+    if (mode === "routes") await boundRoute();
+    else await linkEmployee();
+    const second = clock.getTime() / 1000;
+    const send = async (ts: string, id: string) => app.request("/webhooks/slack/events", signed(envelope(
+      { type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello", ts }, id)));
+    expect((await send(`${second - 1}.999999`, "EvBeforeLink")).status).toBe(200);
+    expect((await send(`${second}.000999`, "EvAtLink")).status).toBe(200);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(api.postMessage).not.toHaveBeenCalled();
+    expect((await send(`${second}.001000`, "EvAfterLink")).status).toBe(200);
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect(dispatch.mock.calls[0]?.[0].event.eventId).toBe("EvAfterLink");
+  });
+  it("pins the link incarnation on first destination assignment before a pre-send retry", async () => {
+    await linkEmployee();
+    const previous = await repo.getLink("A123", "T123", "U123");
+    const dm = { type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello",
+      ts: `${clock.getTime() / 1000}.001000` };
+    const request = signed(envelope(dm));
+    dispatch.mockRejectedValueOnce(new Error("Home resolution did not finish"));
+    expect((await app.request("/webhooks/slack/events", request)).status).toBe(503);
+    await repo.removeLink("A123", "T123", "user_employee");
+    await repo.createChallenge({ hash: "7".repeat(64), appId: "A123", teamId: "T123", slackUserId: "U123" });
+    await repo.completeLink({ hash: "7".repeat(64), actorId: "user_employee", organizationId: org });
+    expect((await app.request("/webhooks/slack/events", request)).status).toBe(200);
+    expect(dispatch).toHaveBeenCalledOnce();
+    const destination = await repo.getEventDestination({ appId: "A123", teamId: "T123", eventId: "Ev123" });
+    expect(destination?.linkGeneration).toBe(previous?.generation);
+  });
+  it("rechecks the workspace switch at the home transport boundary", async () => {
+    const { spend } = await boundRoute();
+    const fetchImpl = vi.fn(async () => Response.json({ accepted: true }, { status: 202 }));
+    const rpc = createSlackHomeTransport({ fetchImpl });
+    dispatch.mockImplementationOnce(async ({ signal, verifyAuthority }) => {
+      expect((await mutation("/api/slack/workspaces/T123/routes", "PUT",
+        { routes: { dm: true, bound: false, unbound: false, rabbit: false }, connectDm: true, generation: 1, baseRevision: 1 })).status).toBe(200);
+      await rpc({ ownerId: "user_admin", origin: "https://192.0.2.1", token: "a".repeat(64) }, "events", {}, signal, verifyAuthority);
+      return { ownerId: "user_admin" };
+    });
+    const payload = { ...mention, ts: `${clock.getTime() / 1000}.001000` };
+    expect((await app.request("/webhooks/slack/events", signed(envelope(payload)))).status).toBe(200);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect((await spend.list(org, "2026-09", undefined)).rows[0]).toMatchObject({ requests: 0, reservedMicrousd: 0 });
   });
   it("tries again when the receipt lease lapses before the home transport can send", async () => {
     await linkEmployee();
@@ -311,7 +357,7 @@ describe("Slack app ingress", () => {
       await db.updateTable("slack_event_receipts").set({ lease_until: clock }).where("event_id", "=", input.event.eventId).execute();
       return send(input);
     }).mockImplementationOnce(send);
-    const dm = { type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello", ts: "123.456" };
+    const dm = { type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello", ts: eventTs };
     const request = signed(envelope(dm));
     expect((await app.request("/webhooks/slack/events", request)).status).toBe(503);
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -353,7 +399,7 @@ describe("Slack app ingress", () => {
     ]);
   });
   it("binds links only to signed private-DM sender and authenticated current member", async () => {
-    const dm = { type: "message", channel_type: "im", user: "U123", channel: "D123", text: "connect", ts: "123.456" };
+    const dm = { type: "message", channel_type: "im", user: "U123", channel: "D123", text: "connect", ts: eventTs };
     expect((await app.request("/webhooks/slack/events", signed(envelope(dm)))).status).toBe(200);
     const link = api.postMessage.mock.calls[0][0].text.match(/https:\/\/[^\s]+/)[0];
     const token = new URL(link).searchParams.get("token");
@@ -379,7 +425,7 @@ describe("Slack app ingress", () => {
   it.each([undefined,""," \n\t "])("acknowledges unsupported textless signed messages without home dispatch (%s)",async(text)=>{
     await repo.createChallenge({hash:"e".repeat(64),appId:"A123",teamId:"T123",slackUserId:"U123"});
     await repo.completeLink({hash:"e".repeat(64),actorId:"user_employee",organizationId:org});
-    const request=signed(envelope({type:"message",channel_type:"im",user:"U123",channel:"D123",ts:"123.456",...(text===undefined?{}:{text})}));
+    const request=signed(envelope({type:"message",channel_type:"im",user:"U123",channel:"D123",ts:eventTs,...(text===undefined?{}:{text})}));
     expect((await app.request("/webhooks/slack/events",request)).status).toBe(200);
     expect((await app.request("/webhooks/slack/events",request)).status).toBe(200);
     expect(dispatch).not.toHaveBeenCalled();expect(api.postMessage).not.toHaveBeenCalled();
@@ -424,14 +470,14 @@ describe("Slack reply publication", () => {
   async function admitDm() {
     await repo.createChallenge({ hash: "d".repeat(64), appId: "A123", teamId: "T123", slackUserId: "U123" });
     await repo.completeLink({ hash: "d".repeat(64), actorId: "user_employee", organizationId: org });
-    await app.request("/webhooks/slack/events", signed(envelope({ type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello", ts: "123.456" })));
+    await app.request("/webhooks/slack/events", signed(envelope({ type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello", ts: eventTs })));
   }
   function reply(text = "response") { return app.request("/internal/slack/replies", { method: "POST", headers: { "content-type": "application/json", origin: config.publicBaseUrl }, body: JSON.stringify({ teamId: "T123", eventId: "Ev123", text }) }); }
   it("pins replies to admitted home, actor and original channel/thread, and deduplicates successful sends", async () => {
     await admitDm();
     actor = "user_admin"; expect((await reply()).status).toBe(403);
     actor = "user_employee"; expect((await reply()).status).toBe(200);
-    expect(api.postMessage.mock.calls[0][0]).toMatchObject({ channelId: "D123", threadTs: "123.456", text: "response" });
+    expect(api.postMessage.mock.calls[0][0]).toMatchObject({ channelId: "D123", threadTs: eventTs, text: "response" });
     const replay = await reply();
     expect(replay.status).toBe(200); expect(await replay.json()).toEqual({ sent: true, messageTs: "123.999" });
     expect(api.postMessage).toHaveBeenCalledOnce();
@@ -445,7 +491,7 @@ describe("Slack reply publication", () => {
     expect(authorizeReply).toHaveBeenCalledTimes(2);
     for(const [input] of authorizeReply.mock.calls) expect(input).toMatchObject({
       publication:{textDigest:createHash("sha256").update(text,"utf8").digest("hex")},
-      destination:{appId:"A123",teamId:"T123",eventId:"Ev123",actorId:"user_employee",channelId:"D123",threadTs:"123.456"},
+      destination:{appId:"A123",teamId:"T123",eventId:"Ev123",actorId:"user_employee",channelId:"D123",threadTs:eventTs},
     });
   });
   it("fails closed on revocation and preserves unknown delivery without blindly resending", async () => {
@@ -476,7 +522,7 @@ describe("Slack bounded ingress", () => {
     await repo.completeLink({ hash: "f".repeat(64), actorId: "user_employee", organizationId: org });
     dispatch.mockImplementationOnce(async ({ signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })));
     const started = performance.now();
-    const response = await app.request("/webhooks/slack/events", signed(envelope({ type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello", ts: "123.456" })));
+    const response = await app.request("/webhooks/slack/events", signed(envelope({ type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello", ts: eventTs })));
     expect(response.status).toBe(503); expect(performance.now() - started).toBeLessThan(2_200);
     expect(dispatch.mock.calls[0][0].signal.aborted).toBe(true);
   });
@@ -554,18 +600,18 @@ describe("Slack scoped context and publication consent", () => {
   it("retrieves only the original thread for its admitted owner and marks content untrusted", async () => {
     await repo.createChallenge({ hash: "0".repeat(64), appId: "A123", teamId: "T123", slackUserId: "U123" });
     await repo.completeLink({ hash: "0".repeat(64), actorId: "user_employee", organizationId: org });
-    await app.request("/webhooks/slack/events", signed(envelope({ type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello", ts: "123.456" })));
+    await app.request("/webhooks/slack/events", signed(envelope({ type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello", ts: eventTs })));
     const request = () => app.request("/internal/slack/context", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ teamId: "T123", eventId: "Ev123" }) });
     actor = "user_admin"; expect((await request()).status).toBe(403);
     actor = "user_employee";
     const result = await request(); expect(result.status).toBe(200);
     expect(await result.json()).toMatchObject({ available: true, untrusted: true, messages: [{ text: "original thread" }] });
-    expect(api.replies.mock.calls[0][0]).toMatchObject({ channelId: "D123", ts: "123.456" });
+    expect(api.replies.mock.calls[0][0]).toMatchObject({ channelId: "D123", ts: eventTs });
     api.conversationInfo.mockResolvedValueOnce({ isExternalShared: true, canAccess: true });
     expect(await (await request()).json()).toMatchObject({ available: false, untrusted: true });
     api.replies.mockRejectedValueOnce(new Error("429 private provider detail"));
     const unavailable = await request(); expect(await unavailable.json()).toEqual({ available: false, untrusted: true });
-    api.replies.mockImplementationOnce(async () => { member = false; return { messages: [{ ts: "123.456", text: "revoked thread" }], hasMore: false }; });
+    api.replies.mockImplementationOnce(async () => { member = false; return { messages: [{ ts: eventTs, text: "revoked thread" }], hasMore: false }; });
     const revoked = await request(); expect(revoked.status).toBe(403); expect(await revoked.text()).not.toContain("revoked thread");
   });
 });
@@ -588,7 +634,7 @@ describe("Slack progress reaction", () => {
     expect((await react({ ts: "999.000" })).status).toBe(422);
     expect((await react({ name: "thumbsup" })).status).toBe(422);
     expect(await (await react()).json()).toEqual({ reacted: true });
-    expect(api.addReaction.mock.calls[0][0]).toMatchObject({ channelId: "C123", ts: "123.456", name: "eyes" });
+    expect(api.addReaction.mock.calls[0][0]).toMatchObject({ channelId: "C123", ts: eventTs, name: "eyes" });
     expect(await (await react()).json()).toEqual({ reacted: true }); expect(api.addReaction).toHaveBeenCalledOnce();
   });
   it("checks revocation and external sharing after provider latency before reacting", async () => {

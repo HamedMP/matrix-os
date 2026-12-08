@@ -1,5 +1,6 @@
 import { sql, type Kysely } from "kysely";
 import { SLACK_DEFAULT_CAP_MICROUSD, SLACK_REQUEST_CEILING_MICROUSD, type SlackSpendRow } from "@matrix-os/contracts";
+import type { SlackDatabase } from "./database.js";
 
 /** Spec 2795 B6 tables (migrations/messaging-v2.ts). Amounts are micro-USD. */
 export interface SlackSpendDatabase {
@@ -9,8 +10,11 @@ export interface SlackSpendDatabase {
   slack_spend_caps: { org_id: string; actor_id: string; cap_microusd: number | string | null; revision: number; updated_by: string };
   slack_spend_events: { app_id: string; team_id: string; event_id: string; org_id: string; actor_id: string; month: string; reserved_microusd: number | string;
     microusd: number | string | null; state: "reserved" | "settled" | "released" | "refused"; created_at: Date | string; settled_at: Date | string | null };
+  slack_event_receipts: Pick<SlackDatabase["slack_event_receipts"], "app_id" | "team_id" | "event_id" | "dispatch_started" | "lease_until">;
 }
 export const SPEND_RESERVATION_TTL_MS = 24 * 3_600_000;
+const SPEND_EVENT_RETENTION_MS = 90 * SPEND_RESERVATION_TTL_MS;
+const SPEND_SWEEP_BATCH = 500;
 const n = (value: number | string | null | undefined) => Number(value ?? 0);
 
 export function spendMonth(at: Date): string { return at.toISOString().slice(0, 7); }
@@ -21,6 +25,7 @@ export function spendMonths(at: Date): string[] {
 
 export type ReserveOutcome = { status: "reserved" | "at_cap"; capMicrousd: number };
 type Key = { appId: string; teamId: string; eventId: string };
+type SpendEvent = SlackSpendDatabase["slack_spend_events"];
 
 const lockPolicyForAdmission = (db: Kysely<SlackSpendDatabase>, orgId: string) =>
   sql`SELECT pg_advisory_xact_lock_shared(hashtext('slack-spend-policy'), hashtext(${orgId}))`.execute(db);
@@ -35,11 +40,20 @@ async function lockReceipt(db: Kysely<SlackSpendDatabase>, key: Key, leaseToken:
   return found.rows[0];
 }
 
+async function removeMonthlyReservation(trx: Kysely<SlackSpendDatabase>, event: SpendEvent, unadmitted: boolean): Promise<void> {
+  await trx.updateTable("slack_requester_spend").set({
+    ...(unadmitted ? { requests: sql<number>`requests - 1` } : {}),
+    reserved_microusd: sql<number>`reserved_microusd - ${n(event.reserved_microusd)}`,
+    revision: sql<number>`revision + 1`,
+  }).where("org_id", "=", event.org_id).where("actor_id", "=", event.actor_id).where("month", "=", event.month).execute();
+}
+
 /**
  * R-S11: every routed request is attributed to its requester. Admission reserves a per-request ceiling in
  * one conditional UPDATE (admitted only when spend + reserved + ceiling fits the cap read in the same
- * transaction), so two racing requests cannot both pass the last dollars. Settlement is idempotent by event, and a crash's reservation is
- * released after 24 h. Reserve and settle change the event and the month row in one transaction.
+ * transaction), so two racing requests cannot both pass the last dollars. Settlement is idempotent by event.
+ * Holds proven to be unused expire after 24 h. Other unsettled holds count through per-event retention.
+ * Reserve, settle and release change the event and the month row in one transaction.
  */
 export class SlackSpendRepository {
   private readonly now: () => Date;
@@ -125,18 +139,14 @@ export class SlackSpendRepository {
       const event = await trx.deleteFrom("slack_spend_events")
         .where("app_id", "=", key.appId).where("team_id", "=", key.teamId).where("event_id", "=", key.eventId)
         .where("state", "=", "reserved").returningAll().executeTakeFirst();
-      if (!event) return;
       // Remove the per-event reservation so a held message can reserve again on a later admissible replay.
-      await trx.updateTable("slack_requester_spend").set({ requests: sql<number>`requests - 1`,
-        reserved_microusd: sql<number>`reserved_microusd - ${n(event.reserved_microusd)}`, revision: sql<number>`revision + 1` })
-        .where("org_id", "=", event.org_id).where("actor_id", "=", event.actor_id).where("month", "=", event.month).execute();
+      if (event) await removeMonthlyReservation(trx, event, true);
     });
   }
 
   /** Idempotent: a duplicate settle returns the first result and changes nothing. */
   async settle(key: Key, microusd: number | null): Promise<{ status: "settled" | "not_billed"; microusd: number | null; capMicrousd: number | null }> {
-    // Unknown cost is not settlement (R-S11 "billing…"): the reservation keeps counting against the cap
-    // instead of settling as $0, until the 24 h leak sweep releases it.
+    // Unknown cost stays reserved against the admission month's cap. An exact callback can still settle it.
     if (microusd === null) {
       const event = await this.db.selectFrom("slack_spend_events").selectAll().where("app_id", "=", key.appId).where("team_id", "=", key.teamId)
         .where("event_id", "=", key.eventId).executeTakeFirst();
@@ -158,21 +168,43 @@ export class SlackSpendRepository {
     return { status: "settled", microusd: result.microusd === null ? null : n(result.microusd), capMicrousd: await this.capFor(result.org_id, result.actor_id) };
   }
 
-  /** A crash can leak a reservation; release anything still reserved after 24 h. Drop events after 90 days and months after 13. */
+  /** Release proven unused holds after 24 h. Keep possible dispatches until settlement or event retention expires. */
   async sweep(): Promise<void> {
     const at = this.now();
-    const stale = await this.db.selectFrom("slack_spend_events").select(["app_id", "team_id", "event_id"]).where("state", "=", "reserved")
-      .where("created_at", "<", new Date(at.getTime() - SPEND_RESERVATION_TTL_MS)).limit(500).execute();
+    const leakBefore = new Date(at.getTime() - SPEND_RESERVATION_TTL_MS);
+    const retireBefore = new Date(at.getTime() - SPEND_EVENT_RETENTION_MS);
+    const stale = await this.db.selectFrom("slack_spend_events as e").select(["e.app_id", "e.team_id", "e.event_id", "e.created_at"])
+      .where((eb) => eb.or([
+        eb("e.created_at", "<", retireBefore),
+        eb.and([
+          eb("e.created_at", "<", leakBefore),
+          eb("e.state", "=", "reserved"),
+          eb.exists(eb.selectFrom("slack_event_receipts as r").select("r.event_id")
+            .whereRef("r.app_id", "=", "e.app_id").whereRef("r.team_id", "=", "e.team_id").whereRef("r.event_id", "=", "e.event_id")
+            .where("r.dispatch_started", "=", false).where("r.lease_until", "<=", at)),
+        ]),
+      ])).orderBy("e.created_at").orderBy("e.app_id").orderBy("e.team_id").orderBy("e.event_id")
+      .limit(SPEND_SWEEP_BATCH).execute();
     for (const row of stale) {
+      const retire = new Date(row.created_at) < retireBefore;
       await this.db.transaction().execute(async (trx) => {
-        const event = await trx.updateTable("slack_spend_events").set({ state: "released", settled_at: at }).where("app_id", "=", row.app_id).where("team_id", "=", row.team_id)
-          .where("event_id", "=", row.event_id).where("state", "=", "reserved").returningAll().executeTakeFirst();
-        if (event) await trx.updateTable("slack_requester_spend").set({ reserved_microusd: sql<number>`greatest(reserved_microusd - ${n(event.reserved_microusd)}, 0)` })
-          .where("org_id", "=", event.org_id).where("actor_id", "=", event.actor_id).where("month", "=", event.month).execute();
+        if (!retire) {
+          // Use admission's receipt-before-event lock order. A resumed worker may have taken the lease or dispatched.
+          const unused = await trx.selectFrom("slack_event_receipts").select("event_id")
+            .where("app_id", "=", row.app_id).where("team_id", "=", row.team_id).where("event_id", "=", row.event_id)
+            .where("dispatch_started", "=", false).where("lease_until", "<=", at).forUpdate().executeTakeFirst();
+          if (!unused) return;
+        }
+        const event = await trx.deleteFrom("slack_spend_events").where("app_id", "=", row.app_id).where("team_id", "=", row.team_id)
+          .where("event_id", "=", row.event_id).where("created_at", "<", retire ? retireBefore : leakBefore)
+          .$if(!retire, (query) => query.where("state", "=", "reserved")).returningAll().executeTakeFirst();
+        if (event?.state === "reserved") await removeMonthlyReservation(trx, event, !retire);
       });
     }
-    await this.db.deleteFrom("slack_spend_events").where("created_at", "<", new Date(at.getTime() - 90 * 86_400_000)).execute();
-    await this.db.deleteFrom("slack_requester_spend").where("month", "<", spendMonths(at).at(-1)!).execute();
+    await sql`DELETE FROM slack_requester_spend WHERE ctid IN (
+      SELECT ctid FROM slack_requester_spend WHERE month < ${spendMonths(at).at(-1)!}
+      ORDER BY month, org_id, actor_id LIMIT ${SPEND_SWEEP_BATCH}
+    )`.execute(this.db);
   }
 
   /** `onlyActorId`: a member sees their own row, filtered in the query before the page limit. */

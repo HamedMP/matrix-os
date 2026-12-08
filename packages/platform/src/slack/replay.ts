@@ -24,7 +24,7 @@ type ReplayDatabase = Omit<SlackMessagingV2Database, "slack_pending_replays"> & 
   slack_pending_replays: SlackMessagingV2Database["slack_pending_replays"] & { lease_token: Nullable<string>; lease_until: Nullable<Date | string> };
 };
 /** A held message leased to one replay worker. */
-export interface HeldSlackMessage { event: SlackInboundEvent; leaseToken: string }
+export interface HeldSlackMessage { event: SlackInboundEvent; leaseToken: string; generation: number }
 
 export interface MessagingPayloadKey { id: string; key: Buffer }
 
@@ -102,17 +102,20 @@ export class SlackReplayStore {
    * Lease this user's live held messages in place, oldest first. Each row goes to exactly one caller until that
    * caller completes or releases it, or the lease lapses. Nothing is deleted here and the 24 h expiry never moves.
    */
-  async claim(appId: string, teamId: string, slackUserId: string, limit = SLACK_REPLAY_PER_USER): Promise<HeldSlackMessage[]> {
+  async claim(appId: string, teamId: string, slackUserId: string, generation: number): Promise<HeldSlackMessage[]> {
     const now = this.now();
     const leaseToken = randomUUID();
     // One statement: the row locks and the lease write are atomic, and racing claims skip each other's rows.
-    const rows = await this.db.updateTable("slack_pending_replays")
-      .set({ lease_token: leaseToken, lease_until: new Date(now.getTime() + SLACK_REPLAY_LEASE_MS) })
-      .where("event_id", "in", (eb) => eb.selectFrom("slack_pending_replays").select("event_id")
-        .where("app_id", "=", appId).where("team_id", "=", teamId).where("slack_user_id", "=", slackUserId).where("expires_at", ">", now)
-        .where((leased) => leased.or([leased("lease_until", "is", null), leased("lease_until", "<=", now)]))
-        .orderBy("created_at").orderBy("event_id").limit(Math.max(1, Math.min(limit, 50))).forUpdate().skipLocked())
-      .returningAll().execute();
+    const rows = await this.db.transaction().execute(async (trx) => {
+      if (!await lockSlackInstallationGeneration(trx, appId, teamId, generation)) return [];
+      return trx.updateTable("slack_pending_replays")
+        .set({ lease_token: leaseToken, lease_until: new Date(now.getTime() + SLACK_REPLAY_LEASE_MS) })
+        .where("event_id", "in", (eb) => eb.selectFrom("slack_pending_replays").select("event_id")
+          .where("app_id", "=", appId).where("team_id", "=", teamId).where("slack_user_id", "=", slackUserId).where("expires_at", ">", now)
+          .where((leased) => leased.or([leased("lease_until", "is", null), leased("lease_until", "<=", now)]))
+          .orderBy("created_at").orderBy("event_id").limit(SLACK_REPLAY_PER_USER).forUpdate().skipLocked())
+        .returningAll().execute();
+    });
     const held: HeldSlackMessage[] = [];
     const unreadable: string[] = [];
     for (const row of rows.sort((a, b) => Number(a.ts) - Number(b.ts))) {
@@ -136,7 +139,7 @@ export class SlackReplayStore {
         unreadable.push(row.event_id);
         continue;
       }
-      held.push({ leaseToken, event: { eventId: row.event_id, appId: row.app_id, teamId: row.team_id, userId: row.slack_user_id, channelId: row.channel_id, ts: row.ts,
+      held.push({ leaseToken, generation, event: { eventId: row.event_id, appId: row.app_id, teamId: row.team_id, userId: row.slack_user_id, channelId: row.channel_id, ts: row.ts,
         ...(row.thread_ts ? { threadTs: row.thread_ts } : {}), kind: row.kind, text } });
     }
     // An unreadable row is kept (its key may be loaded again) and backed off so it cannot occupy every pass.
@@ -149,9 +152,12 @@ export class SlackReplayStore {
 
   /** Delete a replayed message. Call only after its receipt completed. False when this lease no longer holds the row. */
   async complete(held: HeldSlackMessage): Promise<boolean> {
-    const removed = await this.db.deleteFrom("slack_pending_replays").where("event_id", "=", held.event.eventId)
-      .where("lease_token", "=", held.leaseToken).returning("event_id").executeTakeFirst();
-    return Boolean(removed);
+    return this.db.transaction().execute(async (trx) => {
+      if (!await lockSlackInstallationGeneration(trx, held.event.appId, held.event.teamId, held.generation)) return false;
+      const removed = await trx.deleteFrom("slack_pending_replays").where("event_id", "=", held.event.eventId)
+        .where("lease_token", "=", held.leaseToken).returning("event_id").executeTakeFirst();
+      return Boolean(removed);
+    });
   }
 
   /** Give a message back for the next pass, expiry unchanged. A lease that lapsed and was taken over is left alone. */

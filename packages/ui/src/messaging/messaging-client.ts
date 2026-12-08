@@ -1,5 +1,6 @@
-import type { z } from "zod/v4";
+import { z } from "zod/v4";
 import {
+  CollaborationIdSchema, CollaborationOrganizationIdSchema, OrganizationManagementListSchema,
   RabbitConnectionStatusSchema, RabbitLinkStartSchema, RabbitPreferencesSchema, RabbitUnlinkQuerySchema, SlackChannelPageSchema, SlackSpendPageSchema, type RabbitChannel, type RabbitPreferences, type SlackSpendPage, SlackRouteSettingsSchema, SlackWorkspaceListSchema,
   type RabbitConnectionStatus, type RabbitLinkStart, type SlackRouteSettings, type SlackRouteSettingsUpdate, type SlackWorkspaceSummary,
 } from "@matrix-os/contracts";
@@ -29,12 +30,15 @@ export type SlackRoutesUpdateResult = { status: "ok"; settings: SlackRouteSettin
 export interface MessagingClient {
   slack: {
     workspaces(): Promise<SlackWorkspaceSummary[]>;
+    adminOrganizations(): Promise<Array<{ organizationId: string; name: string }>>;
+    startInstallation(organizationId: string): Promise<string>;
     routes: {
       get(teamId: string): Promise<SlackRouteSettings>;
       update(teamId: string, input: SlackRouteSettingsUpdate): Promise<SlackRoutesUpdateResult>;
     };
     channels: {
       list(teamId: string, cursor?: string | null): Promise<z.infer<typeof SlackChannelPageSchema>>;
+      bindProject(teamId: string, channelId: string, input: { scopeId: string; generation: number; baseRevision: number }): Promise<number>;
       /** 409 → "conflict": another admin changed this channel first (R-X2). */
       setRoute(teamId: string, channelId: string, input: { route: "org_agent" | "disabled" | "unbound"; baseRevision: number }): Promise<"ok" | "conflict">;
     };
@@ -65,6 +69,8 @@ export interface MessagingClient {
 }
 
 const TEAM = /^T[A-Z0-9]{2,63}$/;
+const SlackInstallResponseSchema = z.strictObject({ url: z.url().max(2048) });
+const SlackBindResponseSchema = z.strictObject({ connected: z.literal(true), revision: z.number().int().positive() });
 function teamPath(teamId: string, suffix: string): string {
   if (!TEAM.test(teamId)) throw new MessagingRequestError(422);
   return `/api/slack/workspaces/${teamId}${suffix}`;
@@ -97,6 +103,17 @@ export function createMessagingClient(transport: MessagingTransport): MessagingC
     },
     slack: {
       async workspaces() { return SlackWorkspaceListSchema.parse(await transport.get("/api/slack/workspaces")).workspaces; },
+      async adminOrganizations() {
+        const directory = OrganizationManagementListSchema.parse(await transport.get("/api/organizations"));
+        return directory.organizations.filter(({ role }) => role === "org:admin").map(({ organizationId, name }) => ({ organizationId, name }));
+      },
+      async startInstallation(organizationId) {
+        if (!CollaborationOrganizationIdSchema.safeParse(organizationId).success) throw new MessagingRequestError(422);
+        const response = SlackInstallResponseSchema.parse(await transport.post("/api/slack/install", { organizationId }));
+        const url = new URL(response.url);
+        if (url.origin !== "https://slack.com" || url.pathname !== "/oauth/v2/authorize" || url.username || url.password) throw new MessagingRequestError(503);
+        return url.href;
+      },
       routes: {
         get: routesGet,
         async update(teamId, input) {
@@ -113,6 +130,11 @@ export function createMessagingClient(transport: MessagingTransport): MessagingC
         async list(teamId, cursor) {
           const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
           return SlackChannelPageSchema.parse(await transport.get(teamPath(teamId, `/channels${query}`)));
+        },
+        async bindProject(teamId, channelId, input) {
+          if (!CollaborationIdSchema.safeParse(input.scopeId).success) throw new MessagingRequestError(422);
+          const response = await transport.put(teamPath(teamId, `/channels/${channelPath(channelId)}`), { ...input, approvedOutput: true });
+          return SlackBindResponseSchema.parse(response).revision;
         },
         async setRoute(teamId, channelId, input) {
           try { await transport.put(teamPath(teamId, `/channels/${channelPath(channelId)}/route`), { ...input, whoCanAsk: "members" }); return "ok"; }

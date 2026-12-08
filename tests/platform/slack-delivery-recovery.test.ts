@@ -9,9 +9,11 @@ import { SlackRepository, SlackRepositoryError } from "../../packages/platform/s
 import { createSlackAppRoutes, type SlackAppRouteOptions } from "../../packages/platform/src/slack/routes.js";
 import { createRealCollaborationTestDatabase } from "../gateway/collaboration-test-support.js";
 import { createSlackApi } from "../../packages/platform/src/slack/api.js";
+import { createSlackHomeTransport } from "../../packages/platform/src/slack-home-transport.js";
 import { encryptSlackToken } from "../../packages/platform/src/slack/security.js";
 
 const clock = new Date("2026-09-30T10:00:00Z");
+const eventTs = `${clock.getTime() / 1000}.456000`;
 const config = { appId: "A123", clientId: "123.456", clientSecret: "c".repeat(32), signingSecret: "s".repeat(32), tokenEncryptionKey: Buffer.alloc(32, 42).toString("base64"), publicBaseUrl: "https://app.matrix-os.com" };
 const org = "org_company";
 let db: Kysely<SlackDatabase>;
@@ -33,7 +35,7 @@ function signedBody(body:string,timestamp=String(clock.getTime()/1000)) {
     "x-slack-signature": `v0=${createHmac("sha256", config.signingSecret).update(`v0:${timestamp}:${body}`).digest("hex")}` } };
 }
 function envelope(event: object, eventId = "Ev123") { return { type: "event_callback", api_app_id: config.appId, team_id: "T123", event_id: eventId, event }; }
-const mention = { type: "app_mention", user: "U123", channel: "C123", text: "<@UBOT> summarize", ts: "123.456" };
+const mention = { type: "app_mention", user: "U123", channel: "C123", text: "<@UBOT> summarize", ts: eventTs };
 function makeApp(overrides:Partial<SlackAppRouteOptions>={}) { return createSlackAppRoutes({ config, repository:repo, api, resolveActor:async()=>actor,
   resolveDestination:async({event})=>({ownerId:event.kind==="direct_message"?"user_employee":"user_admin",runtimeId:"runtime_original"}),
   requireOrgAdmin:async()=>admin,isCurrentMember:async()=>member,authorizeChannelBinding,authenticateRuntime:async()=>({ownerId:actor!}),authorizeReply,dispatch,now:()=>clock,...overrides }); }
@@ -61,7 +63,7 @@ beforeEach(async () => {
     return member;
   });
   api.conversationInfo.mockResolvedValue({ isExternalShared: false, canAccess: true });
-  api.replies.mockResolvedValue({ messages: [{ user: "U123", ts: "123.456", text: "original thread" }], hasMore: false });
+  api.replies.mockResolvedValue({ messages: [{ user: "U123", ts: eventTs, text: "original thread" }], hasMore: false });
   api.postMessage.mockResolvedValue({ ts: "123.999" });
   api.exchangeCode.mockResolvedValue({ appId: "A123", teamId: "T123", botUserId: "UBOT", botToken: "xoxb-secret" });
   dispatch.mockImplementation(async (input) => ({ ownerId: input.event.kind === "direct_message" ? "user_employee" : "user_admin" }));
@@ -73,7 +75,7 @@ afterEach(async () => { await app.shutdownSlack(); await destroyFixture(); });
 
 describe("Slack delivery recovery and dispatch fences", () => {
   const key = { appId: "A123", teamId: "T123", eventId: "Ev123" };
-  const dm = { type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello", ts: "123.456" };
+  const dm = { type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello", ts: eventTs };
   const reply = () => app.request("/internal/slack/replies", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ teamId: key.teamId, eventId: key.eventId, text: "answer" }) });
   it("retries a pending receipt after a lost home acknowledgement without publishing early", async () => {
     await linkEmployee();
@@ -112,8 +114,14 @@ describe("Slack delivery recovery and dispatch fences", () => {
       if (change === "installation") await repo.revokeInstallation("A123", "T123");
       else await repo.saveChannelBinding({ ...binding, scopeId: "22222222-2222-4222-8222-222222222222" }, { baseRevision: 1 });
     });
+    const fetchImpl = vi.fn(async () => Response.json({ accepted: true }, { status: 202 }));
+    const rpc = createSlackHomeTransport({ fetchImpl });
+    dispatch.mockImplementationOnce(async ({ signal, verifyAuthority }) => {
+      await rpc({ ownerId: "user_admin", origin: "https://192.0.2.1", token: "a".repeat(64) }, "events", {}, signal, verifyAuthority);
+      return { ownerId: "user_admin" };
+    });
     expect((await app.request("/webhooks/slack/events", signed(envelope(mention)))).status).toBe(200);
-    expect(dispatch).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
   it("releases only a confirmed rate-limited claim and retries the same reply exactly once", async () => {
     await linkEmployee();
