@@ -50,14 +50,18 @@ async function setGrant(services: Record<string, string[]>) {
   await writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify({ apps: { mail: { services } } }));
 }
 
+async function setManifest(extra: Record<string, unknown> = {}) {
+  await writeFile(join(homePath, "apps/mail/matrix.json"), JSON.stringify({
+    name: "Mail", slug: "mail", runtime: "static", runtimeVersion: "^1.0.0", version: "1.0.0",
+    scope: "personal", listingTrust: "first_party", ...extra,
+  }));
+}
+
 beforeEach(async () => {
   homePath = await mkdtemp(join(tmpdir(), "gmail-app-admission-"));
   await mkdir(join(homePath, "apps/mail"), { recursive: true });
   await mkdir(join(homePath, "system"));
-  await writeFile(join(homePath, "apps/mail/matrix.json"), JSON.stringify({
-    name: "Mail", slug: "mail", runtime: "static", runtimeVersion: "^1.0.0", version: "1.0.0",
-    scope: "personal", listingTrust: "first_party",
-  }));
+  await setManifest();
   await setGrant({ gmail: mailActions });
   ({ db } = await createTestIntegrationDb());
   ({ db: platformDb } = await createTestPlatformDb());
@@ -205,6 +209,19 @@ describe("native Gmail through the app capability route", () => {
     expect((await f.call("list_threads_query")).status).toBe(403);
     expect(f.admit).not.toHaveBeenCalled();
     expect(f.fetchGmail).not.toHaveBeenCalled();
+  });
+
+  it("admits the Mail manifest as it ships, hidden from the launcher, only under its explicit grant", async () => {
+    const f = await fixture();
+    await setManifest({ hidden: true });
+    expect.soft((await f.call("list_threads_query")).status).toBe(200);
+    // Hiding grants nothing: imported or ungranted hidden apps stay refused.
+    await setManifest({ hidden: true, installed_from: "gallery" });
+    expect.soft((await f.call("list_threads_query")).status).toBe(403);
+    await setManifest({ hidden: true });
+    await rm(join(homePath, "system/app-capabilities.json"));
+    expect.soft((await f.call("list_threads_query")).status).toBe(403);
+    expect(f.fetchGmail).toHaveBeenCalledOnce();
   });
 
   it("cannot select a label belonging to a different owner or override the host identity", async () => {

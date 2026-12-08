@@ -75,9 +75,13 @@ async function resolveInstalledApp(homePath: string, app: string): Promise<Resol
   return matches.length === 1 ? matches[0]! : null;
 }
 
+/** Who the app is. `hidden` only keeps it out of the launcher and is not part of its identity. */
+function isFirstPartyIdentity({ manifest, imported }: ResolvedApp): boolean {
+  return !imported && manifest.listingTrust === "first_party" && manifest.scope === "personal";
+}
+
 function isTrustedFirstParty(resolved: ResolvedApp): boolean {
-  const { manifest, imported } = resolved;
-  return !imported && manifest.listingTrust === "first_party" && manifest.scope === "personal" && !manifest.hidden;
+  return isFirstPartyIdentity(resolved) && !resolved.manifest.hidden;
 }
 
 /**
@@ -103,10 +107,11 @@ export async function readAppCapabilityAccess(homePath: string, app: string): Pr
   }
   const aliases = [...new Set([resolved.relativePath, resolved.manifest.slug])];
   const grants = aliases.flatMap(alias => policy?.apps[alias] ? [policy.apps[alias]] : []);
-  const firstParty = isTrustedFirstParty(resolved);
+  // An explicit owner grant admits a first-party identity whether or not the
+  // launcher shows it. Only a visible app inherits the catalog without a grant.
+  const firstParty = isFirstPartyIdentity(resolved);
   if (grants.length > 0) return { kind: "policy", grant: intersectGrants(grants), ...(firstParty ? { firstParty } : {}) };
-  if (!firstParty) return null;
-  return { kind: "trusted-default" };
+  return isTrustedFirstParty(resolved) ? { kind: "trusted-default" } : null;
 }
 
 export function appCapabilityServiceAllowed(access: AppCapabilityAccess | null, service: string): boolean {
