@@ -160,7 +160,7 @@ Figma defects found while mapping (fix in Figma, never copy into code):
 - **MAIL-2** No connected account: the REF.6 connect state, and the H.5 mail card when the flag is on. "Connect" deep-links to WS-15 Settings → Integrations. A Gmail owner outside the pilot cohort sees WS-16's "Gmail is in limited beta" state (R-GM-2), never an OAuth error.
 - **MAIL-3** Archive, label, move, snooze, read/unread and trash apply optimistically, with a 5 s undo bar. Server failure restores the item and shows an error; a removal is never silently dropped.
 - **MAIL-4** The composer:
-  - recipient chips, rich text, attachments of at most 10 MiB in total, signature;
+  - recipient chips, rich text, attachments of at most 10 MiB in total, signature. Byte uploads use a separate bounded owner-scoped draft upload on each host. Draft actions pass expiring attachment references through the existing capability bridge. Validate the owner, app, draft and aggregate byte limit when the action resolves the references;
   - drafts saved to the provider;
   - Send requires a click, then `ConfirmSend` when the draft contains agent-inserted text that has not been accepted yet;
   - "Draft saved" only after the provider confirmed the save; "Show quoted text" collapses the quote (M.2).
@@ -358,7 +358,7 @@ The apps use the bridge route `POST /api/bridge/office` with `{ app, input: { ki
 
 | Route | Principal | Extra checks | Limits |
 |---|---|---|---|
-| `/api/office/home/*`, `/api/office/*/thumbnail` | owner, via the request-principal helpers (`packages/gateway/src/request-principal.ts`, owner checked against `officeFenceOwnerIds()` as `app-files/routes.ts:78-84` does); members and peers get 403. WS-2 scoped tokens need `office:read` (list, thumbnail) or `office:write` (touch, pin, remove, import) | path through `resolveExistingFileApiPath` (`path-security.ts:92`, protected paths refused) | `bodyLimit` 64 KiB (import: 128 KiB), errors via `onError` → `too_large`; Zod strict |
+| `/api/office/home/*`, `/api/office/*/thumbnail` | owner, via the request-principal helpers (`packages/gateway/src/request-principal.ts`, owner checked against `officeFenceOwnerIds()` as `app-files/routes.ts:78-84` does); members and peers get 403. WS-2 scoped tokens need `office:read` (list, thumbnail) or `office:write` (touch, pin, remove, import) | validate home containment and reject protected paths for metadata, including a missing target. Use `resolveExistingFileApiPath` only when reading file contents | `bodyLimit` 64 KiB (import: 128 KiB), errors via `onError` → `too_large`; Zod strict |
 | `POST /api/bridge/office` | owner session plus the app identity bound by the shell | app ∈ {docs, sheets}, `listingTrust: first_party`, manifest `files` permission (same admission as `app-files/routes.ts:73-89`) | as above; per-app in-flight budget 4 |
 | existing `/api/office/*` and `/api/bridge/files` | unchanged | unchanged | unchanged |
 | integration actions | the bridge capability path (`/api/bridge/capabilities`) | writes need approval when called by an agent; in-app sends need an explicit click | reply caps in `app-capabilities.ts` |

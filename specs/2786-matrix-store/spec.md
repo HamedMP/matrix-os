@@ -166,7 +166,7 @@ Checked against `get_metadata` on 3187:148388 on 2026-12-07: the section has 74 
     1. Download the artifact through the platform (25 MB cap, 30 s timeout).
     2. Verify the sha256 and the platform's Ed25519 signature over `{listingId, versionId, artifactSha256, reviewState}`.
     3. Stage it privately in `data/store-staging/<jobId>` (4 slots).
-    4. Copy the prebuilt `dist/` without rebuilding.
+    4. Copy the prebuilt `dist/` for Vite. For a static runtime, copy the verified static root with its entry page and referenced assets. Publish the installed manifest last in both layouts.
     5. Create its tables with the app DB migration from `storage.tables`.
     6. Write the grants.
     7. Stamp `installed_from: {store: {listingId, versionId}}`.
@@ -178,7 +178,7 @@ Checked against `get_metadata` on 3187:148388 on 2026-12-07: the section has 74 
 **Limited mode**
 
 - **R-LM-1.** An installed app with an unmet integration shows a `Limited` title-bar badge and a dismissible banner, "Connect `<X>` to enable `<feature>`", with Connect. The rest of the app works.
-- **R-LM-2.** Limited mode is derived from the grants and live readiness each time the app opens, never stored as a flag. Connecting the integration clears it without a reinstall.
+- **R-LM-2.** Limited mode is derived from the grants and live readiness each time the app opens, never stored as a flag. Connecting an account makes it available. If the integration was skipped, show the app's declared actions for explicit owner approval, then update only that installed app's grants under the owner-file guard. Clear limited mode once the grant and live readiness both permit the action, without a reinstall.
 - **R-LM-3.** `MatrixOS.integrations` calls from an app in limited mode return the `approval_required`/`unavailable` code from spec 2732. They never return a fake empty success.
 
 **My apps**
@@ -203,7 +203,7 @@ Checked against `get_metadata` on 3187:148388 on 2026-12-07: the section has 74 
 
   A store preview tile shows the listing as people will see it.
 - **R-PB-3.** Screenshots are captured from the clean copy running with example data. Electron uses `webContents.capturePage` on the preview window. A browser cannot screenshot a sandboxed `srcdoc` iframe, so Web Desktop and Web Canvas inject a DOM rasterizer into the preview frame only (the clean copy's own document), which posts the PNG back over the bridge; the result is marked "captured", not "uploaded" (proposal, Q12). Uploaded images are allowed, but they are marked for human review.
-- **R-PB-4.** "Found in the code" lists every integration the static analyzer detects (`MatrixOS.integrations`/`callIntegration(service, action)` and manifest `permissions`). For each one the creator marks it required or optional and writes a "Without it:" line, which is mandatory for optional ones and at most 120 characters.
+- **R-PB-4.** "Found in the code" lists every integration the static analyzer detects (`MatrixOS.service(service, action, params)` and manifest `permissions`; `integrations()` lists connections). For each one the creator marks it required or optional and writes a "Without it:" line, which is mandatory for optional ones and at most 120 characters.
 - **R-PB-5.** "Matrix checked" lists findings that are true only when checks actually ran:
   - "Every permission is used by the code";
   - "No access to mail, contacts or files";
@@ -241,7 +241,7 @@ Checked against `get_metadata` on 3187:148388 on 2026-12-07: the section has 74 
 - **R-SC-7.** Restoring a finding publishes that original value. Restore is unavailable for credentials and secrets that match a high-confidence pattern: they are `blocked`, not `removed`.
 - **R-SC-8.** "Looks good · continue" is enabled only after the user has seen every finding group. If there are zero findings, the screen says "Nothing personal found in N files" and states how many files were checked. It never says "clean" over zero checked files.
 - **R-SC-9.** When a secret cannot be removed safely (minified or vendor code), publishing pauses with a banner and a "Blocks publish" finding. The user has three choices:
-  - "Let Matrix fix it" starts an agent task through WS-5 with a fixed prompt to move the value to `matrix.secret()` and rebuild. The wait has an owner and a timeout: after 30 min without a finished task the panel shows "Matrix couldn't finish this · Fix it yourself", and the draft stays paused, never waiting forever;
+  - "Let Matrix fix it" starts an agent task through WS-5 with a fixed prompt to remove the credential, use a supported Matrix integration when one exists, and rebuild. Keep publishing blocked when the app still needs an unsupported embedded credential. The wait has an owner and a timeout: after 30 min without a finished task the panel shows "Matrix couldn't finish this · Fix it yourself", and the draft stays paused, never waiting forever;
   - "Leave the file out";
   - "Fix it yourself" opens the file in the editor.
 
@@ -300,7 +300,7 @@ Checked against `get_metadata` on 3187:148388 on 2026-12-07: the section has 74 
 
   Anything else is low-risk. The classification is computed on the server from declared capabilities.
 - **R-OR-4.** "Approved by you · N broad-access apps" lists them with on/off toggles. "Built at `<Org>` · org only" lists org listings with Open and "Publish to `<Org>`".
-- **R-OR-5.** When a member's install needs approval, the dialog says "`<Org>` approves public apps first", "Ask `<Org>` to approve `<app>`", and "`<admin>` gets your request. The admin will see it can: …". It has a reason field of up to 280 characters. Beside it, "Install instantly at `<Org>`" lists up to 3 low-risk or already-approved listings in the same category, so the member is never left with only a wait (79.25). The request lands in the admin's queue and the WS-4 inbox. A decision notifies the member, and an approval resumes the install with the same plan.
+- **R-OR-5.** When a member's install needs approval, the dialog says "`<Org>` approves public apps first", "Ask `<Org>` to approve `<app>`", and "`<admin>` gets your request. The admin will see it can: …". It has a reason field of up to 280 characters. Beside it, "Install instantly at `<Org>`" lists up to 3 low-risk or already-approved listings in the same category, so the member is never left with only a wait (79.25). The request lands in the admin's queue and the WS-4 inbox. A decision notifies the member, and an approval permits a fresh install plan for the approved listing version and manifest. Recheck current policy, readiness and grants before resuming. A different version or changed approved capabilities require a fresh approval.
 
 **Errors**
 
@@ -471,7 +471,7 @@ Installed-state truth stays in the manifest's `installed_from` field.
 
 **Validation**
 
-- Every path, query and body is validated with Zod at the boundary: ids (`:id`, `:jobId`, `:findingId`, `:orgId`, `:listingId`) are UUIDs, `:slug` is `SAFE_SLUG`, cursors are ≤ 256 characters and opaque (HMAC-signed by the server, so a forged cursor is `invalid_request`), and every action body is a discriminated union on `type`.
+- Every path, query and body is validated with Zod at the boundary: Store-owned IDs (`:id`, `:jobId`, `:findingId`, `:listingId`) are UUIDs and `:orgId` uses `ClerkOrganizationIdSchema`, `:slug` is `SAFE_SLUG`, cursors are ≤ 256 characters and opaque (HMAC-signed by the server, so a forged cursor is `invalid_request`), and every action body is a discriminated union on `type`.
 - Slugs use `SAFE_SLUG` and file paths `resolveWithinHome`.
 - No server-side fetch in the Store takes a user-supplied URL. The gateway fetches only `PLATFORM_INTERNAL_URL` paths it builds itself, with `redirect: "error"` and `AbortSignal.timeout`. Listing icons and screenshots arrive as uploaded bytes, never as URLs. The "CSP-incompatible external hosts" check reads hosts from the artifact and never fetches them.
 - All gateway file work (clean copy, staging, sweeps) uses `fs/promises`; no sync file I/O runs in a request handler.

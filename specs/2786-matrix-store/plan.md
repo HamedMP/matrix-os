@@ -313,7 +313,7 @@ Based on `main` after Stack A merges (wave 2). **Frames:** none new; 79.1 is rea
   - `packages/gateway/src/{app-publish,app-fork,app-upload}.ts` and the `packages/gateway/package.json` exports `./app-publish` and `./app-fork` (lines 8-9)
   - `tests/gateway/{app-publish,app-fork,app-upload}.test.ts`
   - `packages/cli/src/commands/app-publish.ts`, `tests/cli/app-publish.test.ts`
-  - `home/apps/app-gallery/src/**`, `index.html`, `vite.config.ts`, `sync-*.mjs`, `package.json`, `pnpm-*` and `tsconfig.json`; the manifest stays, set to `hidden: true`
+  - `home/apps/app-gallery/src/**` after moving the installed starter icons and updating their installer path, `index.html`, `vite.config.ts`, `sync-*.mjs`, `package.json`, `pnpm-*` and `tsconfig.json`; the manifest stays, set to `hidden: true`
   - `isAllowedAppGalleryBridgeRequest` and its callers in `shell/src/components/app-viewer-bridge-policy.ts` and `desktop/src/shared/native-app-gateway.ts`
   - `packages/platform/src/store-api.ts`, `app-registry.ts`, `tests/platform/{store-api,app-registry}.test.ts`; the legacy GET is re-served from `store/legacy-routes.ts`
 - Add:
@@ -325,6 +325,7 @@ The `home/apps/app-gallery` tree has many asset files. If the PR exceeds 50 file
 **Failing tests first:**
 
 - `tests/gateway/store/legacy-alias.test.ts`: an old pin to `apps/app-gallery` opens the Store.
+- Run the existing starter installer after the legacy app UI is removed and verify that the installed app can read its relocated icon.
 - `tests/kernel/ipc-server-registration.test.ts` (existing suite, new cases): the removed tools are not registered and not in the allowed tool list.
 - `tests/platform/store/legacy-routes.test.ts`: the profile fetch still renders the published apps.
 - The deleted tests are removed with recorded proof that the behavior they protected is gone, per `docs/dev/testing-effectiveness.md`.
@@ -369,7 +370,7 @@ Ships one host-bundle release after S-R1, so the previous bundle never reads a d
 **Failing tests first:**
 
 - `tests/contracts/store/capabilities.test.ts`:
-  - finds `callIntegration("gmail","send_email")`;
+  - finds `MatrixOS.service("gmail", "send_email", params)` and distinguishes `MatrixOS.integrations()` connection discovery;
   - analyzing zero files is an error, not a pass;
   - reports undeclared permissions and deterministic warnings.
 - `tests/gateway/store/drafts.test.ts`:

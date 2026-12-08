@@ -281,7 +281,7 @@ A working slice on its own: Chat agents and the bridge can list and read threads
 - `gmail-compose.ts` and `gmail-mime.ts`: `create_html_draft`, `create_reply_draft`, `update_draft`, `delete_draft`, one `hooks.ts` line each
 
 **Tests written first:**
-- `tests/default-apps/mail/compose/{attachments,recipients,compose-body,paste-and-signature}.test.ts`: attachments total at most 10 MiB; the Reply-To header is respected.
+- `tests/default-apps/mail/compose/{attachments,recipients,compose-body,paste-and-signature}.test.ts`: attachments total at most 10 MiB. Exercise a file above the capability bridge body limit through Web and Electron upload-to-draft wiring, and refuse expired or wrong-owner attachment references. The Reply-To header is respected.
 - `tests/integrations/gmail-mime.test.ts`: header injection is refused; the size is counted the way the bridge counts it.
 - "Draft saved" appears only after the provider confirmed the save.
 
