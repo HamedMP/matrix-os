@@ -184,8 +184,9 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
   action("agent.side-panel", "chat", "Matrix agent side panel", "Dock the Matrix agent as a side panel in Studio.", ["Cmd+Alt+J"], ["Ctrl+Alt+J"]),
   action("brain.capture", "chat", "Quick capture", "Capture a thought into your Brain.", ...mod("Shift+C")),
   action("voice.talk", "voice", "Talk to Matrix", "Tap to start or end a conversation; hold to talk and release to send.", ["Cmd+Shift+Space"], ["Ctrl+Shift+Space"], { keyUp: true, anywhere: true }),
-  // Ctrl+E is readline end-of-line, so dictation is Ctrl+Alt+E off macOS.
-  action("voice.dictate", "voice", "Dictate", "Type by voice into the focused field.", ["Cmd+E"], ["Ctrl+Alt+E"], { keyUp: true, anywhere: true }),
+  // Unbound until dictation-anywhere ships (spec 2791 C1): a reserved key with no handler would take
+  // Cmd+E from every app. It will be Cmd+E on macOS and Ctrl+Alt+E elsewhere (Ctrl+E is readline end-of-line).
+  action("voice.dictate", "voice", "Dictate", "Type by voice into the focused field.", [], [], { keyUp: true, anywhere: true }),
   action("terminal.focus", "terminal", "Terminal", "Open or focus the Terminal.", ["Cmd+Alt+T"], ["Ctrl+Alt+T"]),
   action("terminal.window", "terminal", "Terminal window", "Open the Terminal in its own window.", ["Cmd+Alt+Shift+T"], ["Ctrl+Alt+Shift+T"]),
   ...TERMINAL_WINDOW_ACTIONS,
