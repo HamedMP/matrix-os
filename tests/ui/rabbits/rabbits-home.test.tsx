@@ -2,7 +2,7 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MATRIX_RABBIT_ID, MATRIX_RABBIT_LOOK, RabbitProfileSchema, RabbitSummarySchema, type RabbitSummary } from "../../../packages/contracts/src/rabbits/index.js";
+import { HatchDraftSchema, MATRIX_RABBIT_ID, MATRIX_RABBIT_LOOK, RabbitProfileSchema, RabbitSummarySchema, type RabbitSummary } from "../../../packages/contracts/src/rabbits/index.js";
 import { RabbitsHome } from "../../../packages/ui/src/rabbits/RabbitsHome.js";
 import { rabbitMenuItems } from "../../../packages/ui/src/rabbits/rabbit-menu-model.js";
 import type { RabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-client.js";
@@ -39,6 +39,15 @@ function profileClient(needsYou: RabbitsClient["needsYou"] = async () => []) {
   });
 }
 
+function hatchClient() {
+  const draft = HatchDraftSchema.parse({ draftId: "hdr_0123456789abcdef", step: "purpose", source: "blank", payload: {},
+    revision: 1, createdAt: now, updatedAt: now, expiresAt: now, hatchedRabbitId: null });
+  return Object.assign(fakeClient(async () => undefined), {
+    templates: vi.fn(async () => []),
+    drafts: { list: vi.fn(async () => [draft]) },
+  });
+}
+
 beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
@@ -50,19 +59,19 @@ async function renderHome(client: RabbitsClient) {
 
 describe("Rabbits computer ownership", () => {
   it("keeps New rabbit on the computer selected when the flow opened", async () => {
-    const first = Object.assign(fakeClient(async () => undefined), { templates: vi.fn(async () => []) });
-    const second = Object.assign(fakeClient(async () => undefined), { templates: vi.fn(async () => []) });
-    const restored = Object.assign(fakeClient(async () => undefined), { templates: vi.fn(async () => []) });
+    const first = hatchClient();
+    const second = hatchClient();
+    const restored = hatchClient();
     const { rerender } = render(<RabbitsHome computers={[{ id: "computer:main", label: "Main", client: first }]} initialView="hatch" />);
-    await screen.findByRole("button", { name: "Start from scratch" });
-    expect(first.templates).toHaveBeenCalledOnce();
+    await screen.findByLabelText("What is your rabbit for?");
+    expect(first.drafts.list).toHaveBeenCalledOnce();
     await act(async () => { rerender(<RabbitsHome computers={[{ id: "computer:other", label: "Other", client: second }]} initialView="hatch" />); });
-    expect(second.templates).not.toHaveBeenCalled();
+    expect(second.drafts.list).not.toHaveBeenCalled();
     expect(screen.getByText("Switch back to the computer where you started this draft.")).toBeTruthy();
     await act(async () => { rerender(<RabbitsHome computers={[{ id: "computer:main", label: "Main", client: restored }]} initialView="hatch" />); });
-    await screen.findByRole("button", { name: "Start from scratch" });
-    expect(restored.templates).toHaveBeenCalledOnce();
-    expect(first.templates).toHaveBeenCalledOnce();
+    await screen.findByLabelText("What is your rabbit for?");
+    expect(restored.drafts.list).toHaveBeenCalledOnce();
+    expect(first.drafts.list).toHaveBeenCalledOnce();
   });
 
   it("passes the profile's owning computer and chat ID to the host", async () => {
@@ -80,7 +89,7 @@ describe("Rabbits computer ownership", () => {
 
 describe("Studio Rabbit navigation", () => {
   it("finds rabbits in the sidebar and opens the template catalog from the gallery", async () => {
-    const client = Object.assign(fakeClient(async () => undefined), { templates: vi.fn(async () => []) });
+    const client = hatchClient();
     await renderHome(client);
     const sidebar = within(screen.getByRole("navigation", { name: "Rabbits" }));
     fireEvent.change(sidebar.getByRole("searchbox", { name: "Search rabbits" }), { target: { value: "PIXEL" } });
@@ -90,6 +99,10 @@ describe("Studio Rabbit navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Templates", exact: true }));
     expect(await screen.findByRole("button", { name: "Start from scratch" })).toBeTruthy();
     expect(client.templates).toHaveBeenCalledOnce();
+    expect(client.drafts.list).not.toHaveBeenCalled();
+    fireEvent.click(sidebar.getByRole("button", { name: "New rabbit" }));
+    expect(await screen.findByLabelText("What is your rabbit for?")).toBeTruthy();
+    expect(client.drafts.list).toHaveBeenCalledOnce();
   });
 
   it("uses the mounted rail only while active and follows the same profile selection through both layouts", async () => {

@@ -24,10 +24,15 @@ function fakeClient() {
   } as unknown as RabbitsClient & { drafts: { create: typeof create } };
 }
 
+function openTemplates(client: RabbitsClient) {
+  render(<RabbitsHome computers={[{ id: "main", label: "Main", client }]} />);
+  fireEvent.click(screen.getByRole("button", { name: "Templates", exact: true }));
+}
+
 describe("New rabbit from a template (34.1 → R.3)", () => {
   it("opens the template gallery, then Hatch prefilled by the server", async () => {
     const client = fakeClient();
-    render(<RabbitsHome computers={[{ id: "main", label: "Main", client }]} initialView="hatch" />);
+    openTemplates(client);
     expect(await screen.findByText("Start from a template; schedules start off")).toBeTruthy();
     expect(screen.getByRole("tab", { name: "All 1" })).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "PR Reviewer: Reviews every PR, posts findings" }));
@@ -43,7 +48,7 @@ describe("New rabbit from a template (34.1 → R.3)", () => {
       createdAt: at, updatedAt: at, expiresAt: at, hatchedRabbitId: null, payload: { name: "PR Reviewer", purpose: "My edited purpose" } });
     (client.drafts as unknown as { list: ReturnType<typeof vi.fn> }).list = vi.fn(async (_signal?: AbortSignal, query?: { templateId?: string }) =>
       query?.templateId === "pr-reviewer" ? [saved] : []);
-    render(<RabbitsHome computers={[{ id: "main", label: "Main", client }]} initialView="hatch" />);
+    openTemplates(client);
     fireEvent.click(await screen.findByRole("button", { name: "PR Reviewer: Reviews every PR, posts findings" }));
     expect(await screen.findByText(/Picked up your unfinished rabbit/)).toBeTruthy();
     expect(client.drafts.create).not.toHaveBeenCalled();
@@ -51,7 +56,7 @@ describe("New rabbit from a template (34.1 → R.3)", () => {
 
   it("starts from scratch with an empty draft", async () => {
     const client = fakeClient();
-    render(<RabbitsHome computers={[{ id: "main", label: "Main", client }]} initialView="hatch" />);
+    openTemplates(client);
     fireEvent.click(await screen.findByRole("button", { name: "Start from scratch" }));
     const purpose = await screen.findByLabelText("What is your rabbit for?");
     expect((purpose as HTMLTextAreaElement).value).toBe("");

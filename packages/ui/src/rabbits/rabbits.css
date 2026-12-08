@@ -36,7 +36,8 @@
 [data-studio-v2] [data-rabbits-studio] .matrix-rabbit-card:not(.matrix-rabbit-card-skeleton) { --card: var(--studio-surface-base); }
 [data-studio-v2] [data-rabbits-studio] .matrix-rabbit-needs-track { background: var(--studio-surface-sunken); }
 .matrix-rabbits-gallery { display: flex; flex-direction: column; min-height: 0; color: var(--foreground); }
-.matrix-rabbits-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--border, var(--border-subtle)); }
+.matrix-rabbits-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.matrix-rabbits-gallery > .matrix-rabbits-header { padding: 12px 20px; border-bottom: 1px solid var(--border, var(--border-subtle)); }
 .matrix-rabbits-header .matrix-btn { min-height: 24px; }
 .matrix-rabbits-gallery-body { display: flex; flex-direction: column; gap: 16px; padding: 20px; overflow: auto; }
 .matrix-rabbits-header h1 { margin: 0; font-size: 13px; font-weight: 500; line-height: 18px; }
