@@ -1,7 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { STUDIO_V2_MODULES } from "../../../../packages/gateway/src/server/studio-v2-startup";
-import { startOfficeStudio } from "../../../../packages/gateway/src/office/gateway-wiring";
+import { OFFICE_FEATURE_GATE_PORT, startOfficeStudio } from "../../../../packages/gateway/src/office/gateway-wiring";
+import { createOfficeGate } from "../../../../packages/gateway/src/office/home/gate";
+
+function ports() {
+  const values = new Map<string, unknown>();
+  return {
+    provide: (port: { id: string }, value: unknown) => { values.set(port.id, value); },
+    get: (port: { id: string }) => (values.has(port.id) ? values.get(port.id) : null) as never,
+    clear: () => values.clear(),
+  };
+}
 
 describe("WS-10 Studio v2 module", () => {
   // Fault: the office home routes are not mounted by the gateway composer.
@@ -15,12 +25,41 @@ describe("WS-10 Studio v2 module", () => {
     const notified: string[] = [];
     const handle = await startOfficeStudio({
       app, homePath: "/nonexistent", kysely: null, env: { MATRIX_FLAGS: "" },
-      officeDocuments: { onAgentEdit: () => notified.push("bound") } as never,
+      officeDocuments: { onAgentEdit: () => notified.push("bound") } as never, ports: ports(),
     });
     const post = (path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     expect((await post("/api/office/home/list", { app: "docs", view: "recent" })).status).toBe(503);
     expect((await post("/api/bridge/office", { app: "calendar", input: { kind: "home.enabled" } })).status).toBe(503);
     expect(notified).toEqual([]);
     handle.close();
+  });
+
+  // Fault: PostHog never reaches the office flag because the module reads only MATRIX_FLAGS (D25).
+  it("reads the shared feature gate at request time, provided after the module started", async () => {
+    const app = new Hono();
+    const registry = ports();
+    const handle = await startOfficeStudio({
+      app, homePath: "/nonexistent", kysely: null, env: { MATRIX_FLAGS: "all" },
+      officeDocuments: { onAgentEdit: () => undefined } as never, ports: registry,
+    });
+    const isEnabled = vi.fn(async () => false);
+    registry.provide(OFFICE_FEATURE_GATE_PORT, { isEnabled });
+    const response = await app.request("/api/office/home/list", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ app: "docs", view: "recent" }) });
+    expect(response.status).toBe(503);
+    expect(isEnabled).toHaveBeenCalledWith("studio_v2_office");
+    handle.close();
+  });
+});
+
+describe("createOfficeGate", () => {
+  // Fault: the env stub overrides the shared gate, or a failing gate opens the routes.
+  it("follows the shared gate when present, fails closed when it throws, and uses the stub only without it", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(await createOfficeGate(() => ({ isEnabled: async () => true }), { MATRIX_FLAGS: "" })()).toBe(true);
+    expect(await createOfficeGate(() => ({ isEnabled: async () => false }), { MATRIX_FLAGS: "all" })()).toBe(false);
+    expect(await createOfficeGate(() => ({ isEnabled: async () => { throw new Error("posthog down"); } }), { MATRIX_FLAGS: "all" })()).toBe(false);
+    expect(await createOfficeGate(() => null, { MATRIX_FLAGS: "all" })()).toBe(true);
+    expect(await createOfficeGate(() => null, {})()).toBe(false);
+    warn.mockRestore();
   });
 });

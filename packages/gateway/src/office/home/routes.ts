@@ -27,7 +27,7 @@ export interface OfficeHomeRouteOptions {
   /** The authenticated principal, or null. May throw when none can be resolved. */
   resolveOwner: (context: Context) => string | null;
   /** Read on every request; defaults to {@link officeHomeEnabled}. */
-  enabled?: () => boolean;
+  enabled?: () => boolean | Promise<boolean>;
   /** Bridge app access; defaults to the app file admission (first-party, `files` permission). */
   appAllowed?: (homePath: string, app: string) => Promise<boolean>;
 }
@@ -48,7 +48,7 @@ async function readJson(context: Context): Promise<{ ok: true; value: unknown } 
 function createAdmission(options: OfficeHomeRouteOptions): MiddlewareHandler {
   const enabled = options.enabled ?? (() => officeHomeEnabled());
   return async (context, next) => {
-    if (!enabled() || !options.service || !options.homePath) return fail(context, "unavailable");
+    if (!(await enabled()) || !options.service || !options.homePath) return fail(context, "unavailable");
     let owner: string | null;
     try { owner = options.resolveOwner(context); }
     catch (error: unknown) {

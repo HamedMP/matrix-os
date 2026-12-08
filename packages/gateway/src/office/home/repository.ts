@@ -114,6 +114,7 @@ export class OfficeHomeRepository {
     const name = posix.basename(input.path).slice(0, 255);
     const by = input.edited ? (input.by ?? { kind: "owner", label: "You" }) : null;
     return this.db.transaction().execute(async (trx) => {
+      await lockOwnerApp(trx, input.ownerId, input.app);
       const row = await trx.insertInto("office_home_items").values({
         owner_id: input.ownerId, id: randomUUID(), app: input.app, path: input.path, name,
         source: input.source, source_label: OFFICE_SOURCE_LABELS[input.source],
@@ -201,6 +202,7 @@ export class OfficeHomeRepository {
       };
     });
     return this.db.transaction().execute(async (trx) => {
+      await lockOwnerApp(trx, ownerId, app);
       const inserted = await trx.insertInto("office_home_items").values(values)
         .onConflict((oc) => oc.columns(["owner_id", "app", "path"]).doNothing())
         .returning("id").execute();
@@ -216,14 +218,29 @@ export class OfficeHomeRepository {
   }
 }
 
+/**
+ * Serializes the writes that can grow one owner's app list (touch, import), so
+ * two concurrent inserts near the cap cannot both see room and leave it over.
+ * Held until the transaction ends; taken before any row is written.
+ */
+async function lockOwnerApp(trx: OfficeHomeTrx, ownerId: string, app: OfficeApp): Promise<void> {
+  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`matrix-office-home:${ownerId}:${app}`}, 0))`.execute(trx);
+}
+
+/**
+ * Keeps at most {@link OFFICE_HOME_MAX_ROWS} live rows per (owner, app) by
+ * deleting the oldest unpinned live rows. Removed rows are not counted and
+ * never evicted here: they stay for their Undo window and are cleaned by the
+ * 30 s tombstone rule in `touch`. The touched row is never evicted.
+ */
 async function evict(trx: OfficeHomeTrx, ownerId: string, app: OfficeApp, keepId: string | null): Promise<void> {
   const keep = keepId ?? "00000000-0000-0000-0000-000000000000";
   await sql`
     DELETE FROM office_home_items WHERE id IN (
       SELECT id FROM office_home_items
-      WHERE owner_id = ${ownerId} AND app = ${app} AND pinned_at IS NULL AND id <> ${keep}::uuid
-      ORDER BY (removed_at IS NULL) ASC, last_opened_at ASC, id ASC
-      LIMIT GREATEST(0, (SELECT count(*) FROM office_home_items WHERE owner_id = ${ownerId} AND app = ${app}) - ${OFFICE_HOME_MAX_ROWS})
+      WHERE owner_id = ${ownerId} AND app = ${app} AND pinned_at IS NULL AND removed_at IS NULL AND id <> ${keep}::uuid
+      ORDER BY last_opened_at ASC, id ASC
+      LIMIT GREATEST(0, (SELECT count(*) FROM office_home_items WHERE owner_id = ${ownerId} AND app = ${app} AND removed_at IS NULL) - ${OFFICE_HOME_MAX_ROWS})
     )
   `.execute(trx);
 }

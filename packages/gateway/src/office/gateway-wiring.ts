@@ -3,12 +3,12 @@ import type { Kysely } from "kysely";
 import { OFFICE_HOME_BASE_PATH, OFFICE_HOME_BRIDGE_PATH } from "@matrix-os/contracts/office-home";
 import { readPrincipalRuntimeConfig, requireRequestPrincipal } from "../request-principal.js";
 import { bootstrapOfficeHomeDatabase, type OfficeHomeDb } from "./home/database.js";
-import { officeHomeEnabled } from "./home/gate.js";
+import { createOfficeGate, type OfficeFeatureGate } from "./home/gate.js";
 import { OfficeHomeRepository } from "./home/repository.js";
 import { createOfficeHomeBridgeRoutes, createOfficeHomeRoutes } from "./home/routes.js";
 import { OfficeHomeService } from "./home/service.js";
 import { createOfficeThumbnailer } from "./home/thumbnail.js";
-import type { StudioV2StartupContext } from "../server/studio-v2-startup.js";
+import type { StudioV2ModuleContext, StudioV2Port } from "../server/studio-v2-startup.js";
 import type { LegacyProjectPathAdmission } from "../collaboration/project-path-admission.js";
 import { createGatewayAppFileProjectPathAdmission, type createGatewayProjectPathAdmission } from "../server/project-routes.js";
 import { closeSharedOfficeEngine } from "./engine-pool.js";
@@ -69,7 +69,7 @@ export interface GatewayOfficeHome {
  * database (or when migration fails) the routes still mount and answer
  * `unavailable`, so the apps fall back to their shipped start screens.
  */
-export async function createGatewayOfficeHome(options: { homePath: string; db: Kysely<any> | null; env?: Readonly<Record<string, string | undefined>>; documents?: Pick<GatewayOfficeDocuments, "onAgentEdit"> }): Promise<GatewayOfficeHome> {
+export async function createGatewayOfficeHome(options: { homePath: string; db: Kysely<any> | null; env?: Readonly<Record<string, string | undefined>>; documents?: Pick<GatewayOfficeDocuments, "onAgentEdit">; featureGate?: () => OfficeFeatureGate | null }): Promise<GatewayOfficeHome> {
   const env = (options.env ?? process.env) as NodeJS.ProcessEnv;
   let service: OfficeHomeService | null = null;
   const thumbnailer = createOfficeThumbnailer({ homePath: options.homePath });
@@ -91,7 +91,7 @@ export async function createGatewayOfficeHome(options: { homePath: string; db: K
   const routeOptions = {
     service, homePath: options.homePath, ownerIds,
     resolveOwner: (context: Context) => requireRequestPrincipal(context, principalConfig).userId,
-    enabled: () => officeHomeEnabled(env),
+    enabled: createOfficeGate(options.featureGate ?? (() => null), env),
   };
   const routes = createOfficeHomeRoutes(routeOptions);
   const bridgeRoutes = createOfficeHomeBridgeRoutes(routeOptions);
@@ -127,8 +127,18 @@ export function agentEditToucher(service: Pick<OfficeHomeService, "touch">, owne
  * WS-10's Studio v2 module (spec 2780 D18): mounts the office home routes and
  * binds agent edits to the home, behind the gateway auth middleware.
  */
-export async function startOfficeStudio(ctx: Pick<StudioV2StartupContext, "app" | "env" | "homePath" | "kysely" | "officeDocuments">): Promise<{ close: () => void }> {
-  const home = await createGatewayOfficeHome({ homePath: ctx.homePath, db: ctx.kysely, env: ctx.env, documents: ctx.officeDocuments });
+/**
+ * WS-2's shared gate on the composer (D25); same id and shape as its token.
+ * A literal rather than defineStudioV2Port(), so this file takes no value import
+ * from the composer that imports it.
+ */
+export const OFFICE_FEATURE_GATE_PORT: StudioV2Port<OfficeFeatureGate> = { id: "public-api.featureGate" };
+
+export async function startOfficeStudio(ctx: Pick<StudioV2ModuleContext, "app" | "env" | "homePath" | "kysely" | "officeDocuments" | "ports">): Promise<{ close: () => void }> {
+  const home = await createGatewayOfficeHome({
+    homePath: ctx.homePath, db: ctx.kysely, env: ctx.env, documents: ctx.officeDocuments,
+    featureGate: () => ctx.ports.get(OFFICE_FEATURE_GATE_PORT),
+  });
   home.register(ctx.app);
   return { close: () => home.close() };
 }
