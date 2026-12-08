@@ -10,6 +10,7 @@ import { projectWriteAdmission, registerFileVersionRoutes, type ProjectWriteAdmi
 import { registerBrowserRouteRoutes } from "../browser-route/routes.js";
 import { createFileTagsRecentsRepository } from "../files/tags-recents-repository.js";
 import { registerFileTagsRecentsRoutes } from "../files/tags-recents-routes.js";
+import { notifyFilesMoved, setFilesMovedListener } from "../files/files-moved.js";
 import type { FileChangeEvent } from "../watcher.js";
 // Type-only: importing the composer's values would pull the whole gateway graph into
 // modules (and jsdom tests) that only need WS-9's routes.
@@ -157,7 +158,11 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
     ownerOf: (c) => ctx.requirePrincipal(c).userId,
     onJob: (kind, outcome) => track("ws9_file_job", { kind, outcome }),
     admitWrite: projectWriteAdmission(ctx.officeDocuments?.projectPathAdmission, (c) => ctx.requirePrincipal(c).userId),
+    onMoved: notifyFilesMoved,
   });
+  // Tags and Recent files follow every rename the gateway commits: the rename route
+  // (mounted before this module) and the batch rename above both report here.
+  const stopFollowingMoves = tagsRecents ? setFilesMovedListener((ownerId, moves) => tagsRecents.movePaths(ownerId, moves)) : () => {};
   if (tagsRecents) {
     registerFileTagsRecentsRoutes(ctx.app, {
       homePath: ctx.homePath,
@@ -168,6 +173,7 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
   }
   return {
     close: () => {
+      stopFollowingMoves();
       browserRoute.close();
       routes.close();
       releaseGate();
