@@ -210,10 +210,10 @@ fn hostile_platform_responses_are_refused() {
             }),
         ),
         (
-            "verification URI on a plain-http foreign host",
+            "verification URI on another site, https or not",
             Box::new(|base| {
                 let mut body: serde_json::Value = serde_json::from_str(&start_body(base)).expect("json");
-                body["verificationUri"] = "http://evil.example/connect".into();
+                body["verificationUri"] = "https://evil.example/connect".into();
                 body
             }),
         ),
@@ -320,13 +320,57 @@ fn disconnect_when_already_revoked_still_cleans_up_locally() {
     let home = tempfile::tempdir().expect("home");
     let platform = approving_platform();
     pair(home.path(), &platform);
-    let revoked = FakePlatform::start(|_, _| (401, r#"{"error":"Unauthorized"}"#.to_string()));
+    let revoked = FakePlatform::start(|_, _| (401, r#"{"error":"revoked"}"#.to_string()));
     repoint(home.path(), &revoked.url);
     let output = run(home.path(), &platform.url, &["disconnect", "--yes"]);
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(revoked.requests_to("/api/compute-nodes/self").len(), 1);
     assert!(stdout(&output).contains("already removed"), "{}", stdout(&output));
     assert!(!home.path().join(".config/matrix-node/node.json").exists());
+}
+
+#[test]
+fn a_rejection_that_is_not_a_revocation_keeps_the_key() {
+    // The key is the only thing that can revoke itself. A bare 401, 403 or
+    // 404 (a proxy, a route mid-rollout) must not make the node throw it away.
+    for (status, body) in [
+        (401, r#"{"error":"Unauthorized"}"#),
+        (403, "<html>forbidden</html>"),
+        (404, r#"{"error":"Not found"}"#),
+    ] {
+        let home = tempfile::tempdir().expect("home");
+        let platform = approving_platform();
+        pair(home.path(), &platform);
+        let rejecting = FakePlatform::start(move |_, _| (status, body.to_string()));
+        repoint(home.path(), &rejecting.url);
+        let output = run(home.path(), &platform.url, &["disconnect", "--yes"]);
+        assert_eq!(output.status.code(), Some(1), "HTTP {status}");
+        assert!(stderr(&output).contains("its pairing was kept"), "{}", stderr(&output));
+        assert!(home.path().join(".config/matrix-node/node.json").exists(), "HTTP {status}");
+        assert!(home.path().join(".config/matrix-node/identity.key").exists(), "HTTP {status}");
+    }
+}
+
+#[test]
+fn disconnect_with_a_wrong_clock_retries_with_the_platforms_time() {
+    let home = tempfile::tempdir().expect("home");
+    let platform = approving_platform();
+    pair(home.path(), &platform);
+    let server_time_ms: u64 = 1_796_752_805_123;
+    let skewed = FakePlatform::start(move |_, nth| {
+        if nth == 0 {
+            (401, format!(r#"{{"error":"clock_skew","serverTimeMs":{server_time_ms}}}"#))
+        } else {
+            (200, r#"{"status":"revoked"}"#.to_string())
+        }
+    });
+    repoint(home.path(), &skewed.url);
+    let output = run(home.path(), &platform.url, &["disconnect", "--yes"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let sent = skewed.requests_to("/api/compute-nodes/self");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1].header("x-matrix-node-timestamp"), server_time_ms.to_string());
+    assert!(!home.path().join(".config/matrix-node/identity.key").exists());
 }
 
 #[test]

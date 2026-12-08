@@ -159,32 +159,61 @@ fn revoke(ctx: &Context<'_, '_>, node: &NodeRecord) -> Result<String> {
             "This machine's key is missing, so Matrix cannot be asked to revoke it. {offline_hint}"
         ))
     })?;
-    let signed =
-        identity.sign_request(&node.signing_context(), Method::Delete.as_str(), SELF_PATH, b"", now_ms())?;
     let client = PlatformClient::new(&node.platform_url);
-    let headers = [
-        ("x-matrix-node-id", node.node_id.clone()),
-        ("x-matrix-node-timestamp", signed.timestamp_ms.to_string()),
-        ("x-matrix-node-nonce", signed.nonce),
-        ("x-matrix-node-signature", signed.signature),
-    ];
-    let reply = client.send(Method::Delete, SELF_PATH, None, &headers).map_err(|err| {
-        if err.is_network() {
-            Error::Network(format!("{err} {offline_hint}"))
-        } else {
-            err
-        }
-    })?;
+    let send = |timestamp_ms: u64| -> Result<crate::http::Reply> {
+        let signed = identity.sign_request(
+            &node.signing_context(),
+            Method::Delete.as_str(),
+            SELF_PATH,
+            b"",
+            timestamp_ms,
+        )?;
+        let headers = [
+            ("x-matrix-node-id", node.node_id.clone()),
+            ("x-matrix-node-timestamp", signed.timestamp_ms.to_string()),
+            ("x-matrix-node-nonce", signed.nonce),
+            ("x-matrix-node-signature", signed.signature),
+        ];
+        client.send(Method::Delete, SELF_PATH, None, &headers).map_err(|err| {
+            if err.is_network() {
+                Error::Network(format!("{err} {offline_hint}"))
+            } else {
+                err
+            }
+        })
+    };
+    let mut reply = send(now_ms())?;
+    // A machine with a wrong clock is told the platform's time; sign once
+    // more with it rather than fail (or, worse, forget an unrevoked key).
+    if let Some(server_time_ms) =
+        auth_error(&reply).filter(|(code, _)| code == "clock_skew").and_then(|(_, at)| at)
+    {
+        reply = send(server_time_ms)?;
+    }
     match reply.status {
-        200..=299 => Ok(format!("Disconnected \"{}\" from your Matrix and revoked its key.\n", node.display_name)),
-        // The platform no longer knows this key: it was already removed there.
-        401 | 403 | 404 => {
+        200..=299 => {
+            Ok(format!("Disconnected \"{}\" from your Matrix and revoked its key.\n", node.display_name))
+        }
+        // Only the platform saying so in words proves the key is already
+        // revoked. The key is the only thing that can revoke itself, so any
+        // other rejection keeps it.
+        401 | 403 | 404 | 410 if auth_error(&reply).is_some_and(|(code, _)| code == "revoked") => {
             Ok(format!("\"{}\" was already removed from your Matrix.\n", node.display_name))
         }
         status => Err(Error::remote(format!(
-            "Matrix could not disconnect this machine right now (HTTP {status}). Try again in a moment. {offline_hint}"
+            "Matrix could not disconnect this machine right now (HTTP {status}), so its pairing was kept. \
+             Try again in a moment. {offline_hint}"
         ))),
     }
+}
+
+/// The `error` code and optional `serverTimeMs` of a rejection body.
+fn auth_error(reply: &crate::http::Reply) -> Option<(String, Option<u64>)> {
+    let body: serde_json::Value = reply.json().ok()?;
+    Some((
+        body.get("error")?.as_str()?.to_string(),
+        body.get("serverTimeMs").and_then(serde_json::Value::as_u64),
+    ))
 }
 
 pub fn now_ms() -> u64 {

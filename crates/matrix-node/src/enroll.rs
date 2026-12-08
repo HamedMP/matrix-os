@@ -125,34 +125,42 @@ fn validate_start(response: &StartResponse, platform_base: &str) -> Result<()> {
 }
 
 /// A URI we are willing to print and encode in a QR code: short, printable,
-/// and either `https` or on the exact platform origin we already talk to.
+/// and on the exact platform origin this node already talks to. The owner
+/// signs in on that page, so a reply must never be able to send them to any
+/// other site.
 fn is_safe_uri(uri: &str, platform_base: &str) -> bool {
     validate::is_token(uri, MAX_URI_BYTES)
-        && (uri.starts_with("https://")
-            || uri == platform_base
+        && (uri == platform_base
             || uri.strip_prefix(platform_base).is_some_and(|rest| rest.starts_with(['/', '?'])))
 }
 
 /// Polls until the owner decides or the code runs out. `sleep` is injected
-/// so tests do not wait in real time; elapsed time is counted from the
-/// sleeps, which is what bounds the loop.
+/// so tests do not wait in real time. The deadline counts both the sleeps
+/// and the real time each request takes, so slow replies cannot stretch a
+/// pairing past its expiry.
 pub fn poll_until_done(
     client: &PlatformClient,
     start: &StartResponse,
     sleep: &mut dyn FnMut(Duration),
 ) -> Result<PollOutcome> {
     let mut interval = start.interval.clamp(MIN_INTERVAL_SECS, MAX_INTERVAL_SECS);
-    let deadline = start.expires_in.min(MAX_WAIT_SECS);
+    let deadline = Duration::from_secs(start.expires_in.min(MAX_WAIT_SECS));
     let body = serde_json::json!({ "deviceCode": start.device_code });
-    let mut waited = 0u64;
+    let mut waited = Duration::ZERO;
     let mut failures = 0u32;
     loop {
         if waited >= deadline {
             return Ok(PollOutcome::Expired);
         }
         sleep(Duration::from_secs(interval));
-        waited += interval;
-        let reply = match client.post_json(POLL_PATH, &body, &[]) {
+        waited += Duration::from_secs(interval);
+        if waited >= deadline {
+            return Ok(PollOutcome::Expired);
+        }
+        let asked = std::time::Instant::now();
+        let result = client.post_json(POLL_PATH, &body, &[]);
+        waited += asked.elapsed();
+        let reply = match result {
             Ok(reply) => reply,
             Err(err) if err.is_network() => {
                 failures += 1;
@@ -229,8 +237,8 @@ mod tests {
         StartResponse {
             device_code: "a".repeat(43),
             user_code: "K7M4-P9Q2".into(),
-            verification_uri: "https://app.matrix-os.com/connect".into(),
-            qr_uri: "https://app.matrix-os.com/connect?s=handle".into(),
+            verification_uri: format!("{BASE}/connect"),
+            qr_uri: format!("{BASE}/connect?s=handle"),
             expires_in: 900,
             interval: 5,
         }
@@ -239,6 +247,16 @@ mod tests {
     #[test]
     fn a_normal_start_reply_passes() {
         assert!(validate_start(&response(), BASE).is_ok());
+        let production = StartResponse {
+            verification_uri: "https://app.matrix-os.com/connect".into(),
+            qr_uri: "https://app.matrix-os.com/connect?s=handle".into(),
+            ..response()
+        };
+        assert!(validate_start(&production, "https://app.matrix-os.com").is_ok());
+        // The owner signs in on the approval page, so a reply may only ever
+        // point at the platform this node talks to, never another site.
+        assert!(validate_start(&production, BASE).is_err());
+        assert!(validate_start(&production, "https://app.matrix-os.com.evil.example").is_err());
         let local = StartResponse {
             verification_uri: format!("{BASE}/connect"),
             qr_uri: format!("{BASE}?s=h"),
@@ -257,9 +275,10 @@ mod tests {
             StartResponse { verification_uri: format!("{BASE}.evil.example/connect"), ..response() },
             StartResponse { verification_uri: format!("{BASE}0/connect"), ..response() },
             StartResponse { qr_uri: "javascript:alert(1)".into(), ..response() },
-            StartResponse { qr_uri: "https://a.example/\u{1b}]0;x".into(), ..response() },
-            StartResponse { qr_uri: format!("https://a.example/?d={device_code}"), ..response() },
-            StartResponse { qr_uri: format!("https://a.example/{}", "x".repeat(600)), ..response() },
+            StartResponse { qr_uri: format!("{BASE}/\u{1b}]0;x"), ..response() },
+            StartResponse { qr_uri: format!("{BASE}/?d={device_code}"), ..response() },
+            StartResponse { qr_uri: format!("{BASE}/{}", "x".repeat(600)), ..response() },
+            StartResponse { verification_uri: "https://phish.example/connect".into(), ..response() },
             StartResponse { expires_in: 0, ..response() },
         ];
         for (index, bad) in cases.iter().enumerate() {
