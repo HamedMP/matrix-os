@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { isFirstPartyListingId, StoreError } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
 import { installCommunityApp, readCapabilityGrant, readInstallRecord as readRecord, replaceWithTrash, type CapabilityGrant, type InstallRecord, type StoreAppRegistry } from "./community-installer.js";
-import { listCommunityInstalls } from "./community-installs.js";
+import { scanCommunityInstallBatches, type CommunityInstall } from "./community-installs.js";
 import type { StorePlatformClient } from "./platform-client.js";
 import { STAGING_SLOTS } from "./staging.js";
 
@@ -125,14 +125,10 @@ export function createStoreUpdates(options: { homePath: string; platform: StoreP
         controller.abort(error);
       }, UPDATE_CHECK_TIMEOUT_MS).unref();
 
-      async function checkAll(): Promise<StoreUpdateInfo[]> {
-        const apps = (await listCommunityInstalls(homePath)).slice(0, 50);
-        signal.throwIfAborted();
-        if (!apps.length) return [];
-        if (!platform) throw new StoreError("unavailable");
+      async function checkBatch(client: StorePlatformClient, apps: CommunityInstall[]): Promise<StoreUpdateInfo[]> {
         const updates: Array<StoreUpdateInfo | undefined> = new Array(apps.length);
         let cursor = 0;
-        async function worker(client: StorePlatformClient): Promise<void> {
+        async function worker(): Promise<void> {
           while (!signal.aborted && cursor < apps.length) {
             const index = cursor++;
             const app = apps[index]!;
@@ -149,9 +145,20 @@ export function createStoreUpdates(options: { homePath: string; platform: StoreP
             };
           }
         }
-        await Promise.all(Array.from({ length: Math.min(UPDATE_CHECK_CONCURRENCY, apps.length) }, () => worker(platform)));
+        await Promise.all(Array.from({ length: Math.min(UPDATE_CHECK_CONCURRENCY, apps.length) }, worker));
         signal.throwIfAborted();
         return updates.filter(item => item !== undefined);
+      }
+
+      async function checkAll(): Promise<StoreUpdateInfo[]> {
+        const updates: StoreUpdateInfo[] = [];
+        for await (const batch of scanCommunityInstallBatches(homePath, signal)) {
+          signal.throwIfAborted();
+          if (!platform) throw new StoreError("unavailable");
+          updates.push(...await checkBatch(platform, batch));
+        }
+        signal.throwIfAborted();
+        return updates.sort((a, b) => a.slug.localeCompare(b.slug));
       }
 
       try { return await Promise.race([checkAll(), deadline.promise]); }

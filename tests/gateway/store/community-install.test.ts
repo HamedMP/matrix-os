@@ -145,6 +145,40 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect(await check.json()).toEqual({ error: "unavailable" });
   });
 
+  it("finds the only update after the first 50 of 60 community apps", async () => {
+    const app = build(signed(GOOD));
+    expect((await install(app)).state).toBe("installed");
+    const records = join(homePath, "data/store-installs");
+    const original = JSON.parse(await readFile(join(records, "garden.json"), "utf8"));
+    for (let i = 2; i <= 60; i++) {
+      const slug = `garden-${String(i).padStart(2, "0")}`;
+      const listingId = `abc123:${slug}`;
+      const versionId = `11111111-2222-4333-8444-${String(i).padStart(12, "0")}`;
+      const dir = join(homePath, "apps", slug);
+      const manifest = JSON.stringify({ ...JSON.parse(GOOD["matrix.json"]), slug, installed_from: { store: { listingId, versionId, version: "1.0.0" } } });
+      await mkdir(join(dir, "dist"), { recursive: true });
+      await writeFile(join(dir, "matrix.json"), manifest);
+      await writeFile(join(dir, "index.html"), GOOD["index.html"]);
+      await writeFile(join(dir, "dist/index.html"), GOOD["dist/index.html"]);
+      await writeFile(join(records, `${slug}.json`), JSON.stringify({
+        ...original, listingId, versionId,
+        files: { ...original.files, "matrix.json": createHash("sha256").update(manifest).digest("hex") },
+      }));
+    }
+    const lookup = vi.fn(async (path: string) => {
+      const id = path.slice(path.lastIndexOf("/") + 1);
+      const slug = id.split(":")[1]!;
+      return Response.json({ ...listing, id, slug, version: slug === "garden-55" ? "1.1.0" : "1.0.0", worksWith: [] });
+    });
+    lookupListing = lookup;
+    const response = await app.request("/api/store/updates");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      items: [{ slug: "garden-55", name: "Garden", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [] }],
+    });
+    expect(lookup).toHaveBeenCalledTimes(60);
+  });
+
   it("checks updates with a bounded worker pool and aborts outstanding lookups at the shared deadline", async () => {
     let artifact = signed(GOOD);
     const app = build(() => artifact);
