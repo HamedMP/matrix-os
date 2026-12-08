@@ -126,4 +126,14 @@ describe("installing a prebuilt view (B5)", () => {
     expect(isMatrixClientError(error) && error.code).toBe("unavailable");
     api.close();
   });
+
+  it("installs the shipped example view as it is", async () => {
+    const home = await temp("view-home-");
+    const installer = createViewInstaller({ homePath: home, fetch: fakeFetch(join(process.cwd(), "examples/views/agents-first")) });
+    const preview = await installer.preview({ git: "https://github.com/acme/agents-first" });
+    expect(preview).toMatchObject({ app: "agents-first", views: [{ id: "view:agents-first.main" }], permissions: [{ scope: "terminal.list", risky: false }] });
+    await installer.commit(preview.previewId, ["terminal.list"]);
+    expect((await readdir(join(home, "apps", "agents-first"))).sort()).toEqual(["README.md", "app.js", "index.html", "matrix.json"]);
+    await installer.close();
+  });
 });

@@ -172,6 +172,8 @@ export function createViewInstaller(options: {
       try {
         await mkdir(staging);
         for (const file of files) {
+          // The installed manifest is written below; a static repo's own matrix.json is its source.
+          if (file === "matrix.json") continue;
           await mkdir(join(staging, posix.dirname(file)), { recursive: true });
           await cp(join(preview.outputDir, file), join(staging, file), { errorOnExist: true, force: false, dereference: false });
         }
