@@ -8,6 +8,7 @@ import { timingSafeTokenEquals } from '../platform-token.js';
 import { CUSTOMER_VPS_DEFAULT_MAX_PROVISION_ATTEMPTS } from '../customer-vps-config.js';
 import type { FreeTierConfig } from './config.js';
 import { FREE_RUNTIME_SLOT } from './free-entitlement.js';
+import { CLAIMED_HOLD_RESERVE_MS } from '../growth/hold-timing.js';
 
 /**
  * Free-tier invites and operator administration (spec 2691, ENG-520; ported
@@ -20,6 +21,7 @@ export interface FreeTierInvitesTable {
   invited_by: string;
   created_at: ColumnType<Date, Date | string | undefined, never>;
   consumed_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  growth_invite_id: ColumnType<string | null, string | null | undefined, string>;
 }
 
 export interface FreeTierInvite {
@@ -80,6 +82,26 @@ export async function removeFreeTierInvite(db: PlatformDB, clerkUserId: string):
   return await getFreeTierInvite(db, clerkUserId) ? 'consumed' : 'not_found';
 }
 
+function inviteEligible() {
+  // Grace is for claims that arrived before expiry. An unclaimed hold stops
+  // authorizing new admission at its displayed deadline.
+  return sql<boolean>`(free_tier_invites.growth_invite_id IS NULL OR EXISTS (
+    SELECT 1 FROM growth_waitlist_holds h
+    WHERE h.growth_invite_id = free_tier_invites.growth_invite_id
+      AND h.clerk_user_id = free_tier_invites.clerk_user_id
+      AND h.released_at IS NULL
+      AND CASE WHEN h.claimed_at IS NULL THEN h.expires_at > clock_timestamp()
+        ELSE h.claimed_at + make_interval(secs => ${CLAIMED_HOLD_RESERVE_MS / 1000}) > clock_timestamp() END
+  ))`;
+}
+
+export async function hasRedeemableFreeTierInvite(db: PlatformDB, clerkUserId: string): Promise<boolean> {
+  const invite = await db.executor.selectFrom('free_tier_invites').select('clerk_user_id')
+    .where('clerk_user_id', '=', clerkUserId).where('consumed_at', 'is', null)
+    .where(inviteEligible()).executeTakeFirst();
+  return Boolean(invite);
+}
+
 /**
  * The guarded UPDATE is the redemption: of any number of concurrent callers,
  * exactly one sees a row returned. Run inside the transaction that admits
@@ -90,10 +112,11 @@ export async function redeemFreeTierInvite(db: PlatformDB, clerkUserId: string):
     .set({ consumed_at: sql<Date>`now()` })
     .where('clerk_user_id', '=', clerkUserId)
     .where('consumed_at', 'is', null)
+    .where(inviteEligible())
     .returning('clerk_user_id')
     .executeTakeFirst();
   if (redeemed) return 'redeemed';
-  return await getFreeTierInvite(db, clerkUserId) ? 'already_redeemed' : 'not_invited';
+  return (await getFreeTierInvite(db, clerkUserId))?.consumedAt ? 'already_redeemed' : 'not_invited';
 }
 
 /**
@@ -150,7 +173,11 @@ export async function countsAsFreeOwner(
   return Boolean(row);
 }
 
-function countedFreeOwners(db: PlatformDB, now: Date, maxProvisionAttempts: number) {
+export function countedFreeOwners(
+  db: PlatformDB,
+  now: Date,
+  maxProvisionAttempts: number = CUSTOMER_VPS_DEFAULT_MAX_PROVISION_ATTEMPTS,
+) {
   const since = new Date(now.getTime() - FREE_ADMISSION_ABANDONED_AFTER_MS).toISOString();
   const freeSlotRows = sql`user_machines m WHERE m.clerk_user_id = e.clerk_user_id AND m.substrate = 'metal'
     AND m.provisioning_class = 'customer' AND m.runtime_slot = ${FREE_RUNTIME_SLOT}`;
@@ -166,6 +193,13 @@ function countedFreeOwners(db: PlatformDB, now: Date, maxProvisionAttempts: numb
           AND m.last_seen_at IS NULL AND m.recovery_old_server_id IS NULL)
       )
     )`);
+}
+
+/** Correlates the capacity admission decision with an owner in an outer query. */
+export function freeOwnerAdmissionExists(db: PlatformDB, at: Date, owner: string, maxProvisionAttempts?: number) {
+  const admitted = countedFreeOwners(db, at, maxProvisionAttempts)
+    .select('e.clerk_user_id').whereRef('e.clerk_user_id', '=', sql.ref(owner));
+  return sql<boolean>`EXISTS (${admitted})`;
 }
 
 export async function readFreeTierCapacity(

@@ -11,8 +11,8 @@ import {
  * swarm-stub: featureGate(flag) from WS-2. Until WS-2's platform `featureGate`
  * lands, the umbrella is read from the `MATRIX_FLAGS` dev list (2773 F1) and the
  * kill switch from PostHog through `resolveRuntimeSwitch`, failing closed on an
- * unknown flag. Without a PostHog key the kill switch follows the umbrella, so
- * the dev build turns everything on with `MATRIX_FLAGS=studio_v2,studio_v2_growth`.
+ * unknown flag. Only outside production can an unconfigured PostHog client
+ * fall back to the `MATRIX_FLAGS` umbrella.
  */
 
 export const GROWTH_KILL_SWITCHES = {
@@ -71,7 +71,7 @@ export function createGrowthGates(input: { env: NodeJS.ProcessEnv; flags?: Serve
       if (!umbrellaOn) return false;
       try {
         return await resolveRuntimeSwitch(input.flags, {
-          flag: GROWTH_KILL_SWITCHES[feature], whenUnconfigured: true, whenUnknown: false,
+          flag: GROWTH_KILL_SWITCHES[feature], whenUnconfigured: input.env.NODE_ENV !== 'production', whenUnknown: false,
         }, { distinctId });
       } catch (error: unknown) {
         console.warn('[growth] flag evaluation failed', error instanceof Error ? error.name : 'unknown');

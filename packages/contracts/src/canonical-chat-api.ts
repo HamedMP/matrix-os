@@ -393,7 +393,7 @@ export const CanonicalUpdateChatReadStateRequestSchema = z.discriminatedUnion("t
 export type CanonicalChatReadState = z.infer<typeof CanonicalChatReadStateSchema>;
 export type CanonicalUpdateChatReadStateRequest = z.infer<typeof CanonicalUpdateChatReadStateRequestSchema>;
 
-export const CanonicalChatImportSourceSchema = z.object({ harness: z.enum(["claude", "codex", "chatgpt"]) }).strict();
+export const CanonicalChatImportSourceSchema = z.object({ harness: z.enum(["claude", "codex", "chatgpt", "claude_ai", "gemini"]) }).strict();
 export type CanonicalChatImportSource = z.infer<typeof CanonicalChatImportSourceSchema>;
 
 export const CanonicalChatRecordSchema = z.object({

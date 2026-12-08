@@ -79,7 +79,7 @@ export function createCampaignOperatorRoutes(deps: { db: PlatformDB; operatorSec
   app.patch('/free-ai-policy', limit, async (c) => {
     const patch = FreeAiPolicyPatchSchema.safeParse(await readJson(c));
     if (!patch.success) return growthError(c, 400, 'invalid_request');
-    if (patch.data.starterCampaignId && !await getCampaign(deps.db, patch.data.starterCampaignId)) {
+    if (patch.data.starterCampaignId && (await getCampaign(deps.db, patch.data.starterCampaignId))?.audience !== 'free') {
       return growthError(c, 400, 'invalid_request');
     }
     const updated = await patchFreeAiPolicy(deps.db, { ...patch.data, updatedBy: 'operator', at: now() });

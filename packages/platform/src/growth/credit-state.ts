@@ -1,9 +1,9 @@
 import { Hono } from 'hono';
 import { sql } from 'kysely';
-import type { CreditState } from '@matrix-os/contracts/growth';
+import type { CreditState, FreeAiPolicy } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
 import type { GrowthGates } from './flags.js';
-import { getLiveFreeAiPolicy, nextUtcMidnight, readOwnerPromotionalSpendToday } from './free-ai-policy.js';
+import { getFreeAiPolicy, getLiveFreeAiPolicy, nextUtcMidnight, readOwnerPromotionalSpendToday } from './free-ai-policy.js';
 import { authenticateRuntime } from './milestone-runtime-routes.js';
 import { growthError } from './waitlist-routes.js';
 
@@ -12,7 +12,11 @@ import { growthError } from './waitlist-routes.js';
  * funded ledger and balances in one snapshot. The daily cap is reported only
  * for free owners without add-on credit, mirroring admission.
  */
-export async function readCreditState(db: PlatformDB, input: { ownerId: string; free: boolean; at: Date }): Promise<CreditState> {
+export async function readCreditState(
+  db: PlatformDB,
+  input: { ownerId: string; free: boolean; at: Date },
+  livePolicy?: Pick<FreeAiPolicy, 'dailyOwnerCapMicrousd'>,
+): Promise<CreditState> {
   const balances = await db.executor.selectFrom('ai_funded_runtime_balances')
     .select([
       sql<string>`COALESCE(SUM(promotional_balance_microusd), 0)`.as('promotional'),
@@ -27,7 +31,7 @@ export async function readCreditState(db: PlatformDB, input: { ownerId: string; 
     ])
     .where('owner_id', '=', input.ownerId).executeTakeFirstOrThrow();
   const addon = Number(balances.addon);
-  const policy = await getLiveFreeAiPolicy(db.executor);
+  const policy = livePolicy ?? await getLiveFreeAiPolicy(db.executor, input.ownerId);
   const capped = input.free && addon === 0 ? policy.dailyOwnerCapMicrousd : null;
   return {
     promotionalRemainingMicrousd: Number(balances.promotional),
@@ -49,9 +53,12 @@ export function createCreditStateRoutes(deps: { db: PlatformDB; platformSecret: 
       const machine = await authenticateRuntime(c, deps.db, deps.platformSecret);
       if (!machine) return growthError(c, 401, 'unauthorized');
       if (!await deps.gates.enabled('starterCampaigns', machine.clerkUserId)) return growthError(c, 503, 'unavailable');
-      const entitlement = await deps.db.executor.selectFrom('billing_entitlements').select('source')
-        .where('clerk_user_id', '=', machine.clerkUserId).executeTakeFirst();
-      return c.json(await readCreditState(deps.db, { ownerId: machine.clerkUserId, free: entitlement?.source === 'free', at: now() }));
+      const [entitlement, policy] = await Promise.all([
+        deps.db.executor.selectFrom('billing_entitlements').select('source')
+          .where('clerk_user_id', '=', machine.clerkUserId).executeTakeFirst(),
+        getFreeAiPolicy(deps.db.executor),
+      ]);
+      return c.json(await readCreditState(deps.db, { ownerId: machine.clerkUserId, free: entitlement?.source === 'free', at: now() }, policy));
     } catch (error: unknown) {
       console.error('[growth] credit state failed', error instanceof Error ? error.name : 'unknown');
       return growthError(c, 503, 'unavailable');

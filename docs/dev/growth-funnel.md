@@ -21,7 +21,7 @@ Idempotent: dashboards and insights are found by exact name first, so a second r
   5. `matrix_agent_task_completed`
   6. `matrix_week2_return`
   7. `matrix_billing_checkout_completed` (paid)
-  Source is the person's first-touch `$initial_utm_source`; plan is the `plan` person property (free, $20, $100, $200).
+  Source is the person's first-touch `$initial_utm_source`; plan is the `plan` person property (Free, Starter $20, Builder $100; there is no Max plan, and 64 GB is a waitlist, not a plan).
 - *Activation rate*: sign-up → `matrix_activated` within 14 days.
 - *Time to first task*: median and p90 of `duration_seconds` on `matrix_activated`.
 - *Week-2 return*: people with an active day 8 to 14 days after sign-up.

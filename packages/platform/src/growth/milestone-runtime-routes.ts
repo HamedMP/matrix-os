@@ -5,8 +5,9 @@ import { RuntimeSlotSchema } from '../customer-vps-schema.js';
 import { MilestoneReportSchema, type MilestoneReportResponse } from '@matrix-os/contracts/growth';
 import { getRunningUserMachineByHandle, type PlatformDB } from '../db.js';
 import { buildPlatformRuntimeVerificationToken, timingSafeTokenEquals } from '../platform-token.js';
+import { getAccountDeletionAdmission } from '../account-deletion/admission.js';
 import type { GrowthGates } from './flags.js';
-import { MilestoneOwnerDeletedError, recordMilestone, recordWeek2ReturnIfDue } from './milestone-repository.js';
+import { listOwnerMilestones, MilestoneOwnerDeletedError, recordMilestone } from './milestone-repository.js';
 import { growthError } from './waitlist-routes.js';
 
 /**
@@ -15,13 +16,11 @@ import { growthError } from './waitlist-routes.js';
  * must be the bearer's machine, 8 KiB body. Events go to PostHog with the
  * owner's Clerk id, ids and counts only.
  */
-export type MilestoneTelemetryEvent = 'matrix_agent_started' | 'matrix_agent_task_completed' | 'matrix_activated' | 'matrix_week2_return';
-
 export interface MilestoneRouteDeps {
   db: PlatformDB;
   platformSecret: string;
   gates: GrowthGates;
-  capture?: (event: MilestoneTelemetryEvent, distinctId: string, properties: Record<string, string | number | boolean>) => void;
+  analyticsEnabled?: boolean;
   /** Runs after the activating report commits (referral rewards, R-REF-2); never inside its transaction. */
   onActivated?: (clerkUserId: string) => void;
   now?: () => Date;
@@ -53,6 +52,20 @@ export async function authenticateRuntime(c: Context, db: PlatformDB, platformSe
 export function createMilestoneRuntimeRoutes(deps: MilestoneRouteDeps): Hono {
   const app = new Hono();
   const now = deps.now ?? (() => new Date());
+  app.get('/internal/growth/runtimes/:handle/milestones', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    try {
+      const machine = await authenticateRuntime(c, deps.db, deps.platformSecret);
+      if (!machine || !(await getAccountDeletionAdmission(deps.db, machine.clerkUserId)).newWorkAllowed) {
+        return growthError(c, 401, 'unauthorized');
+      }
+      if (!await deps.gates.enabled('activation', machine.clerkUserId)) return growthError(c, 503, 'unavailable');
+      return c.json({ milestones: await listOwnerMilestones(deps.db, machine.clerkUserId) });
+    } catch (error: unknown) {
+      console.error('[growth] milestone read failed', error instanceof Error ? error.name : 'unknown');
+      return growthError(c, 503, 'unavailable');
+    }
+  });
   app.post('/internal/growth/runtimes/:handle/milestones',
     bodyLimit({ maxSize: BODY_LIMIT, onError: (c) => growthError(c, 400, 'invalid_request') }), async (c) => {
       try {
@@ -70,31 +83,12 @@ export function createMilestoneRuntimeRoutes(deps: MilestoneRouteDeps): Hono {
         const reported = Date.parse(report.data.occurredAt);
         const at = Math.abs(reported - platformNow.getTime()) > MAX_CLOCK_SKEW_MS ? platformNow : new Date(reported);
         const result = await recordMilestone(deps.db, {
-          clerkUserId: machine.clerkUserId, milestone: report.data.milestone, at, runRef: report.data.runRef,
+          clerkUserId: machine.clerkUserId, milestone: report.data.milestone, at, runRef: report.data.runRef, reportedAt: new Date(reported),
+          analyticsQueuedAt: deps.analyticsEnabled ? platformNow : undefined,
           ...(report.data.harness ? { harness: report.data.harness } : {}),
           ...(report.data.durationSeconds === undefined ? {} : { durationSeconds: report.data.durationSeconds }),
         });
-        // A retried report replays its saved answer; analytics already counted it once.
-        if (result.replayed) {
-          const replay: MilestoneReportResponse = {
-            milestone: report.data.milestone, firstTime: result.firstTime, activated: result.activated, count: result.count,
-          };
-          return c.json(replay);
-        }
-        const props = {
-          harness: report.data.harness ?? 'other', first_time: result.firstTime, count: result.count,
-          ...(report.data.durationSeconds === undefined ? {} : { duration_seconds: report.data.durationSeconds }),
-        };
-        if (report.data.milestone === 'agent_started') deps.capture?.('matrix_agent_started', machine.clerkUserId, props);
-        if (report.data.milestone === 'agent_task_completed') deps.capture?.('matrix_agent_task_completed', machine.clerkUserId, props);
-        if (report.data.milestone === 'active_day') {
-          const week2 = await recordWeek2ReturnIfDue(deps.db, { clerkUserId: machine.clerkUserId, at });
-          if (week2) deps.capture?.('matrix_week2_return', machine.clerkUserId, { days_after_signup: week2.days });
-        }
-        if (result.activated) {
-          deps.capture?.('matrix_activated', machine.clerkUserId, props);
-          deps.onActivated?.(machine.clerkUserId);
-        }
+        if (result.activated && !result.replayed) deps.onActivated?.(machine.clerkUserId);
         const body: MilestoneReportResponse = {
           milestone: report.data.milestone, firstTime: result.firstTime, activated: result.activated, count: result.count,
         };

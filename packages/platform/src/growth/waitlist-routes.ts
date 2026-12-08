@@ -3,6 +3,7 @@ import { bodyLimit } from 'hono/body-limit';
 import {
   FreeCapacityQuerySchema,
   GROWTH_ERROR_MESSAGES,
+  WAITLIST_MAX_ENTRIES_PER_REGION,
   WaitlistJoinRequestSchema,
   WaitlistLeaveQuerySchema,
   type FreeCapacity,
@@ -18,8 +19,9 @@ import { readRegionOccupancy } from './capacity-port.js';
 import type { GrowthGates } from './flags.js';
 import { getFreeRegion } from './regions-repository.js';
 import { getOwnerHold } from './holds-repository.js';
+import { projectHoldView } from './hold-view.js';
 import {
-  countWaiting, joinWaitlist, leaveWaitlist, listActiveEntries, regionEta, waitingPosition, type WaitlistEntryRecord,
+  countWaitlistEntries, joinWaitlist, leaveWaitlist, listActiveEntries, regionEta, waitingPosition, type WaitlistEntryRecord,
 } from './waitlist-repository.js';
 
 /**
@@ -77,13 +79,18 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
     if (!region) return null;
     const eta = await regionEta(deps.db, entry.regionId, at);
     const position = entry.status === 'waiting' ? await waitingPosition(deps.db, entry.regionId, entry.seq) : undefined;
-    const hold = entry.status === 'invited' || entry.status === 'expired' || entry.status === 'claimed'
-      ? await getOwnerHold(deps.db, { clerkUserId: entry.clerkUserId, regionId: entry.regionId, at })
+    const storedHold = entry.status === 'invited' || entry.status === 'expired' || entry.status === 'claimed'
+      ? await getOwnerHold(deps.db, { clerkUserId: entry.clerkUserId, regionId: entry.regionId, at, maxProvisionAttempts: deps.maxProvisionAttempts })
       : null;
+    const viewRegion = { id: region.id, label: region.label };
+    const hold = storedHold ? await projectHoldView({
+      db: deps.db, gates: deps.gates, clerkUserId: entry.clerkUserId, hold: storedHold, region: viewRegion, at,
+      sleepAfterMinutes: deps.config.sleepAfterMinutes,
+    }) : null;
     return {
-      id: entry.id, region: { id: region.id, label: region.label }, useCase: entry.useCase, status: entry.status,
+      id: entry.id, region: viewRegion, useCase: entry.useCase, status: hold?.state === 'expired' ? 'expired' : entry.status,
       ...(position ? { position } : {}), eta, joinedAt: entry.createdAt,
-      ...(hold ? { hold: { region: { id: region.id, label: region.label }, state: hold.state, expiresAt: hold.expiresAt } } : {}),
+      ...(hold ? { hold } : {}),
     };
   }
 
@@ -107,8 +114,8 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
       });
       if (!occupancy) return growthError(c, 404, 'not_found');
       // The email is shown only on the waitlist card, so an open region skips the Clerk read.
-      const [waiting, eta, accountEmail] = await Promise.all([
-        countWaiting(deps.db, regionId), regionEta(deps.db, regionId, at),
+      const [{ active, waiting }, eta, accountEmail] = await Promise.all([
+        countWaitlistEntries(deps.db, regionId), regionEta(deps.db, regionId, at),
         occupancy.state === 'open' ? Promise.resolve(null) : verifiedEmail(userId),
       ]);
       const body: FreeCapacity = {
@@ -116,7 +123,7 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
         state: occupancy.state,
         ...(occupancy.state === 'open' ? {} : { wouldBePosition: waiting + 1 }),
         eta,
-        waitlistFull: waiting >= 10_000,
+        waitlistFull: active >= WAITLIST_MAX_ENTRIES_PER_REGION,
         accountEmail,
         computedAt: at.toISOString(),
       };
@@ -145,9 +152,13 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
       const at = now();
       const result = await joinWaitlist(deps.db, {
         regionId: region.id, clerkUserId: userId, emailHmac: emailHmac(deps.config.emailHmacKey, email),
-        useCase: parsed.data.useCase, now: at,
+        useCase: parsed.data.useCase, now: at, maxProvisionAttempts: deps.maxProvisionAttempts,
       });
       if (result.kind === 'waitlist_full') return growthError(c, 409, 'waitlist_full');
+      if (result.kind === 'claim_pending') {
+        c.header('Retry-After', String(result.retryAfterSeconds));
+        return growthError(c, 409, 'hold_claim_pending');
+      }
       const entry = await toEntry(result.entry, at);
       if (!entry) return growthError(c, 503, 'unavailable');
       if (result.kind === 'joined') {
@@ -166,7 +177,7 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
     if (userId instanceof Response) return userId;
     try {
       const at = now();
-      const records = await listActiveEntries(deps.db, userId, at);
+      const records = await listActiveEntries(deps.db, userId, at, deps.maxProvisionAttempts);
       const entries = (await Promise.all(records.map((record) => toEntry(record, at))))
         .filter((entry): entry is WaitlistEntry => entry !== null);
       return c.json({ entries });

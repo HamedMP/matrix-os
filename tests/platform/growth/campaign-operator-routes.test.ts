@@ -41,4 +41,14 @@ describe('campaign operator routes', () => {
     const set = await call('/free-ai-policy', { method: 'PATCH', body: JSON.stringify({ baseRevision: 1, starterCampaignId: 'spring', dailyOwnerCapMicrousd: 1_000_000 }) });
     expect(await set.json()).toEqual({ starterCampaignId: 'spring', dailyOwnerCapMicrousd: 1_000_000, revision: 2 });
   });
+
+  it('refuses to save a paid or referral campaign as the free starter', async () => {
+    for (const audience of ['paid', 'referral']) {
+      expect((await call('/campaigns', { method: 'POST', body: JSON.stringify({ ...body, campaignId: audience, audience }) })).status).toBe(201);
+      expect((await call('/free-ai-policy', {
+        method: 'PATCH', body: JSON.stringify({ baseRevision: 1, starterCampaignId: audience }),
+      })).status).toBe(400);
+    }
+    expect(await (await call('/free-ai-policy')).json()).toMatchObject({ starterCampaignId: null, revision: 1 });
+  });
 });

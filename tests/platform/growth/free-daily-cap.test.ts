@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { AiFundedPolicyError } from '../../../packages/platform/src/ai-funded-policy-errors.js';
+import { createAiFundedRelayRoutes } from '../../../packages/platform/src/ai-funded-policy-routes.js';
+import { FREE_MANAGED_MODEL_ID } from '../../../packages/platform/src/free-tier/funded-policy.js';
+import { FundedAiSafeErrorSchema } from '@matrix-os/contracts';
 import { seedFigmaFreeAiPolicy } from '../../../packages/platform/src/growth/campaign-seed.js';
 import { getCampaign } from '../../../packages/platform/src/growth/campaign-repository.js';
 import { getFreeAiPolicy, readOwnerPromotionalSpendToday } from '../../../packages/platform/src/growth/free-ai-policy.js';
@@ -25,7 +28,7 @@ describe('free daily cap and starter credit', () => {
     ({ db } = await createTestPlatformDb());
     clock = { now: DAY };
     await enableGlobalPolicy(db);
-    setFreeAiPolicyGate(async () => true);
+    setFreeAiPolicyGate({ enabled: async () => true });
   });
   afterEach(async () => { setFreeAiPolicyGate(null); await destroyTestPlatformDb(db); });
 
@@ -63,11 +66,30 @@ describe('free daily cap and starter credit', () => {
     expect(await readOwnerPromotionalSpendToday(db.executor, 'user_free', DAY)).toBe(600_000);
     const refused = await h.authorize(credential, 500_000).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(AiFundedPolicyError);
-    expect(refused).toMatchObject({ code: 'busy', retry: { at: '2026-12-09T00:00:00.000Z' } });
+    expect(refused).toMatchObject({ code: 'daily_limit', retry: { at: '2026-12-09T00:00:00.000Z' } });
     await h.spend(credential, 400_000);
-    await expect(h.authorize(credential, 1)).rejects.toMatchObject({ code: 'busy' });
+    await expect(h.authorize(credential, 1)).rejects.toMatchObject({ code: 'daily_limit' });
     clock.now = new Date('2026-12-09T00:00:01.000Z');
     await expect(h.spend(await h.credential(identity), 900_000)).resolves.toBeUndefined();
+  });
+
+  it('returns a daily-limit refusal and the UTC reset to the relay', async () => {
+    await seedFigmaFreeAiPolicy(db, DAY);
+    const h = fundedHarness(db, clock);
+    const credential = await h.credential(await addRuntime(db, 'user_free', 'free', DAY));
+    await h.spend(credential, USD);
+    const relayControlToken = 'test-relay-control-token-123456789';
+    const routes = createAiFundedRelayRoutes({ relayControlToken, repository: h.repo });
+    const response = await routes.request('/authorize', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${relayControlToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ credential: credential.token, requestId: 'daily_limit', modelId: FREE_MANAGED_MODEL_ID, maxCostMicrousd: 1 }),
+    });
+    expect(response.status).toBe(429);
+    expect(response.headers.get('retry-after')).toBe('50400');
+    expect(FundedAiSafeErrorSchema.parse(await response.json())).toEqual({
+      error: { code: 'daily_limit', message: "You've used today's free credit.", resetAt: '2026-12-09T00:00:00.000Z' },
+    });
   });
 
   it('does not count a reservation that expired before it started, but keeps one that started with unknown usage', async () => {
@@ -85,7 +107,7 @@ describe('free daily cap and starter credit', () => {
 
   it('changes nothing while the switch is off, even with the policy saved', async () => {
     await seedFigmaFreeAiPolicy(db, DAY);
-    setFreeAiPolicyGate(async () => false);
+    setFreeAiPolicyGate({ enabled: async () => false });
     const h = fundedHarness(db, clock);
     const credential = await h.credential(await addRuntime(db, 'user_free', 'free', DAY));
     await h.spend(credential, 2 * USD);

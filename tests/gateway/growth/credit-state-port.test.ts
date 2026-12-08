@@ -40,7 +40,7 @@ describe('growth credit balance', () => {
   it('is provided as growth.creditState from the Studio module, answering null while growth is off', async () => {
     const provided = new Map<string, unknown>();
     const ports = { get: (port: { id: string }) => provided.get(port.id) ?? null, provide: (port: { id: string }, value: unknown) => { provided.set(port.id, value); }, clear() {} };
-    const ctx = { app: new Hono(), chatKysely: db, env: { MATRIX_FLAGS: 'all' }, homePath: '/tmp/none', terminalAgents: undefined, ports } as never;
+    const ctx = { app: new Hono(), chatKysely: db, env: { MATRIX_FLAGS: 'all' }, homePath: '/tmp/none', terminalAgents: undefined, ownerIds: ['user_ava'], ports } as never;
     const handle = await startGrowthStudio(ctx);
     expect(CREDIT_STATE_PORT.id).toBe('growth.creditState');
     expect(typeof (provided.get('growth.creditState') as { balanceUsd?: unknown })?.balanceUsd).toBe('function');

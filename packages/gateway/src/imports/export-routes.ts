@@ -1,7 +1,9 @@
 /**
- * ChatGPT export upload and import routes (spec 2793 D2, R-IMP-3). Parts go
- * straight to this computer's disk (`bodyLimit` 8 MiB each), never to the
- * object store; growth off answers 503; only the runtime owner may use them.
+ * Export upload and import routes for ChatGPT (`/api/chats/imports/chatgpt`)
+ * and Claude (`/api/chats/imports/claude`) exports (spec 2793 D2, R-IMP-1,
+ * R-IMP-3). Parts go straight to this computer's disk (`bodyLimit` 8 MiB
+ * each), never to the object store; growth off answers 503; only the runtime
+ * owner may use them; each source sees only its own jobs.
  */
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -13,6 +15,11 @@ import { IMPORT_PART_BYTES, ImportStagingError, type ImportStaging } from './sta
 const JobId = z.string().regex(/^[a-f0-9]{32}$/);
 const PartIndex = z.coerce.number().int().min(0).max(1_000);
 const BeginBody = z.strictObject({ sizeBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) });
+const EXPORT_SOURCES = [
+  { segment: 'chatgpt', kind: 'chatgpt_export' },
+  { segment: 'claude', kind: 'claude_export' },
+  { segment: 'gemini', kind: 'gemini_takeout' },
+] as const;
 
 type Code = 'unauthorized' | 'not_found' | 'invalid_request' | 'busy' | 'import_too_large' | 'import_disk_full' | 'import_invalid_archive' | 'unavailable';
 const STATUS: Record<Code, 400 | 401 | 404 | 413 | 429 | 503 | 507> = {
@@ -47,15 +54,22 @@ export function createChatGptExportRoutes(options: {
     return fail(c, 'unavailable');
   }
 
-  routes.use('/api/chats/imports/chatgpt', async (c, next) => guard(c, next));
-  routes.use('/api/chats/imports/chatgpt/*', async (c, next) => guard(c, next));
   async function guard(c: Context, next: () => Promise<void>): Promise<Response | void> {
     if (!await options.enabled() || !options.staging || !options.jobs) return fail(c, 'unavailable');
     if (!options.owner(c)) return fail(c, 'unauthorized');
     await next();
   }
+  for (const source of EXPORT_SOURCES) registerSource(source);
+  return routes;
 
-  routes.post('/api/chats/imports/chatgpt', small, async (c) => {
+  /** One route set per export source; a source only answers for jobs of its own kind. */
+  function registerSource({ segment, kind }: (typeof EXPORT_SOURCES)[number]): void {
+  const base = `/api/chats/imports/${segment}`;
+  routes.use(base, async (c, next) => guard(c, next));
+  routes.use(`${base}/*`, async (c, next) => guard(c, next));
+  const ownJob = async (jobId: string): Promise<boolean> => (await options.jobs!.status(jobId)).kind === kind;
+
+  routes.post(base, small, async (c) => {
     let raw: unknown;
     try {
       raw = await c.req.json();
@@ -66,19 +80,20 @@ export function createChatGptExportRoutes(options: {
     const body = BeginBody.safeParse(raw);
     if (!body.success) return fail(c, 'invalid_request');
     try {
-      const job = await options.staging!.begin(body.data);
+      const job = await options.staging!.begin({ ...body.data, kind });
       return c.json({ jobId: job.jobId, partBytes: job.partBytes, partCount: job.partCount, received: job.received }, 201);
     } catch (error: unknown) {
       return mapError(c, error);
     }
   });
 
-  routes.put('/api/chats/imports/chatgpt/:jobId/parts/:index', part, async (c) => {
+  routes.put(`${base}/:jobId/parts/:index`, part, async (c) => {
     const jobId = JobId.safeParse(c.req.param('jobId'));
     const index = PartIndex.safeParse(c.req.param('index'));
     if (!jobId.success) return fail(c, 'not_found');
     if (!index.success || !c.req.raw.body) return fail(c, 'invalid_request');
     try {
+      if (!await ownJob(jobId.data)) return fail(c, 'not_found');
       const job = await options.staging!.putPart(jobId.data, index.data, c.req.raw.body);
       return c.json({ received: job.received, partCount: job.partCount });
     } catch (error: unknown) {
@@ -86,36 +101,38 @@ export function createChatGptExportRoutes(options: {
     }
   });
 
-  routes.get('/api/chats/imports/chatgpt/:jobId', async (c) => {
+  routes.get(`${base}/:jobId`, async (c) => {
     const jobId = JobId.safeParse(c.req.param('jobId'));
     if (!jobId.success) return fail(c, 'not_found');
     try {
-      return c.json(await options.jobs!.status(jobId.data));
+      const status = await options.jobs!.status(jobId.data);
+      return status.kind === kind ? c.json(status) : fail(c, 'not_found');
     } catch (error: unknown) {
       return mapError(c, error);
     }
   });
 
-  routes.post('/api/chats/imports/chatgpt/:jobId/complete', small, async (c) => {
+  routes.post(`${base}/:jobId/complete`, small, async (c) => {
     const jobId = JobId.safeParse(c.req.param('jobId'));
     if (!jobId.success) return fail(c, 'not_found');
     try {
+      if (!await ownJob(jobId.data)) return fail(c, 'not_found');
       return c.json(await options.jobs!.start(jobId.data), 202);
     } catch (error: unknown) {
       return mapError(c, error);
     }
   });
 
-  routes.delete('/api/chats/imports/chatgpt/:jobId', small, async (c) => {
+  routes.delete(`${base}/:jobId`, small, async (c) => {
     const jobId = JobId.safeParse(c.req.param('jobId'));
     if (!jobId.success) return fail(c, 'not_found');
     try {
+      if (!await ownJob(jobId.data)) return fail(c, 'not_found');
       await options.jobs!.cancel(jobId.data);
       return c.body(null, 204);
     } catch (error: unknown) {
       return mapError(c, error);
     }
   });
-
-  return routes;
+  }
 }

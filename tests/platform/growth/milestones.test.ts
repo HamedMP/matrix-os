@@ -1,6 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { insertUserMachine, type PlatformDB } from '../../../packages/platform/src/db.js';
+import { sql } from 'kysely';
+import { ensurePlatformUser, insertUserMachine, type PlatformDB } from '../../../packages/platform/src/db.js';
 import { listOwnerMilestones, recordMilestone } from '../../../packages/platform/src/growth/milestone-repository.js';
+import { createMilestoneAnalyticsSender, dispatchMilestoneAnalytics, type MilestoneAnalyticsDelivery } from '../../../packages/platform/src/growth/milestone-analytics.js';
 import { createMilestoneRuntimeRoutes } from '../../../packages/platform/src/growth/milestone-runtime-routes.js';
 import { buildPlatformRuntimeVerificationToken } from '../../../packages/platform/src/platform-token.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
@@ -35,6 +37,12 @@ describe('milestone repository', () => {
     expect(await recordMilestone(db, { clerkUserId: OWNER, milestone: 'agent_started', at: T0 })).toEqual({ firstTime: true, activated: false, count: 1 });
     expect((await listOwnerMilestones(db, OWNER)).map((row) => row.milestone)).toEqual(['agent_started']);
   });
+
+  it('keeps the duration of the first occurrence in the durable owner list', async () => {
+    await recordMilestone(db, { clerkUserId: OWNER, milestone: 'agent_started', at: T0, durationSeconds: 42 });
+    await recordMilestone(db, { clerkUserId: OWNER, milestone: 'agent_started', at: new Date(T0.getTime() + 1), durationSeconds: 5 });
+    expect(await listOwnerMilestones(db, OWNER)).toMatchObject([{ milestone: 'agent_started', firstDurationSeconds: 42 }]);
+  });
 });
 
 describe('milestone runtime route', () => {
@@ -53,7 +61,11 @@ describe('milestone runtime route', () => {
   const token = (handle: string, machineId: string) =>
     buildPlatformRuntimeVerificationToken({ handle, machineId, runtimeSlot: 'primary' }, SECRET, 1);
   const app = (enabled = true) => createMilestoneRuntimeRoutes({
-    db, platformSecret: SECRET, gates: { umbrellaOn: true, enabled: async () => enabled }, capture, now: () => T0,
+    db, platformSecret: SECRET, gates: { umbrellaOn: true, enabled: async () => enabled }, analyticsEnabled: true, now: () => T0,
+  });
+  const deliver = () => dispatchMilestoneAnalytics(db, {
+    signal: new AbortController().signal, now: () => T0,
+    send: async ({ event, distinctId, properties }) => { capture(event, distinctId, properties); return true; },
   });
   const report = { milestone: 'agent_task_completed', runRef: 'tab_1-turn_2', harness: 'opencode', occurredAt: T0.toISOString(), durationSeconds: 42 };
   const post = (handle: string, bearer: string | undefined, body: unknown = report, a = app()) =>
@@ -62,11 +74,54 @@ describe('milestone runtime route', () => {
       headers: { 'content-type': 'application/json', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
     });
 
+  it('commits pending activation analytics with the receipt and retries the same event id', async () => {
+    const runtime = createMilestoneRuntimeRoutes({
+      db, platformSecret: SECRET, gates: { umbrellaOn: true, enabled: async () => true },
+      analyticsEnabled: true, now: () => T0,
+    });
+    const bearer = token('ava', 'm-ava');
+    expect(await (await post('ava', bearer, report, runtime)).json()).toMatchObject({ activated: true, count: 1 });
+    expect(await (await post('ava', bearer, report, runtime)).json()).toMatchObject({ activated: true, count: 1 });
+    const { rows } = await sql<{ outbox: string | null }>`
+      SELECT to_regclass('growth_milestone_analytics_outbox')::text AS outbox
+    `.execute(db.executor);
+    expect(rows[0]?.outbox, 'an accepted activation must survive a process restart awaiting delivery').toBe('growth_milestone_analytics_outbox');
+    const { rows: pending } = await sql<{ event: string }>`
+      SELECT event FROM growth_milestone_analytics_outbox ORDER BY event
+    `.execute(db.executor);
+    expect(pending.map(({ event }) => event)).toEqual(['matrix_activated', 'matrix_agent_task_completed']);
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 503 }));
+    const send = createMilestoneAnalyticsSender({ MATRIX_INTERNAL_CLERK_IDS: OWNER },
+      { host: 'https://analytics.test', token: 'test-token' }, fetchImpl)!;
+    let deliveryAt = new Date(T0.getTime() + 60_000);
+    const options = { send, now: () => deliveryAt, signal: new AbortController().signal };
+    expect(await dispatchMilestoneAnalytics(db, options)).toBe(0);
+    fetchImpl.mockImplementation(async () => new Response(null, { status: 200 }));
+    deliveryAt = new Date(deliveryAt.getTime() + 60_000);
+    expect(await dispatchMilestoneAnalytics(db, options)).toBe(2);
+    expect(await dispatchMilestoneAnalytics(db, options)).toBe(0);
+    const activation = fetchImpl.mock.calls
+      .map(([, request]) => JSON.parse(String(request?.body)).batch[0]).filter(({ event }) => event === 'matrix_activated');
+    expect(activation).toHaveLength(2);
+    expect(activation[0]).toMatchObject({ distinct_id: OWNER, uuid: expect.any(String), timestamp: T0.toISOString(),
+      properties: { harness: 'opencode', first_time: true, duration_seconds: 42, count: 1, $set: { matrix_internal: true } } });
+    expect(activation[1]).toEqual(activation[0]);
+    expect(JSON.stringify(activation)).not.toContain(report.runRef);
+
+    await sql`ALTER TABLE growth_milestone_analytics_outbox ADD CONSTRAINT test_reject_activation
+      CHECK (event <> 'matrix_activated')`.execute(db.executor);
+    expect((await post('bob', token('bob', 'm-bob'), report, runtime)).status).toBe(503);
+    expect(await listOwnerMilestones(db, 'user_bob')).toEqual([]);
+    expect(await db.executor.selectFrom('growth_milestone_receipts').select('run_ref')
+      .where('clerk_user_id', '=', 'user_bob').execute()).toEqual([]);
+  });
+
   it('records with the runtime bearer and reports activation once', async () => {
     const first = await post('ava', token('ava', 'm-ava'));
     expect(await first.json()).toEqual({ milestone: 'agent_task_completed', firstTime: true, activated: true, count: 1 });
     const second = await post('ava', token('ava', 'm-ava'), { ...report, runRef: 'tab_1-turn_3' });
     expect(await second.json()).toMatchObject({ firstTime: false, activated: false, count: 2 });
+    expect(await deliver()).toBe(3);
     expect(capture).toHaveBeenCalledWith('matrix_activated', OWNER, expect.objectContaining({ harness: 'opencode', duration_seconds: 42 }));
     expect(capture.mock.calls.filter(([event]) => event === 'matrix_activated')).toHaveLength(1);
     expect(JSON.stringify(capture.mock.calls)).not.toMatch(/tab_1|turn/);
@@ -78,21 +133,60 @@ describe('milestone runtime route', () => {
     expect(first).toEqual({ milestone: 'agent_task_completed', firstTime: true, activated: true, count: 1 });
     expect(retry).toEqual(first);
     // The replay is not counted again in analytics either.
+    expect(await deliver()).toBe(2);
     expect(capture.mock.calls.filter(([event]) => event === 'matrix_activated')).toHaveLength(1);
     expect((await listOwnerMilestones(db, OWNER)).find((row) => row.milestone === 'agent_task_completed')?.count).toBe(1);
   });
 
   it('records week2_return once, only for an active day on days 8 to 14 after sign-up', async () => {
-    const { ensurePlatformUser } = await import('../../../packages/platform/src/db.js');
     await ensurePlatformUser(db, { clerkId: OWNER, handle: 'ava', displayName: 'Ava Lee', email: 'ava@example.com', containerId: 'clerk:ava' });
-    await db.executor.updateTable('users').set({ created_at: new Date(T0.getTime() - 3 * 86_400_000).toISOString() as never }).where('clerk_id', '=', OWNER).execute();
-    await post('ava', token('ava', 'm-ava'), { milestone: 'active_day', runRef: 'day-2026-12-08', occurredAt: T0.toISOString() });
+    const dayMs = 86_400_000;
+    await db.executor.updateTable('users').set({ created_at: new Date(T0.getTime() - 8 * dayMs).toISOString() as never }).where('clerk_id', '=', OWNER).execute();
+    const active = (offset: number) => post('ava', token('ava', 'm-ava'), {
+      milestone: 'active_day', runRef: `run-${offset}`, occurredAt: new Date(T0.getTime() + offset * dayMs).toISOString(),
+    });
+    await active(-1);
     expect((await listOwnerMilestones(db, OWNER)).map((row) => row.milestone)).toEqual(['active_day']);
-    await db.executor.updateTable('users').set({ created_at: new Date(T0.getTime() - 9 * 86_400_000).toISOString() as never }).where('clerk_id', '=', OWNER).execute();
-    await post('ava', token('ava', 'm-ava'), { milestone: 'active_day', runRef: 'day-2026-12-09', occurredAt: T0.toISOString() });
-    await post('ava', token('ava', 'm-ava'), { milestone: 'active_day', runRef: 'day-2026-12-10', occurredAt: T0.toISOString() });
+    await active(0);
+    await active(1);
     expect((await listOwnerMilestones(db, OWNER)).find((row) => row.milestone === 'week2_return')).toMatchObject({ count: 1 });
-    expect(capture.mock.calls.filter(([event]) => event === 'matrix_week2_return')).toEqual([['matrix_week2_return', OWNER, { days_after_signup: 9 }]]);
+    expect(await deliver()).toBe(1);
+    expect(capture.mock.calls.filter(([event]) => event === 'matrix_week2_return')).toEqual([['matrix_week2_return', OWNER, { days_after_signup: 8 }]]);
+  });
+
+  it('counts an active day once across two computers with different run references', async () => {
+    await insertUserMachine(db, { machineId: 'm-ava-2', clerkUserId: OWNER, handle: 'ava', status: 'running', imageVersion: 'b1',
+      runtimeSlot: 'second', provisionedAt: T0.toISOString(), activationState: 'authorized' });
+    const secondToken = buildPlatformRuntimeVerificationToken({ handle: 'ava', machineId: 'm-ava-2', runtimeSlot: 'second' }, SECRET, 1);
+    const first = await post('ava', token('ava', 'm-ava'), {
+      milestone: 'active_day', runRef: 'day-2026-12-08', occurredAt: T0.toISOString(),
+    });
+    expect(await first.json()).toMatchObject({ count: 1 });
+    const second = (at: Date) => app().request('/internal/growth/runtimes/ava/milestones?runtimeSlot=second', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${secondToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ milestone: 'active_day', runRef: 'other-computer-run', occurredAt: at.toISOString() }),
+    });
+    expect(await (await second(new Date('2026-12-08T23:59:59Z'))).json()).toMatchObject({ count: 1 });
+    expect(await (await second(new Date('2026-12-09T00:00:00Z'))).json()).toMatchObject({ count: 2 });
+    expect((await listOwnerMilestones(db, OWNER)).find(row => row.milestone === 'active_day')?.count).toBe(2);
+  });
+
+  it('replays the same active-day receipt when clock correction crosses midnight', async () => {
+    const before = new Date('2026-12-08T23:59:59Z');
+    const after = new Date('2026-12-09T00:00:01Z');
+    let serverTime = before;
+    const runtime = createMilestoneRuntimeRoutes({
+      db, platformSecret: SECRET, gates: { umbrellaOn: true, enabled: async () => true }, now: () => serverTime,
+    });
+    const activeReport = { milestone: 'active_day', runRef: 'old-clock-report', occurredAt: '2020-01-01T00:00:00Z' };
+    const first = await (await post('ava', token('ava', 'm-ava'), activeReport, runtime)).json();
+    expect(first).toMatchObject({ firstTime: true, count: 1 });
+    serverTime = after;
+    expect(await (await post('ava', token('ava', 'm-ava'), activeReport, runtime)).json()).toEqual(first);
+    expect(await (await post('ava', token('ava', 'm-ava'), {
+      ...activeReport, runRef: 'today-report', occurredAt: after.toISOString(),
+    }, runtime)).json()).toMatchObject({ firstTime: false, count: 2 });
   });
 
   it('checks a second runtime slot against its own machine when the gateway names the slot', async () => {
@@ -147,11 +241,79 @@ describe.skipIf(!freeTierPostgresUrl)('milestones against real Postgres', () => 
   beforeAll(async () => { scoped = await createScopedPlatformDbs('growth_milestones', 2); });
   afterAll(async () => { await scoped?.close(); });
 
+  it('lets a second worker deliver another event while the first event is leased', async () => {
+    const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
+    await recordMilestone(a, {
+      clerkUserId: 'user_leased', milestone: 'agent_task_completed', at: T0, analyticsQueuedAt: T0,
+    });
+    const signal = new AbortController().signal;
+    const leased = Promise.withResolvers<MilestoneAnalyticsDelivery>();
+    const release = Promise.withResolvers<void>();
+    const first = dispatchMilestoneAnalytics(a, { signal, now: () => T0, send: async (event) => {
+      leased.resolve(event);
+      await release.promise;
+      return false;
+    } });
+    const second = vi.fn(async (_event: MilestoneAnalyticsDelivery) => true);
+    try {
+      const event = await Promise.race([leased.promise, first.then(() => { throw new Error('test event was not leased'); })]);
+      expect(await dispatchMilestoneAnalytics(b, { signal, now: () => T0, send: second })).toBe(1);
+      expect(second).toHaveBeenCalledOnce();
+      expect(second.mock.calls[0]?.[0].id).not.toBe(event.id);
+    } finally {
+      release.resolve();
+      await first;
+    }
+    const retry = vi.fn(async (_event: MilestoneAnalyticsDelivery) => true);
+    expect(await dispatchMilestoneAnalytics(b, { signal, now: () => new Date(T0.getTime() + 60_000), send: retry })).toBe(1);
+    expect(retry).toHaveBeenCalledWith(await leased.promise);
+  });
+
   it('sees firstTime once across independent pools', async () => {
     const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
     const results = await Promise.all(Array.from({ length: 50 }, (_, index) =>
       recordMilestone(index % 2 ? a : b, { clerkUserId: 'user_race', milestone: 'agent_task_completed', at: T0 })));
     expect(results.filter((result) => result.firstTime)).toHaveLength(1);
     expect(results.filter((result) => result.activated)).toHaveLength(1);
+  });
+
+  it('retries the qualifying active day if recording its week-two return fails', async () => {
+    const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
+    await ensurePlatformUser(a, { clerkId: OWNER, handle: 'ava', displayName: 'Ava Lee', email: 'ava@example.com', containerId: 'clerk:ava' });
+    await a.executor.updateTable('users')
+      .set({ created_at: new Date(T0.getTime() - 8 * 86_400_000).toISOString() as never }).where('clerk_id', '=', OWNER).execute();
+    await insertUserMachine(a, { machineId: 'm-ava', clerkUserId: OWNER, handle: 'ava', status: 'running', imageVersion: 'b1',
+      provisionedAt: T0.toISOString(), activationState: 'authorized' });
+    const capture = vi.fn();
+    const token = buildPlatformRuntimeVerificationToken({ handle: 'ava', machineId: 'm-ava', runtimeSlot: 'primary' }, SECRET, 1);
+    const active = (db: PlatformDB, day: number) => createMilestoneRuntimeRoutes({
+      db, platformSecret: SECRET, gates: { umbrellaOn: true, enabled: async () => true }, analyticsEnabled: true, now: () => T0,
+    }).request('/internal/growth/runtimes/ava/milestones', {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ milestone: 'active_day', runRef: `run-${day}`, occurredAt: new Date(T0.getTime() + day * 86_400_000).toISOString() }),
+    });
+    await sql`ALTER TABLE growth_owner_milestones ADD CONSTRAINT test_week2_write_failure
+      CHECK (milestone <> 'week2_return')`.execute(a.executor);
+    try {
+      expect((await active(a, 0)).status).toBe(503);
+    } finally {
+      await sql`ALTER TABLE growth_owner_milestones DROP CONSTRAINT test_week2_write_failure`.execute(a.executor);
+    }
+
+    const retry = await active(a, 0);
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toMatchObject({ firstTime: true, count: 1 });
+    expect((await listOwnerMilestones(b, OWNER)).find((row) => row.milestone === 'week2_return')).toMatchObject({ count: 1 });
+    expect(await b.executor.selectFrom('growth_milestone_analytics_outbox').select(['event', 'properties']).execute())
+      .toEqual([{ event: 'matrix_week2_return', properties: { days_after_signup: 8 } }]);
+
+    const duplicates = await Promise.all([active(a, 0), active(b, 1)]);
+    expect(duplicates.map((response) => response.status)).toEqual([200, 200]);
+    expect((await listOwnerMilestones(a, OWNER)).find((row) => row.milestone === 'week2_return')).toMatchObject({ count: 1 });
+    expect(await dispatchMilestoneAnalytics(b, {
+      now: () => T0, signal: new AbortController().signal,
+      send: async ({ event, distinctId, properties }) => { capture(event, distinctId, properties); return true; },
+    })).toBe(1);
+    expect(capture.mock.calls).toEqual([['matrix_week2_return', OWNER, { days_after_signup: 8 }]]);
   });
 });

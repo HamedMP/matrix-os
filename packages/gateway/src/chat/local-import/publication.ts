@@ -124,7 +124,7 @@ export class LocalChatImportPublisher {
    * conversation (same source and hash) that was already published is
    * returned as deduplicated instead of imported twice.
    */
-  async publishProjected(owner: ChatOwner, input: { harness: "chatgpt"; sourceId: string; sourceHash: string; title: string;
+  async publishProjected(owner: ChatOwner, input: { harness: "chatgpt" | "claude_ai" | "gemini"; sourceId: string; sourceHash: string; title: string;
     rawSize: number; events: Iterable<ImportProjection> | AsyncIterable<ImportProjection>; signal?: AbortSignal }): Promise<{ chatId: string; messageCount: number; deduplicated: boolean }> {
     const ownerId = this.owner(owner);
     if (!z.uuid().safeParse(input.sourceId).success || !/^[0-9a-f]{64}$/.test(input.sourceHash)) throw new LocalChatImportJobError("invalid");
@@ -175,7 +175,7 @@ export class LocalChatImportPublisher {
   async publish(owner: ChatOwner, jobId: string, signal?: AbortSignal): Promise<{ chatId: string; messageCount: number }> {
     const original = await this.ownedJob(owner, jobId);
     // Staged exports have no object-store original; they publish only through publishProjected.
-    if (original.harness === "chatgpt" && original.status !== "published") throw new LocalChatImportJobError("conflict");
+    if (original.harness !== "codex" && original.harness !== "claude" && original.status !== "published") throw new LocalChatImportJobError("conflict");
     if (original.status === "published") {
       const chatId = await this.livePublished(owner, original); const chat = await this.options.repository.get(owner, chatId);
       return { chatId, messageCount: chat!.chat.messageCount };

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Context } from 'hono';
+import { sql } from 'kysely';
 import { FreeCapacitySchema, WaitlistEntrySchema } from '../../../packages/contracts/src/growth/index.js';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { loadGrowthConfig, type GrowthConfig } from '../../../packages/platform/src/growth/config.js';
@@ -7,6 +8,8 @@ import { createWaitlistRoutes, type WaitlistRouteDeps } from '../../../packages/
 import type { GrowthGates } from '../../../packages/platform/src/growth/flags.js';
 import { GrowthUnavailable } from '../../../packages/platform/src/growth/clerk-email.js';
 import { admitFreeOwners, destroyTestPlatformDb, growthDb, REGION } from './growth-test-db.js';
+import { createScopedPlatformDbs, freeTierPostgresUrl, type ScopedPlatformDbs } from '../free-tier-postgres-helper.js';
+import { ensureFreeRegion } from '../../../packages/platform/src/growth/regions-repository.js';
 
 /**
  * Waitlist routes through the real Hono app and the real repositories (spec
@@ -30,8 +33,13 @@ describe('waitlist routes', () => {
   let db: PlatformDB;
   let deps: WaitlistRouteDeps;
   let email: string | null;
-  beforeEach(async () => {
-    db = await growthDb(2);
+  let scoped: ScopedPlatformDbs | undefined;
+  beforeEach(async ({ task }) => {
+    if (freeTierPostgresUrl && task.name.startsWith('counts invited entries')) {
+      scoped = await createScopedPlatformDbs('ws16_join_cap', 1);
+      db = scoped.pools[0]!;
+      await ensureFreeRegion(db, { ...REGION, cap: 2 });
+    } else db = await growthDb(2);
     email = EMAIL;
     deps = {
       db, config: config(), gates: gatesOn, now: () => T0,
@@ -40,7 +48,12 @@ describe('waitlist routes', () => {
       telemetry: { capture: vi.fn() },
     };
   });
-  afterEach(async () => { app = undefined; await destroyTestPlatformDb(db); });
+  afterEach(async () => {
+    app = undefined;
+    if (scoped) await scoped.close();
+    else await destroyTestPlatformDb(db);
+    scoped = undefined;
+  });
 
   let app: ReturnType<typeof createWaitlistRoutes> | undefined;
   function request(path: string, init: RequestInit & { user?: string | null } = {}) {
@@ -145,6 +158,22 @@ describe('waitlist routes', () => {
     await db.executor.updateTable('growth_free_regions').set({ open: false }).where('region_id', '=', REGION.id).execute();
     const closed = FreeCapacitySchema.parse(await (await request('/api/growth/free-capacity')).json());
     expect(closed.state).toBe('closed');
+  });
+
+  it('counts invited entries toward the regional cap but not the queue position', async () => {
+    await admitFreeOwners(db, 2, T0);
+    await sql`INSERT INTO growth_waitlist_entries
+      (id, region_id, clerk_user_id, email_hmac, use_case, status)
+      SELECT gen_random_uuid(), ${REGION.id}, 'user_queued_' || n, repeat('a', 64), 'coding',
+        CASE WHEN n = 1 THEN 'waiting' ELSE 'invited' END
+      FROM generate_series(1, 9999) AS n`.execute(db.executor);
+    const responses = scoped
+      ? await Promise.all([post(joinBody, 'user_a'), post(joinBody, 'user_b')])
+      : [await post(joinBody, 'user_a'), await post(joinBody, 'user_b')];
+    expect(responses.map((response) => response.status).sort()).toEqual([201, 409]);
+    expect(await responses.find((response) => response.status === 409)!.json()).toMatchObject({ code: 'waitlist_full' });
+    const capacity = FreeCapacitySchema.parse(await (await request('/api/growth/free-capacity')).json());
+    expect(capacity).toMatchObject({ waitlistFull: true, wouldBePosition: 3 });
   });
 
   it('lists my entries and leaves with 204, then 404 when nothing is left', async () => {

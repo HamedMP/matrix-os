@@ -1,7 +1,7 @@
 import type { Context, Hono, Next } from 'hono';
 import type { Kysely } from 'kysely';
 import { GROWTH_ERROR_MESSAGES, type CreditState, type MilestoneList } from '@matrix-os/contracts/growth';
-import { requireRequestPrincipal } from '../request-principal.js';
+import { getOptionalRequestPrincipal, isRequestPrincipalError, requireRequestPrincipal } from '../request-principal.js';
 import { createGrowthGate, growthUmbrellaOn, type FeatureGatePort } from './flags.js';
 import { bootstrapGrowthMilestones, createMilestoneOutbox, type MilestoneOutbox } from './milestone-outbox.js';
 import { loadGrowthPlatformClient, type GrowthPlatformClient } from './platform-client.js';
@@ -34,6 +34,8 @@ export interface RegisterGrowthOptions {
   /** Terminal agent services: the activation detector subscribes to their event hub (B2); Start opens tabs (B3). */
   terminals?: Pick<TerminalAgentServices, 'events' | 'status' | 'inputActivity'> & Partial<Pick<TerminalAgentServices, 'agents' | 'verbs'>> | null;
   homePath?: string;
+  /** This computer's owner ids; default `MATRIX_USER_ID` and `MATRIX_CLERK_USER_ID`. Only they may use growth routes. */
+  ownerIds?: readonly string[];
   /** D25: the WS-2 feature gate port, read lazily per request; absent means the MATRIX_FLAGS stub. */
   featureGate?: () => FeatureGatePort | null;
   /** Composer `gateway.productAnalytics` port, read lazily. */
@@ -103,7 +105,25 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
     if (!await growthEnabled()) return c.json(unavailable(), 503);
     await next();
   };
-  for (const path of ['/api/growth/*', '/api/agent-runs/*', '/api/run-shares/*']) options.app.use(path, gated);
+  // Every growth route is for this computer's owner. A collaborator can authenticate to a shared
+  // runtime, so a principal alone is not enough: anyone else gets 403 before a handler reads anything.
+  // With no owner configured, only the unauthenticated local-development principal passes.
+  const ownerIds = options.ownerIds ?? [env.MATRIX_USER_ID, env.MATRIX_CLERK_USER_ID].filter((id): id is string => Boolean(id));
+  const ownerOnly = async (c: Context, next: Next) => {
+    let principal: ReturnType<typeof getOptionalRequestPrincipal>;
+    try {
+      principal = getOptionalRequestPrincipal(c);
+    } catch (error: unknown) {
+      if (!isRequestPrincipalError(error)) throw error;
+      principal = null;
+    }
+    // No principal: the handler answers 401.
+    if (principal && !(ownerIds.length > 0 ? ownerIds.includes(principal.userId) : principal.source === 'dev-default')) {
+      return c.json({ error: GROWTH_ERROR_MESSAGES.forbidden, code: 'forbidden' }, 403);
+    }
+    await next();
+  };
+  for (const path of ['/api/growth/*', '/api/agent-runs/*', '/api/run-shares/*']) options.app.use(path, gated, ownerOnly);
 
   const owner = (c: Parameters<typeof requireRequestPrincipal>[0]) => {
     try {
@@ -228,9 +248,12 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
   });
 
   options.app.get('/api/growth/milestones', async (c) => {
+    c.header('Cache-Control', 'no-store');
     if (!owner(c)) return c.json({ error: GROWTH_ERROR_MESSAGES.unauthorized, code: 'unauthorized' }, 401);
     try {
-      const body: MilestoneList = await milestones.list();
+      if (!platform?.listOwnerMilestones) return c.json(unavailable(), 503);
+      const [durable, local] = await Promise.all([platform.listOwnerMilestones(), milestones.list()]);
+      const body: MilestoneList = { milestones: durable, recentConfirmations: local.milestones, pending: local.pending };
       return c.json(body);
     } catch (error: unknown) {
       log(`[growth] milestone list failed: ${error instanceof Error ? error.name : 'unknown'}`);
@@ -256,6 +279,8 @@ export const CREDIT_STATE_PORT = defineStudioV2Port<{ balanceUsd(): Promise<numb
 export async function startGrowthStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
   const growth = await registerGrowth({
     app: ctx.app, db: ctx.chatKysely, env: ctx.env as NodeJS.ProcessEnv, terminals: ctx.terminalAgents, homePath: ctx.homePath,
+    // The browser principal is the Clerk id, which can differ from MATRIX_USER_ID: both name the owner.
+    ownerIds: [...new Set([...ctx.ownerIds, ctx.env.MATRIX_USER_ID, ctx.env.MATRIX_CLERK_USER_ID].filter((id): id is string => Boolean(id)))],
     featureGate: () => ctx.ports.get(FEATURE_GATE_PORT),
     analytics: () => ctx.ports.get(PRODUCT_ANALYTICS_PORT),
   });

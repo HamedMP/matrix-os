@@ -7,11 +7,11 @@ import type { CanonicalChatNavigationItem, CanonicalChatNavigationPageQuery, Can
 const ProjectChatsResponseSchema = z.object({
   items: z.array(z.object({ chat: z.object({ id: z.string().min(1), title: z.string().min(1),
     titleVersion: z.number().int().nonnegative().optional() }),
-    importSource: z.object({ harness: z.enum(["claude", "codex", "chatgpt"]) }).optional() })).max(100),
+    importSource: z.object({ harness: z.enum(["claude", "codex", "chatgpt", "claude_ai", "gemini"]) }).optional() })).max(100),
   nextCursor: z.string().regex(/^chatcur_[A-Za-z0-9_-]+$/).max(512).nullable().optional(),
 });
 export type FetchedProjectChat = { id: string; title: string; titleVersion: number;
-  importSource?: { harness: "claude" | "codex" | "chatgpt" }; canonicalRecord?: CanonicalChatNavigationItem };
+  importSource?: { harness: "claude" | "codex" | "chatgpt" | "claude_ai" | "gemini" }; canonicalRecord?: CanonicalChatNavigationItem };
 type LoadNavigationPage = (input: CanonicalChatNavigationPageQuery) => Promise<CanonicalChatNavigationPageResponse>;
 type PageCursors = { id?: string | null; slug?: string | null };
 const MAX_RETAINED_PROJECT_ROWS = 500;
