@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { VOICE_SESSION_LIMITS, type VoicePersonaId } from "@matrix-os/contracts/voice-session";
 import { createGeminiLiveClient, type GeminiEvent, type GeminiLiveClient, type GeminiLiveConnection, type GeminiSetupOverrides } from "../../../onboarding/gemini-live.js";
 import type { VoiceAdapterEmit, VoiceMediaAdapter, VoiceMediaAdapterSession } from "../adapter.js";
+import { geminiLanguageInstruction, geminiModelTakesLanguageCode, geminiSpeechLanguage } from "./gemini-language.js";
 
 /** Gemini Live returns 24 kHz PCM16. */
 const OUTPUT_RATE = 24_000;
@@ -41,8 +42,14 @@ export function createGeminiVoiceAdapter({ connection, model = DEFAULT_GEMINI_TA
     audioLocality: "cloud",
     supportsSpeed: false,
     outputSampleRateHz: OUTPUT_RATE,
-    async connect({ persona, emit, signal, turnMode }) {
-      const client = createClient(connection, model, { systemInstruction: TALK_SYSTEM_INSTRUCTION, tools: [], voiceName: PERSONA_VOICES[persona], manualActivity: turnMode === "push_to_talk", recordTranscript: false });
+    async connect({ persona, emit, signal, turnMode, locale }) {
+      // The saved speech language travels in the setup message only: never a URL, a header or a log line.
+      const language = geminiSpeechLanguage(locale);
+      const client = createClient(connection, model, {
+        systemInstruction: language ? `${TALK_SYSTEM_INSTRUCTION}\n${geminiLanguageInstruction(language)}` : TALK_SYSTEM_INSTRUCTION,
+        tools: [], voiceName: PERSONA_VOICES[persona], manualActivity: turnMode === "push_to_talk", recordTranscript: false,
+        ...(language && geminiModelTakesLanguageCode(model) ? { languageCode: language.code } : {}),
+      });
       const session = bindGeminiSession(client, emit, turnMode);
       const onAbort = () => session.close();
       signal.addEventListener("abort", onAbort, { once: true });
