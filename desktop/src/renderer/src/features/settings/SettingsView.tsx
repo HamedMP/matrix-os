@@ -51,12 +51,14 @@ import { ensureDesktopUsageSegment } from "./studio-status-usage";
 // Studio v2 (spec 2792 LC-11): pages for the shared frame; shown only when the flags are on.
 ensureDesktopSettingsPages();
 ensureDesktopUsageSegment();
+import DesktopVoiceSettings, { VoiceSettingsIcon, useVoiceSettingsVisible } from "../voice/DesktopVoiceSettings";
 
 export type SettingsSectionId =
   | "account"
   | "appearance"
   | "views-plugins"
   | "notifications"
+  | "voice"
   | "shortcuts"
   | "installed-apps"
   | "organization"
@@ -84,6 +86,7 @@ const SECTIONS: { id: SettingsSectionId; label: string; icon: React.ReactNode; g
   { id: "chat-import", label: "Import chats", icon: <Upload size={15} />, group: "Integrations" },
   { id: "cli", label: "CLI", icon: <SquareTerminal size={15} />, group: "Integrations" },
   { id: "notifications", label: "Notifications", icon: <Bell size={15} />, group: "You" },
+  { id: "voice", label: "Voice", icon: <VoiceSettingsIcon />, group: "You" },
   { id: "appearance", label: "Appearance", icon: <Palette size={15} />, group: "You" },
   { id: "views-plugins", label: "Views & plugins", icon: <AppWindow size={15} />, group: "You" },
   { id: "shortcuts", label: "Shortcuts", icon: <KeyboardIcon size={15} />, group: "You" },
@@ -127,6 +130,7 @@ export function SettingsSidebar({
   // Installed apps is listed only where this computer can install them.
   const installsAvailable = useInstalledApps()?.available === true;
   const viewsPluginsEnabled = useDesktopStudioFlag("studio_v2_api");
+  const voiceVisible = useVoiceSettingsVisible();
   return (
     <nav
       aria-label="Settings sections"
@@ -139,6 +143,7 @@ export function SettingsSidebar({
             {group}
           </span>
           {SECTIONS_BY_GROUP[group]?.filter((s) => (installsAvailable || s.id !== "installed-apps") && (viewsPluginsEnabled || s.id !== "views-plugins")).map((s) => {
+          {SECTIONS_BY_GROUP[group]?.filter((s) => (installsAvailable || s.id !== "installed-apps") && (voiceVisible || s.id !== "voice")).map((s) => {
             const active = s.id === section;
             return (
               <button
@@ -232,6 +237,7 @@ export default function SettingsView({
           {section === "account" ? <AccountSection /> : null}
           {section === "billing" ? <BillingSection /> : null}
           {section === "notifications" ? <NotificationsSection /> : null}
+          {section === "voice" ? <DesktopVoiceSettings /> : null}
           {section === "appearance" ? <AppearanceSection /> : null}
           {section === "views-plugins" ? <ViewsPluginsSection /> : null}
           {section === "shortcuts" ? <ShortcutsSection /> : null}

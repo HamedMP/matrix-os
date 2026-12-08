@@ -117,6 +117,7 @@ export default defineConfig({
       "@matrix-os/contracts/rabbits": path.resolve(__dirname, "packages/contracts/src/rabbits/index.ts"),
       "@matrix-os/contracts/keyboard-shortcuts": path.resolve(__dirname, "packages/contracts/src/keyboard-shortcuts.ts"),
       "@matrix-os/contracts/voice-session": path.resolve(__dirname, "packages/contracts/src/voice-session.ts"),
+      "@matrix-os/contracts/voice-preferences": path.resolve(__dirname, "packages/contracts/src/voice-preferences.ts"),
       "@matrix-os/contracts/slack-bridge": path.resolve(__dirname, "packages/contracts/src/slack-bridge.ts"),
       "@matrix-os/bot-runtime": path.resolve(__dirname, "packages/bot-runtime/src/index.ts"),
       "@matrix-os/herdr-core-client/protocol": path.resolve(__dirname, "packages/herdr-core-client/src/protocol.ts"),

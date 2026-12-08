@@ -5,6 +5,7 @@ import { useEffect, useEffectEvent, useState } from "react";
 import Image from "next/image";
 import {
   Bell,
+  MicIcon,
   PaletteIcon,
   UserIcon,
   MessageSquareIcon,
@@ -63,6 +64,8 @@ import { studioLifecycleEnabled } from "@/lib/billing";
 // Studio v2 (spec 2792 LC-11): pages for the shared frame; listed only when the flags are on.
 ensureShellSettingsPages();
 ensureShellUsageSegment();
+import { ShellVoiceSettings } from "./voice/ShellVoiceSettings";
+import { useShellMatrixAgentEnabled } from "./matrix-agent/use-shell-matrix-agent-enabled";
 
 
 const sections = [
@@ -75,6 +78,7 @@ const sections = [
   { id: "chat-import", label: "Import chats", icon: UploadIcon },
   { id: "plugins", label: "Plugins", icon: PuzzleIcon },
   { id: "notifications", label: "Notifications", icon: Bell },
+  { id: "voice", label: "Voice", icon: MicIcon },
   { id: "appearance", label: "Appearance", icon: PaletteIcon },
   { id: "views-plugins", label: "Views & plugins", icon: PuzzleIcon },
   { id: "organization", label: "Organization", icon: UsersIcon },
@@ -265,6 +269,11 @@ function SettingsFrame({
   const standardFrameSections: SettingsSection[] = showBillingSection
     ? flaggedSections
     : flaggedSections.filter((section) => section.id !== "billing" && section.id !== "organization");
+  const voiceSettingsVisible = useShellMatrixAgentEnabled();
+  const standardFrameSections: SettingsSection[] = (showBillingSection
+    ? visibleSections
+    : visibleSections.filter((section) => section.id !== "billing" && section.id !== "organization"))
+    .filter((section) => voiceSettingsVisible || section.id !== "voice");
   const frameVisibleSections: SettingsSection[] = onboardingMode
     ? standardFrameSections.reduce<SettingsSection[]>((result, section) => {
         result.push(section);
@@ -436,6 +445,7 @@ function SettingsFrame({
 
             <main hidden={mobile && !mobileDetail} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
               {activeSection === "notifications" && <NotificationsSection mobile={mobile} />}
+              {activeSection === "voice" && <ShellVoiceSettings />}
               {activeSection === "appearance" && <AppearanceSection />}
               {activeSection === "views-plugins" && <ViewsPluginsSection />}
               {showBillingSection && activeSection === "organization" && <OrganizationSection />}

@@ -33,6 +33,8 @@
     "./speech": "./src/speech/index.ts",
     "./matrix-agent": "./src/matrix-agent/index.ts",
     "./voice": "./src/voice/index.ts",
+    "./voice-settings": "./src/voice-settings/index.ts",
+    "./voice-settings.css": "./src/voice-settings/voice-settings.css",
     "./matrix-agent.css": "./src/matrix-agent/matrix-agent.css",
     "./styles.css": "./src/styles.css",
     "./chat-composer.css": "./src/chat/composer/chat-composer.css",
