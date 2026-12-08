@@ -307,3 +307,8 @@ Decisions made while the swarm runs. Each names the request, the contract, and w
   - The D12 startup host calls each workstream's `register<Name>Studio(host)` with one `StudioHost`, `{ openTab(ref: TabRef), openSettings(pageId) }`, provided by WS-3 for both Electron and Web. Registered `onSelect` and `run` handlers close over `host`, and no workstream imports Studio stores.
   - Built-in tab refs may carry bounded params: `{ kind: "builtin", path: "__team__", params?: Record<string, string> }`, with at most 8 keys and values matching `SAFE_SLUG` or UUID. Team uses `params.organizationId`.
   - Applies to WS-6 `registerRabbitsStudio`, WS-7 `registerBrainStudio`, WS-11 `registerTeamStudio` and later consumers.
+- **D14 · View-import ratchet vs. D5 stub clients (bug `program-ws2-s10-ratchet-vs-d5-stubs`).** Option (c), with a dev-only bridge.
+  - On `main`, the merge order is ENG-635 → WS-2 A1/A2 → consumers. Each consumer rebases onto `main` once WS-2 A2 is there and replaces its stub client (`*-client.ts` with direct `fetch` or IPC) with its `@matrix-os/client` namespace before it leaves draft.
+  - Nobody adds stub files to `view-import-baseline.json`, and nobody adds `pattern-allow` lines for them.
+  - In `hamed/studio-v2-dev` only, the integrator keeps one dev-only commit that lists the stub files in the baseline. It never reaches a PR.
+  - WS-2 publishes how a consumer gets a namespace: its routes declared with `defineApiRoute` generate `client.<domain>`. WS-5, 7, 9, 11, 12 and 16 write their gateway routes that way now, so the swap is mechanical.
