@@ -233,7 +233,12 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     setItems((list) => list.filter((entry) => entry.id !== item.id));
     setPinnedServer((list) => list.filter((entry) => entry.id !== item.id));
     officeHome.remove({ id: item.id, baseRevision: item.revision }).then(
-      ({ revision }) => { if (live.current) setRemoved({ item, revision }); },
+      ({ revision }) => {
+        if (!live.current) return;
+        setRemoved({ item, revision });
+        // The server stops counting a removed row as pinned; Undo reloads the count.
+        if (item.pinnedAt !== null) setCounts((value) => (value && value.pinned !== null ? { ...value, pinned: Math.max(0, value.pinned - 1) } : value));
+      },
       (error: unknown) => {
         console.warn("[office-home] remove failed", error instanceof Error ? error.name : "UnknownError");
         if (!live.current) return;
