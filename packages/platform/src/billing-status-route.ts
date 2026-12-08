@@ -17,7 +17,7 @@ import {
 } from './billing.js';
 import type { StripeBillingClient } from './billing-routes.js';
 import { RuntimeSlotSchema } from './customer-vps-schema.js';
-import { projectCardTrialOffer } from './billing/trial-policy.js';
+import { newCardTrialsEnabledFor, projectCardTrialOffer } from './billing/trial-policy.js';
 import { entitlementForSlot } from './free-tier/free-entitlement.js';
 
 const BillingStatusQuerySchema = z.object({
@@ -33,6 +33,8 @@ export function createBillingStatusHandler(options: {
   now: () => Date;
   cardTrialDays: number;
   starterTrialDays: number;
+  /** PostHog switch `studio-v2-lifecycle`; under it no card trial is offered (spec 2792 LC-6). */
+  flags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   resolveClerkUserId: (c: Context) => Promise<string | null>;
   resolvePublicRecurringPrice: (db: PlatformDB, stripe: StripeBillingClient, subscription: BillingSubscriptionRecord, now: Date) => Promise<MatrixBillingPublicEntitlement['recurringPrice']>;
   resolveRuntimePlacement: (location: string | null | undefined) => (typeof MATRIX_HOSTED_BILLING_REGIONS)[number] | null;
@@ -95,8 +97,8 @@ export function createBillingStatusHandler(options: {
         && await options.resolveFreePlanEligibility(clerkUserId, runtimeSlot)
         ? { runtimeProxyAllowed: true, reason: 'active' as const, gracePeriodEndsAt: null }
         : paidOrFreeAccess;
-      const trialsEnabledForSlot = env.MATRIX_CARD_TRIALS_ENABLED === 'true'
-        && runtimeSlot === 'primary';
+      const trialsEnabledForSlot = runtimeSlot === 'primary'
+        && await newCardTrialsEnabledFor({ env, flags: options.flags }, clerkUserId);
       const activeAttempt = await getActiveCheckoutAttempt(options.db, clerkUserId, runtimeSlot);
       const offerEligible = trialsEnabledForSlot
         ? await isCardTrialOfferEligible(options.db, clerkUserId)
