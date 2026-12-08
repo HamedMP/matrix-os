@@ -333,9 +333,9 @@ Every frame in section 61 (`3142:108007`) and section 62 (`3142:108011`) is list
 
 - `request_text` now means the mention text only.
 - One idempotent scrub job (`slack/storage-scrub.ts`) runs at startup, in bounded batches of 100:
-  - truncates inbox rows at the fixed marker `\n\nSlack thread (untrusted source material`;
+  - truncates Slack-bound inbox rows at the earliest generated context boundary, either `\n\nSlack thread (untrusted source material` or the generated `Company Brain evidence` section. Test a legacy request with Brain excerpts and no fetched thread;
   - rewrites `company_brain_documents` rows of kind `slack_thread` at `\nBounded thread context:`, through the normal revisioned write;
-  - truncates canonical Chat user messages in Slack-bound Chats at the same marker.
+  - truncates canonical Chat user messages in Slack-bound Chats at those same generated context boundaries and preserves the original mention.
 - It records `slack_storage_scrub_version` in owner state.
 
 ## Contracts

@@ -257,7 +257,7 @@ Where the gap reports disagree with the code, the code wins:
 
 **SDK (`@matrix-os/client`, module `voice`):**
 - `voice.capabilities()`, `voice.preferences.get()`, `voice.preferences.update(patch, revision)`;
-- `voice.sessions.open(opts) → VoiceSessionHandle` with `send`, `on`, `interrupt`, `pause`, `resume`, `end` and `say` (server-side only);
+- `voice.sessions.open(opts) → VoiceSessionHandle` with `send`, `on`, `interrupt`, `pause`, `resume` and `end`. Server-side speech output uses `voiceRuntime.say`.
 - `speech.dictation.open(opts) → DictationHandle`.
 
 **UI events** (in-process, `packages/ui/src/voice/events.ts`): `voice.state`, `voice.caption`, `voice.action`, `voice.confirmation`, `dictation.state`. The rabbit and the talk bar read one store, fed by one session stream.
@@ -325,7 +325,7 @@ Gates:
 
 | Case | Behaviour |
 |---|---|
-| Provider or relay drop | `error{provider_unavailable, retryable}`. One automatic reconnect within 5 s (new epoch); context is rebuilt from the Chat, and no frames are replayed. A second failure shows Retry. |
+| Provider or relay drop | `error{provider_unavailable, retryable}`. One automatic reconnect within 5 s starts a new epoch. If saving is on, rebuild context from Chat. If saving is off, rebuild it from bounded session memory without writing a transcript. Replay no frames. A second failure shows Retry. Test both transcript settings. |
 | Gateway restart | The session ends. Delegated turns are durable Chat turns and continue. The UI shows "Talk ended · Start again". |
 | Platform restart while a session is reserved | A heartbeat older than 60 s marks it `uncertain` and settles it conservatively (spec 120 recovery). It is never treated as free. |
 | Two tabs, devices or computers start talk | The platform's owner-wide partial unique index: the newer session wins. The platform closes the older session's relay at once (same or another runtime); a runtime that missed the close ends at its next heartbeat (≤ 10 s). Billing stops at the supersede time. |
