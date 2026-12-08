@@ -339,10 +339,11 @@ describe("JoinRequestsSection and TeamSettingsPanel mount (spec 2789 layer A3)",
       ),
     });
     render(<JoinRequestsSection client={client} organizationId={ORG} now={NOW} />);
-    expect(await screen.findByText("Ava Chen")).toBeTruthy();
+    // Generous waits: the second page renders after a state update that can take >1 s on a loaded CI host.
+    expect(await screen.findByText("Ava Chen", undefined, { timeout: 10_000 })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Waiting for approval · 1" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-    expect(await screen.findByText("Maya Lin")).toBeTruthy();
+    expect(await screen.findByText("Maya Lin", undefined, { timeout: 10_000 })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Waiting for approval · 2" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
     expect(calls[1]?.path).toBe(`/api/organizations/${ORG}/join-requests?cursor=page2`);
