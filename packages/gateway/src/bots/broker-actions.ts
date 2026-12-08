@@ -121,7 +121,11 @@ export function createBotBrokerActions(deps: {
   runs: BotRunSource;
   events: BotEventSink;
   tools: BotToolDispatcher;
-  /** Rabbit action rules (FR-16): refuses a denied action before preflight, checkpoint or effect. */
+  /**
+   * Rabbit action rules (FR-16) and pause (FR-35). Read twice per tool call: before preflight, so a refused call
+   * never asks the owner or writes a checkpoint, and again right before dispatch, so a rule or pause set while an
+   * approval was pending still stops the effect.
+   */
   actionGate?: {
     assert(binding: PiRuntimeBinding, request: BotToolRequest): Promise<void>;
     /** A paused rabbit takes no model or tool calls; session saves and events still settle. */
@@ -212,6 +216,33 @@ export function createBotBrokerActions(deps: {
     if (!deps.registry.lookupRun(binding)) throw new BotBrokerActionError("stale_generation");
   }
 
+  /** The rabbit's pause and rule for this call as they are now; throws the refusal. A no-op without a gate. */
+  async function assertRabbitAllows(binding: PiRuntimeBinding, request: BotToolRequest): Promise<void> {
+    if (!deps.actionGate) return;
+    if (await deps.actionGate.isPaused(binding)) throw new BotBrokerActionError("not_granted");
+    await deps.actionGate.assert(binding, request);
+  }
+
+  /**
+   * The same check at the effect boundary. The owner can deny the action or pause the rabbit while an approval or
+   * an authorization is pending, so the answer read before preflight may be stale by now. Every outcome but a pass
+   * is a refusal: nothing was dispatched, so the caller settles the checkpoint instead of marking its effect unknown.
+   */
+  async function assertRabbitStillAllows(binding: PiRuntimeBinding, request: BotToolRequest, signal: AbortSignal, runSignal: AbortSignal): Promise<void> {
+    if (!deps.actionGate) return;
+    const stopped = () => new BotBrokerActionError(runSignal.aborted ? "stale_generation" : "timeout");
+    // Not started once the deadline has passed: its result would have no listener.
+    if (signal.aborted) throw stopped();
+    try {
+      await untilAborted(assertRabbitAllows(binding, request), signal);
+    } catch (error: unknown) {
+      if (error instanceof BotBrokerActionError) throw error;
+      if (signal.aborted) throw stopped();
+      console.warn("[bots] rabbit rule recheck failed:", error instanceof Error ? error.name : "UnknownError");
+      throw new BotBrokerActionError("unavailable");
+    }
+  }
+
   async function runTool(binding: PiRuntimeBinding, request: BotToolRequest, childSignal?: AbortSignal,
     allowRoutineOwnerWait?: () => void): Promise<BotToolResult> {
     // Shared runs cannot reach personal artifacts, memory, or owner-private interactions.
@@ -224,8 +255,8 @@ export function createBotBrokerActions(deps: {
     const count = (toolCounts.get(binding.runId) ?? 0) + 1;
     if (count > 60) throw new BotBrokerActionError('budget_exhausted');
     toolCounts.set(binding.runId, count);
-    if (await deps.actionGate?.isPaused(binding)) throw new BotBrokerActionError("not_granted");
-    await deps.actionGate?.assert(binding, request);
+    // Checked here so a denied or paused call never asks the owner for approval, and again right before dispatch.
+    await assertRabbitAllows(binding, request);
     // Human approval is preflight, before any external-effect checkpoint is dispatched.
     if (deps.tools.prepare) {
       const preflightSignal = AbortSignal.any([runSignal, deps.inference.lifetime, AbortSignal.timeout(10 * 60_000)]);
@@ -271,6 +302,8 @@ export function createBotBrokerActions(deps: {
         : delegatedRoutineMutation ? DELEGATED_ROUTINE_MUTATION_TIMEOUT_MS : deadline)]);
     try {
       await reauthorize(binding, runSignal);
+      // Last, with nothing awaited between it and the dispatch call.
+      await assertRabbitStillAllows(binding, request, signal, runSignal);
       if (!signal.aborted) managedOwnerWait?.();
       const { result, outcomeRef } = await untilAborted(deps.tools.dispatch(binding, request, signal), signal);
       await checkpoints.markObserved({ ...id, ...(outcomeRef ? { outcomeRef } : {}), now: now().toISOString() });

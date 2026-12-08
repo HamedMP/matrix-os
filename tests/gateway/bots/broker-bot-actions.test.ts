@@ -659,4 +659,69 @@ describe("rabbit action gate seam (FR-16)", () => {
     await expect(actions.handleFrame(tool())).resolves.toMatchObject({ ok: true });
     expect(tools.dispatch).toHaveBeenCalledOnce();
   });
+
+  describe("at the effect boundary, after the owner's approval", () => {
+    const push = () => tool({ capability: "github.developer", args: { action: "push", path: "repo", expectedHead: "a".repeat(40) } });
+    /** A preflight that waits on the owner; `approve` lets it finish. */
+    function pendingApproval() {
+      let settle: () => void = () => undefined;
+      const prepare = vi.fn(() => new Promise<void>(resolve => { settle = resolve; }));
+      return { prepare, approve: () => settle() };
+    }
+    /** Refused before any effect: the call is settled, never left as an effect the owner must check. */
+    const expectSettledWithoutEffect = async (dispatch: unknown) => {
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(await createBotCheckpointsRepository(db).listForRun({ ownerId: OWNER, runId: "run_broker1" }))
+        .toEqual([expect.objectContaining({ toolCallId: "call_1", phase: "observed_complete", outcomeRef: null })]);
+    };
+
+    it("never dispatches an approved action whose rule became deny while its approval was pending", async () => {
+      binding.capabilities = ["github.developer"];
+      let rule: "ask" | "deny" = "ask";
+      const gate = createRabbitActionGate({ decide: vi.fn(async () => ({ rule, profiled: true })) }, { enabled: async () => true });
+      const { prepare, approve } = pendingApproval();
+      const { actions, tools } = setup({ actionGate: gate, tools: { prepare } });
+      const work = actions.handleFrame(push());
+      await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+      rule = "deny";
+      approve();
+      await expect(work).resolves.toMatchObject({ ok: false, code: "denied" });
+      await expectSettledWithoutEffect(tools.dispatch);
+    });
+
+    it("never dispatches an approved action of a rabbit paused while its approval was pending", async () => {
+      binding.capabilities = ["github.developer"];
+      let paused = false;
+      const gate = createRabbitActionGate({ decide: vi.fn(async () => ({ rule: "ask" as const, profiled: true })) },
+        { enabled: async () => true, paused: async () => paused });
+      const { prepare, approve } = pendingApproval();
+      const { actions, tools } = setup({ actionGate: gate, tools: { prepare } });
+      const work = actions.handleFrame(push());
+      await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+      paused = true;
+      approve();
+      await expect(work).resolves.toMatchObject({ ok: false, code: "not_granted" });
+      await expectSettledWithoutEffect(tools.dispatch);
+    });
+
+    it("refuses, with nothing dispatched, when the rule cannot be read again", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const assert = vi.fn<(binding: never, request: BotToolRequest) => Promise<void>>()
+        .mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("connection lost at /home/matrix"));
+      const { actions, tools } = setup({ actionGate: { assert, isPaused: async () => false } });
+      const refused = await actions.handleFrame(tool());
+      expect(refused).toMatchObject({ ok: false, code: "unavailable" });
+      expect(JSON.stringify(refused)).not.toContain("/home/matrix");
+      expect(assert).toHaveBeenCalledTimes(2);
+      await expectSettledWithoutEffect(tools.dispatch);
+    });
+
+    it("stops waiting on a rule read that outlasts the tool deadline, with nothing dispatched", async () => {
+      const assert = vi.fn<(binding: never, request: BotToolRequest) => Promise<void>>()
+        .mockResolvedValueOnce(undefined).mockImplementationOnce(() => new Promise<void>(() => undefined));
+      const { actions, tools } = setup({ toolTimeoutMs: 50, actionGate: { assert, isPaused: async () => false } });
+      await expect(actions.handleFrame(tool())).resolves.toMatchObject({ ok: false, code: "timeout" });
+      await expectSettledWithoutEffect(tools.dispatch);
+    });
+  });
 });

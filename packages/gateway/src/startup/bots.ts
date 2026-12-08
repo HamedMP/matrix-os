@@ -529,6 +529,8 @@ export async function startBots(options: {
     submittedArtifact: (binding, args) => isManagedPiBinding(binding) ? managed.readSubmittedArtifact(binding, args) : orchestrator.readSubmittedArtifact(binding, args),
     ...(integrationTools ? { integrations: integrationTools } : {}), ...(nativeTasks ? { nativeTask: nativeTasks } : {}),
   });
+  // FR-16 rabbit rules and FR-35 pause, built at registration (see rabbitGate for the flag source, TODO(D25)).
+  const rabbitActionGate = createRabbitActionGate(createRabbitActionPolicy(db), rabbitGate);
   const qualifiedTools: BotToolDispatcher = {
     effectClass: request => tools.effectClass(request),
     async prepare(binding, request, signal) {
@@ -541,6 +543,9 @@ export async function startBots(options: {
       if (isolatedChat?.targets(binding)) throw new BotBrokerActionError("denied");
       await revalidateSource(binding, signal);
       if(!isManagedPiBinding(binding) && binding.requestClass==="background") await routines.assertTool(binding,request);
+      // Last look at the rabbit's rule and pause, after the awaits above and right before the effect.
+      if (await rabbitActionGate.isPaused(binding)) throw new BotBrokerActionError("not_granted");
+      await rabbitActionGate.assert(binding, request);
       return tools.dispatch(binding, request, signal);
     },
   };
@@ -558,8 +563,7 @@ export async function startBots(options: {
     },
     events: { publish: (binding, event) => isManagedPiBinding(binding) ? managed.events.publish(binding, event) : orchestrator.eventSink.publish(binding, event) },
     tools: qualifiedTools,
-    // FR-16 rabbit rules and FR-35 pause, built at registration (see rabbitGate for the flag source, TODO(D25)).
-    actionGate: createRabbitActionGate(createRabbitActionPolicy(db), rabbitGate),
+    actionGate: rabbitActionGate,
     inference: createBotInferenceComposition({ options, lifetime: lifetime.signal, googleData: googleData.inference,
       isolatedChat, chatgptPlan: chatgptPlanPeers, procedures, revalidateSource, managedAdmission, managed }),
   });

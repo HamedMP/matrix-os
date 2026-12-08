@@ -15,7 +15,8 @@ export function createBotRoutineScheduler(deps: {
    * is not claimed and a held fire is not dispatched or settled: the occurrence stays as it is and runs once after
    * resume, at the first pass that finds the bot unpaused. Only that one occurrence is caught up, because claiming
    * moves the routine to its next future time. A held routine stays in the due page, which is as large as one
-   * owner's routine cap, so it cannot crowd out that owner's other routines. A pause set after dispatch is not seen
+   * owner's routine cap, so it cannot crowd out that owner's other routines. It is read before the claim, before
+   * authorization, and last right before the fire leaves `claimed`. A pause set after that last read is not seen
    * here; the broker stops that run.
    */
   paused?(ownerId: string, botId: string): Promise<boolean>;
@@ -78,7 +79,8 @@ export function createBotRoutineScheduler(deps: {
         });
         continue;
       }
-      // Paused after this occurrence was claimed: the fire stays claimed and is dispatched after resume.
+      // Paused after this occurrence was claimed: the fire stays claimed and is dispatched after resume. Read here
+      // so a held fire is not authorized again on every pass.
       if (await held(r.ownerId, r.botId)) continue;
       if (stopped) return;
       let authorized = false;
@@ -87,6 +89,11 @@ export function createBotRoutineScheduler(deps: {
       } catch (error: unknown) {
         console.warn("[bots] routine authorization unavailable", error instanceof Error ? error.name : "UnknownError");
       }
+      if (stopped) return;
+      // The pause read that decides. Authorization can take a while and the owner may pause meanwhile, so this is
+      // read last: nothing is awaited between it and the write that moves the fire out of `claimed`, whether that
+      // is the dispatch or the refusal below. A fire held here is authorized again after resume.
+      if (await held(r.ownerId, r.botId)) continue;
       if (stopped) return;
       if (!authorized) {
         await deps.repository.finish({
