@@ -497,3 +497,30 @@ describe("Web Mobile approval detail reads share the limit (Codex P1)", () => {
     expect(peak).toBeLessThanOrEqual(6);
   });
 });
+
+describe("Web Mobile with the browser offline (Codex run 2 P1)", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it("counts every computer unreachable while the browser is offline, even with no failed fetch", async () => {
+    const { unreachableComputers } = await import("../../shell/src/components/mobile/studio/use-web-mobile-data");
+    const computers = [{ id: "a:primary", availability: "available" }, { id: "a:mac", availability: "available" }] as never[];
+    expect(unreachableComputers({ computers, connection: {}, refetchFailed: {}, online: true })).toEqual([]);
+    expect(unreachableComputers({ computers, connection: {}, refetchFailed: {}, online: false })).toEqual(["a:primary", "a:mac"]);
+    expect(unreachableComputers({ computers, connection: { "a:mac": "offline" }, refetchFailed: {}, online: true })).toEqual(["a:mac"]);
+    expect(unreachableComputers({ computers, connection: {}, refetchFailed: { "a:primary": true }, online: true })).toEqual(["a:primary"]);
+  });
+
+  it("does not send an answer while the browser is offline", async () => {
+    const { useWebDecide } = await import("../../shell/src/components/mobile/studio/use-web-mobile-data");
+    const { renderHook } = await import("@testing-library/react");
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+    const computer = { id: "a:primary", handle: "a", slot: "primary", label: "Main", kind: "customer", availability: "available", baseUrl: "https://app.matrix-os.com/vm/a" };
+    const item = { id: "inb_1", source: "agents", kind: "approval", state: "needs_you", title: "t", actor: { name: "x" }, createdAt: 0, revision: 1, computerId: "a:primary", computerLabel: "Main",
+      approval: { approvalId: "apr_1", revision: 1, actionDigest: "a".repeat(64), sessionGeneration: "2", actionSummary: "Edit", options: ["allow_once", "deny"], expiresAt: Date.now() + 60_000 } };
+    const { result } = renderHook(() => useWebDecide([computer as never], () => undefined));
+    await act(async () => { await result.current.decide(item as never, "allow_once"); });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(result.current.viewOf(item as never)).toMatchObject({ phase: "failed" });
+  });
+});
