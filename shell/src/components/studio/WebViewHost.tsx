@@ -3,10 +3,13 @@
 import type { ComponentProps } from "react";
 import { useEffect } from "react";
 import { Desktop } from "@/components/Desktop";
-import { useWebStudioShell } from "@/stores/studio/studio-shell";
+import { takeNoSavedViewChoice, useWebStudioShell } from "@/stores/studio/studio-shell";
 import { setWebStudioAvailable } from "@/lib/web-desktop-app-launch";
 import { WebStudio } from "./WebStudio";
 import { useShellStudioFlags } from "./use-shell-studio-flags";
+import { useCommandStore } from "@/stores/commands";
+
+const STUDIO_COMMAND_ID = "view:studio";
 
 /**
  * Web Desktop / Web Canvas or Studio (R14). `Desktop.tsx` is not edited: when Studio is active this host
@@ -20,6 +23,20 @@ export function WebViewHost(props: ComponentProps<typeof Desktop>) {
   useEffect(() => {
     setWebStudioAvailable(flags.shell === true);
   }, [flags.shell]);
+
+  // New Studio v2 users land in Studio (Hamed, 2026-12-08): flags on and no saved view choice. A saved choice
+  // is kept; flags off never opens Studio.
+  useEffect(() => {
+    if (flags.shell === true && takeNoSavedViewChoice() && !useWebStudioShell.getState().active) setView("studio");
+  }, [flags.shell, setView]);
+
+  // ⌘K "Studio" from Web Desktop and Web Canvas (bugs/visual-desktop-topbar-view-switcher.md).
+  useEffect(() => {
+    if (flags.shell !== true || active) return;
+    const { register, unregister } = useCommandStore.getState();
+    register([{ id: STUDIO_COMMAND_ID, label: "Switch to Studio", group: "View", shortcut: "Ctrl+Cmd+3", keywords: ["studio", "view"], execute: () => setView("studio") }]);
+    return () => unregister([STUDIO_COMMAND_ID]);
+  }, [flags.shell, active, setView]);
 
   useEffect(() => {
     if (flags.shell !== true || active) return;

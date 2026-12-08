@@ -284,7 +284,7 @@ Production customer runtime ships as VPS-native host bundles. R2 stores immutabl
 ## OS View Gotchas
 
 - **Use exact surface names**: OS view is the umbrella term. User-visible requirements, tests, and evidence must say Web Canvas, Web Desktop, Electron Desktop, Web Mobile, or Native Mobile instead of ambiguous “Desktop,” “Mobile,” “Canvas,” or “shell.” Physical paths, package names, process names, and compatibility commands may retain `shell` until an explicit migration changes them.
-- **Desktop is the default; Canvas is first-class**: Web Desktop and Electron Desktop remain the default presentations. Web Canvas is the free-form presentation and must be available from the app launcher in both Desktop clients. The selected presentation is remembered independently for Web and Electron.
+- **Desktop is the default; Canvas is first-class**: Web Desktop and Electron Desktop remain the default presentations. Web Canvas is the free-form presentation and must be available from the app launcher in both Desktop clients. The selected presentation is remembered independently for Web and Electron. Studio v2 exception: with its flags on, a user with no saved view choice opens in Studio; saved choices are kept and flags off never show Studio (see `specs/ux-guide.md`).
 - **Electron Desktop is the ongoing shared UI reference**: approved Figma plus `DESIGN.md` establishes the initial visual baseline. After alignment, shared desktop app surfaces follow Electron Desktop’s visual and interaction behavior while consuming `@matrix-os/brand` and shared presentation components.
 - **New user-visible capabilities require surface parity**: equivalent information architecture, state semantics, actions, copy, persistence, loading, empty, disabled, and error behavior must ship across Web Canvas, Web Desktop, and Electron Desktop unless the governing spec records an explicit platform limitation. Native Mobile and Web Mobile are included whenever the capability exists there. Platform chrome and spatial layout may adapt, but business and presentation derivation may not be duplicated.
 - **Provider settings use precise vocabulary**: a harness is the executable agent runtime (Hermes, OpenClaw, Pi, OpenCode, Codex, Claude); a model provider serves inference (Anthropic, OpenAI, OpenRouter, Baseten); an account is an owner-scoped login/profile; an access source is the exact credential and funding path used for a run. Matrix AI is a managed gateway/access source, not a model provider or provider account. Internal V3 `ProviderDriver`/`ProviderInstance` names project harnesses, but new user-facing copy must not call a harness a model provider. See `docs/dev/provider-settings-parity.md`.
@@ -331,7 +331,7 @@ Production customer runtime ships as VPS-native host bundles. R2 stores immutabl
 
 Read `specs/ux-guide.md`. Key rules:
 
-1. Surface-explicit: Web Desktop and Electron Desktop are defaults; Web Canvas is first-class and launcher-accessible; Web Mobile follows Native Mobile.
+1. Surface-explicit: Web Desktop and Electron Desktop are defaults (new Studio v2 users with its flags on open in Studio); Web Canvas is first-class and launcher-accessible; Web Mobile follows Native Mobile.
 2. Toggle consistency: click to open, click same spot to close. Light dismiss. Escape.
 3. No layout shift: transient panels overlay, never push content.
 4. Spatial memory: window positions persist across reloads.

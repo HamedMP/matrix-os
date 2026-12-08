@@ -26,6 +26,13 @@ export default function DesktopViewHost({ overlayOpen }: { overlayOpen: boolean 
     };
   }, []);
 
+  // New Studio v2 users land in Studio (Hamed, 2026-12-08): flags on and no saved view choice. A saved choice
+  // is kept; flags off never opens Studio.
+  const noSavedChoice = useStudioShell((s) => s.noSavedChoice);
+  useEffect(() => {
+    if (flags.shell === true && hydrated && noSavedChoice && !active) setView("studio");
+  }, [flags.shell, hydrated, noSavedChoice, active, setView]);
+
   useEffect(() => {
     if (flags.shell !== true || active) return;
     const onKeyDown = (event: KeyboardEvent) => {

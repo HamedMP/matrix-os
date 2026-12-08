@@ -116,7 +116,7 @@ Discoverability comes in layers, each reaching a different user type:
 
 OS view is the umbrella term for Matrix OS visual navigation. Requirements and evidence name the concrete surface: Web Canvas, Web Desktop, Electron Desktop, Web Mobile, or Native Mobile.
 
-**Desktop is the default presentation.** Web Desktop and Electron Desktop open by default. They share the same logical desktop icon/window placement and app/session model, even when viewport and native chrome require safe clamping.
+**Desktop is the default presentation, except for new Studio v2 users.** Web Desktop and Electron Desktop open by default. They share the same logical desktop icon/window placement and app/session model, even when viewport and native chrome require safe clamping. With the Studio v2 flags on (`studio_v2` + `studio_v2_shell`), a user with no saved view choice (first launch, or first sign-in after first run) opens in Studio; a saved choice of Desktop, Canvas or Studio is always kept, and with the flags off Studio never shows (Hamed, 2026-12-08; spec 2781). Desktop, Canvas and Studio are each reachable from the view menu, ⌘K and ⌃⌘1/2/3.
 
 **Canvas is first-class and spatial.** Web Canvas is the free-form, pannable and zoomable presentation. It is available from the app launcher in Web Desktop and Electron Desktop, and keeps Canvas-specific geometry, pan, and zoom without replacing shared app state. Canvas now refers only to this OS view; Workspace Canvas is retired.
 

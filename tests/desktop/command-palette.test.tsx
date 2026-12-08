@@ -256,6 +256,26 @@ describe("CommandPalette", () => {
     }
   });
 
+  // Fault (bugs/visual-desktop-topbar-view-switcher.md): ⌘K "Studio" found nothing on Electron Desktop.
+  it("lists Switch to Studio while Studio is available, and it opens Studio", async () => {
+    const { registerDesktopStudioBuiltins } = await import("../../desktop/src/renderer/src/features/studio/desktop-studio-builtins");
+    const { useDesktopStudioGate } = await import("../../desktop/src/renderer/src/features/studio/use-desktop-studio-flags");
+    const { useStudioShell } = await import("../../desktop/src/renderer/src/stores/studio/studio-shell");
+    const { studioCommands } = await import("@matrix-os/ui/studio");
+    window.HTMLElement.prototype.scrollTo = vi.fn() as unknown as typeof window.HTMLElement.prototype.scrollTo;
+    useDesktopStudioGate.setState({ shell: true });
+    useStudioShell.setState({ active: false });
+    registerDesktopStudioBuiltins();
+    try {
+      render(<CommandPalette />);
+      fireEvent.change(screen.getByPlaceholderText("Type a command or search…"), { target: { value: "Studio" } });
+      fireEvent.click(await screen.findByText("Switch to Studio"));
+      expect(useStudioShell.getState().active).toBe(true);
+    } finally {
+      studioCommands.clear();
+    }
+  });
+
   it("forces an app catalog retry after a previous palette load failed", async () => {
     await desktopQueryClient.fetchQuery({
       queryKey: currentAppsQueryKey(),

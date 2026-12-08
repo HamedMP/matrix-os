@@ -10,6 +10,8 @@ const PERSIST_DEBOUNCE_MS = 250;
 
 interface StudioShellState {
   hydrated: boolean;
+  /** True after a load found no saved view choice: new Studio v2 users land in Studio (Hamed, 2026-12-08). */
+  noSavedChoice: boolean;
   active: boolean;
   lastNonStudioView: StudioShellPrefsV1["lastNonStudioView"];
   layout: StudioLayoutPrefsV1;
@@ -44,6 +46,7 @@ export const useStudioShell = create<StudioShellState>()((set, get) => {
   };
   return {
     hydrated: false,
+    noSavedChoice: false,
     active: DEFAULT_STUDIO_SHELL_PREFS.active,
     lastNonStudioView: DEFAULT_STUDIO_SHELL_PREFS.lastNonStudioView,
     layout: DEFAULT_STUDIO_LAYOUT_PREFS,
@@ -62,8 +65,8 @@ export const useStudioShell = create<StudioShellState>()((set, get) => {
         const parsed = StudioShellPrefsV1Schema.safeParse(result.value);
         if (revision !== started) { set({ hydrated: true }); return; }
         set(parsed.success
-          ? { hydrated: true, active: parsed.data.active, lastNonStudioView: parsed.data.lastNonStudioView, layout: parsed.data.layout ?? DEFAULT_STUDIO_LAYOUT_PREFS }
-          : { hydrated: true });
+          ? { hydrated: true, noSavedChoice: false, active: parsed.data.active, lastNonStudioView: parsed.data.lastNonStudioView, layout: parsed.data.layout ?? DEFAULT_STUDIO_LAYOUT_PREFS }
+          : { hydrated: true, noSavedChoice: result.value == null });
       } catch (error: unknown) {
         console.warn("[studio] prefs load failed:", error instanceof Error ? error.name : "UnknownError");
         set({ hydrated: true });
@@ -75,6 +78,8 @@ export const useStudioShell = create<StudioShellState>()((set, get) => {
       const { id: mode, refused } = resolveStudioViewLaunch(null, requested);
       if (refused) console.warn("[studio] view launch refused:", refused);
       revision += 1;
+      // Any view choice is a saved choice from now on: never land in Studio again by default.
+      if (get().noSavedChoice) set({ noSavedChoice: false });
       if (mode === "studio") {
         if (!get().active) set({ active: true });
       } else {

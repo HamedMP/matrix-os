@@ -10,6 +10,33 @@ import { useDesktopMode } from "@/stores/desktop-mode";
 
 export const STUDIO_SHELL_STORAGE_KEY = "matrix.studio.shell.v1";
 
+/**
+ * Whether a view choice was saved before this page loaded. Read once here, before the store writes
+ * anything (persist rewrites the key on any change). New Studio v2 users land in Studio (Hamed, 2026-12-08).
+ */
+let noSavedChoice = readNoSavedChoice();
+function readNoSavedChoice(): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(STUDIO_SHELL_STORAGE_KEY) === null;
+  } catch (error: unknown) {
+    // Storage blocked (privacy mode): treat as a saved choice, so nothing is forced.
+    console.warn("[studio] view choice unreadable:", error instanceof Error ? error.name : "UnknownError");
+    return false;
+  }
+}
+
+/** True once per page for a user with no saved view choice; consumed by the first call. */
+export function takeNoSavedViewChoice(): boolean {
+  const value = noSavedChoice;
+  noSavedChoice = false;
+  return value;
+}
+
+/** Test helper: re-read localStorage as a fresh page load would. */
+export function resetNoSavedViewChoiceForTests(): void {
+  noSavedChoice = readNoSavedChoice();
+}
+
 interface WebStudioShellState {
   active: boolean;
   lastNonStudioView: StudioShellPrefsV1["lastNonStudioView"];

@@ -41,11 +41,12 @@ let useWebStudioShell: typeof import("../../shell/src/stores/studio/studio-shell
 let useWindowManager: typeof import("../../shell/src/hooks/useWindowManager").useWindowManager;
 let useDesktopMode: typeof import("../../shell/src/stores/desktop-mode").useDesktopMode;
 let launch: typeof import("../../shell/src/lib/web-desktop-app-launch");
+let resetNoSavedViewChoiceForTests: typeof import("../../shell/src/stores/studio/studio-shell").resetNoSavedViewChoiceForTests;
 
 beforeAll(async () => {
   vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell");
   ({ WebViewHost } = await import("../../shell/src/components/studio/WebViewHost"));
-  ({ useWebStudioShell } = await import("../../shell/src/stores/studio/studio-shell"));
+  ({ useWebStudioShell, resetNoSavedViewChoiceForTests } = await import("../../shell/src/stores/studio/studio-shell"));
   ({ useWindowManager } = await import("../../shell/src/hooks/useWindowManager"));
   ({ useDesktopMode } = await import("../../shell/src/stores/desktop-mode"));
   launch = await import("../../shell/src/lib/web-desktop-app-launch");
@@ -57,6 +58,8 @@ beforeEach(() => {
   localStorage.clear();
   useWebStudioShell.setState({ active: false, lastNonStudioView: "desktop" });
   useWindowManager.setState({ windows: [], focusedWindowId: null });
+  // The setState above saved a view choice, as a returning user has; new-user landing is tested on its own.
+  resetNoSavedViewChoiceForTests();
 });
 afterEach(cleanup);
 
@@ -267,6 +270,28 @@ describe("Web Studio", () => {
     act(() => { useWindowManager.getState().closeWindow(useWindowManager.getState().windows[0]!.id); });
     view.rerender(<QueryClientProvider client={new QueryClient()}><WebViewHost /></QueryClientProvider>);
     expect(screen.getByRole("region", { name: "Set up Matrix" })).toHaveTextContent("3 of 5");
+  });
+
+  // Hamed (2026-12-08): new Studio v2 users land in Studio; a saved choice is kept (every other test here).
+  it("a user with no saved view choice lands in Studio, once", () => {
+    localStorage.clear();
+    resetNoSavedViewChoiceForTests();
+    render(<WebViewHost />);
+    expect(screen.getByTestId("web-studio")).toBeInTheDocument();
+    act(() => { useWebStudioShell.getState().setView("desktop"); });
+    expect(screen.getByTestId("web-desktop")).toBeInTheDocument();
+  });
+
+  // Fault (bugs/visual-desktop-topbar-view-switcher.md): ⌘K "Studio" found nothing in Web Desktop/Canvas.
+  it("⌘K offers Switch to Studio from Desktop while Studio is available, and it opens Studio", async () => {
+    const { useCommandStore } = await import("../../shell/src/stores/commands");
+    useWebStudioShell.setState({ active: false });
+    render(<WebViewHost />);
+    const command = useCommandStore.getState().commands.get("view:studio");
+    expect(command?.label).toBe("Switch to Studio");
+    act(() => { command!.execute(); });
+    expect(useWebStudioShell.getState().active).toBe(true);
+    expect(useCommandStore.getState().commands.has("view:studio")).toBe(false);
   });
 
   it("a corrupt stored value falls back to defaults", async () => {
