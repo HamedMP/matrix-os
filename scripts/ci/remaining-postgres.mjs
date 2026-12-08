@@ -20,6 +20,7 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/gateway/bots/routine-direct-chat-contexts.test.ts',
   'tests/gateway/bots/sessions-repository.test.ts',
   'tests/gateway/bots/tasks-repository.test.ts',
+  'tests/gateway/chat-import-bootstrap-postgres.test.ts',
   'tests/gateway/chat-order-title.test.ts',
   'tests/gateway/growth/milestone-outbox.test.ts',
   'tests/gateway/jev-inbox-batch-postgres.test.ts',
