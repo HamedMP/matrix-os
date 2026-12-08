@@ -75,7 +75,17 @@ export function resolveTabSurface(ref: StudioTabRef, list = tabSurfaces.list()):
 }
 
 // ── Right panel tabs (R41) ───────────────────────────────────────────────────
-export interface RightPanelTab extends Flagged { id: string; label: string; icon: LucideIcon; component: ComponentType; order?: number }
+/**
+ * What a right-panel tab sees (program D22): the computer and project of the active tab, the tab itself,
+ * and `openFile`, implemented by the host on that computer. Re-rendered when the active tab changes.
+ */
+export interface RightPanelContext {
+  computerId: string;
+  projectPath: string | null;
+  activeTab: StudioTabRef | null;
+  openFile(path: string, at?: { line: number; column?: number }): void;
+}
+export interface RightPanelTab extends Flagged { id: string; label: string; icon: LucideIcon; component: ComponentType<{ context: RightPanelContext }>; order?: number }
 export const rightPanelTabs = createRegistry<RightPanelTab>("right-panel-tabs", (a, b) => (a.order ?? 100) - (b.order ?? 100));
 export const registerRightPanelTab = (tab: RightPanelTab) => rightPanelTabs.register(tab);
 

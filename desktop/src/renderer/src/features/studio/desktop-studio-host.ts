@@ -1,5 +1,7 @@
 import { studioHost, tabSurfaces, resolveTabSurface } from "@matrix-os/ui/studio";
-import { useTabs } from "../../stores/tabs";
+import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
+import { useFilesNavigation } from "../../stores/files-navigation";
+import { useConnection } from "../../stores/connection";
 import { useUi } from "../../stores/ui";
 import { isSettingsSectionId } from "../settings/SettingsView";
 
@@ -13,6 +15,15 @@ export function bindDesktopStudioHost(): () => void {
     openTab(ref, options) {
       const surface = resolveTabSurface(ref, tabSurfaces.list());
       useTabs.getState().openTab({ kind: "studio", title: options?.title ?? surface?.title ?? "Studio", studioRef: ref });
+    },
+    openFile(computerId, path) {
+      // Files opens on the current computer; another computer's files arrive with WS-9's per-computer provider.
+      if (computerId !== `computer:${useConnection.getState().runtimeSlot ?? "primary"}`) {
+        console.warn("[studio] openFile for another computer is not available yet");
+        return;
+      }
+      useFilesNavigation.getState().navigate(path);
+      useTabs.getState().openTab(FILES_WORKSPACE_TAB_SPEC);
     },
     openSettings(pageId) {
       if (isSettingsSectionId(pageId)) useUi.getState().requestSettingsSection(pageId);

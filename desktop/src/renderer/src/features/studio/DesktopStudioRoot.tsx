@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
-  buildCurrentComputer, buildSessionTree, ComputersPopover, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout,
+  buildCurrentComputer, buildSessionTree, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes,
   type SidebarRow,
 } from "@matrix-os/ui/studio";
@@ -108,7 +108,15 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
   const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }), [visibleTabs, data.label, data.kind, connection]);
-  const activeProject = tabs.find((t) => t.id === activeTabId)?.projectSlug ?? null;
+  const activeTabEntry = tabs.find((t) => t.id === activeTabId);
+  const activeProject = activeTabEntry?.projectSlug ?? null;
+  const projectPath = data.projects.find((p) => p.slug === activeProject)?.localPath ?? null;
+  const panelContext = useMemo<RightPanelContext>(() => ({
+    computerId,
+    projectPath,
+    activeTab: activeTabEntry?.studioRef ?? null,
+    openFile: (path, at) => studioHost.host.openFile?.(computerId, path, at),
+  }), [computerId, projectPath, activeTabEntry?.studioRef]);
   useEffect(() => { setActiveContext({ computerId, projectId: activeProject, tabId: activeTabId }); }, [computerId, activeProject, activeTabId]);
   const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection })), status === "signed-in");
 
@@ -243,6 +251,7 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
         main={main}
         rightPanel={layout.rightPanel.open ? (
           <RightPanelHost
+            context={panelContext}
             tabId={layout.rightPanel.tab}
             width={layout.rightPanel.width}
             isFlagOn={isFlagOn}
