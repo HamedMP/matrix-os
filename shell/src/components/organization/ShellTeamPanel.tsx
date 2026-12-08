@@ -20,6 +20,12 @@ function focusMembershipEvents(organizationId: string): OrgMembershipEventSource
   };
 }
 
+function copyText(text: string) {
+  void navigator.clipboard?.writeText(text).catch((error: unknown) => {
+    console.warn("[team] copy failed", error instanceof Error ? error.name : "UnknownError");
+  });
+}
+
 /** Web Desktop / Web Canvas mount of the shared Team page (spec 2789 A1), behind studio-v2 + studio-v2-team-org. */
 export function ShellTeamPanel({ organizationId, organizationName }: { organizationId: string; organizationName: string }) {
   const origin = useBrowserOrigin();
