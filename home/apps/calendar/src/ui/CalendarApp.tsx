@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { CalendarDays } from "lucide-react";
-import { AppFrame, ShortcutSheet, openIntegrationsSettings, useOfficeHomeFlag, useShortcutSheet, type ConnectBridge, type OfficeHomeBridge } from "../../../_shared/office-ui";
+import { AppFrame, ShortcutSheet, aiAccessMessage, openIntegrationsSettings, useAiAccess, useOfficeHomeFlag, useShortcutSheet, type AiAccessBridge, type ConnectBridge, type OfficeHomeBridge } from "../../../_shared/office-ui";
 import { CalendarHome } from "./home/CalendarHome";
 import { usePendingDeclines } from "./home/pending-declines";
 import { instantToMs, type EventResponse, type IsoInstant } from "../../../_shared/office-accounts/types/calendar";
@@ -55,6 +55,11 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
   // Pending declines belong to the app, so Decline and its Undo survive switching from Today to the grid.
   const dismissProposal = useCallback((proposalId: string) => store.dismissProposal(proposalId), [store]);
   const declines = usePendingDeclines(dismissProposal);
+  // Ask a rabbit needs AI allowed for Calendar; otherwise Today says so instead of offering it.
+  const aiAccess = useAiAccess(typeof window === "undefined" ? undefined : (window.MatrixOS as AiAccessBridge | undefined));
+  // A declined proposal waiting out its Undo is not drawn on the grid and cannot be opened (Codex P1).
+  const gridState = useMemo(() => (declines.declining.length === 0 ? state
+    : { ...state, proposals: state.proposals.filter((proposal) => !declines.declining.includes(proposal.id)) }), [state, declines.declining]);
   const [homeOpen, setHomeOpen] = useState(true);
   const [rabbitRequest, setRabbitRequest] = useState<{ text: string } | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useShortcutSheet();
@@ -152,7 +157,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
 
   function onProposal(proposalId: string) {
     const proposal = state.proposals.find((item) => item.id === proposalId);
-    if (!proposal) return;
+    if (!proposal || declines.declining.includes(proposalId)) return;
     // An agent proposal whose start has passed cannot be added (spec 2788 CAL-2).
     if (officeHomeOn && proposal.source === "agent" && instantToMs(proposal.start) <= currentTime) return;
     if (state.draft) {
@@ -215,6 +220,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
           }}
           onDecline={dismissProposal}
           declines={declines}
+          aiUnavailable={aiAccess === "available" || aiAccess === "checking" ? null : aiAccessMessage(aiAccess, "Calendar", "calendar")}
           onConnect={() => void openIntegrationsSettings(officeBridge as ConnectBridge | undefined, "google_calendar")}
           onAskRabbit={(text) => {
             setHomeOpen(false);
@@ -265,7 +271,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
         <div className="cal-stage">
           <CalendarMain
             store={store}
-            state={state}
+            state={gridState}
             now={currentTime}
             calendarsById={calendarsById}
             isEditable={isEditable}
