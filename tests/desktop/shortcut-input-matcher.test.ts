@@ -280,8 +280,37 @@ describe("hold-to-talk key-up (Studio v2 voice)", () => {
       matcher(event, input(value), DEFAULT_SOURCE);
       return event.preventDefault;
     };
-    return { run, runUp, press };
+    return { run, runUp, press, matcher };
   }
+
+  it("ends a hold whose key-up cannot arrive, once, and ignores the late key-up", () => {
+    const { runUp, press, matcher } = setupHold();
+    press(TALK);
+    matcher.releaseHold();
+    expect(runUp).toHaveBeenCalledTimes(1);
+    expect(runUp).toHaveBeenCalledWith("voice.talk");
+    matcher.releaseHold();
+    expect(press({ ...TALK, type: "keyUp" })).not.toHaveBeenCalled();
+    expect(runUp).toHaveBeenCalledTimes(1);
+  });
+
+  // Running the press can move focus to another window; that blur must not report a release ahead of the press.
+  it("never reports a release from inside the press it belongs to", () => {
+    const { run, runUp, press, matcher } = setupHold();
+    run.mockImplementationOnce(() => matcher.releaseHold());
+    press(TALK);
+    expect(runUp).not.toHaveBeenCalled();
+    press({ ...TALK, type: "keyUp" });
+    expect(runUp).toHaveBeenCalledExactlyOnceWith("voice.talk");
+  });
+
+  it("has no hold to end before a press, or after a press that is not a hold", () => {
+    const { runUp, press, matcher } = setupHold();
+    matcher.releaseHold();
+    press(CTRL_TAB);
+    matcher.releaseHold();
+    expect(runUp).not.toHaveBeenCalled();
+  });
 
   it("runs talk on key-down anywhere, ignores its auto-repeat, and reports the release once", () => {
     const { run, runUp, press } = setupHold();

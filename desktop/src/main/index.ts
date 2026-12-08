@@ -82,7 +82,7 @@ import { createMacActivityQuit } from "./mac-activity/quit";
 import { fetchDesktopSupportIdentity } from "./support/support-identity-client";
 import { createLocalStore } from "./persistence/local-store";
 import { installShortcuts } from "./shortcuts/install-shortcuts";
-import { installAppMenu, runShortcut } from "./platform/menu";
+import { installAppMenu, releaseShortcut, runShortcut } from "./platform/menu";
 import { registerWindowsProtocolClients } from "./platform/protocol-registration";
 import { installMainRendererMediaPermissions } from "./media-permissions";
 import {
@@ -385,7 +385,7 @@ if (!gotLock) {
 
       const userData = app.getPath("userData");
       const store = createLocalStore({ dir: userData });
-      const shortcuts = await installShortcuts({ app, store, platform: process.platform, run: runShortcut,
+      const shortcuts = await installShortcuts({ app, store, platform: process.platform, run: runShortcut, release: releaseShortcut,
         mainWindow: () => mainWindow, terminalWindow: () => terminalWindows?.current() ?? null });
       shortcutWiring = shortcuts;
       const credentialStore = createCredentialStore({ dir: userData, safeStorage });

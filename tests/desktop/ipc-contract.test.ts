@@ -1206,6 +1206,10 @@ describe("IPC contract", () => {
     expect(claims.safeParse({}).success).toBe(false);
     expect(EVENT_CHANNELS["shortcut:action"].safeParse({ id: "app.next" }).success).toBe(true);
     expect(EVENT_CHANNELS["shortcut:action"].safeParse({ id: "app.unknown" }).success).toBe(false);
+    // A hold action's key-up is the same event with phase "up"; no phase means the press.
+    expect(EVENT_CHANNELS["shortcut:action"].safeParse({ id: "voice.talk", phase: "up" }).success).toBe(true);
+    expect(EVENT_CHANNELS["shortcut:action"].safeParse({ id: "voice.talk", phase: "down" }).success).toBe(true);
+    expect(EVENT_CHANNELS["shortcut:action"].safeParse({ id: "voice.talk", phase: "held" }).success).toBe(false);
     expect(EVENT_CHANNELS["shortcuts:changed"].safeParse({
       platform: "mac",
       overrides: { version: 1, overrides: {} },
