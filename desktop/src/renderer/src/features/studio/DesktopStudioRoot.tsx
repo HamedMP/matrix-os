@@ -119,7 +119,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const [search, setSearch] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
-  useStudioRootAttributes(true, "system", desktopStudioMaterial());
+  useStudioRootAttributes(true, undefined, desktopStudioMaterial());
   useOverlayLease(sheetOpen);
   useShowReopenedHiddenTab(activeTabId);
   useChecklistObservation({ status, connected: data.connected, tabs, sessions: data.namedSessions, hydrated: firstRunHydrated });

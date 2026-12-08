@@ -116,6 +116,55 @@ describe("studio root attribute", () => {
   });
 });
 
+// Fault: Studio followed the OS appearance while Settings → Appearance (painted as `data-theme` by
+// Web useTheme and Electron applyUnifiedTheme) chose the other mode, so the shell was dark while
+// hosted apps were light, and changing Appearance never reached Studio (bug item 7).
+describe("studio theme follows the applied Appearance mode", () => {
+  afterEach(() => {
+    document.documentElement.removeAttribute("data-theme");
+  });
+
+  function Host({ on = true, material }: { on?: boolean; material?: "vibrancy" | "flat" }) {
+    useStudioRootAttributes(on, undefined, material);
+    return null;
+  }
+
+  it("uses the painted mode on entry, follows a live change and clears on exit", async () => {
+    const root = document.documentElement;
+    root.setAttribute("data-theme", "light");
+    const view = render(<Host />);
+    expect(root.getAttribute("data-studio-theme")).toBe("light");
+    await act(async () => { root.setAttribute("data-theme", "dark"); await Promise.resolve(); });
+    expect(root.getAttribute("data-studio-theme")).toBe("dark");
+    await act(async () => { root.setAttribute("data-theme", "light"); await Promise.resolve(); });
+    expect(root.getAttribute("data-studio-theme")).toBe("light");
+    view.unmount();
+    expect(root.hasAttribute("data-studio-theme")).toBe(false);
+    expect(root.hasAttribute("data-studio-v2")).toBe(false);
+  });
+
+  it("falls back to the system media query until a mode is painted", () => {
+    render(<Host />);
+    expect(document.documentElement.hasAttribute("data-studio-v2")).toBe(true);
+    expect(document.documentElement.hasAttribute("data-studio-theme")).toBe(false);
+  });
+
+  // Fault: React runs the outer view host's effect after the inner Studio root's, so the outer
+  // host's default material replaced the inner root's vibrancy.
+  it("an outer host without a material keeps the inner root's material", () => {
+    document.documentElement.setAttribute("data-theme", "dark");
+    function Outer() {
+      useStudioRootAttributes(true);
+      return <Host material="vibrancy" />;
+    }
+    const view = render(<Outer />);
+    expect(document.documentElement.getAttribute("data-studio-material")).toBe("vibrancy");
+    expect(document.documentElement.getAttribute("data-studio-theme")).toBe("dark");
+    view.unmount();
+    expect(document.documentElement.hasAttribute("data-studio-material")).toBe(false);
+  });
+});
+
 // Fault: a production build listing Studio flags in MATRIX_FLAGS stays on after PostHog turns them off,
 // so the kill switch cannot roll it back (Greptile #4101).
 describe("productionSafeFlagOverrides", () => {

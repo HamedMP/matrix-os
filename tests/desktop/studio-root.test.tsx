@@ -18,6 +18,8 @@ import { invoke } from "@desktop/renderer/src/lib/operator";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { useNativeDesktopMode } from "@desktop/renderer/src/stores/native-desktop-mode";
 import { useStudioShell } from "@desktop/renderer/src/stores/studio/studio-shell";
+import { useAppearance } from "@desktop/renderer/src/stores/appearance";
+import { DEFAULT_THEME_ID } from "@desktop/renderer/src/design/themes";
 import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
 import { runStudioShortcut } from "@desktop/renderer/src/features/studio/studio-actions";
 
@@ -220,6 +222,44 @@ describe("Electron Studio root", () => {
     expect(screen.queryByText("Keyboard shortcuts")).toBeNull();
     fireEvent.keyDown(document.body, { key: "?" });
     expect(screen.getByText("Toggle sidebar")).toBeInTheDocument();
+  });
+});
+
+// Fault: Electron Studio passed "system", so with the OS dark and Settings → Appearance on Light the
+// shell was dark while hosted apps were light, and changing Appearance never reached Studio (item 7).
+describe("Studio theme follows Settings → Appearance", () => {
+  afterEach(() => {
+    document.documentElement.removeAttribute("data-theme");
+    document.documentElement.removeAttribute("data-theme-id");
+    document.documentElement.removeAttribute("style");
+    Reflect.deleteProperty(window, "matchMedia");
+  });
+
+  it("uses the applied mode on entry, follows a live change and clears on exit, independent of the OS", async () => {
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
+    });
+    vi.mocked(invoke).mockImplementation(async (channel: string) => (
+      channel === "state:get" ? { value: { theme: "light", themeId: DEFAULT_THEME_ID } } : { value: null }
+    ) as never);
+    await act(async () => { await useAppearance.getState().load(); });
+    const root = document.documentElement;
+    expect(useAppearance.getState().resolvedMode).toBe("light");
+
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    expect(root.getAttribute("data-studio-theme")).toBe("light");
+
+    await act(async () => { await useAppearance.getState().setMode("dark"); });
+    expect(root.getAttribute("data-studio-theme")).toBe("dark");
+
+    await act(async () => { await useAppearance.getState().setMode("light"); });
+    expect(root.getAttribute("data-studio-theme")).toBe("light");
+
+    view.unmount();
+    expect(root.hasAttribute("data-studio-theme")).toBe(false);
+    expect(root.hasAttribute("data-studio-v2")).toBe(false);
+    vi.mocked(invoke).mockImplementation(async () => ({ value: null }) as never);
   });
 });
 

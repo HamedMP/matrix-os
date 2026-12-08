@@ -53,7 +53,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
   const [selection, setSelection] = useState<"all" | string>("all");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
-  useStudioRootAttributes(true, "system", desktopStudioMaterial());
+  useStudioRootAttributes(true, undefined, desktopStudioMaterial());
 
   const facts = local.state.status === "ready" ? local.state.facts : NO_FACTS;
   const machines = ssh.state.status === "ready" ? ssh.state.machines : NO_MACHINES;
