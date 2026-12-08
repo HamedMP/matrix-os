@@ -81,8 +81,9 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
   const openTeam = () => {
     host.openTab(teamTabRef(environment.getActiveOrganization()?.organizationId), { title: "Team" });
   };
+  const openOrganizationSettings = () => host.openSettings("organization");
   const openInvites = () => {
-    if (environment.getActiveOrganization()) host.openSettings("organization");
+    if (environment.getActiveOrganization()) openOrganizationSettings();
     else openTeam();
   };
 
@@ -108,7 +109,7 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
     const organizationId = readOrganizationId(tabRef) ?? active?.organizationId ?? null;
     if (!organizationId) return <EmptyState icon={Users} title="No organization"
       description="Open an invite link to join."
-      actions={<Button tone="studio" size="sm" onClick={() => host.openSettings("organization")}>Choose organization</Button>} />;
+      actions={<Button tone="studio" size="sm" onClick={openOrganizationSettings}>Choose organization</Button>} />;
     return (
       <TeamSettingsPanel
         client={environment.client}
