@@ -289,6 +289,24 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         return view(next);
       });
     },
+    /**
+     * S-B6: start the next version from a submitted draft. The listing details and decisions carry
+     * over; the app is re-copied and only changed or added files lose their checks (R-PS-4).
+     */
+    async newVersion(id: string): Promise<StorePublishDraft> {
+      return withLock(id, async () => {
+        const draft = await get(id);
+        if (!draft.submission) throw new StoreError("conflict");
+        if (activeScrub === id) throw new StoreError("busy");
+        const files = await makeCleanCopy(join(options.homePath, "apps", draft.appSlug), join(root, id, "clean"));
+        const state = applyFileHashes(draft.state, Object.fromEntries(files.map(f => [f.path, f.sha256])));
+        const changed = files.filter(f => draft.state.files[f.path]?.sha256 !== f.sha256).length + Object.keys(draft.state.files).filter(p => !files.some(f => f.path === p)).length;
+        const next: StoredDraft = { ...draft, files, state, submission: null, revision: draft.revision + 1, step: "details",
+          scrub: { ...idleScrub(files.length), filesChecked: files.length - changed }, updatedAt: new Date(now()).toISOString() };
+        await persist(next);
+        return view(next);
+      });
+    },
     close(): void { closed = true; },
   };
 }

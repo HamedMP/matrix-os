@@ -166,6 +166,20 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect(paths.some(p => p.startsWith("node_modules") || p.startsWith("."))).toBe(false);
     expect(JSON.stringify(sent.body.scrubSummary)).not.toContain("@");
     expect((await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" })).status).toBe(409);
+
+    // S-B6: a new version keeps decisions for unchanged files and rechecks only what changed.
+    await writeFile(join(appDir("garden"), "src/photos.ts"), "const hero = 'assets/rose.jpg';");
+    const next = StorePublishDraftSchema.parse(await (await send(app, "POST", `/api/store/drafts/${draft.id}/new-version`, { type: "new_version" })).json());
+    expect(next).toMatchObject({ step: "details", submission: null, canSubmit: { ok: false, reason: "scrub_incomplete" } });
+    expect(next.findings.some(f => f.file === "src/photos.ts")).toBe(false);
+    expect(next.findings.find(f => f.file === "src/app.ts" && f.kind === "personal")?.state).toBe("removed");
+    expect(next.scrub.filesTotal - next.scrub.filesChecked).toBe(1);
+    await send(app, "POST", `/api/store/drafts/${draft.id}/scrub`, { type: "start" });
+    const rescanned = await waitScrub(app, draft.id);
+    expect(rescanned.canSubmit).toEqual({ ok: true, reason: "ok" });
+    const second = await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" });
+    expect(second.status).toBe(200);
+    expect(submitted).toHaveLength(2);
   });
 
   it("without a platform the submit answers unavailable, never a fake success", async () => {

@@ -122,7 +122,7 @@ export function Publishing({ client }: { client: StoreClient }) {
       </>
     );
   }
-  const current: Step = draft.submission ? "submitted" : step ?? (draft.scrub.status === "running" ? "privacy" : draft.step === "privacy" && draft.scrub.status === "done" ? "review" : draft.step);
+  const current: Step = draft.submission ? "submitted" : step === "submitted" ? draft.step : step ?? (draft.scrub.status === "running" ? "privacy" : draft.step === "privacy" && draft.scrub.status === "done" ? "review" : draft.step);
   const index = STEPS.findIndex(s => s.id === current);
   return (
     <section className="mxs-publishing" aria-labelledby="mxs-publishing-title">
@@ -171,7 +171,7 @@ function PublishStep({ current, draft, busy, client, run, patch, setStep }: {
     case "ready":
       return <ReadyToSubmit draft={draft} busy={busy} onSubmit={() => run(() => client.draftAction(draft.id, "submit"), "submitted")} />;
     case "submitted":
-      return <SubmittedTimeline client={client} draft={draft} />;
+      return <SubmittedTimeline client={client} draft={draft} busy={busy} onNewVersion={() => run(() => client.draftAction(draft.id, "new-version"), "details")} />;
     default: {
       const exhaustive: never = current;
       return exhaustive;

@@ -6,7 +6,7 @@ import { shouldPollTimeline, timelineSteps } from "./submitted-timeline-model.js
 const POLL_MS = 5_000;
 
 /** 79.18 Submitted, in review: polls the publisher listing while checks or review are pending. */
-export function SubmittedTimeline({ client, draft }: { client: StoreClient; draft: StorePublishDraft }) {
+export function SubmittedTimeline({ client, draft, busy, onNewVersion }: { client: StoreClient; draft: StorePublishDraft; busy?: boolean; onNewVersion?(): void }) {
   const [listing, setListing] = useState<StorePublisherListing | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [tick, setTick] = useState(0);
@@ -41,6 +41,10 @@ export function SubmittedTimeline({ client, draft }: { client: StoreClient; draf
       <ol className="mxs-timeline">
         {steps.map(step => <li key={step.label} data-state={step.state}><strong>{step.label}</strong>{step.detail ? <span className="mxs-muted"> · {step.detail}</span> : null}</li>)}
       </ol>
+      {/* A new version is offered once this one is settled (live or rejected); live users keep it until the next passes. */}
+      {onNewVersion && (live || steps[3]?.state === "failed") ? (
+        <div className="mxs-dialog__actions"><button type="button" className="mxs-btn mxs-btn--soft" disabled={busy} onClick={onNewVersion}>Publish a new version</button></div>
+      ) : null}
     </section>
   );
 }

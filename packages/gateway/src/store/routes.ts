@@ -285,6 +285,15 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     } catch (error) { return mapStoreError(c, error); }
   });
 
+  app.post("/api/store/drafts/:id/new-version", smallBody, async c => {
+    try {
+      requirePublishSwitch();
+      const id = draftId(c);
+      if (!ActionSchema("new_version").safeParse(await readBody(c)).success) throw new StoreError("invalid_request");
+      return c.json(await drafts.newVersion(id));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
   app.get("/api/store/publisher/listings", async c => {
     try {
       if (!platform?.publisherListings) return c.json({ items: [] , available: false });
