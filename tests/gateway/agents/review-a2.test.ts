@@ -1,4 +1,7 @@
 import { once } from "node:events";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { serve } from "@hono/node-server";
 import { Hono, type Context } from "hono";
 import { Kysely } from "kysely";
@@ -128,20 +131,21 @@ describe("approval review findings", () => {
     expect((await post(`/api/agents/approvals/${approval.id}/applied`, { caller: CALLER_A, requestId: "guessed", revision: 1 })).status).toBe(403);
     expect((await post(`/api/agents/approvals/${approval.id}/applied`, { caller: CALLER_A, revision: 1 })).status).toBe(400);
     // Another agent session in the same tab is not the pane that was asked.
-    expect(await (await post("/api/agents/approvals/pane-resolved", { caller: CALLER_A, sessionGeneration: "another-session" })).json()).toEqual({ resolved: 0 });
-    expect((await post("/api/agents/approvals/pane-resolved", { caller: CALLER_A })).status).toBe(400);
+    const requests = [approval.requestId];
+    expect(await (await post("/api/agents/approvals/pane-resolved", { caller: CALLER_A, sessionGeneration: "another-session", requests })).json()).toEqual({ resolved: 0 });
+    expect((await post("/api/agents/approvals/pane-resolved", { caller: CALLER_A, requests })).status).toBe(400);
 
     // The tab id was reused by a new terminal: the runtime reports another incarnation.
     incarnation = INCARNATION_2;
     expect((await awaitAs(approval.id, CALLER_A, "hook-secret-1")).status).toBe(403);
-    expect(await (await post("/api/agents/approvals/pane-resolved", { caller: CALLER_A, sessionGeneration: "gen-1" })).json()).toEqual({ resolved: 0 });
+    expect(await (await post("/api/agents/approvals/pane-resolved", { caller: CALLER_A, sessionGeneration: "gen-1", requests })).json()).toEqual({ resolved: 0 });
     expect((await services.approvals.get(OWNER, approval.id)).state).toBe("pending");
 
     incarnation = INCARNATION_1;
     const mine = await awaitAs(approval.id, CALLER_A, "hook-secret-1");
     expect(mine.status).toBe(200);
     expect(await mine.json()).toMatchObject({ state: "pending", holdExpired: false });
-    expect(await (await post("/api/agents/approvals/pane-resolved", { caller: CALLER_A, sessionGeneration: "gen-1" })).json()).toEqual({ resolved: 1 });
+    expect(await (await post("/api/agents/approvals/pane-resolved", { caller: CALLER_A, sessionGeneration: "gen-1", requests })).json()).toEqual({ resolved: 1 });
   });
 
   // Fault detected (Codex P1-2, Greptile 4177 approvals-service.ts:304): the "Answer in the
@@ -153,7 +157,7 @@ describe("approval review findings", () => {
     expect(await openItems()).toMatchObject([{ title: "Answer in the pane" }]);
     expect(await services.approvals.hasOpenItemForTab(OWNER, { workspaceId: "w1", tabId: "ta" })).toBe(true);
 
-    expect(await (await post("/api/agents/approvals/pane-resolved", { caller: CALLER_A, sessionGeneration: "gen-1" })).json()).toEqual({ resolved: 1 });
+    expect(await (await post("/api/agents/approvals/pane-resolved", { caller: CALLER_A, sessionGeneration: "gen-1", requests: [approval.requestId] })).json()).toEqual({ resolved: 1 });
     expect(await openItems()).toHaveLength(0);
     expect(await services.approvals.hasOpenItemForTab(OWNER, { workspaceId: "w1", tabId: "ta" })).toBe(false);
     expect((await services.approvals.get(OWNER, approval.id)).state).toBe("expired");
@@ -367,13 +371,20 @@ describe("approval bridge across a gateway restart", () => {
   });
 
   it("tells the gateway which session's pane moved on", async () => {
-    const pending = requestApproval({ connection: async () => ({ gatewayUrl, token }), caller: CALLER_A, harness: "claude", payload, holdMs: 20_000, retryDelayMs: 20 });
-    const approval = await pendingApproval();
-    await notifyPaneResolved({ connection: { gatewayUrl, token }, caller: CALLER_A, payload: { session_id: "some-other-session" } });
-    expect((await services.approvals.get(OWNER, approval.id)).state).toBe("pending");
-    await notifyPaneResolved({ connection: { gatewayUrl, token }, caller: CALLER_A, payload: { session_id: "sess-a2" } });
-    expect(await pending).toBeNull();
-    expect((await services.approvals.get(OWNER, approval.id)).state).toBe("resolved_elsewhere");
+    const homePath = await mkdtemp(join(tmpdir(), "ws4-a2-prompts-"));
+    try {
+      const pending = requestApproval({ connection: async () => ({ gatewayUrl, token }), caller: CALLER_A, harness: "claude", payload, holdMs: 20_000, retryDelayMs: 20, homePath });
+      const approval = await pendingApproval();
+      // The hook notes its prompt once the registration answered; the pane's later hooks read that note.
+      await vi.waitFor(async () => expect(await readdir(join(homePath, "system", "agent-sessions", "approval-prompts"))).toHaveLength(1), { timeout: 5_000, interval: 20 });
+      await notifyPaneResolved({ connection: { gatewayUrl, token }, caller: CALLER_A, payload: { session_id: "some-other-session" }, homePath });
+      expect((await services.approvals.get(OWNER, approval.id)).state).toBe("pending");
+      await notifyPaneResolved({ connection: { gatewayUrl, token }, caller: CALLER_A, payload: { session_id: "sess-a2" }, homePath });
+      expect(await pending).toBeNull();
+      expect((await services.approvals.get(OWNER, approval.id)).state).toBe("resolved_elsewhere");
+    } finally {
+      await rm(homePath, { recursive: true, force: true });
+    }
   }, 20_000);
 });
 
@@ -404,7 +415,7 @@ describe("agent items and computer banners", () => {
   it("sends an unfocused desktop no frame it cannot parse and still pushes to the phone", async () => {
     const send = vi.fn(async () => undefined);
     router = createNotificationRouter({
-      db: fixture.db as unknown as Kysely<NotificationDatabase>, ownerId: OWNER, now: () => clock, presence,
+      db: fixture.db as unknown as Kysely<NotificationDatabase>, ownerId: OWNER, now: () => clock, presence, agentsEnabled: async () => true,
       preferences: async () => ({ ...DEFAULT_NOTIFICATION_PREFERENCES, phone: { ...DEFAULT_NOTIFICATION_PREFERENCES.phone, mode: "always" } }),
       transport: { send },
     });

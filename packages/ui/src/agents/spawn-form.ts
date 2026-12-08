@@ -41,8 +41,12 @@ export function parseLabel(text: string): [string, string] | null {
   return [key, value];
 }
 
-/** Builds the validated request, or the first field that is wrong. */
-export function spawnRequestFrom(state: SpawnFormState, parentNodeId?: string): { ok: true; request: SpawnRequest } | { ok: false; field: "name" | "labels" | "cwd" | "target" } {
+/**
+ * Builds the validated request, or the first field that is wrong. A retry of the same
+ * submission passes the `clientRequestId` it used before: the server then returns the agent
+ * the first try made instead of starting a second one.
+ */
+export function spawnRequestFrom(state: SpawnFormState, parentNodeId?: string, clientRequestId: string = randomRequestId()): { ok: true; request: SpawnRequest } | { ok: false; field: "name" | "labels" | "cwd" | "target" } {
   if (state.target === "computer") return { ok: false, field: "target" };
   const labels: Record<string, string> = {};
   for (const label of state.labels) {
@@ -56,7 +60,7 @@ export function spawnRequestFrom(state: SpawnFormState, parentNodeId?: string): 
     ...(state.task.trim() ? { task: state.task.trim() } : {}),
     background: state.background, lifetime: state.endWithParent ? "end_with_parent" : "outlive", keep: state.keep, pinSide: state.pinSide,
     ...(parentNodeId ? { parentNodeId } : {}),
-    clientRequestId: randomRequestId(),
+    clientRequestId,
   });
   if (!parsed.success) {
     const path = String(parsed.error.issues[0]?.path[0] ?? "name");

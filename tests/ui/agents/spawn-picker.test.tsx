@@ -66,4 +66,32 @@ describe("spawn picker (80.1)", () => {
     expect(runs[0]).toMatchObject({ cwd: "/home/matrix/projects/site", argv: ["claude"] });
     expect(screen.getByRole("button", { name: /Computer…/ })).toBeDisabled();
   });
+
+  // Fault detected (Codex R2 P1-3): the agent started but its answer was lost; Retry sent a new
+  // request id, so the gateway started a second agent for the same submission.
+  it("retries a submission whose answer was lost under the same request id, so only one agent starts", async () => {
+    const onSpawned = vi.fn();
+    const real = createAgentsClient(gatewayTransport(services));
+    let answersLost = 1;
+    const client = {
+      ...real,
+      spawn: async (request: Parameters<typeof real.spawn>[0]) => {
+        const answer = await real.spawn(request);
+        if (answersLost > 0) { answersLost -= 1; throw new Error("connection lost"); }
+        return answer;
+      },
+    };
+    render(<SpawnPicker open onClose={vi.fn()} client={client} onSpawned={onSpawned} />);
+    fireEvent.change(screen.getByPlaceholderText("site-redesign"), { target: { value: "lint-fix" } });
+    fireEvent.click(screen.getByTestId("spawn-submit"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong · Retry");
+    fireEvent.click(screen.getByTestId("spawn-submit"));
+    await waitFor(() => expect(onSpawned).toHaveBeenCalledTimes(1));
+    expect(runs).toHaveLength(1);
+    // The next submission is a new one.
+    fireEvent.change(screen.getByPlaceholderText("site-redesign"), { target: { value: "docs" } });
+    fireEvent.click(screen.getByTestId("spawn-submit"));
+    await waitFor(() => expect(onSpawned).toHaveBeenCalledTimes(2));
+    expect(runs.map((run) => run.name)).toEqual(["lint-fix", "docs"]);
+  });
 });

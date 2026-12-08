@@ -26,7 +26,7 @@ describe("agent attention pushes (INB-10, D24)", () => {
     db = fixture.db as unknown as Kysely<NotificationDatabase>;
     await bootstrapNotificationDatabase(db);
     router = createNotificationRouter({
-      db, ownerId: OWNER, now: () => clock,
+      db, ownerId: OWNER, now: () => clock, agentsEnabled: async () => true,
       preferences: async () => ({ ...DEFAULT_NOTIFICATION_PREFERENCES, phone: { ...DEFAULT_NOTIFICATION_PREFERENCES.phone, mode: "always" } }),
       transport: { send: vi.fn(async (push: AttentionPush) => { sent.push(AttentionPushSchema.parse(push)); }) },
     });

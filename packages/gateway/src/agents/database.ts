@@ -67,6 +67,8 @@ export interface AgentApprovalsTable {
   created_at: Timestamp;
   decided_at: Timestamp | null;
   applied_at: Timestamp | null;
+  /** The card takes an answer only until this (the hook renews it while it waits); null until the hook's next poll. */
+  hook_lease_until: Timestamp | null;
 }
 
 export interface AgentNodesTable {
@@ -540,6 +542,11 @@ async function addRaceLaunchClaim(trx: Transaction<AgentsDatabase>): Promise<voi
   await sql`UPDATE agent_race_entries SET launch_claimed_at = COALESCE(started_at, now()) WHERE node_id IS NOT NULL`.execute(trx);
 }
 
+/** APR-4: a card is answerable only while its hook's lease runs (additive; older rows have none until their hook polls again). */
+async function addApprovalHookLease(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`ALTER TABLE agent_approvals ADD COLUMN hook_lease_until timestamptz`.execute(trx);
+}
+
 /** BRD-1 broadcasts (C5). */
 async function createBroadcasts(trx: Transaction<AgentsDatabase>): Promise<void> {
   await sql`CREATE TABLE agent_broadcasts (
@@ -732,7 +739,7 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 12, name: "race_cleanup_and_test_status", up: addRaceCleanupAndTestStatus },
   { version: 13, name: "parallel_wait_edges", up: allowParallelWaitEdges },
   { version: 14, name: "race_launch_claim", up: addRaceLaunchClaim },
-  // v15 belongs to the approval hook lease; versions apply in ascending order whichever lands first.
+  { version: 15, name: "approval_hook_lease", up: addApprovalHookLease },
   { version: 16, name: "broadcast_attempt_claims", up: addBroadcastAttemptClaims },
 ];
 

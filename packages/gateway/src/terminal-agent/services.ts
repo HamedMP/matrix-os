@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { createLaunchProjects, type LaunchProjectLookup } from "./launch-project.js";
 import type { TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
@@ -40,12 +41,21 @@ export interface TerminalAgentServices {
   close(): Promise<void>;
 }
 
-/** The label a WS-4 launch carries, so an interrupted spawn's terminal can be found by its request id. */
+/** The label a WS-4 launch carries when a slot is free; `matrix shell` users see which spawn made a tab. */
 export const SPAWN_REQUEST_LABEL = "matrix.spawn-request";
+/** How many launches one request can have had: each launch after an ended one takes the next id. */
+const MAX_LAUNCHES_PER_REQUEST = 8;
+/**
+ * The tab ids a spawn request's launches are created under, in order. The id is the launch's
+ * identity: the runtime has it from the moment the tab exists, whatever labels the tab carries
+ * and whether or not the gateway lived to write its record.
+ */
+const launchTabIds = (requestId: string): string[] => Array.from({ length: MAX_LAUNCHES_PER_REQUEST }, (_, launch) =>
+  `tt_${createHash("sha256").update(`matrix-spawn-launch-v1\0${requestId}\0${launch}`).digest("hex").slice(0, 32)}`);
 
 export interface AdmittedTerminalCalls {
   /**
-   * `requestId` (the spawn's clientRequestId) is kept on the tab so `findLaunch` can find it later.
+   * `requestId` (the spawn's clientRequestId) decides the tab's id, so `findLaunch` can find it later.
    * The project is the one named or, when none is, the one that owns `cwd`: a launch that gives
    * only a folder passes the same fence and lands in that project's workspace.
    */
@@ -173,9 +183,16 @@ export function createTerminalAgentServices(options: {
       ask: async (input) => orchestrationOrFail().ask(input),
     },
   };
+  /** Every tab, running or ended, that a launch for this request was created under. */
+  const launchTabs = async (requestId: string) => {
+    const ids = launchTabIds(requestId);
+    const tabs = (await runtime.listWorkspaces()).flatMap((workspace) => workspace.tabs
+      .filter((tab) => ids.includes(tab.id)).map((tab) => ({ ref: { workspaceId: workspace.id, tabId: tab.id }, tab })));
+    return { ids, tabs };
+  };
   const admitted: AdmittedTerminalCalls = {
     run: async ({ requestId, ...input }) => {
-      // A launch that already uses every label slot goes untagged rather than refused.
+      // The label is a convenience only: a launch that uses every label slot simply has none.
       const tagged = requestId && Object.keys(input.labels ?? {}).length < MAX_TERMINAL_LABELS;
       const labels = tagged ? { ...input.labels, [SPAWN_REQUEST_LABEL]: requestId } : input.labels;
       // The authoritative project: a folder inside a project is fenced with it even when the caller names none.
@@ -183,19 +200,29 @@ export function createTerminalAgentServices(options: {
       // Admitted until the tab exists. The wait for the agent and its first message (up to a minute)
       // runs outside, so several launches in one project (a race) do not queue behind each other.
       let launched!: Promise<TerminalRunResult>;
-      await admitProject(projectId, "run", () => new Promise<void>((started, failed) => {
-        launched = agents.run({
-          ...input, ...(projectId ? { projectId } : {}), ...(labels ? { labels } : {}),
-          onStarted: (start) => {
-            try {
-              input.onStarted?.(start);
-            } finally {
-              started();
-            }
-          },
+      await admitProject(projectId, "run", async () => {
+        let tabId: string | undefined;
+        if (requestId) {
+          // The tab id comes from the request, so a retry finds (and never duplicates) its launch.
+          // An ended tab keeps its id in the runtime, so a launch after it takes the next one.
+          const { ids, tabs } = await launchTabs(requestId);
+          tabId = ids.find((id) => !tabs.some((used) => used.tab.id === id));
+          if (!tabId) throw new TerminalAgentVerbError("finished");
+        }
+        await new Promise<void>((started, failed) => {
+          launched = agents.run({
+            ...input, ...(projectId ? { projectId } : {}), ...(labels ? { labels } : {}), ...(tabId ? { tabId } : {}),
+            onStarted: (start) => {
+              try {
+                input.onStarted?.(start);
+              } finally {
+                started();
+              }
+            },
+          });
+          launched.then(() => started(), failed);
         });
-        launched.then(() => started(), failed);
-      }));
+      });
       return launched;
     },
     forProject: async (project, kind, operation) => admitProject(await launchProjects.byRef(project), kind, operation),
@@ -205,7 +232,13 @@ export function createTerminalAgentServices(options: {
     // `agents.stop` admits the workspace itself.
     stop: (ref) => agents.stop(ref),
     discard: (ref, incarnation) => runtime.terminateTab(ref, incarnation),
-    findLaunch: async (requestId) => (await agents.findByLabel(SPAWN_REQUEST_LABEL, requestId))[0] ?? null,
+    findLaunch: async (requestId) => {
+      const running = (await launchTabs(requestId)).tabs
+        .find(({ tab }) => tab.accessScope === "owner" && tab.status !== "exited" && tab.status !== "failed");
+      if (running) return { ref: running.ref, ...(running.tab.incarnation ? { incarnation: running.tab.incarnation } : {}) };
+      // A tab the runtime created under its own id (one that did not take the requested id) is found by its label.
+      return (await agents.findByLabel(SPAWN_REQUEST_LABEL, requestId))[0] ?? null;
+    },
   };
   return {
     inputActivity, status, verbs, waiter, events, templates, agents, kernelTools, admitted,
