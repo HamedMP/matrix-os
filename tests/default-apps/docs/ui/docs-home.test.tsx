@@ -211,6 +211,29 @@ describe("Docs home content (HOME-2)", () => {
     await waitFor(() => expect(screen.queryByText(/Changed elsewhere/)).toBeNull());
   });
 
+  // Fault (Codex P1): keep mine, then use theirs while keep mine is still looking the row up:
+  // the stale keep mine still sends the owner's earlier choice.
+  it("lets use theirs cancel a keep mine that is still looking up the row", async () => {
+    const { state } = installOfficeHome(true, { rows: [row("Documents/a.docx")], conflictNext: true });
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { list: (input: unknown) => Promise<unknown>; pin: (input: unknown) => Promise<unknown> } } }).MatrixOS.officeHome;
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Pin a.docx" }));
+    expect(await screen.findByText(/Changed elsewhere/)).toBeTruthy();
+    const originalList = officeHome.list;
+    const releases: Array<() => void> = [];
+    officeHome.list = async (input) => { await new Promise<void>((resolve) => { releases.push(resolve); }); return originalList(input); };
+    const pins: unknown[] = [];
+    const originalPin = officeHome.pin;
+    officeHome.pin = async (input) => { pins.push(input); return originalPin(input); };
+    fireEvent.click(screen.getByRole("button", { name: "keep mine" }));
+    fireEvent.click(screen.getByRole("button", { name: "use theirs" }));
+    officeHome.list = originalList;
+    // Let every waiting lookup through, including keep mine's.
+    for (let round = 0; round < 5; round++) { for (const release of releases.splice(0)) release(); await new Promise((resolve) => setTimeout(resolve, 30)); }
+    expect(pins).toHaveLength(0);
+    expect(state.rows[0]?.pinnedAt).toBeNull();
+  });
+
   // Fault: keep mine cannot find a row reached through Show more and drops the choice.
   it("keeps mine on a row beyond the first page", async () => {
     const { state } = installOfficeHome(true, { rows: Array.from({ length: 52 }, (_, i) => row(`Documents/q-${i}.docx`)) });
