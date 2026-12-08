@@ -85,6 +85,27 @@ describe("address link provider", () => {
     expect(ranges[2]).toEqual([{ start: { x: 3, y: 3 }, end: { x: 1, y: 4 } }]);
   });
 
+  it("links an address that wraps after a long log prefix", async () => {
+    const term = new HeadlessTerminal({ cols: 200, rows: 30, allowProposedApi: true });
+    try {
+      await new Promise<void>((resolve) => term.write(`${"x".repeat(4_393)} main:site/3 done`, resolve));
+      const provider = createTerminalAddressLinkProvider(term, {
+        resolve: (address) => address === "main:site/3" ? { id: "t3" } : undefined,
+        attach: vi.fn(),
+      });
+      for (const row of [22, 23]) {
+        const callback = vi.fn();
+        provider.provideLinks(row, callback);
+        expect(callback).toHaveBeenCalledWith([expect.objectContaining({
+          text: "main:site/3",
+          range: { start: { x: 195, y: 22 }, end: { x: 5, y: 23 } },
+        })]);
+      }
+    } finally {
+      term.dispose();
+    }
+  });
+
   it("reports no links for empty or missing lines", () => {
     const provider = createTerminalAddressLinkProvider(buffer([""]), { resolve: () => ({}), attach: vi.fn() });
     const callback = vi.fn();

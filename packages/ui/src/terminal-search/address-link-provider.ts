@@ -49,13 +49,16 @@ export interface AddressLinkOptions<T> {
 
 /** Rows one wrapped line may span; longer lines are scanned in pieces. */
 const MAX_WRAPPED_ROWS = 32;
+// 32 computer characters + 64 space characters + 5 digits + two separators
+// and one boundary character. Every link on the requested row fits in this overlap.
+const ADDRESS_CONTEXT_LENGTH = 104;
 
 /** A row's text, with the cell each UTF-16 offset belongs to. */
 function rowText(line: AddressLinkBufferLine, row: number, trimRight: boolean): { text: string; cells: CellSpan[] } {
   if (!line.getCell || line.length === undefined) {
     // Without cell access, each string offset is one column.
     const text = line.translateToString(trimRight);
-    return { text, cells: Array.from(text, (_, x) => ({ row, x, width: 1 })) };
+    return { text, cells: Array.from({ length: text.length }, (_, x) => ({ row, x, width: 1 })) };
   }
   let text = "";
   const cells: CellSpan[] = [];
@@ -91,13 +94,21 @@ function wrappedLine(terminal: AddressLinkBuffer, row: number): { text: string; 
   }
   let text = "";
   const cells: CellSpan[] = [];
+  let startColumn = 0;
+  let endColumn = 0;
   rows.forEach((line, index) => {
     // A row that wraps keeps its full width so the text continues across the edge.
     const part = rowText(line, index, index === rows.length - 1);
+    if (firstRow + index === row) {
+      startColumn = text.length;
+      endColumn = startColumn + part.text.length;
+    }
     text += part.text;
     cells.push(...part.cells);
   });
-  return { text, firstRow, cells };
+  const start = Math.max(0, startColumn - ADDRESS_CONTEXT_LENGTH);
+  const end = endColumn + ADDRESS_CONTEXT_LENGTH;
+  return { text: text.slice(start, end), firstRow, cells: cells.slice(start, end) };
 }
 
 /** The 1-based buffer cell where a text offset starts, or (with `end`) where its character ends. */
