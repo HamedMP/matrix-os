@@ -34,7 +34,7 @@ describe("agent approvals", () => {
   }
   const post = (path: string, body: unknown) => app().request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const decide = (id: string, overrides: Record<string, unknown> = {}) => post(`/api/agents/approvals/${id}/decision`, {
-    decision: "allow_once", actionDigest: DIGEST, sessionGeneration: "gen-1", baseRevision: 1, clientRequestId: "client-req-1", device: "mac", ...overrides,
+    decision: "allow_once", actionDigest: DIGEST, sessionGeneration: "gen-1", revision: 1, clientRequestId: "client-req-1", device: "mac", ...overrides,
   });
 
   beforeEach(async () => {
@@ -86,7 +86,7 @@ describe("agent approvals", () => {
     const { approval } = await (await post("/api/agents/approvals", registration())).json();
     expect((await decide(approval.id, { actionDigest: "b".repeat(64) })).status).toBe(409);
     expect((await decide(approval.id, { sessionGeneration: "gen-2", clientRequestId: "client-req-3" })).status).toBe(409);
-    expect((await decide(approval.id, { baseRevision: 2, clientRequestId: "client-req-4" })).status).toBe(409);
+    expect((await decide(approval.id, { revision: 2, clientRequestId: "client-req-4" })).status).toBe(409);
     expect((await decide(approval.id, { clientRequestId: "client-req-5" })).status).toBe(200);
   });
 
@@ -135,22 +135,32 @@ describe("agent approvals", () => {
     const { approval } = await (await post("/api/agents/approvals", registration())).json();
     const decided = (await (await decide(approval.id)).json()).approval;
     human = false;
-    expect((await post(`/api/agents/approvals/${approval.id}/revoke`, { decisionId: "client-req-1", baseRevision: decided.revision, device: "mac" })).status).toBe(403);
+    expect((await post(`/api/agents/approvals/${approval.id}/revoke`, { decisionId: "client-req-1", revision: decided.revision, device: "mac" })).status).toBe(403);
     human = true;
-    expect((await post(`/api/agents/approvals/${approval.id}/revoke`, { decisionId: "someone-else-1", baseRevision: decided.revision, device: "mac" })).status).toBe(409);
-    const revoked = await (await post(`/api/agents/approvals/${approval.id}/revoke`, { decisionId: "client-req-1", baseRevision: decided.revision, device: "mac" })).json();
+    expect((await post(`/api/agents/approvals/${approval.id}/revoke`, { decisionId: "someone-else-1", revision: decided.revision, device: "mac" })).status).toBe(409);
+    const revoked = await (await post(`/api/agents/approvals/${approval.id}/revoke`, { decisionId: "client-req-1", revision: decided.revision, device: "mac" })).json();
     expect(revoked.approval).toMatchObject({ state: "pending", decision: null, decisionId: null });
     // Exactly once: the same revoke again is stale.
-    expect((await post(`/api/agents/approvals/${approval.id}/revoke`, { decisionId: "client-req-1", baseRevision: decided.revision, device: "mac" })).status).toBe(409);
+    expect((await post(`/api/agents/approvals/${approval.id}/revoke`, { decisionId: "client-req-1", revision: decided.revision, device: "mac" })).status).toBe(409);
     // The bridge that saw the revoked decision cannot apply it.
     expect((await post(`/api/agents/approvals/${approval.id}/applied`, { caller: CALLER_A, revision: decided.revision })).status).toBe(409);
     // The item is back in the inbox, and a new decision can be made and consumed.
     expect((await services.inbox.list(OWNER, { filter: "all", limit: 10 })).items).toHaveLength(1);
-    const again = (await (await decide(approval.id, { clientRequestId: "client-req-7", baseRevision: revoked.approval.revision, decision: "deny" })).json()).approval;
+    const again = (await (await decide(approval.id, { clientRequestId: "client-req-7", revision: revoked.approval.revision, decision: "deny" })).json()).approval;
     expect((await post(`/api/agents/approvals/${approval.id}/applied`, { caller: CALLER_A, revision: again.revision })).status).toBe(200);
-    const late = await post(`/api/agents/approvals/${approval.id}/revoke`, { decisionId: "client-req-7", baseRevision: again.revision, device: "mac" });
+    const late = await post(`/api/agents/approvals/${approval.id}/revoke`, { decisionId: "client-req-7", revision: again.revision, device: "mac" });
     expect(late.status).toBe(409);
     expect((await late.json()).error).toBe("conflict");
+  });
+
+  it("the decision port is the APR-8 signature and replays the same clientRequestId", async () => {
+    const { approval } = await (await post("/api/agents/approvals", registration())).json();
+    const input = { approvalId: approval.id, revision: 1, decision: "deny" as const, actionDigest: DIGEST, sessionGeneration: "gen-1", clientRequestId: "port-req-1", actor: { kind: "human" as const, via: "voice" as const } };
+    const first = await services.approvalDecisions.decide(input);
+    expect(first).toMatchObject({ outcome: "deny", revision: 2, replayed: false });
+    expect(await services.approvalDecisions.decide(input)).toMatchObject({ outcome: "deny", revision: 2, replayed: true });
+    expect((await services.approvals.get(OWNER, approval.id)).decidedVia).toBe("voice");
+    await expect(services.approvalDecisions.decide({ ...input, clientRequestId: "port-req-2" })).rejects.toMatchObject({ code: "stale_approval" });
   });
 
   it("the sweep expires holds nobody polls, and close resolves held awaits", async () => {
@@ -158,7 +168,7 @@ describe("agent approvals", () => {
     clock += 10_000;
     expect(await services.approvals.sweep(OWNER)).toBe(1);
     expect((await services.approvals.get(OWNER, approval.id)).state).toBe("expired");
-    await expect(services.approvals.decide(OWNER, approval.id, { decision: "deny", actionDigest: DIGEST, sessionGeneration: "gen-1", baseRevision: 1, clientRequestId: "client-req-9", device: "x" }, { kind: "human", via: "mobile_action", device: "x" }))
+    await expect(services.approvals.decide(OWNER, approval.id, { decision: "deny", actionDigest: DIGEST, sessionGeneration: "gen-1", revision: 1, clientRequestId: "client-req-9", device: "x" }, { kind: "human", via: "mobile_action", device: "x" }))
       .rejects.toMatchObject({ code: "stale_approval" });
   });
 });

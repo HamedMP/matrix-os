@@ -37,15 +37,9 @@ export function approvalFromRow(row: Row): AgentApproval {
   });
 }
 
-/**
- * The single writer for agent approvals (2780 interfaces `ApprovalDecisionPort`).
- * Every surface (Studio, mobile action, channel link, voice) decides through here.
- */
-export interface ApprovalDecisionPort {
+export interface ApprovalsService {
+  /** The single writer; surfaces reach it through `ApprovalDecisionPort` (approvals/decision-port.ts). */
   decide(ownerId: string, approvalId: string, request: DecideApprovalRequest, actor: ApprovalActor): Promise<DecideApprovalResponse>;
-}
-
-export interface ApprovalsService extends ApprovalDecisionPort {
   register(ownerId: string, tab: TerminalTabRef & { title: string }, input: RegisterApprovalRequest): Promise<AgentApproval>;
   get(ownerId: string, approvalId: string): Promise<AgentApproval>;
   /** Undo a decision the bridge has not consumed: back to pending (or expired past the hold). */
@@ -219,10 +213,10 @@ export function createApprovalsService(options: {
       const result = await db.transaction().execute(async (trx) => {
         // APR-3: exactly one decision wins, checked in the write itself.
         const row = await trx.updateTable("agent_approvals").set({
-          state: "decided", decision: request.decision, decided_via: actor.device, client_request_id: request.clientRequestId,
+          state: "decided", decision: request.decision, decided_via: actor.device ?? request.device, client_request_id: request.clientRequestId,
           decided_at: at, revision: sql<number>`revision + 1`,
         }).where("owner_id", "=", ownerId).where("id", "=", approvalId).where("state", "=", "pending")
-          .where("revision", "=", request.baseRevision).where("action_digest", "=", request.actionDigest)
+          .where("revision", "=", request.revision).where("action_digest", "=", request.actionDigest)
           .where("session_generation", "=", request.sessionGeneration).where("hold_until", ">", at)
           .returningAll().executeTakeFirst();
         if (!row) {
@@ -261,7 +255,7 @@ export function createApprovalsService(options: {
           state: pastHold ? "expired" : "pending", decision: null, decided_via: null, client_request_id: null, decided_at: null,
           revision: sql<number>`revision + 1`,
         }).where("owner_id", "=", ownerId).where("id", "=", approvalId).where("state", "=", "decided")
-          .where("client_request_id", "=", request.decisionId).where("revision", "=", request.baseRevision)
+          .where("client_request_id", "=", request.decisionId).where("revision", "=", request.revision)
           .returningAll().executeTakeFirst();
         if (!revoked) {
           // Consumed (applied) means the harness already has it: conflict, never a silent undo.

@@ -71,7 +71,7 @@ describe("approvals service matches the TLA+ approval lifecycle", () => {
             case "decide": {
               const seen = base.get(step.surface);
               if (seen === undefined) break;
-              const request = { decision: step.decision, actionDigest: DIGEST, sessionGeneration: "g", baseRevision: seen, clientRequestId: `client-${step.surface}`, device: step.surface };
+              const request = { decision: step.decision, actionDigest: DIGEST, sessionGeneration: "g", revision: seen, clientRequestId: `client-${step.surface}`, device: step.surface };
               const shouldWin = state === "pending" && seen === current.revision && !holdPassed;
               const result = await service.decide(OWNER, approval.id, request, { kind: "human", via: "studio", device: step.surface }).then(
                 (value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
@@ -90,7 +90,7 @@ describe("approvals service matches the TLA+ approval lifecycle", () => {
             }
             case "replay":
               if (winner === step.surface) {
-                const replay = await service.decide(OWNER, approval.id, { decision: "allow_once", actionDigest: DIGEST, sessionGeneration: "g", baseRevision: 1, clientRequestId: `client-${step.surface}`, device: step.surface }, { kind: "human", via: "studio", device: step.surface });
+                const replay = await service.decide(OWNER, approval.id, { decision: "allow_once", actionDigest: DIGEST, sessionGeneration: "g", revision: 1, clientRequestId: `client-${step.surface}`, device: step.surface }, { kind: "human", via: "studio", device: step.surface });
                 expect(replay.replayed).toBe(true);
               }
               break;

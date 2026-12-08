@@ -91,7 +91,7 @@ postgres("agents on real PostgreSQL connections", () => {
       caller: { sessionName: `matrix-w-${"1".repeat(32)}`, paneId: "1" }, harness: "claude", requestId: "pg-race",
       sessionGeneration: "g", actionSummary: "Bash: git push", actionDigest: "c".repeat(64),
     });
-    const base = { actionDigest: "c".repeat(64), sessionGeneration: "g", baseRevision: approval.revision };
+    const base = { actionDigest: "c".repeat(64), sessionGeneration: "g", revision: approval.revision };
     const results = await Promise.allSettled([
       a.decide(OWNER, approval.id, { ...base, decision: "allow_once", clientRequestId: "pg-client-a", device: "mac" }, { kind: "human", via: "studio", device: "mac" }),
       b.decide(OWNER, approval.id, { ...base, decision: "deny", clientRequestId: "pg-client-b", device: "phone" }, { kind: "human", via: "mobile_action", device: "phone" }),

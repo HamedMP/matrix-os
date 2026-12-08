@@ -101,7 +101,8 @@ export const DecideApprovalRequestSchema = z.object({
   decision: ApprovalDecisionSchema,
   actionDigest: DigestSchema,
   sessionGeneration: z.string().min(1).max(64),
-  baseRevision: z.number().int().min(1),
+  /** The base revision the surface saw (APR-2). */
+  revision: z.number().int().min(1),
   clientRequestId: ClientRequestIdSchema,
   device: z.string().min(1).max(64),
 }).strict();
@@ -122,7 +123,7 @@ export type DecideApprovalResponse = z.infer<typeof DecideApprovalResponseSchema
 export const RevokeApprovalRequestSchema = z.object({
   /** The decision's clientRequestId. */
   decisionId: ClientRequestIdSchema,
-  baseRevision: z.number().int().min(1),
+  revision: z.number().int().min(1),
   device: z.string().min(1).max(64),
 }).strict();
 export type RevokeApprovalRequest = z.infer<typeof RevokeApprovalRequestSchema>;
@@ -147,7 +148,8 @@ export const ApprovalPaneResolvedRequestSchema = z.object({
 export const ApprovalActorSchema = z.object({
   kind: z.literal("human"),
   via: z.enum(["studio", "mobile_action", "channel_link", "voice"]),
-  device: z.string().min(1).max(64),
+  /** Shown as "Already answered on <device>"; defaults to the `via` label. */
+  device: z.string().min(1).max(64).optional(),
 }).strict();
 export type ApprovalActor = z.infer<typeof ApprovalActorSchema>;
 
