@@ -6,8 +6,8 @@
  * opens it in the composer.
  */
 import { useState } from "react";
-import { AlertCircle, Archive, Flag, FlagOff, Forward, Mail, MailOpen, Reply, ReplyAll, Trash2, X } from "lucide-react";
-import { EmptyState, Skeleton, Toolbar, ToolbarButton, ToolbarGroup, ToolbarSeparator } from "../../../_shared/office-ui";
+import { AlertCircle, Archive, Flag, FlagOff, Forward, Mail, MailOpen, Reply, ReplyAll, Sparkles, Trash2, X } from "lucide-react";
+import { EmptyState, Skeleton, Toolbar, ToolbarButton, ToolbarGroup, ToolbarSeparator, askContextLabel } from "../../../_shared/office-ui";
 import type { MailMessage, MailThread } from "../../../_shared/office-accounts/types/mail";
 import { sanitizeForQuote } from "../html";
 import type { DraftKind, MailState, ThreadKey } from "../model";
@@ -21,7 +21,8 @@ function lastSentMessage(thread: MailThread): MailMessage | undefined {
 }
 
 function Conversation({ thread, threadKey, flagged }: { thread: MailThread; threadKey: ThreadKey; flagged: boolean }) {
-  const { store, entries } = useMailUi();
+  const ui = useMailUi();
+  const { store, entries } = ui;
   const provider = entries.find((entry) => entry.account.id === thread.accountId)?.provider;
   const latest = thread.messages[thread.messages.length - 1];
   const lastSent = lastSentMessage(thread);
@@ -46,6 +47,7 @@ function Conversation({ thread, threadKey, flagged }: { thread: MailThread; thre
           <ToolbarButton label="Reply" icon={<Reply size={15} />} shortcut="R" disabled={!canRespond} onClick={() => respond("reply")} />
           <ToolbarButton label="Reply all" icon={<ReplyAll size={15} />} shortcut="A" disabled={!canRespond} onClick={() => respond("replyAll")} />
           <ToolbarButton label="Forward" icon={<Forward size={15} />} shortcut="F" disabled={!canRespond} onClick={() => respond("forward")} />
+          {ui.askAbout && <ToolbarButton label="Ask about this" icon={<Sparkles size={15} />} showLabel onClick={() => ui.askAbout?.(askContextLabel({ kind: "message", text: subject, anchor: { label: "", ref: "" } }))} />}
         </ToolbarGroup>
         <ToolbarSeparator />
         <ToolbarGroup label="Triage">

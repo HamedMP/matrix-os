@@ -158,3 +158,4 @@
   font-size: 0.8rem;
   color: var(--app-danger);
 }
+.mail-agent__context { padding: 8px 12px 0; }
