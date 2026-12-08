@@ -465,7 +465,6 @@ async function startPlatformServerWithCleanup(
   const appEnv = process.env;
   const serverFlags = createServerFeatureFlags({ env: appEnv });
   registerCustomMcpStartupCleanup(() => serverFlags.shutdown());
-  registerGrowthWorkers({ db, env: appEnv, flags: serverFlags, enabled: backgroundWorkersEnabled, registerCleanup: registerCustomMcpStartupCleanup });
   const freeTierConfig = loadConfiguredFreeTier(appEnv);
   // ENG-520: free plan events and owner plan identity (PostHog person properties, Clerk public metadata).
   // The PostHog client is created on first capture; shutdown drains pending syncs and flushes it.
@@ -1433,6 +1432,7 @@ async function startPlatformServerWithCleanup(
     growthFlags: serverFlags,
     env: appEnv,
   });
+  registerGrowthWorkers({ db, env: appEnv, flags: serverFlags, enabled: backgroundWorkersEnabled, registerCleanup: registerCustomMcpStartupCleanup, fundedRepository: fundedAiRepository });
   const processPosthogErrorTracker = createPostHogErrorTracker({
     service: 'matrix-platform',
   });

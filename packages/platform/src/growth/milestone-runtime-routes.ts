@@ -21,6 +21,8 @@ export interface MilestoneRouteDeps {
   platformSecret: string;
   gates: GrowthGates;
   capture?: (event: MilestoneTelemetryEvent, distinctId: string, properties: Record<string, string | number | boolean>) => void;
+  /** Runs after the activating report commits (referral rewards, R-REF-2); never inside its transaction. */
+  onActivated?: (clerkUserId: string) => void;
   now?: () => Date;
 }
 
@@ -72,7 +74,10 @@ export function createMilestoneRuntimeRoutes(deps: MilestoneRouteDeps): Hono {
         };
         if (report.data.milestone === 'agent_started') deps.capture?.('matrix_agent_started', machine.clerkUserId, props);
         if (report.data.milestone === 'agent_task_completed') deps.capture?.('matrix_agent_task_completed', machine.clerkUserId, props);
-        if (result.activated) deps.capture?.('matrix_activated', machine.clerkUserId, props);
+        if (result.activated) {
+          deps.capture?.('matrix_activated', machine.clerkUserId, props);
+          deps.onActivated?.(machine.clerkUserId);
+        }
         const body: MilestoneReportResponse = {
           milestone: report.data.milestone, firstTime: result.firstTime, activated: result.activated, count: result.count,
         };

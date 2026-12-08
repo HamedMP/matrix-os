@@ -152,6 +152,35 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
     CREATE INDEX IF NOT EXISTS growth_run_shares_owner_active ON growth_run_shares (clerk_user_id, created_at)
     WHERE revoked_at IS NULL
   `.execute(db);
+  // C2 (R-REF-1..4): one code per owner; one referral per referee.
+  await sql`
+    CREATE TABLE IF NOT EXISTS growth_referral_codes (
+      code TEXT PRIMARY KEY CHECK (code ~ '^[a-z0-9]{3,12}-[A-Za-z0-9]{3}$'),
+      clerk_user_id TEXT NOT NULL UNIQUE CHECK (clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS growth_referrals (
+      referee_clerk_user_id TEXT PRIMARY KEY CHECK (referee_clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      code TEXT NOT NULL,
+      referrer_clerk_user_id TEXT NOT NULL CHECK (referrer_clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      signed_up_at TIMESTAMPTZ NOT NULL,
+      computer_ready_at TIMESTAMPTZ,
+      activated_at TIMESTAMPTZ,
+      friend_reward_state TEXT NOT NULL DEFAULT 'pending'
+        CHECK (friend_reward_state IN ('pending', 'granted', 'rejected')),
+      referrer_reward_state TEXT NOT NULL DEFAULT 'pending'
+        CHECK (referrer_reward_state IN ('pending', 'granted', 'rejected')),
+      reject_reason TEXT CHECK (reject_reason IS NULL OR reject_reason ~ '^[a-z_]{1,64}$'),
+      CHECK (referee_clerk_user_id <> referrer_clerk_user_id)
+    )
+  `.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS growth_referrals_referrer ON growth_referrals (referrer_clerk_user_id)`.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS growth_referrals_pending ON growth_referrals (signed_up_at)
+    WHERE friend_reward_state = 'pending' OR referrer_reward_state = 'pending'
+  `.execute(db);
 }
 
 /**
@@ -320,4 +349,22 @@ export interface GrowthRunSharesTable {
   created_at: ColumnType<string, string | undefined, never>;
   revoked_at: string | null;
   view_count: ColumnType<number, number | undefined, number>;
+}
+
+export interface GrowthReferralCodesTable {
+  code: string;
+  clerk_user_id: string;
+  created_at: ColumnType<string, string | undefined, never>;
+}
+
+export interface GrowthReferralsTable {
+  referee_clerk_user_id: string;
+  code: string;
+  referrer_clerk_user_id: string;
+  signed_up_at: string;
+  computer_ready_at: string | null;
+  activated_at: string | null;
+  friend_reward_state: ColumnType<string, string | undefined, string>;
+  referrer_reward_state: ColumnType<string, string | undefined, string>;
+  reject_reason: string | null;
 }
