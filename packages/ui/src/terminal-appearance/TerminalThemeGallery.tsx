@@ -11,12 +11,19 @@ const TABS: Array<{ id: GalleryTab; label: string }> = [
 ];
 /** Past this many cards the grid is virtualised (T1); the gallery holds at most 200 user themes. */
 export const GALLERY_VIRTUALIZE_AFTER = 60;
-const COLUMNS = 4;
 
 export function filterGallery(themes: readonly TerminalTheme[], tab: GalleryTab): TerminalTheme[] {
   if (tab === "all") return [...themes];
   if (tab === "plugins") return themes.filter((theme) => theme.source === "plugin");
   return themes.filter((theme) => theme.base === tab);
+}
+
+/** Columns in the rendered grid: the cards that share the first card's row. The grid wraps with its panel's width. */
+function renderedColumns(cards: readonly HTMLElement[]): number {
+  const firstRow = cards[0]?.offsetTop;
+  let columns = 0;
+  while (columns < cards.length && cards[columns]!.offsetTop === firstRow) columns += 1;
+  return Math.max(1, columns);
 }
 
 export function TerminalThemeGallery(props: {
@@ -37,12 +44,14 @@ export function TerminalThemeGallery(props: {
   const activeIndex = Math.min(focusIndex, Math.max(0, visible.length - 1));
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: COLUMNS, ArrowUp: -COLUMNS }[event.key];
-    if (step === undefined) return;
+    if (!["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"].includes(event.key)) return;
     event.preventDefault();
+    const cards = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("[role='option']"));
+    const columns = renderedColumns(cards);
+    const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: columns, ArrowUp: -columns }[event.key] ?? 0;
     const next = Math.max(0, Math.min(visible.length - 1, activeIndex + step));
     setFocusIndex(next);
-    (event.currentTarget.querySelectorAll<HTMLElement>("[role='option']")[next])?.focus();
+    cards[next]?.focus();
   };
 
   return (
