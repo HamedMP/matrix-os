@@ -4,6 +4,8 @@ import { listApps } from "../apps.js";
 import { createAppsCreatedWatcher } from "../apps-created/watcher.js";
 import { createNewAppPlacer, type NewAppPlacementRepository } from "../apps-created/placement.js";
 import { FEATURE_GATE_PORT, setWs9FeatureGateSource, ws9FlagOn } from "../os-view-state/ws9-feature-gate.js";
+import { registerFileJobRoutes } from "../file-jobs/routes.js";
+import { recoverBatchRenames } from "../file-jobs/batch-rename.js";
 import { projectWriteAdmission, registerFileVersionRoutes, type ProjectWriteAdmit } from "../files/versions-routes.js";
 import { registerBrowserRouteRoutes } from "../browser-route/routes.js";
 import { createFileTagsRecentsRepository } from "../files/tags-recents-repository.js";
@@ -108,6 +110,12 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
       console.error("[ws9] File tags and recents unavailable:", error instanceof Error ? error.message : String(error));
     }
   }
+  // A batch rename a crash interrupted is rolled back before anything can touch those files.
+  try {
+    if (await recoverBatchRenames(ctx.homePath)) console.warn("[ws9] Rolled back an interrupted batch rename");
+  } catch (error: unknown) {
+    console.error("[ws9] Batch rename recovery failed:", error instanceof Error ? error.name : "UnknownError");
+  }
   // D25: flags come from WS-2's gate through the composer port, read lazily on each check.
   const releaseGate = setWs9FeatureGateSource(() => ctx.ports.get(FEATURE_GATE_PORT));
   const browserRoute = registerBrowserRouteRoutes({
@@ -127,6 +135,11 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
     onOsViewChanged: (ownerId, state) => ctx.broadcastToOwner(ownerId, { type: "os-view:changed", revision: state.revision, updatedAt: state.updatedAt }),
   });
   if (routes.placer) ctx.ports.provide(DESKTOP_ICONS_PLACE_NEW_PORT, routes.placer);
+  registerFileJobRoutes(ctx.app, {
+    homePath: ctx.homePath,
+    enabled: async () => (await ws9FlagOn(WS9_FLAGS.umbrella, ctx.env)) && ws9FlagOn(WS9_FLAGS.workstream, ctx.env),
+    ownerOf: (c) => ctx.requirePrincipal(c).userId,
+  });
   if (tagsRecents) {
     registerFileTagsRecentsRoutes(ctx.app, {
       homePath: ctx.homePath,

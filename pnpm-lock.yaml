@@ -824,6 +824,9 @@ importers:
       chokidar:
         specifier: ^4.0.0
         version: 4.0.3
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
       glob:
         specifier: ^13.0.6
         version: 13.0.6
