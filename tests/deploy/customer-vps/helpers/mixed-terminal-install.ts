@@ -1,8 +1,10 @@
 import { execFile } from "node:child_process";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { expect } from "vitest";
-import { engineSessionName } from "../../../../packages/terminal-runtime/src/engine-routing-adapter.js";
+import { TerminalEngineMigration } from "../../../../packages/terminal-runtime/src/engine-migration.js";
+import { TerminalRuntime } from "../../../../packages/terminal-runtime/src/runtime.js";
+import { createEngineRoutingAdapter, engineSessionName } from "../../../../packages/terminal-runtime/src/engine-routing-adapter.js";
 import { HerdrCoreRuntimeAdapter } from "../../../../packages/terminal-runtime/src/herdr-core-adapter.js";
 import type { TerminalWorkspaceStore } from "../../../../packages/terminal-runtime/src/workspace-store.js";
 import { ZellijCliRuntimeAdapter } from "../../../../packages/terminal-runtime/src/zellij-adapter.js";
@@ -43,17 +45,33 @@ export async function prepareMixedWorkspace(home: string, store: TerminalWorkspa
       const tab = await store.createTab(workspace.id, { name, cwd: "" });
       const ref = { workspaceId: workspace.id, tabId: tab.id };
       const internalName = (await store.getRuntimeWorkspace(workspace.id))!.tabs[tab.id]!.zellijTabName;
-      const adapter = index === 0 ? zellij : herdr;
-      const sessionName = index === 0 ? session : targetSession;
-      const ids = adapter ? await adapter.createTab(sessionName, { internalName, cwd: "" }) : { tabId: index, paneId: "terminal_" + index };
+      const ids = zellij ? await zellij.createTab(session, { internalName, cwd: "" }) : { tabId: index, paneId: "terminal_" + index };
       await store.activateTab(ref, ids);
-      if (index === 1) {
-        // Moving the first Herdr tab changes the workspace default. A second
-        // Herdr tab is already born on that engine and has no previous holder.
+      if (!core && index === 1) {
         const saved = (await store.getRuntimeWorkspace(workspace.id))!.tabs[tab.id]!;
         await store.commitEngineMove(ref, saved, { engine: "herdr", ...ids, cwd: "" }, () => undefined);
         await store.clearPreviousEngine(ref, internalName, "zellij");
       }
+    }
+    if (core && herdr && zellij) {
+      const runtime = new TerminalRuntime({ store, zellij: createEngineRoutingAdapter({ herdr, zellij }) });
+      try {
+        const forward = new TerminalEngineMigration({
+          homePath: home, store, runtime, herdr, zellij, requestedEngine: "herdr",
+          directory: join(home, "migration"), seed: resolve("distro/customer-vps/host-bin/matrix-terminal-seed"),
+          readStatus: async (_session, tab) => tab.name === "Zellij" ? { status: "working", reportedAt: new Date().toISOString() } : undefined,
+          stopZellijUnits: async () => undefined,
+        });
+        expect(await forward.run()).toMatchObject({ moved: names.length - 1, reasons: { working: 1 } });
+      } finally { await runtime.shutdown(); }
+    }
+    const saved = (await store.getRuntimeWorkspace(workspace.id))!;
+    for (const name of names) {
+      const tab = Object.values(saved.tabs).find(candidate => candidate.name === name)!;
+      const internalName = tab.zellijTabName;
+      const adapter = name === "Zellij" ? zellij : herdr;
+      const sessionName = name === "Zellij" ? session : targetSession;
+      const paneId = tab.zellijPaneId!;
       if (adapter) {
         // The shell reports its own PID on both sides of the updater operation.
         // Split the literal so echoed input cannot match the output expression.
@@ -61,14 +79,14 @@ export async function prepareMixedWorkspace(home: string, store: TerminalWorkspa
         const readPid = async () => {
           sequence++;
           const command = "printf 'matrix-%s-pid=%s\\n' " + sequence + " $$";
-          await adapter.writeToPane(sessionName, ids.paneId, Buffer.from(command + (adapter === herdr ? "\r" : "")), internalName);
+          await adapter.writeToPane(sessionName, paneId, Buffer.from(command + (adapter === herdr ? "\r" : "")), internalName);
           if (adapter === zellij) {
-            await promisify(execFile)(zellijBinary!, ["--session", sessionName, "action", "write", "--pane-id", ids.paneId, "13"], { env, timeout: 5_000 });
+            await promisify(execFile)(zellijBinary!, ["--session", sessionName, "action", "write", "--pane-id", paneId, "13"], { env, timeout: 5_000 });
           }
           const line = new RegExp("matrix-" + sequence + "-pid=(\\d+)");
           let pid = "";
           await expect.poll(async () => {
-            const screen = await adapter.dumpPaneText(sessionName, ids.paneId, true, internalName);
+            const screen = await adapter.dumpPaneText(sessionName, paneId, true, internalName);
             pid = line.exec(screen)?.[1] ?? "";
             return pid;
           }).toMatch(/^\d+$/);
