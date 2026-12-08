@@ -7,6 +7,7 @@ import {
 import type { BrainDatabase } from "./database.js";
 import { detectCapture } from "./detect.js";
 import { BrainError } from "./errors.js";
+import { assertBrainMoveWritable } from "./file-moves.js";
 import type { BrainEventBus } from "./events.js";
 import { BrainRateLimiter } from "./rate-limit.js";
 import { BRAIN_TEMPLATES, BrainNoteConflict, type VaultService } from "./vault-service.js";
@@ -124,12 +125,13 @@ export class BrainCaptureService implements BrainCapturePort {
     let created = known;
     if (!known) {
       if (!this.limiter.take(ownerId)) throw new BrainError("capacity");
-      created = await this.options.db.insertInto("brain_captures")
-        .values({ owner_id: ownerId, client_capture_id: input.clientCaptureId, channel: input.channel, text: input.text, target_path: targetPath, local_date: localDate })
-        .onConflict((oc) => oc.columns(["owner_id", "client_capture_id"]).doNothing())
-        .returningAll().executeTakeFirst()
-        // A concurrent request with the same id won the insert: both were admitted, there is one row.
-        ?? await existing();
+      created = await this.options.vault.withOwnerMutation(() => this.options.db.transaction().execute(async (trx) => {
+        await assertBrainMoveWritable(trx, ownerId, targetPath);
+        return trx.insertInto("brain_captures")
+          .values({ owner_id: ownerId, client_capture_id: input.clientCaptureId, channel: input.channel, text: input.text, target_path: targetPath, local_date: localDate })
+          .onConflict((oc) => oc.columns(["owner_id", "client_capture_id"]).doNothing())
+          .returningAll().executeTakeFirst();
+      })) ?? await existing();
     }
     if (!created) throw new BrainError("conflict");
     const row = created;
@@ -211,11 +213,15 @@ export class BrainCaptureService implements BrainCapturePort {
    * missing daily note is seeded from Templates/Daily.md; any other missing note starts empty.
    */
   private async mutateNote(captureId: string, change: (content: string) => string, captureDate: string | null): Promise<void> {
-    const target = () => this.options.db.selectFrom("brain_captures").select("target_path")
+    const target = () => this.options.db.selectFrom("brain_captures").select(["target_path", "owner_id"])
       .where("id", "=", captureId).executeTakeFirstOrThrow();
     for (let attempt = 0; attempt < APPEND_ATTEMPTS; attempt++) {
-      const { target_path: path } = await target();
-      const stillAtPath = async () => (await target()).target_path === path;
+      const { target_path: path, owner_id: ownerId } = await target();
+      const stillAtPath = async () => {
+        if ((await target()).target_path !== path) return false;
+        await assertBrainMoveWritable(this.options.db, ownerId, path);
+        return true;
+      };
       const base = await this.readOrSeed(path, captureDate && path === dailyPath(captureDate) ? captureDate : null);
       const next = change(base.content);
       if (next === base.content) {

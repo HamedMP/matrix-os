@@ -15,7 +15,7 @@ export const BrainSourceConsentRequestSchema = BrainSourceRevisionSchema.extend(
 export const BrainSourceStatusSchema = z.enum([
   "not_connected", "consent_required", "queued", "running", "paused", "slow", "partial", "complete", "failed", "forget_pending", "forgetting",
 ]);
-export const BrainSourceErrorSchema = z.enum(["unavailable", "timeout", "access_not_revoked"]);
+export const BrainSourceErrorSchema = z.enum(["unavailable", "timeout", "access_not_revoked", "move_pending"]);
 export const BrainSourceSchema = z.strictObject({
   id: z.uuid().nullable(),
   kind: BrainSourceKindSchema,

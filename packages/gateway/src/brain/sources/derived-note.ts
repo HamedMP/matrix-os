@@ -1,6 +1,7 @@
 import { sql, type Kysely } from "kysely";
 import type { BrainDatabase } from "../database.js";
 import { BrainError } from "../errors.js";
+import { assertBrainMoveWritable } from "../file-moves.js";
 import { personFileName } from "../onboarding/person-notes.js";
 import { BrainNoteConflict, type VaultService } from "../vault-service.js";
 import { scrubDerivedNote } from "./forget.js";
@@ -18,7 +19,8 @@ export async function writeGooglePersonNote(
   const opener = `<!-- matrix:derived source=${sourceId} -->`;
   const block = `${opener}\n# ${clean(name)}\n${relation ? `- Relation: ${clean(relation)}\n` : ""}<!-- /matrix:derived -->\n`;
   const until = new Date(Date.now() + NOTE_WRITE_LEASE_MS);
-  const artifact = await db.transaction().execute(async (trx) => {
+  const artifact = await vault.withOwnerMutation(() => db.transaction().execute(async (trx) => {
+    await assertBrainMoveWritable(trx, ownerId, path);
     await requireBrainSource(trx, ownerId, sourceId);
     const bindings = (await brainParentBindings(trx, ownerId, "entity", [entityId])).get(entityId)!;
     const tracked = await trx.insertInto("brain_source_artifacts")
@@ -29,7 +31,7 @@ export async function writeGooglePersonNote(
     if (!tracked) throw new BrainError("conflict");
     await registerBrainCopy(trx, ownerId, "note", tracked.id, brainCopyHash(block), bindings);
     return tracked;
-  });
+  }));
   try {
     let current = null;
     try {

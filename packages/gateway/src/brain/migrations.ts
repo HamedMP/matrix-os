@@ -345,6 +345,19 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
           AND google_origin_id IS NULL`.execute(trx);
     },
   },
+  {
+    id: "0021_tracked_file_move_intents",
+    async up(trx) {
+      await sql`CREATE TABLE brain_file_move_intents (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(), owner_id text NOT NULL,
+        from_path text NOT NULL CHECK (octet_length(from_path) BETWEEN 1 AND 1024),
+        to_path text NOT NULL CHECK (octet_length(to_path) BETWEEN 1 AND 1024),
+        disk_identity text NOT NULL,
+        refs jsonb NOT NULL CHECK (jsonb_typeof(refs) = 'array' AND jsonb_array_length(refs) BETWEEN 1 AND 1024),
+        UNIQUE (owner_id, from_path), UNIQUE (owner_id, to_path)
+      )`.execute(trx);
+    },
+  },
 ];
 
 // Single-connection owner databases cannot start overlapping transactions on the same handle.

@@ -12,8 +12,8 @@ import { BrainSourcesService } from "../brain/sources/service.js";
 import type { BrainGoogleAskPolicy } from "../brain/ask/google-policy.js";
 import type { BrainGoogleSourcesPort } from "../brain/sources/google.js";
 import { BrainEventBus } from "../brain/events.js";
-import { BrainError } from "../brain/errors.js";
 import { createBrainFileMoves, type BrainFileMovesPort } from "../brain/file-moves.js";
+import { withOwnerFileMutation } from "../owner-file-mutations.js";
 import { createBrainFeatureGate, isBrainIngestKilled, type BrainFeatureGate } from "../brain/flags.js";
 import { bootstrapBrainDatabase } from "../brain/migrations.js";
 import { createBrainRoutes, type BrainRuntime } from "../brain/vault-routes.js";
@@ -119,14 +119,14 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     const events = new BrainEventBus({ db });
     startedEvents = events;
     const ownerId = options.ownerIds[0];
-    if (ownerId) fileMovesPort = createBrainFileMoves(db, ownerId);
+    const moves = ownerId ? createBrainFileMoves(db, ownerId, options.homePath) : null;
+    fileMovesPort = moves;
+    if (moves && ownerId) {
+      await withOwnerFileMutation(options.homePath, () => moves.recover(ownerId));
+    }
     const vault = new VaultService({
       homePath: options.homePath,
-      trackMove: ownerId ? async (from, to) => {
-        const move = await fileMovesPort?.prepare(ownerId, [{ from: `brain/${from}`, to: `brain/${to}` }]);
-        if (move?.kind === "blocked") throw new BrainError("conflict");
-        if (move?.kind === "tracked") await move.commit();
-      } : undefined,
+      prepareMove: moves && ownerId ? (move) => moves.prepare(ownerId, [move]) : undefined,
       onChange: (change) => {
         if (!ownerId) return;
         void events.append(ownerId, { type: "brain.note.changed", payload: change }).catch((error: unknown) => {
@@ -166,9 +166,10 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         await Promise.all([watcher?.idle(), indexWritesSettled()]);
       });
     }
-    const sources = ownerId && settings ? new BrainSourcesService({
+    const sources = ownerId && moves && settings ? new BrainSourcesService({
       db, ownerId, google: options.googleSources, revokeGoogle: options.revokeGoogleSource,
       flags, settings, events, vault, now: options.sourceNow,
+      recoverFileMoves: (sourceId) => withOwnerFileMutation(options.homePath, () => moves.recover(ownerId, sourceId)),
       ingestKilled: () => isBrainIngestKilled(env),
     }) : null;
     sources?.start();

@@ -32,6 +32,7 @@ export interface BrainSourcesOptions {
   ingestKilled(): boolean;
   events: BrainEventBus;
   vault: VaultService;
+  recoverFileMoves(sourceId: string): Promise<{ pending: number }>;
   now?: () => Date;
 }
 
