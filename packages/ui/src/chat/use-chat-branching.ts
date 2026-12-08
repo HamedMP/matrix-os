@@ -40,19 +40,26 @@ export function useChatBranching(options: {
   onForked?(result: CanonicalForkChatResponse): void;
   /** Called after a rewind or Undo commits, so the host reloads the transcript if its stream has not. */
   onTranscriptChanged?(): void;
+  /** Changes when the transcript changes (e.g. its message count): the rewind is reread, so an expired Undo goes away. */
+  transcriptKey?: string | number;
 }) {
-  const { client, chatId, onForked, onTranscriptChanged } = options;
+  const { client, chatId, onForked, onTranscriptChanged, transcriptKey } = options;
+  /** The chat open now; a late response for another chat never changes this chat's state. */
+  const openChat = useRef(chatId);
+  openChat.current = chatId;
   const [rewind, setRewind] = useState<CanonicalChatRewind | null>(null);
   const [rewindBusy, setRewindBusy] = useState<string | null>(null);
   useEffect(() => {
     setRewind(null);
+  }, [chatId, client]);
+  useEffect(() => {
     if (!client || !chatId) return;
     let current = true;
     client.latestRewind(chatId).then((latest) => { if (current) setRewind(latest); }).catch((cause: unknown) => {
       console.warn("[chat] Rewind state unavailable:", cause instanceof Error ? cause.name : "UnknownError");
     });
     return () => { current = false; };
-  }, [chatId, client]);
+  }, [chatId, client, transcriptKey]);
   const [busyMessageId, setBusyMessageId] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ messageId: string; text: string } | null>(null);
   const attempts = useRef(new Map<string, string>());
@@ -89,6 +96,7 @@ export function useChatBranching(options: {
       const result = await client.rewind(chatId, {
         clientRequestId: `req_rwd_${globalThis.crypto.randomUUID().replaceAll("-", "")}`, baseRevision, throughMessageId: messageId,
       });
+      if (openChat.current !== chatId) return result.rewind;
       setRewind(result.rewind);
       onTranscriptChanged?.();
       return result.rewind;
@@ -108,10 +116,12 @@ export function useChatBranching(options: {
     const target = rewind;
     try {
       await client.undoRewind(chatId, target.id, target.revisionAfter);
+      if (openChat.current !== chatId) return;
       setRewind(null);
       onTranscriptChanged?.();
     } catch (cause: unknown) {
       console.warn("[chat] Undo rewind failed:", cause instanceof Error ? cause.name : "UnknownError");
+      if (openChat.current !== chatId) return;
       setRewind(null);
       setFailure({ messageId: target.throughMessageId, text: ws5HttpStatus(cause) === 409 ? UNDO_EXPIRED : REWIND_FAILED });
     }

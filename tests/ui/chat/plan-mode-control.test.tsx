@@ -63,3 +63,13 @@ it("is hidden, and ⇧Tab does nothing, when the agent cannot plan first", () =>
   expect(planModeSupported(["default"])).toBe(false);
   expect(planModeSupported(["default", "review"])).toBe(true);
 });
+
+// Fault: clicking Approve plan with a written follow-up sends only the approval and discards the draft.
+it("disables Approve plan while the composer has a draft", () => {
+  const onApprove = vi.fn();
+  render(<PlanModeControl supported on onToggle={() => {}} canApprove onApprove={onApprove} draftEmpty={false} />);
+  const button = screen.getByRole("button", { name: /Approve plan/ }) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  fireEvent.click(button);
+  expect(onApprove).not.toHaveBeenCalled();
+});

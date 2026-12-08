@@ -70,3 +70,30 @@ it("explains a run in progress and an expired Undo with allowlisted copy", async
   await act(async () => { await result.current.rewindTo(ids[0]!); });
   expect(result.current.errorFor(ids[0]!)).toBe(REWIND_BUSY);
 });
+
+// Fault: an expired Undo stays offered after the next send; a late Undo for chat A clears chat B's Undo.
+it("rereads the rewind when the transcript changes and ignores a late Undo from another chat", async () => {
+  const client = createWs5ChatClient(h.request);
+  const hook = renderHook(({ key, id }) => useChatBranching({ client, chatId: id, transcriptKey: key }), { initialProps: { key: 8, id: chatId } });
+  await act(async () => { await hook.result.current.rewindTo(ids[3]!); });
+  expect(hook.result.current.rewind).not.toBeNull();
+  await sql`UPDATE chats SET revision = revision + 1 WHERE id = ${chatId}`.execute(h.fixture.db);
+  hook.rerender({ key: 9, id: chatId });
+  await waitFor(() => expect(hook.result.current.rewind).toBeNull());
+  hook.unmount();
+
+  const other = "chat_ui_rewind_b";
+  await h.chats.create(h.owner(), { id: other, clientRequestId: "req_ui_rewind_b", title: "Other" });
+  const otherIds = await seedChatMessages(h.fixture.db, other, 4);
+  await createWs5ChatClient(h.request).rewind(other, { clientRequestId: "req_rwd_other_one", baseRevision: (await h.chats.get(h.owner(), other))!.chat.revision, throughMessageId: otherIds[1]! });
+  let release!: () => void;
+  const slow = { ...client, undoRewind: async (...args: Parameters<typeof client.undoRewind>) => { await new Promise<void>((resolve) => { release = resolve; }); return client.undoRewind(...args); } };
+  const first = renderHook(({ id }) => useChatBranching({ client: slow, chatId: id }), { initialProps: { id: chatId } });
+  await act(async () => { await first.result.current.rewindTo(ids[1]!); });
+  let pending!: Promise<void>;
+  act(() => { pending = first.result.current.undoRewind(); });
+  first.rerender({ id: other });
+  await waitFor(() => expect(first.result.current.rewind?.throughMessageId).toBe(otherIds[1]));
+  await act(async () => { release(); await pending; });
+  expect(first.result.current.rewind?.throughMessageId).toBe(otherIds[1]);
+});
