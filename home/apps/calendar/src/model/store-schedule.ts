@@ -338,7 +338,7 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
       }
       const draftBase = base(proposal.calendarId);
       if (!draftBase) return false;
-      return open(draftFromProposal(proposal, draftBase), { proposalId: proposal.id });
+      return open(draftFromProposal(proposal, draftBase), { proposalId: proposal.id, proposalSource: proposal.source });
     },
 
     patchDraft(patch) {

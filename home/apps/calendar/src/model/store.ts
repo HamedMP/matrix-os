@@ -174,11 +174,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
   const writes = createWriteActions(ctx, {
     log: writeLog,
     onProposalUsed: (id) => schedule.proposalUsed(id),
-    isProposalExpired: (id) => {
-      if (!expireProposals) return false;
-      const proposal = state.proposals.find((item) => item.id === id);
-      return proposal?.source === "agent" && instantToMs(proposal.start) <= now();
-    },
+    expiresAgentProposals: () => expireProposals,
     // A series changes meetings the cache never held: every range is read again before it counts as complete.
     onSeriesChanged: () => {
       ctx.set((current) => ({ ...current, cache: markStale(current.cache) }));

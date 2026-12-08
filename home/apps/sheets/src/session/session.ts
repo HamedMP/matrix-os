@@ -38,6 +38,9 @@ import { Recorder, transactionFor } from "./recorder";
 import { ARRAY_MESSAGE, OK, PENDING_MESSAGE, failure } from "./results";
 import { forEachStoredCell } from "./stored-cells";
 import { DEFAULT_AUTOSAVE_DELAY_MS, SaveController, type SaveTarget } from "./save";
+
+/** A save in place reaches the office home at most this often per file. */
+export const SAVED_REPORT_INTERVAL_MS = 60_000;
 import type {
   DocumentSource,
   EditResult,
@@ -103,6 +106,8 @@ export class SheetSession {
         changed: () => this.refresh(true),
         reviewPending: () => this.wb.listChanges().length > 0,
         log: this.log,
+        // The office home records the owner's edit, at most once a minute per file (autosave runs often).
+        savedInPlace: (path) => this.recordSaved(path),
       },
       { files: deps.files, timers: deps.timers ?? DEFAULT_TIMERS, now: this.now, delayMs: deps.autosaveDelayMs ?? DEFAULT_AUTOSAVE_DELAY_MS },
       { ...target, csv: loaded.csv },
@@ -467,6 +472,16 @@ export class SheetSession {
   /** Saves to the file's path. `conflict` means the file changed on disk: offer {@link reload} or {@link saveCopy}. */
   save(): Promise<SaveOutcome> {
     return this.saver.save();
+  }
+
+  /** Last save in place reported to the office home, so autosave does not write it every second. */
+  private lastSavedReport: { path: string; at: number } | null = null;
+
+  private recordSaved(path: string): void {
+    const at = this.now();
+    if (this.lastSavedReport?.path === path && at - this.lastSavedReport.at < SAVED_REPORT_INTERVAL_MS) return;
+    this.lastSavedReport = { path, at };
+    this.recents.saved?.(path);
   }
 
   /** Saves under a new path, which must not exist yet, and continues there. The extension decides the format. */
