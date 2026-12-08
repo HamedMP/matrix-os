@@ -17,6 +17,9 @@ import type { MessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
 import type { SlackRouteSettingsRepository, SlackMessagingV2Database } from "./route-settings.js";
 import { slackReplayEventId, type SlackReplayStore } from "./replay.js";
 import { createSlackSettingsRoutes } from "./settings-routes.js";
+import type { Kysely } from "kysely";
+import { createSlackProgressRoutes, type SlackProgressDatabase } from "./progress-routes.js";
+import { createSlackInteractionRoutes, type SlackDecisionRelay } from "./interaction-routes.js";
 import { ActorIdSchema, OrganizationIdSchema, SlackAppIdSchema, SlackChannelIdSchema, SlackTeamIdSchema, SlackTokenSchema,
   SlackTimestampSchema, SlackUserIdSchema, type SlackApi, type SlackAppConfig, type SlackAuthorityDependencies, type SlackInboundEvent } from "./types.js";
 
@@ -32,7 +35,9 @@ const digest = (text: string) => createHash("sha256").update(text).digest("hex")
 export type SlackAppRouteOptions = SlackAuthorityDependencies & {
   config: SlackAppConfig; repository: SlackRepository; api: SlackApi; now?: () => Date;
   /** Spec 2795 messaging v2: route switches, connect DM and replay. Applies only while `studio_v2_messaging` is on for the org. */
-  messaging?: { gate: MessagingFeatureGate; routeSettings: SlackRouteSettingsRepository; replay: SlackReplayStore };
+  messaging?: { gate: MessagingFeatureGate; routeSettings: SlackRouteSettingsRepository; replay: SlackReplayStore;
+    /** B2: progress checklist and requester-only prompts. */
+    db?: Kysely<SlackProgressDatabase>; relayDecision?: SlackDecisionRelay };
 };
 
 export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { shutdownSlack(): Promise<void>; replayPending(): Promise<void> } {
@@ -360,7 +365,12 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   app.route("/", createSlackLinkPage(options));
   if (options.messaging) app.route("/", createSlackSettingsRoutes({ appId: options.config.appId, routeSettings: options.messaging.routeSettings,
     gate: options.messaging.gate, resolveActor: options.resolveActor, requireOrgAdmin: options.requireOrgAdmin, isCurrentMember: options.isCurrentMember, now }));
-  return Object.assign(app, { replayPending, async shutdownSlack() { closed = true; await Promise.allSettled([...activeEvents]); } });
+  const progressDb = options.messaging?.db;
+  if (progressDb) app.route("/", createSlackProgressRoutes({ ...options, db: progressDb, gate: options.messaging!.gate }));
+  const interactions = progressDb && options.messaging?.relayDecision
+    ? createSlackInteractionRoutes({ ...options, db: progressDb, relayDecision: options.messaging.relayDecision, gate: options.messaging.gate }) : null;
+  if (interactions) app.route("/", interactions);
+  return Object.assign(app, { replayPending, async shutdownSlack() { closed = true; await Promise.allSettled([...activeEvents, interactions?.shutdown()]); } });
 }
 
 async function deadline<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> {

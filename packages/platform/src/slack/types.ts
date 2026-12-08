@@ -24,9 +24,18 @@ export interface SlackAppConfig {
   appId: string; clientId: string; clientSecret: string; signingSecret: string;
   tokenEncryptionKey: string; publicBaseUrl: string;
 }
+/** The Block Kit subset Matrix sends: plain sections and one row of buttons. */
+export type SlackBlock =
+  | { type: "section"; text: { type: "plain_text"; text: string } }
+  | { type: "context"; elements: Array<{ type: "plain_text"; text: string }> }
+  | { type: "actions"; elements: Array<{ type: "button"; action_id: string; text: { type: "plain_text"; text: string }; style?: "primary" | "danger" }> };
 export interface SlackApi {
   exchangeCode(input: { code: string; redirectUri: string }): Promise<{ appId: string; teamId: string; botUserId: string; botToken: string }>;
-  postMessage(input: { token: string; channelId: string; text: string; threadTs?: string; signal?: AbortSignal }): Promise<{ ts: string }>;
+  postMessage(input: { token: string; channelId: string; text: string; threadTs?: string; blocks?: SlackBlock[]; signal?: AbortSignal }): Promise<{ ts: string }>;
+  /** Spec 2795 R-S4: edit the progress checklist or an approval prompt in place (`chat.update`). */
+  updateMessage?(input: { token: string; channelId: string; ts: string; text: string; blocks?: SlackBlock[]; signal?: AbortSignal }): Promise<void>;
+  /** R-S5: "Only <name> can approve this." to the person who clicked. */
+  postEphemeral?(input: { token: string; channelId: string; userId: string; text: string; threadTs?: string; signal?: AbortSignal }): Promise<void>;
   replies(input: { token: string; channelId: string; ts: string; cursor?: string; signal?: AbortSignal }): Promise<SlackMessagePage>;
   history(input: { token: string; channelId: string; cursor?: string; signal?: AbortSignal }): Promise<SlackMessagePage>;
   conversationInfo(input: { token: string; channelId: string; signal?: AbortSignal }): Promise<{ isExternalShared: boolean; canAccess: boolean }>;
