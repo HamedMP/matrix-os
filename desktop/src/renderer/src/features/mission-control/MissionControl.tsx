@@ -19,7 +19,7 @@ import { RemoteTerminalAttention } from "../terminal/RemoteTerminalAttention";
 import { codingAgentRuntimeScope } from "../../../../shared/coding-agent-project-workspace";
 import { useShellSessionSync } from "../../lib/shell-session-sync";
 import { preloadAppIcons, useAppsQuery } from "../apps/apps.api";
-import NativeDesktopShell from "../desktop-shell/NativeDesktopShell";
+import DesktopViewHost from "../studio/DesktopViewHost";
 import { moveChatToCreatedProject, projectMoveAuthorityKey } from "../work/work-rail/new-project-chat-move";
 import { useNativeDesktopMode } from "../../stores/native-desktop-mode";
 
@@ -155,7 +155,7 @@ export default function MissionControl() {
       }}
     >
       <NavigationHeader />
-      <NativeDesktopShell overlayOpen={rendererOverlayOpen} />
+      <DesktopViewHost overlayOpen={rendererOverlayOpen} />
       <Composer />
       <CommandPalette />
       <QuickOpen />
