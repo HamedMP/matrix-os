@@ -37,6 +37,16 @@ async function state(versionId: string) { return (await db.executor.selectFrom('
 beforeAll(async () => { ({ db } = await createTestPlatformDb({ serializeTransactions: true })); }, 60_000);
 afterAll(async () => { await destroyTestPlatformDb(db); });
 
+describe('Codex round 5', () => {
+  it('records no promise of automatic updates, whatever the computer sent (P2)', async () => {
+    // Nothing delivers updates automatically yet. A version on record as opted in would start
+    // receiving them the day delivery ships, without its publisher ever having had the choice.
+    const { versionId } = await submitStoreVersion(db, artifacts, { ownerId: 'user_auto', handle: 'auto', submission: submission('auto-update', ok, { autoUpdate: true }) });
+    const stored = await db.executor.selectFrom('store_listing_versions').select('auto_update').where('id', '=', versionId).executeTakeFirstOrThrow();
+    expect(stored.auto_update).toBe(false);
+  });
+});
+
 describe('Greptile #4108 regressions', () => {
   it('a public listing cannot skip its first review by going live as a link first', async () => {
     const first = await submitStoreVersion(db, artifacts, { ownerId: 'user_a', handle: 'a', submission: submission('linkfirst', ok, { visibility: 'link' }) });

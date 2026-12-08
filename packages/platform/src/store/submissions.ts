@@ -122,7 +122,10 @@ export async function submitStoreVersion(db: PlatformDB, artifacts: StoreArtifac
       manifest: JSON.stringify({ name: s.listing.name, tagline: s.listing.tagline, description: s.listing.about || s.listing.tagline, category: s.listing.category, visibility: s.visibility, ...(s.requestId ? { requestId: s.requestId } : {}) }),
       min_matrix_version: s.minMatrixVersion ?? null, artifact_sha256: s.artifact.sha256, artifact_bytes: bytes.length, signature: null, signing_key_id: null,
       scrub_summary: JSON.stringify(s.scrubSummary), release_notes: null, state: 'checks', review_required: reviewRequired,
-      auto_update: s.autoUpdate, submitted_at: now, decided_at: null,
+      // Recorded off whatever was sent: nothing delivers an update automatically yet, and a version
+      // on record as opted in would start receiving them when delivery ships. Store `s.autoUpdate`
+      // together with that delivery.
+      auto_update: false, submitted_at: now, decided_at: null,
     }).execute();
     // Recency only (no listing details change): the creator's list shows the submitted listing first,
     // so its timeline is found even with more listings than the list holds.

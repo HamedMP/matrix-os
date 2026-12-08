@@ -138,6 +138,12 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect((await send(build(), "POST", "/api/store/drafts", { type: "create", appSlug: "agenda" })).status).toBe(409);
   });
 
+  it("a new draft does not promise automatic updates (Codex r5 P2)", async () => {
+    // Nothing delivers an update automatically yet; installers update by hand.
+    const draft = StorePublishDraftSchema.parse(await (await send(build(), "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
+    expect(draft.autoUpdate).toBe(false);
+  });
+
   it("returns not_found for an unknown draft even when the draft slots lock is held", async () => {
     const app = build();
     const held = holdNextDraftSave();

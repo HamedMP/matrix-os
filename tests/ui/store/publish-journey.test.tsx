@@ -137,6 +137,26 @@ describe.skipIf(process.platform !== "linux")("Publishing journey (79.12 → 79.
     expect((screen.getByRole("button", { name: "Submit for review" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("automatic updates cannot be switched on, and a draft that had them on saves them off (Codex r5 P2)", async () => {
+    const real = client();
+    const patches: unknown[] = [];
+    const old = {
+      ...real,
+      // A draft from before: at the visibility step with automatic updates recorded as on.
+      draftCreate: async (slug: string) => ({ ...(await real.draftCreate(slug)), step: "visibility" as const, autoUpdate: true }),
+      draftPatch: async (id: string, patch: Parameters<typeof real.draftPatch>[1]) => { patches.push(patch); return real.draftPatch(id, patch); },
+    };
+    render(<Publishing client={old as typeof real} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Publish" }));
+    const toggle = await screen.findByRole("checkbox", { name: "Send updates automatically" }) as HTMLInputElement;
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.checked).toBe(false);
+    expect(screen.getByText("Not available yet. People who install your app choose when to update it.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("heading", { name: "Ready to submit" })).toBeTruthy();
+    expect(patches).toEqual([expect.objectContaining({ type: "visibility", visibility: "public", autoUpdate: false })]);
+  });
+
   it("an app named like a Matrix app cannot be picked, and says to rename it (Codex r5 P1-3)", async () => {
     // Owner-built, in a folder that carries a bundled starter's name: no computer would install it.
     const app = join(homePath, "apps/agenda");
