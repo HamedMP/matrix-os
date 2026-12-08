@@ -6,10 +6,11 @@ export const STUDIO_V2_CHAT_FLAG = "studio_v2_chat";
 
 /**
  * WS-5 UI is visible only when `studio_v2` && `studio_v2_chat`. With no flag source (local dev, self-host) both
- * read as on and the server's own gate decides; while PostHog loads (null) the feature stays hidden.
+ * read as on and the server's own gate decides. `null` while PostHog loads: callers keep the feature hidden.
  */
-export function useStudioV2Chat(source: FeatureFlagSource | undefined): boolean {
+export function useStudioV2Chat(source: FeatureFlagSource | undefined): boolean | null {
   const program = useFeatureFlag(source, STUDIO_V2_FLAG);
   const chat = useFeatureFlag(source, STUDIO_V2_CHAT_FLAG);
-  return program === true && chat === true;
+  if (program === false || chat === false) return false;
+  return program === null || chat === null ? null : true;
 }

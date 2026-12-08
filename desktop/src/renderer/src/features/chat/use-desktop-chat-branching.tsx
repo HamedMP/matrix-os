@@ -24,7 +24,7 @@ export function desktopWs5Request(api: ApiClient): Ws5ChatRequest {
 export function useDesktopChatBranching(api: ApiClient | null | undefined, chatId: string | null) {
   const [flagSource] = useState(createDesktopFeatureFlagSource);
   const enabled = useStudioV2Chat(flagSource);
-  const client = useMemo(() => (api && enabled ? createWs5ChatClient(desktopWs5Request(api)) : null), [api, enabled]);
+  const client = useMemo(() => (api && enabled === true ? createWs5ChatClient(desktopWs5Request(api)) : null), [api, enabled]);
   const branching = useChatBranching({ client, chatId });
   return (openChat: (chatId: string, title?: string) => void): Pick<ConversationPresentationCallbacks, "renderMessageActions"> => {
     if (!client) return {};
