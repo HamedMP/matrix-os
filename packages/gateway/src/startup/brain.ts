@@ -77,11 +77,14 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
   let rescan: () => void = () => undefined;
   /** Reconciles that run without a watcher; awaited by `idle` and `close`. */
   let background: Promise<void> = Promise.resolve();
+  /** The bus as soon as it exists: a later startup step can fail before the runtime owns it. */
+  let startedEvents: BrainEventBus | null = null;
   try {
     if (!options.db) throw new Error("owner database is not configured");
     const db = options.db as Kysely<BrainDatabase>;
     await bootstrapBrainDatabase(db);
     const events = new BrainEventBus({ db });
+    startedEvents = events;
     const ownerId = options.ownerIds[0];
     const vault = new VaultService({
       homePath: options.homePath,
@@ -260,6 +263,13 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     }
   } catch (error: unknown) {
     console.warn("[brain] startup failed; Brain routes answer unavailable:", error instanceof Error ? error.message : typeof error);
+    if (!runtime) {
+      // Nothing will serve Brain, and `close()` reaches the bus only through the runtime: stop the
+      // bus's heartbeat and retention timers and the temp sweep here.
+      startedEvents?.close();
+      if (sweepTimer) clearInterval(sweepTimer);
+      sweepTimer = null;
+    }
   }
   const started = runtime;
   options.app.route("/api/brain", createBrainRoutes({
