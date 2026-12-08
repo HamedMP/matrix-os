@@ -529,6 +529,39 @@ describe("talk liveness (TK-9)", () => {
     expect(socket.sent.filter((frame) => frame.type === "audio")).toEqual([]);
   });
 
+  it("interrupts a playing reply on an explicit press instead of ending hands-free talk", async () => {
+    const { controller, store, socket } = setup();
+    await controller.start("hands_free");
+    socket.open();
+    socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
+    socket.receive({ type: "response.audio", epoch: 4, seq: 2, responseId: "vresp_1", data: "AAAA" });
+    socket.receive({ type: "state", epoch: 4, seq: 3, state: "speaking" });
+    await controller.press();
+    expect(socket.sent.some((frame) => frame.type === "interrupt")).toBe(true);
+    expect(store.getState().open).toBe(true);
+  });
+
+  it("needs a fresh press after Pause: a hold never survives into Resume", async () => {
+    const { controller, socket, say } = setup();
+    await controller.start("push_to_talk");
+    socket.open();
+    socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
+    controller.capture("started");
+    await controller.pause();
+    await controller.resume();
+    const before = socket.sent.filter((frame) => frame.type === "audio").length;
+    say(new Uint8Array([5, 5]));
+    expect(socket.sent.filter((frame) => frame.type === "audio").length).toBe(before);
+  });
+
+  it("releases the mic at once when reply playback cannot be set up", async () => {
+    const { controller, store, audio, mic } = setup();
+    vi.mocked(audio.createPlayback).mockImplementationOnce(() => { throw new Error("no audio output"); });
+    await controller.start("hands_free");
+    expect(mic.stop).toHaveBeenCalled();
+    expect(store.getState().phase).toBe("error");
+  });
+
   it("does not start talk while offline", async () => {
     const original = Object.getOwnPropertyDescriptor(Navigator.prototype, "onLine") ?? Object.getOwnPropertyDescriptor(globalThis.navigator ?? {}, "onLine");
     const nav = (globalThis.navigator ?? ((globalThis as { navigator?: object }).navigator = {})) as object;
