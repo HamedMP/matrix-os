@@ -5,6 +5,7 @@
 // app tab with independent mounted UI state.
 import { create } from "zustand";
 import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
+import { studioTabKey, type StudioTabRef } from "@matrix-os/contracts/studio";
 
 export type TabKind =
   | "home"
@@ -23,7 +24,9 @@ export type TabKind =
   | "apps"
   | "app"
   | "settings"
-  | "shared";
+  | "shared"
+  // A surface registered through @matrix-os/ui/studio registerTabSurface (built-ins, WS-6/7/11 pages).
+  | "studio";
 
 export type WorkRoute = "chat" | "projects" | "project";
 
@@ -44,6 +47,8 @@ export interface Tab {
   slug?: string;
   appIdentity?: string;
   sharedAppTarget?: CollaborativeAppDirectoryItem;
+  /** Set for kind "studio": the registered surface's tab ref. */
+  studioRef?: StudioTabRef;
   closable: boolean;
 }
 
@@ -68,9 +73,10 @@ export const FILES_WORKSPACE_TAB_SPEC = {
 const MAX_TABS = 24;
 
 function identityKey(
-  spec: Pick<Tab, "kind" | "projectSlug" | "taskId" | "sessionName" | "slug" | "appIdentity" | "sharedAppTarget">,
+  spec: Pick<Tab, "kind" | "projectSlug" | "taskId" | "sessionName" | "slug" | "appIdentity" | "sharedAppTarget" | "studioRef">,
 ): string {
   if (spec.kind === "work") return "work";
+  if (spec.kind === "studio") return `studio|${spec.studioRef ? studioTabKey(spec.studioRef) : ""}`;
   return [
     spec.kind,
     spec.projectSlug ?? "",
