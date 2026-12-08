@@ -41,16 +41,38 @@ export function useDesktopExtras(client: DesktopExtrasClient | null, reloadKey: 
   const pending = useRef<Array<{ id: number; build: DesktopPatchBuilder }>>([]);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const nextId = useRef(0);
+  /**
+   * The client (one computer, one sign-in) the confirmed state and queued edits belong to.
+   * A switch starts fresh: nothing confirmed by, or built for, the old computer reaches the new one.
+   */
+  const owner = useRef<DesktopExtrasClient | null>(client);
+  const [shownFor, setShownFor] = useState(client);
+  if (shownFor !== client) {
+    // Render-time reset, so the new computer never shows the old one's Desktop even for a frame.
+    setShownFor(client);
+    setState(null);
+    setStatus(client ? "loading" : "unavailable");
+  }
 
   const show = useCallback(() => {
     const base = confirmed.current;
     setState(base ? pending.current.reduce((current, entry) => applyLocally(current, entry.build), base) : null);
   }, []);
 
-  /** Older replies (a slower read or write) never replace a newer confirmed revision. */
-  const confirm = useCallback((next: OsViewStateWithExtrasResponse) => {
+  /** Older replies (a slower read or write) never replace a newer confirmed revision; another client's never count. */
+  const confirm = useCallback((next: OsViewStateWithExtrasResponse, from: DesktopExtrasClient) => {
+    if (from !== owner.current) return false;
     if (!confirmed.current || next.revision >= confirmed.current.revision) confirmed.current = next;
+    return true;
   }, []);
+
+  useEffect(() => {
+    if (owner.current === client) return;
+    owner.current = client;
+    confirmed.current = null;
+    pending.current = [];
+    queue.current = Promise.resolve();
+  }, [client]);
 
   useEffect(() => {
     if (!client) {
@@ -59,14 +81,14 @@ export function useDesktopExtras(client: DesktopExtrasClient | null, reloadKey: 
     }
     const controller = new AbortController();
     void client.load(controller.signal).then((loaded) => {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || owner.current !== client) return;
       if (!loaded) {
         confirmed.current = null;
         setState(null);
         setStatus("unavailable");
         return;
       }
-      confirm(loaded);
+      confirm(loaded, client);
       show();
       setStatus("ready");
     }).catch((error: unknown) => {
@@ -78,28 +100,32 @@ export function useDesktopExtras(client: DesktopExtrasClient | null, reloadKey: 
   }, [client, confirm, reloadKey, show]);
 
   const update = useCallback((build: DesktopPatchBuilder): Promise<boolean> => {
-    if (!client || !confirmed.current) return Promise.resolve(false);
+    // Only for the computer whose state is confirmed: right after a switch nothing is, until it loads.
+    if (!client || owner.current !== client || !confirmed.current) return Promise.resolve(false);
     const id = nextId.current += 1;
     pending.current = [...pending.current, { id, build }];
     show();
     const done = () => { pending.current = pending.current.filter((entry) => entry.id !== id); };
     // One write at a time, each built from the newest confirmed revision.
     const run = queue.current.then(async () => {
+      if (owner.current !== client) return false;
       const base = confirmed.current;
       if (!base) { done(); show(); return false; }
       try {
-        confirm(await client.update(base, build));
+        const saved = await client.update(base, build);
+        if (!confirm(saved, client)) return false;
         done();
         show();
         return true;
       } catch (error: unknown) {
         console.warn("[desktop] Desktop change was not saved:", error instanceof Error ? error.name : "UnknownError");
+        if (owner.current !== client) return false;
         done();
         const latest = await client.load().catch((reloadError: unknown) => {
           console.warn("[desktop] Desktop preferences failed to reload:", reloadError instanceof Error ? reloadError.name : "UnknownError");
           return null;
         });
-        if (latest) confirm(latest);
+        if (latest && !confirm(latest, client)) return false;
         // Either way the unsaved edit is gone from view: the last confirmed state shows again.
         show();
         return false;
