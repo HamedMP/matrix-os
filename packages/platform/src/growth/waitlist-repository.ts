@@ -10,7 +10,7 @@ import {
 } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
 import { withAccountDeletionAdmission } from '../account-deletion/admission.js';
-import { releaseExpiredHoldForRejoin } from './holds-repository.js';
+import { getLiveOwnerHold, HOLD_CLAIM_GRACE_MS, releaseExpiredHoldForRejoin } from './holds-repository.js';
 
 /**
  * Waitlist entries (spec 2793 R-WL-2, R-WL-3). One active entry per owner and
@@ -44,7 +44,8 @@ function toRecord(row: {
 
 export type JoinResult =
   | { kind: 'joined' | 'existing'; entry: WaitlistEntryRecord }
-  | { kind: 'waitlist_full' };
+  | { kind: 'waitlist_full' }
+  | { kind: 'claim_pending'; retryAfterSeconds: number };
 
 export async function joinWaitlist(db: PlatformDB, input: {
   regionId: string; clerkUserId: string; emailHmac: string; useCase: WaitlistUseCase; now: Date;
@@ -53,6 +54,16 @@ export async function joinWaitlist(db: PlatformDB, input: {
   // The account-deletion fence first (program lock order): a join that races an
   // account deletion either lands before the erasure or is refused after it.
   return withAccountDeletionAdmission(db, input.clerkUserId, async (trx) => {
+    const hold = await getLiveOwnerHold(trx, { ...input, at: input.now });
+    if (hold?.claimed_at) {
+      const current = await trx.executor.selectFrom('growth_waitlist_entries').select(ENTRY_FIELDS)
+        .where('id', '=', hold.entry_id).executeTakeFirstOrThrow();
+      return { kind: 'existing', entry: toRecord(current) };
+    }
+    if (hold) {
+      const elapsed = input.now.getTime() - new Date(hold.expires_at).getTime();
+      if (elapsed >= 0) return { kind: 'claim_pending', retryAfterSeconds: Math.ceil((HOLD_CLAIM_GRACE_MS - elapsed) / 1000) };
+    }
     let existing = await getActiveEntry(trx, input.clerkUserId, input.regionId);
     if (existing?.status === 'invited') {
       await releaseExpiredHoldForRejoin(trx, { entryId: existing.id, at: input.now });

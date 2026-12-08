@@ -9,6 +9,9 @@ import { createFreeCapacityPort, readRegionOccupancy } from '../../../packages/p
 import { ensureFreeRegion } from '../../../packages/platform/src/growth/regions-repository.js';
 import { joinWaitlist, listActiveEntries, waitingPosition } from '../../../packages/platform/src/growth/waitlist-repository.js';
 import { getFreeTierInvite } from '../../../packages/platform/src/free-tier/invites.js';
+import { withAccountDeletionOwnerLock } from '../../../packages/platform/src/account-deletion/admission.js';
+import { buildFreeEntitlement } from '../../../packages/platform/src/free-tier/free-entitlement.js';
+import { writeFreeEntitlement } from '../../../packages/platform/src/free-tier/former-paid-owner.js';
 import { admitFreeOwners, destroyTestPlatformDb, REGION } from './growth-test-db.js';
 import { createTestPlatformDb } from '../platform-db-test-helper.js';
 import { createScopedPlatformDbs, freeTierPostgresUrl, type ScopedPlatformDbs } from '../free-tier-postgres-helper.js';
@@ -130,12 +133,12 @@ describe('waitlist holds', () => {
     expect(await getFreeTierInvite(db, 'user_a')).toBeDefined();
     expect(await getOwnerHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: beforeExpiry })).toMatchObject({ holdId, state: 'held' });
 
-    const insideGrace = at(HOLD_DURATION_MS + 1);
-    const rejoined = await join(db, 'user_a', insideGrace);
+    const afterGrace = at(HOLD_DURATION_MS + HOLD_CLAIM_GRACE_MS);
+    const rejoined = await join(db, 'user_a', afterGrace);
     expect(rejoined).toMatchObject({ kind: 'joined', entry: { status: 'waiting', seq: original.entry.seq } });
     expect(await waitingPosition(db, REGION.id, original.entry.seq)).toBe(1);
     expect(await getFreeTierInvite(db, 'user_a')).toBeUndefined();
-    expect(await getOwnerHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: insideGrace })).toMatchObject({ holdId, state: 'expired' });
+    expect(await getOwnerHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: afterGrace })).toMatchObject({ holdId, state: 'expired' });
     expect(await releaseExpiredHolds(db, { at: at(HOLD_DURATION_MS + HOLD_CLAIM_GRACE_MS + 1) })).toHaveLength(0);
   });
 
@@ -149,6 +152,55 @@ describe('waitlist holds', () => {
     const { buildFreeEntitlement } = await import('../../../packages/platform/src/free-tier/free-entitlement.js');
     await writeFreeEntitlement(db, buildFreeEntitlement('user_a', T0));
     expect(await listActiveEntries(db, 'user_a', T0)).toHaveLength(0);
+  });
+
+  it('keeps a claimed reservation on rejoin and skips a duplicate queued entry', async () => {
+    const original = await join(db, 'user_reserved');
+    await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    await claimHold(db, { clerkUserId: 'user_reserved', regionId: REGION.id, at: T0, committedAt: T0 });
+    const result = await join(db, 'user_reserved', at(1));
+    // Simulate a waiting duplicate left by the old rejoin implementation.
+    if (result.kind !== 'joined') {
+      await db.executor.insertInto('growth_waitlist_entries').values({
+        id: 'a263546f-8ae4-41d9-853d-e4868c839a69', region_id: REGION.id, clerk_user_id: 'user_reserved',
+        email_hmac: 'c'.repeat(64), use_case: 'coding',
+      }).execute();
+    }
+    expect(await inviteNext(db, { regionId: REGION.id, count: 1, at: at(1), invitedBy: 'ops' }))
+      .toEqual({ kind: 'invited', holds: [] });
+    expect(result).toMatchObject({ kind: 'existing', entry: { ...('entry' in original ? original.entry : {}), status: 'claimed' } });
+  });
+
+  it('asks rejoin to retry during grace and preserves a claim received before expiry', async () => {
+    await join(db, 'user_grace');
+    await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    const arrived = at(HOLD_DURATION_MS - 1);
+    const inside = at(HOLD_DURATION_MS + 1);
+    const rejoin = await join(db, 'user_grace', inside);
+    expect(await claimHold(db, { clerkUserId: 'user_grace', regionId: REGION.id, at: arrived, committedAt: inside }))
+      .toMatchObject({ kind: 'claimed' });
+    expect(rejoin).toMatchObject({ kind: 'claim_pending', retryAfterSeconds: 120 });
+  });
+
+  it('keeps a reservation when an abandoned free admission no longer counts', async () => {
+    await join(db, 'user_abandoned');
+    await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    await writeFreeEntitlement(db, buildFreeEntitlement('user_abandoned', at(-30 * 86_400_000)));
+    expect(await readRegionOccupancy(db, { regionId: REGION.id, at: T0 })).toMatchObject({ admitted: 0, holds: 1 });
+  });
+
+  it('removes the unused invite only after the last regional hold expires', async () => {
+    const other = { id: 'us-east', label: 'US' };
+    await ensureFreeRegion(db, { ...other, cap: 3 });
+    await join(db, 'user_tworegions');
+    await joinWaitlist(db, { regionId: other.id, clerkUserId: 'user_tworegions', emailHmac: 'c'.repeat(64), useCase: 'coding', now: T0 });
+    await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    await inviteNext(db, { regionId: other.id, count: 1, at: at(60_000), invitedBy: 'ops' });
+    const firstExpiry = HOLD_DURATION_MS + HOLD_CLAIM_GRACE_MS;
+    expect(await releaseExpiredHolds(db, { at: at(firstExpiry) })).toHaveLength(1);
+    expect(await getFreeTierInvite(db, 'user_tworegions')).toBeDefined();
+    expect(await releaseExpiredHolds(db, { at: at(firstExpiry + 60_000) })).toHaveLength(1);
+    expect(await getFreeTierInvite(db, 'user_tworegions')).toBeUndefined();
   });
 
   it('ends a claimed hold whose reservation lapsed without admission: releases it, retires its invite, refuses the claim', async () => {
@@ -205,7 +257,7 @@ describe('waitlist holds', () => {
     await join(db, 'user_c');
     await releaseExpiredHolds(db, { at: at(HOLD_DURATION_MS + 3 * 60_000) });
     const again = await join(db, 'user_a', at(HOLD_DURATION_MS + 4 * 60_000));
-    if (again.kind === 'waitlist_full') throw new Error('unexpected');
+    if (!('entry' in again)) throw new Error('unexpected');
     expect(await waitingPosition(db, REGION.id, again.entry.seq)).toBe(1);
   });
 
@@ -232,6 +284,39 @@ describe.skipIf(!freeTierPostgresUrl)('holds against real Postgres', () => {
     await ensureFreeRegion(scoped.pools[0]!, { ...REGION, cap: 100 });
   });
   afterAll(async () => { await scoped?.close(); });
+
+  it('waits for the deletion fence before touching an expired hold', async () => {
+    const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
+    const owner = 'user_erasurerace';
+    await join(a, owner);
+    const invited = await inviteNext(a, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    if (invited.kind !== 'invited') throw new Error('unexpected');
+    const holdId = invited.holds[0]!.holdId;
+    const locked = Promise.withResolvers<number>();
+    const wipe = Promise.withResolvers<void>();
+    const deletion = withAccountDeletionOwnerLock(a, owner, async (trx) => {
+      await trx.executor.deleteFrom('free_tier_invites').where('clerk_user_id', '=', owner).execute();
+      const { rows } = await sql<{ pid: number }>`SELECT pg_backend_pid() AS pid`.execute(trx.executor);
+      locked.resolve(rows[0]!.pid);
+      await wipe.promise;
+      await trx.executor.deleteFrom('growth_waitlist_holds').where('id', '=', holdId).execute();
+    });
+    const pid = await locked.promise;
+    const sweep = Promise.allSettled([releaseExpiredHolds(b, { at: at(HOLD_DURATION_MS + HOLD_CLAIM_GRACE_MS) })]);
+    try {
+      await vi.waitFor(async () => {
+        const { rows } = await sql<{ wait_event: string }>`
+          SELECT wait_event FROM pg_stat_activity WHERE ${pid} = ANY(pg_blocking_pids(pid))
+        `.execute(a.executor);
+        expect(rows[0]?.wait_event).toBe('advisory');
+      }, { timeout: 1_000 });
+    } finally {
+      wipe.resolve();
+      await Promise.allSettled([deletion, sweep]);
+    }
+    await deletion;
+    expect(await sweep).toEqual([{ status: 'fulfilled', value: [] }]);
+  });
 
   it('gives one winner to 20 concurrent claims across independent pools', async () => {
     const [a, b] = scoped.pools as [PlatformDB, PlatformDB];

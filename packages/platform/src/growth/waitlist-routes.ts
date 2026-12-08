@@ -155,6 +155,10 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
         useCase: parsed.data.useCase, now: at,
       });
       if (result.kind === 'waitlist_full') return growthError(c, 409, 'waitlist_full');
+      if (result.kind === 'claim_pending') {
+        c.header('Retry-After', String(result.retryAfterSeconds));
+        return growthError(c, 409, 'hold_claim_pending');
+      }
       const entry = await toEntry(result.entry, at);
       if (!entry) return growthError(c, 503, 'unavailable');
       if (result.kind === 'joined') {

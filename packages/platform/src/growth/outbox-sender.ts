@@ -57,7 +57,8 @@ export async function sendDueInvites(deps: OutboxSenderDeps): Promise<{ sent: nu
     `.execute(deps.db.executor)).rows[0];
     if (!row) break;
     const outcome = await sendOne(deps, row);
-    const doneAt = now().toISOString();
+    const done = now();
+    const doneAt = done.toISOString();
     // Every completion write is guarded by the lease: a pass that lost the row writes nothing.
     const owned = deps.db.executor.updateTable('growth_outbox').where('id', '=', row.id).where('lease_token', '=', row.lease_token);
     if (outcome === 'sent') {
@@ -72,7 +73,7 @@ export async function sendDueInvites(deps: OutboxSenderDeps): Promise<{ sent: nu
     const final = row.attempts >= MAX_OUTBOX_ATTEMPTS;
     await owned.set({
       last_error_code: outcome, lease_token: null,
-      ...(final ? { failed_at: doneAt } : { next_at: new Date(at.getTime() + BACKOFF_BASE_MS * 2 ** (row.attempts - 1)).toISOString() }),
+      ...(final ? { failed_at: doneAt } : { next_at: new Date(done.getTime() + BACKOFF_BASE_MS * 2 ** (row.attempts - 1)).toISOString() }),
     }).execute();
     if (final) {
       result.failed += 1;

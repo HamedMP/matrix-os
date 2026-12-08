@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { sql } from 'kysely';
 import type { PlatformDB } from '../db.js';
 import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
-import { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS, readRegionOccupancy } from './capacity-port.js';
+import { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS, liveHoldWindow, readRegionOccupancy } from './capacity-port.js';
 
 export { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS };
 
@@ -53,7 +53,7 @@ export type InviteNextResult = { kind: 'invited'; holds: CreatedHold[] } | { kin
 export async function inviteNext(
   db: PlatformDB,
   input: { regionId: string; count: number; at: Date; invitedBy: string; maxProvisionAttempts?: number; env?: NodeJS.ProcessEnv;
-    pacing?: InvitePacingLimit },
+    pacing?: InvitePacingLimit; onInvited?: (hold: CreatedHold) => void },
 ): Promise<InviteNextResult> {
   const region = await db.executor.selectFrom('growth_free_regions').select('region_id')
     .where('region_id', '=', input.regionId).executeTakeFirst();
@@ -70,7 +70,10 @@ export async function inviteNext(
     if (!candidate) break;
     const hold = await inviteOne(db, input, candidate);
     if (hold === 'full') break;
-    if (hold) holds.push(hold);
+    if (hold) {
+      holds.push(hold);
+      input.onInvited?.(hold);
+    }
     else skipped.push(candidate.id);
   }
   return { kind: 'invited', holds };
@@ -101,6 +104,7 @@ async function inviteOne(
   return withAccountDeletionOwnerLock(db, candidate.clerk_user_id, async (trx, admission) => {
     if (!admission.newWorkAllowed) return null;
     await takeFreeCapacityLock(trx);
+    if (await getLiveOwnerHold(trx, { clerkUserId: candidate.clerk_user_id, regionId: input.regionId, at: input.at })) return null;
     const occupancy = await readRegionOccupancy(trx, {
       regionId: input.regionId, at: input.at,
       ...(input.maxProvisionAttempts === undefined ? {} : { maxProvisionAttempts: input.maxProvisionAttempts }),
@@ -147,6 +151,13 @@ export interface HoldView {
   expiresAt: string;
   claimedAt: string | null;
   state: 'held' | 'claimed' | 'expired';
+}
+
+/** Call under the owner fence when deciding whether to queue or invite this owner again. */
+export function getLiveOwnerHold(db: PlatformDB, input: { clerkUserId: string; regionId: string; at: Date }) {
+  return db.executor.selectFrom('growth_waitlist_holds').select(['entry_id', 'claimed_at', 'expires_at'])
+    .where('clerk_user_id', '=', input.clerkUserId).where('region_id', '=', input.regionId)
+    .where(liveHoldWindow(input.at)).orderBy('claimed_at', (ob) => ob.desc().nullsLast()).limit(1).executeTakeFirst();
 }
 
 function holdState(row: { expires_at: string; claimed_at: string | null; released_at: string | null }, at: Date): HoldView['state'] {
@@ -203,7 +214,8 @@ export async function claimHold(
   db: PlatformDB,
   input: { clerkUserId: string; at: Date; committedAt?: Date } & ({ holdId: string } | { regionId: string }),
 ): Promise<ClaimResult> {
-  return db.transaction(async (trx) => {
+  return withAccountDeletionOwnerLock(db, input.clerkUserId, async (trx, admission) => {
+    if (!admission.newWorkAllowed) return { kind: 'not_found' };
     let holdQuery = trx.executor.selectFrom('growth_waitlist_holds')
       .select(['id', 'region_id', 'entry_id', 'claimed_at', 'released_at', 'expires_at'])
       .where('clerk_user_id', '=', input.clerkUserId);
@@ -247,86 +259,71 @@ export async function claimHold(
  */
 export async function releaseExpiredHolds(
   db: PlatformDB,
-  input: { at: Date; limit?: number },
-): Promise<Array<{ holdId: string; clerkUserId: string; regionId: string }>> {
-  return db.transaction(async (trx) => {
-    // First, and before any row write (lock order: capacity lock, then rows): claimed holds whose
-    // reservation ran out without admission.
-    const lapsed = await releaseLapsedClaims(trx, input);
-    const unclaimed = await releaseUnclaimedHolds(trx, {
-      at: input.at, cutoff: new Date(input.at.getTime() - HOLD_CLAIM_GRACE_MS), limit: input.limit ?? 500,
-    });
-    return [...lapsed, ...unclaimed].map((hold) => ({ holdId: hold.id, clerkUserId: hold.clerk_user_id, regionId: hold.region_id }));
-  });
+  input: { at: Date; limit?: number; env?: NodeJS.ProcessEnv; onReleased?: (hold: ExpiredHold) => void },
+): Promise<ExpiredHold[]> {
+  const eligible = sql<boolean>`(${unclaimedPastGrace(input.at)} OR ${lapsedClaim(input.at)})`;
+  // Select without locks. Each release rechecks eligibility after the deletion
+  // fence and capacity lock, then commits before the next owner is locked.
+  const candidates = await db.executor.selectFrom('growth_waitlist_holds').select(['id', 'clerk_user_id'])
+    .where(eligible).orderBy('expires_at').orderBy('id').limit(input.limit ?? 500).execute();
+  const expired: ExpiredHold[] = [];
+  for (const candidate of candidates) {
+    const hold = await withAccountDeletionOwnerLock(db, candidate.clerk_user_id, async (trx) => {
+      await takeFreeCapacityLock(trx);
+      return releaseHold(trx, sql<boolean>`id = ${candidate.id} AND ${eligible}`, input.at);
+    }, input.env);
+    if (hold) {
+      const event = { holdId: hold.id, clerkUserId: hold.clerk_user_id, regionId: hold.region_id };
+      expired.push(event);
+      input.onReleased?.(event);
+    }
+  }
+  return expired;
 }
 
-type ReleasedHold = { id: string; entry_id: string; clerk_user_id: string; region_id: string; created_invite: boolean };
+type ExpiredHold = { holdId: string; clerkUserId: string; regionId: string };
 
-/** An explicit rejoin gives up an expired hold immediately, under the owner's join transaction. */
+/** A rejoin can give up an expired hold after claim grace, under the owner's join transaction. */
 export async function releaseExpiredHoldForRejoin(trx: PlatformDB, input: { entryId: string; at: Date }): Promise<void> {
   await takeFreeCapacityLock(trx);
-  await releaseUnclaimedHolds(trx, { ...input, cutoff: input.at, limit: 1 });
+  await releaseHold(trx, sql<boolean>`entry_id = ${input.entryId} AND ${unclaimedPastGrace(input.at)}`, input.at);
 }
 
-async function releaseUnclaimedHolds(trx: PlatformDB, input: {
-  at: Date; cutoff: Date; limit: number; entryId?: string;
-}): Promise<ReleasedHold[]> {
-  const atIso = input.at.toISOString();
-  const eligible = sql<boolean>`claimed_at IS NULL AND released_at IS NULL
-    AND expires_at <= ${input.cutoff.toISOString()}::timestamptz`;
-  let candidates = trx.executor.selectFrom('growth_waitlist_holds').select('id')
-    .where(eligible).orderBy('expires_at').limit(input.limit);
-  if (input.entryId) candidates = candidates.where('entry_id', '=', input.entryId);
-  const released = await trx.executor.updateTable('growth_waitlist_holds')
+function unclaimedPastGrace(at: Date) {
+  const cutoff = new Date(at.getTime() - HOLD_CLAIM_GRACE_MS).toISOString();
+  return sql<boolean>`claimed_at IS NULL AND released_at IS NULL AND expires_at <= ${cutoff}::timestamptz`;
+}
+
+function lapsedClaim(at: Date) {
+  const cutoff = new Date(at.getTime() - CLAIMED_HOLD_RESERVE_MS).toISOString();
+  return sql<boolean>`claimed_at IS NOT NULL AND released_at IS NULL AND claimed_at <= ${cutoff}::timestamptz
+    AND NOT EXISTS (SELECT 1 FROM billing_entitlements e WHERE e.clerk_user_id = growth_waitlist_holds.clerk_user_id AND e.source = 'free')`;
+}
+
+/** The owner and capacity locks are held. Expiring the entry preserves its place for rejoin. */
+async function releaseHold(trx: PlatformDB, eligible: ReturnType<typeof unclaimedPastGrace>, at: Date) {
+  const atIso = at.toISOString();
+  const hold = await trx.executor.updateTable('growth_waitlist_holds')
     .set({ released_at: atIso, revision: sql<number>`LEAST(revision + 1, ${MAX_HOLD_REVISION})` })
-    .where('id', 'in', candidates).where(eligible)
-    .returning(['id', 'entry_id', 'clerk_user_id', 'region_id', 'created_invite']).execute();
-  await closeReleasedHolds(trx, released, 'invited', atIso);
-  return released;
-}
-
-/** In the release's transaction: the entry expires (Join again keeps its `seq`) and the hold's own unused invite goes. */
-async function closeReleasedHolds(trx: PlatformDB, released: ReleasedHold[], entryStatus: 'invited' | 'claimed', atIso: string): Promise<void> {
-  for (const hold of released) {
-    await trx.executor.updateTable('growth_waitlist_entries')
-      .set({ status: 'expired', updated_at: atIso })
-      .where('id', '=', hold.entry_id).where('status', '=', entryStatus).execute();
-    // Only the invite this hold created, and only while no other live hold of the owner needs it.
-    if (!hold.created_invite) continue;
-    const otherHold = await trx.executor.selectFrom('growth_waitlist_holds').select('id')
-      .where('clerk_user_id', '=', hold.clerk_user_id).where('released_at', 'is', null).where('id', '<>', hold.id)
-      .executeTakeFirst();
-    if (otherHold) continue;
+    .where(eligible)
+    .returning(['id', 'entry_id', 'clerk_user_id', 'region_id', 'created_invite', 'claimed_at']).executeTakeFirst();
+  if (!hold) return undefined;
+  await trx.executor.updateTable('growth_waitlist_entries')
+    .set({ status: 'expired', updated_at: atIso })
+    .where('id', '=', hold.entry_id).where('status', '=', hold.claimed_at ? 'claimed' : 'invited').execute();
+  if (!hold.created_invite) return hold;
+  const successor = await trx.executor.selectFrom('growth_waitlist_holds').select('id')
+    .where('clerk_user_id', '=', hold.clerk_user_id).where('released_at', 'is', null)
+    .orderBy('expires_at', 'desc').orderBy('id').limit(1).executeTakeFirst();
+  if (successor) {
+    // Transfer responsibility only for a growth-created invite.
+    await trx.executor.updateTable('growth_waitlist_holds').set({ created_invite: true })
+      .where('id', '=', successor.id).execute();
+  } else {
     await trx.executor.deleteFrom('free_tier_invites')
       .where('clerk_user_id', '=', hold.clerk_user_id).where('consumed_at', 'is', null).execute();
   }
-}
-
-/**
- * The explicit end of a claimed hold (R-WL-6): once `CLAIMED_HOLD_RESERVE_MS`
- * passes without the owner being admitted, the place stops being reserved, so
- * the hold is released and the unconsumed invite it created is retired with it.
- * Otherwise the owner could come back to a redeemable invite with no place
- * behind it. Runs under the free capacity lock, so it never races an admission.
- */
-async function releaseLapsedClaims(trx: PlatformDB, input: { at: Date; limit?: number }): Promise<ReleasedHold[]> {
-  const cutoff = new Date(input.at.getTime() - CLAIMED_HOLD_RESERVE_MS).toISOString();
-  const lapsed = sql<boolean>`growth_waitlist_holds.claimed_at IS NOT NULL
-    AND growth_waitlist_holds.released_at IS NULL AND growth_waitlist_holds.claimed_at::timestamptz <= ${cutoff}::timestamptz
-    AND NOT EXISTS (SELECT 1 FROM billing_entitlements e WHERE e.clerk_user_id = growth_waitlist_holds.clerk_user_id AND e.source = 'free')`;
-  const candidates = await trx.executor.selectFrom('growth_waitlist_holds').select('id')
-    .where(lapsed).orderBy('claimed_at').limit(input.limit ?? 500).execute();
-  if (candidates.length === 0) return [];
-  await takeFreeCapacityLock(trx);
-  const released = await trx.executor.updateTable('growth_waitlist_holds')
-    .set({ released_at: input.at.toISOString(), revision: sql<number>`LEAST(revision + 1, ${MAX_HOLD_REVISION})` })
-    .where('id', 'in', candidates.map((hold) => hold.id))
-    // Re-checked under the capacity lock: an owner admitted meanwhile keeps their hold.
-    .where(lapsed)
-    .returning(['id', 'entry_id', 'clerk_user_id', 'region_id', 'created_invite'])
-    .execute();
-  await closeReleasedHolds(trx, released, 'claimed', input.at.toISOString());
-  return released;
+  return hold;
 }
 
 /** Installs a new random token when the caller explicitly requests rotation. */
