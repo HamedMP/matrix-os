@@ -360,6 +360,17 @@ Spec: `specs/2787-desktop-files-browser/browser-use.md`. Figma: section 84 · Br
 - Reconciliation: where another note in this log says "one profile per actor", BU-D2/BU-D3 are the meaning: one profile per computer, one window per run.
 - Follow-up answers (Hamed): purchases still ask once in Chat Full access; "Any site" is the default for every rabbit, Employee rabbits included; hide the legacy headless browser tool now and remove it once the broker covers PDF and console output; risk-rule labels in the shipped locales are accepted for v1 (anything unclear asks).
 
+## Swarm mission control and the agent block model (Hamed, 2026-12-08)
+Specs: `specs/2782-agents-orchestration/mission-control.md` and `block-model.md`. Figma: 85 · Swarm mission control (3313:213851) and 82 · Mobile · M17 Mission control (3325:219382).
+- MC-D1 Standing permission rules for an agent or a project, from an approval card: server-classified command kinds with an optional argv prefix (no regex); one list; revocable, audited, and expiring after 30 days unused. This amends open question 10 for structured terminal-agent approvals.
+- MC-D1a Hard denies (push to protected branches, merge, force-push, deploy/publish, kill by pattern, secrets, spending) are never rules. The card offers Approve once and Deny only.
+- MC-D2 Move to another harness: manual, plus automatic when WS-15's pool policy is Hand off. It keeps the worktree, brief, status, children and rules (lineage). The old session stops last and stays resumable for 7 days.
+- MC-D3 The program board is Agents › Board (tabs Running · Board · Rabbits · Activity). A program is a space; rows are goals.
+- MC-D4 Finished child results reach the parent at its next idle turn. Failures and needs-you go at once; an orphaned result goes to Needs you.
+- MC-D5 GitHub data comes from a fixed read-only `gh api graphql` on the repo's computer. The gateway never reads the token.
+- Block model (Hamed): every agent is a page of typed blocks rendered by one recursive view, with breadcrumbs; @-mentions, live embeds and backlinks are shared with Brain. Blocks are projected from `agent_events`. WS-4 builds it in v1 (stack `ws4-blocks`, K1–K3) after the Codex review fixes.
+- Reconciled with J2/J3/J4/80: 85 reuses the 13.2 worker tree, the 80.3 child cards (`Studio/Terminal card`, new `finished-unread` variant) and the 34.4 inbox row (`Agents/Inbox row`; `M/Inbox row` gained 4 kinds). It adds only the Board, finished-not-picked-up, result routing, the fleet strip and Move, standing rules, machine load and the block model.
+
 ## Team sidebar must include Discovery (Hamed, 2026-12-07)
 - Discover & automate (78) lives under the Team rail. The Team sidebar variant needs a "Discovery" group: programmes, interviews, questionnaires, capture sessions, process maps, SOPs, opportunities. Swap the local Discover/Sidebar in 78 (frame 3180:146308) for it.
 
