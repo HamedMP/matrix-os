@@ -97,8 +97,14 @@ export async function requestApproval(options: {
     }));
     if (state.state === "decided" && state.decision) {
       // Applied is CAS'd on the revision we saw: this hook is the only consumer, so it applies once.
-      await call(options.connection, `/api/agents/approvals/${registered.id}/applied`, { method: "POST", body: { caller: options.caller, revision: state.revision } });
-      return state.decision;
+      // A 409 means the decision was revoked first: keep waiting for the next answer.
+      const applied = await call(options.connection, `/api/agents/approvals/${registered.id}/applied`, { method: "POST", body: { caller: options.caller, revision: state.revision } })
+        .then(() => true, (error: unknown) => {
+          if (error instanceof Error && error.message === "gateway 409") return false;
+          throw error;
+        });
+      if (applied) return state.decision;
+      continue;
     }
     if (state.state !== "pending" || state.holdExpired) return null;
   }

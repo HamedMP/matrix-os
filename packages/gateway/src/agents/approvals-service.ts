@@ -3,7 +3,7 @@ import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
 import {
   AgentApprovalSchema, APPROVAL_AWAIT_MAX_MS, APPROVAL_HOLD_DEFAULT_MS, DEFAULT_APPROVAL_OPTIONS,
   type AgentApproval, type ApprovalActor, type AwaitApprovalResponse, type DecideApprovalRequest,
-  type DecideApprovalResponse, type RegisterApprovalRequest,
+  type DecideApprovalResponse, type RegisterApprovalRequest, type RevokeApprovalRequest,
 } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentApprovalsTable, AgentsDatabase } from "./database.js";
 import { appendAgentEvent } from "./events.js";
@@ -31,7 +31,7 @@ export function approvalFromRow(row: Row): AgentApproval {
     id: row.id, nodeId: row.node_id, workspaceId: row.workspace_id, tabId: row.tab_id, harness: row.harness,
     requestId: row.request_id, sessionGeneration: row.session_generation, actionSummary: row.action_summary,
     actionDigest: row.action_digest, options: typeof row.options === "string" ? JSON.parse(row.options) : row.options,
-    state: row.state, decision: row.decision, decidedVia: row.decided_via, revision: row.revision,
+    state: row.state, decision: row.decision, decidedVia: row.decided_via, decisionId: row.client_request_id, revision: row.revision,
     holdUntil: iso(row.hold_until as Date)!, expiresAt: iso(row.expires_at as Date)!, createdAt: iso(row.created_at as Date)!,
     decidedAt: iso(row.decided_at as Date | null), appliedAt: iso(row.applied_at as Date | null),
   });
@@ -48,6 +48,8 @@ export interface ApprovalDecisionPort {
 export interface ApprovalsService extends ApprovalDecisionPort {
   register(ownerId: string, tab: TerminalTabRef & { title: string }, input: RegisterApprovalRequest): Promise<AgentApproval>;
   get(ownerId: string, approvalId: string): Promise<AgentApproval>;
+  /** Undo a decision the bridge has not consumed: back to pending (or expired past the hold). */
+  revoke(ownerId: string, approvalId: string, request: RevokeApprovalRequest, actor: ApprovalActor): Promise<AgentApproval>;
   /** Long-poll for the bridge of the tab that raised it. Never longer than 60 s or the hold. */
   await(ownerId: string, approvalId: string, tab: TerminalTabRef, timeoutMs: number, signal?: AbortSignal): Promise<AwaitApprovalResponse>;
   applied(ownerId: string, approvalId: string, tab: TerminalTabRef, revision: number): Promise<AgentApproval>;
@@ -247,6 +249,39 @@ export function createApprovalsService(options: {
         changed(ownerId);
       }
       return { approval: approvalFromRow(result.row), replayed: result.replayed };
+    },
+
+    async revoke(ownerId, approvalId, request, actor) {
+      const at = now();
+      const row = await db.transaction().execute(async (trx) => {
+        const current = await load(trx, ownerId, approvalId);
+        const pastHold = (current.hold_until as Date).getTime() <= at.getTime();
+        // Same revision rule as decide: only the standing decision, at the revision the person saw.
+        const revoked = await trx.updateTable("agent_approvals").set({
+          state: pastHold ? "expired" : "pending", decision: null, decided_via: null, client_request_id: null, decided_at: null,
+          revision: sql<number>`revision + 1`,
+        }).where("owner_id", "=", ownerId).where("id", "=", approvalId).where("state", "=", "decided")
+          .where("client_request_id", "=", request.decisionId).where("revision", "=", request.baseRevision)
+          .returningAll().executeTakeFirst();
+        if (!revoked) {
+          // Consumed (applied) means the harness already has it: conflict, never a silent undo.
+          throw new AgentsError(current.state === "applied" ? "conflict" : "stale_approval", { approval: approvalFromRow(current) });
+        }
+        if (revoked.state === "pending") {
+          await inbox.upsertIn(trx, ownerId, {
+            source: SOURCE, sourceRef: revoked.id, kind: "approval", title: "Decision taken back",
+            preview: revoked.action_summary.slice(0, 180), harness: revoked.harness, computerId: options.computerId,
+            target: { kind: "approval", approvalId: revoked.id, workspaceId: revoked.workspace_id, tabId: revoked.tab_id },
+            actions: [{ type: "approve", label: "Approve" }, { type: "deny", label: "Deny" }, { type: "open", label: "Open" }],
+          });
+        }
+        await event(trx, ownerId, revoked, revoked.state === "pending" ? "approval.requested" : "approval.expired");
+        void actor;
+        return revoked;
+      });
+      wake(approvalId);
+      changed(ownerId);
+      return approvalFromRow(row);
     },
 
     async applied(ownerId, approvalId, tab, revision) {

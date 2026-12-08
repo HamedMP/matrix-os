@@ -131,6 +131,28 @@ describe("agent approvals", () => {
     expect((await decide(approval.id)).status).toBe(409);
   });
 
+  it("revokes a decision the run has not consumed, and refuses after consumption (D16)", async () => {
+    const { approval } = await (await post("/api/agents/approvals", registration())).json();
+    const decided = (await (await decide(approval.id)).json()).approval;
+    human = false;
+    expect((await post(`/api/agents/approvals/${approval.id}/revoke`, { decisionId: "client-req-1", baseRevision: decided.revision, device: "mac" })).status).toBe(403);
+    human = true;
+    expect((await post(`/api/agents/approvals/${approval.id}/revoke`, { decisionId: "someone-else-1", baseRevision: decided.revision, device: "mac" })).status).toBe(409);
+    const revoked = await (await post(`/api/agents/approvals/${approval.id}/revoke`, { decisionId: "client-req-1", baseRevision: decided.revision, device: "mac" })).json();
+    expect(revoked.approval).toMatchObject({ state: "pending", decision: null, decisionId: null });
+    // Exactly once: the same revoke again is stale.
+    expect((await post(`/api/agents/approvals/${approval.id}/revoke`, { decisionId: "client-req-1", baseRevision: decided.revision, device: "mac" })).status).toBe(409);
+    // The bridge that saw the revoked decision cannot apply it.
+    expect((await post(`/api/agents/approvals/${approval.id}/applied`, { caller: CALLER_A, revision: decided.revision })).status).toBe(409);
+    // The item is back in the inbox, and a new decision can be made and consumed.
+    expect((await services.inbox.list(OWNER, { filter: "all", limit: 10 })).items).toHaveLength(1);
+    const again = (await (await decide(approval.id, { clientRequestId: "client-req-7", baseRevision: revoked.approval.revision, decision: "deny" })).json()).approval;
+    expect((await post(`/api/agents/approvals/${approval.id}/applied`, { caller: CALLER_A, revision: again.revision })).status).toBe(200);
+    const late = await post(`/api/agents/approvals/${approval.id}/revoke`, { decisionId: "client-req-7", baseRevision: again.revision, device: "mac" });
+    expect(late.status).toBe(409);
+    expect((await late.json()).error).toBe("conflict");
+  });
+
   it("the sweep expires holds nobody polls, and close resolves held awaits", async () => {
     const { approval } = await (await post("/api/agents/approvals", registration({ holdMs: 5_000 }))).json();
     clock += 10_000;
