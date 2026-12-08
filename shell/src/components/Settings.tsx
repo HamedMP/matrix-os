@@ -55,10 +55,12 @@ import OrganizationSection from "./settings/sections/OrganizationSection";
 import { NotificationsSection } from "./settings/sections/NotificationsSection";
 import { SettingsFrame as StudioSettingsFrame } from "@matrix-os/ui/settings";
 import { ensureShellSettingsPages, HOSTED_ONLY_FLAG } from "./settings/studio-settings-pages";
+import { ensureShellUsageSegment } from "./settings/studio-status-usage";
 import { studioLifecycleEnabled } from "@/lib/billing";
 
 // Studio v2 (spec 2792 LC-11): pages for the shared frame; listed only when the flags are on.
 ensureShellSettingsPages();
+ensureShellUsageSegment();
 
 
 const sections = [
