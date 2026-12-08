@@ -1,0 +1,55 @@
+/**
+ * WS-5 chat SDK (spec 2783 "SDK"): `chats.create` (R19), master chats, and the branching calls added by later layers.
+ * swarm-stub: @matrix-os/client/chat from WS-2. This moves to `packages/client/src/chat/**` when WS-2 lands the
+ * package; the host transport keeps authentication, timeouts and response negotiation, as the other UI clients do.
+ */
+import {
+  CanonicalChatRecordSchema, CanonicalChatRequestIdSchema, ChatCreateRequestSchema, ChatMasterScopeSchema,
+  MasterChatListResponseSchema, MasterChatResponseSchema, chatCreatePrefill, chatCreateTitle,
+  type CanonicalChatRecord, type ChatCreateRequest, type ChatMasterScope, type MasterChatResponse,
+} from "@matrix-os/contracts";
+
+export type Ws5ChatRequest = (path: string, method: "GET" | "POST" | "PATCH" | "DELETE", body?: unknown) => Promise<unknown>;
+
+export interface ChatCreateResult {
+  record: CanonicalChatRecord;
+  /** Text to place in the new chat's composer. Nothing is sent until the user presses Enter. */
+  prefill: string | null;
+}
+
+export interface Ws5ChatClient {
+  /** R19 canonical entry point. `startTask`, `startWithContext` and `send` are thin wrappers. */
+  create(input: ChatCreateRequest, clientRequestId?: string): Promise<ChatCreateResult>;
+  startTask(input: Omit<ChatCreateRequest, "intent">): Promise<ChatCreateResult>;
+  startWithContext(input: Omit<ChatCreateRequest, "intent">): Promise<ChatCreateResult>;
+  ensureMaster(scope: ChatMasterScope): Promise<MasterChatResponse>;
+  listMasters(): Promise<MasterChatResponse[]>;
+  /** WS-14 `resolveDefaultMatrixChat`: idempotent on the server. */
+  resolveDefaultMatrixChat(): Promise<MasterChatResponse>;
+}
+
+function requestId(): string {
+  return `req_${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
+}
+
+export function createWs5ChatClient(request: Ws5ChatRequest): Ws5ChatClient {
+  const create: Ws5ChatClient["create"] = async (inputValue, clientRequestId = requestId()) => {
+    const input = ChatCreateRequestSchema.parse(inputValue);
+    const record = CanonicalChatRecordSchema.parse(await request("/api/chats", "POST", {
+      clientRequestId: CanonicalChatRequestIdSchema.parse(clientRequestId),
+      title: chatCreateTitle(input),
+      ...(input.projectId ? { projectId: input.projectId } : {}),
+    }));
+    return { record, prefill: chatCreatePrefill(input) };
+  };
+  const ensureMaster: Ws5ChatClient["ensureMaster"] = async (scope) =>
+    MasterChatResponseSchema.parse(await request("/api/chats/master", "POST", { scope: ChatMasterScopeSchema.parse(scope) }));
+  return {
+    create,
+    startTask: (input) => create({ ...input, intent: "task" }),
+    startWithContext: (input) => create({ ...input, intent: "context" }),
+    ensureMaster,
+    listMasters: async () => MasterChatListResponseSchema.parse(await request("/api/chats/master", "GET")).masters,
+    resolveDefaultMatrixChat: () => ensureMaster("global"),
+  };
+}

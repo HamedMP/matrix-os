@@ -64,6 +64,7 @@ export * from "#chat-agents";
 export * from "#chat-agent-context";
 export * from "#chat-agent-recipe";
 export * from "#canonical-chat-api";
+export * from "#chat-master";
 export * from "#canonical-chat-content";
 export {
   CanonicalChatCompatibilityProjectionSchema,

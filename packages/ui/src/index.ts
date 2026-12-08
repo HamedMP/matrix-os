@@ -448,3 +448,4 @@ export { GmailConnectionChoice } from "./integrations/GmailConnectionChoice.js";
 export { useGmailConnectionChoice } from "./integrations/use-gmail-connection-choice.js";
 
 export { NotificationSettingsPanel } from "./notifications/NotificationSettingsPanel.js";
+export * from "./chat/ws5-index.js";
