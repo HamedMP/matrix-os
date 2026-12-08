@@ -1,18 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { StoreError, type StoreInstallPlan, type StoreListingView } from "@matrix-os/contracts/store";
 import { StoreCatalogCache } from "./catalog-cache.js";
+import { storeIncompatibility } from "./compatibility.js";
 
 export const PLAN_TTL_MS = 10 * 60_000;
 export const PLAN_CACHE_MAX = 32;
 
 export interface StoredPlan { plan: StoreInstallPlan; listing: StoreListingView }
-
-function compareVersions(a: string, b: string): number {
-  const pa = a.split(/[.-]/).map(n => Number.parseInt(n, 10) || 0);
-  const pb = b.split(/[.-]/).map(n => Number.parseInt(n, 10) || 0);
-  for (let i = 0; i < 3; i += 1) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
-  return 0;
-}
 
 /**
  * Install plans (R-IN-1): every dialog comes from a fresh plan for this computer. Plans are held in a
@@ -27,9 +21,7 @@ export function createStoreInstallPlans(options: {
   return {
     create(listing: StoreListingView, minMatrixVersion: string | null = null, org: StoreInstallPlan["org"] = null): StoreInstallPlan {
       const computer = options.computer;
-      const incompatible = minMatrixVersion && computer.version !== "unknown" && compareVersions(computer.version, minMatrixVersion) < 0
-        ? { minVersion: minMatrixVersion, currentVersion: computer.version }
-        : null;
+      const incompatible = storeIncompatibility(computer, minMatrixVersion);
       const plan: StoreInstallPlan = {
         planId: randomUUID(),
         planRevision: 1,

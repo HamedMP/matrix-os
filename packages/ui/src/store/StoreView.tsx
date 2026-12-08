@@ -101,11 +101,15 @@ function CategoryRows({ client, category, page, iconUrl, actions }: {
   );
 }
 
-/** R-DT-6: copies the public listing URL; the state message is the only feedback. */
+/**
+ * R-DT-6: copies the listing's link exactly as the Store issued it (`permalink`); the state message
+ * is the only feedback. A link is never built here from the slug or creator: two publishers can use
+ * one slug, so it could open someone else's app. Without a link from the Store there is no Share.
+ */
 function ShareButton({ listing }: { listing: StoreListingView }) {
   const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
-  const publisher = listing.creator.kind === "matrix" ? "matrix" : listing.creator.handle ?? "apps";
-  const url = `https://app.matrix-os.com/store/${encodeURIComponent(publisher)}/${encodeURIComponent(listing.slug)}`;
+  const url = listing.permalink;
+  if (!url) return null;
   return (
     <Button variant="ghost" size="sm" aria-label={`Share ${listing.name}`} onClick={async () => {
       try { await navigator.clipboard.writeText(url); setCopied("copied"); }

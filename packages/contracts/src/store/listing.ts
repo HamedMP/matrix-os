@@ -78,6 +78,11 @@ export const StoreListingSchema = z.strictObject({
   highlights: z.array(text(100)).max(4),
   publishedAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
+  /**
+   * The listing's canonical public link, issued by the platform and unique across publishers (two
+   * publishers can use one slug). Share uses it as given. Absent when the platform was not asked.
+   */
+  permalink: z.url({ protocol: /^https?$/ }).max(300).optional(),
 });
 export type StoreListing = z.infer<typeof StoreListingSchema>;
 
@@ -87,6 +92,10 @@ export const StoreListingDetailSchema = StoreListingSchema.extend({
 });
 export type StoreListingDetail = z.infer<typeof StoreListingDetailSchema>;
 
+/** R-ER-4: a release needs a newer Matrix than this computer runs. */
+export const StoreIncompatibilitySchema = z.strictObject({ minVersion: z.string().max(40), currentVersion: z.string().max(40) });
+export type StoreIncompatibility = z.infer<typeof StoreIncompatibilitySchema>;
+
 /**
  * A listing as seen from one computer: its install state. Integration states are derived on the
  * client from the live inventory (`deriveStoreIntegrationStates`), so they are never cached stale.
@@ -94,5 +103,7 @@ export type StoreListingDetail = z.infer<typeof StoreListingDetailSchema>;
 export const StoreListingViewSchema = StoreListingSchema.extend({
   installed: z.boolean(),
   launchPath: z.string().max(512).optional(),
+  /** On listing detail: the live release cannot be installed on this computer yet (no Get). */
+  incompatible: StoreIncompatibilitySchema.optional(),
 });
 export type StoreListingView = z.infer<typeof StoreListingViewSchema>;

@@ -7,7 +7,7 @@ import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import catalogJson from "../../../home/system/app-gallery.json" with { type: "json" };
 import { AppGalleryCatalogSchema, type GalleryAppListing } from "../../../packages/contracts/src/app-gallery.js";
-import { StoreHomeSchema, type StoreCatalogPage, type StoreListing } from "../../../packages/contracts/src/store/index.js";
+import { firstPartyListingFromGalleryApp, StoreHomeSchema, type StoreCatalogPage, type StoreListing } from "../../../packages/contracts/src/store/index.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
 import { StoreCatalogCache } from "../../../packages/gateway/src/store/catalog-cache.js";
@@ -96,6 +96,30 @@ describe("gateway store catalog: home", () => {
     const res = await build({ fetchImpl: async () => Response.json(page([community("c1")])) }).request("/api/store/catalog/home");
     const home = StoreHomeSchema.parse(await res.json());
     expect(home.sections.topApps).toMatchObject({ status: "ok", items: [{ id: "c1", installed: false }] });
+  });
+
+  it("carries the Store's own link for a listing through browse and detail, for community and Made by Matrix apps (Codex P1-14)", async () => {
+    const link = (id: string) => `https://app.matrix-os.com/store/listing/${id}`;
+    const folio = { ...firstPartyListingFromGalleryApp(gallery.apps.find(app => app.id === "folio")!, "2026-12-01T00:00:00.000Z"), installCount: 7, permalink: link("matrix:folio") };
+    const c1 = community("c1", { permalink: link("c1") });
+    let platformUp = true;
+    const app = build({ fetchImpl: async url => {
+      if (!platformUp) return new Response("down", { status: 503 });
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith("/listings/c1")) return Response.json(c1);
+      if (path.endsWith("/listings/matrix%3Afolio") || path.endsWith("/listings/matrix:folio")) return Response.json(folio);
+      return Response.json(page([c1, folio]));
+    } });
+    const home = StoreHomeSchema.parse(await (await app.request("/api/store/catalog/home")).json());
+    if (home.sections.topApps.status !== "ok") throw new Error("unreachable");
+    expect(home.sections.topApps.items.map(item => [item.id, item.permalink])).toEqual([["c1", link("c1")], ["matrix:folio", link("matrix:folio")]]);
+    expect(await (await app.request("/api/store/listings/c1")).json()).toMatchObject({ id: "c1", permalink: link("c1") });
+    expect(await (await app.request("/api/store/listings/matrix:folio")).json()).toMatchObject({ id: "matrix:folio", firstParty: true, installCount: 7, permalink: link("matrix:folio") });
+    // Without the platform a bundled app still opens; it has no link to share, and none is invented.
+    platformUp = false;
+    const offline = await (await app.request("/api/store/listings/matrix:folio")).json() as Record<string, unknown>;
+    expect(offline).toMatchObject({ id: "matrix:folio", firstParty: true, installCount: 0 });
+    expect(offline).not.toHaveProperty("permalink");
   });
 
   it("a platform outage with nothing cached fails only the community sections; Made by Matrix still renders", async () => {

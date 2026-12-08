@@ -29,7 +29,7 @@ beforeAll(async () => {
   ({ db } = await createTestPlatformDb({ serializeTransactions: true }));
   await artifacts.put(sha, bytes);
   await db.executor.insertInto('store_publishers').values({ id: 'p', owner_clerk_id: null, display_name: 'Sam', kind: 'person', org_id: null, created_at: NOW }).execute();
-  for (const id of ['a', 'b', 'c', 'd', 'fp']) {
+  for (const id of ['a', 'b', 'c', 'd', 'fp', 'paged']) {
     await db.executor.insertInto('store_listings').values({ id, publisher_id: 'p', slug: id, name: id, tagline: 't', description: 'd', category: 'work', icon: '{"type":"system","slug":"folio"}', accent: null, works_with: '[]', highlights: '[]', visibility: 'public', status: 'live', live_version_id: `${id}@1`, org_id: null, link_token_hash: null, published_at: NOW, created_at: NOW, updated_at: NOW, first_party: id === 'fp' }).execute();
     await db.executor.insertInto('store_listing_versions').values({ id: `${id}@1`, listing_id: id, version: '1.0.0', manifest: '{}', capabilities: '[]', state: 'live', submitted_at: NOW, decided_at: NOW, min_matrix_version: null, artifact_sha256: id === 'fp' ? null : sha, artifact_bytes: id === 'fp' ? null : bytes.length, signature: null, signing_key_id: null, scrub_summary: null, release_notes: null }).execute();
   }
@@ -84,14 +84,34 @@ describe('platform store installs and ratings (R-DT-5)', () => {
     const put = (handle: string, token?: string) => app.request(`/internal/containers/${handle}/store/listings/b/rating`, { method: 'PUT', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ type: 'rate', rating: 5, review: null }) });
     expect((await put('maya')).status).toBe(403);
     expect((await put('maya', 'forged')).status).toBe(403);
-    // Reporting an uninstall is a machine call too, and its body is limited like every other one.
+    // Reporting an uninstall is a machine call too: the bearer is checked before its body is
+    // looked at (the size limit for a valid computer is in submission-admission.test.ts).
     const removed = (init: RequestInit = {}) => app.request('/internal/containers/maya/store/listings/b/install', { method: 'DELETE', ...init });
     expect((await removed()).status).toBe(403);
     expect((await removed({ headers: { authorization: 'Bearer forged' } })).status).toBe(403);
-    expect((await removed({ headers: { 'content-type': 'text/plain', 'content-length': String(40 * 1024) }, body: 'x'.repeat(40 * 1024) })).status).toBe(413);
+    expect((await removed({ headers: { 'content-type': 'text/plain', 'content-length': String(40 * 1024) }, body: 'x'.repeat(40 * 1024) })).status).toBe(403);
     const noSecret = new Hono();
     noSecret.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db, platformSecret: undefined }));
     expect((await noSecret.request('/internal/containers/maya/store/installs', { method: 'POST', body: '{}' })).status).toBe(503);
+  });
+
+  it('every review cursor the route hands out is accepted, up to the last page it serves', async () => {
+    await sql`INSERT INTO store_ratings (listing_id, user_id, rating, review, updated_at)
+      SELECT 'paged', 'reader_' || g, 5, 'Review ' || g, ${NOW} FROM generate_series(1, 2045) AS g`.execute(db.executor);
+    const app = new Hono();
+    app.route('/api/store/v2', createStoreRoutes({ db, sourceKey: () => 't', ratePerMinute: 1000 }));
+    const page = async (cursor: string) => {
+      const response = await app.request(`/api/store/v2/listings/paged/reviews?cursor=${cursor}`);
+      expect(response.status, cursor).toBe(200);
+      return StoreReviewPageSchema.parse(await response.json());
+    };
+    const beforeLast = await page('o1980');
+    expect(beforeLast.nextCursor).toBe('o2000');
+    const last = await page(beforeLast.nextCursor!);
+    expect(last.items).toHaveLength(20);
+    // More reviews exist, and no further page is served: the list ends here instead of offering a cursor that is refused.
+    expect(last.nextCursor).toBeNull();
+    expect((await app.request('/api/store/v2/listings/paged/reviews?cursor=o2020')).status).toBe(400);
   });
 });
 

@@ -26,6 +26,18 @@ function nextVersion(previous: string | undefined): string {
 type SubmissionResult = { listingId: string; versionId: string; version: string; reviewRequired: boolean };
 
 /**
+ * What a computer may ask for when it submits. Org-only and link-only stay in the contract and are
+ * refused here: a listing has no org on record and no link token yet, so only its publisher could
+ * download it (mayDownloadArtifact), and it would read as published while nobody can install it.
+ * Add a value here only together with the recipient's detail and install path.
+ */
+const SUBMITTABLE_VISIBILITY: readonly StoreSubmission['visibility'][] = ['public'];
+
+export function requireSubmittableVisibility(visibility: StoreSubmission['visibility']): void {
+  if (!SUBMITTABLE_VISIBILITY.includes(visibility)) throw new StoreError('invalid_request');
+}
+
+/**
  * Whether a listing takes a new version, from what is on record: a removed listing and a listing
  * with a pending version refuse (`conflict`), 200 versions is the limit (`busy`), and a request id
  * already accepted is answered with that version (`replay`). It writes nothing. It runs before the
@@ -236,7 +248,7 @@ async function mayDownloadArtifact(db: PlatformDB, listing: { visibility: 'publi
  */
 export async function signedArtifactFor(db: PlatformDB, artifacts: StoreArtifactStore, signer: { keyId: string; sign(input: { listingId: string; versionId: string; artifactSha256: string; reviewState: string }): string }, listingId: string, ownerId: string, delivery?: { machineId: string; now?: Date }) {
   const row = await db.executor.selectFrom('store_listings as l').innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id').innerJoin('store_publishers as p', 'p.id', 'l.publisher_id')
-    .select(['l.id', 'l.slug', 'l.name', 'l.visibility', 'l.org_id', 'p.owner_clerk_id', 'v.id as versionId', 'v.version', 'v.state', 'v.artifact_sha256', 'v.capabilities', 'l.first_party'])
+    .select(['l.id', 'l.slug', 'l.name', 'l.visibility', 'l.org_id', 'p.owner_clerk_id', 'v.id as versionId', 'v.version', 'v.state', 'v.artifact_sha256', 'v.capabilities', 'v.min_matrix_version', 'l.first_party'])
     .where('l.id', '=', listingId).where('l.status', '=', 'live').executeTakeFirst();
   if (!row || row.state !== 'live' || !row.artifact_sha256 || row.first_party) throw new StoreError('not_found');
   if (!await mayDownloadArtifact(db, row, ownerId)) throw new StoreError('not_found');
@@ -250,5 +262,7 @@ export async function signedArtifactFor(db: PlatformDB, artifacts: StoreArtifact
     signingKeyId: signer.keyId,
     capabilities: (typeof row.capabilities === 'string' ? JSON.parse(row.capabilities) : row.capabilities) as { id: string; name: string; optional: boolean; actions: string[] }[],
     artifactBase64: Buffer.from(bytes).toString('base64'),
+    // The served release's own minimum: an update is checked against the version it installs.
+    ...(row.min_matrix_version === null ? {} : { minMatrixVersion: row.min_matrix_version }),
   };
 }

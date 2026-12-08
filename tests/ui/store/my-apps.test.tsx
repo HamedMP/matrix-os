@@ -198,6 +198,36 @@ describe("My apps (79.11)", () => {
     expect(await screen.findByText("Updates available")).toBeTruthy();
   });
 
+  it("apps the Store could not check are named as such next to the updates it did find, and can be checked again (Codex P1-11)", async () => {
+    let unchecked: number | undefined = 3;
+    const port = { installed: async () => ({ items: [folio], nextCursor: null, computer: { name: "Maya's Matrix" } }), iconUrl: () => "", openApp: vi.fn(),
+      updates: async () => ({ items: [{ slug: "folio", name: "Folio", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [] }], ...(unchecked ? { unchecked } : {}) }) } as unknown as StorePort;
+    render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    expect(await screen.findByText("Updates available")).toBeTruthy();
+    const note = screen.getByText(/Couldn't check 3 apps for updates\./);
+    expect(note.getAttribute("role")).toBe("status");
+    unchecked = undefined;
+    fireEvent.click(within(note).getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(screen.queryByText(/Couldn't check/)).toBeNull());
+    expect(screen.getByText("Updates available")).toBeTruthy();
+  });
+
+  it("an update this computer is too old for shows what it needs instead of Update; other updates still offer Update (Codex P1-7)", async () => {
+    const calls: string[] = [];
+    const port = { installed: async () => ({ items: [folio], nextCursor: null, computer: { name: "Maya's Matrix" } }), iconUrl: () => "", openApp: vi.fn(),
+      updates: async () => ({ items: [
+        { slug: "garden", name: "Garden", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [], incompatible: { minVersion: "2026.12.2", currentVersion: "2026.12.1" } },
+        { slug: "notes", name: "Notes", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [] },
+      ] }),
+      updateApp: async (slug: string) => { calls.push(slug); return { version: "1.1.0" }; } } as unknown as StorePort;
+    render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    const garden = (await screen.findByText("Garden")).closest("li")!;
+    expect(within(garden).getByRole("status").textContent).toBe("Needs Matrix 2026.12.2 or newer · this computer runs 2026.12.1. Update it from Settings → System.");
+    expect(within(garden).queryByRole("button", { name: "Update" })).toBeNull();
+    fireEvent.click(within(screen.getByText("Notes").closest("li")!).getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(calls).toEqual(["notes"]));
+  });
+
   it("when a newer release adds access mid-update, the page shows it before offering Allow (Greptile #4111)", async () => {
     let list = [{ slug: "folio", name: "Folio", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [] as string[] }];
     const calls: string[] = [];

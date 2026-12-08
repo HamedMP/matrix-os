@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { StoreError, StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema, StoreUpdatesPageSchema, storeSignaturePayload, type StoreInstallJob, type StoreListing, type StoreSignedArtifact } from "../../../packages/contracts/src/store/index.js";
+import { StoreError, StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema, StoreListingViewSchema, StoreUpdatesPageSchema, storeSignaturePayload, type StoreInstallJob, type StoreListing, type StoreSignedArtifact } from "../../../packages/contracts/src/store/index.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { createStorePlatformClient, type InstallableListing } from "../../../packages/gateway/src/store/platform-client.js";
 import { AppManifestSchema } from "../../../packages/gateway/src/app-runtime/manifest-schema.js";
@@ -67,6 +67,7 @@ let reportsOffline: boolean;
 
 beforeEach(async () => {
   lookupListing = undefined;
+  lookupRequests = 0;
   installReports = [];
   reportAttempts = [];
   reportsOffline = false;
@@ -81,6 +82,8 @@ afterEach(async () => { orgGate = null; await runtime?.close(); await rm(root, {
 
 let currentListing: InstallableListing;
 let lookupListing: ((path: string, signal?: AbortSignal | null) => Promise<Response>) | undefined;
+/** Batch release lookups the platform received (one per update-check batch of up to 50 apps). */
+let lookupRequests = 0;
 /** The Store of the last build(): one gateway process. */
 let runtime: StoreRuntime;
 let orgGate: { decision: "instant" | "approval_required"; risk: "low" | "broad"; reasons: string[] } | null = null;
@@ -97,6 +100,20 @@ function build(
     fetchImpl: async (url, init) => {
       const path = decodeURIComponent(new URL(String(url)).pathname);
       if (path.endsWith("/artifact")) return Response.json(typeof artifact === "function" ? await artifact(init?.signal) : artifact);
+      // An update check asks for a batch of live releases in one request; each is answered like a listing read.
+      if (path.endsWith("/store/listings/lookup")) {
+        lookupRequests += 1;
+        const items: { id: string; version: string; worksWith: unknown }[] = [];
+        for (const id of (JSON.parse(String(init?.body)) as { ids: string[] }).ids) {
+          const read = lookupListing ? await lookupListing(`/api/store/v2/listings/${id}`, init?.signal)
+            : id === currentListing.id ? Response.json(currentListing) : new Response(null, { status: 404 });
+          if (read.status === 404) continue;
+          if (!read.ok) return read;
+          const live = await read.json() as InstallableListing;
+          items.push({ id, version: live.version, worksWith: live.worksWith, ...(live.minMatrixVersion ? { minMatrixVersion: live.minMatrixVersion } : {}) });
+        }
+        return Response.json({ items });
+      }
       if (path.startsWith("/api/store/v2/listings/") && lookupListing) return lookupListing(path, init?.signal);
       if (path === `/api/store/v2/listings/${currentListing.id}`) return Response.json(currentListing);
       if (path.endsWith("/store/installs") || (init?.method === "DELETE" && path.endsWith("/install"))) {
@@ -162,13 +179,14 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     } finally { download.resolve(signed(GOOD)); }
   });
 
-  it("returns unavailable when a listing lookup fails during an update check", async () => {
+  it.each([503, 429])("says the app could not be checked when the platform answers its release lookup with %i", async status => {
     const app = build(signed(GOOD));
     expect((await install(app)).state).toBe("installed");
-    lookupListing = async () => new Response(null, { status: 503 });
+    lookupListing = async () => new Response(null, { status });
     const check = await app.request("/api/store/updates");
-    expect(check.status).toBe(503);
-    expect(await check.json()).toEqual({ error: "unavailable" });
+    expect(check.status).toBe(200);
+    // Not an empty success: the app is not known to be up to date.
+    expect(StoreUpdatesPageSchema.parse(await check.json())).toEqual({ items: [], unchecked: 1 });
   });
 
   it("finds the only update after the first 50 of 60 community apps", async () => {
@@ -186,6 +204,8 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
       items: [{ slug: "garden-55", name: "Garden", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [] }],
     });
     expect(lookup).toHaveBeenCalledTimes(60);
+    // Codex P1-11: 60 apps are two requests to the platform (50 + 10), not 60 public listing reads.
+    expect(lookupRequests).toBe(2);
   });
 
   it("reports an incomplete update result when all 60 installed apps have updates", async () => {
@@ -217,7 +237,7 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect(await complete.json()).toEqual({ items: partial.items });
   });
 
-  it("checks updates with a bounded worker pool and aborts outstanding lookups at the shared deadline", async () => {
+  it("checks updates with one release request for the batch and aborts it at the shared deadline", async () => {
     let artifact = signed(GOOD);
     const app = build(() => artifact);
     for (let i = 0; i < 5; i += 1) {
@@ -240,13 +260,14 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const check = app.request("/api/store/updates");
     try {
-      await vi.waitFor(() => expect(started).toHaveBeenCalledTimes(4));
+      await vi.waitFor(() => expect(started).toHaveBeenCalledTimes(1));
       await vi.advanceTimersByTimeAsync(10_000);
       const response = await check;
       expect(response.status).toBe(503);
       expect(await response.json()).toEqual({ error: "unavailable" });
-      expect(aborted).toHaveBeenCalledTimes(4);
-      expect(started).toHaveBeenCalledTimes(4);
+      expect(aborted).toHaveBeenCalledTimes(1);
+      expect(started).toHaveBeenCalledTimes(1);
+      expect(lookupRequests).toBe(1);
     } finally {
       vi.useRealTimers();
       release.resolve();
@@ -264,6 +285,43 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     const res = await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] });
     expect(await res.json()).toEqual({ error: "incompatible" });
     expect(await readdir(homePath)).not.toContain("apps");
+  });
+
+  it("never replaces a working app with a release this computer is too old for, and says so in detail and My apps (Codex P1-7)", async () => {
+    let live = signed(GOOD);
+    const app = build(() => live);
+    const needs = { minVersion: "2026.12.2", currentVersion: "2026.12.1" };
+    // Detail carries the requirement, so the page can say why there is no Get.
+    currentListing = { ...listing, minMatrixVersion: "2026.12.2" };
+    const detail = await (await app.request(`/api/store/listings/${LISTING_ID}`)).json() as Record<string, unknown>;
+    expect(StoreListingViewSchema.parse(detail)).toMatchObject({ installed: false, incompatible: needs });
+    currentListing = listing;
+    expect(await (await app.request(`/api/store/listings/${LISTING_ID}`)).json()).not.toHaveProperty("incompatible");
+    expect((await install(app)).state).toBe("installed");
+
+    // The publisher's next release needs a newer Matrix than this computer runs (2026.12.1).
+    live = { ...signed({ ...GOOD, "index.html": "<html>Garden v2</html>" }, { minMatrixVersion: "2026.12.2" }, privateKey, "22222222-2222-4333-8444-555555555555"), version: "1.1.0" };
+    currentListing = { ...listing, version: "1.1.0", minMatrixVersion: "2026.12.2" };
+    const offered = StoreUpdatesPageSchema.parse(await (await app.request("/api/store/updates")).json());
+    expect(offered.items).toEqual([{ slug: "garden", name: "Garden Planner", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [], incompatible: needs }]);
+    const update = () => post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false, version: "1.1.0" });
+    const refused = await update();
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: "incompatible" });
+    // The requirement that counts is the one served with the release itself: a list read before
+    // the publisher raised it does not let the update through.
+    currentListing = { ...listing, version: "1.1.0" };
+    expect((await (await app.request("/api/store/updates")).json()).items[0]).not.toHaveProperty("incompatible");
+    expect((await update()).status).toBe(409);
+    // The working version is untouched: its files, its record, and nothing moved to Trash.
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe(GOOD["index.html"]);
+    expect(JSON.parse(await readFile(join(homePath, "data/store-installs/garden.json"), "utf8"))).toMatchObject({ version: "1.0.0", versionId: "11111111-2222-4333-8444-555555555555" });
+    expect(await readdir(homePath)).not.toContain(".trash");
+
+    // A release this computer can run still updates.
+    live = { ...live, minMatrixVersion: "2026.12.1" };
+    expect(await (await update()).json()).toEqual({ version: "1.1.0" });
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>Garden v2</html>");
   });
 
   it("verifies, stages, grants only declared unskipped actions, stamps provenance and publishes the app", async () => {

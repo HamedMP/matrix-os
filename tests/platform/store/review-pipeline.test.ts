@@ -58,6 +58,7 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
     const { revision } = await db.executor.selectFrom('store_listing_versions').select('revision').where('id', '=', first.versionId).executeTakeFirstOrThrow();
     await decideStoreReview(db, { versionId: first.versionId, baseRevision: revision, reviewerId: 'r', signer: testSigner, decision: 'approved', ruleId: null, message: '' });
     expect(await client.listing(first.listingId)).not.toHaveProperty('minMatrixVersion');
+    expect(await client.artifact!(first.listingId)).not.toHaveProperty('minMatrixVersion');
 
     const update = submission('min-version', goodFiles, { minMatrixVersion: '2.1.0' });
     await expect(client.submit!({ ...update, minMatrixVersion: 'latest' })).rejects.toMatchObject({ code: 'invalid_request' });
@@ -66,6 +67,10 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
     expect(await runChecksOnce(db, artifacts, testSigner)).toBe(second.versionId);
     const live = (await client.listing(first.listingId))!;
     expect(live).toMatchObject({ version: second.version, minMatrixVersion: '2.1.0' });
+    // Codex P1-7: the minimum travels with the release itself, for an update check and with the
+    // artifact a computer is about to install over a working version.
+    expect(await client.lookup!([first.listingId])).toEqual([{ id: first.listingId, version: second.version, worksWith: live.worksWith, minMatrixVersion: '2.1.0' }]);
+    expect(await client.artifact!(first.listingId)).toMatchObject({ versionId: second.versionId, version: second.version, minMatrixVersion: '2.1.0' });
     const plans = createStoreInstallPlans({ computer: { name: 'Test computer', version: '2.0.0' } });
     const plan = plans.create({ ...live, installed: false }, live.minMatrixVersion);
     expect(plan.incompatible).toEqual({ minVersion: '2.1.0', currentVersion: '2.0.0' });
@@ -182,6 +187,54 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
     const checks = await db.executor.selectFrom('store_checks').selectAll().where('version_id', '=', versionId).execute();
     expect(checks.find(c => c.check_id === 'secret_rescan')?.status).toBe('failed');
     expect((await db.executor.selectFrom('store_listing_versions').select('state').where('id', '=', versionId).executeTakeFirstOrThrow()).state).toBe('rejected');
+  });
+
+  it('refuses an org-only or link-only submission: nobody but the publisher could install it (Codex P0-4)', async () => {
+    const ownerId = 'user_unlisted';
+    const machine = { handle: 'unlisted-visibility', machineId: '4bad2c15-4f4a-4bfc-9815-e6f039965503', runtimeSlot: 'primary' };
+    const platformSecret = 'unlisted-visibility-test-secret'.repeat(2);
+    await insertUserMachine(db, { ...machine, clerkUserId: ownerId, status: 'running', provisionedAt: new Date().toISOString() });
+    const stored: string[] = [];
+    const memory = memoryArtifacts();
+    const counted = { ...memory, put: async (sha256: string, bytes: Uint8Array) => { stored.push(sha256); await memory.put(sha256, bytes); } };
+    const hono = new Hono();
+    hono.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db, platformSecret, artifacts: counted, signer: testSigner }));
+    const client = createStorePlatformClient({
+      url: 'https://platform.example', machine: { ...machine, token: buildPlatformSyncVerificationToken(machine, platformSecret, 1) },
+      fetchImpl: async (target, init) => hono.request(new Request(target, init)),
+    });
+
+    for (const visibility of ['org', 'link'] as const) {
+      await expect(client.submit!(submission(`unlisted-${visibility}`, goodFiles, { visibility }))).rejects.toMatchObject({ code: 'invalid_request' });
+    }
+    expect(stored).toEqual([]);
+    expect(await listPublisherListings(db, ownerId)).toEqual([]);
+
+    const listed = submission('listed-public', goodFiles);
+    const accepted = await client.submit!(listed);
+    expect(accepted).toMatchObject({ version: '1.0.0', reviewRequired: true });
+    expect(stored).toEqual([listed.artifact.sha256]);
+    expect(await runChecksOnce(db, counted, testSigner)).toBe(accepted.versionId);
+  });
+
+  it('an object the store no longer has is a failed integrity check; a transient read failure is retried', async () => {
+    const missing = () => Object.assign(new Error('The specified key does not exist.'), { name: 'NoSuchKey', $metadata: { httpStatusCode: 404 } });
+    let failure: Error = missing();
+    const backed = objectStoreArtifacts({ async putObject() { return {}; }, async getObject() { throw failure; } });
+    const { versionId } = await submitStoreVersion(db, backed, { ownerId: 'user_lost', handle: 'lost', submission: submission('lost-object', goodFiles, { visibility: 'link' }) });
+    const state = async () => (await db.executor.selectFrom('store_listing_versions').select('state').where('id', '=', versionId).executeTakeFirstOrThrow()).state;
+
+    failure = Object.assign(new Error('socket hang up'), { name: 'ServiceUnavailable', $metadata: { httpStatusCode: 503 } });
+    await expect(runChecksOnce(db, backed, testSigner)).rejects.toBe(failure);
+    expect(await state()).toBe('checks');
+    expect(await db.executor.selectFrom('store_checks').select('check_id').where('version_id', '=', versionId).execute()).toEqual([]);
+
+    failure = missing();
+    // The first claim's two-minute lease has run out: the version is claimed again.
+    expect(await runChecksOnce(db, backed, testSigner, () => new Date(Date.now() + 10 * 60_000))).toBe(versionId);
+    expect(await state()).toBe('rejected');
+    const integrity = await db.executor.selectFrom('store_checks').select(['status', 'detail_code']).where('version_id', '=', versionId).where('check_id', '=', 'integrity').executeTakeFirstOrThrow();
+    expect(integrity).toEqual({ status: 'failed', detail_code: 'artifact_missing' });
   });
 
   it('code calling an undeclared integration fails the capabilities check', async () => {
@@ -315,15 +368,17 @@ describe('25 MB Store artifact limits', () => {
       url: 'https://platform.example', machine: { ...machine, token },
       fetchImpl: async (target, init) => hono.request(new Request(target, init)),
     });
-    const submitted = submission('large-artifact', filesAtSize(rawLimit), { visibility: 'link' });
+    const submitted = submission('large-artifact', filesAtSize(rawLimit));
     submitted.listing.integrations = [];
     const result = await client.submit!(submitted);
     expect(await runChecksOnce(db, backed, testSigner)).toBe(result.versionId);
+    const { revision } = await db.executor.selectFrom('store_listing_versions').select('revision').where('id', '=', result.versionId).executeTakeFirstOrThrow();
+    expect(await decideStoreReview(db, { versionId: result.versionId, baseRevision: revision, reviewerId: 'r', signer: testSigner, decision: 'approved', ruleId: null, message: '' })).toEqual({ state: 'live' });
     const delivered = await client.artifact!(result.listingId);
     const verified = verifySignedArtifact(delivered, new Map([[testSigner.keyId, testSigner.publicKeyPem]]));
     expect(verified.files.reduce((size, file) => size + file.bytes.length, 0)).toBe(rawLimit);
 
-    const over = submission('oversize-artifact', filesAtSize(rawLimit + 1), { visibility: 'link' });
+    const over = submission('oversize-artifact', filesAtSize(rawLimit + 1));
     await expect(client.submit!(over)).rejects.toMatchObject({ code: 'too_large' });
     expect(stored?.key).toBe(`store/v1/${submitted.artifact.sha256}`);
   });

@@ -23,7 +23,10 @@ export function timelineSteps(draft: Pick<StorePublishDraft, "submission" | "vis
   const allPassed = checks.length > 0 && passed.length === checks.length;
   const checkState: TimelineState = !latest || latest.state === "checks" ? "current" : failed.length || (latest.state === "rejected" && !allPassed) ? "failed" : allPassed ? "done" : "pending";
   const reviewState: TimelineState = !latest || checkState !== "done" ? "pending" : !latest.reviewRequired ? "skipped" : latest.state === "in_review" ? "current" : latest.state === "rejected" ? "failed" : "done";
-  const liveState: TimelineState = latest?.state === "live" ? "done" : latest?.state === "rejected" ? "failed" : "pending";
+  // Live means others can install it. Only a public listing is: an org-only or link-only one has
+  // no way yet for anyone but its publisher to get it, whatever state the platform reports.
+  const unlisted = latest?.state === "live" && listing?.visibility !== "public";
+  const liveState: TimelineState = unlisted ? "skipped" : latest?.state === "live" ? "done" : latest?.state === "rejected" ? "failed" : "pending";
   const submitted = draft.submission ? `${new Date(draft.submission.submittedAt).toLocaleString()} · version ${draft.submission.version} · ` : "";
   const reviewDetail: Record<TimelineState, string> = { skipped: "Not needed for this listing", current: "Usually within 1 business day", failed: latest?.review?.message || "Not approved", done: "Approved", pending: "After the checks" };
   return [
@@ -31,7 +34,7 @@ export function timelineSteps(draft: Pick<StorePublishDraft, "submission" | "vis
     { label: checkState === "done" ? "Automatic checks passed" : checkState === "failed" ? "Automatic checks failed" : "Automatic checks", state: checkState,
       detail: checkState === "done" ? `${passed.length} checks passed` : checkState === "failed" ? failed.map(c => c.checkId.replace(/_/g, " ")).join(", ") : "Running" },
     { label: "Human review", state: reviewState, detail: reviewDetail[reviewState] },
-    { label: "Live", state: liveState, detail: liveState === "done" ? "Live in the Matrix Store" : "" },
+    { label: "Live", state: liveState, detail: liveState === "done" ? "Live in the Matrix Store" : unlisted ? "Not available yet · sharing with your org or by link is coming soon. Publish a new version as Public to list it." : "" },
   ];
 }
 

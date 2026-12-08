@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { firstPartyListingFromGalleryApp, type StoreHome, type StoreListingView } from "../../../packages/contracts/src/store/index.js";
 import { StoreView } from "../../../packages/ui/src/store/StoreView.js";
@@ -72,14 +72,40 @@ describe("Store app detail (79.4) and offline (79.27)", () => {
     expect(screen.queryByRole("radiogroup", { name: "Your rating" })).toBeNull();
   });
 
-  it("Share copies the public listing URL", async () => {
+  it("Share copies the listing's own link from the Store, never one put together from its name (Codex P1-14)", async () => {
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    // Two publishers, one slug and no creator handle: only the Store's link tells them apart.
+    const garden = (id: string): StoreListingView => ({ ...base, id, slug: "garden", name: "Garden", firstParty: false, creator: { kind: "person", name: "Sam" }, installed: false, permalink: `https://app.matrix-os.com/store/listing/${id}` });
+    const [first, second] = [garden("aaaaaaaaaaaa:garden"), garden("bbbbbbbbbbbb:garden")];
+    render(<StoreView port={port({ home: async () => home([first, second]), listing: async id => (id === first.id ? first : second) })} />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Garden details" }))[1]!);
+    fireEvent.click(await screen.findByRole("button", { name: "Share Garden" }));
+    await screen.findByText("Link copied");
+    expect(writeText.mock.calls).toEqual([["https://app.matrix-os.com/store/listing/bbbbbbbbbbbb:garden"]]);
+  });
+
+  it("an app this computer is too old for shows what it needs instead of Get; once installed it still opens (Codex P1-7)", async () => {
+    const incompatible = { minVersion: "2026.12.2", currentVersion: "2026.12.1" };
+    const openApp = vi.fn();
+    render(<StoreView port={port({ openApp, listing: async id => (id === installed.id ? { ...installed, incompatible } : { ...notInstalled, incompatible }) })} />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Notes details" }))[0]!);
+    await screen.findByRole("heading", { name: "Notes" });
+    expect(screen.getByText("Needs Matrix 2026.12.2 or newer · this computer runs 2026.12.1. Update it from Settings → System.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Get Notes" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "← Back" }));
+    fireEvent.click((await screen.findAllByRole("button", { name: "Folio details" }))[0]!);
+    await screen.findByRole("heading", { name: "Folio" });
+    const detail = screen.getByRole("article");
+    fireEvent.click(within(detail).getByRole("button", { name: "Open Folio" }));
+    expect(openApp).toHaveBeenCalledWith("apps/folio", "Folio");
+  });
+
+  it("a listing the Store gave no link for has no Share: a made-up link could open someone else's app", async () => {
     render(<StoreView port={port()} />);
     fireEvent.click((await screen.findAllByRole("button", { name: "Folio details" }))[0]!);
-    fireEvent.click(await screen.findByRole("button", { name: "Share Folio" }));
-    await screen.findByText("Link copied");
-    expect(writeText).toHaveBeenCalledWith("https://app.matrix-os.com/store/matrix/folio");
+    await screen.findByRole("heading", { name: "Folio" });
+    expect(screen.queryByRole("button", { name: "Share Folio" })).toBeNull();
   });
 
   it("going offline serves this computer's last home marked offline; a fresh client has nothing to fake", async () => {

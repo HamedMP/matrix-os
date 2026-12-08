@@ -85,8 +85,14 @@ const CommunityRuntimeManifestSchema = z.object({
 });
 
 const StorageIdentifierSchema = z.string().regex(/^[a-z][a-z0-9_-]{0,62}$/);
+/** Every PostgreSQL table already has these columns; creating one with the same name fails. */
+const POSTGRES_SYSTEM_COLUMNS: readonly string[] = ["ctid", "xmin", "xmax", "cmin", "cmax", "tableoid", "oid"];
+const StorageColumnSchema = StorageIdentifierSchema.refine(name => !POSTGRES_SYSTEM_COLUMNS.includes(name));
+/** The longest file or folder name the host filesystem holds, in UTF-8 bytes. */
+const STORE_ARTIFACT_MAX_NAME_BYTES = 255;
+const utf8 = new TextEncoder();
 const StoreStorageTableSchema = z.object({
-  columns: z.record(StorageIdentifierSchema, z.string()),
+  columns: z.record(StorageColumnSchema, z.string()),
   indexes: z.array(StorageIdentifierSchema).optional(),
   uniqueIndexes: z.array(StorageIdentifierSchema).optional(),
 }).superRefine((table, ctx) => {
@@ -112,7 +118,9 @@ export function validateStoreStorage(storage: unknown) {
  * The one definition of an installable artifact, used by the platform's automated checks and by
  * the computer's verifier, so a version never goes live that a computer then refuses. Pure.
  * - Paths: relative, "/" separated, no empty, "." or ".." segment, no dotfile or dot-folder, at
- *   most 16 segments, no duplicate, and no matrix.json below the root (one app per listing).
+ *   most 16 segments of at most 255 UTF-8 bytes each, no duplicate, and no matrix.json below the
+ *   root (one app per listing).
+ * - Storage (optional): column names the app database can create, so none of PostgreSQL's own.
  * - Manifest (matrix.json, optional): valid runtime fields with personal scope. Static apps
  *   ship `index.html`. Vite apps must declare their build and ship `dist/index.html`,
  *   the entry the runtime serves.
@@ -123,7 +131,8 @@ export function validateStoreArtifact(files: readonly { path: string; bytes: Uin
   let totalBytes = 0;
   for (const file of files) {
     const parts = file.path.split("/");
-    if (file.path.includes("\\") || file.path.includes("\0") || parts.length > STORE_ARTIFACT_LIMITS.maxDepth || parts.some(p => p === "" || p.startsWith("."))) {
+    if (file.path.includes("\\") || file.path.includes("\0") || parts.length > STORE_ARTIFACT_LIMITS.maxDepth
+      || parts.some(p => p === "" || p.startsWith(".") || utf8.encode(p).length > STORE_ARTIFACT_MAX_NAME_BYTES)) {
       return { ok: false, check: "manifest", detail: "unsafe_path" };
     }
     if (paths.has(file.path)) return { ok: false, check: "manifest", detail: "duplicate_path" };
@@ -297,6 +306,11 @@ export const StoreSignedArtifactSchema = z.strictObject({
   signingKeyId: z.string().regex(/^[a-z0-9-]{1,40}$/),
   capabilities: z.array(z.strictObject({ id: StoreServiceIdSchema, name: z.string().max(60), optional: z.boolean(), actions: z.array(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/)).max(16) })).max(8),
   artifactBase64: z.string().min(1).max(STORE_ARTIFACT_BASE64_MAX_BYTES),
+  /**
+   * The oldest Matrix that runs this exact release (absent: any). It is read with the artifact,
+   * not from an earlier listing read, so an update is checked against the release it installs.
+   */
+  minMatrixVersion: StoreVersionNumberSchema.nullish(),
 });
 export type StoreSignedArtifact = z.infer<typeof StoreSignedArtifactSchema>;
 

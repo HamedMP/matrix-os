@@ -9,6 +9,7 @@ import { createStoreCatalogService, type StoreCatalogService } from "./catalog-s
 import { createStoreInstallReports, createStorePlatformClient, type StorePlatformClient } from "./platform-client.js";
 import { isStoreEnabled, isStoreFlagEnabled } from "./feature-gate.js";
 import { createStoreInstallPlans } from "./install-plan.js";
+import { storeIncompatibility } from "./compatibility.js";
 import { createStoreInstalled } from "./installed.js";
 import type { StoreDrafts } from "./drafts.js";
 import { registerStorePublishRoutes } from "./publish-routes.js";
@@ -156,16 +157,20 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     } catch (error) { return mapStoreError(c, error); }
   });
 
+  const computer = options.computer ?? { name: env.MATRIX_HANDLE || "This computer", version: "unknown" };
+
+  // Detail says whether this computer can run the live release (R-ER-4), from the same rule as
+  // the install plan, so the page shows what the app needs instead of a Get that would be refused.
   app.get("/api/store/listings/:id", async c => {
     try {
       const id = StoreListingIdSchema.safeParse(c.req.param("id"));
       if (!id.success) throw new StoreError("invalid_request");
-      const { minMatrixVersion: _minimum, ...listing } = await catalog.listing(id.data);
-      return c.json(listing);
+      const { minMatrixVersion, ...listing } = await catalog.listing(id.data, true);
+      const incompatible = storeIncompatibility(computer, minMatrixVersion);
+      return c.json(incompatible ? { ...listing, incompatible } : listing);
     } catch (error) { return mapStoreError(c, error); }
   });
 
-  const computer = options.computer ?? { name: env.MATRIX_HANDLE || "This computer", version: "unknown" };
   const plans = createStoreInstallPlans({ computer });
   let keyCache: { at: number; keys: Map<string, string> } | null = null;
   const keyring = async () => {
@@ -276,7 +281,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     } catch (error) { return mapStoreError(c, error); }
   });
 
-  const updates = createStoreUpdates({ homePath: options.homePath, platform, keyring, tables: options.appRegistry ?? null });
+  const updates = createStoreUpdates({ homePath: options.homePath, platform, keyring, tables: options.appRegistry ?? null, computer });
   // `version` is the release the owner saw: a newer one (maybe with more access) asks again.
   // `newAccess` is the added access the owner saw (`service.action`, as GET /api/store/updates lists
   // it): only those actions are approved, so access that became new since then asks again.

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { storeErrorCopy, type StoreUpdate } from "@matrix-os/contracts/store";
+import { StoreNeedsMatrix } from "./StoreParts.js";
 import { StoreRequestError, type StoreClient } from "./store-port.js";
 import { Button } from "../Button.js";
 
@@ -10,7 +11,8 @@ function readable(access: string): string {
 
 /**
  * R-MY-1/R-MY-5: shown only when updates exist (never "0 updates" as a success). Updates that add
- * access ask first; an app edited on this computer is never overwritten.
+ * access ask first; an app edited on this computer is never overwritten; an update that needs a
+ * newer Matrix than this computer runs says so instead of offering Update (R-ER-4).
  */
 export function UpdatesPanel({ client, updates, onUpdated, onRefresh }: { client: StoreClient; updates: StoreUpdate[]; onUpdated(): void; onRefresh(): void }) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -26,6 +28,8 @@ export function UpdatesPanel({ client, updates, onUpdated, onRefresh }: { client
     catch (failure) {
       const code = failure instanceof StoreRequestError ? failure.code : "unknown";
       if (code === "approval_required") { setConfirming({ slug: update.slug, staleList: updates }); onRefresh(); }
+      // The release changed since this list was read: the refreshed row says what it needs.
+      else if (code === "incompatible") { setError(storeErrorCopy(code)); onRefresh(); }
       else setError(code === "conflict" ? `${update.name} was edited on this computer. Update it manually.` : storeErrorCopy(code));
     } finally { setBusy(null); }
   };
@@ -42,7 +46,9 @@ export function UpdatesPanel({ client, updates, onUpdated, onRefresh }: { client
               {update.newAccess.length > 0 ? <span className="mxs-muted">Adds access to {update.newAccess.map(readable).join(", ")}</span> : null}
               {update.edited ? <span className="mxs-muted">Edited on this computer · Update manually</span> : null}
             </span>
-            {update.edited ? null : confirming?.slug === update.slug ? (
+            {update.edited ? null : update.incompatible ? (
+              <StoreNeedsMatrix incompatible={update.incompatible} />
+            ) : confirming?.slug === update.slug ? (
               <span className="mxs-installed__confirm">
                 <Button variant="primary" size="sm" disabled={busy !== null || refreshing} aria-busy={refreshing || undefined} onClick={() => run(update, true)}>{refreshing ? "Checking the latest version…" : "Allow and update"}</Button>
                 <Button variant="ghost" size="sm" onClick={() => setConfirming(null)}>Not now</Button>

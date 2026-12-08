@@ -3,8 +3,10 @@ import { Hono } from 'hono';
 import catalogJson from '../../../home/system/app-gallery.json' with { type: 'json' };
 import { AppGalleryCatalogSchema } from '../../../packages/contracts/src/app-gallery.js';
 import { StoreCatalogPageSchema, StoreListingSchema } from '../../../packages/contracts/src/store/index.js';
-import type { PlatformDB } from '../../../packages/platform/src/db.js';
-import { createStoreRoutes } from '../../../packages/platform/src/store/routes.js';
+import { insertUserMachine, type PlatformDB } from '../../../packages/platform/src/db.js';
+import { buildPlatformSyncVerificationToken } from '../../../packages/platform/src/platform-token.js';
+import { createStoreMachineRoutes, createStorePermalinkRoutes, createStoreRoutes } from '../../../packages/platform/src/store/routes.js';
+import { createStorePlatformClient } from '../../../packages/gateway/src/store/platform-client.js';
 import { seedFirstPartyListings } from '../../../packages/platform/src/store/seed-first-party.js';
 import { eraseOwnerPlatformData } from '../../../packages/platform/src/account-deletion/cleanup-data.js';
 import { createStoreApi } from '../../../packages/platform/src/store-api.js';
@@ -21,12 +23,12 @@ function app(options: { db?: PlatformDB | null; rate?: number; cursorSecret?: st
   return hono;
 }
 
-async function insertListing(id: string, opts: { visibility?: 'public' | 'org' | 'link'; status?: 'live' | 'draft' | 'removed'; installs?: number; publisher?: string; owner?: string } = {}) {
+async function insertListing(id: string, opts: { visibility?: 'public' | 'org' | 'link'; status?: 'live' | 'draft' | 'removed'; installs?: number; publisher?: string; owner?: string; slug?: string } = {}) {
   const publisher = opts.publisher ?? `pub-${id}`;
   await db.executor.insertInto('store_publishers').values({ id: publisher, owner_clerk_id: opts.owner ?? null, display_name: 'Sam', kind: 'person', org_id: null, created_at: NOW })
     .onConflict(oc => oc.column('id').doNothing()).execute();
   await db.executor.insertInto('store_listings').values({
-    id, publisher_id: publisher, slug: id, name: `App ${id}`, tagline: 'Does a thing', description: 'Does a thing well.', category: 'money',
+    id, publisher_id: publisher, slug: opts.slug ?? id, name: `App ${id}`, tagline: 'Does a thing', description: 'Does a thing well.', category: 'money',
     icon: JSON.stringify({ type: 'system', slug: 'folio' }), accent: null, works_with: '[]', highlights: '[]',
     visibility: opts.visibility ?? 'public', status: opts.status ?? 'live', live_version_id: `${id}@1`, install_count: opts.installs ?? 0,
     org_id: null, link_token_hash: null, published_at: NOW, created_at: NOW, updated_at: NOW,
@@ -181,5 +183,91 @@ describe('platform store account deletion', () => {
     expect(publisher.owner_clerk_id).toBeNull();
     const statuses = await db.executor.selectFrom('store_listings').select(['id', 'status']).where('publisher_id', '=', 'pub-owner').orderBy('id').execute();
     expect(statuses).toEqual([{ id: 'owner-org', status: 'removed' }, { id: 'owner-public', status: 'live' }]);
+  });
+});
+
+describe('platform store release lookup for update checks (Codex P1-11)', () => {
+  const machine = { handle: 'lookup-computer', machineId: '4bad2c15-4f4a-4bfc-9815-e6f039965521', runtimeSlot: 'primary' };
+  const platformSecret = 'release-lookup-test-secret'.repeat(2);
+  function platform() {
+    const hono = new Hono();
+    // One read a minute per source: the public catalog's limit, shrunk so the test reaches it.
+    hono.route('/api/store/v2', createStoreRoutes({ db, sourceKey: () => 'one-computer', ratePerMinute: 1 }));
+    hono.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db, platformSecret }));
+    const client = createStorePlatformClient({
+      url: 'https://platform.example', machine: { ...machine, token: buildPlatformSyncVerificationToken(machine, platformSecret, 1) },
+      fetchImpl: async (target, init) => hono.request(new Request(target, init)),
+    });
+    return { hono, client };
+  }
+
+  it('one machine-authenticated request answers for a batch of listings, with live public releases only', async () => {
+    await insertUserMachine(db, { ...machine, clerkUserId: 'user_lookup', status: 'running', provisionedAt: new Date().toISOString() });
+    const { hono, client } = platform();
+    const installedListings = ['pub-live', 'org-live', 'link-live', 'draft-one', 'never-published', 'pub-live'];
+    expect(await client.lookup!(installedListings)).toEqual([{ id: 'pub-live', version: '1.0.0', worksWith: [] }]);
+
+    // The public catalog allows this source one read a minute; update checks are not catalog reads.
+    expect((await client.listing('pub-live'))?.id).toBe('pub-live');
+    await expect(client.listing('pub-live')).rejects.toMatchObject({ code: 'unavailable' });
+    for (let check = 0; check < 3; check += 1) expect(await client.lookup!(installedListings)).toHaveLength(1);
+
+    const lookup = (body: unknown, bearer?: string) => hono.request(`/internal/containers/${machine.handle}/store/listings/lookup`, {
+      method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
+    });
+    const token = buildPlatformSyncVerificationToken(machine, platformSecret, 1);
+    expect((await lookup({ type: 'lookup', ids: ['pub-live'] })).status).toBe(403);
+    expect((await lookup({ type: 'lookup', ids: ['pub-live'] }, 'forged')).status).toBe(403);
+    // Bounded and validated at the boundary: at most 50 well-formed ids.
+    const fifty = Array.from({ length: 50 }, (_, index) => `listing-${index}`);
+    expect((await lookup({ type: 'lookup', ids: fifty }, token)).status).toBe(200);
+    for (const body of [{ type: 'lookup', ids: [...fifty, 'one-more'] }, { type: 'lookup', ids: [] }, { type: 'lookup', ids: ['../etc'] }, { ids: ['pub-live'] }, { type: 'lookup', ids: ['pub-live'], extra: true }]) {
+      const refused = await lookup(body, token);
+      expect(refused.status, JSON.stringify(body).slice(0, 60)).toBe(400);
+      expect(await refused.json()).toEqual({ error: 'invalid_request' });
+    }
+    expect((await lookup({ type: 'lookup', ids: ['x'.repeat(40 * 1024)] }, token)).status).toBe(413);
+  });
+});
+
+describe('platform store permalinks (Codex P1-14)', () => {
+  function platform() {
+    const hono = app({ rate: 1000 });
+    hono.route('/store', createStorePermalinkRoutes({ db, sourceKey: () => 'test', ratePerMinute: 1000 }));
+    return hono;
+  }
+
+  it('two publishers using one slug get different links, and each link opens its own listing', async () => {
+    await insertListing('aaaaaaaaaaaa:garden', { slug: 'garden', publisher: 'pub-garden-a' });
+    await insertListing('bbbbbbbbbbbb:garden', { slug: 'garden', publisher: 'pub-garden-b' });
+    const hono = platform();
+    const first = StoreListingSchema.parse(await (await hono.request('/api/store/v2/listings/aaaaaaaaaaaa:garden')).json());
+    const second = StoreListingSchema.parse(await (await hono.request('/api/store/v2/listings/bbbbbbbbbbbb:garden')).json());
+    expect([first.slug, second.slug, first.creator.handle, second.creator.handle]).toEqual(['garden', 'garden', undefined, undefined]);
+    expect(first.permalink).toBe('https://app.matrix-os.com/store/listing/aaaaaaaaaaaa:garden');
+    expect(second.permalink).toBe('https://app.matrix-os.com/store/listing/bbbbbbbbbbbb:garden');
+    // The same link in browse as in detail.
+    const browsed = StoreCatalogPageSchema.parse(await (await hono.request('/api/store/v2/catalog?sort=new')).json()).items;
+    expect(browsed.find(listing => listing.id === first.id)?.permalink).toBe(first.permalink);
+
+    for (const listing of [first, second]) {
+      const opened = await hono.request(new URL(listing.permalink!).pathname);
+      expect(opened.status).toBe(302);
+      expect(opened.headers.get('location')).toBe(`https://app.matrix-os.com/?store=${encodeURIComponent(listing.id)}`);
+    }
+  });
+
+  it('a link to a listing that is not public, or to nothing, opens nothing', async () => {
+    const hono = platform();
+    for (const id of ['org-live', 'link-live', 'draft-one', 'never-published']) {
+      const opened = await hono.request(`/store/listing/${id}`);
+      expect(opened.status, id).toBe(404);
+      expect(await opened.json()).toEqual({ error: 'not_found' });
+    }
+    expect((await hono.request('/store/listing/..%2Fetc')).status).toBe(400);
+    const limited = new Hono();
+    limited.route('/store', createStorePermalinkRoutes({ db, sourceKey: () => 'one-source', ratePerMinute: 1 }));
+    expect((await limited.request('/store/listing/pub-live')).status).toBe(302);
+    expect((await limited.request('/store/listing/pub-live')).status).toBe(429);
   });
 });

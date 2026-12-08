@@ -14,6 +14,9 @@ describe("Your listings states (79.20, R-PS-1/R-PS-2)", () => {
     expect(listingStateLine(base(v("live"), { status: "live", installCount: 1 }))).toEqual({ label: "Live", detail: "v1.1.0 · Public · 1 install", tone: "live" });
     expect(listingStateLine(base(v("live"), { status: "live", installCount: 12, rating: { average: 4.5, count: 2 } })).detail).toBe("v1.1.0 · Public · 12 installs · ★ 4.5");
   });
+  it.each([["org", "Org only"], ["link", "Link only"]] as const)("a live %s-only listing is not called Live: nobody else can install it yet (Codex P0-4)", (visibility, label) => {
+    expect(listingStateLine(base(v("live"), { status: "live", visibility, installCount: 1 }))).toEqual({ label: "Not available yet", detail: `v1.1.0 · ${label} · Coming soon`, tone: "pending" });
+  });
   it("a new version on a live listing says live users keep the current version", () => {
     expect(listingStateLine(base(v("checks"), { status: "live" })).label).toBe("New version pending");
     expect(listingStateLine(base(v("checks"))).label).toBe("Automatic checks");
