@@ -16,6 +16,8 @@ export interface FleetComputerUsage {
   /** When `summary` was read. */
   observedAt: string | null;
   stale: boolean;
+  /** The computer's history is still indexing or some folders could not be read. */
+  incomplete?: boolean;
 }
 
 export interface FleetShare {
@@ -24,14 +26,18 @@ export interface FleetShare {
   requests: number;
   /** 0-1; cost share when any cost is known, else token share. */
   share: number;
+  /** 0-1 share of tokens, for the Tokens view. */
+  tokenShare: number;
 }
 
 export interface FleetUsage {
   summary: UsageSummary;
-  computers: Array<FleetShare & { computerId: string; label: string; stale: boolean; observedAt: string | null; answered: boolean }>;
+  computers: Array<FleetShare & { computerId: string; label: string; stale: boolean; observedAt: string | null; answered: boolean; incomplete: boolean }>;
   agents: Array<FleetShare & { agent: UsageAgent }>;
   /** True when no computer recorded a single request: render L6.6, never "$0.00". */
   empty: boolean;
+  /** Some answered computer's history is incomplete: never treat its zero as confirmed. */
+  incomplete: boolean;
 }
 
 const totals = (): UsageTotals => ({
@@ -49,12 +55,13 @@ function addTotals(target: UsageTotals, source: UsageTotals): void {
   if (source.estimatedUsd !== null) target.estimatedUsd = (target.estimatedUsd ?? 0) + source.estimatedUsd;
 }
 
-function shares<T extends { estimatedUsd: number | null; tokens: number }>(rows: T[]): Array<T & { share: number }> {
+function shares<T extends { estimatedUsd: number | null; tokens: number }>(rows: T[]): Array<T & { share: number; tokenShare: number }> {
   const cost = rows.reduce((sum, row) => sum + (row.estimatedUsd ?? 0), 0);
   const tokens = rows.reduce((sum, row) => sum + row.tokens, 0);
   return rows.map((row) => ({
     ...row,
     share: cost > 0 ? (row.estimatedUsd ?? 0) / cost : tokens > 0 ? row.tokens / tokens : 0,
+    tokenShare: tokens > 0 ? row.tokens / tokens : 0,
   }));
 }
 
@@ -95,6 +102,7 @@ export function mergeFleetUsage(parts: readonly FleetComputerUsage[]): FleetUsag
     stale: part.stale,
     observedAt: part.observedAt,
     answered: part.summary !== null,
+    incomplete: part.incomplete === true,
     estimatedUsd: part.summary?.estimatedUsd ?? null,
     tokens: part.summary?.tokens ?? 0,
     requests: part.summary?.requests ?? 0,
@@ -111,5 +119,5 @@ export function mergeFleetUsage(parts: readonly FleetComputerUsage[]): FleetUsag
   const agents = shares([...byAgent.entries()].map(([agent, row]) => ({ agent, ...row })))
     .sort((a, b) => b.share - a.share);
 
-  return { summary, computers, agents, empty: summary.requests === 0 };
+  return { summary, computers, agents, empty: summary.requests === 0, incomplete: computers.some((row) => row.incomplete) };
 }

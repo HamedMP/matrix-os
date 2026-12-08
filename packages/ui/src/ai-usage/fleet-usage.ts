@@ -11,7 +11,7 @@ import { usageSelection } from "./usage-selection";
 export type UsageSnapshot = ReturnType<typeof readUsageExport>;
 export type UsageRange = "1" | "7" | "30" | "90";
 export const USAGE_RANGES: ReadonlyArray<{ id: UsageRange; label: string }> = [
-  { id: "1", label: "24h" }, { id: "7", label: "7d" }, { id: "30", label: "30d" }, { id: "90", label: "90d" },
+  { id: "1", label: "Today" }, { id: "7", label: "7d" }, { id: "30", label: "30d" }, { id: "90", label: "90d" },
 ];
 /** Spec 2792 LC-16: each computer gets 5 s; a slower one shows its last answer as stale. */
 export const FLEET_COMPUTER_TIMEOUT_MS = 5_000;
@@ -35,6 +35,12 @@ export function summaryForRange(snapshot: UsageSnapshot, range: UsageRange, time
     if (report) return report.summary;
   }
   return summarizeUsage(snapshot.events, { timeZone, endDay, days });
+}
+
+/** Indexing still running, or folders that could not be read: zero is not a confirmed zero. */
+export function historyIncomplete(snapshot: UsageSnapshot): boolean {
+  const coverage = snapshot.history?.coverage;
+  return Boolean(coverage && (coverage.indexing || coverage.failedRoots > 0));
 }
 
 /** Last good snapshot per computer, bounded (LRU of 64) so a stale share always has something to show. */
@@ -91,6 +97,7 @@ export async function loadFleetUsage(input: {
       return {
         computerId: computer.id, label: computer.label, observedAt, stale: false,
         summary: summaryForRange(result.value, input.range, input.timeZone, now()),
+        incomplete: historyIncomplete(result.value),
       };
     }
     console.warn("[ai-usage] computer usage unavailable", result.reason instanceof Error ? result.reason.name : typeof result.reason);
@@ -99,6 +106,7 @@ export async function loadFleetUsage(input: {
       computerId: computer.id, label: computer.label, stale: true,
       observedAt: cached?.observedAt ?? null,
       summary: cached ? summaryForRange(cached.snapshot, input.range, input.timeZone, now()) : null,
+      incomplete: cached ? historyIncomplete(cached.snapshot) : false,
     };
   });
 }
