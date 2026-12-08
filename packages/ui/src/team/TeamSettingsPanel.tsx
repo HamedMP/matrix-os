@@ -3,15 +3,17 @@ import { Button } from "../Button.js";
 import { InviteList } from "./InviteList.js";
 import { InvitePeopleDialog } from "./InvitePeopleDialog.js";
 import type { InviteAction, InviteListEntry } from "./invite-model.js";
+import { JoinRequestsSection } from "./JoinRequestsSection.js";
 import type { TeamClient } from "./team-client.js";
 import { TeamView } from "./TeamView.js";
 import { useTeamInvites } from "./useTeamInvites.js";
 import type { OrgMembershipEventSource } from "./useTeamRoster.js";
 
 /**
- * Settings › Organization team block (spec 2789 A1–A2): the roster, the
- * Invites list for admins (L8.2) and the Invite people dialog (L8.1).
- * The same component mounts in Web Desktop, Web Canvas and Electron Desktop.
+ * Settings › Organization team block (spec 2789 A1–A3): the roster, the
+ * join-approval queue and Invites list for admins (L8.2), and the Invite
+ * people dialog (L8.1). The same component mounts in Web Desktop, Web Canvas
+ * and Electron Desktop.
  */
 export function TeamSettingsPanel({ client, organizationId, organizationName, events, linksEnabled, fdeEnabled = false, onCopy }: {
   client: TeamClient;
@@ -58,6 +60,7 @@ export function TeamSettingsPanel({ client, organizationId, organizationName, ev
           <Button size="sm" variant="secondary" onClick={invites.reload}>Retry</Button>
         </div>
       ) : null}
+      {canInvite && linksEnabled ? <JoinRequestsSection client={client} organizationId={organizationId} now={now} onDecided={invites.reload} /> : null}
       {canInvite ? <InviteList entries={invites.entries} groups={invites.groups} now={now} onAction={onAction} /> : null}
       {canInvite ? (
         <InvitePeopleDialog
