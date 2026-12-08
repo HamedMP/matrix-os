@@ -16,7 +16,7 @@ function AgentsWithRabbits() {
   const badge = rabbitInventoryCount(source.inventory);
   return <AgentsPage store={webAgentsInbox.store()} onOpen={open} device="web" rabbits={{
     count: badge.state === "ready" || badge.state === "partial" ? badge.count : null,
-    content: <ShellRabbitsTab source={source} navigation="none" />,
+    content: <ShellRabbitsTab source={source} navigation="none" studio />,
   }} />;
 }
 
