@@ -107,8 +107,20 @@ describe("Telegram rabbit (C2)", () => {
     expect(await (await routes.request("/api/messaging/rabbit/telegram")).json()).toMatchObject({ state: "linked", maskedHandle: "@hamed" });
     await hook(routes, update(42, "Book dinner for two"));
     await drain(service);
-    expect(agent.start).toHaveBeenCalledWith(expect.objectContaining({ owner, sender: "tg:42", text: "Book dinner for two" }), expect.any(Function));
+    expect(agent.start).toHaveBeenCalledWith(expect.objectContaining({ owner, sender: "tg:42", text: "Book dinner for two" }), expect.any(Function), expect.any(Function));
     expect(api.sendMessage).toHaveBeenLastCalledWith("42", "Booked for 7pm.");
+  });
+
+  it("ignores a retried STOP that was sent before the current link (Greptile #4146)", async () => {
+    const { routes, service, repository } = runtime();
+    const started = await repository.startLink(owner);
+    await repository.bindStart(started.code, "42", "hamed");
+    await repository.confirm(owner, (await repository.pending(owner))!.linkId);
+    // Telegram retries a STOP whose message date is an hour before this link.
+    const stop = update(42, "STOP");
+    await hook(routes, { ...stop, message: { ...stop.message, date: Math.floor(now / 1000) - 3600 } });
+    await drain(service);
+    expect(await repository.getConnectionBySender("42")).not.toBeNull();
   });
 
   it("treats a replayed update_id as a no-op", async () => {

@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import { matrixChatHandoffUrl } from "@matrix-os/contracts";
-import type { WhatsAppAgentClient, WhatsAppAgentCheckpoint } from "../whatsapp/agent-client.js";
+import { WhatsAppPreparedAdmissionSchema, type WhatsAppAgentClient, type WhatsAppAgentCheckpoint } from "../whatsapp/agent-client.js";
 import { TelegramSendError, type TelegramBotApi } from "./bot-api.js";
 import type { TelegramConfig } from "./config.js";
 import type { TelegramJob, TelegramRepository } from "./repository.js";
@@ -36,7 +36,9 @@ const UpdateSchema = z.object({
 
 /** `connectionId` pins the link that existed when the message arrived; a later link never runs older text. */
 const IncomingSchema = z.object({ kind: z.literal("incoming"), text: z.string().max(4096).optional(), username: z.string().max(64).nullable(),
-  connectionId: z.string().max(160).nullable().default(null), failures: z.number().int().min(0).max(10).optional() }).strict();
+  connectionId: z.string().max(160).nullable().default(null), failures: z.number().int().min(0).max(10).optional(),
+  /** Saved before submission, so a retry after a lost response re-sends the exact accepted request. */
+  preparedAdmission: WhatsAppPreparedAdmissionSchema.optional() }).strict();
 const RunSchema = z.object({ kind: z.literal("run"), owner: z.string().max(160), connectionId: z.string().max(160),
   checkpoint: z.object({ machineId: z.string().max(160), chatId: z.string().max(160), runId: z.string().max(160) }).strict(),
   failures: z.number().int().min(0).max(10).optional(), notified: z.array(z.string().max(160)).max(20).optional() }).strict();
@@ -81,7 +83,9 @@ export function createTelegramService(deps: {
     const text = message.text?.trim() ?? "";
     // R-W4: STOP unlinks immediately at admission, revoking queued and in-flight work, then confirms once.
     if (/^stop$/i.test(text) || text === "/stop") {
-      const removed = await repo.disconnect({ telegramUserId: sender });
+      // A retried STOP sent before the current link must not remove that newer link.
+      const current = await repo.getConnectionBySender(sender);
+      const removed = current && current.createdAt > message.date * 1000 ? false : await repo.disconnect({ telegramUserId: sender });
       const queued = await repo.enqueue({ id, sender, expiresAt: now() + 86_400_000, notice: true,
         payload: { kind: "reply", text: removed ? TELEGRAM_TEXT.stopped : TELEGRAM_TEXT.notLinked, connectionId: null } });
       if (queued === "full") throw new TelegramAdmissionError();
@@ -146,9 +150,13 @@ export function createTelegramService(deps: {
     if (connection.id !== payload.connectionId) { await repo.finish(job.id, job.fence, "failed"); return; }
     if (!text) { await deliver(job, TELEGRAM_TEXT.textOnly); return; }
     if (start) { await deliver(job, TELEGRAM_TEXT.linked); return; }
+    const stillAllowed = async () => await deps.enabled() && (await repo.getConnectionBySender(job.sender))?.id === connection.id;
     const checkpoint = await agent.start({ owner: connection.owner, sender: `tg:${job.sender}`, messageId: job.id, text,
+      ...(payload.preparedAdmission ? { preparedAdmission: payload.preparedAdmission } : {}),
       ...(connection.chatId && connection.machineId ? { chatId: connection.chatId, machineId: connection.machineId } : {}) },
-      async () => (await repo.getConnectionBySender(job.sender))?.id === connection.id);
+      // Switching Telegram off (or unlinking) stops a turn that is still being prepared.
+      stillAllowed,
+      async (preparedAdmission) => await stillAllowed() && await repo.checkpoint(job.id, job.fence, { ...job.payload, preparedAdmission }));
     await repo.bindChat(connection.owner, connection.id, checkpoint.machineId, checkpoint.chatId);
     const run = { kind: "run", owner: connection.owner, connectionId: connection.id,
       checkpoint: { machineId: checkpoint.machineId, chatId: checkpoint.chatId, runId: checkpoint.runId } };

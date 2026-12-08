@@ -21,8 +21,6 @@ export function createTelegramLinkRoutes(options: {
   publicOrigin: string;
   telegram?: { repository: TelegramRepository; botUsername: string };
   now?: () => Date;
-  /** Account deletion admission: true while the owner's deletion blocks new work. */
-  isDeletionPending?(owner: string): Promise<boolean>;
 }): Hono<Vars> {
   const app = new Hono<Vars>();
   const now = options.now ?? (() => new Date());
@@ -33,8 +31,6 @@ export function createTelegramLinkRoutes(options: {
     if (!owner) return fail(c, "forbidden", 401);
     // The kill switch is evaluated for the same subject as the worker, so Settings and delivery agree.
     if (!await options.gate.isEnabled("messaging_telegram_rabbit", "platform:telegram")) return fail(c, "unavailable", 503);
-    // Writes are refused while the account is being deleted (same rule as /api/whatsapp/*).
-    if (c.req.method !== "GET" && options.isDeletionPending && await options.isDeletionPending(owner)) return fail(c, "conflict", 409);
     if (!options.telegram) return fail(c, "misconfigured", 503);
     c.set("rabbitOwner", owner);
     await next();
