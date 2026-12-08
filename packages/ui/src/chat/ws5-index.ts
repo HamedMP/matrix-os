@@ -10,7 +10,7 @@ export { useStudioV2Chat, parseStudioFlagList, STUDIO_V2_FLAG, STUDIO_V2_CHAT_FL
 export { RewindMarker } from "./RewindMarker.js";
 export { REWIND_FAILED, REWIND_BUSY, REWIND_CHANGED, UNDO_EXPIRED } from "./use-chat-branching.js";
 export { PlanModeControl } from "./composer/PlanModeControl.js";
-export { planModeSupported, nextPlanInteractionMode, PLAN_INTERACTION_MODE, ACT_INTERACTION_MODE, PLAN_MODE_SENTENCE, APPROVE_PLAN_TEXT, PLAN_MODE_UNAVAILABLE } from "./composer/plan-mode.js";
+export { planAwaitingApproval, planModeSupported, nextPlanInteractionMode, PLAN_INTERACTION_MODE, ACT_INTERACTION_MODE, PLAN_MODE_SENTENCE, APPROVE_PLAN_TEXT, PLAN_MODE_UNAVAILABLE } from "./composer/plan-mode.js";
 export { ChatMemorySwitch } from "./ChatMemorySwitch.js";
 export { useChatMemoryLearning, MEMORY_OFF_SENTENCE, MEMORY_SWITCH_FAILED } from "./use-chat-memory-learning.js";
 export { chatMenuItems, type ChatMenuHandlers, type ChatMenuKind } from "./chat-menu-items.js";
