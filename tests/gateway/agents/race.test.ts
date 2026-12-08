@@ -46,10 +46,12 @@ describe("race (B1)", () => {
         branches.push(input.branch);
         return failBranch && input.branch.endsWith(failBranch) ? { ok: false } : { ok: true, id: `wt_${branches.length}`.padEnd(16, "x"), path: `/home/matrix/projects/site/worktrees/${branches.length}` };
       },
-      async remove(input) { removed.push(input.worktreeId); },
+      async remove(input) { removed.push(input.worktreeId); return true; },
     };
     services = await createAgentOrchestrationServices({
       db: fixture.db, ownerId: OWNER, computerId: "main", runner, homePath: "/home/matrix", worktrees, watchdogAutostart: false,
+      // A loser's worktree goes only after its agent is confirmed stopped.
+      terminate: async () => undefined,
       testRunner: async () => ({ exitCode: 1, timedOut: false, counts: { passed: 17, total: 18 } }),
       git: { headCommit: async () => BASE, numstat: async (cwd) => (cwd.endsWith("/1") ? { files: 3, additions: 40, deletions: 2 } : { files: 1, additions: 5, deletions: 0 }) },
     });

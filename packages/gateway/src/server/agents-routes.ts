@@ -21,6 +21,8 @@ import { createAgentsHandoffRoutes } from "../agents/routes/handoffs.js";
 import { createAgentsRaceRoutes } from "../agents/routes/races.js";
 import { createAgentsSessionRoutes } from "../agents/routes/sessions.js";
 import type { RaceWorktrees } from "../agents/race/service.js";
+import { createRaceWorktrees } from "../agents/race/worktrees.js";
+import { createProjectRegistry } from "../project-registry.js";
 import { createWorktreeManager } from "../worktree-manager.js";
 import type { SpawnRunner, TabRef } from "../agents/spawn-service.js";
 import { defineStudioV2Port, PRODUCT_ANALYTICS_PORT, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "./studio-v2-startup.js";
@@ -95,17 +97,12 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   const terminate = options.terminate ?? (terminalAgents ? (ref: TabRef) => terminalAgents.agents.stop(ref) : undefined);
   // Race worktrees only ever come from the worktree manager (managedWorktreePath), never from input.
   const worktreeManager = options.homePath ? createWorktreeManager({ homePath: options.homePath }) : null;
-  const worktrees: RaceWorktrees | undefined = worktreeManager ? {
-    async create(input) {
-      const result = await worktreeManager.createWorktree({ projectSlug: input.projectSlug, branch: input.branch, createBranch: true, ...(input.baseRef ? { baseRef: input.baseRef } : {}) });
-      return result.ok ? { ok: true, id: result.worktree.id, path: result.worktree.path } : { ok: false };
-    },
-    async remove(input) {
-      // A racer's worktree is disposable once another was kept; its branch stays.
-      const result = await worktreeManager.deleteWorktree({ projectSlug: input.projectSlug, worktreeId: input.worktreeId, confirmDirtyDelete: true });
-      if (!result.ok) console.warn("[agents] race worktree not removed:", result.error?.code ?? "unknown");
-    },
-  } : undefined;
+  // A losing racer's worktree is never force-deleted while dirty (race/worktrees.ts).
+  const projectRegistry = options.homePath ? createProjectRegistry({ homePath: options.homePath }) : null;
+  const worktrees: RaceWorktrees | undefined = worktreeManager && projectRegistry ? createRaceWorktrees({
+    manager: worktreeManager,
+    defaultBranch: async (projectSlug) => (await projectRegistry.readConfig(projectSlug))?.defaultBranch ?? null,
+  }) : undefined;
   const interrupt = terminalAgents ? async (ref: TabRef) => { await terminalAgents.verbs.interrupt(ref); } : undefined;
   const flags = readAgentsFlags(env);
   const killed = env.MATRIX_STUDIO_V2_AGENTS?.trim().toLowerCase() === "off";

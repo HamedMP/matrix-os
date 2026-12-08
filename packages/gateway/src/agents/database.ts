@@ -7,6 +7,8 @@
 import { sql, type ColumnType, type Kysely, type Transaction } from "kysely";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
+/** A nullable timestamp added by a later migration: inserts may leave it out. */
+type OptionalTimestamp = ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 
 export interface AgentEventsTable {
   owner_id: string;
@@ -249,6 +251,10 @@ export interface AgentRacesTable {
   winner_entry_id: string | null;
   merged_branch: ColumnType<string | null, string | null | undefined, string | null>;
   merged_commit: ColumnType<string | null, string | null | undefined, string | null>;
+  /** RAC-6: until when a pick can be undone; cleanup claims the race (CAS) after it. */
+  undo_until: OptionalTimestamp;
+  cleanup_claimed_at: OptionalTimestamp;
+  cleanup_done_at: OptionalTimestamp;
   revision: number;
   created_at: Timestamp;
   finished_at: Timestamp | null;
@@ -278,6 +284,11 @@ export interface AgentRaceEntriesTable {
   files_changed: number | null;
   additions: number | null;
   deletions: number | null;
+  /** RAC-4: set once the test command finished, whether or not its output had counts. */
+  tests_finished_at: OptionalTimestamp;
+  tests_exit_code: ColumnType<number | null, number | null | undefined, number | null>;
+  /** RAC-6: what cleanup did with a losing worktree ('kept' when removing it could lose work). */
+  cleanup: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface AgentRaceBenchmarksTable {
@@ -566,6 +577,19 @@ async function addRaceMerges(trx: Transaction<AgentsDatabase>): Promise<void> {
   await sql`ALTER TABLE agent_races ADD COLUMN merged_commit char(40)`.execute(trx);
 }
 
+/** Review fixes (#4180): a persisted undo deadline and cleanup claim, test exit status, the 'exit' failure. */
+async function addRaceCleanupAndTestStatus(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`ALTER TABLE agent_races ADD COLUMN undo_until timestamptz`.execute(trx);
+  await sql`ALTER TABLE agent_races ADD COLUMN cleanup_claimed_at timestamptz`.execute(trx);
+  await sql`ALTER TABLE agent_races ADD COLUMN cleanup_done_at timestamptz`.execute(trx);
+  await sql`ALTER TABLE agent_race_entries ADD COLUMN tests_finished_at timestamptz`.execute(trx);
+  await sql`ALTER TABLE agent_race_entries ADD COLUMN tests_exit_code integer`.execute(trx);
+  await sql`ALTER TABLE agent_race_entries ADD COLUMN cleanup text CHECK (cleanup IN ('removed','kept'))`.execute(trx);
+  await sql`UPDATE agent_race_entries SET tests_finished_at = COALESCE(finished_at, now()) WHERE tests_total IS NOT NULL`.execute(trx);
+  await sql`ALTER TABLE agent_race_entries DROP CONSTRAINT IF EXISTS agent_race_entries_failure_check`.execute(trx);
+  await sql`ALTER TABLE agent_race_entries ADD CONSTRAINT agent_race_entries_failure_check CHECK (failure IN ('worktree','spawn','crash','exit'))`.execute(trx);
+}
+
 /** ORC-2 handoffs (C2). */
 async function createHandoffs(trx: Transaction<AgentsDatabase>): Promise<void> {
   await sql`CREATE TABLE agent_handoffs (
@@ -672,6 +696,7 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 9, name: "review_batches", up: createReviewBatches },
   { version: 10, name: "handoffs", up: createHandoffs },
   { version: 11, name: "race_merges", up: addRaceMerges },
+  { version: 12, name: "race_cleanup_and_test_status", up: addRaceCleanupAndTestStatus },
 ];
 
 const SCHEMA_LOCK = "matrix-agents-schema";
