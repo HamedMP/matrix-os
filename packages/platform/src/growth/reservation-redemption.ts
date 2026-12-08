@@ -15,20 +15,22 @@ function eligibleAt(at: RawBuilder<Date>) {
 
 async function findReservation(db: PlatformDB, input: ReservationInput, lockInvite: boolean) {
   const at = lockInvite ? sql<Date>`clock_timestamp()` : sql<Date>`${input.at.toISOString()}::timestamptz`;
-  const { rows } = await sql<{ growth_invite_id: string | null; hold_id: string | null }>`
-    SELECT i.growth_invite_id, (
-      SELECT h.id FROM growth_waitlist_holds h
-      WHERE i.consumed_at IS NULL AND h.clerk_user_id = i.clerk_user_id AND h.region_id = ${input.regionId}
+  const { rows } = await sql<{ growth_invite_id: string | null; hold_id: string | null; region_id: string | null }>`
+    SELECT i.growth_invite_id, bound.id AS hold_id, bound.region_id
+    FROM free_tier_invites i
+    LEFT JOIN LATERAL (
+      SELECT h.id, h.region_id FROM growth_waitlist_holds h
+      WHERE i.consumed_at IS NULL AND h.clerk_user_id = i.clerk_user_id
         AND h.growth_invite_id IS NOT DISTINCT FROM i.growth_invite_id
         AND (i.growth_invite_id IS NOT NULL OR i.created_at <= h.created_at) AND ${eligibleAt(at)}
-      ORDER BY h.created_at DESC, h.id LIMIT 1
-    ) AS hold_id
-    FROM free_tier_invites i WHERE i.clerk_user_id = ${input.clerkUserId}
+      ORDER BY (h.region_id = ${input.regionId}) DESC, h.created_at DESC, h.id LIMIT 1
+    ) bound ON TRUE
+    WHERE i.clerk_user_id = ${input.clerkUserId}
     ${lockInvite ? sql`FOR UPDATE OF i` : sql``}
   `.execute(db.executor);
   const invite = rows[0];
-  if (invite?.hold_id) return { state: 'live' as const, holdId: invite.hold_id };
-  return { state: invite?.growth_invite_id ? 'invalid' as const : 'none' as const };
+  if (invite?.hold_id && invite.region_id === input.regionId) return { state: 'live' as const, holdId: invite.hold_id };
+  return { state: invite?.hold_id || invite?.growth_invite_id ? 'invalid' as const : 'none' as const };
 }
 
 export async function readReservation(db: PlatformDB, input: ReservationInput): Promise<ReservationState> {

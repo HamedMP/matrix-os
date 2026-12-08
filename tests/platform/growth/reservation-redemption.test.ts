@@ -148,6 +148,23 @@ describe('redeeming a regional Free reservation', () => {
     expect(await port.peek(db, { clerkUserId: 'user_waiting', at })).toBe('ok');
   });
 
+  it('keeps a standalone staff grant distinct from a live staff reservation in another region', async () => {
+    await addFreeTierInvite(db, { clerkUserId: owner, invitedBy: 'ops' });
+    expect(await port.reservation(db, { clerkUserId: owner, at })).toBe('none');
+    expect(await redeem()).toBe('none');
+    const remote = 'us-west';
+    await ensureFreeRegion(db, { id: remote, label: 'West', cap: 2 });
+    await joinWaitlist(db, { regionId: remote, clerkUserId: owner, now: at, emailHmac: 'b'.repeat(64), useCase: 'coding' });
+    await inviteNext(db, { regionId: remote, at, count: 1, invitedBy: 'growth-pacer' });
+    expect.soft(await port.reservation(db, { clerkUserId: owner, at })).toBe('invalid');
+    expect.soft(await redeem()).toBe('invalid');
+    expect((await getFreeTierInvite(db, owner))?.consumedAt).toBeNull();
+    expect(await createFreeCapacityPort({ regionId: remote }).reservation(db, { clerkUserId: owner, at })).toBe('live');
+    await issue(db, at);
+    expect(await port.reservation(db, { clerkUserId: owner, at })).toBe('live');
+    expect(await redeem()).toBe('redeemed');
+  });
+
   it('redeems a live hold issued against the original staff grant after issuance pauses', async () => {
     await addFreeTierInvite(db, { clerkUserId: owner, invitedBy: 'ops' });
     await issue(db, at);
