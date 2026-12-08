@@ -88,6 +88,12 @@ vi.mock("@desktop/renderer/src/features/mission-control/AccountMenu", () => ({
 vi.mock("@desktop/renderer/src/features/updates/DesktopUpdateButton", () => ({
   default: () => null,
 }));
+// Studio flags come from the SDK adapter (`system.describe`); its transport has its own tests.
+const studioFlags = vi.hoisted(() => ({ on: new Set<string>(), read: null as unknown as ReturnType<typeof vi.fn> }));
+vi.mock("@desktop/renderer/src/lib/matrix-client", async (importOriginal) => {
+  studioFlags.read = vi.fn((flag: string) => studioFlags.on.has(flag));
+  return { ...(await importOriginal<object>()), useDesktopStudioFlag: (flag: string) => studioFlags.read(flag) };
+});
 vi.mock("@desktop/renderer/src/features/onboarding/GettingStartedPopover", () => ({
   default: () => null,
 }));
@@ -101,6 +107,7 @@ beforeEach(() => {
   useNativeDesktopMode.setState(useNativeDesktopMode.getInitialState(), true);
   useDesktopAppDrawer.setState(useDesktopAppDrawer.getInitialState(), true);
   useRuntimeComputers.setState(useRuntimeComputers.getInitialState(), true);
+  studioFlags.on.clear();
   resetDesktopIconsRuntime();
   useDesktopIcons.setState(useDesktopIcons.getInitialState(), true);
   desktopQueryClient.clear();
@@ -935,14 +942,9 @@ describe("native desktop shell", () => {
   });
 
   it("shows the Figma 8.3 Studio dock while studio_v2_ws9 is on, and opens a pinned app from it", async () => {
+    studioFlags.on.add("studio_v2_ws9");
     const api = {
-      get: vi.fn(async (path: string) => {
-        if (path === "/api/ws9/flags") {
-          return { flags: { studio_v2: true, studio_v2_ws9: true, ws9_routed_browser_kill: false, ws9_file_transfer_kill: false } };
-        }
-        if (path === "/api/apps") return { apps: [] };
-        return {};
-      }),
+      get: vi.fn(async (path: string) => (path === "/api/apps" ? { apps: [] } : {})),
       ...boundCopies,
     };
     useConnection.setState({ api: api as never, runtimeSlot: "studio-dock-on", authGeneration: 1 });
@@ -960,13 +962,8 @@ describe("native desktop shell", () => {
   });
 
   it("gives each window one 36 px Studio identity header while studio_v2_ws9 is on", async () => {
-    const api = {
-      get: vi.fn(async (path: string) => path === "/api/ws9/flags"
-        ? { flags: { studio_v2: true, studio_v2_ws9: true, ws9_routed_browser_kill: false, ws9_file_transfer_kill: false } }
-        : {}),
-      ...boundCopies,
-    };
-    // A slot of its own: the flag cache is per computer, and earlier tests cache `primary` as off.
+    studioFlags.on.add("studio_v2_ws9");
+    const api = { get: vi.fn(async () => ({})), ...boundCopies };
     useConnection.setState({ api: api as never, runtimeSlot: "studio-header", authGeneration: 1 });
     useRuntimeComputers.setState({ computers: [{ runtimeSlot: "studio-header", label: "Build box" }] as never });
     render(<NativeDesktopShell overlayOpen={false} />);
@@ -985,16 +982,11 @@ describe("native desktop shell", () => {
   });
 
   it("keeps today's dock while studio_v2_ws9 is off", async () => {
-    const api = {
-      get: vi.fn(async (path: string) => path === "/api/ws9/flags"
-        ? { flags: { studio_v2: false, studio_v2_ws9: false, ws9_routed_browser_kill: false, ws9_file_transfer_kill: false } }
-        : {}),
-      ...boundCopies,
-    };
+    const api = { get: vi.fn(async () => ({})), ...boundCopies };
     useConnection.setState({ api: api as never, runtimeSlot: "studio-dock-off", authGeneration: 1 });
     render(<NativeDesktopShell overlayOpen={false} />);
 
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith("/api/ws9/flags"));
+    await waitFor(() => expect(studioFlags.read).toHaveBeenCalledWith("studio_v2_ws9"));
     expect(document.querySelector("[data-studio-dock]")).toBeNull();
     expect(screen.getByTestId("desktop-taskbar-files")).toBeTruthy();
   });

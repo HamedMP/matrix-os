@@ -23,7 +23,7 @@ import { useFilesActions } from "./use-files-actions";
 import { useFileTrash } from "./use-file-trash";
 import { FileDownloadStatus } from "./FileDownloadStatus";
 import { InspectorFilesPanel, InspectorFilePreview, type InspectorFileTarget } from "../panels/InspectorFilesPanel";
-import { useNativeWs9Flags } from "../desktop-shell/use-native-ws9-flags";
+import { useNativeWs9Flags } from "./use-native-ws9-flags";
 import { Ws9NativeFiles } from "./Ws9NativeFiles";
 
 const MAX_FILE_TABS = 12;

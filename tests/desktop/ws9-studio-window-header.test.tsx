@@ -3,7 +3,7 @@ import React from "react";
 import { cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import StudioWindowHeader from "@desktop/renderer/src/features/desktop-shell/StudioWindowHeader";
-import { useActiveComputerLabel } from "@desktop/renderer/src/features/desktop-shell/use-active-computer-label";
+import { useActiveComputerLabel } from "@desktop/renderer/src/features/files/use-active-computer-label";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { useRuntimeComputers } from "@desktop/renderer/src/stores/runtime-computers";
 

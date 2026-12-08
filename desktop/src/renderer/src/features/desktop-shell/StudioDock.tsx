@@ -1,12 +1,15 @@
 import launcherIcon from "../../../../../../home/system/icons/v3-app-gallery.png";
 import type { DesktopAppKind } from "../../../../shared/desktop-analytics";
-import type { DesktopSurface } from "../../stores/desktop-surfaces";
-import type { Tab } from "../../stores/tabs";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { DockAppButton } from "./DesktopTaskbar";
 import SurfaceIcon from "./SurfaceIcon";
 import { taskbarOrder } from "./app-switching";
 import { analyticsKindForTab } from "./desktop-app-analytics";
+
+// The dock is presentation only (D14 view boundary): its app and window shapes come from the
+// taskbar ordering it shares with today's dock, and its data arrives through props.
+type Tab = Parameters<typeof taskbarOrder>[0][number];
+type DesktopSurface = Parameters<typeof taskbarOrder>[1][string];
 
 /** A pinned Dock app: one icon for every window of that app kind. */
 export interface StudioDockPin {

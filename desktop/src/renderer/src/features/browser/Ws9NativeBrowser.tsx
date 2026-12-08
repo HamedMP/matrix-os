@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { BrowserApp, type BrowserAppPersistence, type BrowserComputer } from "@matrix-os/ui/browser-app";
-import { useNativeWs9Flags } from "../desktop-shell/use-native-ws9-flags";
+import { useNativeWs9Flags } from "../files/use-native-ws9-flags";
 import EmbedHost from "../embeds/EmbedHost";
 import { invoke } from "../../lib/operator";
 import { releaseParkedEmbed } from "../embeds/embed-parking";

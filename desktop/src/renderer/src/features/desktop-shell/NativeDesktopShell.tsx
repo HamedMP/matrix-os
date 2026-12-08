@@ -18,8 +18,8 @@ import DesktopSurfaceFrame from "./DesktopSurfaceFrame";
 import DesktopTaskbar from "./DesktopTaskbar";
 import StudioDock from "./StudioDock";
 import { studioDockPinsFrom } from "./studio-dock-pins";
-import { useNativeWs9Flags } from "./use-native-ws9-flags";
-import { useActiveComputerLabel } from "./use-active-computer-label";
+import { useDesktopStudioFlag } from "../../lib/matrix-client";
+import { useActiveComputerLabel } from "../files/use-active-computer-label";
 import { NATIVE_DESKTOP_LAYOUT } from "../../design/layering";
 import DesktopBackground from "./DesktopBackground";
 import DesktopLaunchpad from "./DesktopLaunchpad";
@@ -339,15 +339,16 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
     });
     return [...fixed, ...generated];
   }, [installedApps, openRoot, openTab, platformHost, runtimeSlot, storeEnabled]);
-  const ws9Flags = useNativeWs9Flags();
+  // The flag through the SDK adapter (`system.describe`, D14); off until known.
+  const studioWs9 = useDesktopStudioFlag("studio_v2_ws9");
   const computerLabel = useActiveComputerLabel();
   const studioChrome = useMemo(
-    () => (ws9Flags?.studio_v2_ws9 ? { subtitle: computerLabel } : undefined),
-    [computerLabel, ws9Flags?.studio_v2_ws9],
+    () => (studioWs9 ? { subtitle: computerLabel } : undefined),
+    [computerLabel, studioWs9],
   );
   const studioDockPins = useMemo(
-    () => (ws9Flags?.studio_v2_ws9 ? studioDockPinsFrom(destinations) : null),
-    [destinations, ws9Flags?.studio_v2_ws9],
+    () => (studioWs9 ? studioDockPinsFrom(destinations) : null),
+    [destinations, studioWs9],
   );
   // An icon whose app is missing is not drawn, so it takes no slot from a visible one.
   const extras = useNativeDesktopExtras(api, { runtimeSlot, authGeneration });
