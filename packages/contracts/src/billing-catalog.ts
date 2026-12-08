@@ -196,6 +196,14 @@ export const MATRIX_LARGE_SHAPE_CONTACT = {
   waitlistLabel: "Join the waitlist",
 } as const;
 
+const BUILDER_WAITLIST_EMAIL = "support@matrix-os.com";
+
+export const MATRIX_BUILDER_WAITLIST_CONTACT = {
+  label: "Join the waitlist",
+  email: BUILDER_WAITLIST_EMAIL,
+  href: `mailto:${BUILDER_WAITLIST_EMAIL}?subject=Builder%20waitlist`,
+} as const;
+
 function buildProfiles(
   eu: Record<MatrixHostedBillingPlanSlug, Omit<MatrixMachineProfile, "planSlug" | "regionSlug">>,
   us: Record<MatrixHostedBillingPlanSlug, Omit<MatrixMachineProfile, "planSlug" | "regionSlug">>,

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { MATRIX_FREE_UPGRADE_UNAVAILABLE, MATRIX_HOSTED_TRIAL_RETENTION_NOTICE } from "@matrix-os/contracts";
-import { checkoutRefusalMessage } from "@matrix-os/ui/billing";
+import { checkoutRefusalMessage, type CheckoutMessage } from "@matrix-os/ui/billing";
 import { desktopPalette } from "@matrix-os/brand/tokens";
 import {
   CreditCardIcon,
@@ -95,7 +95,7 @@ export function BillingCheckoutPanel({
     : billingDateFormatter.format(new Date(Date.now() + trialDurationDays * DAY_MS)));
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [abandonLoading, setAbandonLoading] = useState(false);
-  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [checkoutError, setCheckoutError] = useState<CheckoutMessage | null>(null);
   const telemetryPropertiesRef = useRef(telemetryProperties);
 
   useEffect(() => {
@@ -109,8 +109,9 @@ export function BillingCheckoutPanel({
   function reportCheckoutError(
     errorKind: string,
     message = "Checkout is unavailable. Try again in a moment.",
+    contact?: CheckoutMessage["contact"],
   ) {
-    setCheckoutError(message);
+    setCheckoutError({ message, contact });
     captureBillingTelemetry("checkout_error", {
       ...telemetryPropertiesRef.current,
       error_kind: errorKind,
@@ -196,7 +197,7 @@ export function BillingCheckoutPanel({
         // Builder full, 64 GB by request, or a plan this region lacks: say what to do, not "failed".
         const refusal = response.status === 409 ? checkoutRefusalMessage(body) : null;
         if (refusal) {
-          reportCheckoutError(refusal.code, refusal.message);
+          reportCheckoutError(refusal.code, refusal.message, refusal.contact);
           return;
         }
         reportCheckoutError(`http_${response.status}`);
@@ -323,7 +324,14 @@ export function BillingCheckoutPanel({
         </p>
       )}
       {checkoutError && (
-        <p className="mt-2 text-center text-xs text-red-300" role="alert">{checkoutError}</p>
+        <p className="mt-2 text-center text-xs text-red-300" role="alert">
+          {checkoutError.message}
+          {checkoutError.contact ? (
+            <a className="mt-1 block font-semibold underline" href={checkoutError.contact.href}>
+              {checkoutError.contact.label}
+            </a>
+          ) : null}
+        </p>
       )}
     </aside>
   );

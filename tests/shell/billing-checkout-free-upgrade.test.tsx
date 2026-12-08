@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockBrowserTimeZone } from "../helpers/browser-timezone.js";
 
@@ -112,10 +112,13 @@ describe("BillingCheckoutPanel free plan refusal", () => {
     expect(screen.queryByText(/user_machines/)).toBeNull();
   });
 
-  it("tells a Builder buyer the plan is full and to join the waitlist, never a generic failure (Codex review P1)", async () => {
+  it("offers a Builder buyer the waitlist email link when checkout is refused", async () => {
     mockCheckoutResponse({ error: "builder_waitlist" });
     const onCheckoutNavigate = await clickPay();
-    expect(await screen.findByText(/Builder is full right now/)).toBeTruthy();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Builder is full right now");
+    expect(within(alert).getByRole("link", { name: "Join the waitlist" }).getAttribute("href"))
+      .toBe("mailto:support@matrix-os.com?subject=Builder%20waitlist");
     expect(onCheckoutNavigate).not.toHaveBeenCalled();
   });
 });
