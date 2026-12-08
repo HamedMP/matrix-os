@@ -8,8 +8,9 @@ import {
   cp,
   access,
   readdir,
+  realpath,
 } from "node:fs/promises";
-import { basename, dirname, extname, join, relative } from "node:path";
+import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { existsSync } from "node:fs";
 import {
   isDeniedFileApiPath,
@@ -19,6 +20,7 @@ import {
   resolveWritableFileApiPath,
 } from "./path-security.js";
 import { getMimeType } from "./file-utils.js";
+import { inBrainVault, renameBrainFile, type FileRenameResult, type PrepareBrainFileMoves } from "./files/brain-file-moves.js";
 
 type ErrnoException = NodeJS.ErrnoException;
 
@@ -162,7 +164,8 @@ export async function fileRename(
   homePath: string,
   from: string,
   to: string,
-): Promise<{ ok: boolean; error?: string; status?: number }> {
+  prepareTrackedMove?: PrepareBrainFileMoves,
+): Promise<FileRenameResult> {
   const lexicalFrom = resolveWithinHome(homePath, from);
   const resolvedTo = resolveWritableFileApiPath(homePath, to);
   if (!lexicalFrom || !resolvedTo || isDeniedFileApiMutationPath(homePath, from) || isDeniedFileApiMutationPath(homePath, to)) return { ok: false, error: "Invalid path" };
@@ -176,6 +179,27 @@ export async function fileRename(
 
   if (existsSync(resolvedTo)) {
     return { ok: false, error: "Destination already exists", status: 409 };
+  }
+
+  if (prepareTrackedMove) {
+    try {
+      // The source can reach Brain through an in-home symlink ancestor. Pass
+      // the canonical location to provenance, never the alias from the request.
+      const [home, canonicalFrom] = await Promise.all([realpath(homePath), realpath(resolvedFrom)]);
+      const move = {
+        from: relative(home, canonicalFrom).split(sep).join("/"),
+        to: relative(homePath, resolvedTo).split(sep).join("/"),
+      };
+      if (!move.from || !resolveWithinHome(home, canonicalFrom) || isDeniedFileApiMutationPath(home, move.from)) {
+        return { ok: false, error: "Invalid path", status: 400 };
+      }
+      if (inBrainVault(move.from) || inBrainVault(move.to)) {
+        return await renameBrainFile(home, move, prepareTrackedMove);
+      }
+    } catch (error: unknown) {
+      console.warn("[file-ops] Tracked file rename failed:", error instanceof Error ? error.name : "UnknownError");
+      return { ok: false, error: "File service unavailable", status: 503 };
+    }
   }
 
   try {

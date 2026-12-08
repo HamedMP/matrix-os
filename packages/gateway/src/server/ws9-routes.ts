@@ -16,6 +16,7 @@ import { createFileTagsRecentsRepository } from "../files/tags-recents-repositor
 import { registerFileTagsRecentsRoutes } from "../files/tags-recents-routes.js";
 import { notifyFilesMoved, setFilesMovedListener } from "../files/files-moved.js";
 import { createMovesFollower } from "../files/moves-follower.js";
+import { attachBrainFileMoves, brainFileMovesFor, BRAIN_FILE_MOVES_PORT } from "../files/brain-file-moves.js";
 import type { FileChangeEvent } from "../watcher.js";
 // Type-only: importing the composer's values would pull the whole gateway graph into
 // modules (and jsdom tests) that only need WS-9's routes.
@@ -173,6 +174,7 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
     onJob: (kind, outcome) => track("ws9_file_job", { kind, outcome }),
     admitWrite: projectWriteAdmission(ctx.officeDocuments?.projectPathAdmission, (c) => ctx.requirePrincipal(c).userId),
     onMoved: notifyFilesMoved,
+    brainFileMoves: () => brainFileMovesFor(ctx.app),
   });
   // Tags and Recent files follow every rename the gateway commits: the rename route
   // (mounted before this module) and the batch rename above both report here.
@@ -192,8 +194,15 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
       enabled: async () => (await ws9FlagOn(WS9_FLAGS.umbrella, ctx.env)) && ws9FlagOn(WS9_FLAGS.workstream, ctx.env),
     });
   }
+  const releaseBrainFileMoves = attachBrainFileMoves(ctx.app, async () => {
+    const port = ctx.ports.get(BRAIN_FILE_MOVES_PORT);
+    if (port) return port;
+    if (await ws9FlagOn("studio_v2_brain", ctx.env)) throw new Error("Brain file tracking unavailable");
+    return null;
+  });
   return {
     close: () => {
+      releaseBrainFileMoves();
       stopFollowingMoves();
       browserRoute.close();
       routes.close();

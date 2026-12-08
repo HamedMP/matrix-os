@@ -59,6 +59,7 @@ import { withProjectLock } from "../state-ops.js";
 import { isFsError, pinDirectory } from "../app-gallery/pinned-directory.js";
 import { createProjectAgentConfigFile } from "../project-agent-context.js";
 import { homeRelativePath, type FilesMovedListener } from "../files/files-moved.js";
+import { prepareBrainFileMoves, type BrainFileMovesSource } from "../files/brain-file-moves.js";
 
 const ProjectConfigTouchSchema = z.strictObject({
   path: z.string().min(1).max(4096),
@@ -106,6 +107,7 @@ export interface FileRouteDeps {
    * files follow it. It must not throw; the rename has happened either way.
    */
   onMoved?: FilesMovedListener;
+  brainFileMoves?: BrainFileMovesSource;
   /** Whether copy and move between computers are on; while it answers false the conditional trash refuses. */
   transfersEnabled?: () => Promise<boolean>;
 }
@@ -379,7 +381,10 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     if (!parsed.success) return c.json({ error: "from and to required" }, 400);
     const body = parsed.data;
     return withProjectFileAdmission(c, [body.from, body.to], async () => {
-      const result = await fileRename(homePath, body.from, body.to);
+      const prepare = deps.brainFileMoves && prepareBrainFileMoves(
+        deps.brainFileMoves, deps.getPrincipal ? deps.getPrincipal(c).userId : deps.getOwnerId?.(c),
+      );
+      const result = await fileRename(homePath, body.from, body.to, prepare);
       if (result.ok) await reportMoved(c, body.from, body.to);
       return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
     });
