@@ -20,7 +20,7 @@ beforeEach(async () => {
 afterEach(async () => { await fixture?.destroy(); });
 
 function app(repository: MasterChatRepository | null = masters, userId = owner.ownerId) {
-  return createMasterChatRoutes({ repository, getPrincipal: () => ({ source: "jwt", userId }) });
+  return createMasterChatRoutes({ repository, getPrincipal: () => ({ source: "jwt", userId }), env: { MATRIX_FLAGS: "all" } });
 }
 const post = (body: unknown, target = app()) => target.request("/api/chats/master", {
   method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
@@ -67,6 +67,8 @@ it("validates the scope, limits the body, and answers 503 rather than 404 when u
   }
   expect((await post({ scope: "global", extra: true })).status).toBe(400);
   expect((await post({ scope: "global", pad: "x".repeat(5_000) })).status).toBe(413);
+  const off = createMasterChatRoutes({ repository: masters, getPrincipal: () => ({ source: "jwt", userId: owner.ownerId }), env: { MATRIX_FLAGS: "all,-studio_v2_chat" } });
+  expect((await post({ scope: "global" }, off)).status).toBe(503);
   const unavailable = await post({ scope: "global" }, app(null));
   expect(unavailable.status).toBe(503);
   expect((await unavailable.json()).error.code).toBe("service_unavailable");

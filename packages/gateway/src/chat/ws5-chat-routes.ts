@@ -4,12 +4,16 @@ import type { CanonicalChatOrchestrator } from "./orchestrator.js";
 import type { ChatRepository } from "./repository.js";
 import { MasterChatRepository } from "./master-chat-repository.js";
 import { createMasterChatRoutes } from "./master-chat-routes.js";
+import { ChatForkRepository } from "./fork-repository.js";
+import { createChatBranchingRoutes } from "./branching-routes.js";
 
 export interface Ws5ChatRouteOptions {
   app: Hono;
   chatRepository: ChatRepository | null;
   orchestrator: CanonicalChatOrchestrator | null;
   getPrincipal(context: Context): RequestPrincipal;
+  /** Flag source for the WS-5 gates; the process environment by default. */
+  env?: Readonly<Record<string, string | undefined>>;
 }
 
 /**
@@ -17,9 +21,13 @@ export interface Ws5ChatRouteOptions {
  * routes so their literal segments (`master`, `fork`, `rewind`) are never parsed as Chat ids.
  */
 export function registerWs5ChatRoutes(options: Ws5ChatRouteOptions): void {
-  const { app, chatRepository, getPrincipal } = options;
+  const { app, chatRepository, getPrincipal, env } = options;
   app.route("/", createMasterChatRoutes({
     repository: chatRepository ? new MasterChatRepository(chatRepository) : null,
-    getPrincipal,
+    getPrincipal, env,
+  }));
+  app.route("/", createChatBranchingRoutes({
+    fork: chatRepository ? new ChatForkRepository(chatRepository) : null,
+    getPrincipal, env,
   }));
 }

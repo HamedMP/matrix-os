@@ -4,7 +4,8 @@
  * package; the host transport keeps authentication, timeouts and response negotiation, as the other UI clients do.
  */
 import {
-  CanonicalChatRecordSchema, CanonicalChatRequestIdSchema, ChatCreateRequestSchema, ChatMasterScopeSchema,
+  CanonicalChatIdSchema, CanonicalChatRecordSchema, CanonicalChatRequestIdSchema, CanonicalForkChatRequestSchema,
+  CanonicalForkChatResponseSchema, type CanonicalForkChatRequest, type CanonicalForkChatResponse, ChatCreateRequestSchema, ChatMasterScopeSchema,
   MasterChatListResponseSchema, MasterChatResponseSchema, chatCreatePrefill, chatCreateTitle,
   type CanonicalChatRecord, type ChatCreateRequest, type ChatMasterScope, type MasterChatResponse,
 } from "@matrix-os/contracts";
@@ -26,7 +27,11 @@ export interface Ws5ChatClient {
   listMasters(): Promise<MasterChatResponse[]>;
   /** WS-14 `resolveDefaultMatrixChat`: idempotent on the server. */
   resolveDefaultMatrixChat(): Promise<MasterChatResponse>;
+  /** R1 fork from a reply into a new private chat. Advertises the `chats.fork` capability. */
+  fork(chatId: string, input: CanonicalForkChatRequest): Promise<CanonicalForkChatResponse>;
 }
+
+const chatPath = (chatId: string) => `/api/chats/${encodeURIComponent(CanonicalChatIdSchema.parse(chatId))}`;
 
 function requestId(): string {
   return `req_${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
@@ -51,5 +56,7 @@ export function createWs5ChatClient(request: Ws5ChatRequest): Ws5ChatClient {
     ensureMaster,
     listMasters: async () => MasterChatListResponseSchema.parse(await request("/api/chats/master", "GET")).masters,
     resolveDefaultMatrixChat: () => ensureMaster("global"),
+    fork: async (chatId, input) => CanonicalForkChatResponseSchema.parse(
+      await request(`${chatPath(chatId)}/fork`, "POST", CanonicalForkChatRequestSchema.parse(input))),
   };
 }
