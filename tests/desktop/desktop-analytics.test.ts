@@ -148,3 +148,19 @@ it("accepts the managed Pi Chat harness without admitting arbitrary telemetry fi
   expect(DesktopAnalyticsDetailSchema.safeParse({ name: "desktop_chat_response_completed", chatScope: "global",
     harness: "matrix_pi", modelProvider: "cloudflare", model: "cloudflare:@cf/zai-org/glm-5.3-flash", responseCharacterCount: 4 }).success).toBe(true);
 });
+
+// Fault detected (spec 2782): Electron drops the Agents inbox events, or accepts item text or ids in them.
+describe("desktop analytics: agents inbox events", () => {
+  it("accepts opened and action with enums and numbers only", () => {
+    expect(DesktopAnalyticsDetailSchema.safeParse({ name: "agents_inbox_opened", surface: "electron_desktop" }).success).toBe(true);
+    expect(DesktopAnalyticsDetailSchema.safeParse({ name: "agents_inbox_action", surface: "electron_desktop", kind: "approval", action: "dismiss", latency_ms: 120 }).success).toBe(true);
+    expect(DesktopAnalyticsDetailSchema.safeParse({ name: "agents_inbox_action", surface: "electron_desktop", kind: "store.review", action: "snooze", latency_ms: 0 }).success).toBe(true);
+  });
+
+  it("refuses titles, ids, unknown actions and out-of-range latency", () => {
+    expect(DesktopAnalyticsDetailSchema.safeParse({ name: "agents_inbox_opened", surface: "electron_desktop", title: "secret" }).success).toBe(false);
+    expect(DesktopAnalyticsDetailSchema.safeParse({ name: "agents_inbox_action", surface: "electron_desktop", kind: "approval", action: "approve", latency_ms: 1 }).success).toBe(false);
+    expect(DesktopAnalyticsDetailSchema.safeParse({ name: "agents_inbox_action", surface: "electron_desktop", kind: "approval", action: "dismiss", latency_ms: 60_001 }).success).toBe(false);
+    expect(DesktopAnalyticsDetailSchema.safeParse({ name: "agents_inbox_action", surface: "electron_desktop", kind: "approval", action: "dismiss", latency_ms: 1, itemId: "00000000-0000-4000-8000-000000000001" }).success).toBe(false);
+  });
+});
