@@ -186,6 +186,22 @@ describe("Studio sessions (M2.1, M2.9, M2.10, M2.11)", () => {
     expect(JSON.parse(mockStore.get("matrix.studio.offline-queue.user_1") ?? "[]")).toEqual([]);
   });
 
+  it("says the rename failed when the phone cannot save it for later (Codex run 4 P1-6)", async () => {
+    mockRename.mockClear();
+    mockRename.mockImplementationOnce(async () => { throw new Error("offline"); });
+    const storage = jest.requireMock("@react-native-async-storage/async-storage");
+    storage.setItem.mockImplementationOnce(async () => { throw new Error("disk full"); });
+    renderScreen(data([row("dev")], { connection: { [main.id]: "offline" } } as Partial<StudioComputersState>));
+    await act(async () => undefined);
+    fireEvent(screen.getByTestId("session-row-alice:primary/dev"), "accessibilityAction", { nativeEvent: { actionName: "rename" } });
+    fireEvent.changeText(screen.getByLabelText("Session name"), "build");
+    await act(async () => { fireEvent.press(screen.getAllByRole("button", { name: "Rename" }).at(-1)!); });
+    await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+    expect(screen.getByText("Couldn't rename dev. Pull to refresh and try again.")).toBeTruthy();
+    expect(screen.queryByText(/Saved on this phone/)).toBeNull();
+    expect(screen.queryByText("build")).toBeNull();
+  });
+
   it("keeps Show more under the offline banner for a computer with many cached rows (Greptile #4131)", async () => {
     const { SessionSectionFooter } = require("../../components/studio/SessionList");
     const onShowMore = jest.fn();
