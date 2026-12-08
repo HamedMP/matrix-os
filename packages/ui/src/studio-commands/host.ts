@@ -9,6 +9,26 @@ export interface StudioNavigation {
   launchView(viewId: string): void;
 }
 
+/** All a Studio host (WS-3 StudioHost) needs to give: Settings navigation. */
+export interface StudioSettingsHost { openSettings(pageId: string): void }
+
+/**
+ * Navigation until WS-3 mounts the ViewPicker in Studio: the picker opens
+ * Settings → Views & plugins; Desktop and Canvas switch the presentation;
+ * Studio stays; an installed view opens Views & plugins (its sandboxed host
+ * lands with B5).
+ */
+export function createStudioNavigation(host: StudioSettingsHost, setPresentation: (mode: "desktop" | "canvas") => void): StudioNavigation {
+  return {
+    openSettings: (sectionId) => host.openSettings(sectionId),
+    openViewPicker: () => host.openSettings("views-plugins"),
+    launchView: (viewId) => {
+      if (viewId === "desktop" || viewId === "canvas") setPresentation(viewId);
+      else if (viewId !== "studio") host.openSettings("views-plugins");
+    },
+  };
+}
+
 const VIEW_LIST_TTL_MS = 30_000;
 
 /**

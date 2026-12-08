@@ -80,3 +80,18 @@ describe("createApiCommandHost", () => {
     await expect(host.listMcpServers()).rejects.toThrow("offline");
   });
 });
+
+describe("createStudioNavigation", () => {
+  it("maps the picker and launches onto Settings and the presentation", async () => {
+    const { createStudioNavigation } = await import("../../packages/ui/src/studio-commands");
+    const host = { openSettings: vi.fn() };
+    const setPresentation = vi.fn();
+    const nav = createStudioNavigation(host, setPresentation);
+    nav.openViewPicker();
+    nav.launchView("canvas");
+    nav.launchView("studio");
+    nav.launchView("view:agents-first.main");
+    expect(host.openSettings.mock.calls).toEqual([["views-plugins"], ["views-plugins"]]);
+    expect(setPresentation).toHaveBeenCalledWith("canvas");
+  });
+});
