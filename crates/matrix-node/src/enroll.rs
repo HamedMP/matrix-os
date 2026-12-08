@@ -1,0 +1,339 @@
+//! Device-code enrollment against the platform (spec 2798 §5.2):
+//! `POST /api/compute-nodes/enroll/start`, then `.../enroll/poll` until the
+//! owner approves or denies on their own device.
+
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, Result};
+use crate::hostinfo::HostReport;
+use crate::http::PlatformClient;
+use crate::validate;
+
+pub const START_PATH: &str = "/api/compute-nodes/enroll/start";
+pub const POLL_PATH: &str = "/api/compute-nodes/enroll/poll";
+
+const MIN_INTERVAL_SECS: u64 = 1;
+const MAX_INTERVAL_SECS: u64 = 60;
+const SLOW_DOWN_STEP_SECS: u64 = 5;
+/// The spec's code lifetime is 15 minutes; never wait longer than an hour
+/// whatever the platform says.
+const MAX_WAIT_SECS: u64 = 3600;
+const MAX_CONSECUTIVE_FAILURES: u32 = 5;
+const MAX_URI_BYTES: usize = 512;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Transport {
+    Ssh,
+    Tailscale,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartRequest<'a> {
+    /// Ed25519 public key, 43 URL-safe base64 characters.
+    pub public_key: String,
+    pub host: &'a HostReport,
+    pub footprint: &'static str,
+    pub transport: Transport,
+    /// The code from the "Add a computer" wizard, when the owner started there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pair_code: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartResponse {
+    /// Bearer secret for polling. Never printed, logged or put in the QR code.
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub qr_uri: String,
+    pub expires_in: u64,
+    pub interval: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadyNode {
+    pub node_id: String,
+    pub owner_id: String,
+    pub display_name: String,
+    pub revision: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum PollResponse {
+    Pending,
+    SlowDown,
+    Expired,
+    Denied,
+    Ready(ReadyNode),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PollOutcome {
+    Ready(ReadyNode),
+    Denied,
+    Expired,
+}
+
+/// Starts an enrollment and checks every field of the reply before any of
+/// it is shown: the platform is not trusted to send printable text.
+pub fn start(client: &PlatformClient, request: &StartRequest<'_>) -> Result<StartResponse> {
+    let reply = client.post_json(START_PATH, request, &[])?;
+    match reply.status {
+        200 | 201 => {}
+        429 => {
+            return Err(Error::remote(
+                "Too many pairing attempts from this network. Wait a minute, then try again.",
+            ));
+        }
+        400 | 404 | 409 | 410 if request.pair_code.is_some() => {
+            return Err(Error::remote(
+                "That pairing code is not valid any more. Copy a fresh command from Add a computer in Matrix.",
+            ));
+        }
+        status => {
+            return Err(Error::remote(format!(
+                "Matrix could not start pairing (HTTP {status}). Try again in a moment."
+            )));
+        }
+    }
+    let response: StartResponse = reply.json()?;
+    validate_start(&response, client.base())?;
+    Ok(response)
+}
+
+fn validate_start(response: &StartResponse, platform_base: &str) -> Result<()> {
+    let bad = || Error::remote("Matrix sent a pairing reply that failed safety checks. Nothing was paired.");
+    if !validate::is_device_code(&response.device_code) || !validate::is_user_code(&response.user_code) {
+        return Err(bad());
+    }
+    for uri in [&response.verification_uri, &response.qr_uri] {
+        if !is_safe_uri(uri, platform_base) || uri.contains(&response.device_code) {
+            return Err(bad());
+        }
+    }
+    if response.expires_in == 0 {
+        return Err(bad());
+    }
+    Ok(())
+}
+
+/// A URI we are willing to print and encode in a QR code: short, printable,
+/// and either `https` or on the exact platform origin we already talk to.
+fn is_safe_uri(uri: &str, platform_base: &str) -> bool {
+    validate::is_token(uri, MAX_URI_BYTES)
+        && (uri.starts_with("https://")
+            || uri == platform_base
+            || uri.strip_prefix(platform_base).is_some_and(|rest| rest.starts_with(['/', '?'])))
+}
+
+/// Polls until the owner decides or the code runs out. `sleep` is injected
+/// so tests do not wait in real time; elapsed time is counted from the
+/// sleeps, which is what bounds the loop.
+pub fn poll_until_done(
+    client: &PlatformClient,
+    start: &StartResponse,
+    sleep: &mut dyn FnMut(Duration),
+) -> Result<PollOutcome> {
+    let mut interval = start.interval.clamp(MIN_INTERVAL_SECS, MAX_INTERVAL_SECS);
+    let deadline = start.expires_in.min(MAX_WAIT_SECS);
+    let body = serde_json::json!({ "deviceCode": start.device_code });
+    let mut waited = 0u64;
+    let mut failures = 0u32;
+    loop {
+        if waited >= deadline {
+            return Ok(PollOutcome::Expired);
+        }
+        sleep(Duration::from_secs(interval));
+        waited += interval;
+        let reply = match client.post_json(POLL_PATH, &body, &[]) {
+            Ok(reply) => reply,
+            Err(err) if err.is_network() => {
+                failures += 1;
+                if failures > MAX_CONSECUTIVE_FAILURES {
+                    return Err(err);
+                }
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
+        match reply.status {
+            200 => {
+                failures = 0;
+                match reply.json::<PollResponse>()? {
+                    PollResponse::Pending => {}
+                    PollResponse::SlowDown => {
+                        interval = (interval + SLOW_DOWN_STEP_SECS).min(MAX_INTERVAL_SECS)
+                    }
+                    PollResponse::Expired => return Ok(PollOutcome::Expired),
+                    PollResponse::Denied => return Ok(PollOutcome::Denied),
+                    PollResponse::Ready(node) => {
+                        validate_ready(&node)?;
+                        return Ok(PollOutcome::Ready(node));
+                    }
+                }
+            }
+            429 => interval = (interval + SLOW_DOWN_STEP_SECS).min(MAX_INTERVAL_SECS),
+            500..=599 => {
+                failures += 1;
+                if failures > MAX_CONSECUTIVE_FAILURES {
+                    return Err(Error::remote(format!(
+                        "Matrix kept failing while waiting for approval (HTTP {}). Run `matrix-node pair` again.",
+                        reply.status
+                    )));
+                }
+            }
+            status => {
+                return Err(Error::remote(format!(
+                    "Matrix stopped this pairing (HTTP {status}). Run `matrix-node pair` again for a fresh code."
+                )));
+            }
+        }
+    }
+}
+
+fn validate_ready(node: &ReadyNode) -> Result<()> {
+    if validate::is_uuid(&node.node_id)
+        && validate::is_owner_id(&node.owner_id)
+        && validate::is_display_text(&node.display_name, 64)
+    {
+        Ok(())
+    } else {
+        Err(Error::remote("Matrix approved the pairing but sent node details that failed safety checks. Nothing was paired."))
+    }
+}
+
+/// Renders `uri` as a QR code made of half-block characters, for SSH, WSL
+/// and Pi terminals. The caller has already validated the URI.
+pub fn render_qr(uri: &str) -> Result<String> {
+    use qrcode::render::unicode::Dense1x2;
+    let code = qrcode::QrCode::new(uri.as_bytes()).map_err(|err| {
+        Error::local(format!("Could not draw the QR code ({err}); use the code above instead."))
+    })?;
+    Ok(code.render::<Dense1x2>().quiet_zone(true).build())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASE: &str = "http://127.0.0.1:4010";
+
+    fn response() -> StartResponse {
+        StartResponse {
+            device_code: "a".repeat(43),
+            user_code: "K7M4-P9Q2".into(),
+            verification_uri: "https://app.matrix-os.com/connect".into(),
+            qr_uri: "https://app.matrix-os.com/connect?s=handle".into(),
+            expires_in: 900,
+            interval: 5,
+        }
+    }
+
+    #[test]
+    fn a_normal_start_reply_passes() {
+        assert!(validate_start(&response(), BASE).is_ok());
+        let local = StartResponse {
+            verification_uri: format!("{BASE}/connect"),
+            qr_uri: format!("{BASE}?s=h"),
+            ..response()
+        };
+        assert!(validate_start(&local, BASE).is_ok());
+    }
+
+    #[test]
+    fn unsafe_start_replies_are_refused() {
+        let device_code = "a".repeat(43);
+        let cases = [
+            StartResponse { device_code: "short".into(), ..response() },
+            StartResponse { user_code: "K7M4-\u{1b}[2J".into(), ..response() },
+            StartResponse { verification_uri: "http://evil.example/connect".into(), ..response() },
+            StartResponse { verification_uri: format!("{BASE}.evil.example/connect"), ..response() },
+            StartResponse { verification_uri: format!("{BASE}0/connect"), ..response() },
+            StartResponse { qr_uri: "javascript:alert(1)".into(), ..response() },
+            StartResponse { qr_uri: "https://a.example/\u{1b}]0;x".into(), ..response() },
+            StartResponse { qr_uri: format!("https://a.example/?d={device_code}"), ..response() },
+            StartResponse { qr_uri: format!("https://a.example/{}", "x".repeat(600)), ..response() },
+            StartResponse { expires_in: 0, ..response() },
+        ];
+        for (index, bad) in cases.iter().enumerate() {
+            assert!(validate_start(bad, BASE).is_err(), "case {index} should be refused");
+        }
+    }
+
+    #[test]
+    fn poll_replies_decode_by_status() {
+        let parse = |text: &str| serde_json::from_str::<PollResponse>(text);
+        assert_eq!(parse(r#"{"status":"pending"}"#).unwrap(), PollResponse::Pending);
+        assert_eq!(parse(r#"{"status":"slow_down"}"#).unwrap(), PollResponse::SlowDown);
+        assert_eq!(parse(r#"{"status":"expired"}"#).unwrap(), PollResponse::Expired);
+        assert_eq!(parse(r#"{"status":"denied"}"#).unwrap(), PollResponse::Denied);
+        let ready = parse(
+            r#"{"status":"ready","nodeId":"0b9f3c1e-7a52-4d6f-9c3a-5e8b1f2a4d77","ownerId":"user_1","displayName":"pi","revision":2}"#,
+        )
+        .unwrap();
+        assert!(matches!(ready, PollResponse::Ready(ReadyNode { revision: 2, .. })));
+        assert!(parse(r#"{"status":"ready"}"#).is_err());
+        assert!(parse(r#"{"status":"surprise"}"#).is_err());
+    }
+
+    #[test]
+    fn ready_nodes_are_validated() {
+        let good = ReadyNode {
+            node_id: "0b9f3c1e-7a52-4d6f-9c3a-5e8b1f2a4d77".into(),
+            owner_id: "user_1".into(),
+            display_name: "pi".into(),
+            revision: 1,
+        };
+        assert!(validate_ready(&good).is_ok());
+        assert!(validate_ready(&ReadyNode { node_id: "x".into(), ..good.clone() }).is_err());
+        assert!(validate_ready(&ReadyNode { owner_id: "a\nb".into(), ..good.clone() }).is_err());
+        assert!(validate_ready(&ReadyNode { display_name: "\u{7}".into(), ..good }).is_err());
+    }
+
+    #[test]
+    fn the_start_request_has_the_documented_shape() {
+        let host = HostReport {
+            hostname: "pi".into(),
+            os: "linux",
+            arch: "armv7",
+            ram_bytes: 1,
+            disk_free_bytes: 2,
+            uid: 1000,
+            agent_version: "0.1.0",
+            wsl: false,
+        };
+        let request = StartRequest {
+            public_key: "k".repeat(43),
+            host: &host,
+            footprint: "lightweight",
+            transport: Transport::Tailscale,
+            pair_code: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&request).unwrap(),
+            serde_json::json!({
+                "publicKey": "k".repeat(43),
+                "host": {
+                    "hostname": "pi", "os": "linux", "arch": "armv7", "ramBytes": 1, "diskFreeBytes": 2,
+                    "uid": 1000, "agentVersion": "0.1.0", "wsl": false
+                },
+                "footprint": "lightweight",
+                "transport": "tailscale"
+            })
+        );
+    }
+
+    #[test]
+    fn qr_renders_blocks_with_a_quiet_zone() {
+        let qr = render_qr("https://app.matrix-os.com/connect?s=handle").unwrap();
+        assert!(qr.lines().count() > 10);
+        assert!(qr.contains('█') || qr.contains('▀') || qr.contains('▄'));
+    }
+}
