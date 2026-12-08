@@ -4,7 +4,7 @@ import { PRODUCT_ANALYTICS_PORT, type StudioV2ModuleContext, type StudioV2Module
 import { safeBrainAnalytics } from "../brain/analytics.js";
 import { BRAIN_CAPTURE_PORT, BRAIN_DAILY_PORT, BRAIN_ENTITIES_PORT, BRAIN_SEARCH_PORT, DESKTOP_PLACE_NEW_PORT, FEATURE_GATE_PORT, type BrainDailyPort, type BrainEntitiesPort } from "../brain/ports.js";
 import { BrainDateSchema } from "@matrix-os/contracts/brain";
-import { createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
+import { BRAIN_ONBOARDING_BUILT_IN_AI_ID, createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
 import type { Kysely } from "kysely";
 import type { BrainDatabase } from "../brain/database.js";
 import { FREE_ONBOARDING_ALLOWANCE, FREE_ONBOARDING_ALLOWANCE_PORT, type BrainPorts } from "../brain/ports.js";
@@ -56,6 +56,7 @@ export interface StartBrainOptions {
   sourceNow?: () => Date;
   /** The model behind Ask; null means Ask answers `no_route` and search still works. */
   answer?: BrainAnswerPort | null;
+  onboardingAnswer?: BrainAnswerPort | null;
   /** WS-14's interview ports, read lazily (voice starts after Brain); absent means typed-only Her. */
   voicePorts?: () => HerVoicePorts | null;
   /** Tests and perf lanes may start without the vault watcher (default on). */
@@ -163,7 +164,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     sources?.start();
     runtime = { sources, vault, googleAskEnabled: Boolean(options.googleAskPolicy), events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
       onboarding: null, entities: ownerId ? new BrainEntityRepository(db, vault, (owner, change) => events.append(owner, { type: "brain.entity.changed", payload: change })) : null };
-    const sessions = new BrainOnboardingService(db, options.answer ?? null, undefined, analytics, options.ports?.[FREE_ONBOARDING_ALLOWANCE]);
+    const sessions = new BrainOnboardingService(db, options.onboardingAnswer ?? null, undefined, analytics, options.ports?.[FREE_ONBOARDING_ALLOWANCE]);
     runtime.onboarding = {
       sessions, suggestions: new BrainSuggestionService(db, options.appPlacer ?? (() => null), undefined, (app) => isOwnerAppInstalled(options.homePath, app)),
       voice: options.voicePorts ? new HerVoiceBridge(options.voicePorts, sessions, options.ownerIds) : null,
@@ -372,6 +373,7 @@ export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<Stud
     app: routes, homePath: ctx.homePath, db: ctx.kysely, ownerIds: ctx.ownerIds, env: ctx.env, flags,
     // Ask runs on the owner's selected app-AI route (Q-3/S-5); without app AI it answers no_route.
     answer: createKernelBrainAnswer({ appAi: () => ctx.appAiRoutes ?? null }),
+    onboardingAnswer: createKernelBrainAnswer({ appAi: () => ctx.appAiRoutes ?? null, builtIn: BRAIN_ONBOARDING_BUILT_IN_AI_ID }),
     // WS-15 starts after Brain, so the allowance port is read per turn; absent means local rules.
     ports: {
       [FREE_ONBOARDING_ALLOWANCE]: {

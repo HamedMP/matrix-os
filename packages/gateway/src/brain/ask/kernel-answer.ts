@@ -16,6 +16,7 @@ import type { BrainAnswerPort, BrainAnswerRoute } from "./service.js";
  * `app-ai/runtime.ts`.
  */
 export const BRAIN_BUILT_IN_AI_ID: BuiltInAppAiId = "brain";
+export const BRAIN_ONBOARDING_BUILT_IN_AI_ID: BuiltInAppAiId = "brain-onboarding";
 
 const UNAVAILABLE: BrainAnswerRoute = { available: false, label: "", allowsGoogleData: false };
 
@@ -29,16 +30,16 @@ const UNAVAILABLE: BrainAnswerRoute = { available: false, label: "", allowsGoogl
  * route. If the grant, the selection or its availability changed in between, or the route is not
  * one this adapter described, completion fails and no snippet leaves the computer.
  *
- * `appAi` is read per call because app AI starts after Brain in gateway startup; until it has
- * started (or when it failed to), Ask has no route.
+ * The caller supplies its own built-in grant. Ask is the default for existing callers.
  */
-export function createKernelBrainAnswer(options: { appAi: () => AppAiRouteRuntime | null }): BrainAnswerPort {
+export function createKernelBrainAnswer(options: { appAi: () => AppAiRouteRuntime | null; builtIn?: BuiltInAppAiId }): BrainAnswerPort {
+  const builtIn = options.builtIn ?? BRAIN_BUILT_IN_AI_ID;
   return {
     async describe(signal) {
       const appAi = options.appAi();
       if (!appAi) return UNAVAILABLE;
       try {
-        const route = await appAi.resolveRoute(BRAIN_BUILT_IN_AI_ID, signal);
+        const route = await appAi.resolveRoute(builtIn, signal);
         return route ? { available: true, label: route.label, allowsGoogleData: false, routeId: route.id } : UNAVAILABLE;
       } catch (error: unknown) {
         // An unreadable policy or provider state is not a route: fail closed, keep the cause server-side.
@@ -50,7 +51,7 @@ export function createKernelBrainAnswer(options: { appAi: () => AppAiRouteRuntim
       const appAi = options.appAi();
       if (!appAi || !route?.available || !route.routeId) throw new Error("BrainAskRouteUnavailable");
       try {
-        return (await appAi.generateOnRoute({ builtIn: BRAIN_BUILT_IN_AI_ID, routeId: route.routeId, prompt }, signal)).text;
+        return (await appAi.generateOnRoute({ builtIn, routeId: route.routeId, prompt }, signal)).text;
       } catch (error: unknown) {
         // One generic failure for the caller; the route and its provider are never named.
         console.warn("[brain] ask completion refused or failed:", error instanceof Error ? error.name : typeof error);

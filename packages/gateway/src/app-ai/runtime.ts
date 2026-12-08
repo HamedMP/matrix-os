@@ -30,7 +30,7 @@ import type { ProviderSnapshotReadOptions } from "../ai-providers/snapshot-read-
  * name it (`createAppAiRouteRuntime`). The app bridge identifies a caller by its app slug and checks
  * `apps` only, so no installed app, whatever its slug, can present a built-in identity.
  */
-export const BUILT_IN_APP_AI_IDS = ["brain"] as const;
+export const BUILT_IN_APP_AI_IDS = ["brain", "brain-onboarding"] as const;
 export type BuiltInAppAiId = (typeof BUILT_IN_APP_AI_IDS)[number];
 /**
  * Owner app-AI policy, `~/system/app-ai.json` (strict: an unknown key makes the whole file invalid
@@ -38,7 +38,7 @@ export type BuiltInAppAiId = (typeof BUILT_IN_APP_AI_IDS)[number];
  *
  *   {
  *     "apps": ["notes", "games/chess"],   // installed apps (by slug) allowed to use app AI
- *     "builtIn": { "brain": false },      // optional; built-in features, each ON unless set to false
+ *     "builtIn": { "brain": false, "brain-onboarding": true }, // independent, default-on grants
  *     "route": { harnessId, accountId, accessSourceId, modelId },  // optional fixed route for all grantees
  *     "model": "..."                      // optional legacy fixed model for apps (no route)
  *   }
@@ -48,11 +48,15 @@ export type BuiltInAppAiId = (typeof BUILT_IN_APP_AI_IDS)[number];
  * re-read before every send. `apps` and `builtIn` are separate namespaces: `"brain"` in `apps`
  * grants an installed app with that slug and nothing to Brain Ask; `builtIn.brain` grants Brain Ask
  * and nothing to any app. A legacy `model` without `route` names no owner-selected route, so
- * built-ins have none under it.
+ * built-ins have none under it. `builtIn["brain-onboarding"]` controls Her independently.
+ *
+ * A future Settings writer must preserve installed-app grants when editing a built-in grant.
+ * Preserve an existing `apps` list (including an explicit empty list). For the first policy
+ * file, initialize `apps` from the effective first-party defaults before saving the override.
  */
 const PolicySchema = z.strictObject({
     apps: z.array(AppAiRequestSchema.shape.app).max(100),
-    builtIn: z.strictObject({ brain: z.boolean().optional() }).optional(),
+    builtIn: z.partialRecord(z.enum(BUILT_IN_APP_AI_IDS), z.boolean()).optional(),
     model: KernelModelSchema.optional(),
     route: AppAiRouteSelectionSchema.optional(),
 });

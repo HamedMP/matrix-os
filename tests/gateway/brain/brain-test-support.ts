@@ -62,7 +62,14 @@ export async function createBrainHarness(options: { db?: "none"; principal?: str
     await next();
   });
   const flags = flagsOn();
-  const brain = await startBrain({ app, homePath: home, db: store?.db ?? null, ownerIds: [OWNER], flags, env: { MATRIX_COMPUTER_NAME: "Test Mac", ...(options.env ?? {}) }, answer: options.answer ?? null, ports: options.ports, googleSources: options.googleSources, sourceNow: options.sourceNow, appPlacer: () => options.appPlacer ?? null, watchVault: options.watchVault ?? true, analytics: () => options.analytics ?? null, ...(options.voicePorts ? { voicePorts: options.voicePorts } : {}) });
+  const brain = await startBrain({
+    app, homePath: home, db: store?.db ?? null, ownerIds: [OWNER], flags,
+    env: { MATRIX_COMPUTER_NAME: "Test Mac", ...(options.env ?? {}) },
+    answer: options.answer ?? null, onboardingAnswer: options.answer ?? null,
+    ports: options.ports, googleSources: options.googleSources, sourceNow: options.sourceNow,
+    appPlacer: () => options.appPlacer ?? null, watchVault: options.watchVault ?? true,
+    analytics: () => options.analytics ?? null, voicePorts: options.voicePorts,
+  });
   return {
     home, app, brain, flags, db: store?.db as Kysely<BrainDatabase>,
     request(path, init = {}) {
