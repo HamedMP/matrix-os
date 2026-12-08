@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Hono } from "hono";
 import { strToU8, unzipSync, zipSync } from "fflate";
 import { FILE_EXTRACT_MAX_RATIO, planBatchRename } from "@matrix-os/contracts";
 import { compressFiles, extractArchive, FileJobError } from "../../packages/gateway/src/file-jobs/archive.js";
-import { batchRename, recoverBatchRenames } from "../../packages/gateway/src/file-jobs/batch-rename.js";
+import { batchRename, moveWithoutReplacing, recoverBatchRenames } from "../../packages/gateway/src/file-jobs/batch-rename.js";
 import { registerFileJobRoutes } from "../../packages/gateway/src/file-jobs/routes.js";
 
 // Detects: zip-slip, symlink and zip-bomb archives writing outside or flooding the home,
@@ -139,6 +139,89 @@ describe("WS-9 B3 batch rename", () => {
     expect(await recoverBatchRenames(home)).toBe(true);
     expect(readFileSync(join(home, "shots", "a 1.png"), "utf8")).toBe("a.png");
     expect(readFileSync(join(home, "shots", "b 2.png"), "utf8")).toBe("b.png");
+  });
+
+  it("never replaces a file created at a target while the batch is running, and puts every source back", async () => {
+    // A terminal creates "a 1.png" after the preflight, right before the batch moves its first file there.
+    let created = false;
+    const racing = { rename: async (from: string, to: string) => {
+      if (!created && to.endsWith("/a 1.png")) {
+        created = true;
+        writeFileSync(to, "theirs");
+      }
+      return moveWithoutReplacing(from, to);
+    } };
+    await expect(batchRename(home, "shots", plan(), racing)).rejects.toMatchObject({ code: "conflict" });
+    expect(readFileSync(join(home, "shots", "a 1.png"), "utf8")).toBe("theirs");
+    expect(readdirSync(join(home, "shots")).sort()).toEqual(["a 1.png", "a.png", "b.png", "c.png", "d.png", "e.png"]);
+    expect(readFileSync(join(home, "shots", "a.png"), "utf8")).toBe("a.png");
+    expect(existsSync(join(home, "system/file-jobs/rename-journal.json"))).toBe(false);
+  });
+
+  it("never replaces a folder created at a target while the batch is running", async () => {
+    mkdirSync(join(home, "shots", "old"));
+    writeFileSync(join(home, "shots", "old", "keep.txt"), "mine");
+    const racing = { rename: async (from: string, to: string) => {
+      if (to.endsWith("/new") && !existsSync(to)) {
+        mkdirSync(to);
+        writeFileSync(join(to, "theirs.txt"), "theirs");
+      }
+      return moveWithoutReplacing(from, to);
+    } };
+    await expect(batchRename(home, "shots", [{ from: "old", to: "new" }], racing)).rejects.toMatchObject({ code: "conflict" });
+    expect(readFileSync(join(home, "shots", "new", "theirs.txt"), "utf8")).toBe("theirs");
+    expect(readFileSync(join(home, "shots", "old", "keep.txt"), "utf8")).toBe("mine");
+  });
+
+  it("recovery keeps a file created at a source path and restores the original beside it", async () => {
+    let calls = 0;
+    const crashing = { rename: async (from: string, to: string) => {
+      calls += 1;
+      if (calls === 4) return new Promise<void>(() => undefined);
+      const { rename } = await import("node:fs/promises");
+      return rename(from, to);
+    } };
+    void batchRename(home, "shots", plan(), crashing);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // While the gateway is down, something writes a new file at a name the batch had moved away.
+    writeFileSync(join(home, "shots", "a.png"), "theirs");
+    expect(await recoverBatchRenames(home)).toBe(true);
+    expect(readFileSync(join(home, "shots", "a.png"), "utf8")).toBe("theirs");
+    expect(readFileSync(join(home, "shots", "a (recovered).png"), "utf8")).toBe("a.png");
+    expect(readdirSync(join(home, "shots")).sort()).toEqual(["a (recovered).png", "a.png", "b.png", "c.png", "d.png", "e.png"]);
+  });
+
+  it("recovery leaves a foreign file at a target alone and finishes a move a crash cut in half", async () => {
+    // The crash lands between the two halves of the first commit: the file is linked at its target and still at its temporary name.
+    let calls = 0;
+    const crashing = { rename: async (from: string, to: string) => {
+      calls += 1;
+      if (calls === 3) {
+        linkSync(from, to);
+        return new Promise<void>(() => undefined);
+      }
+      return moveWithoutReplacing(from, to);
+    } };
+    void batchRename(home, "shots", [{ from: "a.png", to: "x.png" }, { from: "b.png", to: "y.png" }], crashing);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(await recoverBatchRenames(home)).toBe(true);
+    expect(readdirSync(join(home, "shots")).sort()).toEqual(["a.png", "b.png", "c.png", "d.png", "e.png"]);
+
+    // A committed target that was since replaced by someone else's file is not moved back.
+    calls = 0;
+    const crashingLater = { rename: async (from: string, to: string) => {
+      calls += 1;
+      if (calls === 4) return new Promise<void>(() => undefined);
+      return moveWithoutReplacing(from, to);
+    } };
+    void batchRename(home, "shots", [{ from: "a.png", to: "x.png" }, { from: "b.png", to: "y.png" }], crashingLater);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    writeFileSync(join(home, "theirs.tmp"), "theirs");
+    renameSync(join(home, "theirs.tmp"), join(home, "shots", "x.png"));
+    expect(await recoverBatchRenames(home)).toBe(true);
+    expect(readFileSync(join(home, "shots", "x.png"), "utf8")).toBe("theirs");
+    expect(readFileSync(join(home, "shots", "b.png"), "utf8")).toBe("b.png");
+    expect(readdirSync(join(home, "shots")).sort()).toEqual(["b.png", "c.png", "d.png", "e.png", "x.png"]);
   });
 
   it("refuses a target that already exists and a missing source", async () => {
