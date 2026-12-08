@@ -150,6 +150,9 @@ describe("Join page and acceptance (spec 2789 A3)", () => {
     expect((await call("POST", `/api/organizations/${org}/invites/${inviteId}/decide`, { decision: "deny", actorId: newcomer })).status).toBe(409);
     expect(clerk.createMembership).toHaveBeenCalledTimes(1);
     expect((await call("POST", `/api/organizations/${org}/invites/${inviteId}/decide`, { decision: "maybe", actorId: newcomer })).status).toBe(422);
+    // #4126: the decision is in the org's audit history, with who decided and for whom; the lost race adds nothing.
+    const audit = await db.selectFrom("organization_audit").select(["action", "actor_id", "subject_ref", "detail"]).where("action", "like", "team.join.%").execute();
+    expect(audit).toEqual([{ action: "team.join.approved", actor_id: admin, subject_ref: inviteId, detail: { applicant: newcomer } }]);
   });
 
   it("an email invite needs the matching verified email", async () => {
