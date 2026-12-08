@@ -14,3 +14,5 @@ export { registerUsageStatusSegment } from "../ai-usage/register-usage-segment.j
 export * from "./account/AccountPage.js";
 export * from "./account/SignOutDialog.js";
 export * from "./billing/BillingPage.js";
+export * from "../ai-usage/BudgetsPanel.js";
+export * from "../ai-usage/budgets-client.js";
