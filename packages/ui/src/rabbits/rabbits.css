@@ -241,3 +241,14 @@
 .matrix-rabbit-routine-block { position: absolute; top: 3px; width: 6px; height: 16px; margin-left: -3px; border-radius: 3px; background: var(--muted-foreground); opacity: 0.5; }
 .matrix-rabbit-routine-block[data-active] { background: var(--foreground); opacity: 1; }
 .matrix-rabbit-routine-hours { display: flex; justify-content: space-between; margin-left: 150px; font-size: 11px; color: var(--muted-foreground); }
+.matrix-hatch-photo { display: flex; flex-direction: column; gap: 8px; }
+.matrix-hatch-photo-upload { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 1px dashed var(--border); border-radius: 10px; background: var(--secondary); color: var(--foreground); font: inherit; font-size: 13px; cursor: pointer; }
+.matrix-hatch-photo-upload:hover { background: var(--accent); }
+.matrix-hatch-photo-error { margin: 0; font-size: 12px; color: var(--destructive); }
+.matrix-hatch-photo-card { display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.matrix-hatch-photo-card h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.matrix-hatch-photo-row { display: flex; align-items: center; gap: 16px; color: var(--muted-foreground); }
+.matrix-hatch-photo-source { width: 120px; height: 120px; border-radius: 10px; object-fit: cover; background: var(--secondary); }
+.matrix-hatch-photo-result { display: inline-flex; align-items: center; justify-content: center; width: 150px; height: 150px; border-radius: 50%; background: var(--secondary); }
+.matrix-hatch-photo-note { margin: 0; font-size: 12px; color: var(--muted-foreground); }
+.matrix-hatch-photo-actions { display: flex; gap: 8px; }

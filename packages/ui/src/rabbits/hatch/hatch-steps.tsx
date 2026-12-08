@@ -6,6 +6,7 @@ import {
 } from "@matrix-os/contracts/rabbits";
 import { RabbitFlatAvatar } from "../RabbitFlatAvatar.js";
 import { DEFAULT_HATCH_LOOK, RABBIT_CAREERS } from "./careers.js";
+import { PhotoLookPanel } from "./PhotoLookPanel.js";
 
 export interface StepProps { payload: HatchDraftPayload; update: (fields: HatchDraftPayload) => void }
 const label = (value: string) => value.replace(/_/g, " ").replace(/^./, (first) => first.toUpperCase());
@@ -104,6 +105,7 @@ export function PersonalityStep({ payload, update }: StepProps) {
           </button>
         ))}
       </div>
+      <PhotoLookPanel onUse={(next) => update({ look: next })} />
       <OptionRow name="Ears" options={RABBIT_EARS} value={look.ears} onPick={(ears) => setLook({ ears })} />
       <OptionRow name="Eyes" options={RABBIT_EYES} value={look.eyes} onPick={(eyes) => setLook({ eyes })} />
       <OptionRow name="Accessory" options={RABBIT_ACCESSORIES} value={look.accessory} onPick={(accessory) => setLook({ accessory })} />
