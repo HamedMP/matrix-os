@@ -105,3 +105,13 @@ it("validates input, limits the body, and is off with the host kill switch", asy
   expect((await missing.request(`/api/chats/${parentId}/fork`, { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ clientRequestId: "req_fork_missing", throughMessageId: ids[1] }) })).status).toBe(503);
 });
+
+// Fault: the row menu's Fork (no chosen reply) copies nothing, or copies rewound messages.
+it("forks through the latest visible reply when no message is chosen", async () => {
+  await sql`UPDATE chat_messages SET rewound_by = 'rwd_seedseed1' WHERE chat_id = ${parentId} AND seq > 20`.execute(h.fixture.db);
+  const response = await fork({ clientRequestId: "req_fork_row" });
+  expect(response.status).toBe(201);
+  const body = CanonicalForkChatResponseSchema.parse(await response.json());
+  expect(body.copiedMessages).toBe(20);
+  expect(body.record.chat.forkProvenance).toEqual({ parentChatId: parentId, throughMessageId: ids[19] });
+});
