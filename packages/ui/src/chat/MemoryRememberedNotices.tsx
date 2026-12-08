@@ -48,7 +48,8 @@ export function MemoryRememberedNotices({ client, chatId, refreshKey, onOpenMemo
       setError("Couldn't change that memory. Try again from Memory.");
     }
   }, [client, dismiss]);
-  const visible = items.filter((item) => !dismissed.includes(item.id));
+  const dismissedIds = new Set(dismissed);
+  const visible = items.filter((item) => !dismissedIds.has(item.id));
   if (visible.length === 0) return null;
   return (
     <div className="flex flex-col gap-1.5 px-4 py-2" data-testid="memory-remembered-notices">

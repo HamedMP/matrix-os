@@ -124,6 +124,7 @@ import { createCronChannelTrigger } from "./cron/channel-trigger.js";
 import { createCronService, type CronService } from "./cron/service.js";
 import { createCronStore } from "./cron/store.js";
 import { createDispatcher, type Dispatcher } from "./dispatcher.js";
+import { createKernelMemoryPort, scheduleLegacyKernelMemoryImport } from "./memory/kernel-port.js";
 import { createFundedAiServices } from "./server/funded-ai-services.js";
 import { createFundedAiRouteReadinessClient } from "./funded-ai-route-readiness-client.js";
 import { createFundedAiReadinessReader } from "./funded-ai-readiness.js";
@@ -133,7 +134,6 @@ import { createProductionJevInboxRuntime } from "./jev/inbox-production.js";
 import { createJevService } from "./jev/service.js";
 import { createHeartbeatRunner, readHeartbeatConfig, type HeartbeatRunner } from "./heartbeat/runner.js";
 import { createInteractionLogger, type InteractionLogger } from "./logger.js";
-import { extractMemoriesLocal } from "./memory-extractor.js";
 import type { ReadinessResponse } from "./onboarding/activation-contracts.js";
 import { createCodingAgentFilePreviewWiring } from "./coding-agents/file-preview-wiring.js";
 import { createAdminControlRoutes } from "./onboarding/admin-control-routes.js";
@@ -873,8 +873,9 @@ export async function createGateway(config: GatewayConfig) {
     osViewTools,
     ownerAudioTranscriber: speechRuntime.ownerAudioTranscriber,
     terminalTools: terminalAgents.kernelTools,
-    documentTools: officeDocuments.routes,
+    documentTools: officeDocuments.routes, memoryPort: createKernelMemoryPort(chatRepository, terminalRuntimeOwnerId),
   });
+  scheduleLegacyKernelMemoryImport(chatRepository, terminalRuntimeOwnerId, () => createMemoryStore(dispatcher.db).listAll({ limit: 5_000 }));
 
   const { syncR2, syncPeerRegistry, syncDeps } = await initializeSyncInfrastructure(kyselyInstance);
   if (gatewayCollaboration && syncR2) {
@@ -1013,19 +1014,8 @@ export async function createGateway(config: GatewayConfig) {
             content: message.content,
           }));
         const summary = summarizeConversation({ id: conv.id, messages: summaryMessages });
+        // Spec 2783 L12.2: nothing is learned silently; facts are saved only through memory_remember.
         if (summary) saveSummary(homePath, sid, summary);
-
-        const candidates = extractMemoriesLocal(summaryMessages);
-        if (candidates.length > 0) {
-          try {
-            const memStore = createMemoryStore(dispatcher.db);
-            for (const c of candidates) {
-              memStore.remember(c.content, { source: sid, category: c.category });
-            }
-          } catch (err: unknown) {
-            logBestEffortFailure("Memory extraction failed", err);
-          }
-        }
       }
     } catch (err: unknown) {
       logBestEffortFailure(`Summary finalization failed for session ${sid}`, err);
