@@ -242,11 +242,13 @@ export function createGithubDeveloperService(deps: {
           if (!SHA.test(tree)) refuse();
           const next = (await git(repo.cwd, ["commit-tree", tree, "-p", repo.head, "-m", action.message], signal, author, index)).stdout.trim();
           if (!SHA.test(next)) refuse();
-          await guard?.assertCurrent();
           // Recheck both raw bytes and resolved attributes after staging; a
           // Terminal edit must not alter the approved conversion or contents.
           if (filesFingerprint(await fileSnapshots(repo.cwd, action.files, signal)) !== plan.filesFingerprint) refuse();
           if ((await git(repo.cwd, ["symbolic-ref", "--quiet", "HEAD"], signal)).stdout.trim() !== `refs/heads/${repo.branch}`) refuse();
+          // Those reads take time, and the owner may deny or pause meanwhile:
+          // the live rules are the last thing read before the ref moves.
+          await guard?.assertCurrent();
           // Compare-and-swap protects the approved parent even against an owner
           // Terminal commit; the in-process lock alone would not do so.
           effectStarted = true;
@@ -290,6 +292,8 @@ export function createGithubDeveloperService(deps: {
         await guard?.assertCurrent();
         const remoteHead = (await git(repo.cwd, ["ls-remote", "--heads", url, `refs/heads/${repo.branch}`], signal)).stdout.trim();
         if (remoteHead !== `${repo.head}\trefs/heads/${repo.branch}`) refuse();
+        // The remote read above can take a while: look at the live rules once more right before the effect.
+        await guard?.assertCurrent();
         created = true;
         effectStarted = true;
         await run(repo.cwd, "gh", ["pr", "create", "--draft", "--repo", repo.remote, "--head", repo.branch,

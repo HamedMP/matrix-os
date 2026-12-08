@@ -3,6 +3,10 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { createMatrixClient, type MatrixClient } from "@matrix-os/client";
 import type { StudioV2Flag } from "@matrix-os/contracts/public-api";
+import { getGatewayUrl } from "./gateway";
+
+/** This SDK slot refers to the signed-in document’s gateway, including its explicit runtime route. */
+export const SHELL_DOCUMENT_SLOT = "current";
 
 /**
  * The shell's one `@matrix-os/client` (spec 2773 S1): same-origin session to
@@ -10,7 +14,9 @@ import type { StudioV2Flag } from "@matrix-os/contracts/public-api";
  */
 let client: MatrixClient | null = null;
 export function getShellMatrixClient(): MatrixClient {
-  client ??= createMatrixClient({ platformUrl: "", gatewayUrl: "", auth: { kind: "session" } });
+  client ??= createMatrixClient({
+    platformUrl: "", gatewayUrl: getGatewayUrl(), localSlot: SHELL_DOCUMENT_SLOT, auth: { kind: "session" },
+  });
   return client;
 }
 

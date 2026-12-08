@@ -54,6 +54,11 @@ export type Warren = z.infer<typeof WarrenSchema>;
 export const WarrenListResponseSchema = z.object({ warrens: z.array(WarrenSummarySchema).max(WARREN_CAPS.warrens) }).strict();
 export const WarrenResponseSchema = z.object({ warren: WarrenSchema }).strict();
 export const WarrenCreateRequestSchema = z.object({ clientRequestId: CanonicalChatRequestIdSchema, name: Name }).strict();
+/**
+ * Deleting a whole warren is revision-checked on the warren. Every change to its members, cards or notes advances
+ * that revision, so a delete based on an older board is refused.
+ */
+export const WarrenDeleteRequestSchema = z.object({ baseRevision: Revision }).strict();
 export const WarrenMemberRequestSchema = z.object({ baseRevision: Revision, member: WarrenMemberSchema }).strict();
 export const WarrenCardCreateRequestSchema = z.object({
   title: z.string().trim().min(1).max(200), column: WarrenColumnSchema.default("up_next"), assignee: WarrenMemberSchema.nullable().optional(),
@@ -65,4 +70,6 @@ export const WarrenCardPatchRequestSchema = z.object({
   rank: z.number().finite().optional(),
   title: z.string().trim().min(1).max(200).optional(),
 }).strict().refine((value) => value.column !== undefined || value.rank !== undefined || value.title !== undefined, { message: "An update is required" });
+/** A delete, revision-checked on the card like a move. */
+export const WarrenCardDeleteRequestSchema = z.object({ baseRevision: Revision }).strict();
 export const WarrenMemoryCreateRequestSchema = z.object({ text: z.string().trim().min(1).max(500) }).strict();

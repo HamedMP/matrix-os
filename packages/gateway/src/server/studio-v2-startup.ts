@@ -57,6 +57,7 @@ export interface StudioV2StartupContext {
   watcher: Watcher;
   osViewState: OsViewStateRepository | null;
   botServices: BotServices | undefined;
+  admitBotContinuation?: import("../bots/continuations.js").BotContinuationAdmitter;
   pushAdapter: PushAdapter;
   fundedCredentialProvider: ReturnType<typeof createFundedAiServices>["fundedCredentialProvider"];
   terminalAgents: TerminalAgentServices;

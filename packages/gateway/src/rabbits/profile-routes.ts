@@ -1,6 +1,6 @@
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import {
-  RABBIT_ERROR_HTTP, RabbitIdSchema, RabbitMemoryEditRequestSchema, RabbitMemoryItemIdSchema, RabbitMemoryPinRequestSchema,
+  MATRIX_RABBIT_ID, RABBIT_ERROR_HTTP, RabbitIdSchema, RabbitMemoryEditRequestSchema, RabbitMemoryItemIdSchema, RabbitMemoryPinRequestSchema,
   RabbitAutonomyRequestSchema, RabbitPatchRequestSchema, RabbitPauseRequestSchema, RabbitRevisionRequestSchema, deriveLifeEvents,
 } from "@matrix-os/contracts/rabbits";
 import type { z } from "zod/v4";
@@ -23,11 +23,20 @@ export function registerRabbitProfileRoutes(routes: Hono, options: {
     if (value.scopes && !value.scopes.includes(scope)) throw new RabbitError("forbidden");
     return value;
   };
+  const requireOwnerSession = (context: Context, value: Principal) => {
+    if (value.scopes || !isInteractiveOwnerPrincipal(context, value)) throw new RabbitError("forbidden");
+  };
   const rabbitId = (context: Context) => {
     const parsed = RabbitIdSchema.safeParse(context.req.param("rabbitId"));
     if (!parsed.success) throw new RabbitError("invalid_request");
     return parsed.data;
   };
+  /**
+   * The rabbit is the built-in assistant: its prompt and runtime controls are not the rabbit record, so pause,
+   * autonomy and character edits would save without effect. They are refused (look and pronouns stay editable).
+   */
+  const notTheRabbit = (id: string) => { if (id === MATRIX_RABBIT_ID) throw new RabbitError("forbidden"); };
+  const THE_RABBIT_EDITABLE: ReadonlySet<string> = new Set(["baseRevision", "look", "pronouns"]);
   const itemId = (context: Context) => {
     const parsed = RabbitMemoryItemIdSchema.safeParse(context.req.param("itemId"));
     if (!parsed.success) throw new RabbitError("invalid_request");
@@ -56,8 +65,12 @@ export function registerRabbitProfileRoutes(routes: Hono, options: {
   routes.get("/api/rabbits/:rabbitId/profile", async (context) =>
     json(context, { profile: await options.profiles.profile(principal(context, "rabbits.read").userId, rabbitId(context)) }));
   routes.patch("/api/rabbits/:rabbitId", options.limit, (context) => guard(context, async () => {
-    const { userId } = principal(context, "rabbits.write");
-    return json(context, { profile: await options.profiles.patch(userId, rabbitId(context), await body(context, RabbitPatchRequestSchema)) });
+    const value = principal(context, "rabbits.write");
+    const id = rabbitId(context);
+    const request = await body(context, RabbitPatchRequestSchema);
+    if (id === MATRIX_RABBIT_ID && Object.keys(request).some((key) => !THE_RABBIT_EDITABLE.has(key))) throw new RabbitError("forbidden");
+    if (request.workIdentity !== undefined) requireOwnerSession(context, value);
+    return json(context, { profile: await options.profiles.patch(value.userId, id, request) });
   }));
   /**
    * FR-16: changing autonomy is human-only. A WS-2 scoped token, MCP client or
@@ -66,13 +79,15 @@ export function registerRabbitProfileRoutes(routes: Hono, options: {
   routes.post("/api/rabbits/:rabbitId/autonomy", options.limit, (context) => guard(context, async () => {
     const value = options.getPrincipal(context);
     // Owner session only: not a configured-owner/dev identity, run bearer or scoped token.
-    if (value.scopes || !isInteractiveOwnerPrincipal(context, value)) throw new RabbitError("forbidden");
+    requireOwnerSession(context, value);
     const request = await body(context, RabbitAutonomyRequestSchema);
+    notTheRabbit(rabbitId(context));
     return json(context, { profile: await options.profiles.setAutonomy(value.userId, rabbitId(context), request) });
   }));
   routes.post("/api/rabbits/:rabbitId/pause", options.limit, (context) => guard(context, async () => {
     const { userId } = principal(context, "rabbits.write");
     const request = await body(context, RabbitPauseRequestSchema);
+    notTheRabbit(rabbitId(context));
     return json(context, { profile: await options.profiles.pause(userId, rabbitId(context), request.baseRevision, request.until) });
   }));
   routes.post("/api/rabbits/:rabbitId/resume", options.limit, (context) => guard(context, async () => {

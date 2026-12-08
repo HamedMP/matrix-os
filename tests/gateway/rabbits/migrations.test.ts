@@ -1,6 +1,6 @@
 import { sql } from "kysely";
 import { afterEach, describe, expect, it } from "vitest";
-import { RabbitListResponseSchema } from "../../../packages/contracts/src/rabbits/index.js";
+import { HatchDraftListResponseSchema, MATRIX_RABBIT_LOOK, RabbitListResponseSchema } from "../../../packages/contracts/src/rabbits/index.js";
 import { BOT_MIGRATIONS } from "../../../packages/gateway/src/bots/database-migrations.js";
 import { bootstrapBotDatabase } from "../../../packages/gateway/src/bots/database.js";
 import { RABBIT_MIGRATIONS, runRabbitMigrations } from "../../../packages/gateway/src/rabbits/migrations.js";
@@ -14,6 +14,11 @@ afterEach(async () => { await harness?.close(); harness = undefined; });
 const profiles = async (h: Harness) => (await sql<{ rabbit_id: string; handle: string; archived_at: Date | null }>`
   SELECT rabbit_id, handle, archived_at FROM rabbit_profiles WHERE owner_id = ${OWNER} ORDER BY created_at, rabbit_id`.execute(h.db)).rows;
 const gallery = async (h: Harness) => RabbitListResponseSchema.parse(await (await h.request("/api/rabbits")).json()).rabbits;
+
+async function seedOldProfile(h: Harness, rabbitId: string) {
+  await sql`INSERT INTO rabbit_profiles (owner_id, rabbit_id, handle, career, look, created_at, updated_at)
+    VALUES (${OWNER}, ${rabbitId}, 'pixel', 'Assistant', ${JSON.stringify(MATRIX_RABBIT_LOOK)}::jsonb, now(), now())`.execute(h.db);
+}
 
 describe("rabbit schema ledger", () => {
   it("runs beside BOT_MIGRATIONS without adding a bot version", async () => {
@@ -31,6 +36,78 @@ describe("rabbit schema ledger", () => {
     await sql`INSERT INTO rabbit_schema_migrations (version, name) VALUES (${RABBIT_MIGRATIONS.length + 1}, 'from_a_newer_bundle')`.execute(harness.db);
     expect(await runRabbitMigrations(harness.db as never)).toEqual({ applied: [], mode: "read_compatible" });
     expect((await harness.request("/api/rabbits")).status).toBe(200);
+  });
+
+  it("adds the instruction-sync record to existing profiles as empty, bounded columns", async () => {
+    // A database from before the record existed, with a profile already in it.
+    harness = await createRabbitHarness({ migrate: (db) => runRabbitMigrations(db, RABBIT_MIGRATIONS.slice(0, 6)) });
+    const pixel = await harness.createAgent(OWNER, "Pixel", 1);
+    // Seeded in SQL: today's gallery reads columns this older schema doesn't have yet.
+    await seedOldProfile(harness, pixel.id);
+    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 7))).toEqual({ applied: [7], mode: "current" });
+    const rows = await sql<{ rabbit_id: string; character_block_hashes: string[] | null; instructions_pending_revision: string | null }>`
+      SELECT rabbit_id, character_block_hashes, instructions_pending_revision FROM rabbit_profiles WHERE owner_id = ${OWNER}`.execute(harness.db);
+    expect(rows.rows.map((row) => row.rabbit_id)).toContain(pixel.id);
+    // Nothing is pending and nothing is claimed as system-written for a profile that predates the record.
+    expect(rows.rows.every((row) => row.character_block_hashes === null && row.instructions_pending_revision === null)).toBe(true);
+    const tooMany = Array.from({ length: 9 }, (_, index) => `hash_${index}`);
+    await expect(sql`UPDATE rabbit_profiles SET character_block_hashes = ${tooMany}::text[] WHERE owner_id = ${OWNER}`.execute(harness.db)).rejects.toThrow();
+    await expect(sql`UPDATE rabbit_profiles SET instructions_pending_revision = 0 WHERE owner_id = ${OWNER}`.execute(harness.db)).rejects.toThrow();
+  });
+
+  it("adds the template id to existing hatch drafts as an empty, checked column", async () => {
+    // A database from before drafts recorded their template, with a draft already in it.
+    harness = await createRabbitHarness({ migrate: (db) => runRabbitMigrations(db, RABBIT_MIGRATIONS.slice(0, 7)) });
+    await sql`INSERT INTO rabbit_hatch_drafts (owner_id, draft_id, client_request_id, step, source, payload, created_at, updated_at, expires_at)
+      VALUES (${OWNER}, 'hdr_0123456789abcdef', 'req_before_template', 'purpose', 'template', '{"purpose":"Review every PR"}'::jsonb, now(), now(), now() + interval '30 days')`.execute(harness.db);
+    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 8))).toEqual({ applied: [8], mode: "current" });
+    // The older draft has no template and still reads through the API.
+    const drafts = HatchDraftListResponseSchema.parse(await (await harness.request("/api/rabbits/drafts")).json()).drafts;
+    expect(drafts.map((draft) => [draft.draftId, draft.templateId, draft.payload.purpose])).toEqual([["hdr_0123456789abcdef", null, "Review every PR"]]);
+    await sql`UPDATE rabbit_hatch_drafts SET template_id = 'pr-reviewer' WHERE owner_id = ${OWNER}`.execute(harness.db);
+    await expect(sql`UPDATE rabbit_hatch_drafts SET template_id = 'Not A Template' WHERE owner_id = ${OWNER}`.execute(harness.db)).rejects.toThrow();
+    await expect(sql`UPDATE rabbit_hatch_drafts SET template_id = ${"a".repeat(49)} WHERE owner_id = ${OWNER}`.execute(harness.db)).rejects.toThrow();
+  });
+
+  it("upgrades version 8 profiles with empty bounded work fields and a shared home", async () => {
+    harness = await createRabbitHarness({ migrate: (db) => runRabbitMigrations(db, RABBIT_MIGRATIONS.slice(0, 8)) });
+    const pixel = await harness.createAgent(OWNER, "Pixel", 1);
+    await seedOldProfile(harness, pixel.id);
+    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 10))).toEqual({ applied: [9, 10], mode: "current" });
+    const rows = await sql`SELECT role, work_identity, home_dedicated, revision
+      FROM rabbit_profiles WHERE owner_id = ${OWNER} AND rabbit_id = ${pixel.id}`.execute(harness.db);
+    expect(rows.rows).toEqual([{ role: null, work_identity: null, home_dedicated: false, revision: 1 }]);
+    await expect(sql`UPDATE rabbit_profiles SET role = ''`.execute(harness.db)).rejects.toThrow();
+    await expect(sql`UPDATE rabbit_profiles SET role = repeat('x', 61)`.execute(harness.db)).rejects.toThrow();
+    await expect(sql`UPDATE rabbit_profiles SET work_identity = '[]'::jsonb`.execute(harness.db)).rejects.toThrow();
+    await expect(sql`UPDATE rabbit_profiles SET work_identity = jsonb_build_object('slack', repeat('x', 1024))`.execute(harness.db)).rejects.toThrow();
+    await expect(sql`UPDATE rabbit_profiles SET home_dedicated = NULL`.execute(harness.db)).rejects.toThrow();
+  });
+
+  it("indexes a run's tool steps in the order the run detail reads them (Codex r6 P2-1)", async () => {
+    harness = await createRabbitHarness({ migrate: (db) => runRabbitMigrations(db, RABBIT_MIGRATIONS.slice(0, 10)) });
+    const index = () => sql<{ indexdef: string }>`SELECT indexdef FROM pg_indexes
+      WHERE tablename = 'bot_tool_checkpoints' AND indexname = 'idx_bot_tool_checkpoints_task_steps'`.execute(harness!.db);
+    expect((await index()).rows).toEqual([]);
+    expect(await runRabbitMigrations(harness.db as never)).toEqual({ applied: [11], mode: "current" });
+    expect((await index()).rows.map((row) => row.indexdef)).toEqual([
+      expect.stringContaining("(owner_id, task_id, created_at, checkpoint_id)"),
+    ]);
+    // The run-detail lookup can walk the index in order: no scan of other runs' checkpoints, and no sort.
+    await sql`SET enable_seqscan = off`.execute(harness.db);
+    try {
+      const plan = await sql<Record<string, string>>`EXPLAIN SELECT action->>'capability', effect_class, phase, created_at FROM bot_tool_checkpoints
+        WHERE owner_id = ${OWNER} AND task_id = 'task_0123456789abcdef' ORDER BY created_at, checkpoint_id LIMIT 101`.execute(harness.db);
+      const text = plan.rows.map((row) => Object.values(row)[0]).join("\n");
+      expect(text).toContain("idx_bot_tool_checkpoints_task_steps");
+      expect(text).not.toMatch(/\bSort\b/);
+    } finally { await sql`RESET enable_seqscan`.execute(harness.db); }
+    // A bundle that reruns the step, or a database that already has the index, changes nothing.
+    await sql`DELETE FROM rabbit_schema_migrations WHERE version = 11`.execute(harness.db);
+    expect(await runRabbitMigrations(harness.db as never)).toEqual({ applied: [11], mode: "current" });
+    expect((await index()).rows).toHaveLength(1);
+    // The bot runner still boots: the index adds no bot schema version.
+    await expect(bootstrapBotDatabase(harness.db)).resolves.toEqual({ applied: [] });
   });
 
   it("lets the bot runner boot after rabbit tables exist (host-bundle rollback)", async () => {

@@ -3,7 +3,7 @@ import * as fs from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { chatGptPlanPeerProof, type BotToolRequest } from "@matrix-os/contracts";
 import { afterEach, expect, it, vi } from "vitest";
 import { createBotStateDatabase, OWNER, insertChat } from "./bot-state-support.js";
@@ -25,6 +25,8 @@ import { createBotBindingsRepository } from "../../../packages/gateway/src/bots/
 import { createBotTasksRepository } from "../../../packages/gateway/src/bots/repositories/tasks.js";
 import { createBotGrantsRepository } from "../../../packages/gateway/src/bots/repositories/grants.js";
 import * as grants from "../../../packages/gateway/src/bots/repositories/grants.js";
+import * as githubTools from "../../../packages/gateway/src/bots/github-developer-tools.js";
+import { runRabbitMigrations } from "../../../packages/gateway/src/rabbits/migrations.js";
 
 vi.mock("node:fs/promises", async original => {
   const actual = await original<typeof import("node:fs/promises")>();
@@ -32,7 +34,7 @@ vi.mock("node:fs/promises", async original => {
 });
 
 const cleanup: Array<() => Promise<unknown>> = []; // bounded by fixture count, drained after each test
-afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); });
+afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 async function fixture(realIntegrations = false, subscriptionAuthority = false) {
   const actual = await vi.importActual<typeof fs>("node:fs/promises");
   vi.mocked(fs.open).mockReset().mockImplementation(actual.open);
@@ -58,6 +60,7 @@ async function fixture(realIntegrations = false, subscriptionAuthority = false) 
   });
   const captured = vi.spyOn(broker, "createBotBrokerActions");
   const dispatcherFactory = vi.spyOn(dispatcher, "createBotToolDispatcher");
+  const githubFactory = vi.spyOn(githubTools, "createBotGithubDeveloperTools");
   const services = await startBots({ homePath: home, repository, agents, matrixAnthropic: service,
     ...(subscriptionAuthority ? { runtimeOwnerId: OWNER, computerId: "fixture-computer" } : {}),
     executionRoots: { resolve: vi.fn() }, providers: { getSnapshot: vi.fn() },
@@ -83,6 +86,7 @@ async function fixture(realIntegrations = false, subscriptionAuthority = false) 
   }
   return { home, root: root.primaryWorkspaceRoot, call, service, binding, transport, db, services,
     dispatcherOptions: dispatcherFactory.mock.calls[0]![0],
+    githubOptions: githubFactory.mock.calls[0]![0],
     inference: captured.mock.calls[0]![0].inference,
     holdInventory(wait: Promise<void>) { inventoryWait = wait; }, tools: captured.mock.calls[0]![0].tools };
 }
@@ -274,4 +278,65 @@ it.each(["prepare","dispatch","inference"] as const)("fences a background bindin
  const context=await fixture(true),background={...context.binding,requestClass:"background" as const};
  if(boundary==="inference") expect(await context.inference.revalidateBinding!(background)).toBe(false);
  else await expect(context.tools[boundary]!(background,artifact,new AbortController().signal)).rejects.toMatchObject({code:"not_granted"});
+});
+
+/** Rabbits on, with a live profile for the fixture bot that allows everything until the test changes it. */
+async function hatchRabbit(f: Awaited<ReturnType<typeof fixture>>) {
+  vi.stubEnv("MATRIX_FLAGS", "studio_v2,studio_v2_rabbits");
+  await runRabbitMigrations(f.db as never);
+  await sql`INSERT INTO rabbit_profiles (owner_id, rabbit_id, handle, career, look, autonomy, created_at, updated_at)
+    VALUES (${OWNER}, ${f.binding.botId}, 'fence', 'Tester', '{}'::jsonb, 'full', now(), now())`.execute(f.db);
+  return {
+    deny: (action: string) => sql`UPDATE rabbit_profiles SET action_overrides = ${JSON.stringify({ [action]: { rule: "deny" } })}::jsonb
+      WHERE rabbit_id = ${f.binding.botId}`.execute(f.db),
+    pause: () => sql`UPDATE rabbit_profiles SET paused_until = now() + interval '1 hour' WHERE rabbit_id = ${f.binding.botId}`.execute(f.db),
+  };
+}
+// The checks before the dispatcher pass in each of these: the owner's Deny or Pause is saved while the concrete
+// tool that startBots registered is already working, so only its final effect guard can stop the effect.
+it.each(["deny", "pause"] as const)("blocks artifact publication when the owner's rabbit %s is saved while staged bytes are being written", async change => {
+  const f = await fixture(), signal = new AbortController().signal, rabbit = await hatchRabbit(f);
+  await f.tools.dispatch(f.binding, { ...artifact, toolCallId: "call_allowed", args: { ...artifact.args, relPath: "allowed.txt" } } as BotToolRequest, signal);
+  expect(await readFile(join(f.root, "allowed.txt"), "utf8")).toBe("source fenced");
+  await writeFile(join(f.root, "result.txt"), "owner original");
+  let release!: () => void, entered!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; }), started = new Promise<void>(resolve => { entered = resolve; });
+  const actual = await vi.importActual<typeof fs>("node:fs/promises");
+  vi.mocked(fs.open).mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+    const file = await actual.open(...args);
+    if (String(args[0]).includes("/.bot-save/") && String(args[0]).endsWith(".tmp")) {
+      const original = file.writeFile.bind(file);
+      vi.spyOn(file, "writeFile").mockImplementation(async (...writeArgs) => { await original(...writeArgs); entered(); await hold; });
+    }
+    return file;
+  });
+  const pending = f.tools.dispatch(f.binding, artifact, signal);
+  await started;
+  try { await (change === "deny" ? rabbit.deny("edit_path:**") : rabbit.pause()); } finally { release(); }
+  await expect(pending).rejects.toMatchObject({ name: "BotBrokerActionError", code: change === "deny" ? "denied" : "not_granted" });
+  expect(await readFile(join(f.root, "result.txt"), "utf8")).toBe("owner original");
+  expect(await readdir(join(f.root, ".bot-save"))).toEqual([]);
+});
+
+it("blocks the real Integration call when the rabbit is paused while the call is being prepared", async () => {
+  const f = await fixture(true), signal = new AbortController().signal, rabbit = await hatchRabbit(f);
+  const request: BotToolRequest = { toolCallId: "call_paused_gap", capability: "integration.call", args: { service: "gmail", action: "list_threads", connectionId: "conn_fixture", params: {} } };
+  let release!: () => void;
+  f.holdInventory(new Promise<void>(resolve => { release = resolve; }));
+  const pending = f.tools.dispatch(f.binding, request, signal);
+  await vi.waitFor(() => expect(f.transport).toHaveBeenCalledWith(OWNER, expect.objectContaining({ method: "GET" })));
+  try { await rabbit.pause(); } finally { release(); }
+  await expect(pending).rejects.toMatchObject({ name: "BotBrokerActionError", code: "not_granted" });
+  expect(f.transport.mock.calls.filter(([, sent]) => sent.method === "POST")).toEqual([]);
+});
+
+it("registers the GitHub tools with the live rabbit rule and pause as their final effect guard", async () => {
+  const f = await fixture(), signal = new AbortController().signal, rabbit = await hatchRabbit(f);
+  const push = { toolCallId: "call_push", capability: "github.developer", args: { action: "push", path: "repo", expectedHead: "a".repeat(40) } } as Extract<BotToolRequest, { capability: "github.developer" }>;
+  const guard = f.githubOptions.assertEffect!;
+  await expect(guard(f.binding, push, signal)).resolves.toBeUndefined();
+  await rabbit.deny("push_code");
+  await expect(guard(f.binding, push, signal)).rejects.toMatchObject({ name: "BotBrokerActionError", code: "denied" });
+  await rabbit.pause();
+  await expect(guard(f.binding, push, signal)).rejects.toMatchObject({ name: "BotBrokerActionError", code: "not_granted" });
 });

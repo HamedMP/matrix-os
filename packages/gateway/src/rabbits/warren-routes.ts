@@ -1,7 +1,7 @@
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import {
-  MATRIX_RABBIT_ID, RabbitRelationshipCreateRequestSchema, RabbitRelationshipIdSchema, WarrenCardCreateRequestSchema, WarrenCardIdSchema, WarrenCardPatchRequestSchema, WarrenCreateRequestSchema,
-  WarrenIdSchema, WarrenMemberRequestSchema, WarrenMemoryCreateRequestSchema, WarrenMemoryIdSchema,
+  MATRIX_RABBIT_ID, RabbitRelationshipCreateRequestSchema, RabbitRelationshipIdSchema, WarrenCardCreateRequestSchema, WarrenCardDeleteRequestSchema, WarrenCardIdSchema, WarrenCardPatchRequestSchema, WarrenCreateRequestSchema,
+  WarrenDeleteRequestSchema, WarrenIdSchema, WarrenMemberRequestSchema, WarrenMemoryCreateRequestSchema, WarrenMemoryIdSchema,
 } from "@matrix-os/contracts/rabbits";
 import type { z } from "zod/v4";
 import { RabbitError } from "./errors.js";
@@ -65,7 +65,10 @@ export function registerRabbitWarrenRoutes(routes: Hono, options: {
   routes.get("/api/rabbits/warrens/:warrenId", async (context) =>
     json(context, { warren: await options.warrens.get(who(context, "rabbits.read"), warrenId(context)) }));
   routes.delete("/api/rabbits/warrens/:warrenId", options.limit, async (context) => {
-    await options.warrens.remove(who(context, "rabbits.write"), warrenId(context));
+    const userId = who(context, "rabbits.write");
+    // The board revision the caller last saw: a delete based on an older board answers 409 and deletes nothing.
+    const request = await body(context, WarrenDeleteRequestSchema);
+    await options.warrens.remove(userId, warrenId(context), request.baseRevision);
     return json(context, { removed: true });
   });
   routes.post("/api/rabbits/warrens/:warrenId/members", options.limit, async (context) => {
@@ -92,7 +95,9 @@ export function registerRabbitWarrenRoutes(routes: Hono, options: {
     return json(context, { card: await options.warrens.patchCard(userId, warrenId(context), param(context, "cardId", WarrenCardIdSchema), request) });
   });
   routes.delete("/api/rabbits/warrens/:warrenId/cards/:cardId", options.limit, async (context) => {
-    await options.warrens.removeCard(who(context, "rabbits.write"), warrenId(context), param(context, "cardId", WarrenCardIdSchema));
+    const userId = who(context, "rabbits.write");
+    const request = await body(context, WarrenCardDeleteRequestSchema);
+    await options.warrens.removeCard(userId, warrenId(context), param(context, "cardId", WarrenCardIdSchema), request.baseRevision);
     return json(context, { removed: true });
   });
   routes.post("/api/rabbits/warrens/:warrenId/memory", options.limit, async (context) => {
