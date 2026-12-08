@@ -9,6 +9,7 @@ import { useMobileShellStore } from "@/stores/mobile-shell-store";
 import { WebMobileTabBar } from "../m/TabBar";
 import { BackGlyph } from "../m/icons";
 import { InboxTab } from "./InboxTab";
+import { BrainTab, RabbitsTab, StoreScreen } from "./ReachTabs";
 import { StudioTab } from "./StudioTab";
 import { useWebDecide, useWebMobileData } from "./use-web-mobile-data";
 import { WebPushPrePrompt } from "../web-push/WebPushPrePrompt";
@@ -40,6 +41,7 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
   const openSession = useMobileShellStore((state) => state.openSession);
   const openSessionView = useMobileShellStore((state) => state.openSessionView);
   const gateway = getGatewayUrl();
+  const [storeOpen, setStoreOpen] = useState(false);
 
   const open = (session: StudioSession) => {
     const computer = data.computers.find((candidate) => candidate.id === session.computerId);
@@ -76,19 +78,19 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
         <WebPushPrePrompt agentStarted={allSessions(data.states).some((session) => Boolean(session.agent))} needsYouNow={needsYouCount(data.inbox) > 0} />
       ) : null}
       {tab === "inbox" ? <InboxTab data={data} decisions={decisions} now={now} /> : null}
-      {tab === "rabbits" || tab === "brain" ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 px-8 text-center">
-          <p className="font-semibold">{tab === "rabbits" ? "Rabbits" : "Brain"} on your phone is on the way</p>
-          <p className="text-sm text-muted-foreground">Until then, the classic launcher has your agents and chats.</p>
-          <button type="button" onClick={onClassic} className="min-h-11 rounded-md border px-4 text-sm font-medium">Open the classic launcher</button>
-        </div>
-      ) : null}
-      {tab === "more" ? (
+      {tab === "rabbits" ? <RabbitsTab computers={data.computers} /> : null}
+      {tab === "brain" ? <BrainTab computers={data.computers} /> : null}
+      {tab === "more" && storeOpen ? <StoreScreen computers={data.computers} onBack={() => setStoreOpen(false)} /> : null}
+      {tab === "more" && !storeOpen ? (
         <div className="flex flex-1 flex-col overflow-y-auto px-4 pt-[max(env(safe-area-inset-top),12px)]">
           <h1 className="pb-2 text-[30px] font-semibold leading-[41px]">More</h1>
           <h2 className="pt-2 text-xs font-medium text-muted-foreground">Notifications</h2>
           <WebPushSettingsRow />
           <h2 className="pt-4 text-xs font-medium text-muted-foreground">Apps</h2>
+          <button type="button" onClick={() => setStoreOpen(true)} className="flex min-h-[60px] flex-col justify-center text-left">
+            <span className="text-base">Store</span>
+            <span className="text-xs text-muted-foreground">Free apps for your computer</span>
+          </button>
           {MORE_LINKS.map((link) => (
             <button key={link.id} type="button" onClick={onClassic} className="flex min-h-[60px] flex-col justify-center text-left">
               <span className="text-base">{link.label}</span>

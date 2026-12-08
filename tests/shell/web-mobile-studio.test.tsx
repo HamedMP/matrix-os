@@ -184,3 +184,51 @@ describe("Web Push opt-in (83.10, 83.11)", () => {
     expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
   });
 });
+
+describe("Web Mobile Rabbits, Brain and Store (C5, D4)", () => {
+  beforeEach(() => {
+    mockFlag = true;
+    useMobileShellStore.setState({ tab: "studio", selection: "all", filter: "all", openSession: null, openItem: null, classic: false });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const rabbit = { rabbitId: "rb_1", handle: "pixel", name: "Pixel", career: "Designer", status: { state: "needs_you", asOf: "2026-12-08T02:00:00.000Z" }, home: { computerId: null, label: "Main Computer" }, today: { kind: "unknown" }, revision: 1 };
+  const listing = { id: "matrix:notes", slug: "notes", kind: "app", name: "Notes", tagline: "Write things down", description: "d", category: "work", creator: { name: "Matrix" }, firstParty: true, rating: { average: 0, count: 0 }, installCount: 0, worksWith: [], highlights: [] };
+  const extra = {
+    "/api/rabbits": () => json({ rabbits: [rabbit], nextCursor: null }),
+    "/api/brain/ask": () => json({ status: "answered", answer: "On Tuesday", sources: [{ n: 1, title: "Ana", path: null, excerpt: "" }], cited: [1] }),
+    "/api/store/catalog/home": () => json({ featured: null, sections: { topApps: { status: "ok", items: [listing] }, newThisWeek: { status: "hidden" }, madeByMatrix: { status: "error" } }, stale: false }),
+  };
+
+  it("lists rabbits with a status word", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes(extra));
+    renderSwitch();
+    fireEvent.click(screen.getByRole("tab", { name: "Rabbits" }));
+    expect(await screen.findByLabelText("Pixel, Designer, Needs you, Main Computer, —")).toBeInTheDocument();
+  });
+
+  it("asks the brain and shows the answer with its source", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes(extra));
+    renderSwitch();
+    await screen.findByText("fix-ci · claude");
+    fireEvent.click(screen.getByRole("tab", { name: "Brain" }));
+    fireEvent.change(screen.getByLabelText("Ask your brain"), { target: { value: "When?" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Ask" })); });
+    expect(await screen.findByText("On Tuesday")).toBeInTheDocument();
+    expect(screen.getByText("[1] Ana")).toBeInTheDocument();
+  });
+
+  it("browses the Store from More, with a failed section named and hidden ones left out", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes(extra));
+    renderSwitch();
+    await screen.findByText("fix-ci · claude");
+    fireEvent.click(screen.getByRole("tab", { name: "More" }));
+    fireEvent.click(screen.getByText("Store"));
+    expect(await screen.findByLabelText("Notes, Write things down, Made by Matrix")).toBeInTheDocument();
+    expect(screen.getByText("This section didn't load.")).toBeInTheDocument();
+    expect(screen.queryByText("New this week")).toBeNull();
+  });
+});
