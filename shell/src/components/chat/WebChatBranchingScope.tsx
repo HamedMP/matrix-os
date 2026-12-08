@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { BtwSheet, createMemoryClient, MemoryRememberedNotices, ReplyChip, useBtwSideChat, useChatBranching } from "@matrix-os/ui";
+import { BtwSheet, createMemoryClient, MemoryRememberedNotices, ReplyChip, useBtwSideChat, useChatBranching, useChatMemoryRememberedTick } from "@matrix-os/ui";
+import { listenForWebMemoryRemembered } from "./web-memory-remembered";
 import { setWebReplyTarget, useWebReplyTarget } from "./web-reply-target";
 import { listenForBtw } from "./web-btw-requests";
 import { getGatewayUrl } from "@/lib/gateway";
@@ -22,13 +23,14 @@ export function WebChatBranchingScope({ chatId, refreshKey = 0, chatTitle, onSen
   const btw = useBtwSideChat(enabled ? webWs5ChatClient() : null, enabled ? chatId! : null);
   const askBtw = btw.ask;
   const replyTarget = useWebReplyTarget(enabled ? chatId : null);
+  const remembered = useChatMemoryRememberedTick(enabled ? listenForWebMemoryRemembered : null, enabled ? chatId! : null);
   // Subscribing to the composer's /btw requests for this chat is an external-store subscription.
   useEffect(() => (enabled && chatId ? listenForBtw(chatId, (question) => { void askBtw(question); }) : undefined), [askBtw, chatId, enabled]);
   return (
     <WebChatBranchingContext.Provider value={enabled ? { ...branching, chatId: chatId!, askSide: (messageId: string) => { void askBtw("", messageId); } } : null}>
       <div className="contents">
         {children}
-        <MemoryRememberedNotices client={enabled ? memoryClient : null} chatId={enabled ? chatId! : null} refreshKey={refreshKey}
+        <MemoryRememberedNotices client={enabled ? memoryClient : null} chatId={enabled ? chatId! : null} refreshKey={`${refreshKey}:${remembered}`}
           onOpenMemory={() => { window.open(`${getGatewayUrl()}/memory`, "_blank", "noopener"); }} />
         {enabled && replyTarget ? <ReplyChip label={replyTarget.label} onClear={() => setWebReplyTarget(chatId!, null)} /> : null}
         {enabled ? <BtwSheet open={btw.open} asking={btw.asking} error={btw.error} onRetry={btw.retry} revision={btw.revision} chatId={chatId!}

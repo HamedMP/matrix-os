@@ -50,6 +50,7 @@ import {
 import { createCanonicalChatAdmissionTracker, ChatAdmissionUnconfirmed, CHAT_ADMISSION_UNCONFIRMED, type PendingCanonicalTurn } from "@matrix-os/ui";
 import { canonicalTranscriptWithPendingSend, nextPendingCanonicalSend, optimisticCanonicalSendParts, type PendingCanonicalSend } from "./canonical-chat-pending-send";
 import { admitShellChatTurn, advanceChatRecordForRoutineReceipts } from "./canonical-chat-turn-admission";
+import { publishWebMemoryRemembered } from "@/components/chat/web-memory-remembered";
 
 const ACTIVE_RUN_FALLBACK_POLL_MS = 2_000;
 const EVENT_INVALIDATION_COALESCE_MS = 200;
@@ -402,6 +403,8 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     });
     const subscription = eventSource.subscribe((event) => {
       if (!isCurrent()) return;
+      // Every open window of this chat shows its Remembered card at once (spec 2783 R15).
+      if (event.type === "chat.changed" && event.eventType === "chat.memory.remembered" && event.memoryId) publishWebMemoryRemembered(event.chatId, event.memoryId);
       if (isChatMembershipEvent(event)) setChatChangeRevision((revision) => (revision + 1) % 1_000_000);
       if (isChatRunStatusEvent(event)) {
         const { chatId } = event;
