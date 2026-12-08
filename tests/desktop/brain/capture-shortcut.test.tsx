@@ -4,7 +4,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { railItems, studioCommands, tabSurfaces } from "../../../packages/ui/src/studio/registry/registries.js";
 import { registerBrainStudio } from "../../../desktop/src/renderer/src/features/brain/brain-registrations";
-import { useBrainCaptureRequest } from "../../../desktop/src/renderer/src/features/brain/capture-signal";
+import { useBrainCaptureRequest } from "../../../packages/ui/src/brain/capture-request";
 
 void React;
 

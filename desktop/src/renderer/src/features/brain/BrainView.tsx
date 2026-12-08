@@ -1,10 +1,10 @@
 import { useMemo } from "react";
-import { BrainSurface } from "@matrix-os/ui/brain";
+import { BrainSurface, useBrainCaptureRequest } from "@matrix-os/ui/brain";
 import type { TabSurfaceProps } from "@matrix-os/ui/studio";
 import { useConnection } from "../../stores/connection";
 import { createDesktopBrainClient } from "./desktop-brain-client";
 import { captureKeyFor } from "./capture-key";
-import { useBrainCaptureRequest } from "./capture-signal";
+
 import { useTabs } from "../../stores/tabs";
 import { useDesktopSurfaces } from "../../stores/desktop-surfaces";
 

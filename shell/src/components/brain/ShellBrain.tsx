@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { BrainSurface } from "@matrix-os/ui/brain";
+import { BrainSurface, useBrainCaptureRequest } from "@matrix-os/ui/brain";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { createShellBrainClient } from "./shell-brain-client";
 
@@ -13,5 +13,6 @@ function openApp(slug: string, title: string): void {
 /** `__brain__` in Web Desktop and Web Canvas. */
 export default function ShellBrain() {
   const client = useMemo(() => createShellBrainClient(), []);
-  return <BrainSurface client={client} computerName="this computer" onOpenApp={openApp} />;
+  const captureKey = useBrainCaptureRequest();
+  return <BrainSurface client={client} computerName="this computer" onOpenApp={openApp} openCaptureKey={captureKey} />;
 }

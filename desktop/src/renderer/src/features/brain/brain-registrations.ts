@@ -8,7 +8,7 @@ import { registerTabSurface, type StudioHost } from "@matrix-os/ui/studio";
 import { BRAIN_BUILTIN_PATH, BRAIN_STUDIO_FLAG, registerBrainStudio as registerBrainEntries } from "@matrix-os/ui/brain-studio";
 import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import { OWNED_SHORTCUT_EVENT } from "../mission-control/shortcuts";
-import { requestBrainCapture } from "./capture-signal";
+import { requestBrainCapture } from "@matrix-os/ui/brain";
 
 const BrainView = lazy(() => import("./BrainView"));
 
