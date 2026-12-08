@@ -1,6 +1,7 @@
 "use client";
 
 import type { ComponentType } from "react";
+import { WebMobileMatrixAgentOverlay } from "../../matrix-agent/WebMobileMatrixAgentOverlay"; // ws14 (dev composition)
 
 /** What Web Mobile Studio hands every overlay (WS-14's rabbit + agent sheet, ...). */
 export interface WebMobileOverlayProps {
@@ -25,7 +26,7 @@ export const WEB_MOBILE_TAB_BAR_HEIGHT_PX = 49;
  * WebMobileStudio (parity with the classic MobileShell mounts).
  */
 export const WEB_MOBILE_OVERLAYS: readonly WebMobileOverlay[] = [
-  // ws14: { id: "ws14-matrix-agent", Component: WebMobileMatrixAgentOverlay },
+  { id: "ws14-matrix-agent", Component: WebMobileMatrixAgentOverlay },
 ];
 
 export function WebMobileOverlays({ openChat, overlays = WEB_MOBILE_OVERLAYS }: { openChat: () => void; overlays?: readonly WebMobileOverlay[] }) {
