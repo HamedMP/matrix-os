@@ -4,7 +4,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
-  BROWSER_RESERVED_SHORTCUTS, buildSessionTree, SetupChecklist, type RightPanelContext, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
+  BROWSER_RESERVED_SHORTCUTS, buildSessionTree, SetupChecklist, type RightPanelContext, EmptyState, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, RailPaneHost, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -23,6 +23,8 @@ import { useWebChecklistObservation } from "./use-web-checklist-observation";
 import { WebProjectAgentContextNavigation } from "@/components/chat/WebProjectAgentContext";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { webChats, webCurrentComputer, webTabViews } from "./web-studio-model";
+import { ShellMatrixAgentHost } from "@/components/matrix-agent/ShellMatrixAgentHost";
+import { ShellRabbitMark } from "@/components/matrix-agent/ShellRabbitMark";
 
 const COMPUTER_ID = "computer:primary";
 const COMPUTER_LABEL = "Main computer";
@@ -82,6 +84,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useEffect(() => useWindowManager.subscribe((state, previous) => {
     if (state.focusedWindowId !== previous.focusedWindowId && state.focusedWindowId) setPage(null);
   }), []);
+  const openMatrixChat = useCallback(() => open("Chat", "__chat__"), [open]);
+  const openMatrixModelSettings = useCallback(() => openSettings("agents-providers"), [openSettings]);
   const integration = useWebStudioIntegration({ openSettings, openApp: open });
   useWebStudioStartup({ ...startup, openSettings, open });
   const close = (id: string) => useWindowManager.getState().closeWindow(id);
@@ -150,7 +154,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         sidebarWidth={layout.sidebarWidth}
         sidebarCollapsed={layout.sidebarCollapsed}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
-        titlebar={<Titlebar signedIn agentSlot={<MatrixAgentButton context={{ computerId: COMPUTER_ID, projectId: null, tabId: activeId }} isFlagOn={shellFlagLookup} />} actions={<ViewSwitcher value="studio" onChange={onViewChange} />} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
+        titlebar={<Titlebar signedIn agentSlot={<ShellRabbitMark />} actions={<ViewSwitcher value="studio" onChange={onViewChange} />} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
         rail={<Rail activeId={page ?? railPane.activeId} isFlagOn={shellFlagLookup} onSelect={(id) => {
           railPane.select(id);
           if (id === "apps") setPage((current) => (current === "apps" ? null : "apps"));
@@ -219,6 +223,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         onOpenGithubDisconnectTerminal={(sessionId) => { setSettingsOpen(false); integration.openExistingProviderTerminal(sessionId); }}
         onOpenImportedChat={(chatId) => { chat?.switchConversation(chatId); setSettingsOpen(false); open("Chat", "__chat__"); }}
       />
+      {/* The persistent Matrix agent host: Desktop.tsx (and its host) is unmounted while Studio shows (D47). */}
+      <ShellMatrixAgentHost view="studio" showMinimizedRabbit={false} chat={chat} openChat={openMatrixChat} openModelSettings={openMatrixModelSettings} />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup} omitShortcuts={BROWSER_RESERVED_SHORTCUTS} /> : null}
     </div>
     </WebProjectAgentContextNavigation.Provider>
