@@ -7,7 +7,8 @@ export const VERIFIED_RUNTIME_BEARER_CONTEXT_KEY = "verifiedRuntimeBearer";
 export const DELEGATED_RUN_PRINCIPAL_CONTEXT_KEY = "delegatedRunPrincipal";
 export const SAFE_PRINCIPAL_USER_ID = /^[A-Za-z0-9_-]{1,256}$/;
 
-export type PrincipalSource = "jwt" | "platform-verified" | "configured-container" | "dev-default";
+/** `api-token` is set only by the public API's token path (spec 2773 K3); no other route accepts it. */
+export type PrincipalSource = "jwt" | "platform-verified" | "configured-container" | "dev-default" | "api-token";
 
 export interface RequestPrincipal {
   userId: string;

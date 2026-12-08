@@ -8,6 +8,7 @@ import { createSystemDescriber } from "./system.js";
 import { registerViewOperations } from "../views/operations.js";
 import { registerThemeOperations } from "../themes/operations.js";
 import type { Kysely } from "kysely";
+import { ExternalActionLog } from "./external-action-log.js";
 import { createOperationHandlerLookup } from "./operation-handlers.js";
 import type { AppOsOperationHandler } from "../app-os/dispatch.js";
 import type { AppOsCallName } from "@matrix-os/contracts/app-os";
@@ -19,6 +20,8 @@ export interface PublicApiRegistration {
   handle: PublicApiHandle;
   /** Pass to `registerAppOs`, so apps reach domain operations through the same handlers. */
   operationHandler: (operation: AppOsCallName) => AppOsOperationHandler | undefined;
+  /** External agent activity (22.3); null until the owner database is up. */
+  auditLog: () => Promise<ExternalActionLog | null>;
 }
 
 /**
@@ -45,10 +48,26 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   const describeSystem = createSystemDescriber({ gate, ...(deps.version ? { version: deps.version } : {}) });
   const operationHandler = createOperationHandlerLookup({ isEnabled: (flag) => gate.isEnabled(flag) });
   const dispatch = createAppOsDispatch({ terminal: deps.terminal, terminalOwnerIds: deps.terminalOwnerIds, describeSystem, operationHandler });
-  const handle = createPublicApiRoutes({ dispatch, gate, resolveOwner: createAppOsOwnerResolver(deps.env) });
+  const ownerDb = deps.ownerDb ?? (() => null);
+  let audit: Promise<ExternalActionLog> | null = null;
+  const auditLog = async (): Promise<ExternalActionLog | null> => {
+    const kysely = ownerDb();
+    if (!kysely) return null;
+    audit ??= (async () => {
+      const log = new ExternalActionLog(kysely);
+      await log.bootstrap();
+      return log;
+    })().catch((error: unknown) => { audit = null; throw error; });
+    return audit;
+  };
+  const handle = createPublicApiRoutes({
+    dispatch, gate, resolveOwner: createAppOsOwnerResolver(deps.env), auditLog,
+    runtimeSlot: deps.env.MATRIX_RUNTIME_SLOT || "primary",
+    ownerIds: [deps.env.MATRIX_CLERK_USER_ID, deps.env.MATRIX_USER_ID].filter((id): id is string => Boolean(id)),
+  });
   app.route(PUBLIC_API_PREFIX, handle.routes);
   bindPublicApi(handle);
-  registerViewOperations({ kysely: deps.ownerDb ?? (() => null) });
+  registerViewOperations({ kysely: ownerDb });
   registerThemeOperations({ homePath: deps.homePath ?? null });
-  return { gate, describeSystem, handle, operationHandler };
+  return { gate, describeSystem, handle, operationHandler, auditLog };
 }

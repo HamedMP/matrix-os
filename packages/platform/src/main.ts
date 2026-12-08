@@ -104,6 +104,7 @@ import { registerFreeTierOperatorRoutes } from './free-tier/invites.js';
 import { createAppSessionRoutes } from './app-session-routes.js';
 import { createComputerRoutes } from './computer-routes.js';
 import { createPlatformPublicApiRoutes } from './public-api/routes.js';
+import { createApiTokenRoutes } from './api-tokens/routes.js';
 import { createPlatformFeatureGate } from './public-api/feature-gate.js';
 import type { ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { createPlatformMcpRoutes } from './mcp-registration.js';
@@ -550,8 +551,10 @@ export function createApp(deps: {
     logRouteError: logPlatformRouteError,
     getGatewayUrlForHandle,
   }));
+  const studioGate = createPlatformFeatureGate({ ...(deps.studioFlags ? { flags: deps.studioFlags } : {}), env: appEnv });
   app.route('/', createPlatformPublicApiRoutes({ db, clerkAuth, platformJwtSecret, platformSecret, legacyContainerRoutingEnabled,
-    gate: createPlatformFeatureGate({ ...(deps.studioFlags ? { flags: deps.studioFlags } : {}), env: appEnv }), logRouteError: logPlatformRouteError }));
+    gate: studioGate, logRouteError: logPlatformRouteError }));
+  app.route('/', createApiTokenRoutes({ db, clerkAuth, platformJwtSecret, legacyContainerRoutingEnabled, gate: studioGate, logRouteError: logPlatformRouteError }));
   if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);
 
   const prebilling = deps.customerVpsService

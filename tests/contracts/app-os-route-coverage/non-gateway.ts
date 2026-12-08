@@ -23,6 +23,7 @@ export const NON_GATEWAY_PATHS: Readonly<Record<string, string>> = Object.fromEn
     "/api/auth/ws-token",
     "/api/support/identity",
   ]),
+  ...group("Platform: scoped access tokens (spec 2773 K1-K4)", ["/api/tokens", "/api/tokens/:p"]),
   ...group("Platform: computers, provisioning and previews", [
     "/api/auth/computers",
     "/api/auth/provision-runtime",

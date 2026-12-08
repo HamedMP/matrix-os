@@ -1,0 +1,154 @@
+import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import {
+  API_TOKEN_ID_PATTERN, ApiTokenExchangeRequestSchema, CreateApiTokenRequestSchema,
+} from '@matrix-os/contracts/public-api';
+import type { ClerkAuth } from '../clerk-auth.js';
+import type { PlatformDB } from '../db.js';
+import { resolveAppDomainIdentity } from '../session-routing-identity.js';
+import type { PlatformFeatureGate } from '../public-api/feature-gate.js';
+import { issueApiAccessJwt } from './exchange.js';
+import { createApiTokenRepository, TokenLimitError } from './repository.js';
+import { isWellFormedTokenSecret } from './secret.js';
+
+export const TOKEN_ROUTE_BODY_LIMIT = 8 * 1024;
+const EXCHANGES_PER_MINUTE = 30;
+const MAX_EXCHANGE_BUCKETS = 10_000;
+
+const fail = (c: Context, status: 400 | 401 | 403 | 404 | 413 | 429 | 503, error: string) => {
+  c.header('Cache-Control', 'no-store');
+  return c.json({ error }, status);
+};
+
+export interface ApiTokenRouteDeps {
+  db: PlatformDB;
+  clerkAuth?: ClerkAuth;
+  platformJwtSecret: string;
+  legacyContainerRoutingEnabled: boolean;
+  gate: PlatformFeatureGate;
+  logRouteError: (route: string, err: unknown) => void;
+  resolveIdentity?: typeof resolveAppDomainIdentity;
+  now?: () => number;
+}
+
+/**
+ * `/api/tokens` (spec 2773 K1-K4). Only an interactive owner session creates,
+ * lists or revokes; a token can never reach these (an `mtx_` secret is not a
+ * session). `POST /api/tokens/exchange` takes the secret in the body, never a
+ * URL, and answers a 5-minute access JWT.
+ */
+export function createApiTokenRoutes(deps: ApiTokenRouteDeps): Hono {
+  const routes = new Hono();
+  const repository = createApiTokenRepository(deps.db);
+  const resolveIdentity = deps.resolveIdentity ?? resolveAppDomainIdentity;
+  const now = deps.now ?? Date.now;
+  /** Exchange attempts per token hash prefix, LRU-capped. */
+  const exchanges = new Map<string, { since: number; count: number }>();
+  const limit = bodyLimit({ maxSize: TOKEN_ROUTE_BODY_LIMIT, onError: (c) => fail(c, 413, 'Too large') });
+
+  async function owner(c: Context): Promise<string | Response> {
+    if (!deps.platformJwtSecret && !deps.clerkAuth) return fail(c, 503, 'Unavailable');
+    // A token never manages tokens (K3), whatever a session verifier would make of it.
+    if (/^Bearer\s+mtx_/i.test(c.req.header('authorization') ?? '')) return fail(c, 401, 'Unauthorized');
+    try {
+      const identity = await resolveIdentity({
+        authHeader: c.req.header('authorization'), cookieHeader: c.req.header('cookie'), clerkAuth: deps.clerkAuth, db: deps.db,
+        platformJwtSecret: deps.platformJwtSecret, allowUnroutedClerkIdentity: true, clerkPrincipalOnly: true,
+        legacyContainerRoutingEnabled: deps.legacyContainerRoutingEnabled, runtimeSlot: 'primary',
+      });
+      if (!identity) return fail(c, 401, 'Unauthorized');
+      if (!(await deps.gate.resolved(identity.userId)).studio_v2_api) return fail(c, 503, 'Unavailable');
+      return identity.userId;
+    } catch (err: unknown) {
+      deps.logRouteError('/api/tokens auth', err);
+      return fail(c, 503, 'Unavailable');
+    }
+  }
+
+  routes.get('/api/tokens', async (c) => {
+    const who = await owner(c);
+    if (typeof who !== 'string') return who;
+    try {
+      c.header('Cache-Control', 'no-store');
+      return c.json({ items: await repository.list(who) });
+    } catch (err: unknown) {
+      deps.logRouteError('/api/tokens list', err);
+      return fail(c, 503, 'Unavailable');
+    }
+  });
+
+  routes.post('/api/tokens', limit, async (c) => {
+    const who = await owner(c);
+    if (typeof who !== 'string') return who;
+    let body: unknown;
+    try { body = await c.req.json(); }
+    catch (err: unknown) {
+      if (err instanceof Error && err.name === 'BodyLimitError') return fail(c, 413, 'Too large');
+      return fail(c, 400, 'Invalid request');
+    }
+    const parsed = CreateApiTokenRequestSchema.safeParse(body);
+    if (!parsed.success) return fail(c, 400, 'Invalid request');
+    try {
+      const created = await repository.create(who, parsed.data, 'settings');
+      c.header('Cache-Control', 'no-store');
+      return c.json(created, 201);
+    } catch (err: unknown) {
+      if (err instanceof TokenLimitError) return fail(c, 429, err.limit === 'active' ? 'Too many active tokens' : 'Too many new tokens today');
+      deps.logRouteError('/api/tokens create', err);
+      return fail(c, 503, 'Unavailable');
+    }
+  });
+
+  routes.delete('/api/tokens/:id', limit, async (c) => {
+    const who = await owner(c);
+    if (typeof who !== 'string') return who;
+    const id = c.req.param('id');
+    if (!API_TOKEN_ID_PATTERN.test(id)) return fail(c, 400, 'Invalid request');
+    try {
+      const result = await repository.revoke(who, id, 'owner');
+      if (result === 'not_found') return fail(c, 404, 'Not found');
+      c.header('Cache-Control', 'no-store');
+      return c.json({ id, revoked: true });
+    } catch (err: unknown) {
+      deps.logRouteError('/api/tokens revoke', err);
+      return fail(c, 503, 'Unavailable');
+    }
+  });
+
+  routes.post('/api/tokens/exchange', limit, async (c) => {
+    let body: unknown;
+    try { body = await c.req.json(); }
+    catch (err: unknown) {
+      if (err instanceof Error && err.name === 'BodyLimitError') return fail(c, 413, 'Too large');
+      return fail(c, 400, 'Invalid request');
+    }
+    const parsed = ApiTokenExchangeRequestSchema.safeParse(body);
+    if (!parsed.success || !isWellFormedTokenSecret(parsed.data.token)) return fail(c, 401, 'Unauthorized');
+    if (!deps.platformJwtSecret || deps.platformJwtSecret.length < 32) return fail(c, 503, 'Unavailable');
+    const bucketKey = parsed.data.token.slice(-12);
+    const at = now();
+    const bucket = exchanges.get(bucketKey);
+    const current = bucket && at - bucket.since < 60_000 ? bucket : { since: at, count: 0 };
+    current.count += 1;
+    exchanges.delete(bucketKey);
+    exchanges.set(bucketKey, current);
+    if (exchanges.size > MAX_EXCHANGE_BUCKETS) exchanges.delete(exchanges.keys().next().value!);
+    if (current.count > EXCHANGES_PER_MINUTE) {
+      c.header('Retry-After', '60');
+      return fail(c, 429, 'Too many requests');
+    }
+    try {
+      const token = await repository.useSecret(parsed.data.token);
+      if (!token) return fail(c, 401, 'Unauthorized');
+      if (!(await deps.gate.resolved(token.owner)).studio_v2_api) return fail(c, 503, 'Unavailable');
+      const issued = await issueApiAccessJwt({ secret: deps.platformJwtSecret, owner: token.owner, token });
+      c.header('Cache-Control', 'no-store');
+      return c.json(issued);
+    } catch (err: unknown) {
+      deps.logRouteError('/api/tokens/exchange', err);
+      return fail(c, 503, 'Unavailable');
+    }
+  });
+
+  return routes;
+}

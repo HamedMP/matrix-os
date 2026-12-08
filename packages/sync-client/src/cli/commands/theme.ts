@@ -1,8 +1,7 @@
 import { defineCommand } from "citty";
-import { createMatrixClient, MatrixClientError } from "@matrix-os/client";
+import { MatrixClientError } from "@matrix-os/client";
 import { formatCliSuccess } from "../output.js";
-import { resolveCliProfile } from "../profiles.js";
-import { requireCliAuthToken } from "../auth-state.js";
+import { cliApiClient } from "../api-client.js";
 import { reportApiFailure } from "./api.js";
 
 const profileArgs = {
@@ -12,11 +11,7 @@ const profileArgs = {
   json: { type: "boolean", required: false, default: false },
 } as const;
 
-async function gatewayClient(args: Record<string, unknown>) {
-  const profile = await resolveCliProfile(args);
-  const token = await requireCliAuthToken(profile);
-  return createMatrixClient({ platformUrl: profile.platformUrl, gatewayUrl: profile.gatewayUrl, auth: { kind: "bearer", token } });
-}
+const gatewayClient = (args: Record<string, unknown>) => cliApiClient(args);
 
 export const themeCommand = defineCommand({
   meta: { name: "theme", description: "List, show and apply Matrix themes" },

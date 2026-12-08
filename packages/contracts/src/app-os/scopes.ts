@@ -15,6 +15,7 @@ const CORE_APP_OS_SCOPE_NAMES = [
   "system.read",
   "computers.read",
   "views.state", "views.install", "themes.write",
+  "agents.read", "apps.read", "usage.read", "tokens.manage",
 ] as const;
 type DomainScope = keyof typeof DOMAIN_SCOPES;
 /** Core scopes, then the scopes domains add in `public-api/domains` (spec 2773 S7). */
@@ -88,6 +89,14 @@ const CORE_APP_OS_SCOPES: Record<(typeof CORE_APP_OS_SCOPE_NAMES)[number], AppOs
   "computers.read": { tier: "ordinary", title: "See your computers and their status", warning: "" },
   "views.state": { tier: "ordinary", title: "See your views and keep view settings", warning: "" },
   "themes.write": { tier: "ordinary", title: "Change your theme, mode and accent", warning: "" },
+  "agents.read": { tier: "ordinary", title: "See agents on all computers", warning: "" },
+  "apps.read": { tier: "ordinary", title: "See your installed apps", warning: "" },
+  "usage.read": { tier: "ordinary", title: "See your AI usage", warning: "" },
+  "tokens.manage": {
+    tier: "risky", humanOnly: true,
+    title: "List and revoke access tokens",
+    warning: "This will be able to see your access tokens and revoke them. It can never create one.",
+  },
   "views.install": {
     tier: "risky", humanOnly: true,
     title: "Install, enable and remove views",
@@ -104,7 +113,7 @@ const domainRiskyScopes = (Object.keys(DOMAIN_SCOPES) as DomainScope[])
 /** The scopes an owner is asked about, named so types can tell them apart. A test keeps the list equal to the tiers. */
 const CORE_APP_OS_RISKY_SCOPE_NAMES = [
   "terminal.observe", "terminal.control", "agents.run", "apps.write",
-  "chats.send", "chats.approve", "chats.delete", "desktop.replace", "settings.write", "views.install",
+  "chats.send", "chats.approve", "chats.delete", "desktop.replace", "settings.write", "views.install", "tokens.manage",
 ] as const satisfies readonly AppOsScope[];
 export type AppOsRiskyScope = (typeof CORE_APP_OS_RISKY_SCOPE_NAMES)[number] | DomainRiskyScope;
 export const APP_OS_RISKY_SCOPE_NAMES = [...CORE_APP_OS_RISKY_SCOPE_NAMES, ...domainRiskyScopes] as

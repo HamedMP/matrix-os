@@ -1,8 +1,7 @@
 import { defineCommand } from "citty";
-import { createMatrixClient, type Computer } from "@matrix-os/client";
+import type { Computer } from "@matrix-os/client";
 import { formatCliSuccess } from "../output.js";
-import { resolveCliProfile } from "../profiles.js";
-import { requireCliAuthToken } from "../auth-state.js";
+import { cliApiClient } from "../api-client.js";
 import { reportApiFailure } from "./api.js";
 
 const profileArgs = {
@@ -12,11 +11,7 @@ const profileArgs = {
   json: { type: "boolean", required: false, default: false },
 } as const;
 
-async function platformClient(args: Record<string, unknown>) {
-  const profile = await resolveCliProfile(args);
-  const token = await requireCliAuthToken(profile);
-  return createMatrixClient({ platformUrl: profile.platformUrl, auth: { kind: "bearer", token } });
-}
+const platformClient = (args: Record<string, unknown>) => cliApiClient(args);
 
 const row = (computer: Computer) =>
   `${computer.runtimeSlot.padEnd(14)} ${computer.kind.padEnd(9)} ${computer.availability.padEnd(12)} ${computer.label}`;
