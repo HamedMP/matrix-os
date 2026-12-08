@@ -162,7 +162,7 @@ export function RenameableConversationRow({
       } } : {}),
       ...(moveItems ? { moveItems } : {}),
       ...(onToggleRead ? { onToggleRead, readLabel: conversation.readState?.unread ? "Mark as read" as const : "Mark as unread" as const } : {}),
-      ...(rowFork ? { onFork: rowFork } : {}),
+      ...(rowFork.fork ? { onFork: rowFork.fork } : {}),
       ...(onArchive ? { onArchive } : {}),
       // Open after the menu closes so the dialog receives focus.
       ...(onDelete ? { onDelete: () => {
@@ -170,6 +170,7 @@ export function RenameableConversationRow({
         deleteTimerRef.current = window.setTimeout(() => { deleteTimerRef.current = null; onDelete(); }, 0);
       } } : {}),
     })}>{row}</ChatContextMenu>
+    {rowFork.error ? <p role="alert" className="px-3 pb-1 text-xs" style={{ color: "var(--danger)" }}>{rowFork.error}</p> : null}
     </div>
   );
 }

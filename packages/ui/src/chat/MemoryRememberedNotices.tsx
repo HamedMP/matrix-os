@@ -12,16 +12,20 @@ function requestId(): string { return `req_mem_${globalThis.crypto.randomUUID().
  * "Remembered: “<fact>”" cards (L12.2, R15): nothing is remembered silently. Active facts offer Undo; suggestions
  * offer Keep. Edit opens Memory. Failures use one allowlisted sentence; memory text is never logged.
  */
-export function MemoryRememberedNotices({ client, chatId, refreshKey, onOpenMemory, now = Date.now }: {
+export function MemoryRememberedNotices({ client, chatId, refreshKey, onOpenMemory, now = Date.now, dismissed: heldDismissed, onDismiss }: {
   client: MemoryClient | null;
   chatId: string | null;
   /** Changes when the transcript changes (message count), so a fresh fact appears after the turn. */
   refreshKey: number | string;
   onOpenMemory?: () => void;
   now?: () => number;
+  /** Held by a host that remounts the notices under a moving last message, so dismissals survive the move. */
+  dismissed?: readonly string[];
+  onDismiss?(id: string): void;
 }) {
   const [items, setItems] = useState<MemoryItem[]>([]);
-  const [dismissed, setDismissed] = useState<readonly string[]>([]);
+  const [localDismissed, setDismissed] = useState<readonly string[]>([]);
+  const dismissed = heldDismissed ?? localDismissed;
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (!client || !chatId) { setItems([]); return; }
@@ -35,7 +39,10 @@ export function MemoryRememberedNotices({ client, chatId, refreshKey, onOpenMemo
     });
     return () => { current = false; };
   }, [chatId, client, now, refreshKey]);
-  const dismiss = useCallback((id: string) => setDismissed((value) => [...value.slice(-(MAX_DISMISSED - 1)), id]), []);
+  const dismiss = useCallback((id: string) => {
+    if (onDismiss) onDismiss(id);
+    else setDismissed((value) => [...value.slice(-(MAX_DISMISSED - 1)), id]);
+  }, [onDismiss]);
   const act = useCallback(async (item: MemoryItem, action: "undo" | "keep") => {
     if (!client) return;
     setError(null);

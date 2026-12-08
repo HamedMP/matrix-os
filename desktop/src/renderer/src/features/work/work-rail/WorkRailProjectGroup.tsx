@@ -38,7 +38,7 @@ export function WorkRailProjectGroup({
   onRenameCommit,
   onRenameCancel,
   onPinChat,
-  onArchiveChat,
+  onArchiveChat, onForkChat,
   onArchiveProject,
   onDeleteChat,
   sharing = null,
@@ -72,6 +72,7 @@ export function WorkRailProjectGroup({
   onRenameCancel: () => void;
   onPinChat: (record: ChatNavigationRecord) => void;
   onArchiveChat?: (record: ChatNavigationRecord) => void;
+  onForkChat?: (record: ChatNavigationRecord) => void;
   onArchiveProject?: (project: Project) => void;
   onDeleteChat: (record: ChatNavigationRecord) => void;
   sharing?: DesktopProjectSharingContext | null;
@@ -168,6 +169,7 @@ export function WorkRailProjectGroup({
               renamePending={renamePending && renamingChatId === record.chat.id}
               renameDisabled={renamePending}
               onToggleRead={onToggleRead ? () => onToggleRead(record) : undefined}
+              {...(onForkChat ? { onFork: () => onForkChat(record) } : {})}
               readPending={readPending}
               onRenameStart={() => onRenameChat(record)}
               onRenameCommit={(title) => onRenameCommit(record, title)}
