@@ -1,0 +1,194 @@
+// @vitest-environment jsdom
+import React from "react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  SETTINGS_GROUPS,
+  SETTINGS_LISTENER_CAP,
+  SETTINGS_REGISTRY_CAP,
+  SettingsEmptyCard,
+  SettingsFrame,
+  registerSettingsPage,
+  resolveSettingsSectionId,
+  settingsPages,
+  visibleSettingsPages,
+  type SettingsPage,
+} from "../../../packages/ui/src/settings/index.js";
+
+afterEach(() => {
+  cleanup();
+  settingsPages.clear();
+});
+
+const Icon = () => <svg aria-hidden="true" />;
+
+function page(id: string, overrides: Partial<SettingsPage> = {}): SettingsPage {
+  return {
+    id,
+    group: "ai",
+    label: id,
+    icon: Icon,
+    load: async () => function Page() { return <p>{`${id} page`}</p>; },
+    ...overrides,
+  };
+}
+
+// Spec 2792 LC-11/LC-12, Figma 3g.1 (3048:9886), 18.9 (3088:38737), L6.7
+// (3185:130865). User outcomes: one Settings nav built only from registered
+// pages, old links land on the canonical page, hovering prefetches, and an
+// empty list keeps its title with one action. Faults caught: an unregistered
+// (hidden) page rendering, a stale id landing on a blank page, a duplicate
+// registration silently replacing another owner's page, unbounded growth.
+describe("Settings registry", () => {
+  it("lists only registered pages whose flag is on, grouped in the 18.9 order", () => {
+    registerSettingsPage(page("account", { group: "account", label: "Account" }));
+    registerSettingsPage(page("agents-providers", { label: "Agents & providers", order: 0 }));
+    registerSettingsPage(page("usage", { label: "AI usage", order: 1 }));
+    registerSettingsPage(page("secret", { label: "Secret", flag: "studio_v2_store" }));
+    const visible = visibleSettingsPages(settingsPages.list(), (flag) => flag !== "studio_v2_store");
+    expect(visible.map((entry) => entry.id)).toEqual(["agents-providers", "usage", "account"]);
+    expect(SETTINGS_GROUPS.map((group) => group.id)).toEqual(["ai", "connect", "workspace", "interface", "account", "advanced"]);
+  });
+
+  it("refuses duplicate and invalid ids and caps the registry", () => {
+    registerSettingsPage(page("one"));
+    expect(() => registerSettingsPage(page("one"))).toThrow(/duplicate/);
+    expect(() => registerSettingsPage(page("Bad Id"))).toThrow(/invalid/);
+    for (let index = 1; index < SETTINGS_REGISTRY_CAP; index += 1) registerSettingsPage(page(`p${index}`));
+    expect(() => registerSettingsPage(page("overflow"))).toThrow(/full/);
+  });
+
+  it("refuses a subscriber past the cap instead of evicting a live one", () => {
+    const offs = Array.from({ length: SETTINGS_LISTENER_CAP }, () => settingsPages.subscribe(() => undefined));
+    expect(() => settingsPages.subscribe(() => undefined)).toThrow(/too many/);
+    offs.forEach((off) => off());
+    expect(() => settingsPages.subscribe(() => undefined)()).not.toThrow();
+  });
+
+  it("unregisters only its own entry", () => {
+    const off = registerSettingsPage(page("one"));
+    off();
+    registerSettingsPage(page("one", { label: "again" }));
+    off();
+    expect(settingsPages.get("one")?.label).toBe("again");
+  });
+
+  it("redirects old section ids and Figma pointers to the canonical id", () => {
+    expect(resolveSettingsSectionId("agent")).toBe("agents-providers");
+    expect(resolveSettingsSectionId("providers")).toBe("agents-providers");
+    expect(resolveSettingsSectionId("services")).toBe("integrations");
+    expect(resolveSettingsSectionId("mcps")).toBe("mcp");
+    expect(resolveSettingsSectionId("ai-usage")).toBe("usage");
+    expect(resolveSettingsSectionId("21.1")).toBe("appearance");
+    expect(resolveSettingsSectionId("18.1")).toBe("voice");
+    expect(resolveSettingsSectionId("billing")).toBe("billing");
+  });
+});
+
+describe("SettingsFrame", () => {
+  it("renders the active page, never an unregistered one, and falls back to the first page", async () => {
+    registerSettingsPage(page("agents-providers", { label: "Agents & providers" }));
+    registerSettingsPage(page("account", { group: "account", label: "Account" }));
+    render(<SettingsFrame activeId="skills" onNavigate={() => undefined} context={{}} />);
+    expect(await screen.findByText("agents-providers page")).toBeTruthy();
+    expect(screen.queryByText("skills page")).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Settings" }).textContent).toContain("Account");
+  });
+
+  it("follows a redirected id and reports navigation", async () => {
+    registerSettingsPage(page("agents-providers", { label: "Agents & providers" }));
+    registerSettingsPage(page("usage", { label: "AI usage" }));
+    const onNavigate = vi.fn();
+    render(<SettingsFrame activeId="ai-usage" onNavigate={onNavigate} context={{}} />);
+    expect(await screen.findByText("usage page")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Agents & providers" }));
+    expect(onNavigate).toHaveBeenCalledWith("agents-providers");
+    expect(screen.getByText("Settings").closest("header")?.textContent).toContain("AI usage");
+  });
+
+  it("prefetches a page's load() on hover and focus, once", async () => {
+    const load = vi.fn(async () => function Later() { return <p>later page</p>; });
+    registerSettingsPage(page("agents-providers"));
+    registerSettingsPage(page("later", { label: "Later", load }));
+    render(<SettingsFrame activeId="agents-providers" onNavigate={() => undefined} context={{}} />);
+    const item = screen.getByRole("button", { name: "Later" });
+    fireEvent.mouseEnter(item);
+    fireEvent.focus(item);
+    await act(async () => undefined);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets the active page's group collapse and open again", () => {
+    registerSettingsPage(page("agents-providers", { label: "Agents & providers" }));
+    render(<SettingsFrame activeId="agents-providers" onNavigate={() => undefined} context={{}} />);
+    const head = screen.getByRole("button", { name: /^AI\s*1/ });
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(head);
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Agents & providers" })).toBeNull();
+    fireEvent.click(head);
+    expect(screen.getByRole("button", { name: "Agents & providers" })).toBeTruthy();
+  });
+
+  it("filters the nav by search and shows an honest empty result", () => {
+    registerSettingsPage(page("agents-providers", { label: "Agents & providers" }));
+    registerSettingsPage(page("account", { group: "account", label: "Account", keywords: ["sign out"] }));
+    render(<SettingsFrame activeId="agents-providers" onNavigate={() => undefined} context={{}} />);
+    const search = screen.getByRole("searchbox", { name: "Search settings" });
+    fireEvent.change(search, { target: { value: "sign out" } });
+    const nav = screen.getByRole("navigation", { name: "Settings" });
+    expect(nav.textContent).toContain("Account");
+    expect(nav.textContent).not.toContain("Agents & providers");
+    fireEvent.change(search, { target: { value: "zzz" } });
+    expect(nav.textContent).toContain("No settings match");
+  });
+
+  it("passes the host context to the page", async () => {
+    registerSettingsPage(page("ctx", {
+      load: async () => function Ctx({ context }: { context: Record<string, unknown> }) { return <p>{String(context.mode)}</p>; },
+    }));
+    render(<SettingsFrame activeId="ctx" onNavigate={() => undefined} context={{ mode: "provisioning" }} />);
+    expect(await screen.findByText("provisioning")).toBeTruthy();
+  });
+
+  it("shows a page that failed to load as an error with Retry, not a blank page", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let fail = true;
+    registerSettingsPage(page("flaky", {
+      load: async () => {
+        if (fail) throw new Error("chunk failed");
+        return function Ok() { return <p>flaky page</p>; };
+      },
+    }));
+    render(<SettingsFrame activeId="flaky" onNavigate={() => undefined} context={{}} />);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("flaky page")).toBeTruthy();
+    warn.mockRestore();
+  });
+
+  it("shows the empty-state onboarding card when nothing is registered", () => {
+    render(<SettingsFrame activeId="x" onNavigate={() => undefined} context={{}} />);
+    expect(screen.getByText("No settings yet")).toBeTruthy();
+  });
+});
+
+describe("SettingsEmptyCard", () => {
+  it("keeps the card title and shows icon, headline, description and one action", () => {
+    const onAction = vi.fn();
+    render(
+      <SettingsEmptyCard
+        title="Skills"
+        icon={Icon}
+        headline="No skills yet"
+        description="Skills teach your agents repeatable work."
+        action={{ label: "Add a skill", onClick: onAction }}
+      />,
+    );
+    expect(screen.getByRole("heading", { name: "Skills" })).toBeTruthy();
+    expect(screen.getByText("No skills yet")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Add a skill" }));
+    expect(onAction).toHaveBeenCalledTimes(1);
+  });
+});

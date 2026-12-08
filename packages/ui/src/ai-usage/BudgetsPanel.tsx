@@ -1,0 +1,142 @@
+import { useEffect, useState } from "react";
+import type { Budget, Budgets } from "@matrix-os/contracts/ai-accounts";
+import { BudgetConflictError, type BudgetsClient } from "./budgets-client.js";
+
+const usd = new Intl.NumberFormat("en", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+const money = (micro: number) => usd.format(micro / 1_000_000);
+const ON_CAP_LABELS: Record<Budget["onCap"], string> = { switch: "Switch to next account", pause: "Pause agents", ask: "Ask me once" };
+const monthEnd = (period: string) => {
+  const [year, month] = period.split("-").map(Number) as [number, number];
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(Date.UTC(year, month, 0)));
+};
+
+function ForecastChart({ budgets, cap }: { budgets: Budgets; cap: number | null }) {
+  const [year, month] = budgets.period.split("-").map(Number) as [number, number];
+  const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const top = Math.max(cap ?? 0, budgets.forecastMicroUsd ?? 0, budgets.spentMicroUsd ?? 0, 1);
+  const x = (day: number) => ((day - 1) / Math.max(1, days - 1)) * 100;
+  const y = (micro: number) => 40 - (micro / top) * 38;
+  const points = budgets.daily.map((row) => `${x(Number(row.day.slice(8)))},${y(row.cumulativeMicroUsd)}`).join(" ");
+  const last = budgets.daily.at(-1);
+  return (
+    <svg className="mx-budget-chart" viewBox="0 0 100 42" preserveAspectRatio="none" role="img"
+      aria-label={`Spend so far ${money(budgets.spentMicroUsd ?? 0)}${budgets.forecastMicroUsd !== null ? `, forecast ${money(budgets.forecastMicroUsd)}` : ""}${cap ? `, cap ${money(cap)}` : ""}`}>
+      {cap ? <line x1="0" x2="100" y1={y(cap)} y2={y(cap)} className="mx-budget-chart__cap" vectorEffect="non-scaling-stroke" /> : null}
+      {points ? <polyline points={points} className="mx-budget-chart__spent" vectorEffect="non-scaling-stroke" /> : null}
+      {last && budgets.forecastMicroUsd !== null ? (
+        <line x1={x(Number(last.day.slice(8)))} y1={y(last.cumulativeMicroUsd)} x2="100" y2={y(budgets.forecastMicroUsd)} className="mx-budget-chart__forecast" vectorEffect="non-scaling-stroke" />
+      ) : null}
+    </svg>
+  );
+}
+
+/**
+ * Budgets & forecast (spec 2792 LC-20, Figma 11.3 3096:50786). "On track"
+ * appears only with a cap and spend; project and agent caps show that their
+ * spend is not tracked yet rather than $0.
+ */
+export function BudgetsPanel({ client }: { client: BudgetsClient }) {
+  const [budgets, setBudgets] = useState<Budgets | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const [draft, setDraft] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    client.get(controller.signal).then(
+      (value) => { if (!controller.signal.aborted) setBudgets(value); },
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        console.warn("[budgets] unavailable", error instanceof Error ? error.name : typeof error);
+        setFailed(true);
+      },
+    );
+    return () => controller.abort();
+  }, [client]);
+
+  if (!budgets) return failed ? <p className="mx-settings-error" role="alert">Budgets are unavailable right now.</p> : null;
+  const owner = budgets.budgets.find((budget) => budget.scope === "owner") ?? null;
+  const save = async (next: Budget[]) => {
+    setConflict(false);
+    try {
+      setBudgets(await client.update({ budgets: next, baseRevision: budgets.revision }));
+    } catch (error: unknown) {
+      if (error instanceof BudgetConflictError) { setConflict(true); setBudgets(await client.get()); return; }
+      console.warn("[budgets] save failed", error instanceof Error ? error.name : typeof error);
+      setFailed(true);
+    }
+  };
+  const withoutOwner = budgets.budgets.filter((budget) => budget.scope !== "owner").map(({ spentMicroUsd: _s, reached: _r, ...rest }) => rest);
+  const ownerBase = owner ? (({ spentMicroUsd: _s, reached: _r, ...rest }) => rest)(owner) : null;
+  const status = owner && budgets.forecastMicroUsd !== null
+    ? budgets.forecastMicroUsd <= owner.capMicroUsd
+      ? { tone: "ok", text: `On track to ${money(budgets.forecastMicroUsd)} by ${monthEnd(budgets.period)}` }
+      : { tone: "warn", text: `Heading for ${money(budgets.forecastMicroUsd)}, over the ${money(owner.capMicroUsd)} cap` }
+    : null;
+
+  return (
+    <section className="mx-budgets" aria-label="Budgets and forecast">
+      <header className="mx-budgets__head">
+        <h3 className="mx-settings-card__title">Budgets & forecast</h3>
+        {status ? <span className="mx-budgets__status" data-tone={status.tone}>{status.text}</span> : null}
+      </header>
+      {conflict ? <p className="mx-pool__conflict" role="status">Budgets changed on another device; showing the latest.</p> : null}
+      {budgets.spentMicroUsd !== null && budgets.spentMicroUsd > 0 ? (
+        <div className="mx-settings-card mx-budgets__chart">
+          <p className="mx-settings-row__label">Spend to month end</p>
+          <ForecastChart budgets={budgets} cap={owner?.capMicroUsd ?? null} />
+          <p className="mx-settings-row__description">
+            {money(budgets.spentMicroUsd)} so far{budgets.forecastMicroUsd !== null ? ` · forecast ${money(budgets.forecastMicroUsd)}` : ""}{owner ? ` · cap ${money(owner.capMicroUsd)}` : ""}
+          </p>
+        </div>
+      ) : null}
+      {budgets.budgets.length ? (
+        <div className="mx-settings-card mx-budgets__caps">
+          {budgets.budgets.map((budget) => (
+            <div key={`${budget.scope}:${budget.scopeId}`} className="mx-budgets__cap">
+              <div className="mx-budgets__cap-row">
+                <span>{budget.label}</span>
+                <span>{budget.spentMicroUsd === null ? `Spend not tracked yet · cap ${money(budget.capMicroUsd)}` : `${money(budget.spentMicroUsd)} of ${money(budget.capMicroUsd)}`}</span>
+              </div>
+              {budget.spentMicroUsd !== null ? (
+                <div className="mx-budgets__bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.round((budget.spentMicroUsd / budget.capMicroUsd) * 100))} aria-label={`${budget.label} budget used`}>
+                  <span style={{ width: `${Math.min(100, (budget.spentMicroUsd / budget.capMicroUsd) * 100)}%` }} data-reached={budget.reached.at(-1) ?? undefined} />
+                </div>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <div className="mx-settings-card">
+        <div className="mx-settings-row">
+          <div className="mx-settings-row__text">
+            <span className="mx-settings-row__label">Monthly cap for all usage</span>
+            <span className="mx-settings-row__description">{owner ? `Now ${money(owner.capMicroUsd)}` : "No cap set"}</span>
+          </div>
+          <form className="mx-budgets__form" onSubmit={(event) => {
+            event.preventDefault();
+            const dollars = Number(draft);
+            if (!Number.isFinite(dollars) || dollars < 1 || dollars > 1_000_000) return;
+            void save([{ scope: "owner", scopeId: "owner", label: "All usage", capMicroUsd: Math.round(dollars) * 1_000_000, onCap: owner?.onCap ?? "ask" }, ...withoutOwner]);
+            setDraft("");
+          }}>
+            <input aria-label="Monthly cap in dollars" inputMode="numeric" value={draft} placeholder="USD" onChange={(event) => setDraft(event.target.value.replace(/[^\d]/g, "").slice(0, 7))} />
+            <button type="submit" className="mx-button" disabled={!draft}>{owner ? "Change" : "Set cap"}</button>
+            {owner ? <button type="button" className="mx-button mx-button--quiet" onClick={() => void save(withoutOwner)}>Remove</button> : null}
+          </form>
+        </div>
+        {ownerBase ? (
+          <div className="mx-settings-row">
+            <div className="mx-settings-row__text">
+              <span className="mx-settings-row__label">When a cap is reached</span>
+              <span className="mx-settings-row__description">What agents do next.</span>
+            </div>
+            <select aria-label="When a cap is reached" value={ownerBase.onCap} onChange={(event) => void save([{ ...ownerBase, onCap: event.target.value as Budget["onCap"] }, ...withoutOwner])}>
+              {(Object.keys(ON_CAP_LABELS) as Budget["onCap"][]).map((id) => <option key={id} value={id}>{ON_CAP_LABELS[id]}</option>)}
+            </select>
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}

@@ -21,6 +21,10 @@ import {
   isAcceptedProvisionResponse,
   isAmbiguousProvisioningTimeout,
 } from "@/lib/provisioning-handoff";
+import { JOURNEY_STAGES, type JourneyStage } from "@matrix-os/contracts/lifecycle";
+import { useStudioLifecycleEnabled } from "@/lib/billing";
+import { StudioProvisioningSteps } from "./onboarding/StudioProvisioningSteps";
+import { ComputerReady } from "@matrix-os/ui/billing";
 import type { DeveloperToolId } from "@/components/onboarding/developer-tools";
 import { Settings } from "@/components/Settings";
 import { navigateForOnboarding } from "@/lib/onboarding-navigation";
@@ -42,6 +46,10 @@ function isRetryableAppSessionStatus(status: number): boolean {
     || status === 425
     || status === 429
     || status >= 500;
+}
+
+function isJourneyStage(stage: string): stage is JourneyStage {
+  return (JOURNEY_STAGES as readonly string[]).includes(stage);
 }
 
 const STAGE_LABEL: Record<string, string> = {
@@ -362,6 +370,12 @@ function BootSequenceInner({
   });
   const [working, setWorking] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
+  // Studio v2 L4.4: the ready doors follow a build seen in this session only.
+  const [sawBuild, setSawBuild] = useState(false);
+  const [readyDoorsShown, setReadyDoorsShown] = useState(false);
+  if (state?.phase === "provisioning" && !sawBuild) setSawBuild(true);
+  const studioLifecycle = useStudioLifecycleEnabled();
+  const readyDoorsDue = sawBuild && !readyDoorsShown && studioLifecycle;
 
   useEffect(() => {
     // BillingGate keeps this sequence mounted behind its billing UI. It already
@@ -504,6 +518,20 @@ function BootSequenceInner({
   }
 
   if (!state || PASSTHROUGH_PHASES.has(state.phase)) {
+    // Studio v2 (spec 2792 LC-8, L4.4): right after a build this session, once
+    // healthy, offer the three doors before the shell.
+    if (state && readyDoorsDue && state.readiness?.status !== "degraded") {
+      return (
+        <BootShell activeStep="computer">
+          <ComputerReady onDoor={(door) => {
+            const url = new URL(window.location.href);
+            url.searchParams.set("open", door);
+            window.history.replaceState(window.history.state, "", url);
+            setReadyDoorsShown(true);
+          }} />
+        </BootShell>
+      );
+    }
     // first_run/ready (or, defensively, no state): hand off to the shell, which
     // owns the first-run experience and the running desktop.
     return <>{children}</>;
@@ -595,9 +623,13 @@ function BootSequenceInner({
         <BootShell activeStep="computer">
           <Spinner />
           <h1 className="text-lg font-medium text-forest">Building your Matrix computer</h1>
-          <p className="max-w-sm text-sm">
-            {state.progress ? (STAGE_LABEL[state.progress.stage] ?? state.detail) : state.detail}
-          </p>
+          {studioLifecycle && state.progress && isJourneyStage(state.progress.stage) ? (
+            <StudioProvisioningSteps stage={state.progress.stage} startedAt={state.progress.startedAt} />
+          ) : (
+            <p className="max-w-sm text-sm">
+              {state.progress ? (STAGE_LABEL[state.progress.stage] ?? state.detail) : state.detail}
+            </p>
+          )}
         </BootShell>
       );
     case "provisioning_failed":

@@ -9,6 +9,7 @@ import { getRuntimeAccessDecision } from '../billing.js';
 import { getRuntimeEntitlementDecisionForUser } from '../runtime-entitlement.js';
 import { resolveEffectiveBillingEntitlementForSlot } from '../billing-entitlement-resolver.js';
 import { wakeAfterSuspendAttempt, wakeOnDemandRuntime } from './substrate-wake.js';
+import { loadFreeTierIdleSleepMinutes } from '../free-tier/config.js';
 import type { OnDemandRuntimeSubstrate, RuntimeRef } from './types.js';
 import type { LifecycleRead } from './metal-lifecycle-reader.js';
 
@@ -17,7 +18,8 @@ import type { LifecycleRead } from './metal-lifecycle-reader.js';
  * Task P6). Scheduled wakes and idle sleep run on independent worker lanes:
  *
  * - A candidate is a running free metal runtime with no owner activity for
- *   60 minutes (or none ever, and awake for 60 minutes).
+ *   the idle threshold (60 minutes, or 6 h under Studio v2; spec 2792 LC-4),
+ *   or none ever and awake that long.
  * - The runtime's own lifecycle answer decides. It never sleeps while busy, on
  *   an `unknown` busy source, or on an incomplete schedule. The 6 h idle guard
  *   overrides only known busy reasons: awake 6 h with no owner activity for
@@ -107,6 +109,12 @@ export interface MetalSleeperDeps {
    * Fire-and-forget; a throwing hook is logged and ignored.
    */
   onSlept?: (machine: UserMachineRecord, reason: 'idle' | 'idle_guard' | 'host_asleep') => void;
+  /**
+   * Idle time before a free runtime sleeps (spec 2792 LC-4). Defaults to
+   * `MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES` from `env`; an invalid value throws
+   * here, at startup. The busy guard is never shorter than this.
+   */
+  idleSleepAfterMs?: number;
 }
 
 export interface MetalSleeper {
@@ -158,6 +166,8 @@ type Verdict =
 export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
   const { db, substrate } = deps;
   const log = deps.log ?? defaultLog;
+  const idleSleepAfterMs = deps.idleSleepAfterMs ?? loadFreeTierIdleSleepMinutes(deps.env ?? process.env) * 60_000;
+  const idleGuardAfterMs = Math.max(IDLE_GUARD_AFTER_MS, idleSleepAfterMs);
   const elapsedMs = deps.elapsedMs ?? (() => performance.now());
   // Insertion-ordered LRU of runtimes whose lifecycle is unavailable or incomplete, capped.
   const unavailableSince = new Map<string, { since: number; warnedAt: number | null }>();
@@ -198,8 +208,8 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
     if (status.busy) {
       const awakeSince = ms(machine.awakeSince);
       const lastActivity = ms(machine.lastActivityAt);
-      guard = awakeSince !== null && now - awakeSince >= IDLE_GUARD_AFTER_MS
-        && (lastActivity === null || now - lastActivity >= IDLE_GUARD_AFTER_MS);
+      guard = awakeSince !== null && now - awakeSince >= idleGuardAfterMs
+        && (lastActivity === null || now - lastActivity >= idleGuardAfterMs);
       if (!guard) return { sleep: false };
     }
     const scheduledAt = ms(status.nextScheduledAt);
@@ -380,7 +390,7 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
     // Record the wake time first, and only while the runtime is still this
     // generation, still running, and still idle (owner activity may have
     // arrived during the lifecycle read).
-    const idleBefore = new Date(nowMs - (verdict.guard ? IDLE_GUARD_AFTER_MS : IDLE_SLEEP_AFTER_MS));
+    const idleBefore = new Date(nowMs - (verdict.guard ? idleGuardAfterMs : idleSleepAfterMs));
     const previousWake = machine.nextWakeAt === null ? null : new Date(machine.nextWakeAt);
     const claimed = await db.executor.updateTable('user_machines')
       .set({ next_wake_at: verdict.nextWakeAt })
@@ -543,7 +553,7 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
       .where('awake_since', 'is', null)
       .where('deleted_at', 'is', null)
       .execute();
-    const idleBefore = new Date(nowMs - IDLE_SLEEP_AFTER_MS);
+    const idleBefore = new Date(nowMs - idleSleepAfterMs);
     const settledBefore = new Date(nowMs - WAKE_SETTLE_MS);
     const recheckBefore = new Date(nowMs - SLEEP_RECHECK_AFTER_MS);
     // Due again on any later pass, including one triggered by a flag change; it still sorts by stamp, so it rotates.

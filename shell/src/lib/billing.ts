@@ -1,4 +1,8 @@
 import type { useAuth } from "@clerk/nextjs";
+import { FREE_PLAN_COPY } from "@matrix-os/contracts/free-plan-copy";
+import type { FeatureFlagSource } from "@matrix-os/ui/feature-flags";
+import { getShellFeatureFlagSource } from "@/lib/posthog-client";
+import { useLifecycleFlag } from "@matrix-os/ui/billing";
 import {
   MATRIX_HOSTED_BILLING_PLANS,
   MATRIX_HOSTED_BILLING_REGIONS,
@@ -111,4 +115,25 @@ export function getMatrixBillingSuccessRedirectUrl(): string {
       : fallbackOrigin;
 
   return new URL(MATRIX_BILLING_SUCCESS_RETURN_PATH, appOrigin).toString();
+}
+
+let shellFlagSource: FeatureFlagSource | undefined | null = null;
+function shellLifecycleFlagSource(): FeatureFlagSource | undefined {
+  if (shellFlagSource === null) shellFlagSource = getShellFeatureFlagSource();
+  return shellFlagSource;
+}
+
+/** The shell's PostHog flag source (undefined without PostHog), for the shared Settings flag reader. */
+export function shellSettingsFlagSource(): FeatureFlagSource | undefined {
+  return shellLifecycleFlagSource();
+}
+
+/** Studio v2 lifecycle UI: installed capability AND the PostHog switch (repo rule; swarm-stub for WS-2 client.flags). */
+export function useStudioLifecycleEnabled(): boolean {
+  return useLifecycleFlag(shellLifecycleFlagSource(), process.env.NEXT_PUBLIC_MATRIX_FLAGS);
+}
+
+/** The free computer's sleep sentence: today's exact copy, or the threshold-free one under Studio v2 (spec 2792 LC-4). */
+export function freeSleepCopy(studioLifecycle: boolean): string {
+  return studioLifecycle ? FREE_PLAN_COPY.sleepWhenIdle : FREE_PLAN_COPY.sleep;
 }

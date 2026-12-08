@@ -4,7 +4,7 @@ import React from "react";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../../shell/src/lib/posthog-client.js", () => ({ capturePostHogEvent: vi.fn(), capturePostHogLog: vi.fn() }));
+vi.mock("../../shell/src/lib/posthog-client.js", () => ({ capturePostHogEvent: vi.fn(), capturePostHogLog: vi.fn(), getShellFeatureFlagSource: () => undefined }));
 
 async function loadBillingSection() {
   vi.resetModules();

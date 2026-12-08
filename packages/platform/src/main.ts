@@ -67,6 +67,8 @@ import { createAccountDeletionBillingWebhookGuard } from './account-deletion/bil
 import { getAccountDeletionAdmission } from './account-deletion/admission.js';
 import { createAccountDeletionGuardedStripeClient } from './account-deletion/billing-admission.js';
 import { createBillingRoutes, type BillingTelemetryOptions } from './billing-routes.js';
+import { createBillingOffersRoutes } from './lifecycle/offers-route.js';
+import { createBillingDetailsRoutes } from './lifecycle/billing-details-route.js';
 import type { OwnerPlanSync } from './owner-plan-identity.js';
 import { createRedditConversionsClient } from './reddit-conversions.js';
 import { createPrebillingProvisioningCoordinator } from './prebilling-provisioning.js';
@@ -318,6 +320,8 @@ export function createApp(deps: {
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   substrateRegistry?: SubstrateRegistry;
   freeTier?: FreeTierRuntime;
+  /** Server-side PostHog flags (Studio v2 lifecycle switch, spec 2792). */
+  flags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   /** Writes owners' plans to Clerk metadata and PostHog after entitlement writes commit (ENG-520). */
   ownerPlanSync?: Pick<OwnerPlanSync, 'schedule'>;
   /** Spec 2707: owned machine enrollment, machine and owner routes. */
@@ -512,6 +516,7 @@ export function createApp(deps: {
       '/',
       createAuthRoutes({
         db,
+        flags: deps.flags,
         clerkAuth,
         pilotCohortPolicy,
         jwtSecret: platformJwtSecret,
@@ -603,12 +608,15 @@ export function createApp(deps: {
     catch(error:unknown){logPlatformRouteError('account-deletion billing admission',error);return c.json({error:'Billing unavailable'},503);}
     await next();
   });
+  app.route('/billing', createBillingDetailsRoutes({ db, stripe: billingStripe, env: appEnv, flags: deps.flags, resolveClerkUserId: resolveBillingClerkUserId }));
+  app.route('/billing', createBillingOffersRoutes({ env: appEnv, flags: deps.flags, resolveClerkUserId: resolveBillingClerkUserId, freeOfferState: deps.freeTier?.provisioner?.offerState }));
   app.route('/billing', createBillingRoutes({
     db,
     stripe:billingStripe,
     env: appEnv,
     resolveClerkUserId: resolveBillingClerkUserId,
     captureEvent: captureFunnelEvent,
+    flags: deps.flags,
     ...(deps.ownerPlanSync ? { planSync: deps.ownerPlanSync } : {}),
     redditConversions: createRedditConversionsClient({ env: appEnv }),
     resolveFreePlanEligibility: deps.freeTier?.provisioner?.isEligible,

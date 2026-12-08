@@ -10,6 +10,7 @@
 @source "../../../packages/ui/src/chat-agents";
 @source "../../../packages/ui/src/collaboration";
 @source "../../../packages/ui/src/share";
+@source "../../../packages/ui/src/owned-computers";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@clerk/ui/themes/shadcn.css";
@@ -22,6 +23,9 @@
 @import "@matrix-os/ui/onboarding-support-dock.css";
 @import "@matrix-os/ui/chat-import.css";
 @import "@matrix-os/ui/ai-usage.css";
+@import "@matrix-os/ui/billing.css";
+@import "@matrix-os/ui/settings.css";
+@import "@matrix-os/ui/studio.css";
 
 /* Opt-in command-list motion: immediate entry, delayed fade on exit. */
 [data-instant-list-hover] {

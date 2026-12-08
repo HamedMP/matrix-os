@@ -1,5 +1,6 @@
 import { desktopFonts, desktopPalette } from '@matrix-os/brand/tokens';
 import { rabbitMarkSvg } from '@matrix-os/brand/marks';
+import { DEVICE_CLIENT_KIND_LABELS, type DeviceApprovalDetails } from '@matrix-os/contracts/lifecycle';
 
 const BRICOLAGE_FONT_LINKS = `<link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -35,6 +36,7 @@ export function approvalPage(
   scriptNonce: string,
   nativeRedirectUri: string | null,
   nativeRedirectSig: string | null,
+  details: DeviceApprovalDetails | null = null,
 ): string {
   // Renders an HTML page that lets a Clerk-authenticated user confirm the
   // device pairing. The Clerk widget is loaded for sign-in if needed; once a
@@ -255,6 +257,7 @@ export function approvalPage(
     }
 
     function showLoadingState(message) {
+      if (deviceDenied) return;
       setConfirmReady(false);
       renderActionState('${setupTitle}', message, 'Working...', function() {});
       var button = document.querySelector('#signin-area button');
@@ -262,6 +265,7 @@ export function approvalPage(
     }
 
     function showSignedInRecoveryState() {
+      if (deviceDenied) return;
       runtimeReady = false;
       setConfirmReady(false);
       renderActionState(
@@ -273,6 +277,7 @@ export function approvalPage(
     }
 
     function showConfirm() {
+      if (deviceDenied) return;
       var signin = document.getElementById('signin-area');
       if (signin) {
         signin.style.display = 'none';
@@ -333,13 +338,24 @@ export function approvalPage(
       return await window.Clerk.session.getToken();
     }
 
+    // Set once Deny succeeds: setup requests still in flight must not bring Approve back.
+    var deviceDenied = false;
+
+    function setDenyVisible(visible) {
+      var area = document.getElementById('deny-area');
+      if (area) area.hidden = !visible;
+    }
+
     async function continueDeviceOnboarding() {
       try {
         var token = await clerkTokenOrNull();
         if (!token) {
+          setDenyVisible(false);
           showAuth();
           return;
         }
+        // Signed in: what is asking, and Deny, show before any computer setup (spec 2792 LC-2).
+        setDenyVisible(true);
         showLoadingState('Checking your Matrix computer...');
         var computerState = await loadComputers(token);
         if (computerState === 'auth') {
@@ -371,6 +387,12 @@ export function approvalPage(
         }
         if (res.status === 402 || res.status === 404) {
           // New and unprovisioned clients continue through browser billing and return here afterward.
+          // With the request details on screen, the owner can deny first instead of being sent away.
+          if (deviceDenied) return;
+          if (document.getElementById('deny-area')) {
+            renderActionState('Approve after setup', 'Set up your Matrix computer, then come back here to approve. Or deny this sign-in now.', 'Continue setup', redirectToBillingSetup);
+            return;
+          }
           redirectToBillingSetup();
           return;
         }
@@ -450,7 +472,51 @@ export function approvalPage(
       });
     }
 
+    // One Deny request at a time; a finished denial is never overwritten by a later response.
+    var denyInFlight = false;
+
+    async function submitDenial() {
+      if (!window.Clerk || denyInFlight || deviceDenied) return;
+      denyInFlight = true;
+      var denyButton = document.getElementById('deny-button');
+      if (denyButton) denyButton.disabled = true;
+      setStatus('');
+      try {
+        var token = await clerkTokenOrNull();
+        if (!token) {
+          showAuth();
+          return;
+        }
+        var res = await fetchWithTimeout('/auth/device/deny', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: \`Bearer \${token}\` },
+          body: new URLSearchParams({ userCode: userCode, csrf: csrf }),
+          credentials: 'same-origin',
+        });
+        if (deviceDenied) return;
+        if (res.ok) {
+          deviceDenied = true;
+          var form = document.getElementById('confirm-area');
+          if (form) form.style.display = 'none';
+          setDenyVisible(false);
+          var signinArea = document.getElementById('signin-area');
+          if (signinArea) signinArea.style.display = 'none';
+          setStatus('Sign-in denied. Nothing was connected.');
+          return;
+        }
+        setStatus(res.status === 404 ? 'This code has already been used or has expired.' : 'Could not deny this sign-in. Refresh and try again.');
+      } catch (err) {
+        console.error('[matrix] Device denial failed', err instanceof Error ? err.message : String(err));
+        if (!deviceDenied) setStatus('Could not deny this sign-in. Refresh and try again.');
+      } finally {
+        denyInFlight = false;
+        if (denyButton && !deviceDenied) denyButton.disabled = false;
+      }
+    }
+
     document.addEventListener('DOMContentLoaded', function() {
+      var denyButton = document.getElementById('deny-button');
+      if (denyButton) denyButton.addEventListener('click', submitDenial);
       var form = document.getElementById('confirm-area');
       var clerkScript = document.getElementById('clerk-script');
       if (form) form.addEventListener('submit', submitApproval);
@@ -698,6 +764,13 @@ export function approvalPage(
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    .device-details { display: grid; gap: 6px; margin: 14px 0 4px; padding: 12px 14px; border: 1px solid rgba(14,52,34,.16); border-radius: 14px; }
+    .device-detail { display: flex; justify-content: space-between; gap: 12px; font-size: 0.86rem; }
+    .device-detail dt { color: var(--forest); font-weight: 700; }
+    .device-detail dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+    .device-details-note { margin: 0 0 10px; font-size: 0.8rem; opacity: .75; }
+    .deny-button { margin-top: 8px; width: 100%; min-height: 44px; border-radius: 14px; border: 1px solid rgba(14,52,34,.28); background: transparent; color: var(--forest); font: inherit; font-weight: 700; cursor: pointer; }
+    .deny-button:focus-visible { outline: 3px solid var(--gold, #f1c379); outline-offset: 3px; }
     .computer-field { display: grid; gap: 7px; margin: 14px 0; }
     .computer-field label { color: var(--forest); font-size: 0.82rem; font-weight: 700; }
     .computer-field select {
@@ -753,6 +826,7 @@ export function approvalPage(
         <h2>Approve ${productLabel}</h2>
         <p>Allow this device to open your Matrix OS cloud computer.</p>
       </div>
+      ${details ? `<div id="deny-area" hidden>${deviceDetailsHtml(details, escapedCode)}<button id="deny-button" class="deny-button" type="button">Deny</button></div>` : ''}
       <div id="signin-area" style="display:none"></div>
       <form id="confirm-area" method="POST" action="/auth/device/approve" style="display:none">
         <input type="hidden" name="userCode" value="${escapedCode}">
@@ -781,6 +855,27 @@ export function approvalPage(
   ${clerkScript}
 </body>
 </html>`;
+}
+
+/**
+ * What is asking to sign in (spec 2792 LC-2, Figma L2.5 3182:121248): the
+ * code to compare with the terminal, the client kind, the command, the
+ * computer, when it asked, and a coarse network prefix. Every value is
+ * escaped; absent values are left out rather than guessed.
+ */
+export function deviceDetailsHtml(details: DeviceApprovalDetails | null, escapedCode: string): string {
+  if (!details) return '';
+  const rows: Array<[string, string]> = [['Code', escapedCode]];
+  if (details.clientKind) rows.push(['Client', DEVICE_CLIENT_KIND_LABELS[details.clientKind]]);
+  if (details.clientLabel) rows.push(['Command', details.clientLabel]);
+  if (details.hostLabel) rows.push(['Computer', details.hostLabel]);
+  rows.push(['Requested', `${details.requestedAt.slice(0, 16).replace('T', ' ')} UTC`]);
+  if (details.ipPrefix) rows.push(['Network', details.ipPrefix]);
+  const items = rows
+    .map(([label, value]) => `<div class="device-detail"><dt>${escapeHtmlAttr(label)}</dt><dd>${escapeHtmlAttr(value)}</dd></div>`)
+    .join('');
+  return `<dl id="device-details" class="device-details" aria-label="What is asking to sign in">${items}</dl>
+        <p class="device-details-note">Only approve if this matches what you just ran.</p>`;
 }
 
 export function approvalSuccessPage(nativeRedirectUri: string | null = null): string {

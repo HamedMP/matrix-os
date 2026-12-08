@@ -257,6 +257,28 @@ export function createStripeBillingClient(options: {
     constructWebhookEvent(rawBody, signature, webhookSecret): StripeWebhookEvent {
       return stripe.webhooks.constructEvent(rawBody, signature, webhookSecret) as StripeWebhookEvent;
     },
+
+    async listBillingDetails(input) {
+      const [customer, invoices] = await Promise.all([
+        stripe.customers.retrieve(input.customerId, { expand: ['invoice_settings.default_payment_method'] }),
+        stripe.invoices.list({
+          customer: input.customerId, limit: input.limit,
+          ...(input.startingAfter ? { starting_after: input.startingAfter } : {}),
+          expand: ['data.lines'],
+        }),
+      ]);
+      const method = !customer.deleted ? customer.invoice_settings?.default_payment_method : null;
+      const card = method && typeof method === 'object' ? method.card : null;
+      return {
+        paymentMethod: card ? { brand: card.brand, last4: card.last4, expMonth: card.exp_month, expYear: card.exp_year } : null,
+        invoices: invoices.data.flatMap((invoice) => (invoice.id ? [{
+          id: invoice.id, created: invoice.created, amountPaid: invoice.amount_paid, amountDue: invoice.amount_due,
+          currency: invoice.currency, status: invoice.status ?? null, description: invoice.description ?? null,
+          firstLineDescription: invoice.lines?.data[0]?.description ?? null, pdfUrl: invoice.invoice_pdf ?? null,
+        }] : [])),
+        hasMore: invoices.has_more,
+      };
+    },
   };
 }
 

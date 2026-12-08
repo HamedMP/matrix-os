@@ -715,6 +715,12 @@ interface DeviceCodesTable {
   expires_at: number;
   last_polled_at: number | null;
   created_at: number;
+  /** Spec 2792 LC-2 (lifecycle migration); null on codes from older clients. */
+  client_kind?: string | null;
+  client_label?: string | null;
+  client_host_label?: string | null;
+  request_ip_prefix?: string | null;
+  denied_at?: number | null;
 }
 
 interface MatrixUsersTable {
@@ -1763,7 +1769,7 @@ export async function listActivePlatformUsersByNormalizedHandle(
   return rows.map(mapPlatformUser);
 }
 
-export { getOnboardingFirstRun, upsertOnboardingFirstRun, insertOnboardingFirstRunIfAbsent, listRunningMachinesMissingFirstRun, getLatestJourneyEvent, appendJourneyEvent } from './database/onboarding.js';
+export { getOnboardingFirstRun, upsertOnboardingFirstRun, insertOnboardingFirstRunIfAbsent, listRunningMachinesMissingFirstRun, getLatestJourneyEvent, appendJourneyEvent, appendJourneyTransition } from './database/onboarding.js';
 export {
   ensureGuardianState, getGuardianState, recordGuardianMilestone, setGuardianMuted, reserveGuardianMessage,
   insertGuardianIncident, listGuardianIncidentsAfter, listActiveGuardianUsers, getActivePreVpsMessage,
