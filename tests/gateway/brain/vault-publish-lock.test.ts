@@ -5,13 +5,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ownerFileLockLocation } from "@matrix-os/contracts/owner-file-lock";
 import { assertInsideVault, readVaultFile } from "../../../packages/gateway/src/brain/path-policy.js";
 import { VaultService } from "../../../packages/gateway/src/brain/vault-service.js";
+import { withOwnerFileMutation } from "../../../packages/gateway/src/owner-file-mutations.js";
 import { observeLocalFile, replaceIfUnchanged } from "../../../packages/sync-client/src/daemon/local-replace.js";
 
-const publish = vi.hoisted(() => ({ beforeLock: undefined as ((absolutePath: string) => Promise<void>) | undefined }));
+const publish = vi.hoisted(() => ({
+  beforeLock: undefined as ((absolutePath: string) => Promise<void>) | undefined,
+  enteringQueue: undefined as (() => void) | undefined,
+}));
 vi.mock("../../../packages/gateway/src/owner-file-mutations.js", async (load) => {
   const actual = await load<typeof import("../../../packages/gateway/src/owner-file-mutations.js")>();
   return {
     ...actual,
+    withOwnerFileMutation: (home: string, operation: () => Promise<unknown>) => {
+      publish.enteringQueue?.();
+      return actual.withOwnerFileMutation(home, operation);
+    },
     withOwnerFilePublishLock: (async (home, path, operation, options) => {
       await publish.beforeLock?.(path);
       return actual.withOwnerFilePublishLock(home, path, operation, options);
@@ -38,6 +46,7 @@ describe("Brain note publication and sync", () => {
 
   afterEach(async () => {
     publish.beforeLock = undefined;
+    publish.enteringQueue = undefined;
     await rm(home, { recursive: true, force: true });
   });
 
@@ -46,6 +55,20 @@ describe("Brain note publication and sync", () => {
       ? service.write({ path: original, baseEtag, content: "stale draft" })
       : service.move(original, destination, baseEtag);
   }
+
+  it("waits for the Files mutation guard before recreating a directory for a queued save", async () => {
+    let writing: Promise<unknown>;
+    await withOwnerFileMutation(home, async () => {
+      await rename(dirname(from), join(home, "brain", "Moved Inbox"));
+      const queued = new Promise<void>(resolve => { publish.enteringQueue = resolve; });
+      writing = vault.write({ path: original, content: "stale capture", baseEtag: null }, async () => false)
+        .then(() => null, (error: unknown) => error);
+      await queued;
+      await expect(lstat(dirname(from))).rejects.toMatchObject({ code: "ENOENT" });
+    });
+    expect(await writing!).toMatchObject({ code: "conflict" });
+    await expect(lstat(dirname(from))).rejects.toMatchObject({ code: "ENOENT" });
+  });
 
   it("records the move while the original still exists and leaves a published note in place if settlement fails", async () => {
     const identity = await lstat(from, { bigint: true });
@@ -62,11 +85,12 @@ describe("Brain note publication and sync", () => {
 
     await expect(new VaultService({ homePath: home, prepareMove }).move(original, destination, baseEtag))
       .rejects.toThrow("metadata offline");
+    const locks = [from, to].sort().map(absolutePath => ({ absolutePath, lock: expect.objectContaining({ assertHeld: expect.any(Function) }) }));
     expect(prepareMove).toHaveBeenCalledWith({
       from: `brain/${original}`, to: `brain/${destination}`,
       identity: { dev: String(identity.dev), ino: String(identity.ino), birthtimeNs: String(identity.birthtimeNs), kind: "file" },
-    });
-    expect(settle).toHaveBeenCalledWith({ from: `brain/${original}`, to: `brain/${destination}`, outcome: "published" });
+    }, locks);
+    expect(settle).toHaveBeenCalledWith({ from: `brain/${original}`, to: `brain/${destination}`, outcome: "published" }, locks);
     expect(await readFile(from, "utf8")).toBe("owner replacement");
     expect(await readFile(to, "utf8")).toBe("initial");
   });
