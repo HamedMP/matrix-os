@@ -3,12 +3,16 @@
 //! drives (`systemctl --user`, `launchctl`): none of them may hang the node.
 
 use std::io::Read;
+use std::os::unix::io::AsRawFd;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const MAX_OUTPUT_BYTES: u64 = 256 * 1024;
 const POLL: Duration = Duration::from_millis(20);
 const DRAIN_GRACE: Duration = Duration::from_secs(1);
+const READER_POLL_MS: libc::c_int = 50;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ToolOutput {
@@ -34,7 +38,11 @@ pub fn run_with_timeout(command: &mut Command, timeout: Duration) -> Result<Tool
         .map_err(|err| ToolError::NotRunnable(err.to_string()))?;
     // Read both pipes on their own threads so a chatty tool cannot block on
     // a full pipe while we wait for it to exit.
-    let readers = [child.stdout.take().map(spawn_reader), child.stderr.take().map(spawn_reader)];
+    let stop = Arc::new(AtomicBool::new(false));
+    let readers = [
+        child.stdout.take().map(|pipe| spawn_reader(pipe, Arc::clone(&stop))),
+        child.stderr.take().map(|pipe| spawn_reader(pipe, Arc::clone(&stop))),
+    ];
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
@@ -49,26 +57,58 @@ pub fn run_with_timeout(command: &mut Command, timeout: Duration) -> Result<Tool
         let _ = child.wait();
     }
     // A descendant of the tool can keep the pipes open after the tool
-    // itself is gone. The deadline covers that too: take what the readers
-    // have within a short grace, and leave a stuck reader behind.
-    let [stdout, stderr] = readers
-        .map(|reader| reader.and_then(|output| output.recv_timeout(DRAIN_GRACE).ok()).unwrap_or_default());
+    // itself is gone. Give both readers one shared grace to see the end of
+    // output, then tell them to stop: they close their pipes and exit, so
+    // repeated calls cannot pile up blocked threads or open descriptors.
+    let drain_until = Instant::now() + DRAIN_GRACE;
+    let [stdout, stderr] = readers.map(|reader| {
+        let wait = drain_until.saturating_duration_since(Instant::now());
+        reader.and_then(|output| output.recv_timeout(wait).ok()).unwrap_or_default()
+    });
+    stop.store(true, Ordering::SeqCst);
     match status {
         Some(status) => Ok(ToolOutput { success: status.success(), stdout, stderr }),
         None => Err(ToolError::TimedOut),
     }
 }
 
-fn spawn_reader(mut pipe: impl Read + Send + 'static) -> std::sync::mpsc::Receiver<String> {
+/// Reads `pipe` until it ends or `stop` is set, keeping the first
+/// [`MAX_OUTPUT_BYTES`] and discarding the rest (so the tool never blocks on
+/// a full pipe). It waits with `poll`, so it never sits in a read it cannot
+/// leave.
+fn spawn_reader(
+    mut pipe: impl Read + AsRawFd + Send + 'static,
+    stop: Arc<AtomicBool>,
+) -> std::sync::mpsc::Receiver<String> {
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        // A read error just ends the capture; the exit status still decides.
-        let _ = pipe.by_ref().take(MAX_OUTPUT_BYTES).read_to_end(&mut bytes);
-        // Keep draining past the cap so the tool never blocks on a full pipe.
-        let _ = std::io::copy(&mut pipe, &mut std::io::sink());
+        let mut kept = Vec::new();
+        let mut chunk = [0u8; 8192];
+        while !stop.load(Ordering::SeqCst) {
+            let mut poll = libc::pollfd { fd: pipe.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: `poll` points to one valid pollfd for the call's duration.
+            let ready = unsafe { libc::poll(&mut poll, 1, READER_POLL_MS) };
+            if ready == 0 {
+                continue;
+            }
+            if ready < 0 {
+                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                break;
+            }
+            match pipe.read(&mut chunk) {
+                // End of output, or a read error: either way the capture ends
+                // and the exit status still decides.
+                Ok(0) | Err(_) => break,
+                Ok(read) => {
+                    let room = (MAX_OUTPUT_BYTES as usize).saturating_sub(kept.len());
+                    kept.extend_from_slice(&chunk[..read.min(room)]);
+                }
+            }
+        }
         // The receiver is gone if the caller already gave up on this pipe.
-        let _ = sender.send(String::from_utf8_lossy(&bytes).into_owned());
+        let _ = sender.send(String::from_utf8_lossy(&kept).into_owned());
     });
     receiver
 }

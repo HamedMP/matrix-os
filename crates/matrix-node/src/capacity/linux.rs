@@ -63,17 +63,18 @@ impl LinuxSampler {
     }
 }
 
-/// A cgroup v2 memory limit that applies to this node, and what is used
-/// under it.
+/// What cgroup v2 memory limits leave this node: the smallest limit among
+/// its cgroup and ancestors, and the smallest room left under any of them.
+/// The two can come from different levels: a roomy leaf under a nearly full
+/// parent has only the parent's headroom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CgroupLimit {
     pub max_bytes: u64,
-    pub current_bytes: u64,
+    pub headroom_bytes: u64,
 }
 
 impl LinuxSampler {
-    /// The tightest `memory.max` among this process's cgroup and its
-    /// ancestors (cgroup v2). `None` when nothing limits it, which is the
+    /// The limits on this process's cgroup and its ancestors (cgroup v2). `None` when nothing limits it, which is the
     /// normal case outside containers and resource-limited services.
     fn cgroup_limit(&self) -> Option<CgroupLimit> {
         let membership = read_text(&self.proc_root.join("self/cgroup"))?;
@@ -87,9 +88,14 @@ impl LinuxSampler {
             let current =
                 read_text(&dir.join("memory.current")).and_then(|text| text.trim().parse::<u64>().ok());
             if let (Some(max_bytes), Some(current_bytes)) = (limit, current) {
-                if tightest.is_none_or(|known| max_bytes < known.max_bytes) {
-                    tightest = Some(CgroupLimit { max_bytes, current_bytes });
-                }
+                let headroom_bytes = max_bytes.saturating_sub(current_bytes);
+                tightest = Some(match tightest {
+                    None => CgroupLimit { max_bytes, headroom_bytes },
+                    Some(known) => CgroupLimit {
+                        max_bytes: known.max_bytes.min(max_bytes),
+                        headroom_bytes: known.headroom_bytes.min(headroom_bytes),
+                    },
+                });
             }
             if dir == root || !dir.pop() || !dir.starts_with(&root) {
                 break;
@@ -112,12 +118,12 @@ pub fn cgroup_v2_path(membership: &str) -> Option<&str> {
 /// as available, so placement does not schedule into a box that is full.
 pub fn apply_cgroup_limit(memory: Memory, limit: Option<CgroupLimit>) -> Memory {
     match limit {
-        Some(limit) if limit.max_bytes < memory.total_bytes => Memory {
-            total_bytes: limit.max_bytes,
-            available_bytes: memory.available_bytes.min(limit.max_bytes.saturating_sub(limit.current_bytes)),
+        Some(limit) => Memory {
+            total_bytes: memory.total_bytes.min(limit.max_bytes),
+            available_bytes: memory.available_bytes.min(limit.headroom_bytes),
             ..memory
         },
-        _ => memory,
+        None => memory,
     }
 }
 
@@ -444,6 +450,14 @@ SwapFree:        3145728 kB
         assert_eq!(memory.total_bytes, 2 * GIB);
         assert_eq!(memory.available_bytes, GIB / 2);
 
+        // A roomy leaf under a nearly full parent only has the parent's room:
+        // the leaf may use 1 GiB and has used almost none of it.
+        fs::write(leaf.join("memory.max"), format!("{GIB}\n")).unwrap();
+        let memory = sampler.sample().unwrap().memory;
+        assert_eq!(memory.total_bytes, GIB, "the smallest limit");
+        assert_eq!(memory.available_bytes, GIB / 2, "the smallest headroom, which is the parent's");
+        fs::write(leaf.join("memory.max"), "max\n").unwrap();
+
         // Without a limit the host figures stand.
         fs::write(parent.join("memory.max"), "max\n").unwrap();
         let memory = sampler.sample().unwrap().memory;
@@ -459,7 +473,7 @@ SwapFree:        3145728 kB
         assert_eq!(cgroup_v2_path("0::/../../etc\n"), None);
         assert_eq!(cgroup_v2_path(""), None);
         let memory = parse_meminfo(MEMINFO).unwrap();
-        let roomy = CgroupLimit { max_bytes: u64::MAX, current_bytes: 0 };
+        let roomy = CgroupLimit { max_bytes: u64::MAX, headroom_bytes: u64::MAX };
         assert_eq!(apply_cgroup_limit(memory.clone(), Some(roomy)), memory);
         assert_eq!(apply_cgroup_limit(memory.clone(), None), memory);
     }
