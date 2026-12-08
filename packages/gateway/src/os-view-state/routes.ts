@@ -11,8 +11,8 @@ import {
   type PatchOsViewStateWithExtrasRequest,
 } from "@matrix-os/contracts";
 import { isRequestPrincipalError, mapRequestPrincipalError } from "../request-principal.js";
-import { OsViewStateConflictError } from "./repository.js";
-import { ws9FeatureEnabled } from "./ws9-feature-gate.js";
+import { DesktopExtrasLimitError, OsViewStateConflictError } from "./repository.js";
+import { ws9FeatureOn } from "./ws9-feature-gate.js";
 
 const OS_VIEW_STATE_BODY_LIMIT = 256 * 1024;
 
@@ -37,7 +37,7 @@ export function createOsViewStateRoutes(deps: {
   /** WS-9 `studio_v2_ws9` gate; off answers `503 unavailable` for extras only. */
   desktopExtrasEnabled?: () => boolean | Promise<boolean>;
 }): Hono {
-  const extrasEnabled = deps.desktopExtrasEnabled ?? (() => ws9FeatureEnabled());
+  const extrasEnabled = deps.desktopExtrasEnabled ?? (() => ws9FeatureOn());
   const app = new Hono();
   const writeBodyLimit = bodyLimit({
     maxSize: OS_VIEW_STATE_BODY_LIMIT,
@@ -55,6 +55,9 @@ export function createOsViewStateRoutes(deps: {
       const mapped = mapRequestPrincipalError(error, "OS-view state request failed");
       if (mapped.log) console.error("[os-view-state] Request principal misconfigured:", error.name);
       return context.json(mapped.body, mapped.status);
+    }
+    if (error instanceof DesktopExtrasLimitError) {
+      return context.json({ error: "Too many desktop items" }, 400);
     }
     if (error instanceof OsViewStateConflictError) {
       return context.json({ error: "os_view_state_conflict", latestRevision: error.latestRevision }, 409);
