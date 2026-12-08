@@ -74,7 +74,8 @@ export function createSlackApi(options: { clientId: string; clientSecret: string
     async postMessage(input) {
       const text = z.string().min(1).max(35_000).parse(input.text);
       const result = z.object({ ts: SlackTimestampSchema }).passthrough().parse(await call("chat.postMessage", {
-        channel: SlackChannelIdSchema.parse(input.channelId), text: escapeSlackText(text), mrkdwn: false, parse: "none", link_names: false,
+        // A user id is a valid target: Slack posts it to the app's private DM with that person.
+        channel: SlackChannelIdSchema.or(SlackUserIdSchema).parse(input.channelId), text: escapeSlackText(text), mrkdwn: false, parse: "none", link_names: false,
         unfurl_links: false, unfurl_media: false, ...(input.threadTs ? { thread_ts: SlackTimestampSchema.parse(input.threadTs) } : {}),
       }, input.token, input.signal));
       return { ts: result.ts };
