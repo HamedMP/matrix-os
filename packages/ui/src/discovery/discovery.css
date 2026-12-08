@@ -1,15 +1,24 @@
 /* Discover (spec 2790). Tokens only, so the dark frames (78.1d…) follow the theme swap. */
+/*
+ * Discover follows the host theme (#4202): Web Desktop/Canvas use the shadcn tokens
+ * (--background, --foreground, ... with .dark / [data-theme="dark"]), Electron Desktop uses
+ * its design tokens (--bg-app, --text-primary, ...), and --matrix-* stays the last fallback
+ * (those are fixed light values in both hosts).
+ */
 .mdisc-root {
-  --mdisc-bg: var(--matrix-bg, #f6f6f5);
-  --mdisc-card: var(--matrix-card, #fff);
-  --mdisc-fg: var(--matrix-fg, #171717);
-  --mdisc-muted: var(--matrix-muted-fg, #6b6b6b);
-  --mdisc-border: var(--matrix-border, #e6e6e3);
-  --mdisc-soft: var(--matrix-muted, #f1f1ef);
+  --mdisc-bg: var(--background, var(--bg-app, var(--matrix-bg, #f6f6f5)));
+  --mdisc-card: var(--card, var(--bg-surface, var(--matrix-card, #fff)));
+  --mdisc-fg: var(--foreground, var(--text-primary, var(--matrix-fg, #171717)));
+  --mdisc-muted: var(--muted-foreground, var(--text-secondary, var(--matrix-muted-fg, #6b6b6b)));
+  --mdisc-border: var(--border, var(--border-default, var(--matrix-border, #e6e6e3)));
+  --mdisc-soft: var(--muted, var(--bg-raised, var(--matrix-muted, #f1f1ef)));
   --mdisc-radius: var(--matrix-radius-lg, 10px);
-  --mdisc-success: var(--matrix-success, #16a34a);
-  --mdisc-warning: var(--matrix-warning, #ea580c);
-  --mdisc-danger: var(--matrix-destructive, #dc2626);
+  --mdisc-success: var(--success, var(--matrix-success, #16a34a));
+  --mdisc-warning: var(--warning, var(--matrix-warning, #ea580c));
+  --mdisc-danger: var(--destructive, var(--danger, var(--matrix-destructive, #dc2626)));
+  --mdisc-on-danger: var(--destructive-foreground, var(--text-inverse, #fff));
+  --mdisc-input: var(--input, var(--border-default, var(--matrix-input, #e6e6e3)));
+  --mdisc-ring: var(--ring, var(--focus-ring, var(--mdisc-ring)));
   display: flex;
   height: 100%;
   min-height: 0;
@@ -37,7 +46,7 @@
 .mdisc-nav ul { list-style: none; margin: 0; padding: 0; }
 .mdisc-nav-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .mdisc-nav-item:hover, .mdisc-nav-item[aria-current="page"] { background: var(--mdisc-soft); }
-.mdisc-nav-item:focus-visible { outline: 2px solid var(--matrix-ring, #2563eb); outline-offset: -2px; }
+.mdisc-nav-item:focus-visible { outline: 2px solid var(--mdisc-ring); outline-offset: -2px; }
 .mdisc-nav-count { margin-left: auto; color: var(--mdisc-muted); font-size: 12px; }
 .mdisc-programme-pick { margin: 12px 8px 0; }
 
@@ -46,7 +55,7 @@
 .mdisc-button:disabled { opacity: 0.5; cursor: not-allowed; }
 .mdisc-button-dark { background: var(--mdisc-fg); color: var(--mdisc-card); border-color: var(--mdisc-fg); }
 .mdisc-button-dark:hover:not(:disabled) { background: var(--mdisc-fg); opacity: 0.9; }
-.mdisc-button:focus-visible, .mdisc-link:focus-visible, .mdisc-stat:focus-visible, .mdisc-opp-title:focus-visible { outline: 2px solid var(--matrix-ring, #2563eb); outline-offset: 2px; }
+.mdisc-button:focus-visible, .mdisc-link:focus-visible, .mdisc-stat:focus-visible, .mdisc-opp-title:focus-visible { outline: 2px solid var(--mdisc-ring); outline-offset: 2px; }
 .mdisc-link { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 500; cursor: pointer; }
 .mdisc-link:hover { text-decoration: underline; }
 
@@ -110,7 +119,7 @@
 .mdisc-dialog form { display: flex; flex-direction: column; gap: 12px; min-width: min(480px, 90vw); }
 .mdisc-field { display: flex; flex-direction: column; gap: 4px; }
 .mdisc-field > span { font-weight: 500; }
-.mdisc-field input, .mdisc-field textarea, .mdisc-field select { padding: 7px 9px; border: 1px solid var(--matrix-input, var(--mdisc-border)); border-radius: 6px; background: var(--mdisc-card); color: inherit; font: inherit; }
+.mdisc-field input, .mdisc-field textarea, .mdisc-field select { padding: 7px 9px; border: 1px solid var(--mdisc-input); border-radius: 6px; background: var(--mdisc-card); color: inherit; font: inherit; }
 .mdisc-field [aria-invalid="true"] { border-color: var(--mdisc-danger); }
 .mdisc-error { margin: 0; color: var(--mdisc-danger); }
 
@@ -150,7 +159,7 @@
 .mdisc-questions ul { list-style: disc; margin: 6px 0; padding-left: 20px; }
 .mdisc-questions li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mdisc-inline-add { display: flex; gap: 8px; }
-.mdisc-inline-add input { flex: 1; min-width: 0; padding: 6px 9px; border: 1px solid var(--matrix-input, var(--mdisc-border)); border-radius: 6px; background: var(--mdisc-card); color: inherit; font: inherit; }
+.mdisc-inline-add input { flex: 1; min-width: 0; padding: 6px 9px; border: 1px solid var(--mdisc-input); border-radius: 6px; background: var(--mdisc-card); color: inherit; font: inherit; }
 .mdisc-icon { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: 0; border-radius: 5px; background: transparent; color: var(--mdisc-muted); cursor: pointer; }
 .mdisc-icon:hover:not(:disabled) { background: var(--mdisc-soft); color: var(--mdisc-fg); }
 .mdisc-icon:disabled { opacity: 0.35; cursor: default; }
@@ -186,7 +195,7 @@
 .mdisc-consent-text p { margin: 0; }
 .mdisc-consent-actions { display: flex; gap: 10px; margin-top: 6px; }
 .mdisc-success-icon { color: var(--mdisc-success); }
-.mdisc-button-danger { background: var(--mdisc-danger); border-color: var(--mdisc-danger); color: #fff; }
+.mdisc-button-danger { background: var(--mdisc-danger); border-color: var(--mdisc-danger); color: var(--mdisc-on-danger); }
 .mdisc-button-danger:hover:not(:disabled) { background: var(--mdisc-danger); opacity: 0.9; }
 .mdisc-eyebrow { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--mdisc-muted); }
 .mdisc-live { display: flex; flex-direction: column; gap: 12px; }
@@ -201,7 +210,7 @@
 .mdisc-live-main { display: flex; flex-direction: column; align-items: center; gap: 16px; }
 .mdisc-question { width: 100%; max-width: 700px; display: flex; flex-direction: column; gap: 8px; }
 .mdisc-question h3 { margin: 0 0 6px; font-size: 17px; }
-.mdisc-question textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--matrix-input, var(--mdisc-border)); border-radius: 6px; background: var(--mdisc-card); color: inherit; font: inherit; resize: vertical; }
+.mdisc-question textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--mdisc-input); border-radius: 6px; background: var(--mdisc-card); color: inherit; font: inherit; resize: vertical; }
 .mdisc-live-controls { display: flex; gap: 10px; }
 .mdisc-live-side { border-left: 1px solid var(--mdisc-border); padding-left: 16px; }
 .mdisc-live-side h3 { margin: 0 0 10px; font-size: 15px; }
@@ -246,7 +255,7 @@
 .mdisc-name-requests li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--mdisc-border); }
 .mdisc-name-requests p { margin: 4px 0 0; }
 .mdisc-name-actions { display: flex; gap: 8px; }
-.mdisc-name-actions [aria-pressed="true"] { outline: 2px solid var(--matrix-ring, #2563eb); }
+.mdisc-name-actions [aria-pressed="true"] { outline: 2px solid var(--mdisc-ring); }
 .mdisc-settings-stack { display: flex; flex-direction: column; gap: 16px; max-width: 900px; }
 .mdisc-settings { display: flex; flex-direction: column; gap: 10px; }
 .mdisc-settings .mdisc-table input { width: 100%; padding: 4px 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: inherit; font: inherit; }
@@ -261,7 +270,7 @@
 .mdisc-form-questions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
 .mdisc-form fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .mdisc-form legend { margin-bottom: 6px; }
-.mdisc-form input:not([type="radio"]):not([type="checkbox"]), .mdisc-form textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--matrix-input, var(--mdisc-border)); border-radius: 6px; background: var(--mdisc-card); color: inherit; font: inherit; }
+.mdisc-form input:not([type="radio"]):not([type="checkbox"]), .mdisc-form textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--mdisc-input); border-radius: 6px; background: var(--mdisc-card); color: inherit; font: inherit; }
 .mdisc-choices { display: flex; flex-direction: column; gap: 6px; }
 .mdisc-choice { display: inline-flex; align-items: center; gap: 8px; }
 .mdisc-scale { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -276,8 +285,8 @@
 .mdisc-matrix-label { font-size: 11px; fill: var(--mdisc-muted); }
 .mdisc-dot { fill: color-mix(in srgb, var(--mdisc-fg) 55%, transparent); stroke: var(--mdisc-card); stroke-width: 2; cursor: pointer; }
 .mdisc-dot-quick { fill: var(--mdisc-success); }
-.mdisc-dot-selected { stroke: var(--matrix-ring, #2563eb); stroke-width: 3; }
-.mdisc-dot:focus-visible { outline: none; stroke: var(--matrix-ring, #2563eb); stroke-width: 3; }
+.mdisc-dot-selected { stroke: var(--mdisc-ring); stroke-width: 3; }
+.mdisc-dot:focus-visible { outline: none; stroke: var(--mdisc-ring); stroke-width: 3; }
 .mdisc-ranked { list-style: none; margin: 0; padding: 0; }
 .mdisc-ranked li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--mdisc-border); }
 .mdisc-ranked li:first-child { border-top: 0; }
