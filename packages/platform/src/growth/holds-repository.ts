@@ -124,15 +124,17 @@ async function inviteOne(
     const atIso = input.at.toISOString();
     const expiresAt = new Date(input.at.getTime() + HOLD_DURATION_MS).toISOString();
     const holdId = randomUUID();
-    // The existing redeem path admits the owner; an older invite (staff-granted) is kept as is
-    // and the hold records that it did not create it.
-    const createdInvite = Boolean(await trx.executor.insertInto('free_tier_invites')
-      .values({ clerk_user_id: entry.clerk_user_id, invited_by: input.invitedBy })
-      .onConflict((oc) => oc.column('clerk_user_id').doNothing())
-      .returning('clerk_user_id').executeTakeFirst());
+    // Keep an existing staff grant independent. Regional holds may share a
+    // growth invite, but only holds bound to that exact generation can redeem it.
+    const invite = await trx.executor.insertInto('free_tier_invites')
+      .values({ clerk_user_id: entry.clerk_user_id, invited_by: input.invitedBy, growth_invite_id: holdId })
+      .onConflict((oc) => oc.column('clerk_user_id')
+        .doUpdateSet({ invited_by: sql`free_tier_invites.invited_by` }))
+      .returning('growth_invite_id').executeTakeFirstOrThrow();
     await trx.executor.insertInto('growth_waitlist_holds').values({
       id: holdId, entry_id: entry.id, region_id: input.regionId, clerk_user_id: entry.clerk_user_id,
-      token_hash: null, expires_at: expiresAt, claimed_at: null, released_at: null, created_at: atIso, created_invite: createdInvite,
+      token_hash: null, expires_at: expiresAt, claimed_at: null, released_at: null, created_at: atIso,
+      growth_invite_id: invite.growth_invite_id,
     }).execute();
     await trx.executor.updateTable('growth_waitlist_entries')
       .set({ status: 'invited', invited_at: atIso, updated_at: atIso })
@@ -306,22 +308,20 @@ async function releaseHold(trx: PlatformDB, eligible: ReturnType<typeof unclaime
   const hold = await trx.executor.updateTable('growth_waitlist_holds')
     .set({ released_at: atIso, revision: sql<number>`LEAST(revision + 1, ${MAX_HOLD_REVISION})` })
     .where(eligible)
-    .returning(['id', 'entry_id', 'clerk_user_id', 'region_id', 'created_invite', 'claimed_at']).executeTakeFirst();
+    .returning(['id', 'entry_id', 'clerk_user_id', 'region_id', 'growth_invite_id', 'claimed_at']).executeTakeFirst();
   if (!hold) return undefined;
   await trx.executor.updateTable('growth_waitlist_entries')
     .set({ status: 'expired', updated_at: atIso })
     .where('id', '=', hold.entry_id).where('status', '=', hold.claimed_at ? 'claimed' : 'invited').execute();
-  if (!hold.created_invite) return hold;
-  const successor = await trx.executor.selectFrom('growth_waitlist_holds').select('id')
-    .where('clerk_user_id', '=', hold.clerk_user_id).where('released_at', 'is', null)
-    .orderBy('expires_at', 'desc').orderBy('id').limit(1).executeTakeFirst();
-  if (successor) {
-    // Transfer responsibility only for a growth-created invite.
-    await trx.executor.updateTable('growth_waitlist_holds').set({ created_invite: true })
-      .where('id', '=', successor.id).execute();
-  } else {
+  if (hold.growth_invite_id) {
     await trx.executor.deleteFrom('free_tier_invites')
-      .where('clerk_user_id', '=', hold.clerk_user_id).where('consumed_at', 'is', null).execute();
+      .where('clerk_user_id', '=', hold.clerk_user_id)
+      .where('growth_invite_id', '=', hold.growth_invite_id)
+      .where('consumed_at', 'is', null)
+      .where((eb) => eb.not(eb.exists(eb.selectFrom('growth_waitlist_holds').select('id')
+        .whereRef('growth_waitlist_holds.growth_invite_id', '=', 'free_tier_invites.growth_invite_id')
+        .where('released_at', 'is', null))))
+      .execute();
   }
   return hold;
 }
