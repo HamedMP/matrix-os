@@ -13,6 +13,24 @@ interface ReminderClaim {
 
 export type ReminderAttempt = ReminderClaim & { outcome: DeliveryOutcome };
 
+/** The idempotency scope of the adapter that reaches each kind of participant today, or null. */
+export interface ReminderScopes {
+  member: string | null;
+  external: string | null;
+}
+
+/**
+ * One logical reminder owns one claim ID (its idempotency key) from the first attempt until
+ * the adapter confirms a durable outcome for that key:
+ * - accepted: the reminder is counted and the key is retired;
+ * - not delivered on the first attempt: nothing was sent and nothing else can send, so the key
+ *   is retired and the next click starts a new reminder;
+ * - anything else leaves the claim unresolved (`reminder_unresolved_at`). A timed-out or failed
+ *   call may still deliver, so a later refusal proves nothing about it. The same key is retried
+ *   until the adapter accepts it, and no new key is minted meanwhile.
+ * A claim whose key the current adapter cannot confirm is never replayed: see reconcileReminders.
+ */
+
 /** Reserve reminders under the programme lock. A replay retains its original claim ID. */
 export async function claimReminders(
   trx: DiscoveryTrx,
@@ -30,6 +48,8 @@ export async function claimReminders(
         reminder_claim_id: eb.fn.coalesce("reminder_claim_id", eb.val(newClaimId)),
         reminder_claim_scope: scope,
         reminder_claimed_at: at,
+        // Taking over an existing claim means an earlier attempt has no recorded outcome.
+        reminder_unresolved_at: sql<Date | null>`CASE WHEN reminder_claim_id IS NULL THEN NULL ELSE COALESCE(reminder_unresolved_at, ${at}) END`,
       }))
       .where("interview_id", "=", interviewId)
       .where("id", "in", ids)
@@ -52,25 +72,72 @@ export async function claimReminders(
   return claims;
 }
 
-/** Fence writes by both logical claim ID and attempt lease, under the programme lock. */
+/**
+ * Fence writes by both logical claim ID and attempt lease, under the programme lock.
+ * A refusal settles as `unknown` when an earlier attempt for the same key is unresolved.
+ */
 export async function settleReminders(trx: DiscoveryTrx, attempts: ReminderAttempt[], at: Date, completedAt: Date) {
   const settled = { accepted: [] as string[], not_delivered: [] as string[], unknown: [] as string[] };
-  const clearClaim = { reminder_claim_id: null, reminder_claim_scope: null, reminder_claimed_at: null };
-  for (const outcome of ["accepted", "not_delivered", "unknown"] as const) {
+  const clearClaim = { reminder_claim_id: null, reminder_claim_scope: null, reminder_claimed_at: null, reminder_unresolved_at: null };
+  const leased = (outcome: DeliveryOutcome) => {
     const matches = attempts.filter((attempt) => attempt.outcome === outcome);
-    if (!matches.length) continue;
-    const rows = await trx.updateTable("discovery_invitations")
+    if (!matches.length) return null;
+    return trx.updateTable("discovery_invitations")
       .where("reminder_claimed_at", "=", at)
       .where((eb) => eb.or(matches.map((attempt) => eb.and([
         eb("id", "=", attempt.id), eb("reminder_claim_id", "=", attempt.reminder_claim_id),
-      ]))))
-      .set((eb) => {
-        if (outcome === "unknown") return { reminder_claimed_at: null };
-        if (outcome === "not_delivered") return clearClaim;
-        return { ...clearClaim, remind_count: eb("remind_count", "+", 1) as never, last_reminded_at: completedAt, updated_at: completedAt };
-      })
-      .returning("id").execute();
-    settled[outcome] = rows.map((row) => row.id);
+      ]))));
+  };
+  const ids = (rows: Array<{ id: string }>) => rows.map((row) => row.id);
+
+  const accepted = await leased("accepted")
+    ?.set((eb) => ({ ...clearClaim, remind_count: eb("remind_count", "+", 1) as never, last_reminded_at: completedAt, updated_at: completedAt }))
+    .returning("id").execute();
+  settled.accepted = ids(accepted ?? []);
+
+  const refused = await leased("not_delivered")?.where("reminder_unresolved_at", "is", null).set(clearClaim).returning("id").execute();
+  settled.not_delivered = ids(refused ?? []);
+  const refusedRetry = await leased("not_delivered")?.set({ reminder_claimed_at: null }).returning("id").execute();
+
+  const unknown = await leased("unknown")
+    ?.set((eb) => ({ reminder_claimed_at: null, reminder_unresolved_at: eb.fn.coalesce("reminder_unresolved_at", eb.val(completedAt)) }))
+    .returning("id").execute();
+  settled.unknown = [...ids(refusedRetry ?? []), ...ids(unknown ?? [])];
+  return settled;
+}
+
+/**
+ * Reconciles claims whose key the current adapter cannot confirm: a claim from before keys
+ * existed, one made through an adapter with no idempotency scope, or one from a scope that has
+ * since been replaced. Such a key is never replayed. Under the programme lock:
+ * 1. the claim gets a durable unresolved status, and
+ * 2. once the reminder gap has passed since then, it is settled as one sent reminder, dated at
+ *    the ambiguous attempt. The person may have received it, so it counts against the limit
+ *    and the next reminder is a new one. An attempt that old can no longer deliver.
+ * Returns the interviews whose invitations were settled.
+ */
+export async function reconcileReminders(trx: DiscoveryTrx, programmeId: string, scopes: ReminderScopes, at: Date): Promise<string[]> {
+  const leaseCutoff = new Date(at.getTime() - REMINDER_LEASE_MS);
+  const gapCutoff = new Date(at.getTime() - INTERVIEW_LIMITS.remindMinGapMs);
+  const settled: string[] = [];
+  for (const kind of ["member", "external"] as const) {
+    const scope = scopes[kind];
+    const unconfirmable = () => trx.updateTable("discovery_invitations")
+      .where("programme_id", "=", programmeId)
+      .where("reminder_claim_id", "is not", null)
+      .where((eb) => eb.or([eb("reminder_claimed_at", "is", null), eb("reminder_claimed_at", "<=", leaseCutoff)]))
+      .where("participant_id", "in", (eb) => eb.selectFrom("discovery_participants").select("id").where("programme_id", "=", programmeId).where("kind", "=", kind))
+      .$if(scope !== null, (qb) => qb.where(sql<boolean>`reminder_claim_scope IS DISTINCT FROM ${scope}`));
+    await unconfirmable().where("reminder_unresolved_at", "is", null).set({ reminder_unresolved_at: at, reminder_claimed_at: null }).execute();
+    const rows = await unconfirmable().where("reminder_unresolved_at", "<=", gapCutoff)
+      .set((eb) => ({
+        remind_count: sql<number>`LEAST(remind_count + 1, ${INTERVIEW_LIMITS.remindMaxPerPerson})`,
+        last_reminded_at: eb.ref("reminder_unresolved_at"),
+        updated_at: at,
+        reminder_claim_id: null, reminder_claim_scope: null, reminder_claimed_at: null, reminder_unresolved_at: null,
+      }))
+      .returning("interview_id").execute();
+    settled.push(...rows.map((row) => row.interview_id));
   }
   return settled;
 }

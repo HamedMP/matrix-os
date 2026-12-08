@@ -18,7 +18,7 @@ import { DiscoveryError } from "./errors.js";
 import { appendDiscoveryEvent } from "./events.js";
 import type { DiscoveryHostKey } from "./host-key.js";
 import { newDiscoveryId } from "./ids.js";
-import { claimReminders, REMINDER_LEASE_MS, settleReminders, type DeliveryOutcome } from "./reminder-claims.js";
+import { claimReminders, reconcileReminders, REMINDER_LEASE_MS, settleReminders, type DeliveryOutcome } from "./reminder-claims.js";
 
 interface ReminderDeliveryAdapter {
   /**
@@ -58,6 +58,8 @@ export interface InterviewServiceOptions {
   mailer?: DiscoveryMailerPort | null;
   now?: () => Date;
   warn?: (event: string, error: unknown) => void;
+  /** How long one delivery call may take before its outcome counts as unknown. */
+  deliveryTimeoutMs?: number;
 }
 
 const EMPTY_COUNTS: InvitationCounts = { invited: 0, in_progress: 0, done: 0, declined: 0, abandoned: 0, expired: 0 };
@@ -371,7 +373,7 @@ export class InterviewService {
         timer = setTimeout(() => {
           controller.abort();
           reject(new Error("discovery invitation delivery timed out"));
-        }, DELIVERY_TIMEOUT_MS);
+        }, this.options.deliveryTimeoutMs ?? DELIVERY_TIMEOUT_MS);
         timer.unref();
       });
       return (await Promise.race([acknowledgement, deadline])) ?? "accepted";
@@ -415,6 +417,7 @@ export class InterviewService {
   /** ≤2 reminders per person, ≥24 h apart, enforced in the UPDATE so concurrent clicks remind once. */
   async remind(programmeId: string, interviewId: string, invitationIds: string[]): Promise<RemindResult> {
     await this.row(programmeId, interviewId);
+    await this.reconcileProgrammeReminders(programmeId, this.now());
     const candidates = await this.options.db.selectFrom("discovery_invitations as i")
       .innerJoin("discovery_participants as p", "p.id", "i.participant_id")
       .select(["i.id", "i.status", "i.progress", "i.remind_count", "i.last_reminded_at", "i.invited_at", "i.reminder_claim_id", "i.reminder_claimed_at", "i.reminder_claim_scope", "p.kind", "p.actor_id", "p.email_enc"])
@@ -489,12 +492,35 @@ export class InterviewService {
       if (result.accepted.length) await appendDiscoveryEvent(trx, programmeId, "invitation.changed", { interviewId, reminded: result.accepted.length }, completedAt);
       return result;
     });
-    for (const { id, outcome } of attempts) {
-      if (!settled[outcome].includes(id)) skipped.push({ id, reason: "in_flight" });
-      else if (outcome === "not_delivered") skipped.push({ id, reason: "delivery_failed" });
-      else if (outcome === "unknown") skipped.push({ id, reason: "delivery_unknown" });
+    for (const { id } of attempts) {
+      if (settled.accepted.includes(id)) continue;
+      if (settled.not_delivered.includes(id)) skipped.push({ id, reason: "delivery_failed" });
+      else if (settled.unknown.includes(id)) skipped.push({ id, reason: "delivery_unknown" });
+      else skipped.push({ id, reason: "in_flight" });
     }
     return { reminded: settled.accepted, skipped, delivered: settled.accepted.length, notDelivered: notDelivered + settled.not_delivered.length };
+  }
+
+  /** Settles the programme's reminder claims that no adapter can confirm (see reconcileReminders). */
+  private async reconcileProgrammeReminders(programmeId: string, at: Date): Promise<number> {
+    const scopes = { member: reminderScope(this.options.inbox), external: reminderScope(this.options.mailer) };
+    return this.options.db.transaction().execute(async (trx) => {
+      await lockDiscoveryProgramme(trx, programmeId);
+      const interviews = await reconcileReminders(trx, programmeId, scopes, at);
+      for (const interviewId of new Set(interviews)) {
+        await appendDiscoveryEvent(trx, programmeId, "invitation.changed", { interviewId, reminded: interviews.filter((id) => id === interviewId).length }, at);
+      }
+      return interviews.length;
+    });
+  }
+
+  /** Hourly reconciliation path for unresolved reminder claims. Bounded per call. */
+  async reconcileReminders(now: Date = this.now(), batch = 200): Promise<number> {
+    const programmes = await this.options.db.selectFrom("discovery_invitations").select("programme_id").distinct()
+      .where("reminder_claim_id", "is not", null).limit(batch).execute();
+    let settled = 0;
+    for (const { programme_id: programmeId } of programmes) settled += await this.reconcileProgrammeReminders(programmeId, now);
+    return settled;
   }
 
   /** Overview source: done of invited, per team (R2 coverage). */

@@ -130,6 +130,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     sweeping = Promise.allSettled([
       pruneDiscoveryEvents(db, now()).catch((error: unknown) => warn("discovery_event_prune_failed", error)),
       sessions.sweepExpired(now()).catch((error: unknown) => warn("discovery_session_sweep_failed", error)),
+      interviews.reconcileReminders(now()).catch((error: unknown) => warn("discovery_reminder_reconcile_failed", error)),
       ...(homePath ? [sweepDiscoveryHostKeyTemps(homePath).catch((error: unknown) => warn("discovery_host_key_sweep_failed", error))] : []),
     ]).finally(() => {
       sweeping = null;

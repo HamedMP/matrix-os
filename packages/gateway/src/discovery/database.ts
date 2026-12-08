@@ -5,6 +5,7 @@ import { migrateDiscoverySessionsV3 } from "./migrations/v3-sessions.js";
 import { migrateDiscoveryReminderClaimsV4 } from "./migrations/v4-reminder-claims.js";
 import { migrateDiscoveryCohortReleaseV5 } from "./migrations/v5-cohort-release.js";
 import { migrateDiscoveryOrganiserResponsesV6 } from "./migrations/v6-organiser-responses.js";
+import { migrateDiscoveryUnresolvedRemindersV7 } from "./migrations/v7-unresolved-reminders.js";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type Json<T> = ColumnType<T, string, string>;
@@ -100,6 +101,8 @@ export interface DiscoveryInvitationsTable {
   reminder_claim_id: string | null;
   reminder_claim_scope: string | null;
   reminder_claimed_at: Timestamp | null;
+  /** Set while the outcome of an attempt for the current claim is not known. */
+  reminder_unresolved_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   invited_at: Timestamp;
   due_at: ColumnType<Date | string | null, string | null, string | null>;
   updated_at: Timestamp;
@@ -191,6 +194,7 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 4, up: migrateDiscoveryReminderClaimsV4 },
   { version: 5, up: migrateDiscoveryCohortReleaseV5 },
   { version: 6, up: migrateDiscoveryOrganiserResponsesV6 },
+  { version: 7, up: migrateDiscoveryUnresolvedRemindersV7 },
 ];
 
 /**

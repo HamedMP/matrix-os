@@ -278,6 +278,86 @@ describe("/api/discovery interviews and invitations", () => {
     expect(await service.remind(pid, interview.id, [row!.id])).toMatchObject({ skipped: [{ id: row!.id, reason: "delivery_unknown" }] });
     expect(reminderCalls).toBe(0);
     expect((await service.invitations(pid, interview.id)).items[0]).toMatchObject({ remindCount: 0 });
+    // The unresolved status is stored, and a day later the legacy send is settled as sent.
+    const unresolvedAt = clock;
+    expect(await handle.db.selectFrom("discovery_invitations").select("reminder_unresolved_at").where("id", "=", row!.id).executeTakeFirstOrThrow()).toEqual({ reminder_unresolved_at: unresolvedAt });
+    clock = new Date("2026-12-10T08:59:00.000Z");
+    expect(await service.reconcileReminders()).toBe(0);
+    clock = new Date("2026-12-10T09:00:00.000Z");
+    expect(await service.reconcileReminders()).toBe(1);
+    expect(reminderCalls).toBe(0);
+    expect((await service.invitations(pid, interview.id)).items[0]).toMatchObject({ remindCount: 1, lastRemindedAt: unresolvedAt.toISOString() });
+    expect(await handle.db.selectFrom("discovery_invitations").select(["reminder_claim_id", "reminder_unresolved_at"]).where("id", "=", row!.id).executeTakeFirstOrThrow()).toEqual({ reminder_claim_id: null, reminder_unresolved_at: null });
+  });
+
+  it("keeps the reminder key while an earlier attempt can still deliver, even when a retry is refused", async () => {
+    const interview = await published();
+    const key = hostKeyFromBytes(randomBytes(32));
+    const keys: Array<string | undefined> = [];
+    const landed = new Set<string>();
+    const service = new InterviewService({
+      db: handle.db as never, hostKey: async () => key, now: () => clock, warn: () => undefined, deliveryTimeoutMs: 20,
+      mailer: {
+        reminderIdempotencyScope: "mail-v1",
+        sendInvite: async ({ reminder, idempotencyKey }) => {
+          if (!reminder) return undefined;
+          keys.push(idempotencyKey);
+          if (idempotencyKey && landed.has(idempotencyKey)) return undefined;
+          // The first call outlives our timeout: the relay still holds it and may deliver.
+          if (keys.length === 1) return new Promise<void>(() => undefined);
+          // The relay refuses a duplicate of a call it is still working on.
+          return "not_delivered";
+        },
+      },
+    });
+    await service.invite(pid, interview.id, { people: [person(1)], message: "", dueAt: null });
+    const [row] = (await service.invitations(pid, interview.id)).items;
+    const unresolved = { reminded: [], skipped: [{ id: row!.id, reason: "delivery_unknown" }], delivered: 0, notDelivered: 0 };
+    clock = new Date("2026-12-09T09:00:00.000Z");
+    expect(RemindResultSchema.parse(await service.remind(pid, interview.id, [row!.id]))).toEqual(unresolved);
+    // The refusal says nothing about the first call, so the reminder stays unresolved under its key.
+    expect(RemindResultSchema.parse(await service.remind(pid, interview.id, [row!.id]))).toEqual(unresolved);
+    expect(RemindResultSchema.parse(await service.remind(pid, interview.id, [row!.id]))).toEqual(unresolved);
+    expect(keys).toEqual([expect.any(String), keys[0], keys[0]]);
+    expect((await service.invitations(pid, interview.id)).items[0]).toMatchObject({ remindCount: 0 });
+
+    // The first call lands. The same key confirms it, and the person was reminded once.
+    landed.add(keys[0]!);
+    expect(await service.remind(pid, interview.id, [row!.id])).toEqual({ reminded: [row!.id], skipped: [], delivered: 1, notDelivered: 0 });
+    expect(keys).toEqual([keys[0], keys[0], keys[0], keys[0]]);
+    expect((await service.invitations(pid, interview.id)).items[0]).toMatchObject({ remindCount: 1 });
+  });
+
+  it("settles a claim from a replaced delivery scope as sent after a day instead of replaying or wedging it", async () => {
+    const interview = await published();
+    const key = hostKeyFromBytes(randomBytes(32));
+    const keys: Array<string | undefined> = [];
+    const options = { db: handle.db as never, hostKey: async () => key, now: () => clock, warn: () => undefined };
+    const sendInvite = async ({ reminder, idempotencyKey }: { reminder: boolean; idempotencyKey?: string }) => {
+      if (!reminder) return;
+      keys.push(idempotencyKey);
+      if (keys.length === 1) throw new Error("lost acknowledgement");
+    };
+    const first = new InterviewService({ ...options, mailer: { sendInvite, reminderIdempotencyScope: "mail-v1" } });
+    await first.invite(pid, interview.id, { people: [person(1)], message: "", dueAt: null });
+    const [row] = (await first.invitations(pid, interview.id)).items;
+    clock = new Date("2026-12-09T09:00:00.000Z");
+    expect(await first.remind(pid, interview.id, [row!.id])).toMatchObject({ skipped: [{ id: row!.id, reason: "delivery_unknown" }] });
+
+    // The dedupe store was replaced: the old key can be neither replayed nor confirmed.
+    const replaced = new InterviewService({ ...options, mailer: { sendInvite, reminderIdempotencyScope: "mail-v2" } });
+    clock = new Date("2026-12-09T15:00:00.000Z");
+    expect(await replaced.remind(pid, interview.id, [row!.id])).toMatchObject({ reminded: [], skipped: [{ id: row!.id, reason: "delivery_unknown" }] });
+    expect(keys).toHaveLength(1);
+
+    // A day after the ambiguous send it counts as one reminder, and the next one is a new reminder.
+    clock = new Date("2026-12-10T09:00:00.000Z");
+    expect(await replaced.remind(pid, interview.id, [row!.id])).toEqual({ reminded: [row!.id], skipped: [], delivered: 1, notDelivered: 0 });
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).not.toBe(keys[0]);
+    expect((await replaced.invitations(pid, interview.id)).items[0]).toMatchObject({ remindCount: 2, lastRemindedAt: clock.toISOString() });
+    clock = new Date("2026-12-12T09:00:00.000Z");
+    expect(await replaced.remind(pid, interview.id, [row!.id])).toMatchObject({ skipped: [{ id: row!.id, reason: "limit" }] });
   });
 
   it("reminds at most twice per person, 24 h apart, and once under a double click", async () => {
