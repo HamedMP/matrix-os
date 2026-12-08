@@ -11,3 +11,4 @@ export { RabbitsEmptyState } from "./RabbitsEmptyState.js";
 export * from "./use-rabbits-available.js";
 export { RabbitsHome } from "./RabbitsHome.js";
 export { RabbitAvatar, type RabbitAvatarStatus } from "./RabbitAvatar.js";
+export { registerRabbitsStudio, RABBITS_FLAG } from "./studio-registration.js";
