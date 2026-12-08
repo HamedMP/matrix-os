@@ -56,7 +56,8 @@ export function runStoreChecks(files: { path: string; bytes: Buffer }[], declare
 /**
  * One pass of the checks worker: claim a version in `checks` with FOR UPDATE SKIP LOCKED and a 2
  * minute lease, read its artifact (outside the transaction), then write every check row and the
- * transition in one transaction. Zero check rows never moves a version forward.
+ * transition in one transaction. Zero check rows never moves a version forward. Returns the
+ * version it decided, or null when there was nothing to claim or its claim was superseded.
  */
 export async function runChecksOnce(db: PlatformDB, artifacts: StoreArtifactStore, now: () => Date = () => new Date()): Promise<string | null> {
   const claimed = await db.transaction(async trx => {
@@ -66,8 +67,12 @@ export async function runChecksOnce(db: PlatformDB, artifacts: StoreArtifactStor
       ORDER BY submitted_at LIMIT 1 FOR UPDATE SKIP LOCKED`.execute(trx.executor);
     const version = row.rows[0];
     if (!version) return null;
-    await trx.executor.updateTable('store_listing_versions').set({ lease_until: new Date(now().getTime() + CHECK_LEASE_MS).toISOString() }).where('id', '=', version.id).execute();
-    return version;
+    // The claim token: every claim moves the revision, so a later claim (after this lease expired)
+    // invalidates this one. The final write below names the revision this claim produced.
+    const lease = await trx.executor.updateTable('store_listing_versions')
+      .set({ lease_until: new Date(now().getTime() + CHECK_LEASE_MS).toISOString(), revision: sql`revision + 1` })
+      .where('id', '=', version.id).returning('revision').executeTakeFirstOrThrow();
+    return { ...version, revision: lease.revision };
   });
   if (!claimed) return null;
   const bytes = claimed.artifact_sha256 ? await artifacts.get(claimed.artifact_sha256) : null;
@@ -80,24 +85,28 @@ export async function runChecksOnce(db: PlatformDB, artifacts: StoreArtifactStor
     rows = runStoreChecks(files, declared, bytes.length);
   }
   const at = now().toISOString();
-  await db.transaction(async trx => {
-    for (const row of rows) {
-      await trx.executor.insertInto('store_checks').values({ version_id: claimed.id, check_id: row.checkId, status: row.status, detail_code: row.detail, ran_at: at })
-        .onConflict(oc => oc.columns(['version_id', 'check_id']).doUpdateSet({ status: row.status, detail_code: row.detail, ran_at: at })).execute();
-    }
+  return db.transaction(async trx => {
     // StorePublish.tla LiveOnlyAfterChecks: every check ran and passed; a skipped check never goes live.
     const passed = rows.length > 0 && rows.every(r => r.status === 'passed');
     const next = !passed ? 'rejected' : claimed.review_required ? 'in_review' : 'live';
+    // The fence comes first and takes the row lock: a worker whose claim was superseded (its lease
+    // expired and another worker claimed, finished, or the version was withdrawn) matches no row
+    // and writes nothing, neither check rows nor state.
     const moved = await trx.executor.updateTable('store_listing_versions')
       .set({ state: next, lease_until: null, revision: sql`revision + 1`, ...(next === 'in_review' ? {} : { decided_at: at }) })
       .where('id', '=', claimed.id).where('state', '=', 'checks').where('revision', '=', claimed.revision)
       .returning('id').executeTakeFirst();
+    if (!moved) return null;
+    for (const row of rows) {
+      await trx.executor.insertInto('store_checks').values({ version_id: claimed.id, check_id: row.checkId, status: row.status, detail_code: row.detail, ran_at: at })
+        .onConflict(oc => oc.columns(['version_id', 'check_id']).doUpdateSet({ status: row.status, detail_code: row.detail, ran_at: at })).execute();
+    }
     // A removed listing is never revived: its version is withdrawn instead of going live.
-    if (moved && next === 'live' && !await goLive(trx, claimed.listing_id, claimed.id, at)) {
+    if (next === 'live' && !await goLive(trx, claimed.listing_id, claimed.id, at)) {
       await trx.executor.updateTable('store_listing_versions').set({ state: 'withdrawn' }).where('id', '=', claimed.id).execute();
     }
+    return claimed.id;
   });
-  return claimed.id;
 }
 
 /** Runs every 15 s until stopped; stop() waits for the pass in flight, and a crash is reclaimed by the lease. */

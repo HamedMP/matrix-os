@@ -183,6 +183,62 @@ describe('platform checks accept only what a computer installs (Codex P1)', () =
 });
 
 /**
+ * Codex P1: a checks worker whose lease expired (a long pause, a slow object store) must not write
+ * over the worker that took the version after it. Each claim is fenced by the version's revision.
+ */
+describe('a checks worker that lost its claim writes nothing (Codex P1)', () => {
+  const T0 = Date.UTC(2099, 5, 1);
+  /** An object store whose read waits until released, so two workers can hold the same version. */
+  function slowStore(result: Uint8Array | null) {
+    let release!: () => void, entered!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    const reading = new Promise<void>(r => { entered = r; });
+    return { store: { durable: false, put: async () => undefined, get: async () => { entered(); await gate; return result; } }, release, reading };
+  }
+  const checksOf = (versionId: string) => db.executor.selectFrom('store_checks').select(['check_id', 'status', 'detail_code']).where('version_id', '=', versionId).orderBy('check_id').execute();
+  async function queued(slug: string) {
+    for (let i = 0; i < 50 && await runChecksOnce(db, artifacts); i += 1) { /* earlier tests' versions */ }
+    const sub = submission(slug, ok, { visibility: 'link' });
+    const { versionId } = await submitStoreVersion(db, artifacts, { ownerId: `user_${slug}`, handle: slug, submission: sub });
+    return { versionId, bytes: Buffer.from(sub.artifact.base64, 'base64') };
+  }
+
+  it('a worker that resumes after another one finished leaves that result untouched', async () => {
+    const { versionId } = await queued('fence-done');
+    // The first worker reads an object store that has lost the artifact, and stalls past its lease.
+    const stale = slowStore(null);
+    const first = runChecksOnce(db, stale.store, () => new Date(T0));
+    await stale.reading;
+    expect(await runChecksOnce(db, artifacts, () => new Date(T0 + 3 * 60_000))).toBe(versionId);
+    expect(await state(versionId)).toBe('live');
+    const finished = await checksOf(versionId);
+    expect(finished).toHaveLength(6);
+    stale.release();
+    expect(await first).toBeNull();
+    expect(await state(versionId)).toBe('live');
+    expect(await checksOf(versionId)).toEqual(finished);
+  });
+
+  it('a worker whose lease was taken over writes nothing while the new holder is still working', async () => {
+    const { versionId, bytes } = await queued('fence-running');
+    const stale = slowStore(null);
+    const first = runChecksOnce(db, stale.store, () => new Date(T0));
+    await stale.reading;
+    const holder = slowStore(bytes);
+    const second = runChecksOnce(db, holder.store, () => new Date(T0 + 3 * 60_000));
+    await holder.reading;
+    stale.release();
+    expect(await first).toBeNull();
+    expect(await state(versionId)).toBe('checks');
+    expect(await checksOf(versionId)).toEqual([]);
+    holder.release();
+    expect(await second).toBe(versionId);
+    expect(await state(versionId)).toBe('live');
+    expect((await checksOf(versionId)).every(c => c.status === 'passed')).toBe(true);
+  });
+});
+
+/**
  * Codex P0: an artifact is the app itself. Who may download it follows the listing's visibility:
  * public for anyone, link for the publisher only (no share-token flow yet), org for current members.
  */
