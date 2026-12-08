@@ -1,32 +1,32 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
-import { ChatDefaultsProjectIdSchema } from "@matrix-os/contracts";
-import { z } from "zod/v4";
+import { useEffect, useEffectEvent, useMemo, useState, type ReactNode } from "react";
+import { listChatDefaultProjects, type ChatDefaultProject } from "@matrix-os/client";
+import type { ChatDefaults } from "@matrix-os/contracts";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 import type { Ws5ChatRequest } from "../chat/ws5-chat-client.js";
 import { SettingsRow } from "../settings/SettingsRow.js";
 
-const Projects = z.object({ projects: z.array(z.object({ id: ChatDefaultsProjectIdSchema, name: z.string().min(1) })) });
-type Project = z.infer<typeof Projects>["projects"][number];
-
-export function StudioProjectDefaults({ request, renderModel }: {
-  request: Ws5ChatRequest; renderModel: (project: Project) => ReactNode;
+export function StudioProjectDefaults({ request, saved, renderModel }: {
+  request: Ws5ChatRequest; saved: ChatDefaults["projects"]; renderModel: (project: ChatDefaultProject, active: boolean) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [inventory, setInventory] = useState<{ active: ChatDefaultProject[]; archived: ChatDefaultProject[] } | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [selectedId, setSelectedId] = useState("");
+  const savedIds = useEffectEvent(() => Object.keys(saved));
 
   useEffect(() => {
     if (!open) return;
     let active = true;
-    setProjects(null);
+    setInventory(null);
     setFailed(false);
-    request("/api/workspace/projects", "GET").then(data => {
-      const result = Projects.parse(data);
-      if (active) setProjects(result.projects);
+    listChatDefaultProjects(request).then(async projects => {
+      if (!active) return;
+      const activeIds = new Set(projects.map(project => project.id));
+      const archived = savedIds().some(id => !activeIds.has(id)) ? await listChatDefaultProjects(request, "archived") : [];
+      if (active) setInventory({ active: projects, archived });
     }).catch((error: unknown) => {
       if (active) {
         console.warn("[settings] Project list unavailable", error instanceof Error ? error.name : "UnknownError");
@@ -36,6 +36,15 @@ export function StudioProjectDefaults({ request, renderModel }: {
     return () => { active = false; };
   }, [open, request, attempt]);
 
+  const projects = useMemo(() => {
+    if (!inventory) return null;
+    const activeIds = new Set(inventory.active.map(project => project.id));
+    const archived = new Map(inventory.archived.map(project => [project.id, project.name]));
+    const unavailable = Object.keys(saved).filter(id => !activeIds.has(id)).map(id => ({
+      id, name: archived.has(id) ? `${archived.get(id)} (archived)` : `Unavailable project (${id})`, active: false,
+    }));
+    return [...inventory.active.map(project => ({ ...project, active: true })), ...unavailable];
+  }, [inventory, saved]);
   const selected = projects?.find(project => project.id === selectedId);
   return <>
     <SettingsRow label="Remember model per project" description="New project chats recall the last model used. You can also choose a fixed model."
@@ -50,6 +59,6 @@ export function StudioProjectDefaults({ request, renderModel }: {
           <SelectTrigger aria-label="Project" tone="studio"><SelectValue placeholder="Choose a project" /></SelectTrigger>
           <SelectContent>{projects.map(project => <SelectItem key={project.id} value={project.id}>{project.name}</SelectItem>)}</SelectContent>
         </Select>} />)}
-    {open && selected && renderModel(selected)}
+    {open && selected && renderModel(selected, selected.active)}
   </>;
 }

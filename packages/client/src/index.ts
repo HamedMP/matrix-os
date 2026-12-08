@@ -20,3 +20,4 @@ export { createTokenAuth, EXCHANGE_TIMEOUT_MS } from "./transport-token.js";
 export type { TerminalAttach, TerminalAttachHandlers, TerminalConnection } from "./terminal-socket.js";
 export type { TokensNamespace } from "./tokens.js";
 // Domain modules (spec 2773 S7): one export line each, owned by the domain workstream.
+export { listChatDefaultProjects, type ChatDefaultProject } from "./account/chat-default-projects.js";

@@ -72,6 +72,29 @@ it("keeps a retired saved model visible until the owner clears or replaces it", 
   expect(puts).not.toHaveBeenCalled();
 });
 
+it("refreshes the available models after the writer refuses a route withdrawn during selection", async () => {
+  let withdrawn = false;
+  const request = async (path: string, method: string) => {
+    if (path === canonicalChatProviderCatalogPath()) {
+      return chatDefaultsCatalog(catalog => {
+        if (withdrawn) catalog.instances[1]!.models = catalog.instances[1]!.models.filter(model => model.id !== "claude-opus-5");
+      });
+    }
+    if (method === "PUT") {
+      withdrawn = true;
+      throw { status: 400, code: "provider_unavailable" };
+    }
+    return empty;
+  };
+  render(<StudioChatDefaults request={request} />);
+  await screen.findByRole("combobox");
+  await choose("New chats use", "Claude fixture · Claude Opus 5");
+  await screen.findByText("That model is no longer available. Choose another model.");
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "ArrowDown" });
+  await screen.findByRole("option", { name: "Claude fixture · Claude Sonnet 5" });
+  expect(screen.queryByRole("option", { name: "Claude fixture · Claude Opus 5" })).toBeNull();
+});
+
 it("pins and clears a named project's model independently of the owner's new-chat default", async () => {
   const put = vi.fn();
   const request = async (path: string, method: string, body?: unknown) => {
@@ -93,4 +116,31 @@ it("pins and clears a named project's model independently of the owner's new-cha
   await choose("Model for Design lab", "Use project recall");
   await waitFor(() => expect(put).toHaveBeenLastCalledWith({ baseRevision: 4, selection: null }));
   expect(screen.getByRole("combobox", { name: "New chats use" }).textContent).toContain("Last choice");
+});
+
+it("clears saved models for an archived project and a project unavailable on this computer", async () => {
+  const projects: Record<string, {selection: typeof opusDefault; source: "setting"}> = {
+    proj_archive: { selection: opusDefault, source: "setting" }, proj_other: { selection: opusDefault, source: "setting" },
+  };
+  let revision = 3;
+  const request = async (path: string, method: string, body?: unknown) => {
+    if (path === canonicalChatProviderCatalogPath()) return chatDefaultsCatalog();
+    if (path === "/api/workspace/projects") return { projects: [] };
+    if (path === "/api/workspace/projects?visibility=archived") return { projects: [{ id: "proj_archive", name: "Old designs" }] };
+    if (method === "PUT") {
+      expect(body).toEqual({ baseRevision: revision, selection: null });
+      delete projects[path.split("/").at(-1)!];
+      revision++;
+    }
+    return { ...empty, revision, projects };
+  };
+  render(<StudioChatDefaults request={request} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Manage project models" }));
+  await screen.findByRole("combobox", { name: "Project" });
+  for (const name of ["Old designs (archived)", "Unavailable project (proj_other)"]) {
+    await choose("Project", name);
+    fireEvent.click(screen.getByRole("button", { name: "Clear saved model" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Clear saved model" })).toBeNull());
+  }
+  expect(projects).toEqual({});
 });

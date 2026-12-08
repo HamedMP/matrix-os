@@ -23,11 +23,13 @@ function choicesFor(catalog: CanonicalProviderCatalog) {
     }));
 }
 
-function conflictCode(error: unknown) {
+function writeFailureCode(error: unknown) {
   if (!error || typeof error !== "object") return undefined;
   const status = "httpStatus" in error ? error.httpStatus : "status" in error ? error.status : undefined;
-  if (status !== 409) return undefined;
-  return "detail" in error ? error.detail : "code" in error ? error.code : undefined;
+  const code = "detail" in error ? error.detail : "code" in error ? error.code : undefined;
+  if (status === 400 && code === "provider_unavailable") return code;
+  if (status === 409 && (code === "chat_conflict" || code === "resource_unavailable")) return code;
+  return undefined;
 }
 
 /** The Settings host keys this panel by the signed-in runtime and gates it on Studio Chat. */
@@ -79,13 +81,14 @@ export function StudioChatDefaults({ request }: { request: Ws5ChatRequest }) {
       if (!lifetime.signal.aborted) setSnapshot({ ...snapshot, defaults });
     } catch (error) {
       if (lifetime.signal.aborted) return;
-      const code = conflictCode(error);
-      if (code === "chat_conflict") {
+      const code = writeFailureCode(error);
+      if (code === "chat_conflict" || code === "provider_unavailable") {
         try {
           const refreshed = await readSnapshot();
           if (!lifetime.signal.aborted) {
             setSnapshot(refreshed);
-            setMessage("Defaults changed. Choose the model again to save.");
+            setMessage(code === "provider_unavailable" ? "That model is no longer available. Choose another model."
+              : "Defaults changed. Choose the model again to save.");
           }
         } catch (refreshError) {
           if (!lifetime.signal.aborted) {
@@ -124,8 +127,11 @@ export function StudioChatDefaults({ request }: { request: Ws5ChatRequest }) {
       ? modelSelect("New chats use", "Last choice on this device", snapshot.defaults.newChat)
       : loadFailed ? <button className="matrix-ap-button" type="button" onClick={() => { setMessage(""); setGeneration(previous => previous + 1); }}>Retry</button>
       : <span role="status">Loading…</span>} />
-    {snapshot && <StudioProjectDefaults request={request} renderModel={project => {
+    {snapshot && <StudioProjectDefaults request={request} saved={snapshot.defaults.projects} renderModel={(project, activeProject) => {
       const entry = snapshot.defaults.projects[project.id];
+      if (!activeProject) return <SettingsRow label={project.name} control={
+        <button type="button" className="matrix-ap-button" disabled={saving} onClick={() => void save("automatic", project.id)}>Clear saved model</button>
+      } />;
       const recalled = entry?.source === "recall" && canonicalComposerSelectionIsRunnable(snapshot.catalog, completeCanonicalComposerSelection(snapshot.catalog, entry.selection)) ? choices.find(choice =>
         choice.selection.instanceId === entry.selection.instanceId && choice.selection.model === entry.selection.model) : undefined;
       const description = entry?.source === "recall" ? (recalled ? `Last used ${recalled.label}` : "The last model used is unavailable.") : undefined;

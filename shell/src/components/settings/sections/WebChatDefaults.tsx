@@ -2,21 +2,41 @@
 
 import { useMemo } from "react";
 import { StudioChatDefaults, type Ws5ChatRequest } from "@matrix-os/ui";
-import { webProviderSettingsIdentityKey } from "@/lib/provider-settings-identity";
-import { useShellAuthIdentity } from "@/lib/shell-auth-identity";
+import { useChatContext } from "@/stores/chat-context";
+import { useChatDefaultsIdentity, useHostedSettingsSession, type SettingsSession } from "./chat-defaults-session";
 import { useWebStudioV2Chat } from "../../chat/use-web-studio-v2-chat";
 import { webWs5Request } from "../../chat/web-ws5-chat-client";
 
-export default function WebChatDefaults({ gateway, identity }: { gateway: string; identity: string }) {
+export default function WebChatDefaults() {
   const enabled = useWebStudioV2Chat();
-  const { isLoaded, userId, sessionId } = useShellAuthIdentity();
-  const request = useMemo<Ws5ChatRequest>(() => {
-    const send = webWs5Request(fetch, gateway);
-    return (path, method, body) => {
-      if (webProviderSettingsIdentityKey() !== identity) return Promise.reject(new Error("Settings computer changed"));
-      return send(path, method, body);
+  const identity = useChatDefaultsIdentity();
+  if (enabled !== true) return null;
+  return identity ? <HostedDefaults {...identity} /> : <Defaults session={null} />;
+}
+
+function HostedDefaults(identity: Parameters<typeof useHostedSettingsSession>[0]) {
+  const session = useHostedSettingsSession(identity);
+  return <Defaults session={session} />;
+}
+
+function Defaults({ session }: { session: SettingsSession | null }) {
+  const { gatewayUrl, authorityKey, isCurrentAuthority } = useChatContext() ?? {};
+  const request = useMemo<Ws5ChatRequest | null>(() => {
+    if (!gatewayUrl || !isCurrentAuthority || typeof window === "undefined" || new URL(gatewayUrl).origin !== window.location.origin) return null;
+    const current = () => isCurrentAuthority() && (!session || session.isCurrent());
+    const send = webWs5Request(async (input, init) => {
+      const headers = new Headers(init?.headers);
+      if (session) headers.set("Authorization", `Bearer ${await session.token()}`);
+      if (!current()) throw new Error("Chat settings authority changed");
+      return fetch(input, { ...init, headers, credentials: "same-origin", redirect: "error" });
+    }, gatewayUrl);
+    return async (path, method, body) => {
+      if (!current()) throw new Error("Chat settings authority changed");
+      const result = await send(path, method, body);
+      if (!current()) throw new Error("Chat settings authority changed");
+      return result;
     };
-  }, [gateway, identity]);
-  return enabled === true && isLoaded && userId
-    ? <StudioChatDefaults key={JSON.stringify([identity, userId, sessionId])} request={request} /> : null;
+  }, [gatewayUrl, isCurrentAuthority, session]);
+  return request && (!session || session.isCurrent())
+    ? <StudioChatDefaults key={JSON.stringify([gatewayUrl, authorityKey, session?.key])} request={request} /> : null;
 }

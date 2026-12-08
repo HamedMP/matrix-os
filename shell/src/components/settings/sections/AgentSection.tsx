@@ -98,8 +98,7 @@ export function AgentSection({
     <div className={studioRoutes ? undefined : "px-5 py-6"} data-provider-settings-adapter="shared">
       <AgentsProvidersView
         studioRoutes={studioRoutes}
-        studioDefaults={studioRoutes && <Suspense fallback={null}><WebChatDefaults key={controller.capabilityRefreshRevision}
-          gateway={identityKey} identity={controller.identityKey} /></Suspense>}
+        studioDefaults={studioRoutes && <Suspense fallback={null}><WebChatDefaults key={controller.capabilityRefreshRevision} /></Suspense>}
         key={`${identityKey}:${runtimeSlot}`}
         snapshot={controller.snapshot}
         capabilityRefreshRevision={controller.capabilityRefreshRevision}

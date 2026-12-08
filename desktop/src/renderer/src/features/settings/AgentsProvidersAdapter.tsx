@@ -127,7 +127,6 @@ function ConnectedAgentsProvidersAdapter({
   const workflowClient = useMemo(() => createDesktopProviderWorkflowClient(runtimeApi, isIdentityCurrent), [runtimeApi, isIdentityCurrent]);
   const chatUsageClient = useMemo(() => createDesktopChatUsageClient(runtimeApi, isIdentityCurrent), [runtimeApi, isIdentityCurrent]);
   const matrixAnthropicClient = useMemo(() => createDesktopMatrixAnthropicClient(runtimeApi, isIdentityCurrent), [runtimeApi, isIdentityCurrent]);
-  const authGeneration = useConnection((state) => state.authGeneration);
   const localChatgptClient = useMemo(() => createDesktopChatgptPlanClient({ runtimeSlot, authGeneration }, isIdentityCurrent,
     undefined, () => invalidateDesktopChatgptPlanCatalog(identityKey)),
     [runtimeSlot, authGeneration, isIdentityCurrent, identityKey]);

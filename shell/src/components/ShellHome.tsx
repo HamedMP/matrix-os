@@ -4,6 +4,7 @@ import { CanonicalChatIdSchema } from "@matrix-os/contracts";
 import { GetStartedAnswersProvider, GettingStartedVisibilityProvider, resolveRecipeHandoff, type ChatCollaborationView } from "@matrix-os/ui";
 import { useState, useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { useAuth, useUser } from "@clerk/nextjs";
+import { HostedChatDefaultsSession } from "./settings/sections/chat-defaults-session";
 import { useTheme } from "@/hooks/useTheme";
 import { useDesktopConfig } from "@/hooks/useDesktopConfig";
 import { useSourceChatBrowserEntry } from "@/hooks/useSourceChatBrowserEntry";
@@ -108,7 +109,9 @@ function ClerkShellHome(props: ShellHomeProps) {
   const { userId, sessionId } = useAuth();
   const { user } = useUser();
   const ownerIdentity = user?.primaryEmailAddress?.emailAddress ?? userId ?? "signed-in-user";
-  return <ShellHomeContent {...props} userId={userId} sessionId={sessionId} ownerIdentity={ownerIdentity} />;
+  return <HostedChatDefaultsSession userId={userId} sessionId={sessionId}>
+    <ShellHomeContent {...props} userId={userId} sessionId={sessionId} ownerIdentity={ownerIdentity} />
+  </HostedChatDefaultsSession>;
 }
 
 function ShellHomeContent({
