@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
 import type { PlatformDB } from '../db.js';
 import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
+import { AiFundedPolicyError } from '../ai-funded-policy-errors.js';
 
 /**
  * Campaign claims (spec 2793 R-CR-1, R-CR-2; ENG-275), in the caller's
@@ -71,7 +72,30 @@ export async function claimCampaignInTransaction(
   const existing = await trx.executor.selectFrom('ai_funded_promotion_claims').select('ledger_entry_id')
     .where('campaign_id', '=', input.campaignId).where('clerk_user_id', '=', ownerId)
     .where('reason_key', '=', reasonKey).executeTakeFirst();
-  if (existing) return { kind: 'already_claimed', ledgerEntryId: existing.ledger_entry_id };
+  // Program lock order for funded rows: the global policy row before the
+  // campaign row, as free admission takes it, so a funding read and an
+  // admission for two owners can never wait on each other.
+  await sql`SELECT 1 FROM ai_funded_global_policy WHERE policy_id = 'default' FOR UPDATE`.execute(trx.executor);
+  if (existing) {
+    // Replaying the original grant (same entry, amount and expiry) moves any
+    // unallocated remainder to this runtime when the owner replaced their
+    // computer; it never reserves another claim or mints credit.
+    const stored = await trx.executor.selectFrom('ai_funded_credit_ledger').select(['amount_microusd', 'expires_at'])
+      .where('entry_id', '=', existing.ledger_entry_id).executeTakeFirst();
+    if (stored) {
+      try {
+        await input.grant(trx, {
+          entryId: existing.ledger_entry_id, identity: input.identity, kind: 'promotional_grant',
+          amountMicrousd: Number(stored.amount_microusd), sourceReference: input.campaignId, expiresAt: stored.expires_at,
+        }, atIso);
+      } catch (error: unknown) {
+        // A runtime without funded access cannot take the remainder; the credit stays where it is.
+        // The ledger refuses before writing, so the transaction is still usable.
+        if (!(error instanceof AiFundedPolicyError && error.code === 'access_disabled')) throw error;
+      }
+    }
+    return { kind: 'already_claimed', ledgerEntryId: existing.ledger_entry_id };
+  }
   const reserved = await trx.executor.updateTable('ai_funded_promotion_campaigns').set({
     claimed_count: sql<number>`claimed_count + 1`,
     claimed_microusd: sql<number>`claimed_microusd + amount_microusd`,
@@ -126,6 +150,8 @@ export async function claimCampaign(
  */
 export async function backfillCampaignFromLedger(db: PlatformDB, campaignId: string): Promise<number> {
   return db.transaction(async (trx) => {
+    // Same lock order as live claims: the campaign row before any claim row.
+    await sql`SELECT 1 FROM ai_funded_promotion_campaigns WHERE campaign_id = ${campaignId} FOR UPDATE`.execute(trx.executor);
     const added = await sql<{ amount_microusd: string }>`
       INSERT INTO ai_funded_promotion_claims (campaign_id, clerk_user_id, reason_key, ledger_entry_id, amount_microusd, claimed_at)
       SELECT ${campaignId}, l.owner_id, '', l.entry_id, l.amount_microusd, l.created_at::timestamptz
