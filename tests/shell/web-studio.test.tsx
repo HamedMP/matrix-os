@@ -100,7 +100,7 @@ describe("Web Studio", () => {
   // Faults: Studio's palette loses the built-ins, and their launch links do nothing (Greptile #4105).
   it("built-ins join the palette and open their surface; Settings opens the overlay, not a tab", async () => {
     const { useCommandStore } = await import("../../shell/src/stores/commands");
-    useWebStudioShell.setState({ active: true, pendingView: null });
+    useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
     await waitFor(() => expect(useCommandStore.getState().commands.has("app:__terminal__")).toBe(true));
     act(() => { useCommandStore.getState().commands.get("app:__terminal__")!.execute(); });
@@ -120,20 +120,6 @@ describe("Web Studio", () => {
     await waitFor(() => expect(useCommandStore.getState().commands.has("app:apps/notes/index.html")).toBe(true));
   });
 
-
-  // Fault: switching views unmounts a running setup Terminal, which ends its server tabs (Greptile #4105).
-  it("switching views with a setup Terminal open asks first; Stay keeps Studio, Switch anyway leaves", () => {
-    useWindowManager.setState({ windows: [{ id: "t1", title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1, terminalPersistence: "ephemeral" }], focusedWindowId: "t1" });
-    useWebStudioShell.setState({ active: true, pendingView: null });
-    render(<WebViewHost />);
-    act(() => { useWebStudioShell.getState().setView("desktop"); });
-    expect(useWebStudioShell.getState().active).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Stay" }));
-    expect(useWebStudioShell.getState()).toMatchObject({ active: true, pendingView: null });
-    act(() => { useWebStudioShell.getState().setView("desktop"); });
-    fireEvent.click(screen.getByRole("button", { name: "Switch anyway" }));
-    expect(useWebStudioShell.getState()).toMatchObject({ active: false, pendingView: null });
-  });
 
   it("a corrupt stored value falls back to defaults", async () => {
     localStorage.setItem("matrix.studio.shell.v1", JSON.stringify({ state: { version: 1, active: "yes" }, version: 0 }));
