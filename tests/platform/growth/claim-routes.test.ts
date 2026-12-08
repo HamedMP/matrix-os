@@ -100,7 +100,12 @@ describe('claim routes', () => {
       const machine = db.executor.updateTable('user_machines').where('machine_id', '=', 'ws16-used');
       await machine.set({ provisioned_at: new Date(+T0 - 1000).toISOString() }).execute();
       expect(await mine()).toMatchObject([{ hold: { state: 'claimed' } }]);
-      await machine.set({ provisioned_at: T0.toISOString() }).execute();
+      now = new Date(+T0 + 3_600_000);
+      await machine.set({ provisioned_at: now.toISOString() }).execute();
+      const entitlement = db.executor.updateTable('billing_entitlements').where('clerk_user_id', '=', 'user_a');
+      await entitlement.set({ effective_from: now.toISOString() }).execute();
+      expect(await mine()).toMatchObject([{ hold: { state: 'claimed' } }]);
+      await entitlement.set({ effective_from: T0.toISOString() }).execute();
     }
     expect(await releaseExpiredHolds(db, { at: T0 })).toEqual([]);
     expect(await (await call(`/api/growth/waitlist/claim/${token}`)).json()).toMatchObject({ state: 'used' });

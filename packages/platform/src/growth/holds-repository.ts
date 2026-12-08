@@ -170,18 +170,26 @@ export function getLiveOwnerHold(db: PlatformDB, input: HoldTime & { clerkUserId
 
 // A redeemed invite can still be provisioning. Only a ready computer for this
 // owner and invite generation ends the setup handoff, including legacy ordinary admissions.
-export const usedHold = sql<boolean>`growth_waitlist_holds.released_at IS NULL AND EXISTS (
+const ownerSetupComplete = sql<boolean>`growth_waitlist_holds.released_at IS NULL AND EXISTS (
   SELECT 1 FROM free_tier_invites i JOIN billing_entitlements e USING (clerk_user_id)
   JOIN user_machines m USING (clerk_user_id)
   WHERE i.clerk_user_id = growth_waitlist_holds.clerk_user_id AND e.source = 'free'
     AND i.growth_invite_id IS NOT DISTINCT FROM growth_waitlist_holds.growth_invite_id
     AND (i.growth_invite_id IS NOT NULL OR i.created_at <= growth_waitlist_holds.created_at)
     AND (i.consumed_at IS NOT NULL OR (i.growth_invite_id IS NOT NULL AND
-      m.provisioned_at::timestamptz BETWEEN growth_waitlist_holds.claimed_at AND
+      m.provisioned_at::timestamptz >= e.effective_from::timestamptz AND
+      e.effective_from::timestamptz BETWEEN growth_waitlist_holds.claimed_at AND
         growth_waitlist_holds.claimed_at + make_interval(secs => ${CLAIMED_HOLD_RESERVE_MS / 1000})))
     AND m.provisioning_class = 'customer' AND m.substrate = 'metal' AND m.runtime_slot = 'primary'
     AND m.deleted_at IS NULL AND (m.status IN ('running', 'suspended') OR m.last_seen_at IS NOT NULL)
 )`;
+
+const consumedAt = sql<string>`(SELECT consumed_at FROM free_tier_invites WHERE growth_invite_id = growth_waitlist_holds.growth_invite_id)`;
+// A shared redemption can close the owner's setup without identifying either regional place.
+export const usedHold = sql<boolean>`(${ownerSetupComplete}) AND (claimed_at IS NOT NULL OR growth_invite_id IS NULL
+  OR (${consumedAt} BETWEEN created_at AND expires_at AND NOT EXISTS (SELECT 1 FROM growth_waitlist_holds sibling
+      WHERE sibling.clerk_user_id = growth_waitlist_holds.clerk_user_id
+        AND sibling.growth_invite_id = growth_waitlist_holds.growth_invite_id AND sibling.id <> growth_waitlist_holds.id)))`;
 
 function holdState(row: { used: boolean; live: boolean; claimed_at: string | null }): HoldView['state'] {
   if (row.used) return 'used';
@@ -241,7 +249,7 @@ export async function claimHold(
     if (!admission.newWorkAllowed) return { kind: 'not_found' };
     await takeFreeCapacityLock(trx);
     let holdQuery = trx.executor.selectFrom('growth_waitlist_holds')
-      .select(['id', 'region_id', 'entry_id', 'claimed_at', usedHold.as('used')])
+      .select(['id', 'region_id', 'entry_id', 'claimed_at', ownerSetupComplete.as('used')])
       .where('clerk_user_id', '=', input.clerkUserId);
     holdQuery = 'holdId' in input
       ? holdQuery.where('id', '=', input.holdId)
@@ -283,12 +291,7 @@ export async function releaseExpiredHolds(
   // fence and capacity lock, then commits before the next owner is locked.
   // A pre-D49 ordinary admission recorded consumption but left the hold and entry invited.
   // Shared regional generations do not identify which place was taken.
-  const consumedAt = sql<string>`(SELECT consumed_at FROM free_tier_invites WHERE growth_invite_id = growth_waitlist_holds.growth_invite_id)`;
-  const legacy = sql<boolean>`claimed_at IS NULL AND growth_invite_id IS NOT NULL AND (${usedHold})
-    AND ${consumedAt} BETWEEN created_at AND expires_at
-    AND NOT EXISTS (SELECT 1 FROM growth_waitlist_holds sibling
-      WHERE sibling.clerk_user_id = growth_waitlist_holds.clerk_user_id
-        AND sibling.growth_invite_id = growth_waitlist_holds.growth_invite_id AND sibling.id <> growth_waitlist_holds.id)`;
+  const legacy = sql<boolean>`claimed_at IS NULL AND growth_invite_id IS NOT NULL AND (${usedHold})`;
   const candidates = await db.executor.selectFrom('growth_waitlist_holds').select(['id', 'clerk_user_id'])
     .where(eb => eb.or([legacy, releasableHold(db, input)])).orderBy('expires_at').orderBy('id').limit(input.limit ?? 500).execute();
   const expired: ExpiredHold[] = [];
