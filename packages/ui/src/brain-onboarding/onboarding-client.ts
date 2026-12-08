@@ -24,9 +24,12 @@ export interface OnboardingClient {
   suggestions(): Promise<BrainSuggestionsResponse>;
   decide(id: string, decision: "accept" | "not_now" | "undo", baseRevision: number): Promise<BrainSuggestion>;
   summary(): Promise<BrainOnboardingSummary>;
+  /** Whether Her can be talked to (WS-14 interview mode is up and Her's brief is registered). */
+  voice(): Promise<{ available: boolean; briefId: string | null }>;
 }
 
 const SessionEnvelope = z.object({ session: BrainOnboardingStateSchema.nullable() });
+const VoiceEnvelope = z.object({ available: z.boolean(), briefId: z.string().regex(/^[a-z0-9-]{1,64}$/).nullable() });
 
 export function createOnboardingClient(fetch: BrainFetch): OnboardingClient {
   async function call<T>(method: string, path: string, parse: (value: unknown) => T, body?: unknown, timeoutMs = 20_000): Promise<T> {
@@ -63,5 +66,6 @@ export function createOnboardingClient(fetch: BrainFetch): OnboardingClient {
     suggestions: () => call("GET", `${base}/suggestions`, (value) => BrainSuggestionsResponseSchema.parse(value)),
     decide: (id, decision, baseRevision) => call("POST", `${base}/suggestions/${encodeURIComponent(id)}/decision`, (value) => BrainSuggestionSchema.parse(value), { decision, baseRevision }),
     summary: () => call("GET", `${base}/summary`, (value) => BrainOnboardingSummarySchema.parse(value)),
+    voice: () => call("GET", `${base}/voice`, (value) => VoiceEnvelope.parse(value)),
   };
 }

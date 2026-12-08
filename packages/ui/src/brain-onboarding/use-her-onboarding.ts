@@ -65,6 +65,17 @@ export function useHerOnboarding(client: OnboardingClient) {
     updateNoted: (noted: BrainNotedChip[]) => run((s) => client.updateNoted(s.revision, noted)),
     toSuggestions: () => run((s) => client.advance(s.revision, "suggestions")),
     backToLife: () => run((s) => client.advance(s.revision, "life")),
+    /** Picks up turns made by voice on the gateway; adopts only a newer revision. */
+    refresh: async () => {
+      const current = sessionRef.current;
+      if (!current) return;
+      try {
+        const latest = await client.get();
+        if (latest && latest.revision > current.revision) adopt(latest);
+      } catch (error: unknown) {
+        console.debug("[brain] onboarding refresh failed:", error instanceof Error ? error.name : typeof error);
+      }
+    },
     finish: () => run(async (s) => {
       await client.complete(s.revision);
       sessionRef.current = null;

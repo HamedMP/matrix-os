@@ -3,9 +3,19 @@ import type { BrainNotedChip, BrainOnboardingState } from "@matrix-os/contracts/
 import { NotedChips } from "./NotedChips.js";
 
 /** C2 "Tell me about your life", typed (voice joins when WS-14's voice session exists). */
-export function LifeInterview({ session, busy, onAnswer, onNoted, onDone }: {
+export interface LifeVoice {
+  talking: boolean;
+  caption: { text: string; provisional: boolean } | null;
+  error: string | null;
+  onStart(): void;
+  onStop(): void;
+}
+
+export function LifeInterview({ session, busy, onAnswer, onNoted, onDone, voice = null }: {
   session: BrainOnboardingState;
   busy: boolean;
+  /** Present when Her can be talked to; the text box stays as "type instead". */
+  voice?: LifeVoice | null;
   onAnswer(text: string): void;
   onNoted(next: BrainNotedChip[]): void;
   onDone(): void;
@@ -26,6 +36,19 @@ export function LifeInterview({ session, busy, onAnswer, onNoted, onDone }: {
     <div className="her-stage">
       <h1 className="her-title">Tell me about your life.</h1>
       <p className="her-subtitle">Who's around you, what keeps you busy, what you tend to forget.</p>
+      {voice?.talking ? (
+        <div className="her-card her-card--live" aria-live="polite">
+          <div className="her-card__label">You · live</div>
+          <p className={`her-card__caption${voice.caption?.provisional ? " is-provisional" : ""}`}>{voice.caption?.text || "Listening…"}</p>
+          <div className="her-card__actions">
+            <span className="her-footnote">Say “that's it” when you're done.</span>
+            <button type="button" className="her-button her-button--ghost" onClick={voice.onStop}>Stop talking</button>
+          </div>
+        </div>
+      ) : voice ? (
+        <div className="her-footer"><button type="button" className="her-button" onClick={voice.onStart}>Talk instead</button></div>
+      ) : null}
+      {voice?.error ? <p className="her-error" role="alert">{voice.error}</p> : null}
       <div className="her-card">
         <div className="her-card__label">{lastPerson ? "Matrix" : "You"}</div>
         {lastPerson ? <p className="her-card__question">{question}</p> : null}

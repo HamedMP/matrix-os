@@ -22,6 +22,8 @@ import { BrainCaptureService, type BrainCapturePort } from "../brain/capture-ser
 import { BrainSettingsService } from "../brain/settings-service.js";
 import { BrainOnboardingService } from "../brain/onboarding/session-repository.js";
 import { BrainSuggestionService, type BrainAppPlacer } from "../brain/onboarding/suggestions.js";
+import { HerVoiceBridge, type HerVoicePorts } from "../brain/onboarding/her-voice.js";
+import { VOICE_INTERVIEW_PORT } from "../voice/live/studio.js";
 import { BrainDailyService } from "../brain/daily-service.js";
 import { BrainAskService, type BrainAnswerPort } from "../brain/ask/service.js";
 import { createBrainSearchPort, type BrainSearchPort } from "../brain/search-port.js";
@@ -38,6 +40,8 @@ export interface StartBrainOptions {
   flags?: BrainFeatureGate;
   /** The model behind Ask; null means Ask answers `no_route` and search still works. */
   answer?: BrainAnswerPort | null;
+  /** WS-14's interview ports, read lazily (voice starts after Brain); absent means typed-only Her. */
+  voicePorts?: () => HerVoicePorts | null;
   /** Tests and perf lanes may start without the vault watcher (default on). */
   watchVault?: boolean;
   /** WS-9 desktop.icons.placeNew, read when an app is accepted; null leaves it in the launcher only. */
@@ -105,7 +109,12 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
       });
     }
     runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
-      onboarding: { sessions: new BrainOnboardingService(db, options.answer ?? null), suggestions: new BrainSuggestionService(db, options.appPlacer ?? (() => null)) } };
+      onboarding: null };
+    const sessions = new BrainOnboardingService(db, options.answer ?? null);
+    runtime.onboarding = {
+      sessions, suggestions: new BrainSuggestionService(db, options.appPlacer ?? (() => null)),
+      voice: options.voicePorts ? new HerVoiceBridge(options.voicePorts, sessions, options.ownerIds) : null,
+    };
     if (ownerId) {
       try {
         const index = new VaultIndex(db, ownerId);
@@ -172,6 +181,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     async close() {
       if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = null;
+      started?.onboarding?.voice?.close();
       started?.events.close();
       await watcher?.close();
     },
@@ -187,6 +197,7 @@ export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<Stud
     app: ctx.app, homePath: ctx.homePath, db: ctx.kysely, ownerIds: ctx.ownerIds, env: ctx.env,
     answer: createKernelBrainAnswer({ homePath: ctx.homePath, fundedProvider: ctx.fundedCredentialProvider, env: ctx.env as NodeJS.ProcessEnv }),
     appPlacer: () => ctx.ports.get(DESKTOP_PLACE_NEW_PORT),
+    voicePorts: () => ctx.ports.get(VOICE_INTERVIEW_PORT),
   });
   if (brain.capturePort) ctx.ports.provide(BRAIN_CAPTURE_PORT, brain.capturePort);
   if (brain.searchPort) ctx.ports.provide(BRAIN_SEARCH_PORT, brain.searchPort);
