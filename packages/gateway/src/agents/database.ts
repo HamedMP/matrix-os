@@ -223,7 +223,8 @@ export interface AgentHandoffsTable {
   to_node_id: string;
   to_name: string;
   computer_id: string | null;
-  delivered: boolean;
+  delivered: boolean | null;
+  receipt_preview: string | null;
   created_at: Timestamp;
 }
 
@@ -729,6 +730,12 @@ async function addBroadcastAttemptClaims(trx: Transaction<AgentsDatabase>): Prom
   await sql`ALTER TABLE agent_broadcast_recipients ADD COLUMN attempt_id uuid, ADD COLUMN attempt_expires_at timestamptz`.execute(trx);
 }
 
+async function addHandoffDeliveryState(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`ALTER TABLE agent_handoffs
+    ALTER COLUMN delivered DROP NOT NULL,
+    ADD COLUMN receipt_preview text CHECK (char_length(receipt_preview) <= 180)`.execute(trx);
+}
+
 /** Each version belongs to exactly one layer (A1 v1, A2 v2, A3 v3, A4 v4, A6 v5, B1 v6, C5 v7). */
 export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 1, name: "events_and_inbox", up: createEventsAndInbox },
@@ -749,6 +756,7 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 15, name: "approval_hook_lease", up: addApprovalHookLease },
   { version: 16, name: "broadcast_attempt_claims", up: addBroadcastAttemptClaims },
   { version: 17, name: "approval_hook_lease_poll_id", up: addApprovalHookLeasePoll },
+  { version: 18, name: "handoff_delivery_state", up: addHandoffDeliveryState },
 ];
 
 const SCHEMA_LOCK = "matrix-agents-schema";

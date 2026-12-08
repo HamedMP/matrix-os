@@ -1,12 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { createLaunchProjects, type LaunchProjectLookup } from "./launch-project.js";
+import { createLaunchProjects, type LaunchProjectLookup, type LaunchProjects } from "./launch-project.js";
 import type { TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
 import type { AgentOrchestrationKernelTools, TerminalAgentKernelTools } from "@matrix-os/kernel";
 import type { TerminalWorkspaceProjectAdmission } from "../shell/workspace-routes.js";
 import { TerminalAgentVerbError } from "./verbs.js";
-import type { TerminalRef } from "@matrix-os/contracts";
+import type { TerminalRef, TerminalTab } from "@matrix-os/contracts";
 import { createTerminalAgents, type TerminalAgents, type TerminalRunInput, type TerminalRunResult } from "./agents.js";
 import { createTerminalEventHub, type TerminalEventHub } from "./events.js";
 import { createTerminalSeenStore } from "./seen-store.js";
@@ -27,6 +27,7 @@ export interface TerminalAgentServices {
   events: TerminalEventHub;
   templates: TerminalTemplates;
   agents: TerminalAgents;
+  launchProjects: LaunchProjects;
   kernelTools: TerminalAgentKernelTools;
   /**
    * Agent orchestration (spec 2782) launches and writes only through these: each one passes
@@ -37,7 +38,8 @@ export interface TerminalAgentServices {
    * WS-4 (spec 2782 CLI-2) plugs its agents_* tools in once its services start; the kernel's
    * tools are bound at registration to a delegate that answers `unavailable` until then.
    */
-  setOrchestration(tools: AgentOrchestrationKernelTools | null): void;
+  setOrchestration(tools: AgentOrchestrationKernelTools | null, promptLookup?: (tab: TerminalTab) => Promise<boolean>): void;
+  hasOpenApproval(tab: TerminalTab): Promise<boolean>;
   close(): Promise<void>;
 }
 
@@ -143,6 +145,7 @@ export function createTerminalAgentServices(options: {
   });
   const supervisor = startTerminalAgentSupervisor({ agents });
   let orchestration: AgentOrchestrationKernelTools | null = null;
+  let hasOpenApproval: ((tab: TerminalTab) => Promise<boolean>) | undefined;
   const orchestrationOrFail = (): AgentOrchestrationKernelTools => {
     if (!orchestration) throw Object.assign(new Error("agent orchestration unavailable"), { code: "unavailable" });
     return orchestration;
@@ -241,10 +244,12 @@ export function createTerminalAgentServices(options: {
     },
   };
   return {
-    inputActivity, status, verbs, waiter, events, templates, agents, kernelTools, admitted,
-    setOrchestration(tools) {
+    inputActivity, status, verbs, waiter, events, templates, agents, launchProjects, kernelTools, admitted,
+    setOrchestration(tools, promptLookup) {
       orchestration = tools;
+      hasOpenApproval = promptLookup;
     },
+    hasOpenApproval: (tab) => hasOpenApproval?.(tab) ?? Promise.resolve(false),
     async close() {
       // Subscribers and waiters first, so nothing touches the runtime client after it closes.
       events.shutdown();

@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
-import type { Kysely } from "kysely";
+import { authMiddleware } from "../../../packages/gateway/src/auth.js";
+import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_NOTIFICATION_PREFERENCES } from "@matrix-os/contracts";
 import { APPROVAL_HOOK_LEASE_MS } from "@matrix-os/contracts/agents-orchestration";
@@ -51,6 +52,7 @@ const TOKEN = "c".repeat(64);
 
 function approvalRoutes(services: () => AgentOrchestrationServices): Hono {
   const app = new Hono();
+  app.use("*", authMiddleware("owner-runtime-token-that-is-long", { localTerminalAgentToken: () => TOKEN }));
   app.route("/api/agents", createAgentsApprovalRoutes(createAgentsRouteContext({
     enabled: true, services: async () => services(), getPrincipal: () => ({ userId: OWNER, source: "configured-container" }), ownerIds: [OWNER],
     resolveCaller, isHuman: () => false,
@@ -71,7 +73,9 @@ describe("round 2: approval hooks and the pane that raised them (Codex R2 P0-2)"
   let services: AgentOrchestrationServices;
   let home: string;
   const closers: Array<() => Promise<void>> = [];
-  const post = (path: string, body: unknown) => approvalRoutes(() => services).request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const post = (path: string, body: unknown) => approvalRoutes(() => services).request(path, {
+    method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${TOKEN}` }, body: JSON.stringify(body),
+  }, { incoming: { socket: { remoteAddress: "127.0.0.1" } } });
   const stateOf = async (id: string) => (await services.approvals.get(OWNER, id)).state;
 
   beforeEach(async () => {
@@ -142,11 +146,17 @@ describe("round 2: a card answers only while its hook waits (Codex R2 P1-4)", ()
   const now = () => new Date(clock);
   const hook = (requestId: string) => ({ ...TAB_1, requestId });
   const register = (requestId: string, target: ApprovalsService = service) => target.register(OWNER, { ...TAB_1, title: "Claude Code" }, registration(requestId, { holdMs: 120_000 }));
+  async function elapseLeaseTime(approvalId: string, ms: number) {
+    clock += ms;
+    await fixture.db.updateTable("agent_approvals")
+      .set({ hook_lease_until: sql<Date>`hook_lease_until - (${ms} * interval '1 millisecond')` })
+      .where("id", "=", approvalId).execute();
+  }
 
   beforeEach(async () => {
     fixture = await createAgentsTestDb();
     await bootstrapAgentsDatabase(fixture.db);
-    clock = Date.parse("2026-12-08T09:00:00Z");
+    clock = Date.now();
     inbox = createInboxService({ db: fixture.db, now });
     service = createApprovalsService({ db: fixture.db, inbox, computerId: "main", now });
   });
@@ -159,7 +169,7 @@ describe("round 2: a card answers only while its hook waits (Codex R2 P1-4)", ()
   // while the card keeps accepting a decision nobody will apply until the two-minute hold ends.
   it("refuses a decision once the hook's lease lapsed and says to answer in the pane", async () => {
     const approval = await register("lease-1");
-    clock += APPROVAL_HOOK_LEASE_MS + 1_000;
+    await elapseLeaseTime(approval.id, APPROVAL_HOOK_LEASE_MS + 1_000);
     const refused = await service.decide(OWNER, approval.id, decision(approval, "late-1"), HUMAN).then(() => null, (error: unknown) => error);
     expect(refused).toMatchObject({ code: "stale_approval", detail: { approval: { state: "expired", decision: null } } });
     expect((await service.get(OWNER, approval.id)).state).toBe("expired");
@@ -184,7 +194,7 @@ describe("round 2: a card answers only while its hook waits (Codex R2 P1-4)", ()
     await vi.waitFor(() => expect(service.stats().heldAwaits).toBe(1));
     hungUp.abort();
     expect(await poll).toMatchObject({ state: "pending" });
-    clock += 6_000;
+    await elapseLeaseTime(approval.id, 6_000);
     await expect(service.decide(OWNER, approval.id, decision(approval, "late-3"), HUMAN)).rejects.toMatchObject({ code: "stale_approval" });
   });
 

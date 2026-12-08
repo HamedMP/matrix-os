@@ -19,6 +19,7 @@ import { MAX_TERMINAL_LABELS, TerminalLabelKeySchema } from "./registry.js";
 import type { TerminalTemplates } from "./templates.js";
 import { TerminalAgentVerbError, TERMINAL_SEND_TEXT_MAX_CHARS } from "./verbs.js";
 import { TERMINAL_WAIT_MAX_MS, TerminalWaitCapacityError } from "./wait.js";
+import type { LaunchProjects } from "./launch-project.js";
 
 const RunSchema = z.object({
   projectId: ProjectIdSchema.optional(),
@@ -56,6 +57,7 @@ export function createTerminalAgentOrchestrationRoutes(options: {
   getPreviewTerminalOwner?: (context: Context) => string | undefined;
   terminalOwnerIds: readonly string[];
   projectAdmission: TerminalWorkspaceProjectAdmission;
+  launchProjects: Pick<LaunchProjects, "forLaunch">;
 }): Hono {
   const app = new Hono();
   const mutationLimit = bodyLimit({ maxSize: 16 * 1024, onError: (c) => c.json({ error: "Request body is too large" }, 413) });
@@ -81,8 +83,9 @@ export function createTerminalAgentOrchestrationRoutes(options: {
   app.post("/agents/run", mutationLimit, async (c) => {
     try {
       const body = RunSchema.parse(await c.req.json());
-      return await options.projectAdmission.withProject(ownerId(c), body.projectId, "run", async () => (
-        c.json(await options.agents.run(body), 201)
+      const projectId = await options.launchProjects.forLaunch(body.projectId, body.cwd);
+      return await options.projectAdmission.withProject(ownerId(c), projectId, "run", async () => (
+        c.json(await options.agents.run({ ...body, ...(projectId ? { projectId } : {}) }), 201)
       ));
     } catch (error) { return failure(c, error); }
   });

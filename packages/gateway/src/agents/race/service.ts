@@ -312,32 +312,41 @@ export function createRaceService(options: {
   const NOT_STARTED = { exitCode: null, counts: null, timedOut: false } as const;
 
   /** Starts the test command under the project's fence (the start, not the whole run); a refusal is a run that did not start. */
-  async function admittedTestRun(race: RaceRow, argv: readonly string[], cwd: string, signal: AbortSignal): Promise<Pick<TestRunResult, "exitCode" | "counts" | "timedOut">> {
-    let started: { result: ReturnType<RaceTestRunner> };
+  async function admitTestStart(race: RaceRow, entryId: string, argv: readonly string[], cwd: string, signal: AbortSignal) {
     try {
-      started = await admit(race.project_id, "run", async () => ({
-        result: signal.aborted ? Promise.resolve(NOT_STARTED) : testRunner({ argv, cwd, signal }),
+      return await admit(race.project_id, "run", () => db.transaction().execute(async (trx) => {
+        // Cancel and Pick acquire this same row lock. Read again after project admission,
+        // which may have queued a sweep that still held an older race snapshot.
+        const current = await trx.selectFrom("agent_races").select(["state", "winner_entry_id"])
+          .where("id", "=", race.id).where("owner_id", "=", race.owner_id).forUpdate().executeTakeFirst();
+        if (signal.aborted || !current || current.state === "cancelled"
+          || (current.state === "picked" && current.winner_entry_id !== entryId)) return null;
+        // Start under the lock and release it before awaiting the command.
+        const result = testRunner({ argv, cwd, signal }).catch((error: unknown) => {
+          console.warn("[agents] race test command failed:", error instanceof Error ? error.name : "unknown_error");
+          return null;
+        });
+        return { result };
       }));
     } catch (error: unknown) {
       console.warn("[agents] race tests not admitted:", error instanceof Error ? error.name : "unknown_error");
-      return NOT_STARTED;
+      return { result: Promise.resolve(NOT_STARTED) };
     }
-    return started.result;
   }
 
   /** RAC-4: when a racer is done, run the race's test command once in its worktree. */
-  function startTests(ownerId: string, race: RaceRow, entry: EntryRow): void {
+  async function startTests(ownerId: string, race: RaceRow, entry: EntryRow): Promise<void> {
     if (closed || !race.test_command || !entry.worktree_path || entry.tests_finished_at !== null || entry.cleanup !== null || testing.has(entry.id)) return;
     if (race.state === "cancelled" || (race.state === "picked" && race.winner_entry_id !== entry.id)) return;
     // Over the cap: the next sweep starts it once a slot is free.
     if (testing.size >= MAX_CONCURRENT_TESTS) return;
     const argv = parseTestCommand(race.test_command);
     const controller = new AbortController();
-    const run: Promise<Pick<TestRunResult, "exitCode" | "counts" | "timedOut">> = argv
-      ? admittedTestRun(race, argv, entry.worktree_path, controller.signal)
-      : Promise.resolve(NOT_STARTED);
-    const done = run.then(async (result) => {
-      if (controller.signal.aborted) return;
+    const start = argv
+      ? admitTestStart(race, entry.id, argv, entry.worktree_path, controller.signal)
+      : Promise.resolve({ result: Promise.resolve(NOT_STARTED) });
+    const done = start.then((launch) => launch?.result ?? null).then(async (result) => {
+      if (!result || controller.signal.aborted) return;
       // The run is saved as finished whatever its output: null counts must not start it again.
       const saved = await db.transaction().execute(async (trx) => {
         const row = await trx.updateTable("agent_race_entries").set({
@@ -355,6 +364,9 @@ export function createRaceService(options: {
     });
     testing.set(entry.id, { raceId: entry.race_id, controller, done });
     background.add(done);
+    // Let an unfenced sweep finish starting the command. Admission may be queued
+    // behind a project operation, so a fenced sweep leaves that work in the background.
+    if (!options.admitProject) await start;
   }
 
   /** Stops the matching test commands (process group) and waits until they are gone. */
@@ -433,7 +445,9 @@ export function createRaceService(options: {
       const updated = await trx.updateTable("agent_race_entries").set(set).where("id", "=", entry.id).where("state", "=", from).returningAll().executeTakeFirst();
       if (!updated) return undefined;
       const race = failed ? await trx.updateTable("agent_races").set({ revision: sql<number>`revision + 1` })
-        .where("owner_id", "=", ownerId).where("id", "=", entry.race_id).returningAll().executeTakeFirstOrThrow() : undefined;
+        .where("owner_id", "=", ownerId).where("id", "=", entry.race_id)
+        // Once picked, the revision is the owner's Undo token.
+        .where("state", "in", ["running", "finished"]).returningAll().executeTakeFirst() : undefined;
       await appendProgress(trx, ownerId, updated);
       return { entry: updated, race };
     });
@@ -561,7 +575,7 @@ export function createRaceService(options: {
           }
         }
       }
-      if (row.state === "done") startTests(ownerId, race, row);
+      if (row.state === "done") await startTests(ownerId, race, row);
       // Diff stats on a detail read and once more when the agent ends (the sweep itself runs no git).
       if ((stats || ended) && row.cleanup !== "removed" && (row.state === "running" || row.state === "done" || ended) && row.worktree_path && race.base_commit) {
         const stat = await git.numstat(row.worktree_path, race.base_commit);

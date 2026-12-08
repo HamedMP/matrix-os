@@ -5,6 +5,8 @@ import {
   DecideApprovalRequestSchema, RegisterApprovalRequestSchema, RevokeApprovalRequestSchema,
 } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsError, agentsErrorResponse } from "../errors.js";
+import { hasVerifiedLocalTerminal } from "../../terminal-agent/local-token.js";
+import { getVerifiedAgentTerminal } from "../../terminal-agent/tab-credential.js";
 import type { AgentsRouteContext, TerminalCallerInput } from "./context.js";
 
 const HARNESS_TITLE = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" } as const;
@@ -16,9 +18,8 @@ const HARNESS_TITLE = { claude: "Claude Code", codex: "Codex", opencode: "OpenCo
  * applied also need the request id that hook registered with, and pane-resolved the agent
  * session and the exact prompts it means. Decision is human only (APR-6).
  *
- * Not authenticated here: which pane the caller really is. The local token proves "a process
- * of the owner on this machine", and the pane is what the caller says. Proving it needs a
- * credential the terminal runtime gives each pane incarnation (WS-1).
+ * A per-terminal credential also proves which pane is calling. The shared local token
+ * proves only that the hook runs as the owner on this machine.
  */
 export function createAgentsApprovalRoutes(context: AgentsRouteContext): Hono {
   const app = new Hono();
@@ -41,18 +42,27 @@ export function createAgentsApprovalRoutes(context: AgentsRouteContext): Hono {
    * The pane a hook names, bound to the incarnation the runtime reports for it now: an approval
    * never binds to a placeholder that the next terminal reusing the tab id would share.
    */
-  async function hookPane(caller: TerminalCallerInput) {
+  async function authorizeHook(c: Context) {
+    const services = await context.authorize(c);
+    if (!hasVerifiedLocalTerminal(c) && !getVerifiedAgentTerminal(c)) throw new AgentsError("forbidden");
+    return services;
+  }
+
+  async function hookPane(c: Context, caller: TerminalCallerInput) {
     const pane = await context.callerPane(caller);
-    if (!pane.incarnation) throw new AgentsError("forbidden");
+    const verified = getVerifiedAgentTerminal(c);
+    if (!pane.incarnation || (verified && (verified.workspaceId !== pane.workspaceId || verified.tabId !== pane.tabId))) {
+      throw new AgentsError("forbidden");
+    }
     return pane;
   }
 
   app.post("/approvals", limit, async (c) => {
     try {
-      const services = await context.authorize(c);
+      const services = await authorizeHook(c);
       const input = RegisterApprovalRequestSchema.safeParse(await body(c));
       if (!input.success) throw new AgentsError("invalid_request");
-      const tab = await hookPane(input.data.caller);
+      const tab = await hookPane(c, input.data.caller);
       return c.json({ approval: await services.approvals.register(services.ownerId, { ...tab, title: HARNESS_TITLE[input.data.harness] }, input.data) });
     } catch (error: unknown) {
       return agentsErrorResponse(c, error, "approval register");
@@ -71,11 +81,11 @@ export function createAgentsApprovalRoutes(context: AgentsRouteContext): Hono {
 
   app.get("/approvals/:approvalId/await", async (c) => {
     try {
-      const services = await context.authorize(c);
+      const services = await authorizeHook(c);
       const id = approvalId(c);
       const query = AwaitApprovalQuerySchema.safeParse(c.req.query());
       if (!query.success) throw new AgentsError("invalid_request");
-      const tab = await hookPane({ sessionName: query.data.sessionName, paneId: query.data.paneId });
+      const tab = await hookPane(c, { sessionName: query.data.sessionName, paneId: query.data.paneId });
       return c.json(await services.approvals.await(services.ownerId, id, { ...tab, requestId: query.data.requestId }, query.data.timeoutMs, c.req.raw.signal));
     } catch (error: unknown) {
       return agentsErrorResponse(c, error, "approval await");
@@ -111,11 +121,11 @@ export function createAgentsApprovalRoutes(context: AgentsRouteContext): Hono {
 
   app.post("/approvals/:approvalId/applied", limit, async (c) => {
     try {
-      const services = await context.authorize(c);
+      const services = await authorizeHook(c);
       const id = approvalId(c);
       const input = ApprovalAppliedRequestSchema.safeParse(await body(c));
       if (!input.success) throw new AgentsError("invalid_request");
-      const tab = await hookPane(input.data.caller);
+      const tab = await hookPane(c, input.data.caller);
       return c.json({ approval: await services.approvals.applied(services.ownerId, id, { ...tab, requestId: input.data.requestId }, input.data.revision) });
     } catch (error: unknown) {
       return agentsErrorResponse(c, error, "approval applied");
@@ -124,10 +134,10 @@ export function createAgentsApprovalRoutes(context: AgentsRouteContext): Hono {
 
   app.post("/approvals/pane-resolved", limit, async (c) => {
     try {
-      const services = await context.authorize(c);
+      const services = await authorizeHook(c);
       const input = ApprovalPaneResolvedRequestSchema.safeParse(await body(c));
       if (!input.success) throw new AgentsError("invalid_request");
-      const tab = await hookPane(input.data.caller);
+      const tab = await hookPane(c, input.data.caller);
       return c.json({ resolved: await services.approvals.paneResolved(services.ownerId, tab, input.data.sessionGeneration, input.data.requests) });
     } catch (error: unknown) {
       return agentsErrorResponse(c, error, "approval pane resolved");

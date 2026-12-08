@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Kysely, PostgresDialect, sql, type Transaction } from "kysely";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { AGENTS_MIGRATIONS, bootstrapAgentsDatabase, type AgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
 import { appendAgentEvent } from "../../../packages/gateway/src/agents/events.js";
 import { createInboxService } from "../../../packages/gateway/src/agents/inbox-service.js";
@@ -117,6 +117,43 @@ postgres("agents on real PostgreSQL connections", () => {
     expect((await a.get(OWNER)).edges.filter((edge) => edge.waiter.id.startsWith("pg:"))).toHaveLength(1);
   });
 
+  it("refuses a decision when the hook lease expires while the approval row is locked", async () => {
+    const { createApprovalsService } = await import("../../../packages/gateway/src/agents/approvals-service.js");
+    const owner = "approval-locked-lease";
+    const service = createApprovalsService({ db, inbox: createInboxService({ db }), computerId: "main" });
+    const approval = await service.register(owner, { workspaceId: "w1", tabId: "t-locked", title: "Claude Code" }, {
+      caller: { sessionName: `matrix-w-${"1".repeat(32)}`, paneId: "1" }, harness: "claude",
+      requestId: "locked-hook", sessionGeneration: "gen", actionSummary: "Bash: git status", actionDigest: "a".repeat(64),
+    });
+    const lease = await db.updateTable("agent_approvals").set({ hook_lease_until: sql<Date>`clock_timestamp() + interval '1 second'` })
+      .where("id", "=", approval.id).returning("hook_lease_until").executeTakeFirstOrThrow();
+    const holder = paused(other, async (trx) => {
+      await trx.selectFrom("agent_approvals").select("id").where("id", "=", approval.id).forUpdate().executeTakeFirstOrThrow();
+    }, async () => undefined);
+    await holder.held;
+    const decision = service.decide(owner, approval.id, {
+      revision: 1, sessionGeneration: "gen", actionDigest: "a".repeat(64), decision: "allow_once",
+      clientRequestId: "locked-decision", device: "studio",
+    }, { kind: "human", via: "studio" });
+    const outcome = Promise.allSettled([decision]);
+    try {
+      await vi.waitFor(async () => {
+        const blocked = await admin.query("SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock'", [`${schema}_a`]);
+        expect(blocked.rowCount).toBe(1);
+      });
+      await vi.waitFor(async () => {
+        const elapsed = await admin.query("SELECT clock_timestamp() >= $1::timestamptz AS elapsed", [lease.hook_lease_until]);
+        expect(elapsed.rows[0]?.elapsed).toBe(true);
+      }, { timeout: 2_500 });
+    } finally {
+      holder.release();
+      await Promise.all([holder.done, outcome]);
+      service.close();
+    }
+    expect(await outcome).toMatchObject([{ status: "rejected", reason: { code: "stale_approval" } }]);
+    expect((await service.get(owner, approval.id)).state).toBe("expired");
+  });
+
   it("two concurrent dismisses on the same revision: exactly one wins", async () => {
     const service = createInboxService({ db });
     const item = (await service.upsert(OWNER, terminalItem("w9:cas")))!;
@@ -143,6 +180,50 @@ postgres("agents on real PostgreSQL connections", () => {
     });
     return { held, release, done };
   }
+
+  it("admits only one of two concurrent registrations for the last pending slot", async () => {
+    const { createApprovalsService, MAX_PENDING_APPROVALS } = await import("../../../packages/gateway/src/agents/approvals-service.js");
+    const owner = "approval-cap";
+    await sql`INSERT INTO agent_approvals
+      (id, owner_id, node_id, workspace_id, tab_id, harness, request_id, session_generation, action_summary,
+        action_digest, options, state, revision, hold_until, expires_at, created_at)
+      SELECT gen_random_uuid(), ${owner}, 'main:w1:seed:1', 'w1', 'seed', 'claude', n::text, 'gen', 'Bash: git status',
+        repeat('a',64), '[{}]'::jsonb, 'pending', 1, now() + interval '2 minutes', now() + interval '30 minutes', now()
+      FROM generate_series(1, ${MAX_PENDING_APPROVALS - 1}) AS n`.execute(db);
+
+    const inbox = createInboxService({ db });
+    const stage = inbox.stageIn.bind(inbox);
+    const inserted = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    vi.spyOn(inbox, "stageIn").mockImplementationOnce(async (...args) => {
+      inserted.resolve();
+      await finish.promise;
+      return stage(...args);
+    });
+    const a = createApprovalsService({ db, inbox, computerId: "main" });
+    const b = createApprovalsService({ db: other, inbox: createInboxService({ db: other }), computerId: "main" });
+    const register = (service: typeof a, tabId: string) => service.register(owner, { workspaceId: "w1", tabId, title: "Claude Code" }, {
+      caller: { sessionName: `matrix-w-${"1".repeat(32)}`, paneId: "1" }, harness: "claude",
+      requestId: "last-slot", sessionGeneration: "gen", actionSummary: "Bash: git status", actionDigest: "a".repeat(64),
+    });
+    const first = register(a, "first");
+    await inserted.promise;
+    let settled = false;
+    const second = register(b, "second").finally(() => { settled = true; });
+    const outcomes = Promise.allSettled([first, second]);
+    try {
+      await vi.waitFor(async () => {
+        const blocked = await admin.query("SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock'", [`${schema}_b`]);
+        expect(settled || blocked.rowCount === 1).toBe(true);
+      });
+    } finally {
+      finish.resolve();
+      await outcomes;
+      a.close();
+      b.close();
+    }
+    expect(await outcomes).toMatchObject([{ status: "fulfilled" }, { status: "rejected", reason: { code: "rate_limited" } }]);
+  });
 
   // Round-2 P1-7. Fault: the upsert appended its event (taking the sequence lock) and only then
   // resolved its soft-cap victim, while a dismiss held that row and waited for the sequence lock.

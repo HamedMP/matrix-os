@@ -1,4 +1,5 @@
 import fc from "fast-check";
+import { sql } from "kysely";
 import { describe, expect, it } from "vitest";
 import { APPROVAL_HOOK_LEASE_MS, type ApprovalDecision, type ApprovalState } from "@matrix-os/contracts/agents-orchestration";
 import { bootstrapAgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
@@ -49,7 +50,7 @@ describe("approvals service matches the TLA+ approval lifecycle", () => {
       const fixture = await createAgentsTestDb();
       try {
         await bootstrapAgentsDatabase(fixture.db);
-        let clock = Date.parse("2026-12-08T03:00:00Z");
+        let clock = Date.now();
         const now = () => new Date(clock);
         const service = createApprovalsService({ db: fixture.db, inbox: createInboxService({ db: fixture.db, now }), computerId: "main", now });
         const approval = await service.register(OWNER, { ...TAB, title: "Claude Code" }, {
@@ -80,6 +81,13 @@ describe("approvals service matches the TLA+ approval lifecycle", () => {
               if (seen === undefined) break;
               const request = { decision: step.decision, actionDigest: DIGEST, sessionGeneration: "g", revision: seen, clientRequestId: `client-${step.surface}`, device: step.surface };
               const shouldWin = state === "pending" && seen === current.revision && !due();
+              if (state === "pending" && due()) {
+                // The decision write uses the database clock, so reflect elapsed model
+                // time on the persisted deadline as well as in the application clock.
+                await fixture.db.updateTable("agent_approvals")
+                  .set({ hook_lease_until: sql<Date>`clock_timestamp() - interval '1 second'` })
+                  .where("id", "=", approval.id).execute();
+              }
               const result = await service.decide(OWNER, approval.id, request, { kind: "human", via: "studio", device: step.surface }).then(
                 (value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
               if (shouldWin) {

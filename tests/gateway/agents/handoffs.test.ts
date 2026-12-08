@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HandoffResponseSchema } from "@matrix-os/contracts/agents-orchestration";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services.js";
 import { createAgentsRouteContext } from "../../../packages/gateway/src/agents/routes/context.js";
@@ -85,6 +85,7 @@ describe("handoffs (ORC-2)", () => {
     try {
       const retry = await services.handoffs.handoff(OWNER, from, request);
       expect(sent).toHaveLength(1);
+      expect(retry.delivered).toBeNull();
       delivery.resolve();
       const completed = await first;
       expect(completed).toMatchObject({ id: retry.id, delivered: true });
@@ -93,6 +94,29 @@ describe("handoffs (ORC-2)", () => {
       delivery.resolve();
       await first;
     }
+  });
+
+  it("recovers a failed handoff acknowledgement without sending the note twice", async () => {
+    await spawn("fix-ci");
+    const to = await spawn("ux-pass");
+    const request = { toNodeId: to.id, note: "The earlier tests passed", clientRequestId: "ack-handoff" };
+    const from = { workspaceId: "w1", tabId: "t-fix-ci" };
+    vi.spyOn(services.inbox, "upsertIn").mockRejectedValueOnce(new Error("receipt write failed"));
+    await expect(services.handoffs.handoff(OWNER, from, request)).rejects.toThrow("receipt write failed");
+    expect(sent).toHaveLength(1);
+    expect((await services.inbox.list(OWNER, { filter: "all", limit: 10 })).items).toHaveLength(0);
+
+    const outcomes = await Promise.all([
+      services.handoffs.handoff(OWNER, from, { ...request, note: "Retry text" }),
+      services.handoffs.handoff(OWNER, from, request),
+    ]);
+    expect(outcomes[0]).toMatchObject({ delivered: true });
+    expect(outcomes[1]).toEqual(outcomes[0]);
+    expect(sent).toHaveLength(1);
+    const items = (await services.inbox.list(OWNER, { filter: "all", limit: 10 })).items;
+    expect(items).toMatchObject([{ source: "handoff", preview: request.note }]);
+    const events = await fixture.db.selectFrom("agent_events").select("seq").where("type", "=", "handoff").execute();
+    expect(events).toHaveLength(1);
   });
 
   it("refuses a pane that is not an agent, a handoff to itself, and unknown receivers", async () => {

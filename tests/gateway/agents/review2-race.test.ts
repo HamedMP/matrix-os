@@ -8,6 +8,7 @@ import { ProjectFenceError } from "../../../packages/gateway/src/collaboration/p
 import { createProjectRegistry } from "../../../packages/gateway/src/project-registry.js";
 import { createWorktreeManager } from "../../../packages/gateway/src/worktree-manager.js";
 import { createTerminalAgentServices } from "../../../packages/gateway/src/terminal-agent/services.js";
+import { createTerminalAgentOrchestrationRoutes } from "../../../packages/gateway/src/terminal-agent/agent-routes.js";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services.js";
 import { createAgentsRouteContext } from "../../../packages/gateway/src/agents/routes/context.js";
 import { createAgentsProjectTestsRoutes } from "../../../packages/gateway/src/agents/routes/project-tests.js";
@@ -134,6 +135,24 @@ describe("round 2 P0-3: the project fence follows the folder", () => {
     expect(admission.calls.at(-1)).toEqual({ projectId: undefined, kind: "run" });
   });
 
+  it("refuses a folder-only HTTP run in a fenced checkout", async () => {
+    const { home, built, created, admission } = await terminalServices(["proj_site1"]);
+    const app = new Hono();
+    app.route("/api/terminal", createTerminalAgentOrchestrationRoutes({
+      agents: built.agents, templates: built.templates,
+      launchProjects: built.launchProjects,
+      getPrincipal: () => ({ userId: "user_owner", source: "configured-container" }),
+      terminalOwnerIds: ["user_owner"], projectAdmission: admission,
+    }));
+    const run = (cwd: string) => app.request("/api/terminal/agents/run", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(launch(cwd)),
+    });
+    expect((await run(join(home, "worktrees/site/wt_0123456789abcdef"))).status).toBe(409);
+    expect(created).toEqual([]);
+    expect((await run(join(home, "scratch"))).status).toBe(201);
+    expect(created).toEqual([{ workspace: MAIN_WORKSPACE, cwd: join(home, "scratch") }]);
+  });
+
   it("a project named by slug is admitted under its registered id; a folder of another project is refused", async () => {
     const { home, built, created, admission } = await terminalServices();
     await built.admitted.run(launch(join(home, "projects/site/repo"), "site"));
@@ -196,6 +215,7 @@ describe("round 2: races", () => {
   let testAdmission: (() => Promise<void>) | null;
   let headGate: Promise<void> | null;
   let snapshot: "clean" | "saved" | "failed" | "uncaptured";
+  let beforeNumstat: (() => Promise<void>) | null;
   let testRuns: string[];
   let fencedProjects: Set<string>;
   let admissions: Array<{ project: string; kind: string }>;
@@ -226,7 +246,10 @@ describe("round 2: races", () => {
     };
     const git: RaceGit = {
       headCommit: async () => { if (headGate) await headGate; return BASE; },
-      numstat: async () => ({ files: 1, additions: 5, deletions: 0 }),
+      numstat: async () => {
+        await beforeNumstat?.();
+        return { files: 1, additions: 5, deletions: 0 };
+      },
       snapshot: async () => snapshot,
     };
     const hub = { subscribe: (subscriber: { send(frame: TerminalEventFrame): void }) => { send = subscriber.send; return { touch() {}, close() {}, markSeen: () => false }; } };
@@ -264,6 +287,7 @@ describe("round 2: races", () => {
     testAdmission = null;
     headGate = null;
     snapshot = "clean";
+    beforeNumstat = null;
     testRuns = [];
     fencedProjects = new Set();
     admissions = [];
@@ -340,6 +364,19 @@ describe("round 2: races", () => {
     });
   });
 
+  it("accepts Undo with the Pick revision when a loser fails afterward", async () => {
+    await boot();
+    const race = await createRace();
+    await vi.waitFor(async () => expect((await entryRows(race.id)).map((row) => row.state)).toEqual(["running", "running"]));
+    const [winner, loser] = await entryRows(race.id);
+    const picked = await services.races.pick(OWNER, race.id, { entryId: winner!.id, baseRevision: race.revision, confirmNoTests: true });
+    await services.nodes.track(OWNER, { ref: { workspaceId: loser!.workspace_id!, tabId: loser!.tab_id! }, state: "finished", exitCode: 17 });
+    await services.races.advance();
+    await expect(services.races.unpick(OWNER, race.id, picked.revision)).resolves.toMatchObject({
+      state: "finished", winnerEntryId: null, entries: [expect.anything(), { id: loser!.id, state: "failed" }],
+    });
+  });
+
   it("rejects a stale Pick when the selected racer fails before the write", async () => {
     await boot();
     const race = await createRace();
@@ -386,6 +423,28 @@ describe("round 2: races", () => {
     } finally {
       starting.resolve();
     }
+  });
+
+  it("does not start tests from a sweep resumed after Cancel", async () => {
+    await boot();
+    const race = await createRace({ testCommand: "pnpm test" });
+    await vi.waitFor(async () => expect((await entryRows(race.id)).map((row) => row.state)).toEqual(["running", "running"]));
+    const [first, second] = await entryRows(race.id);
+    await services.nodes.track(OWNER, { ref: { workspaceId: first!.workspace_id!, tabId: first!.tab_id! }, state: "finished", exitCode: 17 });
+    await services.nodes.track(OWNER, { ref: { workspaceId: second!.workspace_id!, tabId: second!.tab_id! }, state: "finished", exitCode: 0 });
+    const paused = deferred();
+    const resume = deferred();
+    beforeNumstat = () => { paused.resolve(); return resume.promise; };
+    const sweep = services.races.advance();
+    try {
+      await paused.promise;
+      const current = (await services.races.list(OWNER)).find(({ id }) => id === race.id)!;
+      expect((await services.races.cancel(OWNER, race.id, current.revision)).state).toBe("cancelled");
+    } finally {
+      resume.resolve();
+      await sweep;
+    }
+    expect(testRuns).toEqual([]);
   });
 
   it("does not start a race test cancelled while queued for admission", async () => {

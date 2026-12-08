@@ -23,7 +23,8 @@ import {
   DELEGATED_RUN_PRINCIPAL_CONTEXT_KEY, JWT_CLAIMS_CONTEXT_KEY, VERIFIED_RUNTIME_BEARER_CONTEXT_KEY, type RequestPrincipal,
 } from "../../../packages/gateway/src/request-principal.js";
 import { isHumanCaller } from "../../../packages/gateway/src/server/agents-routes.js";
-import { createAgentsTestDb, OWNER } from "./support.js";
+import { authMiddleware } from "../../../packages/gateway/src/auth.js";
+import { createAgentsTestDb, OWNER, withVerifiedApprovalHooks } from "./support.js";
 
 const DIGEST = "c".repeat(64);
 const SESSION = `matrix-w-${"4".repeat(32)}`;
@@ -88,6 +89,7 @@ describe("approval review findings", () => {
 
   function app() {
     const hono = new Hono();
+    hono.use("/api/agents/approvals/*", withVerifiedApprovalHooks);
     hono.route("/api/agents", createAgentsApprovalRoutes(createAgentsRouteContext({
       enabled: true, services: async () => services, getPrincipal: () => ({ userId: OWNER, source: "configured-container" }), ownerIds: [OWNER],
       resolveCaller: async (caller) => (caller.paneId === "1" ? { workspaceId: "w1", tabId: "ta", incarnation }
@@ -103,7 +105,7 @@ describe("approval review findings", () => {
 
   beforeEach(async () => {
     fixture = await createAgentsTestDb();
-    clock = Date.parse("2026-12-08T05:00:00Z");
+    clock = Date.now();
     incarnation = INCARNATION_1;
     analytics = [];
     services = await createAgentOrchestrationServices({
@@ -288,8 +290,8 @@ describe("approval bridge across a gateway restart", () => {
     failures = { register: 0, await: 0, applied: 0 };
     registerBodies = [];
     const app = new Hono();
+    app.use("*", authMiddleware("owner-runtime-token-that-is-long", { localTerminalAgentToken: () => token }));
     app.use("*", async (c, next) => {
-      if (c.req.header("authorization") !== `Bearer ${token}`) return c.json({ error: "unauthorized" }, 401);
       const path = new URL(c.req.url).pathname;
       const kind = path === "/api/agents/approvals" ? "register" : path.endsWith("/await") ? "await" : path.endsWith("/applied") ? "applied" : null;
       if (kind === "register") registerBodies.push(await c.req.raw.clone().json() as { requestId: string });

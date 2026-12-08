@@ -305,7 +305,16 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   // D20 'agents.sessionControl': false while WS-4 is off or not started, never throws.
   ctx.ports.provide(AGENT_SESSION_CONTROL_PORT, createSessionControl({ services: async () => (await mount.enabled() ? mount.services() : null) }));
   // CLI-2: the kernel's agents_* tools, behind the same gate as the routes.
-  ctx.terminalAgents.setOrchestration(createAgentOrchestrationKernelTools(async () => (await mount.enabled() ? mount.services() : null)));
+  ctx.terminalAgents.setOrchestration(
+    createAgentOrchestrationKernelTools(async () => (await mount.enabled() ? mount.services() : null)),
+    async (tab) => {
+      // Check existing prompts even during a feature rollback.
+      const services = await mount.started();
+      return services?.approvals.hasOpenItemForTab(services.ownerId, {
+        workspaceId: tab.workspaceId, tabId: tab.id, incarnation: tab.incarnation,
+      }) ?? false;
+    },
+  );
   // With the flag off or startup failed, the routes still answer 503, never 404.
   const close = async () => {
     stopObserving();

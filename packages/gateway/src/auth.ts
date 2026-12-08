@@ -1,6 +1,6 @@
 import { ROUTINE_CLI_EXECUTION_PATH } from "@matrix-os/contracts/routine-cli";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { isDirectLoopbackCaller, isLocalTerminalAgentRoute, isTerminalTabTokenRoute } from "./terminal-agent/local-token.js";
+import { isDirectLoopbackCaller, isLocalTerminalAgentRoute, isTerminalTabTokenRoute, markVerifiedLocalTerminal } from "./terminal-agent/local-token.js";
 import { markVerifiedAgentTerminal, TERMINAL_TAB_TOKEN_PREFIX, type TerminalTabCredentials } from "./terminal-agent/tab-credential.js";
 import type { Context, MiddlewareHandler } from "hono";
 import {
@@ -461,6 +461,7 @@ export function authMiddleware(
         return unauthorized(c);
       }
       markVerifiedRuntimeBearer(c);
+      markVerifiedLocalTerminal(c);
       return nextWithReady(c, next);
     }
 
