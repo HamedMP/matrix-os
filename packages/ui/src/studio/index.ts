@@ -37,6 +37,7 @@ export * from "./shell/FleetStatus.js";
 export * from "./shell/StudioSidebar.js";
 export * from "./gallery/fixtures.js";
 export * from "./shell/ViewSwitcher.js";
+export * from "./shell/StudioViewMenu.js";
 export * from "./shell/StudioViewMenuContext.js";
 export * from "./shell/ShortcutSheet.js";
 export * from "./shell/MatrixAgentButton.js";
