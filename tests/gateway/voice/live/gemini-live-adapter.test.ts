@@ -1,9 +1,10 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it, vi } from "vitest";
-import { VoiceServerFrameSchema, type VoiceServerEvent } from "@matrix-os/contracts/voice-session";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { VoiceServerFrameSchema, type VoiceServerEvent, type VoiceServerFrame } from "@matrix-os/contracts/voice-session";
 import { createGeminiVoiceAdapter, splitBase64Pcm, TALK_SYSTEM_INSTRUCTION } from "../../../../packages/gateway/src/voice/live/adapters/gemini-live.js";
 import { geminiSpeechLanguage } from "../../../../packages/gateway/src/voice/live/adapters/gemini-language.js";
 import { selectVoiceAdapter } from "../../../../packages/gateway/src/voice/live/runtime.js";
+import { createVoiceSessionHost, type InterviewAnswer } from "../../../../packages/gateway/src/voice/live/host.js";
 import { buildSetupMessage, type GeminiLiveClient, type GeminiLiveConnection, type GeminiSetupOverrides } from "../../../../packages/gateway/src/onboarding/gemini-live.js";
 
 function fakeClient() {
@@ -26,6 +27,8 @@ function fakeClient() {
   return client;
 }
 
+afterEach(() => { vi.useRealTimers(); });
+
 async function connect(turnMode: "hands_free" | "push_to_talk" = "hands_free", { locale, model, interruptBySpeaking = true }: { locale?: string; model?: string; interruptBySpeaking?: boolean } = {}) {
   const client = fakeClient();
   const events: VoiceServerEvent[] = [];
@@ -44,17 +47,18 @@ describe("Gemini Live voice adapter", () => {
   });
 
   it("maps a heard turn and a spoken reply onto contract frames", async () => {
+    vi.useFakeTimers();
     const { client, frames } = await connect();
     client.emit("input_transcript", { type: "input_transcript", text: "Plan my " });
     client.emit("input_transcript", { type: "input_transcript", text: "week" });
     client.emit("audio", { type: "audio", data: Buffer.alloc(48_000).toString("base64") });
     client.emit("output_transcript", { type: "output_transcript", text: "Sure." });
     client.emit("turn_complete", { type: "turn_complete" });
+    await vi.advanceTimersByTimeAsync(1_000);
     const types = frames().map((frame) => frame.type);
-    // The owner's turn is final at the provider's turn boundary, not at the first reply audio.
-    expect(types).toEqual(["state", "transcript.provisional", "transcript.provisional", "state", "response.audio", "response.audio", "response.audio", "response.segment", "transcript.final", "response.segment", "state"]);
-    expect(frames().find((frame) => frame.type === "transcript.final")).toMatchObject({ text: "Plan my week" });
-    expect(frames().at(-1)).toMatchObject({ type: "state", state: "listening" });
+    expect(types).toEqual(["state", "transcript.provisional", "transcript.provisional", "state", "response.audio", "response.audio", "response.audio", "response.segment", "response.segment", "state", "transcript.final"]);
+    expect(frames().at(-1)).toMatchObject({ text: "Plan my week" });
+    expect(frames().at(-2)).toMatchObject({ type: "state", state: "listening" });
   });
 
   it("reports an interruption and a provider failure without the provider's words", async () => {
@@ -127,9 +131,56 @@ describe("Gemini adapter review fixes", () => {
   });
 });
 
-describe("the owner's turn is final at the provider's turn boundary", () => {
+describe("Gemini input transcript boundaries", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
   const finals = (events: VoiceServerEvent[]) => events.filter((event) => event.type === "transcript.final").map((event) => event.text);
   const heard = (client: ReturnType<typeof fakeClient>, text: string) => client.emit("input_transcript", { type: "input_transcript", text });
+
+  it("completes an interview answer whose closing phrase arrives after turnComplete", async () => {
+    const client = fakeClient();
+    const frames: VoiceServerFrame[] = [];
+    const answers: InterviewAnswer[] = [];
+    const host = createVoiceSessionHost({
+      sessionId: "vs_i", epoch: 1, ownerId: "owner", onEnded: vi.fn(),
+      adapter: createGeminiVoiceAdapter({ connection: "owner-key", createClient: () => client }),
+      socket: { send: (text) => frames.push(VoiceServerFrameSchema.parse(JSON.parse(text))), close: vi.fn(), bufferedAmount: () => 0 },
+      interview: { briefId: "brief_life", onAnswer: (answer) => answers.push(answer) },
+    });
+    try {
+      host.receive(JSON.stringify({ type: "start", turnMode: "hands_free", input: { codec: "pcm_s16le", sampleRateHz: 16000 } }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(frames.some((frame) => frame.type === "ready")).toBe(true);
+      heard(client, "I always forget birthdays, that's");
+      client.emit("turn_complete", { type: "turn_complete" });
+      await vi.advanceTimersByTimeAsync(150);
+      heard(client, " it.");
+      expect(answers).toEqual([]);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(answers).toEqual([expect.objectContaining({ answer: "I always forget birthdays", source: "voice" })]);
+      expect(finals(frames)).toEqual(["I always forget birthdays, that's it."]);
+      const captions = frames.filter((frame) => frame.type === "transcript.provisional" || frame.type === "transcript.final");
+      expect(new Set(captions.map((frame) => frame.turnId)).size).toBe(1);
+    } finally {
+      host.end("user");
+    }
+  });
+
+  it("bounds the wait for continuously arriving fragments and cancels it on close", async () => {
+    const { client, events, session } = await connect();
+    client.emit("turn_complete", { type: "turn_complete" });
+    for (let index = 0; index < 4; index += 1) {
+      await vi.advanceTimersByTimeAsync(200);
+      heard(client, "late ");
+    }
+    expect(finals(events)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(finals(events)).toEqual(["late late late late"]);
+    heard(client, "new turn");
+    client.emit("turn_complete", { type: "turn_complete" });
+    session.close();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(finals(events)).toEqual(["late late late late"]);
+  });
 
   it("keeps transcription that arrives after the reply began in the same turn", async () => {
     const { client, events } = await connect();
@@ -141,6 +192,7 @@ describe("the owner's turn is final at the provider's turn boundary", () => {
     client.emit("output_transcript", { type: "output_transcript", text: "Got it." });
     expect(finals(events)).toEqual([]);
     client.emit("turn_complete", { type: "turn_complete" });
+    await vi.advanceTimersByTimeAsync(250);
     expect(finals(events)).toEqual(["I always forget birthdays, that's it."]);
     // One turn, one id: the provisional captions and the final are the same caption.
     const turnIds = new Set(events.filter((event) => event.type === "transcript.provisional" || event.type === "transcript.final").map((event) => event.turnId));
@@ -156,6 +208,7 @@ describe("the owner's turn is final at the provider's turn boundary", () => {
     heard(client, " Sam, that's it");
     client.emit("audio", { type: "audio", data: "AAAA" });
     client.emit("turn_complete", { type: "turn_complete" });
+    await vi.advanceTimersByTimeAsync(250);
     expect(finals(events)).toEqual(["I live with Sam, that's it"]);
   });
 
@@ -172,6 +225,7 @@ describe("the owner's turn is final at the provider's turn boundary", () => {
     expect(finals(events)).toEqual(["Tell me a story"]);
     client.emit("audio", { type: "audio", data: "BBBB" });
     client.emit("turn_complete", { type: "turn_complete" });
+    await vi.advanceTimersByTimeAsync(250);
     expect(finals(events)).toEqual(["Tell me a story", "wait, stop"]);
 
     const ptt = await connect("push_to_talk");
@@ -186,6 +240,7 @@ describe("the owner's turn is final at the provider's turn boundary", () => {
     const { client, events } = await connect();
     for (let index = 0; index < 5; index += 1) heard(client, "x".repeat(2_000));
     client.emit("turn_complete", { type: "turn_complete" });
+    await vi.advanceTimersByTimeAsync(250);
     expect(finals(events)).toHaveLength(1);
     expect(finals(events)[0]!.length).toBeLessThanOrEqual(8_000);
   });
