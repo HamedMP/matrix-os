@@ -13,10 +13,12 @@ import { registerBrainStudio } from "./brain/brain-registrations";
 import { registerStoreStudio } from "./store/store-studio-registrations";
 import { registerTeamStudio } from "./organization/team-studio"; // WS-11 Team
 import { registerDiscoveryDesktopStudio } from "./discovery/discovery-studio";
+import { registerDesktopStudioBuiltins } from "./studio/desktop-studio-builtins";
 
 const host = studioHost.host;
 registerStudioBuiltins();
 bindDesktopStudioHost();
+registerDesktopStudioBuiltins();
 
 // ── Workstream registrations: add your import at the top and one call here, e.g. ──
 // registerBrainStudio(host);

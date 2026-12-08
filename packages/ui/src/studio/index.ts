@@ -46,3 +46,6 @@ export * from "./computers/computers-model.js";
 export * from "./computers/use-studio-computers.js";
 export * from "./computers/connection-machine.js";
 export * from "./computers/OfflineCard.js";
+export * from "./computers/ComputersPopover.js";
+export * from "./computers/ComputerTab.js";
+export * from "./shell/RegistryRowMenu.js";

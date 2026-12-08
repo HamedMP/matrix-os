@@ -1,9 +1,9 @@
-import type { ReactNode } from "react";
+import type { ComponentPropsWithRef, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 
 export type StatusItemTone = "default" | "ok" | "warn" | "error" | "accent";
 
-export interface StatusItemProps {
+export interface StatusItemProps extends Omit<ComponentPropsWithRef<"button">, "children" | "onClick"> {
   icon?: LucideIcon;
   tone?: StatusItemTone;
   children: ReactNode;
@@ -15,6 +15,7 @@ export interface StatusItemProps {
 
 /** Figma Status bar item `3031:635` (default, ok, warn, error, accent). */
 export function StatusItem({ icon: Icon, tone = "default", children, onClick, label, ...rest }: StatusItemProps) {
+  const { "aria-expanded": expanded, ...buttonProps } = rest;
   const content = (
     <>
       {Icon ? <Icon aria-hidden strokeWidth={1.75} /> : null}
@@ -23,7 +24,7 @@ export function StatusItem({ icon: Icon, tone = "default", children, onClick, la
   );
   if (onClick) {
     return (
-      <button type="button" className="st-status-item" data-tone={tone} onClick={onClick} aria-label={label} aria-expanded={rest["aria-expanded"]}>
+      <button type="button" {...buttonProps} className="st-status-item" data-tone={tone} onClick={onClick} aria-label={label} aria-expanded={expanded}>
         {content}
       </button>
     );
