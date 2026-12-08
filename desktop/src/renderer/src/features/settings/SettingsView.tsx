@@ -104,6 +104,19 @@ export function isSettingsSectionId(value: string): value is SettingsSectionId {
 }
 
 
+// Shared-frame ids whose page has another id in this view (spec 2792 LC-11).
+const LEGACY_SECTION_IDS: Readonly<Record<string, SettingsSectionId>> = { usage: "ai-usage", integrations: "services", mcp: "mcps" };
+
+/**
+ * The page this view shows for a saved id when the shared frame is off. A
+ * page picked while the lifecycle flag was on stays reachable after the flag
+ * turns off: its old id, or the first page when this view has no such page.
+ */
+export function legacySettingsSectionId(value: string): SettingsSectionId {
+  const id = Object.hasOwn(LEGACY_SECTION_IDS, value) ? LEGACY_SECTION_IDS[value]! : value;
+  return SECTIONS.some((candidate) => candidate.id === id) ? id as SettingsSectionId : "agents-providers";
+}
+
 export function resolveSettingsSectionId(value: string): SettingsSectionId | null {
   if (value === "agent" || value === "providers") return "agents-providers";
   return isSettingsSectionId(value) ? value : null;
@@ -120,15 +133,19 @@ export function SettingsSidebar({
   const installsAvailable = useInstalledApps()?.available === true;
   const studio = useStudioLifecycleEnabled();
   if (studio) {
-    // The host's sidebar becomes the shared Settings nav (spec 2792 LC-11).
+    // The host's sidebar becomes the shared Settings nav (spec 2792 LC-11),
+    // bounded to the sidebar so expanded groups scroll instead of overflowing.
     return (
-      <SettingsRegistryNav
-        activeId={section}
-        onNavigate={(id) => onSectionChange(id as SettingsSectionId)}
-        flagOn={(flag) => flag !== INSTALLED_APPS_FLAG || installsAvailable}
-      />
+      <div className="flex h-full min-h-0 w-full flex-col overflow-y-auto" data-testid="settings-sidebar-scroll">
+        <SettingsRegistryNav
+          activeId={section}
+          onNavigate={(id) => onSectionChange(id as SettingsSectionId)}
+          flagOn={(flag) => flag !== INSTALLED_APPS_FLAG || installsAvailable}
+        />
+      </div>
     );
   }
+  const current = legacySettingsSectionId(section);
   return (
     <nav
       aria-label="Settings sections"
@@ -141,7 +158,7 @@ export function SettingsSidebar({
             {group}
           </span>
           {SECTIONS_BY_GROUP[group]?.filter((s) => installsAvailable || s.id !== "installed-apps").map((s) => {
-            const active = s.id === section;
+            const active = s.id === current;
             return (
               <button
                 key={s.id}
@@ -227,32 +244,33 @@ export default function SettingsView({
     );
   }
 
+  const legacySection = legacySettingsSectionId(section);
   return (
     <div className="flex min-h-0 flex-1">
       {controlledSection === undefined ? (
-        <SettingsSidebar section={section} onSectionChange={selectSection} />
+        <SettingsSidebar section={legacySection} onSectionChange={selectSection} />
       ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="w-full px-5 py-4">
-          {section === "account" ? <AccountSection /> : null}
-          {section === "billing" ? <BillingSection /> : null}
-          {section === "notifications" ? <NotificationsSection /> : null}
-          {section === "appearance" ? <AppearanceSection /> : null}
-          {section === "shortcuts" ? <ShortcutsSection /> : null}
-          {section === "installed-apps" ? <InstalledAppsSection /> : null}
-          {section === "organization" ? <OrganizationSection /> : null}
-          {section === "runtime" ? <RuntimeSection /> : null}
-          {section === "agents-providers" ? <AgentsProvidersAdapter automaticCreditRefreshEnabled={automaticCreditRefreshEnabled} /> : null}
-          {section === "identity-personality" ? <IdentityPersonalitySection /> : null}
-          {section === "messaging" ? <MessagingSection /> : null}
-          {section === "services" ? <IntegrationsSettingsSection active={active} /> : null}
-          {section === "mcps" ? <><McpServersSection /><ExternalMcpApprovalsSection /></> : null}
-          {section === "skills" ? <SkillsSection /> : null}
-          {section === "ai-usage" ? <AiUsageSection /> : null}
-          {section === "chat-import" ? <ChatImportSection /> : null}
-          {section === "cli" ? <CliSection /> : null}
-          {section === "cron" ? <CronSection /> : null}
-          {section === "system" ? <SystemSection /> : null}
+          {legacySection === "account" ? <AccountSection /> : null}
+          {legacySection === "billing" ? <BillingSection /> : null}
+          {legacySection === "notifications" ? <NotificationsSection /> : null}
+          {legacySection === "appearance" ? <AppearanceSection /> : null}
+          {legacySection === "shortcuts" ? <ShortcutsSection /> : null}
+          {legacySection === "installed-apps" ? <InstalledAppsSection /> : null}
+          {legacySection === "organization" ? <OrganizationSection /> : null}
+          {legacySection === "runtime" ? <RuntimeSection /> : null}
+          {legacySection === "agents-providers" ? <AgentsProvidersAdapter automaticCreditRefreshEnabled={automaticCreditRefreshEnabled} /> : null}
+          {legacySection === "identity-personality" ? <IdentityPersonalitySection /> : null}
+          {legacySection === "messaging" ? <MessagingSection /> : null}
+          {legacySection === "services" ? <IntegrationsSettingsSection active={active} /> : null}
+          {legacySection === "mcps" ? <><McpServersSection /><ExternalMcpApprovalsSection /></> : null}
+          {legacySection === "skills" ? <SkillsSection /> : null}
+          {legacySection === "ai-usage" ? <AiUsageSection /> : null}
+          {legacySection === "chat-import" ? <ChatImportSection /> : null}
+          {legacySection === "cli" ? <CliSection /> : null}
+          {legacySection === "cron" ? <CronSection /> : null}
+          {legacySection === "system" ? <SystemSection /> : null}
         </div>
       </div>
     </div>
