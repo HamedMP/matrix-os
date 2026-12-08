@@ -85,14 +85,35 @@ describe('milestone runtime route', () => {
   it('records week2_return once, only for an active day on days 8 to 14 after sign-up', async () => {
     const { ensurePlatformUser } = await import('../../../packages/platform/src/db.js');
     await ensurePlatformUser(db, { clerkId: OWNER, handle: 'ava', displayName: 'Ava Lee', email: 'ava@example.com', containerId: 'clerk:ava' });
-    await db.executor.updateTable('users').set({ created_at: new Date(T0.getTime() - 3 * 86_400_000).toISOString() as never }).where('clerk_id', '=', OWNER).execute();
-    await post('ava', token('ava', 'm-ava'), { milestone: 'active_day', runRef: 'day-2026-12-08', occurredAt: T0.toISOString() });
+    const dayMs = 86_400_000;
+    await db.executor.updateTable('users').set({ created_at: new Date(T0.getTime() - 8 * dayMs).toISOString() as never }).where('clerk_id', '=', OWNER).execute();
+    const active = (offset: number) => post('ava', token('ava', 'm-ava'), {
+      milestone: 'active_day', runRef: `run-${offset}`, occurredAt: new Date(T0.getTime() + offset * dayMs).toISOString(),
+    });
+    await active(-1);
     expect((await listOwnerMilestones(db, OWNER)).map((row) => row.milestone)).toEqual(['active_day']);
-    await db.executor.updateTable('users').set({ created_at: new Date(T0.getTime() - 9 * 86_400_000).toISOString() as never }).where('clerk_id', '=', OWNER).execute();
-    await post('ava', token('ava', 'm-ava'), { milestone: 'active_day', runRef: 'day-2026-12-09', occurredAt: T0.toISOString() });
-    await post('ava', token('ava', 'm-ava'), { milestone: 'active_day', runRef: 'day-2026-12-10', occurredAt: T0.toISOString() });
+    await active(0);
+    await active(1);
     expect((await listOwnerMilestones(db, OWNER)).find((row) => row.milestone === 'week2_return')).toMatchObject({ count: 1 });
-    expect(capture.mock.calls.filter(([event]) => event === 'matrix_week2_return')).toEqual([['matrix_week2_return', OWNER, { days_after_signup: 9 }]]);
+    expect(capture.mock.calls.filter(([event]) => event === 'matrix_week2_return')).toEqual([['matrix_week2_return', OWNER, { days_after_signup: 8 }]]);
+  });
+
+  it('counts an active day once across two computers with different run references', async () => {
+    await insertUserMachine(db, { machineId: 'm-ava-2', clerkUserId: OWNER, handle: 'ava', status: 'running', imageVersion: 'b1',
+      runtimeSlot: 'second', provisionedAt: T0.toISOString(), activationState: 'authorized' });
+    const secondToken = buildPlatformRuntimeVerificationToken({ handle: 'ava', machineId: 'm-ava-2', runtimeSlot: 'second' }, SECRET, 1);
+    const first = await post('ava', token('ava', 'm-ava'), {
+      milestone: 'active_day', runRef: 'day-2026-12-08', occurredAt: T0.toISOString(),
+    });
+    expect(await first.json()).toMatchObject({ count: 1 });
+    const second = (at: Date) => app().request('/internal/growth/runtimes/ava/milestones?runtimeSlot=second', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${secondToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ milestone: 'active_day', runRef: 'other-computer-run', occurredAt: at.toISOString() }),
+    });
+    expect(await (await second(new Date('2026-12-08T23:59:59Z'))).json()).toMatchObject({ count: 1 });
+    expect(await (await second(new Date('2026-12-09T00:00:00Z'))).json()).toMatchObject({ count: 2 });
+    expect((await listOwnerMilestones(db, OWNER)).find(row => row.milestone === 'active_day')?.count).toBe(2);
   });
 
   it('checks a second runtime slot against its own machine when the gateway names the slot', async () => {
