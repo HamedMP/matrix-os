@@ -44,7 +44,9 @@ function Toasts() {
 
 export default function AgentNotificationHost() {
   // A computer switch rebuilds the shared store; remount so the queue starts fresh.
-  const scope = useSyncExternalStore(useConnection.subscribe, () => `${useConnection.getState().platformHost}|${useConnection.getState().runtimeSlot}`);
+  const readScope = () => `${useConnection.getState().platformHost}|${useConnection.getState().runtimeSlot}`;
+  // The server snapshot is the same read: the store is synchronous and has no server variant.
+  const scope = useSyncExternalStore(useConnection.subscribe, readScope, readScope);
   const signedIn = useConnection((state) => state.status === "signed-in");
   return signedIn ? <Toasts key={scope} /> : null;
 }

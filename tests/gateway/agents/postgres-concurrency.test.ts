@@ -128,4 +128,35 @@ postgres("agents on real PostgreSQL connections", () => {
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
   });
+  it("two concurrent picks on one decision gate: exactly one wins and the pane hears it once", async () => {
+    const { createDecisionsService } = await import("../../../packages/gateway/src/agents/decisions-service.js");
+    const sent: string[] = [];
+    const envelope = (_from: { tabId: string; name: string }, text: string) => text;
+    const sendText = async (_ref: unknown, text: string) => { sent.push(text); };
+    const a = createDecisionsService({ db, inbox: createInboxService({ db }), computerId: "main", envelope, sendText });
+    const b = createDecisionsService({ db: other, inbox: createInboxService({ db: other }), computerId: "main", envelope, sendText });
+    const gate = await a.ask(OWNER, { question: "Ship now?", options: ["Yes", "No"], clientRequestId: "pg-decision-1" }, { kind: "pane", workspaceId: "w1", tabId: "asker" });
+    const results = await Promise.allSettled([
+      a.choose(OWNER, gate.id, { optionIndex: 0, revision: 1, clientRequestId: "pg-choose-a" }),
+      b.choose(OWNER, gate.id, { optionIndex: 1, revision: 1, clientRequestId: "pg-choose-b" }),
+    ]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+    a.close();
+    b.close();
+  });
+
+  it("two concurrent adds at 99 comments: the batch stops at 100", async () => {
+    const { createReviewBatchesService } = await import("../../../packages/gateway/src/agents/review-batches.js");
+    const a = createReviewBatchesService({ db, nodes: {} as never, spawn: {} as never });
+    const b = createReviewBatchesService({ db: other, nodes: {} as never, spawn: {} as never });
+    const batch = await a.create(OWNER, { title: "Cap", clientRequestId: "pg-review-1" });
+    const comment = (i: number) => ({ kind: "diff" as const, path: `src/f${i}.ts`, line: 1, body: `c${i}` });
+    await a.add(OWNER, batch.id, Array.from({ length: 99 }, (_, i) => comment(i)));
+    const results = await Promise.allSettled([a.add(OWNER, batch.id, [comment(99)]), b.add(OWNER, batch.id, [comment(100)])]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const rows = await db.selectFrom("agent_review_comments").select("id").where("batch_id", "=", batch.id).execute();
+    expect(rows).toHaveLength(100);
+  });
 });
