@@ -297,6 +297,25 @@ describe("HatchFlow (R.3–R.5c)", () => {
       expect.objectContaining({ baseRevision: server.current().revision, confirmSettings: true }));
   });
 
+  it("shows the settings another window saved when Hatch itself conflicts, and confirms only those (Codex r5 P1-2)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { server } = await open();
+    fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Keep CI green" } });
+    for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await act(async () => { await Promise.resolve(); });
+    const review = within(screen.getByRole("region", { name: "Ready to hatch" }));
+    // The other window saves after this window's last save but before its hatch request lands.
+    server.client.drafts.hatch.mockImplementationOnce(async () => { server.otherWindow({ autonomy: "full" }); throw new RabbitsClientError("conflict"); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Hatch" })); });
+    await act(async () => { await Promise.resolve(); });
+    expect(review.getByText("Full autonomy")).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Hatch" })); });
+    expect(server.client.drafts.hatch).toHaveBeenCalledTimes(2);
+    expect(server.client.drafts.hatch).toHaveBeenLastCalledWith(server.current().draftId,
+      expect.objectContaining({ baseRevision: server.current().revision, confirmSettings: true }));
+    expect(server.current().payload.autonomy).toBe("full");
+  });
+
   it("hatches, plays the egg, and Esc skips it", async () => {
     const { server, onHatched } = await open();
     fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Keep CI green" } });

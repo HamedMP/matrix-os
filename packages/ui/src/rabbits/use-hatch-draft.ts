@@ -309,6 +309,7 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
       console.warn("[rabbits] hatch failed", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
       const code = failure instanceof RabbitsClientError ? failure.code : null;
       setError(code === "invalid_request" ? "Give your rabbit a purpose first."
+        : code === "conflict" ? "These settings changed in another window. Review them before hatching."
         : code === "capacity" ? "This computer has reached its rabbit limit (retired rabbits count too). Your draft is saved."
         : code === "unavailable" ? "This computer can't hatch rabbits right now (Matrix AI isn't running here). Your draft is saved."
         : "Hatch didn't finish. Try again.");
@@ -317,7 +318,13 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
       if (current) {
         try {
           const fresh = await client.drafts.get(current.draftId);
-          if (latest.current?.draftId === fresh.draftId) { latest.current = fresh; setDraft(fresh); }
+          if (latest.current?.draftId === fresh.draftId) {
+            latest.current = fresh;
+            setDraft(fresh);
+            // Show what the server now holds (another window may have changed it), with unsaved local edits on top,
+            // so the next Hatch confirms exactly the settings on screen (Codex r5 P1-2).
+            setPayload({ ...fresh.payload, ...dirty.current });
+          }
         } catch (reload: unknown) {
           console.warn("[rabbits] draft reload failed", reload instanceof RabbitsClientError ? reload.code : "UnknownError");
         }
