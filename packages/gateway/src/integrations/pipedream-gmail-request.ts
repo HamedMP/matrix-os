@@ -13,7 +13,8 @@ const inputSchema = z.strictObject({
   headers: z.record(z.string(), z.string()).optional(), body: z.record(z.string(), z.unknown()).optional(),
 });
 const mailRead = /^\/gmail\/v1\/users\/me\/(?:threads(?:\/[^/]+)?|labels\/[^/]+|drafts)$/;
-const mailWrite = /^\/gmail\/v1\/users\/me\/(?:drafts|messages\/batchModify|messages\/[^/]+\/trash)$/;
+// A send's reply is read by the bounded reader as well: with no admission callback it would otherwise take the SDK proxy.
+const mailWrite = /^\/gmail\/v1\/users\/me\/(?:drafts|messages\/send|messages\/batchModify|messages\/[^/]+\/trash)$/;
 
 /** The Mail API routes use bounded transport even under legacy connection consent. */
 export function isGuardedLegacyGmailRequest(url: string, method: string): boolean {

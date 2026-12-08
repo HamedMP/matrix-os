@@ -3,7 +3,7 @@ import { executeIntegrationAction } from "../../packages/gateway/src/integration
 import { createNativeGmailClient } from "../../packages/gateway/src/integrations/native-gmail/client.js";
 import { OFFICE_READ_ACTIONS, OFFICE_WRITE_ACTIONS } from "../../packages/gateway/src/integrations/office-actions.js";
 import { createGuardedPipedreamGmailRequest } from "../../packages/gateway/src/integrations/pipedream-gmail-request.js";
-import type { PipedreamConnectClient } from "../../packages/gateway/src/integrations/pipedream.js";
+import { createPipedreamClient, type PipedreamConnectClient } from "../../packages/gateway/src/integrations/pipedream.js";
 import { SERVICE_REGISTRY } from "../../packages/gateway/src/integrations/registry.js";
 import { googleCollectionActionKinds } from "../../packages/gateway/src/google-data/runtime/collection-action-kinds.js";
 
@@ -146,6 +146,39 @@ describe("Mail actions through the guarded Pipedream transport", () => {
     const { client, fetcher } = guardedClient();
     await run(client, PIPEDREAM, "create_reply_draft", { ...draft, threadId: "t1", inReplyTo: "<m1@example.com>" });
     expect(JSON.parse(String(fetcher.mock.calls[0]![1].body))).toMatchObject({ message: { threadId: "t1" } });
+  });
+});
+
+// Fault: a legacy account's send has no admission callback, takes the SDK proxy and buffers whatever the provider returns.
+describe("the production Pipedream client with no admission callback", () => {
+  it("sends a legacy message through the bounded transport", async () => {
+    const bytes = Buffer.from(JSON.stringify({ id: "sent1", padding: "x".repeat(4 * 1024 * 1024) }));
+    let offset = 0;
+    const cancel = vi.fn();
+    const proxied = vi.fn(async (_url: URL, _init?: RequestInit) => new Response(new ReadableStream({
+      pull(controller) {
+        if (offset >= bytes.length) return controller.close();
+        controller.enqueue(bytes.subarray(offset, offset += 64 * 1024));
+      },
+      cancel,
+    }), { headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", (async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname === "/v1/oauth/token") return Response.json({ access_token: "pd", token_type: "Bearer", expires_in: 3600 });
+      if (url.pathname.includes("/proxy/")) return proxied(url, init);
+      throw new Error("Unexpected outbound request");
+    }) satisfies typeof fetch);
+    try {
+      const client = await createPipedreamClient({ clientId: "fixture", clientSecret: "fixture", projectId: "proj" });
+      const send = client.proxyPost({ externalUserId: "owner", accountId: PIPEDREAM, url: `${BASE}/messages/send`, body: { raw: "aGk" } });
+      await expect(send).rejects.toThrow("Gmail request unavailable");
+      // The bounded reader stops at its limit; the SDK proxy would have read all four megabytes and returned them.
+      expect.soft(cancel).toHaveBeenCalledOnce();
+      expect.soft(offset).toBeLessThan(bytes.length);
+      const [url, init] = proxied.mock.calls[0]!;
+      expect(proxiedTarget(url.href).pathname).toBe("/gmail/v1/users/me/messages/send");
+      expect(init).toMatchObject({ method: "POST", redirect: "error", body: JSON.stringify({ raw: "aGk" }) });
+    } finally { vi.unstubAllGlobals(); }
   });
 });
 
