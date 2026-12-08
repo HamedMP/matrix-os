@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Reac
 import type { SlackRoute, SlackRouteSettings, SlackWorkspaceSummary } from "@matrix-os/contracts";
 import { MessagingRequestError, type MessagingClient } from "../messaging-client.js";
 import { Switch } from "./MessagingSwitch.js";
+import { Button } from "../../Button.js";
 
 /**
  * Spec 2795 B1, Figma 42.2 (3141:87813): Slack status pill, Workspace group (3141:87783)
@@ -61,13 +62,16 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
   const [saveError, setSaveError] = useState(false);
   const pending = useRef<SlackRouteSettings | null>(null);
 
+  // The selected workspace survives refreshes; a removed one falls back to the first.
+  const selected = useRef<string | null>(null);
   const refresh = useCallback(async () => {
     setLoad({ state: "loading" });
     try {
       const workspaces = await client.slack.workspaces();
-      const workspace = workspaces[0];
+      const workspace = workspaces.find((candidate) => candidate.teamId === selected.current) ?? workspaces[0];
       if (!workspace) { setLoad({ state: "empty" }); return; }
-      setLoad({ state: "ready", workspace, settings: await client.slack.routes.get(workspace.teamId) });
+      selected.current = workspace.teamId;
+      setLoad({ state: "ready", workspace, workspaces, settings: await client.slack.routes.get(workspace.teamId) });
     } catch (error: unknown) {
       // Off or not deployed: the Slack panel stays out of the way instead of erroring.
       setLoad(error instanceof MessagingRequestError && error.status === 503 ? { state: "unavailable" } : { state: "error" });
@@ -130,8 +134,9 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
     );
   }
 
-  const { workspace, settings } = load;
+  const { workspace, workspaces, settings } = load;
   const readOnly = !settings.canEdit;
+  const choose = (teamId: string) => { if (teamId === workspace.teamId) return; selected.current = teamId; pending.current = null; setConflict(null); setSaveError(false); void refresh(); };
   return (
     <section aria-label="Slack">
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
@@ -140,6 +145,16 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
           {`Installed · ${workspace.teamName ?? workspace.teamId}`}
         </span>
       </div>
+      {workspaces.length > 1 ? (
+        <div role="group" aria-label="Slack workspaces" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
+          {workspaces.map((candidate) => (
+            <Button size="sm" variant={candidate.teamId === workspace.teamId ? "primary" : "secondary"} key={candidate.teamId} type="button"
+              aria-pressed={candidate.teamId === workspace.teamId} onClick={() => choose(candidate.teamId)}>
+              {candidate.teamName ?? candidate.teamId}
+            </Button>
+          ))}
+        </div>
+      ) : null}
       {readOnly ? <p style={{ ...muted, marginBottom: 12 }}>Only org admins can change these settings.</p> : null}
       {conflict ? (
         <div role="alert" style={{ ...group, padding: 12, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>

@@ -37,6 +37,18 @@ describe("SlackWorkspacePanel (42.2)", () => {
     expect(screen.getByRole("switch", { name: "DMs run on the person's own computer" }).getAttribute("aria-checked")).toBe("true");
   });
 
+  it("lets a member of several workspaces manage each one (Greptile #4144)", async () => {
+    const second = { ...workspace, teamId: "T456", teamName: "acme" };
+    const t = transport(() => settings(), async () => settings(), { workspaces: [workspace, second] });
+    render(<SlackWorkspacePanel client={createMessagingClient(t)} />);
+    await flush();
+    expect(screen.getByRole("button", { name: "finna.ai" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "acme" }));
+    await flush();
+    expect(t.get).toHaveBeenCalledWith("/api/slack/workspaces/T456/routes");
+    expect(screen.getByRole("button", { name: "acme" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("keeps the user's value on a conflict and offers keep mine / use theirs", async () => {
     let current = settings();
     const t = transport(() => current, async () => { current = settings({ connectDm: false, revision: 5 }); throw new MessagingRequestError(409); });
