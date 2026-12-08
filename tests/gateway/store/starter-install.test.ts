@@ -326,7 +326,8 @@ describe.skipIf(process.platform !== "linux")("an install job tells the truth ab
       closers.push(() => jobs.close());
       const { id } = await jobs.start(stored(), []);
       expect(await settled(jobs, id)).toMatchObject({ state: "installed", launchPath: "apps/folio" });
-      expect(seen).toHaveLength(2);
+      // The report runs right after the result is saved; it reads the saved job before it notes both.
+      await vi.waitFor(() => expect(seen).toHaveLength(2));
       expect(seen[0]).toMatchObject({ id, state: "installed", launchPath: "apps/folio" });
       expect(seen[1]).toMatchObject({ id, state: "installed", launchPath: "apps/folio" });
     });

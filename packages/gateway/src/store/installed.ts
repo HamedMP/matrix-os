@@ -1,6 +1,7 @@
 import { z } from "zod/v4";
 import { firstPartyListingFromGalleryApp, StoreError, StoreWorksWithSchema, STORE_UNDO_MS, type StoreInstalledApp, type StoreUninstallResult, type StoreWorksWith } from "@matrix-os/contracts/store";
 import { hasInstallRecord, readInstallRecord, retireCapabilityGrant, reviveCapabilityGrant, writeFirstPartyInstallRecord } from "./community-installer.js";
+import { removeUninstallJournal, replayInterruptedUninstalls, writeUninstallJournal } from "./uninstall-journal.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { fileDelete, trashList, trashRestore } from "../trash.js";
@@ -70,9 +71,16 @@ export function createStoreInstalled(options: {
     }
     return installed;
   }
+  /** Finishes uninstalls that stopped half way. It never rejects: what is still pending is retried. */
+  const replay = () => replayInterruptedUninstalls(options.homePath).then(result => {
+    if (result.retired.length > 0 || result.pending.length > 0) console.warn("[store] interrupted uninstalls", `retired=${result.retired.length}`, `pending=${result.pending.length}`);
+  }, (error: unknown) => console.warn("[store] uninstall replay failed", error instanceof Error ? error.name : "UnknownError"));
+  // At start-up, for a gateway that stopped between the move and the retirement.
+  void replay();
   return {
     list,
     async uninstall(slug: string): Promise<StoreUninstallResult> {
+      await replay();
       const { app, trashPath, entryId } = await withOwnerFileMutation(options.homePath, async () => {
         // File API writes use the same lock. Check Store ownership before moving the folder.
         const app = (await list()).find(item => item.slug === slug);
@@ -83,17 +91,24 @@ export function createStoreInstalled(options: {
         if (createdRecord) {
           await writeFirstPartyInstallRecord(options.homePath, slug, { id: app.listingId, version: app.version, worksWith: app.worksWith }, []);
         }
+        // The move and the grant's retirement are one uninstall: the journal is on disk before
+        // the first and removed after the second, so whatever stops in between is finished later
+        // (replayInterruptedUninstalls). Without it nothing is moved.
+        await writeUninstallJournal(options.homePath, { slug, startedAt: new Date(now()).toISOString(), createdRecord });
         const moved = await fileDelete(options.homePath, `apps/${slug}`, { withUndo: true });
         if (!moved.ok || !moved.trashPath || !moved.entryId) {
+          // Nothing moved. A journal that cannot be removed is cleared by the next replay.
+          await removeUninstallJournal(options.homePath, slug).catch((error: unknown) => console.warn("[store] uninstall journal not removed", error instanceof Error ? error.name : "UnknownError"));
           throw new StoreError(moved.status === 404 ? "not_found" : moved.status === 409 ? "conflict" : "unavailable");
         }
         // The app is gone from the computer: its grant entry leaves the policy with it and waits
         // in the install record for the Undo. The uninstall has happened either way; an entry
-        // that could not be retired stays in the policy, as it was.
+        // that could not be retired now keeps its journal and is retired by the next replay.
         try {
           if (!await retireCapabilityGrant(options.homePath, slug, { entryId: moved.entryId, createdRecord })) console.warn("[store] grant not retired: no install record");
+          await removeUninstallJournal(options.homePath, slug);
         } catch (error) {
-          console.warn("[store] grant not retired", error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");
+          console.warn("[store] grant not retired yet", error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");
         }
         return { app, trashPath: moved.trashPath, entryId: moved.entryId };
       });
@@ -101,6 +116,8 @@ export function createStoreInstalled(options: {
       return { slug, undo: { trashPath, entryId, expiresAt: new Date(now() + STORE_UNDO_MS).toISOString() } };
     },
     async restore(slug: string, trashPath: string, entryId: string): Promise<void> {
+      // An Undo of an uninstall whose grant is not retired yet: retire it first, so it is revived below.
+      await replay();
       // Check the entry's destination first: a token for another app must change nothing. The entry
       // id passed to trashRestore pins the entry this check read.
       const entry = (await trashList(options.homePath)).entries.find(e => e.trashPath === trashPath.replace(/^\/+/, ""));

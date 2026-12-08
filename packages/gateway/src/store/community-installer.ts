@@ -291,11 +291,15 @@ async function readRecordObject(homePath: string, slug: string): Promise<Record<
 export async function retireCapabilityGrant(homePath: string, slug: string, undo: { entryId: string; createdRecord: boolean }): Promise<boolean> {
   const record = await readRecordObject(homePath, slug);
   if (!record) return false;
-  const grant = await readCapabilityGrant(homePath, slug);
+  const live = await readCapabilityGrant(homePath, slug);
+  // A replay of the same uninstall (replayInterruptedUninstalls) may find the entry already out
+  // of the policy: what was kept for this Trash entry the first time is still the grant.
+  const earlier = RetiredGrantSchema.safeParse(record.retired).data;
+  const grant = live ?? (earlier?.entryId === undo.entryId ? earlier.grant : null);
   const retired = RetiredGrantSchema.parse({ entryId: undo.entryId, grant, createdRecord: undo.createdRecord });
   // The record first: a stop between the two writes leaves the entry in the policy, never lost.
   await writeAtomic(installRecordPath(homePath, slug), JSON.stringify({ ...record, retired }));
-  if (grant) await restoreCapabilityGrant(homePath, slug, null);
+  if (live) await restoreCapabilityGrant(homePath, slug, null);
   return true;
 }
 
@@ -595,8 +599,8 @@ async function writeRecordText(homePath: string, slug: string, text: string | nu
   await writeAtomic(path, text);
 }
 
-/** The app an interrupted update moved to Trash, when the checkpoint was written before the move returned. */
-async function findTrashedApp(homePath: string, slug: string, since: string): Promise<{ trashPath: string; entryId?: string } | null> {
+/** The app an interrupted update or uninstall moved to Trash at or after `since`: the newest such entry. */
+export async function findTrashedApp(homePath: string, slug: string, since: string): Promise<{ trashPath: string; entryId?: string } | null> {
   const moved = (await trashList(homePath)).entries
     .filter(entry => entry.type === "directory" && entry.originalPath.replace(/^\/+/, "").replace(/\/+$/, "") === `apps/${slug}` && entry.deletedAt >= since)
     .sort((a, b) => b.deletedAt.localeCompare(a.deletedAt))[0];
