@@ -7,6 +7,7 @@ import { bootstrapGrowthMilestones, createMilestoneOutbox, type MilestoneOutbox 
 import { loadGrowthPlatformClient, type GrowthPlatformClient } from './platform-client.js';
 import { attachActivationDetector, createActivationDetector } from './activation-detector.js';
 import { bootstrapFirstRun, createFirstRunService } from './first-run.js';
+import { registerRunShareRoutes } from './run-share-routes.js';
 import { FirstRunStartRequestSchema, type FirstRunStartResponse } from '@matrix-os/contracts/growth';
 import type { TerminalAgentServices } from '../terminal-agent/services.js';
 import { bodyLimit } from 'hono/body-limit';
@@ -29,7 +30,7 @@ export interface RegisterGrowthOptions {
   env?: NodeJS.ProcessEnv;
   platform?: GrowthPlatformClient;
   /** Terminal agent services: the activation detector subscribes to their event hub (B2); Start opens tabs (B3). */
-  terminals?: Pick<TerminalAgentServices, 'events' | 'status' | 'inputActivity'> & Partial<Pick<TerminalAgentServices, 'agents'>> | null;
+  terminals?: Pick<TerminalAgentServices, 'events' | 'status' | 'inputActivity'> & Partial<Pick<TerminalAgentServices, 'agents' | 'verbs'>> | null;
   homePath?: string;
   log?: (message: string) => void;
 }
@@ -60,8 +61,8 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
   });
   milestones.start();
   const detach = options.terminals ? attachActivationDetector(options.terminals.events, createActivationDetector({
-    report: (report) => {
-      void milestones.enqueue(report).catch((error: unknown) => {
+    report: (report, tab) => {
+      void milestones.enqueue(report, tab).catch((error: unknown) => {
         log(`[growth] milestone enqueue failed: ${error instanceof Error ? error.name : 'unknown'}`);
       });
     },
@@ -94,6 +95,12 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
   const smallBody = bodyLimit({ maxSize: 2 * 1024,
     onError: (c) => c.json({ error: GROWTH_ERROR_MESSAGES.invalid_request, code: 'invalid_request' }, 400) });
   const ownerId = (c: Parameters<typeof requireRequestPrincipal>[0]) => requireRequestPrincipal(c).userId;
+
+  // C1 "Share what it did" (R-SHR-1..3).
+  registerRunShareRoutes({
+    app: options.app, owner, milestones, platform, terminals: options.terminals, log,
+    homePath: options.homePath ?? env.MATRIX_HOME ?? '/home/matrix/home',
+  });
 
   // 81.8 credit state (R-CR-5, R-CR-6): proxied from the platform, cached 5 s.
   let credit: { at: number; body: unknown } | undefined;

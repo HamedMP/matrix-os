@@ -47,7 +47,7 @@ export interface PromptEvidence {
 }
 
 export interface ActivationDetectorOptions {
-  report: (report: MilestoneReport) => void;
+  report: (report: MilestoneReport, tab: TerminalRef) => void;
   evidence: PromptEvidence;
   now?: () => number;
   harnessFor?: (tabName: string | undefined) => HarnessId;
@@ -125,7 +125,7 @@ export function createActivationDetector(options: ActivationDetectorOptions): Ac
       state.turns += 1;
       if (!state.startedReported) {
         state.startedReported = true;
-        options.report({ milestone: 'agent_started', runRef: runRefFor(ref, state.turns), harness: state.harness, occurredAt: new Date(at).toISOString() });
+        options.report({ milestone: 'agent_started', runRef: runRefFor(ref, state.turns), harness: state.harness, occurredAt: new Date(at).toISOString() }, ref);
       }
     } else if (previous === 'working' && status !== 'working') {
       const since = state.workingSince;
@@ -138,7 +138,7 @@ export function createActivationDetector(options: ActivationDetectorOptions): Ac
         options.report({
           milestone: 'agent_task_completed', runRef: runRefFor(ref, state.turns), harness: state.harness,
           occurredAt: new Date(at).toISOString(), durationSeconds: Math.round((at - since!) / 1000),
-        });
+        }, ref);
       }
       state.workingSince = undefined;
       state.promptedAtStart = undefined;

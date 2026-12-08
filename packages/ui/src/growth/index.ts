@@ -10,3 +10,4 @@ export { registerGrowthStudioSurfaces } from "./studio-registrations.js";
 export { FirstAgentCard, type FirstAgentCardProps } from "./FirstAgentCard.js";
 export { CreditNotices, type CreditNoticesProps } from "./CreditNotices.js";
 export { deriveCreditBanner, describeReset, formatUsd, isDailyLimitReached, lowCreditThreshold } from "./credit.js";
+export { RunShareDialog, type RunShareDialogProps } from "./RunShareDialog.js";

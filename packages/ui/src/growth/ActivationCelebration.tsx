@@ -22,8 +22,8 @@ export interface ActivationCelebrationProps {
   onBiggerTask?: () => void;
   /** "Hatch a rabbit that does this every day" (WS-6); hidden while absent. */
   onHatch?: () => void;
-  /** "Share what it did" (C1); hidden while absent. */
-  onShare?: () => void;
+  /** "Share what it did" (C1) with the run to share; hidden while absent. */
+  onShare?: (runRef: string) => void;
   /** "See what it did": focus the finished tab. */
   onSeeWhatItDid?: () => void;
   pollMs?: number;
@@ -128,7 +128,7 @@ export function ActivationCelebration({ client, onBiggerTask, onHatch, onShare, 
           </button>
         ) : null}
         {onShare ? (
-          <button type="button" style={styles.action} onClick={() => finish(onShare)}>
+          <button type="button" style={styles.action} onClick={() => finish(() => onShare(event!.runRef))}>
             <span style={styles.actionTitle}>Share what it did</span>
             <span style={styles.actionSub}>A clean public page, private details removed.</span>
           </button>

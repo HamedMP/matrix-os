@@ -7,6 +7,8 @@ import {
   FirstRunStateSchema,
   FirstRunStartResponseSchema,
   CreditStateSchema,
+  RunSharePreviewSchema,
+  RunSharePublishedSchema,
   HoldViewSchema,
   MyWaitlistSchema,
   WaitlistEntrySchema,
@@ -21,6 +23,9 @@ import {
   type FirstRunStartResponse,
   type FirstRunState,
   type CreditState,
+  type RunSharePreview,
+  type RunSharePublished,
+  type RunSharePublishRequest,
   type MyWaitlist,
   type WaitlistEntry,
   type WaitlistJoinRequest,
@@ -59,6 +64,9 @@ export interface GatewayGrowthClient {
   reopenFirstRun(): Promise<void>;
   startFirstRun(input: { harness: FirstRunHarness }): Promise<FirstRunStartResponse>;
   getCreditState(): Promise<CreditState>;
+  previewRunShare(input: { runRef: string }): Promise<RunSharePreview>;
+  publishRunShare(input: { runRef: string } & RunSharePublishRequest): Promise<RunSharePublished>;
+  revokeRunShare(input: { id: string }): Promise<void>;
 }
 
 export interface GrowthClientOptions {
@@ -89,6 +97,7 @@ export function createGatewayGrowthClient(options: GrowthClientOptions = {}): Ga
     getCelebration: client.getCelebration, acknowledgeCelebration: client.acknowledgeCelebration, listMilestones: client.listMilestones,
     getFirstRun: client.getFirstRun, dismissFirstRun: client.dismissFirstRun, reopenFirstRun: client.reopenFirstRun,
     startFirstRun: client.startFirstRun, getCreditState: client.getCreditState,
+    previewRunShare: client.previewRunShare, publishRunShare: client.publishRunShare, revokeRunShare: client.revokeRunShare,
   };
 }
 
@@ -154,6 +163,15 @@ export function createGrowthClient(options: GrowthClientOptions = {}): GrowthCli
     },
     async listMilestones() {
       return parsed(await request("/api/growth/milestones"), MilestoneListSchema);
+    },
+    async previewRunShare(input) {
+      return parsed(await request(`/api/agent-runs/${encodeURIComponent(input.runRef)}/share`, { method: "POST", body: {} }), RunSharePreviewSchema);
+    },
+    async publishRunShare({ runRef, ...body }) {
+      return parsed(await request(`/api/agent-runs/${encodeURIComponent(runRef)}/share/publish`, { method: "POST", body }), RunSharePublishedSchema);
+    },
+    async revokeRunShare(input) {
+      await request(`/api/run-shares/${encodeURIComponent(input.id)}`, { method: "DELETE" });
     },
     async getCreditState() {
       return parsed(await request("/api/growth/credit-state"), CreditStateSchema);

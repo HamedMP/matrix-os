@@ -132,6 +132,26 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
   await sql`
     CREATE INDEX IF NOT EXISTS growth_owner_milestones_first ON growth_owner_milestones (milestone, first_at)
   `.execute(db);
+  // C1 (R-SHR-3): published run snapshots live on the platform, so viewing
+  // never wakes the owner's computer. At most 64 KiB each, 50 active per owner.
+  await sql`
+    CREATE TABLE IF NOT EXISTS growth_run_shares (
+      id TEXT PRIMARY KEY CHECK (id ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?-[A-Za-z0-9]{10}$'),
+      clerk_user_id TEXT NOT NULL CHECK (clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      snapshot JSONB NOT NULL CHECK (octet_length(snapshot::text) <= 65536),
+      show_name BOOLEAN NOT NULL DEFAULT false,
+      byline_name TEXT CHECK (byline_name IS NULL OR length(byline_name) <= 64),
+      ref_code TEXT CHECK (ref_code IS NULL OR ref_code ~ '^[a-z0-9]{3,12}-[A-Za-z0-9]{3}$'),
+      indexable BOOLEAN NOT NULL DEFAULT false,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      revoked_at TIMESTAMPTZ,
+      view_count INTEGER NOT NULL DEFAULT 0 CHECK (view_count >= 0)
+    )
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS growth_run_shares_owner_active ON growth_run_shares (clerk_user_id, created_at)
+    WHERE revoked_at IS NULL
+  `.execute(db);
 }
 
 /**
@@ -287,4 +307,17 @@ export interface GrowthOwnerMilestonesTable {
   count: ColumnType<number, number | undefined, number>;
   harness: string | null;
   first_duration_seconds: number | null;
+}
+
+export interface GrowthRunSharesTable {
+  id: string;
+  clerk_user_id: string;
+  snapshot: unknown;
+  show_name: ColumnType<boolean, boolean | undefined, boolean>;
+  byline_name: string | null;
+  ref_code: string | null;
+  indexable: ColumnType<boolean, boolean | undefined, boolean>;
+  created_at: ColumnType<string, string | undefined, never>;
+  revoked_at: string | null;
+  view_count: ColumnType<number, number | undefined, number>;
 }
