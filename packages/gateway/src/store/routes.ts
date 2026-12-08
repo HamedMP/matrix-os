@@ -193,6 +193,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     gallery,
     homePath: options.homePath,
     tables: options.appRegistry ?? null,
+    namespaceExists,
     recovered, timing: options.installJobTiming, mutateApp,
     canResumeQueued: () => isStoreFlagEnabled("matrix_store_install", env),
     ...(platform?.artifact ? { community: { homePath: options.homePath, download: (listingId, signal) => platform.artifact!(listingId, signal), keyring, namespaceExists } } : {}),

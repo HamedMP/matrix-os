@@ -6,7 +6,7 @@ import { GalleryError } from "../app-gallery/filesystem.js";
 import type { StoredPlan } from "./install-plan.js";
 import type { StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
-import { assertSlugNotHeldByAnotherListing, installCommunityApp, installRecordPath, pathExists, provisionStoreAppTables, readCapabilityGrant, readInstallRecord, readRecordFile, restoreCapabilityGrant, restoreCapabilityGrantIfUnchanged, writeCapabilityGrants, writeFirstPartyInstallRecord, type StoreAppRegistry, type StoreNamespaceLookup } from "./community-installer.js";
+import { assertNoAppStorageAlias, assertSlugNotHeldByAnotherListing, claimFreeStoreNamespace, installCommunityApp, installRecordPath, pathExists, provisionStoreAppTables, readCapabilityGrant, readInstallRecord, readRecordFile, restoreCapabilityGrant, restoreCapabilityGrantIfUnchanged, writeCapabilityGrants, writeFirstPartyInstallRecord, type StoreAppRegistry, type StoreNamespaceLookup } from "./community-installer.js";
 import { isGalleryInstall } from "./installed.js";
 import { resolveWithinHome } from "../path-security.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
@@ -15,6 +15,7 @@ import { createStoreStateFile, removeInstallCheckpoint, writeInstallCheckpoint }
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 import { GALLERY_APP_TABLES } from "@matrix-os/contracts/app-gallery";
+import { normalizeAppStorageSlug } from "../app-db-types.js";
 
 export const MAX_RUNNING_INSTALLS = 2;
 export const MAX_QUEUED_INSTALLS = 8;
@@ -81,9 +82,12 @@ export interface CommunityInstallDeps {
  * `homePath` is where first-party grants are written; without it a first-party install fails.
  * `tables` is the owner database's app registry: an app's tables are created through it before
  * the app is published, and the "tables" progress line is reported only after that succeeded.
+ * `namespaceExists` asks the owner database whether data is already kept under a slug: a
+ * first-party install checks it like a community install does.
  */
 export function createStoreInstallJobs(options: {
   gallery: AppGalleryService; homePath?: string; community?: CommunityInstallDeps; tables?: StoreAppRegistry | null;
+  namespaceExists?: StoreNamespaceLookup;
   now?: () => number; timing?: StoreInstallJobTiming; recovered?: Promise<void>; canResumeQueued?: () => boolean;
   mutateApp?: <T>(slug: string, operation: () => Promise<T>) => Promise<T>;
   onChange?: (job: StoreInstallJob) => void; onInstalled?: (job: StoreInstallJob) => void | Promise<void>;
@@ -222,19 +226,26 @@ export function createStoreInstallJobs(options: {
       const launchPath = `apps/${slug}`;
       const target = resolveWithinHome(homePath, launchPath);
       if (!target) throw new StoreError("invalid_request");
-      const alreadyInstalled = async () => {
+      const alreadyInstalled = async (claimNamespace = false) => {
         signal.throwIfAborted();
-        await assertSlugNotHeldByAnotherListing(homePath, slug, listing.id);
+        const owned = await assertSlugNotHeldByAnotherListing(homePath, slug, listing.id);
         if (!await pathExists(target)) {
           // The gallery index can reserve the same slug from a nested owner app.
           const listed = (await options.gallery.list()).find(app => app.id === slug);
           if (listed?.installed) throw new StoreError("conflict");
+          if (claimNamespace) {
+            // The same rule as a community install, before the owner database is touched: data
+            // kept under this name is reused only when this starter's own record or reservation
+            // holds it. Any other app's schema or key-value data there is a conflict.
+            await assertNoAppStorageAlias(homePath, normalizeAppStorageSlug(slug));
+            if (!owned) await claimFreeStoreNamespace(homePath, slug, listing.id, { namespaceExists: options.namespaceExists, reserve: Boolean(options.tables), signal });
+          }
           return false;
         }
         if (!await isGalleryInstall(homePath, slug, launchPath)) throw new StoreError("conflict");
         return true;
       };
-      if (await withOwnerFileMutation(homePath, alreadyInstalled)) return { launchPath, stepsDone: 4 };
+      if (await withOwnerFileMutation(homePath, () => alreadyInstalled(true))) return { launchPath, stepsDone: 4 };
       await transition(id, { state: "tables", stepsDone: 1 });
       signal.throwIfAborted();
       try { await provisionStoreAppTables(options.tables, { slug, name: listing.name, version: listing.version, manifest: { storage: { tables: GALLERY_APP_TABLES } } }); }

@@ -79,7 +79,26 @@ export function createStoreNamespaceLookup(databaseUrl: string): StoreNamespaceL
   };
 }
 
-async function assertNoAppStorageAlias(homePath: string, slug: string): Promise<void> {
+/**
+ * For a slug no install record or reservation of this listing holds yet. The owner database keeps
+ * an app's schema, registry row and key-value data after its folder is gone (moved to Trash in
+ * Files, say), so a namespace that exists there is some other app's data: `conflict`, before
+ * anything is created next to it. A free one is reserved for this listing when its tables are
+ * about to be created, so its own retry may reuse what a failed attempt left. Returns whether the
+ * namespace is now this listing's. Callers hold withOwnerFileMutation(homePath).
+ */
+export async function claimFreeStoreNamespace(homePath: string, slug: string, listingId: string, options: { namespaceExists?: StoreNamespaceLookup; reserve: boolean; signal?: AbortSignal }): Promise<boolean> {
+  if (await options.namespaceExists?.(normalizeAppStorageSlug(slug))) throw new StoreError("conflict");
+  options.signal?.throwIfAborted();
+  if (!options.reserve) return false;
+  const reservation = namespaceReservationPath(homePath, slug);
+  await mkdir(dirname(reservation), { recursive: true, mode: 0o700 });
+  await writeAtomic(reservation, JSON.stringify(listingId));
+  return true;
+}
+
+/** No other app on the computer (nested and legacy ones included) stores its data under `slug`. */
+export async function assertNoAppStorageAlias(homePath: string, slug: string): Promise<void> {
   if (!await pathExists(resolveWithinHome(homePath, "apps")!)) return;
   const apps = await listApps(homePath, { includeInactiveDesigns: true });
   for (const app of apps) {
@@ -371,14 +390,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       await options.checkReplacement?.();
       options.decideGrant?.(await readCapabilityGrant(homePath, slug));
       if (owned) return true;
-      if (await options.namespaceExists?.(namespace)) throw new StoreError("conflict");
-      signal?.throwIfAborted();
-      if (!options.tables || !hasTables) return false;
-      // The registry can leave a namespace behind even if provisioning or publication fails.
-      const reservation = namespaceReservationPath(homePath, slug);
-      await mkdir(dirname(reservation), { recursive: true, mode: 0o700 });
-      await writeAtomic(reservation, JSON.stringify(signed.listingId));
-      return true;
+      return claimFreeStoreNamespace(homePath, slug, signed.listingId, { namespaceExists: options.namespaceExists, reserve: Boolean(options.tables) && hasTables, signal });
     });
     signal?.throwIfAborted();
     // Set once the app is published: how to take that back if the tables then fail to commit.
