@@ -300,6 +300,8 @@ it("keeps or dismisses suggestions, and shows no section when there are none", a
   render(<MemoryPage client={client()} />);
   expect(await screen.findByText("Matrix wants to remember · 2")).toBeTruthy();
   expect(screen.getByText("Nothing here is used until you keep it.")).toBeTruthy();
+  // Greptile #4155: suggestions scroll with the saved list, so many of them cannot squeeze it to zero height.
+  expect(screen.getByTestId("memory-suggestions").closest(".overflow-y-auto")).not.toBeNull();
   fireEvent.click(within((await screen.findByText("Might prefer dark mode")).closest("li")!).getByText("Keep"));
   await waitFor(() => expect(screen.getAllByTestId("memory-row").map((row) => row.textContent)).toEqual([expect.stringContaining("Might prefer dark mode")]));
   fireEvent.click(within(screen.getByText("Might live in Oslo").closest("li")!).getByText("Dismiss"));
