@@ -73,6 +73,28 @@ export const MATRIX_TELEMETRY_EVENTS = {
   FREE_RUNTIME_SLEPT: "free_runtime_slept",
   FREE_RUNTIME_WOKE: "free_runtime_woke",
   FREE_AI_ALLOWANCE_EXHAUSTED: "free_ai_allowance_exhausted",
+  // Studio v2 WS-16 launch and growth (spec 2793 §7); ids, enums and counts only.
+  GROWTH_WAITLIST_JOINED: "matrix_waitlist_joined",
+  GROWTH_WAITLIST_INVITED: "matrix_waitlist_invited",
+  GROWTH_WAITLIST_CLAIMED: "matrix_waitlist_claimed",
+  GROWTH_WAITLIST_HOLD_EXPIRED: "matrix_waitlist_hold_expired",
+  GROWTH_AGENT_STARTED: "matrix_agent_started",
+  GROWTH_AGENT_TASK_COMPLETED: "matrix_agent_task_completed",
+  GROWTH_ACTIVATED: "matrix_activated",
+  GROWTH_WEEK2_RETURN: "matrix_week2_return",
+  GROWTH_CREDIT_LOW_SHOWN: "matrix_credit_low_shown",
+  GROWTH_DAILY_LIMIT_REACHED: "matrix_daily_limit_reached",
+  GROWTH_DAILY_LIMIT_ACTION: "matrix_daily_limit_action",
+  GROWTH_RUN_SHARE_PUBLISHED: "matrix_run_share_published",
+  GROWTH_RUN_SHARE_VIEWED: "matrix_run_share_viewed",
+  GROWTH_REFERRAL_SIGNUP: "matrix_referral_signup",
+  GROWTH_REFERRAL_REWARDED: "matrix_referral_rewarded",
+  GROWTH_CHAT_IMPORT_STARTED: "matrix_chat_import_started",
+  GROWTH_CHAT_IMPORT_COMPLETED: "matrix_chat_import_completed",
+  GROWTH_IMPORT_INSIGHTS_KEPT: "matrix_import_insights_kept",
+  GROWTH_ABUSE_CASE_OPENED: "matrix_abuse_case_opened",
+  GROWTH_ABUSE_RESUMED: "matrix_abuse_resumed",
+  GROWTH_GMAIL_CONNECTED: "matrix_gmail_connected",
 } as const;
 
 export type MatrixTelemetryEvent = typeof MATRIX_TELEMETRY_EVENTS[keyof typeof MATRIX_TELEMETRY_EVENTS];
