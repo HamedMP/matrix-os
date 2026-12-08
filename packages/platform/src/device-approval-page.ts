@@ -406,8 +406,24 @@ export function approvalPage(
         if (deviceRequestClosed) return;
         if (res.status === 404) {
           setDenyVisible(false);
-          if (res.headers.get('X-Matrix-Device-Request') === 'closed') {
+          var state = res.headers.get('X-Matrix-Device-Request');
+          if (state === 'approved') {
+            closeDeviceRequest('Sign-in approved. Return to ' + (${isNativeApp} ? 'Matrix OS.' : 'your terminal.'));
+            var returnLink = document.getElementById('approved-return');
+            if (returnLink) returnLink.hidden = false;
+          } else if (state === 'closed') {
             closeDeviceRequest(deviceApprovalFailureMessage(404, 'invalid_user_code', ${isNativeApp}));
+          } else if (!state && res.headers.get('content-type')?.includes('application/json')) {
+            // Older platforms use the same code for a completed approval and an expired one.
+            var failure = await res.json().catch(function(error) {
+              console.warn('[matrix] Could not read device request status', error instanceof Error ? error.name : 'error');
+              return null;
+            });
+            if (!deviceRequestClosed && failure?.error === 'invalid_user_code') {
+              closeDeviceRequest(${isNativeApp}
+                ? 'Return to Matrix OS. If it is still waiting, start sign-in again to get a new code.'
+                : 'Return to your terminal. If it is still waiting, run matrix login again to get a new code.');
+            }
           }
           return;
         }
@@ -579,7 +595,7 @@ export function approvalPage(
           credentials: 'same-origin',
         });
         if (res.ok) {
-          if (!deviceRequestClosed) closeDeviceRequest('Sign-in denied. Nothing was connected.');
+          closeDeviceRequest('Sign-in denied. Nothing was connected.');
           return;
         }
         if (!deviceRequestClosed) setStatus(res.status === 404 ? 'This code has already been used or has expired.' : 'Could not deny this sign-in. Refresh and try again.');
@@ -928,6 +944,7 @@ export function approvalPage(
         <button id="confirm-button" type="submit" disabled>Approve and connect</button>
       </form>
       <p id="status" class="status" role="status" aria-live="polite">${publishableKey ? '' : 'Sign-in is unavailable. Refresh and try again.'}</p>
+      ${isNativeApp ? `<a id="approved-return" hidden href="${escapedNativeRedirectUri}">Return to Matrix OS</a>` : ''}
     </section>
   </main>
   ${clerkLoader}

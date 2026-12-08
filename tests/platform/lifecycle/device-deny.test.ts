@@ -2,7 +2,7 @@ import { Script } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { coarseIpPrefix } from '@matrix-os/contracts/lifecycle';
 import { createTestPlatformDb, destroyTestPlatformDb } from '../native-platform-db-test-helper.js';
-import type { PlatformDB } from '../../../packages/platform/src/db.js';
+import { insertUserMachine, type PlatformDB } from '../../../packages/platform/src/db.js';
 import { createOrchestrator } from '../../../packages/platform/src/orchestrator.js';
 import { createApp } from '../../../packages/platform/src/main.js';
 import { createClerkAuth } from '../../../packages/platform/src/clerk-auth.js';
@@ -72,6 +72,7 @@ describe('device approval: what is asking, and Deny', () => {
     const clerkAuth = createClerkAuth({
       verifyToken: async (token) => {
         if (token === 'clerk-alice') return { sub: 'user_alice' };
+        if (token === 'clerk-bob') return { sub: 'user_bob' };
         throw new Error('invalid clerk token');
       },
     });
@@ -190,20 +191,74 @@ describe('device approval: what is asking, and Deny', () => {
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([`/auth/device/details?user_code=${encodeURIComponent(code.userCode)}`]);
   });
 
-  // The public page must keep request metadata private until sign-in.
-  it('allows the approving owner to retry a still-redeemable code after losing the response', async () => {
+  it('recovers the acknowledgment for the original computer after losing the approval response', async () => {
+    const runtimeSlot = 'pr-992';
+    await insertUserMachine(db, {
+      machineId: 'machine_alice_preview', clerkUserId: 'user_alice', handle: runtimeSlot, runtimeSlot,
+      provisioningClass: 'preview', status: 'running', provisionedAt: new Date().toISOString(),
+    });
     const code = await newCode();
+    const { csrf } = await page(code.userCode);
+    const approval = await app.request('/auth/device/approve', {
+      method: 'POST',
+      headers: { authorization: 'Bearer clerk-alice', cookie: `device_csrf=${csrf}` },
+      body: new URLSearchParams({ userCode: code.userCode, csrf, runtimeSlot }),
+    });
+    expect(approval.status).toBe(200);
     const { html } = await page(code.userCode);
-    await db.executor.updateTable('device_codes').set({clerk_user_id:'user_alice'}).where('device_code','=',code.deviceCode).executeTakeFirstOrThrow();
-    const fetch = vi.fn(async (url: string) => url.startsWith('/auth/device/details') ? details(code.userCode) : Response.json({items:[]}));
-    await startApprovalScript(html,fetch).continueDeviceOnboarding();
-    expect(fetch.mock.calls.some(([url]) => url.startsWith('/api/auth/computers'))).toBe(true);
-    await db.executor.updateTable('device_codes').set({clerk_user_id:'user_other'}).where('device_code','=',code.deviceCode).executeTakeFirstOrThrow();
-    const foreign = await details(code.userCode);
-    const absent = await details('BCDF-GHJK');
+    const fetch = vi.fn(async (url: string) => {
+      expect(url).toBe(`/auth/device/details?user_code=${encodeURIComponent(code.userCode)}`);
+      return details(code.userCode);
+    });
+    const script = startApprovalScript(html, fetch);
+    await script.continueDeviceOnboarding();
+    expect(script.status.textContent).toContain('Sign-in approved');
+    expect(script.form.style.display).toBe('none');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(await db.executor.selectFrom('device_codes').select('runtime_slot')
+      .where('device_code', '=', code.deviceCode).executeTakeFirstOrThrow()).toEqual({ runtime_slot: runtimeSlot });
+    const otherOwner = { authorization: 'Bearer clerk-bob' };
+    const foreign = await details(code.userCode, otherOwner);
+    const absent = await details('BCDF-GHJK', otherOwner);
     expect(foreign.status).toBe(absent.status);
     expect(foreign.headers.get('X-Matrix-Device-Request')).toEqual(absent.headers.get('X-Matrix-Device-Request'));
     expect(await foreign.json()).toEqual(await absent.json());
+  });
+
+  it('keeps an ambiguous old-server code out of computer setup', async () => {
+    const code = await newCode();
+    const { html } = await page(code.userCode);
+    const fetch = vi.fn(async () => Response.json({ error: 'invalid_user_code' }, { status: 404 }));
+    const script = startApprovalScript(html, fetch);
+    await script.continueDeviceOnboarding();
+    expect(script.status.textContent).toContain('matrix login');
+    expect(script.status.textContent).not.toContain('expired');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the successful denial even when details observes the closed code first', async () => {
+    const code = await newCode();
+    const { html, csrf } = await page(code.userCode);
+    const releaseResponse = Promise.withResolvers<void>();
+    const denied = Promise.withResolvers<void>();
+    const script = startApprovalScript(html, async url => {
+      if (url.startsWith('/auth/device/details')) return details(code.userCode);
+      expect(url).toBe('/auth/device/deny');
+      const response = await deny(code.userCode, csrf);
+      expect(response.status).toBe(200);
+      denied.resolve();
+      await releaseResponse.promise;
+      return response;
+    });
+    const action = script.submitDenial();
+    try {
+      await denied.promise;
+      await script.continueDeviceOnboarding();
+    } finally {
+      releaseResponse.resolve();
+      await action;
+    }
+    expect(script.status.textContent).toBe('Sign-in denied. Nothing was connected.');
   });
 
   it('keeps the computer, command, request time and network out of the page anyone can open', async () => {

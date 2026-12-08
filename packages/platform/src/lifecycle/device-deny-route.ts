@@ -93,8 +93,8 @@ export function registerDeviceDenyRoute(app: Hono, deps: DeviceDenyRouteDeps): v
     try {
       const details = await deps.flow.getApprovalDetails(query.data.user_code, owner);
       if (!details || details === 'approved_by_owner') {
-        // The previous endpoint also returned 404 for a valid, retryable approval.
-        if (!details) c.header('X-Matrix-Device-Request', 'closed');
+        // Only the verified owner can recover acknowledgment of a completed approval.
+        c.header('X-Matrix-Device-Request', details === 'approved_by_owner' ? 'approved' : 'closed');
         return c.json({ error: 'invalid_user_code' }, 404);
       }
       return c.json(DeviceApprovalDetailsSchema.parse(details));
