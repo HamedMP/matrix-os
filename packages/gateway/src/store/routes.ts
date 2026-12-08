@@ -16,7 +16,7 @@ import { keyringFromEnv } from "./artifact-verify.js";
 import { createStoreKillListPoller } from "./kill-list.js";
 import { createStoreUpdates } from "./updates.js";
 import { createStoreInstallJobs, type StoreInstallJobs } from "./install-jobs.js";
-import type { StoreAppRegistry } from "./community-installer.js";
+import { reconcileInterruptedInstalls, type StoreAppRegistry } from "./community-installer.js";
 import { createStoreStagingSweeper } from "./staging.js";
 
 export interface StoreRouteOptions {
@@ -37,7 +37,12 @@ export interface StoreRouteOptions {
   appRegistry?: StoreAppRegistry | null;
 }
 
-export interface StoreRuntime { catalog: StoreCatalogService; gallery: AppGalleryService; jobs: StoreInstallJobs; drafts: StoreDrafts; close(): void }
+/**
+ * `ready` resolves once the start-up recovery of interrupted installs has run (it never rejects).
+ * `close()` is called from the gateway's shutdown: it stops the kill-list poller and the staging
+ * sweeper, and the job runner and drafts accept nothing new.
+ */
+export interface StoreRuntime { catalog: StoreCatalogService; gallery: AppGalleryService; jobs: StoreInstallJobs; drafts: StoreDrafts; ready: Promise<void>; close(): void }
 
 function platformFromEnv(env: NodeJS.ProcessEnv): StorePlatformClient | null {
   const url = env.PLATFORM_INTERNAL_URL;
@@ -167,6 +172,11 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     keyCache = { at: Date.now(), keys };
     return keys;
   };
+  // Install jobs live in memory, so a restart loses the ones that were running. What such a job
+  // left half done is put back here, before this process changes any installed app.
+  const ready = reconcileInterruptedInstalls(options.homePath).then(result => {
+    if (result.restored.length > 0 || result.pending.length > 0) console.warn("[store] interrupted installs", `restored=${result.restored.length}`, `pending=${result.pending.length}`);
+  }, (error: unknown) => console.warn("[store] install recovery failed", error instanceof Error ? error.name : "UnknownError"));
   const jobs = createStoreInstallJobs({
     gallery,
     homePath: options.homePath,
@@ -232,6 +242,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const body = StoreInstallStartSchema.safeParse(await readBody(c));
       if (!body.success) throw new StoreError("invalid_request");
       const stored = plans.take(body.data.planId, body.data.planRevision);
+      await ready;
       return c.json(jobs.start(stored, body.data.skipped), 202);
     } catch (error) { return mapStoreError(c, error); }
   });
@@ -250,6 +261,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const slug = StoreSlugSchema.safeParse(c.req.param("slug"));
       const body = StoreUninstallSchema.safeParse(await readBody(c));
       if (!slug.success || !body.success) throw new StoreError("invalid_request");
+      await ready;
       return c.json(await installed.uninstall(slug.data));
     } catch (error) { return mapStoreError(c, error); }
   });
@@ -276,6 +288,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const slug = StoreSlugSchema.safeParse(c.req.param("slug"));
       const body = UpdateSchema.safeParse(await readBody(c));
       if (!slug.success || !body.success) throw new StoreError("invalid_request");
+      await ready;
       return c.json(await updates.update(slug.data, body.data.allowNewAccess, body.data.version, body.data.newAccess));
     } catch (error) { return mapStoreError(c, error); }
   });
@@ -285,6 +298,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const slug = StoreSlugSchema.safeParse(c.req.param("slug"));
       const body = StoreRestoreSchema.safeParse(await readBody(c));
       if (!slug.success || !body.success) throw new StoreError("invalid_request");
+      await ready;
       await installed.restore(slug.data, body.data.trashPath, body.data.entryId);
       return c.json({ slug: slug.data, restored: true });
     } catch (error) { return mapStoreError(c, error); }
@@ -311,7 +325,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   const stagingSweeper = createStoreStagingSweeper({ homePath: options.homePath });
   stagingSweeper.start();
 
-  return { catalog, gallery, jobs, drafts, close: () => { killList?.stop(); stagingSweeper.close(); jobs.close(); drafts.close(); } };
+  return { catalog, gallery, jobs, drafts, ready, close: () => { killList?.stop(); stagingSweeper.close(); jobs.close(); drafts.close(); } };
 }
 
 export const StoreFlagsResponseSchema = z.strictObject({ enabled: z.boolean() });

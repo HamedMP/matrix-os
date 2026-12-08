@@ -1340,7 +1340,7 @@ export async function createGateway(config: GatewayConfig) {
     getOwnerScope: (c) => ({ type: "user", id: requireRequestPrincipal(c).userId }),
   });
 
-  registerHomeUtilityRoutes({
+  const homeUtilityRoutes = registerHomeUtilityRoutes({
     app, homePath, conversations, canvasService, dispatcher, cronService,
     channelManager, interactionLogger, broadcast, logBestEffortFailure, appRegistry,
   });
@@ -1846,6 +1846,7 @@ export async function createGateway(config: GatewayConfig) {
       await managedFeatureRestart.close();
       await githubDeveloperSetup.close();
       privateNetwork.close();
+      homeUtilityRoutes.close();
       await jevInboxRuntime?.close();
       chatDriveContext.close();
       matrixMcpCapabilities.close();

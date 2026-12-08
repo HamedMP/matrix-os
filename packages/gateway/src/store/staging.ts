@@ -1,6 +1,8 @@
-import { lstat, opendir, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { lstat, mkdir, opendir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { StoreError } from "@matrix-os/contracts/store";
+import { z } from "zod/v4";
+import { StoreError, StoreSlugSchema } from "@matrix-os/contracts/store";
 
 /** Installs and updates staging at once on this computer; one more is `busy`. */
 export const STAGING_SLOTS = 4;
@@ -20,6 +22,83 @@ export function enterStage(stage: string): () => void {
   if (activeStages.size >= STAGING_SLOTS) throw new StoreError("busy");
   activeStages.add(stage);
   return () => { activeStages.delete(stage); };
+}
+
+/**
+ * What an install or update changes besides the app folder, saved before the first change so a
+ * gateway that stops before the publish can put it back at its next start
+ * (reconcileInterruptedInstalls). One file per app: data/store-staging/checkpoints/<slug>.json,
+ * written tmp + rename, removed after the publish or after a complete rollback.
+ */
+const CheckpointSchema = z.strictObject({
+  slug: StoreSlugSchema,
+  listingId: z.string().min(1).max(96),
+  startedAt: z.iso.datetime(),
+  /** An update: the previous app is moved to Trash before the new one is published. */
+  replacing: z.boolean(),
+  /** The app's grant entry and install record (the file's text) as they were; null: there was none. */
+  previousGrant: z.object({ services: z.record(z.string(), z.array(z.string())) }).nullable(),
+  previousRecord: z.string().max(4 * 1024 * 1024).nullable(),
+  /** Where the previous app went, known only once the move returned. */
+  trash: z.strictObject({ trashPath: z.string().regex(/^\.trash\/[0-9a-f-]{36}$/), entryId: z.uuid() }).nullable(),
+});
+export type InstallCheckpoint = z.infer<typeof CheckpointSchema>;
+
+const MAX_CHECKPOINT_BYTES = 5 * 1024 * 1024;
+const MAX_CHECKPOINTS = 50;
+const CHECKPOINT_FILE = /^([a-z][a-z0-9-]{0,47})\.json$/;
+const CHECKPOINT_TMP = /^[a-z][a-z0-9-]{0,47}\.json\.[0-9a-f-]{36}\.tmp$/;
+const checkpointDir = (homePath: string) => join(homePath, "data/store-staging/checkpoints");
+
+export async function writeInstallCheckpoint(homePath: string, checkpoint: InstallCheckpoint): Promise<void> {
+  const dir = checkpointDir(homePath);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const path = join(dir, `${checkpoint.slug}.json`);
+  const tmp = `${path}.${randomUUID()}.tmp`;
+  let renamed = false;
+  try {
+    await writeFile(tmp, JSON.stringify(checkpoint), { mode: 0o600, flag: "wx" });
+    await rename(tmp, path);
+    renamed = true;
+  } finally {
+    if (!renamed) await rm(tmp, { force: true });
+  }
+}
+
+export async function removeInstallCheckpoint(homePath: string, slug: string): Promise<void> {
+  await rm(join(checkpointDir(homePath), `${slug}.json`), { force: true });
+}
+
+/**
+ * The checkpoints a stopped gateway left (at most 50). A file that is not a readable checkpoint
+ * (a symlink, oversized, not JSON, another shape) is reported with `checkpoint: null`. Temporary
+ * files a crash left behind are removed.
+ */
+export async function readInstallCheckpoints(homePath: string): Promise<{ slug: string; checkpoint: InstallCheckpoint | null }[]> {
+  const dir = checkpointDir(homePath);
+  let names: string[];
+  try { names = await readdir(dir); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
+  const found: { slug: string; checkpoint: InstallCheckpoint | null }[] = [];
+  for (const name of names.sort()) {
+    if (CHECKPOINT_TMP.test(name)) { await rm(join(dir, name), { force: true }); continue; }
+    const slug = CHECKPOINT_FILE.exec(name)?.[1];
+    if (!slug || found.length >= MAX_CHECKPOINTS) continue;
+    let checkpoint: InstallCheckpoint | null = null;
+    try {
+      const info = await lstat(join(dir, name));
+      if (info.isFile() && info.size <= MAX_CHECKPOINT_BYTES) {
+        const parsed = CheckpointSchema.safeParse(JSON.parse(await readFile(join(dir, name), "utf8")));
+        if (parsed.success && parsed.data.slug === slug) checkpoint = parsed.data;
+      }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") continue;
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    found.push({ slug, checkpoint });
+  }
+  return found;
 }
 
 /**

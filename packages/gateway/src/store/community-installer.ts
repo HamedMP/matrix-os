@@ -9,7 +9,10 @@ import { AppManifestSchema as OwnerAppManifestSchema } from "../app-manifest.js"
 import type { AppRegistry } from "../app-db-registry.js";
 import { normalizeAppStorageSlug } from "../app-db-types.js";
 import type { VerifiedFile } from "./artifact-verify.js";
-import { enterStage } from "./staging.js";
+import { enterStage, readInstallCheckpoints, removeInstallCheckpoint, writeInstallCheckpoint, type InstallCheckpoint } from "./staging.js";
+import { fileDelete, trashList, trashRestore } from "../trash.js";
+import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
+import { MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 
 /** The trust tier stamped on every community Store install. Never a trusted tier. */
 export const STORE_COMMUNITY_TRUST = "community";
@@ -90,7 +93,14 @@ export async function readCapabilityGrant(homePath: string, slug: string): Promi
 /** Puts one app's previous grant entry back (or removes it). Callers hold withOwnerFileMutation(homePath). */
 export async function restoreCapabilityGrant(homePath: string, slug: string, previous: { services: Record<string, string[]> } | null): Promise<void> {
   const path = join(homePath, "system/app-capabilities.json");
-  const policy = PolicySchema.parse(JSON.parse(await readFile(path, "utf8")));
+  let raw: string;
+  try { raw = await readFile(path, "utf8"); }
+  catch (error) {
+    // No policy file: there is no entry to remove, and nothing was written that needs undoing.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT" && previous === null) return;
+    throw error;
+  }
+  const policy = PolicySchema.parse(JSON.parse(raw));
   const apps = { ...policy.apps };
   if (previous) apps[slug] = previous; else delete apps[slug];
   await writeAtomic(path, serializePolicy({ ...policy, apps }));
@@ -162,8 +172,21 @@ export type InstallProgress = (step: "verified" | "staged" | "tables" | "grants"
  * stamp installed_from, write grants, then publish by renaming the staged folder into apps/<slug>
  * last. A failure before publish leaves only private staging (removed here, or by the sweeper).
  */
-/** An update's replacement step: moves the old app aside and returns how to put it back. */
-export type ReplaceExisting = (target: string) => Promise<() => Promise<void>>;
+/**
+ * An update's replacement step: moves the old app aside and returns where it went and how to put
+ * it back (`restore` resolves false when it could not).
+ */
+export type ReplaceExisting = (target: string) => Promise<{ trash: { trashPath: string; entryId: string }; restore(): Promise<boolean> }>;
+
+/** The replacement every update uses: the previous version goes to Trash, where it stays recoverable. */
+export function replaceWithTrash(homePath: string, slug: string): ReplaceExisting {
+  return async () => {
+    const moved = await fileDelete(homePath, `apps/${slug}`, { withUndo: true });
+    if (!moved.ok || !moved.trashPath || !moved.entryId) throw new StoreError("conflict");
+    const trash = { trashPath: moved.trashPath, entryId: moved.entryId };
+    return { trash, restore: async () => (await trashRestore(homePath, trash.trashPath, trash.entryId)).ok };
+  };
+}
 
 export type CapabilityGrant = { services: Record<string, string[]> };
 
@@ -224,13 +247,22 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       await assertSlugNotHeldByAnotherListing(homePath, slug, signed.listingId);
       const skip = new Set(options.skipped);
       const granted = options.decideGrant ? options.decideGrant(previousGrant) : signed.capabilities.filter(c => !skip.has(c.id));
-      let restoreOld: (() => Promise<void>) | null = null;
-      let published = false;
+      // An update moves the previous version to Trash first (recoverable); a fresh install never overwrites.
+      const occupied = await pathExists(target);
+      if (occupied && !options.replaceExisting) throw new StoreError("conflict");
+      const replaceExisting = occupied ? options.replaceExisting ?? null : null;
+      // From here the app, its grant and its record change. What they were is on disk first: a
+      // gateway that stops before the publish puts them back at its next start.
+      const checkpoint: InstallCheckpoint = { slug, listingId: signed.listingId, startedAt: new Date().toISOString(), replacing: replaceExisting !== null, previousGrant, previousRecord, trash: null };
+      await writeInstallCheckpoint(homePath, checkpoint);
+      let restoreOld: (() => Promise<boolean>) | null = null;
+      // Published, or everything is back as it was: only then is the checkpoint removed.
+      let settled = false;
       try {
-        // An update moves the previous version to Trash first (recoverable); a fresh install never overwrites.
-        if (await pathExists(target)) {
-          if (!options.replaceExisting) throw new StoreError("conflict");
-          restoreOld = await options.replaceExisting(target);
+        if (replaceExisting) {
+          const replaced = await replaceExisting(target);
+          restoreOld = replaced.restore;
+          await writeInstallCheckpoint(homePath, { ...checkpoint, trash: replaced.trash });
         }
         await writeCapabilityGrants(homePath, slug, granted, []);
         options.onProgress?.("grants");
@@ -243,16 +275,23 @@ export async function installCommunityApp(options: { homePath: string; signed: S
         await writeInstallRecord(homePath, slug, { listingId: signed.listingId, versionId: signed.versionId, version: signed.version, capabilities: granted, files: hashes });
         await mkdir(join(homePath, "apps"), { recursive: true });
         await rename(stage, target);
-        published = true;
+        settled = true;
       } catch (error) {
-        if (!published) {
-          // Put everything back: the grant entry, the previous record, and the previous app.
-          await restoreCapabilityGrant(homePath, slug, previousGrant).catch((restoreError: unknown) => console.warn("[store] grant rollback failed", restoreError instanceof Error ? restoreError.name : "UnknownError"));
-          if (previousRecord === null) await rm(recordPath, { force: true });
-          else await writeFile(recordPath, previousRecord, { mode: 0o600 });
-          if (restoreOld) await restoreOld();
-        }
+        // Nothing was published. Put everything back: the grant entry, the previous record, and
+        // the previous app.
+        const grantBack = await restoreCapabilityGrant(homePath, slug, previousGrant).then(() => true, (restoreError: unknown) => {
+          console.warn("[store] grant rollback failed", restoreError instanceof Error ? restoreError.name : "UnknownError");
+          return false;
+        });
+        if (previousRecord === null) await rm(recordPath, { force: true });
+        else await writeFile(recordPath, previousRecord, { mode: 0o600 });
+        const appBack = restoreOld ? await restoreOld() : true;
+        if (!appBack) console.warn("[store] previous app could not be restored from Trash");
+        // A rollback that could not finish keeps its checkpoint: the next start finishes it.
+        settled = grantBack && appBack;
         throw error;
+      } finally {
+        if (settled) await removeInstallCheckpoint(homePath, slug).catch((cleanupError: unknown) => console.warn("[store] install checkpoint not removed", cleanupError instanceof Error ? cleanupError.name : "UnknownError"));
       }
     });
     options.onProgress?.("published");
@@ -263,4 +302,83 @@ export async function installCommunityApp(options: { homePath: string; signed: S
   } finally {
     leaveStage();
   }
+}
+
+const VersionRefSchema = z.object({ versionId: z.string().min(1).max(120) });
+
+function recordedVersion(recordText: string | null): string | null {
+  if (recordText === null) return null;
+  try { return VersionRefSchema.safeParse(JSON.parse(recordText)).data?.versionId ?? null; }
+  catch (error) { if (error instanceof SyntaxError) return null; throw error; }
+}
+
+async function writeRecordText(homePath: string, slug: string, text: string | null): Promise<void> {
+  const path = installRecordPath(homePath, slug);
+  if (text === null) { await rm(path, { force: true }); return; }
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  await writeAtomic(path, text);
+}
+
+/** The app an interrupted update moved to Trash, when the checkpoint was written before the move returned. */
+async function findTrashedApp(homePath: string, slug: string, since: string): Promise<{ trashPath: string; entryId?: string } | null> {
+  const moved = (await trashList(homePath)).entries
+    .filter(entry => entry.type === "directory" && entry.originalPath.replace(/^\/+/, "").replace(/\/+$/, "") === `apps/${slug}` && entry.deletedAt >= since)
+    .sort((a, b) => b.deletedAt.localeCompare(a.deletedAt))[0];
+  return moved ? { trashPath: moved.trashPath, ...(moved.entryId ? { entryId: moved.entryId } : {}) } : null;
+}
+
+/**
+ * Start-up recovery for installs and updates a stopped gateway left half done (install jobs are in
+ * memory and are lost with the process). For every checkpoint, under the owner-file lock:
+ * - The app folder is missing (the gateway stopped between moving the old version to Trash, or
+ *   writing the grant and record, and the publish): an update's previous app is restored from
+ *   Trash, and the grant entry and install record are put back as they were. Nothing of the new
+ *   version was visible, so nothing is lost; the owner starts the install or update again.
+ * - The app folder is there: the publish happened, or nothing had moved. Only when the previous
+ *   version is in place with a record for another version, or with no grant entry at all (a
+ *   rollback that put the app back but could not finish), are those two put back. A grant entry
+ *   that exists is never overwritten here.
+ * A checkpoint is removed once its app is consistent. When the Trash entry is gone the old app
+ * cannot come back; its record and grant still do (the app counts as uninstalled, data kept). A
+ * step that fails for another reason leaves the checkpoint for the next start (`pending`).
+ */
+export async function reconcileInterruptedInstalls(homePath: string): Promise<{ restored: string[]; cleared: string[]; pending: string[] }> {
+  const result = { restored: [] as string[], cleared: [] as string[], pending: [] as string[] };
+  for (const { slug, checkpoint } of await readInstallCheckpoints(homePath)) {
+    try {
+      const outcome = await withOwnerFileMutation(homePath, async (): Promise<"restored" | "cleared" | "pending"> => {
+        // Not a checkpoint this Store wrote: nothing can be put back from it.
+        if (!checkpoint) { await removeInstallCheckpoint(homePath, slug); return "cleared"; }
+        let restored = false;
+        if (await pathExists(join(homePath, "apps", slug))) {
+          const manifest = await readBoundedJsonFileWithIdentity(join(homePath, "apps", slug, "matrix.json"), MAX_APP_MANIFEST_BYTES);
+          const installed = z.object({ installed_from: z.object({ store: VersionRefSchema }) }).safeParse(manifest?.value).data?.installed_from.store.versionId ?? null;
+          const previous = recordedVersion(checkpoint.previousRecord);
+          if (installed !== null && installed === previous) {
+            if (recordedVersion(await readRecordFile(installRecordPath(homePath, slug))) !== previous) await writeRecordText(homePath, slug, checkpoint.previousRecord);
+            if (checkpoint.previousGrant && await readCapabilityGrant(homePath, slug) === null) await restoreCapabilityGrant(homePath, slug, checkpoint.previousGrant);
+          }
+        } else {
+          if (checkpoint.replacing) {
+            const trash = checkpoint.trash ?? await findTrashedApp(homePath, slug, checkpoint.startedAt);
+            if (trash) {
+              const back = await trashRestore(homePath, trash.trashPath, trash.entryId);
+              // 404: the Trash was emptied. Anything else may work at the next start.
+              if (!back.ok && back.status !== 404) return "pending";
+              restored = back.ok;
+            }
+          }
+          await restoreCapabilityGrant(homePath, slug, checkpoint.previousGrant);
+          await writeRecordText(homePath, slug, checkpoint.previousRecord);
+        }
+        await removeInstallCheckpoint(homePath, slug);
+        return restored ? "restored" : "cleared";
+      });
+      result[outcome].push(slug);
+    } catch (error) {
+      console.warn("[store] interrupted install not reconciled", error instanceof Error ? error.name : "UnknownError");
+      result.pending.push(slug);
+    }
+  }
+  return result;
 }

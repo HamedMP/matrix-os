@@ -3,9 +3,8 @@ import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod/v4";
 import { StoreError } from "@matrix-os/contracts/store";
-import { fileDelete, trashRestore } from "../trash.js";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
-import { installCommunityApp, installRecordPath, readCapabilityGrant, type CapabilityGrant, type InstallRecord, type StoreAppRegistry } from "./community-installer.js";
+import { installCommunityApp, installRecordPath, readCapabilityGrant, replaceWithTrash, type CapabilityGrant, type InstallRecord, type StoreAppRegistry } from "./community-installer.js";
 import { listCommunityInstalls } from "./community-installs.js";
 import type { StorePlatformClient } from "./platform-client.js";
 
@@ -115,16 +114,10 @@ export function createStoreUpdates(options: { homePath: string; platform: StoreP
           if (newAccess(live, signed.capabilities).some(access => !approved.has(access))) throw new StoreError("approval_required");
           return signed.capabilities.map(c => ({ ...c, actions: c.actions.filter(a => has.has(`${c.id}.${a}`) || approved.has(`${c.id}.${a}`)) }));
         },
-        replaceExisting: async () => {
+        replaceExisting: async target => {
           // Re-checked under the write lock: an edit saved while the download ran is never replaced.
           if (await isEdited(options.homePath, slug, record)) throw new StoreError("conflict");
-          const moved = await fileDelete(options.homePath, `apps/${slug}`, { withUndo: true });
-          if (!moved.ok || !moved.trashPath || !moved.entryId) throw new StoreError("conflict");
-          const { trashPath, entryId } = moved;
-          return async () => {
-            const restored = await trashRestore(options.homePath, trashPath, entryId);
-            if (!restored.ok) console.warn("[store] previous app could not be restored from Trash");
-          };
+          return replaceWithTrash(options.homePath, slug)(target);
         },
       });
       return { version: signed.version };

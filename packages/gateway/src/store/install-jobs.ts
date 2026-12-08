@@ -20,8 +20,13 @@ const MAX_RETAINED_JOBS = 64;
  * attaches to the running job (R-IN-10). Runs at most 2 at once with 8 queued.
  *
  * swarm-stub: jobs live in a bounded in-memory map until the owner-Postgres
- * `store_install_jobs` table lands with community installs (S-A5); a gateway restart
- * forgets finished jobs, and the installed app itself stays the source of truth.
+ * `store_install_jobs` table lands with community installs (S-A5); the installed app itself
+ * stays the source of truth. A gateway restart forgets every job:
+ * - A queued job that had not started is dropped. Nothing was changed, and the owner starts the
+ *   install again (close() also empties the queue at shutdown).
+ * - A job that was running stops where it was. Its private staging is swept, and the checkpoint
+ *   it wrote before changing anything lets the next start put the app, its grant and its record
+ *   back (reconcileInterruptedInstalls). A finished job's result is simply the installed app.
  */
 function actionSet(caps: readonly { id: string; actions: readonly string[] }[]): string {
   return caps.flatMap(c => c.actions.map(a => `${c.id}.${a}`)).sort().join(",");

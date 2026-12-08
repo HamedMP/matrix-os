@@ -24,10 +24,11 @@ function isSafeIconStem(value: unknown): value is string {
   return typeof value === "string" && SAFE_ICON_STEM.test(value);
 }
 
-export function registerAppManagementRoutes(app: Hono, options: { homePath: string; appRegistry?: StoreRouteOptions["appRegistry"] }): void {
+/** Returns the shutdown for what these routes started (the Matrix Store's timers and job runner). */
+export function registerAppManagementRoutes(app: Hono, options: { homePath: string; appRegistry?: StoreRouteOptions["appRegistry"] }): { close(): void } {
   const { homePath } = options;
   registerAppGalleryRoutes(app, { homePath });
-  registerStoreRoutes(app, { homePath, appRegistry: options.appRegistry, gallery: createAppGalleryService({ homePath }), computer: () => ({ name: process.env.MATRIX_HANDLE || "This computer", version: getVersion() }) });
+  const store = registerStoreRoutes(app, { homePath, appRegistry: options.appRegistry, gallery: createAppGalleryService({ homePath }), computer: () => ({ name: process.env.MATRIX_HANDLE || "This computer", version: getVersion() }) });
   const renameAppBodyLimit = bodyLimit({ maxSize: 4096 });
   const deleteAppBodyLimit = bodyLimit({ maxSize: 4096 });
   const appIconBodyLimit = bodyLimit({ maxSize: 4096 });
@@ -178,4 +179,5 @@ export function registerAppManagementRoutes(app: Hono, options: { homePath: stri
     return c.json({ accepted: true, total: iconTargets.length }, 202);
   });
 
+  return { close: () => store.close() };
 }

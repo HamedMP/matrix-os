@@ -1,14 +1,18 @@
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { cpSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema, storeSignaturePayload, type StoreInstallJob, type StoreListing, type StoreSignedArtifact } from "../../../packages/contracts/src/store/index.js";
+import { StoreError, StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema, storeSignaturePayload, type StoreInstallJob, type StoreListing, type StoreSignedArtifact } from "../../../packages/contracts/src/store/index.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
 import { AppManifestSchema } from "../../../packages/gateway/src/app-runtime/manifest-schema.js";
-import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
+import { registerStoreRoutes, type StoreRuntime } from "../../../packages/gateway/src/store/routes.js";
+import { verifySignedArtifact } from "../../../packages/gateway/src/store/artifact-verify.js";
+import { installCommunityApp, replaceWithTrash } from "../../../packages/gateway/src/store/community-installer.js";
+import { trashEmpty } from "../../../packages/gateway/src/trash.js";
 import { registerAppRuntimeRoutes } from "../../../packages/gateway/src/server/app-runtime-routes.js";
 import { isTrustedFirstPartyApp, readAppCapabilityAccess } from "../../../packages/gateway/src/app-capabilities/policy.js";
 
@@ -58,6 +62,8 @@ beforeEach(async () => {
 afterEach(async () => { orgGate = null; await rm(root, { recursive: true, force: true }); });
 
 let currentListing: StoreListing;
+/** The Store of the last build(): one gateway process. */
+let runtime: StoreRuntime;
 let orgGate: { decision: "instant" | "approval_required"; risk: "low" | "broad"; reasons: string[] } | null = null;
 function build(artifact: StoreSignedArtifact | (() => StoreSignedArtifact)) {
   currentListing = listing;
@@ -75,7 +81,7 @@ function build(artifact: StoreSignedArtifact | (() => StoreSignedArtifact)) {
       return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
     },
   });
-  registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all", NODE_ENV: "production", MATRIX_STORE_PUBLIC_KEYS: JSON.stringify({ "test-key": PEM }) } as NodeJS.ProcessEnv, platform, appRegistry, gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
+  runtime = registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all", NODE_ENV: "production", MATRIX_STORE_PUBLIC_KEYS: JSON.stringify({ "test-key": PEM }) } as NodeJS.ProcessEnv, platform, appRegistry, gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
   return app;
 }
 const post = (app: Hono, path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -439,6 +445,107 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
       currentListing = { ...listing, version: "1.2.0" };
       expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false })).status).toBe(503);
       expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v2</html>");
+    });
+  });
+
+  describe("an install the gateway stopped in the middle of is put back at the next start (Codex P1)", () => {
+    const keyring = new Map([["test-key", PEM]]);
+    const checkpoints = async (home = homePath) => readdir(join(home, "data/store-staging/checkpoints")).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error; });
+    /** The home exactly as a gateway that stopped at this moment would leave it. */
+    const stopHere = (name: string) => { const copy = join(root, name); cpSync(homePath, copy, { recursive: true }); return copy; };
+    /** A new gateway process on that home; its start-up reconcile has finished. */
+    const restart = async (home: string) => { homePath = home; const app = build(signed(GOOD)); await runtime.ready; return app; };
+    const grants = async (home: string) => (JSON.parse(await readFile(join(home, "system/app-capabilities.json"), "utf8")) as { apps: Record<string, unknown> }).apps;
+
+    it("an update interrupted after the old app moved to Trash gets the old app, its grant and its record back", async () => {
+      expect((await install(build(signed(GOOD)))).state).toBe("installed");
+      const home = homePath;
+      const recordBefore = await readFile(join(home, "data/store-installs/garden.json"), "utf8");
+      const grantsBefore = await grants(home);
+      const next = { ...signed({ ...GOOD, "index.html": "<html>v2</html>" }, { capabilities: [] }, privateKey, "dddddddd-2222-4333-8444-555555555555"), version: "1.1.0" };
+      const { files, manifest } = verifySignedArtifact(next, keyring);
+      const move = replaceWithTrash(home, "garden");
+      const stops: string[] = [];
+      await installCommunityApp({
+        homePath: home, signed: next, files, manifest, skipped: [], jobId: "update-garden-1",
+        // Stop 1: the old app is in Trash; where it went is not saved yet.
+        replaceExisting: async target => { const replaced = await move(target); stops.push(stopHere("stopped-after-move")); return replaced; },
+        // Stop 2: the new grant is written too. Stop 3: the new record as well; only the publish is missing.
+        onProgress: step => { if (step === "grants") stops.push(stopHere("stopped-after-grant"), stopHere("stopped-after-record")); },
+      });
+      await writeFile(join(stops[2]!, "data/store-installs/garden.json"), JSON.stringify({ listingId: LISTING_ID, versionId: next.versionId, version: "1.1.0", capabilities: [], files: {} }));
+      // The update itself finished: the new version is published and no checkpoint is left.
+      expect(await readFile(join(home, "apps/garden/index.html"), "utf8")).toBe("<html>v2</html>");
+      expect(await checkpoints(home)).toEqual([]);
+
+      for (const stopped of stops) {
+        expect(await readdir(join(stopped, "apps")), stopped).toEqual([]);
+        expect(await checkpoints(stopped), stopped).toEqual(["garden.json"]);
+        const app = await restart(stopped);
+        expect(await readFile(join(stopped, "apps/garden/index.html"), "utf8"), stopped).toBe("<html>Garden</html>");
+        expect(await readFile(join(stopped, "data/store-installs/garden.json"), "utf8"), stopped).toBe(recordBefore);
+        expect(await grants(stopped), stopped).toEqual(grantsBefore);
+        expect(await checkpoints(stopped), stopped).toEqual([]);
+        // The restored app is the verified v1 install again: listed, not edited, and it can update.
+        expect(StoreInstalledPageSchema.parse(await (await app.request("/api/store/installed")).json()).items.map(i => i.version)).toEqual(["1.0.0"]);
+        // A second start finds nothing to do.
+        await restart(stopped);
+        expect(await readFile(join(stopped, "apps/garden/index.html"), "utf8"), stopped).toBe("<html>Garden</html>");
+      }
+    });
+
+    it("a first install interrupted before its publish leaves no grant and no record behind", async () => {
+      const home = homePath;
+      const artifact = signed(GOOD);
+      const { files, manifest } = verifySignedArtifact(artifact, keyring);
+      let stopped = "";
+      await installCommunityApp({ homePath: home, signed: artifact, files, manifest, skipped: [], jobId: "11111111-1111-4111-8111-111111111111", onProgress: step => { if (step === "grants") stopped = stopHere("stopped-first-install"); } });
+      expect(Object.keys(await grants(stopped))).toEqual(["my-crm", "garden"]);
+      await restart(stopped);
+      expect(Object.keys(await grants(stopped))).toEqual(["my-crm"]);
+      expect(await readdir(stopped)).not.toContain("apps");
+      await expect(readFile(join(stopped, "data/store-installs/garden.json"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await checkpoints(stopped)).toEqual([]);
+      // Nothing holds the slug: the listing installs.
+      expect((await install(await restart(stopped))).state).toBe("installed");
+    });
+
+    it("when the Trash no longer has the old app, the start-up still puts the grant and record back and moves on", async () => {
+      expect((await install(build(signed(GOOD)))).state).toBe("installed");
+      const home = homePath;
+      const recordBefore = await readFile(join(home, "data/store-installs/garden.json"), "utf8");
+      const next = { ...signed({ ...GOOD, "index.html": "<html>v2</html>" }, { capabilities: [] }, privateKey, "eeeeeeee-2222-4333-8444-555555555555"), version: "1.1.0" };
+      const { files, manifest } = verifySignedArtifact(next, keyring);
+      let stopped = "";
+      await installCommunityApp({ homePath: home, signed: next, files, manifest, skipped: [], jobId: "update-garden-2", replaceExisting: replaceWithTrash(home, "garden"), onProgress: step => { if (step === "grants") stopped = stopHere("stopped-trash-emptied"); } });
+      await trashEmpty(stopped);
+      await restart(stopped);
+      expect(await readdir(join(stopped, "apps"))).toEqual([]);
+      expect(await readFile(join(stopped, "data/store-installs/garden.json"), "utf8")).toBe(recordBefore);
+      expect((await grants(stopped)).garden).toEqual({ services: { google_calendar: ["list_events"], gmail: ["send_email"] } });
+      expect(await checkpoints(stopped)).toEqual([]);
+    });
+
+    it("a refused or rolled-back update leaves no checkpoint; a rollback that could not finish keeps it for the next start", async () => {
+      expect((await install(build(signed(GOOD)))).state).toBe("installed");
+      const home = homePath;
+      const policy = join(home, "system/app-capabilities.json");
+      const next = { ...signed({ ...GOOD, "index.html": "<html>v2</html>" }, {}, privateKey, "ffffffff-2222-4333-8444-555555555555"), version: "1.1.0" };
+      const { files, manifest } = verifySignedArtifact(next, keyring);
+      const update = (jobId: string, replaceExisting: Parameters<typeof installCommunityApp>[0]["replaceExisting"]) => installCommunityApp({ homePath: home, signed: next, files, manifest, skipped: [], jobId, replaceExisting });
+      // The replacement refuses (the owner edited the app): nothing moved, nothing to remember.
+      await expect(update("update-garden-3", async () => { throw new StoreError("conflict"); })).rejects.toMatchObject({ code: "conflict" });
+      expect(await checkpoints(home)).toEqual([]);
+      // The policy breaks right after the old app moved: the app comes back, the grant cannot be confirmed.
+      const move = replaceWithTrash(home, "garden");
+      await expect(update("update-garden-4", async target => { const replaced = await move(target); await writeFile(policy, "{ not json"); return replaced; })).rejects.toMatchObject({ code: "unavailable" });
+      expect(await readFile(join(home, "apps/garden/index.html"), "utf8")).toBe("<html>Garden</html>");
+      expect(await checkpoints(home)).toEqual(["garden.json"]);
+      // The owner repairs the file (garden's entry is gone); the next start puts the grant back.
+      await writeFile(policy, JSON.stringify({ apps: {} }));
+      await restart(home);
+      expect((await grants(home)).garden).toEqual({ services: { google_calendar: ["list_events"], gmail: ["send_email"] } });
+      expect(await checkpoints(home)).toEqual([]);
     });
   });
 
