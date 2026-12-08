@@ -122,19 +122,25 @@ function limitedNames(plan: StoreInstallPlan, job: StoreInstallJob): string[] {
   return plan.integrations.filter(s => limited.has(s.id)).map(s => s.name);
 }
 
+/** Fixed copy per failure code; never the server's text. */
+const FAILURE_DETAIL: Partial<Record<NonNullable<StoreInstallJob["errorCode"]>, string>> = {
+  changed: ". A new version came out while it was installing; try again to review it.",
+  conflict: ". Another app on this computer already uses this name, or still has data saved under it.",
+};
+
+function ProgressHeading({ plan, job }: { plan: StoreInstallPlan; job: StoreInstallJob }) {
+  if (job.state === "installed") return <h3 id="mxs-install-progress" className="mxs-dialog__heading mxs-settle">{plan.name} is installed · On {plan.computer.name} · version {job.version}</h3>;
+  if (job.state === "failed") return <h3 id="mxs-install-progress" className="mxs-dialog__heading">{plan.name} didn't install · Nothing was changed on {plan.computer.name}{(job.errorCode && FAILURE_DETAIL[job.errorCode]) ?? ""}</h3>;
+  return <h3 id="mxs-install-progress" className="mxs-dialog__heading">Installing {plan.name}…</h3>;
+}
+
 function ProgressStep({ plan, job, onHide, onRetry, onOpen }: { plan: StoreInstallPlan; job: StoreInstallJob; onHide(): void; onRetry(): void; onOpen(): void }) {
   const lines = progressLines(job, plan.integrations);
   const done = job.state === "installed";
   const failed = job.state === "failed";
   return (
     <section aria-labelledby="mxs-install-progress" aria-live="polite">
-      {done ? (
-        <h3 id="mxs-install-progress" className="mxs-dialog__heading mxs-settle">{plan.name} is installed · On {plan.computer.name} · version {job.version}</h3>
-      ) : failed ? (
-        <h3 id="mxs-install-progress" className="mxs-dialog__heading">{plan.name} didn't install · Nothing was changed on {plan.computer.name}{job.errorCode === "changed" ? ". A new version came out while it was installing; try again to review it." : job.errorCode === "conflict" ? ". Another app on this computer already uses this name, or still has data saved under it." : ""}</h3>
-      ) : (
-        <h3 id="mxs-install-progress" className="mxs-dialog__heading">Installing {plan.name}…</h3>
-      )}
+      <ProgressHeading plan={plan} job={job} />
       {!done ? <div className="mxs-progress" role="progressbar" aria-valuemin={0} aria-valuemax={lines.length} aria-valuenow={job.stepsDone}><span style={{ width: `${(job.stepsDone / lines.length) * 100}%` }} /></div> : null}
       <ol className="mxs-progress-lines">
         {lines.map((line, i) => (
