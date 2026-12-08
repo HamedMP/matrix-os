@@ -43,7 +43,7 @@ it("resolves Ask and Her independently through the owner's selected app-AI route
     const reserve = vi.fn(testAllowance.reserve);
     const started = await runStudioV2Modules({ app, env: { MATRIX_FLAGS: "all" }, homePath: h.home, kysely: h.db,
       appAiRoutes, ownerIds: [OWNER] } as StudioV2StartupContext, [
-      ...STUDIO_V2_MODULES,
+      ...STUDIO_V2_MODULES.filter(({ id }) => id === "ws7-brain"),
       { id: "late-allowance", start: async ({ ports }) => {
         ports.provide(FREE_ONBOARDING_ALLOWANCE_PORT, { reserve, release: testAllowance.release });
       } },

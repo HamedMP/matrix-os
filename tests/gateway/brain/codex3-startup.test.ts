@@ -1,9 +1,11 @@
 import { Hono } from "hono";
 import { expect, it, vi } from "vitest";
 import type { Kysely } from "kysely";
-import { defineStudioV2Port, runStudioV2Modules, startStudioV2, STUDIO_V2_MODULES, type StudioV2StartupContext } from "../../../packages/gateway/src/server/studio-v2-startup.js";
+import { defineStudioV2Port, runStudioV2Modules, STUDIO_V2_MODULES, type StudioV2StartupContext } from "../../../packages/gateway/src/server/studio-v2-startup.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { createBrainHarness, OWNER } from "./brain-test-support.js";
+
+const brainModules = STUDIO_V2_MODULES.filter(({ id }) => id === "ws7-brain");
 
 function context(app: Hono, homePath: string, kysely: Kysely<any>) {
   app.use("*", async (c, next) => {
@@ -20,7 +22,7 @@ it("starts Brain from the composer and resolves a gate installed by a later modu
     const app = new Hono();
     const enabled = vi.fn(async () => false);
     const started = await runStudioV2Modules(context(app, h.home, h.db), [
-      ...STUDIO_V2_MODULES,
+      ...brainModules,
       { id: "late-gate", start: async ({ ports }) => {
         ports.provide(defineStudioV2Port("public-api.featureGate"), { isEnabled: enabled });
         expect(ports.get(defineStudioV2Port("brain.capture"))).toBeTruthy();
@@ -28,7 +30,7 @@ it("starts Brain from the composer and resolves a gate installed by a later modu
       } },
     ], { log: vi.fn() });
     try {
-      expect(started.started.filter((id) => id === "ws7-brain" || id === "late-gate")).toEqual(["ws7-brain", "late-gate"]);
+      expect(started.started).toEqual(["ws7-brain", "late-gate"]);
       expect((await app.request("/api/brain/settings")).status).toBe(503);
       enabled.mockResolvedValue(true);
       expect((await app.request("/api/brain/settings")).status).toBe(200);
@@ -46,7 +48,7 @@ it("serves Brain unavailable after the migration deadline even if the driver is 
     const app = new Hono();
     const execute = vi.fn(() => new Promise(() => undefined));
     const db = { transaction: () => ({ execute }) } as unknown as Kysely<any>;
-    const pending = startStudioV2(context(app, "/unused", db), vi.fn());
+    const pending = runStudioV2Modules(context(app, "/unused", db), brainModules, { log: vi.fn() });
     await vi.advanceTimersByTimeAsync(15_000);
     const started = await pending;
     try {
