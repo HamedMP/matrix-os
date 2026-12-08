@@ -115,7 +115,6 @@ import { createApiTokenRoutes, devTokenOwner } from './api-tokens/routes.js';
 import { createRevocationPush } from './api-tokens/revocation-push.js';
 import { listUserRuntimeComputersByClerkId } from './computer-repository.js';
 import { createPlatformFeatureGate } from './public-api/feature-gate.js';
-import type { ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { createPlatformMcpRoutes } from './mcp-registration.js';
 import type { ExternalCoreMcp } from './mcp-core-tools.js';
 import { registerCustomMcpRoutes } from './custom-mcp-route-registration.js';
