@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, type ReactNode } from "react";
-import { Dialog } from "../../design/primitives";
+import { useClientViewMode } from "../../stores/studio/studio-shell";
+import { useDesktopStudioGate } from "../studio/use-desktop-studio-flags";
 import { useRuntimeCompatibility } from "../../lib/runtime-compatibility";
 import { invoke } from "../../lib/operator";
 import { useConnection } from "../../stores/connection";
@@ -9,6 +10,8 @@ import { useUi } from "../../stores/ui";
 
 /** Advisory only: never move the titlebar, hide apps, or unmount drafts. */
 export default function RuntimeCompatibilityGate({ children }: { children: ReactNode }) {
+  const studioAvailable = useDesktopStudioGate(state => state.shell === true);
+  const view = useClientViewMode(studioAvailable);
   const api = useConnection((state) => state.api);
   const { status, noticeKey } = useRuntimeCompatibility(api);
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
@@ -51,9 +54,8 @@ export default function RuntimeCompatibilityGate({ children }: { children: React
   return (
     <>
       {children}
-      <Dialog open={open && nativeEmbedsSuspended} onClose={close} title="Update Matrix OS" width={640} placement="center" preserveTitlebar>
-        <CompatibilityUpdatePanel repair={{ ...repair, update: () => { setOperationHidden(false); return repair.update(); } }} close={close} />
-      </Dialog>
+      <CompatibilityUpdatePanel open={open && nativeEmbedsSuspended} studio={view === "studio"}
+        repair={{ ...repair, update: () => { setOperationHidden(false); return repair.update(); } }} close={close} />
     </>
   );
 }

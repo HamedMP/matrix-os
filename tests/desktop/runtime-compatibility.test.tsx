@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useRuntimeCompatibility, RUNTIME_RECONNECTED_EVENT } from "@renderer/lib/runtime-compatibility";
 import RuntimeCompatibilityGate from "@renderer/features/updates/RuntimeCompatibilityGate";
 import { useConnection } from "@renderer/stores/connection";
+import { useDesktopStudioGate } from "@renderer/features/studio/use-desktop-studio-flags";
+import { useStudioShell } from "@renderer/stores/studio/studio-shell";
 import { useUi } from "@renderer/stores/ui";
 import type { ApiClient } from "@renderer/lib/api";
 
@@ -19,6 +21,8 @@ beforeEach(() => {
   useConnection.setState({ api: null, runtimeSlot: "primary" });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+afterEach(() => { useDesktopStudioGate.setState({shell:null}); useStudioShell.setState({hydrated:false, active:false}); });
 
 describe("runtime compatibility lifecycle", () => {
   it("checks again on an established realtime connection", async () => {
@@ -41,7 +45,9 @@ describe("runtime compatibility lifecycle", () => {
     await act(async () => resolveOld(future));
     expect(result.current.status).toBe("aligned");
   });
-  it("preserves a mounted draft through incompatibility and recovery", async () => {
+  it.each([false, true])("preserves a mounted draft through incompatibility and recovery (Studio %s)", async studio => {
+    useDesktopStudioGate.setState({shell:studio});
+    useStudioShell.setState({hydrated:true, active:studio});
     const get = vi.fn().mockResolvedValue(info);
     useConnection.setState({ api: client(get) });
     function Workspace() {
@@ -50,16 +56,22 @@ describe("runtime compatibility lifecycle", () => {
     }
     render(<RuntimeCompatibilityGate><Workspace /></RuntimeCompatibilityGate>);
     const draft = await screen.findByRole("textbox", { name: "Draft" });
+    draft.focus();
     fireEvent.change(draft, { target: { value: "keep my draft" } });
     get.mockResolvedValue(future);
     act(() => window.dispatchEvent(new Event(RUNTIME_RECONNECTED_EVENT)));
-    await screen.findByRole("dialog", { name: "Update Matrix OS" });
+    const dialog = await screen.findByRole("dialog", { name: "Update Matrix OS" });
+    expect(Boolean(dialog.querySelector("[data-studio-dialog]"))).toBe(studio);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(dialog.textContent).toContain("Desktop app");
+    expect(dialog.textContent).toContain("Cloud computer");
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(useUi.getState().rendererOverlayCount).toBe(1);
     get.mockResolvedValue(info);
     act(() => window.dispatchEvent(new Event(RUNTIME_RECONNECTED_EVENT)));
     expect(await screen.findByRole("textbox", { name: "Draft" })).toBe(draft);
     expect((draft as HTMLInputElement).value).toBe("keep my draft");
+    if (studio) await waitFor(() => expect(document.activeElement).toBe(draft));
     expect(useUi.getState().rendererOverlayCount).toBe(0);
   });
   it("uses a legacy release's build SHA without displacing the workspace or repeating after reconnect", async () => {

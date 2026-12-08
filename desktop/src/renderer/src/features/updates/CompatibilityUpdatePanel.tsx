@@ -1,5 +1,7 @@
 import { AlertCircle } from "../../lib/hugeicons";
-import { Button } from "../../design/primitives";
+import { Button as DesktopButton, Dialog } from "../../design/primitives";
+import { Button as StudioButton } from "@matrix-os/ui";
+import { DesktopStudioDialog } from "../studio/DesktopStudioDialog";
 import type { ComponentVersion } from "../../lib/compatibility-repair";
 import type { useCompatibilityRepair } from "../../lib/use-compatibility-repair";
 
@@ -33,7 +35,8 @@ function VersionRow({ name, description, version, loading }: {
   );
 }
 
-export default function CompatibilityUpdatePanel({ repair, close }: {
+export default function CompatibilityUpdatePanel({ open, studio, repair, close }: {
+  open: boolean; studio: boolean;
   repair: ReturnType<typeof useCompatibilityRepair>; close: () => void;
 }) {
   const { plan, loading, busy, progress, error, complete } = repair;
@@ -41,18 +44,22 @@ export default function CompatibilityUpdatePanel({ repair, close }: {
   const current = plan?.local.state === "current" && plan.cloud.state === "current" && !plan.compatibilityUpdateRequired;
   const restart = plan?.targets.includes("local");
   const done = complete || (!hasUpdate && current);
-  return (
+  const Button = studio ? StudioButton : DesktopButton;
+  const tone = studio ? {tone: "studio" as const} : {};
+  const actions = (
     <>
-      <div className="flex items-start gap-4 px-6 pt-6 pb-5">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl" style={{ background: "var(--update-action-muted)", color: "var(--update-action)" }}><AlertCircle size={22} /></span>
-        <div className="min-w-0 flex-1">
-          <h2 className="text-lg font-semibold" style={{ color: "var(--text-primary)" }}>Update Matrix OS</h2>
-          <p className="mt-1 text-sm leading-5" style={{ color: "var(--text-secondary)" }}>
-            Your desktop app connects to your cloud computer. We check both and update only what needs updating.
-          </p>
-        </div>
-      </div>
-      <div className="px-6 pb-5 text-sm" style={{ color: "var(--text-primary)" }}>
+        {!done ? <Button {...tone} variant="ghost" onClick={close}>{busy ? "Hide" : "Later"}</Button> : null}
+        <Button {...tone} variant="primary" disabled={loading || busy} onClick={() => {
+          if (done && !error) close();
+          else if (error || !hasUpdate) void repair.check();
+          else void repair.update();
+        }}>
+          {busy ? "Updating…" : loading ? "Checking…" : error ? "Check again" : done ? "Done" : hasUpdate ? (restart ? "Update & restart" : "Update") : "Check again"}
+        </Button>
+    </>
+  );
+  const body = (
+      <div className={studio ? "pt-2 text-sm" : "px-6 pb-5 text-sm"} style={{ color: "var(--text-primary)" }}>
         <div className="overflow-hidden rounded-lg border" style={{ borderColor: "var(--border-subtle)", background: "var(--bg-sunken)" }}>
           <table className="w-full table-fixed text-left">
             <thead className="text-xs" style={{ color: "var(--text-secondary)" }}><tr><th className="px-4 py-2 font-normal">Component</th><th className="px-3 py-2 font-normal">Installed</th><th className="px-3 py-2 font-normal">Available</th></tr></thead>
@@ -69,16 +76,26 @@ export default function CompatibilityUpdatePanel({ repair, close }: {
         </p> : null}
         {error ? <p role="alert" className="mt-3 text-sm" style={{ color: "var(--danger-text)" }}>We couldn't confirm the update completed. Check versions again before retrying.</p> : null}
       </div>
-      <div className="flex justify-end gap-2 border-t px-6 py-4" style={{ borderColor: "var(--border-subtle)" }}>
-        {!done ? <Button variant="ghost" onClick={close}>{busy ? "Hide" : "Later"}</Button> : null}
-        <Button variant="primary" disabled={loading || busy} onClick={() => {
-          if (done && !error) close();
-          else if (error || !hasUpdate) void repair.check();
-          else void repair.update();
-        }}>
-          {busy ? "Updating…" : loading ? "Checking…" : error ? "Check again" : done ? "Done" : hasUpdate ? (restart ? "Update & restart" : "Update") : "Check again"}
-        </Button>
+  );
+  if (studio) {
+    return <DesktopStudioDialog open={open} onClose={close} title="Update Matrix OS"
+      description="Check the versions on your desktop and cloud computer." footer={actions}>
+      {body}
+    </DesktopStudioDialog>;
+  }
+  return (
+    <Dialog open={open} onClose={close} title="Update Matrix OS" width={640} placement="center" preserveTitlebar>
+      <div className="flex items-start gap-4 px-6 pt-6 pb-5">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl" style={{ background: "var(--update-action-muted)", color: "var(--update-action)" }}><AlertCircle size={22} /></span>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-lg font-semibold" style={{ color: "var(--text-primary)" }}>Update Matrix OS</h2>
+          <p className="mt-1 text-sm leading-5" style={{ color: "var(--text-secondary)" }}>
+            Your desktop app connects to your cloud computer. We check both and update only what needs updating.
+          </p>
+        </div>
       </div>
-    </>
+      {body}
+      <div className="flex justify-end gap-2 border-t px-6 py-4" style={{borderColor:"var(--border-subtle)"}}>{actions}</div>
+    </Dialog>
   );
 }
