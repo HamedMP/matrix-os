@@ -1,0 +1,104 @@
+import type { Context, Hono } from "hono";
+import { z } from "zod/v4";
+import { StoreCatalogQuerySchema, StoreError, StoreListingIdSchema, storeErrorStatus } from "@matrix-os/contracts/store";
+import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
+import { createAppGalleryService, type AppGalleryService } from "../app-gallery/service.js";
+import { GalleryError } from "../app-gallery/filesystem.js";
+import { createStoreCatalogService, type StoreCatalogService } from "./catalog-service.js";
+import { createStorePlatformClient, type StorePlatformClient } from "./platform-client.js";
+import { isStoreEnabled } from "./feature-gate.js";
+
+export interface StoreRouteOptions {
+  homePath: string;
+  ownerIds?: readonly string[];
+  env?: NodeJS.ProcessEnv;
+  gallery?: AppGalleryService;
+  /** null: no platform configured (local dev, self-host without a platform). */
+  platform?: StorePlatformClient | null;
+  catalog?: StoreCatalogService;
+}
+
+export interface StoreRuntime { catalog: StoreCatalogService; gallery: AppGalleryService }
+
+function platformFromEnv(env: NodeJS.ProcessEnv): StorePlatformClient | null {
+  const url = env.PLATFORM_INTERNAL_URL;
+  if (!url) return null;
+  try { return createStorePlatformClient({ url }); }
+  catch (error) {
+    console.warn("[store] Platform catalog misconfigured", error instanceof Error ? error.name : "UnknownError");
+    return null;
+  }
+}
+
+/** One mapper: auth, validation and misconfiguration never look like a missing listing. */
+export function mapStoreError(c: Context, error: unknown): Response {
+  if (error instanceof Error && error.name === "BodyLimitError") return c.json({ error: "too_large" }, 413);
+  if (isRequestPrincipalError(error)) {
+    const mapped = mapRequestPrincipalError(error);
+    if (mapped.log) console.error("[store] Principal configuration error", error);
+    return c.json(mapped.body, mapped.status);
+  }
+  if (error instanceof StoreError) {
+    if (error.code === "unavailable" || error.code === "busy") console.warn("[store] request failed", error.code, error.internalCause instanceof Error ? error.internalCause.name : "");
+    return c.json({ error: error.code }, storeErrorStatus(error.code));
+  }
+  if (error instanceof GalleryError) {
+    const code = error.status === 404 ? "not_found" : error.status === 400 ? "invalid_request" : error.status === 403 ? "forbidden" : error.status === 409 ? "conflict" : "unavailable";
+    if (code === "unavailable") console.warn("[store] gallery failure", error.name);
+    return c.json({ error: code }, storeErrorStatus(code));
+  }
+  console.error("[store] Request failed", error instanceof Error ? error.name : "UnknownError");
+  return c.json({ error: "unavailable" }, 503);
+}
+
+export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): StoreRuntime {
+  const env = options.env ?? process.env;
+  const owners = options.ownerIds ?? [env.MATRIX_USER_ID, env.MATRIX_CLERK_USER_ID].filter((id): id is string => Boolean(id));
+  const gallery = options.gallery ?? createAppGalleryService({ homePath: options.homePath });
+  const platform = options.platform === undefined ? platformFromEnv(env) : options.platform;
+  const catalog = options.catalog ?? createStoreCatalogService({ gallery, platform });
+
+  const authorize = (c: Context): void => {
+    const principal = requireRequestPrincipal(c, { isLocalDevelopment: false });
+    // No dev fallback: only this home's owner identities may use its Store.
+    if (!owners.includes(principal.userId)) throw new StoreError("forbidden");
+  };
+
+  // swarm-stub: client.flags.get from WS-2. Lets hosts hide the Store entry when the gate is off.
+  app.get("/api/store/flags", c => {
+    try { authorize(c); return c.json({ enabled: isStoreEnabled(env) }); }
+    catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.use("/api/store/*", async (c, next) => {
+    if (!isStoreEnabled(env)) return c.json({ error: "unavailable" }, 503);
+    try { authorize(c); }
+    catch (error) { return mapStoreError(c, error); }
+    await next();
+  });
+
+  app.get("/api/store/catalog/home", async c => {
+    try { return c.json(await catalog.home()); }
+    catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.get("/api/store/catalog", async c => {
+    try {
+      const query = StoreCatalogQuerySchema.safeParse(c.req.query());
+      if (!query.success) throw new StoreError("invalid_request");
+      return c.json(await catalog.list(query.data));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.get("/api/store/listings/:id", async c => {
+    try {
+      const id = StoreListingIdSchema.safeParse(c.req.param("id"));
+      if (!id.success) throw new StoreError("invalid_request");
+      return c.json(await catalog.listing(id.data));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  return { catalog, gallery };
+}
+
+export const StoreFlagsResponseSchema = z.strictObject({ enabled: z.boolean() });
