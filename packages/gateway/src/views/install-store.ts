@@ -126,15 +126,21 @@ export async function recoverAppsDir(appsDir: string): Promise<void> {
 }
 
 /** Clones older than `maxAgeMs` in the installer's own staging folder (left by a crash). */
-export async function sweepStaging(root: string, now: number, maxAgeMs: number): Promise<void> {
-  let names: string[];
-  try { names = await readdir(root); }
+export async function sweepStaging(
+  root: string, now: number, maxAgeMs: number, inUse: (path: string) => boolean,
+): Promise<void> {
+  if (!await realDirectory(root)) return;
+  let directory;
+  try { directory = await opendir(root); }
   catch (error: unknown) { if (isMissing(error)) return; throw error; }
-  for (const name of names) {
-    if (!name.startsWith("matrix-view-src-")) continue;
-    const path = join(root, name);
+  for await (const entry of directory) {
+    if (!entry.name.startsWith("matrix-view-src-")) continue;
+    const path = join(root, entry.name);
+    if (inUse(path)) continue;
     const stat = await lstat(path).catch((error: unknown) => { if (isMissing(error)) return null; throw error; });
-    if (stat && stat.isDirectory() && !stat.isSymbolicLink() && stat.mtimeMs + maxAgeMs <= now) await rm(path, { recursive: true, force: true });
+    if (stat?.isDirectory() && !stat.isSymbolicLink() && stat.mtimeMs + maxAgeMs <= now && !inUse(path)) {
+      await rm(path, { recursive: true, force: true });
+    }
   }
 }
 
