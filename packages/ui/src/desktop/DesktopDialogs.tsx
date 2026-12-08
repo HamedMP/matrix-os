@@ -137,7 +137,7 @@ export function DesktopUndoToast({ pending, onDismiss, zIndex = 1000, slot = 0 }
       }}
     >
       <span>{pending.message}</span>
-      <button type="button" className="font-medium underline-offset-2 hover:underline" onClick={pending.undo}>Undo</button>
+      {pending.undo ? <button type="button" className="font-medium underline-offset-2 hover:underline" onClick={pending.undo}>Undo</button> : null}
       <button type="button" aria-label="Dismiss" className="opacity-60 hover:opacity-100" onClick={onDismiss}>×</button>
     </div>
   );
