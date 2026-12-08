@@ -40,6 +40,28 @@ it("keeps exactly one master chat per owner and scope across repeated and interl
   expect((await masters.list(owner)).map((m) => m.scope)).toEqual(["global", "project:matrix-os"]);
 });
 
+// Fault: an old deletion receipt matches a recreated master and acknowledges Delete Forever without removing it.
+it("keeps the original deletion receipt and can delete a recreated project master", async () => {
+  const first = await masters.ensure(owner, "project:matrix-os");
+  const archived = await chats.update(owner, first.record.chat.id, { baseRevision: first.record.chat.revision, lifecycle: "archived" });
+  const firstDelete = { chatId: archived.chat.id, archivedRevision: archived.chat.revision, clientRequestId: "req_delete_master_first" };
+  const receipt = await chats.hardDelete(owner, firstDelete);
+  expect(await chats.get(owner, first.record.chat.id)).toBeNull();
+
+  const replacement = await masters.ensure(owner, "project:matrix-os");
+  expect(replacement.record.chat.id).not.toBe(first.record.chat.id);
+  expect(replacement.record.projectId).toBe("matrix-os");
+  expect(await chats.hardDelete(owner, firstDelete)).toEqual(receipt);
+  expect(await chats.get(owner, replacement.record.chat.id)).not.toBeNull();
+
+  const archivedReplacement = await chats.update(owner, replacement.record.chat.id, {
+    baseRevision: replacement.record.chat.revision, lifecycle: "archived",
+  });
+  const secondDelete = { chatId: archivedReplacement.chat.id, archivedRevision: archivedReplacement.chat.revision, clientRequestId: "req_delete_master_second" };
+  expect((await chats.hardDelete(owner, secondDelete)).chatId).toBe(replacement.record.chat.id);
+  expect(await chats.get(owner, replacement.record.chat.id)).toBeNull();
+});
+
 // Fault: the unique partial index is missing, so a second writer can attach the same scope to another chat.
 it("rejects a second chat with the same master scope at the database", async () => {
   const first = await masters.ensure(owner, "computer:build-server");
