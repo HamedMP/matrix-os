@@ -2,7 +2,7 @@ import { sql, type Kysely } from "kysely";
 import type { BrainSearchResponse, BrainSearchResult } from "@matrix-os/contracts/brain";
 import type { BrainDatabase } from "../database.js";
 import type { VaultIndex } from "../indexer/vault-index.js";
-import { searchNoteMatches } from "./passages.js";
+import { bestMatchingPassage, searchNoteMatches } from "./passages.js";
 import { HL_END, HL_START, toSnippet } from "./snippet.js";
 
 export interface BrainSearchOptions {
@@ -58,12 +58,7 @@ export class BrainSearchService {
           ${query}, ${headlineOptions}) AS headline
       FROM hits
       JOIN brain_items i ON i.id = hits.id
-      LEFT JOIN LATERAL (
-        SELECT p.content FROM brain_item_passages p
-        WHERE p.item_id = i.id AND p.search @@ ${query}
-        ORDER BY ts_rank(p.search, ${query}) DESC, p.seq
-        LIMIT 1
-      ) passage ON true
+      LEFT JOIN LATERAL ${bestMatchingPassage(sql`i.id`, query)} passage ON true
       CROSS JOIN LATERAL (SELECT coalesce(i.search_text, i.body) AS content, lower(coalesce(i.search_text, i.body)) AS folded) doc
       LEFT JOIN LATERAL (
         SELECT min(strpos(doc.folded, word.found)) AS pos

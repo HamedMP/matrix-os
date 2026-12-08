@@ -23,3 +23,17 @@ export async function searchNoteMatches(db: Kysely<BrainDatabase>, text: string,
   });
   return sql<boolean>`(${sql.join(filters, sql` OR `)})`;
 }
+
+interface RankedPassage { content: string; exact: boolean; rank: number }
+
+/** Shared passage ranking. Ask can broaden recall while giving exact matches priority. */
+export function bestMatchingPassage(item: RawBuilder<unknown>, query: RawBuilder<unknown>, recall = query): RawBuilder<RankedPassage> {
+  const exact = sql`p.search @@ ${query}`;
+  return sql<RankedPassage>`(
+    SELECT p.content, ${exact} AS exact,
+      CASE WHEN ${exact} THEN ts_rank(p.search, ${query}) ELSE ts_rank(p.search, ${recall}) END AS rank
+    FROM brain_item_passages p
+    WHERE p.item_id = ${item} AND p.search @@ ${recall}
+    ORDER BY exact DESC, rank DESC, p.seq
+    LIMIT 1)`;
+}

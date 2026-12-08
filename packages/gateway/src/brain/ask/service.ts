@@ -10,6 +10,8 @@ import type { VaultIndex } from "../indexer/vault-index.js";
 import type { VaultService } from "../vault-service.js";
 import { BrainRateLimiter } from "../rate-limit.js";
 import { resolveReturnedAnswer } from "./citations.js";
+import { bestMatchingPassage, noteTextMatches } from "../search/passages.js";
+import { HL_END, HL_START } from "../search/snippet.js";
 import { serializeAskPrompt } from "./prompt.js";
 
 /** The longest answer the Ask result carries (`BrainAskResultSchema.answer`). */
@@ -44,13 +46,14 @@ export interface BrainAskOptions {
   timeoutMs?: number;
 }
 
-/** `text` is what the note was ranked on: the full text of a long note, else its body. */
-interface Row { id: string; title: string; path: string | null; text: string; occurred_at: Date; google_origin: boolean; content_hash: string }
+/** For indexed passages, the headline locates a match within the winning passage text. */
+interface Row { id: string; title: string; path: string | null; text: string; occurred_at: Date; google_origin: boolean; content_hash: string; headline?: string | null }
 
 const ROW_COLUMNS = ["id", "title", "path", sql<string>`coalesce(search_text, body)`.as("text"), "occurred_at", "google_origin", "content_hash"] as const;
 
 /** Characters of context kept before the first matched word of an excerpt. */
 const EXCERPT_LEAD_CHARS = 300;
+const ASK_HEADLINE = `StartSel=${HL_START},StopSel=${HL_END},MaxWords=56,MinWords=18,MaxFragments=1,HighlightAll=false`;
 
 /**
  * The passage of `text` that best answers the question, at most 1,200 characters: the window
@@ -77,6 +80,22 @@ export function excerptFor(text: string, question: string): string {
   return clean.slice(best.start, best.start + BRAIN_ASK_SNIPPET_MAX_CHARS);
 }
 
+/** Extend the highlighted fragment into its passage to include the words just after the match. */
+function sourceExcerpt(row: Row, question: string): string {
+  const clean = row.text.replace(/<!--[\s\S]*?-->/g, "").trim();
+  if (clean.length <= BRAIN_ASK_SNIPPET_MAX_CHARS) return clean;
+  if (row.headline) {
+    const fragment = row.headline.replaceAll(HL_START, "").replaceAll(HL_END, "");
+    const offset = clean.indexOf(fragment);
+    const match = row.headline.indexOf(HL_START);
+    if (offset >= 0 && match >= 0) {
+      const start = Math.max(0, Math.min(offset + match - EXCERPT_LEAD_CHARS, clean.length - BRAIN_ASK_SNIPPET_MAX_CHARS));
+      return clean.slice(start, start + BRAIN_ASK_SNIPPET_MAX_CHARS);
+    }
+  }
+  return excerptFor(clean, question);
+}
+
 export class BrainAskService {
   private readonly limiter: BrainRateLimiter;
   private readonly now: () => number;
@@ -90,18 +109,24 @@ export class BrainAskService {
   async retrieve(raw: BrainAskRequest): Promise<{ sources: BrainAskSource[]; searched: number; rows: Row[] }> {
     const request = BrainAskRequestSchema.parse(raw);
     const sourceId = await this.options.index.sourceId();
-    let query = this.options.db.selectFrom("brain_items").select(ROW_COLUMNS)
+    let query = this.options.db.selectFrom("brain_items")
       .where("source_id", "=", sourceId).where("deleted_at", "is", null);
     let paths: string[] | null = null;
     if (request.scope.kind === "note") paths = await this.neighbourhood(sourceId, request.scope.path);
     if (paths) query = query.where("path", "in", paths);
     const words = orQuery(request.question);
-    const tsquery = words === null
-      ? sql`websearch_to_tsquery('english', ${request.question})`
-      : sql`(websearch_to_tsquery('english', ${request.question}) || to_tsquery('english', ${words}))`;
+    const exact = sql`websearch_to_tsquery('english', ${request.question})`;
+    const recall = words === null ? exact : sql`(${exact} || to_tsquery('english', ${words}))`;
     const ranked = await query
-      .where(sql<boolean>`search @@ ${tsquery}`)
-      .orderBy(sql`ts_rank(search, ${tsquery})`, "desc")
+      .leftJoinLateral(bestMatchingPassage(sql`brain_items.id`, exact, recall).as("passage"), (join) => join.onTrue())
+      .select(["id", "title", "path", "occurred_at", "google_origin", "content_hash"])
+      .select(sql<string>`coalesce(passage.content, search_text, body)`.as("text"))
+      .select(sql<string | null>`ts_headline('english', passage.content,
+        CASE WHEN passage.exact THEN ${exact} ELSE ${recall} END, ${ASK_HEADLINE})`.as("headline"))
+      .where(noteTextMatches(recall))
+      .orderBy(sql`(search @@ ${exact} OR coalesce(passage.exact, false))`, "desc")
+      .orderBy(sql`coalesce(passage.rank, ts_rank(search, ${recall}))`, "desc")
+      .orderBy("occurred_at", "desc").orderBy("id")
       .limit(BRAIN_ASK_MAX_SNIPPETS).execute();
     let rows: Row[] = ranked;
     if (rows.length === 0 && request.scope.kind === "note") {
@@ -115,7 +140,7 @@ export class BrainAskService {
     const sources = rows.map((row, i) => ({
       n: i + 1, itemId: row.id, type: "note" as const, title: row.title, path: row.path,
       // Excerpted from the text the note was ranked on, so the passage that matched is the one sent.
-      excerpt: excerptFor(row.text, request.question), occurredAt: new Date(row.occurred_at).toISOString(),
+      excerpt: sourceExcerpt(row, request.question), occurredAt: new Date(row.occurred_at).toISOString(),
     }));
     return { sources, searched, rows };
   }
