@@ -35,15 +35,22 @@ beforeEach(async () => {
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
 const submitted: { auth: string | null; body: StoreSubmission }[] = [];
-function build(flags = "all", withPlatform = false) {
+function build(flags = "all", withPlatform = false, options: { loseReplies?: number } = {}) {
+  let lose = options.loseReplies ?? 0;
+  const accepted = new Map<string, { listingId: string; versionId: string; version: string; reviewRequired: boolean }>();
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
   const platform = withPlatform ? createStorePlatformClient({
     url: "http://platform.test", machine: { token: "machine-token", handle: "sam" },
     fetchImpl: async (url, init) => {
       if (String(url).includes("/store/submissions")) {
-        submitted.push({ auth: new Headers(init?.headers).get("authorization"), body: StoreSubmissionSchema.parse(JSON.parse(String(init?.body))) });
-        return Response.json({ listingId: "abc:garden", versionId: crypto.randomUUID(), version: "1.0.0", reviewRequired: true }, { status: 201 });
+        const body = StoreSubmissionSchema.parse(JSON.parse(String(init?.body)));
+        submitted.push({ auth: new Headers(init?.headers).get("authorization"), body });
+        // Like the platform: a known requestId returns the version it already accepted.
+        const reply = (body.requestId && accepted.get(body.requestId)) || { listingId: "abc:garden", versionId: crypto.randomUUID(), version: "1.0.0", reviewRequired: true };
+        if (body.requestId) accepted.set(body.requestId, reply);
+        if (lose > 0) { lose -= 1; throw new TypeError("fetch failed"); }
+        return Response.json(reply, { status: 201 });
       }
       return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
     },
@@ -205,5 +212,24 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect(results.some(r => r.status === 429)).toBe(true);
     const staging = await readdir(join(homePath, "data/store-staging/drafts"));
     expect(staging.length).toBeLessThanOrEqual(3);
+  });
+
+  it("a submit whose reply was lost recovers the accepted version on retry, without a second version (Greptile #4109)", async () => {
+    submitted.length = 0;
+    const app = build("all", true, { loseReplies: 1 });
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
+    await send(app, "POST", `/api/store/drafts/${created.id}/scrub`, { type: "start" });
+    let draft = await waitScrub(app, created.id);
+    const patch = async (body: Record<string, unknown>) => { draft = StorePublishDraftSchema.parse(await (await send(app, "PATCH", `/api/store/drafts/${draft.id}`, { baseRevision: draft.revision, ...body })).json()); };
+    for (const f of draft.findings.filter(x => x.state === "unseen")) await patch({ type: "decide", findingId: f.id, decision: "removed" });
+    await patch({ type: "leave_out", file: "dist/assets/index.js" });
+    for (const group of new Set(draft.findings.map(f => f.kind))) await patch({ type: "seen", group });
+    const lost = await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" });
+    expect(lost.ok).toBe(false);
+    const retried = StorePublishDraftSchema.parse(await (await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" })).json());
+    expect(submitted).toHaveLength(2);
+    expect(submitted[0]!.body.requestId).toBeDefined();
+    expect(submitted[1]!.body.requestId).toBe(submitted[0]!.body.requestId);
+    expect(retried.step).toBe("submitted");
   });
 });

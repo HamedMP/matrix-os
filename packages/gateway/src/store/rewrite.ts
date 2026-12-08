@@ -1,11 +1,16 @@
 import { scanDeterministicSecrets, type StoreScanHit } from "@matrix-os/contracts/store";
 import { findingId } from "./publish-state.js";
 
-/** Safe stand-ins that keep code valid: keys become empty strings, people become example data. */
-function replacementFor(hit: Pick<StoreScanHit, "ruleId" | "kind">): string {
+/**
+ * Safe stand-ins that keep code valid: a key becomes empty, people become example data. A match that
+ * spans an assignment (`token = "..."`) keeps its name, separator and quotes; only the value goes.
+ */
+export function replacementFor(hit: Pick<StoreScanHit, "ruleId" | "kind" | "match">): string {
   if (hit.ruleId === "personal.email") return "someone@example.com";
   if (hit.ruleId === "personal.phone") return "+1 555 0100";
   if (hit.kind === "private_file") return "./example";
+  const quoted = /(["'])[^"'\n]*\1$/.exec(hit.match);
+  if (quoted && quoted.index > 0) return `${hit.match.slice(0, quoted.index)}${quoted[1]}${quoted[1]}`;
   return "";
 }
 

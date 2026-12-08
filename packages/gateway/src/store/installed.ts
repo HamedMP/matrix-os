@@ -1,6 +1,6 @@
 import { firstPartyListingFromGalleryApp, StoreError, STORE_UNDO_MS, type StoreInstalledApp, type StoreUninstallResult } from "@matrix-os/contracts/store";
 import type { AppGalleryService } from "../app-gallery/service.js";
-import { fileDelete, trashRestore } from "../trash.js";
+import { fileDelete, trashList, trashRestore } from "../trash.js";
 import { FIRST_PARTY_PUBLISHED_AT } from "./catalog-service.js";
 import { listCommunityInstalls } from "./community-installs.js";
 import { readFile } from "node:fs/promises";
@@ -58,6 +58,12 @@ export function createStoreInstalled(options: { homePath: string; gallery: AppGa
       return { slug, undo: { trashPath: moved.trashPath, entryId: moved.entryId, expiresAt: new Date(now() + STORE_UNDO_MS).toISOString() } };
     },
     async restore(slug: string, trashPath: string, entryId: string): Promise<void> {
+      // Check the entry's destination first: a token for another app must change nothing. The entry
+      // id passed to trashRestore pins the entry this check read.
+      const entry = (await trashList(options.homePath)).entries.find(e => e.trashPath === trashPath.replace(/^\/+/, ""));
+      if (!entry) throw new StoreError("not_found");
+      if (entry.entryId !== entryId) throw new StoreError("conflict");
+      if (entry.originalPath.replace(/^\/+/, "").replace(/\/+$/, "") !== `apps/${slug}`) throw new StoreError("conflict");
       const restored = await trashRestore(options.homePath, trashPath, entryId);
       if (!restored.ok) throw new StoreError(restored.status === 404 ? "not_found" : restored.status === 409 ? "conflict" : restored.status === 403 ? "forbidden" : "unavailable");
       if (restored.restoredTo !== `apps/${slug}`) throw new StoreError("conflict");

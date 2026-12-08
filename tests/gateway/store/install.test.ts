@@ -55,6 +55,8 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
     const job = await waitForTerminal(app, StoreInstallJobSchema.parse(await started.json()).id);
     expect(job).toMatchObject({ state: "installed", launchPath: "apps/folio", limitedBy: ["gmail"], errorCode: null });
     expect(JSON.parse(await readFile(join(homePath, "apps/folio/matrix.json"), "utf8")).slug).toBe("folio");
+    // Greptile #4109: the skipped service stays off (an explicit grant without it).
+    expect(JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")).apps.folio).toEqual({ services: {} });
     const listing = await (await app.request("/api/store/listings/matrix:folio")).json();
     expect(listing).toMatchObject({ installed: true, launchPath: "apps/folio" });
   });
@@ -146,5 +148,32 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
     const res = await app.request("/api/store/installed/folio", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "uninstall", data: "keep" }) });
     expect(res.status).toBe(404);
     expect(JSON.parse(await readFile(join(homePath, "apps/folio/matrix.json"), "utf8")).name).toBe("My Folio");
+  });
+
+  it("an Undo token for another app restores nothing (Greptile #4109)", async () => {
+    const app = build();
+    for (const id of ["notes", "folio"]) {
+      const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: `matrix:${id}` })).json());
+      await waitForTerminal(app, StoreInstallJobSchema.parse(await (await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] })).json()).id);
+    }
+    const remove = async (slug: string) => StoreUninstallResultSchema.parse(await (await app.request(`/api/store/installed/${slug}`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "uninstall", data: "keep" }) })).json());
+    await remove("notes");
+    const folio = await remove("folio");
+    const wrongApp = await post(app, "/api/store/installed/notes/restore", { type: "restore", trashPath: folio.undo.trashPath, entryId: folio.undo.entryId });
+    expect(wrongApp.status).toBe(409);
+    expect(await readdir(join(homePath, "apps"))).toEqual([]);
+  });
+
+  it("without a platform the bundled catalog pages past 24 apps (Greptile #4109)", async () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({ ...notes, id: `starter-${i}`, name: `Starter ${i}` }));
+    await writeFile(catalogPath, JSON.stringify({ version: 1, apps: many }));
+    const app = build();
+    const first = await (await app.request("/api/store/catalog")).json() as { items: unknown[]; nextCursor: string | null };
+    expect(first.items).toHaveLength(24);
+    expect(first.nextCursor).not.toBeNull();
+    const second = await (await app.request(`/api/store/catalog?cursor=${first.nextCursor}`)).json() as { items: unknown[]; nextCursor: string | null };
+    expect(second.items).toHaveLength(6);
+    expect(second.nextCursor).toBeNull();
+    expect((await app.request("/api/store/catalog?cursor=nope")).status).toBe(400);
   });
 });

@@ -188,4 +188,16 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect((await (await app.request("/api/store/updates")).json()).items[0].edited).toBe(true);
     expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: true })).status).toBe(409);
   });
+
+  it("an update names the version the owner reviewed; a different live release asks again (Greptile #4111)", async () => {
+    let live = signed(GOOD);
+    const app = build(() => live);
+    expect((await install(app)).state).toBe("installed");
+    live = { ...signed({ ...GOOD, "index.html": "<html>v2</html>" }, {}, privateKey, "66666666-2222-4333-8444-555555555555"), version: "1.1.0" };
+    currentListing = { ...listing, version: "1.1.0" };
+    expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: true, version: "1.0.9" })).status).toBe(423);
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>Garden</html>");
+    expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: true, version: "1.1.0" })).status).toBe(200);
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v2</html>");
+  });
 });

@@ -5,7 +5,7 @@ import { GalleryError } from "../app-gallery/filesystem.js";
 import type { StoredPlan } from "./install-plan.js";
 import type { StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
-import { installCommunityApp } from "./community-installer.js";
+import { installCommunityApp, writeCapabilityGrants } from "./community-installer.js";
 
 export const MAX_RUNNING_INSTALLS = 2;
 export const MAX_QUEUED_INSTALLS = 8;
@@ -35,7 +35,8 @@ export interface CommunityInstallDeps {
   keyring(): Promise<StoreKeyring>;
 }
 
-export function createStoreInstallJobs(options: { gallery: AppGalleryService; community?: CommunityInstallDeps; now?: () => number; onChange?: (job: StoreInstallJob) => void; onInstalled?: (job: StoreInstallJob) => void }) {
+/** `homePath` is where first-party grants are written when the owner skipped a service. */
+export function createStoreInstallJobs(options: { gallery: AppGalleryService; homePath?: string; community?: CommunityInstallDeps; now?: () => number; onChange?: (job: StoreInstallJob) => void; onInstalled?: (job: StoreInstallJob) => void }) {
   const now = options.now ?? Date.now;
   const jobs = new Map<string, StoreInstallJob>();
   const queue: { id: string; stored: StoredPlan; skipped: readonly string[] }[] = [];
@@ -65,7 +66,7 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; co
     return "publish_failed";
   }
 
-  async function runFirstParty(id: string, stored: StoredPlan): Promise<void> {
+  async function runFirstParty(id: string, stored: StoredPlan, skipped: readonly string[]): Promise<void> {
     let job = jobs.get(id)!;
     job = transition(id, job.revision, { state: "staging", stepsDone: 1 });
     try {
@@ -74,7 +75,14 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; co
       const result = await options.gallery.install(stored.listing.slug);
       if (closed) return;
       job = transition(id, jobs.get(id)!.revision, { state: "grants", stepsDone: 3 });
-      job = transition(id, job.revision, { state: "installed", stepsDone: 4, launchPath: result.path });
+      // A skipped service must stay off: without a grant, a first-party app may use every connected
+      // service. With nothing skipped the gallery's first-party default stays as it is today.
+      if (skipped.length > 0) {
+        if (!options.homePath) throw new StoreError("unavailable");
+        await writeCapabilityGrants(options.homePath, result.slug, stored.listing.worksWith, skipped);
+      }
+      if (closed) return;
+      job = transition(id, jobs.get(id)!.revision, { state: "installed", stepsDone: 4, launchPath: result.path });
       options.onInstalled?.(job);
     } catch (error) {
       if (closed) return;
@@ -125,7 +133,7 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; co
     while (!closed && running < MAX_RUNNING_INSTALLS && queue.length > 0) {
       const next = queue.shift()!;
       running += 1;
-      const work = next.stored.listing.firstParty ? runFirstParty(next.id, next.stored) : runCommunity(next.id, next.stored, next.skipped);
+      const work = next.stored.listing.firstParty ? runFirstParty(next.id, next.stored, next.skipped) : runCommunity(next.id, next.stored, next.skipped);
       void work.finally(() => { running -= 1; pump(); });
     }
   }
