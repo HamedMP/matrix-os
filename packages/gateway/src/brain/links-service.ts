@@ -112,29 +112,26 @@ export class BrainLinksService {
     const { paths: linking, truncated } = await this.linkingPaths(from);
     let skippedOverflow = false;
     await this.options.vault.move(from, to, baseEtag);
-    const oldName = noteNameFromPath(from);
-    const newName = noteNameFromPath(to);
     let rewrittenNotes = 0;
     let rewrittenLinks = 0;
     const skippedNotes: string[] = [];
-    if (oldName.toLowerCase() !== newName.toLowerCase()) {
-      for (const linkingPath of linking) {
-        const notePath = linkingPath === from ? to : linkingPath;
-        try {
-          const note = await this.options.vault.read(notePath);
-          const result = rewriteLinks(note.content, oldName, newName);
-          if (result.rewritten === 0) continue;
-          await this.options.vault.write({ path: notePath, content: result.content, baseEtag: note.etag });
-          rewrittenNotes++;
-          rewrittenLinks += result.rewritten;
-        } catch (error: unknown) {
-          if (!(error instanceof BrainError)) throw error;
-          if (skippedNotes.length < 200) skippedNotes.push(notePath);
-          else skippedOverflow = true;
-        }
+    // The index keys links by note name, so `linking` also holds notes that link to a same-named
+    // note in another folder; rewriteLinks changes only the links that resolve to the moved note.
+    for (const linkingPath of linking) {
+      const notePath = linkingPath === from ? to : linkingPath;
+      try {
+        const note = await this.options.vault.read(notePath);
+        const result = rewriteLinks(note.content, from, to);
+        if (result.rewritten === 0) continue;
+        await this.options.vault.write({ path: notePath, content: result.content, baseEtag: note.etag });
+        rewrittenNotes++;
+        rewrittenLinks += result.rewritten;
+      } catch (error: unknown) {
+        if (!(error instanceof BrainError)) throw error;
+        if (skippedNotes.length < 200) skippedNotes.push(notePath);
+        else skippedOverflow = true;
       }
     }
     return { from, to, rewrittenNotes, rewrittenLinks, skippedNotes, ...(truncated || skippedOverflow ? { rewriteTruncated: true } : {}) };
   }
 }
-

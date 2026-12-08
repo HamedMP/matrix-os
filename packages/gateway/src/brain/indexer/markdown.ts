@@ -173,20 +173,35 @@ export function linkMentions(content: string, term: string, target: string): { c
   return { content: result, linked: mentions.length };
 }
 
+/** A vault path or link target without leading slashes or the `.md` suffix: `Projects/Launch.md` → `Projects/Launch`. */
+function withoutExtension(path: string): string {
+  return path.trim().replace(/^\/+/, "").replace(/\.md$/i, "");
+}
+
 /**
- * Rewrites `[[Old]]`, `[[Old|alias]]` and `[[Old#h]]` (any folder prefix) to point at `newName`,
- * in prose only: frontmatter, fenced and inline code (examples) are left as written.
+ * Rewrites the links that resolve to the moved note, `from` → `to` (vault paths): bare links
+ * (`[[Old]]`, `[[Old|alias]]`, `[[Old#h]]`) take the new name, and links that spell the exact old
+ * path (`[[Projects/Old]]`) take the new path. A link with an explicit path to another folder
+ * (`[[Archive/Old]]`) names a different note and is left alone. Prose only: frontmatter, fenced
+ * and inline code (examples) are left as written.
  */
-export function rewriteLinks(content: string, oldName: string, newName: string): { content: string; rewritten: number } {
-  const old = oldName.toLowerCase();
+export function rewriteLinks(content: string, from: string, to: string): { content: string; rewritten: number } {
+  const oldPath = withoutExtension(from).toLowerCase();
+  const oldName = noteNameFromPath(from).toLowerCase();
+  const newPath = withoutExtension(to);
+  const newName = noteNameFromPath(to);
+  const renamed = oldName !== newName.toLowerCase();
   const { bodyStart, blocked } = nonProseRanges(content, false);
   let rewritten = 0;
   const next = content.replace(WIKI_LINK, (whole, inner: string, index: number) => {
     if (index < bodyStart || blocked.some(([start, end]) => index >= start && index < end)) return whole;
-    if (normalizeTarget(inner) !== old) return whole;
+    const written = inner.split(/[|#]/)[0] ?? "";
+    const target = withoutExtension(written).toLowerCase();
+    const explicit = target.includes("/");
+    // A bare link follows the name; an explicit path follows only its own note.
+    if (explicit ? target !== oldPath : target !== oldName || !renamed) return whole;
     rewritten++;
-    const rest = inner.slice((inner.split(/[|#]/)[0] ?? "").length);
-    return `[[${newName}${rest}]]`;
+    return `[[${explicit ? newPath : newName}${inner.slice(written.length)}]]`;
   });
   return { content: next, rewritten };
 }
