@@ -50,6 +50,15 @@ describe("voice preferences optimistic model", () => {
     });
   });
 
+  it("a slow first load never clears edits made after another view's save", () => {
+    const fromSave = reducePreferences(INITIAL_PREFERENCES_STATE, { type: "external", preferences: theirs });
+    const edited = reducePreferences(fromSave, { type: "edit", patch: { talk: { turnMode: "push_to_talk" } } });
+    const late = reducePreferences(edited, { type: "loaded", preferences: DEFAULT_VOICE_PREFERENCES });
+    expect(late.shown?.talk.turnMode).toBe("push_to_talk");
+    expect(late.shown?.voice.persona).toBe("atlas");
+    expect(late.pending).toHaveLength(1);
+  });
+
   it("adopts a newer save from another view, never over pending edits", () => {
     const newer = { ...DEFAULT_VOICE_PREFERENCES, revision: 2, voice: { ...DEFAULT_VOICE_PREFERENCES.voice, captions: false } };
     expect(reducePreferences(loaded, { type: "external", preferences: newer }).shown?.voice.captions).toBe(false);

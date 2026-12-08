@@ -36,7 +36,10 @@ function replay(base: VoicePreferences, patches: readonly VoicePreferencesPatch[
 
 export function reducePreferences(state: PreferencesState, event: PreferencesEvent): PreferencesState {
   switch (event.type) {
-    case "loaded": return { ...INITIAL_PREFERENCES_STATE, status: "ready", server: event.preferences, shown: event.preferences };
+    case "loaded":
+      // A load that lost a race to a newer save (another view) is stale: keep that state and its edits.
+      if (state.server && event.preferences.revision <= state.server.revision) return { ...state, status: "ready" };
+      return { ...state, status: "ready", server: event.preferences, shown: replay(event.preferences, state.pending) };
     case "load_failed": return state.server ? state : { ...state, status: "error" };
     case "edit": {
       if (!state.shown) return state;

@@ -41,7 +41,7 @@ export function useTalkHost({ transport, surface, defaults, track }: { transport
     setActive(controller);
     return () => {
       setActive(null);
-      void controller.stop();
+      void controller.stop().finally(() => controller.dispose());
     };
   }, [controller]);
   return controller;

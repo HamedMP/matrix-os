@@ -240,6 +240,50 @@ describe("talk liveness (TK-9)", () => {
     expect(store.getState()).toMatchObject({ phase: "error", error: { code: "timeout", retryable: true } });
   });
 
+  it("a disposed controller never times out a later session on the shared store", async () => {
+    vi.useFakeTimers();
+    const { controller, store } = setup();
+    controller.dispose();
+    store.dispatch({ type: "open", turnMode: "hands_free", persona: "juniper" });
+    store.dispatch({ type: "session", sessionId: "vs_new", epoch: 9 });
+    store.dispatch({ type: "frame", frame: { type: "state", epoch: 9, seq: 1, state: "thinking" } });
+    expect(store.getState().phase).toBe("thinking");
+    await vi.advanceTimersByTimeAsync(46_000);
+    expect(store.getState().phase).toBe("thinking");
+  });
+
+  it("keeps the newest microphone when an older start finishes opening last", async () => {
+    const { controller, audio } = setup();
+    const first = { isLive: () => true, stop: vi.fn(async () => undefined) };
+    const second = { isLive: () => true, stop: vi.fn(async () => undefined) };
+    let releaseFirst: (value: typeof first) => void = () => undefined;
+    vi.mocked(audio.startMic)
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseFirst = resolve; }))
+      .mockImplementationOnce(async () => second);
+    const older = controller.start("hands_free");
+    await Promise.resolve();
+    await controller.stop();
+    await controller.start("hands_free");
+    releaseFirst(first);
+    await older;
+    expect(first.stop).toHaveBeenCalled();
+    await controller.stop();
+    expect(second.stop).toHaveBeenCalled();
+  });
+
+  it("a hold reuses the open push-to-talk session instead of starting another", async () => {
+    const { controller, socket, transport } = setup();
+    await controller.hold();
+    socket.open();
+    socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
+    controller.release();
+    await controller.hold();
+    controller.release();
+    expect(transport.createSession).toHaveBeenCalledTimes(1);
+    expect(transport.createSession).toHaveBeenCalledWith(expect.objectContaining({ turnMode: "push_to_talk" }), expect.anything());
+    expect(socket.sent.filter((frame) => frame.type === "capture").map((frame) => frame.state)).toEqual(["started", "stopped", "started", "stopped"]);
+  });
+
   it("does not start talk while offline", async () => {
     const original = Object.getOwnPropertyDescriptor(Navigator.prototype, "onLine") ?? Object.getOwnPropertyDescriptor(globalThis.navigator ?? {}, "onLine");
     const nav = (globalThis.navigator ?? ((globalThis as { navigator?: object }).navigator = {})) as object;

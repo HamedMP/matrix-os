@@ -105,7 +105,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   let thinkingTimers: Array<ReturnType<typeof setTimeout>> = [];
   let watchedPhase = store.getState().phase;
   const clearThinking = () => { for (const timer of thinkingTimers) timers.clearTimeout(timer); thinkingTimers = []; };
-  store.subscribe(() => {
+  const watchPhase = () => {
     const phase = store.getState().phase;
     if (phase === watchedPhase) return;
     watchedPhase = phase;
@@ -115,7 +115,11 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       timers.setTimeout(() => store.dispatch({ type: "slow" }), VOICE_SESSION_LIMITS.thinkingSlowMs),
       timers.setTimeout(() => { if (store.getState().phase === "thinking") fail({ code: "timeout", message: "Matrix didn't answer in time. Try again.", retryable: true }); }, VOICE_SESSION_LIMITS.thinkingFailMs),
     ];
-  });
+  };
+  // The store outlives a host (it is shared per renderer): a disposed controller stops watching it,
+  // and the next start() watches again (React may remount the same controller).
+  let unwatch: (() => void) | null = store.subscribe(watchPhase);
+  const ensureWatching = () => { if (!unwatch) { watchedPhase = store.getState().phase; unwatch = store.subscribe(watchPhase); } };
   const endTracked = (reason: string) => {
     if (readyAt === null) return;
     emitTrack("voice_session_ended", { reason, duration_bucket: durationBucket(Date.now() - readyAt) });
@@ -251,7 +255,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
      * Starts talk, or an owner interview (Her onboarding) when `interview` names a
      * brief WS-7 registered: same ticket, socket and answer path as respondents.
      */
-    async start(requestedMode?: "hands_free" | "push_to_talk", requestedPersona?: VoicePersonaId, options: { interview?: { briefId: string } } = {}): Promise<void> {
+    async start(requestedMode?: "hands_free" | "push_to_talk", requestedPersona?: VoicePersonaId, options: { interview?: { briefId: string }; ticketed?: { sessionId: string; ticket: string; wsPath: string; epoch: number } } = {}): Promise<void> {
       const saved = defaults();
       const turnMode = requestedMode ?? saved.turnMode;
       const persona = requestedPersona ?? saved.persona;
@@ -259,6 +263,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       interview = Boolean(options.interview);
       pausedLocal = false;
       releasedBeforeReady = false;
+      ensureWatching();
       // Paint first (TK-2): the listening affordance appears in the same frame as the key.
       store.dispatch({ type: "open", turnMode, persona });
       if (typeof navigator !== "undefined" && navigator.onLine === false) { fail(talkError("offline")); return; }
@@ -266,20 +271,24 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       const mine = generation;
       abort = new AbortController();
       const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(VOICE_SESSION_LIMITS.connectTimeoutMs)]);
+      let micOpened: Awaited<ReturnType<typeof openMic>>;
       try {
-        mic = await openMic(mine);
+        micOpened = await openMic(mine);
       } catch (error: unknown) {
         if (mine !== generation) return;
         console.warn("[voice] microphone unavailable:", error instanceof Error ? error.name : typeof error);
         fail(talkError("microphone_denied", false));
         return;
       }
-      if (mine !== generation) { await mic.stop(); return; }
-      if (pausedLocal) { const early = mic; mic = null; await early.stop(); }
+      // A newer start may own `mic` by now: this one only ever stops its own.
+      if (mine !== generation) { await micOpened.stop(); return; }
+      if (pausedLocal) await micOpened.stop();
+      else mic = micOpened;
       playback = audio.createPlayback((level) => { levels.output = level; onLevels?.(levels); });
-      let session: CreateVoiceSessionResponse;
+      let session: { sessionId: string; ticket: string; wsPath: string; epoch: number };
       try {
-        session = await transport.createSession(options.interview
+        // A session another service already opened (Discover interviews) comes with its own ticket.
+        session = options.ticketed ? options.ticketed : await transport.createSession(options.interview
           ? { mode: "interview", turnMode, surface, briefId: options.interview.briefId }
           : { mode: "talk", turnMode, surface }, signal);
       } catch (error: unknown) {
@@ -320,6 +329,10 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       if (trimmed) sendFrame({ type: "text_input", text: trimmed });
     },
     /** Push-to-talk boundaries. */
+    /** Joins a session a server-side service opened (WS-12 Discover), with its single-use ticket. */
+    attach(ticketed: { sessionId: string; ticket: string; wsPath: string; epoch: number }, turnMode: "hands_free" | "push_to_talk" = "hands_free"): Promise<void> {
+      return api.start(turnMode, undefined, { ticketed });
+    },
     /** A tap on the confirmation card; the gateway resolves it once, racing any spoken answer. */
     answerConfirmation(confirmationId: string, decision: "approve" | "cancel"): void {
       sendFrame({ type: "confirmation.answer", confirmationId, decision });
@@ -344,6 +357,19 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       const mode = defaults().turnMode;
       holding = mode === "push_to_talk";
       await api.start(mode);
+    },
+    /**
+     * Press and hold (the Web Mobile rabbit): always a push-to-talk turn. An open session is
+     * reused (a hands-free one is already listening); otherwise one starts held.
+     */
+    async hold(): Promise<void> {
+      const state = store.getState();
+      if (state.open && state.phase !== "error" && state.phase !== "ended") {
+        if (state.turnMode === "push_to_talk") api.capture("started");
+        return;
+      }
+      holding = true;
+      await api.start("push_to_talk");
     },
     /** The talk key or mic was released: in push-to-talk this sends the turn. */
     release(): void {
@@ -387,6 +413,12 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       }
     },
     setPersona(persona: VoicePersonaId): void { store.dispatch({ type: "persona", persona }); },
+    /** Stops watching the shared store and clears liveness timers (host unmount); start() resumes. */
+    dispose(): void {
+      unwatch?.();
+      unwatch = null;
+      clearThinking();
+    },
     async stop(): Promise<void> {
       const sessionId = store.getState().sessionId;
       holding = false;

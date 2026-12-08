@@ -1,0 +1,61 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { createReplyPlayback, startMicCapture } from "./audio-io.js";
+import { createTalkController, type TalkAudio, type VoiceTransport } from "./talk-controller.js";
+import { createTalkStore } from "./talk-store.js";
+import { setTalkLevels } from "./talk-levels.js";
+import { TalkBar } from "./TalkBar.js";
+
+/** What Discover hands its registered voice surface (WS-12 `registerDiscoveryVoiceSurface`). */
+export interface TicketedTalkOpen { voiceSessionId: string; ticket: string; wsPath: string; epoch: number; question?: string }
+
+/**
+ * Joins a voice session a server-side service already opened (WS-12 interviews):
+ * its own store and controller, an inline talk bar, `onConnected` at ready and
+ * `onClose` once when the person stops or the session ends or fails.
+ */
+const BROWSER_AUDIO: TalkAudio = { startMic: startMicCapture, createPlayback: createReplyPlayback };
+
+export function TicketedTalkSurface({ open, onConnected, onClose, transport, surface, audio = BROWSER_AUDIO }: {
+  open: TicketedTalkOpen;
+  onConnected(): void;
+  onClose(reason: "stopped" | "ended" | "failed"): void;
+  transport: VoiceTransport;
+  surface: "web_desktop" | "web_canvas" | "web_mobile" | "electron_desktop";
+  audio?: TalkAudio;
+}) {
+  const [store] = useState(createTalkStore);
+  const [controller] = useState(() => createTalkController({
+    transport, store, surface, onLevels: setTalkLevels, audio,
+  }));
+  const callbacks = useRef({ onConnected, onClose });
+  useEffect(() => { callbacks.current = { onConnected, onClose }; }, [onConnected, onClose]);
+  const closed = useRef(false);
+
+  useEffect(() => {
+    let connected = false;
+    const finish = (reason: "stopped" | "ended" | "failed") => {
+      if (closed.current) return;
+      closed.current = true;
+      callbacks.current.onClose(reason);
+    };
+    const unsubscribe = store.subscribe(() => {
+      const state = store.getState();
+      if (!connected && state.phase === "listening") { connected = true; callbacks.current.onConnected(); }
+      if (state.phase === "error") finish("failed");
+      else if (state.phase === "ended") finish("ended");
+    });
+    void controller.attach({ sessionId: open.voiceSessionId, ticket: open.ticket, wsPath: open.wsPath, epoch: open.epoch });
+    return () => {
+      unsubscribe();
+      void controller.stop().finally(() => controller.dispose());
+    };
+  }, [controller, open.epoch, open.ticket, open.voiceSessionId, open.wsPath, store]);
+
+  const stop = () => { void controller.stop(); if (!closed.current) { closed.current = true; callbacks.current.onClose("stopped"); } };
+  return <div className="matrix-talk-ticketed">
+    {open.question ? <p className="matrix-talk-question">{open.question}</p> : null}
+    <TalkBar controller={{ ...controller, stop: async () => stop() }} zIndex={0} store={store} inline showVoicePicker={false} />
+  </div>;
+}
