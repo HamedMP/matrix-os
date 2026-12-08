@@ -42,17 +42,37 @@ export interface BrainAskOptions {
   timeoutMs?: number;
 }
 
-interface Row { id: string; title: string; path: string | null; body: string; occurred_at: Date; google_origin: boolean }
+/** `text` is what the note was ranked on: the full text of a long note, else its body. */
+interface Row { id: string; title: string; path: string | null; text: string; occurred_at: Date; google_origin: boolean }
 
-/** A window of the body around the first query word, at most 1,200 characters. */
-export function excerptFor(body: string, question: string): string {
-  const clean = body.replace(/<!--[\s\S]*?-->/g, "").trim();
+const ROW_COLUMNS = ["id", "title", "path", sql<string>`coalesce(search_text, body)`.as("text"), "occurred_at", "google_origin"] as const;
+
+/** Characters of context kept before the first matched word of an excerpt. */
+const EXCERPT_LEAD_CHARS = 300;
+
+/**
+ * The passage of `text` that best answers the question, at most 1,200 characters: the window
+ * holding the most of the question's words by length, so a rare term deep in a long note wins over
+ * a common word near the top. A word that only matched in another form (runs → running) is found by its stem-like prefix.
+ */
+export function excerptFor(text: string, question: string): string {
+  const clean = text.replace(/<!--[\s\S]*?-->/g, "").trim();
   if (clean.length <= BRAIN_ASK_SNIPPET_MAX_CHARS) return clean;
-  const words = question.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+  const words = [...new Set((question.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).slice(0, 16))];
   const lower = clean.toLowerCase();
-  const hit = words.map((word) => lower.indexOf(word)).filter((index) => index >= 0).sort((a, b) => a - b)[0] ?? 0;
-  const start = Math.max(0, Math.min(hit - 300, clean.length - BRAIN_ASK_SNIPPET_MAX_CHARS));
-  return clean.slice(start, start + BRAIN_ASK_SNIPPET_MAX_CHARS);
+  const needles = words.map((word) => (lower.includes(word) || word.length <= 4 ? word : word.slice(0, Math.max(4, word.length - 3))));
+  const lastStart = clean.length - BRAIN_ASK_SNIPPET_MAX_CHARS;
+  let best = { start: 0, score: 0 };
+  for (const needle of needles) {
+    const hit = lower.indexOf(needle);
+    if (hit < 0) continue;
+    const start = Math.max(0, Math.min(hit - EXCERPT_LEAD_CHARS, lastStart));
+    const window = lower.slice(start, start + BRAIN_ASK_SNIPPET_MAX_CHARS);
+    // Longer words weigh more: they carry the question, short ones ("what", "the") are everywhere.
+    const score = needles.reduce((sum, other) => sum + (window.includes(other) ? other.length : 0), 0);
+    if (score > best.score || (score === best.score && start < best.start)) best = { start, score };
+  }
+  return clean.slice(best.start, best.start + BRAIN_ASK_SNIPPET_MAX_CHARS);
 }
 
 export class BrainAskService {
@@ -68,8 +88,7 @@ export class BrainAskService {
   async retrieve(raw: BrainAskRequest): Promise<{ sources: BrainAskSource[]; searched: number; rows: Row[] }> {
     const request = BrainAskRequestSchema.parse(raw);
     const sourceId = await this.options.index.sourceId();
-    let query = this.options.db.selectFrom("brain_items")
-      .select(["id", "title", "path", "body", "occurred_at", "google_origin"])
+    let query = this.options.db.selectFrom("brain_items").select(ROW_COLUMNS)
       .where("source_id", "=", sourceId).where("deleted_at", "is", null);
     let paths: string[] | null = null;
     if (request.scope.kind === "note") paths = await this.neighbourhood(sourceId, request.scope.path);
@@ -82,16 +101,17 @@ export class BrainAskService {
       .where(sql<boolean>`search @@ ${tsquery}`)
       .orderBy(sql`ts_rank(search, ${tsquery})`, "desc")
       .limit(BRAIN_ASK_MAX_SNIPPETS).execute();
-    let rows = ranked as Row[];
+    let rows: Row[] = ranked;
     if (rows.length === 0 && request.scope.kind === "note") {
       // Asking about a note always includes the note itself.
-      rows = (await this.options.db.selectFrom("brain_items").select(["id", "title", "path", "body", "occurred_at", "google_origin"])
-        .where("source_id", "=", sourceId).where("deleted_at", "is", null).where("path", "=", request.scope.path).execute()) as Row[];
+      rows = await this.options.db.selectFrom("brain_items").select(ROW_COLUMNS)
+        .where("source_id", "=", sourceId).where("deleted_at", "is", null).where("path", "=", request.scope.path).execute();
     }
     const searched = paths ? paths.length : await this.options.index.liveCount();
     const sources = rows.map((row, i) => ({
       n: i + 1, itemId: row.id, type: "note" as const, title: row.title, path: row.path,
-      excerpt: excerptFor(row.body, request.question), occurredAt: new Date(row.occurred_at).toISOString(),
+      // Excerpted from the text the note was ranked on, so the passage that matched is the one sent.
+      excerpt: excerptFor(row.text, request.question), occurredAt: new Date(row.occurred_at).toISOString(),
     }));
     return { sources, searched, rows };
   }
