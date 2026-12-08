@@ -8,6 +8,8 @@ import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { useCanvasSettings } from "@/stores/canvas-settings";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { CanvasAppViewer } from "./CanvasAppViewer";
+import "../desktop/builtin-surface-mounts";
+import { RegisteredBuiltinSurface } from "../desktop/ws9-builtins";
 import { TerminalApp } from "../terminal/TerminalApp";
 import { FileBrowser } from "../file-browser/FileBrowser";
 import { PreviewWindow } from "../preview-window/PreviewWindow";
@@ -584,8 +586,8 @@ export function CanvasWindow({ win, iconUrl, hidden = false, deferAppContent = f
           )}
         </div>
       ) : (
-        <CanvasAppViewer path={win.path} sharedAppTarget={win.sharedAppTarget}
-          active={isFocused && !win.minimized && !hidden && !isPreview} />
+        <RegisteredBuiltinSurface windowId={win.id} path={win.path} title={win.title} active={isFocused && !win.minimized && !hidden && !isPreview} visible={!win.minimized && !hidden} mobile={isMobile} presentation="canvas" close={() => closeWindow(win.id)} fallback={<CanvasAppViewer path={win.path} sharedAppTarget={win.sharedAppTarget}
+          active={isFocused && !win.minimized && !hidden && !isPreview} />} />
       )}
     </>
   );

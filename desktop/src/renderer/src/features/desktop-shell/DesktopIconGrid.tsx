@@ -1,4 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import {
+  DESKTOP_ICON_TILE_PX,
+  DesktopContextMenu,
+  buildAppMenuItems,
+  openContextMenuFromKeyboard,
+  type DesktopMenuItem,
+} from "@matrix-os/ui/desktop";
+import type { DesktopIconSize } from "@matrix-os/contracts";
 import DesktopAppIcon from "./DesktopAppIcon";
 import type { DesktopAppConfig } from "./desktop-apps";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
@@ -15,22 +23,26 @@ export default function DesktopIconGrid({
   placements,
   onMove,
   onRemove,
+  menuItemsFor,
+  iconSize = "m",
 }: {
   destinations: DesktopDestination[];
   placements: DesktopIconPlacement[];
   onMove: (path: string, x: number, y: number) => void;
   onRemove: (path: string) => void;
+  /** The shared D-1 app menu; without it the icon offers Open and Remove. */
+  menuItemsFor?: (destination: DesktopDestination) => DesktopMenuItem[];
+  iconSize?: DesktopIconSize;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ path: string; name: string; x: number; y: number } | null>(null);
   const layerRef = useRef<HTMLElement>(null);
+  const tilePx = DESKTOP_ICON_TILE_PX[iconSize];
 
   useEffect(() => {
     const clearSelection = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Node) || layerRef.current?.contains(target)) return;
       setSelectedId(null);
-      setMenu(null);
     };
     document.addEventListener("pointerdown", clearSelection);
     return () => document.removeEventListener("pointerdown", clearSelection);
@@ -47,9 +59,11 @@ export default function DesktopIconGrid({
         const destination = destinations.find((candidate) => candidate.path === placement.path);
         if (!destination) return null;
         const selected = selectedId === destination.id;
+        const items = menuItemsFor?.(destination)
+          ?? buildAppMenuItems(destination.name, { open: destination.open, remove: () => onRemove(placement.path) });
         return (
+          <DesktopContextMenu key={destination.id} items={items} label={destination.name} zIndex={DESKTOP_Z_INDEX.nativeDesktopLaunchpad}>
           <button
-            key={destination.id}
             type="button"
             aria-label={destination.name}
             data-selected={selected || undefined}
@@ -57,10 +71,6 @@ export default function DesktopIconGrid({
             style={{ left: placement.x, top: placement.y }}
             onClick={() => setSelectedId(destination.id)}
             onDoubleClick={destination.open}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              setMenu({ path: placement.path, name: destination.name, x: event.clientX, y: event.clientY });
-            }}
             onPointerDown={(event) => {
               if (event.button !== 0) return;
               const startX = event.clientX;
@@ -88,6 +98,7 @@ export default function DesktopIconGrid({
               target.addEventListener("pointerup", up);
             }}
             onKeyDown={(event) => {
+              if (openContextMenuFromKeyboard(event)) return;
               if (event.key === "Enter") {
                 event.preventDefault();
                 destination.open();
@@ -100,7 +111,8 @@ export default function DesktopIconGrid({
               <img
                 src={destination.iconUrl}
                 alt=""
-                className="size-12 object-contain drop-shadow-[0_4px_7px_rgba(0,0,0,0.16)] transition-transform duration-150 group-hover:-translate-y-0.5"
+                className="object-contain drop-shadow-[0_4px_7px_rgba(0,0,0,0.16)] transition-transform duration-150 group-hover:-translate-y-0.5"
+                style={{ width: tilePx, height: tilePx }}
                 draggable={false}
               />
             ) : (
@@ -109,8 +121,8 @@ export default function DesktopIconGrid({
                 icon={<destination.icon size={24} aria-hidden="true" />}
                 color={destination.color ?? "var(--bg-surface)"}
                 iconColor={destination.iconColor ?? "var(--accent)"}
-                className="relative size-12 rounded-[14px] border shadow-[var(--shadow-2)] transition-transform duration-150 group-hover:-translate-y-0.5"
-                style={{ borderColor: "var(--border-subtle)" }}
+                className="relative rounded-[14px] border shadow-[var(--shadow-2)] transition-transform duration-150 group-hover:-translate-y-0.5"
+                style={{ borderColor: "var(--border-subtle)", width: tilePx, height: tilePx }}
               />
             )}
             <span
@@ -124,28 +136,9 @@ export default function DesktopIconGrid({
               {destination.name}
             </span>
           </button>
+          </DesktopContextMenu>
         );
       })}
-      {menu ? (
-        <div
-          role="menu"
-          data-launchpad-interactive
-          className="pointer-events-auto fixed min-w-48 rounded-xl border p-1 shadow-[var(--shadow-3)]"
-          style={{ left: menu.x, top: menu.y, zIndex: DESKTOP_Z_INDEX.nativeDesktopLaunchpad, background: "var(--bg-surface)" }}
-        >
-          <button
-            type="button"
-            role="menuitem"
-            className="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-[var(--bg-hover)]"
-            onClick={() => {
-              onRemove(menu.path);
-              setMenu(null);
-            }}
-          >
-            Remove {menu.name} from Desktop
-          </button>
-        </div>
-      ) : null}
     </nav>
   );
 }

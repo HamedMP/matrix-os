@@ -290,8 +290,8 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       .finally(() => generatingRef.current!.delete(slug));
   }, [queryClient]);
 
-  const renameAppOnServer = (slug: string, newName: string) => {
-    fetch(`${GATEWAY_URL}/api/apps/${slug}/rename`, {
+  const renameAppOnServer = (slug: string, newName: string): Promise<boolean> => {
+    return fetch(`${GATEWAY_URL}/api/apps/${slug}/rename`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: newName }),
@@ -302,7 +302,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
           r.json()
             .then((d: { error?: string }) => console.warn(`Rename failed for "${slug}":`, d.error))
             .catch((err) => console.warn(`[desktop] Failed to parse rename error for "${slug}":`, err));
-          return;
+          return false;
         }
         return r.json().then((data: { newSlug?: string }) => {
           if (data.newSlug) {
@@ -323,9 +323,13 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
             );
           }
           void queryClient.invalidateQueries({ queryKey: appKeys.all() });
+          return true;
         });
       })
-      .catch((err) => console.warn(`Rename request failed for "${slug}":`, err));
+      .catch((err) => {
+        console.warn(`Rename request failed for "${slug}":`, err);
+        return false;
+      });
   };
 
   const removeFromCanvas = (appPath: string) => {
@@ -1298,6 +1302,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
               desktopIcons={desktopIcons}
               onMoveDesktopIcon={moveDesktopIcon}
               onRemoveDesktopIcon={removeDesktopIcon}
+              onRenameDesktopApp={(app, name) => renameAppOnServer(nameToSlug(app.name), name)}
             />
           ) : null}
           {/* XP desktop icons: above the wallpaper, below app windows. The

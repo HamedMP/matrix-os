@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 import { MessageSquare } from "@desktop/renderer/src/lib/hugeicons";
 import DesktopIconGrid from "@desktop/renderer/src/features/desktop-shell/DesktopIconGrid";
 
-it("removes a Desktop icon from its context menu", () => {
+it("removes a Desktop icon from its context menu", async () => {
   const onRemove = vi.fn();
   render(
     <DesktopIconGrid
@@ -25,7 +25,7 @@ it("removes a Desktop icon from its context menu", () => {
   );
 
   fireEvent.contextMenu(screen.getByRole("button", { name: "Chat" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Remove Chat from Desktop" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove Chat from Desktop" }));
 
   expect(onRemove).toHaveBeenCalledWith("__chat__");
 });
