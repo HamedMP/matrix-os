@@ -79,7 +79,7 @@ export async function runHerdrDevRuntime(options: HerdrDevRuntimeOptions): Promi
   const server = new TerminalRuntimeSocketServer({
     socketPath: options.socketPath,
     runtime,
-    agentStatus: createTerminalAgentStatusIndex({ homePath: options.homePath, store }),
+    agentStatus: createTerminalAgentStatusIndex({ homePath: options.homePath, store, herdr }),
     engineStatus: createEngineStatusReporter({ engine: "herdr", probe: () => ensureHerdrCore({ socketPath: herdrSocket, mode }) }),
   });
   await server.start();
