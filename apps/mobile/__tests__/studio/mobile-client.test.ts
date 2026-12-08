@@ -161,3 +161,21 @@ describe("inbox paging (Greptile #4132)", () => {
     expect(result.nextCursor).toBeNull();
   });
 });
+
+describe("switching self-hosted gateways (Codex P1)", () => {
+  it("opens terminals through the new gateway, never the old connector", async () => {
+    let url = "https://a.example";
+    const terminalConnector = jest.fn((_baseUrl: string) => ({ connect: async () => null }));
+    const client = createMobileMatrixClient(deps({
+      isHosted: () => false,
+      getConnection: async () => ({ id: "self", url, name: "Box", addedAt: 0, token: "Basic x" }),
+      terminalConnector,
+    }));
+    await client.computers.list();
+    await client.computer("self:primary").terminals.connect({ sessionId: "w:t" } as never);
+    url = "https://b.example";
+    await client.computers.list();
+    await client.computer("self:primary").terminals.connect({ sessionId: "w:t" } as never);
+    expect(terminalConnector.mock.calls.map(([baseUrl]) => baseUrl)).toEqual(["https://a.example", "https://b.example"]);
+  });
+});
