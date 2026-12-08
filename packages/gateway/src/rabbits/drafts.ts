@@ -24,6 +24,11 @@ const SWEEP_CLAIMED_PAGES = 20;
  * once nothing is reserved any more.
  */
 const readable = (at: string) => sql`(expires_at > ${at} OR (hatch_request_id IS NOT NULL AND hatched_rabbit_id IS NULL))`;
+/**
+ * An unfinished draft: readable and not hatched. The cap counts exactly the drafts the list returns, so an
+ * interrupted hatch that outlived its expiry takes a slot for as long as the owner can still resume it.
+ */
+const unfinished = (at: string) => sql`(hatched_rabbit_id IS NULL AND ${readable(at)})`;
 
 type StoredDraft = HatchDraft & { hatchRequestId: string | null; templateId: string | null };
 
@@ -62,7 +67,7 @@ export class HatchDraftRepository {
       if (existing.rows[0]) return { draft: toDraft(existing.rows[0]), created: false };
       const at = this.now();
       const live = await sql<{ count: string | number }>`
-        SELECT count(*) AS count FROM rabbit_hatch_drafts WHERE owner_id = ${ownerId} AND hatched_rabbit_id IS NULL AND expires_at > ${at.toISOString()}`.execute(trx);
+        SELECT count(*) AS count FROM rabbit_hatch_drafts WHERE owner_id = ${ownerId} AND ${unfinished(at.toISOString())}`.execute(trx);
       if (Number(live.rows[0]?.count ?? 0) >= RABBIT_DRAFT_CAP) throw new RabbitError("capacity");
       const draftId = `hdr_${randomBytes(12).toString("hex")}`;
       const inserted = await sql<DraftRow>`
@@ -79,12 +84,18 @@ export class HatchDraftRepository {
     return result.rows[0] ? toDraft(result.rows[0]) : null;
   }
 
-  /** Unfinished drafts, newest first, including one held by an interrupted hatch; optionally only those from one template. */
+  /**
+   * Unfinished drafts, newest first; optionally only those from one template. The cap keeps these to ten. An owner
+   * with more (created before an expired interrupted hatch counted) still gets every interrupted hatch: those are
+   * chosen first, since the list is the only way back to the rabbit one reserved.
+   */
   async listLive(ownerId: string, filter: { templateId?: string } = {}) {
-    const result = await sql<DraftRow>`SELECT ${COLUMNS} FROM rabbit_hatch_drafts
-      WHERE owner_id = ${ownerId} AND hatched_rabbit_id IS NULL AND ${readable(this.now().toISOString())}
-        ${filter.templateId === undefined ? sql`` : sql`AND template_id = ${filter.templateId}`}
-      ORDER BY updated_at DESC LIMIT ${RABBIT_DRAFT_CAP}`.execute(this.db);
+    const result = await sql<DraftRow>`SELECT ${COLUMNS} FROM (
+        SELECT ${COLUMNS} FROM rabbit_hatch_drafts
+        WHERE owner_id = ${ownerId} AND ${unfinished(this.now().toISOString())}
+          ${filter.templateId === undefined ? sql`` : sql`AND template_id = ${filter.templateId}`}
+        ORDER BY (hatch_request_id IS NOT NULL) DESC, updated_at DESC, draft_id LIMIT ${RABBIT_DRAFT_CAP}
+      ) AS chosen ORDER BY updated_at DESC, draft_id`.execute(this.db);
     return result.rows.map(toDraft);
   }
 

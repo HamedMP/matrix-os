@@ -215,6 +215,36 @@ describe("Hatch activation", () => {
     expect((await h.request(path)).status).toBe(404);
   });
 
+  it("counts and lists an expired interrupted Hatch as an unfinished draft, however many newer drafts exist (Codex r6 P1-4)", async () => {
+    const h = await setup();
+    const draft = await h.createDraft();
+    const path = `/api/rabbits/drafts/${draft.draftId}`;
+    h.faults.abortActivation = true;
+    expect((await h.request(`${path}/hatch`, "POST", { baseRevision: draft.revision, clientRequestId: "req_hatch_interrupted" })).status).toBe(503);
+    h.faults.abortActivation = false;
+    await sql`UPDATE rabbit_hatch_drafts SET expires_at = now() - interval '1 second', updated_at = now() - interval '31 days'
+      WHERE draft_id = ${draft.draftId}`.execute(h.db);
+    const create = (index: number) => h.request("/api/rabbits/drafts", "POST", { clientRequestId: `req_newer_${index}`, payload: settings });
+    const list = async () => (await (await h.request("/api/rabbits/drafts")).json() as { drafts: { draftId: string; updatedAt: string }[] }).drafts;
+    // The interrupted Hatch is still recoverable by ID, so it is one of the owner's ten unfinished drafts.
+    const created: number[] = [];
+    for (let index = 0; index < 10; index += 1) created.push((await create(index)).status);
+    expect(created).toEqual([...Array<number>(9).fill(201), 429]);
+    expect(await list()).toHaveLength(10);
+    expect((await list()).at(-1)).toMatchObject({ draftId: draft.draftId, hatchRequestId: "req_hatch_interrupted", hatchedRabbitId: null });
+    // An owner who already had more than ten (created before the interrupted one counted) still sees it.
+    await sql`INSERT INTO rabbit_hatch_drafts (owner_id, draft_id, client_request_id, step, source, payload, created_at, updated_at, expires_at)
+      SELECT owner_id, 'hdr_' || repeat('e', 24), 'req_newer_extra', step, source, payload, now(), now(), now() + interval '30 days'
+      FROM rabbit_hatch_drafts WHERE draft_id = ${draft.draftId}`.execute(h.db);
+    const listed = await list();
+    expect(listed).toHaveLength(10);
+    expect(listed.map((entry) => entry.draftId)).toContain(draft.draftId);
+    expect(listed.map((entry) => entry.updatedAt)).toEqual(listed.map((entry) => entry.updatedAt).sort().reverse());
+    // Finishing it frees its slot.
+    expect((await h.request(`${path}/hatch`, "POST", { baseRevision: draft.revision, clientRequestId: "req_hatch_interrupted" })).status).toBe(200);
+    expect((await list()).map((entry) => entry.draftId)).not.toContain(draft.draftId);
+  });
+
   it("holds a claimed draft against Start over from the moment its Hatch reserves a rabbit", async () => {
     const h = await setup();
     const draft = await h.createDraft();
