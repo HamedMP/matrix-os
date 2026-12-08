@@ -1,0 +1,21 @@
+# Studio v2 M2 (spec 2794): run on the iOS simulator against a local gateway
+# with Metro started as EXPO_PUBLIC_MATRIX_FLAGS=studio_v2,studio_v2_mobile.
+#   maestro test apps/mobile/e2e/flows/m2-studio.yaml
+appId: com.matrixos.mobile
+---
+- launchApp
+- assertVisible: "Studio"
+- assertVisible:
+    id: "computer-card-all"
+- tapOn:
+    id: "studio-filter-working"
+- tapOn:
+    id: "studio-filter-all"
+- tapOn: "New session"
+- assertVisible: "Start"
+- tapOn:
+    id: "new-session-start"
+- assertVisible:
+    id: "studio-session-list"
+- tapOn: "Studio"
+- assertVisible: "Studio"
