@@ -55,7 +55,7 @@ import {
   webGalleryLauncherIconUrl,
   resolveWebDesktopBuiltInLaunch,
 } from "@/lib/web-desktop-app-launch";
-import { useWebStoreEnabled, withMatrixStoreEntry } from "@/components/store/use-web-store-launcher";
+import { useWebStoreCommands, useWebStoreEnabled, withMatrixStoreEntry } from "@/components/store/use-web-store-launcher";
 import {
   createOsViewLayoutMemory,
   transitionOsViewLayout,
@@ -867,6 +867,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
   ) : null;
 
   const storeEnabled = useWebStoreEnabled();
+  useWebStoreCommands(storeEnabled, openAppOrFocus);
   const launcherApps = useMemo(
     () => withMatrixStoreEntry(buildWebDesktopLauncherApps(installedApps, desktopMode), storeEnabled),
     [installedApps, desktopMode, storeEnabled],
