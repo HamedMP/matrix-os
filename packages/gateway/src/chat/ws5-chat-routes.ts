@@ -1,0 +1,25 @@
+import type { Context, Hono } from "hono";
+import type { RequestPrincipal } from "../request-principal.js";
+import type { CanonicalChatOrchestrator } from "./orchestrator.js";
+import type { ChatRepository } from "./repository.js";
+import { MasterChatRepository } from "./master-chat-repository.js";
+import { createMasterChatRoutes } from "./master-chat-routes.js";
+
+export interface Ws5ChatRouteOptions {
+  app: Hono;
+  chatRepository: ChatRepository | null;
+  orchestrator: CanonicalChatOrchestrator | null;
+  getPrincipal(context: Context): RequestPrincipal;
+}
+
+/**
+ * Every WS-5 (spec 2783) chat route, mounted with one line ahead of the canonical `/api/chats/:chatId`
+ * routes so their literal segments (`master`, `fork`, `rewind`) are never parsed as Chat ids.
+ */
+export function registerWs5ChatRoutes(options: Ws5ChatRouteOptions): void {
+  const { app, chatRepository, getPrincipal } = options;
+  app.route("/", createMasterChatRoutes({
+    repository: chatRepository ? new MasterChatRepository(chatRepository) : null,
+    getPrincipal,
+  }));
+}
