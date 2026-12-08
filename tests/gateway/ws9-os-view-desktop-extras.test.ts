@@ -198,3 +198,23 @@ describe("WS-9 v1 patch that asks for extras", () => {
     await repository.destroy();
   });
 });
+describe("WS-9 desktop extras caps after merging", () => {
+  it("answers 400, not 500, when a patch would push icon records past 512", async () => {
+    const pglite = await KyselyPGlite.create();
+    const repository = new OsViewStateRepository(pglite.dialect);
+    await repository.bootstrap();
+    const app = new Hono();
+    app.route("/api/os-view-state", createOsViewStateRoutes({ repository, getOwnerId: () => "owner-1", desktopExtrasEnabled: () => true }));
+    await app.request("/api/os-view-state");
+    const meta = (from: number, count: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`apps/a${from + index}`, { addedAt: "2026-12-08T00:00:00.000Z" }]));
+    const send = (baseRevision: number, seed: string, iconMeta: Record<string, unknown>) => app.request("/api/os-view-state", {
+      method: "PATCH", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ baseRevision, mutationId: `osvm_${seed.repeat(32)}`, patch: { desktopExtras: { iconMeta } } }),
+    });
+    expect((await send(1, "1", meta(0, 512))).status).toBe(200);
+    const over = await send(2, "2", meta(1000, 1));
+    expect(over.status).toBe(400);
+    await expect(over.json()).resolves.toEqual({ error: "Too many desktop items" });
+    await repository.destroy();
+  });
+});

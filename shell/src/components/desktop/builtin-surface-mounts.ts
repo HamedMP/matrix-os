@@ -1,4 +1,4 @@
 // One import line per workstream that registers a built-in window through
 // `registerBuiltinSurface` (ws9-builtins.tsx). Keep this file additive: each
 // line imports a module whose top level calls `registerBuiltinSurface(...)`.
-export {};
+import "../browser-app/register";

@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { createElement, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 
 /**
  * The built-in window registry (spec 2787 C1, interfaces.md WS-9): a
@@ -107,7 +107,7 @@ export function RegisteredBuiltinSurface(props: BuiltinSurfaceProps & { fallback
   if (!Surface) return fallback;
   return (
     <div className="h-full w-full overflow-hidden" data-builtin-surface={basePath(surfaceProps.path)}>
-      <Surface {...surfaceProps} />
+      {createElement(Surface, surfaceProps)}
     </div>
   );
 }

@@ -1,0 +1,253 @@
+"use client";
+
+import { ArrowLeft, ArrowRight, Cloud, Globe2, Laptop, Monitor, Plus, RotateCw, Server, X } from "lucide-react";
+import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { normalizeBrowserUrl, type BrowserTab, type BrowserTabMode, type BrowserTabsState } from "@matrix-os/contracts";
+import { browserTabTitle, EMPTY_BROWSER_TABS, newBrowserTabId, parseBrowserTabs, reduceBrowserTabs } from "./tab-store";
+
+/** One computer the Browser can open tabs on (B-4). */
+export interface BrowserComputer {
+  id: string;
+  name: string;
+  kind: "cloud" | "this_mac" | "ssh";
+  status: "online" | "offline" | "connecting";
+  /** The computer runs the streamed (KasmVNC Chrome) browser (B-5). */
+  streamed: boolean;
+}
+
+export interface BrowserAppPersistence {
+  load(): unknown;
+  save(state: BrowserTabsState): void;
+}
+
+export interface BrowserAppProps {
+  computers: readonly BrowserComputer[];
+  /** `web`: Web Desktop / Web Canvas, streamed only (PE-1). `electron` adds routed tabs (C2). */
+  platform: "web" | "electron";
+  /** The streamed browser of one computer. One remote Chrome per computer, shared by its tabs. */
+  renderStreamed: (computer: BrowserComputer, active: boolean) => ReactNode;
+  persistence?: BrowserAppPersistence;
+  /** Opens a URL straight away (e.g. a preview port). */
+  initialUrl?: string;
+  active?: boolean;
+}
+
+function ComputerIcon({ kind }: { kind: BrowserComputer["kind"] }) {
+  if (kind === "this_mac") return <Laptop size={12} aria-hidden="true" />;
+  if (kind === "ssh") return <Server size={12} aria-hidden="true" />;
+  return <Cloud size={12} aria-hidden="true" />;
+}
+
+/** The "via <computer>" chip; streamed tabs say so (B-1, B-5). */
+export function ViaChip({ computer, mode }: { computer: BrowserComputer | undefined; mode: BrowserTabMode }) {
+  const label = mode === "streamed" ? "streamed" : computer ? `via ${computer.name}` : "via ?";
+  return (
+    <span
+      data-via-chip={mode}
+      className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium"
+      style={{ background: "color-mix(in srgb, var(--accent, #2563eb) 12%, transparent)", color: "var(--accent, #2563eb)" }}
+    >
+      {mode === "streamed" ? <Server size={11} aria-hidden="true" /> : computer ? <ComputerIcon kind={computer.kind} /> : null}
+      {label}
+    </span>
+  );
+}
+
+/** B-4: the open-on picker. Offline computers are disabled with a reason; Streamed is an explicit choice. */
+export function OpenOnPicker({
+  computers,
+  platform,
+  selectedId,
+  onPick,
+}: {
+  computers: readonly BrowserComputer[];
+  platform: BrowserAppProps["platform"];
+  selectedId: string | null;
+  onPick: (computer: BrowserComputer, mode: BrowserTabMode) => void;
+}) {
+  return (
+    <ul role="listbox" aria-label="Open on" className="w-full max-w-[420px] rounded-xl border p-1" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.1))" }}>
+      {computers.map((computer) => {
+        const reason = computer.status === "offline"
+          ? `${computer.name} is offline`
+          : platform === "web" && !computer.streamed
+            ? `Streamed browser isn't available on ${computer.name}`
+            : null;
+        return (
+          <li key={computer.id} role="option" aria-selected={selectedId === computer.id} aria-disabled={reason !== null}>
+            <button
+              type="button"
+              disabled={reason !== null}
+              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] hover:bg-[var(--bg-hover,rgba(0,0,0,.05))] disabled:cursor-not-allowed disabled:opacity-50"
+              onClick={() => onPick(computer, platform === "web" ? "streamed" : "routed")}
+            >
+              <ComputerIcon kind={computer.kind} />
+              <span className="flex-1">{computer.name}</span>
+              <span className="text-[12px] opacity-60">{reason ?? (platform === "web" ? "Streamed" : "Routed")}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function NewTabPage({ tab, computers, platform, onPick, onSubmitUrl }: {
+  tab: BrowserTab;
+  computers: readonly BrowserComputer[];
+  platform: BrowserAppProps["platform"];
+  onPick: (computer: BrowserComputer, mode: BrowserTabMode) => void;
+  onSubmitUrl: (url: string) => void;
+}) {
+  const computer = computers.find((candidate) => candidate.id === tab.computerId);
+  const [value, setValue] = useState("");
+  return (
+    <div data-browser-new-tab className="flex h-full flex-col items-center justify-center gap-4 p-8">
+      <Globe2 size={32} aria-hidden="true" className="opacity-40" />
+      <p className="text-[15px] font-medium">New tab on {computer?.name ?? "a computer"}</p>
+      {platform === "web" ? <p className="text-[13px] opacity-60">On the web, tabs are streamed from the computer's own browser.</p> : null}
+      <form
+        className="w-full max-w-[420px]"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const url = normalizeBrowserUrl(value);
+          if (url) onSubmitUrl(url);
+        }}
+      >
+        <input
+          aria-label="Search or enter address"
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          placeholder="Search or enter address"
+          className="h-9 w-full rounded-lg border px-3 text-[13px] outline-none focus-visible:ring-2"
+          style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.12))", background: "var(--bg-surface, #fff)" }}
+        />
+      </form>
+      <p className="text-[12px] opacity-60">Open on</p>
+      <OpenOnPicker computers={computers} platform={platform} selectedId={tab.computerId} onPick={onPick} />
+    </div>
+  );
+}
+
+const iconButton = "rounded p-1 hover:bg-[var(--bg-hover,rgba(0,0,0,.06))] disabled:opacity-30";
+
+/**
+ * One Browser app (spec 2787 B-1) for Web Desktop, Web Canvas and Electron
+ * Desktop: a tab strip mixing computers with via chips, a URL bar and the
+ * new-tab page. On the web every tab is streamed (PE-1).
+ */
+export function BrowserApp({ computers, platform, renderStreamed, persistence, initialUrl, active = true }: BrowserAppProps) {
+  const [state, dispatch] = useReducer(reduceBrowserTabs, undefined, () => persistence ? parseBrowserTabs(persistence.load()) : EMPTY_BROWSER_TABS);
+  const opened = useRef(false);
+  const defaultComputer = computers.find((computer) => computer.id === state.lastComputerId && computer.status !== "offline")
+    ?? computers.find((computer) => computer.status !== "offline" && (platform !== "web" || computer.streamed))
+    ?? computers[0];
+
+  useEffect(() => {
+    persistence?.save(state);
+  }, [persistence, state]);
+
+  useEffect(() => {
+    if (opened.current || !defaultComputer) return;
+    opened.current = true;
+    if (initialUrl || state.tabs.length === 0) {
+      const url = initialUrl ? normalizeBrowserUrl(initialUrl) ?? "" : "";
+      dispatch({ kind: "open", tabId: newBrowserTabId(), computerId: defaultComputer.id, mode: platform === "web" ? "streamed" : "routed", url });
+    }
+  }, [defaultComputer, initialUrl, platform, state.tabs.length]);
+
+  const tab = state.tabs.find((candidate) => candidate.tabId === state.activeTabId) ?? null;
+  const computer = tab ? computers.find((candidate) => candidate.id === tab.computerId) : undefined;
+  const openTab = () => {
+    if (!defaultComputer) return;
+    dispatch({ kind: "open", tabId: newBrowserTabId(), computerId: defaultComputer.id, mode: platform === "web" ? "streamed" : "routed", url: "" });
+  };
+  const streamedComputers = new Set(state.tabs.filter((candidate) => candidate.mode === "streamed").map((candidate) => candidate.computerId));
+
+  return (
+    <section
+      aria-label="Browser"
+      data-browser-app={platform}
+      className="flex h-full min-h-0 w-full flex-col text-[13px]"
+      style={{ background: "var(--bg-surface, var(--background, #fff))", color: "var(--text-primary, var(--foreground, #111))" }}
+      onKeyDown={(event) => {
+        if ((event.metaKey || event.ctrlKey) && event.key === "t") { event.preventDefault(); openTab(); }
+        else if ((event.metaKey || event.ctrlKey) && event.key === "w" && tab) { event.preventDefault(); dispatch({ kind: "close", tabId: tab.tabId }); }
+      }}
+    >
+      <div role="tablist" aria-label="Browser tabs" className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b px-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+        {state.tabs.map((candidate) => {
+          const tabComputer = computers.find((entry) => entry.id === candidate.computerId);
+          const selected = candidate.tabId === state.activeTabId;
+          return (
+            <div key={candidate.tabId} className="flex shrink-0 items-center rounded-md" style={{ background: selected ? "var(--bg-selected, rgba(0,0,0,.07))" : undefined }}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                className="flex max-w-[220px] items-center gap-1.5 px-2 py-1"
+                onClick={() => dispatch({ kind: "activate", tabId: candidate.tabId })}
+              >
+                <Globe2 size={13} aria-hidden="true" className="opacity-60" />
+                <span className="truncate">{browserTabTitle(candidate)}</span>
+                <ViaChip computer={tabComputer} mode={candidate.mode} />
+              </button>
+              <button type="button" aria-label={`Close ${browserTabTitle(candidate)}`} className={iconButton} onClick={() => dispatch({ kind: "close", tabId: candidate.tabId })}>
+                <X size={12} />
+              </button>
+            </div>
+          );
+        })}
+        <button type="button" aria-label="New tab" className={iconButton} onClick={openTab}><Plus size={14} /></button>
+      </div>
+      {tab ? (
+        <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+          <button type="button" aria-label="Back" className={iconButton} disabled><ArrowLeft size={14} /></button>
+          <button type="button" aria-label="Forward" className={iconButton} disabled><ArrowRight size={14} /></button>
+          <button type="button" aria-label="Reload" className={iconButton} disabled={tab.mode === "streamed"}><RotateCw size={14} /></button>
+          <div className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2" style={{ background: "var(--bg-hover, rgba(0,0,0,.04))" }}>
+            <span className="min-w-0 flex-1 truncate opacity-70" data-browser-url>
+              {tab.mode === "streamed" ? (tab.url || "Type the address in the streamed browser below") : tab.url || "New tab"}
+            </span>
+            <ViaChip computer={computer} mode={tab.mode} />
+          </div>
+        </div>
+      ) : null}
+      {tab?.mode === "streamed" && platform === "web" ? (
+        <div role="note" className="flex shrink-0 items-center gap-2 px-3 py-1.5 text-[12px]" style={{ background: "color-mix(in srgb, var(--accent, #2563eb) 8%, transparent)", color: "var(--accent, #2563eb)" }}>
+          <Monitor size={13} aria-hidden="true" />
+          Web Desktop · this browser is streamed from {computer?.name ?? "your computer"}. Routed tabs (via a computer) need Electron Desktop.
+        </div>
+      ) : null}
+      <div className="relative min-h-0 flex-1">
+        {tab === null ? (
+          <div className="flex h-full items-center justify-center"><button type="button" className="rounded-md border px-3 py-1" onClick={openTab}>Open a tab</button></div>
+        ) : null}
+        {tab && !tab.url && tab.mode !== "streamed" ? (
+          <NewTabPage
+            tab={tab}
+            computers={computers}
+            platform={platform}
+            onPick={(next, mode) => dispatch({ kind: "move", tabId: tab.tabId, computerId: next.id, mode })}
+            onSubmitUrl={(url) => dispatch({ kind: "navigate", tabId: tab.tabId, url })}
+          />
+        ) : null}
+        {tab && tab.mode === "streamed" && (!computer || computer.status === "offline" || !computer.streamed) ? (
+          <div role="status" className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
+            <p className="text-[14px] font-medium">{!computer ? "This computer isn't connected" : computer.status === "offline" ? `${computer.name} is offline` : `Streamed browser isn't available on ${computer.name}`}</p>
+            <OpenOnPicker computers={computers} platform={platform} selectedId={tab.computerId} onPick={(next, mode) => dispatch({ kind: "move", tabId: tab.tabId, computerId: next.id, mode })} />
+          </div>
+        ) : null}
+        {/* One streamed view per computer stays mounted while any of its tabs exists, so switching tabs never reconnects. */}
+        {computers.filter((entry) => streamedComputers.has(entry.id) && entry.streamed && entry.status !== "offline").map((entry) => {
+          const visible = tab?.mode === "streamed" && tab.computerId === entry.id;
+          return (
+            <div key={entry.id} className="absolute inset-0" hidden={!visible} data-streamed-computer={entry.id}>
+              {renderStreamed(entry, active && visible)}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}

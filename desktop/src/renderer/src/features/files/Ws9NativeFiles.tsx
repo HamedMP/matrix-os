@@ -1,10 +1,18 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { FilesListPageSchema, type MatrixComputer } from "@matrix-os/contracts";
+import {
+  FileVersionsResponseSchema,
+  FilesListPageSchema,
+  FilesVersionRestoreResponseSchema,
+  type MatrixComputer,
+} from "@matrix-os/contracts";
 import {
   FilesExplorer,
   FilesProviderError,
+  createFilesViewPreferences,
   filesErrorForStatus,
+  previewRangeHeader,
+  setFilesListingScope,
   type FilesComputer,
   type FilesProvider,
 } from "@matrix-os/ui/files-explorer";
@@ -12,13 +20,66 @@ import { AppError } from "../../../../shared/app-error";
 import type { ApiClient } from "../../lib/api";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
+import { useFilesNavigation } from "../../stores/files-navigation";
+import { isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
 import { openExactFileInDesktopEditor } from "../editor/desktop-editor-store";
 import { openFileWithDefaultApp, openWithFailureMessage } from "./office-open-with";
 
 const MAX_COMPUTERS = 32;
 
+function asFilesError(error: unknown): unknown {
+  if (error instanceof AppError && typeof error.httpStatus === "number") return new FilesProviderError(filesErrorForStatus(error.httpStatus));
+  if (error instanceof AppError) return new FilesProviderError("offline");
+  return error;
+}
+
+const VIEW_PREFERENCES_KEY = "matrix.ws9.files.views.v1";
+const viewPreferences = createFilesViewPreferences({
+  load() {
+    try {
+      const raw = window.localStorage.getItem(VIEW_PREFERENCES_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (error: unknown) {
+      console.warn("[files] Saved views unreadable:", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    }
+  },
+  save(entries) {
+    try {
+      window.localStorage.setItem(VIEW_PREFERENCES_KEY, JSON.stringify(entries));
+    } catch (error: unknown) {
+      console.warn("[files] Views not saved:", error instanceof Error ? error.name : "UnknownError");
+    }
+  },
+});
+
 function nativeFilesProvider(api: ApiClient): FilesProvider {
   return {
+    async read(path, maxBytes, signal) {
+      try {
+        // A prefix read: a file over the preview cap shows its beginning instead of "No preview".
+        return await api.getBlob(`/api/files/media?${new URLSearchParams({ path })}`, { maxBytes, signal, headers: previewRangeHeader(maxBytes) });
+      } catch (error: unknown) {
+        if (error instanceof AppError && error.httpStatus === 416) return new Blob([]);
+        throw asFilesError(error);
+      }
+    },
+    versions: {
+      async list(path) {
+        try {
+          return FileVersionsResponseSchema.parse(await api.get<unknown>(`/api/files/versions?${new URLSearchParams({ path })}`));
+        } catch (error: unknown) {
+          throw asFilesError(error);
+        }
+      },
+      async restore(path, commit) {
+        try {
+          return FilesVersionRestoreResponseSchema.parse(await api.post<unknown>("/api/files/versions/restore", { path, commit }));
+        } catch (error: unknown) {
+          throw asFilesError(error);
+        }
+      },
+    },
     async list(path, options = {}) {
       const query = new URLSearchParams({ path, limit: String(options.limit ?? 500) });
       if (options.cursor) query.set("cursor", options.cursor);
@@ -45,10 +106,13 @@ function computerId(computer: MatrixComputer): string {
  * never switches the app's active computer.
  */
 // swarm-stub: useStudioComputers() + clientFor(computerId) from WS-3; `This Mac` (local provider) lands in B2.
-export function Ws9NativeFiles() {
+export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisabled?: boolean } = {}) {
   const api = useConnection((state) => state.api);
   const activeSlot = useConnection((state) => state.runtimeSlot);
   const runtimeComputers = useRuntimeComputers((state) => state.computers);
+  const authGeneration = useConnection((state) => state.authGeneration);
+  // Cached offline listings belong to this sign-in only (idempotent; runs before the explorer reads the cache).
+  setFilesListingScope(`native:${authGeneration}`);
   const refresh = useRuntimeComputers((state) => state.refresh);
   useEffect(() => { void refresh(); }, [refresh]);
 
@@ -82,15 +146,32 @@ export function Ws9NativeFiles() {
     const isCurrent = () => useConnection.getState().runtimeSlot === slot && useConnection.getState().authGeneration === generation;
     void openFileWithDefaultApp(path, { api: connection.api.forRuntime(slot), isCurrent }).then((result) => {
       if (result.status === "opened") return;
+      // The account or computer changed while the file was opening: open nothing anywhere.
+      if (result.status === "stale" || !isCurrent()) return;
       if (result.status === "failed") toast.error(openWithFailureMessage(result.app, path));
       else if (!openExactFileInDesktopEditor(path)) toast.error("The file could not be opened in the editor.");
     });
   }, []);
 
+  // "Open in Files" and project-folder requests (chat links, Projects, Desktop menus).
+  const navigation = useFilesNavigation((state) => state.request);
+  const [request, setRequest] = useState<{ id: number; location: { computerId: string; path: string } } | null>(null);
+  useEffect(() => {
+    if (!navigation) return;
+    useFilesNavigation.getState().consume(navigation);
+    if (navigation.runtimeSlot !== activeSlot || navigation.authGeneration !== authGeneration || !isCurrentRuntimeGeneration(navigation.generation)) return;
+    // Organization drives stay in today's Files until the shared explorer lists them.
+    if (navigation.driveScopeId) { toast("Organization drives are not in this Files view yet."); return; }
+    const path = navigation.project && navigation.directory === false
+      ? navigation.path.split("/").slice(0, -1).join("/")
+      : navigation.path;
+    setRequest((current) => ({ id: (current?.id ?? 0) + 1, location: { computerId: `computer:${activeSlot}`, path } }));
+  }, [activeSlot, authGeneration, navigation]);
+
   const initial = computers.find((computer) => computer.id === `computer:${activeSlot}`);
   return (
     <div className="h-full w-full" data-ws9-files>
-      <FilesExplorer computers={computers} initialLocation={initial ? { computerId: initial.id, path: "" } : undefined} onOpenFile={openFile} />
+      <FilesExplorer computers={computers} initialLocation={initial ? { computerId: initial.id, path: "" } : undefined} request={request} transfersDisabled={transfersDisabled} onOpenFile={openFile} viewPreferences={viewPreferences} />
     </div>
   );
 }

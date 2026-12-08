@@ -4,11 +4,15 @@ import {
   ArrowLeft,
   ArrowRight,
   Cloud,
+  Columns3,
   File as FileGlyph,
   Folder,
+  GalleryHorizontal,
   HardDrive,
   Home,
+  LayoutGrid,
   Laptop,
+  List as ListGlyph,
   PanelRight,
   RotateCw,
   Server,
@@ -22,6 +26,8 @@ import { applySelectionGesture, EMPTY_SELECTION, reconcileSelection, type FileSe
 import { cachedFilesListing, useFilesListing, type FilesListingState } from "./use-files-listing";
 import { virtualWindow } from "./virtual-window";
 import { FilesPreviewPane } from "./FilesPreviewPane";
+import { FilesColumnView, FilesGalleryView, FilesIconView, FilesQuickLook } from "./FilesViews";
+import { createFilesViewPreferences, type FilesViewMode, type FilesViewPreferences } from "./view-preferences";
 
 export const FILES_ROW_HEIGHT = 28;
 
@@ -39,7 +45,16 @@ export interface FilesExplorerProps {
   variant?: "window" | "panel";
   /** Wake/reconnect for an offline computer (F-13); hidden when absent. */
   onReconnect?: (computer: FilesComputer) => void;
+  /** Per-folder view memory (F-4, 500 folders); in-memory when absent. */
+  viewPreferences?: FilesViewPreferences;
 }
+
+const VIEW_BUTTONS: Array<{ mode: FilesViewMode; label: string; Icon: typeof ListGlyph }> = [
+  { mode: "icons", label: "Icons", Icon: LayoutGrid },
+  { mode: "list", label: "List", Icon: ListGlyph },
+  { mode: "columns", label: "Columns", Icon: Columns3 },
+  { mode: "gallery", label: "Gallery", Icon: GalleryHorizontal },
+];
 
 const STATUS_DOT: Record<FilesComputer["status"], string> = {
   online: "var(--success, #16a34a)",
@@ -247,6 +262,8 @@ function ListingBody({
   onOpen,
   onRetry,
   onReconnect,
+  mode,
+  folder,
 }: {
   listing: FilesListingState;
   computer: FilesComputer;
@@ -255,6 +272,8 @@ function ListingBody({
   onOpen: (entry: FileEntry) => void;
   onRetry: () => void;
   onReconnect?: (computer: FilesComputer) => void;
+  mode: FilesViewMode;
+  folder: string;
 }) {
   if (listing.status === "loading" && listing.entries.length === 0) {
     return listing.showSkeleton ? <Skeleton /> : <div className="flex-1" aria-busy="true" />;
@@ -283,6 +302,8 @@ function ListingBody({
   if (listing.entries.length === 0) {
     return <FilesState icon={<Folder size={28} />} headline="This folder is empty" body="Drop files here, or ask an agent to create some." />;
   }
+  if (mode === "icons") return <FilesIconView entries={listing.entries} selection={selection} onSelection={onSelection} onOpen={onOpen} />;
+  if (mode === "gallery") return <FilesGalleryView entries={listing.entries} selection={selection} onSelection={onSelection} onOpen={onOpen} computer={computer} folder={folder} />;
   return (
     <>
       <FilesList entries={listing.entries} selection={selection} dimmed={false} onSelection={onSelection} onOpen={onOpen} />
@@ -296,7 +317,11 @@ function ListingBody({
  * Desktop and WS-3's Studio right panel. Every request goes to the selected
  * computer's own provider; switching computers never re-binds the app's runtime.
  */
-export function FilesExplorer({ computers, initialLocation, onOpenFile, variant = "window", onReconnect }: FilesExplorerProps) {
+export function FilesExplorer({ computers, initialLocation, onOpenFile, variant = "window", onReconnect, viewPreferences }: FilesExplorerProps) {
+  const [fallbackPreferences] = useState(() => createFilesViewPreferences());
+  const preferences = viewPreferences ?? fallbackPreferences;
+  const [, setPreferenceRevision] = useState(0);
+  const [quickLook, setQuickLook] = useState(false);
   const firstComputer = computers.find((computer) => computer.id === initialLocation?.computerId) ?? computers[0];
   const [location, setLocation] = useState<FilesLocation>(() => ({ computerId: firstComputer?.id ?? "", path: initialLocation?.path ?? "" }));
   const [history, setHistory] = useState<{ back: FilesLocation[]; forward: FilesLocation[] }>({ back: [], forward: [] });
@@ -344,12 +369,30 @@ export function FilesExplorer({ computers, initialLocation, onOpenFile, variant 
   }
 
   const crumbs = filePathCrumbs(location.path);
+  const mode: FilesViewMode = variant === "panel" ? "list" : preferences.get(computer.id, location.path);
+  const setMode = (next: FilesViewMode) => {
+    preferences.set(computer.id, location.path, next);
+    setPreferenceRevision((revision) => revision + 1);
+  };
+  const focusedEntry = entries.find((entry) => entry.name === visibleSelection.focus) ?? null;
   return (
     <div
       className="flex h-full min-h-0 w-full text-[13px]"
       data-files-explorer={variant}
       style={{ background: "var(--bg-surface, var(--background, #fff))", color: "var(--text-primary, var(--foreground, #111))" }}
       onKeyDown={(event) => {
+        const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
+        if (event.key === " " && !typing && (quickLook || focusedEntry)) {
+          event.preventDefault();
+          setQuickLook((open) => !open);
+          return;
+        }
+        if (quickLook && event.key === "Escape") { event.preventDefault(); setQuickLook(false); return; }
+        if (quickLook && (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "ArrowRight" || event.key === "ArrowLeft")) {
+          event.preventDefault();
+          setSelection(applySelectionGesture(visibleSelection, order, { kind: "move", delta: event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1 }));
+          return;
+        }
         if ((event.metaKey || event.ctrlKey) && event.key === "[") { event.preventDefault(); back(); }
         else if ((event.metaKey || event.ctrlKey) && event.key === "]") { event.preventDefault(); forward(); }
         else if ((event.metaKey || event.ctrlKey) && event.key === "ArrowUp" && location.path) {
@@ -383,7 +426,7 @@ export function FilesExplorer({ computers, initialLocation, onOpenFile, variant 
           </SidebarSection>
         </nav>
       ) : null}
-      <section className="flex min-w-0 flex-1 flex-col" aria-label={`Files on ${computer.name}`}>
+      <section className="relative flex min-w-0 flex-1 flex-col" aria-label={`Files on ${computer.name}`}>
         <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
           <button type="button" aria-label="Back" disabled={history.back.length === 0} onClick={back} className="rounded p-1 disabled:opacity-30"><ArrowLeft size={15} /></button>
           <button type="button" aria-label="Forward" disabled={history.forward.length === 0} onClick={forward} className="rounded p-1 disabled:opacity-30"><ArrowRight size={15} /></button>
@@ -406,6 +449,16 @@ export function FilesExplorer({ computers, initialLocation, onOpenFile, variant 
             ))}
           </nav>
           {variant === "window" ? (
+            <div role="group" aria-label="View" className="flex items-center">
+              {VIEW_BUTTONS.map(({ mode: buttonMode, label, Icon }) => (
+                <button key={buttonMode} type="button" aria-label={label} aria-pressed={mode === buttonMode} onClick={() => setMode(buttonMode)}
+                  className="rounded p-1" style={{ background: mode === buttonMode ? "var(--bg-selected, rgba(0,0,0,.08))" : undefined }}>
+                  <Icon size={15} />
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {variant === "window" ? (
             <button type="button" aria-label={previewOpen ? "Hide preview" : "Show preview"} aria-pressed={previewOpen} onClick={() => setPreviewOpen((open) => !open)} className="rounded p-1"><PanelRight size={15} /></button>
           ) : null}
         </div>
@@ -413,6 +466,14 @@ export function FilesExplorer({ computers, initialLocation, onOpenFile, variant 
           <div className="flex min-w-0 flex-1 flex-col">
             {computer.provider === null ? (
               <FilesState icon={<Server size={28} />} headline="Files aren't available on this computer yet" body={`${computer.name} is connected over SSH only. Its files will appear here once Matrix can read them.`} />
+            ) : mode === "columns" && effectiveListing.status !== "error" ? (
+              <FilesColumnView
+                computer={computer}
+                folder={location.path}
+                selectedFile={selectedEntry && selectedEntry.type === "file" ? selectedEntry : null}
+                onNavigate={(path) => go({ computerId: computer.id, path })}
+                onSelectFile={(entry) => setSelection(applySelectionGesture(EMPTY_SELECTION, order, { kind: "click", name: entry.name }))}
+              />
             ) : (
               <ListingBody
                 listing={effectiveListing}
@@ -422,13 +483,16 @@ export function FilesExplorer({ computers, initialLocation, onOpenFile, variant 
                 onOpen={open}
                 onRetry={() => setReloadKey((key) => key + 1)}
                 onReconnect={onReconnect}
+                mode={mode}
+                folder={location.path}
               />
             )}
           </div>
-          {previewOpen && variant === "window" && selectedEntry ? (
+          {previewOpen && variant === "window" && selectedEntry && mode !== "gallery" && mode !== "columns" ? (
             <FilesPreviewPane computer={computer} path={joinFilePath(location.path, selectedEntry.name)} entry={selectedEntry} onOpen={() => open(selectedEntry)} />
           ) : null}
         </div>
+        {quickLook && focusedEntry ? <FilesQuickLook computer={computer} folder={location.path} entry={focusedEntry} onClose={() => setQuickLook(false)} /> : null}
       </section>
     </div>
   );

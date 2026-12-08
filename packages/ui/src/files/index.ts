@@ -5,3 +5,7 @@ export * from "./file-presentation";
 export * from "./selection-model";
 export * from "./use-files-listing";
 export * from "./virtual-window";
+export * from "./FilePreviewBody";
+export * from "./FilesViews";
+export * from "./file-preview-model";
+export * from "./view-preferences";

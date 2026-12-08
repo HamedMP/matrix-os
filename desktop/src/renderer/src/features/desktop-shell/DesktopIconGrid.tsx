@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   DESKTOP_ICON_TILE_PX,
   DesktopContextMenu,
+  NewAppBadge,
   buildAppMenuItems,
   openContextMenuFromKeyboard,
   type DesktopMenuItem,
@@ -27,6 +28,9 @@ export default function DesktopIconGrid({
   iconSize = "m",
   onDragAt,
   children,
+  badgeFor,
+  onOpened,
+  onMenuOpenChange,
 }: {
   destinations: DesktopDestination[];
   placements: DesktopIconPlacement[];
@@ -39,6 +43,12 @@ export default function DesktopIconGrid({
   onDragAt?: (point: { x: number; y: number } | null) => void;
   /** Extra layers on the same grid, such as folders. */
   children?: ReactNode;
+  /** D-9: the "New" badge of a just-created app. */
+  badgeFor?: (path: string) => boolean;
+  /** Called before an icon opens its app (clears the badge). */
+  onOpened?: (path: string) => void;
+  /** Electron: lets the shell hold a renderer overlay lease while a menu is open. */
+  onMenuOpenChange?: (open: boolean) => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const layerRef = useRef<HTMLElement>(null);
@@ -68,7 +78,7 @@ export default function DesktopIconGrid({
         const items = menuItemsFor?.(destination)
           ?? buildAppMenuItems(destination.name, { open: destination.open, remove: () => onRemove(placement.path) });
         return (
-          <DesktopContextMenu key={destination.id} items={items} label={destination.name} zIndex={DESKTOP_Z_INDEX.nativeDesktopLaunchpad}>
+          <DesktopContextMenu key={destination.id} items={items} label={destination.name} zIndex={DESKTOP_Z_INDEX.nativeDesktopLaunchpad} onOpenChange={onMenuOpenChange}>
           <button
             type="button"
             aria-label={destination.name}
@@ -76,7 +86,7 @@ export default function DesktopIconGrid({
             className="pointer-events-auto group absolute flex w-[76px] touch-none flex-col items-center gap-1.5 rounded-xl px-1 py-1.5 outline-none transition-colors hover:bg-[var(--bg-hover)] focus-visible:bg-[var(--bg-hover)] data-[selected]:bg-[var(--bg-selected)]"
             style={{ left: placement.x, top: placement.y }}
             onClick={() => setSelectedId(destination.id)}
-            onDoubleClick={destination.open}
+            onDoubleClick={() => { onOpened?.(placement.path); destination.open(); }}
             onPointerDown={(event) => {
               if (event.button !== 0) return;
               const startX = event.clientX;
@@ -109,6 +119,7 @@ export default function DesktopIconGrid({
               if (openContextMenuFromKeyboard(event)) return;
               if (event.key === "Enter") {
                 event.preventDefault();
+                onOpened?.(placement.path);
                 destination.open();
               } else if (event.key === "Escape") {
                 setSelectedId(null);
@@ -143,6 +154,7 @@ export default function DesktopIconGrid({
             >
               {destination.name}
             </span>
+            {badgeFor?.(placement.path) ? <NewAppBadge /> : null}
           </button>
           </DesktopContextMenu>
         );
