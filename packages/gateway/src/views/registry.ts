@@ -7,6 +7,8 @@ export interface ViewRegistrySources {
   disabled(): Promise<Set<string>>;
   /** Installed views Matrix refuses to launch, with why (B6). Built-ins are never killed. */
   killed?(): Promise<ReadonlyMap<string, "security" | "abuse" | "broken" | "policy">>;
+  /** Installed views the watchdog marked crashed (B5); built-ins never crash out of the list. */
+  crashed?(): Promise<ReadonlySet<string>>;
   /**
    * Sandboxed views from installed apps' `contributes.views` (B5). Each entry
    * is already validated; refused manifests come back in `excluded`.
@@ -24,6 +26,7 @@ export async function listViews(sources: ViewRegistrySources): Promise<ViewList>
   });
   const installed = sources.installed ? await sources.installed() : { items: [], excluded: [] };
   const killed = sources.killed ? await sources.killed() : new Map<string, never>();
+  const crashed = sources.crashed ? await sources.crashed() : new Set<string>();
   const seen = new Set(builtins.map((view) => view.id));
   const excluded = [...installed.excluded];
   const items = [...builtins];
@@ -44,7 +47,7 @@ export async function listViews(sources: ViewRegistrySources): Promise<ViewList>
       continue;
     }
     const enabled = !disabled.has(view.id);
-    items.push({ ...view, enabled, state: enabled ? view.state : "disabled" });
+    items.push({ ...view, enabled, state: !enabled ? "disabled" : crashed.has(view.id) ? "crashed" : view.state });
   }
   return ViewListSchema.parse({ items, excluded: excluded.slice(0, MAX_LISTED_VIEWS) });
 }
