@@ -22,6 +22,7 @@ import type { CampaignLedgerGrant } from './campaign-claim.js';
 import { releaseExpiredHolds } from './holds-repository.js';
 import { paceInvites } from './invite-pacer.js';
 import { sendDueInvites } from './outbox-sender.js';
+import { pruneWaitlistHistory } from './retention.js';
 import type { GrowthMailer } from './growth-mailer.js';
 import { startGrowthWorkers, type GrowthWorker, type RunningWorkers } from './workers.js';
 
@@ -152,6 +153,7 @@ export function registerGrowthWorkers(input: {
       }
     }) },
     { name: 'milestone-receipts-prune', intervalMs: 60 * 60_000, run: async (db, at) => { await pruneMilestoneReceipts(db, at); } },
+    { name: 'waitlist-retention', intervalMs: 60 * 60_000, run: pruneWaitlistHistory },
     // Not single-flight: each invitation takes the owner's deletion lock, then the capacity lock, in its
     // own transaction. A pass-wide transaction would hold the capacity lock while taking the next
     // owner's lock and could deadlock with a free admission. Concurrent passes stay exact because room
