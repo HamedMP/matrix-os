@@ -8,7 +8,8 @@ import type { AgentsClient } from "./agents-client.js";
 import { useAgentsInbox } from "./use-agents-inbox.js";
 import { runningInventory } from "./inbox-model.js";
 import { SpawnPicker } from "./SpawnPicker.js";
-import { RunningTab } from "./RunningTab.js";
+import { RunningControls, type RunningGrouping } from "./RunningControls.js";
+import { RunningTab, type RunningView } from "./RunningTab.js";
 import { ActivityView } from "./ActivityView.js";
 import { RacesTab } from "./RacesTab.js";
 import { RaceLauncher } from "./RaceLauncher.js";
@@ -31,12 +32,17 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits }: {
   const [racing, setRacing] = useState(false);
   const [selectedTab, setTab] = useState<AgentsTab>("activity");
   const tab = selectedTab === "rabbits" && !rabbits ? "activity" : selectedTab;
+  const [grouping, setGrouping] = useState<RunningGrouping>("Status");
+  const [runningView, setRunningView] = useState<RunningView>("cards");
+  const [scopeId, setScopeId] = useState<string | null>(null);
+  const scope = computers.find((computer) => computer.computerId === scopeId);
   const needsCount = computers.reduce((total, computer) => total + Object.values(computer.items).filter((item) => isNeedsYou(item.kind)).length, 0);
   const { count: runningCount } = runningInventory(computers);
-  const machineCount = computerCount ?? computers.length;
+  const scopedRunning = tab === "running" && scope ? runningInventory([scope]).count : runningCount;
+  const machineCount = tab === "running" && scope ? 1 : (computerCount ?? computers.length);
   const subtitle = `across ${machineCount} ${machineCount === 1 ? "computer" : "computers"}`;
   const allRead = computers.every((computer) => Object.values(computer.items).every((item) => item.readAt));
-  const spawnComputer = computers[0]?.computerId ?? null;
+  const spawnComputer = (tab === "running" ? scope?.computerId : null) ?? computers[0]?.computerId ?? null;
   const spawnClient = spawnComputer ? store.clientFor(spawnComputer) : null;
   const tabs: ReadonlyArray<{ id: AgentsTab; label: string; count?: number | null; color?: string }> = [
     { id: "running", label: "Running", count: runningCount },
@@ -49,7 +55,9 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits }: {
     style={{ background: "var(--studio-surface-base, var(--card))", color: "var(--studio-text-primary, var(--foreground))" }}>
     <header className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2">
       <h1 className="text-lg font-semibold">Agents</h1>
-      <p className="text-xs" style={muted}>{tab === "running" && runningCount !== null ? `${runningCount} ${subtitle}` : subtitle}</p>
+      <p className="text-xs" style={muted}>{tab === "running" && scopedRunning !== null ? `${scopedRunning} ${subtitle}` : subtitle}</p>
+      {tab === "running" ? <RunningControls computers={computers} computerId={scope?.computerId ?? null}
+        grouping={grouping} onGrouping={(next) => { setGrouping(next); setRunningView("cards"); }} onComputer={setScopeId} /> : null}
       <AgentsPageAction tab={tab} canLaunch={Boolean(spawnClient)} allRead={allRead}
         onMarkAllRead={() => { void store.markAllRead(device); }}
         onNewAgent={() => setSpawning(true)} onNewRace={() => setRacing(true)} />
@@ -62,7 +70,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits }: {
       </button>)}
     </nav>
     {tab === "rabbits" ? <div className="min-h-0 flex-1 overflow-y-auto">{rabbits?.content}</div> :
-      <AgentsTabBody tab={tab} store={store} onOpen={onOpen} device={device} computerId={spawnComputer} client={spawnClient}
+      <AgentsTabBody tab={tab} view={runningView} onView={setRunningView} grouping={grouping} scope={scope?.computerId ?? null} store={store} onOpen={onOpen} device={device} computerId={spawnComputer} client={spawnClient}
         version={computers[0]?.cursor ?? 0} onNewRace={() => setRacing(true)} />}
     {spawnClient ? <RaceLauncher open={racing} onClose={() => setRacing(false)} client={spawnClient} onStarted={() => setTab("races")} /> : null}
     {spawnClient && spawnComputer ? <SpawnPicker open={spawning} onClose={() => setSpawning(false)} client={spawnClient} initialTarget="tab"
@@ -88,12 +96,16 @@ function AgentsPageAction({ tab, canLaunch, allRead, onMarkAllRead, onNewAgent, 
   }
   if (!canLaunch) return null;
   return tab === "running"
-    ? <Button tone="studio" className="ml-auto" data-testid="new-agent" onClick={onNewAgent}><Plus aria-hidden size={14} />New agent</Button>
+    ? <Button tone="studio" data-testid="new-agent" onClick={onNewAgent}><Plus aria-hidden size={14} />New agent</Button>
     : <Button tone="studio" className="ml-auto" data-testid="new-race" onClick={onNewRace}>Race</Button>;
 }
 
-function AgentsTabBody({ tab, store, onOpen, device, computerId, client, version, onNewRace }: {
+function AgentsTabBody({ tab, view, onView, grouping, scope, store, onOpen, device, computerId, client, version, onNewRace }: {
   tab: AgentsTab;
+  view: RunningView;
+  onView(view: RunningView): void;
+  grouping: RunningGrouping;
+  scope: string | null;
   store: AgentsInboxStore;
   onOpen: InboxOpenHandler;
   device: string;
@@ -109,7 +121,7 @@ function AgentsTabBody({ tab, store, onOpen, device, computerId, client, version
     return <div className="min-h-0 flex-1 overflow-y-auto"><RacesTab client={client} version={version} onNewRace={onNewRace} onOpenEntry={openTab} /></div>;
   }
   if (tab === "running") {
-    return <div className="min-h-0 flex-1 overflow-y-auto"><RunningTab store={store} onOpenNode={openTab} /></div>;
+    return <div className="min-h-0 flex-1 overflow-y-auto"><RunningTab key={JSON.stringify(scope)} display={{ view, setView: onView }} grouping={grouping} scope={scope} store={store} onOpenNode={openTab} /></div>;
   }
   return <ActivityView store={store} onOpen={onOpen} device={device} />;
 }

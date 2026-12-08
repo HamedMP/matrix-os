@@ -4,6 +4,8 @@
  * `client.computer(slot).agents` once `packages/client` lands. Every response is
  * parsed with the contract schemas, so a drifting gateway fails closed here.
  */
+import { z } from "zod/v4";
+import { TerminalWorkspaceSchema } from "@matrix-os/contracts";
 import { randomRequestId } from "./request-id.js";
 import {
   AgentNodeSchema, ArchivedSessionsResponseSchema, RaceBenchmarkSchema, WaitGraphSchema,
@@ -13,6 +15,7 @@ import {
   type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type RaceBenchmark, type WaitGraph, type ProjectCi, type ProjectTestRun, type ProjectTestsState, type ChooseDecisionRequest, type DecisionGate, type Broadcast, type BroadcastRequest, type ReviewBatch, type ReviewCommentInput, type RaceDiff, type MergeRaceRequest, type MergeRaceResult, type DecideApprovalRequest, type DecideApprovalResponse,
 } from "@matrix-os/contracts/agents-orchestration";
 
+const WorkspaceListSchema = z.object({ workspaces: z.array(TerminalWorkspaceSchema).max(1_000) });
 const REQUEST_TIMEOUT_MS = 10_000;
 
 /** A surface's way to reach one computer's gateway (Web: same origin; Electron: platform host + runtime slot). */
@@ -98,6 +101,7 @@ export interface AgentsClient {
   };
   nodes: {
     list(): Promise<AgentNode[]>;
+    workspaceProjects(signal: AbortSignal): Promise<ReadonlyMap<string, string | null>>;
     send(nodeId: string, text: string): Promise<void>;
     stop(nodeId: string): Promise<void>;
     notes(nodeId: string): Promise<{ notes: SpaceNote[]; olderEvicted: number }>;
@@ -172,6 +176,12 @@ export function createAgentsClient(transport: AgentsTransport): AgentsClient {
       },
     },
     nodes: {
+      workspaceProjects(signal) {
+        return request("/api/terminal/workspaces", { method: "GET" }, (value) => new Map(
+          WorkspaceListSchema.parse(value).workspaces.map((workspace) =>
+            [workspace.id, workspace.scope === "project" ? workspace.projectId : null] as const),
+        ), signal);
+      },
       list() {
         return request("/api/agents/nodes", { method: "GET" }, (value) => NodesListResponseSchema.parse(value).nodes);
       },
