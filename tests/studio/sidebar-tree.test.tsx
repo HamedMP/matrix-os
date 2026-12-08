@@ -81,4 +81,30 @@ describe("keyboard review fixes", () => {
     fireEvent.keyDown(screen.getByRole("listbox", { name: "Computers" }), { key: "End" });
     expect(onSelect).toHaveBeenLastCalledWith("ssh:build-server");
   });
+
+  // Fault: ids differing only in punctuation shared a DOM id, so focus (and Enter) went to the wrong computer.
+  it("computers whose ids differ only in punctuation get distinct DOM ids, and focus follows the selection", async () => {
+    const { StudioSidebar, FIXTURE_COMPUTERS } = await import("@matrix-os/ui/studio");
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 0; });
+    const base = FIXTURE_COMPUTERS[2]!;
+    const computers = [{ ...base, id: "ssh:host.one", label: "host.one" }, { ...base, id: "ssh:host-one", label: "host-one" }];
+    render(<StudioSidebar computers={computers} rows={[]} selection="ssh:host.one" onSelect={vi.fn()} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} />);
+    const options = screen.getAllByRole("option");
+    expect(new Set(options.map((o) => o.id)).size).toBe(options.length);
+    fireEvent.keyDown(screen.getByRole("listbox", { name: "Computers" }), { key: "End" });
+    expect(document.activeElement).toHaveTextContent("host-one");
+    vi.unstubAllGlobals();
+  });
+
+  // Fault: after scrolling the focused row out of the window every row had tabIndex -1, so Tab skipped the tree.
+  it("the tree stays a Tab stop when the focused row scrolls out and unmounts", () => {
+    const chats = Array.from({ length: 400 }, (_, i) => ({ id: `c${i}`, title: `Chat ${i}`, status: "idle" as const }));
+    const rows = buildSessionTree({ computers: [], selection: "all", chats });
+    render(<SidebarTree rows={rows} onOpen={vi.fn()} onToggle={vi.fn()} />);
+    const tree = screen.getByRole("tree");
+    expect(tree).toHaveAttribute("tabindex", "-1");
+    fireEvent.scroll(tree, { target: { scrollTop: 5000 } });
+    expect(screen.queryAllByRole("treeitem").some((el) => el.getAttribute("tabindex") === "0")).toBe(false);
+    expect(tree).toHaveAttribute("tabindex", "0");
+  });
 });

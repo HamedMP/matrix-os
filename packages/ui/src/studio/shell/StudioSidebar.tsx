@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Laptop, ListFilter, Plus, Server } from "lucide-react";
 import { Button } from "../../Button.js";
 import { IconButton } from "../primitives/IconButton.js";
@@ -61,7 +61,9 @@ function ComputersList({ computers, selection, onSelect }: Pick<StudioSidebarPro
   const scrolls = computers.length + (showAll ? 1 : 0) > TOP_PANE_MAX_ROWS;
   const ids = [...(showAll ? ["all"] : []), ...computers.map((c) => c.id)];
   const current = ids.includes(selection) ? selection : ids[0];
-  const optionId = (id: string) => `st-computer-${id.replace(/[^a-z0-9-]/gi, "-")}`;
+  // Instance-scoped and position-based, so ids like `ssh:host.one` and `ssh:host-one` never share a DOM id.
+  const instance = useId();
+  const optionId = (id: string) => `${instance}-computer-${ids.indexOf(id)}`;
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const index = ids.indexOf(current ?? "");
     let next = -1;
@@ -74,7 +76,8 @@ function ComputersList({ computers, selection, onSelect }: Pick<StudioSidebarPro
     const id = ids[next];
     if (!id) return;
     onSelect(id);
-    requestAnimationFrame(() => document.getElementById(optionId(id))?.focus());
+    const list = event.currentTarget;
+    requestAnimationFrame(() => list.querySelectorAll<HTMLElement>('[role="option"]')[next]?.focus());
   };
   return (
     <div role="listbox" aria-label="Computers" onKeyDown={onKeyDown} style={{ maxHeight: TOP_PANE_MAX_ROWS * 28, overflowY: scrolls ? "auto" : undefined }}>
