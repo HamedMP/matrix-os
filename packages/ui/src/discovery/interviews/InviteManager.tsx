@@ -75,23 +75,35 @@ export function InviteManager({ client, programmeId, interview, teams, now, chan
     let sentParts = 0;
     let added = 0;
     let already = 0;
+    let delivered = 0;
+    let notDelivered = 0;
     await act(async () => {
       for (const people of parts) {
         // react-doctor-disable-next-line react-doctor/async-await-in-loop -- sequential on purpose: a failed part stops the rest and its addresses stay in the field
         const result = await client.invitations.send(programmeId, interview.id, { ...batch, people });
         added += result.added;
         already += result.alreadyInvited;
+        delivered += result.delivered;
+        notDelivered += result.notDelivered;
         sentParts += 1;
       }
-      return already ? `${added} invited · ${already} already had an invite` : `${added} invited`;
+      const head = already ? `${added} invited · ${already} already had an invite` : `${added} invited`;
+      return `${head}${deliveryNote(delivered, notDelivered)}`;
     });
     return parts.slice(sentParts).flat();
   };
   const remind = (ids: string[]) => act(async () => {
     let reminded = 0;
-    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- sequential on purpose: one bounded request at a time, stop at the first failure
-    for (const part of chunks(ids)) reminded += (await client.invitations.remind(programmeId, interview.id, part)).reminded.length;
-    return reminded ? `Reminded ${reminded} ${reminded === 1 ? "person" : "people"}` : "Nobody could be reminded yet";
+    let delivered = 0;
+    let notDelivered = 0;
+    for (const part of chunks(ids)) {
+      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- sequential on purpose: one bounded request at a time, stop at the first failure
+      const result = await client.invitations.remind(programmeId, interview.id, part);
+      reminded += result.reminded.length;
+      delivered += result.delivered;
+      notDelivered += result.notDelivered;
+    }
+    return reminded ? `Reminded ${reminded} ${reminded === 1 ? "person" : "people"}${deliveryNote(delivered, notDelivered)}` : "Nobody could be reminded yet";
   }).then(() => undefined);
 
   return (
@@ -102,6 +114,13 @@ export function InviteManager({ client, programmeId, interview, teams, now, chan
       <InvitationsCard rows={rows} counts={counts} busy={busy} now={now} onRemind={remind} />
     </div>
   );
+}
+
+/** Says what actually went out: invitations are always saved, but sending needs a mailer or inbox (Codex P0-5). */
+function deliveryNote(delivered: number, notDelivered: number): string {
+  if (notDelivered === 0) return "";
+  if (delivered === 0) return " · saved, not sent: delivery is not set up on this computer yet";
+  return ` · ${delivered} sent, ${notDelivered} not sent`;
 }
 
 function messageOf(cause: unknown): string {
