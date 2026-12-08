@@ -4,6 +4,8 @@
  * the module exports `register<Name>Studio(host: StudioHost)` and is called below with the shared host
  * (`host.openTab(ref)`, `host.openSettings(pageId)`; program D13).
  */
+import { createElement } from "react";
+import { OnboardingChatSlot } from "@matrix-os/ui";
 import { registerChatMemoryStudio } from "./memory/register-chat-memory-studio";
 import { registerStudioBuiltins, studioHost } from "@matrix-os/ui/studio";
 import { desktopVoiceSettingsPage } from "./voice/voice-settings-page"; // WS-14 Settings · Voice (LC-11)
@@ -39,7 +41,7 @@ registerDesktopStudioBuiltins();
 registerAgentsStudio(host);
 registerRabbitsDesktopStudio(host); // WS-6
 registerDiscoveryDesktopStudio(host);
-registerVoiceStudio(host);
+registerVoiceStudio(host, createElement(OnboardingChatSlot));
 registerChatMemoryStudio(host);
 void host;
 registerBrainStudio(host);

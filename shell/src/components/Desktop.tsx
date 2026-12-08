@@ -41,6 +41,7 @@ import { ShellAccountEvents } from "./settings/ShellAccountEvents";
 import { ShellExternalMcpApprovalsPill } from "./ShellExternalMcpApprovalsPill";
 import { DesktopOnboardingWidget } from "./onboarding-widget/DesktopOnboardingWidget";
 import { useGettingStartedDestination } from "./onboarding/use-getting-started-destination";
+import { OnboardingChatSlot } from "@matrix-os/ui";
 import { ShellGetStartedGate } from "./get-started/ShellGetStartedGate";
 import { ShellMatrixAgentHost } from "./matrix-agent/ShellMatrixAgentHost";
 import { nameToSlug } from "@/lib/utils";
@@ -1332,7 +1333,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       <ShellGetStartedGate>
         <DesktopOnboardingWidget accountId={cacheScope?.userId ?? null} chat={chat} openApp={openAppOrFocus} onOpenSettings={openWebSettings} />
       </ShellGetStartedGate>
-      <ShellMatrixAgentHost view={desktopMode === "canvas" ? "canvas" : "desktop"} chat={chat} openChat={openMatrixChat} openModelSettings={openMatrixModelSettings} />
+      <ShellMatrixAgentHost onboardingContent={<OnboardingChatSlot />} view={desktopMode === "canvas" ? "canvas" : "desktop"} chat={chat} openChat={openMatrixChat} openModelSettings={openMatrixModelSettings} />
       <Settings
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
