@@ -165,13 +165,14 @@ describe("Web Push opt-in (83.10, 83.11)", () => {
     Object.defineProperty(navigator, "serviceWorker", { value: original.sw, configurable: true });
   });
 
-  it("explains first, asks the browser only after Allow, and confirms with a first notification", async () => {
+  it("explains first, asks the browser only after Allow, and never claims delivery it does not have (Codex P2)", async () => {
     const notification = browser("default");
     render(<WebPushPrePrompt agentStarted needsYouNow={false} />);
     expect(notification.requestPermission).not.toHaveBeenCalled();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Allow notifications" })); });
     expect(notification.requestPermission).toHaveBeenCalledTimes(1);
-    expect(notification).toHaveBeenCalledWith("Matrix", { body: "Notifications are on for this browser." });
+    // Permission is not delivery: no "notifications are on" notification until a subscription exists.
+    expect(notification).not.toHaveBeenCalled();
   });
 
   it("Not now does not re-ask for 14 days", () => {
