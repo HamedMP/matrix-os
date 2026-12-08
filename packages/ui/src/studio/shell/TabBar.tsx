@@ -49,34 +49,52 @@ export interface TabProps extends TabView {
  * Figma Tab `3031:481` / Tab · computer `3431:237266`: 28 px pill; with tabs on several computers, the computer's
  * mark leads and the active tab is underlined in its color (or a named chip when no identity is known).
  */
+/** Computer hover card (Figma `3432:237297`): opens after ~400 ms of hover or on keyboard focus; Escape closes. */
+function useComputerHoverCard(enabled: boolean) {
+  const [open, setOpen] = useState(false);
+  const anchorRef = useRef<HTMLDivElement | null>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelHover = () => { if (hoverTimer.current) clearTimeout(hoverTimer.current); hoverTimer.current = null; };
+  useEffect(() => cancelHover, []);
+  return {
+    open,
+    anchorRef,
+    close: () => setOpen(false),
+    hover: enabled ? {
+      onPointerEnter: () => { cancelHover(); hoverTimer.current = setTimeout(() => setOpen(true), 400); },
+      onPointerLeave: () => { cancelHover(); setOpen(false); },
+    } : {},
+    focus: enabled ? { onFocus: () => setOpen(true), onBlur: () => setOpen(false) } : {},
+  };
+}
+
+function TabBadgeDot({ badge }: { badge: TabBadge }) {
+  if (badge !== "dirty" && badge !== "needs-you" && badge !== "done") return null;
+  return <span className="st-tab-badge" data-badge={badge} role="img" aria-label={badge === "dirty" ? "Unsaved" : badge === "done" ? "Done" : "Needs you"} />;
+}
+
 export function Tab({ id, title, kind, badge = "none", computer, pulse, active, onActivate, onClose, onContextMenu, onDragStart, onDrop, showComputerName = true }: TabProps) {
   const Icon = KIND_ICON[kind];
   const computerLabel = `${computer.name}, ${machineConnectionLabel(computer.connection)}`;
   const mark = showComputerName && computer.identity ? computer.identity : null;
-  // Computer hover card (Figma `3432:237297`): after ~400 ms of hover, or on keyboard focus; Escape closes.
-  const [cardOpen, setCardOpen] = useState(false);
-  const tabRef = useRef<HTMLDivElement | null>(null);
-  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancelHover = () => { if (hoverTimer.current) clearTimeout(hoverTimer.current); hoverTimer.current = null; };
-  useEffect(() => cancelHover, []);
+  const hoverCard = useComputerHoverCard(mark !== null);
   const cardId = `st-tab-card-${id}`;
-  const card = mark && cardOpen ? { ...computer, identity: mark } : null;
+  const card = mark && hoverCard.open ? { ...computer, identity: mark } : null;
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onActivate(); }
     if (event.key === "Delete") { event.preventDefault(); onClose(); }
-    if (event.key === "Escape" && cardOpen) { event.preventDefault(); setCardOpen(false); }
+    if (event.key === "Escape" && hoverCard.open) { event.preventDefault(); hoverCard.close(); }
   };
   return (
     <div
-      ref={tabRef}
+      ref={hoverCard.anchorRef}
       className="st-tab"
       data-selected={active ? "true" : undefined}
       data-pulse={pulse ? "true" : undefined}
       data-accent={mark ? mark.color : undefined}
       draggable
       title={mark ? undefined : `${title} · ${computer.name}`}
-      onPointerEnter={mark ? () => { cancelHover(); hoverTimer.current = setTimeout(() => setCardOpen(true), 400); } : undefined}
-      onPointerLeave={mark ? () => { cancelHover(); setCardOpen(false); } : undefined}
+      {...hoverCard.hover}
       onAuxClick={(event) => { if (event.button === 1) onClose(); }}
       onContextMenu={onContextMenu}
       onDragStart={onDragStart}
@@ -93,19 +111,18 @@ export function Tab({ id, title, kind, badge = "none", computer, pulse, active, 
         aria-describedby={card ? cardId : undefined}
         onClick={onActivate}
         onKeyDown={onKeyDown}
-        onFocus={mark ? () => setCardOpen(true) : undefined}
-        onBlur={mark ? () => setCardOpen(false) : undefined}
+        {...hoverCard.focus}
       >
         {mark ? <ComputerMark identity={mark} label={computerLabel} /> : null}
         {badge === "working" ? <Status status="working" /> : <Icon aria-hidden strokeWidth={1.75} />}
         <span className="st-tab-label">{title}</span>
-        {badge === "dirty" || badge === "needs-you" || badge === "done" ? <span className="st-tab-badge" data-badge={badge} role="img" aria-label={badge === "dirty" ? "Unsaved" : badge === "done" ? "Done" : "Needs you"} /> : null}
+        <TabBadgeDot badge={badge} />
         {showComputerName && !mark ? <MachineChip name={computer.name} kind={computer.kind} connection={computer.connection} compact /> : null}
       </button>
       <button type="button" className="st-tab-close" aria-label={`Close ${title}`} tabIndex={-1} onClick={onClose}>
         <X aria-hidden strokeWidth={1.75} />
       </button>
-      {card && typeof document !== "undefined" ? createPortal(<ComputerHoverCard id={cardId} computer={card} tabTitle={title} badge={badge} anchorRef={tabRef} />, document.body) : null}
+      {card && typeof document !== "undefined" ? createPortal(<ComputerHoverCard id={cardId} computer={card} tabTitle={title} badge={badge} anchorRef={hoverCard.anchorRef} />, document.body) : null}
     </div>
   );
 }
