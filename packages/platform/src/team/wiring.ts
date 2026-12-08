@@ -27,7 +27,6 @@ import { createShareLinkRoutes } from "./share-link-routes.js";
 import { TeamJoin, type JoinUpstream } from "./join.js";
 import { createTeamRosterRoutes } from "./roster-routes.js";
 import { createOrgUsageRoutes } from "./org-usage-routes.js";
-import { reconcileOrFail } from "./org-access.js";
 import { TeamOrgError } from "./http.js";
 import { runtimeSelectionSourceKey } from "../request-admission.js";
 import { bootstrapFdeFleetDatabase, type FdeFleetDatabase } from "../fde-fleet/database.js";
@@ -215,7 +214,6 @@ export async function createTeamOrg(options: {
       db: options.db,
       now,
       isCurrentMember: (input) => access.projection.isCurrentMember(input),
-      reconcileOrganization: (organizationId: string) => reconcileOrFail(access.projection, organizationId),
       ...(resolveProfiles ? { resolveNames: async (actorIds: readonly string[]) => new Map([...(await resolveProfiles(actorIds)).entries()]
         .flatMap(([actorId, profile]) => (profile.displayName ? [[actorId, profile.displayName] as const] : []))) } : {}),
     });
