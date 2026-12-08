@@ -18,6 +18,8 @@ export class BrainEntityConflict extends BrainError {
 }
 
 const LIST_MAX = 500;
+/** Candidates one "Looks right" confirms; the rest stay candidates for the next call. */
+export const CONFIRM_BATCH = 1_000;
 const UPSERT_BATCH = 200;
 
 type Row = { id: string; kind: string; status: string; data: unknown; evidence: unknown; revision: number };
@@ -121,12 +123,17 @@ export class BrainEntityRepository {
    */
   async confirmCandidates(ownerId: string): Promise<Record<BrainEntityKind, number>> {
     const counts = await this.db.transaction().execute(async (trx) => {
+      // One bounded batch per call, locked, so every confirmed row also gets its note and app row.
+      const batch = await trx.selectFrom("brain_entities").select("id")
+        .where("owner_id", "=", ownerId).where("status", "=", "candidate").where("deleted_at", "is", null)
+        .orderBy("created_at").limit(CONFIRM_BATCH).forUpdate().execute();
+      const counts: Record<BrainEntityKind, number> = { person: 0, subscription: 0, important_date: 0, recurring: 0 };
+      if (batch.length === 0) return counts;
       const rows = await trx.updateTable("brain_entities")
         .set({ status: "confirmed", revision: sql`revision + 1`, updated_at: sql`now()` })
-        .where("owner_id", "=", ownerId).where("status", "=", "candidate").where("deleted_at", "is", null)
+        .where("id", "in", batch.map((row) => row.id)).where("status", "=", "candidate")
         .returning(["id", "kind", "status", "data", "evidence", "revision"]).execute();
-      const counts: Record<BrainEntityKind, number> = { person: 0, subscription: 0, important_date: 0, recurring: 0 };
-      for (const row of rows.slice(0, LIST_MAX)) {
+      for (const row of rows) {
         const entity = toEntity(row);
         counts[entity.kind] += 1;
         await this.afterConfirm(trx, entity);

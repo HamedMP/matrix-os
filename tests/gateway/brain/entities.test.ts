@@ -224,3 +224,21 @@ describe("brain.entity.changed events", () => {
     }
   });
 });
+
+describe("Looks right is bounded per call (no confirmed row without its side effects)", () => {
+  it("confirms at most one batch per call and leaves the rest as candidates", async () => {
+    const h = await createBrainHarness();
+    try {
+      const { BrainEntityRepository: Repo, CONFIRM_BATCH } = await import("../../../packages/gateway/src/brain/entities/repository.js");
+      const repo = new Repo(h.db, null);
+      const docs = Array.from({ length: CONFIRM_BATCH + 5 }, (_, i) => [receipt(`s${i}.example`, "2026-10-03", "€1.00"), receipt(`s${i}.example`, "2026-11-03", "€1.00")]).flat();
+      await repo.upsertCandidates(OWNER, extractSubscriptions(docs));
+      const first = await repo.confirmCandidates(OWNER);
+      expect(first.subscription).toBe(CONFIRM_BATCH);
+      expect((await repo.list(OWNER, { status: "candidate" })).length).toBe(5);
+      expect((await repo.confirmCandidates(OWNER)).subscription).toBe(5);
+    } finally {
+      await h.close();
+    }
+  }, 60_000);
+});
