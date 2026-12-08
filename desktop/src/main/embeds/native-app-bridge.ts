@@ -313,6 +313,8 @@ export class NativeAppBridge {
   private readonly senders = new Map<number, NativeAppRegistration>();
   /** Views whose first document already started to load. */
   private readonly startedLoads = new WeakSet<NativeAppOsLoad>();
+  /** Documents with an installation read on its way after their read before the load failed. One each, however often they call. */
+  private readonly unboundReads = new WeakSet<NativeAppRegistration>();
   private generateWindow = 0;
   private generateCount = 0;
   private pendingOpens = 0;
@@ -531,9 +533,11 @@ export class NativeAppBridge {
     return {
       identity, viewerId: String(sender.id), isCurrent,
       onUnbound: () => {
-        if (!identity.appOs || !isCurrent()) return;
+        if (!identity.appOs || !isCurrent() || this.unboundReads.has(identity)) return;
+        this.unboundReads.add(identity);
         void this.checkReload(sender.id, identity, identity.appOs)
-          .catch((error: unknown) => console.warn("[native-app-bridge] app view not replaced", error instanceof Error ? error.name : "UnknownError"));
+          .catch((error: unknown) => console.warn("[native-app-bridge] app view not replaced", error instanceof Error ? error.name : "UnknownError"))
+          .finally(() => this.unboundReads.delete(identity));
       },
     };
   }
