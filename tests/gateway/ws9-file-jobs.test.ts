@@ -115,6 +115,32 @@ describe("WS-9 B3 batch rename", () => {
     expect(await recoverBatchRenames(home)).toBe(false);
   });
 
+  it("never swaps files back when a recovery is itself interrupted", async () => {
+    // A swap: a 1.png <-> b 2.png after the first batch.
+    await batchRename(home, "shots", plan());
+    let calls = 0;
+    const crashing = { rename: async (from: string, to: string) => {
+      calls += 1;
+      if (calls === 3) return new Promise<void>(() => undefined);
+      const { rename } = await import("node:fs/promises");
+      return rename(from, to);
+    } };
+    void batchRename(home, "shots", [{ from: "a 1.png", to: "b 2.png" }, { from: "b 2.png", to: "a 1.png" }], crashing);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // The recovery stops after its first restore; a second recovery must finish without re-applying steps.
+    let recoveries = 0;
+    const flaky = { rename: async (from: string, to: string) => {
+      recoveries += 1;
+      if (recoveries === 2) throw new Error("crash during recovery");
+      const { rename } = await import("node:fs/promises");
+      return rename(from, to);
+    } };
+    await expect(recoverBatchRenames(home, flaky)).rejects.toThrow();
+    expect(await recoverBatchRenames(home)).toBe(true);
+    expect(readFileSync(join(home, "shots", "a 1.png"), "utf8")).toBe("a.png");
+    expect(readFileSync(join(home, "shots", "b 2.png"), "utf8")).toBe("b.png");
+  });
+
   it("refuses a target that already exists and a missing source", async () => {
     writeFileSync(join(home, "shots", "taken.png"), "x");
     await expect(batchRename(home, "shots", [{ from: "a.png", to: "taken.png" }])).rejects.toMatchObject({ code: "conflict" });
@@ -160,5 +186,18 @@ describe("WS-9 B3 file job routes", () => {
     await send("/api/files/jobs/compress", { paths: ["a.md"] });
     await send("/api/files/jobs/extract", { path: "missing.zip" });
     expect(events).toEqual([["compress", "ok"], ["extract", "not_found"]]);
+  });
+
+  it("refuses a job inside a fenced project, as the write routes do", async () => {
+    const { ProjectFenceError } = await import("../../packages/gateway/src/collaboration/project-fence.js");
+    const { projectWriteAdmission } = await import("../../packages/gateway/src/files/versions-routes.js");
+    const fenced = new Hono();
+    registerFileJobRoutes(fenced, {
+      homePath: home, enabled: () => true, ownerOf: () => "owner-1",
+      admitWrite: projectWriteAdmission({ withPaths: async () => { throw new ProjectFenceError("fenced"); }, withStoredPaths: async () => { throw new ProjectFenceError("fenced"); } } as never, () => "owner-1"),
+    });
+    const response = await fenced.request("/api/files/jobs/compress", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ paths: ["a.md"] }) });
+    expect(response.status).toBe(409);
+    expect(existsSync(join(home, "a.md.zip"))).toBe(false);
   });
 });

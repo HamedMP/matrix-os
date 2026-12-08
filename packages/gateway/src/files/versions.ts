@@ -96,13 +96,14 @@ export function createFileVersions(homePath: string) {
   async function pathAtCommit(safe: string, commit: string): Promise<string | null> {
     let output: string;
     try {
-      output = (await runGit(homePath, ["log", "--follow", "-n", "100", "--name-only", `--format=${RECORD}%H`, "--", safe], LOG_MAX_BUFFER)).stdout.toString("utf8");
+      // -z: names come NUL-separated and unquoted (git quotes non-ASCII names otherwise).
+      output = (await runGit(homePath, ["log", "-z", "--follow", "-n", "100", "--name-only", `--format=${RECORD}%H`, "--", safe], LOG_MAX_BUFFER)).stdout.toString("utf8");
     } catch (error: unknown) {
       console.warn("[file-versions] Rename lookup failed:", error instanceof Error ? error.name : "UnknownError");
       return null;
     }
     for (const record of output.split(RECORD)) {
-      const [hash, ...rest] = record.split("\n").map((line) => line.trim()).filter(Boolean);
+      const [hash, ...rest] = record.split(/[\n\0]/).map((line) => line.trim()).filter(Boolean);
       if (hash && hash.startsWith(commit) && rest[0]) return rest[0];
     }
     return null;

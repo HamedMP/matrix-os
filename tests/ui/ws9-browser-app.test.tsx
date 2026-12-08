@@ -2,7 +2,7 @@
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { BROWSER_TABS_MAX, fileBrowserPath, normalizeBrowserUrl, type BrowserTabsState } from "@matrix-os/contracts";
+import { BROWSER_TABS_MAX, fileBrowserPath, fileBrowserUrl, normalizeBrowserUrl, type BrowserTabsState } from "@matrix-os/contracts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -184,6 +184,7 @@ describe("WS-9 C3 file:// on the routing computer", () => {
     expect(fileBrowserPath("file://~")).toBe("");
     expect(fileBrowserPath("https://example.com")).toBeNull();
     expect(fileBrowserPath("file://host/share")).toBeNull();
+    for (const name of ["docs/100%.txt", "docs/report%20final.txt", "/home/matrix/a b.md"]) expect(fileBrowserPath(fileBrowserUrl(name))).toBe(name);
   });
 
   it("lists a folder and previews a file from the computer's Files API, and refuses paths outside the home", async () => {

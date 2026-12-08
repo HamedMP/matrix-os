@@ -154,6 +154,7 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
     enabled: async () => (await ws9FlagOn(WS9_FLAGS.umbrella, ctx.env)) && ws9FlagOn(WS9_FLAGS.workstream, ctx.env),
     ownerOf: (c) => ctx.requirePrincipal(c).userId,
     onJob: (kind, outcome) => track("ws9_file_job", { kind, outcome }),
+    admitWrite: projectWriteAdmission(ctx.officeDocuments?.projectPathAdmission, (c) => ctx.requirePrincipal(c).userId),
   });
   if (tagsRecents) {
     registerFileTagsRecentsRoutes(ctx.app, {
