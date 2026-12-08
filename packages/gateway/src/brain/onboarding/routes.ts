@@ -40,7 +40,7 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
     if (!(await flags.isEnabled("brain_her"))) throw new BrainError("unavailable");
     await next();
   });
-  app.get("/onboarding", async (c) => c.json({ session: await service().get(owner(c)) }));
+  app.get("/onboarding", async (c) => c.json({ session: await service().latest(owner(c)) }));
   app.post("/onboarding/start", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
     await c.req.arrayBuffer();
     return c.json({ session: await service().start(owner(c)) });
