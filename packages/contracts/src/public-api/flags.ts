@@ -153,7 +153,8 @@ export const MAX_MATRIX_FLAGS_ENV_CHARS = 4096;
 
 /**
  * `MATRIX_FLAGS` for local dev: a comma list of flag names, `all` for every
- * flag, and `-name` to force one off. Unknown names are ignored.
+ * flag except kill switches (`*_kill`, which turn on only by name), and
+ * `-name` to force one off. Unknown names are ignored.
  */
 export function parseMatrixFlagsEnv(value: string | undefined): StudioV2FlagValues {
   const values: StudioV2FlagValues = {};
@@ -164,7 +165,7 @@ export function parseMatrixFlagsEnv(value: string | undefined): StudioV2FlagValu
     const off = item.startsWith("-");
     const name = off ? item.slice(1) : item;
     if (name === "all") {
-      for (const flag of STUDIO_V2_FLAG_NAMES) values[flag] = !off;
+      for (const flag of STUDIO_V2_FLAG_NAMES) if (!flag.endsWith("_kill")) values[flag] = !off;
     } else if (isStudioV2Flag(name)) values[name] = !off;
   }
   return values;

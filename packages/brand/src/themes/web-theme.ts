@@ -1,13 +1,16 @@
-import { getThemeVariant, FONT_OPTIONS, MONO_FONT_OPTIONS, RETIRED_THEME_IDS } from './index.js';
+import { getThemeVariant, FONT_OPTIONS, MONO_FONT_OPTIONS, RETIRED_THEME_IDS, type UnifiedThemeVariant } from './index.js';
+import { deriveThemeVariant } from './derive.js';
 import { legacyThemeMode } from './customization.js';
 import { themeSemantics } from './semantics.js';
 import { DEFAULT_APPEARANCE, normalizeAppearance, type AppearancePreferences } from './preferences.js';
 
 /** Compatibility projection for the file-backed Web Canvas/Web Desktop theme. */
-export function buildWebTheme(input: AppearancePreferences = DEFAULT_APPEARANCE, systemDark = false) {
+export function buildWebTheme(input: AppearancePreferences = DEFAULT_APPEARANCE, systemDark = false, variant?: UnifiedThemeVariant) {
   const appearance = normalizeAppearance(input);
   const mode = appearance.mode === 'system' ? systemDark ? 'dark' : 'light' : appearance.mode;
-  const { chrome: c } = getThemeVariant(appearance.themeId, mode, appearance.customTheme);
+  // A data theme's variant comes from the theme catalog; the accent override applies to any theme.
+  const resolved = variant ?? getThemeVariant(appearance.themeId, mode, appearance.customTheme);
+  const { chrome: c } = appearance.accent ? deriveThemeVariant(resolved, { accent: appearance.accent }) : resolved;
   const semantic = themeSemantics(c, appearance.themeId);
   return {
     name: appearance.themeId, mode, appearance,

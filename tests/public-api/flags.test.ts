@@ -32,6 +32,16 @@ describe("Studio v2 flags", () => {
     expect(flags.studio_v2_third_party_views).toBe(false);
   });
 
+  // Fault (D19): MATRIX_FLAGS=all turned on the *_kill switches and so killed routed browser and file transfer in the dev build.
+  it("never turns on a kill switch with all; only by its explicit name", () => {
+    const all = parseMatrixFlagsEnv("all");
+    expect(all.ws9_routed_browser_kill).toBeUndefined();
+    expect(all.ws9_file_transfer_kill).toBeUndefined();
+    expect(all.studio_v2_ws9).toBe(true);
+    expect(parseMatrixFlagsEnv("all,ws9_routed_browser_kill").ws9_routed_browser_kill).toBe(true);
+    expect(STUDIO_V2_FLAG_NAMES.filter((flag) => flag.endsWith("_kill")).length).toBeGreaterThan(0);
+  });
+
   it("lets MATRIX_FLAGS turn flags on and off for local dev", () => {
     expect(parseMatrixFlagsEnv("all,-studio_v2_voice, nope ,studio_v2")).toMatchObject({ studio_v2: true, studio_v2_api: true, studio_v2_voice: false });
     expect(parseMatrixFlagsEnv("nope")).toEqual({});
