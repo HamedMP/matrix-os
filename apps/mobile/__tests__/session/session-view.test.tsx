@@ -118,6 +118,29 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     }
   });
 
+  it("drops keys held through an outage longer than 5 s and says so", async () => {
+    renderView();
+    await act(async () => undefined);
+    await attach("observer");
+    fireEvent.press(screen.getByTestId("session-take-control"));
+    await act(async () => undefined);
+    await attach("writer");
+    jest.useFakeTimers();
+    try {
+      const socket = last();
+      socket.open = false;
+      await act(async () => { socket.options.onStatus?.("closed"); });
+      fireEvent.press(screen.getByTestId("key-up"));
+      act(() => { jest.advanceTimersByTime(5_100); });
+      expect(screen.getByText("1 keystroke was not sent")).toBeTruthy();
+      socket.open = true;
+      await attach("writer");
+      expect(socket.sent).toEqual([]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("shows the exit code and Restart for an ended session", async () => {
     renderView();
     await act(async () => undefined);
