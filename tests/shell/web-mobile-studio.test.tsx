@@ -658,3 +658,33 @@ describe("Web Mobile notification prompt placement", () => {
     expect(overlay).toHaveClass("absolute", "pointer-events-none");
   });
 });
+
+describe("Web Mobile Inbox before the computer list answers (Codex run 4 P1-8)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("says it is checking while the list loads, never No computers yet", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
+      String(input).includes("/api/auth/computers") ? new Promise<Response>(() => undefined) : routes()(input, init));
+    useMobileShellStore.setState({ tab: "inbox", selection: "all", filter: "all", openSession: null, openItem: null, classic: false });
+    renderSwitch();
+    expect(await screen.findByTestId("web-inbox-checking")).toBeInTheDocument();
+    expect(screen.queryByText("No computers yet")).toBeNull();
+  });
+
+  it("offers Retry when the list fails, and shows the inbox once it answers", async () => {
+    let fail = true;
+    const fetchDefault = routes();
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
+      fail && String(input).includes("/api/auth/computers") ? Promise.resolve(json({}, 500)) : fetchDefault(input, init));
+    useMobileShellStore.setState({ tab: "inbox", selection: "all", filter: "all", openSession: null, openItem: null, classic: false });
+    renderSwitch();
+    expect(await screen.findByText("Couldn't load your computers")).toBeInTheDocument();
+    expect(screen.queryByText("No computers yet")).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Approve 3 file changes")).toBeInTheDocument();
+  });
+});

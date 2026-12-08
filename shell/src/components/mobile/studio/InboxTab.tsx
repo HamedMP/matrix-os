@@ -42,6 +42,26 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
   // After a decision the refresh may drop the row; keep it while Undo is possible.
   const open = openItem ? [...inbox.needsYou, ...inbox.earlier].find((item) => `${item.computerId}/${item.id}` === openItem) ?? decisions.decidedItem(openItem) : undefined;
 
+  // The computer list decides which inboxes exist: until it answers, never claim there are none.
+  if (data.computers.length === 0 && (data.loading || data.failed)) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <header className="px-4 pb-2 pt-[max(env(safe-area-inset-top),12px)]">
+          <h1 className="text-[30px] font-semibold leading-[41px]">Inbox</h1>
+        </header>
+        {data.loading ? (
+          <p data-testid="web-inbox-checking" className="px-4 py-2 text-sm text-muted-foreground">Checking your computers…</p>
+        ) : (
+          <div role="alert" className="px-8 py-12 text-center">
+            <p className="font-semibold">Couldn&apos;t load your computers</p>
+            <p className="text-sm text-muted-foreground">Try again to check their inboxes.</p>
+            <Button variant="outline" className="mt-3 min-h-11" onClick={() => void data.refresh()}>Retry</Button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   if (openItem) return <InboxItemView item={open} view={open ? decisions.viewOf(open) : undefined} offline={open ? data.unreachable.includes(open.computerId) : false} now={now} onBack={() => openInboxItem(null)} decisions={decisions} onOpenSession={onOpenSession} />;
 
   return (
