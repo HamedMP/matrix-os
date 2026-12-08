@@ -28,7 +28,10 @@ const CandidatesSchema = z.object({ candidates: z.array(PoolCandidateSchema).max
 
 async function json(res: Response): Promise<unknown> {
   if (res.status === 409) {
-    const body = await res.json().catch(() => null) as { error?: string } | null;
+    const body = await res.json().catch((error: unknown) => {
+      console.warn("[ai-accounts] could not parse pool conflict", error instanceof Error ? error.name : typeof error);
+      return null;
+    }) as { error?: string } | null;
     if (body?.error === "revision_conflict") throw new PoolConflictError();
   }
   if (!res.ok) throw new Error(`pool_request_failed_${res.status}`);
