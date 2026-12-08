@@ -406,11 +406,8 @@ export function approvalPage(
         if (deviceRequestClosed) return;
         if (res.status === 404) {
           setDenyVisible(false);
-          if (res.headers.get('content-type')?.includes('application/json')) {
-            var failure = await res.json();
-            if (!deviceRequestClosed && failure?.error === 'invalid_user_code') {
-              closeDeviceRequest(deviceApprovalFailureMessage(404, failure.error, ${isNativeApp}));
-            }
+          if (res.headers.get('X-Matrix-Device-Request') === 'closed') {
+            closeDeviceRequest(deviceApprovalFailureMessage(404, 'invalid_user_code', ${isNativeApp}));
           }
           return;
         }
@@ -582,10 +579,10 @@ export function approvalPage(
           credentials: 'same-origin',
         });
         if (res.ok) {
-          closeDeviceRequest('Sign-in denied. Nothing was connected.');
+          if (!deviceRequestClosed) closeDeviceRequest('Sign-in denied. Nothing was connected.');
           return;
         }
-        setStatus(res.status === 404 ? 'This code has already been used or has expired.' : 'Could not deny this sign-in. Refresh and try again.');
+        if (!deviceRequestClosed) setStatus(res.status === 404 ? 'This code has already been used or has expired.' : 'Could not deny this sign-in. Refresh and try again.');
       } catch (err) {
         console.error('[matrix] Device denial failed', err instanceof Error ? err.message : String(err));
         if (!deviceRequestClosed) setStatus('Could not deny this sign-in. Refresh and try again.');

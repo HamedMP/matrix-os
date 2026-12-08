@@ -84,14 +84,19 @@ export function registerDeviceDenyRoute(app: Hono, deps: DeviceDenyRouteDeps): v
     c.header('Cache-Control', 'no-store');
     if (!deps.allowDetailsSource(c)) return c.json({ error: 'too_many_requests' }, 429);
     if (!deps.clerkAuth) return c.json({ error: 'unavailable' }, 503);
-    if (!await verifiedBearerOwner(c, deps.clerkAuth)) return c.json({ error: 'unauthorized' }, 401);
+    const owner = await verifiedBearerOwner(c, deps.clerkAuth);
+    if (!owner) return c.json({ error: 'unauthorized' }, 401);
     // The page's switch identity, as for Deny below.
     if (!await lifecycleSwitchOpen(deps)) return c.json({ error: 'unavailable' }, 503);
     const query = DetailsQuerySchema.safeParse({ user_code: c.req.query('user_code') });
     if (!query.success || normalizeUserCode(query.data.user_code).length !== 8) return c.json({ error: 'invalid_request' }, 400);
     try {
-      const details = await deps.flow.getApprovalDetails(query.data.user_code);
-      if (!details) return c.json({ error: 'invalid_user_code' }, 404);
+      const details = await deps.flow.getApprovalDetails(query.data.user_code, owner);
+      if (!details || details === 'approved_by_owner') {
+        // The previous endpoint also returned 404 for a valid, retryable approval.
+        if (!details) c.header('X-Matrix-Device-Request', 'closed');
+        return c.json({ error: 'invalid_user_code' }, 404);
+      }
       return c.json(DeviceApprovalDetailsSchema.parse(details));
     } catch (error: unknown) {
       console.error('[device/details] failed:', error instanceof Error ? error.name : typeof error);

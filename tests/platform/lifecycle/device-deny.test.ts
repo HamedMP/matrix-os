@@ -191,6 +191,21 @@ describe('device approval: what is asking, and Deny', () => {
   });
 
   // The public page must keep request metadata private until sign-in.
+  it('allows the approving owner to retry a still-redeemable code after losing the response', async () => {
+    const code = await newCode();
+    const { html } = await page(code.userCode);
+    await db.executor.updateTable('device_codes').set({clerk_user_id:'user_alice'}).where('device_code','=',code.deviceCode).executeTakeFirstOrThrow();
+    const fetch = vi.fn(async (url: string) => url.startsWith('/auth/device/details') ? details(code.userCode) : Response.json({items:[]}));
+    await startApprovalScript(html,fetch).continueDeviceOnboarding();
+    expect(fetch.mock.calls.some(([url]) => url.startsWith('/api/auth/computers'))).toBe(true);
+    await db.executor.updateTable('device_codes').set({clerk_user_id:'user_other'}).where('device_code','=',code.deviceCode).executeTakeFirstOrThrow();
+    const foreign = await details(code.userCode);
+    const absent = await details('BCDF-GHJK');
+    expect(foreign.status).toBe(absent.status);
+    expect(foreign.headers.get('X-Matrix-Device-Request')).toEqual(absent.headers.get('X-Matrix-Device-Request'));
+    expect(await foreign.json()).toEqual(await absent.json());
+  });
+
   it('keeps the computer, command, request time and network out of the page anyone can open', async () => {
     const code = await newCode({ kind: 'cli', label: 'matrix run -it codex', hostLabel: 'ava-mbp (work)' });
     const { html } = await page(code.userCode);

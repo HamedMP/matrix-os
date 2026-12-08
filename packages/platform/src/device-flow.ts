@@ -100,8 +100,8 @@ export interface DeviceCodeRequestContext {
 
 export interface DeviceFlow {
   createDeviceCode(context?: DeviceCodeRequestContext): Promise<DeviceCodeIssue>;
-  /** What the approval page shows; null for an unknown, expired, denied or approved code. */
-  getApprovalDetails(userCode: string): Promise<DeviceApprovalDetails | null>;
+  /** Pending metadata, or a retry for the same verified owner of a still-valid approval. */
+  getApprovalDetails(userCode: string, owner?: string): Promise<DeviceApprovalDetails | 'approved_by_owner' | null>;
   /**
    * Denies a pending code and expires it in one statement, so a revision that
    * predates Deny refuses it as well. The next poll here answers `denied`.
@@ -395,7 +395,7 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
       return issuePromise;
     },
 
-    async getApprovalDetails(userCode: string): Promise<DeviceApprovalDetails | null> {
+    async getApprovalDetails(userCode: string, owner?: string) {
       const normalized = normalizeUserCode(userCode);
       if (normalized.length !== USER_CODE_LENGTH) return null;
       await config.db.ready;
@@ -404,7 +404,8 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
         .selectAll()
         .where('user_code', '=', normalized)
         .executeTakeFirst();
-      if (!row || row.expires_at < now() || row.denied_at != null || row.clerk_user_id) return null;
+      if (!row || row.expires_at < now() || row.denied_at != null) return null;
+      if (row.clerk_user_id) return row.clerk_user_id === owner ? 'approved_by_owner' : null;
       const kind = row.client_kind;
       return {
         clientKind: kind === 'cli' || kind === 'electron_desktop' || kind === 'native_mobile' ? kind : null,
