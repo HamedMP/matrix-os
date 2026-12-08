@@ -194,5 +194,8 @@ describe("officeHomeEnabled (swarm-stub of WS-2 featureGate)", () => {
     expect(officeHomeEnabled({ MATRIX_FLAGS: "all" })).toBe(true);
     expect(officeHomeEnabled({ MATRIX_FLAGS: "all,-studio_v2_office" })).toBe(false);
     expect(officeHomeEnabled({ MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: "off" })).toBe(false);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: "0" })).toBe(false);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: " False " })).toBe(false);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: "1" })).toBe(true);
   });
 });

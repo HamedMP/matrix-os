@@ -62,4 +62,20 @@ describe("createOfficeGate", () => {
     expect(await createOfficeGate(() => null, {})()).toBe(false);
     warn.mockRestore();
   });
+
+  // Fault: the host kill switch is skipped when the shared gate is installed, or only `off` is honoured (spec: MATRIX_OFFICE_HOME=0).
+  it("turns the home off on the host kill switch before any flag source is asked", async () => {
+    for (const value of ["0", "off", "false", " OFF ", "False"]) {
+      const isEnabled = vi.fn(async () => true);
+      expect(await createOfficeGate(() => ({ isEnabled }), { MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: value })()).toBe(false);
+      expect(isEnabled).not.toHaveBeenCalled();
+      expect(await createOfficeGate(() => null, { MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: value })()).toBe(false);
+    }
+    // Any other value leaves the decision to the flag source.
+    for (const value of ["1", "on", ""]) {
+      expect(await createOfficeGate(() => ({ isEnabled: async () => true }), { MATRIX_OFFICE_HOME: value })()).toBe(true);
+      expect(await createOfficeGate(() => ({ isEnabled: async () => false }), { MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: value })()).toBe(false);
+      expect(await createOfficeGate(() => null, { MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: value })()).toBe(true);
+    }
+  });
 });
