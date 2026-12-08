@@ -16,7 +16,7 @@ import { resolveWithinHome } from "../path-security.js";
 import { digestPrebuiltFiles, fetchGitViewSource, GitFetchError, listPrebuiltFiles, resolveGitCheckoutDirectory, type GitFetchResult } from "./git-fetch.js";
 import {
   createKeyedLock, hashInstalledFiles, hasLocalChanges, listUndo, readInstalledRecord,
-  readUndoRecord, recoverAppsDir, recoverInterruptedUpdates, removeUndo, sweepStaging, writeInstalledRecord, writeUndoRecord,
+  readUndoRecord, recoverAppsDir, recoverInterruptedUpdates, removeUndo, retainEditedUpdateBackup, sweepStaging, writeInstalledRecord, writeUndoRecord,
   type UndoRecord,
 } from "./install-store.js";
 
@@ -183,12 +183,18 @@ export function createViewInstaller(options: {
    * Expired uninstalls, by their persisted record (Codex P1: a restart lost the
    * in-memory token, and the moved folder's old mtime made it look expired at
    * once). A moved folder with no record (from before records) is judged by its
-   * mtime. Symlinks and stray names are left alone.
+   * mtime. An update backup keeps any owner edits until recovery or manual
+   * removal. Symlinks and stray names are left alone.
    */
   const sweepUndo = async () => {
     if (!undoRoot) return;
     const { records, orphans } = await listUndo(undoRoot);
-    for (const record of records) if (record.expiresAt <= now()) await removeUndo(undoRoot, record);
+    for (const record of records) {
+      if (record.expiresAt > now()) continue;
+      await withAppLock(record.app, async () => {
+        if (!await retainEditedUpdateBackup(undoRoot, record)) await removeUndo(undoRoot, record);
+      });
+    }
     for (const path of orphans) {
       const stat = await lstat(path).catch((error: unknown) => { if (isMissing(error)) return null; throw error; });
       if (stat && stat.isDirectory() && !stat.isSymbolicLink() && stat.mtimeMs + VIEW_UNDO_TTL_MS <= now()) await rm(path, { recursive: true, force: true });
@@ -348,8 +354,8 @@ export function createViewInstaller(options: {
     try {
       await rename(target, backup.path);
       moved = true;
-      // Check the actual directory displaced by the swap. Keep it through the
-      // Undo window because a writer may still have an open descriptor to it.
+      // Check the actual directory displaced by the swap. Retain the backup
+      // through the Undo window and keep any edits detected at expiry.
       if (await hasLocalChanges(backup.path, expected)) throw new ViewInstallError("conflict");
       await rename(staging, target);
     } catch (error: unknown) {
@@ -390,9 +396,10 @@ export function createViewInstaller(options: {
   async function undo(token: string, changed?: ViewListChanged): Promise<{ app: string }> {
     await ready;
     const record = undoRoot ? await readUndoRecord(undoRoot, token) : null;
-    if (!record || record.expiresAt <= now() || !appsDir || !undoRoot) throw new ViewInstallError("expired");
+    if (!record || !appsDir || !undoRoot) throw new ViewInstallError("expired");
     const root = undoRoot;
     return withAppLock(record.app, async () => {
+      if (record.expiresAt <= now() && !await retainEditedUpdateBackup(root, record)) throw new ViewInstallError("expired");
       const target = join(appsDir, record.app);
       if (await lstat(target).then(() => true, (error: unknown) => { if (isMissing(error)) return false; throw error; })) throw new ViewInstallError("conflict");
       try { await rename(record.path, target); }

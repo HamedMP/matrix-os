@@ -4,6 +4,7 @@ import { lstat, open, opendir, readdir, rename, rm, writeFile } from "node:fs/pr
 import { join } from "node:path";
 import { z } from "zod/v4";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
+import { writeUtf8FileAtomic } from "../shell/atomic-write.js";
 import { GIT_FETCH_MAX_BYTES, MAX_PREBUILT_FILES } from "./git-fetch.js";
 
 /**
@@ -156,13 +157,13 @@ const UndoRecordSchema = z.object({
   app: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
   expiresAt: z.number().int(),
   stagingId: z.uuid().optional(),
+  retained: z.literal(true).optional(),
 });
 export type UndoRecord = z.infer<typeof UndoRecordSchema> & { path: string };
 
 export async function writeUndoRecord(undoRoot: string, record: UndoRecord): Promise<void> {
   if (!await realDirectory(undoRoot)) throw new Error("Missing view undo directory");
-  const { token, app, expiresAt, stagingId } = record;
-  await writeFile(join(undoRoot, `${token}.json`), JSON.stringify({ token, app, expiresAt, stagingId }), { flag: "wx" });
+  await writeFile(join(undoRoot, `${record.token}.json`), JSON.stringify(UndoRecordSchema.parse(record)), { flag: "wx" });
 }
 
 export async function readUndoRecord(undoRoot: string, token: string): Promise<UndoRecord | null> {
@@ -171,6 +172,26 @@ export async function readUndoRecord(undoRoot: string, token: string): Promise<U
   const parsed = UndoRecordSchema.safeParse(file?.value);
   if (!parsed.success || parsed.data.token !== token) return null;
   return { ...parsed.data, path: join(undoRoot, `${token}-${parsed.data.app}`) };
+}
+
+/** An old update directory may have received owner writes through an open file descriptor. */
+export async function retainEditedUpdateBackup(undoRoot: string, record: UndoRecord): Promise<boolean> {
+  if (!record.stagingId) return false;
+  try {
+    if (!await realDirectory(record.path)) return false;
+    if (record.retained) return true;
+    const installed = await readInstalledRecord(record.path);
+    if (installed && !await hasLocalChanges(record.path, installed)) return false;
+    // Remember the recovery decision so future previews do not hash retained backups again.
+    if (await realDirectory(undoRoot)) {
+      const retained = UndoRecordSchema.parse({ ...record, retained: true });
+      await writeUtf8FileAtomic(join(undoRoot, `${record.token}.json`), JSON.stringify(retained));
+    }
+    return true;
+  } catch (error: unknown) {
+    console.warn("[views] update backup could not be verified", error instanceof Error ? error.name : "UnknownError");
+    return true;
+  }
 }
 
 export async function removeUndo(undoRoot: string, record: Pick<UndoRecord, "token" | "path">): Promise<void> {

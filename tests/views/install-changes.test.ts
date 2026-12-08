@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { VIEW_UNDO_TTL_MS } from "@matrix-os/contracts/view-registry";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createViewInstaller } from "../../packages/gateway/src/views/install";
 import { INSTALLED_RECORD } from "../../packages/gateway/src/views/install-store";
@@ -17,14 +18,17 @@ let home: string;
 let installer: ReturnType<typeof createViewInstaller>;
 let appDir: string;
 let version: number;
+let now: number;
 
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), "view-install-changes-"));
   appDir = join(home, "apps", "example");
   version = 1;
+  now = Date.now();
   installer = createViewInstaller({
     homePath: home,
     stagingRoot: join(home, "staging"),
+    now: () => now,
     fetch: async () => {
       const dir = await mkdtemp(join(home, "clone-"));
       await writeFile(join(dir, "matrix.json"), JSON.stringify({
@@ -79,7 +83,7 @@ describe("updates preserve changes to installed views", () => {
     expect(JSON.parse(await readFile(join(appDir, "matrix.json"), "utf8")).version).toBe("1.0.0");
   });
 
-  it("keeps a write after the second verification recoverable across restart", async () => {
+  it("keeps a write after the second verification recoverable after expiry and restart", async () => {
     const preview = await installer.preview(source);
     let movedAside: string | undefined;
     vi.mocked(rename).mockImplementation(async (from, to) => {
@@ -90,14 +94,29 @@ describe("updates preserve changes to installed views", () => {
     await installer.commit(preview.previewId, []);
     vi.mocked(rename).mockReset();
     await installer.close();
-    installer = createViewInstaller({ homePath: home, stagingRoot: join(home, "staging") });
+    now += VIEW_UNDO_TTL_MS + 1;
+    installer = createViewInstaller({ homePath: home, stagingRoot: join(home, "staging"), now: () => now });
     await installer.ready();
     const trash = join(home, "system", "view-trash");
     const [undoRecord] = (await readdir(trash)).filter((name) => name.endsWith(".json"));
     expect(undoRecord).toBeDefined();
+    expect(JSON.parse(await readFile(join(trash, undoRecord!), "utf8"))).toMatchObject({ retained: true });
     await installer.uninstall("view:example.main");
     await installer.undo(undoRecord!.slice(0, -5));
     expect(await readFile(join(appDir, "notes.txt"), "utf8")).toBe("late edit");
+  });
+
+  it("cleans up an expired update backup that still matches the installed files", async () => {
+    const preview = await installer.preview(source);
+    await installer.commit(preview.previewId, []);
+    const trash = join(home, "system", "view-trash");
+    expect(await readdir(trash)).toHaveLength(2);
+
+    now += VIEW_UNDO_TTL_MS + 1;
+    await installer.preview(source);
+
+    expect(await readdir(trash)).toEqual([]);
+    expect(await readFile(join(appDir, "assets", "app.js"), "utf8")).toBe("window.version = 2;");
   });
 
   it("records the hashes of shipped files and the generated manifest on every install and update", async () => {
