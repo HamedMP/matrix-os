@@ -8,6 +8,7 @@ import {
   type SyncIgnorePatterns,
 } from "@finnaai/matrix";
 import { MIRROR_STATE_DIR } from "./home-mirror-state.js";
+import { isLegacyDiscoveryHostKeyPath } from "../discovery/host-key-paths.js";
 
 export const SYNCIGNORE_PATH = ".syncignore";
 export const SYNCIGNORE_MAX_BYTES = 64 * 1024;
@@ -148,6 +149,7 @@ export function isHardExcluded(relPath: string, extraDirs?: Set<string>): boolea
   if (!relPath || relPath === ".") return false;
   const normalizedPath = toPosixPath(relPath);
   if (DEFAULT_IGNORE_ROOT_FILES.has(normalizedPath)) return true;
+  if (isLegacyDiscoveryHostKeyPath(normalizedPath)) return true;
   if (
     DEFAULT_IGNORE_PATH_PREFIXES.some((prefix) =>
       normalizedPath === prefix || normalizedPath.startsWith(`${prefix}/`)

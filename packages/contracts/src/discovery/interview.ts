@@ -187,10 +187,10 @@ export const InvitationBatchResultSchema = z.strictObject({ added: count, alread
 export type InvitationBatchResult = z.infer<typeof InvitationBatchResultSchema>;
 
 export const RemindRequestSchema = z.strictObject({ invitationIds: z.array(InvitationIdSchema).min(1).max(INTERVIEW_LIMITS.invitesPerRequestMax) });
-/** `reminded` reminders were recorded; `delivered` + `notDelivered` = reminded.length, as for invitations. */
+/** `reminded` and `delivered` count accepted, recorded reminders. `notDelivered` counts delivery failures. */
 export const RemindResultSchema = z.strictObject({
   reminded: z.array(InvitationIdSchema),
-  skipped: z.array(z.strictObject({ id: InvitationIdSchema, reason: z.enum(["limit", "too_soon", "not_open", "not_found"]) })),
+  skipped: z.array(z.strictObject({ id: InvitationIdSchema, reason: z.enum(["limit", "too_soon", "not_open", "not_found", "no_channel", "delivery_failed", "in_flight"]) })),
   delivered: count,
   notDelivered: count,
 });
