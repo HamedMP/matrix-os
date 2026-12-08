@@ -24,6 +24,19 @@ export interface SessionActionsContext {
   /** Whether the computer is past its connection grace window (MB-S7: routine edits queue then). */
   isOffline?: (computerId: string) => boolean;
   labelOf?: (computerId: string) => string;
+  /** Where queued edits and prefs live (studioStorageScope); defaults to the account. */
+  storageScope?: string | null;
+}
+
+/**
+ * Where this phone keeps queued edits and session prefs: the account, or for a
+ * self-hosted gateway (no account, always "self:primary") its address, so one
+ * gateway's queued rename never replays against another. Null until known.
+ */
+export function studioStorageScope(userId: string | null | undefined, computers: readonly { kind: string; baseUrl: string }[]): string | null {
+  if (userId) return userId;
+  const self = computers.find((computer) => computer.kind === "self_hosted");
+  return self ? `self-hosted:${self.baseUrl}` : null;
 }
 
 export interface StudioToast {
@@ -41,10 +54,11 @@ export interface StudioToast {
 export function useSessionActions(ownerId: string | null | undefined, context: SessionActionsContext = {}) {
   const client = useMobileClient();
   const { isOffline, labelOf } = context;
-  const offlineQueue = useMemo(() => createOfflineActionQueue({ storage: AsyncStorage, ownerId: ownerId ?? "self-hosted", newId: newRequestId }), [ownerId]);
+  const scope = context.storageScope === undefined ? (ownerId ?? null) : context.storageScope;
+  // No scope yet (self-hosted gateway not listed): nothing is queued or stored until it is known.
+  const offlineQueue = useMemo(() => (scope ? createOfflineActionQueue({ storage: AsyncStorage, ownerId: scope, newId: newRequestId }) : null), [scope]);
   const queryClient = useQueryClient();
-  // A self-hosted computer has no account id: its prefs still need a stable home.
-  const { prefs, update } = useSessionPrefs(ownerId ?? "self-hosted");
+  const { prefs, update } = useSessionPrefs(scope);
   const [toast, setToast] = useState<StudioToast | null>(null);
   const [renames, setRenames] = useState<Record<string, string>>({});
 
@@ -112,7 +126,7 @@ export function useSessionActions(ownerId: string | null | undefined, context: S
     } catch (error: unknown) {
       console.warn("[studio] rename failed", error instanceof Error ? error.name : typeof error);
       // A refused name (invalid, stale) is never queued: retrying it later cannot succeed.
-      if (isOffline?.(session.computerId) && !(error instanceof SessionRefusedError)) {
+      if (offlineQueue && isOffline?.(session.computerId) && !(error instanceof SessionRefusedError)) {
         // The computer is away: keep the new name on screen and send it when it is back.
         const queued = await offlineQueue.enqueue({ kind: "rename", computerId: session.computerId, sessionId: session.id, name: trimmed, baseRevision: session.revision ?? 0 });
         if (queued.ok) {
@@ -151,6 +165,7 @@ export function useSessionActions(ownerId: string | null | undefined, context: S
       clear();
       await queryClient.invalidateQueries({ queryKey: studioQueryKeys.summary(ownerId ?? "self-hosted", action.computerId) });
     };
+    if (!offlineQueue) return;
     try {
       await offlineQueue.replay(send);
     } catch (error: unknown) {

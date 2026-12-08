@@ -19,7 +19,7 @@ import { studioSubtitle, type StudioComputer, type StudioSession } from "@/lib/s
 import { useStudioSelection } from "@/lib/studio/selection";
 import { allSessions, filterCounts, filterLabel, groupSessions, type SessionFilter } from "@/lib/studio/sessions";
 import { sessionHref } from "@/lib/studio/session-routes";
-import { useSessionActions } from "@/lib/studio/use-session-actions";
+import { studioStorageScope, useSessionActions } from "@/lib/studio/use-session-actions";
 import type { StudioComputersState } from "@/lib/studio/use-studio-computers";
 import { twoWordShellSessionName } from "@/lib/shell-session-names";
 import { SessionList } from "@/components/studio/SessionList";
@@ -68,6 +68,7 @@ export function StudioScreen({ data }: StudioScreenProps) {
   const actions = useSessionActions(userId, {
     isOffline: (computerId) => data.connection?.[computerId] === "offline" || data.connection?.[computerId] === "reconnecting",
     labelOf: (computerId) => data.computers.find((c) => c.id === computerId)?.label ?? "your computer",
+    storageScope: studioStorageScope(userId, data.computers),
   });
   const connectedKey = data.computers.filter((c) => data.connection?.[c.id] === "connected").map((c) => c.id).join(",");
   const { replayOffline } = actions;
