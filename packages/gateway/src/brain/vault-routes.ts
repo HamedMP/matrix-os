@@ -186,7 +186,7 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
   app.route("/", createBrainOnboardingRoutes(() => {
     const started = runtime();
     if (!started.onboarding) throw new BrainError("unavailable");
-    return { ...started.onboarding, vault: started.vault };
+    return { ...started.onboarding, vault: started.vault, entities: started.entities };
   }, owner, options.flags));
 
   app.route("/", createBrainEntityRoutes(() => {

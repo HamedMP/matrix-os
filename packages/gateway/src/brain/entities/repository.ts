@@ -81,14 +81,7 @@ export class BrainEntityRepository {
         .returning(["id", "kind", "status", "data", "evidence", "revision"]).executeTakeFirst();
       if (!row) return null;
       const entity = toEntity(row);
-      if (decision === "confirm" && entity.kind === "person") {
-        if (this.vault) {
-          const notePath = await this.writePersonNote(entity.data.name, entity.data.relation);
-          if (notePath) await trx.updateTable("brain_entities").set({ note_path: notePath }).where("id", "=", id).execute();
-        }
-        await addPersonToApp(trx, entity.data);
-      }
-      if (decision === "confirm" && entity.kind === "subscription") await addSubscriptionToApp(trx, entity.data);
+      if (decision === "confirm") await this.afterConfirm(trx, entity);
       return entity;
     });
     if (updated) return updated;
@@ -96,6 +89,38 @@ export class BrainEntityRepository {
       .where("id", "=", id).where("owner_id", "=", ownerId).where("deleted_at", "is", null).executeTakeFirst();
     if (!current) throw new BrainError("not_found");
     throw new BrainEntityConflict(toEntity(current));
+  }
+
+  /**
+   * "Looks right" (O-4): every remaining candidate is confirmed in one transaction, with its person
+   * note and app row; dismissed entities stay dismissed. Returns how many of each kind.
+   */
+  async confirmCandidates(ownerId: string): Promise<Record<BrainEntityKind, number>> {
+    return this.db.transaction().execute(async (trx) => {
+      const rows = await trx.updateTable("brain_entities")
+        .set({ status: "confirmed", revision: sql`revision + 1`, updated_at: sql`now()` })
+        .where("owner_id", "=", ownerId).where("status", "=", "candidate").where("deleted_at", "is", null)
+        .returning(["id", "kind", "status", "data", "evidence", "revision"]).execute();
+      const counts: Record<BrainEntityKind, number> = { person: 0, subscription: 0, important_date: 0, recurring: 0 };
+      for (const row of rows.slice(0, LIST_MAX)) {
+        const entity = toEntity(row);
+        counts[entity.kind] += 1;
+        await this.afterConfirm(trx, entity);
+      }
+      return counts;
+    });
+  }
+
+  /** What confirming adds outside the row: the person's note (created only when missing) and the app rows. */
+  private async afterConfirm(trx: Kysely<BrainDatabase>, entity: BrainEntity): Promise<void> {
+    if (entity.kind === "person") {
+      if (this.vault) {
+        const notePath = await this.writePersonNote(entity.data.name, entity.data.relation);
+        if (notePath) await trx.updateTable("brain_entities").set({ note_path: notePath }).where("id", "=", entity.id).execute();
+      }
+      await addPersonToApp(trx, entity.data);
+    }
+    if (entity.kind === "subscription") await addSubscriptionToApp(trx, entity.data);
   }
 
   /**
