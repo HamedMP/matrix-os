@@ -5,10 +5,12 @@
  * shared host (`host.openTab(ref)`, `host.openSettings(pageId)`; program D13).
  */
 import { registerStudioBuiltins, studioHost } from "@matrix-os/ui/studio";
+import { registerVoiceStudio } from "../matrix-agent/studio-registrations";
 
 const host = studioHost.host;
 registerStudioBuiltins();
 
 // ── Workstream registrations: add your import at the top and one call here, e.g. ──
 // registerBrainStudio(host);
+registerVoiceStudio(host);
 void host;

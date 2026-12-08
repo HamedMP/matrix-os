@@ -16,6 +16,11 @@ function setActive(next: TalkController | null) {
   for (const listener of [...listeners]) listener();
 }
 
+/** The active controller outside React (Studio ⌘K commands). */
+export function getActiveTalkController(): TalkController | null {
+  return active;
+}
+
 /** The renderer's one talk controller, for the titlebar mic and the overlay's mic. */
 export function useActiveTalkController(): TalkController | null {
   return useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => active, () => null);
