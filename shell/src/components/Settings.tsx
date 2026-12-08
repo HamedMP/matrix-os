@@ -272,8 +272,6 @@ function SettingsFrame({
   const flaggedSections = viewsPluginsEnabled ? visibleSections : visibleSections.filter((section) => section.id !== "views-plugins" && section.id !== "connect-agent");
   const voiceSettingsVisible = useShellMatrixAgentEnabled();
   const standardFrameSections: SettingsSection[] = (showBillingSection
-  const flaggedSections = viewsPluginsEnabled ? visibleSections : visibleSections.filter((section) => section.id !== "views-plugins" && section.id !== "connect-agent" && section.id !== "cli");
-  const standardFrameSections: SettingsSection[] = showBillingSection
     ? flaggedSections
     : flaggedSections.filter((section) => section.id !== "billing" && section.id !== "organization"))
     .filter((section) => voiceSettingsVisible || section.id !== "voice");
