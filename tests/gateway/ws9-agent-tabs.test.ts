@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BrowserAgentTabEventSchema } from "@matrix-os/contracts";
+import { BrowserAgentTabEventSchema, type BrowserAgentTabEvent } from "@matrix-os/contracts";
 import { registerBrowserLabRoutes } from "../../packages/gateway/src/browser-lab/routes.js";
 import { registerWs9Routes } from "../../packages/gateway/src/server/ws9-routes.js";
 import {
@@ -193,5 +193,81 @@ describe("WS-9 owner agent tab routes", () => {
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: "unavailable" });
     expect(broker.status().phase).toBe("unavailable");
+  });
+});
+
+async function readTabEvent(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<BrowserAgentTabEvent> {
+  const { value, done } = await reader.read();
+  expect(done).toBe(false);
+  const event = new TextDecoder().decode(value);
+  expect(event).toMatch(/^id: \d+\nevent: browser\.tab\ndata: [^\n]+\n\n$/);
+  const data = event.split("\n")[2]!.slice("data: ".length);
+  return BrowserAgentTabEventSchema.parse(JSON.parse(data));
+}
+
+describe("WS-9 agent tab watch feed", () => {
+  it("streams the same ordered transitions to both watchers and replays after a cursor", async () => {
+    const { app, broker, signal, ws9 } = fixture();
+    await broker.execute(binding, { action: "snapshot" }, signal);
+    const responses = await Promise.all([
+      app.request(`${base}/events`, { headers: ownerHeaders }),
+      app.request(`${base}/events`, { headers: ownerHeaders }),
+    ]);
+    for (const response of responses) {
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain("text/event-stream");
+    }
+    const readers = responses.map((response) => response.body!.getReader());
+    const initial = await Promise.all(readers.map(readTabEvent));
+    await app.request(`${base}/${tabId}/take-control`, { method: "POST", headers: ownerHeaders });
+    await app.request(`${base}/${tabId}/hand-back`, { method: "POST", headers: ownerHeaders });
+    const resume = await app.request(`${base}/events`, {
+      headers: { ...ownerHeaders, "last-event-id": String(initial[0]!.revision) },
+    });
+    expect(resume.status).toBe(200);
+    readers.push(resume.body!.getReader());
+    const sequences = await Promise.all(readers.map(async (reader) => [
+      await readTabEvent(reader), await readTabEvent(reader), await readTabEvent(reader), await readTabEvent(reader),
+    ]));
+    expect(initial[0]).toEqual(initial[1]);
+    expect(sequences[0]).toEqual(sequences[1]);
+    expect(sequences[0]).toEqual(sequences[2]);
+    const events = [initial[0]!, ...sequences[0]!];
+    expect(events.map((event) => event.phase)).toEqual(["agent", "pausing", "human", "resuming", "agent"]);
+    for (const [index, event] of events.entries()) {
+      expect(event.tabId).toBe(tabId);
+      if (index > 0) expect(event.revision).toBeGreaterThan(events[index - 1]!.revision);
+    }
+    ws9.close();
+    for (const reader of readers) expect((await reader.read()).done).toBe(true);
+  });
+
+  it("applies the owner gate and validates cursors before attaching watchers", async () => {
+    const { app } = fixture();
+    const path = `${base}/events`;
+    expect((await app.request(path)).status).toBe(401);
+    expect((await app.request(path, { headers: { ...ownerHeaders, "last-event-id": "foo" } })).status).toBe(400);
+    const expired = await app.request(path, { headers: { ...ownerHeaders, "last-event-id": "99" } });
+    expect(expired.status).toBe(409);
+    expect(await expired.json()).toEqual({ error: "resync_required" });
+  });
+
+  it("caps watchers and frees abandoned connections on a stale sweep", async () => {
+    vi.useFakeTimers();
+    try {
+      const { app } = fixture();
+      const watch = () => app.request(`${base}/events`, { headers: ownerHeaders });
+      const open = await Promise.all(Array.from({ length: 16 }, watch));
+      expect(open.every((response) => response.status === 200)).toBe(true);
+      expect((await watch()).status).toBe(503);
+      await open[0]!.body!.cancel();
+      expect((await watch()).status).toBe(200);
+      await vi.advanceTimersByTimeAsync(60_000);
+      const replacement = await watch();
+      expect(replacement.status).toBe(200);
+      await replacement.body!.cancel();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
