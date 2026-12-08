@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useEffectEvent, useLayoutEffect, useState, type ReactNode } from "react";
 import { useClientViewMode } from "../../stores/studio/studio-shell";
 import { useDesktopStudioGate } from "../studio/use-desktop-studio-flags";
 import { useRuntimeCompatibility } from "../../lib/runtime-compatibility";
@@ -19,7 +19,9 @@ export default function RuntimeCompatibilityGate({ children }: { children: React
   // Dismiss the current release pair, not every future mismatch on this computer.
   // Keep only the last 16 pairs and scope them to the current API connection.
   const [dismissed, setDismissed] = useState<{ api: typeof api; keys: string[] }>({ api, keys: [] });
-  const [nativeEmbedsSuspended, setNativeEmbedsSuspended] = useState(false);
+  const [dialogHost, setDialogHost] = useState<"studio" | "desktop" | null>(null);
+  // Keep the focused action mounted if the workspace switches view behind the dialog.
+  const showDialog = useEffectEvent(() => setDialogHost(view === "studio" ? "studio" : "desktop"));
   const notice = status === "checking" || status === "aligned" || status === "unavailable" ? null : noticeKey;
   const requestedOpen = notice !== null && (dismissed.api !== api || !dismissed.keys.includes(notice));
   const repair = useCompatibilityRepair(api, runtimeSlot, requestedOpen);
@@ -38,7 +40,7 @@ export default function RuntimeCompatibilityGate({ children }: { children: React
     useUi.getState().acquireRendererOverlay();
     void invoke("embed:suspend-all", {}).then(({ ok }) => {
       if (!ok) throw new Error("Native views could not be suspended");
-      if (active) setNativeEmbedsSuspended(true);
+      if (active) showDialog();
     }).catch((error: unknown) => {
       setOperationHidden(true);
       console.warn("[runtime-compatibility] embed suspension failed:", error instanceof Error ? error.name : "UnknownError");
@@ -46,7 +48,7 @@ export default function RuntimeCompatibilityGate({ children }: { children: React
     });
     return () => {
       active = false;
-      setNativeEmbedsSuspended(false);
+      setDialogHost(null);
       useUi.getState().releaseRendererOverlay();
     };
   }, [api, notice, open]);
@@ -54,7 +56,7 @@ export default function RuntimeCompatibilityGate({ children }: { children: React
   return (
     <>
       {children}
-      <CompatibilityUpdatePanel open={open && nativeEmbedsSuspended} studio={view === "studio"}
+      <CompatibilityUpdatePanel open={open && dialogHost !== null} studio={dialogHost === "studio"}
         repair={{ ...repair, update: () => { setOperationHidden(false); return repair.update(); } }} close={close} />
     </>
   );
