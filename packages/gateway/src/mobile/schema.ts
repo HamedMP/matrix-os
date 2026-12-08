@@ -1,0 +1,111 @@
+import { sql, type Generated, type Kysely, type Transaction } from "kysely";
+
+/**
+ * Owner-Postgres tables for Studio v2 mobile (spec 2794 §5). Own migration
+ * ledger and advisory lock, like bootstrapNotificationDatabase. Expand-only:
+ * an older host bundle ignores these tables.
+ */
+export interface MobileDeviceCapabilitiesTable {
+  token_hash: string;
+  owner_id: string;
+  capabilities: string[];
+  device_secret: Buffer;
+  app_build: string;
+  updated_at: Date;
+}
+
+export interface MobileActionTokensTable {
+  token_hash: string;
+  owner_id: string;
+  device_token_hash: string;
+  approval_id: string;
+  approval_revision: number;
+  action_digest: string;
+  session_generation: number;
+  allowed: string[];
+  expires_at: Date;
+  claimed_decision: string | null;
+  claimed_at: Date | null;
+  consumed_at: Date | null;
+  created_at: Date;
+}
+
+export interface MobileSchemaMigrationsTable {
+  version: number;
+  name: string;
+  applied_at: Generated<Date>;
+}
+
+export interface MobileDatabase {
+  mobile_device_capabilities: MobileDeviceCapabilitiesTable;
+  mobile_action_tokens: MobileActionTokensTable;
+  mobile_schema_migrations: MobileSchemaMigrationsTable;
+  /** Read only, owned by the notification schema (spec 652). */
+  notification_push_tokens: { token: string; owner_id: string; platform: string; created_at: Date; last_seen_at: Date };
+}
+
+interface MobileMigration {
+  version: number;
+  name: string;
+  up(trx: Transaction<MobileDatabase>): Promise<void>;
+}
+
+export const MOBILE_MIGRATIONS: readonly MobileMigration[] = [
+  {
+    version: 1,
+    name: "push_action_tokens",
+    async up(trx) {
+      await sql`
+        CREATE TABLE IF NOT EXISTS mobile_device_capabilities (
+          token_hash TEXT PRIMARY KEY CHECK (token_hash ~ '^[0-9a-f]{64}$'),
+          owner_id TEXT NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 128),
+          capabilities TEXT[] NOT NULL CHECK (cardinality(capabilities) <= 8),
+          device_secret BYTEA NOT NULL CHECK (octet_length(device_secret) = 32),
+          app_build TEXT NOT NULL CHECK (char_length(app_build) BETWEEN 1 AND 32),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+      `.execute(trx);
+      await sql`CREATE INDEX IF NOT EXISTS idx_mobile_device_capabilities_owner ON mobile_device_capabilities(owner_id)`.execute(trx);
+      await sql`
+        CREATE TABLE IF NOT EXISTS mobile_action_tokens (
+          token_hash TEXT PRIMARY KEY CHECK (token_hash ~ '^[0-9a-f]{64}$'),
+          owner_id TEXT NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 128),
+          device_token_hash TEXT NOT NULL CHECK (device_token_hash ~ '^[0-9a-f]{64}$'),
+          approval_id TEXT NOT NULL CHECK (char_length(approval_id) BETWEEN 1 AND 128),
+          approval_revision INTEGER NOT NULL CHECK (approval_revision >= 0),
+          action_digest TEXT NOT NULL CHECK (action_digest ~ '^[0-9a-f]{64}$'),
+          session_generation INTEGER NOT NULL CHECK (session_generation >= 0),
+          allowed TEXT[] NOT NULL CHECK (cardinality(allowed) BETWEEN 1 AND 2),
+          expires_at TIMESTAMPTZ NOT NULL,
+          claimed_decision TEXT NULL CHECK (claimed_decision IN ('approve', 'deny')),
+          claimed_at TIMESTAMPTZ NULL,
+          consumed_at TIMESTAMPTZ NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+      `.execute(trx);
+      await sql`CREATE INDEX IF NOT EXISTS idx_mobile_action_tokens_owner_expiry ON mobile_action_tokens(owner_id, expires_at)`.execute(trx);
+    },
+  },
+];
+
+export async function bootstrapMobileDatabase(db: Kysely<MobileDatabase>): Promise<{ applied: number[] }> {
+  return db.transaction().execute(async (trx) => {
+    await sql`SELECT pg_advisory_xact_lock(hashtextextended('matrix-mobile-schema', 0))`.execute(trx);
+    await sql`
+      CREATE TABLE IF NOT EXISTS mobile_schema_migrations (
+        version INTEGER PRIMARY KEY CHECK (version > 0),
+        name TEXT NOT NULL CHECK (name ~ '^[a-z][a-z0-9_]{0,63}$'),
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )
+    `.execute(trx);
+    const done = new Set((await trx.selectFrom("mobile_schema_migrations").select("version").execute()).map((row) => row.version));
+    const applied: number[] = [];
+    for (const migration of MOBILE_MIGRATIONS) {
+      if (done.has(migration.version)) continue;
+      await migration.up(trx);
+      await trx.insertInto("mobile_schema_migrations").values({ version: migration.version, name: migration.name }).execute();
+      applied.push(migration.version);
+    }
+    return { applied };
+  });
+}
