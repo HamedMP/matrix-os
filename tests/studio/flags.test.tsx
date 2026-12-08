@@ -83,6 +83,19 @@ describe("studio root attribute", () => {
     expect(root.hasAttribute("data-studio-theme")).toBe(false);
   });
 
+  it("two holders: closing the gallery keeps Studio's attributes", () => {
+    function Host({ on }: { on: boolean }) {
+      useStudioRootAttributes(on);
+      return null;
+    }
+    const studio = render(<Host on />);
+    const gallery = render(<Host on />);
+    gallery.unmount();
+    expect(document.documentElement.hasAttribute("data-studio-v2")).toBe(true);
+    studio.unmount();
+    expect(document.documentElement.hasAttribute("data-studio-v2")).toBe(false);
+  });
+
   it("the hook removes the attribute when the flag flips off", () => {
     function Host({ on }: { on: boolean }) {
       useStudioRootAttributes(on);
