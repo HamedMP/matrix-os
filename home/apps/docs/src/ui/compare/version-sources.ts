@@ -57,8 +57,20 @@ export function versionsApiOf(files: unknown): FilesVersionsApi | null {
   return versions && typeof versions.list === "function" && typeof versions.read === "function" ? versions as FilesVersionsApi : null;
 }
 
-/** Earlier versions to offer: valid commits only, newest first, without the newest (the saved file itself). */
-export function earlierVersions(reply: Awaited<ReturnType<FilesVersionsApi["list"]>>): FileVersionEntry[] {
+/**
+ * Versions to offer: valid commits only, newest first. The newest is left out only
+ * when `newestIsSaved` (its content equals the saved file, so comparing would show
+ * nothing); otherwise it is the one useful comparison and stays.
+ */
+export function earlierVersions(reply: Awaited<ReturnType<FilesVersionsApi["list"]>>, newestIsSaved = false): FileVersionEntry[] {
   if (reply.status !== "ok") return [];
-  return reply.versions.filter((version) => COMMIT.test(version.commit)).slice(1, MAX_VERSIONS + 1);
+  const valid = reply.versions.filter((version) => COMMIT.test(version.commit));
+  return (newestIsSaved ? valid.slice(1) : valid).slice(0, MAX_VERSIONS);
+}
+
+/** Whether two byte arrays hold the same content. */
+export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let index = 0; index < a.byteLength; index++) if (a[index] !== b[index]) return false;
+  return true;
 }
