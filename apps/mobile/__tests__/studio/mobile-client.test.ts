@@ -23,6 +23,8 @@ function deps(over: Partial<MobileClientDeps> = {}): MobileClientDeps {
     renameTerminal: async () => undefined,
     createTerminal: async () => "main:t1",
     terminalConnector: () => ({ connect: async () => null }),
+    inboxList: async () => ({ items: [], nextCursor: null }),
+    decideApproval: async () => ({ outcome: "applied" as const }),
     now: () => 5_000,
     ...over,
   };
