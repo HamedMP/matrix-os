@@ -6,7 +6,10 @@
 import type { ComponentType } from "react";
 import { createRegistry } from "../studio/registry/create-registry.js";
 
-export interface TeamSidebarGroupProps { organizationId: string }
+export interface TeamSidebarGroupProps {
+  organizationId: string;
+  organizationName: string;
+}
 
 export interface TeamSidebarGroup {
   id: string;

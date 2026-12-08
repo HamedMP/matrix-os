@@ -58,27 +58,28 @@ describe("Team sidebar pane with the group slot", () => {
     : { status: 200, body: roster });
 
   it("uses the current host flag and organization for contributions to the Team pane", async () => {
-    let activeOrg: string | null = org;
+    let activeOrg: { organizationId: string; name: string } | null = { organizationId: org, name: "Acme Studio" };
     let discoverOn = false;
-    const active = () => activeOrg ? { organizationId: activeOrg, name: "Acme" } : null;
+    const active = () => activeOrg;
     const dispose = registerTeamStudioWith({ openTab() {}, openSettings() {} }, {
       client, useActiveOrganization: active, getActiveOrganization: active, useInviteLinksEnabled: () => false,
       useSidebarFlagLookup: () => (flag: string) => flag === "studio_v2_discover" && discoverOn,
     });
     try {
       registerTeamSidebarGroup({ id: "discovery", order: 10, flag: "studio_v2_discover",
-        component: ({ organizationId }) => <button>Interviews in {organizationId}</button> });
+        component: ({ organizationId, organizationName }) => <button data-org={organizationId}>Interviews in {organizationName}</button> });
       const Pane = sidebarPanes.get("team")!.component;
       const pane = render(<Pane />);
       await screen.findByText("Overview");
       expect(screen.queryByRole("button", { name: /Interviews/ })).toBeNull();
       discoverOn = true;
       pane.rerender(<Pane />);
-      await screen.findByRole("button", { name: `Interviews in ${org}` });
+      expect((await screen.findByRole("button", { name: "Interviews in Acme Studio" })).dataset.org).toBe(org);
       fireEvent.change(screen.getByLabelText("Search team"), { target: { value: "private search" } });
-      activeOrg = "org_second00000000000000001";
+      activeOrg = { organizationId: "org_second00000000000000001", name: "Northwind" };
       pane.rerender(<Pane />);
-      expect(await screen.findByRole("button", { name: `Interviews in ${activeOrg}` })).toBeTruthy();
+      expect((await screen.findByRole("button", { name: "Interviews in Northwind" })).dataset.org).toBe(activeOrg.organizationId);
+      expect(screen.queryByRole("button", { name: "Interviews in Acme Studio" })).toBeNull();
       activeOrg = null;
       pane.rerender(<Pane />);
       expect(screen.queryByRole("navigation", { name: "Team" })).toBeNull();
@@ -86,21 +87,21 @@ describe("Team sidebar pane with the group slot", () => {
   });
 
   it("renders a registered Discovery group above the people, and nothing when none is registered", async () => {
-    render(<TeamSidebar client={client} organizationId={org} />);
+    render(<TeamSidebar client={client} organizationId={org} organizationName={roster.organization.name} />);
     expect(await screen.findByText("ENGINEERING · 2")).toBeTruthy();
     expect(screen.queryByText("Discovery")).toBeNull();
     cleanup();
     registerTeamSidebarGroup({ id: "discovery", order: 10, flag: "studio_v2_discover", component: () => <p>Discovery</p> });
-    render(<TeamSidebar client={client} organizationId={org} isFlagOn={() => true} />);
+    render(<TeamSidebar client={client} organizationId={org} organizationName={roster.organization.name} isFlagOn={() => true} />);
     expect(await screen.findByText("Discovery")).toBeTruthy();
     cleanup();
-    render(<TeamSidebar client={client} organizationId={org} isFlagOn={(flag) => flag !== "studio_v2_discover"} />);
+    render(<TeamSidebar client={client} organizationId={org} organizationName={roster.organization.name} isFlagOn={(flag) => flag !== "studio_v2_discover"} />);
     await screen.findByText("ENGINEERING · 2");
     expect(screen.queryByText("Discovery")).toBeNull();
   });
 
   it("searches the team", async () => {
-    render(<TeamSidebar client={client} organizationId={org} />);
+    render(<TeamSidebar client={client} organizationId={org} organizationName={roster.organization.name} />);
     await screen.findByText("ENGINEERING · 2");
     fireEvent.change(screen.getByLabelText("Search team"), { target: { value: "amin" } });
     await waitFor(() => expect(screen.getAllByTestId("team-sidebar-row").map((entry) => entry.textContent)).toEqual(["AminMember"]));
