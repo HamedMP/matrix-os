@@ -22,6 +22,7 @@ function client(update: (patch: RabbitPatchRequest) => Promise<RabbitMutation>) 
     profile: vi.fn(async () => profile(3)),
     lifeEvents: vi.fn(async () => [{ kind: "hatched" as const, at, label: "Hatched" }]),
     skills: vi.fn(async () => [{ area: "Frontend", level: 1, progress: 0, points: 0, caption: null }]),
+    needsYou: vi.fn(async () => []),
     activity: vi.fn(async () => ({ runs: [{ taskId: "task_run000001", startedAt: at, tookMs: 65_000, trigger: "schedule" as const, status: "completed" as const, pendingApproval: false }], nextCursor: null })),
     update: vi.fn(call),
     memory: { list: vi.fn(async () => []) },
@@ -103,5 +104,36 @@ describe("Simple mode and Activity (R.12, 3d.3)", () => {
     const row = await screen.findByRole("row", { name: /Schedule/ });
     expect(row.textContent).toContain("1 min");
     expect(row.textContent).toContain("Done");
+  });
+});
+
+describe("Needs you (R.10)", () => {
+  it("approves in one click and reloads the meters only after the server confirms", async () => {
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    const item = { itemId: "in_needsyou001", need: "permissions" as const, title: "Approve before it continues", cause: "Merge PR #42 into main",
+      fix: { kind: "approve" as const, chatId: "chat_needsyou01", interactionId: "in_needsyou001", baseRevision: 1 }, since: at };
+    let pending = [item];
+    let release!: () => void;
+    const approve = vi.fn(() => new Promise<void>((resolve) => { release = () => { pending = []; resolve(); }; }));
+    Object.assign(view, { needsYou: vi.fn(async () => pending), approve });
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(approve).toHaveBeenCalledWith({ chatId: "chat_needsyou01", interactionId: "in_needsyou001", baseRevision: 1 });
+    const loadsBefore = (view.profile as ReturnType<typeof vi.fn>).mock.calls.length;
+    expect(screen.getByRole("button", { name: "Approving…" })).toBeTruthy();
+    await act(async () => { release(); });
+    expect((view.profile as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(loadsBefore);
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByRole("heading", { name: "Needs you" })).toBeNull();
+  });
+
+  it("offers the item's one fix in its chat for anything that needs a conversation", async () => {
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    Object.assign(view, { needsYou: vi.fn(async () => [{ itemId: "task_ny000002", need: "budget" as const, title: "Out of budget for today", cause: "It reached its daily budget.",
+      fix: { kind: "raise_budget" as const, chatId: "chat_needsyou01" }, since: at }]) });
+    const onOpenChat = vi.fn();
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} onOpenChat={onOpenChat} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Raise budget" }));
+    expect(onOpenChat).toHaveBeenCalledWith("chat_needsyou01");
   });
 });

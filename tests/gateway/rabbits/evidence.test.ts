@@ -74,3 +74,24 @@ describe("activity (FR-19, 3d.3)", () => {
     expect((await harness.request(`/api/rabbits/${pixel.id}/activity?cursor=%21%21`)).status).toBe(400);
   });
 });
+
+describe("Needs you items (FR-15, R.10)", () => {
+  it("lists one item per blocking condition, each with exactly one fix, and never expired ones", async () => {
+    const { RabbitNeedsYouResponseSchema } = await import("../../../packages/contracts/src/rabbits/index.js");
+    harness = await createRabbitHarness();
+    const pixel = await harness.createAgent(OWNER, "Pixel", 1);
+    await insertChat(harness.db, "chat_needsyou01", OWNER);
+    await sql`INSERT INTO bot_tasks (task_id, owner_id, bot_id, chat_id, status, blocked_reason, budget, created_at, updated_at)
+      VALUES ('task_ny000001', ${OWNER}, ${pixel.id}, 'chat_needsyou01', 'waiting_person', NULL, '{}'::jsonb, now(), now()),
+             ('task_ny000002', ${OWNER}, ${pixel.id}, 'chat_needsyou01', 'blocked', 'budget_exhausted', '{}'::jsonb, now(), now())`.execute(harness.db);
+    await sql`INSERT INTO bot_interactions (interaction_id, owner_id, bot_id, chat_id, task_id, kind, payload, responder_actor_id, blocking, status, expires_at, created_at, resolved_at)
+      VALUES ('in_needsyou001', ${OWNER}, ${pixel.id}, 'chat_needsyou01', 'task_ny000001', 'approval', ${JSON.stringify({ preview: "Merge PR #42 into main" })}::jsonb, ${OWNER}, true, 'pending', now() + interval '1 hour', now(), NULL),
+             ('in_needsyou002', ${OWNER}, ${pixel.id}, 'chat_needsyou01', 'task_ny000001', 'question', '{}'::jsonb, ${OWNER}, true, 'expired', now() + interval '1 hour', now() - interval '1 minute', now())`.execute(harness.db);
+    const items = RabbitNeedsYouResponseSchema.parse(await (await harness.request(`/api/rabbits/${pixel.id}/needs/items`)).json()).items;
+    expect(items.map((item) => [item.itemId, item.fix.kind])).toEqual([["in_needsyou001", "approve"], ["task_ny000002", "raise_budget"]]);
+    expect(items[0]).toMatchObject({ need: "permissions", title: "Approve before it continues", cause: "Merge PR #42 into main",
+      fix: { chatId: "chat_needsyou01", interactionId: "in_needsyou001", baseRevision: 1 } });
+    expect(items[1]).toMatchObject({ need: "budget", title: "Out of budget for today" });
+    expect((await harness.request(`/api/rabbits/${pixel.id}/needs/items`, { user: OTHER })).status).toBe(404);
+  });
+});

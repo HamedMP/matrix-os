@@ -21,3 +21,4 @@ export { NeedsBar, NeedsMeters } from "./NeedsMeters.js";
 export { SkillBars } from "./SkillBars.js";
 export { ActivityTab } from "./ActivityTab.js";
 export { SimpleProfileView } from "./SimpleProfileView.js";
+export { NeedsYouCard } from "./NeedsYouCard.js";

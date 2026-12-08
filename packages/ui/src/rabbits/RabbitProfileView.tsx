@@ -9,6 +9,7 @@ import { AutonomyControl } from "./AutonomyControl.js";
 import { SkillBars } from "./SkillBars.js";
 import { ActivityTab } from "./ActivityTab.js";
 import { SimpleProfileView } from "./SimpleProfileView.js";
+import { NeedsYouCard } from "./NeedsYouCard.js";
 import { RabbitStatePill } from "./RabbitStatePill.js";
 import { formatRabbitToday } from "./rabbit-format.js";
 import { avatarStatusFor } from "./rabbit-presentation.js";
@@ -185,11 +186,12 @@ function FullProfile({ profile, state, client, rabbitId }: { profile: RabbitProf
 const VIEWS = [{ id: "profile", label: "Profile" }, { id: "simple", label: "Simple" }, { id: "activity", label: "Activity" }] as const;
 
 /** R.2 Rabbit profile: identity, traits, needs, skills, aspirations, inventory, memories, life events; plus Simple (R.12) and Activity (3d.3). */
-export function RabbitProfileView({ client, rabbitId, onBack, onRetire }: {
+export function RabbitProfileView({ client, rabbitId, onBack, onRetire, onOpenChat }: {
   client: RabbitsClient;
   rabbitId: string;
   onBack: () => void;
   onRetire?: (profile: RabbitProfile) => void;
+  onOpenChat?: (chatId: string) => void;
 }) {
   const state = useRabbitProfile(client, rabbitId);
   const [view, setView] = useState<(typeof VIEWS)[number]["id"]>("profile");
@@ -207,6 +209,7 @@ export function RabbitProfileView({ client, rabbitId, onBack, onRetire }: {
       <button type="button" className="matrix-rabbit-back" onClick={onBack}>Back to rabbits</button>
       <ProfileHeader profile={profile} state={state} onRetire={onRetire} />
       <SaveNotice state={state} />
+      <NeedsYouCard client={client} rabbitId={rabbitId} onFixed={state.reload} onOpenChat={onOpenChat} />
       <div className="matrix-rabbit-tabs" role="tablist" aria-label="Rabbit views">
         {VIEWS.map((entry) => <button key={entry.id} type="button" role="tab" aria-selected={view === entry.id} onClick={() => setView(entry.id)}>{entry.label}</button>)}
       </div>

@@ -12,11 +12,13 @@ import { useRetireUndo } from "./use-retire-undo.js";
  * The Rabbits surface: sidebar pane plus gallery or profile. Until WS-3's
  * sidebar pane renders, the pane shows inside the tab.
  */
-export function RabbitsHome({ computers, initialView = "gallery" }: {
+export function RabbitsHome({ computers, initialView = "gallery", onOpenChat }: {
   /** Memoized by the host; one entry per signed-in Matrix computer. The first is the record computer for new rabbits. */
   computers: readonly RabbitComputerSource[];
   /** "hatch" opens straight into Hatch (the New rabbit command and New… menu). */
   initialView?: "gallery" | "hatch";
+  /** Opens a rabbit's chat (Needs you fixes); hosts without chat tabs omit it. */
+  onOpenChat?: (chatId: string) => void;
 }) {
   const { slices, rabbits, refresh } = useRabbits(computers);
   const [selected, setSelected] = useState<{ computerId: string; rabbitId: string } | null>(null);
@@ -65,7 +67,7 @@ export function RabbitsHome({ computers, initialView = "gallery" }: {
             }} />
           ) : selected && selectedClient ? (
             <RabbitProfileView key={`${selected.computerId}:${selected.rabbitId}`} client={selectedClient} rabbitId={selected.rabbitId}
-              onBack={() => { setSelected(null); refresh(); }} onRetire={onRetire} />
+              onBack={() => { setSelected(null); refresh(); }} onRetire={onRetire} onOpenChat={onOpenChat} />
           ) : (
             <RabbitGallery slices={slices} rabbits={visible} onRetry={refresh} onOpen={onOpen} onNewRabbit={onNewRabbit} menu={menu} />
           )}
