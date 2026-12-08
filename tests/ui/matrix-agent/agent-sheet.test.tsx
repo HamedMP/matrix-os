@@ -22,6 +22,22 @@ function mount(store = createMatrixAgentStore({ now: () => NOW }), hold = { star
 }
 
 describe("Web Mobile rabbit and agent sheet", () => {
+  it("keeps a hold tied to the finger that started it when a second finger lands", () => {
+    vi.useFakeTimers();
+    const { store, hold } = mount();
+    const rabbit = screen.getByTestId("mobile-rabbit");
+    fireEvent.pointerDown(rabbit, { pointerId: 1 });
+    act(() => { vi.advanceTimersByTime(HOLD_TO_TALK_MS + 10); });
+    expect(hold.start).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(rabbit, { pointerId: 2 });
+    fireEvent.pointerUp(rabbit, { pointerId: 2 });
+    expect(hold.end).not.toHaveBeenCalled();
+    expect(store.getSnapshot().open).toBe(false);
+    fireEvent.pointerUp(rabbit, { pointerId: 1 });
+    expect(hold.end).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot().open).toBe(false);
+  });
+
   it("ends a hold when the pointer is lost outside the rabbit", () => {
     vi.useFakeTimers();
     const { hold } = mount();
