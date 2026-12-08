@@ -3,6 +3,7 @@
 import {
   ArrowLeft,
   ArrowRight,
+  Clock,
   Cloud,
   Columns3,
   File as FileGlyph,
@@ -32,6 +33,8 @@ import { useFileActions, type FileActionsHost } from "./use-file-actions";
 import { SearchAllResults } from "./SearchAllResults";
 import { ConflictDialog, TransferPanel } from "./TransferPanel";
 import { useTransfer } from "./use-transfer";
+import { FILE_TAGS, FilesCollectionView, TAG_COLORS, TAG_LABELS, TagDot, useFolderTags, type FilesCollection } from "./FilesCollections";
+import type { FileTag } from "@matrix-os/contracts";
 import { DesktopContextMenu } from "../desktop/DesktopContextMenu";
 import { DesktopUndoToast } from "../desktop/DesktopDialogs";
 
@@ -149,6 +152,21 @@ function RenameInput({ name, commit, cancel }: { name: string; commit: (next: st
   );
 }
 
+const GIT_MARKERS: Readonly<Record<string, { letter: string; label: string; color: string }>> = {
+  modified: { letter: "M", label: "Modified", color: "var(--warning, #d97706)" },
+  added: { letter: "A", label: "Added", color: "var(--success, #16a34a)" },
+  untracked: { letter: "U", label: "Untracked", color: "var(--success, #16a34a)" },
+  renamed: { letter: "R", label: "Renamed", color: "var(--accent, #2563eb)" },
+  deleted: { letter: "D", label: "Deleted", color: "var(--danger, #dc2626)" },
+};
+
+/** F-15: git M/A markers for changed files of the active project. */
+export function GitMarker({ status }: { status: string | null | undefined }) {
+  const marker = status ? GIT_MARKERS[status] : undefined;
+  if (!marker) return null;
+  return <span data-git-marker={marker.letter} aria-label={marker.label} title={marker.label} className="ml-auto shrink-0 font-mono text-[11px] font-semibold" style={{ color: marker.color }}>{marker.letter}</span>;
+}
+
 function FileRow({
   entry,
   selected,
@@ -157,6 +175,7 @@ function FileRow({
   onClick,
   onOpen,
   rename,
+  tags,
 }: {
   entry: FileEntry;
   selected: boolean;
@@ -165,6 +184,7 @@ function FileRow({
   onClick: (event: React.MouseEvent) => void;
   onOpen: () => void;
   rename?: { commit: (next: string) => void; cancel: () => void } | null;
+  tags?: readonly FileTag[];
 }) {
   return (
     <div
@@ -187,6 +207,8 @@ function FileRow({
           ? <Folder size={15} aria-hidden="true" style={{ color: "var(--accent, #3b82f6)" }} />
           : <FileGlyph size={15} aria-hidden="true" className="opacity-60" />}
         {rename ? <RenameInput name={entry.name} commit={rename.commit} cancel={rename.cancel} /> : <span className="truncate">{entry.name}</span>}
+        {tags && tags.length > 0 ? <span className="flex shrink-0 gap-0.5" data-file-tags={tags.join(",")}>{tags.map((tag) => <TagDot key={tag} tag={tag} />)}</span> : null}
+        <GitMarker status={entry.gitStatus} />
       </span>
       <span role="gridcell" className="truncate opacity-65">{fileKindLabel(entry)}</span>
       <span role="gridcell" className="truncate opacity-65">{formatFileSize(entry.size, entry.type)}</span>
@@ -202,6 +224,7 @@ function FilesList({
   onSelection,
   onOpen,
   renaming = null,
+  tagsByName = {},
 }: {
   entries: FileEntry[];
   selection: FileSelection;
@@ -209,6 +232,7 @@ function FilesList({
   onSelection: (next: FileSelection) => void;
   onOpen: (entry: FileEntry) => void;
   renaming?: { name: string; commit: (next: string) => void; cancel: () => void } | null;
+  tagsByName?: Readonly<Record<string, FileTag[]>>;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState({ top: 0, height: 600 });
@@ -289,6 +313,7 @@ function FilesList({
                 }))}
                 onOpen={() => onOpen(entry)}
                 rename={renaming?.name === entry.name ? renaming : null}
+                tags={tagsByName[entry.name]}
               />
             ))}
           </div>
@@ -326,6 +351,7 @@ function ListingBody({
   mode,
   folder,
   renaming,
+  tagsByName,
 }: {
   listing: FilesListingState;
   computer: FilesComputer;
@@ -337,6 +363,7 @@ function ListingBody({
   mode: FilesViewMode;
   folder: string;
   renaming?: { name: string; commit: (next: string) => void; cancel: () => void } | null;
+  tagsByName?: Readonly<Record<string, FileTag[]>>;
 }) {
   if (listing.status === "loading" && listing.entries.length === 0) {
     return listing.showSkeleton ? <Skeleton /> : <div className="flex-1" aria-busy="true" />;
@@ -369,7 +396,7 @@ function ListingBody({
   if (mode === "gallery") return <FilesGalleryView entries={listing.entries} selection={selection} onSelection={onSelection} onOpen={onOpen} computer={computer} folder={folder} />;
   return (
     <>
-      <FilesList entries={listing.entries} selection={selection} dimmed={false} onSelection={onSelection} onOpen={onOpen} renaming={renaming} />
+      <FilesList entries={listing.entries} selection={selection} dimmed={false} onSelection={onSelection} onOpen={onOpen} renaming={renaming} tagsByName={tagsByName} />
       {listing.status === "ready" && listing.truncated ? <p role="status" className="border-t px-3 py-1 text-[12px] opacity-60">Showing the first 10,000 items.</p> : null}
     </>
   );
@@ -388,6 +415,8 @@ export function FilesExplorer({ computers, initialLocation, request, onOpenFile,
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchContent, setSearchContent] = useState(false);
+  const [collection, setCollection] = useState<FilesCollection | null>(null);
+  const [collectionRevision, setCollectionRevision] = useState(0);
   useEffect(() => {
     const timer = setTimeout(() => setSearchQuery(searchInput.trim().slice(0, 500)), 250);
     return () => clearTimeout(timer);
@@ -409,6 +438,7 @@ export function FilesExplorer({ computers, initialLocation, request, onOpenFile,
   const selectedEntry = visibleSelection.selected.length === 1 ? entries.find((entry) => entry.name === visibleSelection.selected[0]) ?? null : null;
 
   const go = (next: FilesLocation) => {
+    setCollection(null);
     if (next.computerId === location.computerId && next.path === location.path) return;
     setHistory((current) => ({ back: [...current.back.slice(-49), location], forward: [] }));
     setLocation(next);
@@ -437,7 +467,33 @@ export function FilesExplorer({ computers, initialLocation, request, onOpenFile,
   const open = (entry: FileEntry) => {
     if (!computer) return;
     if (entry.type === "directory") go({ computerId: computer.id, path: joinFilePath(location.path, entry.name) });
-    else onOpenFile?.(computer, joinFilePath(location.path, entry.name), entry);
+    else {
+      const path = joinFilePath(location.path, entry.name);
+      void computer.provider?.recents?.record(path).then(() => setCollectionRevision((revision) => revision + 1), (error: unknown) => {
+        console.warn("[files] Recent not recorded:", error instanceof Error ? error.name : "UnknownError");
+      });
+      onOpenFile?.(computer, path, entry);
+    }
+  };
+  const folderTags = useFolderTags(computer, location.path, reloadKey);
+  const tagItems = (selected: FileEntry[], paths: string[]) => {
+    const tags = computer?.provider?.tags;
+    if (!tags) return [];
+    return FILE_TAGS.map((tag) => {
+      const on = selected.every((entry) => folderTags[entry.name]?.includes(tag));
+      return {
+        kind: "radio" as const,
+        id: `tag-${tag}`,
+        label: TAG_LABELS[tag],
+        checked: on,
+        onSelect: () => {
+          void Promise.all(paths.map((path) => tags.set(path, tag, !on))).then(
+            () => { setReloadKey((key) => key + 1); setCollectionRevision((revision) => revision + 1); },
+            (error: unknown) => console.warn("[files] Tag not saved:", error instanceof Error ? error.name : "UnknownError"),
+          );
+        },
+      };
+    });
   };
   const transfer = useTransfer(() => setReloadKey((key) => key + 1));
   const transferItems = (selected: FileEntry[], paths: string[]) => {
@@ -455,7 +511,7 @@ export function FilesExplorer({ computers, initialLocation, request, onOpenFile,
   const actions = useFileActions({
     computer: computer ?? NO_COMPUTER,
     folder: location.path,
-    host: { onOpenFile, onOpenTerminal, onAskAgent, transferItems },
+    host: { onOpenFile, onOpenTerminal, onAskAgent, transferItems, tagItems },
     refresh: () => setReloadKey((key) => key + 1),
     showVersions: (name) => {
       setSelection(applySelectionGesture(EMPTY_SELECTION, order, { kind: "click", name }));
@@ -510,6 +566,13 @@ export function FilesExplorer({ computers, initialLocation, request, onOpenFile,
               <Home size={14} aria-hidden="true" />Home
             </button>
           </SidebarSection>
+          {computer.provider?.recents ? (
+            <SidebarSection title="Recent">
+              <button type="button" className={sidebarRow} data-active={collection?.kind === "recents" || undefined} onClick={() => setCollection({ kind: "recents" })}>
+                <Clock size={14} aria-hidden="true" />Recent files
+              </button>
+            </SidebarSection>
+          ) : null}
           <SidebarSection title="Computers">
             {computers.map((candidate) => (
               <button
@@ -526,6 +589,15 @@ export function FilesExplorer({ computers, initialLocation, request, onOpenFile,
               </button>
             ))}
           </SidebarSection>
+          {computer.provider?.tags ? (
+            <SidebarSection title="Tags">
+              {FILE_TAGS.map((tag) => (
+                <button key={tag} type="button" className={sidebarRow} data-active={(collection?.kind === "tag" && collection.tag === tag) || undefined} onClick={() => setCollection({ kind: "tag", tag })}>
+                  <span aria-hidden="true" className="inline-block size-2 rounded-full" style={{ background: TAG_COLORS[tag] }} />{TAG_LABELS[tag]}
+                </button>
+              ))}
+            </SidebarSection>
+          ) : null}
         </nav>
       ) : null}
       <section className="relative flex min-w-0 flex-1 flex-col" aria-label={`Files on ${computer.name}`}>
@@ -597,7 +669,17 @@ export function FilesExplorer({ computers, initialLocation, request, onOpenFile,
               else if (!visibleSelection.selected.includes(name)) setSelection(applySelectionGesture(visibleSelection, order, { kind: "click", name }));
             }}
           >
-            {searchQuery ? (
+            {collection && !searchQuery ? (
+              <FilesCollectionView
+                computer={computer}
+                collection={collection}
+                revision={collectionRevision}
+                onOpen={(folder, name) => {
+                  go({ computerId: computer.id, path: folder });
+                  setSelection({ selected: [name], anchor: name, focus: name });
+                }}
+              />
+            ) : searchQuery ? (
               <SearchAllResults
                 computers={computers}
                 query={searchQuery}
@@ -630,6 +712,7 @@ export function FilesExplorer({ computers, initialLocation, request, onOpenFile,
                 onReconnect={onReconnect}
                 mode={mode}
                 folder={location.path}
+                tagsByName={folderTags}
                 renaming={actions.renaming ? {
                   name: actions.renaming.name,
                   commit: (next) => actions.commitRename(actions.renaming!.name, next),

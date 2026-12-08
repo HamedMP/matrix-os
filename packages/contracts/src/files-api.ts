@@ -159,3 +159,57 @@ export const FilesSearchResultSchema = z.object({
   truncated: z.boolean(),
 });
 export type FilesSearchResult = z.infer<typeof FilesSearchResultSchema>;
+
+/** F-16 project text search (Studio right panel, 3b.14). */
+export const TEXT_SEARCH_MAX_MATCHES = 2_000;
+export const TEXT_SEARCH_DEADLINE_MS = 3_000;
+const BoolFlag = z.enum(["true", "false"]).optional().transform((value) => value === "true");
+export const FilesTextSearchQuerySchema = z.object({
+  q: z.string().min(1).max(500),
+  path: FilesPathSchema.default(""),
+  caseSensitive: BoolFlag,
+  wholeWord: BoolFlag,
+  regex: BoolFlag,
+}).strict();
+export const FilesTextSearchMatchSchema = z.object({
+  line: z.number().int().min(1),
+  text: z.string().max(600),
+  /** [start, end) character offsets of each hit in `text`. */
+  ranges: z.array(z.tuple([z.number().int().min(0), z.number().int().min(0)])).max(50),
+});
+export const FilesTextSearchResultSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("ok"),
+    engine: z.enum(["ripgrep", "basic"]),
+    files: z.array(z.object({ path: z.string(), matches: z.array(FilesTextSearchMatchSchema) })),
+    total: z.number().int().min(0),
+    truncated: z.boolean(),
+    timedOut: z.boolean(),
+  }),
+  z.object({ status: z.literal("unavailable"), reason: z.enum(["regex_needs_ripgrep"]) }),
+]);
+export type FilesTextSearchResult = z.infer<typeof FilesTextSearchResultSchema>;
+export type FilesTextSearchMatch = z.infer<typeof FilesTextSearchMatchSchema>;
+
+/** F-1 / F-11 colour tags (Figma 36.1 sidebar, 36.6 Tags ›). */
+export const FILE_TAGS = ["red", "orange", "yellow", "green", "blue", "purple", "gray"] as const;
+export const FileTagSchema = z.enum(FILE_TAGS);
+export type FileTag = z.infer<typeof FileTagSchema>;
+export const FILE_TAGS_PER_OWNER = 10_000;
+export const FILE_RECENTS_LIMIT = 200;
+
+export const FilesTagSetRequestSchema = z.object({ path: RequiredPathSchema, tag: FileTagSchema, on: z.boolean() }).strict();
+export const FilesTagsQuerySchema = z.union([
+  z.object({ dir: FilesPathSchema }).strict(),
+  z.object({ tag: FileTagSchema }).strict(),
+]);
+export const FilesTagsResponseSchema = z.object({
+  tags: z.array(z.object({ path: z.string(), tag: FileTagSchema })).max(FILE_TAGS_PER_OWNER),
+  truncated: z.boolean(),
+}).strict();
+export const FilesRecentRequestSchema = z.object({ path: RequiredPathSchema }).strict();
+export const FilesRecentsResponseSchema = z.object({
+  recents: z.array(z.object({ path: z.string(), openedAt: z.string() })).max(FILE_RECENTS_LIMIT),
+}).strict();
+export type FilesTagsResponse = z.infer<typeof FilesTagsResponseSchema>;
+export type FilesRecentsResponse = z.infer<typeof FilesRecentsResponseSchema>;
