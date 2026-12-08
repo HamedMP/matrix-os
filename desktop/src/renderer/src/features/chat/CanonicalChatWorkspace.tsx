@@ -555,7 +555,7 @@ function CanonicalChatWorkspaceContent({
     ? `${actorId}\u0000${authGeneration}\u0000${runtimeSlot}\u0000${controller.detail.record.chat.id}` : null;
   const credentialDisclosure = useChatCredentialDisclosure({ client, detail: controller.detail, scopeKey: credentialScopeKey });
   const artifactActions = useChatArtifactActions(api, controller.detail, projects);
-  const branchingActions = useDesktopChatBranching(api, controller.detail?.record.chat.id ?? null, () => { void controller.refresh(); }, controller.detail?.messages.length);
+  const branchingActions = useDesktopChatBranching(api, controller.detail?.record.chat.id ?? null, () => { void controller.refresh(); }, { lastMessageId: controller.detail?.messages.at(-1)?.id, messageCount: controller.detail?.messages.length ?? 0 });
   const memorySwitch = useDesktopChatMemorySwitch(api, controller.detail?.record.chat.id ?? null);
   const importedAssets = useImportedChatAssets(api, controller.detail?.record.chat.id);
 
