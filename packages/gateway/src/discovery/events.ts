@@ -13,8 +13,9 @@ export const EVENT_MAX_PER_PROGRAMME = 100_000;
 
 /**
  * Appends inside the caller's transaction, so the event commits with the write it describes.
- * Writers for one programme take a transaction-scoped lock first: `seq` is then assigned and
- * committed in the same order, so a reader's cursor can never pass an event that commits later.
+ * Each row records its transaction id (column default); readers only return events from
+ * transactions older than every transaction still running, so a cursor never passes an
+ * event that commits later. No lock is taken, so writers cannot deadlock on events.
  */
 export async function appendDiscoveryEvent(
   trx: DiscoveryTrx,
@@ -24,7 +25,6 @@ export async function appendDiscoveryEvent(
   at: Date,
 ): Promise<void> {
   const parsed = DiscoveryEventPayloadSchema.parse(payload);
-  await sql`SELECT pg_advisory_xact_lock(hashtext(${`discovery_events:${programmeId}`}))`.execute(trx);
   await trx.insertInto("discovery_events").values({ programme_id: programmeId, type, payload: JSON.stringify(parsed), at }).execute();
 }
 
@@ -33,7 +33,8 @@ export type DiscoveryEventListener = (event: DiscoveryEvent) => void;
 export async function listDiscoveryEvents(db: DiscoveryDb, programmeId: string, after: number, limit = DISCOVERY_EVENT_PAGE_MAX): Promise<DiscoveryEventPage> {
   const bounded = Math.min(Math.max(limit, 1), DISCOVERY_EVENT_PAGE_MAX);
   const [rows, watermark] = await Promise.all([
-    db.selectFrom("discovery_events").selectAll().where("programme_id", "=", programmeId).where("seq", ">", String(after)).orderBy("seq", "asc").limit(bounded).execute(),
+    db.selectFrom("discovery_events").selectAll().where("programme_id", "=", programmeId).where("seq", ">", String(after))
+      .where(sql<boolean>`tx < pg_snapshot_xmin(pg_current_snapshot())`).orderBy("seq", "asc").limit(bounded).execute(),
     db.selectFrom("discovery_event_watermarks").select("pruned_through").where("programme_id", "=", programmeId).executeTakeFirst(),
   ]);
   const items: DiscoveryEvent[] = rows.map((row) => ({

@@ -54,6 +54,7 @@ export interface DiscoveryEventsTable {
   type: string;
   payload: Json<Record<string, unknown>>;
   at: Timestamp;
+  tx: Generated<string>;
 }
 
 export interface DiscoveryEventWatermarksTable {
