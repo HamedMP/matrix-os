@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
-  buildCurrentComputer, buildSessionTree, SetupChecklist, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
+  buildCurrentComputer, buildSessionTree, displayComputerName, SetupChecklist, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, RailPaneHost, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   type SidebarRow,
 } from "@matrix-os/ui/studio";
@@ -85,7 +85,8 @@ function useCurrentComputerData() {
       window.removeEventListener("focus", refresh);
     };
   }, [api]);
-  const label = computers.find((c) => c.runtimeSlot === runtimeSlot)?.label ?? (handle ? "Main computer" : "This computer");
+  const rawLabel = computers.find((c) => c.runtimeSlot === runtimeSlot)?.label;
+  const label = rawLabel ? displayComputerName(rawLabel) : handle ? "Main computer" : "This computer";
   const kind = computers.find((c) => c.runtimeSlot === runtimeSlot)?.kind === "owned" ? "owned" as const : "matrix" as const;
   // `name` is the terminal address (the open key); the user's name for it is `subtitle`.
   const namedSessions = useMemo(() => sessions.map((s) => ({ ...s, title: s.subtitle })), [sessions]);
@@ -147,6 +148,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   }, []);
 
   const computerId = `computer:${data.runtimeSlot}`;
+  useEffect(() => { useStudioTarget.getState().setCurrentComputer(computerId); }, [computerId]);
   const currentEntry = fleet.computers[computerId];
   const connection = !data.connected ? "offline" as const : currentEntry?.connection === "reconnecting" || currentEntry?.connection === "offline" ? currentEntry.connection : "connected" as const;
   const computer = useMemo(() => buildCurrentComputer({
@@ -288,6 +290,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onOpen={openRow}
             onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
             onNew={newTerminal}
+            onNewInComputer={(id) => { void openNewStudioTerminal(id); }}
             onAddComputer={openComputersPage}
             selectedKey={sidebarKeyForTab(tabs.find((t) => t.id === activeTabId), computerId)}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>}

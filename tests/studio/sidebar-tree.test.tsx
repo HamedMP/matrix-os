@@ -82,6 +82,19 @@ describe("keyboard review fixes", () => {
     expect(onSelect).toHaveBeenLastCalledWith("ssh:build-server");
   });
 
+  // Integration lead P2 (Figma 3b.13): the lower header's "+" truncated "All computers · grouped by computer";
+  // "+" lives on each computer row (and Add a computer in the Computers header).
+  it("the lower header has only Filter; each computer row offers New, falling back to the sidebar's New", async () => {
+    const { StudioSidebar, FIXTURE_COMPUTERS } = await import("@matrix-os/ui/studio");
+    const onNew = vi.fn();
+    const computers = FIXTURE_COMPUTERS.slice(0, 2);
+    const rows = buildSessionTree({ computers, selection: "all" });
+    render(<StudioSidebar computers={computers} rows={rows} selection="all" onSelect={vi.fn()} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} onNew={onNew} />);
+    expect(screen.queryByRole("button", { name: "New…" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: `New in ${computers[0]!.label}` }));
+    expect(onNew).toHaveBeenCalledTimes(1);
+  });
+
   // Integration row 16 (Figma 3b.2): the Computers header lacked its filter action, and the existing Filter
   // button did nothing. Both filter the sidebar through its search field.
   it("both section headers offer Filter, and Filter focuses the sidebar search", async () => {

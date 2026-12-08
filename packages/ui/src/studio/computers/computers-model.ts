@@ -1,6 +1,7 @@
 import type { StudioStatusKind } from "../icon-map.js";
 import type { TreeComputer, TreeProject } from "../model/session-tree.js";
 import type { ComputerEntry, ComputersState } from "./create-computers-store.js";
+import { displayComputerName } from "./local-computer-source.js";
 
 export const STALE_AFTER_MS = 60_000;
 
@@ -40,7 +41,7 @@ export function computersToTree(state: ComputersState, now: number, exclude: Rea
     }
     return {
       id: entry.id,
-      label: entry.label,
+      label: displayComputerName(entry.label),
       kind: entry.matrixKind === "owned" ? "owned" : "matrix",
       connection: entry.connection,
       stale: isStale(entry, now),

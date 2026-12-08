@@ -172,13 +172,11 @@ export function StudioSidebar(props: StudioSidebarProps) {
         <SectionHeader
           label={selection === "all" ? "All computers" : (selected?.label ?? "Computer")}
           note={selection === "all" ? "grouped by computer" : undefined}
-          actions={<>
-            <IconButton icon={ListFilter} label="Filter sessions" onClick={focusSearch} />
-            {onNew ? <IconButton icon={Plus} label="New…" onClick={onNew} /> : null}
-          </>}
+          actions={<IconButton icon={ListFilter} label="Filter sessions" onClick={focusSearch} />}
         />
         {notice}
-        <SidebarTree rows={rows} {...tree} />
+        {/* Figma 3b.13: "+" sits on each computer row; a host without per-computer targeting gets its New there. */}
+        <SidebarTree rows={rows} {...tree} onNewInComputer={tree.onNewInComputer ?? (onNew ? () => onNew() : undefined)} />
       </div>
     </div>
   );

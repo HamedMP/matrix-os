@@ -358,7 +358,7 @@ describe("Web Studio", () => {
     fireEvent.click(screen.getAllByRole("treeitem").find((row) => row.textContent?.includes("api"))!);
     expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
-    fireEvent.click(screen.getByRole("button", { name: "New…" }));
+    fireEvent.click(screen.getAllByRole("button", { name: /^New in / })[0]!);
     expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
   });
 

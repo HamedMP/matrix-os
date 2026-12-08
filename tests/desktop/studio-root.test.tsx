@@ -105,11 +105,11 @@ describe("Electron Studio root", () => {
       useTabs.getState().openTab({ kind: "terminal", title: "zsh", sessionName: "local:t9" });
       useTabs.getState().openTab({ kind: "terminal", title: "api", sessionName: "main:t1" });
       render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-      // jsdom's platform is not a Mac, so the local computer is "This Computer".
-      expect(screen.getByRole("tab", { name: /zsh.*This Computer/ })).toBeInTheDocument();
+      // jsdom's platform is not a Mac, so the local computer is "This computer".
+      expect(screen.getByRole("tab", { name: /zsh.*This computer/ })).toBeInTheDocument();
       expect(screen.getByRole("tab", { name: /api.*Main computer/ })).toBeInTheDocument();
       act(() => { runStudioShortcut("app.switch-1"); });
-      expect(screen.getByRole("group", { name: "zsh pane" })).toHaveTextContent("This Computer");
+      expect(screen.getByRole("group", { name: "zsh pane" })).toHaveTextContent("This computer");
     } finally {
       useConnection.setState({ handle: null });
     }
@@ -449,6 +449,35 @@ describe("Electron Studio root", () => {
         await act(async () => { runStudioShortcut("tabs.new"); });
         expect(vpsCreate).toHaveBeenCalledTimes(1);
         expect(localCalls()).toHaveLength(0);
+      } finally { restore(); }
+    });
+
+    it("another Matrix computer selected: nothing starts on the wrong computer", async () => {
+      const { vpsCreate, useStudioTarget, restore } = await setup({ status: "ready", id: "t6" });
+      vi.mocked(invoke).mockClear();
+      try {
+        useStudioTarget.setState({ selection: "computer:other-slot" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { runStudioShortcut("tabs.new"); });
+        expect(vpsCreate).not.toHaveBeenCalled();
+        expect(localCalls()).toHaveLength(0);
+        expect(useTabs.getState().tabs).toHaveLength(0);
+      } finally { restore(); }
+    });
+
+    // Figma 3b.13: "+" on a computer row starts a terminal on that computer, whatever is selected.
+    it("a computer row's New starts on that row's computer", async () => {
+      const { vpsCreate, restore } = await setup({ status: "ready", id: "t8" });
+      vi.mocked(invoke).mockClear();
+      try {
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        const newOnThisDevice = screen.queryAllByRole("button", { name: /^New in This (Mac|Computer)$/ });
+        if (newOnThisDevice.length) {
+          await act(async () => { fireEvent.click(newOnThisDevice[0]!); });
+          expect(localCalls()).toHaveLength(1);
+        }
+        await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: /^New in / }).find((b) => !/This (Mac|Computer)/.test(b.getAttribute("aria-label") ?? ""))!); });
+        expect(vpsCreate).toHaveBeenCalledTimes(1);
       } finally { restore(); }
     });
 
