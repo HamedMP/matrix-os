@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EmbedService } from "@desktop/main/embeds/embed-service";
-import type { Bounds } from "@desktop/main/embeds/embed-manager";
+import { EmbedManager, type Bounds } from "@desktop/main/embeds/embed-manager";
 import { createBrowserRouter, RouteLimitError, routedPartitionFor } from "@desktop/main/browser-router/router";
 import { activeComputerOnly } from "@desktop/main/browser-router/active-computer";
 import type { RouteState } from "@desktop/main/browser-router/route-client";
-import { EVENT_CHANNELS } from "@desktop/shared/ipc-contract";
+import { EVENT_CHANNELS, INVOKE_CHANNELS } from "@desktop/shared/ipc-contract";
 
 vi.mock("electron", () => ({
   net: { request: vi.fn() },
@@ -258,6 +258,81 @@ describe("WS-9 C2 routed routes are held by their tabs", () => {
     lease.release();
     client("idle");
     expect(events).toHaveLength(7);
+  });
+});
+
+// Detects: Reload (and Retry after a failed load) taking a Browser tab back to the URL it was opened with.
+describe("WS-9 Browser reload stays on the page being shown", () => {
+  function managerWith(current: () => string | null) {
+    const loaded: string[] = [];
+    const manager = new EmbedManager({
+      allowedOrigins: ["https://gw.test"],
+      createView: () => ({
+        setBounds: () => {}, setScale: () => {}, attach: () => {}, detach: () => {}, destroy: () => {},
+        loadUrl: async (url: string) => { loaded.push(url); },
+        currentUrl: current,
+      }),
+    });
+    return { manager, loaded };
+  }
+
+  it("reloads the URL the page navigated to, in the same embed", async () => {
+    let at: string | null = "https://a.example/";
+    const { manager, loaded } = managerWith(() => at);
+    const id = manager.open("browser", null, BOUNDS, "https://a.example/", { allowedOrigins: ["https://a.example"], allowPublicNavigation: true });
+    at = "https://b.example/article?id=7";
+    expect(manager.reload(id)).toBe(true);
+    expect(loaded).toEqual(["https://a.example/", "https://b.example/article?id=7"]);
+  });
+
+  it("falls back to the opening URL when the page has none, or it is not a web address", async () => {
+    let at: string | null = null;
+    const { manager, loaded } = managerWith(() => at);
+    const id = manager.open("browser", null, BOUNDS, "https://a.example/", { allowedOrigins: ["https://a.example"], allowPublicNavigation: true });
+    manager.reload(id);
+    at = "chrome-error://chromewebdata/";
+    manager.reload(id);
+    at = "about:blank";
+    manager.reload(id);
+    expect(loaded).toEqual(["https://a.example/", "https://a.example/", "https://a.example/", "https://a.example/"]);
+  });
+
+  it("keeps reloading other embeds from their launch URL (it carries their session)", async () => {
+    const { manager, loaded } = managerWith(() => "https://gw.test/somewhere/else");
+    const id = manager.open("hosted-shell", null, BOUNDS, "https://gw.test/");
+    manager.reload(id);
+    expect(loaded).toEqual(["https://gw.test/", "https://gw.test/"]);
+  });
+});
+
+// Detects: a Browser that mounts after a route was lost showing no loss bar, because it missed the event.
+describe("WS-9 browser:route-states", () => {
+  it("answers what each live route last reported, in the event's shape", async () => {
+    const clientStates = new Map<string, (state: RouteState) => void>();
+    const router = createBrowserRouter({
+      getGatewayOrigin: () => "https://app.example.test",
+      getToken: () => "token",
+      getAccount: () => "hamed",
+      sessionFor: () => ({ setProxy: async () => {} }),
+      createClient: ({ runtimeSlot, onState }) => { clientStates.set(runtimeSlot, onState!); return { open: vi.fn(), close: vi.fn(), state: () => "routed" } as never; },
+      startProxy: async () => ({ port: 54_000, username: "matrix", password: "secret", close: async () => {} }),
+    });
+    const build = await router.acquire("build");
+    await router.acquire("work");
+    await router.acquire("idle-one");
+    clientStates.get("build")!("routed");
+    clientStates.get("build")!("route_lost");
+    clientStates.get("work")!("routed");
+    // A route that has not connected yet has nothing to report.
+    expect(router.routeStates()).toEqual([{ computerId: "build", state: "lost" }, { computerId: "work", state: "connected" }]);
+    const response = INVOKE_CHANNELS["browser:route-states"].response;
+    expect(response.safeParse({ states: router.routeStates() }).success).toBe(true);
+    expect(response.safeParse({ states: [{ computerId: "build", state: "idle" }] }).success).toBe(false);
+    expect(INVOKE_CHANNELS["browser:route-states"].request.safeParse({ slot: "build" }).success).toBe(false);
+    // A closed route is no longer reported.
+    build.release();
+    await vi.waitFor(() => expect(router.routeStates()).toEqual([{ computerId: "work", state: "connected" }]));
+    await router.close();
   });
 });
 

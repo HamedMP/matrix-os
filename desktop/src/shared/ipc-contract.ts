@@ -506,6 +506,17 @@ export const INVOKE_CHANNELS = {
       error: z.string().max(120).optional(), resourceType: z.string().max(40).optional(), via: z.string().max(63),
     })).max(500) }),
   },
+  // WS-9 B-6: what each routed computer's route last reported, for a Browser that mounts after the
+  // `browser:route-state` event fired. A route that has not connected or failed yet is not listed.
+  "browser:route-states": {
+    request: Empty,
+    response: z.object({
+      states: z.array(z.object({
+        computerId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+        state: z.enum(["connected", "reconnecting", "lost"]),
+      }).strict()).max(16),
+    }).strict(),
+  },
   "browser:open-devtools": {
     request: z.object({ slot: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/), url: z.string().max(2048) }).strict(),
     response: Ok,
