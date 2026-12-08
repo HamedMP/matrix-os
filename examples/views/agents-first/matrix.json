@@ -1,0 +1,15 @@
+{
+  "name": "Agents first",
+  "slug": "agents-first",
+  "description": "Every terminal workspace as a column, updated live",
+  "author": "Matrix OS examples",
+  "version": "0.1.0",
+  "runtime": "static",
+  "runtimeVersion": "^1.0.0",
+  "permissions": ["terminal.list"],
+  "contributes": {
+    "views": [
+      { "id": "main", "title": "Agents first", "description": "Terminal workspaces as columns", "entry": "index.html" }
+    ]
+  }
+}
