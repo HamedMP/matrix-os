@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChatForkProvenance, MessageActionBar, RewindMarker } from "@matrix-os/ui";
+import { ChatForkProvenance, MessageActionBar, RewindConfirm, RewindMarker } from "@matrix-os/ui";
 import { useWebChatBranching } from "./web-chat-branching-context";
 import { setWebReplyTarget } from "./web-reply-target";
 import { webWs5Request } from "./web-ws5-chat-client";
@@ -27,6 +27,8 @@ export function WebMessageActions({ messageId, messageText = "", onOpenChat }: {
           onReply={() => setWebReplyTarget(branching.chatId, { messageId, label: messageText || "this message" })}
         />
       </div>
+      {branching.pendingRewindConfirm?.messageId === messageId
+        ? <RewindConfirm busy={branching.rewindBusy !== null} onConfirm={() => { void branching.confirmRewind(); }} onCancel={branching.cancelRewindConfirm} /> : null}
       {marker ? <RewindMarker hiddenMessages={marker.hiddenMessages} onUndo={() => { void branching.undoRewind(); }} /> : null}
     </>
   );

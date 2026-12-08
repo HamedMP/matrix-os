@@ -42,33 +42,7 @@ export interface ChatRecord {
   latestSuccessfulCompletion?: CanonicalChatLatestSuccessfulCompletion;
 }
 
-export type ChatOutboxEventType =
-  | "chat.created"
-  | "chat.updated"
-  | "chat.user_state_updated"
-  | "turn.accepted"
-  | "queue.enqueued"
-  | "queue.updated"
-  | "queue.cancelled"
-  | "queue.reordered"
-  | "queue.claimed"
-  | "run.steer_requested"
-  | "run.steered"
-  | "run.steer_failed"
-  | "run.activity"
-  | "run.message"
-  | "chat.terminal_bound"
-  | "run.completed"
-  | "run.failed"
-  | "run.aborted"
-  | "chat.deleted"
-  | "migration.completed"
-  | "bot.created"
-  | "interaction.requested"
-  | "interaction.resolved"
-  | "bot.task.updated"
-  | "bot.authority.changed"
-  | "bot.memory.remembered";
+export type ChatOutboxEventType = import("@matrix-os/contracts").CanonicalChatOutboxEventType;
 
 export interface ChatOutboxEvent {
   cursor: number;
@@ -141,6 +115,27 @@ export function visibleChatMessagePredicate(alias = "chat_messages"): RawBuilder
       AND interview_run.turn_id = ${turnId}
       AND interview_run.context_snapshot #>> '{projectSetupDraft,mode}' = 'interview'
   ))`;
+}
+
+/** Rewound rows only. Execution reads use it where a private interview turn must stay readable to its own run. */
+export function notRewoundChatMessage(alias = "chat_messages"): RawBuilder<boolean> {
+  return sql<boolean>`${sql.ref(`${alias}.rewound_by`)} IS NULL`;
+}
+
+/** Records that hang off a message (its attachments, the Turn it opened) are visible only while that message is. */
+export function visibleChatMessageRef(messageIdColumn: string): RawBuilder<boolean> {
+  return sql<boolean>`EXISTS (SELECT 1 FROM chat_messages AS owning_message
+    WHERE owning_message.id = ${sql.ref(messageIdColumn)} AND ${visibleChatMessagePredicate("owning_message")})`;
+}
+
+/** A Run, and the activity it recorded, stays hidden while its reply or its Turn's input is rewound. */
+export function notRewoundRunRef(chatId: string, runIdColumn: string): RawBuilder<boolean> {
+  const runId = sql.ref(runIdColumn);
+  return sql<boolean>`NOT EXISTS (SELECT 1 FROM chat_messages AS rewound_message
+    WHERE rewound_message.chat_id = ${chatId} AND rewound_message.rewound_by IS NOT NULL
+      AND (rewound_message.run_id = ${runId} OR rewound_message.id = (
+        SELECT rewound_turn.input_message_id FROM chat_turns AS rewound_turn
+        JOIN chat_runs AS rewound_run ON rewound_run.turn_id = rewound_turn.id WHERE rewound_run.id = ${runId})))`;
 }
 
 /** Stored server receipts count as incoming; user text/metadata never does. */
@@ -334,7 +329,7 @@ export function toActivities(
   });
 }
 
-export function toOutbox(row: Selectable<ChatOutboxTable>): ChatOutboxEvent {
+export function toOutbox(row: Omit<Selectable<ChatOutboxTable>, "revision_run_id">): ChatOutboxEvent {
   return {
     cursor: Number(row.cursor),
     chatId: row.chat_id,

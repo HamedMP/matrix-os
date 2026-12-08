@@ -19,12 +19,16 @@ export function searchMemories(
   db: MatrixDB,
   homePath: string,
   opts: MemorySearchOptions,
+  /** Memories already recalled from the owner's Postgres memory; when given, the legacy SQLite store is never read. */
+  liveMemories?: ReadonlyArray<{ kind: string; content: string }>,
 ): MemorySearchResult[] {
   const { query, scope = "all", limit = 10 } = opts;
   const results: MemorySearchResult[] = [];
 
   if (scope === "all" || scope === "memories") {
-    if (query.trim()) {
+    if (liveMemories) {
+      for (const m of liveMemories) results.push({ type: "memory", content: `[${m.kind}] ${m.content}` });
+    } else if (query.trim()) {
       const memStore = createMemoryStore(db);
       const memories = memStore.recall(query, { limit });
       for (const m of memories) {

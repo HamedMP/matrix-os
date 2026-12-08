@@ -1,4 +1,4 @@
-import { CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
+import { CanonicalChatMemoryRememberedPayloadSchema, CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
 import { appendProjectSetupTranscript, type SetupTranscriptMessage } from "./project-setup-transcript.js";
 import { lockRunCollaborationScope } from "./run-scope-lock.js";
 import { projectChatChanged, projectChatSnapshot, type ProjectChatHook } from "./project-chat-hook.js";
@@ -82,7 +82,7 @@ import {
   toOutbox,
   toRun,
   toTurn,
-  visibleChatMessagePredicate,
+  notRewoundChatMessage, notRewoundRunRef, visibleChatMessagePredicate, visibleChatMessageRef,
   withChatFollowUpSuggestion,
   type ChatExport,
   type ChatLegacyImportRecord,
@@ -308,6 +308,7 @@ async function insertOutbox(
   revision: number,
   eventType: ChatOutboxEventType,
   payload: Record<string, unknown> = {},
+  revisionRunId = typeof payload.runId === "string" ? payload.runId : null,
 ): Promise<ChatOutboxEvent> {
   const row = await executor.insertInto("chat_outbox").values({
     owner_type: owner.type,
@@ -315,6 +316,7 @@ async function insertOutbox(
     chat_id: chatId,
     revision,
     event_type: eventType,
+    revision_run_id: revisionRunId,
     payload: jsonb(payload),
   }).returningAll().executeTakeFirstOrThrow();
   return toOutbox(row);
@@ -473,6 +475,10 @@ export class ChatRepository {
   /** Installed by the project board at startup; runs inside every project chat write (spec 2699). */
   setProjectChatHook(hook: ProjectChatHook | null): void {
     this.projectChatHook = hook;
+  }
+
+  async canAccessProject(owner: ChatOwner, projectId: string): Promise<boolean> {
+    return this.projectChatHook?.canAccessProject?.(owner, projectId) ?? false;
   }
 
   /**
@@ -690,6 +696,13 @@ export class ChatRepository {
     committedContent?: Pick<CanonicalChatContent, "messages" | "turns">,
   ): Promise<void> {
     const metadataOnly = this.repositoryOptions.contentProjectionMode === "metadata-only";
+    if (eventType === "chat.memory.remembered") {
+      const notice = CanonicalChatMemoryRememberedPayloadSchema.parse(payload);
+      if (notice.chatId !== chatId) throw new Error("Chat memory notice identity mismatch");
+      const event = await insertOutbox(executor, owner, chatId, revision, eventType, notice);
+      this.outboxDelivery.capture(executor, { owner, event });
+      return;
+    }
     if (typeof payload.runId === "string") {
       const queuedRun = await executor.selectFrom("chat_queued_turns")
         .select("collaboration_scope_id")
@@ -731,7 +744,9 @@ export class ChatRepository {
       }
     }
     if (metadataOnly) {
-      const event = await insertOutbox(executor, owner, chatId, revision, eventType, {});
+      // Keep the internal revision attribution while stripping the public payload.
+      const event = await insertOutbox(executor, owner, chatId, revision, eventType, {},
+        typeof payload.runId === "string" ? payload.runId : null);
       this.outboxDelivery.capture(executor, { owner, event });
       return;
     }
@@ -1399,6 +1414,9 @@ export class ChatRepository {
       const turnRow = await trx.selectFrom("chat_turns").selectAll()
         .where("id", "=", turnId).where("chat_id", "=", chatId).forUpdate().executeTakeFirst();
       if (!turnRow) throw new ChatNotFoundError(chatId);
+      // A rewound Turn cannot run again: its input stays hidden until Undo. Rewind takes this same Chat lock.
+      if (!await trx.selectFrom("chat_messages").select("id").where("id", "=", turnRow.input_message_id)
+        .where(notRewoundChatMessage()).executeTakeFirst()) throw new ChatConflictError(chatId, Number(current.revision));
       const latestTurn = await trx.selectFrom("chat_turns").select(["id"])
         .where("chat_id", "=", chatId)
         .orderBy("base_message_seq", "desc")
@@ -1455,6 +1473,7 @@ export class ChatRepository {
       const revision = input.baseRevision + 1;
       const updated = await trx.updateTable("chats").set({
         revision,
+        last_turn_revision: revision,
         ...(!run.context?.agent ? { current_selection: jsonb(run.selection) } : {}),
         attention: "none",
         updated_at: run.updatedAt,
@@ -1510,12 +1529,13 @@ export class ChatRepository {
     if (!turnRow) return null;
     const [messageRow, userMessageRows, runRow] = await Promise.all([
       this.kysely.selectFrom("chat_messages").selectAll()
-        .where("id", "=", turnRow.input_message_id).where("chat_id", "=", parsedChatId).executeTakeFirst(),
+        .where("id", "=", turnRow.input_message_id).where("chat_id", "=", parsedChatId)
+        .where(notRewoundChatMessage()).executeTakeFirst(),
       this.kysely.selectFrom("chat_messages").selectAll()
         .where("chat_id", "=", parsedChatId)
         .where("turn_id", "=", parsedTurnId)
         .where("role", "=", "user")
-        .where("state", "=", "committed")
+        .where("state", "=", "committed").where(notRewoundChatMessage())
         .orderBy("seq")
         .execute(),
       this.kysely.selectFrom("chat_runs").selectAll()
@@ -1702,7 +1722,8 @@ export class ChatRepository {
     // The explicit owner inspection replayOutbox API retains its separate full-payload behavior.
     const rows = await this.kysely.selectFrom("chat_outbox")
       .select(["cursor", "owner_type", "owner_id", "chat_id", "revision", "event_type", "created_at",
-        sql<Record<string, never>>`'{}'::jsonb`.as("payload")])
+        sql<Record<string, unknown>>`CASE WHEN event_type = 'chat.memory.remembered'
+          THEN jsonb_build_object('chatId', chat_id, 'memoryId', payload->>'memoryId') ELSE '{}'::jsonb END`.as("payload")])
       .where("owner_type", "=", owner.type).where("owner_id", "=", owner.ownerId)
       .where(publicChatIdPredicate(sql.ref("chat_id")))
       .where("cursor", ">", afterCursor ?? 0).orderBy("cursor")
@@ -1740,13 +1761,14 @@ export class ChatRepository {
     const owner = validateOwner(ownerInput);
     const chat = await hydrateRecord(this.kysely, owner, CanonicalChatIdSchema.parse(chatId));
     if (!chat) return null;
+    // A normal export: rewound messages and the records that hang off them stay out. Undo is their recovery path.
     const [messages, turns, runs, activities, attachments] = await Promise.all([
-      this.kysely.selectFrom("chat_messages").selectAll().where("chat_id", "=", chatId).orderBy("seq").execute(),
-      this.kysely.selectFrom("chat_turns").selectAll().where("chat_id", "=", chatId).orderBy("created_at").execute(),
-      this.kysely.selectFrom("chat_runs").selectAll().where("chat_id", "=", chatId).orderBy("created_at").execute(),
-      this.kysely.selectFrom("chat_run_events").selectAll().where("chat_id", "=", chatId)
+      this.kysely.selectFrom("chat_messages").selectAll().where("chat_id", "=", chatId).where(visibleChatMessagePredicate()).orderBy("seq").execute(),
+      this.kysely.selectFrom("chat_turns").selectAll().where("chat_id", "=", chatId).where(visibleChatMessageRef("chat_turns.input_message_id")).orderBy("created_at").execute(),
+      this.kysely.selectFrom("chat_runs").selectAll().where("chat_id", "=", chatId).where(notRewoundRunRef(chatId, "chat_runs.id")).orderBy("created_at").execute(),
+      this.kysely.selectFrom("chat_run_events").selectAll().where("chat_id", "=", chatId).where(notRewoundRunRef(chatId, "chat_run_events.run_id"))
         .orderBy("occurred_at").orderBy("run_id").orderBy("run_seq").orderBy("id").execute(),
-      this.kysely.selectFrom("chat_attachments").selectAll().where("chat_id", "=", chatId).orderBy("created_at").execute(),
+      this.kysely.selectFrom("chat_attachments").selectAll().where("chat_id", "=", chatId).where(visibleChatMessageRef("chat_attachments.message_id")).orderBy("created_at").execute(),
     ]);
     const content = { record: chat, messages: messages.map(toMessage), activities: toActivities(activities) };
     const projected = chat.chat.collaboration?.mode === "shared"

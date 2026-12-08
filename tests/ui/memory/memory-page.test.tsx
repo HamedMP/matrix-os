@@ -125,6 +125,29 @@ it("shows the saved row after a failed edit and lets the owner retry the same te
   expect((await memory.list(h.owner(), {})).items[0]?.content).toBe("Works from Oslo");
 });
 
+// Fault (Greptile #4152): saving another row cleared the failed row's kept draft and unmounted its editor.
+it("keeps a failed row's draft while another row saves", async () => {
+  await memory.remember(h.owner(), fact("Works from Stockholm"));
+  await memory.remember(h.owner(), fact("Likes tea"));
+  const real = client();
+  let failFirst = true;
+  const flaky = { ...real, update: async (...args: Parameters<typeof real.update>) => { if (failFirst) { failFirst = false; throw networkError(); } return real.update(...args); } };
+  render(<MemoryPage client={flaky} />);
+  await screen.findByText("Works from Stockholm");
+  const rowOf = (text: string) => screen.getByText(text).closest("li")!;
+  fireEvent.click(within(rowOf("Works from Stockholm")).getByLabelText("Edit"));
+  fireEvent.change(screen.getByLabelText("Edit memory"), { target: { value: "Works from Oslo" } });
+  fireEvent.click(screen.getByText("Save"));
+  await screen.findByText("Couldn't save that change. Try again.");
+  fireEvent.click(within(rowOf("Likes tea")).getByLabelText("Edit"));
+  const editors = screen.getAllByLabelText("Edit memory") as HTMLTextAreaElement[];
+  const teaEditor = editors.find((editor) => editor.value === "Likes tea")!;
+  fireEvent.change(teaEditor, { target: { value: "Likes green tea" } });
+  fireEvent.click(within(teaEditor.closest("li")!).getByText("Save"));
+  await screen.findByText("Likes green tea");
+  expect((screen.getAllByLabelText("Edit memory") as HTMLTextAreaElement[]).map((editor) => editor.value)).toContain("Works from Oslo");
+});
+
 // Fault: editing to an existing memory's text offers Keep mine, which can never succeed.
 it("says a duplicate is already remembered instead of offering conflict choices", async () => {
   await memory.remember(h.owner(), fact("Likes tea"));
@@ -202,6 +225,8 @@ it("keeps or dismisses suggestions, and shows no section when there are none", a
   render(<MemoryPage client={client()} />);
   expect(await screen.findByText("Matrix wants to remember · 2")).toBeTruthy();
   expect(screen.getByText("Nothing here is used until you keep it.")).toBeTruthy();
+  // Greptile #4155: suggestions scroll with the saved list, so many of them cannot squeeze it to zero height.
+  expect(screen.getByTestId("memory-suggestions").closest(".overflow-y-auto")).not.toBeNull();
   fireEvent.click(within((await screen.findByText("Might prefer dark mode")).closest("li")!).getByText("Keep"));
   await waitFor(() => expect(screen.getAllByTestId("memory-row").map((row) => row.textContent)).toEqual([expect.stringContaining("Might prefer dark mode")]));
   fireEvent.click(within(screen.getByText("Might live in Oslo").closest("li")!).getByText("Dismiss"));
@@ -223,4 +248,79 @@ it("retries suggestions after a failed load", async () => {
   fireEvent.click(await screen.findByText("Retry"));
   expect(await screen.findByText("Might prefer dark mode")).toBeTruthy();
   expect(screen.queryByText("Retry")).toBeNull();
+});
+
+// Fault (Codex P0-3, stack #4227): a second failed save replaced the first row's kept draft and remounted its editor empty.
+it("keeps both rows' drafts when two saves fail", async () => {
+  await memory.remember(h.owner(), fact("Works from Stockholm"));
+  await memory.remember(h.owner(), fact("Likes tea"));
+  const real = client();
+  const offline = { ...real, update: async () => { throw networkError(); } };
+  render(<MemoryPage client={offline} />);
+  await screen.findByText("Works from Stockholm");
+  const rowOf = (text: string) => screen.getByText(text).closest("li")!;
+  fireEvent.click(within(rowOf("Works from Stockholm")).getByLabelText("Edit"));
+  fireEvent.change(screen.getByLabelText("Edit memory"), { target: { value: "Works from Oslo" } });
+  fireEvent.click(screen.getByText("Save"));
+  await screen.findByText("Couldn't save that change. Try again.");
+  fireEvent.click(within(rowOf("Likes tea")).getByLabelText("Edit"));
+  const teaEditor = (screen.getAllByLabelText("Edit memory") as HTMLTextAreaElement[]).find((editor) => editor.value === "Likes tea")!;
+  fireEvent.change(teaEditor, { target: { value: "Likes green tea" } });
+  fireEvent.click(within(teaEditor.closest("li")!).getByText("Save"));
+  await waitFor(() => expect((screen.getAllByLabelText("Edit memory") as HTMLTextAreaElement[]).map((editor) => editor.value).sort())
+    .toEqual(["Likes green tea", "Works from Oslo"]));
+});
+
+// Fault (Codex P0-3): a second conflict replaced the first row's Keep mine, losing that row's text.
+it("keeps a conflict open on each row that has one", async () => {
+  const a = await memory.remember(h.owner(), fact("Works from Stockholm"));
+  const b = await memory.remember(h.owner(), fact("Likes tea"));
+  render(<MemoryPage client={client()} />);
+  await screen.findByText("Works from Stockholm");
+  await memory.update(h.owner(), a.item.id, { baseRevision: a.item.revision, content: "Works from Bergen" });
+  await memory.update(h.owner(), b.item.id, { baseRevision: b.item.revision, content: "Likes coffee" });
+  const rowOf = (text: string) => screen.getByText(text).closest("li")!;
+  const pairs = [["Works from Stockholm", "Works from Oslo"], ["Likes tea", "Likes green tea"]] as const;
+  for (const [index, [saved, mine]] of pairs.entries()) {
+    fireEvent.click(within(rowOf(saved)).getByLabelText("Edit"));
+    const editor = (screen.getAllByLabelText("Edit memory") as HTMLTextAreaElement[]).find((node) => node.value === saved)!;
+    fireEvent.change(editor, { target: { value: mine } });
+    fireEvent.click(within(editor.closest("li")!).getByText("Save"));
+    await waitFor(() => expect(screen.getAllByText("Changed elsewhere")).toHaveLength(index + 1));
+  }
+  // Each row's Keep mine saves that row's text.
+  for (const button of screen.getAllByText("Keep mine")) fireEvent.click(button);
+  await waitFor(async () => expect((await memory.list(h.owner(), {})).items.map((row) => row.content).sort()).toEqual(["Likes green tea", "Works from Oslo"]));
+});
+
+// Fault (Codex P2): pinning a memory changed in another window said the 50-pin cap was reached.
+it("does not blame the pin cap when a pin hits a stale revision", async () => {
+  const { item } = await memory.remember(h.owner(), fact("Works from Stockholm"));
+  render(<MemoryPage client={client()} />);
+  await screen.findByText("Works from Stockholm");
+  await memory.update(h.owner(), item.id, { baseRevision: item.revision, content: "Works from Oslo" });
+  fireEvent.click(screen.getByLabelText("Pin"));
+  await screen.findByText("Couldn't save that change. Try again.");
+  expect(screen.queryByText("You can pin up to 50 memories. Unpin one first.")).toBeNull();
+});
+
+// Fault (Greptile #4152): a pin that hit a stale revision reloaded the first 100 rows, dropping rows loaded with
+// Show more and unmounting an open editor with the owner's text.
+it("refreshes only the stale row after a pin conflict, keeping loaded rows and open edits", async () => {
+  const { item: oldest } = await memory.remember(h.owner(), fact("The oldest fact"));
+  for (let i = 0; i < 101; i++) await memory.remember(h.owner(), fact(`Fact number ${i}`));
+  render(<MemoryPage client={client()} />);
+  await screen.findByText("Fact number 100");
+  fireEvent.click(screen.getByText("Show more"));
+  await screen.findByText("The oldest fact");
+  fireEvent.click(within(screen.getByText("The oldest fact").closest("li")!).getByLabelText("Edit"));
+  fireEvent.change(screen.getByLabelText("Edit memory"), { target: { value: "The oldest fact, half typed" } });
+  const newest = (await memory.list(h.owner(), {})).items[0]!;
+  await memory.update(h.owner(), newest.id, { baseRevision: newest.revision, content: "Fact number 100, edited elsewhere" });
+  fireEvent.click(within(screen.getByText("Fact number 100").closest("li")!).getByLabelText("Pin"));
+  await screen.findByText("Couldn't save that change. Try again.");
+  await screen.findByText("Fact number 100, edited elsewhere");
+  expect(screen.getAllByTestId("memory-row")).toHaveLength(102);
+  expect((screen.getByLabelText("Edit memory") as HTMLTextAreaElement).value).toBe("The oldest fact, half typed");
+  void oldest;
 });

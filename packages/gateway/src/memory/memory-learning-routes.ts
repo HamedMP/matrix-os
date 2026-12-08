@@ -5,12 +5,12 @@ import { z } from "zod/v4";
 import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../request-principal.js";
 import { MATRIX_MCP_RUN_CONTEXT_KEY, type MatrixMcpRunContext } from "../chat/matrix-mcp-launch.js";
 import { ws5GateEnabled } from "../chat/ws5-gates.js";
-import { MemoryNotStoredError } from "./errors.js";
+import { MemoryConflictError, MemoryNotStoredError } from "./errors.js";
 import { MemoryRememberToolInputSchema, type MemoryLearningService } from "./learning.js";
 import type { MemoryPort } from "./port.js";
 
 const RecallSchema = z.object({ query: z.string().trim().max(200).optional(), limit: z.number().int().min(1).max(24).default(12) }).strict();
-const ChatLearningSchema = z.object({ learning: z.enum(["on", "off"]) }).strict();
+const ChatLearningSchema = z.object({ learning: z.enum(["on", "off"]), baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).strict();
 
 function fail(context: Context, error: unknown) {
   if (error instanceof Error && error.name === "BodyLimitError") return context.json({ error: { code: "too_large", message: "Request body too large." } }, 413);
@@ -23,6 +23,9 @@ function fail(context: Context, error: unknown) {
     return context.json({ error: { code: "invalid", message: "Invalid request." } }, 400);
   }
   if (error instanceof MemoryNotStoredError) return context.json({ stored: false, text: "Nothing was saved." });
+  if (error instanceof MemoryConflictError) {
+    return context.json({ error: { code: "conflict", message: "Changed elsewhere.", currentRevision: error.currentRevision } }, 409);
+  }
   console.error("[memory/learning] Request failed:", error instanceof Error ? error.name : "UnknownError");
   return context.json({ error: { code: "unavailable", message: "Memory is unavailable right now. Try again." } }, 503);
 }
@@ -42,14 +45,18 @@ export function createMemoryLearningRoutes(options: {
     const owner = { type: "personal" as const, ownerId: options.getPrincipal(context).userId };
     if (!ws5GateEnabled("studio_v2_chat", options.env) || !options.learning || !options.port) throw new Error("MemoryLearningUnavailable");
     const run = context.get(MATRIX_MCP_RUN_CONTEXT_KEY as never) as MatrixMcpRunContext | undefined;
-    // Only chat-run credentials name a chat run; Core sessions (Codex workspaces, OpenCode) are owner tools without a chat.
-    const chatRun = run?.runId && run.scope.startsWith("chat_") ? { runId: run.runId } : null;
-    return { owner, run: chatRun, delegated: Boolean(run), learning: options.learning, port: options.port };
+    // Chat grants name the canonical run. Core grants (Codex, OpenCode) name a session or turn, so a canonical chat
+    // run's grant carries the chat it was issued for; only a Core session with no chat at all is a standalone owner tool.
+    const chatRun = run?.runId && run.scope.startsWith("chat_") ? { runId: run.runId } : run?.chatId ? { chatId: run.chatId } : null;
+    // Writing a memory needs an explicit action grant; Plan and read-only runs hold discovery grants.
+    const mayRemember = !run || run.scope === "call" || run.scope === "chat_call";
+    return { owner, run: chatRun, delegated: Boolean(run), mayRemember, learning: options.learning, port: options.port };
   };
 
   routes.post("/api/memory/remember", bodyLimit({ maxSize: 8 * 1024 }), async (context) => {
     try {
-      const { owner, run, learning } = access(context);
+      const { owner, run, learning, mayRemember } = access(context);
+      if (!mayRemember) return context.json({ error: { code: "forbidden", message: "This run cannot save memories." } }, 403);
       const outcome = await learning.remember(owner, run, MemoryRememberToolInputSchema.parse(await context.req.json()));
       if (!outcome.stored) return context.json({ stored: false, reason: outcome.reason, text: outcome.text });
       return context.json({ stored: true, created: outcome.created, state: outcome.state, item: MemoryItemSchema.parse(outcome.item),
@@ -62,7 +69,7 @@ export function createMemoryLearningRoutes(options: {
     try {
       const { owner, run, learning, port } = access(context);
       const input = RecallSchema.parse(await context.req.json());
-      const runChat = run ? await learning.runChatInfo(owner, run.runId) : null;
+      const runChat = run ? await learning.runChatInfo(owner, run) : null;
       // Search and browse share one scope filter: private never reaches a shared chat, other projects never leak.
       const items = await port.recallForConsumer(owner, { kind: "chat", shared: runChat?.shared ?? false,
         ...(runChat?.projectId ? { projectId: runChat.projectId } : {}), ...(input.query ? { query: input.query } : {}) }, input.limit);
@@ -84,9 +91,9 @@ export function createMemoryLearningRoutes(options: {
       const { owner, learning, delegated } = access(context);
       if (delegated) return context.json({ error: { code: "forbidden", message: "Only the owner can change this." } }, 403);
       const input = ChatLearningSchema.parse(await context.req.json());
-      const next = await learning.setChatLearning(owner, CanonicalChatIdSchema.parse(context.req.param("chatId")), input.learning);
+      const next = await learning.setChatLearning(owner, CanonicalChatIdSchema.parse(context.req.param("chatId")), input.learning, input.baseRevision);
       if (!next) return context.json({ error: { code: "not_found", message: "Chat not found." } }, 404);
-      return context.json({ learning: next });
+      return context.json(next);
     } catch (error: unknown) { return fail(context, error); }
   });
   return routes;

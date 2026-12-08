@@ -51,36 +51,46 @@ it("announces turn boundaries and stops after close", async () => {
 it("holds ephemeral context in memory only, drops it when the run settles, and bounds it", async () => {
   let clock = 0;
   const s = seams(() => clock);
-  s.ephemeralContext.put("run_seams_1", { slackThread: "T1" });
-  expect(s.ephemeralContext.get("run_seams_1")).toEqual({ slackThread: "T1" });
+  const scope = (runId: string) => ({ owner: h.owner(), chatId, runId });
+  s.ephemeralContext.put(scope("run_seams_1"), { slackThread: "T1" });
+  expect(s.ephemeralContext.get(scope("run_seams_1"))).toEqual({ slackThread: "T1" });
+  // Held context answers only the owner and chat it was put for.
+  expect(s.ephemeralContext.get({ ...scope("run_seams_1"), chatId: "chat_other" })).toBeUndefined();
+  expect(s.ephemeralContext.get({ ...scope("run_seams_1"), owner: { type: "personal", ownerId: "someone_else" } as never })).toBeUndefined();
   await h.chats.appendOutboxEvent(h.owner(), chatId, 1, "run.completed", { runId: "run_seams_1" });
-  await vi.waitFor(() => expect(s.ephemeralContext.get("run_seams_1")).toBeUndefined());
-  s.ephemeralContext.put("run_old", { a: "1" });
+  await vi.waitFor(() => expect(s.ephemeralContext.get(scope("run_seams_1"))).toBeUndefined());
+  s.ephemeralContext.put(scope("run_old"), { a: "1" });
   clock = EPHEMERAL_TTL_MS + 1;
-  expect(s.ephemeralContext.get("run_old")).toBeUndefined();
-  for (let i = 0; i <= EPHEMERAL_MAX_RUNS; i++) s.ephemeralContext.put(`run_${i}`, { i: String(i) });
-  expect(s.ephemeralContext.get("run_0")).toBeUndefined();
-  expect(s.ephemeralContext.get(`run_${EPHEMERAL_MAX_RUNS}`)).toEqual({ i: String(EPHEMERAL_MAX_RUNS) });
-  expect(() => s.ephemeralContext.put("run_big", { blob: "x".repeat(20_000) })).toThrow();
+  expect(s.ephemeralContext.get(scope("run_old"))).toBeUndefined();
+  for (let i = 0; i <= EPHEMERAL_MAX_RUNS; i++) s.ephemeralContext.put(scope(`run_${i}`), { i: String(i) });
+  expect(s.ephemeralContext.get(scope("run_0"))).toBeUndefined();
+  expect(s.ephemeralContext.get(scope(`run_${EPHEMERAL_MAX_RUNS}`))).toEqual({ i: String(EPHEMERAL_MAX_RUNS) });
+  expect(() => s.ephemeralContext.put(scope("run_big"), { blob: "x".repeat(20_000) })).toThrow();
   const tables = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chat_messages WHERE search_text LIKE '%slackThread%'`.execute(h.fixture.db);
   expect(tables.rows[0]?.count).toBe("0");
   s.close();
 });
 
 // Fault (WS-13): a source's context leaks across owners, a failing source breaks the run, or context is unbounded.
-it("reads registered sources by the turn's request id, owner-scoped, isolated and bounded", async () => {
+it("reads registered sources for the turn's owner, chat and run, isolated and bounded", async () => {
   const s = seams();
-  const turn = { id: "run_x", turnId: "cturn_seed_seams_1" };
+  const turn = { id: "run_x", chatId, turnId: "cturn_seed_seams_1" };
   expect(await s.ephemeralContext.forRun(h.owner(), turn)).toEqual([]);
-  s.ephemeralContext.registerSource("slack", (requestId) => requestId === "req_seed_1" ? "x".repeat(40_000) : null);
+  const read = vi.fn((request: { clientRequestId: string }) => request.clientRequestId === "req_seed_1" ? "x".repeat(40_000) : null);
+  s.ephemeralContext.registerSource("slack", read);
   const unregisterBroken = s.ephemeralContext.registerSource("slack", () => { throw new Error("source bug"); });
   const [entry, ...rest] = await s.ephemeralContext.forRun(h.owner(), turn);
   expect(rest).toEqual([]);
   expect(entry!.source).toBe("slack");
   expect(new TextEncoder().encode(entry!.text).byteLength).toBeLessThanOrEqual(16 * 1024);
+  expect(read).toHaveBeenLastCalledWith({ owner: h.owner(), chatId, runId: "run_x", turnId: turn.turnId, clientRequestId: "req_seed_1" });
+  read.mockClear();
   expect(await s.ephemeralContext.forRun({ type: "personal", ownerId: "someone_else" } as never, turn)).toEqual([]);
+  // A request id is unique only within its chat: a turn asked for under another chat is never read.
+  expect(await s.ephemeralContext.forRun(h.owner(), { ...turn, chatId: "chat_other" })).toEqual([]);
+  expect(read).not.toHaveBeenCalled();
   unregisterBroken();
-  s.ephemeralContext.put("run_x", { slackThread: "T1" });
+  s.ephemeralContext.put({ owner: h.owner(), chatId, runId: "run_x" }, { slackThread: "T1" });
   expect((await s.ephemeralContext.forRun(h.owner(), turn)).map((e) => e.source)).toEqual(["slackThread", "slack"]);
   for (let i = 0; i < SEAM_MAX_LISTENERS - 1; i++) s.ephemeralContext.registerSource("slack", () => null);
   expect(() => s.ephemeralContext.registerSource("slack", () => null)).toThrow();

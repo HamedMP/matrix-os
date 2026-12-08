@@ -4,21 +4,28 @@ import type { ChatDatabase } from "../../../packages/gateway/src/chat/database.j
 import { ChatRepository } from "../../../packages/gateway/src/chat/repository.js";
 import { createCanonicalChatService } from "../../../packages/gateway/src/chat/service.js";
 import { createCanonicalChatRoutes } from "../../../packages/gateway/src/chat/routes.js";
-import { registerWs5ChatRoutes } from "../../../packages/gateway/src/chat/ws5-chat-routes.js";
+import { registerWs5ChatRoutes, type Ws5ChatRouteOptions } from "../../../packages/gateway/src/chat/ws5-chat-routes.js";
 import { createCollaborationTestDatabase } from "../collaboration-test-support.js";
 
 /** Dev-build flags: every Studio v2 flag on, as `MATRIX_FLAGS=all` sets it. */
 export const WS5_TEST_ENV = { MATRIX_FLAGS: "all" } as const;
 
 /** The real WS-5 and canonical chat routes over a PGlite database, mounted in production order. */
-export async function createWs5TestApp(userId = "user_ws5_owner") {
+export async function createWs5TestApp(
+  userId = "user_ws5_owner",
+  /** The run canceller the WS-5 routes get; none by default, as on a gateway without orchestration. */
+  options: {
+    orchestrator?: (chats: ChatRepository) => Ws5ChatRouteOptions["orchestrator"];
+    metadataOnly?: boolean;
+  } = {},
+) {
   const fixture = await createCollaborationTestDatabase();
-  const chats = new ChatRepository(fixture.db);
+  const chats = new ChatRepository(fixture.db, false, undefined, options.metadataOnly ? { contentProjectionMode: "metadata-only" } : {});
   await chats.bootstrap();
   let currentUser = userId;
   const getPrincipal = () => ({ source: "jwt" as const, userId: currentUser });
   const app = new Hono();
-  registerWs5ChatRoutes({ app, chatRepository: chats, orchestrator: null, getPrincipal, env: WS5_TEST_ENV });
+  registerWs5ChatRoutes({ app, chatRepository: chats, orchestrator: options.orchestrator?.(chats) ?? null, getPrincipal, env: WS5_TEST_ENV });
   app.route("/", createCanonicalChatRoutes({ service: createCanonicalChatService(chats), getPrincipal }));
   const request = async (path: string, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", body?: unknown) => {
     const response = await app.request(path, {

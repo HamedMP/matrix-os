@@ -17,6 +17,7 @@ import type { OwnerAudioTranscriber } from "./tools/transcribe-audio.js";
 import { DOCUMENT_APPROVAL_IPC_TOOL_NAMES, DOCUMENT_IPC_TOOL_NAMES, type DocumentKernelTools } from "./tools/documents.js";
 import { getCoreAgents, loadCustomAgents, loadCustomAgentMcpAllowlists } from "./agents.js";
 import { buildSystemPrompt } from "./prompt.js";
+import { liveKernelMemoryPort } from "./memory-port.js";
 import { ensureSdkSkillsMirror } from "./skills.js";
 import {
   safetyGuardHook,
@@ -283,7 +284,8 @@ export async function kernelOptions(config: KernelConfig) {
   const customAgents = loadCustomAgents(`${homePath}/agents/custom`, homePath);
   const customAgentMcpAllowlists = loadCustomAgentMcpAllowlists(`${homePath}/agents/custom`);
   const agents = { ...coreAgents, ...customAgents };
-  const portMemories = config.memoryPort ? await config.memoryPort.list(20).catch((error: unknown) => {
+  // A failed cutover check or read gives the prompt no memories; it never falls back to the legacy SQLite copy.
+  const portMemories = config.memoryPort ? await liveKernelMemoryPort(config.memoryPort).then((port) => port?.list(20)).catch((error: unknown) => {
     console.warn("[kernel] Memories unavailable for the prompt:", error instanceof Error ? error.name : "UnknownError");
     return [];
   }) : undefined;

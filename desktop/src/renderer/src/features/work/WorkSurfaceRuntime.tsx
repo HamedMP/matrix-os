@@ -56,7 +56,7 @@ export function WorkSurfaceRuntimeProvider({ active, tabId, children }: { active
     if (!api || !active) return null;
     return createCanonicalChatEventSource({
       openStream({ cursor, signal }) {
-        return api.openStream(chatImportSourceVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatFollowUpSuggestionsUrl(chatMessageVersionUrl("/api/chats/events", true))))), {
+        return api.openStream(chatImportSourceVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatFollowUpSuggestionsUrl(chatMessageVersionUrl("/api/chats/events", true))), "2")), {
           accept: "text/event-stream",
           signal,
           timeoutMs: 5 * 60 * 1000,

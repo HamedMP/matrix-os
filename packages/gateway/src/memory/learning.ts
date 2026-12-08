@@ -1,9 +1,11 @@
 import { sql, type Kysely, type Transaction } from "kysely";
-import { MemoryKindSchema, MemoryContentSchema, MemoryScopeSchema, type MemoryItem } from "@matrix-os/contracts";
+import { CanonicalChatMemoryRememberedPayloadSchema, MemoryKindSchema, MemoryContentSchema, MemoryScopeSchema, type MemoryItem } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import { groundedIn } from "../bots/memory-service.js";
+import type { ChatRepository } from "../chat/repository.js";
 import { ws5GateEnabled } from "../chat/ws5-gates.js";
-import { MemoryNotStoredError } from "./errors.js";
+import { chatSharedThroughScope } from "./chat-sharing.js";
+import { MemoryConflictError, MemoryNotStoredError } from "./errors.js";
 import { decideLearning, LEARNING_REFUSAL_TEXT, type LearningRefusal } from "./learning-policy.js";
 import { memoryContentHash, type MemoryOwner, type MemoryRepository } from "./repository.js";
 
@@ -21,7 +23,15 @@ export type MemoryRememberOutcome =
 /** How many of the owner's recent messages a fact is grounded against. */
 const GROUNDING_MESSAGES = 50;
 
-interface RunChat { id: string; title: string; memory_learning: "on" | "off"; collaboration: unknown; project_id: string | null }
+interface RunChat { id: string; revision: string; title: string; memory_learning: "on" | "off"; collaboration: unknown; project_id: string | null }
+
+/**
+ * The chat a delegated call belongs to: a chat run (Claude chat grants name the canonical run) or the chat a Core
+ * grant was bound to when a canonical Codex/OpenCode run launched it. Ownership is always checked in SQL.
+ */
+export type MemoryChatRef = { runId: string } | { chatId: string };
+const chatOf = (ref: MemoryChatRef) => "chatId" in ref
+  ? sql`c.id = ${ref.chatId}` : sql`c.id = (SELECT r.chat_id FROM chat_runs r WHERE r.id = ${ref.runId})`;
 
 /**
  * `memory_remember` for chat runs and the owner (spec 2783 C2). The chat row is read FOR SHARE first, so a
@@ -30,15 +40,18 @@ interface RunChat { id: string; title: string; memory_learning: "on" | "off"; co
  */
 export class MemoryLearningService {
   constructor(
-    private readonly db: Kysely<unknown>,
+    private readonly chats: ChatRepository,
     private readonly memory: MemoryRepository,
     private readonly env: Readonly<Record<string, string | undefined>> = process.env,
   ) {}
 
-  async remember(owner: MemoryOwner, run: { runId: string } | null, inputValue: MemoryRememberToolInput): Promise<MemoryRememberOutcome> {
+  private get db(): Kysely<unknown> { return this.chats.kysely as unknown as Kysely<unknown>; }
+
+  async remember(owner: MemoryOwner, run: MemoryChatRef | null, inputValue: MemoryRememberToolInput): Promise<MemoryRememberOutcome> {
     const input = MemoryRememberToolInputSchema.parse(inputValue);
-    return this.db.transaction().execute(async (tx) => {
-      const chat = run ? await this.runChat(tx, owner, run.runId) : null;
+    return this.chats.withTransaction(async (scoped) => {
+      const tx = scoped.kysely as unknown as Transaction<unknown>;
+      const chat = run ? await this.runChat(tx, owner, run) : null;
       const settings = await sql<{ paused: boolean }>`SELECT paused FROM memory_settings
         WHERE owner_type=${owner.type} AND owner_id=${owner.ownerId}`.execute(tx);
       const suppressed = await sql`SELECT 1 FROM memory_suppressions WHERE owner_type=${owner.type} AND owner_id=${owner.ownerId}
@@ -48,7 +61,7 @@ export class MemoryLearningService {
         hostEnabled: ws5GateEnabled("chat_memory_learning", this.env),
         paused: settings.rows[0]?.paused === true,
         chatLearning: chat ? chat.memory_learning : null,
-        sharedChat: chat ? chat.collaboration !== null : false,
+        sharedChat: chat ? chat.collaboration !== null || await chatSharedThroughScope(tx, owner, chat.id) : false,
         suppressed: suppressed.rows.length > 0,
         grounded,
       });
@@ -62,6 +75,10 @@ export class MemoryLearningService {
           // A project fact with no project to scope it to is only a suggestion: nothing uses it until the owner keeps it.
           state: input.scope === "project" && !chat?.project_id ? "suggested" : decision.state,
         }, tx);
+        if (chat && result.created) {
+          const notice = CanonicalChatMemoryRememberedPayloadSchema.parse({ chatId: chat.id, memoryId: result.item.id });
+          await scoped.appendOutboxEvent(owner, chat.id, Number(chat.revision), "chat.memory.remembered", notice);
+        }
         return { stored: true as const, created: result.created, state: result.item.state === "active" ? "active" as const : "suggested" as const, item: result.item };
       } catch (error: unknown) {
         if (error instanceof MemoryNotStoredError && error.reason !== "chat_off" && error.reason !== "host_off") {
@@ -73,10 +90,9 @@ export class MemoryLearningService {
     });
   }
 
-  private async runChat(tx: Transaction<unknown>, owner: MemoryOwner, runId: string): Promise<RunChat> {
-    const row = await sql<RunChat>`SELECT c.id, c.title, c.memory_learning, c.collaboration, c.project_id FROM chats c
-      JOIN chat_runs r ON r.chat_id = c.id
-      WHERE r.id = ${runId} AND c.owner_type = ${owner.type} AND c.owner_id = ${owner.ownerId}
+  private async runChat(tx: Transaction<unknown>, owner: MemoryOwner, run: MemoryChatRef): Promise<RunChat> {
+    const row = await sql<RunChat>`SELECT c.id, c.title, c.revision::text AS revision, c.memory_learning, c.collaboration, c.project_id FROM chats c
+      WHERE ${chatOf(run)} AND c.owner_type = ${owner.type} AND c.owner_id = ${owner.ownerId}
       FOR SHARE OF c`.execute(tx);
     if (!row.rows[0]) throw new MemoryNotStoredError("shared_chat");
     return row.rows[0];
@@ -90,23 +106,42 @@ export class MemoryLearningService {
     return said.rows.some((row) => groundedIn(content, row.search_text));
   }
 
-  /** The per-chat switch. Not revision-checked against the chat: flipping it must never fail a pending send. */
-  async setChatLearning(owner: MemoryOwner, chatId: string, learning: "on" | "off"): Promise<"on" | "off" | null> {
-    const row = await sql<{ memory_learning: "on" | "off" }>`UPDATE chats SET memory_learning = ${learning}
-      WHERE id = ${chatId} AND owner_type = ${owner.type} AND owner_id = ${owner.ownerId} RETURNING memory_learning`.execute(this.db);
-    return row.rows[0]?.memory_learning ?? null;
+  /**
+   * The per-chat switch. It has its own revision, checked in the UPDATE, so a delayed write based on a superseded
+   * state is refused instead of overwriting a later choice. It is not the chat's revision: flipping the switch must
+   * never fail a pending send. Null when the chat is not the owner's.
+   */
+  async setChatLearning(owner: MemoryOwner, chatId: string, learning: "on" | "off", baseRevision: number): Promise<{ learning: "on" | "off"; revision: number } | null> {
+    const owned = sql`id = ${chatId} AND owner_type = ${owner.type} AND owner_id = ${owner.ownerId}`;
+    const row = await sql<{ memory_learning: "on" | "off"; revision: string }>`UPDATE chats
+      SET memory_learning = ${learning}, memory_learning_revision = memory_learning_revision + 1
+      WHERE ${owned} AND memory_learning_revision = ${baseRevision}
+      RETURNING memory_learning, memory_learning_revision::text AS revision`.execute(this.db);
+    if (row.rows[0]) return { learning: row.rows[0].memory_learning, revision: Number(row.rows[0].revision) };
+    const current = await sql<{ revision: string }>`SELECT memory_learning_revision::text AS revision FROM chats WHERE ${owned}`.execute(this.db);
+    if (!current.rows[0]) return null;
+    throw new MemoryConflictError(Number(current.rows[0].revision));
   }
 
-  /** The run's chat, for recall's scope filter: shared chats and projects. */
-  async runChatInfo(owner: MemoryOwner, runId: string): Promise<{ shared: boolean; projectId: string | null } | null> {
-    const row = await sql<{ collaboration: unknown; project_id: string | null }>`SELECT c.collaboration, c.project_id FROM chats c
-      JOIN chat_runs r ON r.chat_id = c.id WHERE r.id = ${runId} AND c.owner_type = ${owner.type} AND c.owner_id = ${owner.ownerId}`.execute(this.db);
-    return row.rows[0] ? { shared: row.rows[0].collaboration !== null, projectId: row.rows[0].project_id } : { shared: true, projectId: null };
+  /**
+   * The run's chat, for recall's scope filter: shared chats and projects. Read on every call, never cached on the
+   * run: a chat that was private when its run started may be shared, directly or through its project, by now.
+   */
+  async runChatInfo(owner: MemoryOwner, run: MemoryChatRef): Promise<{ shared: boolean; projectId: string | null } | null> {
+    const row = await sql<{ id: string; collaboration: unknown; project_id: string | null }>`SELECT c.id, c.collaboration, c.project_id FROM chats c
+      WHERE ${chatOf(run)} AND c.owner_type = ${owner.type} AND c.owner_id = ${owner.ownerId}`.execute(this.db);
+    const chat = row.rows[0];
+    if (!chat) return { shared: true, projectId: null };
+    return { shared: chat.collaboration !== null || await chatSharedThroughScope(this.db, owner, chat.id), projectId: chat.project_id };
   }
 
-  async chatLearning(owner: MemoryOwner, chatId: string): Promise<{ learning: "on" | "off"; shared: boolean } | null> {
-    const row = await sql<{ memory_learning: "on" | "off"; collaboration: unknown }>`SELECT memory_learning, collaboration FROM chats
+  async chatLearning(owner: MemoryOwner, chatId: string): Promise<{ learning: "on" | "off"; shared: boolean; revision: number } | null> {
+    const row = await sql<{ memory_learning: "on" | "off"; collaboration: unknown; revision: string }>`SELECT memory_learning, collaboration,
+        memory_learning_revision::text AS revision FROM chats
       WHERE id = ${chatId} AND owner_type = ${owner.type} AND owner_id = ${owner.ownerId}`.execute(this.db);
-    return row.rows[0] ? { learning: row.rows[0].memory_learning, shared: row.rows[0].collaboration !== null } : null;
+    const chat = row.rows[0];
+    if (!chat) return null;
+    const shared = chat.collaboration !== null || await chatSharedThroughScope(this.db, owner, chatId);
+    return { learning: chat.memory_learning, shared, revision: Number(chat.revision) };
   }
 }

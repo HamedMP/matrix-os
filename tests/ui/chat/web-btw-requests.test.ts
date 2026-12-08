@@ -16,6 +16,20 @@ it("routes /btw only to the side chat of the same open chat", () => {
   expect(routeBtw(undefined, "/btw no chat")).toBe(false);
 });
 
+// Fault (Codex P1-13): a second window on the same chat replaced the first window's listener; closing the second
+// left the first sending /btw to the main agent.
+it("keeps every open window's /btw listener for a chat", () => {
+  const first = vi.fn();
+  const second = vi.fn();
+  listenForBtw("chat_two_windows", first);
+  const closeSecond = listenForBtw("chat_two_windows", second);
+  expect(routeBtw("chat_two_windows", "/btw newest?")).toBe(true);
+  expect(second).toHaveBeenCalledWith("newest?");
+  closeSecond();
+  expect(routeBtw("chat_two_windows", "/btw still side?")).toBe(true);
+  expect(first).toHaveBeenCalledWith("still side?");
+});
+
 it("keeps at most 32 listeners", () => {
   const first = vi.fn();
   listenForBtw("chat_cap_0", first);

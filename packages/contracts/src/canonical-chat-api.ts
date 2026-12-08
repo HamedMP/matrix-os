@@ -1,3 +1,4 @@
+import { MemoryIdSchema } from "#memory";
 import { ChatRunContextSchema } from "#chat-agent-context";
 import { BrowserApprovalIntentSchema, browserCanonicalDecision } from "#browser-chat-approval";
 import { z } from "zod/v4";
@@ -60,7 +61,14 @@ export const CanonicalChatOutboxEventTypeSchema = z.enum([
   "bot.task.updated",
   "bot.authority.changed",
   "bot.memory.remembered",
+  "chat.memory.remembered",
 ]);
+
+export const CanonicalChatMemoryRememberedPayloadSchema = z.object({
+  chatId: CanonicalChatSchema.shape.id,
+  memoryId: MemoryIdSchema,
+}).strict();
+export type CanonicalChatMemoryRememberedPayload = z.infer<typeof CanonicalChatMemoryRememberedPayloadSchema>;
 
 export const CanonicalChatStreamEventSchema = z.object({
   cursor: CanonicalChatEventCursorSchema,
@@ -68,7 +76,10 @@ export const CanonicalChatStreamEventSchema = z.object({
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   eventType: CanonicalChatOutboxEventTypeSchema,
   createdAt: IsoTimestampSchema,
-}).strict();
+  memoryId: MemoryIdSchema.optional(),
+}).strict().refine((event) => (event.eventType === "chat.memory.remembered") === (event.memoryId !== undefined), {
+  path: ["memoryId"], message: "Invalid memory event metadata",
+});
 
 export const CanonicalChatStreamServerFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("chat.stream.attached") }).strict(),
@@ -130,9 +141,13 @@ export const CanonicalSideChatSnapshotSchema = z.object({
   /** WS-5 A5: the side chat reads the main chat only up to this message ("forked from turn N"). */
   forkedFrom: z.object({ seq: z.number().int().min(1), turn: z.number().int().min(1) }).strict().optional(),
 }).strict();
-/** WS-5 A5: create (or re-seed) the side chat; `forkedFromMessageId` cuts the main chat context at that message. */
+/**
+ * WS-5 A5: create the side chat or choose its anchor. `forkedFromMessageId` cuts the main chat context at
+ * that message, `null` reads the whole chat, and leaving it out keeps the current anchor. Each anchor keeps
+ * its own side conversation; choosing another one never deletes messages.
+ */
 export const CanonicalCreateSideChatRequestSchema = z.object({
-  forkedFromMessageId: CanonicalChatMessageIdSchema.optional(),
+  forkedFromMessageId: CanonicalChatMessageIdSchema.nullable().optional(),
 }).strict();
 export type CanonicalCreateSideChatRequest = z.infer<typeof CanonicalCreateSideChatRequestSchema>;
 export type CanonicalSideChatTurnRequest = z.infer<typeof CanonicalSideChatTurnRequestSchema>;

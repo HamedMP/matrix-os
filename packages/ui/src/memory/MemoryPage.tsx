@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { MemoryItem } from "@matrix-os/contracts";
 import { Button } from "../Button.js";
+import { Input } from "../Input.js";
 import { ForgetMemoryDialog } from "./ForgetMemoryDialog.js";
 import type { MemoryClient } from "./memory-client.js";
 import { MEMORY_COPY, memoryTabLabel } from "./memory-copy.js";
@@ -41,9 +42,8 @@ function MemoryFilters({ view }: { view: MemoryView }) {
           </button>
         ))}
       </div>
-      <input type="search" aria-label="Search memories" placeholder="Search memories" value={view.query}
-        onChange={(event) => view.setQuery(event.target.value.slice(0, 200))}
-        className="ml-auto min-w-[12rem] rounded-md border bg-transparent px-2 py-1 text-sm" style={{ borderColor: "var(--border-default)" }} />
+      <Input type="search" aria-label="Search memories" placeholder="Search memories" value={view.query}
+        onChange={(event) => view.setQuery(event.target.value.slice(0, 200))} maxLength={200} className="ml-auto min-w-[12rem]" />
     </div>
   );
 }
@@ -74,13 +74,13 @@ function MemoryList({ view, onForget }: { view: MemoryView; onForget(item: Memor
     <>
       <ul aria-label="Memories">
         {items.map((item) => (
-          <MemoryRow key={view.failedEdit?.id === item.id ? `${item.id}:retry${view.failedEdit.attempt}` : item.id} item={item}
-            {...(view.conflict?.id === item.id ? { conflictMine: view.conflict.mine } : {})}
-            {...(view.failedEdit?.id === item.id ? { retryDraft: view.failedEdit.content } : {})}
+          <MemoryRow key={view.failedEdits[item.id] ? `${item.id}:retry${view.failedEdits[item.id]!.attempt}` : item.id} item={item}
+            {...(view.conflicts[item.id] ? { conflictMine: view.conflicts[item.id]!.mine } : {})}
+            {...(view.failedEdits[item.id] ? { retryDraft: view.failedEdits[item.id]!.content } : {})}
             onEdit={(row, content) => void view.edit(row, content)}
             onTogglePin={(row) => void view.togglePin(row)}
             onForget={onForget}
-            onResolveConflict={(choice) => void view.resolveConflict(choice)} />
+            onResolveConflict={(choice) => void view.resolveConflict(item.id, choice)} />
         ))}
       </ul>
       {view.page?.nextCursor ? (
@@ -106,9 +106,12 @@ export function MemoryPage({ client }: { client: MemoryClient }) {
       <MemoryHeader view={view} />
       {view.page?.paused ? <p role="status" className="mx-4 mt-2 text-sm" style={{ color: "var(--text-secondary)" }}>{MEMORY_COPY.pausedBanner}</p> : null}
       <MemoryFilters view={view} />
-      {view.page ? <MemorySuggestions client={client} count={view.page.suggestedCount} onChanged={view.retry} /> : null}
       {view.actionError ? <p role="alert" className="mx-4 text-sm" style={{ color: "var(--danger)" }}>{view.actionError}</p> : null}
-      <div className="min-h-0 flex-1 overflow-y-auto"><MemoryList view={view} onForget={setForgetting} /></div>
+      {/* Suggestions scroll with the list, so many of them never squeeze saved memories out of view. */}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {view.page ? <MemorySuggestions client={client} count={view.page.suggestedCount} onChanged={view.retry} /> : null}
+        <MemoryList view={view} onForget={setForgetting} />
+      </div>
       {view.pendingForget ? (
         <div role="status" className="m-3 flex items-center gap-3 rounded-lg border px-3 py-2 text-sm" style={{ borderColor: "var(--border-default)" }}>
           <span>Forgot “{view.pendingForget.item.content.slice(0, 40)}”</span>

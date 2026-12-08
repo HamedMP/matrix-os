@@ -40,6 +40,18 @@ it("renders nothing without a chat or when nothing was learned", async () => {
   expect(container.innerHTML).toBe("");
 });
 
+// Fault (Codex P2): dismissing a suggestion in the chat only hid it there, so it stayed pending in Memory.
+it("dismisses a suggestion for real, like Memory's Dismiss, and only hides a remembered fact", async () => {
+  const guess = await memory.remember(h.owner(), { content: "Might live in Oslo", kind: "fact", source: fromChat("chat_dismiss"), state: "suggested" });
+  const fact = await memory.remember(h.owner(), { content: "Prefers short answers", kind: "preference", source: fromChat("chat_dismiss"), state: "active" });
+  render(<MemoryRememberedNotices client={createMemoryClient(h.request)} chatId="chat_dismiss" refreshKey={1} />);
+  await screen.findByText("Matrix suggests remembering: “Might live in Oslo”");
+  for (const button of screen.getAllByLabelText("Dismiss")) fireEvent.click(button);
+  await waitFor(() => expect(screen.queryByTestId("memory-remembered-notices")).toBeNull());
+  expect((await memory.list(h.owner(), { state: "suggested" })).items.map((item) => item.id)).not.toContain(guess.item.id);
+  expect((await memory.get(h.owner(), fact.item.id)).state).toBe("active");
+});
+
 // Fault (Electron): the notices remount under each new last message and dismissed cards come back.
 it("keeps a host-held dismissal across a remount", async () => {
   await memory.remember(h.owner(), { content: "Prefers short answers", kind: "preference", source: fromChat("chat_held"), state: "active" });
@@ -51,4 +63,43 @@ it("keeps a host-held dismissal across a remount", async () => {
   const { container } = render(<MemoryRememberedNotices client={createMemoryClient(h.request)} chatId="chat_held" refreshKey={2} dismissed={[...held]} />);
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect(container.textContent).not.toContain("Prefers short answers");
+});
+
+// Fault (Greptile #4155): after opening another chat, the previous chat's notices stayed visible (with working Undo)
+// until, or if, the new chat's read succeeded.
+it("hides the previous chat's notices as soon as another chat opens", async () => {
+  await memory.remember(h.owner(), { content: "Prefers short answers", kind: "preference", source: fromChat("chat_first"), state: "active" });
+  const real = createMemoryClient(h.request);
+  const failing = { ...real, list: async (query?: Parameters<typeof real.list>[0]) => {
+    if (query?.sourceRef === "chat_second") throw Object.assign(new Error("offline"), { name: "TypeError" });
+    return real.list(query);
+  } };
+  const view = render(<MemoryRememberedNotices client={failing} chatId="chat_first" refreshKey={1} />);
+  await screen.findByText("Remembered: “Prefers short answers”");
+  view.rerender(<MemoryRememberedNotices client={failing} chatId="chat_second" refreshKey={1} />);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.queryByText("Remembered: “Prefers short answers”")).toBeNull();
+});
+
+// Fault (Greptile #4226): a Dismiss whose response was lost was retried with a new request id, which the server
+// refused for the already-forgotten suggestion, so the card stayed with an error.
+it("retries a lost suggestion Dismiss with the same request id", async () => {
+  await memory.remember(h.owner(), { content: "Might live in Oslo", kind: "fact", source: fromChat("chat_here"), state: "suggested" });
+  const real = createMemoryClient(h.request);
+  const requestIds: string[] = [];
+  let lose = true;
+  const lossy = { ...real, forget: async (...args: Parameters<typeof real.forget>) => {
+    requestIds.push(args[1].clientRequestId);
+    const done = await real.forget(...args);
+    if (lose) { lose = false; throw Object.assign(new Error("timeout"), { name: "TimeoutError" }); }
+    return done;
+  } };
+  render(<MemoryRememberedNotices client={lossy} chatId="chat_here" refreshKey={1} />);
+  await screen.findByText("Matrix suggests remembering: “Might live in Oslo”");
+  fireEvent.click(screen.getByLabelText("Dismiss"));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByLabelText("Dismiss"));
+  await waitFor(() => expect(screen.queryByTestId("memory-remembered-notices")).toBeNull());
+  expect(requestIds).toHaveLength(2);
+  expect(requestIds[1]).toBe(requestIds[0]);
 });

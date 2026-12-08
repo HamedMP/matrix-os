@@ -1,5 +1,5 @@
 "use client";
-import type { CanonicalChatClientAdmission } from "@matrix-os/ui";
+import { planAwaitingApproval, type CanonicalChatClientAdmission } from "@matrix-os/ui";
 import { randomUUID } from "@matrix-os/ui/random-uuid";
 import { createCanonicalChatRowActions } from "@/lib/canonical-chat-client";
 import { browserPermissionRequest, canonicalChatFileScope, type BrowserPermissionChoice } from "@matrix-os/contracts";
@@ -50,6 +50,7 @@ import {
 import { createCanonicalChatAdmissionTracker, ChatAdmissionUnconfirmed, CHAT_ADMISSION_UNCONFIRMED, type PendingCanonicalTurn } from "@matrix-os/ui";
 import { canonicalTranscriptWithPendingSend, nextPendingCanonicalSend, optimisticCanonicalSendParts, type PendingCanonicalSend } from "./canonical-chat-pending-send";
 import { admitShellChatTurn, advanceChatRecordForRoutineReceipts } from "./canonical-chat-turn-admission";
+import { publishWebMemoryRemembered } from "@/components/chat/web-memory-remembered";
 
 const ACTIVE_RUN_FALLBACK_POLL_MS = 2_000;
 const EVENT_INVALIDATION_COALESCE_MS = 200;
@@ -402,6 +403,8 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     });
     const subscription = eventSource.subscribe((event) => {
       if (!isCurrent()) return;
+      // Every open window of this chat shows its Remembered card at once (spec 2783 R15).
+      if (event.type === "chat.changed" && event.eventType === "chat.memory.remembered" && event.memoryId) publishWebMemoryRemembered(event.chatId, event.memoryId);
       if (isChatMembershipEvent(event)) setChatChangeRevision((revision) => (revision + 1) % 1_000_000);
       if (isChatRunStatusEvent(event)) {
         const { chatId } = event;
@@ -425,8 +428,9 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
             detailRef.current = merged;
             setDetail(merged);
             setDetailError(null);
-            // A metadata-only update (rewind, Undo) may hide or restore messages: reread the transcript.
-            if (event.eventType === "chat.updated" && !event.content.content.messages) selectedRefresh.schedule(EVENT_INVALIDATION_COALESCE_MS);
+            // A metadata-only update (rewind, Undo) may hide or restore messages: reread the transcript. The
+            // gateway's projection sends an empty array, not a missing key, when an update carries no messages.
+            if (event.eventType === "chat.updated" && !event.content.content.messages?.length) selectedRefresh.schedule(EVENT_INVALIDATION_COALESCE_MS);
           } else selectedRefresh.schedule();
         }
         return;
@@ -1227,7 +1231,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     navigationTruncated:navigation.truncated,
     chatChangeRevision,
     chatReadStateUpdates: readUpdates.identity === navigationIdentity && sameAuthority ? readUpdates.records : [],
-    chatRunStatusChange,
+    chatRunStatusChange, planAwaitingApproval: planAwaitingApproval(detail),
     navigationPage: client.navigationPage,
     searchConversations: client.search,
     navigationUpdatedAt: navigation.updatedAt,

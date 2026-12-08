@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { CanonicalChatIdSchema, CanonicalChatMessageIdSchema, CanonicalChatModelSelectionSchema, CanonicalChatRequestIdSchema } from "#canonical-chat";
+import { CanonicalChatIdSchema, CanonicalChatMessageIdSchema, CanonicalChatModelSelectionSchema, CanonicalChatRequestIdSchema, CanonicalChatRunIdSchema } from "#canonical-chat";
 import { CanonicalChatRecordSchema } from "#canonical-chat-api";
 
 /** Spec 2783 Stack A: fork, rewind and their Undo. Every schema is strict. */
@@ -24,6 +24,8 @@ export const CanonicalRewindChatRequestSchema = z.object({
   baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   throughMessageId: CanonicalChatMessageIdSchema,
   restoreFiles: z.boolean().default(false),
+  /** The active run ID returned by the busy response for the original base revision. */
+  cancelRunId: CanonicalChatRunIdSchema.optional(),
 }).strict();
 export type CanonicalRewindChatRequest = z.input<typeof CanonicalRewindChatRequestSchema>;
 
@@ -61,6 +63,6 @@ export function forkChatTitle(parentTitle: string): string {
   return title.length > 200 ? `${title.slice(0, 199)}…` : title;
 }
 
-/** Copy limits (spec 2783 "Resource management"). Over either, the fork answers 413 "Fork from a later reply". */
+/** Copy limits (spec 2783 "Resource management"). Over either, the fork answers 413 "Fork from an earlier reply". */
 export const FORK_MAX_MESSAGES = 5_000;
 export const FORK_MAX_PART_BYTES = 32 * 1024 * 1024;

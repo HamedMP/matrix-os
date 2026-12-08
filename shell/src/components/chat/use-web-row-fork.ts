@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { forkErrorCopy } from "@matrix-os/ui";
+import { forkErrorCopy, wholeChatForkRequestId, wholeChatForkSettled } from "@matrix-os/ui";
 import { webWs5ChatClient } from "./web-ws5-chat-client";
 import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 
@@ -18,11 +18,29 @@ export function useWebRowFork(chatId: string, onOpenChat?: (chatId: string) => v
     error,
     fork: () => {
       setError(null);
-      const clientRequestId = `req_fork_${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
-      void webWs5ChatClient().fork(chatId, { clientRequestId }).then((result) => onOpenChat(result.record.chat.id)).catch((cause: unknown) => {
+      const clientRequestId = wholeChatForkRequestId(chatId);
+      void webWs5ChatClient().fork(chatId, { clientRequestId }).then((result) => {
+        wholeChatForkSettled(chatId);
+        onOpenChat(result.record.chat.id);
+      }).catch((cause: unknown) => {
         console.warn("[chat] Row fork failed:", cause instanceof Error ? cause.name : "UnknownError");
         setError(forkErrorCopy(cause));
       });
     },
+  };
+}
+
+/**
+ * "Fork with another model" recovery for a provider-locked chat (spec 2783 R1): forks the whole chat and opens the
+ * fork, which has no provider binding yet, so the owner can pick any model there. Undefined (action hidden, New chat
+ * remains) when the flags are off or the chat is not canonical. A failure rejects so the notice keeps its action.
+ */
+export function useWebRecoveryFork(chatId: string | null | undefined, onOpenChat: ((chatId: string) => void) | undefined): (() => Promise<void>) | undefined {
+  const enabled = useWebStudioV2Chat() === true;
+  if (!enabled || !onOpenChat || !chatId?.startsWith("chat_")) return undefined;
+  return async () => {
+    const result = await webWs5ChatClient().fork(chatId, { clientRequestId: wholeChatForkRequestId(chatId) });
+    wholeChatForkSettled(chatId);
+    onOpenChat(result.record.chat.id);
   };
 }

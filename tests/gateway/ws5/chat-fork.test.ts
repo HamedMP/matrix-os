@@ -1,8 +1,16 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sql } from "kysely";
 import { CanonicalChatDetailResponseSchema, CanonicalForkChatResponseSchema } from "@matrix-os/contracts";
 import { createChatBranchingRoutes } from "../../../packages/gateway/src/chat/branching-routes.js";
 import { ChatForkRepository } from "../../../packages/gateway/src/chat/fork-repository.js";
+import type { ChatExecutionRootResolver } from "../../../packages/gateway/src/chat/execution-root.js";
+import { CanonicalChatOrchestrator } from "../../../packages/gateway/src/chat/orchestrator.js";
+import { CanonicalChatProviderRegistry } from "../../../packages/gateway/src/chat/provider-adapter.js";
+import type { ProjectConfig } from "../../../packages/gateway/src/project-manager.js";
+import { bootstrapProjectTaskDatabase, type ProjectTaskDb } from "../../../packages/gateway/src/project-tasks/database.js";
+import { ProjectTaskRepository } from "../../../packages/gateway/src/project-tasks/repository.js";
+import { createProjectChatHook } from "../../../packages/gateway/src/project-tasks/task-chats.js";
+import { adapter, catalog } from "../chat-orchestrator-test-support.js";
 import { createWs5TestApp, seedChatMessages } from "./ws5-test-app.js";
 
 let h: Awaited<ReturnType<typeof createWs5TestApp>>;
@@ -18,6 +26,90 @@ afterEach(async () => { await h?.destroy(); });
 
 const fork = (body: unknown, chatId = parentId) => h.app.request(`/api/chats/${chatId}/fork`, {
   method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+});
+
+describe("forking a project chat", () => {
+  const project: ProjectConfig = {
+    id: "proj_fork", name: "Project", slug: "fork-project", kind: "folder", localPath: "/workspace/project",
+    addedAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",
+    ownerScope: { type: "user", id: "user_ws5_owner" },
+  };
+  const worktreeId = "wt_0123456789abcdef";
+  const projectParentId = "chat_fork_project_parent";
+  const selection = { instanceId: "codex_default", model: "gpt-5.6-sol" };
+  let projectAvailable: boolean;
+
+  beforeEach(async () => {
+    projectAvailable = true;
+    const db = h.fixture.db as unknown as ProjectTaskDb;
+    await bootstrapProjectTaskDatabase(db);
+    h.chats.setProjectChatHook(createProjectChatHook({
+      repository: new ProjectTaskRepository(db),
+      projects: {
+        async getProjectById(ownerScope, id) {
+          return projectAvailable && id === project.id && ownerScope.type === project.ownerScope.type && ownerScope.id === project.ownerScope.id
+            ? { ok: true, project } : { ok: false, status: 404, error: { code: "not_found", message: "Project was not found" } };
+        },
+      },
+    }));
+    await h.chats.create(h.owner(), {
+      id: projectParentId, clientRequestId: "req_fork_project_parent", title: "Project chat",
+      projectId: project.id, defaultWorktreeId: worktreeId, currentSelection: selection,
+    });
+    await seedChatMessages(h.fixture.db, projectParentId, 2);
+  });
+
+  async function forkProjectChat() {
+    const response = await fork({ clientRequestId: "req_fork_project" }, projectParentId);
+    expect(response.status).toBe(201);
+    return CanonicalForkChatResponseSchema.parse(await response.json()).record;
+  }
+
+  // Fault: a fork silently loses the parent's project and saved workspace.
+  it("keeps the parent's project and saved worktree in the same owner scope", async () => {
+    const record = await forkProjectChat();
+    expect(record.projectId).toBe(project.id);
+    expect(await h.chats.getExecutionDefault(h.owner(), record.chat.id)).toEqual({ projectId: project.id, worktreeId });
+  });
+
+  // Fault: a project-required provider rejects the next message unless the caller names a workspace.
+  it("admits a follow-up in the inherited worktree without an explicit workspace", async () => {
+    const record = await forkProjectChat();
+    const baseCatalog = catalog();
+    const resolve = vi.fn<ChatExecutionRootResolver["resolve"]>(async (_owner, ref) => ({
+      ref, fingerprint: "a".repeat(64), primaryWorkspaceRoot: "/workspace/worktree", projectSlug: project.slug,
+    }));
+    const run = new CanonicalChatOrchestrator({
+      repository: h.chats,
+      catalog: { getCatalog: async () => ({ ...baseCatalog,
+        instances: baseCatalog.instances.map((instance) => ({ ...instance, workspaceRequirement: "project_required" })),
+      }) },
+      adapters: new CanonicalChatProviderRegistry([adapter(async function* () {
+        yield { type: "run.completed", outcome: "completed" };
+      })]),
+      executionRoots: { resolve, revalidate: async (_owner, provenance) => ({ ...provenance, primaryWorkspaceRoot: "/workspace/worktree" }) },
+    });
+    try {
+      const { admission, turn } = await run.admitTurn({ source: "jwt", userId: h.owner().ownerId }, h.owner(), record.chat.id, {
+        clientRequestId: "req_fork_project_follow_up", baseRevision: record.chat.revision,
+        parts: [{ type: "text", text: "Continue" }], selection, interactionMode: "default", permissionMode: "supervised",
+      });
+      expect(admission).toBe("accepted");
+      expect(turn.chatId).toBe(record.chat.id);
+      expect(resolve).toHaveBeenCalledWith(h.owner(), { kind: "worktree", projectId: project.id, worktreeId });
+      await run.drain();
+    } finally {
+      await run.close();
+    }
+  });
+
+  // Fault: blindly copying the parent workspace carries a stale project association into the fork.
+  it("forks without a project or worktree after the owner loses access to the project", async () => {
+    projectAvailable = false;
+    const record = await forkProjectChat();
+    expect(record.projectId).toBeUndefined();
+    expect(await h.chats.getExecutionDefault(h.owner(), record.chat.id)).toBeNull();
+  });
 });
 
 // Fault: fork copies past the cut, mutates the parent, or the copy is not readable through the real detail route.
@@ -54,6 +146,39 @@ it("is idempotent by clientRequestId", async () => {
   expect(messages.rows[0]?.count).toBe("4");
 });
 
+// Fault: a request id already used to create a chat returns that unrelated chat as the fork, or copies into it.
+it("rejects a clientRequestId that already created an unrelated chat", async () => {
+  const response = await fork({ clientRequestId: "req_fork_parent", throughMessageId: ids[3] });
+  expect(response.status).toBe(409);
+  const parent = await h.chats.get(h.owner(), parentId);
+  expect(parent?.chat.forkProvenance).toBeUndefined();
+  const messages = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chat_messages WHERE chat_id=${parentId}`.execute(h.fixture.db);
+  expect(messages.rows[0]?.count).toBe("30");
+  const chats = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chats`.execute(h.fixture.db);
+  expect(chats.rows[0]?.count).toBe("1");
+});
+
+// Fault: a replayed request id answers with a fork of another parent, cut or model selection.
+it("returns the same fork only for the same parent, cut and selection", async () => {
+  const selection = { instanceId: "inst_claude", model: "claude-opus-5" };
+  const first = await fork({ clientRequestId: "req_fork_bound", throughMessageId: ids[3] });
+  expect(first.status).toBe(201);
+  const forkId = (await first.json()).record.chat.id;
+  expect((await fork({ clientRequestId: "req_fork_bound", throughMessageId: ids[5] })).status).toBe(409);
+  expect((await fork({ clientRequestId: "req_fork_bound" })).status).toBe(409);
+  expect((await fork({ clientRequestId: "req_fork_bound", throughMessageId: ids[3], selection })).status).toBe(409);
+  const other = await h.chats.create(h.owner(), { id: "chat_fork_other_parent", clientRequestId: "req_fork_other_parent", title: "Other" });
+  const otherIds = await seedChatMessages(h.fixture.db, other.chat.id, 4);
+  expect((await fork({ clientRequestId: "req_fork_bound", throughMessageId: otherIds[1] }, other.chat.id)).status).toBe(409);
+  const again = await fork({ clientRequestId: "req_fork_bound", throughMessageId: ids[3] });
+  expect(again.status).toBe(201);
+  expect((await again.json()).record.chat.id).toBe(forkId);
+  const copied = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chat_messages WHERE chat_id=${forkId}`.execute(h.fixture.db);
+  expect(copied.rows[0]?.count).toBe("4");
+  const forks = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chats WHERE fork_provenance IS NOT NULL`.execute(h.fixture.db);
+  expect(forks.rows[0]?.count).toBe("1");
+});
+
 // Fault: an outsider can read another owner's chat by forking it; a member cannot fork into their own chat.
 it("lets members fork into their own chat and hides the parent from everyone else", async () => {
   h.actAs("user_outsider");
@@ -83,7 +208,7 @@ it("answers 413 when the copy would exceed 5,000 messages", async () => {
   const bigIds = await seedChatMessages(h.fixture.db, big.chat.id, 5_001);
   const response = await fork({ clientRequestId: "req_fork_big_try", throughMessageId: bigIds[5_000] }, big.chat.id);
   expect(response.status).toBe(413);
-  expect((await response.json()).error.safeMessage).toContain("Fork from a later reply");
+  expect((await response.json()).error.safeMessage).toContain("Fork from an earlier reply");
 });
 
 it("validates input, limits the body, and is off with the host kill switch", async () => {

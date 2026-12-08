@@ -18,6 +18,8 @@ export interface ProjectChatSnapshot {
 }
 
 export interface ProjectChatHook {
+  /** Check current project access independently of a Chat's saved project reference. */
+  canAccessProject?(owner: CanonicalOwnerScope, projectId: string): Promise<boolean>;
   /** A chat was inserted. `ticket` is the caller's task seed (a board create), or undefined for a plain chat. */
   created(trx: ProjectChatExecutor, owner: CanonicalOwnerScope, chat: ProjectChatSnapshot, ticket: unknown): Promise<void>;
   /** A chat's title, project or lifecycle changed. */

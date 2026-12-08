@@ -10,6 +10,19 @@ export interface PendingForget { item: MemoryItem; revision: number; expiresAt: 
 /** A save that failed: the saved row is shown again and the owner's text reopens for an explicit retry. */
 export interface FailedEdit { id: string; content: string; attempt: number }
 const MAX_PENDING_FORGET_IDS = 200;
+/** Rows that can hold a kept draft or an open conflict at once; the oldest entry goes first past this. */
+const MAX_PENDING_ROWS = 50;
+function withRow<T>(rows: Readonly<Record<string, T>>, id: string, value: T): Record<string, T> {
+  const { [id]: _replaced, ...rest } = rows;
+  const keys = Object.keys(rest);
+  const kept = keys.length >= MAX_PENDING_ROWS ? Object.fromEntries(keys.slice(keys.length - MAX_PENDING_ROWS + 1).map((key) => [key, rest[key]!])) : rest;
+  return { ...kept, [id]: value };
+}
+function withoutRow<T>(rows: Readonly<Record<string, T>>, id: string): Record<string, T> {
+  if (!(id in rows)) return rows as Record<string, T>;
+  const { [id]: _removed, ...rest } = rows;
+  return rest;
+}
 /** The server's short error code (`conflict`, `duplicate`, ...) from either transport shape. */
 function memoryErrorCode(error: unknown): string | undefined {
   if (typeof error !== "object" || error === null) return undefined;
@@ -38,9 +51,10 @@ export function useMemoryView(client: MemoryClient) {
   const [showSkeleton, setShowSkeleton] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [conflict, setConflict] = useState<MemoryConflict | null>(null);
+  /** Open conflicts and kept drafts, one per memory id, so a failure on one row never replaces another row's. */
+  const [conflicts, setConflicts] = useState<Record<string, MemoryConflict>>({});
   const [pendingForget, setPendingForget] = useState<PendingForget | null>(null);
-  const [failedEdit, setFailedEdit] = useState<FailedEdit | null>(null);
+  const [failedEdits, setFailedEdits] = useState<Record<string, FailedEdit>>({});
   const [loadingMore, setLoadingMore] = useState(false);
   const [reload, setReload] = useState(0);
   const generation = useRef(0);
@@ -118,45 +132,47 @@ export function useMemoryView(client: MemoryClient) {
 
   const edit = useCallback(async (item: MemoryItem, content: string) => {
     setActionError(null);
-    setFailedEdit(null);
+    // Only this row's pending state: another row's failed draft or open conflict stays as it is.
+    setFailedEdits((rows) => withoutRow(rows, item.id));
     replaceItem({ ...item, content });
     try {
       replaceItem(await client.update(item.id, { baseRevision: item.revision, content }));
-      setConflict(null);
+      setConflicts((rows) => withoutRow(rows, item.id));
     } catch (cause: unknown) {
       if (isRevisionConflict(cause)) {
         const theirs = await fetchTheirs(item.id).catch((reason: unknown) => {
           console.warn("[memory] Conflict reload failed:", reason instanceof Error ? reason.name : "UnknownError");
           return null;
         });
-        if (theirs) { setConflict({ id: item.id, mine: content, theirs }); return; }
+        if (theirs) { setConflicts((rows) => withRow(rows, item.id, { id: item.id, mine: content, theirs })); return; }
       }
       // Show the saved row again and reopen the owner's text, so the same text can be saved again.
       replaceItem(item);
-      setFailedEdit((previous) => ({ id: item.id, content, attempt: (previous?.attempt ?? 0) + 1 }));
+      setFailedEdits((rows) => withRow(rows, item.id, { id: item.id, content, attempt: (rows[item.id]?.attempt ?? 0) + 1 }));
       setActionError(memoryErrorCode(cause) === "duplicate" ? MEMORY_COPY.duplicate : MEMORY_COPY.saveFailed);
     }
   }, [client, fetchTheirs, replaceItem]);
 
-  const resolveConflict = useCallback(async (choice: "mine" | "theirs") => {
+  const resolveConflict = useCallback(async (id: string, choice: "mine" | "theirs") => {
+    const conflict = conflicts[id];
     if (!conflict) return;
-    if (choice === "theirs") { replaceItem(conflict.theirs); setConflict(null); return; }
+    if (choice === "theirs") { replaceItem(conflict.theirs); setConflicts((rows) => withoutRow(rows, id)); return; }
     try {
-      replaceItem(await client.update(conflict.id, { baseRevision: conflict.theirs.revision, content: conflict.mine }));
-      setConflict(null);
+      replaceItem(await client.update(id, { baseRevision: conflict.theirs.revision, content: conflict.mine }));
+      setConflicts((rows) => withoutRow(rows, id));
     } catch (cause: unknown) {
       console.warn("[memory] Keep mine failed:", cause instanceof Error ? cause.name : "UnknownError");
       if (isRevisionConflict(cause)) {
         // Changed again meanwhile: offer the newest version, still keeping the owner's text.
-        const theirs = await fetchTheirs(conflict.id).catch((reason: unknown) => {
+        const theirs = await fetchTheirs(id).catch((reason: unknown) => {
           console.warn("[memory] Conflict reload failed:", reason instanceof Error ? reason.name : "UnknownError");
           return null;
         });
-        if (theirs) { setConflict({ ...conflict, theirs }); return; }
+        if (theirs) { setConflicts((rows) => withRow(rows, id, { ...conflict, theirs })); return; }
       }
       setActionError(memoryErrorCode(cause) === "duplicate" ? MEMORY_COPY.duplicate : MEMORY_COPY.saveFailed);
     }
-  }, [client, conflict, fetchTheirs, replaceItem]);
+  }, [client, conflicts, fetchTheirs, replaceItem]);
 
   const togglePin = useCallback(async (item: MemoryItem) => {
     setActionError(null);
@@ -166,8 +182,16 @@ export function useMemoryView(client: MemoryClient) {
       refreshQuietly();
     } catch (cause: unknown) {
       replaceItem(item);
-      setActionError(ws5HttpStatus(cause) === 409 && !item.pinned ? MEMORY_COPY.pinLimit : MEMORY_COPY.saveFailed);
-      if (ws5HttpStatus(cause) === 409) setReload((value) => value + 1);
+      const capped = ws5HttpStatus(cause) === 409 && !item.pinned && memoryErrorCode(cause) === "limit";
+      // Only the pin cap says "Unpin one first"; a stale revision (changed in another window) is a plain retry.
+      setActionError(capped ? MEMORY_COPY.pinLimit : MEMORY_COPY.saveFailed);
+      if (capped) refreshQuietly();
+      else if (isRevisionConflict(cause)) {
+        // Refresh only this row, so rows loaded with Show more and any open edit stay as they are.
+        client.get(item.id).then(replaceItem).catch((reason: unknown) => {
+          console.warn("[memory] Row refresh failed:", reason instanceof Error ? reason.name : "UnknownError");
+        });
+      }
     }
   }, [client, replaceItem, refreshQuietly]);
 
@@ -220,7 +244,7 @@ export function useMemoryView(client: MemoryClient) {
   }, [client]);
 
   return {
-    tab, setTab, query, setQuery, page, loading, showSkeleton, error, actionError, conflict, pendingForget, failedEdit,
+    tab, setTab, query, setQuery, page, loading, showSkeleton, error, actionError, conflicts, pendingForget, failedEdits,
     loadingMore, loadMore, retry: () => setReload((value) => value + 1), edit, resolveConflict, togglePin, forget, undoForget, setPaused,
   };
 }

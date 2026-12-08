@@ -2,8 +2,8 @@
 import { ChatBusyIndicator } from "./chat/ChatBusyIndicator";
 import { WebForkProvenance, WebMessageActions } from "./chat/WebMessageActions";
 import { WebChatBranchingScope } from "./chat/WebChatBranchingScope";
-import { routeBtw } from "./chat/web-btw-requests";
-import { withWebReply } from "./chat/web-reply-target";
+import { routeBtw } from "./chat/web-btw-requests"; import { useWebRecoveryFork } from "./chat/use-web-row-fork";
+import { sendWithWebReply } from "./chat/web-reply-target";
 import { useWebArchiveStudio } from "./chat/use-web-archive-studio";
 import { PROJECT_SETUP_COLUMN_CLASS, PROJECT_SETUP_COMPOSER_CLASS } from "@matrix-os/ui";
 import { useWebProjectSetup } from "./chat/useWebProjectSetup";
@@ -213,7 +213,7 @@ interface ChatAppProps {
   navigationTruncated?:boolean;
   chatChangeRevision?:number;
   chatReadStateUpdates?: readonly import("@matrix-os/ui").ChatNavigationRecord[];
-  chatRunStatusChange?:import("@/hooks/useChatState").ChatState["chatRunStatusChange"];
+  chatRunStatusChange?:import("@/hooks/useChatState").ChatState["chatRunStatusChange"]; planAwaitingApproval?: boolean;
   loadNavigationPage?: (input: import("@matrix-os/contracts").CanonicalChatNavigationPageQuery) => Promise<import("@matrix-os/contracts").CanonicalChatNavigationPageResponse>;
   searchConversations?: (query: string, input?: { lifecycle?: "active" | "archived"; limit?: number; cursor?: string }) => Promise<import("@matrix-os/contracts").CanonicalChatListResponse>;
   navigationUpdatedAt?: number;
@@ -279,7 +279,7 @@ function ChatAppContent({
   providerSelection,
   executionControls,
   boundProviderInstanceId,
-  browserPermissions, agentClient, agentSummaryClient, authorityKey, gatewayUrl, sideChatClient, terminalSessionIds = [], composerIdentity, isCurrentAuthority, botEventRevision,routineOriginEvents,routineOriginChat,navigationTruncated,chatChangeRevision,chatReadStateUpdates,chatRunStatusChange,navigationClassifications,navigationFresh,loadNavigationPage,searchConversations,navigationUpdatedAt, queuedTurns = [], onCancelQueuedTurn, onSteerQueuedTurn, canSteerQueuedTurns = false, chatProjectId, chatFileScope, projectSkillRootAvailable, onSetChatProject,
+  browserPermissions, agentClient, agentSummaryClient, authorityKey, gatewayUrl, sideChatClient, terminalSessionIds = [], composerIdentity, isCurrentAuthority, botEventRevision,routineOriginEvents,routineOriginChat,navigationTruncated,chatChangeRevision,chatReadStateUpdates,chatRunStatusChange,planAwaitingApproval = false,navigationClassifications,navigationFresh,loadNavigationPage,searchConversations,navigationUpdatedAt, queuedTurns = [], onCancelQueuedTurn, onSteerQueuedTurn, canSteerQueuedTurns = false, chatProjectId, chatFileScope, projectSkillRootAvailable, onSetChatProject,
   onSubmitApproval,
   onRetryTurn,
   onSubmitInput,
@@ -461,7 +461,7 @@ function ChatAppContent({
   const [modelPickerRequest, setModelPickerRequest] = useState(0);
   // react-doctor-disable-next-line react-hooks-js/refs -- lazy initializer performs one bounded localStorage read.
   const [channels] = useState(() => new Set(getInitialHermesSetup().channels));
-  const providerState = useChatProviderState(providerSelection, boundProviderInstanceId, { chatId: sessionId, scopeKey: authorityKey, executionControls });
+  const providerState = useChatProviderState(providerSelection, boundProviderInstanceId, { chatId: sessionId, scopeKey: authorityKey, executionControls }); const recoveryFork = useWebRecoveryFork(sessionId, onSwitchConversation);
   const agentProviderCatalog = useMemo(() => createAgentProviderCatalogSource({
     catalog: providerState.catalog,
     hasTrustedCatalog: providerState.hasTrustedCatalog,
@@ -662,7 +662,7 @@ function ChatAppContent({
 
   const composerToolbar = !collaborationView && !botIdentityUnknown && !directBotId
     ? <WebChatComposerControls providerState={providerState} lockedInstanceId={boundProviderInstanceId} permissionModeRequest={permissionModeRequest} modelPickerRequest={modelPickerRequest}
-      onSetupAction={(instance, action) => { void runProviderSetupAction(instance, action); }} chatId={sessionId} plan={{ canApprove: !busy && messages.at(-1)?.role === "assistant", draftEmpty: !composer.text.trim(), onApprove: () => { void submitWithHermesSetup(APPROVE_PLAN_TEXT, undefined, { interactionMode: "default" }); } }} />
+      onSetupAction={(instance, action) => { void runProviderSetupAction(instance, action); }} chatId={sessionId} plan={{ canApprove: !busy && planAwaitingApproval, draftEmpty: !composer.text.trim(), onApprove: () => { void submitWithHermesSetup(APPROVE_PLAN_TEXT, undefined, { interactionMode: "default" }); } }} />
     : undefined;
   // Electron Desktop's pane toggle at the top-left of the Chat pane; the phone drawer has its own close button.
   const sidebarToggle = mobile && sidebarOpen ? null : (
@@ -712,7 +712,7 @@ function ChatAppContent({
         <WebChatRailHeader mobile={mobile} touchIcon={touchIcon} onClose={() => setSidebarOpen(false)} onNewChat={onNewChat} />
 
         {/* Search remains reachable while the conversation list scrolls. */}
-        {!mobile ? <WebChatRailControls active={active} onSearch={revealSearch} sourceFilter={sourceFilter} onSourceFilter={setSourceFilter}/> : <div className="px-3 pb-2">
+        {!mobile ? <WebChatRailControls active={active} onSearch={revealSearch} scope={rootRef} sourceFilter={sourceFilter} onSourceFilter={setSourceFilter}/> : <div className="px-3 pb-2">
           <div className={`flex items-center gap-2 rounded-lg bg-background/60 px-2.5 text-xs ${mobile ? "py-2.5" : "py-1.5"}`}>
             <SearchIcon className="size-3.5 text-muted-foreground" />
             <input
@@ -920,7 +920,8 @@ function ChatAppContent({
         ) : (
           <div className="relative flex flex-1 flex-col min-h-0">
             <ChatContextMenu chatId={sessionId} zIndex={SHELL_Z_INDEX.popover}>
-            <WebChatBranchingScope chatId={sessionId} refreshKey={messages.length} onSendToMain={(text) => composer.setText(text)}>
+            {/* The loaded transcript is paged, so its length can stay put after a send: key on the newest message too. */}
+            <WebChatBranchingScope chatId={sessionId} refreshKey={`${messages.length}:${messages.at(-1)?.id ?? ""}`} onSendToMain={(text) => composer.setText(text)}>
             <Conversation className={setupView ? "min-h-0" : undefined}>
               <ConversationContent className={setupView
                 ? `${PROJECT_SETUP_COLUMN_CLASS} justify-start gap-4 py-4`
@@ -961,7 +962,7 @@ function ChatAppContent({
                           retry: onRetryTurn ? async (turnId) => { if (!await onRetryTurn(turnId)) throw new Error("RetryUnavailable"); } : undefined,
                           open_setup_terminal: collaborationView ? undefined : openProviderSettings,
                           select_provider: composerToolbar ? () => setModelPickerRequest((request) => request + 1) : undefined,
-                          start_new_chat: () => startComposingChat(chatProjectId ?? (mobile ? undefined : focusedProject?.id)),
+                          fork_chat: recoveryFork, start_new_chat: () => startComposingChat(chatProjectId ?? (mobile ? undefined : focusedProject?.id)),
                         }} />
                       ) : msg.role === "system" ? (
                         <CanonicalApprovalMessage
@@ -1055,7 +1056,7 @@ function ChatAppContent({
                 busy={busy || projectSetup.pending}
                 activeRunId={activeRunId}
                 onAbortCurrent={onAbortCurrent}
-                onSubmit={(text, files, options) => routeBtw(sessionId, text) ? Promise.resolve(true) : submitWithHermesSetup(text, files, withWebReply(sessionId, options))}
+                onSubmit={(text, files, options) => routeBtw(sessionId, text) ? Promise.resolve(true) : sendWithWebReply(sessionId, options, (prepared) => submitWithHermesSetup(text, files, prepared))}
                 draftRequest={activeDraftRequest}
                 onDraftConsumed={consumeDraftRequest}
                 setupAnswer={setupAnswer}

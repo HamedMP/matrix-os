@@ -9,7 +9,7 @@ import type {
   OwnerCollaborationDatabase,
 } from "./database.js";
 import { publishProjectChatRoutes } from "./project-chat-routes.js";
-import { revokeProjectSharedChatCredentials } from "./project-membership-transition.js";
+import { fencePrivateMemoryRuns, revokeProjectSharedChatCredentials } from "./project-membership-transition.js";
 import type { ChatOutboxEvent } from "../chat/records.js";
 import type { SharedChatExecutionCapability } from "./chat-scope.js";
 import { jsonb } from "./repository-shared.js";
@@ -382,6 +382,7 @@ export function createProjectInheritanceResolver(options: {
     }
     // A Chat added to a project that is already shared is opened through its own route.
     if (project.lifecycle === "shared" && input.kind === "chat") {
+      await fencePrivateMemoryRuns(trx, { chatId: input.resourceId, ownerType: project.owner_type, ownerId: input.ownerId });
       await publishProjectChatRoutes(trx, { projectScopeId: project.id, now: createdAt });
     }
     return { binding: rowToBinding(winner), chatEvent };

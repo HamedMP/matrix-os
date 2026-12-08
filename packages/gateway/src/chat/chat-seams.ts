@@ -7,7 +7,9 @@ import type { ChatOutboxEvent, ChatOwner } from "./records.js";
  * - run settled (WS-16 activation, WS-15 usage): once per run, with the real tool-call count;
  * - turn boundary (WS-15 lifecycle prompts): when a turn is admitted;
  * - ChatEphemeralContextPort (WS-13 messaging): run-scoped context held only in memory, dropped when the run settles,
- *   and pull sources read by the turn's clientRequestId; both reach the prompt as data and are never stored.
+ *   and pull sources read for one owner, chat and run. Both are data for that run and are never stored: they travel
+ *   beside the prompt (CanonicalProviderRunInput.ephemeralContext) and only to a harness that declares a transient
+ *   channel, because every harness keeps its prompts in a transcript or resume history.
  * Listener failures are isolated and logged; they never affect a run.
  */
 export interface ChatRunSettled {
@@ -18,17 +20,23 @@ export interface ChatTurnBoundary { owner: ChatOwner; chatId: string; settledAt:
 export type ChatEphemeralSource = "slack";
 export interface ChatEphemeralEntry { source: string; text: string }
 
+/** One run of one chat of one owner; a run id or request id alone never selects context. */
+export interface ChatEphemeralRunScope { owner: ChatOwner; chatId: string; runId: string }
+/** What a source is asked for. A clientRequestId is unique only within its chat, so match on chatId too. */
+export interface ChatEphemeralRequest extends ChatEphemeralRunScope { turnId: string; clientRequestId: string }
+type ChatEphemeralRead = (request: ChatEphemeralRequest) => string | null | Promise<string | null>;
+
 export interface ChatEphemeralContextPort {
   /** Hold context for one run; never written to any table. Replaces an earlier value for the run. */
-  put(runId: string, context: Readonly<Record<string, string>>): void;
-  get(runId: string): Readonly<Record<string, string>> | undefined;
+  put(scope: ChatEphemeralRunScope, context: Readonly<Record<string, string>>): void;
+  get(scope: ChatEphemeralRunScope): Readonly<Record<string, string>> | undefined;
   /**
-   * A source (WS-13 Slack) the Chat reads for each admitted request, keyed by the turn's clientRequestId.
+   * A source (WS-13 Slack) the Chat reads for each admitted request of a transient-capable harness.
    * Its text reaches the model as data for that run only and is never stored. Returns an unregister function.
    */
-  registerSource(source: ChatEphemeralSource, read: (clientRequestId: string) => string | null | Promise<string | null>): () => void;
-  /** What the run's prompt receives: held context, then every source's text for the run's request. Never throws. */
-  forRun(owner: ChatOwner, run: { id: string; turnId: string }): Promise<readonly ChatEphemeralEntry[]>;
+  registerSource(source: ChatEphemeralSource, read: ChatEphemeralRead): () => void;
+  /** What the run receives: held context, then every source's text for the run's request. Never throws. */
+  forRun(owner: ChatOwner, run: { id: string; chatId: string; turnId: string }): Promise<readonly ChatEphemeralEntry[]>;
 }
 
 export const SEAM_MAX_LISTENERS = 32;
@@ -72,26 +80,34 @@ export function createChatSeams(options: {
   /** Outbox delivery may repeat an event; a run is reported once. Bounded FIFO. */
   const settled = new Set<string>();
   const ephemeral = new Map<string, { value: Readonly<Record<string, string>>; at: number }>();
-  const sources = new Set<{ source: ChatEphemeralSource; read: (clientRequestId: string) => string | null | Promise<string | null> }>();
+  const sources = new Set<{ source: ChatEphemeralSource; read: ChatEphemeralRead }>();
   let closed = false;
+  const scopeKey = (scope: ChatEphemeralRunScope) => JSON.stringify([scope.owner.type, scope.owner.ownerId, scope.chatId, scope.runId]);
 
   const sweep = () => {
     const cutoff = now() - EPHEMERAL_TTL_MS;
-    for (const [runId, entry] of ephemeral) if (entry.at < cutoff) ephemeral.delete(runId);
+    for (const [key, entry] of ephemeral) if (entry.at < cutoff) ephemeral.delete(key);
   };
 
   const toolCalls = async (runId: string): Promise<number> => {
-    const row = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chat_messages m,
-      LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(m.parts) = 'array' THEN m.parts ELSE '[]'::jsonb END) part
-      WHERE m.run_id = ${runId} AND part->>'type' = 'tool_request'`.execute(options.db);
+    // Live adapters journal tools as run activities; imported chats keep legacy tool_request parts. A tool is
+    // counted once however many times its activity is updated; phases, reasoning and plans are not tools.
+    const row = await sql<{ count: string }>`SELECT count(*)::text AS count FROM (
+      SELECT coalesce(e.event->>'activityId', e.event->>'toolCallId') AS id FROM chat_run_events e
+        WHERE e.run_id = ${runId} AND ((e.event->>'type' = 'agent.activity' AND e.event->>'kind' NOT IN ('phase', 'reasoning', 'plan'))
+          OR e.event->>'type' = 'tool.progress')
+      UNION
+      SELECT part->>'toolCallId' FROM chat_messages m,
+        LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(m.parts) = 'array' THEN m.parts ELSE '[]'::jsonb END) part
+        WHERE m.run_id = ${runId} AND part->>'type' = 'tool_request') tools WHERE id IS NOT NULL`.execute(options.db);
     return Number(row.rows[0]?.count ?? 0);
   };
 
-  /** The turn's request id, only for a turn of a chat this owner holds. */
-  const clientRequestIdFor = async (owner: ChatOwner, turnId: string): Promise<string | null> => {
+  /** The turn's request id, only for a turn of this chat, held by this owner. */
+  const clientRequestIdFor = async (owner: ChatOwner, chatId: string, turnId: string): Promise<string | null> => {
     try {
       const row = await sql<{ id: string }>`SELECT t.client_request_id AS id FROM chat_turns t JOIN chats c ON c.id = t.chat_id
-        WHERE t.id = ${turnId} AND c.owner_type = ${owner.type} AND c.owner_id = ${owner.ownerId}`.execute(options.db);
+        WHERE t.id = ${turnId} AND t.chat_id = ${chatId} AND c.owner_type = ${owner.type} AND c.owner_id = ${owner.ownerId}`.execute(options.db);
       return row.rows[0]?.id ?? null;
     } catch (error: unknown) {
       console.warn("[chat/seams] Ephemeral request lookup failed:", error instanceof Error ? error.name : "UnknownError");
@@ -121,7 +137,7 @@ export function createChatSeams(options: {
       if (!runId || settled.has(runId)) return;
       settled.add(runId);
       if (settled.size > SEAM_SETTLED_MEMORY) settled.delete(settled.values().next().value!);
-      ephemeral.delete(runId);
+      ephemeral.delete(scopeKey({ owner, chatId: event.chatId, runId }));
       if (settledListeners.size === 0) return;
       void toolCalls(runId).then((count) => notify(settledListeners, {
         owner, chatId: event.chatId, runId, outcome, toolCalls: count, settledAt: event.createdAt,
@@ -136,18 +152,20 @@ export function createChatSeams(options: {
   });
 
   const ephemeralContext: ChatEphemeralContextPort = {
-    put(runId, context) {
+    put(scope, context) {
       if (closed) return;
       if (new TextEncoder().encode(JSON.stringify(context)).byteLength > EPHEMERAL_MAX_BYTES) throw new Error("Ephemeral context too large");
       sweep();
-      ephemeral.delete(runId);
+      const key = scopeKey(scope);
+      ephemeral.delete(key);
       if (ephemeral.size >= EPHEMERAL_MAX_RUNS) ephemeral.delete(ephemeral.keys().next().value!);
-      ephemeral.set(runId, { value: Object.freeze({ ...context }), at: now() });
+      ephemeral.set(key, { value: Object.freeze({ ...context }), at: now() });
     },
-    get(runId) {
-      const entry = ephemeral.get(runId);
+    get(scope) {
+      const key = scopeKey(scope);
+      const entry = ephemeral.get(key);
       if (!entry) return undefined;
-      if (entry.at < now() - EPHEMERAL_TTL_MS) { ephemeral.delete(runId); return undefined; }
+      if (entry.at < now() - EPHEMERAL_TTL_MS) { ephemeral.delete(key); return undefined; }
       return entry.value;
     },
     registerSource(source, read) {
@@ -158,11 +176,12 @@ export function createChatSeams(options: {
     },
     async forRun(owner, run) {
       if (closed) return [];
-      const entries: ChatEphemeralEntry[] = Object.entries(ephemeralContext.get(run.id) ?? {}).map(([source, text]) => ({ source, text }));
+      const scope = { owner, chatId: run.chatId, runId: run.id };
+      const entries: ChatEphemeralEntry[] = Object.entries(ephemeralContext.get(scope) ?? {}).map(([source, text]) => ({ source, text }));
       if (sources.size) {
-        const requestId = await clientRequestIdFor(owner, run.turnId);
-        if (requestId) for (const { source, read } of [...sources]) {
-          const text = await readSource(source, () => read(requestId));
+        const clientRequestId = await clientRequestIdFor(owner, run.chatId, run.turnId);
+        if (clientRequestId) for (const { source, read } of [...sources]) {
+          const text = await readSource(source, () => read({ ...scope, turnId: run.turnId, clientRequestId }));
           if (text) entries.push({ source, text });
         }
       }

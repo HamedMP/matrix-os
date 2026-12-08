@@ -5,26 +5,40 @@ import {
   CanonicalRewindChatRequestSchema, CanonicalRewindChatResponseSchema, CanonicalUndoRewindRequestSchema,
 } from "@matrix-os/contracts";
 import type { RequestPrincipal } from "../request-principal.js";
-import { ChatForkGoogleContextError, ChatForkTargetError, ChatForkTooLargeError, type ChatForkRepository } from "./fork-repository.js";
+import { ChatForkGoogleContextError, ChatForkRequestMismatchError, ChatForkTargetError, ChatForkTooLargeError, type ChatForkRepository } from "./fork-repository.js";
 import { ws5GateEnabled } from "./ws5-gates.js";
 import { ChatRewindUnavailableError, type ChatRewindRepository, type ChatRewindResult } from "./rewind-repository.js";
+import { cancelRunForRewind, type RewindRunCanceller } from "./rewind-cancel.js";
 import { Ws5UnavailableError, ws5RouteFailure, ws5SafeError } from "./ws5-route-errors.js";
+import { ChatBusyError } from "./errors.js";
 
 const LABEL = "chat/branching";
 
 export interface ChatBranchingRouteOptions {
   fork: ChatForkRepository | null;
   rewind?: ChatRewindRepository | null;
+  /** The existing run cancel path; a confirmed "Stop and rewind" answers 503 without it. */
+  cancelRun?: RewindRunCanceller;
+  cancelTimeoutMs?: number;
   getPrincipal(context: Context): RequestPrincipal;
   env?: Readonly<Record<string, string | undefined>>;
 }
 
 function branchingFailure(context: Context, error: unknown) {
+  if (error instanceof ChatBusyError) {
+    return context.json({
+      error: ws5SafeError("chat_busy", "This Chat already has an active Run."),
+      activeRunId: error.activeRunId,
+    }, 409);
+  }
   if (error instanceof ChatForkTooLargeError) {
-    return context.json({ error: ws5SafeError("resource_unavailable", "This chat is too long to fork here. Fork from a later reply.") }, 413);
+    return context.json({ error: ws5SafeError("resource_unavailable", "This chat is too long to fork here. Fork from an earlier reply.") }, 413);
   }
   if (error instanceof ChatForkGoogleContextError) {
     return context.json({ error: ws5SafeError("chat_conflict", "Chats with Google data can't be forked yet.") }, 409);
+  }
+  if (error instanceof ChatForkRequestMismatchError) {
+    return context.json({ error: ws5SafeError("chat_conflict", "That fork request was already used. Try again.") }, 409);
   }
   if (error instanceof ChatForkTargetError) {
     return context.json({ error: ws5SafeError("chat_conflict", "That reply can't be forked. Refresh and try again.") }, 409);
@@ -74,6 +88,11 @@ export function createChatBranchingRoutes(options: ChatBranchingRouteOptions): H
       if (request.restoreFiles) {
         return context.json({ error: ws5SafeError("chat_conflict", "Files can't be restored on this computer yet. Rewind the chat only.") }, 409);
       }
+      // The cancel settles here, outside any transaction; the rewind transaction then re-checks for an active run.
+      await cancelRunForRewind({
+        rewinds: rewinds(), ...(options.cancelRun ? { cancelRun: options.cancelRun } : {}),
+        ...(options.cancelTimeoutMs === undefined ? {} : { timeoutMs: options.cancelTimeoutMs }),
+      }, principal, chatId, request);
       return context.json(rewindJson(await rewinds().rewind(principal, chatId, request)));
     } catch (error: unknown) { return branchingFailure(context, error); }
   });

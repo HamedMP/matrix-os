@@ -1,5 +1,11 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Hono } from "hono";
+import { chatEventVersionUrl, projectChatEventFrame, type CanonicalChatTransportFrame } from "@matrix-os/contracts";
+import { createCanonicalChatEventSource } from "../../../packages/ui/src/canonical-chat-event-source.js";
+import { subscribeToChatMemoryRemembered } from "../../../packages/ui/src/chat/ws5-chat-client.js";
+import { registerCanonicalChatEventHttpRoute } from "../../../packages/gateway/src/chat/event-http-route.js";
+import { createCanonicalChatEventStream } from "../../../packages/gateway/src/chat/event-stream.js";
+import { registerWs5ChatRoutes } from "../../../packages/gateway/src/chat/ws5-chat-routes.js";
 import { sql } from "kysely";
 import { decideLearning, type LearningFacts } from "../../../packages/gateway/src/memory/learning-policy.js";
 import { MemoryRepository } from "../../../packages/gateway/src/memory/repository.js";
@@ -28,7 +34,7 @@ let memory: MemoryRepository;
 const chatId = "chat_learn_main";
 const runId = "run_learn_1";
 beforeEach(async () => {
-  h = await createWs5TestApp();
+  h = await createWs5TestApp(undefined, { metadataOnly: true });
   memory = new MemoryRepository(h.fixture.db as never);
   await h.chats.create(h.owner(), { id: chatId, clientRequestId: "req_learn_main", title: "Plan my week" });
   await seedChatMessages(h.fixture.db, chatId, 2);
@@ -47,7 +53,7 @@ function routes(options: { run?: boolean; env?: Record<string, string>; agent?: 
   if (options.run) app.use("*", async (c, next) => { c.set(MATRIX_MCP_RUN_CONTEXT_KEY as never, { actorId: "user_ws5_owner", runId, scope: "chat_call" } as never); await next(); });
   if (options.agent) app.use("*", async (c, next) => { c.set(MATRIX_MCP_RUN_CONTEXT_KEY as never, { actorId: "user_ws5_owner", runId: options.agent, scope: "call" } as never); await next(); });
   app.route("/", createMemoryLearningRoutes({
-    learning: new MemoryLearningService(h.fixture.db as never, memory, options.env ?? { MATRIX_FLAGS: "all" }),
+    learning: new MemoryLearningService(h.chats, memory, options.env ?? { MATRIX_FLAGS: "all" }),
     port: createMemoryPort(memory),
     getPrincipal: () => ({ source: "jwt", userId: "user_ws5_owner" }), env: options.env ?? { MATRIX_FLAGS: "all" },
   }));
@@ -69,11 +75,11 @@ it("saves a fact the owner said as active and anything else as a suggestion, sou
 // Fault: "Remember this chat" off, Pause, a shared chat or the host kill switch still let a fact through.
 it("stores nothing when the chat switch is off, memory is paused, the chat is shared or the host is off", async () => {
   const owner = routes();
-  expect((await call(owner, `/api/chats/${chatId}/memory-learning`, { learning: "off" }, "PATCH")).status).toBe(200);
+  expect((await call(owner, `/api/chats/${chatId}/memory-learning`, { learning: "off", baseRevision: 0 }, "PATCH")).status).toBe(200);
   const off = await (await call(routes({ run: true }), "/api/memory/remember", { content: "I prefer short answers" })).json();
   expect(off).toMatchObject({ stored: false, reason: "chat_off" });
   expect(off.text).not.toContain("short answers");
-  await call(owner, `/api/chats/${chatId}/memory-learning`, { learning: "on" }, "PATCH");
+  expect((await call(owner, `/api/chats/${chatId}/memory-learning`, { learning: "on", baseRevision: 1 }, "PATCH")).status).toBe(200);
   await memory.setSettings(h.owner(), { baseRevision: 0, paused: true });
   expect(await (await call(routes({ run: true }), "/api/memory/remember", { content: "I prefer short answers" })).json()).toMatchObject({ stored: false, reason: "paused" });
   await memory.setSettings(h.owner(), { baseRevision: 1, paused: false });
@@ -85,9 +91,25 @@ it("stores nothing when the chat switch is off, memory is paused, the chat is sh
 });
 
 it("lets only the owner flip the switch, never a delegated run", async () => {
-  expect((await call(routes({ run: true }), `/api/chats/${chatId}/memory-learning`, { learning: "off" }, "PATCH")).status).toBe(403);
-  expect(await (await routes().request(`/api/chats/${chatId}/memory-learning`)).json()).toEqual({ learning: "on", shared: false });
-  expect((await call(routes(), `/api/chats/${chatId}/memory-learning`, { learning: "maybe" }, "PATCH")).status).toBe(400);
+  expect((await call(routes({ run: true }), `/api/chats/${chatId}/memory-learning`, { learning: "off", baseRevision: 0 }, "PATCH")).status).toBe(403);
+  expect(await (await routes().request(`/api/chats/${chatId}/memory-learning`)).json()).toEqual({ learning: "on", shared: false, revision: 0 });
+  expect((await call(routes(), `/api/chats/${chatId}/memory-learning`, { learning: "maybe", baseRevision: 0 }, "PATCH")).status).toBe(400);
+  expect((await call(routes(), `/api/chats/${chatId}/memory-learning`, { learning: "off" }, "PATCH")).status).toBe(400);
+});
+
+// Fault: a delayed On (sent before the owner chose Off) lands last, so the chat keeps learning while the switch reads off.
+it("refuses a switch write based on a superseded state", async () => {
+  const owner = routes();
+  const path = `/api/chats/${chatId}/memory-learning`;
+  const off = await call(owner, path, { learning: "off", baseRevision: 0 }, "PATCH");
+  expect(await off.json()).toEqual({ learning: "off", revision: 1 });
+  const delayedOn = await call(owner, path, { learning: "on", baseRevision: 0 }, "PATCH");
+  expect(delayedOn.status).toBe(409);
+  expect(await delayedOn.json()).toMatchObject({ error: { code: "conflict", currentRevision: 1 } });
+  expect(await (await owner.request(path)).json()).toEqual({ learning: "off", shared: false, revision: 1 });
+  expect(await (await call(routes({ run: true }), "/api/memory/remember", { content: "I prefer short answers" })).json())
+    .toMatchObject({ stored: false, reason: "chat_off" });
+  expect((await call(owner, "/api/chats/chat_missing_switch/memory-learning", { learning: "off", baseRevision: 0 }, "PATCH")).status).toBe(404);
 });
 
 it("never recalls private memories into a shared chat", async () => {
@@ -133,4 +155,57 @@ it("lets a coding-agent session suggest and recall without a chat", async () => 
 it("keeps a project fact from a project-less chat as a suggestion", async () => {
   const saved = await (await call(routes({ run: true }), "/api/memory/remember", { content: "Remember that I prefer short answers.", kind: "preference", scope: "project" })).json();
   expect(saved).toMatchObject({ stored: true, state: "suggested" });
+});
+
+it("delivers an ID-only remembered event while the reply is still running", async () => {
+  const sink = createCanonicalChatEventStream({ repository: h.chats });
+  const frames: CanonicalChatTransportFrame[] = [];
+  const principal = { source: "jwt" as const, userId: h.owner().ownerId };
+  const events = new Hono();
+  registerCanonicalChatEventHttpRoute({ app: events, stream: sink, getPrincipal: () => principal });
+  const source = createCanonicalChatEventSource({
+    openStream: ({ cursor, signal }) => Promise.resolve(events.request(chatEventVersionUrl("/api/chats/events", "2"), {
+      headers: { accept: "text/event-stream", ...(cursor === undefined ? {} : { "Last-Event-ID": String(cursor) }) },
+      signal,
+    })),
+  });
+  const remembered = vi.fn();
+  const subscription = subscribeToChatMemoryRemembered(source, chatId, remembered);
+  const ignored = vi.fn();
+  const other = subscribeToChatMemoryRemembered(source, "chat_unrelated", ignored);
+  await source.start();
+  await vi.waitFor(() => expect(source.connectionState()).toBe("open"));
+  await sink.open({ principal, sink: { send: (frame) => { frames.push(frame); return true; }, close: () => undefined } });
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    c.set(MATRIX_MCP_RUN_CONTEXT_KEY as never, { actorId: principal.userId, runId, scope: "chat_call" } as never);
+    await next();
+  });
+  registerWs5ChatRoutes({ app, chatRepository: h.chats, orchestrator: null, getPrincipal: () => principal, env: { MATRIX_FLAGS: "all" } });
+  try {
+    const input = { content: "I prefer short answers", kind: "preference" };
+    const saved = await (await call(app, "/api/memory/remember", input)).json();
+    expect(saved).toMatchObject({ stored: true, created: true });
+    const retry = await (await call(app, "/api/memory/remember", input)).json();
+    expect(retry).toMatchObject({ stored: true, created: false, item: { id: saved.item.id } });
+    await vi.waitFor(() => expect(remembered).toHaveBeenCalledExactlyOnceWith({ chatId, memoryId: saved.item.id }));
+    expect(ignored).not.toHaveBeenCalled();
+    const notices = frames.filter((frame) => frame.type === "chat.event" && frame.event.eventType === "chat.memory.remembered");
+    expect(notices).toHaveLength(1);
+    const notice = notices[0]!;
+    if (notice.type !== "chat.event") throw new Error("Missing remembered event");
+    expect(notice.event).toEqual({ chatId, memoryId: saved.item.id, eventType: "chat.memory.remembered",
+      cursor: expect.any(Number), revision: expect.any(Number), createdAt: expect.any(String) });
+    expect(projectChatEventFrame(notice, "1")).toEqual({
+      type: "chat.event", event: { chatId, eventType: "chat.updated", cursor: notice.event.cursor,
+        revision: notice.event.revision, createdAt: notice.event.createdAt },
+    });
+    const replay = await h.chats.replayOutboxWindow(h.owner(), { afterCursor: notice.event.cursor - 1, limit: 10 });
+    expect(replay.events[0]?.payload).toEqual({ chatId, memoryId: saved.item.id });
+  } finally {
+    subscription.dispose();
+    other.dispose();
+    source.dispose();
+    sink.shutdown();
+  }
 });

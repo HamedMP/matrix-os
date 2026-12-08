@@ -1,5 +1,6 @@
 /** WS-5 (spec 2783) chat exports, re-exported once from the package index. */
-export { createWs5ChatClient, type Ws5ChatClient, type Ws5ChatRequest, type ChatCreateResult } from "./ws5-chat-client.js";
+export { useChatMemoryRememberedTick, type ChatMemoryRememberedSubscribe } from "./use-chat-memory-remembered.js";
+export { createWs5ChatClient, subscribeToChatMemoryRemembered, type Ws5ChatClient, type Ws5ChatRequest, type ChatCreateResult } from "./ws5-chat-client.js";
 export { chatRowStatus, chatRowStatusKind, chatRowStatusLabel, CHAT_ROW_STATUS_STALE_MS, type ChatRowStatus, type ChatRowStatusKind } from "./chat-row-status.js";
 export { MasterChatHeader } from "./MasterChatHeader.js";
 export { masterChatSeesItems, type MasterChatSees } from "./master-chat-sees.js";
@@ -7,10 +8,11 @@ export { MessageActionBar, type MessageActionBarProps } from "./MessageActionBar
 export { ChatForkProvenance, ForkProvenanceBanner } from "./ForkProvenanceBanner.js";
 export { useChatBranching, FORK_FAILED, FORK_TOO_LARGE } from "./use-chat-branching.js";
 export { useStudioV2Chat, parseStudioFlagList, STUDIO_V2_FLAG, STUDIO_V2_CHAT_FLAG } from "./studio-v2-chat-flag.js";
-export { RewindMarker } from "./RewindMarker.js";
+export { RewindConfirm, RewindMarker } from "./RewindMarker.js";
+export { wholeChatForkRequestId, wholeChatForkSettled } from "./fork-request-ids.js";
 export { REWIND_FAILED, REWIND_BUSY, REWIND_CHANGED, UNDO_EXPIRED } from "./use-chat-branching.js";
 export { PlanModeControl } from "./composer/PlanModeControl.js";
-export { planModeSupported, nextPlanInteractionMode, PLAN_INTERACTION_MODE, ACT_INTERACTION_MODE, PLAN_MODE_SENTENCE, APPROVE_PLAN_TEXT, PLAN_MODE_UNAVAILABLE } from "./composer/plan-mode.js";
+export { planAwaitingApproval, planModeSupported, nextPlanInteractionMode, PLAN_INTERACTION_MODE, ACT_INTERACTION_MODE, PLAN_MODE_SENTENCE, APPROVE_PLAN_TEXT, PLAN_MODE_UNAVAILABLE } from "./composer/plan-mode.js";
 export { ChatMemorySwitch } from "./ChatMemorySwitch.js";
 export { useChatMemoryLearning, MEMORY_OFF_SENTENCE, MEMORY_SWITCH_FAILED } from "./use-chat-memory-learning.js";
 export { chatMenuItems, type ChatMenuHandlers, type ChatMenuKind } from "./chat-menu-items.js";

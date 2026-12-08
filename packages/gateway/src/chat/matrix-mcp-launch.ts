@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { previewDriveActionCanonical } from "@matrix-os/contracts";
 import { SAFE_PRINCIPAL_USER_ID } from "../request-principal.js";
@@ -42,10 +43,23 @@ export interface PreviewDriveRunContext {
   consumeActionGrant(action: unknown, receipt?: string): string | null;
 }
 
+const canonicalChatRuns = new AsyncLocalStorage<{ ownerId: string; chatId: string }>();
+
+/**
+ * Entered only by a canonical chat adapter around the launch of its own run. A Core grant (call/discovery) issued
+ * inside is bound to that chat for its whole life, whatever session or turn id the harness names it with, so the
+ * chat's memory switch and sharing apply. Grants issued outside any chat run stay chat-less owner tools.
+ */
+export function withMatrixMcpChatRun<T>(run: { ownerId: string; chatId: string }, work: () => T): T {
+  return canonicalChatRuns.run({ ownerId: run.ownerId, chatId: run.chatId }, work);
+}
+
 export interface MatrixMcpRunContext {
   actorId: string;
   runId: string;
   scope: MatrixMcpRunScope;
+  /** The canonical chat a Core (call/discovery) grant was issued for; absent for chat-less Core sessions. */
+  chatId?: string;
   consumeIntegrationRequest?: ReturnType<typeof createIntegrationToolAuthority>["consumeIntegrationRequest"];
   previewDrive?: PreviewDriveRunContext;
   driveContext?: boolean;
@@ -57,10 +71,15 @@ export const MATRIX_CORE_MCP_DISCOVERY_TOOLS = [
   "mcp__matrix-integrations__list_services",
   "mcp__matrix-integrations__search_tools",
   "mcp__matrix-integrations__describe_tool",
-  // WS-5 memory (spec 2783 C2): offering a fact never changes files; the gateway applies Pause and the chat switch.
-  "mcp__matrix-integrations__memory_remember",
+  // WS-5 memory (spec 2783 C2): reading memories is safe in every mode.
   "mcp__matrix-integrations__memory_recall",
 ] as const;
+
+/**
+ * WS-5 `memory_remember` writes a durable memory, so only action runs (call, chat_call) are offered it; Plan and
+ * read-only runs hold discovery grants, which the gateway refuses on `/api/memory/remember`.
+ */
+export const MATRIX_MEMORY_REMEMBER_TOOLS = ["mcp__matrix-integrations__memory_remember"] as const;
 
 /** Broker calls plus status-only approval polling; added only where calls are auto-approved. */
 export const MATRIX_CORE_MCP_CALL_TOOLS = [
@@ -117,8 +136,8 @@ export function codexMatrixMcpConfigArgs(scope: "call" | "discovery"): string[] 
   ];
 }
 
-const OPENCODE_CORE_DISCOVERY = ["list_services", "search_tools", "describe_tool", "memory_remember", "memory_recall"] as const;
-const OPENCODE_CORE_CALL = ["call_tool", "get_approval"] as const;
+const OPENCODE_CORE_DISCOVERY = ["list_services", "search_tools", "describe_tool", "memory_recall"] as const;
+const OPENCODE_CORE_CALL = ["call_tool", "get_approval", "memory_remember"] as const;
 
 /**
  * OpenCode `mcp` block plus exact permission grants. OpenCode names MCP tools
@@ -169,8 +188,10 @@ function digest(token: string): string {
 }
 
 function permitted(method: string, path: string, scope: MatrixMcpRunScope, integrationRead = false): boolean {
-  // WS-5 memory_remember / memory_recall: every run that can call Core tools may offer and read memories.
-  if (method === "POST" && (path === "/api/memory/remember" || path === "/api/memory/recall")
+  // WS-5 memory: writing a memory needs an explicit action grant (Plan and read-only runs hold discovery grants);
+  // every run that can discover Core tools may read memories.
+  if (method === "POST" && path === "/api/memory/remember") return scope === "call" || scope === "chat_call";
+  if (method === "POST" && path === "/api/memory/recall"
     && scope !== "preview_drive_call" && scope !== "integration_read") return true;
   if (integrationRead && ((method === "GET" && (path === "/api/integrations" || path === "/api/integrations/agent-catalog"))
     || (method === "POST" && path === "/api/integrations/read-call"))) return true;
@@ -197,7 +218,7 @@ export function createMatrixMcpCapabilityRegistry(options: {
   previewRuntime?: boolean;
   now?: () => number;
 }): MatrixMcpCapabilityRegistry {
-  const active = new Map<string, { actorId: string; runId: string; scope: MatrixMcpRunScope; driveContext?: boolean; integrationRead?: boolean; expiresAt: number;
+  const active = new Map<string, { actorId: string; runId: string; scope: MatrixMcpRunScope; chatId?: string; driveContext?: boolean; integrationRead?: boolean; expiresAt: number;
     authority?: ReturnType<typeof createIntegrationToolAuthority>; previewDrive?: PreviewDriveRunContext;
     onRevoke?: () => void }>();
   const previewRuns = new Map<string, { actorId: string; chatId: string; runGrant: string; expiresAt: number;
@@ -223,6 +244,7 @@ export function createMatrixMcpCapabilityRegistry(options: {
       || (grant.driveContext === true && method === "POST"
         && (path === "/api/chat-drive-context/search" || path === "/api/chat-drive-context/read")))
       ? { actorId: grant.actorId, runId: grant.runId, scope: grant.scope,
+        ...(grant.chatId ? { chatId: grant.chatId } : {}),
         ...(grant.driveContext ? { driveContext: true } : {}),
         ...(grant.integrationRead ? { integrationRead: true } : {}),
         ...(grant.authority && !grant.previewDrive ? { consumeIntegrationRequest: grant.authority.consumeIntegrationRequest } : {}),
@@ -323,7 +345,10 @@ export function createMatrixMcpCapabilityRegistry(options: {
         now, fullAccess: input.fullAccess === true,
         live: () => !closed && active.has(key) && now() < expiresAt,
       }) : undefined;
-      active.set(key, { actorId: input.owner.ownerId, runId: input.runId, scope: input.scope, ...(input.driveContext ? { driveContext: true } : {}), ...(input.integrationRead === true ? { integrationRead: true } : {}), expiresAt, authority });
+      // Core grants name a session or turn, not a chat run; the launching chat adapter's scope supplies the chat.
+      const chatRun = input.scope === "call" || input.scope === "discovery" ? canonicalChatRuns.getStore() : undefined;
+      const chatId = chatRun && chatRun.ownerId === input.owner.ownerId ? chatRun.chatId : undefined;
+      active.set(key, { actorId: input.owner.ownerId, runId: input.runId, scope: input.scope, ...(chatId ? { chatId } : {}), ...(input.driveContext ? { driveContext: true } : {}), ...(input.integrationRead === true ? { integrationRead: true } : {}), expiresAt, authority });
       // Chat-call grants carry an authority bound to the original expiry; they are not renewable.
       const renewable = input.scope === "call" || input.scope === "discovery";
       return { token, revoke: () => { active.delete(key); },
