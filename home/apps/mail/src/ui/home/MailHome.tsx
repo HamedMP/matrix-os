@@ -9,6 +9,7 @@ import { useMemo } from "react";
 import type { ThreadSummary } from "../../../../_shared/office-accounts/types/mail";
 import { UNIFIED_INBOX, threadKey, viewKeyOf, type MailState, type MailStore } from "../../model";
 import { BUCKET_PREVIEW, TRIAGE_BUCKETS, greeting, triage, triageSentence, type TriageBucket } from "./triage-buckets";
+import { AskRabbitBox } from "../../../../_shared/office-ui";
 import "./mail-home.css";
 
 const TITLES: Record<TriageBucket, string> = { needsReply: "Needs reply", waitingOn: "Waiting on", newsletters: "Newsletters", receipts: "Receipts" };
@@ -20,14 +21,18 @@ export interface MailHomeProps {
   now: number;
   /** Leaves the home for the inbox list. */
   onOpenInbox: () => void;
+  /** Ask a rabbit (MAIL-7): runs the request in the Mail agent; drafts stay drafts until the owner sends. */
+  onAskRabbit?: (text: string) => void;
 }
+
+const RABBIT_SUGGESTIONS = ["Summarize newsletters", "Find receipts for November", "Who am I waiting on?"] as const;
 
 function senderName(thread: ThreadSummary): string {
   const from = thread.lastFrom ?? thread.participants[0];
   return from ? (from.name || from.address) : "(unknown sender)";
 }
 
-export function MailHome({ state, store, ownAddresses, now, onOpenInbox }: MailHomeProps) {
+export function MailHome({ state, store, ownAddresses, now, onOpenInbox, onAskRabbit }: MailHomeProps) {
   const inbox = state.views[viewKeyOf(UNIFIED_INBOX)];
   const synced = inbox !== undefined && inbox.loadedAt !== null;
   const threads = useMemo(
@@ -53,6 +58,9 @@ export function MailHome({ state, store, ownAddresses, now, onOpenInbox }: MailH
               : <>{sentence} <span className="mail-home__basis">Based on the last {summary.basedOn} conversations.</span></>}
         </p>
       </header>
+      {onAskRabbit && (
+        <AskRabbitBox example="Reply to Ada that Thursday 3pm works" suggestions={RABBIT_SUGGESTIONS} onSubmit={onAskRabbit} lead="Ask a rabbit to draft" />
+      )}
       {synced && summary.basedOn > 0 && (
         <div className="mail-home__buckets">
           {TRIAGE_BUCKETS.map((bucket) => {

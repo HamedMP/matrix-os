@@ -125,7 +125,7 @@ function AccountSection({ state, entry }: { state: MailState; entry: AccountStat
   );
 }
 
-export function FolderRail({ state, homeActive = false, onHome }: { state: MailState; homeActive?: boolean; onHome?: () => void }) {
+export function FolderRail({ state, homeActive = false, onHome, comingSoon = [] }: { state: MailState; homeActive?: boolean; onHome?: () => void; comingSoon?: readonly string[] }) {
   const { store, leaveHome } = useMailUi();
   const unified: ViewDescriptor = { kind: "unified", role: "inbox" };
   const unread = Object.values(selectInboxUnread(state)).reduce((sum, n) => sum + n, 0);
@@ -154,6 +154,15 @@ export function FolderRail({ state, homeActive = false, onHome }: { state: MailS
         </button>
       )}
       {state.accounts.map((entry) => <AccountSection key={entry.account.id} state={state} entry={entry} />)}
+      {comingSoon.map((label) => (
+        <section key={label} className="mail-account mail-account--soon" aria-label={label}>
+          <header className="mail-account__header">
+            <span className="mail-account__name"><span className="mail-account__title">{label}</span></span>
+            <Badge>Outlook</Badge>
+          </header>
+          <p className="mail-account__soon">Outlook mail is coming soon</p>
+        </section>
+      ))}
     </nav>
   );
 }

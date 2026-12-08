@@ -31,3 +31,10 @@
 @media (max-width: 860px) { .cal-home { grid-template-columns: minmax(0, 1fr); } }
 .cal-home__rabbit { grid-column: 1 / -1; }
 .cal-home--empty { display: grid; place-items: center; grid-template-columns: minmax(0, 1fr); }
+/* Free-busy across accounts (CAL-4). */
+.cal-home__split { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.cal-home__freebusy { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.cal-home__fb-row { display: grid; grid-template-columns: minmax(80px, 140px) minmax(0, 1fr); align-items: center; gap: 12px; font-size: 13px; }
+.cal-home__fb-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-home__fb-track { position: relative; height: 12px; border-radius: 6px; background: color-mix(in srgb, var(--app-fg) 5%, var(--app-card)); }
+.cal-home__fb-bar { position: absolute; top: 0; bottom: 0; border-radius: 4px; background: var(--app-primary); }

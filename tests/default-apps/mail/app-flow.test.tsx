@@ -180,8 +180,10 @@ describe("Mail app journey", () => {
 
     fireEvent.click(within(composer).getByRole("button", { name: /Attach/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Open folder Documents" }));
+    // Wait outside act(): polling inside it cannot see the listing land.
+    const attach = await screen.findByRole("button", { name: "Attach basic.xlsx" }, { timeout: 15_000 });
     await act(async () => {
-      fireEvent.click(await screen.findByRole("button", { name: "Attach basic.xlsx" }, { timeout: 4000 }));
+      fireEvent.click(attach);
     });
     await waitFor(() => expect(within(composer).getByText("basic.xlsx")).toBeTruthy());
     expect(host.home.api.stat).toHaveBeenCalledWith("Documents/basic.xlsx");
@@ -232,5 +234,25 @@ describe("Mail behind the office flag", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Mail is coming soon" })).toBeTruthy();
     expect(host.bridge.calls.length).toBe(0);
+  });
+});
+
+describe("Outlook mail before direct Graph (MAIL-8)", () => {
+  // Fault: an Outlook mailbox fails silently (or calls Outlook actions the host does not serve).
+  it("lists Outlook as coming soon and opens only Gmail when outlook_mail is off", async () => {
+    host.install();
+    (window as unknown as { MatrixOS: { features: unknown } }).MatrixOS.features = { office_v2: true };
+    render(<App />);
+    expect(await screen.findByText("Outlook mail is coming soon", {}, { timeout: 10_000 })).toBeTruthy();
+    expect(host.bridge.calls.some((call) => call.service === "microsoft_outlook" && call.action !== "get_profile")).toBe(false);
+  });
+
+  // Fault: an owner with only Outlook sees an empty or broken Mail.
+  it("says Outlook mail is coming soon when only Outlook is connected", async () => {
+    host = fakeHost({ connected: [{ service: "microsoft_outlook", account_label: "Work", account_email: "me@work.example", status: "active" }] });
+    host.install();
+    (window as unknown as { MatrixOS: { features: unknown } }).MatrixOS.features = { office_v2: true };
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Outlook mail is coming soon" })).toBeTruthy();
   });
 });

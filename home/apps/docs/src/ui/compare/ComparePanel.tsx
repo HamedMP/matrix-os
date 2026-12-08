@@ -10,7 +10,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { DragEvent } from "react";
 import type { BridgeFileEntry, MatrixOSFiles } from "../../../../_shared/matrix-os";
 import { Badge, EmptyState, Spinner, useOfficeHomeFlag, type OfficeHomeBridge } from "../../../../_shared/office-ui";
-import { siblingCandidates, siblingFolder } from "./version-sources";
+import { earlierVersions, siblingCandidates, siblingFolder, versionsApiOf, type FileVersionEntry, type FilesVersionsApi } from "./version-sources";
 import { MAX_COMPARE_BYTES, compareWithBytes, compareWithFile } from "../../compare/index";
 import type { CompareFlowResult } from "../../compare/index";
 import type { DocumentEditorController, ViewMode } from "../../editor/index";
@@ -57,6 +57,21 @@ function useSiblings(path: string | null, files: Partial<Pick<MatrixOSFiles, "li
   return found !== null && found.path === path ? found.entries : [];
 }
 
+/** Earlier versions of the open document from WS-9, when the host has them. */
+function useVersions(path: string | null, api: FilesVersionsApi | null, enabled: boolean): FileVersionEntry[] {
+  const [found, setFound] = useState<{ path: string; versions: FileVersionEntry[] } | null>(null);
+  useEffect(() => {
+    if (!enabled || path === null || api === null) return undefined;
+    let live = true;
+    api.list(path, { limit: 11 }).then(
+      (reply) => { if (live) setFound({ path, versions: earlierVersions(reply) }); },
+      (error: unknown) => console.warn("docs compare: versions are unavailable", error instanceof Error ? error.name : error),
+    );
+    return () => { live = false; };
+  }, [path, api, enabled]);
+  return found !== null && found.path === path ? found.versions : [];
+}
+
 function bridgeFiles(): Pick<MatrixOSFiles, "read"> | undefined {
   const files = typeof window === "undefined" ? undefined : window.MatrixOS?.files;
   return files !== undefined && typeof files.read === "function" ? files : undefined;
@@ -67,6 +82,8 @@ export function ComparePanel({ session, editor, pickDocument, files, setViewMode
   // Re-render when a document is opened or closed elsewhere.
   const { documentKey: openKey, path: openPath } = useSyncExternalStore(session.subscribe, session.getState);
   const officeOn = useOfficeHomeFlag(hostBridge()) === true;
+  const versionsApi = versionsApiOf(files ?? (hostBridge() as { files?: unknown } | undefined)?.files);
+  const versions = useVersions(openPath, versionsApi, suggestVersions ?? officeOn);
   const siblings = useSiblings(openPath, files ?? (hostBridge() as { files?: Partial<Pick<MatrixOSFiles, "list">> } | undefined)?.files, suggestVersions ?? officeOn);
   const input = useRef<HTMLInputElement>(null);
   const log = (message: string, error: unknown) => console.warn(message, error);
@@ -114,6 +131,12 @@ export function ComparePanel({ session, editor, pickDocument, files, setViewMode
     await run(() => compareWithFile({ session, ...taken, files: files ?? bridgeFiles(), log }, path));
   };
 
+  const compareWithVersion = async (api: FilesVersionsApi, path: string, version: FileVersionEntry) => {
+    const taken = mark();
+    const name = `${path.slice(path.lastIndexOf("/") + 1)} (${new Date(version.date).toLocaleDateString()})`;
+    await run(async () => compareWithBytes({ session, ...taken, log }, (await api.read(path, version.commit)).bytes, name));
+  };
+
   const compareFile = async (file: File | undefined) => {
     if (file === undefined) return;
     if (!DOCX.test(file.name)) {
@@ -145,6 +168,21 @@ export function ComparePanel({ session, editor, pickDocument, files, setViewMode
         <p className="docs-compare__hint">
           The open document is the original. The differences open as a new document with tracked changes; the files stay as they are.
         </p>
+        {versions.length > 0 && versionsApi !== null && openPath !== null && (
+          <div className="docs-compare__with">
+            <h4 className="docs-compare__subtitle">Earlier versions</h4>
+            <ul className="docs-compare__siblings">
+              {versions.map((version) => (
+                <li key={version.commit}>
+                  <button type="button" className="docs-compare__sibling" disabled={working} onClick={() => void compareWithVersion(versionsApi, openPath, version)}>
+                    <span className="docs-compare__sibling-name">{version.message || "Saved version"}</span>
+                    <span className="docs-compare__hint">{new Date(version.date).toLocaleString()}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {siblings.length > 0 && (
           <div className="docs-compare__with">
             <h4 className="docs-compare__subtitle">Compare with</h4>

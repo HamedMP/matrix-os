@@ -13,7 +13,7 @@ import type { CalendarState } from "../../model";
 import { dayKeyAt } from "../../model/dates";
 import type { CalendarView } from "../../model/ranges";
 import { formatTime, formatWeekdayShort } from "../format";
-import { todayTimeline, toApprove, upcoming, type TimelineEntry } from "./home-model";
+import { freeBusyRows, todayTimeline, toApprove, upcoming, type TimelineEntry } from "./home-model";
 import "./calendar-home.css";
 
 const RABBIT_SUGGESTIONS = ["Protect two focus blocks a day", "Move all 1:1s off Friday", "What's my week like?"] as const;
@@ -66,6 +66,9 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
     [state.proposals, state.events, now, declining]);
   const next = useMemo(() => upcoming(state.events, state.proposals, state.timeZone, now), [state.events, state.proposals, state.timeZone, now]);
   const visibleCalendars = state.calendars.filter((calendar) => calendar.visible).length;
+  const freeBusy = useMemo(() => freeBusyRows({
+    accounts: state.accounts, calendars: state.calendars, events: state.events, unreadAccounts: state.unreadAccounts, timeZone: state.timeZone, now,
+  }), [state.accounts, state.calendars, state.events, state.unreadAccounts, state.timeZone, now]);
   const todayLabel = useMemo(() => new Intl.DateTimeFormat(undefined, { timeZone: state.timeZone, weekday: "short", month: "short", day: "numeric" }).format(new Date(now)), [state.timeZone, now]);
 
   const nav = (
@@ -165,6 +168,25 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
               </ul>
             )}
           </section>
+          {state.eventsStatus === "ready" && freeBusy.length > 0 && (
+            <section className="cal-home__card" aria-labelledby="cal-home-freebusy">
+              <h2 id="cal-home-freebusy" className="oui-home__heading cal-home__split">Free-busy across accounts <span className="oui-home__muted">8 AM – 6 PM</span></h2>
+              <ul className="cal-home__freebusy">
+                {freeBusy.map((row) => (
+                  <li key={row.accountId} className="cal-home__fb-row">
+                    <span className="cal-home__fb-label">{row.label}</span>
+                    {row.busy === null ? (
+                      <span className="oui-home__muted">couldn't check</span>
+                    ) : (
+                      <span className="cal-home__fb-track" role="img" aria-label={`${row.label}: ${row.busy.length} busy ${row.busy.length === 1 ? "block" : "blocks"} today`}>
+                        {row.busy.map((bar, index) => <span key={index} className="cal-home__fb-bar" style={{ left: `${bar.from * 100}%`, width: `${(bar.to - bar.from) * 100}%` }} />)}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <section className="cal-home__card" aria-labelledby="cal-home-upcoming">
             <h2 id="cal-home-upcoming" className="oui-home__heading">Upcoming</h2>
             {next.length === 0 ? (

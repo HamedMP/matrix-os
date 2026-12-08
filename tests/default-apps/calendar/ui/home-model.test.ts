@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { toApprove, todayTimeline, upcoming } from "../../../../home/apps/calendar/src/ui/home/home-model";
+import { freeBusyRows, toApprove, todayTimeline, upcoming } from "../../../../home/apps/calendar/src/ui/home/home-model";
 import type { Proposal } from "../../../../home/apps/calendar/src/model/proposals";
 import { event } from "../model/fixtures";
 
@@ -45,5 +45,23 @@ describe("Calendar Today home model (CAL-3)", () => {
   it("lists later days with proposals marked", () => {
     const next = upcoming(events, [proposal("p", "2026-11-25T19:00:00Z", "2026-11-25T19:30:00Z")], ZONE, NOW);
     expect(next.map((item) => [item.title, item.proposed])).toEqual([["Board prep", false], ["Kickoff", true]]);
+  });
+});
+
+describe("free-busy across accounts (CAL-4)", () => {
+  const accounts = [{ id: "acc-work", displayName: "Work Gmail", address: "me@work.example" }, { id: "acc-home", displayName: "Personal", address: "me@home.example" }];
+  const calendars = [{ id: "work", accountId: "acc-work" }, { id: "home", accountId: "acc-home" }];
+
+  // Fault: an account that could not be read is drawn as free.
+  it("marks an unreadable account couldn't check, never free", () => {
+    const rows = freeBusyRows({ accounts, calendars, events, unreadAccounts: ["acc-home"], timeZone: ZONE, now: NOW });
+    expect(rows.find((row) => row.accountId === "acc-home")?.busy).toBeNull();
+    expect(rows.find((row) => row.accountId === "acc-work")?.busy?.length).toBe(2);
+  });
+
+  // Fault: busy bars land outside the workday or in the wrong place.
+  it("places today's busy time as fractions of 8:00–18:00", () => {
+    const [work] = freeBusyRows({ accounts, calendars, events, unreadAccounts: [], timeZone: ZONE, now: NOW });
+    expect(work?.busy).toEqual([{ from: 0.1, to: 0.15 }, { from: 0.5, to: 0.6 }]);
   });
 });

@@ -19,6 +19,10 @@ import {
   createStartFolderMemory,
   importLocalFile,
   useOfficeHomeFlag,
+  ShortcutSheet,
+  useShortcutSheet,
+  MOD_KEY,
+  type ShortcutRow,
   pickLocalFile,
   useToast,
   type StartFolderMemory,
@@ -65,6 +69,18 @@ export function DocsApp({ bridge, author, autosave }: DocsAppProps) {
   return <DocsHome handles={handles} files={files} author={author} folderMemory={folderMemory} bridge={bridge} />;
 }
 
+/** Every Docs keyboard action, for the `?` sheet (spec 2788 X-4). */
+const DOCS_SHORTCUTS: readonly ShortcutRow[] = [
+  { label: "Save", keys: [[MOD_KEY, "S"]] },
+  { label: "Find", keys: [[MOD_KEY, "F"]] },
+  { label: "Find and replace", keys: [[MOD_KEY, "H"]] },
+  { label: "Undo / redo", keys: [[MOD_KEY, "Z"], [MOD_KEY, "Shift", "Z"]] },
+  { label: "Ask about this (selection)", keys: [[MOD_KEY, "Shift", "A"], [MOD_KEY, "Shift", "K"]] },
+  { label: "Next / previous change", keys: [["Alt", "Shift", "N"], ["Alt", "Shift", "P"]] },
+  { label: "Accept / reject change", keys: [["Alt", "Shift", "A"], ["Alt", "Shift", "R"]] },
+  { label: "Comment", keys: [["Alt", "Shift", "M"]] },
+];
+
 interface SaveAsRequest {
   mode: "save" | "copy";
   /** Runs after the document was written (for example: then close it). */
@@ -88,6 +104,7 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
   const actions = useDocumentActions(handles, author, { requestSaveAs });
   const recents = useRecentDocuments(handles.recents, state.documentKey);
   const [markdownOpen, setMarkdownOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useShortcutSheet();
   // Resume from the home's Continue card belongs to the document it opened.
   const [resume, setResume] = useDocumentBound<ResumeRequest>(session);
   // Ask a rabbit belongs to the new document it created.
@@ -231,6 +248,7 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
           after?.();
         }}
       />
+      <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} rows={DOCS_SHORTCUTS} />
       <UnsavedDialog pending={actions.pending} onSave={() => void actions.savePending()} onDiscard={actions.discardPending} onCancel={actions.cancelPending} />
     </>
   );

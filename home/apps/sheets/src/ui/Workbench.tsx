@@ -3,7 +3,7 @@
  * menu bar ribbon, grid with name box, sheet tabs, status bar, find and
  * replace and the right panel.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { type AiAccess, AppFrame, aiAccessMessage, isAskAboutShortcut, useToast, watchLeave } from "../../../_shared/office-ui";
 import { SheetGrid, createSheetGridController } from "../grid";
@@ -11,6 +11,7 @@ import type { SheetSelection, SheetsAi } from "../agent";
 import { formatA1 } from "../agent/engine";
 import type { SheetSession } from "../session/session";
 import { useAssistantState } from "./agent";
+import { selectionFromGrid } from "./agent/selection";
 import { logFailure } from "./bridge";
 import { type Download, type Notify, downloadActiveSheetCsv, downloadWorkbook, saveCopyNow, saveDocument } from "./file-actions";
 import { FindReplace } from "./FindReplace";
@@ -54,11 +55,13 @@ export interface WorkbenchProps {
   download: Download;
   /** "Ask about this" on a cell (spec 2788 ASK-1), on with `studio_v2_office`. */
   askAbout?: boolean;
+  /** Ask a rabbit from the home (HOME-7): run this request once in the Assistant; changes arrive as a proposal. */
+  assistantStart?: { prompt: string } | null;
 }
 
 const DEFAULT_VIEW: ViewOptions = { formulaBar: true, gridlines: true };
 
-export function Workbench({ session, tabLooks, ai, aiAccess = "available", files, download, askAbout = false }: WorkbenchProps) {
+export function Workbench({ session, tabLooks, ai, aiAccess = "available", files, download, askAbout = false, assistantStart = null }: WorkbenchProps) {
   const toast = useToast();
   const state = useSessionState(session);
   const controller = useMemo(() => createSheetGridController(session), [session]);
@@ -155,6 +158,14 @@ export function Workbench({ session, tabLooks, ai, aiAccess = "available", files
   const { review, assistant } = useSheetPanels(session, controller, ai, openReview);
   const reviewState = useReviewState(review);
   const assistantBusy = useAssistantState(assistant).busy;
+  const started = useRef<{ prompt: string } | null>(null);
+  useEffect(() => {
+    if (assistantStart === null || started.current === assistantStart) return;
+    started.current = assistantStart;
+    setPanel("assistant");
+    const selection = selectionFromGrid(controller);
+    if (selection !== null) void assistant.ask(assistantStart.prompt, selection);
+  }, [assistantStart, assistant, controller]);
   const aiAvailable = ai !== null && aiAccess === "available";
 
   const fileCommands: FileCommands = useMemo(() => {

@@ -2,7 +2,7 @@
  * The keyboard shortcut sheet, built from the store's key map so it can never
  * drift from what the keys actually do.
  */
-import { Dialog, KeyHint } from "../../../_shared/office-ui";
+import { ShortcutSheet } from "../../../_shared/office-ui";
 import { MAIL_KEY_BINDINGS, type MailKeyBinding } from "../model";
 
 const KEY_NAMES: Readonly<Record<string, string>> = Object.freeze({
@@ -32,25 +32,6 @@ export function shortcutRows(bindings: readonly MailKeyBinding[] = MAIL_KEY_BIND
 }
 
 export function ShortcutHelp({ open, onClose }: { open: boolean; onClose: () => void }) {
-  return (
-    <Dialog open={open} onClose={onClose} title="Keyboard shortcuts" size="md">
-      <table className="mail-shortcuts">
-        <tbody>
-          {shortcutRows().map((row) => (
-            <tr key={row.label}>
-              <th scope="row">{row.label}</th>
-              <td>
-                {row.keys.map((keys, i) => (
-                  <span key={keys.join("+")} className="mail-shortcuts__combo">
-                    {i > 0 && <span className="mail-shortcuts__or">or</span>}
-                    <KeyHint keys={keys} />
-                  </span>
-                ))}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </Dialog>
-  );
+  // The help key is listed by the shared sheet itself.
+  return <ShortcutSheet open={open} onClose={onClose} rows={shortcutRows().filter((row) => row.label !== "Show keyboard shortcuts")} />;
 }

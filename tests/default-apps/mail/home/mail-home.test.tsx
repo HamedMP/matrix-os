@@ -4,7 +4,7 @@
  * buckets over the synced inbox only, counts from code, and the Home entry
  * above the mailboxes. Renderer tests over the real store with a fake provider.
  */
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { triage, triageSentence, bucketOf } from "../../../../home/apps/mail/src/ui/home/triage-buckets";
 import { GMAIL, summary } from "../model/fixtures";
@@ -61,5 +61,23 @@ describe("Mail home", () => {
     fireEvent.click(screen.getByRole("button", { name: /Invoice overdue/ }));
     expect(screen.queryByRole("region", { name: "Mail home" })).toBeNull();
     expect(screen.getByRole("region", { name: "Reading pane" })).toBeTruthy();
+  });
+});
+
+describe("Mail Ask a rabbit", () => {
+  // Fault: the request never reaches the Mail agent, or the box shows without a model.
+  it("runs the request in the Mail agent beside the home", async () => {
+    const prompts: string[] = [];
+    (window as unknown as { MatrixOS: unknown }).MatrixOS = { ai: { generate: async ({ prompt }: { prompt: string }) => { prompts.push(prompt); return { text: "No one is waiting." }; } } };
+    try {
+      await renderWorkspace(threads);
+      fireEvent.click(screen.getByRole("button", { name: "Home" }));
+      const box = screen.getByRole("region", { name: "Ask a rabbit" });
+      fireEvent.click(within(box).getByRole("button", { name: /Who am I waiting on\?/ }));
+      await waitFor(() => expect(prompts.some((prompt) => prompt.includes("Who am I waiting on?"))).toBe(true));
+      expect(screen.getByRole("complementary", { name: "Mail agent" })).toBeTruthy();
+    } finally {
+      delete (window as unknown as { MatrixOS?: unknown }).MatrixOS;
+    }
   });
 });

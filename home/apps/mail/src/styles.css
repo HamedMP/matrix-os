@@ -213,3 +213,4 @@ body { background: var(--app-bg); color: var(--app-fg); }
   .mail-boot { grid-template-columns: 1fr; }
   .mail-boot__rail, .mail-boot__reading { display: none; }
 }
+.mail-account__soon { margin: 4px 12px 8px; font-size: 12px; color: var(--app-muted-fg); }

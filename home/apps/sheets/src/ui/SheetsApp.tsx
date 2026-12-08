@@ -6,7 +6,7 @@
  */
 import { Table } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { AppFrame, FileDropZone, Spinner, createStartFolderMemory, downloadBytes, useAiAccess, useOfficeHomeFlag } from "../../../_shared/office-ui";
+import { AppFrame, FileDropZone, MOD_KEY, ShortcutSheet, Spinner, aiAccessMessage, useShortcutSheet, type ShortcutRow, createStartFolderMemory, downloadBytes, useAiAccess, useOfficeHomeFlag } from "../../../_shared/office-ui";
 import type { OpenRequest } from "../../../_shared/matrix-os";
 import { bridgeSheetsAi } from "../agent";
 import { SessionHost, createRecentFiles, fileName, type SessionDeps } from "../session";
@@ -33,6 +33,16 @@ export interface SheetsAppProps {
   /** Saves a file on this computer. Default: a download through the browser. */
   download?: Download;
 }
+
+/** Every Sheets keyboard action, for the `?` sheet (spec 2788 X-4). */
+const SHEETS_SHORTCUTS: readonly ShortcutRow[] = [
+  { label: "Save", keys: [[MOD_KEY, "S"]] },
+  { label: "Find", keys: [[MOD_KEY, "F"]] },
+  { label: "Undo / redo", keys: [[MOD_KEY, "Z"], [MOD_KEY, "Shift", "Z"]] },
+  { label: "Edit the cell", keys: [["Enter"], ["F2"]] },
+  { label: "Move between cells", keys: [["Tab"], ["Shift", "Tab"]] },
+  { label: "Ask about this (cell)", keys: [[MOD_KEY, "Shift", "A"], [MOD_KEY, "Shift", "K"]] },
+];
 
 /** `openRequest()` hands a request out once, so every mount of the app shares one call per bridge. */
 const firstRequests = new WeakMap<object, Promise<OpenRequest | null>>();
@@ -83,6 +93,9 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
   const { run, openFromComputer, requestSaveAs } = flow;
   const [pickerOpen, setPickerOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useShortcutSheet();
+  // Ask a rabbit (HOME-7): the request waits for the new workbook, then belongs to it.
+  const [rabbit, setRabbit] = useState<{ prompt: string; session: object | null } | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -143,6 +156,7 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
         onSave={flow.submitSaveAs}
       />
       <UnsavedDialog state={sessionState} open={flow.pending !== null} onSave={() => void flow.savePending()} onDiscard={flow.discardPending} onCancel={flow.cancelPending} />
+      <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} rows={SHEETS_SHORTCUTS} />
       <FileDropZone accept={LOCAL_ACCEPT} onFile={flow.openLocalFile} onReject={flow.rejectLocalFile} label="Drop a spreadsheet to open it" />
     </>
   );
@@ -150,7 +164,8 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
   if (session !== null) {
     return (
       <>
-        <Workbench key={sessionKey(session)} session={session} tabLooks={tabLooks} ai={ai} aiAccess={aiAccess} files={files} download={download} askAbout={officeHomeOn} />
+        <Workbench key={sessionKey(session)} session={session} tabLooks={tabLooks} ai={ai} aiAccess={aiAccess} files={files} download={download} askAbout={officeHomeOn}
+          assistantStart={rabbit !== null && rabbit.session === session ? rabbit : null} />
         {dialogs}
       </>
     );
@@ -169,6 +184,10 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
           onOpenPicker={() => setPickerOpen(true)}
           onTemplate={(template) => void run({ kind: "new", template })}
           onImport={() => setImportOpen(true)}
+          aiHint={aiAccess === "available" || aiAccess === "checking" ? null : aiAccessMessage(ai === null ? "unavailable" : aiAccess, "Sheets", "sheets")}
+          onAskRabbit={(prompt) => {
+            void run({ kind: "new" }).then(() => setRabbit({ prompt, session: host.session }));
+          }}
         />
         {dialogs}
       </>
