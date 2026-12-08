@@ -33,12 +33,21 @@ function unavailable() {
 export async function registerGrowth(options: RegisterGrowthOptions): Promise<GatewayGrowth> {
   const env = options.env ?? process.env;
   const log = options.log ?? ((message: string) => console.warn(message));
-  if (!growthUmbrellaOn(env) || !options.db) return { async close() {} };
+  if (!growthUmbrellaOn(env)) return { async close() {} };
+  // Growth is on but its storage is missing or failed: answer 503, never 404.
+  const mountUnavailable = (): GatewayGrowth => {
+    options.app.all('/api/growth/*', (c) => c.json(unavailable(), 503));
+    return { async close() {} };
+  };
+  if (!options.db) {
+    log('[growth] no database; growth routes answer 503');
+    return mountUnavailable();
+  }
   try {
     await bootstrapGrowthMilestones(options.db);
   } catch (error: unknown) {
     log(`[growth] milestone outbox bootstrap failed: ${error instanceof Error ? error.name : 'unknown'}`);
-    return { async close() {} };
+    return mountUnavailable();
   }
   const milestones = createMilestoneOutbox({
     db: options.db, platform: options.platform ?? loadGrowthPlatformClient(env), log,

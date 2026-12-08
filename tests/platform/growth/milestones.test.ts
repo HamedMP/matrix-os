@@ -72,6 +72,16 @@ describe('milestone runtime route', () => {
     expect(JSON.stringify(capture.mock.calls)).not.toMatch(/tab_1|turn/);
   });
 
+  it('answers a retried report (lost response) with the first result and does not count it again', async () => {
+    const first = await (await post('ava', token('ava', 'm-ava'))).json();
+    const retry = await (await post('ava', token('ava', 'm-ava'))).json();
+    expect(first).toEqual({ milestone: 'agent_task_completed', firstTime: true, activated: true, count: 1 });
+    expect(retry).toEqual(first);
+    // The replay is not counted again in analytics either.
+    expect(capture.mock.calls.filter(([event]) => event === 'matrix_activated')).toHaveLength(1);
+    expect((await listOwnerMilestones(db, OWNER)).find((row) => row.milestone === 'agent_task_completed')?.count).toBe(1);
+  });
+
   it('refuses a missing or other-machine bearer with 401', async () => {
     expect((await post('ava', undefined)).status).toBe(401);
     expect((await post('ava', token('bob', 'm-bob'))).status).toBe(401);

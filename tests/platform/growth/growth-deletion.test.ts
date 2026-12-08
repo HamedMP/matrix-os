@@ -4,6 +4,7 @@ import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { eraseOwnerPlatformData } from '../../../packages/platform/src/account-deletion/cleanup-data.js';
 import { exportOwnerPlatformData, exportOwnerWaitlistPage } from '../../../packages/platform/src/account-deletion/export.js';
 import { joinWaitlist } from '../../../packages/platform/src/growth/waitlist-repository.js';
+import { recordMilestone } from '../../../packages/platform/src/growth/milestone-repository.js';
 import { destroyTestPlatformDb, growthDb, REGION } from './growth-test-db.js';
 
 /** R-PRIV-1: account deletion erases the owner's waitlist entries inside the real cleanup transaction. */
@@ -37,5 +38,17 @@ describe('growth account deletion', () => {
     await eraseOwnerPlatformData(db, 'user_gone');
     const owners = await db.executor.selectFrom('growth_waitlist_entries').select('clerk_user_id').execute();
     expect(owners.map((row) => row.clerk_user_id)).toEqual(['user_stays']);
+  });
+
+  it('erases the owner’s milestones and milestone receipts', async () => {
+    const at = new Date('2026-12-08T09:00:00.000Z');
+    for (const owner of ['user_gone', 'user_stays']) {
+      await recordMilestone(db, { clerkUserId: owner, milestone: 'agent_started', at, runRef: 'run_1' });
+    }
+    await eraseOwnerPlatformData(db, 'user_gone');
+    const receipts = await db.executor.selectFrom('growth_milestone_receipts').select('clerk_user_id').execute();
+    const milestones = await db.executor.selectFrom('growth_owner_milestones').select('clerk_user_id').execute();
+    expect(receipts.map((row) => row.clerk_user_id)).toEqual(['user_stays']);
+    expect(milestones.map((row) => row.clerk_user_id)).toEqual(['user_stays']);
   });
 });

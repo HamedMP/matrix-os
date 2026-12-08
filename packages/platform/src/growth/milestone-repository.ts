@@ -13,6 +13,8 @@ export interface MilestoneRecordResult {
   firstTime: boolean;
   activated: boolean;
   count: number;
+  /** True when this answer is a saved receipt for a retried report (nothing new happened). */
+  replayed?: boolean;
 }
 
 async function upsert(
@@ -34,10 +36,24 @@ async function upsert(
 
 export async function recordMilestone(
   db: PlatformDB,
-  input: { clerkUserId: string; milestone: Milestone; at: Date; harness?: HarnessId; durationSeconds?: number },
+  input: { clerkUserId: string; milestone: Milestone; at: Date; harness?: HarnessId; durationSeconds?: number; runRef?: string },
 ): Promise<MilestoneRecordResult> {
   return db.transaction(async (trx) => {
     const at = input.at.toISOString();
+    if (input.runRef) {
+      // One receipt per (owner, milestone, run): a retry after a lost response
+      // returns the first answer and is not counted again.
+      const claimed = await trx.executor.insertInto('growth_milestone_receipts').values({
+        clerk_user_id: input.clerkUserId, milestone: input.milestone, run_ref: input.runRef,
+        first_time: false, activated: false, count: 1,
+      }).onConflict((oc) => oc.doNothing()).returning('run_ref').executeTakeFirst();
+      if (!claimed) {
+        const saved = await trx.executor.selectFrom('growth_milestone_receipts').select(['first_time', 'activated', 'count'])
+          .where('clerk_user_id', '=', input.clerkUserId).where('milestone', '=', input.milestone)
+          .where('run_ref', '=', input.runRef).executeTakeFirstOrThrow();
+        return { firstTime: saved.first_time, activated: saved.activated, count: Number(saved.count), replayed: true };
+      }
+    }
     const recorded = await upsert(trx, { ...input, at });
     let activated = false;
     if (input.milestone === 'agent_task_completed' && recorded.firstTime) {
@@ -47,8 +63,22 @@ export async function recordMilestone(
         ...(input.durationSeconds === undefined ? {} : { durationSeconds: input.durationSeconds }),
       })).firstTime;
     }
+    if (input.runRef) {
+      await trx.executor.updateTable('growth_milestone_receipts')
+        .set({ first_time: recorded.firstTime, activated, count: recorded.count })
+        .where('clerk_user_id', '=', input.clerkUserId).where('milestone', '=', input.milestone)
+        .where('run_ref', '=', input.runRef).execute();
+    }
     return { ...recorded, activated };
   });
+}
+
+/** Receipts only need to outlive the gateway's 24 h retry window; keep 30 days. */
+export async function pruneMilestoneReceipts(db: PlatformDB, at: Date): Promise<number> {
+  const cutoff = new Date(at.getTime() - 30 * 86_400_000).toISOString();
+  const rows = await db.executor.deleteFrom('growth_milestone_receipts')
+    .where('created_at', '<', cutoff).returning('run_ref').execute();
+  return rows.length;
 }
 
 export interface OwnerMilestone {
