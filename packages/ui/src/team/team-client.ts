@@ -9,6 +9,9 @@
 import {
   CreateEmailInvitesResultSchema,
   AcceptInviteResultSchema,
+  AccessRequestListSchema,
+  AccessRequestSchema,
+  AppViewerSchema,
   CollaborativeAppDirectoryResponseSchema,
   SharedWithMePageSchema,
   CreateInviteLinkResultSchema,
@@ -21,6 +24,8 @@ import {
   RevokeInviteResultSchema,
   TeamRosterPageSchema,
   type AcceptInviteResult,
+  type AccessRequest,
+  type AppViewer,
   type CreateInviteLinkInput,
   type InviteLanding,
   type SharedWithMeInput,
@@ -146,6 +151,16 @@ export interface TeamClient {
     resend(organizationId: string, inviteId: string): Promise<OrganizationInvite>;
     decide(organizationId: string, inviteId: string, actorId: string, decision: "approve" | "deny"): Promise<AcceptInviteResult>;
   };
+  apps: {
+    viewer(appRef: string): Promise<AppViewer>;
+    accessRequests: {
+      create(appRef: string, input: { level?: AccessRequest["requestedLevel"]; message?: string }): Promise<AccessRequest>;
+      list(appRef: string): Promise<AccessRequest[]>;
+      /** Pending requests on the caller's own apps, optionally for one app id. */
+      listMine(appId?: string): Promise<AccessRequest[]>;
+      decide(requestId: string, decision: "approve" | "deny", revision: number): Promise<AccessRequest>;
+    };
+  };
   sharing: {
     /** Items others shared with the caller (creator-hosted apps today; documents when WS-10 sources land). */
     sharedWithMe(input?: SharedWithMeInput): Promise<SharedWithMePage>;
@@ -200,6 +215,15 @@ export function createTeamClient(transport: TeamTransport): TeamClient {
       undoRevoke: async (organizationId, inviteId, revision) => parsed(OrganizationInviteSchema, await call(transport, "POST", `${orgPath(organizationId)}/invites/${encodeURIComponent(inviteId)}/undo-revoke`, { revision })),
       resend: async (organizationId, inviteId) => parsed(OrganizationInviteSchema, await call(transport, "POST", `${orgPath(organizationId)}/invites/${encodeURIComponent(inviteId)}/resend`, {})),
       decide: async (organizationId, inviteId, actorId, decision) => parsed(AcceptInviteResultSchema, await call(transport, "POST", `${orgPath(organizationId)}/invites/${encodeURIComponent(inviteId)}/decide`, { decision, actorId })),
+    },
+    apps: {
+      viewer: async (appRef) => parsed(AppViewerSchema, await call(transport, "GET", `/api/team/apps/${encodeURIComponent(appRef)}/viewer`)),
+      accessRequests: {
+        create: async (appRef, input) => parsed(AccessRequestSchema, await call(transport, "POST", `/api/team/apps/${encodeURIComponent(appRef)}/access-requests`, input)),
+        list: async (appRef) => parsed(AccessRequestListSchema, await call(transport, "GET", `/api/team/apps/${encodeURIComponent(appRef)}/access-requests`)).requests,
+        listMine: async (appId) => parsed(AccessRequestListSchema, await call(transport, "GET", `/api/team/access-requests${appId ? `?appId=${encodeURIComponent(appId)}` : ""}`)).requests,
+        decide: async (requestId, decision, revision) => parsed(AccessRequestSchema, await call(transport, "POST", `/api/team/access-requests/${encodeURIComponent(requestId)}/decide`, { decision, revision })),
+      },
     },
     sharing: {
       async sharedWithMe(input = {}) {

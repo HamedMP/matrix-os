@@ -4,7 +4,7 @@
  */
 import { createFetchTeamTransport, createTeamClient, registerTeamStudioWith, type ActiveOrganization, type OrgMembershipEventSource } from "@matrix-os/ui/team";
 import { useFeatureFlag } from "@matrix-os/ui/feature-flags";
-import { configureShareAudienceLayout } from "@matrix-os/ui/share";
+import { configureShareAccessRequests, configureShareAudienceLayout } from "@matrix-os/ui/share";
 import type { StudioHost } from "@matrix-os/ui/studio";
 import { useState } from "react";
 import { useConnection } from "../../stores/connection";
@@ -64,3 +64,7 @@ function useShareAudienceFlag(): boolean {
 }
 
 configureShareAudienceLayout(useShareAudienceFlag);
+configureShareAccessRequests({
+  listMine: (appId) => client.apps.accessRequests.listMine(appId),
+  decide: (requestId, decision, revision) => client.apps.accessRequests.decide(requestId, decision, revision),
+});

@@ -10,7 +10,8 @@ import type { ShareSiteClient } from "./share-site-client";
 import type { ShareController } from "./use-share-controller";
 import { useSlugAvailability } from "./use-slug-availability";
 import { ShareDialog } from "./ShareDialog";
-import { useShareAudienceLayout } from "./share-layout";
+import { shareAccessRequestSource, useShareAudienceLayout } from "./share-layout";
+import { RequestsBanner } from "./RequestsBanner";
 import "./share.css";
 
 /** Organization tab content supplied by the host (spec 2689). Hidden when the user has no org. */
@@ -19,6 +20,10 @@ export interface ShareOrganizationSlot {
   shared: boolean;
   /** Readiness of the current build (spec 2689): Can use when `ready`, View only when `blocked`. */
   readiness?: "ready" | "blocked" | null;
+  /** Name of the org the app is (or would be) shared with. */
+  organizationName?: string;
+  /** Turns the org audience on through the org-share flow (approving an access request, B2). */
+  enable?: () => void;
 }
 
 export interface SharePanelProps {
@@ -64,8 +69,11 @@ function usePublicDraft(share: ShareController, appName: string) {
 export function SharePanel(props: SharePanelProps) {
   const audience = useShareAudienceLayout();
   if (!audience) return <TabbedSharePanel {...props} />;
-  const { share, appName, ownerInitial, organization, onClose } = props;
-  return <ShareDialog share={share} appName={appName} ownerInitial={ownerInitial} onClose={onClose}
+  const { share, appSlug, appName, ownerInitial, organization, onClose } = props;
+  const requestSource = shareAccessRequestSource();
+  const requests = requestSource ? <RequestsBanner source={requestSource} appId={appSlug} organizationName={organization?.organizationName ?? null}
+    orgShared={organization?.shared ?? false} {...(organization?.enable ? { enableOrgShare: organization.enable } : {})} /> : null;
+  return <ShareDialog share={share} appName={appName} ownerInitial={ownerInitial} onClose={onClose} requests={requests}
     organization={organization ? { content: organization.content, shared: organization.shared, readiness: organization.readiness ?? null } : null}
     accessSettings={<TabbedSharePanel {...props} organization={null} embedded />} />;
 }

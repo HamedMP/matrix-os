@@ -26,10 +26,12 @@ export interface ShareDialogProps {
   organization: { content: ReactNode; shared: boolean; readiness: "ready" | "blocked" | null } | null;
   /** The previous tabbed panel, rendered under "Access settings" for details and legacy pages. */
   accessSettings: ReactNode;
+  /** Pending access requests (owner only, L9.3), shown at the top. */
+  requests?: ReactNode;
   onClose: () => void;
 }
 
-export function ShareDialog({ share, appName, ownerName, ownerInitial, organization, accessSettings, onClose }: ShareDialogProps) {
+export function ShareDialog({ share, appName, ownerName, ownerInitial, organization, accessSettings, requests, onClose }: ShareDialogProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const siteUrl = share.site && share.site.status === "published" ? `https://matrix.page/${share.site.slug ?? share.site.id}` : null;
   const audience = deriveShareAudience({
@@ -52,6 +54,7 @@ export function ShareDialog({ share, appName, ownerName, ownerInitial, organizat
         <h2 className="m-0 text-[15px] font-semibold">Share “{appName}”</h2>
         <p className="m-0 mt-0.5 text-xs text-[var(--share-subtle-fg)]">Choose who can open it.</p>
       </header>
+      {requests}
       <AudienceStatus audience={audience} onRetry={share.retry} />
       <div className="flex items-center gap-2.5 py-1" data-testid="share-owner-row">
         <span aria-hidden="true" className="flex size-7 items-center justify-center rounded-full bg-[var(--share-muted)] text-[11px]">{ownerInitial}</span>

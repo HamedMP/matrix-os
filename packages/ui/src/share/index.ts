@@ -22,5 +22,6 @@ export { useOpenCount } from "./use-open-count";
 export { SocialPreviewSection, type ShareSocialClient } from "./SocialPreviewSection";
 export { ShareDialog, type ShareDialogProps } from "./ShareDialog";
 export { deriveShareAudience, orgLevelFor, type ShareAudience, type ShareAudienceInput, type OrgLevel } from "./share-audience-model";
-export { configureShareAudienceLayout, useShareAudienceLayout } from "./share-layout";
+export { configureShareAudienceLayout, configureShareAccessRequests, useShareAudienceLayout } from "./share-layout";
+export { RequestsBanner, type AccessRequestSource } from "./RequestsBanner";
 export { openShareDialog, useShareDialogRequests, type ShareDialogRef } from "./share-dialog-requests";

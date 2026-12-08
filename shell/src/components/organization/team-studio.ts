@@ -6,7 +6,7 @@
  */
 import { useOrganization } from "@clerk/nextjs";
 import { useFeatureFlag } from "@matrix-os/ui/feature-flags";
-import { configureShareAudienceLayout } from "@matrix-os/ui/share";
+import { configureShareAccessRequests, configureShareAudienceLayout } from "@matrix-os/ui/share";
 import type { StudioHost } from "@matrix-os/ui/studio";
 import { createFetchTeamTransport, createTeamClient, registerTeamStudioWith, type ActiveOrganization, type OrgMembershipEventSource } from "@matrix-os/ui/team";
 import { useEffect, useMemo, useState } from "react";
@@ -66,3 +66,7 @@ function useShareAudienceFlag(): boolean {
 }
 
 configureShareAudienceLayout(useShareAudienceFlag);
+configureShareAccessRequests({
+  listMine: (appId) => client.apps.accessRequests.listMine(appId),
+  decide: (requestId, decision, revision) => client.apps.accessRequests.decide(requestId, decision, revision),
+});

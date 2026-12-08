@@ -15,3 +15,14 @@ export function configureShareAudienceLayout(hook: LayoutHook): void {
 export function useShareAudienceLayout(): boolean {
   return useAudienceLayoutHook();
 }
+
+/** Access-request source for the owner's request banner (spec 2789 B2); null until a renderer configures it. */
+let accessRequestSource: import("./RequestsBanner").AccessRequestSource | null = null;
+
+export function configureShareAccessRequests(source: import("./RequestsBanner").AccessRequestSource | null): void {
+  accessRequestSource = source;
+}
+
+export function shareAccessRequestSource(): import("./RequestsBanner").AccessRequestSource | null {
+  return accessRequestSource;
+}
