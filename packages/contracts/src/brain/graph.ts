@@ -36,5 +36,7 @@ export const BrainGraphSchema = z.object({
   /** Per-type counts over the whole vault, for the filter chips. */
   typeCounts: z.record(BrainGraphNodeTypeSchema, z.number().int().nonnegative()),
   focus: z.string().nullable(),
+  /** More links exist than the graph reads; some links (and neighbours) are not shown. */
+  linksTruncated: z.boolean().optional(),
 });
 export type BrainGraph = z.infer<typeof BrainGraphSchema>;
