@@ -185,7 +185,7 @@ function computerId(computer: MatrixComputer): string {
  * never switches the app's active computer.
  */
 // swarm-stub: useStudioComputers() + clientFor(computerId) from WS-3; `This Mac` (local provider) lands in B2.
-export function Ws9NativeFiles() {
+export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisabled?: boolean } = {}) {
   const api = useConnection((state) => state.api);
   const activeSlot = useConnection((state) => state.runtimeSlot);
   const runtimeComputers = useRuntimeComputers((state) => state.computers);
@@ -252,7 +252,7 @@ export function Ws9NativeFiles() {
   const initial = computers.find((computer) => computer.id === `computer:${activeSlot}`);
   return (
     <div className="h-full w-full" data-ws9-files>
-      <FilesExplorer computers={computers} initialLocation={initial ? { computerId: initial.id, path: "" } : undefined} request={request} onOpenFile={openFile} viewPreferences={viewPreferences} />
+      <FilesExplorer computers={computers} initialLocation={initial ? { computerId: initial.id, path: "" } : undefined} request={request} transfersDisabled={transfersDisabled} onOpenFile={openFile} viewPreferences={viewPreferences} />
     </div>
   );
 }

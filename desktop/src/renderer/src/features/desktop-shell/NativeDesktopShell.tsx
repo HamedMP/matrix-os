@@ -334,8 +334,9 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
   const folders = useDesktopFolders(extras);
   const arrivals = useNewAppArrivals(extras);
   // Every launch path (tile, menu Open, folder) clears the New badge.
-  const { hasBadge: hasNewBadge, markOpened } = arrivals;
-  const clearBadgeOnOpen = useCallback((path: string) => { if (hasNewBadge(path)) markOpened(path); }, [hasNewBadge, markOpened]);
+  const { markOpened } = arrivals;
+  // Every open records openedAt (Sort by Date opened, Get info) and clears a New badge.
+  const clearBadgeOnOpen = useCallback((path: string) => markOpened(path), [markOpened]);
   const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
   // An app in a folder is drawn once, in the folder (D-5). Canvas draws no folders yet, so there every app keeps its icon.
   const foldersShown = desktopMode === "desktop";
