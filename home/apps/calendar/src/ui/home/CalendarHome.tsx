@@ -7,7 +7,7 @@
  */
 import { CalendarDays, CalendarRange, Grid2x2, House, List, Plus, Users } from "lucide-react";
 import { useEffect, useEffectEvent, useMemo, useState, type ReactNode } from "react";
-import { AppFrame } from "../../../../_shared/office-ui";
+import { AppFrame, AskRabbitBox } from "../../../../_shared/office-ui";
 import { instantToMs } from "../../../../_shared/office-accounts/types/calendar";
 import type { CalendarState } from "../../model";
 import { dayKeyAt } from "../../model/dates";
@@ -15,6 +15,8 @@ import type { CalendarView } from "../../model/ranges";
 import { formatTime, formatWeekdayShort } from "../format";
 import { todayTimeline, toApprove, upcoming, type TimelineEntry } from "./home-model";
 import "./calendar-home.css";
+
+const RABBIT_SUGGESTIONS = ["Protect two focus blocks a day", "Move all 1:1s off Friday", "What's my week like?"] as const;
 
 /** How long a Decline can be undone before the proposal is dismissed (spec 2788 §4). */
 export const DECLINE_UNDO_MS = 5_000;
@@ -28,6 +30,8 @@ export interface CalendarHomeProps {
   /** Opens the composer from a proposal (Approve and Move); the owner confirms there. */
   onProposal: (proposalId: string) => void;
   onDecline: (proposalId: string) => void;
+  /** Ask a rabbit: opens the Agent with the request. Proposals come back drawn dashed for approval. */
+  onAskRabbit?: (text: string) => void;
 }
 
 function minuteLabel(minute: number): string {
@@ -41,7 +45,7 @@ const NAV: Array<{ id: "today" | CalendarView; label: string; icon: ReactNode }>
   { id: "agenda", label: "Agenda", icon: <List size={16} /> },
 ];
 
-export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline }: CalendarHomeProps) {
+export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit }: CalendarHomeProps) {
   const [declining, setDeclining] = useState<string | null>(null);
   const decline = useEffectEvent((proposalId: string) => onDecline(proposalId));
   useEffect(() => {
@@ -107,6 +111,11 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
   return (
     <AppFrame className="cal-app" title="Calendar" titleIcon={<CalendarDays size={18} />} titleActions={actions} leftRail={nav} leftRailLabel="Calendar home">
       <div className="cal-home">
+        {onAskRabbit && (
+          <div className="cal-home__rabbit">
+            <AskRabbitBox example="Find an hour with Ana and Theo next week" suggestions={RABBIT_SUGGESTIONS} onSubmit={onAskRabbit} />
+          </div>
+        )}
         <section className="cal-home__card cal-home__today" aria-labelledby="cal-home-today">
           <h2 id="cal-home-today" className="oui-home__heading">Today <span className="oui-home__muted">{todayLabel}</span></h2>
           {state.eventsStatus === "error" ? (

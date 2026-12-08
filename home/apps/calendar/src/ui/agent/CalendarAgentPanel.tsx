@@ -39,6 +39,8 @@ export interface CalendarAgentPanelProps {
   /** Called when the owner clicks a time chip, so the grid can highlight that event or slot. */
   onHighlight?: (target: CalendarHighlight) => void;
   onClose?: () => void;
+  /** A request from the Today home's Ask a rabbit (spec 2788 CAL-3); each new object runs once. */
+  initialRequest?: { text: string } | null;
   now?: () => number;
   className?: string;
 }
@@ -69,7 +71,7 @@ interface ActiveChip {
   id: string;
 }
 
-export function CalendarAgentPanel({ store, generate, getFreeBusy, onHighlight, onClose, now = Date.now, className }: CalendarAgentPanelProps) {
+export function CalendarAgentPanel({ store, generate, getFreeBusy, onHighlight, onClose, now = Date.now, className, initialRequest = null }: CalendarAgentPanelProps) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [busy, setBusy] = useState(false);
   const [active, setActive] = useState<ActiveChip | null>(null);
@@ -104,6 +106,13 @@ export function CalendarAgentPanel({ store, generate, getFreeBusy, onHighlight, 
       if (current === token.current) setBusy(false);
     }
   }, [generate, getFreeBusy, now, store]);
+
+  const ranRequest = useRef<{ text: string } | null>(null);
+  useEffect(() => {
+    if (initialRequest === null || ranRequest.current === initialRequest) return;
+    ranRequest.current = initialRequest;
+    void submit(initialRequest.text);
+  }, [initialRequest, submit]);
 
   const cancel = useCallback(() => {
     token.current += 1;

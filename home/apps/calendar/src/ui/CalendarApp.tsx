@@ -47,6 +47,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
   // With the office home on, Calendar opens on the Today home (H.4); the grid views stay one click away.
   const officeHomeOn = useOfficeHomeFlag(officeBridge) === true;
   const [homeOpen, setHomeOpen] = useState(true);
+  const [rabbitRequest, setRabbitRequest] = useState<{ text: string } | null>(null);
   const currentTime = useNow(now);
   const calendarsById = useMemo(() => calendarIndex(state.calendars), [state.calendars]);
   const pendingIds = useMemo(() => new Set(state.pendingEventIds), [state.pendingEventIds]);
@@ -166,7 +167,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
         {state.draft && <EventComposer store={store} state={state} draftState={state.draft} onApplyProposal={onProposal} />}
         {agentOpen && (
           <div className="cal-agent-holder" hidden={Boolean(state.draft)}>
-            <AgentSlot store={store} now={now} getFreeBusy={getFreeBusy} onHighlight={highlight} onClose={closeAgent} />
+            <AgentSlot store={store} now={now} getFreeBusy={getFreeBusy} onHighlight={highlight} onClose={closeAgent} initialRequest={rabbitRequest} />
           </div>
         )}
       </CalendarSheet>
@@ -196,6 +197,11 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
             onProposal(proposalId);
           }}
           onDecline={(proposalId) => store.dismissProposal(proposalId)}
+          onAskRabbit={(text) => {
+            setHomeOpen(false);
+            setRabbitRequest({ text });
+            setAgentOpen(true);
+          }}
         />
       ) : (
       <AppFrame

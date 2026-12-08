@@ -29,3 +29,4 @@
 .cal-home__upcoming li { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 8px; font-size: 13px; }
 .cal-home__upcoming-day { color: var(--app-muted-fg); }
 @media (max-width: 860px) { .cal-home { grid-template-columns: minmax(0, 1fr); } }
+.cal-home__rabbit { grid-column: 1 / -1; }

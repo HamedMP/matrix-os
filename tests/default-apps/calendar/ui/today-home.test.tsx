@@ -5,7 +5,7 @@
  * opens the composer without creating anything, and Decline waits 5 s with
  * Undo before the proposal is dismissed.
  */
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearOfficeHomeMemory } from "../../../../home/apps/_shared/office-ui/home/office-home-client";
 import { setup, settle } from "./helpers";
@@ -65,5 +65,21 @@ describe("Calendar Today home", () => {
     expect(store.getSnapshot().proposals).toHaveLength(1);
     act(() => { vi.advanceTimersByTime(200); });
     expect(store.getSnapshot().proposals).toHaveLength(0);
+  });
+});
+
+describe("Calendar Ask a rabbit", () => {
+  // Fault: the request is dropped, or the home stays over the grid.
+  it("opens the Agent beside the week with the request", async () => {
+    const prompts: string[] = [];
+    (window as unknown as { MatrixOS: unknown }).MatrixOS = { ai: { generate: async ({ prompt }: { prompt: string }) => { prompts.push(prompt); return { text: "{}" }; } } };
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await setup({ officeBridge: on });
+    const box = screen.getByRole("region", { name: "Ask a rabbit" });
+    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "Find an hour with Ana" } });
+    fireEvent.click(within(box).getByRole("button", { name: /Draft it/ }));
+    expect(screen.getByRole("toolbar", { name: "Calendar" })).toBeTruthy();
+    await waitFor(() => expect(prompts.some((prompt) => prompt.includes("Find an hour with Ana"))).toBe(true));
+    delete (window as unknown as { MatrixOS?: unknown }).MatrixOS;
   });
 });
