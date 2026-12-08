@@ -196,6 +196,22 @@ export const RABBIT_MIGRATIONS: readonly RabbitMigration[] = [
       `.execute(trx);
     },
   },
+  {
+    version: 7,
+    name: "rabbit_instruction_sync",
+    // Additive and nullable: older bundles ignore both columns.
+    async up(trx) {
+      // sha256 of each character block the system wrote, or is about to write, into the agent's instructions.
+      // NULL until the first character edit decides what, if anything, the system wrote before.
+      await sql`ALTER TABLE rabbit_profiles ADD COLUMN IF NOT EXISTS character_block_hashes TEXT[]
+        CHECK (character_block_hashes IS NULL OR cardinality(character_block_hashes) <= 8)`.execute(trx);
+      // The profile revision of the newest character edit the agent's instructions do not hold yet; NULL when in step.
+      await sql`ALTER TABLE rabbit_profiles ADD COLUMN IF NOT EXISTS instructions_pending_revision BIGINT
+        CHECK (instructions_pending_revision IS NULL OR instructions_pending_revision > 0)`.execute(trx);
+      await sql`CREATE INDEX IF NOT EXISTS rabbit_profiles_instructions_pending ON rabbit_profiles(owner_id, rabbit_id)
+        WHERE instructions_pending_revision IS NOT NULL`.execute(trx);
+    },
+  },
 ];
 
 export type RabbitSchemaMode = "current" | "read_compatible";

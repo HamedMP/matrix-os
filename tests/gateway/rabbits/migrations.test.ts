@@ -33,6 +33,22 @@ describe("rabbit schema ledger", () => {
     expect((await harness.request("/api/rabbits")).status).toBe(200);
   });
 
+  it("adds the instruction-sync record to existing profiles as empty, bounded columns", async () => {
+    // A database from before the record existed, with a profile already in it.
+    harness = await createRabbitHarness({ migrate: (db) => runRabbitMigrations(db, RABBIT_MIGRATIONS.slice(0, 6)) });
+    const pixel = await harness.createAgent(OWNER, "Pixel", 1);
+    await gallery(harness);
+    expect(await runRabbitMigrations(harness.db as never)).toEqual({ applied: [7], mode: "current" });
+    const rows = await sql<{ rabbit_id: string; character_block_hashes: string[] | null; instructions_pending_revision: string | null }>`
+      SELECT rabbit_id, character_block_hashes, instructions_pending_revision FROM rabbit_profiles WHERE owner_id = ${OWNER}`.execute(harness.db);
+    expect(rows.rows.map((row) => row.rabbit_id)).toContain(pixel.id);
+    // Nothing is pending and nothing is claimed as system-written for a profile that predates the record.
+    expect(rows.rows.every((row) => row.character_block_hashes === null && row.instructions_pending_revision === null)).toBe(true);
+    const tooMany = Array.from({ length: 9 }, (_, index) => `hash_${index}`);
+    await expect(sql`UPDATE rabbit_profiles SET character_block_hashes = ${tooMany}::text[] WHERE owner_id = ${OWNER}`.execute(harness.db)).rejects.toThrow();
+    await expect(sql`UPDATE rabbit_profiles SET instructions_pending_revision = 0 WHERE owner_id = ${OWNER}`.execute(harness.db)).rejects.toThrow();
+  });
+
   it("lets the bot runner boot after rabbit tables exist (host-bundle rollback)", async () => {
     harness = await createRabbitHarness();
     await harness.createAgent(OWNER, "Pixel", 1);

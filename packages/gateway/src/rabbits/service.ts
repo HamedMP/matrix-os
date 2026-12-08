@@ -21,6 +21,11 @@ export interface RabbitServiceOptions {
   lockOwner(trx: Transaction<unknown>, ownerId: string): Promise<void>;
   /** Label of this Matrix computer, the default home and record computer. */
   computerLabel: string;
+  /**
+   * Called after each real reconcile pass (not a throttled one), outside its transaction. Starts follow-up work for
+   * the owner, such as retrying pending instruction syncs; it must return at once and never throw.
+   */
+  afterReconcile?: (ownerId: string) => void;
   now?: () => Date;
 }
 
@@ -112,6 +117,7 @@ export class RabbitService {
     this.reconciledAt.delete(ownerId);
     this.reconciledAt.set(ownerId, this.now().getTime());
     while (this.reconciledAt.size > MAX_RECONCILED_OWNERS) this.reconciledAt.delete(this.reconciledAt.keys().next().value!);
+    this.options.afterReconcile?.(ownerId);
     return live;
   }
 
