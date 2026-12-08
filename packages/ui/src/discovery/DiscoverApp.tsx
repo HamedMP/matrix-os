@@ -11,6 +11,7 @@ import { DiscoverySidebarGroup } from "./sidebar/DiscoverySidebarGroup.js";
 import { InterviewsView } from "./interviews/InterviewsView.js";
 import { FilteredInvitations } from "./interviews/FilteredInvitations.js";
 import { PrivacySettings } from "./settings/PrivacySettings.js";
+import { IntegrationsSettings } from "./settings/IntegrationsSettings.js";
 import { QuestionnairesView } from "./questionnaires/QuestionnairesView.js";
 import { OpportunitiesView } from "./decide/OpportunitiesView.js";
 import { AdoptionView } from "./adoption/AdoptionView.js";
@@ -111,7 +112,7 @@ const PROGRAMME_VIEWS: Partial<Record<DiscoveryView, (props: ProgrammeViewProps)
   opportunities: ({ client, programme, isAdmin }) => <OpportunitiesView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} />,
   questionnaires: ({ client, programme, isAdmin, captureAvailable }) => <QuestionnairesView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} desktopCapable={captureAvailable} />,
   settings: ({ client, programme, isAdmin }) => (isAdmin
-    ? <div className="mdisc-settings-stack"><PrivacySettings client={client} /><PeopleAndRoles key={programme.id} client={client} programmeId={programme.id} /></div>
+    ? <div className="mdisc-settings-stack"><PrivacySettings client={client} /><IntegrationsSettings client={client} /><PeopleAndRoles key={programme.id} client={client} programmeId={programme.id} /></div>
     : <EmptyState title="Discovery settings" body="Only programme admins change these." />),
 };
 

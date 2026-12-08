@@ -10,6 +10,11 @@ import {
   InterviewResultsSchema,
   IdeaListSchema,
   PatternListSchema,
+  QuestionnaireInviteResultSchema,
+  QuestionnairePeopleSchema,
+  QuestionnaireRemindResultSchema,
+  QuestionnaireBreakdownSchema,
+  DiscoveryIntegrationsSchema,
   ProgrammeInvitationListSchema,
   type InvitationFilter,
   ReportCompareSchema,
@@ -210,6 +215,19 @@ export function createDiscoveryClient(options: DiscoveryClientOptions) {
       saveAnswer: (programmeId: string, id: string, questionId: string, answer: AnswerValue | null) =>
         call(OkSchema, `/programmes/${enc(programmeId)}/questionnaires/${enc(id)}/answers`, { method: "PUT", body: { questionId, answer } }),
       submit: (programmeId: string, id: string) => call(OkSchema, `/programmes/${enc(programmeId)}/questionnaires/${enc(id)}/submit`, { method: "POST", body: {} }),
+      /** R16: invite people (≤100 per call), list them with progress, remind (≤100 per call). */
+      invite: (programmeId: string, id: string, people: InvitationBatch["people"], message = "") =>
+        call(QuestionnaireInviteResultSchema, `/programmes/${enc(programmeId)}/questionnaires/${enc(id)}/invitations`, { method: "POST", body: { people, message } }),
+      people: (programmeId: string, id: string, signal?: AbortSignal) => call(QuestionnairePeopleSchema, `/programmes/${enc(programmeId)}/questionnaires/${enc(id)}/people`, { signal }),
+      remind: (programmeId: string, id: string, invitationIds: string[]) =>
+        call(QuestionnaireRemindResultSchema, `/programmes/${enc(programmeId)}/questionnaires/${enc(id)}/invitations/remind`, { method: "POST", body: { invitationIds } }),
+      breakdown: (programmeId: string, id: string, by: "team" | "role", signal?: AbortSignal) =>
+        call(QuestionnaireBreakdownSchema, `/programmes/${enc(programmeId)}/questionnaires/${enc(id)}/responses/breakdown?by=${by}`, { signal }),
+    },
+    integrations: {
+      get: (signal?: AbortSignal) => call(DiscoveryIntegrationsSchema, "/integrations", { signal }),
+      update: (baseRevision: number, patch: { emailCodesForOutsiders?: boolean; voicePersona?: string | null }) =>
+        call(DiscoveryIntegrationsSchema, "/integrations/settings", { method: "PATCH", body: { baseRevision, ...patch } }),
     },
     privacy: {
       get: (signal?: AbortSignal) => call(PrivacyOverviewSchema, "/privacy", { signal }),

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { Hono } from "hono";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DiscoverApp } from "../../../packages/ui/src/discovery/DiscoverApp.js";
 import { createDiscoveryClient } from "../../../packages/ui/src/discovery/client/discovery-client.js";
@@ -70,6 +70,9 @@ describe("Questionnaires: template, builder, preview, answer, responses (78.9–
     fireEvent.click(await screen.findByRole("button", { name: "Responses" }));
     expect(await screen.findByText("1 done · 0 open")).toBeTruthy();
     expect(screen.getByText(/1: 0 · 2: 0 · 3: 0 · 4: 1 · 5: 0 · mean 4/)).toBeTruthy();
-    expect(screen.getByText("a participant")).toBeTruthy();
+    // The organiser sees who answered and how far they got, never what they answered (R16).
+    const people = await screen.findByRole("region", { name: "People" });
+    await waitFor(() => expect(within(people).getByText("Done", { selector: ".mdisc-pill" })).toBeTruthy());
+    expect(within(people).getByText(/1 of \d+ answered/)).toBeTruthy();
   });
 });

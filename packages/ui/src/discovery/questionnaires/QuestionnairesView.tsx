@@ -49,7 +49,7 @@ export function QuestionnairesView({ client, programme, isAdmin, desktopCapable 
 
   if (mode.kind === "templates") return <TemplatePicker client={client} onPick={(templateId) => void create({ templateId })} onBlank={() => void create({ draft: { title: "", intro: "", team: "", questions: [] } })} onClose={back} />;
   if (mode.kind === "edit") return <QuestionnaireBuilder client={client} programmeId={programme.id} questionnaire={mode.questionnaire} onSaved={(q) => setItems((c) => (c ?? []).map((x) => (x.id === q.id ? q : x)))} onClose={back} />;
-  if (mode.kind === "responses") return <div className="mdisc-detail"><BackLink onBack={back} title={mode.questionnaire.draft.title} /><QuestionnaireResponses client={client} programmeId={programme.id} questionnaireId={mode.questionnaire.id} questions={mode.questionnaire.draft.questions} /></div>;
+  if (mode.kind === "responses") return <div className="mdisc-detail"><BackLink onBack={back} title={mode.questionnaire.draft.title} /><QuestionnaireResponses client={client} programmeId={programme.id} questionnaireId={mode.questionnaire.id} questions={mode.questionnaire.draft.questions} teams={programme.teams} /></div>;
   if (mode.kind === "answer") return <div className="mdisc-detail"><BackLink onBack={back} title={mode.questionnaire.draft.title} /><AnswerPane client={client} programmeId={programme.id} questionnaire={mode.questionnaire} desktopCapable={desktopCapable} /></div>;
 
   if (error) return <p className="mdisc-error" role="alert">{error}</p>;
