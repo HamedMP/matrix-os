@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:
 import { link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { resolveWithinHome } from "../path-security.js";
+import { LEGACY_DISCOVERY_HOST_KEY_PATH } from "./host-key-paths.js";
 
 /**
  * The key and its temp files live in their own folder, which the generic file API refuses
@@ -49,10 +50,30 @@ function isErrno(error: unknown, code: string): boolean {
 
 export async function loadOrCreateDiscoveryHostKey(homePath: string): Promise<DiscoveryHostKey> {
   const path = resolveWithinHome(homePath, DISCOVERY_HOST_KEY_PATH);
-  if (!path) throw new Error("discovery host key path escapes home");
+  const legacyPath = resolveWithinHome(homePath, LEGACY_DISCOVERY_HOST_KEY_PATH);
+  if (!path || !legacyPath) throw new Error("discovery host key path escapes home");
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const existing = await readKey(path);
   if (existing) return hostKeyFromBytes(existing);
+
+  const legacy = await readKey(legacyPath);
+  if (legacy) {
+    try {
+      await link(legacyPath, path);
+    } catch (error: unknown) {
+      // Another starter can publish the key and remove the old name before we link it.
+      if (!isErrno(error, "EEXIST") && !isErrno(error, "ENOENT")) throw error;
+    }
+    const migrated = await readKey(path);
+    if (!migrated?.equals(legacy)) throw new Error("discovery host key migration failed");
+    try {
+      await unlink(legacyPath);
+    } catch (error: unknown) {
+      if (!isErrno(error, "ENOENT")) throw error;
+    }
+    return hostKeyFromBytes(migrated);
+  }
+
   // Publish atomically: write a private temp file in full, then hard-link it into place.
   // link() fails if another process won the race, and a crash never leaves a partial key.
   const temp = `${path}.${randomBytes(6).toString("hex")}.tmp`;

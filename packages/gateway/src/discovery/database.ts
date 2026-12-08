@@ -93,6 +93,7 @@ export interface DiscoveryInvitationsTable {
   message: string;
   remind_count: ColumnType<number, number | undefined, number>;
   last_reminded_at: Timestamp | null;
+  reminder_claimed_at: Timestamp | null;
   invited_at: Timestamp;
   due_at: ColumnType<Date | string | null, string | null, string | null>;
   updated_at: Timestamp;
