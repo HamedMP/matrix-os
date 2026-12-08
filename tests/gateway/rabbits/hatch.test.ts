@@ -149,6 +149,21 @@ describe("hatch commit (FR-11)", () => {
     expect(edited.status).toBe(200);
   });
 
+  it("keeps a token's hatch at the default autonomy, and a duplicate long name within 80 characters", async () => {
+    harness = await createRabbitHarness();
+    const longName = "R".repeat(80);
+    await harness.createAgent(OWNER, longName, 7);
+    const { draft: created } = await draft(harness, "req_token", { ...fullPayload, name: longName, autonomy: "full" });
+    const hatched = await harness.request(`/api/rabbits/drafts/${created.draftId}/hatch`, { method: "POST",
+      body: JSON.stringify({ baseRevision: created.revision, clientRequestId: "req_hatch_t" }), headers: { "content-type": "application/json", "x-test-scopes": "rabbits.write" } });
+    expect(hatched.status).toBe(201);
+    const { rabbitId } = HatchCommitResponseSchema.parse(await hatched.json());
+    const profile = RabbitProfileResponseSchema.parse(await (await harness.request(`/api/rabbits/${rabbitId}/profile`)).json()).profile;
+    expect(profile.autonomy).toBe("ask_risky");
+    expect(profile.name.length).toBeLessThanOrEqual(80);
+    expect(profile.name.endsWith(" 2")).toBe(true);
+  });
+
   it("picks a family name that no live rabbit uses", async () => {
     harness = await createRabbitHarness();
     await harness.createAgent(OWNER, "Pixel", 9);
