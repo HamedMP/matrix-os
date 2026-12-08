@@ -160,3 +160,18 @@ describe("shared request limiter (Codex run 2 P1)", () => {
     expect(peak).toBeLessThanOrEqual(6);
   });
 });
+
+describe("an approval that changed before the answer arrived (Codex run 2 P1)", () => {
+  it("maps a 409 carrying a still-pending approval to 'changed', never 'already answered'", async () => {
+    const { decisionResultFromWs4: map, viewForResult } = await import("../../packages/contracts/src/mobile.js");
+    const pending = {
+      id: "11111111-1111-4111-8111-111111111111", nodeId: "n", workspaceId: "w", tabId: "t", harness: "codex", requestId: "r",
+      sessionGeneration: "2", actionSummary: "Edit", actionDigest: "a".repeat(64), options: [{ decision: "allow_once", label: "Approve" }],
+      state: "pending", decision: null, decidedVia: null, decisionId: null, revision: 6,
+      holdUntil: new Date(Date.now() + 60_000).toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(), createdAt: new Date().toISOString(), decidedAt: null, appliedAt: null,
+    };
+    const result = map(409, { error: "stale_approval", approval: pending }, "allow_once");
+    expect(result).toEqual({ outcome: "changed" });
+    expect(viewForResult("allow_once", result)).toEqual({ phase: "changed" });
+  });
+});
