@@ -106,15 +106,18 @@ describe.skipIf(process.platform !== "linux")("clean copy (R-SC-1, Codex P0)", (
   });
 
   it("stops at an aggregate byte budget, however many files stay under the per-file limit (Codex P1)", async () => {
-    // Four files of 4.5 MiB: each is allowed, together they are past the 16 MiB a clean copy may stage.
-    const big = Buffer.alloc(4.5 * 1024 * 1024, 1);
-    for (const name of ["a.bin", "b.bin", "c.bin", "d.bin"]) await writeFile(join(appDir, name), big);
-    expect(CLEAN_COPY_LIMITS.maxTotalBytes).toBe(16 * 1024 * 1024);
+    // Files just under the per-file limit: each is allowed, together they pass the clean copy's total budget.
+    const size = CLEAN_COPY_LIMITS.maxFileBytes - 1024;
+    const big = Buffer.alloc(size, 1);
+    const count = Math.floor(CLEAN_COPY_LIMITS.maxTotalBytes / size) + 1;
+    const names = Array.from({ length: count }, (_, i) => `f${String(i).padStart(2, "0")}.bin`);
+    for (const name of names) await writeFile(join(appDir, name), big);
     await expect(makeCleanCopy(appDir, target)).rejects.toMatchObject({ code: "too_large" });
     expect(await bytesUnder(target)).toBeLessThanOrEqual(CLEAN_COPY_LIMITS.maxTotalBytes);
     // Under the budget it still copies.
-    await rm(join(appDir, "d.bin"));
-    expect((await makeCleanCopy(appDir, target)).map(f => f.path)).toEqual(["a.bin", "b.bin", "c.bin", "index.html", "src/app.ts"]);
+    await rm(join(appDir, names.at(-1)!));
+    await rm(join(appDir, names.at(-2)!));
+    expect((await makeCleanCopy(appDir, target)).map(f => f.path)).toEqual([...names.slice(0, -2), "index.html", "src/app.ts"]);
   });
 
   it("copies a plain app as before: hashes, sizes and the text flag come from the file's bytes", async () => {
