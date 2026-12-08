@@ -6,8 +6,44 @@ import { RabbitsClientError, type RabbitsClient } from "../rabbits-client.js";
 import { RabbitSelect } from "../RabbitSelect.js";
 
 const KIND_LABEL: Record<RabbitRelationshipKind, string> = { works_with: "Works with", hands_off_to: "Hands off to", reviews: "Reviews", reports_to: "Reports to" };
-const KIND_DASH: Record<RabbitRelationshipKind, string | undefined> = { works_with: undefined, hands_off_to: "6 3", reviews: "2 3", reports_to: "10 3 2 3" };
-const SIZE = 420;
+/** Live Figma R.8 side legend: each kind in words. */
+const KIND_HINT: Record<RabbitRelationshipKind, string> = {
+  reports_to: "Who it answers to", hands_off_to: "Where its work goes next", reviews: "Who checks its work", works_with: "Shares tasks and memory",
+};
+const LEGEND_ORDER: readonly RabbitRelationshipKind[] = ["reports_to", "hands_off_to", "reviews", "works_with"];
+const WIDTH = 720;
+const ROW = 150;
+const PER_ROW = 4;
+
+type GraphRef = RabbitRelationship["from"];
+const keyOf = (ref: GraphRef) => `${ref.kind}:${ref.ref}`;
+
+/** The nodes R.8 draws: everyone in a link (rabbits it knows, and people). With no links yet, the owner's rabbits. */
+function graphNodes(edges: readonly RabbitRelationship[], rabbits: readonly RabbitSummary[]): Array<{ key: string; ref: GraphRef }> {
+  if (edges.length === 0) return rabbits.map((rabbit) => ({ key: `rabbit:${rabbit.rabbitId}`, ref: { kind: "rabbit", ref: rabbit.rabbitId } }));
+  const known = new Set(rabbits.map((rabbit) => rabbit.rabbitId));
+  const seen = new Map<string, GraphRef>();
+  for (const edge of edges) for (const ref of [edge.from, edge.to]) {
+    if (ref.kind === "rabbit" && !known.has(ref.ref)) continue;
+    seen.set(keyOf(ref), ref);
+  }
+  return [...seen].map(([key, ref]) => ({ key, ref }));
+}
+
+/** People on the top row (who rabbits answer to), rabbits in rows of four below, each row centred. */
+function layout(nodes: ReadonlyArray<{ key: string; ref: GraphRef }>) {
+  const people = nodes.filter((node) => node.ref.kind === "person");
+  const rabbitNodes = nodes.filter((node) => node.ref.kind === "rabbit");
+  const rows: Array<typeof nodes> = [];
+  if (people.length) rows.push(people);
+  for (let index = 0; index < rabbitNodes.length; index += PER_ROW) rows.push(rabbitNodes.slice(index, index + PER_ROW));
+  const positions = new Map<string, { x: number; y: number }>() as Map<string, { x: number; y: number }> & { height: number };
+  rows.forEach((row, rowIndex) => row.forEach((node, index) => {
+    positions.set(node.key, { x: (WIDTH / (row.length + 1)) * (index + 1), y: 60 + rowIndex * ROW });
+  }));
+  positions.height = Math.max(200, 60 + rows.length * ROW);
+  return positions;
+}
 
 /** R.8 Relationships: rabbits on a ring, edges by kind; hand-off and reports-to cycles are refused by the server. */
 const KIND_OPTIONS = RABBIT_RELATIONSHIP_KINDS.map((kind) => ({ value: kind, label: KIND_LABEL[kind] }));
@@ -29,11 +65,11 @@ export function RelationshipsGraph({ client, rabbits, onBack }: { client: Rabbit
     return () => { cancelled = true; };
   }, [client, generation]);
 
-  const positions = new Map(rabbits.map((rabbit, index) => {
-    const angle = (2 * Math.PI * index) / Math.max(1, rabbits.length) - Math.PI / 2;
-    return [rabbit.rabbitId, { x: SIZE / 2 + Math.cos(angle) * (SIZE / 2 - 40), y: SIZE / 2 + Math.sin(angle) * (SIZE / 2 - 40) }];
-  }));
-  const names = new Map(rabbits.map((rabbit) => [rabbit.rabbitId, rabbit.name]));
+  const byId = new Map(rabbits.map((rabbit) => [rabbit.rabbitId, rabbit]));
+  const all = edges ?? [];
+  const nodes = graphNodes(all, rabbits);
+  const positions = layout(nodes);
+  const nameOf = (ref: GraphRef) => ref.kind === "person" ? ref.ref : byId.get(ref.ref)?.name ?? "A rabbit";
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!form.from || !form.to || form.from === form.to) return;
@@ -55,37 +91,53 @@ export function RelationshipsGraph({ client, rabbits, onBack }: { client: Rabbit
       setError("That link wasn't removed.");
     }
   };
-  const rabbitEdges = (edges ?? []).filter((edge) => edge.from.kind === "rabbit" && edge.to.kind === "rabbit");
   const rabbitOptions = rabbits.map((rabbit) => ({ value: rabbit.rabbitId, label: rabbit.name }));
+  const height = positions.height;
   return (
     <div className="matrix-rabbit-relationships">
       <header className="matrix-rabbits-header">
         <button type="button" className="matrix-rabbit-back" onClick={onBack}>Back</button>
         <h1>Relationships</h1>
-        <span className="matrix-rabbits-count">{rabbitEdges.length} {rabbitEdges.length === 1 ? "link" : "links"}</span>
+        <span className="matrix-rabbits-count">Rabbits and people · {all.length} {all.length === 1 ? "link" : "links"}</span>
       </header>
       {error && edges === null ? <LoadError message={error} onRetry={() => { setError(null); setGeneration((value) => value + 1); }} />
         : error ? <div className="matrix-rabbits-stale" role="alert">{error}</div> : null}
-      <div className="matrix-rabbit-graph" style={{ width: SIZE, height: SIZE }}>
-        <svg width={SIZE} height={SIZE} aria-hidden="true">
-          <defs><marker id="matrix-rabbit-arrow" viewBox="0 0 10 10" refX="22" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor" /></marker></defs>
-          {rabbitEdges.map((edge) => {
-            const from = positions.get(edge.from.ref);
-            const to = positions.get(edge.to.ref);
+      <div className="matrix-rabbit-relationships-body">
+        <div className="matrix-rabbit-graph" role="img" aria-label={`Relationships graph: ${all.length} ${all.length === 1 ? "link" : "links"}`} style={{ width: WIDTH, height }}>
+          <svg width={WIDTH} height={height} aria-hidden="true">
+            <defs><marker id="matrix-rabbit-arrow" viewBox="0 0 10 10" refX="26" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor" /></marker></defs>
+            {all.map((edge) => {
+              const from = positions.get(keyOf(edge.from));
+              const to = positions.get(keyOf(edge.to));
+              if (!from || !to) return null;
+              return <line key={edge.relationshipId} x1={from.x} y1={from.y} x2={to.x} y2={to.y} stroke="currentColor" strokeWidth={1.2}
+                markerEnd={edge.kind === "works_with" ? undefined : "url(#matrix-rabbit-arrow)"} />;
+            })}
+          </svg>
+          {all.map((edge) => {
+            const from = positions.get(keyOf(edge.from));
+            const to = positions.get(keyOf(edge.to));
             if (!from || !to) return null;
-            return <line key={edge.relationshipId} x1={from.x} y1={from.y} x2={to.x} y2={to.y} stroke="currentColor" strokeWidth={1.5}
-              strokeDasharray={KIND_DASH[edge.kind]} markerEnd={edge.kind === "works_with" ? undefined : "url(#matrix-rabbit-arrow)"} />;
+            return <span key={edge.relationshipId} className="matrix-rabbit-graph-edge-label" style={{ left: (from.x + to.x) / 2, top: (from.y + to.y) / 2 }}>
+              {KIND_LABEL[edge.kind].toLowerCase()}</span>;
           })}
-        </svg>
-        {rabbits.map((rabbit) => {
-          const point = positions.get(rabbit.rabbitId)!;
-          return <span key={rabbit.rabbitId} className="matrix-rabbit-graph-node" style={{ left: point.x - 30, top: point.y - 18 }}>
-            <RabbitAvatar look={rabbit.look} size={24} />{rabbit.name}</span>;
-        })}
+          {nodes.map((node) => {
+            const point = positions.get(node.key)!;
+            const rabbit = node.ref.kind === "rabbit" ? byId.get(node.ref.ref) : undefined;
+            return <span key={node.key} data-node={node.key} className="matrix-rabbit-graph-node" style={{ left: point.x, top: point.y }}>
+              {rabbit ? <RabbitAvatar look={rabbit.look} size={40} /> : <span className="matrix-rabbit-graph-person" aria-hidden="true">{nameOf(node.ref).slice(0, 1).toUpperCase()}</span>}
+              <span className="matrix-rabbit-graph-name">{nameOf(node.ref)}</span>
+              <span className="matrix-rabbit-caption">{rabbit ? rabbit.career : "Person"}</span>
+            </span>;
+          })}
+        </div>
+        <aside className="matrix-rabbit-graph-legend" aria-labelledby="rabbit-graph-legend">
+          <h2 id="rabbit-graph-legend">Relationships</h2>
+          <dl>
+            {LEGEND_ORDER.map((kind) => <div key={kind}><dt>{KIND_LABEL[kind].toLowerCase()}</dt><dd>{KIND_HINT[kind]}</dd></div>)}
+          </dl>
+        </aside>
       </div>
-      <ul className="matrix-rabbit-graph-legend" aria-label="Edge kinds">
-        {RABBIT_RELATIONSHIP_KINDS.map((kind) => <li key={kind}><svg width="28" height="6" aria-hidden="true"><line x1="0" y1="3" x2="28" y2="3" stroke="currentColor" strokeWidth="1.5" strokeDasharray={KIND_DASH[kind]} /></svg>{KIND_LABEL[kind]}</li>)}
-      </ul>
       <form className="matrix-hatch-options" onSubmit={(event) => void submit(event)} aria-label="Add a link">
         <RabbitSelect label="From" placeholder="From…" value={form.from} options={rabbitOptions} onChange={(from) => setForm({ ...form, from })} />
         <RabbitSelect label="Kind" value={form.kind} options={KIND_OPTIONS} onChange={(kind) => setForm({ ...form, kind })} />
@@ -93,8 +145,8 @@ export function RelationshipsGraph({ client, rabbits, onBack }: { client: Rabbit
         <button type="submit" className="matrix-rabbits-primary">Add link</button>
       </form>
       <ul className="matrix-rabbit-events" aria-label="Links">
-        {rabbitEdges.map((edge) => (
-          <li key={edge.relationshipId}>{names.get(edge.from.ref) ?? "A rabbit"} {KIND_LABEL[edge.kind].toLowerCase()} {names.get(edge.to.ref) ?? "a rabbit"}
+        {all.map((edge) => (
+          <li key={edge.relationshipId}>{nameOf(edge.from)} {KIND_LABEL[edge.kind].toLowerCase()} {nameOf(edge.to)}
             <button type="button" className="matrix-rabbit-back" onClick={() => void remove(edge)}>Remove</button></li>
         ))}
       </ul>

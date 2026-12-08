@@ -323,10 +323,19 @@
 .matrix-warren-stack > * + * { margin-left: -6px; }
 .matrix-rabbits-sidebar form input { width: calc(100% - 16px); margin: 2px 8px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; font-size: 12px; }
 .matrix-rabbit-relationships { display: flex; flex-direction: column; gap: 14px; padding: 20px; overflow: auto; color: var(--foreground); }
-.matrix-rabbit-graph { position: relative; flex: none; color: var(--muted-foreground); }
-.matrix-rabbit-graph-node { position: absolute; display: inline-flex; flex-direction: column; align-items: center; width: 60px; gap: 2px; font-size: 11px; color: var(--foreground); text-align: center; }
-.matrix-rabbit-graph-legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted-foreground); }
-.matrix-rabbit-graph-legend li { display: inline-flex; align-items: center; gap: 6px; }
+/* Live Figma R.8: a soft graph panel, labelled edges, people as initials, and a side legend in words. */
+.matrix-rabbit-relationships-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; }
+.matrix-rabbit-graph { position: relative; flex: none; max-width: 100%; border-radius: 14px; background: var(--muted); color: var(--border); overflow: hidden; }
+.matrix-rabbit-graph-node { position: absolute; transform: translate(-50%, -24px); display: inline-flex; flex-direction: column; align-items: center; width: 110px; gap: 2px; font-size: 12px; color: var(--foreground); text-align: center; }
+.matrix-rabbit-graph-name { font-weight: 500; }
+.matrix-rabbit-graph-person { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: color-mix(in srgb, var(--primary-accent, var(--ring)) 14%, var(--background)); color: var(--primary-accent, var(--ring)); font-weight: 600; }
+.matrix-rabbit-graph-edge-label { position: absolute; transform: translate(-50%, -50%); padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--background); color: var(--muted-foreground); font-size: 11px; white-space: nowrap; }
+.matrix-rabbit-graph-legend { flex: 1 1 220px; font-size: 12px; }
+.matrix-rabbit-graph-legend h2 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+.matrix-rabbit-graph-legend dl { display: grid; gap: 6px; margin: 0; }
+.matrix-rabbit-graph-legend dl div { display: flex; align-items: center; gap: 8px; }
+.matrix-rabbit-graph-legend dt { padding: 1px 6px; border-radius: 4px; background: var(--secondary); }
+.matrix-rabbit-graph-legend dd { margin: 0; color: var(--muted-foreground); }
 .matrix-hatch-options select { padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; font-size: 12px; }
 .matrix-rabbit-routine { display: flex; flex-direction: column; gap: 12px; padding: 20px; overflow: auto; color: var(--foreground); }
 .matrix-rabbit-routine-rows { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
