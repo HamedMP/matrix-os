@@ -8,7 +8,7 @@ describe("onboarding free allowance", () => {
   let harness: BrainHarness | undefined;
   afterEach(async () => { await harness?.close(); });
 
-  async function turn(result?: "ok" | "exhausted", modelFails = false) {
+  async function turn(result?: "ok" | "exhausted", modelFails = false, freeOnboarding = true) {
     const reserve = vi.fn(async (): Promise<"ok" | "exhausted"> => result ?? "exhausted");
     const release = vi.fn(async () => undefined);
     const complete = vi.fn(async () => {
@@ -16,7 +16,7 @@ describe("onboarding free allowance", () => {
       return '{"noted":[{"kind":"pet","label":"Miso"}]}';
     });
     const answer: BrainAnswerPort = {
-      describe: async () => ({ available: true, label: "Matrix AI", routeId: "matrix", allowsGoogleData: false }),
+      describe: async () => ({ available: true, label: "Matrix AI", routeId: "matrix", allowsGoogleData: false, freeOnboarding }),
       complete,
     };
     harness = await createBrainHarness({
@@ -43,6 +43,14 @@ describe("onboarding free allowance", () => {
     expect(release).not.toHaveBeenCalled();
     expect(state.notedBy.kind).toBe("local_rules");
     expect(state.noted).toEqual(expect.arrayContaining([expect.objectContaining({ label: "Alice" })]));
+  });
+
+  it.each([undefined, "exhausted", "ok"] as const)("uses the selected route without consuming allowance %s", async (result) => {
+    const { state, complete, reserve, release } = await turn(result, false, false);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(reserve).not.toHaveBeenCalled();
+    expect(release).not.toHaveBeenCalled();
+    expect(state.notedBy.kind).toBe("model");
   });
 
   it("reserves against the owner and session revision before running the model", async () => {
