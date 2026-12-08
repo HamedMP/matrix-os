@@ -187,6 +187,7 @@ export function outcomeNotice(outcome: SubmitOutcome): string | null {
     return outcome.decision ? `Already answered elsewhere · ${outcome.decision === "approve" ? "Approved" : "Denied"}` : "Already answered elsewhere";
   }
   if (outcome.result === "expired") return "This request expired. Open Matrix to answer it.";
+  if (outcome.result === "changed") return "This request changed. Open the Inbox to look again.";
   return "Couldn't apply. Open Matrix.";
 }
 

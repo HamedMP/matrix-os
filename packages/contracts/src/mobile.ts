@@ -44,6 +44,8 @@ export const MobileActionResultSchema = z.discriminatedUnion("result", [
   /** `decision` is what won, when the gateway knows it (it is never guessed). */
   z.object({ result: z.literal("already_decided"), decision: MobileActionDecisionSchema.optional() }).strict(),
   z.object({ result: z.literal("expired") }).strict(),
+  /** The approval was reopened after this push (answered, then undone): look again before answering. */
+  z.object({ result: z.literal("changed") }).strict(),
 ]);
 export type MobileActionResult = z.infer<typeof MobileActionResultSchema>;
 
