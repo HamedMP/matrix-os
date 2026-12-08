@@ -1,4 +1,8 @@
 import { Check, ShieldCheck } from "lucide-react";
+import { studioCommands, useRegistry } from "../studio/registry/index.js";
+
+/** WS-6's "New rabbit" Studio command; Her offers it only while it is registered (C7 hand-off). */
+const NEW_RABBIT_COMMAND = "rabbits.new";
 import type { BrainOnboardingSummary } from "@matrix-os/contracts/brain";
 
 /** C8: only what was actually created, from the database. Never an empty "Set up for you" list. */
@@ -9,6 +13,8 @@ export function DoneView({ summary, onClose, onAsk, onSeeSuggestions }: {
   onSeeSuggestions(): void;
 }) {
   const nothing = summary.apps.length === 0;
+  const commands = useRegistry(studioCommands);
+  const newRabbit = commands.find((command) => command.id === NEW_RABBIT_COMMAND);
   return (
     <div className="her-stage">
       <section className="her-done" aria-label="Brain setup finished">
@@ -28,6 +34,7 @@ export function DoneView({ summary, onClose, onAsk, onSeeSuggestions }: {
         <div className="her-done__actions">
           <button type="button" className="her-button her-button--primary" onClick={onClose}>Start using Matrix</button>
           <button type="button" className="her-button" onClick={onAsk}>Ask your brain</button>
+          {newRabbit ? <button type="button" className="her-button" onClick={() => { onClose(); newRabbit.run(); }}>Hatch your first rabbit</button> : null}
           {nothing ? <button type="button" className="her-button her-button--ghost" onClick={onSeeSuggestions}>See suggestions again</button> : null}
         </div>
       </section>
