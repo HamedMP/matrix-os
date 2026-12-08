@@ -29,6 +29,12 @@ function share(view: View, row: { share: number; tokenShare: number }): number {
   return Math.round((view === "cost" ? row.share : row.tokenShare) * 1000) / 10;
 }
 
+function staleNote({ label, observedAt }: FleetUsage["computers"][number]): string {
+  if (!observedAt) return `${label} is offline · no usage read yet.`;
+  if (observedAt.length === 10) return `${label}’s usage report is stale · through ${observedAt}.`;
+  return `${label} is offline · showing its usage from ${lastSeen.format(new Date(observedAt))}.`;
+}
+
 /** The total, its honesty notes (unknown sessions, unpriced requests, day zone) and the per-harness split. */
 function UsageHead({ usage, view, sessionsUnknown, dayZoneNote }: { usage: FleetUsage; view: View; sessionsUnknown: boolean; dayZoneNote: string | null }) {
   const unpriced = usage.summary.unpriced;
@@ -125,7 +131,7 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
       </div>
       {noneAnswered ? null : stale.map((row) => (
         <p key={row.computerId} className="mx-usage-stale" role="status">
-          {row.label} is offline{row.observedAt ? ` · showing its usage from ${lastSeen.format(new Date(row.observedAt))}` : " · no usage read yet"}.
+          {staleNote(row)}
         </p>
       ))}
       {noneAnswered ? (

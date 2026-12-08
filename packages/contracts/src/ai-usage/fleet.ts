@@ -13,7 +13,7 @@ export interface FleetComputerUsage {
   label: string;
   /** Null when the computer has never answered. */
   summary: UsageSummary | null;
-  /** When `summary` was read. */
+  /** When the summary was read, or the YYYY-MM-DD end date of a stale indexed report. */
   observedAt: string | null;
   stale: boolean;
   /** The computer's history is still indexing or some folders could not be read. */

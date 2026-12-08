@@ -6,7 +6,6 @@ import {
   type UsageSummary,
 } from "@matrix-os/contracts/ai-usage";
 import { MAX_FLEET_COMPUTERS } from "@matrix-os/contracts/ai-usage";
-import { usageSelection } from "./usage-selection";
 
 export type UsageSnapshot = ReturnType<typeof readUsageExport>;
 export type UsageRange = "1" | "7" | "30" | "90";
@@ -26,6 +25,8 @@ export interface RangeUsage {
   sessionsUnknown?: boolean;
   /** The computer has no report covering this range; the summary is empty, not a confirmed zero. */
   rangeUnavailable?: boolean;
+  /** Last report day in its own zone when the current window is missing. */
+  staleReportDay?: string;
 }
 
 type DailyRow = UsageSummary["daily"][number];
@@ -60,28 +61,36 @@ export function rangeUsage(snapshot: UsageSnapshot, range: UsageRange, timeZone:
   const days = Number(range);
   if (snapshot.history && !snapshot.events.length) {
     const reportZone = snapshot.history.timeZone ?? "UTC";
+    const endDay = usageDay(now.toISOString(), reportZone);
+    const reports = snapshot.history.reports.filter((report) => report.agent === "");
+    const current = reports.filter((report) => report.endDay === endDay);
+    const unavailable = (): RangeUsage => {
+      const lastReportDay = reports.reduce((latest, report) => report.endDay > latest ? report.endDay : latest, "");
+      return {
+        summary: summarizeUsage([], { timeZone: reportZone, endDay, days }),
+        dayTimeZone: reportZone,
+        rangeUnavailable: true,
+        staleReportDay: lastReportDay && lastReportDay < endDay ? lastReportDay : undefined,
+      };
+    };
     if (range === "1") {
       // An indexed computer keeps daily totals but no per-model or session detail for a single day.
-      const endDay = usageDay(now.toISOString(), reportZone);
-      const week = usageSelection(snapshot.history, "", "7").report;
-      const today = week?.summary.daily.find((day) => day.day === endDay);
-      const summary = today
-        ? { ...today, sessions: 0, activeDays: today.requests > 0 ? 1 : 0, daily: [today], models: [] }
-        : summarizeUsage([], { timeZone: reportZone, endDay, days });
-      return { summary, dayTimeZone: reportZone, sessionsUnknown: Boolean(today && today.requests > 0) };
+      const today = current.map((report) => report.summary.daily.find((day) => day.day === endDay)).find(Boolean);
+      if (!today) return unavailable();
+      const summary = { ...today, sessions: 0, activeDays: today.requests > 0 ? 1 : 0, daily: [today], models: [] };
+      return { summary, dayTimeZone: reportZone, sessionsUnknown: today.requests > 0 };
     }
     // Only an exact report, or one long enough to derive the window from its daily rows; never all-time for 30d.
-    const exact = snapshot.history.reports.find((report) => report.agent === "" && report.id === range);
+    const exact = current.find((report) => report.id === range);
     if (exact) return { summary: exact.summary, dayTimeZone: reportZone };
-    const endDay = usageDay(now.toISOString(), reportZone);
-    const longer = snapshot.history.reports
-      .filter((report) => report.agent === "" && report.days >= days && report.summary.daily.length > 0)
+    const longer = current
+      .filter((report) => report.days >= days && report.summary.daily.some((row) => row.day === endDay))
       .sort((a, b) => a.days - b.days)[0];
     if (longer) {
       const summary = summaryFromDaily(longer.summary.daily, endDay, days, reportZone);
       return { summary, dayTimeZone: reportZone, ...(summary.requests > 0 ? { sessionsUnknown: true } : {}) };
     }
-    return { summary: summarizeUsage([], { timeZone: reportZone, endDay, days }), dayTimeZone: reportZone, rangeUnavailable: true };
+    return unavailable();
   }
   return { summary: summarizeUsage(snapshot.events, { timeZone, endDay: usageDay(now.toISOString(), timeZone), days }) };
 }
@@ -97,6 +106,7 @@ function rangeFields(snapshot: UsageSnapshot, range: UsageRange, timeZone: strin
     ...(result.dayTimeZone ? { dayTimeZone: result.dayTimeZone } : {}),
     ...(result.sessionsUnknown ? { sessionsUnknown: true } : {}),
     ...(result.rangeUnavailable ? { rangeUnavailable: true } : {}),
+    ...(result.staleReportDay ? { stale: true, observedAt: result.staleReportDay } : {}),
   };
 }
 
@@ -170,14 +180,15 @@ export async function loadFleetUsage(input: {
     return readUsageExport(snapshot);
   }));
   input.signal?.throwIfAborted();
+  const loadedAt = now();
   return computers.map((computer, index) => {
     const result = results[index]!;
     if (result.status === "fulfilled") {
-      const observedAt = now().toISOString();
+      const observedAt = loadedAt.toISOString();
       input.cache.set(computer.id, { snapshot: result.value, observedAt });
       return {
         computerId: computer.id, label: computer.label, observedAt, stale: false,
-        ...rangeFields(result.value, input.range, input.timeZone, now()),
+        ...rangeFields(result.value, input.range, input.timeZone, loadedAt),
         incomplete: historyIncomplete(result.value),
       };
     }
@@ -186,7 +197,7 @@ export async function loadFleetUsage(input: {
     return {
       computerId: computer.id, label: computer.label, stale: true,
       observedAt: cached?.observedAt ?? null,
-      ...(cached ? rangeFields(cached.snapshot, input.range, input.timeZone, now()) : { summary: null }),
+      ...(cached ? rangeFields(cached.snapshot, input.range, input.timeZone, loadedAt) : { summary: null }),
       incomplete: cached ? historyIncomplete(cached.snapshot) : false,
     };
   });

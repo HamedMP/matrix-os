@@ -118,6 +118,32 @@ describe("indexed history: today, sessions and partial spend", () => {
   });
   const indexed = (days: ReturnType<typeof day>[]) => ({ version: 1 as const, events: [], issues: 0, history: { timeZone: "UTC", reports: [week(days)], coverage } });
 
+  it.each(["1", "7", "30", "90"] as const)("marks an older indexed report stale and excludes it from range %s", async (range) => {
+    const report = { ...week([day("2026-12-08", 4)]), id: range === "1" ? "7" : range, days: range === "1" ? 7 : Number(range) };
+    const history = { ...indexed([]).history, timeZone: "Asia/Tokyo", reports: [report] };
+    const load = async () => ({ ...snapshot([]), history });
+    const [part] = await loadFleetUsage({
+      computers: [computers[0]!], cache: createFleetUsageCache(), range, timeZone: "UTC", load,
+      now: () => new Date("2026-12-08T16:00:00Z"),
+    });
+    expect(part).toMatchObject({
+      stale: true, observedAt: "2026-12-08", rangeUnavailable: true, summary: { requests: 0 },
+    });
+  });
+
+  it("shows a dated stale note for an answered computer whose report misses Today", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-09T12:00:00Z") });
+    try {
+      render(<AiUsagePage computers={[computers[0]!]} load={async () => indexed([day("2026-12-08", 4)])} timeZone="UTC" />);
+      fireEvent.mouseDown(await screen.findByRole("tab", { name: "Today" }), { button: 0 });
+      expect(await screen.findByText("This computer’s usage report is stale · through 2026-12-08.")).toBeTruthy();
+      expect(screen.getByText(/This range isn't available for This computer yet/)).toBeTruthy();
+      expect(screen.queryByText("No AI usage yet")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("never shows all-time totals for 30d: derives them from daily rows, or says the range is unavailable (Codex P1)", async () => {
     const { rangeUsage } = await import("../../../packages/ui/src/ai-usage/fleet-usage.js");
     const at = new Date("2026-12-08T12:00:00.000Z");
