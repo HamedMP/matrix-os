@@ -2,10 +2,12 @@ import { appOsFailure } from "@matrix-os/contracts/app-os";
 import { registerOperationHandler } from "../public-api/operation-handlers.js";
 import { createThemeStore, ThemeConflictError, ThemeRejectedError } from "./apply.js";
 import { listThemes } from "./catalog.js";
+import { startThemeWatcher } from "./watcher.js";
 
 /** Serves `themes.*` (spec 2773 B2) from the owner's home. Without a home path every theme op answers `unavailable`. */
-export function registerThemeOperations(deps: { homePath: string | null }): void {
+export function registerThemeOperations(deps: { homePath: string | null }): { close(): void } {
   const store = deps.homePath ? createThemeStore(deps.homePath) : null;
+  const watcher = deps.homePath ? startThemeWatcher(deps.homePath) : null;
   registerOperationHandler("themes.list", async (_principal, input, ctx) => {
     if (!deps.homePath || !await ctx.isEnabled("studio_v2_api")) return appOsFailure("unavailable");
     return { ok: true, result: await listThemes(deps.homePath, input.has ? { has: input.has } : {}) };
@@ -30,4 +32,5 @@ export function registerThemeOperations(deps: { homePath: string | null }): void
       throw error;
     }
   });
+  return { close: () => watcher?.close() };
 }

@@ -1798,6 +1798,43 @@
         }
       }
     },
+    "/api/v1/themes.events": {
+      "summary": "Follow theme changes",
+      "x-matrix-stream": {
+        "operation": "themes.events",
+        "socket": "/ws/app-os",
+        "stability": "beta",
+        "scope": "system.read",
+        "input": {
+          "type": "object",
+          "properties": {
+            "after": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9]{1,24}\\.[0-9]{1,16}$"
+            }
+          },
+          "additionalProperties": false
+        },
+        "event": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "catalog",
+                "active"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
     "/api/v1/themes.apply": {
       "post": {
         "operationId": "themes.apply",
