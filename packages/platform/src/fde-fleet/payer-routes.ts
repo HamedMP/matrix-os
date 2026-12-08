@@ -10,7 +10,7 @@ import type { Kysely } from "kysely";
 import type { ActorResolver } from "../organizations/actor.js";
 import type { TeamOrgGate } from "../team/feature-gate.js";
 import { mapTeamError, noStore, parseOrganizationId, parseTeamJson, requireTeamActor, teamJson } from "../team/http.js";
-import type { OrgAccessDeps } from "../team/org-access.js";
+import { reconcileOrFail, type OrgAccessDeps } from "../team/org-access.js";
 import { requireFleetPermission } from "./access.js";
 import type { FdeFleetDatabase } from "./database.js";
 import type { OrganizationPayers } from "./payer.js";
@@ -32,7 +32,7 @@ export function createPayerRoutes(options: Pick<OrgAccessDeps, "projection"> & {
   };
   const rights = async (context: { actorId: string; organizationId: string }, permission: "billing.payer.request" | "billing.payer.decide", fresh = false) => {
     // A change or decision refreshes roles from Clerk first, so a just-demoted admin is refused at once.
-    if (fresh) await options.projection.reconcile(context.organizationId);
+    if (fresh) await reconcileOrFail(options.projection, context.organizationId);
     const permissions = await requireFleetPermission(options.db, { ...context, permission, isCurrentMember: (input) => options.projection.isCurrentMember(input) });
     return { canRequest: permissions.has("billing.payer.request"), canDecide: permissions.has("billing.payer.decide") };
   };

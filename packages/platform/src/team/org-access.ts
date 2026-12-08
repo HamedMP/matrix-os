@@ -21,7 +21,7 @@ export interface OrgAccess {
 }
 
 export async function requireOrgMember(deps: OrgAccessDeps, input: { organizationId: string; actorId: string; reconcile?: boolean }): Promise<OrgAccess> {
-  if (input.reconcile) await deps.projection.reconcile(input.organizationId);
+  if (input.reconcile) await reconcileOrFail(deps.projection, input.organizationId);
   if (!(await deps.projection.isCurrentMember({ organizationId: input.organizationId, actorId: input.actorId }))) {
     throw new TeamOrgError("not_found", "Organization not found");
   }

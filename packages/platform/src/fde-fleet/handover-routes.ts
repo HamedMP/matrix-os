@@ -11,7 +11,7 @@ import type { Kysely } from "kysely";
 import type { ActorResolver } from "../organizations/actor.js";
 import type { TeamOrgGate } from "../team/feature-gate.js";
 import { mapTeamError, noStore, parseOrganizationId, parseTeamJson, requireTeamActor, teamJson, TeamOrgError } from "../team/http.js";
-import type { OrgAccessDeps } from "../team/org-access.js";
+import { reconcileOrFail, type OrgAccessDeps } from "../team/org-access.js";
 import { fleetPermissionSet } from "./access.js";
 import type { FdeFleetDatabase } from "./database.js";
 import type { FdeHandovers } from "./handover.js";
@@ -67,7 +67,7 @@ export function createHandoverRoutes(options: Pick<OrgAccessDeps, "projection"> 
         if (!(await isActiveFde(context))) throw new TeamOrgError("forbidden", "Forbidden");
         if (!options.resolveStepUp || !(await options.resolveStepUp(c, context.actorId))) throw new TeamOrgError("forbidden", "Sign in again to hand over");
         // The new owner must be a customer admin by Clerk's current roles, not ones up to 60 s old.
-        await options.projection.reconcile(context.organizationId);
+        await reconcileOrFail(options.projection, context.organizationId);
       }
       noStore(c);
       return c.json(HandoverSchema.parse(await options.handovers.start({ ...input, ...context })));

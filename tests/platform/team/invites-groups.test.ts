@@ -31,8 +31,10 @@ describe("Team groups and invites (spec 2789 A2)", () => {
   let upstream: TeamInviteUpstream & { createInvitation: ReturnType<typeof vi.fn>; revokeInvitation: ReturnType<typeof vi.fn> };
   let logs: string[];
   let extraMembers: string[];
+  let clerkDown = false;
 
   beforeEach(async () => {
+    clerkDown = false;
     fixture = await createTestPlatformDb();
     db = fixture.db.kysely as unknown as Kysely<TeamOrgDatabase>;
     await bootstrapPlatformOrganizationDatabase(db);
@@ -45,10 +47,13 @@ describe("Team groups and invites (spec 2789 A2)", () => {
       now: () => clock,
       upstream: {
         listOrganizationsForActor: async () => [org],
-        listMembers: async () => ({
-          organization: { organizationId: org, name: "Northwind", slug: "northwind", aiSubmission: "members", sourceUpdatedAt: new Date(1_000) },
-          members: [admin, member, ...extraMembers].map((actorId) => ({ membershipId: `orgmem_${actorId}`, actorId, role: actorId === admin ? "org:admin" : "org:member", sourceUpdatedAt: new Date(1_000) })),
-        }),
+        listMembers: async () => {
+          if (clerkDown) throw new Error("Clerk upstream responded 503");
+          return {
+            organization: { organizationId: org, name: "Northwind", slug: "northwind", aiSubmission: "members", sourceUpdatedAt: new Date(1_000) },
+            members: [admin, member, ...extraMembers].map((actorId) => ({ membershipId: `orgmem_${actorId}`, actorId, role: actorId === admin ? "org:admin" : "org:member", sourceUpdatedAt: new Date(1_000) })),
+          };
+        },
       },
     });
     await projection.reconcile(org);
@@ -309,5 +314,12 @@ describe("Team groups and invites (spec 2789 A2)", () => {
     expect(audit.map((entry) => entry.action)).toEqual(["team.group.created", "team.group.renamed", "team.invite.created", "team.invite.revoked", "team.invite.restored"]);
     expect(new Set(audit.map((entry) => entry.actor_id))).toEqual(new Set([admin]));
     expect(JSON.stringify(audit)).not.toContain("ava@");
+  });
+
+  it("refuses an admin write when Clerk's roles cannot be refreshed, instead of trusting the stored role", async () => {
+    const { call } = await app();
+    clerkDown = true;
+    expect((await call("POST", `/api/organizations/${org}/groups`, { name: "Ops" })).status).toBe(503);
+    expect(await db.selectFrom("organization_groups").select("group_id").execute()).toEqual([]);
   });
 });
