@@ -77,10 +77,20 @@ describe('claim routes', () => {
     }
     await redeemFreeTierInvite(db, 'user_a');
     await insertFreeMetalRuntime(db, { machineId: 'ws16-used', clerkUserId: 'user_a', handle: 'alice', at: T0, status: 'provisioning' });
-    if (explicit) expect(await (await claim()).json()).toMatchObject({ state: 'claimed', next: 'provision_free' });
+    const config = loadGrowthConfig({ PLATFORM_SECRET: SECRET });
+    if (!config.ok) throw new Error('config');
+    const waitlist = createWaitlistRoutes({ ...deps, config: config.config });
+    const mine = async () => (await (await waitlist.request('/api/growth/waitlist/me', {
+      headers: { 'x-test-user': 'user_a' },
+    })).json()).entries;
+    if (explicit) {
+      expect(await (await claim()).json()).toMatchObject({ state: 'claimed', next: 'provision_free' });
+      expect(await mine()).toMatchObject([{ status: 'claimed', hold: { state: 'claimed' } }]);
+    }
     await db.executor.updateTable('user_machines').set({ status: 'running' }).where('machine_id', '=', 'ws16-used').execute();
     expect(await (await call(`/api/growth/waitlist/claim/${token}`)).json()).toMatchObject({ state: 'used' });
     expect(await (await claim()).json()).toMatchObject({ code: 'hold_used' });
+    if (explicit) expect(await mine()).toEqual([]);
   });
 
   it('refuses a leaked claim link for another owner with 403', async () => {
