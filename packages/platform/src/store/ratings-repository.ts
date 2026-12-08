@@ -4,6 +4,8 @@ import { StoreError, type StoreReviewPage } from '@matrix-os/contracts/store';
 import type { PlatformDB } from '../db.js';
 
 const REVIEWS_PAGE = 20;
+/** The last page of reviews served starts here; no cursor is handed out past it. */
+const REVIEWS_MAX_OFFSET = 2000;
 
 /**
  * A `store_installs` row (one per listing, owner and computer) is in one of three states:
@@ -116,18 +118,20 @@ export async function listStoreReviews(db: PlatformDB, listingId: string, cursor
     const parsed = /^o(\d{1,4})$/.exec(cursor);
     if (!parsed) throw new StoreError('invalid_request');
     offset = Number(parsed[1]);
-    if (offset > 2000) throw new StoreError('invalid_request');
+    if (offset > REVIEWS_MAX_OFFSET) throw new StoreError('invalid_request');
   }
+  const nextOffset = offset + REVIEWS_PAGE;
   const listing = await db.executor.selectFrom('store_listings').select(['rating_sum', 'rating_count'])
     .where('id', '=', listingId).where('status', '=', 'live').where('visibility', '=', 'public').executeTakeFirst();
   if (!listing) throw new StoreError('not_found');
   const rows = await db.executor.selectFrom('store_ratings').select(['rating', 'review', 'updated_at'])
     .where('listing_id', '=', listingId).where(sql<boolean>`review IS NOT NULL AND length(review) > 0`)
-    .orderBy('updated_at', 'desc').offset(offset).limit(REVIEWS_PAGE + 1).execute();
+    .orderBy('updated_at', 'desc').orderBy('user_id', 'asc').offset(offset).limit(REVIEWS_PAGE + 1).execute();
   return {
     rating: { average: listing.rating_count > 0 ? Math.round((listing.rating_sum / listing.rating_count) * 10) / 10 : 0, count: listing.rating_count },
     // Reviews carry no reviewer identity: the Store shows aggregates and text only.
     items: rows.slice(0, REVIEWS_PAGE).map(r => ({ rating: r.rating, review: r.review ?? '', updatedAt: r.updated_at })),
-    nextCursor: rows.length > REVIEWS_PAGE ? `o${offset + REVIEWS_PAGE}` : null,
+    // A cursor is a promise that the next request is served: none past the last supported page.
+    nextCursor: rows.length > REVIEWS_PAGE && nextOffset <= REVIEWS_MAX_OFFSET ? `o${nextOffset}` : null,
   };
 }
