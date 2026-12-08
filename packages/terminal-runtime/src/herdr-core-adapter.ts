@@ -38,10 +38,11 @@ const CALL_TIMEOUT_MS = 5_000;
 /** Scrollback the core replays on attach; the client keeps its own buffer. */
 const ATTACH_HISTORY_LINES = 2_000;
 const READ_FULL_LINES = 10_000;
-const MAX_LIST = 2_048;
+/** Exit addresses remembered per observer, to report each once. */
+const MAX_REPORTED_EXITS = 2_048;
 const MAX_EVENT_LINE_BYTES = 4 * 1024 * 1024;
 const MAX_OPEN_STREAMS = 256;
-/** Workspace lists read at once by statuses(); each list is bounded by MAX_LIST. */
+/** Workspace lists read at once by statuses(). */
 const STATUS_READ_CONCURRENCY = 8;
 
 const LabelsSchema = z.record(z.string().max(128), z.string().max(1_024)).nullable().optional().catch(null);
@@ -60,7 +61,10 @@ const TerminalSchema = z.object({
   status_ms: z.number().int().min(0).nullable().optional().catch(null),
 });
 type HerdrTerminal = z.infer<typeof TerminalSchema>;
-const ListSchema = z.object({ terminals: z.array(z.unknown()).max(MAX_LIST) });
+// No count bound: tabs are uncapped (spec 2772 E4), and a workspace that cannot be
+// listed cannot be observed or cleaned up. The core's frame (16 MiB) and event line
+// (MAX_EVENT_LINE_BYTES) limits bound what is read.
+const ListSchema = z.object({ terminals: z.array(z.unknown()) });
 const RunSchema = z.object({ address: z.string().max(64) });
 const ReadSchema = z.object({ text: z.string() });
 const EventSchema = z.object({
@@ -295,9 +299,13 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
 
   async closeTab(sessionName: string, tabId: number, remove = true): Promise<void> {
     const address = herdrTabIdToAddress(tabId);
-    const owned = (await this.listWorkspace(sessionName, {}, true)).some((terminal) => terminal.address === address);
+    // One terminal, not the workspace's list: a failed launch is rolled back at any workspace size.
+    const got = TerminalSchema.safeParse(await this.call("terminal.get", { terminal: address }).catch((error: unknown) => {
+      if (notFound(error)) return null;
+      throw error;
+    }));
     // E6: never end a terminal that is not this workspace's.
-    if (!owned) return;
+    if (!got.success || !isMatrixTerminal(got.data.labels) || got.data.labels?.[HERDR_LABEL.workspace] !== sessionName) return;
     if (remove) this.dropStream(address);
     await this.end(address, remove);
   }
@@ -440,17 +448,16 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
   /**
    * Status facts of the live Matrix terminals in these herdr workspaces (spec
    * 2772 E3): what agents report through OSC 7501 and hooks, with no status
-   * files or sweeps. Tabs are uncapped (E4), so the read is one bounded list
-   * per workspace, never one list of every terminal. A workspace whose own list
-   * is over the bound is skipped with a warning; a failed call still fails the
-   * read, so the status index keeps its last facts.
+   * files or sweeps. Tabs are uncapped (E4), so the read is one list per
+   * workspace, never one list of every terminal. A failed call fails the read,
+   * so the status index keeps its last facts.
    */
   async statuses(sessionNames: readonly string[]): Promise<ReadonlyMap<string, HerdrStatusFact>> {
     const facts = new Map<string, HerdrStatusFact>();
     const names = [...new Set(sessionNames)].filter(isHerdrSessionName);
     for (let start = 0; start < names.length; start += STATUS_READ_CONCURRENCY) {
       const groups = await Promise.all(names.slice(start, start + STATUS_READ_CONCURRENCY)
-        .map((sessionName) => this.listWorkspaceForStatuses(sessionName)));
+        .map((sessionName) => this.listWorkspace(sessionName)));
       for (const terminal of groups.flat()) {
         const paneId = herdrPaneId(terminal.address);
         if (!paneId || !terminal.status || isFinished(terminal)) continue;
@@ -462,18 +469,6 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
       }
     }
     return facts;
-  }
-
-  private async listWorkspaceForStatuses(sessionName: string): Promise<HerdrTerminal[]> {
-    const result = await this.call("terminal.list", {
-      labels: { [HERDR_LABEL.owner]: MATRIX_OWNER_VALUE, [HERDR_LABEL.workspace]: sessionName },
-    });
-    const listed = (result as { terminals?: unknown } | null)?.terminals;
-    if (Array.isArray(listed) && listed.length > MAX_LIST) {
-      console.warn("[terminal-runtime] herdr workspace has too many terminals to read statuses:", listed.length);
-      return [];
-    }
-    return terminals(result);
   }
 
   /** Each viewer sets its own size on attach; there is no session-wide grid. */
@@ -541,7 +536,7 @@ export function followWorkspaceExits(options: {
     const timer = setTimeout(() => fail(new TerminalRuntimeError("unavailable")), options.timeoutMs);
     const finished = (address: string, exitCode: unknown) => {
       if (reported.has(address)) return;
-      if (reported.size >= MAX_LIST) reported.clear();
+      if (reported.size >= MAX_REPORTED_EXITS) reported.clear();
       reported.add(address);
       options.onFinished(address, typeof exitCode === "number" && Number.isInteger(exitCode) ? exitCode : null);
     };
@@ -553,7 +548,7 @@ export function followWorkspaceExits(options: {
         return;
       }
       if (stage === "subscribe") {
-        const snapshot = z.object({ terminals: z.array(z.unknown()).max(MAX_LIST) }).safeParse(message.result);
+        const snapshot = ListSchema.safeParse(message.result);
         if (!snapshot.success) throw new TerminalRuntimeError("unavailable");
         stage = "events";
         clearTimeout(timer);

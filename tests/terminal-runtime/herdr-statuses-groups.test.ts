@@ -1,6 +1,6 @@
 // Detects: herdr agent statuses freezing once the owner has more than 2,048 Matrix
 // terminals across all workspaces (spec 2772 E3/E4: tabs are uncapped). statuses()
-// reads one bounded list per workspace, so the total never trips the list bound.
+// reads one list per workspace, never one list of every terminal.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TerminalRuntimeError } from "../../packages/terminal-runtime/src/errors.js";
 import { HerdrCoreRuntimeAdapter } from "../../packages/terminal-runtime/src/herdr-core-adapter.js";
@@ -51,16 +51,11 @@ describe("herdr statuses in bounded groups", () => {
     expect(call).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps the other workspaces' facts when one workspace alone is over the bound", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    try {
-      const { adapter } = adapterWith({ [WS_A]: terminalsFor(WS_A, 0, 10), [WS_HUGE]: terminalsFor(WS_HUGE, 10, 2_049) });
-      const facts = await adapter.statuses([WS_A, WS_HUGE]);
-      expect(facts.size).toBe(10);
-      expect(warn).toHaveBeenCalled();
-    } finally {
-      warn.mockRestore();
-    }
+  // A workspace is uncapped too (E4): its statuses are read, not skipped.
+  it("reads a single workspace of more than 2,048 terminals", async () => {
+    const { adapter } = adapterWith({ [WS_A]: terminalsFor(WS_A, 0, 10), [WS_HUGE]: terminalsFor(WS_HUGE, 10, 2_049) });
+    const facts = await adapter.statuses([WS_A, WS_HUGE]);
+    expect(facts.size).toBe(2_059);
   });
 
   it("still fails the read when the core is unavailable, so the index keeps its last facts", async () => {
