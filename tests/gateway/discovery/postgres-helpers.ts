@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { Kysely, PostgresDialect, sql } from "kysely";
+import { Kysely, PostgresDialect, sql, type PostgresDialectConfig } from "kysely";
 import pg from "pg";
 
 export const POSTGRES_URL = process.env.MATRIX_TEST_POSTGRES_URL;
@@ -10,10 +10,10 @@ export async function createPostgresSchema() {
   const admin = new pg.Pool({ connectionString: POSTGRES_URL, max: 1 });
   await admin.query(`CREATE SCHEMA ${schema}`);
   const pools: pg.Pool[] = [];
-  const connect = (max = 4) => {
+  const connect = (max = 4, onCreateConnection?: PostgresDialectConfig["onCreateConnection"]) => {
     const pool = new pg.Pool({ connectionString: POSTGRES_URL, max, options: `-c search_path=${schema}` });
     pools.push(pool);
-    return new Kysely<any>({ dialect: new PostgresDialect({ pool }) });
+    return new Kysely<any>({ dialect: new PostgresDialect({ pool, onCreateConnection }) });
   };
   return {
     schema,

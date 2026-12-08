@@ -67,19 +67,30 @@ export async function listDiscoveryEvents(db: DiscoveryDb, programmeId: string, 
   const bounded = Math.min(Math.max(limit, 1), DISCOVERY_EVENT_PAGE_MAX);
   const pending = await db.selectFrom("discovery_events").select("seq").where("programme_id", "=", programmeId).where("cursor_seq", "is", null).where(settled).limit(1).executeTakeFirst();
   if (pending) await numberDiscoveryEvents(db, programmeId);
-  const [rows, watermark] = await Promise.all([
-    db.selectFrom("discovery_events").selectAll().where("programme_id", "=", programmeId).where("cursor_seq", ">", String(after))
-      .orderBy("cursor_seq", "asc").limit(bounded).execute(),
-    db.selectFrom("discovery_event_watermarks").select("pruned_through").where("programme_id", "=", programmeId).executeTakeFirst(),
-  ]);
-  const items: DiscoveryEvent[] = rows.map((row) => ({
-    seq: Number(row.cursor_seq),
-    programmeId: row.programme_id,
-    type: row.type as DiscoveryEventType,
-    payload: (typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload) as DiscoveryEvent["payload"],
-    at: new Date(row.at).toISOString(),
-  }));
-  const prunedThrough = watermark ? Number(watermark.pruned_through) : 0;
+  // The watermark and page must share a snapshot. Keep the watermark row even
+  // if retention removed the entire page.
+  const watermark = db.selectNoFrom(
+    db.selectFrom("discovery_event_watermarks").select("pruned_through").where("programme_id", "=", programmeId).as("pruned_through"),
+  ).as("watermark");
+  const page = db.selectFrom("discovery_events").select(["cursor_seq", "type", "payload", "at"])
+    .where("programme_id", "=", programmeId).where("cursor_seq", ">", String(after))
+    .orderBy("cursor_seq", "asc").limit(bounded).as("page");
+  const rows = await db.selectFrom(watermark).leftJoin(page, (join) => join.onTrue())
+    .selectAll()
+    .orderBy("page.cursor_seq", "asc")
+    .execute();
+  const items: DiscoveryEvent[] = [];
+  for (const row of rows) {
+    if (row.at === null) continue;
+    items.push({
+      seq: Number(row.cursor_seq),
+      programmeId,
+      type: row.type as DiscoveryEventType,
+      payload: (typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload) as DiscoveryEvent["payload"],
+      at: new Date(row.at).toISOString(),
+    });
+  }
+  const prunedThrough = Number(rows[0]?.pruned_through ?? 0);
   return { items, cursor: items.at(-1)?.seq ?? after, gap: after < prunedThrough };
 }
 
