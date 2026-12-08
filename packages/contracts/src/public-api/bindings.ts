@@ -25,6 +25,16 @@ const bindings = {
     cli: { group: "api", verb: "describe" },
     mcp: { server: "core", name: "system_describe" },
   },
+  "computers.list": {
+    title: "List your computers", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
+    cli: { group: "computers", verb: "ls", aliases: ["list"] },
+    mcp: { server: "core" },
+  },
+  "computers.get": {
+    title: "Show one computer", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
+    cli: { group: "computers", verb: "show", positional: ["computer"] },
+    mcp: { server: "core" },
+  },
   "terminal.tabs.list": {
     title: "List terminal tabs", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
     cliExempt: "served by the existing `matrix shell list`",

@@ -312,6 +312,11 @@ export interface MatrixOSBridge {
   app: { name: string };
   /** Current theme as CSS custom properties; replaced when the theme changes. */
   theme: Record<string, string>;
+  /**
+   * Read-only Studio v2 feature flags of the owner (`studio_v2`, `studio_v2_office`, …),
+   * a snapshot taken when the app loaded. Unknown and unloaded flags are `false`.
+   */
+  readonly features: Readonly<Record<string, boolean>>;
   /** Active design id, also set as `data-matrix-design` on the root element. */
   design: string;
 

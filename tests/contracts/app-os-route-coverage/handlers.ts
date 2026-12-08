@@ -8,17 +8,30 @@ function resolved(node: ts.Expression, modules: Modules): ts.Node | undefined {
   return ts.isIdentifier(node) ? valueOf(node, modules) : node;
 }
 
-/** Whether a handler calls `upgradeWebSocket`: as itself, in its body, by name, or in the function that makes it. */
-export function upgrades(handler: ts.Expression, modules: Modules): boolean {
-  const isUpgrade = (node: ts.Node): boolean => {
-    if (!ts.isCallExpression(node)) return false;
-    const { expression: callee } = node;
-    return (ts.isPropertyAccessExpression(callee) ? callee.name : callee).getText() === "upgradeWebSocket";
-  };
-  const contains = (node: ts.Node): boolean => isUpgrade(node) || ts.forEachChild(node, contains) === true;
+const isUpgrade = (node: ts.Node): boolean => {
+  if (!ts.isCallExpression(node)) return false;
+  const { expression: callee } = node;
+  return (ts.isPropertyAccessExpression(callee) ? callee.name : callee).getText() === "upgradeWebSocket";
+};
+const contains = (node: ts.Node): boolean => isUpgrade(node) || ts.forEachChild(node, contains) === true;
+const BRANCH = new Set([ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken]);
+
+/**
+ * Whether a handler calls `upgradeWebSocket`: as itself, in its body, by name,
+ * or in the function that makes it. A handler that is one of several, such as
+ * `ready && create(hub)` or `handler ?? unavailable`, upgrades when one of them does.
+ */
+export function upgrades(handler: ts.Expression, modules: Modules, seen: Set<ts.Node> = new Set()): boolean {
   const value = resolved(handler, modules);
-  const maker = value && ts.isCallExpression(value) ? calledFunction(value.expression, modules) : null;
-  return (value !== undefined && contains(value)) || (maker !== null && contains(maker));
+  if (value === undefined || seen.has(value)) return false;
+  seen.add(value);
+  if (ts.isParenthesizedExpression(value)) return upgrades(value.expression, modules, seen);
+  if (ts.isBinaryExpression(value) && BRANCH.has(value.operatorToken.kind)) {
+    return upgrades(value.left, modules, seen) || upgrades(value.right, modules, seen);
+  }
+  if (ts.isConditionalExpression(value)) return upgrades(value.whenTrue, modules, seen) || upgrades(value.whenFalse, modules, seen);
+  const maker = ts.isCallExpression(value) ? calledFunction(value.expression, modules) : null;
+  return contains(value) || (maker !== null && contains(maker));
 }
 
 /** Whether a handler is middleware: it takes `next`, or it is Hono's body limit. */

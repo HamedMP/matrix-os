@@ -399,20 +399,20 @@ describe("os.describe", () => {
 
   it("reports denied, undeclared, approval and availability without needing a scope", async () => {
     const gateway = createGateway(home, { streams: true });
-    const names = ["permissions.request", "kernel.submit", "terminal.tabs.list", "terminal.events", "terminal.tab.attach", "system.describe"];
+    const names = ["permissions.request", "kernel.submit", "terminal.tabs.list", "terminal.events", "terminal.tab.attach", "system.describe", "computers.list", "computers.get"];
     expect(await states(gateway)).toEqual(Object.fromEntries(names.map((name) => [name, "denied"])));
     await installApp(home, "term", { permissions: ["terminal.list"] });
     expect(await states(gateway)).toEqual({
       "permissions.request": "undeclared",
       "kernel.submit": "needs_approval", "terminal.tabs.list": "available", "terminal.events": "available", "terminal.tab.attach": "undeclared",
-      "system.describe": "undeclared",
+      "system.describe": "undeclared", "computers.list": "undeclared", "computers.get": "undeclared",
     });
     await installApp(home, "term", { permissions: ["terminal.control"] });
     await gateway.grant("term", "terminal.control");
     expect(await states(gateway)).toEqual({
       "permissions.request": "available",
       "kernel.submit": "needs_approval", "terminal.tabs.list": "undeclared", "terminal.events": "undeclared", "terminal.tab.attach": "available",
-      "system.describe": "undeclared",
+      "system.describe": "undeclared", "computers.list": "undeclared", "computers.get": "undeclared",
     });
   });
 
@@ -422,7 +422,7 @@ describe("os.describe", () => {
     expect(await states(createGateway(home, { streams: true, terminal: null }))).toEqual({
       "permissions.request": "available",
       "kernel.submit": "needs_approval", "terminal.tabs.list": "unavailable", "terminal.events": "unavailable", "terminal.tab.attach": "unavailable",
-      "system.describe": "undeclared",
+      "system.describe": "undeclared", "computers.list": "undeclared", "computers.get": "undeclared",
     });
     await writeFile(join(home, "system/app-os-grants.json"), "{");
     expect(await states(createGateway(home, { streams: true }))).toMatchObject({

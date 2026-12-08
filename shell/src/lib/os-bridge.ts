@@ -11,6 +11,47 @@ import {
 import { APP_FILES_BRIDGE_PATH, MAX_APP_FILE_REQUEST_BYTES } from "@matrix-os/contracts/app-files";
 import { buildFilesBridgeSource } from "./os-bridge-files";
 import { buildOfficeHomeBridgeSource, MAX_OFFICE_HOME_REQUEST_BYTES, OFFICE_HOME_BRIDGE_PATH } from "./os-bridge-office";
+import { createMatrixClient, type MatrixClient } from "@matrix-os/client";
+import { STUDIO_V2_FLAG_NAMES, type StudioV2Flag } from "@matrix-os/contracts/public-api";
+
+/**
+ * `MatrixOS.features` (spec 2773 F2, WS-10): a read-only snapshot of the
+ * owner's Studio v2 flags for sandboxed apps, from the same `system.describe`
+ * the SDK reads. Off until the first read succeeds.
+ */
+export type BridgeFeatures = Readonly<Record<StudioV2Flag, boolean>>;
+export const BRIDGE_FEATURES_REFRESH_MS = 60_000;
+const allOff = (): Record<StudioV2Flag, boolean> =>
+  Object.fromEntries(STUDIO_V2_FLAG_NAMES.map((flag) => [flag, false])) as Record<StudioV2Flag, boolean>;
+let bridgeFeatures: Record<StudioV2Flag, boolean> = allOff();
+let bridgeFeaturesReadAt = Number.NEGATIVE_INFINITY;
+let bridgeClient: MatrixClient | null = null;
+
+export function sanitizeBridgeFeatures(input: unknown): BridgeFeatures {
+  const out = allOff();
+  if (input && typeof input === "object") {
+    for (const flag of STUDIO_V2_FLAG_NAMES) out[flag] = (input as Record<string, unknown>)[flag] === true;
+  }
+  return out;
+}
+
+async function refreshBridgeFeatures(): Promise<void> {
+  try {
+    bridgeClient ??= createMatrixClient({ platformUrl: "", gatewayUrl: "", auth: { kind: "session" } });
+    bridgeFeatures = { ...sanitizeBridgeFeatures((await bridgeClient.describe({ timeoutMs: 5_000 })).flags) };
+  } catch (err: unknown) {
+    console.warn("[os-bridge] feature snapshot unavailable", err instanceof Error ? err.name : "UnknownError");
+  }
+}
+
+/** The last snapshot; starts a background refresh when it is older than a minute. */
+export function readBridgeFeatures(): BridgeFeatures {
+  if (typeof window !== "undefined" && Date.now() - bridgeFeaturesReadAt >= BRIDGE_FEATURES_REFRESH_MS) {
+    bridgeFeaturesReadAt = Date.now();
+    void refreshBridgeFeatures();
+  }
+  return bridgeFeatures;
+}
 
 export type BridgeMessage =
   | { type: "os:generate"; app: string; payload: { context: string } }
@@ -221,7 +262,9 @@ export function buildBridgeScript(
   themeVars?: ThemeVars,
   design?: string,
   participant?: CollaborationParticipant | null,
+  features: unknown = readBridgeFeatures(),
 ): string {
+  const featuresJson = JSON.stringify(sanitizeBridgeFeatures(features));
   const inventoryIdentity = appName.replace(/^apps\//, "");
   const useOwnerInventory = isAppGalleryInventoryIdentity(inventoryIdentity);
   const designId = sanitizeDesignId(design);
@@ -239,6 +282,7 @@ export function buildBridgeScript(
   var app = ${JSON.stringify(appName)};
   var currentTheme = ${themeJson};
   var currentDesign = ${JSON.stringify(designId)};
+  var currentFeatures = Object.freeze(${featuresJson});
   var storedValuePrefix = ${JSON.stringify(APP_BRIDGE_STORED_VALUE_PREFIX)};
 
   var pendingFetches = [];
@@ -499,6 +543,8 @@ export function buildBridgeScript(
     theme: currentTheme,
 
     design: currentDesign,
+
+    features: currentFeatures,
 
     app: { name: app },
 

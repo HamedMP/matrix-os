@@ -115,9 +115,11 @@ describe("who serves a route", () => {
       app.get("/ws/named", named); app.get("/ws/created", create(hub));
       function register(options: Options) { options.app.get("/ws/registered", options.upgradeWebSocket(events)); }
       register({ app, upgradeWebSocket });
+      const optional = ready && create(hub); app.get("/ws/optional", guard, optional ?? refuse);
+      app.get("/ws/chosen", ready ? (c) => c.json({}, 503) : upgradeWebSocket(events));
       app.get("/ws/plain", handler); app.get("/ws/old", (c) => c.json({}, 426)); app.all("/ws/*", handler);
       app.get("/ws/unused", (c) => c.json(describe({ upgradeWebSocket })));`);
-    const served = ["inline", "guarded", "app-os", "named", "created", "registered"].map((name) => `/ws/${name}`);
+    const served = ["inline", "guarded", "app-os", "named", "created", "registered", "optional", "chosen"].map((name) => `/ws/${name}`);
     const unserved = ["plain", "old", "unused", "missing"].map((name) => `/ws/${name}`);
     expect([...served, ...unserved].filter((route) => methodsOf(route, registrations).includes("WS"))).toEqual(served);
     expect(findUnservedRoutes(new Map([...served, ...unserved].map((route) => [route, [FILE]])), registrations))

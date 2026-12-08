@@ -1478,6 +1478,504 @@
           ]
         }
       }
+    },
+    "/api/v1/computers.list": {
+      "post": {
+        "operationId": "computers.list",
+        "summary": "List your computers",
+        "tags": [
+          "computers"
+        ],
+        "x-matrix-operation": "computers.list",
+        "x-matrix-stability": "stable",
+        "x-matrix-target": "platform",
+        "x-matrix-scope": "computers.read",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "after": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[A-Za-z0-9_-]+$"
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "result"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "result": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "maxItems": 50,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "handle": {
+                                "type": "string",
+                                "minLength": 2,
+                                "maxLength": 63,
+                                "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"
+                              },
+                              "runtimeSlot": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32,
+                                "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+                              },
+                              "label": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Main Computer",
+                                      "Preview Computer",
+                                      "Additional Computer",
+                                      "Own Computer"
+                                    ]
+                                  },
+                                  {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 64,
+                                    "pattern": "^[\\x21-\\x7e](?:[\\x20-\\x7e]*[\\x21-\\x7e])?$"
+                                  }
+                                ]
+                              },
+                              "availability": {
+                                "type": "string",
+                                "enum": [
+                                  "available",
+                                  "starting",
+                                  "unavailable"
+                                ]
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "customer",
+                                  "preview",
+                                  "owned"
+                                ]
+                              },
+                              "versionLabel": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "const": "Version pending"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "stable",
+                                      "dev",
+                                      "canary",
+                                      "beta"
+                                    ]
+                                  },
+                                  {
+                                    "type": "string",
+                                    "maxLength": 64,
+                                    "pattern": "^v\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$"
+                                  }
+                                ]
+                              },
+                              "gatewayPath": {
+                                "type": "string",
+                                "minLength": 6,
+                                "maxLength": 108
+                              },
+                              "capabilities": {
+                                "maxItems": 64,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 80,
+                                  "pattern": "^[a-z][A-Za-z0-9]{0,79}$"
+                                }
+                              }
+                            },
+                            "required": [
+                              "handle",
+                              "runtimeSlot",
+                              "label",
+                              "availability",
+                              "kind",
+                              "gatewayPath",
+                              "capabilities"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "nextCursor": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/computers.get": {
+      "post": {
+        "operationId": "computers.get",
+        "summary": "Show one computer",
+        "tags": [
+          "computers"
+        ],
+        "x-matrix-operation": "computers.get",
+        "x-matrix-stability": "stable",
+        "x-matrix-target": "platform",
+        "x-matrix-scope": "computers.read",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "computer": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32,
+                    "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+                  }
+                },
+                "required": [
+                  "computer"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "result"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "result": {
+                      "type": "object",
+                      "properties": {
+                        "handle": {
+                          "type": "string",
+                          "minLength": 2,
+                          "maxLength": 63,
+                          "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"
+                        },
+                        "runtimeSlot": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 32,
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+                        },
+                        "label": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Main Computer",
+                                "Preview Computer",
+                                "Additional Computer",
+                                "Own Computer"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64,
+                              "pattern": "^[\\x21-\\x7e](?:[\\x20-\\x7e]*[\\x21-\\x7e])?$"
+                            }
+                          ]
+                        },
+                        "availability": {
+                          "type": "string",
+                          "enum": [
+                            "available",
+                            "starting",
+                            "unavailable"
+                          ]
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "customer",
+                            "preview",
+                            "owned"
+                          ]
+                        },
+                        "versionLabel": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "const": "Version pending"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "stable",
+                                "dev",
+                                "canary",
+                                "beta"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "maxLength": 64,
+                              "pattern": "^v\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$"
+                            }
+                          ]
+                        },
+                        "gatewayPath": {
+                          "type": "string",
+                          "minLength": 6,
+                          "maxLength": 108
+                        },
+                        "capabilities": {
+                          "maxItems": 64,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80,
+                            "pattern": "^[a-z][A-Za-z0-9]{0,79}$"
+                          }
+                        }
+                      },
+                      "required": [
+                        "handle",
+                        "runtimeSlot",
+                        "label",
+                        "availability",
+                        "kind",
+                        "gatewayPath",
+                        "capabilities"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
