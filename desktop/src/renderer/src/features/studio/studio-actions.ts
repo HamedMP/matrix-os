@@ -102,3 +102,16 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
   if (id === "app.show-desktop" || id.startsWith("app.tile-") || id === "app.minimize" || id === "app.toggle-full-size" || id === "app.restore-size") return true;
   return false;
 }
+
+/** The sidebar row for the active tab, so the sidebar marks what is on screen (terminal or project). */
+export function sidebarKeyForTab(tab: Tab | undefined, computerId: string): string | null {
+  if (!tab) return null;
+  if (tab.kind === "terminal" && tab.sessionName) return `s:${computerId}:${tab.sessionName}`;
+  if (tab.kind === "project" && tab.projectSlug) return `p:${computerId}:${tab.projectSlug}`;
+  return null;
+}
+
+/** Tabs drawn by a native view above the renderer (same rule as Desktop's surface frame). */
+export function isNativeEmbedTab(tab: Pick<Tab, "kind">): boolean {
+  return tab.kind === "home" || tab.kind === "app" || tab.kind === "browser" || tab.kind === "vscode";
+}

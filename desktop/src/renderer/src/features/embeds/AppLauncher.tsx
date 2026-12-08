@@ -14,7 +14,7 @@ import { appIconUrl, useAppsQuery, type MatrixApp } from "../apps/apps.api";
 import { useConnection } from "../../stores/connection";
 import { useTabs } from "../../stores/tabs";
 import { useStudioShell } from "../../stores/studio/studio-shell";
-import { useDesktopStudioFlags } from "../studio/use-desktop-studio-flags";
+import { useDesktopStudioGate } from "../studio/use-desktop-studio-flags";
 import { StudioLauncherIcon } from "../studio/StudioLauncherIcon";
 import { trackDesktopEvent } from "../../lib/desktop-analytics";
 import { FIXED_DESKTOP_APPS, type DesktopAppConfig } from "../desktop-shell/desktop-apps";
@@ -120,7 +120,8 @@ export default function AppLauncher({
   const platformHost = useConnection((s) => s.platformHost);
   const runtimeSlot = useConnection((s) => s.runtimeSlot);
   const openTab = useTabs((s) => s.openTab);
-  const studioAvailable = useDesktopStudioFlags().shell === true && presentation === "launchpad";
+  // The shared gate (one subscription for the renderer), not a new PostHog subscription per launcher.
+  const studioAvailable = useDesktopStudioGate((s) => s.shell) === true && presentation === "launchpad";
   const shared = useSharedLauncherApps(launcherActive);
   // Re-read memberships each time the launcher opens so a newly joined org gets its badge and chip.
   const organizationListing = useDesktopOrganizations(useOpenCount(launcherActive));

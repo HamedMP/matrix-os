@@ -18,7 +18,7 @@ import { useUi } from "../../stores/ui";
 import { useStudioShell } from "../../stores/studio/studio-shell";
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
 import { desktopTabViews } from "./desktop-tab-views";
-import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
+import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, useStudioTabsView, visibleStudioTabs, sidebarKeyForTab } from "./studio-actions";
 import { desktopStudioMaterial, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 
 const REFRESH_MS = 30_000;
@@ -57,13 +57,15 @@ function useCurrentComputerData() {
 
 export interface DesktopStudioRootProps {
   onViewChange: (mode: ClientViewMode) => void;
+  /** A renderer overlay (palette, dialog) is open: native app views step back so they cannot cover it. */
+  overlayOpen?: boolean;
 }
 
 /**
  * Studio on Electron Desktop for the current computer (spec 2781 A3). Shares Electron's tab workspace,
  * so Desktop ↔ Canvas ↔ Studio keeps every open chat, terminal and app (R26).
  */
-export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
+export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: DesktopStudioRootProps) {
   const isFlagOn = useDesktopFlagLookup();
   const layout = useStudioShell((s) => s.layout);
   const setLayout = useStudioShell((s) => s.setLayout);
@@ -185,7 +187,7 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
         ) : visibleTabs.map((tab) => (
           <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={tab.id !== activeTabId}>
             <TabErrorBoundary tabTitle={tab.title} onClose={() => closeStudioTab(tab.id)}>
-              <TabPane tab={tab} active={tab.id === activeTabId} visible={tab.id === activeTabId} />
+              <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />
             </TabErrorBoundary>
           </div>
         ))}
@@ -228,7 +230,7 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
             onOpen={openRow}
             onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
             onNew={newTerminal}
-            selectedKey={null}
+            selectedKey={sidebarKeyForTab(tabs.find((t) => t.id === activeTabId), computerId)}
           />
         )}
         main={main}
