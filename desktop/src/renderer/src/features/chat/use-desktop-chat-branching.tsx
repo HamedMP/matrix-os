@@ -1,0 +1,44 @@
+import { useMemo, useState } from "react";
+import { createWs5ChatClient, MessageActionBar, useChatBranching, useStudioV2Chat, type Ws5ChatRequest } from "@matrix-os/ui";
+import type { ApiClient } from "../../lib/api";
+import type { ConversationMessagePresentation, ConversationPresentationCallbacks } from "../../components/conversation/presentation";
+import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
+
+/** Adapts the desktop API client to the WS-5 SDK transport. */
+export function desktopWs5Request(api: ApiClient): Ws5ChatRequest {
+  return (path, method, body) => {
+    switch (method) {
+      case "GET": return api.get(path);
+      case "POST": return api.post(path, body ?? {});
+      case "PATCH": return api.patch(path, body ?? {});
+      case "DELETE": return api.delete(path, body);
+    }
+  };
+}
+
+/**
+ * Electron Desktop wiring for the 34.12 message action bar (WS-5 A1). Returns transcript callbacks to spread into
+ * the canonical transcript; empty when the flags are off, so nothing renders.
+ */
+export function useDesktopChatBranching(api: ApiClient | null | undefined, chatId: string | null) {
+  const [flagSource] = useState(createDesktopFeatureFlagSource);
+  const enabled = useStudioV2Chat(flagSource);
+  const client = useMemo(() => (api && enabled ? createWs5ChatClient(desktopWs5Request(api)) : null), [api, enabled]);
+  const branching = useChatBranching({ client, chatId });
+  return (openChat: (chatId: string, title?: string) => void): Pick<ConversationPresentationCallbacks, "renderMessageActions"> => {
+    if (!client) return {};
+    return {
+      renderMessageActions: (message: ConversationMessagePresentation) => message.id.startsWith("msg_") ? (
+        <MessageActionBar
+          busy={branching.busyMessageId === message.id ? "fork" : null}
+          error={branching.errorFor(message.id)}
+          onFork={() => {
+            void branching.fork(message.id).then((result) => {
+              if (result) openChat(result.record.chat.id, result.record.chat.title);
+            });
+          }}
+        />
+      ) : null,
+    };
+  };
+}
