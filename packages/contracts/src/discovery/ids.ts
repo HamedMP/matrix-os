@@ -13,6 +13,7 @@ export const DISCOVERY_ID_PREFIXES = {
   finding: "dfn",
   idea: "did",
   job: "djb",
+  nameReveal: "dnr",
 } as const;
 
 export type DiscoveryIdKind = keyof typeof DISCOVERY_ID_PREFIXES;
@@ -34,5 +35,6 @@ export const InvitationIdSchema = discoveryIdSchema("invitation");
 export const SessionIdSchema = discoveryIdSchema("session");
 export const FindingIdSchema = discoveryIdSchema("finding");
 export const IdeaIdSchema = discoveryIdSchema("idea");
+export const NameRevealIdSchema = discoveryIdSchema("nameReveal");
 
 export type ProgrammeId = z.infer<typeof ProgrammeIdSchema>;

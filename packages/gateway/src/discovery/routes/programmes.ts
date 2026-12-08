@@ -21,6 +21,8 @@ import { registerSessionRoutes } from "./sessions.js";
 import type { SessionService } from "../session-service.js";
 import type { AnalysisService } from "../analysis-service.js";
 import type { DiscoveryPublicLinksPort } from "../public-links.js";
+import type { PrivacyService } from "../privacy-service.js";
+import { registerPrivacyRoutes } from "./privacy.js";
 
 export const DISCOVERY_JSON_BODY_LIMIT = 64 * 1024;
 
@@ -36,6 +38,7 @@ export interface DiscoveryRouteDeps {
   sessions?: SessionService;
   analysis?: AnalysisService;
   links?: DiscoveryPublicLinksPort | null;
+  privacy?: PrivacyService;
   personas?: VoicePersonasPort;
   warn?: (event: string, error: unknown) => void;
 }
@@ -153,6 +156,7 @@ export function createDiscoveryRoutes(deps: DiscoveryRouteDeps): Hono {
     registerInterviewRoutes(app, { interviews: deps.interviews, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit, links: deps.links ?? null, ...(deps.personas ? { personas: deps.personas } : {}) });
   }
 
+  if (deps.privacy) registerPrivacyRoutes(app, { privacy: deps.privacy, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit });
   if (deps.sessions) registerSessionRoutes(app, { sessions: deps.sessions, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit, ...(deps.analysis ? { analysis: deps.analysis } : {}) });
 
   return app;

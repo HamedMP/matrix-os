@@ -9,6 +9,8 @@ import { DiscoveryHome } from "./home/DiscoveryHome.js";
 import { FirstDiscovery } from "./home/FirstDiscovery.js";
 import { DiscoverySidebarGroup } from "./sidebar/DiscoverySidebarGroup.js";
 import { InterviewsView } from "./interviews/InterviewsView.js";
+import { PrivacySettings } from "./settings/PrivacySettings.js";
+import { PeopleAndRoles } from "./settings/PeopleAndRoles.js";
 import type { FirstDiscoveryPath } from "./home/FirstDiscovery.js";
 import { useDelayedFlag, useDiscovery } from "./use-discovery.js";
 
@@ -109,6 +111,10 @@ function ViewContent({ view, state, client, programme, isAdmin, captureAvailable
     return state.overviewError ? <EmptyState title="Home could not load" body={state.overviewError} /> : null;
   }
   if (view === "interviews") return <InterviewsView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} now={now} />;
+  if (view === "settings") {
+    if (!isAdmin) return <EmptyState title="Discovery settings" body="Only programme admins change these." />;
+    return <div className="mdisc-settings-stack"><PrivacySettings client={client} /><PeopleAndRoles key={programme.id} client={client} programmeId={programme.id} /></div>;
+  }
   const empty = VIEW_EMPTY[view];
   if (empty) return <div className="mdisc-tile-wrap"><EmptyTile kind={empty} /></div>;
   return <EmptyState title={DISCOVERY_VIEW_LABELS[view]} body="Nothing here yet for this programme." />;

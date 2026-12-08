@@ -3,6 +3,7 @@ import { migrateDiscoveryCoreV1 } from "./migrations/v1-core.js";
 import { migrateDiscoveryInterviewsV2 } from "./migrations/v2-interviews.js";
 import { migrateDiscoverySessionsV3 } from "./migrations/v3-sessions.js";
 import { migrateDiscoveryAnalysisV4 } from "./migrations/v4-analysis.js";
+import { migrateDiscoveryPrivacyV5 } from "./migrations/v5-privacy.js";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type Json<T> = ColumnType<T, string, string>;
@@ -185,6 +186,21 @@ export interface DiscoveryEvidenceTable {
   quote: string;
 }
 
+export interface DiscoveryNameRevealsTable {
+  id: string;
+  programme_id: string;
+  finding_key: string;
+  interview_id: string;
+  participant_id: string;
+  reason: string;
+  status: "asked" | "revealed" | "declined";
+  asked_by: string;
+  asked_at: Timestamp;
+  decided_at: Timestamp | null;
+  expires_at: Timestamp;
+  revision: ColumnType<string | number, number | undefined, number>;
+}
+
 export interface DiscoverySchemaMigrationsTable {
   version: number;
   applied_at: Timestamp;
@@ -207,6 +223,7 @@ export interface DiscoveryDatabase {
   discovery_session_analyses: DiscoverySessionAnalysesTable;
   discovery_findings: DiscoveryFindingsTable;
   discovery_evidence: DiscoveryEvidenceTable;
+  discovery_name_reveals: DiscoveryNameRevealsTable;
 }
 
 export type DiscoveryDb = Kysely<DiscoveryDatabase>;
@@ -223,6 +240,7 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 2, up: migrateDiscoveryInterviewsV2 },
   { version: 3, up: migrateDiscoverySessionsV3 },
   { version: 4, up: migrateDiscoveryAnalysisV4 },
+  { version: 5, up: migrateDiscoveryPrivacyV5 },
 ];
 
 /**

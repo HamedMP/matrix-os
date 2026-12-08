@@ -40,3 +40,19 @@ export function registerDiscoveryStudio(host: StudioHost, components: { surface:
     registerSidebarPane({ id: "discovery", railId: "team", title: "Discovery", flag: DISCOVER_FLAG, component: components.sidebar });
   }
 }
+
+/**
+ * swarm-stub: TeamSidebarGroupSlot from WS-11 (`@matrix-os/ui/team`, e7d416dd61). Same shape as
+ * `TeamSidebarGroup`; once WS-11 is on main the hosts call
+ * `registerTeamSidebarGroup(discoveryTeamSidebarGroup(component))` and drop the Studio pane above.
+ */
+export interface DiscoveryTeamSidebarGroup {
+  id: string;
+  order: number;
+  flag?: string;
+  component: ComponentType<{ organizationId: string }>;
+}
+
+export function discoveryTeamSidebarGroup(component: ComponentType<{ organizationId: string }>): DiscoveryTeamSidebarGroup {
+  return { id: "discovery", order: 30, flag: DISCOVER_FLAG, component };
+}

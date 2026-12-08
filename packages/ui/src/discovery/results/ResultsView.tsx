@@ -3,6 +3,7 @@ import { MessageSquareQuote, RefreshCw } from "lucide-react";
 import { FINDING_KIND_LABELS, type Finding, type FindingKind, type InterviewResults } from "@matrix-os/contracts/discovery";
 import { DiscoveryClientError, type DiscoveryClient } from "../client/discovery-client.js";
 import { ANALYSIS_COPY, evidenceLabels, fullCoverageRatio, percent, topicRatio } from "./results-model.js";
+import { AskNameDialog } from "./AskNameDialog.js";
 
 const TABS: Array<{ id: "findings" | "steps" | "exceptions"; label: string; kinds: FindingKind[] | null }> = [
   { id: "findings", label: "Findings", kinds: null },
@@ -16,10 +17,15 @@ export function ResultsView({ client, programmeId, interviewId }: { client: Disc
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("findings");
   const [busy, setBusy] = useState(false);
+  const [names, setNames] = useState<Map<string, { asked: number; revealed: number; declined: number }>>(new Map());
+  const [asking, setAsking] = useState<Finding | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
-      setResults(await client.results.get(programmeId, interviewId, signal));
+      const [next, summary] = await Promise.all([client.results.get(programmeId, interviewId, signal), client.privacy.nameSummary(programmeId, interviewId, signal)]);
+      setResults(next);
+      setNames(new Map(summary.items.map((item) => [item.findingId, item])));
       setError(null);
     } catch (cause: unknown) {
       if (!signal?.aborted) setError(cause instanceof DiscoveryClientError ? cause.message : "Something went wrong. Try again.");
@@ -44,6 +50,20 @@ export function ResultsView({ client, programmeId, interviewId }: { client: Disc
     }
   };
 
+  const askName = async (finding: Finding, reason: string) => {
+    setBusy(true);
+    try {
+      const result = await client.privacy.askName(programmeId, finding.id, reason);
+      setNotice(result.asked ? `Asked ${result.asked} ${result.asked === 1 ? "person" : "people"}` : "Everyone quoted here already chose; nobody new to ask");
+      await load();
+    } catch (cause: unknown) {
+      setError(cause instanceof DiscoveryClientError ? cause.message : "Something went wrong. Try again.");
+    } finally {
+      setBusy(false);
+      setAsking(null);
+    }
+  };
+
   if (error && !results) return <p className="mdisc-error" role="alert">{error}</p>;
   if (!results) return null;
   if (results.shared === 0) {
@@ -63,11 +83,13 @@ export function ResultsView({ client, programmeId, interviewId }: { client: Disc
       </header>
       {banner ? <p className="mdisc-banner" role="status">{banner}</p> : null}
       {error ? <p className="mdisc-error" role="alert">{error}</p> : null}
+      {notice ? <p className="mdisc-muted" role="status">{notice}</p> : null}
       <ResultStats results={results} />
       <div className="mdisc-row">
-        <KeyFindings findings={visible} shared={results.shared} />
+        <KeyFindings findings={visible} shared={results.shared} names={names} onAskName={setAsking} />
         <TopicCoverage results={results} />
       </div>
+      {asking ? <AskNameDialog statement={asking.statement} busy={busy} onCancel={() => setAsking(null)} onAsk={(reason) => void askName(asking, reason)} /> : null}
     </div>
   );
 }
@@ -94,7 +116,7 @@ function ResultStats({ results }: { results: InterviewResults }) {
   );
 }
 
-function KeyFindings({ findings, shared }: { findings: Finding[]; shared: number }) {
+function KeyFindings({ findings, shared, names, onAskName }: { findings: Finding[]; shared: number; names: Map<string, { asked: number; revealed: number; declined: number }>; onAskName: (finding: Finding) => void }) {
   return (
     <section className="mdisc-card" aria-labelledby="mdisc-key-findings">
       <header className="mdisc-card-head"><h3 id="mdisc-key-findings">Key findings</h3><span className="mdisc-muted">sorted by how many people said it</span></header>
@@ -109,6 +131,7 @@ function KeyFindings({ findings, shared }: { findings: Finding[]; shared: number
               </div>
               <div className="mdisc-chips">
                 {evidenceLabels(finding).map((label) => <span key={label} className="mdisc-chip" title={finding.evidence.find((e) => e.attribution === label)?.quote}><MessageSquareQuote size={13} aria-hidden="true" />Quote · {label}</span>)}
+                <NameRequestState state={names.get(finding.id)} onAsk={() => onAskName(finding)} />
               </div>
             </li>
           ))}
@@ -137,4 +160,10 @@ function TopicCoverage({ results }: { results: InterviewResults }) {
       </ul>
     </section>
   );
+}
+
+function NameRequestState({ state, onAsk }: { state: { asked: number; revealed: number; declined: number } | undefined; onAsk: () => void }) {
+  if (!state) return <button type="button" className="mdisc-link mdisc-small" onClick={onAsk}>Ask to show name</button>;
+  const parts = [state.asked ? `${state.asked} waiting` : null, state.revealed ? `${state.revealed} shown` : null, state.declined ? `${state.declined} kept hidden` : null].filter(Boolean);
+  return <span className="mdisc-muted mdisc-small">Name request: {parts.join(" · ")}</span>;
 }

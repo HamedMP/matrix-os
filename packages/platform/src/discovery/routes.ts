@@ -45,6 +45,9 @@ const RelayActionSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('edit'), sessionId: z.string().max(40), seq: z.number().int().min(1).max(2000), baseRevision: z.number().int().positive(), text: z.string().max(4096) }),
   z.strictObject({ action: z.literal('share'), sessionId: z.string().max(40), baseRevision: z.number().int().positive(), showName: z.boolean(), keepAudio: z.boolean() }),
   z.strictObject({ action: z.literal('delete'), sessionId: z.string().max(40), confirm: z.string().max(16) }),
+  z.strictObject({ action: z.literal('nameRequests') }),
+  z.strictObject({ action: z.literal('decideName'), requestId: z.string().max(40), decision: z.enum(['revealed', 'declined']) }),
+  z.strictObject({ action: z.literal('withdraw'), confirm: z.string().max(16) }),
 ]);
 
 function clientIp(c: Context): string {

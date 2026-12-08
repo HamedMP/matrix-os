@@ -85,6 +85,12 @@ export class AnalysisService {
   private stopped = false;
   /** Recounts of one interview run one at a time in this process (the row lock covers other processes). Entries leave when settled. */
   private readonly recountChains = new Map<string, Promise<void>>();
+  private revealedNames: ((interviewId: string) => Promise<Map<string, string>>) | null = null;
+
+  /** Names people agreed to show (R12), keyed `findingKey|participantId`. */
+  setRevealedNames(source: (interviewId: string) => Promise<Map<string, string>>): void {
+    this.revealedNames = source;
+  }
 
   constructor(private readonly options: AnalysisServiceOptions) {
     this.now = options.now ?? (() => new Date());
@@ -315,9 +321,13 @@ export class AnalysisService {
   private async findings(interviewId: string): Promise<Finding[]> {
     const rows = await this.options.db.selectFrom("discovery_findings").selectAll().where("interview_id", "=", interviewId).where("status", "!=", "dropped").orderBy("importance", "asc").orderBy("mention_count", "desc").orderBy("statement").limit(500).execute();
     if (!rows.length) return [];
-    const evidence = await this.options.db.selectFrom("discovery_evidence").selectAll().where("finding_id", "in", rows.map((r) => r.id)).execute();
+    const evidence = await this.options.db.selectFrom("discovery_evidence as e")
+      .innerJoin("discovery_interview_sessions as s", "s.id", "e.session_id")
+      .select(["e.finding_id", "e.session_id", "e.segment_seq", "e.quote", "s.participant_id"])
+      .where("e.finding_id", "in", rows.map((r) => r.id)).execute();
     const programmeId = (await this.options.db.selectFrom("discovery_interviews").select("programme_id").where("id", "=", interviewId).executeTakeFirstOrThrow()).programme_id;
     const labels = await this.attributions(this.options.db, programmeId);
+    const named = this.revealedNames ? await this.revealedNames(interviewId) : new Map<string, string>();
     return rows.map((row) => ({
       id: row.id,
       kind: row.kind,
@@ -325,7 +335,10 @@ export class AnalysisService {
       importance: row.importance,
       status: row.status,
       mentionCount: row.mention_count,
-      evidence: evidence.filter((e) => e.finding_id === row.id).slice(0, 50).map((e) => ({ sessionId: e.session_id, segmentSeq: e.segment_seq, quote: e.quote, attribution: labels.get(e.session_id) ?? "a participant" })),
+      evidence: evidence.filter((e) => e.finding_id === row.id).slice(0, 50).map((e) => ({
+        sessionId: e.session_id, segmentSeq: e.segment_seq, quote: e.quote,
+        attribution: named.get(`${row.key}|${e.participant_id}`) ?? labels.get(e.session_id) ?? "a participant",
+      })),
     }));
   }
 

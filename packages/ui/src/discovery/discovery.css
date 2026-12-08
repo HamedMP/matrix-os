@@ -237,3 +237,14 @@
 .mdisc-share { display: flex; flex-direction: column; gap: 10px; }
 .mdisc-share input[readonly] { font-family: var(--matrix-font-mono, ui-monospace, monospace); font-size: 12px; }
 @media (max-width: 900px) { .mdisc-invite-grid { grid-template-columns: 1fr; } }
+.mdisc-name-requests { list-style: none; margin: 0; padding: 0; }
+.mdisc-name-requests li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--mdisc-border); }
+.mdisc-name-requests p { margin: 4px 0 0; }
+.mdisc-name-actions { display: flex; gap: 8px; }
+.mdisc-name-actions [aria-pressed="true"] { outline: 2px solid var(--matrix-ring, #2563eb); }
+.mdisc-settings-stack { display: flex; flex-direction: column; gap: 16px; max-width: 900px; }
+.mdisc-settings { display: flex; flex-direction: column; gap: 10px; }
+.mdisc-settings .mdisc-table input { width: 100%; padding: 4px 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: inherit; font: inherit; }
+.mdisc-settings .mdisc-table input:hover, .mdisc-settings .mdisc-table input:focus { border-color: var(--mdisc-border); background: var(--mdisc-card); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.mdisc-small { font-size: 12px; }

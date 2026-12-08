@@ -8,6 +8,13 @@ import {
   SharedTranscriptListSchema,
   InterviewListSchema,
   InterviewResultsSchema,
+  MyNameRequestListSchema,
+  ParticipantListSchema,
+  ParticipantRowSchema,
+  PrivacyOverviewSchema,
+  DiscoverySettingsSchema,
+  NameRevealSummarySchema,
+  type DiscoverySettings,
   InterviewSchema,
   InvitationBatchResultSchema,
   InvitationListSchema,
@@ -127,6 +134,19 @@ export function createDiscoveryClient(options: DiscoveryClientOptions) {
         call(InvitationBatchResultSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/invitations`, { method: "POST", body: batch }),
       remind: (programmeId: string, interviewId: string, invitationIds: string[]) =>
         call(RemindResultSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/invitations/remind`, { method: "POST", body: { invitationIds } }),
+    },
+    privacy: {
+      get: (signal?: AbortSignal) => call(PrivacyOverviewSchema, "/privacy", { signal }),
+      updateSettings: (baseRevision: number, settings: Omit<DiscoverySettings, "revision">) => call(DiscoverySettingsSchema, "/settings", { method: "PUT", body: { baseRevision, settings } }),
+      participants: (programmeId: string, signal?: AbortSignal) => call(ParticipantListSchema, `/programmes/${enc(programmeId)}/participants`, { signal }),
+      updateLabels: (programmeId: string, participantId: string, baseRevision: number, roleLabel: string, teamLabel: string) =>
+        call(ParticipantRowSchema, `/programmes/${enc(programmeId)}/participants/${enc(participantId)}`, { method: "PATCH", body: { baseRevision, roleLabel, teamLabel } }),
+      erase: (programmeId: string, participantId: string, confirm: string) => call(zod.object({ interviews: zod.number() }), `/programmes/${enc(programmeId)}/participants/${enc(participantId)}/erase`, { method: "POST", body: { confirm } }),
+      askName: (programmeId: string, findingId: string, reason: string) => call(zod.object({ asked: zod.number() }), `/programmes/${enc(programmeId)}/findings/${enc(findingId)}/name-requests`, { method: "POST", body: { reason } }),
+      nameSummary: (programmeId: string, interviewId: string, signal?: AbortSignal) => call(zod.strictObject({ items: zod.array(NameRevealSummarySchema).max(500) }), `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/name-requests`, { signal }),
+      myNameRequests: (signal?: AbortSignal) => call(MyNameRequestListSchema, "/me/name-requests", { signal }),
+      decideName: (requestId: string, decision: "revealed" | "declined") => call(OkSchema, `/me/name-requests/${enc(requestId)}`, { method: "POST", body: { decision } }),
+      withdraw: (programmeId: string, confirm: string) => call(OkSchema, `/programmes/${enc(programmeId)}/withdraw`, { method: "POST", body: { confirm } }),
     },
     links: {
       list: (programmeId: string, interviewId: string, signal?: AbortSignal) => call(LinkListSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/links`, { signal }),

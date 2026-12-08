@@ -1,4 +1,4 @@
-import { MyInterviewSchema, RespondentSessionSchema, discoveryErrorMessage, isDiscoveryErrorCode, type MyInterview, type RespondentSession } from "@matrix-os/contracts/discovery";
+import { MyInterviewSchema, MyNameRequestListSchema, RespondentSessionSchema, type MyNameRequest, discoveryErrorMessage, isDiscoveryErrorCode, type MyInterview, type RespondentSession } from "@matrix-os/contracts/discovery";
 import type { z } from "zod/v4";
 import { DiscoveryClientError, type DiscoveryClient } from "../client/discovery-client.js";
 
@@ -13,6 +13,9 @@ export interface RespondentTransport {
   editSegment(sessionId: string, seq: number, baseRevision: number, text: string): Promise<RespondentSession>;
   share(sessionId: string, baseRevision: number, choices: { showName: boolean; keepAudio: boolean }): Promise<RespondentSession>;
   deleteEverything(sessionId: string, confirm: string): Promise<void>;
+  nameRequests(signal?: AbortSignal): Promise<MyNameRequest[]>;
+  decideName(requestId: string, decision: "revealed" | "declined"): Promise<void>;
+  withdraw(confirm: string): Promise<void>;
 }
 
 /** A member answering inside Matrix (R5). */
@@ -27,6 +30,9 @@ export function memberTransport(client: DiscoveryClient, programmeId: string, in
     editSegment: (id, seq, rev, text) => client.sessions.editSegment(id, seq, rev, text),
     share: (id, rev, choices) => client.sessions.share(id, rev, choices),
     deleteEverything: async (id, confirm) => { await client.sessions.deleteEverything(id, confirm); },
+    nameRequests: async (signal) => (await client.privacy.myNameRequests(signal)).items,
+    decideName: async (id, decision) => { await client.privacy.decideName(id, decision); },
+    withdraw: async (confirm) => { await client.privacy.withdraw(programmeId, confirm); },
   };
 }
 
@@ -67,6 +73,9 @@ export function publicLinkTransport(options: { baseUrl: string; slug: string; fe
     editSegment: (sessionId, seq, baseRevision, text) => rpc(RespondentSessionSchema, { action: "edit", sessionId, seq, baseRevision, text }),
     share: (sessionId, baseRevision, choices) => rpc(RespondentSessionSchema, { action: "share", sessionId, baseRevision, ...choices }),
     deleteEverything: (sessionId, confirm) => rpc(null, { action: "delete", sessionId, confirm }),
+    nameRequests: async (signal) => (await rpc(MyNameRequestListSchema, { action: "nameRequests" }, signal)).items,
+    decideName: (requestId, decision) => rpc(null, { action: "decideName", requestId, decision }),
+    withdraw: (confirm) => rpc(null, { action: "withdraw", confirm }),
   };
 }
 

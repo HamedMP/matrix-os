@@ -18,6 +18,7 @@ import type { DiscoveryHostKey } from "../host-key.js";
 import { newDiscoveryId } from "../ids.js";
 import type { InterviewService } from "../interview-service.js";
 import { participantKey, type SessionService } from "../session-service.js";
+import type { PrivacyService } from "../privacy-service.js";
 import { discoveryErrorResponse } from "./programmes.js";
 
 export const RESPONDENT_RELAY_PATH = "/api/internal/discovery/respondent";
@@ -39,6 +40,9 @@ export const RespondentRelaySchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("edit"), ...Who, sessionId: SessionIdSchema, seq: z.number().int().min(1).max(2000), baseRevision: EditSegmentRequestSchema.shape.baseRevision, text: EditSegmentRequestSchema.shape.text }),
   z.strictObject({ action: z.literal("share"), ...Who, sessionId: SessionIdSchema, baseRevision: ShareRequestSchema.shape.baseRevision, showName: z.boolean(), keepAudio: z.boolean() }),
   z.strictObject({ action: z.literal("delete"), ...Who, sessionId: SessionIdSchema, confirm: z.literal(DELETE_CONFIRMATION) }),
+  z.strictObject({ action: z.literal("nameRequests"), ...Who }),
+  z.strictObject({ action: z.literal("decideName"), ...Who, requestId: z.string().regex(/^dnr_[a-z2-7]{26}$/), decision: z.enum(["revealed", "declined"]) }),
+  z.strictObject({ action: z.literal("withdraw"), ...Who, confirm: z.literal(DELETE_CONFIRMATION) }),
 ]);
 export type RespondentRelayRequest = z.infer<typeof RespondentRelaySchema>;
 
@@ -81,6 +85,7 @@ export interface RespondentRelayDeps {
   sessions: SessionService;
   interviews: InterviewService;
   hostKey: () => Promise<DiscoveryHostKey>;
+  privacy?: PrivacyService;
   /** The machine's runtime token (`MATRIX_SYNC_RUNTIME_TOKEN`); the platform signs with the same derived secret. */
   secret: string | undefined;
   now?: () => number;
@@ -147,6 +152,9 @@ export function createRespondentRelayRoutes(deps: RespondentRelayDeps): Hono {
       case "edit": return c.json(await deps.sessions.editSegment(body.sessionId, who, body.seq, body.baseRevision, body.text));
       case "share": return c.json(await deps.sessions.share(body.sessionId, who, body.baseRevision, { showName: body.showName, keepAudio: body.keepAudio }));
       case "delete": await deps.sessions.deleteEverything(body.sessionId, who); return c.json({ ok: true });
+      case "nameRequests": if (!deps.privacy) throw new DiscoveryError("unavailable"); return c.json({ items: await deps.privacy.myNameRequests(who) });
+      case "decideName": if (!deps.privacy) throw new DiscoveryError("unavailable"); await deps.privacy.decideName(who, body.requestId, body.decision); return c.json({ ok: true });
+      case "withdraw": if (!deps.privacy) throw new DiscoveryError("unavailable"); await deps.privacy.withdraw(body.programmeId, who, "public_link"); return c.json({ ok: true });
       default: {
         const exhaustive: never = body;
         return exhaustive;
