@@ -225,6 +225,10 @@ export function createBillingRoutes(options: {
     attempt: NonNullable<Awaited<ReturnType<typeof getActiveCheckoutAttempt>>>,
     retryFailed = false,
   ) {
+    // An unpaid Max session from before 64 GB stopped being sold is never handed out again.
+    if (attempt.planSlug && LARGE_PLAN_SLUGS.has(attempt.planSlug) && !await largePlanSalesOpen(options.flags, clerkUserId)) {
+      return c.json({ error: 'plan_unavailable' }, 409);
+    }
     // A metal plan is built after payment: it has no server prepared before billing.
     if (attempt.runtimeSlot !== 'primary' || attempt.serverType === METAL_SERVER_TYPE) {
       if (!attempt.checkoutUrl) throw new Error('checkout_url_missing');
