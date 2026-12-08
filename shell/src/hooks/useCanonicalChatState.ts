@@ -425,6 +425,8 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
             detailRef.current = merged;
             setDetail(merged);
             setDetailError(null);
+            // A metadata-only update (rewind, Undo) may hide or restore messages: reread the transcript.
+            if (event.eventType === "chat.updated" && !event.content.content.messages) selectedRefresh.schedule(EVENT_INVALIDATION_COALESCE_MS);
           } else selectedRefresh.schedule();
         }
         return;
