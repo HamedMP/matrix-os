@@ -172,6 +172,27 @@ describe("terminal agents: labels, reports and children", () => {
     expect(h.sends.at(-1)).toEqual({ tabId: parentId, text: `<matrix from="${child.ref.tabId} review">2 bugs; see /tmp/f.md</matrix>` });
   });
 
+  // Fault detected (WS-1 Codex P1-6): a child's report was visible only through waitChildren,
+  // one change per call, so WS-1's children wait missed a report that landed beside another change.
+  it("counts each child's reports for its parent, and only that parent's children", async () => {
+    const h = await harness();
+    const parent = { workspaceId, tabId: parentId };
+    const first = await h.agents.run({ name: "review", cwd: "", argv: ["sh"], parent });
+    const second = await h.agents.run({ name: "tests", cwd: "", argv: ["sh"], parent });
+    const childPane = { sessionName: session, paneId: "9" };
+    const agents = createTerminalAgentsWithResolver(h, async () => first.ref);
+    await expect(agents.childReportCounts(parent)).resolves.toEqual(new Map([
+      [`${workspaceId}:${first.ref.tabId}`, 0], [`${workspaceId}:${second.ref.tabId}`, 0],
+    ]));
+    await agents.reportToParent({ caller: childPane, text: "one" });
+    await agents.reportToParent({ caller: childPane, text: "two" });
+    await expect(agents.childReportCounts(parent)).resolves.toEqual(new Map([
+      [`${workspaceId}:${first.ref.tabId}`, 2], [`${workspaceId}:${second.ref.tabId}`, 0],
+    ]));
+    // A terminal with no children has nothing to count, not someone else's reports.
+    await expect(agents.childReportCounts(second.ref)).resolves.toEqual(new Map());
+  });
+
   // Fault detected (review of #3298): a helper blocked when the wait began, went back to
   // work and blocked again, but the wait compared with its first state and timed out.
   it("reports a child that blocks again after working during the wait", async () => {

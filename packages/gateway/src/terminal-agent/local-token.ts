@@ -11,7 +11,8 @@ import { join } from "node:path";
 export const LOCAL_TERMINAL_TOKEN_RELATIVE_PATH = join(".cache", "matrix", "terminal-agent.token");
 
 const ID = "[A-Za-z0-9_]{1,64}";
-const LOCAL_ROUTES: Array<{ methods: readonly string[]; path: RegExp }> = [
+// Exported read-only so a test pins the exact list: any widening of the token's reach is a reviewed change.
+export const LOCAL_TERMINAL_AGENT_ROUTES: ReadonlyArray<{ readonly methods: readonly string[]; readonly path: RegExp }> = Object.freeze([
   { methods: ["GET"], path: /^\/api\/terminal\/workspaces$/ },
   // Workspace resolution: the project list and opening a project's workspace.
   { methods: ["GET"], path: /^\/api\/coding-agents\/summary$/ },
@@ -22,6 +23,8 @@ const LOCAL_ROUTES: Array<{ methods: readonly string[]; path: RegExp }> = [
   { methods: ["PATCH"], path: new RegExp(`^/api/terminal/workspaces/${ID}/tabs/${ID}/labels$`) },
   { methods: ["POST"], path: /^\/api\/terminal\/agents\/(?:run|report|resolve|wait-children)$/ },
   { methods: ["GET"], path: /^\/api\/terminal\/templates$/ },
+  // WS-1 terminal spawn verbs: an agent in a pane spawns, waits on and messages its children.
+  { methods: ["POST"], path: /^\/api\/terminal\/(?:spawn|wait|send)$/ },
   // Agent approvals (spec 2782 APR-1): the bridge in the tab that raised it registers, awaits and applies.
   { methods: ["POST"], path: /^\/api\/agents\/approvals(?:\/pane-resolved)?$/ },
   { methods: ["GET"], path: /^\/api\/agents\/approvals\/[0-9a-f-]{36}\/await$/ },
@@ -38,10 +41,10 @@ const LOCAL_ROUTES: Array<{ methods: readonly string[]; path: RegExp }> = [
   { methods: ["POST"], path: /^\/api\/agents\/review-comments\/[0-9a-f-]{36}\/addressed$/ },
   // ORC-2: an agent hands its work to another from its own pane.
   { methods: ["POST"], path: /^\/api\/agents\/handoffs$/ },
-];
+]);
 
 export function isLocalTerminalAgentRoute(method: string, path: string): boolean {
-  return LOCAL_ROUTES.some((route) => route.methods.includes(method) && route.path.test(path));
+  return LOCAL_TERMINAL_AGENT_ROUTES.some((route) => route.methods.includes(method) && route.path.test(path));
 }
 
 const PROXY_HEADERS = ["x-real-ip", "x-forwarded-for", "forwarded", "cf-connecting-ip", "x-platform-user-id", "x-platform-verified"];

@@ -424,6 +424,16 @@ export function createTerminalAgents(options: {
       return resolveCaller(caller);
     },
 
+    /** How many reports each child of `parent` has sent since the gateway started, by `workspaceId:tabId`. Read-only. */
+    async childReportCounts(parent: TerminalRef): Promise<ReadonlyMap<string, number>> {
+      const counts = new Map<string, number>();
+      for (const child of await options.registry.children(parent)) {
+        const key = terminalRefKey(child.ref);
+        counts.set(key, reportCounts.get(key) ?? 0);
+      }
+      return counts;
+    },
+
     /** `resolveCaller` with the runtime's incarnation of that tab, so a reused tab id is not mistaken for the tab before it. */
     async resolveCallerTab(caller: TerminalCaller): Promise<(TerminalRef & { incarnation?: string }) | undefined> {
       const ref = await resolveCaller(caller);
