@@ -63,9 +63,17 @@ export class SlackRouteSettingsRepository {
     return Boolean(claimed);
   }
 
-  async activeInstallations(appId: string) {
+  /** One page of active workspaces after `afterTeamId`; callers page on until they have what they need. */
+  async activeInstallations(appId: string, afterTeamId?: string, limit = 200) {
     return this.db.selectFrom("slack_installations").select(["team_id", "organization_id", "installed_by", "state", "updated_at"])
-      .where("app_id", "=", appId).where("state", "=", "active").orderBy("team_id").limit(200).execute();
+      .where("app_id", "=", appId).where("state", "=", "active").$if(afterTeamId !== undefined, (query) => query.where("team_id", ">", afterTeamId!))
+      .orderBy("team_id").limit(Math.min(Math.max(limit, 1), 200)).execute();
+  }
+
+  /** One workspace, looked up directly (never cut off by a global page). */
+  async activeInstallation(appId: string, teamId: string) {
+    return await this.db.selectFrom("slack_installations").select(["team_id", "organization_id", "installed_by", "state", "updated_at"])
+      .where("app_id", "=", appId).where("team_id", "=", teamId).where("state", "=", "active").executeTakeFirst() ?? null;
   }
 
   async linkedPeople(appId: string, teamId: string): Promise<number> {

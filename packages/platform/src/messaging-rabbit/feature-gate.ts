@@ -5,7 +5,7 @@ import { PLATFORM_FEATURE_FLAGS, type ServerFeatureFlags, type PlatformFeatureFl
  * swarm-stub: featureGate(flag) from WS-2 (`@matrix-os/contracts/public-api` STUDIO_V2_FLAGS,
  * `parseMatrixFlagsEnv`). Same names and rules so the swap is mechanical:
  * - a flag is on only when it and every parent up to `studio_v2` are on;
- * - per flag: `MATRIX_FLAGS` dev override (comma list, `all`, `-name` for off), then the
+ * - per flag: `MATRIX_FLAGS` dev override (comma list, `all`, `-name` for off; ignored when NODE_ENV=production), then the
  *   platform PostHog flag, then off (every messaging kill switch is `whenUnknown: false`);
  * - an off gate answers 503 `unavailable`, never 404.
  */
@@ -46,7 +46,8 @@ export interface MessagingFeatureGate {
 }
 
 export function createMessagingFeatureGate(options: { env: Readonly<Record<string, string | undefined>>; flags?: ServerFeatureFlags }): MessagingFeatureGate {
-  const dev = parseMessagingFlagsEnv(options.env.MATRIX_FLAGS);
+  // MATRIX_FLAGS is a local-development override only: in production it can never bypass a PostHog kill switch.
+  const dev = options.env.NODE_ENV === "production" ? {} : parseMessagingFlagsEnv(options.env.MATRIX_FLAGS);
   async function own(flag: MessagingFlag, subject: string): Promise<boolean> {
     const override = dev[flag];
     if (override !== undefined) return override;

@@ -33,7 +33,7 @@ export type SlackAppRouteOptions = SlackAuthorityDependencies & {
   messaging?: { gate: MessagingFeatureGate; routeSettings: SlackRouteSettingsRepository; replay: SlackReplayStore };
 };
 
-export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { shutdownSlack(): Promise<void> } {
+export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { shutdownSlack(): Promise<void>; replayPending(): Promise<void> } {
   const app = new Hono();
   const now = options.now ?? (() => new Date());
   const publicUrl = new URL(options.config.publicBaseUrl);
@@ -109,14 +109,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     if (!installed || installed.appId !== options.config.appId || installed.state !== "active") return fail(c, "Forbidden", 403);
     if (!await options.isCurrentMember({ actorId, organizationId: installed.organizationId })) return fail(c, "Forbidden", 403);
     try { await options.repository.completeLink({ hash, actorId, organizationId: installed.organizationId }); } catch (error: unknown) { return repositoryFailure(c, error); }
-    if (options.messaging && !closed && await options.messaging.gate.isEnabled("studio_v2_messaging", installed.organizationId)) {
-      const replay = replayHeld(installed, challenge.slackUserId).then(() => c.json({ connected: true }), (error: unknown) => {
-        console.warn("[slack] held message replay unavailable", error instanceof Error ? error.name : "UnknownError");
-        return c.json({ connected: true });
-      });
-      activeEvents.add(replay);
-      void replay.finally(() => { activeEvents.delete(replay); });
-    }
+    if (options.messaging && await options.messaging.gate.isEnabled("studio_v2_messaging", installed.organizationId)) scheduleReplay(installed, challenge.slackUserId);
     return c.json({ connected: true });
   });
 
@@ -228,20 +221,52 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   async function replayHeld(installation: ActiveInstallation, slackUserId: string): Promise<void> {
     const messaging = options.messaging!;
     for (const held of await messaging.replay.take(installation.appId, installation.teamId, slackUserId)) {
+      // Anything not admitted now goes back to the encrypted queue for the next pass (until its 24 h expiry).
       if (closed) { await messaging.replay.hold(held); continue; }
       const key = { appId: held.appId, teamId: held.teamId, eventId: slackReplayEventId(held.eventId) };
+      // The replay runs under its own receipt, so the owner computer must see the same event id for replies and context.
+      const replayed: SlackInboundEvent = { ...held, eventId: key.eventId };
       const claim = await options.repository.claimEvent(key, digest(JSON.stringify(held)));
-      if (claim.outcome !== "claimed") continue;
+      if (claim.outcome === "completed") continue;
+      if (claim.outcome !== "claimed") { await messaging.replay.hold(held); continue; }
       try {
         await deadline(async (signal) => {
-          if (await routeV2(installation, held, signal)) return;
-          await admit(installation, held, key, claim.leaseToken, signal);
+          if (await routeV2(installation, replayed, signal)) return;
+          await admit(installation, replayed, key, claim.leaseToken, signal);
         });
         await options.repository.settleEvent(key, claim.leaseToken, true);
       } catch (error: unknown) {
         console.warn("[slack] held message replay failed", error instanceof Error ? error.name : "UnknownError");
         await options.repository.settleEvent(key, claim.leaseToken, false);
+        await messaging.replay.hold(held);
       }
+    }
+  }
+
+  /** Replays share the webhook work cap; over the cap they wait for the periodic pass. */
+  function scheduleReplay(installation: ActiveInstallation, slackUserId: string): boolean {
+    if (closed || activeEvents.size >= 256) return false;
+    const replay = replayHeld(installation, slackUserId).then(() => new Response(null), (error: unknown) => {
+      console.warn("[slack] held message replay unavailable", error instanceof Error ? error.name : "UnknownError");
+      return new Response(null);
+    });
+    activeEvents.add(replay);
+    void replay.finally(() => { activeEvents.delete(replay); });
+    return true;
+  }
+
+  /** Periodic pass: replay held messages of people who are linked now (retries, and links that raced a hold). */
+  async function replayPending(): Promise<void> {
+    const messaging = options.messaging;
+    if (!messaging || closed) return;
+    for (const pending of await messaging.replay.pendingUsers(20)) {
+      if (pending.appId !== options.config.appId) continue;
+      const installation = await options.repository.getInstallation(pending.appId, pending.teamId);
+      if (!installation || installation.state !== "active") continue;
+      if (!await messaging.gate.isEnabled("studio_v2_messaging", installation.organizationId)) continue;
+      const link = await options.repository.getLink(pending.appId, pending.teamId, pending.slackUserId);
+      if (!link || link.organizationId !== installation.organizationId) continue;
+      if (!scheduleReplay(installation, pending.slackUserId)) break;
     }
   }
 
@@ -318,7 +343,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   app.route("/", createSlackLinkPage(options));
   if (options.messaging) app.route("/", createSlackSettingsRoutes({ appId: options.config.appId, routeSettings: options.messaging.routeSettings,
     gate: options.messaging.gate, resolveActor: options.resolveActor, requireOrgAdmin: options.requireOrgAdmin, isCurrentMember: options.isCurrentMember, now }));
-  return Object.assign(app, { async shutdownSlack() { closed = true; await Promise.allSettled([...activeEvents]); } });
+  return Object.assign(app, { replayPending, async shutdownSlack() { closed = true; await Promise.allSettled([...activeEvents]); } });
 }
 
 async function deadline<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
