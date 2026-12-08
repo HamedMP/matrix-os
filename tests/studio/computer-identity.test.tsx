@@ -31,6 +31,21 @@ describe("computer identity", () => {
   });
 });
 
+describe("sidebar computer marks", () => {
+  it("each computer row leads with the same mark the tabs use; none with one computer", async () => {
+    const { StudioSidebar, FIXTURE_COMPUTERS, assignComputerIdentities: assign } = await import("@matrix-os/ui/studio");
+    const computers = FIXTURE_COMPUTERS.slice(0, 2);
+    const identities = assign(computers.map((c) => c.id));
+    const view = render(<StudioSidebar computers={computers} rows={[]} selection="all" onSelect={vi.fn()} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} />);
+    for (const computer of computers) {
+      expect(screen.getByRole("option", { name: new RegExp(computer.label) })).toHaveTextContent(identities.get(computer.id)!.emoji);
+    }
+    view.unmount();
+    render(<StudioSidebar computers={computers.slice(0, 1)} rows={[]} selection="all" onSelect={vi.fn()} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} />);
+    expect(screen.getByRole("option", { name: new RegExp(computers[0]!.label) }).querySelector(".st-computer-mark")).toBeNull();
+  });
+});
+
 describe("tab computer marks", () => {
   const main = { name: "Main computer", kind: "matrix" as const, connection: "connected" as const, identity: { emoji: "🐇", color: "violet" as const } };
   const mac = { name: "This Mac", kind: "local" as const, connection: "connected" as const, identity: { emoji: "🦊", color: "brown" as const } };
