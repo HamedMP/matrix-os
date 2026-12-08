@@ -53,7 +53,7 @@ afterEach(async () => {
 });
 
 const submitted: { auth: string | null; body: StoreSubmission }[] = [];
-function build(flags = "all", withPlatform = false, options: { loseReplies?: number; rejectFirst?: number } = {}) {
+function build(flags = "all", withPlatform = false, options: { loseReplies?: number; rejectFirst?: number; onAccept?: (versionId: string) => void } = {}) {
   let lose = options.loseReplies ?? 0;
   const accepted = new Map<string, { listingId: string; versionId: string; version: string; reviewRequired: boolean }>();
   const app = new Hono();
@@ -69,6 +69,7 @@ function build(flags = "all", withPlatform = false, options: { loseReplies?: num
         if (body.requestId) accepted.set(body.requestId, reply);
         if (lose > 0) { lose -= 1; throw new TypeError("fetch failed"); }
         if ((options.rejectFirst ?? 0) > 0) { options.rejectFirst! -= 1; if (body.requestId) accepted.delete(body.requestId); return Response.json({ error: "conflict" }, { status: 409 }); }
+        options.onAccept?.(reply.versionId);
         return Response.json(reply, { status: 201 });
       }
       return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
@@ -308,6 +309,31 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect((await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" })).status).toBe(409);
     draft = StorePublishDraftSchema.parse(await (await app.request(`/api/store/drafts/${draft.id}`)).json());
     expect((await send(app, "PATCH", `/api/store/drafts/${draft.id}`, { baseRevision: draft.revision, type: "visibility", visibility: "link", autoUpdate: true })).status).toBe(200);
+  });
+
+  it("retries in place with the same request ID when saving an accepted receipt fails", async () => {
+    submitted.length = 0;
+    await makeApp("clock", {}, { "index.html": "<p>Clock</p>" });
+    let acceptedVersion: string | undefined;
+    const app = build("all", true, { onAccept(versionId) {
+      if (acceptedVersion !== undefined) return;
+      acceptedVersion = versionId;
+      failNextDraftSave();
+    } });
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "clock" })).json());
+    const path = `/api/store/drafts/${created.id}`;
+    await send(app, "POST", `${path}/scrub`, { type: "start" });
+    const checked = await waitScrub(app, created.id);
+
+    expect((await send(app, "POST", `${path}/submit`, { type: "submit" })).ok).toBe(false);
+    expect(acceptedVersion).toBeDefined();
+    expect((await send(app, "PATCH", path, { type: "visibility", baseRevision: checked.revision, visibility: "link", autoUpdate: true })).status).toBe(429);
+    const retry = await send(app, "POST", `${path}/submit`, { type: "submit" });
+    expect(retry.status).toBe(200);
+    expect(StorePublishDraftSchema.parse(await retry.json()).submission?.versionId).toBe(acceptedVersion);
+    expect(submitted).toHaveLength(2);
+    expect(submitted[0]!.body.requestId).toBeDefined();
+    expect(submitted[1]!.body).toEqual(submitted[0]!.body);
   });
 
   it("a failed refresh keeps the checked copy the draft describes (Greptile #4174)", async () => {

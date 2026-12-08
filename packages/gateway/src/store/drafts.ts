@@ -33,8 +33,6 @@ interface StoredDraft {
   cleanGeneration?: string;
   visibility: StorePublishDraft["visibility"]; autoUpdate: boolean; updatedAt: string; tables: number;
   submission?: StorePublishDraft["submission"];
-  /** Set while an upload is in flight: other changes wait until the platform answered. */
-  submitting?: boolean;
   /**
    * The id of the last submit attempt, kept until the platform's answer is saved. A retry after a
    * lost reply reuses it, so the platform returns the version it already accepted.
@@ -88,6 +86,8 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
   const root = join(options.homePath, "data/store-staging/drafts");
   const cache = new Map<string, StoredDraft>();
   const locks = new Map<string, Promise<unknown>>();
+  // Only resident drafts can submit, and each reservation is released when its attempt settles.
+  const submitting = new Set<string>();
   let activeScrub: string | null = null;
   let closed = false;
   let loading: Promise<void> | null = null;
@@ -162,7 +162,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         await sweepDraftFiles(dir, keep);
         // A scrub or upload that was running when the gateway stopped resumes or can be retried.
         if (draft.scrub.status === "running") draft.scrub = { ...draft.scrub, status: "paused" };
-        draft.submitting = false;
+        delete (draft as StoredDraft & { submitting?: boolean }).submitting;
         cache.set(id, draft);
       }
     })().catch((error: unknown) => { loading = null; throw error; });
@@ -170,7 +170,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
   }
 
   function assertIdle(draft: StoredDraft): void {
-    if (draft.submitting) throw new StoreError("busy");
+    if (submitting.has(draft.id)) throw new StoreError("busy");
   }
 
   /**
@@ -483,25 +483,35 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
           artifact: { sha256: createHash("sha256").update(artifact).digest("hex"), base64: artifact.toString("base64") },
           requestId: draft.pendingRequestId ?? randomUUID(),
         };
-        // Reserve the draft while the upload is in flight; edits and discard wait for the answer.
-        await persist({ ...draft, submitting: true, pendingRequestId: submission.requestId });
-        return { submission, revision: draft.revision };
+        // Persist the request ID before sending, then reserve the draft for this live attempt.
+        if (!draft.pendingRequestId) await persist({ ...draft, pendingRequestId: submission.requestId });
+        submitting.add(id);
+        return submission;
       });
-      let accepted: { listingId: string; versionId: string; version: string };
-      try { accepted = await send(prepared.submission); }
-      catch (error) {
-        // The platform answered "not accepted": the attempt is over and the draft is editable again.
-        // Anything else (timeout, lost reply, 5xx) may have been accepted, so the retry stays frozen.
-        const rejected = error instanceof StoreError && DEFINITE_REJECTIONS.has(error.code);
-        await withLock(id, async () => { const draft = await get(id); await persist({ ...draft, submitting: false, ...(rejected ? { pendingRequestId: undefined } : {}) }); });
-        throw error;
+      try {
+        let accepted: Awaited<ReturnType<typeof send>>;
+        try { accepted = await send(prepared); }
+        catch (error) {
+          // A definite rejection allows edits again. An uncertain result retains the same request ID.
+          if (error instanceof StoreError && DEFINITE_REJECTIONS.has(error.code)) {
+            await withLock(id, async () => {
+              const draft = await get(id);
+              await persist({ ...draft, pendingRequestId: undefined });
+            });
+          }
+          throw error;
+        }
+        return await withLock(id, async () => {
+          const draft = await get(id);
+          const submittedAt = new Date(now()).toISOString();
+          const next = { ...draft, pendingRequestId: undefined, revision: draft.revision + 1, step: "submitted" as const,
+            submission: { listingId: accepted.listingId, versionId: accepted.versionId, version: accepted.version, submittedAt }, updatedAt: submittedAt };
+          await persist(next);
+          return view(next);
+        });
+      } finally {
+        submitting.delete(id);
       }
-      return withLock(id, async () => {
-        const draft = await get(id);
-        const next = { ...draft, submitting: false, pendingRequestId: undefined, revision: draft.revision + 1, step: "submitted" as const, submission: { listingId: accepted.listingId, versionId: accepted.versionId, version: accepted.version, submittedAt: new Date(now()).toISOString() }, updatedAt: new Date(now()).toISOString() };
-        await persist(next);
-        return view(next);
-      });
     },
     /**
      * S-B6: start the next version from a submitted draft. The listing details and decisions carry
