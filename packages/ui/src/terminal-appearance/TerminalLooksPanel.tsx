@@ -20,6 +20,7 @@ export function TerminalLooksPanel(props: {
   const [editing, setEditing] = useState<TerminalTheme | null>(null);
   const [importing, setImporting] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   if (looks.state.status !== "ready") return null;
   const { appearance } = looks.state;
   const selectedId = looks.look?.id ?? appearance.darkThemeId;
@@ -45,6 +46,7 @@ export function TerminalLooksPanel(props: {
         }}
       />
       {importing ? <ImportThemesDialog detected={props.detected} onImport={looks.importThemes} onClose={() => setImporting(false)} /> : null}
+      {editing && saveFailed ? <div role="status" className="matrix-terminal-looks__error">Couldn't save this theme. Try again.</div> : null}
       {editing ? (
         <PaletteEditor
           key={editing.id}
@@ -53,9 +55,10 @@ export function TerminalLooksPanel(props: {
           onCancel={() => setEditing(null)}
           onSave={(save) => {
             setSaving(true);
+            setSaveFailed(false);
             void looks.saveTheme(save).then((saved) => {
               setSaving(false);
-              if (!saved) return;
+              if (!saved) { setSaveFailed(true); return; }
               setEditing(null);
               looks.update(selectThemePatch(appearance, saved));
             });
