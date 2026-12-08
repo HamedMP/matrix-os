@@ -7,7 +7,7 @@ import "./signin.css";
 import { invoke } from "../../lib/operator";
 import { useConnection } from "../../stores/connection";
 
-type Phase = "idle" | "starting" | "waiting" | "expired" | "error" | "wrong-account";
+type Phase = "idle" | "starting" | "waiting" | "expired" | "denied" | "error" | "wrong-account";
 type AuthIntent = "sign-up" | "sign-in";
 
 const POLL_INTERVAL_MS = 2000;
@@ -67,7 +67,7 @@ export default function SignIn() {
               });
             } else if (result.status === "expired") {
               stopPolling();
-              setPhase(result.reason === "preview_account_mismatch" ? "wrong-account" : "expired");
+              setPhase(result.reason === "preview_account_mismatch" ? "wrong-account" : result.reason === "denied" ? "denied" : "expired");
             }
           })
           .catch((error: unknown) => {
@@ -149,6 +149,7 @@ export default function SignIn() {
                 </button>
               </div>
               {phase === "wrong-account" ? <p role="alert" className="signin-error">Use the test account shown in the preview banner and select its preview computer, then sign in again.</p> : null}
+              {phase === "denied" ? <p role="alert" className="signin-error">Sign-in denied. Choose Create account or Sign in to try again.</p> : null}
               {phase === "expired" ? <p role="alert" className="signin-error">This sign-in request expired. Choose Create account or Sign in to try again.</p> : null}
               {phase === "error" ? <p role="alert" className="signin-error">Couldn't connect. Check your connection and try again.</p> : null}
               <div className="signin-browser-note">
