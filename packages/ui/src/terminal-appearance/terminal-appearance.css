@@ -41,3 +41,10 @@
 .matrix-terminal-segmented { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--matrix-secondary); }
 .matrix-terminal-segmented button { padding: 4px 10px; border: 0; border-radius: 6px; background: none; color: var(--matrix-muted-fg); font: inherit; font-size: 12px; cursor: pointer; }
 .matrix-terminal-segmented button[aria-checked="true"] { background: var(--matrix-card); color: var(--matrix-fg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+
+/* Font, cursor & behavior (Figma 19.2) */
+.matrix-terminal-ligature-preview { padding: 14px; border-bottom: 1px solid var(--matrix-border); white-space: pre; overflow: hidden; }
+.matrix-terminal-settings-row__hint { display: block; color: var(--matrix-muted-fg); font-size: 11px; }
+.matrix-terminal-settings-row input[type="number"] { width: 88px; padding: 4px 8px; border: 1px solid var(--matrix-input); border-radius: 8px; background: var(--matrix-card); color: var(--matrix-fg); font: inherit; }
+.matrix-terminal-font-family { display: inline-flex; gap: 8px; }
+.matrix-terminal-font-family input { width: 140px; padding: 4px 8px; border: 1px solid var(--matrix-input); border-radius: 8px; background: var(--matrix-card); color: var(--matrix-fg); font: inherit; }
