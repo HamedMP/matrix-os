@@ -14,6 +14,7 @@ import { createAgentsSpawnRoutes } from "../agents/routes/spawn.js";
 import { createAgentsNodeRoutes } from "../agents/routes/nodes.js";
 import { createAgentsWaitGraphRoutes } from "../agents/routes/wait-graph.js";
 import { createAgentsRaceRoutes } from "../agents/routes/races.js";
+import { createAgentsSessionRoutes } from "../agents/routes/sessions.js";
 import type { RaceWorktrees } from "../agents/race/service.js";
 import { createWorktreeManager } from "../worktree-manager.js";
 import type { SpawnRunner, TabRef } from "../agents/spawn-service.js";
@@ -100,6 +101,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   options.app.route("/api/agents", createAgentsNodeRoutes(context));
   options.app.route("/api/agents", createAgentsWaitGraphRoutes(context));
   options.app.route("/api/agents", createAgentsRaceRoutes(context));
+  options.app.route("/api/agents", createAgentsSessionRoutes(context));
   registerAgentsStreamWebSocket({ app: options.app, upgradeWebSocket: options.upgradeWebSocket, context });
   return {
     services: () => ready,

@@ -40,6 +40,7 @@ export function nodeFromRow(row: Row): AgentNode {
     placement: row.placement, focus: row.focus, lifetime: row.lifetime, state: row.state, createdBy: row.created_by,
     depth: row.depth, exitCode: row.exit_code, revision: row.revision,
     agentStatus: row.agent_status ?? null, statusMessage: row.status_message ?? null,
+    pinned: row.pinned, archived: row.archived_at !== null || row.deleted_at !== null,
     createdAt: iso(row.created_at as Date)!, lastProgressAt: iso(row.last_progress_at as Date)!,
   });
 }

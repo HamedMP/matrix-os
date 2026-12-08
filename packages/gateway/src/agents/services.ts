@@ -8,6 +8,7 @@ import { createSpawnService, type SpawnRunner, type SpawnService, type TabRef } 
 import { createNodesService, type NodesService } from "./nodes-service.js";
 import { createWaitGraphService, type WaitGraphService } from "./wait-graph.js";
 import { startWatchdog, type Watchdog } from "./watchdog.js";
+import { createSessionsService, type SessionsService } from "./sessions-service.js";
 import { createRaceService, type RaceGit, type RaceService, type RaceWorktrees } from "./race/service.js";
 import { terminalAgentEnvelope } from "../terminal-agent/envelope.js";
 import { createAgentsStreamHub, type AgentsStreamHub } from "./stream-hub.js";
@@ -29,6 +30,7 @@ export interface AgentOrchestrationServices {
   waitGraph: WaitGraphService;
   watchdog: Watchdog;
   races: RaceService;
+  sessions: SessionsService;
   stream: AgentsStreamHub;
   close(): Promise<void>;
 }
@@ -88,6 +90,7 @@ export async function createAgentOrchestrationServices(options: {
     ...(options.git ? { git: options.git } : {}), ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
   });
   await races.reconcile(ownerId);
+  const sessions = createSessionsService({ db, nodes, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const sources: GatewayInboxSource[] = [];
   if (options.terminalEvents) {
     sources.push(createTerminalStatusInboxSource({ hub: options.terminalEvents, inbox, ownerId, computerId: options.computerId, nodes }));
@@ -96,7 +99,7 @@ export async function createAgentOrchestrationServices(options: {
   for (const source of sources) source.start();
 
   const maintenance = setInterval(() => {
-    void Promise.all([inbox.sweep(), stream.sweepEvents()]).catch((error: unknown) => {
+    void Promise.all([inbox.sweep(), stream.sweepEvents(), sessions.sweep(ownerId)]).catch((error: unknown) => {
       console.warn("[agents] maintenance sweep failed:", error instanceof Error ? error.name : "unknown_error");
     });
   }, MAINTENANCE_MS);
@@ -121,6 +124,7 @@ export async function createAgentOrchestrationServices(options: {
     waitGraph,
     watchdog,
     races,
+    sessions,
     stream,
     async close() {
       if (closed) return;

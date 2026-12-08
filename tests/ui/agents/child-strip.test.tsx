@@ -19,7 +19,7 @@ function node(index: number, overrides: Partial<AgentNode> = {}): AgentNode {
   return {
     id: `main:w1:t${index}:1`, computerId: "main", workspaceId: "w1", tabId: `t${index}`, parentNodeId: "main:w0:lead:1", spaceId: null,
     name: `child-${index}`, labels: {}, harness: "codex", template: null, placement: "tab", focus: false, lifetime: "outlive", state: "live",
-    createdBy: "agent", depth: 1, exitCode: null, agentStatus: "working", statusMessage: null, revision: 1,
+    createdBy: "agent", depth: 1, exitCode: null, agentStatus: "working", statusMessage: null, pinned: false, archived: false, revision: 1,
     createdAt: new Date(NOW - index * 1_000).toISOString(), lastProgressAt: new Date(NOW - 5_000).toISOString(), ...overrides,
   };
 }

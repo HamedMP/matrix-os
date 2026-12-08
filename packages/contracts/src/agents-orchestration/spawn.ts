@@ -60,6 +60,9 @@ export const AgentNodeSchema = z.object({
   /** Live agent status (LIV-1): idle, working, done, blocked or error; null when unknown. */
   agentStatus: z.string().max(16).nullable(),
   statusMessage: z.string().max(180).nullable(),
+  /** SES-1 menu state; archived sessions leave Running and list under Archived (SES-2). */
+  pinned: z.boolean(),
+  archived: z.boolean(),
   revision: z.number().int().min(1),
   createdAt: z.string(),
   lastProgressAt: z.string(),
