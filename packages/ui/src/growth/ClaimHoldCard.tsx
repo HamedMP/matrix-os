@@ -66,9 +66,13 @@ export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, now
   const [pending, setPending] = useState(false);
   const [refused, setRefused] = useState<"expired" | "error" | null>(null);
   const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
+  useEffect(() => {
+    // StrictMode replays setup and cleanup: set it on every setup.
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
-  const expired = refused === "expired" || hold.state === "expired" || Date.parse(hold.expiresAt) <= current;
+  const expired = hold.state !== "claimed" && (refused === "expired" || hold.state === "expired" || Date.parse(hold.expiresAt) <= current);
   const online = typeof navigator === "undefined" || navigator.onLine !== false;
 
   async function onClaim() {

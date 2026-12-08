@@ -123,3 +123,19 @@ describe("growth client (swarm stub)", () => {
     await expect(createGrowthClient({ fetchImpl: bad }).getMyWaitlist()).rejects.toMatchObject({ code: "unavailable" });
   });
 });
+
+describe("WaitlistCard region changes", () => {
+  it("drops the previous region's position at once when the region changes", async () => {
+    let resolveSecond!: (value: FreeCapacity) => void;
+    const getFreeCapacity = vi.fn()
+      .mockResolvedValueOnce(FULL)
+      .mockImplementationOnce(() => new Promise<FreeCapacity>((done) => { resolveSecond = done; }));
+    const client = fakeClient({ getFreeCapacity });
+    const { rerender } = render(<WaitlistCard client={client} region="eu-de" />);
+    expect(await screen.findByText("You would be #1,284")).toBeInTheDocument();
+    rerender(<WaitlistCard client={client} region="us-east" />);
+    expect(screen.queryByText("You would be #1,284")).not.toBeInTheDocument();
+    await act(async () => { resolveSecond({ ...FULL, region: { id: "us-east", label: "US East" }, wouldBePosition: 7 }); });
+    expect(await screen.findByText("You would be #7")).toBeInTheDocument();
+  });
+});
