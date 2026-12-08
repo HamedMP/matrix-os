@@ -518,8 +518,14 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
       return true;
     },
     undoDecline(proposalId) {
-      ctx.set((state) => ({ ...state, proposalDeclines: state.proposalDeclines.filter(({ proposal, status }) =>
-        proposal.id !== proposalId || status !== "undoable") }));
+      ctx.set((state) => {
+        const reserved = state.proposalDeclines.find(({ proposal, status }) => proposal.id === proposalId && status === "undoable");
+        if (!reserved) return state;
+        // A newer batch may have replaced the list meanwhile: put the captured copy back, within the cap.
+        const proposals = state.proposals.some(({ id }) => id === proposalId)
+          ? state.proposals : sortProposals([reserved.proposal, ...state.proposals.slice(0, MAX_PROPOSALS - 1)]);
+        return { ...state, proposals, proposalDeclines: state.proposalDeclines.filter((entry) => entry !== reserved) };
+      });
     },
     dismissProposal,
     proposalUsed(proposalId) {
