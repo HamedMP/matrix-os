@@ -60,6 +60,37 @@ describe("view installs survive local files, crashes and restarts (Codex P0/P1)"
     await installer.close();
   });
 
+  it("keeps the owner's displaced legacy view recoverable after a completed swap and restart", async () => {
+    const home = await temp("view-home-");
+    const apps = join(home, "apps");
+    const app = join(apps, "agents-first");
+    const previous = join(apps, ".agents-first.previous-0f0f0f0f-0000-4000-8000-000000000000");
+    let now = Date.now();
+    const first = createViewInstaller({ homePath: home, fetch: fetchFrom(await repo()), now: () => now });
+    await first.commit((await first.preview(SOURCE)).previewId, ["terminal.list"]);
+    await first.close();
+    const cleanPrevious = join(apps, ".agents-first.previous-0f0f0f0f-0000-4000-8000-000000000001");
+    await cp(app, cleanPrevious, { recursive: true });
+    await cp(app, previous, { recursive: true });
+    await writeFile(join(app, "index.html"), "active replacement");
+    await writeFile(join(previous, "notes.md"), "owner edit");
+
+    const restarted = createViewInstaller({ homePath: home, now: () => now });
+    await restarted.ready();
+    await restarted.close();
+    now += 11 * 60_000;
+    const recovered = createViewInstaller({ homePath: home, now: () => now });
+    try {
+      await recovered.ready();
+      expect(await readFile(join(app, "index.html"), "utf8")).toBe("active replacement");
+      const records = (await readdir(join(home, "system", "view-trash"))).filter(name => name.endsWith(".json"));
+      expect(records).toHaveLength(1);
+      await recovered.uninstall("view:agents-first.main");
+      await recovered.undo(records[0]!.slice(0, -5));
+      expect(await readFile(join(app, "notes.md"), "utf8")).toBe("owner edit");
+    } finally { await recovered.close(); }
+  });
+
   // Codex P1: concurrent previews passed the cap check before any clone finished.
   it("reserves preview capacity before cloning", async () => {
     const home = await temp("view-home-");

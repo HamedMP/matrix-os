@@ -112,10 +112,10 @@ async function realDirectory(path: string): Promise<boolean> {
 
 /**
  * After a crash: a `.<slug>.previous-*` whose app is missing goes back (the
- * swap stopped between its renames); otherwise it, and any staging folder, is
- * removed. Symlinks and other names are left alone.
+ * swap stopped between its renames). Once the replacement is visible, move
+ * the previous installation into Undo so late edits survive the restart.
  */
-export async function recoverAppsDir(appsDir: string): Promise<void> {
+export async function recoverAppsDir(appsDir: string, savePrevious: (app: string, path: string) => Promise<void>): Promise<void> {
   let names: string[];
   try { names = await readdir(appsDir); }
   catch (error: unknown) { if (isMissing(error)) return; throw error; }
@@ -123,8 +123,10 @@ export async function recoverAppsDir(appsDir: string): Promise<void> {
     const path = join(appsDir, name);
     const previous = PREVIOUS.exec(name);
     if (previous && await realDirectory(path)) {
-      const target = join(appsDir, previous[1]!);
-      if (await lstat(target).then(() => true, (error: unknown) => { if (isMissing(error)) return false; throw error; })) await rm(path, { recursive: true, force: true });
+      const app = previous[1]!;
+      const target = join(appsDir, app);
+      const targetStat = await lstat(target).catch((error: unknown) => { if (isMissing(error)) return null; throw error; });
+      if (targetStat) await savePrevious(app, path);
       else await rename(path, target);
       continue;
     }
@@ -157,6 +159,7 @@ const UndoRecordSchema = z.object({
   app: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
   expiresAt: z.number().int(),
   stagingId: z.uuid().optional(),
+  legacyUpdate: z.literal(true).optional(),
   retained: z.literal(true).optional(),
 });
 export type UndoRecord = z.infer<typeof UndoRecordSchema> & { path: string };
@@ -176,7 +179,7 @@ export async function readUndoRecord(undoRoot: string, token: string): Promise<U
 
 /** An old update directory may have received owner writes through an open file descriptor. */
 export async function retainEditedUpdateBackup(undoRoot: string, record: UndoRecord): Promise<boolean> {
-  if (!record.stagingId) return false;
+  if (!record.stagingId && !record.legacyUpdate) return false;
   try {
     if (!await realDirectory(record.path)) return false;
     if (record.retained) return true;
