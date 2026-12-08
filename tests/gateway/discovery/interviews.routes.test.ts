@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
+import { sql } from "kysely";
 import { randomBytes } from "node:crypto";
 import { defaultInterviewDraft, INTERVIEW_LIMITS, InterviewSchema, InvitationBatchResultSchema, InvitationListSchema, RemindResultSchema } from "../../../packages/contracts/src/discovery/index.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
+import { runDiscoveryMigrations } from "../../../packages/gateway/src/discovery/database.js";
 import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-key.js";
 import { InterviewService } from "../../../packages/gateway/src/discovery/interview-service.js";
 import { createTestDb, headerActor, programmeBody, req, staticGate } from "./helpers.js";
@@ -176,11 +178,106 @@ describe("/api/discovery interviews and invitations", () => {
     await first.invite(pid, interview.id, { people: [person(1)], message: "", dueAt: null });
     const [row] = (await first.invitations(pid, interview.id)).items;
     clock = new Date("2026-12-09T09:00:00.000Z");
-    expect(await first.remind(pid, interview.id, [row!.id])).toMatchObject({ delivered: 0, notDelivered: 1 });
+    expect(RemindResultSchema.parse(await first.remind(pid, interview.id, [row!.id]))).toEqual({
+      reminded: [], skipped: [{ id: row!.id, reason: "delivery_unknown" }], delivered: 0, notDelivered: 0,
+    });
     clock = new Date("2026-12-09T10:00:00.000Z");
-    const restarted = new InterviewService(options);
-    expect(await restarted.remind(pid, interview.id, [row!.id])).toMatchObject({ delivered: 0, skipped: [{ id: row!.id, reason: "in_flight" }] });
+    const restarted = new InterviewService({ ...options, mailer: { ...options.mailer, reminderIdempotencyScope: "mail-v2" } });
+    expect(await restarted.remind(pid, interview.id, [row!.id])).toMatchObject({ delivered: 0, skipped: [{ id: row!.id, reason: "delivery_unknown" }] });
     expect(reminderCalls).toBe(1);
+  });
+
+  it("retries an ambiguous reminder only in the same scope and keeps its delivery key after a restart", async () => {
+    const interview = await published();
+    const key = hostKeyFromBytes(randomBytes(32));
+    const callKeys: Array<string | undefined> = [];
+    const deliveredKeys = new Set<string>();
+    const sendInvite = async ({ reminder, idempotencyKey }: { reminder: boolean; idempotencyKey?: string }) => {
+      if (!reminder) return;
+      callKeys.push(idempotencyKey);
+      if (idempotencyKey && deliveredKeys.has(idempotencyKey)) return;
+      if (idempotencyKey) deliveredKeys.add(idempotencyKey);
+      throw new Error("relay accepted the reminder but the acknowledgement was lost");
+    };
+    const options = { db: handle.db as never, hostKey: async () => key, now: () => clock, warn: () => undefined };
+    const first = new InterviewService({ ...options, mailer: { sendInvite, reminderIdempotencyScope: "mail-v1" } });
+    await first.invite(pid, interview.id, { people: [person(1)], message: "", dueAt: null });
+    const [row] = (await first.invitations(pid, interview.id)).items;
+    clock = new Date("2026-12-09T09:00:00.000Z");
+    await first.remind(pid, interview.id, [row!.id]);
+
+    expect(callKeys).toEqual([expect.any(String)]);
+    const switched = new InterviewService({ ...options, mailer: { sendInvite, reminderIdempotencyScope: "mail-v2" } });
+    expect(await switched.remind(pid, interview.id, [row!.id])).toMatchObject({ skipped: [{ id: row!.id, reason: "delivery_unknown" }] });
+    const restarted = new InterviewService({ ...options, mailer: { sendInvite, reminderIdempotencyScope: "mail-v1" } });
+    expect(await restarted.remind(pid, interview.id, [row!.id])).toEqual({ reminded: [row!.id], skipped: [], delivered: 1, notDelivered: 0 });
+    expect(callKeys).toEqual([callKeys[0], callKeys[0]]);
+    expect(deliveredKeys.size).toBe(1);
+    expect((await restarted.invitations(pid, interview.id)).items[0]).toMatchObject({ remindCount: 1, lastRemindedAt: clock.toISOString() });
+  });
+
+  it("keeps a recovered attempt reserved when the earlier lease holder returns late", async () => {
+    const interview = await published();
+    const key = hostKeyFromBytes(randomBytes(32));
+    const firstKey = Promise.withResolvers<string | undefined>();
+    const secondKey = Promise.withResolvers<string | undefined>();
+    const firstResult = Promise.withResolvers<"not_delivered">();
+    const secondResult = Promise.withResolvers<void>();
+    let attempts = 0;
+    const service = new InterviewService({
+      db: handle.db as never, hostKey: async () => key, now: () => clock,
+      mailer: {
+        reminderIdempotencyScope: "mail-v1",
+        sendInvite: async ({ reminder, idempotencyKey }) => {
+          if (!reminder) return;
+          attempts += 1;
+          if (attempts === 1) {
+            firstKey.resolve(idempotencyKey);
+            return firstResult.promise;
+          }
+          secondKey.resolve(idempotencyKey);
+          return secondResult.promise;
+        },
+      },
+    });
+    await service.invite(pid, interview.id, { people: [person(1)], message: "", dueAt: null });
+    const [row] = (await service.invitations(pid, interview.id)).items;
+    clock = new Date("2026-12-09T09:00:00.000Z");
+    const first = service.remind(pid, interview.id, [row!.id]);
+    const firstDeliveryKey = await firstKey.promise;
+    clock = new Date("2026-12-09T09:06:00.000Z");
+    const retry = service.remind(pid, interview.id, [row!.id]);
+    try {
+      expect(await Promise.race([secondKey.promise, retry.then(() => undefined)])).toBe(firstDeliveryKey);
+      firstResult.resolve("not_delivered");
+      expect(await first).toMatchObject({ skipped: [{ id: row!.id, reason: "in_flight" }], notDelivered: 0 });
+    } finally {
+      firstResult.resolve("not_delivered");
+      secondResult.resolve();
+    }
+    expect(await retry).toEqual({ reminded: [row!.id], skipped: [], delivered: 1, notDelivered: 0 });
+    expect((await service.invitations(pid, interview.id)).items[0]).toMatchObject({ remindCount: 1 });
+  });
+
+  it("preserves a timestamp-only claim from version two without replaying it", async () => {
+    const interview = await published();
+    const key = hostKeyFromBytes(randomBytes(32));
+    let reminderCalls = 0;
+    const service = new InterviewService({
+      db: handle.db as never, hostKey: async () => key, now: () => clock,
+      mailer: { reminderIdempotencyScope: "mail-v1", sendInvite: async ({ reminder }) => { if (reminder) reminderCalls += 1; } },
+    });
+    await service.invite(pid, interview.id, { people: [person(1)], message: "", dueAt: null });
+    const [row] = (await service.invitations(pid, interview.id)).items;
+    clock = new Date("2026-12-09T09:00:00.000Z");
+    await sql`ALTER TABLE discovery_invitations DROP COLUMN reminder_claim_id, DROP COLUMN reminder_claim_scope`.execute(handle.db);
+    await handle.db.updateTable("discovery_invitations").set({ reminder_claimed_at: clock }).where("id", "=", row!.id).execute();
+    await handle.db.deleteFrom("discovery_schema_migrations").where("version", "=", 4).execute();
+
+    expect(await runDiscoveryMigrations(handle.db)).toEqual([4]);
+    expect(await service.remind(pid, interview.id, [row!.id])).toMatchObject({ skipped: [{ id: row!.id, reason: "delivery_unknown" }] });
+    expect(reminderCalls).toBe(0);
+    expect((await service.invitations(pid, interview.id)).items[0]).toMatchObject({ remindCount: 0 });
   });
 
   it("reminds at most twice per person, 24 h apart, and once under a double click", async () => {

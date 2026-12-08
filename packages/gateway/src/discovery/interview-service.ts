@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { sql, type Selectable } from "kysely";
 import {
   INTERVIEW_LIMITS,
@@ -19,23 +18,38 @@ import { DiscoveryError } from "./errors.js";
 import { appendDiscoveryEvent } from "./events.js";
 import type { DiscoveryHostKey } from "./host-key.js";
 import { newDiscoveryId } from "./ids.js";
+import { claimReminders, REMINDER_LEASE_MS, settleReminders, type DeliveryOutcome } from "./reminder-claims.js";
+
+interface ReminderDeliveryAdapter {
+  /**
+   * Opt in only when the adapter durably deduplicates a reminder key across failures and restarts.
+   * Reusing an accepted key must return acceptance. Use a new scope when the backing dedupe store changes.
+   */
+  reminderIdempotencyScope?: string;
+}
+
+interface InvitationDelivery {
+  reminder: boolean;
+  /** Stable for one logical reminder, including after a crash. */
+  idempotencyKey?: string;
+  signal: AbortSignal;
+}
 
 /**
  * swarm-stub: WS-4 inbox push (source `discovery`, kind `discovery.interview_invite`).
  * Carries ids only; the inbox item renders its own copy.
  */
-export interface DiscoveryInboxPort {
-  push(item: { kind: "discovery.interview_invite"; actorId: string; programmeId: string; interviewId: string; invitationId: string; reminder: boolean }): Promise<DeliveryAcknowledgement>;
+export interface DiscoveryInboxPort extends ReminderDeliveryAdapter {
+  push(item: InvitationDelivery & { kind: "discovery.interview_invite"; actorId: string; programmeId: string; interviewId: string; invitationId: string }): Promise<DeliveryAcknowledgement>;
 }
 
 /** swarm-stub: platform mailer / WS-16 Gmail send (spec A3). Absent means "not sent". */
-export interface DiscoveryMailerPort {
-  sendInvite(input: { to: string; interviewId: string; invitationId: string; reminder: boolean }): Promise<DeliveryAcknowledgement>;
+export interface DiscoveryMailerPort extends ReminderDeliveryAdapter {
+  sendInvite(input: InvitationDelivery & { to: string; interviewId: string; invitationId: string }): Promise<DeliveryAcknowledgement>;
 }
 
 /** A negative acknowledgement guarantees the adapter could not have sent. Throws may be ambiguous. */
 type DeliveryAcknowledgement = void | "not_delivered";
-type DeliveryOutcome = "accepted" | "not_delivered" | "unknown";
 
 export interface InterviewServiceOptions {
   db: DiscoveryDb;
@@ -47,6 +61,7 @@ export interface InterviewServiceOptions {
 }
 
 const EMPTY_COUNTS: InvitationCounts = { invited: 0, in_progress: 0, done: 0, declined: 0, abandoned: 0, expired: 0 };
+const DELIVERY_TIMEOUT_MS = 15_000;
 const iso = (value: Date | string) => new Date(value).toISOString();
 const isoOrNull = (value: Date | string | null) => (value ? iso(value) : null);
 const dateOnly = (value: Date | string | null): string | null => {
@@ -57,6 +72,12 @@ const dateOnly = (value: Date | string | null): string | null => {
 
 type InterviewRow = Selectable<DiscoveryInterviewsTable>;
 type InvitationRecipient = { kind: "member" | "external"; actorId: string | null; email: string | null };
+type ReminderTarget = InvitationRecipient & { scope: string | null };
+
+function reminderScope(adapter: ReminderDeliveryAdapter | null | undefined): string | null {
+  const scope = adapter?.reminderIdempotencyScope;
+  return scope && scope.length <= 160 ? scope : null;
+}
 
 /**
  * Serialises writers of one programme. Every Discover write that also locks an interview,
@@ -313,19 +334,33 @@ export class InterviewService {
     invitationId: string,
     person: InvitationRecipient,
     reminder: boolean,
+    idempotencyKey?: string,
   ): Promise<DeliveryOutcome> {
+    const controller = new AbortController();
+    const delivery: InvitationDelivery = { reminder, ...(idempotencyKey && { idempotencyKey }), signal: controller.signal };
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      let acknowledgement: Promise<DeliveryAcknowledgement>;
       if (person.kind === "member" && person.actorId && this.options.inbox) {
-        const result = await this.options.inbox.push({ kind: "discovery.interview_invite", actorId: person.actorId, programmeId, interviewId, invitationId, reminder });
-        return result ?? "accepted";
+        acknowledgement = this.options.inbox.push({ ...delivery, kind: "discovery.interview_invite", actorId: person.actorId, programmeId, interviewId, invitationId });
+      } else if (person.kind === "external" && person.email && this.options.mailer) {
+        acknowledgement = this.options.mailer.sendInvite({ ...delivery, to: person.email, interviewId, invitationId });
+      } else {
+        return "not_delivered";
       }
-      if (person.kind === "external" && person.email && this.options.mailer) {
-        return (await this.options.mailer.sendInvite({ to: person.email, interviewId, invitationId, reminder })) ?? "accepted";
-      }
-      return "not_delivered";
+      const deadline = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error("discovery invitation delivery timed out"));
+        }, DELIVERY_TIMEOUT_MS);
+        timer.unref();
+      });
+      return (await Promise.race([acknowledgement, deadline])) ?? "accepted";
     } catch (error: unknown) {
       this.warn("discovery_invite_delivery_failed", error);
       return "unknown";
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -363,14 +398,15 @@ export class InterviewService {
     await this.row(programmeId, interviewId);
     const candidates = await this.options.db.selectFrom("discovery_invitations as i")
       .innerJoin("discovery_participants as p", "p.id", "i.participant_id")
-      .select(["i.id", "i.status", "i.remind_count", "i.last_reminded_at", "i.invited_at", "p.kind", "p.actor_id", "p.email_enc"])
+      .select(["i.id", "i.status", "i.remind_count", "i.last_reminded_at", "i.invited_at", "i.reminder_claim_id", "i.reminder_claimed_at", "i.reminder_claim_scope", "p.kind", "p.actor_id", "p.email_enc"])
       .where("i.interview_id", "=", interviewId).where("i.id", "in", invitationIds).execute();
     const byId = new Map(candidates.map((row) => [row.id, row]));
-    const targets = new Map<string, InvitationRecipient>();
+    const targets = new Map<string, ReminderTarget>();
     const skipped: RemindResult["skipped"] = [];
     let notDelivered = 0;
     let key: DiscoveryHostKey | null = null;
     const at = this.now();
+    const leaseCutoff = new Date(at.getTime() - REMINDER_LEASE_MS);
     for (const id of new Set(invitationIds)) {
       const row = byId.get(id);
       if (!row) {
@@ -380,12 +416,18 @@ export class InterviewService {
       const reason = remindEligibility({ status: row.status, remindCount: row.remind_count, lastRemindedAt: isoOrNull(row.last_reminded_at), invitedAt: iso(row.invited_at) }, at);
       if (reason !== "ok") {
         skipped.push({ id, reason });
+        continue;
+      }
+      const scope = reminderScope(row.kind === "member" ? this.options.inbox : this.options.mailer);
+      const leaseActive = row.reminder_claimed_at !== null && new Date(row.reminder_claimed_at) > leaseCutoff;
+      if (row.reminder_claim_id && (leaseActive || !scope || scope !== row.reminder_claim_scope)) {
+        skipped.push({ id, reason: leaseActive ? "in_flight" : "delivery_unknown" });
       } else if (row.kind === "member" && row.actor_id && this.options.inbox) {
-        targets.set(id, { kind: "member", actorId: row.actor_id, email: null });
+        targets.set(id, { kind: "member", actorId: row.actor_id, email: null, scope });
       } else if (row.kind === "external" && row.email_enc && this.options.mailer) {
         key ??= await this.options.hostKey();
         try {
-          targets.set(id, { kind: "external", actorId: null, email: key.decrypt(row.email_enc) });
+          targets.set(id, { kind: "external", actorId: null, email: key.decrypt(row.email_enc), scope });
         } catch (error: unknown) {
           this.warn("discovery_email_decrypt_failed", error);
           skipped.push({ id, reason: "delivery_failed" });
@@ -397,18 +439,16 @@ export class InterviewService {
     }
     if (!targets.size) return { reminded: [], skipped, delivered: 0, notDelivered };
 
-    const claimId = randomUUID();
-    const cutoff = new Date(at.getTime() - INTERVIEW_LIMITS.remindMinGapMs);
+    // At most the two delivery channels. Each group can reserve its batch with one UPDATE.
+    const targetsByScope = new Map<string | null, string[]>();
+    for (const [id, target] of targets) {
+      const ids = targetsByScope.get(target.scope) ?? [];
+      ids.push(id);
+      targetsByScope.set(target.scope, ids);
+    }
     const claimed = await this.options.db.transaction().execute(async (trx) => {
       await lockDiscoveryProgramme(trx, programmeId);
-      return trx.updateTable("discovery_invitations").set({ reminder_claim_id: claimId })
-        .where("interview_id", "=", interviewId)
-        .where("id", "in", [...targets.keys()])
-        .where("status", "in", ["invited", "in_progress", "abandoned"])
-        .where("remind_count", "<", INTERVIEW_LIMITS.remindMaxPerPerson)
-        .where((eb) => eb(eb.fn.coalesce("last_reminded_at", "invited_at"), "<=", cutoff))
-        .where("reminder_claim_id", "is", null)
-        .returning("id").execute();
+      return claimReminders(trx, interviewId, targetsByScope, at);
     });
     const claimedIds = new Set(claimed.map((row) => row.id));
     for (const id of targets.keys()) {
@@ -416,33 +456,26 @@ export class InterviewService {
     }
     if (!claimed.length) return { reminded: [], skipped, delivered: 0, notDelivered };
 
-    // Send outside the transaction. A reservation survives slow adapters and crashes.
-    // Only its owner settles it, and only a definitive refusal allows an immediate retry.
-    const outcomes = await Promise.all(claimed.map(async ({ id }) => ({
-      id, outcome: await this.deliver(programmeId, interviewId, id, targets.get(id)!, true),
-    })));
-    const accepted = outcomes.filter((row) => row.outcome === "accepted").map((row) => row.id);
-    const rejected = outcomes.filter((row) => row.outcome === "not_delivered").map((row) => row.id);
-    const failed = outcomes.filter((row) => row.outcome !== "accepted");
+    // Adapter calls are outside the transaction. An idempotent retry uses the original key.
+    const attempts = await Promise.all(claimed.map(async (claim) => {
+      const target = targets.get(claim.id)!;
+      const idempotencyKey = target.scope ? `${claim.id}:${claim.reminder_claim_id}` : undefined;
+      const outcome = await this.deliver(programmeId, interviewId, claim.id, target, true, idempotencyKey);
+      return { ...claim, outcome };
+    }));
     const completedAt = this.now();
-    const reminded = await this.options.db.transaction().execute(async (trx) => {
+    const settled = await this.options.db.transaction().execute(async (trx) => {
       await lockDiscoveryProgramme(trx, programmeId);
-      const settle = trx.updateTable("discovery_invitations").where("reminder_claim_id", "=", claimId);
-      if (rejected.length) {
-        await settle.where("id", "in", rejected).set({ reminder_claim_id: null }).execute();
-      }
-      if (!accepted.length) return [];
-      const rows = await settle.where("id", "in", accepted)
-        .set((eb) => ({ reminder_claim_id: null, remind_count: eb("remind_count", "+", 1) as never, last_reminded_at: completedAt, updated_at: completedAt }))
-        .returning("id").execute();
-      if (rows.length) await appendDiscoveryEvent(trx, programmeId, "invitation.changed", { interviewId, reminded: rows.length }, completedAt);
-      return rows.map((row) => row.id);
+      const result = await settleReminders(trx, attempts, at, completedAt);
+      if (result.accepted.length) await appendDiscoveryEvent(trx, programmeId, "invitation.changed", { interviewId, reminded: result.accepted.length }, completedAt);
+      return result;
     });
-    for (const { id } of failed) skipped.push({ id, reason: "delivery_failed" });
-    for (const id of accepted) {
-      if (!reminded.includes(id)) skipped.push({ id, reason: "in_flight" });
+    for (const { id, outcome } of attempts) {
+      if (!settled[outcome].includes(id)) skipped.push({ id, reason: "in_flight" });
+      else if (outcome === "not_delivered") skipped.push({ id, reason: "delivery_failed" });
+      else if (outcome === "unknown") skipped.push({ id, reason: "delivery_unknown" });
     }
-    return { reminded, skipped, delivered: reminded.length, notDelivered: notDelivered + failed.length };
+    return { reminded: settled.accepted, skipped, delivered: settled.accepted.length, notDelivered: notDelivered + settled.not_delivered.length };
   }
 
   /** Overview source: done of invited, per team (R2 coverage). */
