@@ -48,6 +48,48 @@ describe("fan-out search", () => {
     expect(out.header).toBe("1 match · 1 computer · Searched 1 of 3 computers");
   });
 
+  // Fault detected (review of #4089): `partial` reached only groups with hits
+  // and no panel read it, so an incomplete search with no hits read "No matches".
+  it("shows incomplete coverage, with or without hits", async () => {
+    const partial = (hits: ReturnType<typeof hit>[]) => ({ ...result(hits), partial: true });
+    const none = await fanoutSearch([computer("main", "Main computer", async () => partial([]))], "x", new AbortController().signal, 500);
+    expect(none.incomplete).toEqual(["main"]);
+    expect(none.header).toBe("No matches · Incomplete results");
+    const some = await fanoutSearch([computer("main", "Main computer", async () => partial([hit("a", 1, "x")]))], "x", new AbortController().signal, 500);
+    expect(some.header).toBe("1 match · 1 computer · Incomplete results");
+  });
+
+  // Fault detected (review of #4089): only the first page of 50 hits was ever read.
+  it("follows nextCursor for later matches, and marks what it could not read", async () => {
+    const pages: Array<string | undefined> = [];
+    const paged = computer("main", "Main computer", async (_q, _signal, filters) => {
+      pages.push(filters?.cursor);
+      const offset = Number(filters?.cursor ?? "0");
+      const total = filters?.agentsOnly ? 400 : 120;
+      const hits = Array.from({ length: Math.min(50, total - offset) }, (_, i) => hit(`t${offset + i}`, offset + i + 1, "x"));
+      const next = offset + hits.length;
+      return { ...result(hits), nextCursor: next < total ? String(next) : null };
+    });
+    const all = await fanoutSearch([paged], "x", new AbortController().signal, 1_000);
+    expect(pages).toEqual([undefined, "50", "100"]);
+    expect(all.matches).toBe(120);
+    expect(all.incomplete).toEqual([]);
+    const capped = await fanoutSearch([paged], "x", new AbortController().signal, 1_000, { filters: { agentsOnly: true } });
+    expect(capped.matches).toBe(200);
+    expect(capped.incomplete).toEqual(["main"]);
+  });
+
+  it("keeps the pages already read when a later page fails", async () => {
+    const flaky = computer("main", "Main computer", async (_q, _signal, filters) => {
+      if (filters?.cursor) throw new Error("rate_limited");
+      return { ...result([hit("a", 1, "x")]), nextCursor: "1" };
+    });
+    const out = await fanoutSearch([flaky], "x", new AbortController().signal, 1_000);
+    expect(out.matches).toBe(1);
+    expect(out.unreachable).toEqual([]);
+    expect(out.incomplete).toEqual(["main"]);
+  });
+
   it("newer query aborts the older", async () => {
     const signals: AbortSignal[] = [];
     const computers = [computer("main", "Main computer", (_q, signal) => { signals.push(signal); return new Promise(() => undefined); })];
