@@ -107,10 +107,11 @@ export function createFeatureGate(options: FeatureGateOptions): FeatureGate & { 
 
   async function refreshIfStale(): Promise<void> {
     if (!url) return;
+    if (inFlight) return inFlight;
     const age = now() - lastAttemptAt;
     const due = lastAttemptOk ? age >= FLAG_SNAPSHOT_TTL_MS : age >= FLAG_SNAPSHOT_RETRY_MS;
     if (!due) return;
-    inFlight ??= fetchSnapshot().finally(() => { inFlight = null; });
+    inFlight = fetchSnapshot().finally(() => { inFlight = null; });
     await inFlight;
   }
 
@@ -125,7 +126,6 @@ export function createFeatureGate(options: FeatureGateOptions): FeatureGate & { 
     snapshot,
     async apiPublicKey() {
       await refreshIfStale();
-      await inFlight;
       return lastGood?.apiPublicKey;
     },
     async isEnabled(flag) {
