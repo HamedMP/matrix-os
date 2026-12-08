@@ -7,6 +7,9 @@ import {
   type IdeaInput,
   type IdeaSources,
   type IdeaStatus,
+  type Project,
+  type ProjectStage,
+  sourceCount,
   type TopOpportunity,
 } from "@matrix-os/contracts/discovery";
 import type { DiscoveryDb, DiscoveryIdeasTable } from "./database.js";
@@ -105,6 +108,11 @@ export class IdeaService {
         .where("id", "=", id).where("programme_id", "=", programmeId).where("revision", "=", String(baseRevision))
         .returning(["revision", "status"]).executeTakeFirst();
       if (!row) return false;
+      // An idea becoming a project gets its board card in the same transaction (R27).
+      if (patch.status === "project") {
+        await trx.insertInto("discovery_projects").values({ idea_id: id, programme_id: programmeId, stage: "discovery", revision: 1, updated_at: at })
+          .onConflict((oc) => oc.column("idea_id").doNothing()).execute();
+      }
       await appendDiscoveryEvent(trx, programmeId, "idea.changed", { ideaId: id, status: row.status, revision: Number(row.revision) }, at);
       return true;
     });
@@ -133,6 +141,37 @@ export class IdeaService {
       href: { view: "opportunities", programmeId, filter: { idea: idea.id } },
     }));
     return { total: live.length, quickWins: live.filter((i) => isQuickWin(i.input)).length, top };
+  }
+
+  /** R27 board: projects with their idea's title, teams and evidence count. */
+  async projects(programmeId: string): Promise<Project[]> {
+    const rows = await this.db.selectFrom("discovery_projects").selectAll().where("programme_id", "=", programmeId).limit(500).execute();
+    if (!rows.length) return [];
+    const ideas = await this.views(await this.db.selectFrom("discovery_ideas").selectAll().where("id", "in", rows.map((r) => r.idea_id)).execute());
+    const byId = new Map(ideas.map((i) => [i.id, i]));
+    return rows.flatMap((r) => {
+      const idea = byId.get(r.idea_id);
+      if (!idea || idea.status !== "project") return [];
+      return [{ ideaId: r.idea_id, title: idea.input.title, teams: idea.input.teams, stage: r.stage, revision: Number(r.revision), evidence: sourceCount(idea.sources), worker: null }];
+    });
+  }
+
+  /** A move is revision-checked in the UPDATE: of two concurrent moves from the same base, one wins. */
+  async moveProject(programmeId: string, ideaId: string, baseRevision: number, stage: ProjectStage): Promise<Project> {
+    const at = this.now();
+    const ok = await this.db.transaction().execute(async (trx) => {
+      const row = await trx.updateTable("discovery_projects")
+        .set((eb) => ({ stage, revision: eb("revision", "+", 1) as never, updated_at: at }))
+        .where("idea_id", "=", ideaId).where("programme_id", "=", programmeId).where("revision", "=", String(baseRevision))
+        .returning("revision").executeTakeFirst();
+      if (!row) return false;
+      await appendDiscoveryEvent(trx, programmeId, "project.moved", { ideaId, stage, revision: Number(row.revision) }, at);
+      return true;
+    });
+    const current = (await this.projects(programmeId)).find((p) => p.ideaId === ideaId);
+    if (!current) throw new DiscoveryError("not_found");
+    if (!ok) throw new DiscoveryError("revision_conflict", { current });
+    return current;
   }
 
   async countAll(programmeIds: string[]): Promise<number> {

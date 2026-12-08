@@ -92,3 +92,50 @@ export function paybackMonths(input: Pick<IdeaInput, "setupCost" | "valuePerYear
 }
 
 export const LEVEL_LABELS = { 1: "Low", 2: "Medium", 3: "High" } as const;
+
+/** R27 adoption stages, in order. */
+export const PROJECT_STAGES = ["discovery", "evaluation", "pilot", "deployment", "monitoring"] as const;
+export const ProjectStageSchema = z.enum(PROJECT_STAGES);
+export type ProjectStage = z.infer<typeof ProjectStageSchema>;
+export const PROJECT_STAGE_LABELS: Record<ProjectStage, string> = { discovery: "Discovery", evaluation: "Evaluation", pilot: "Pilot", deployment: "Deployment", monitoring: "Monitoring" };
+
+export const ProjectSchema = z.strictObject({
+  ideaId: IdeaIdSchema,
+  title: z.string().max(IDEA_LIMITS.titleMax),
+  teams: z.array(z.string().max(60)).max(20),
+  stage: ProjectStageSchema,
+  revision: z.number().int().positive(),
+  evidence: z.number().int().nonnegative(),
+  worker: z.string().max(80).nullable(),
+});
+export type Project = z.infer<typeof ProjectSchema>;
+export const ProjectListSchema = z.strictObject({ items: z.array(ProjectSchema).max(500) });
+export const MoveProjectRequestSchema = z.strictObject({ baseRevision: z.number().int().positive(), stage: ProjectStageSchema });
+
+/** R28 automation pattern (catalogue). Benefit and effort are qualitative: nothing here is measured for the customer. */
+export const AutomationPatternSchema = z.strictObject({
+  id: z.string().regex(/^[a-z0-9-]{1,60}$/),
+  title: z.string().max(160),
+  description: z.string().max(600),
+  category: z.string().max(40),
+  difficulty: z.enum(["easy", "medium", "hard"]),
+  benefit: z.enum(["low", "medium", "high"]),
+  overview: z.string().max(1_000),
+  sequence: z.array(z.string().max(300)).max(20),
+  pilotChecks: z.array(z.string().max(300)).max(20),
+  tools: z.array(z.string().max(60)).max(20),
+  matchTerms: z.array(z.string().max(60)).max(30),
+  source: z.enum(["ported", "new"]),
+});
+export type AutomationPattern = z.infer<typeof AutomationPatternSchema>;
+export const PatternWithMatchesSchema = AutomationPatternSchema.extend({ seenInDiscovery: z.number().int().nonnegative() });
+export const PatternListSchema = z.strictObject({ total: z.number().int().nonnegative(), items: z.array(PatternWithMatchesSchema).max(200) });
+
+/** "Seen in your discovery": how many shared findings mention any of the pattern's terms (whole-word, case-insensitive). */
+export function countPatternMatches(pattern: Pick<AutomationPattern, "matchTerms">, statements: readonly string[]): number {
+  const terms = pattern.matchTerms.map((t) => t.trim().toLowerCase()).filter(Boolean);
+  if (!terms.length) return 0;
+  const escape = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`\\b(${terms.map(escape).join("|")})\\b`, "i");
+  return statements.filter((s) => re.test(s)).length;
+}

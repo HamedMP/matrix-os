@@ -6,6 +6,7 @@ import { migrateDiscoveryAnalysisV4 } from "./migrations/v4-analysis.js";
 import { migrateDiscoveryPrivacyV5 } from "./migrations/v5-privacy.js";
 import { migrateDiscoveryQuestionnairesV6 } from "./migrations/v6-questionnaires.js";
 import { migrateDiscoveryIdeasV7 } from "./migrations/v7-ideas.js";
+import { migrateDiscoveryProjectsV8 } from "./migrations/v8-projects.js";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type Json<T> = ColumnType<T, string, string>;
@@ -246,6 +247,14 @@ export interface DiscoveryIdeasTable {
   updated_at: Timestamp;
 }
 
+export interface DiscoveryProjectsTable {
+  idea_id: string;
+  programme_id: string;
+  stage: "discovery" | "evaluation" | "pilot" | "deployment" | "monitoring";
+  revision: ColumnType<string | number, number, number>;
+  updated_at: Timestamp;
+}
+
 export interface DiscoverySchemaMigrationsTable {
   version: number;
   applied_at: Timestamp;
@@ -273,6 +282,7 @@ export interface DiscoveryDatabase {
   discovery_questionnaire_responses: DiscoveryQuestionnaireResponsesTable;
   discovery_questionnaire_answers: DiscoveryQuestionnaireAnswersTable;
   discovery_ideas: DiscoveryIdeasTable;
+  discovery_projects: DiscoveryProjectsTable;
 }
 
 export type DiscoveryDb = Kysely<DiscoveryDatabase>;
@@ -292,6 +302,7 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 5, up: migrateDiscoveryPrivacyV5 },
   { version: 6, up: migrateDiscoveryQuestionnairesV6 },
   { version: 7, up: migrateDiscoveryIdeasV7 },
+  { version: 8, up: migrateDiscoveryProjectsV8 },
 ];
 
 /**

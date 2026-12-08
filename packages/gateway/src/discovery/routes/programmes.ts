@@ -26,6 +26,7 @@ import { registerPrivacyRoutes } from "./privacy.js";
 import { registerQuestionnaireRoutes } from "./questionnaires.js";
 import { registerIdeaRoutes } from "./ideas.js";
 import type { IdeaService } from "../idea-service.js";
+import { PatternLibrary } from "../pattern-library.js";
 import type { AnalyticsService } from "../analytics-service.js";
 import type { QuestionnaireService } from "../questionnaire-service.js";
 
@@ -178,7 +179,7 @@ export function createDiscoveryRoutes(deps: DiscoveryRouteDeps): Hono {
     registerInterviewRoutes(app, { interviews: deps.interviews, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit, links: deps.links ?? null, ...(deps.personas ? { personas: deps.personas } : {}) });
   }
 
-  if (deps.ideas) registerIdeaRoutes(app, { ideas: deps.ideas, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit });
+  if (deps.ideas) registerIdeaRoutes(app, { ideas: deps.ideas, patterns: new PatternLibrary(deps.db), programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit });
   if (deps.questionnaires) registerQuestionnaireRoutes(app, { questionnaires: deps.questionnaires, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit });
   if (deps.privacy) registerPrivacyRoutes(app, { privacy: deps.privacy, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit });
   if (deps.sessions) registerSessionRoutes(app, { sessions: deps.sessions, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit, ...(deps.analysis ? { analysis: deps.analysis } : {}) });

@@ -1,6 +1,7 @@
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { z } from "zod/v4";
-import { FindingIdSchema, IdeaIdSchema, IdeaInputSchema, IdeaStatusRequestSchema, ProgrammeIdSchema, UpdateIdeaRequestSchema } from "@matrix-os/contracts/discovery";
+import { FindingIdSchema, IdeaIdSchema, IdeaInputSchema, IdeaStatusRequestSchema, MoveProjectRequestSchema, ProgrammeIdSchema, UpdateIdeaRequestSchema } from "@matrix-os/contracts/discovery";
+import type { PatternLibrary } from "../pattern-library.js";
 import { DiscoveryError } from "../errors.js";
 import type { IdeaService } from "../idea-service.js";
 import { requireAdmin, type DiscoveryPrincipalResolver } from "../principal.js";
@@ -22,12 +23,34 @@ async function body(c: Context): Promise<unknown> {
 }
 
 /** Opportunities and ideas (spec 2790 R25, R26). Members read; admins change. */
-export function registerIdeaRoutes(app: Hono, deps: { ideas: IdeaService; programmes: ProgrammeService; resolveActor: DiscoveryPrincipalResolver; jsonLimit: MiddlewareHandler }): void {
+export function registerIdeaRoutes(app: Hono, deps: { ideas: IdeaService; patterns: PatternLibrary; programmes: ProgrammeService; resolveActor: DiscoveryPrincipalResolver; jsonLimit: MiddlewareHandler }): void {
   const programme = async (c: Context) => {
     const pid = parse(ProgrammeIdSchema, c.req.param("pid"));
     await deps.programmes.getRow(pid);
     return pid;
   };
+
+  app.get("/catalog/automations", async (c) => {
+    deps.resolveActor(c);
+    const pid = c.req.query("programmeId");
+    if (pid !== undefined) {
+      parse(ProgrammeIdSchema, pid);
+      await deps.programmes.getRow(pid);
+    }
+    return c.json(await deps.patterns.list(pid ?? null));
+  });
+
+  app.get("/programmes/:pid/projects", async (c) => {
+    deps.resolveActor(c);
+    return c.json({ items: await deps.ideas.projects(await programme(c)) });
+  });
+
+  app.post("/programmes/:pid/projects/:id/move", deps.jsonLimit, async (c) => {
+    requireAdmin(deps.resolveActor(c));
+    const pid = await programme(c);
+    const request = parse(MoveProjectRequestSchema, await body(c));
+    return c.json(await deps.ideas.moveProject(pid, parse(IdeaIdSchema, c.req.param("id")), request.baseRevision, request.stage));
+  });
 
   app.get("/programmes/:pid/ideas", async (c) => {
     deps.resolveActor(c);

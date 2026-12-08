@@ -9,6 +9,10 @@ import {
   InterviewListSchema,
   InterviewResultsSchema,
   IdeaListSchema,
+  PatternListSchema,
+  ProjectListSchema,
+  ProjectSchema,
+  type ProjectStage,
   InterviewAnalyticsSchema,
   IdeaSchema,
   type IdeaInput,
@@ -150,6 +154,13 @@ export function createDiscoveryClient(options: DiscoveryClientOptions) {
     analytics: {
       interviews: (programmeId: string | null, signal?: AbortSignal) => call(InterviewAnalyticsSchema, `/analytics/interviews${programmeId ? `?programmeId=${enc(programmeId)}` : ""}`, { signal }),
       interviewsCsvUrl: (programmeId: string | null) => resolveUrl(`/api/discovery/analytics/interviews.csv${programmeId ? `?programmeId=${enc(programmeId)}` : ""}`),
+    },
+    projects: {
+      list: (programmeId: string, signal?: AbortSignal) => call(ProjectListSchema, `/programmes/${enc(programmeId)}/projects`, { signal }),
+      move: (programmeId: string, ideaId: string, baseRevision: number, stage: ProjectStage) => call(ProjectSchema, `/programmes/${enc(programmeId)}/projects/${enc(ideaId)}/move`, { method: "POST", body: { baseRevision, stage } }),
+    },
+    catalog: {
+      automations: (programmeId: string | null, signal?: AbortSignal) => call(PatternListSchema, `/catalog/automations${programmeId ? `?programmeId=${enc(programmeId)}` : ""}`, { signal }),
     },
     ideas: {
       list: (programmeId: string, signal?: AbortSignal) => call(IdeaListSchema, `/programmes/${enc(programmeId)}/ideas`, { signal }),
