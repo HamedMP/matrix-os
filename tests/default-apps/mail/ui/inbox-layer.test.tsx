@@ -10,13 +10,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function installBridge(enabled = false) {
+function installBridge(enabled = false, beforeSave?: () => Promise<void>) {
   let changed: (() => void) | undefined;
   const service = vi.fn(async (_service: string, action: string, input: { threadId?: string; format?: string } = {}) => {
     switch (action) {
       case "list_labels": return { data: GMAIL_LABELS };
       case "get_label": return { data: GMAIL_INBOX_LABEL };
       case "batch_modify": return { data: {} };
+      case "create_html_draft": {
+        await beforeSave?.();
+        return { data: { id: "provider-draft" } };
+      }
       case "list_threads_query": return { data: { threads: Array.from({ length: 25 }, (_, i) => ({ id: `t${i}` })) } };
       case "get_thread": {
         const messages = input.format === "full" ? [GMAIL_MESSAGE_A1_FULL] : GMAIL_THREAD_A_SUMMARY.messages;
@@ -82,4 +86,24 @@ it("offers Undo for an optimistic bulk archive before sending any label change",
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   expect(screen.getByRole("grid").getAttribute("aria-rowcount")).toBe("25");
   expect(service.mock.calls.some(([, action]) => action === "batch_modify")).toBe(false);
+});
+
+it("edits a rich draft and shows Draft saved only after Gmail acknowledges it", async () => {
+  let release!: () => void;
+  const saving = new Promise<void>((resolve) => { release = resolve; });
+  const { service } = installBridge(true, () => saving);
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "New message" }));
+  const editor = screen.getByRole("textbox", { name: "Message" });
+  expect(editor.getAttribute("contenteditable")).toBe("true");
+  editor.innerHTML = "<p><strong>Hello!</strong></p>";
+  fireEvent.input(editor);
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(screen.queryByText("Draft saved")).toBeNull();
+  await act(async () => { release(); });
+  expect(await screen.findByText("Draft saved")).toBeTruthy();
+  expect(service.mock.calls.find(([, action]) => action === "create_html_draft")?.[2]).toMatchObject({
+    bodyHtml: expect.stringContaining("<strong>Hello!</strong>"),
+  });
+  expect(service.mock.calls.some(([, action]) => action === "send_draft")).toBe(false);
 });

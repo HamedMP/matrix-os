@@ -4,7 +4,7 @@ import { AppFrame, Dialog, EmptyState, Spinner, SplitPane, useToast } from "../.
 import { MAIL_KEY_BINDINGS, selectActiveDraft, selectActiveView, type MailAccountEntry, type MailStore, type ThreadKey } from "../model";
 import { BulkBar } from "./BulkBar";
 import { DraftChips } from "./DraftChips";
-import { FallbackComposer } from "./FallbackComposer";
+import { Composer } from "./compose/Composer";
 import { MailUiContext } from "./context";
 import { FolderRail } from "./FolderRail";
 import { createLayoutStore, DEFAULT_LAYOUT, LAYOUT_LIMITS } from "./layout-prefs";
@@ -76,8 +76,8 @@ function Workspace({ entries, store }: { entries: MailAccountEntry[]; store: Mai
           />
         </div>
         <UndoBar undo={state.undo} />
-        {draft?.open && <div className="mail-composer-dock" data-mail-keys="off"><FallbackComposer key={draft.localId}
-          store={store} draft={draft} onClose={() => store.closeDraft(draft.localId)} /></div>}
+        {draft?.open && <div className="mail-composer-dock" data-mail-keys="off"><Composer key={draft.localId}
+          store={store} state={state} draft={draft} entries={entries} onClose={() => store.closeDraft(draft.localId)} /></div>}
         <DraftChips state={state} />
         <Dialog open={help} onClose={() => setHelp(false)} title="Keyboard shortcuts">
           <dl>{MAIL_KEY_BINDINGS.map(({ key, label }) => (
