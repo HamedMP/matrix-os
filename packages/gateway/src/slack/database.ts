@@ -6,6 +6,7 @@ export interface SlackInboxTable {
   state: "pending" | "processing" | "accepted" | "completed" | "failed";
   attempts: number; lease: string | null; lease_until: NullableTimestamp;
   chat_id: string | null; scope_id: string | null; request_text: string | null; expected_revision: string | null;
+  verified_request_sha256: ColumnType<string | null, string | null | undefined, string | null>;
   source_proofs: ColumnType<unknown, unknown, unknown>; ingestion_status: "not_requested" | "captured" | "unavailable";
   queued_turn_id: string | null; created_at: Timestamp; updated_at: Timestamp;
 }
@@ -34,6 +35,7 @@ export async function bootstrapSlackCompanyDatabase(db: Kysely<SlackCompanyDatab
     )`.execute(trx);
     await sql`ALTER TABLE slack_company_inbox ADD COLUMN IF NOT EXISTS source_proofs jsonb NOT NULL DEFAULT '[]'::jsonb`.execute(trx);
     await sql`ALTER TABLE slack_company_inbox ADD COLUMN IF NOT EXISTS ingestion_status text NOT NULL DEFAULT 'not_requested'`.execute(trx);
+    await sql`ALTER TABLE slack_company_inbox ADD COLUMN IF NOT EXISTS verified_request_sha256 text`.execute(trx);
     await sql`CREATE INDEX IF NOT EXISTS slack_company_inbox_work ON slack_company_inbox(owner_id, state, updated_at)`.execute(trx);
     await sql`CREATE TABLE IF NOT EXISTS slack_company_threads (
       thread_key text PRIMARY KEY, owner_id text NOT NULL, organization_id text NOT NULL,

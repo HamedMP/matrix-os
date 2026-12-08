@@ -49,7 +49,9 @@ it("reports possible historical Slack context when the receipt that proved its o
       actor_request_id: "30000000-0000-4000-8000-000000000002", retry_of_queued_turn_id: parent.id, status: "queued",
       parts: JSON.stringify([{ type: "text", text: copiedEvidence }]) }).execute();
 
-    await runSlackStorageScrub({ db: f.db as never, ownerId: f.actors.owner });
+    const cleanup = await runSlackStorageScrub({ db: f.db as never, ownerId: f.actors.owner });
+    expect(cleanup.deferred).toBeGreaterThan(0);
+    expect((await sql`SELECT version FROM slack_storage_scrub WHERE owner_id = ${f.actors.owner}`.execute(f.db)).rows).toHaveLength(0);
 
     const audit = await auditSlackStoredContext(f.db as never);
     expect(audit).toMatchObject({ unverified: 2, total: 2 });
