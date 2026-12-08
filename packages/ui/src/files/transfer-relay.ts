@@ -1,6 +1,6 @@
 import type { FileEntry } from "@matrix-os/contracts";
 import { joinFilePath, parentFilePath } from "./file-presentation";
-import { FilesProviderError, type FilesComputer } from "./files-provider";
+import { FilesProviderError, listWholeFolder, type FilesComputer } from "./files-provider";
 
 /**
  * F-9 / F-10 copy and move between computers, relayed through this client
@@ -58,8 +58,8 @@ export interface TransferResult {
 interface PlannedFile { from: string; to: string; size: number; modified: string | undefined }
 type SourceState = { size: number; modified: string | undefined } | null;
 
-/** A parent folder is read in pages while looking one entry up; past this many it counts as unreadable. */
-const LOOKUP_MAX_PAGES = 100;
+/** A parent folder is read whole while looking one entry up; past this many entries it counts as unreadable. */
+const LOOKUP_MAX_ENTRIES = 50_000;
 
 /**
  * Reads a source file's current size and modified time: `stat` where the
@@ -76,16 +76,10 @@ function sourceReader(source: FilesComputer, signal: AbortSignal): (path: string
     }
     const folder = parentFilePath(path);
     if (listed?.folder !== folder) {
+      const listing = await listWholeFolder(provider, folder, { max: LOOKUP_MAX_ENTRIES, signal });
+      if (listing.truncated) throw new FilesProviderError("unavailable");
       const files = new Map<string, SourceState>();
-      let cursor: string | undefined;
-      let pages = 0;
-      do {
-        pages += 1;
-        if (pages > LOOKUP_MAX_PAGES) throw new FilesProviderError("unavailable");
-        const page = await provider.list(folder, { cursor, signal });
-        for (const entry of page.entries) if (entry.type === "file") files.set(entry.name, { size: entry.size ?? 0, modified: entry.modified });
-        cursor = page.nextCursor ?? undefined;
-      } while (cursor);
+      for (const entry of listing.entries) if (entry.type === "file") files.set(entry.name, { size: entry.size ?? 0, modified: entry.modified });
       listed = { folder, files };
     }
     return listed.files.get(path.split("/").at(-1) ?? "") ?? null;
@@ -114,16 +108,12 @@ async function plan(source: FilesComputer, entries: Array<{ path: string; entry:
       files.push({ from: next.from, to: next.to, size: next.entry.size ?? 0, modified: next.entry.modified });
     } else {
       folders.push(next.to);
-      let cursor: string | undefined;
-      do {
-        const page = await source.provider!.list(next.from, { cursor, signal });
-        for (const child of page.entries) {
-          // The cap holds while listing, so a huge folder fails fast instead of queueing everything first.
-          if (files.length + folders.length + queue.length >= RELAY_MAX_ENTRIES) throw new FilesProviderError("unavailable");
-          queue.push({ from: joinFilePath(next.from, child.name), to: joinFilePath(next.to, child.name), entry: child });
-        }
-        cursor = page.nextCursor ?? undefined;
-      } while (cursor);
+      // The cap holds while listing, so a huge folder fails fast instead of queueing everything first.
+      const room = RELAY_MAX_ENTRIES - (files.length + folders.length + queue.length);
+      if (room < 0) throw new FilesProviderError("unavailable");
+      const listing = await listWholeFolder(source.provider!, next.from, { max: room + 1, signal });
+      if (listing.truncated || listing.entries.length > room) throw new FilesProviderError("unavailable");
+      for (const child of listing.entries) queue.push({ from: joinFilePath(next.from, child.name), to: joinFilePath(next.to, child.name), entry: child });
     }
     if (files.length + folders.length > RELAY_MAX_ENTRIES) throw new FilesProviderError("unavailable");
   }
