@@ -53,7 +53,7 @@ function makeApp() {
   return createSlackAppRoutes({ config, repository: repo, api, resolveActor: async () => actor,
     resolveDestination: async ({ event: inbound }) => ({ ownerId: inbound.kind === "direct_message" ? "user_employee" : "user_admin", runtimeId: "runtime_1" }),
     requireOrgAdmin: async () => admin, isCurrentMember: async () => true, authorizeChannelBinding: async () => true,
-    authenticateRuntime: async () => ({ ownerId: actor! }), authorizeReply: async () => true, dispatch, now: () => clock,
+    authorizeReply: async () => true, dispatch, now: () => clock,
     messaging: { gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: flags } }), routeSettings, replay } });
 }
 
@@ -228,7 +228,7 @@ describe("Slack channels, routes and grants (42.3)", () => {
     const spend = new SlackSpendRepository(db as never, { now: () => clock });
     const off = createSlackAppRoutes({ config, repository: repo, api, resolveActor: async () => actor,
       resolveDestination: async () => ({ ownerId: "user_admin", runtimeId: "runtime_1" }), requireOrgAdmin: async () => admin, isCurrentMember: async () => true,
-      authorizeChannelBinding: async () => true, authenticateRuntime: async () => ({ ownerId: actor! }), authorizeReply: async () => true, dispatch, now: () => clock,
+      authorizeChannelBinding: async () => true, authorizeReply: async () => true, dispatch, now: () => clock,
       messaging: { gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: flags } }), routeSettings, replay, spend } });
     const write = (path: string, body: unknown) => off.request(path, { method: "PUT", headers: { "content-type": "application/json", origin: config.publicBaseUrl }, body: JSON.stringify(body) });
     const answers = [

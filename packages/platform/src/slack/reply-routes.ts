@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import { SlackApiRateLimitError } from "./api.js";
-import { authorizeSlackDestination } from "./destination-authority.js";
+import { authorizeSlackDestination, callbackScope } from "./destination-authority.js";
 import { decryptSlackToken } from "./security.js";
 import { ActorIdSchema, SlackTeamIdSchema } from "./types.js";
 import type { SlackAppRouteOptions } from "./routes.js";
@@ -15,9 +15,11 @@ export function createSlackReplyRoutes(options: SlackAppRouteOptions): Hono {
   const app = new Hono();
   app.post("/internal/slack/replies", bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: "Request too large" }, 413) }), async (c) => {
     c.header("Cache-Control", "no-store");
-    if (!options.authenticateRuntime || !options.authorizeReply) return c.json({ error: "Slack unavailable" }, 503);
-    const runtime = await options.authenticateRuntime(c);
+    const authenticate = options.authenticateScopedRuntime;
+    if (!authenticate || !options.authorizeReply) return c.json({ error: "Slack unavailable" }, 503);
+    const runtime = await authenticate(c);
     if (!runtime || !ActorIdSchema.safeParse(runtime.ownerId).success) return c.json({ error: "Unauthorized" }, 401);
+    const scope = callbackScope(runtime, () => authenticate(c));
     let payload: unknown;
     try { payload = await c.req.json(); } catch (error: unknown) { if (error instanceof Error && error.name === "BodyLimitError") throw error; if (!(error instanceof SyntaxError)) console.warn("[slack] reply parse failed"); return c.json({ error: "Invalid request" }, 422); }
     const parsed = RequestSchema.safeParse(payload); if (!parsed.success) return c.json({ error: "Invalid request" }, 422);
@@ -29,14 +31,14 @@ export function createSlackReplyRoutes(options: SlackAppRouteOptions): Hono {
       return c.json({ error: "Try again later", code: "reply_not_sent" }, 503);
     };
     let authorized: Awaited<ReturnType<typeof authorizeSlackDestination>>;
-    try { authorized = await authorizeSlackDestination(options, key, runtime.ownerId, publication); }
+    try { authorized = await authorizeSlackDestination(options, key, runtime.ownerId, publication, scope); }
     catch (error: unknown) {
       console.warn("[slack] reply preflight unavailable", error instanceof Error ? error.name : "UnknownError");
       return notSent();
     }
     if (!authorized) {
       const pending = await options.repository.getPendingReplyDestination(key);
-      if (pending?.ownerId === runtime.ownerId) {
+      if (pending?.ownerId === runtime.ownerId && pending.runtimeId === runtime.runtimeId && pending.linkGeneration) {
         c.header("Retry-After", "1");
         return c.json({ error: "Delivery not ready", code: "receipt_not_ready" }, 503);
       }
@@ -67,7 +69,7 @@ export function createSlackReplyRoutes(options: SlackAppRouteOptions): Hono {
     let sendStarted = false;
     try {
       // Channel metadata and intent persistence may take seconds. Do not publish with authority from before that latency.
-      if (!await authorizeSlackDestination(options, key, runtime.ownerId, publication)) {
+      if (!await authorizeSlackDestination(options, key, runtime.ownerId, publication, scope)) {
         await options.repository.settleReply(key, null);
         return c.json({ error: "Forbidden" }, 403);
       }

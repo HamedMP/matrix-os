@@ -7,6 +7,14 @@ type RuntimeScope = {
   verify?: (metadata: { installed: SlackInstallation; destination: SlackReplyDestination }) => Promise<boolean>;
 };
 
+export function callbackScope(runtime: { ownerId: string; runtimeId: string },
+  authenticate: () => Promise<{ ownerId: string; runtimeId: string } | null>): RuntimeScope {
+  return { runtimeId: runtime.runtimeId, verify: async () => {
+    const current = await authenticate();
+    return current?.runtimeId === runtime.runtimeId && current.ownerId === runtime.ownerId;
+  } };
+}
+
 /** Shared by context reads and publication. The scope resolver rechecks live resource grants and output audience. */
 export async function authorizeSlackDestination(options: SlackAppRouteOptions, key: SlackReceiptKey, ownerId: string,
   publication?: { textDigest: string }, scope?: RuntimeScope) {
@@ -22,7 +30,7 @@ export async function authorizeSlackDestination(options: SlackAppRouteOptions, k
     if (!installed || installed.state !== "active" || installed.organizationId !== current.organizationId || installed.generation !== current.installationGeneration) return null;
     const link = await options.repository.getLink(key.appId, key.teamId, current.slackUserId);
     if (!link || link.actorId !== current.actorId || link.organizationId !== current.organizationId
-      || (current.linkGeneration && current.linkGeneration !== link.generation)) return null;
+      || current.linkGeneration !== link.generation) return null;
     if (current.scopeId) {
       const binding = await options.repository.getChannelBinding(key.appId, key.teamId, current.channelId);
       if (!binding || !binding.approvedOutput || binding.scopeId !== current.scopeId || binding.organizationId !== current.organizationId) return null;

@@ -52,7 +52,7 @@ function makeApp(spend?: SlackSpendRepository, gate: MessagingFeatureGate = crea
   return createSlackAppRoutes({ config, repository: repo, api, resolveActor: async () => actor,
     resolveDestination: async ({ event: inbound }) => ({ ownerId: inbound.kind === "direct_message" ? "user_employee" : "user_admin", runtimeId: "runtime_1" }),
     requireOrgAdmin: async () => admin, isCurrentMember: async () => true, authorizeChannelBinding: async () => true,
-    authenticateRuntime: async () => ({ ownerId: actor! }), authorizeReply: async () => true, dispatch, now: () => clock,
+    authorizeReply: async () => true, dispatch, now: () => clock,
     messaging: { gate, routeSettings, replay, spend } });
 }
 
@@ -257,7 +257,7 @@ describe("Connect DM and replay for unlinked people (R-S2)", () => {
     const member = vi.fn(async ({ organizationId }: { organizationId: string }) => organizationId === org);
     const scoped = createSlackAppRoutes({ config, repository: repo, api, resolveActor: async () => actor,
       resolveDestination: async () => ({ ownerId: "user_admin", runtimeId: "runtime_1" }), requireOrgAdmin: async () => admin, isCurrentMember: member,
-      authorizeChannelBinding: async () => true, authenticateRuntime: async () => ({ ownerId: actor! }), authorizeReply: async () => true, dispatch, now: () => clock,
+      authorizeChannelBinding: async () => true, authorizeReply: async () => true, dispatch, now: () => clock,
       messaging: { gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: flags } }), routeSettings, replay } });
     const listed = await (await scoped.request("/api/slack/workspaces")).json();
     expect(listed.workspaces.map((row: { teamId: string }) => row.teamId)).toEqual(["T123"]);
@@ -473,7 +473,7 @@ describe("Connect DM and replay for unlinked people (R-S2)", () => {
     await link();
     const strict = createSlackAppRoutes({ config, repository: repo, api, resolveActor: async () => actor,
       resolveDestination: async () => ({ ownerId: "user_employee", runtimeId: "runtime_1" }), requireOrgAdmin: async () => admin, isCurrentMember: async () => false,
-      authorizeChannelBinding: async () => true, authenticateRuntime: async () => ({ ownerId: actor! }), authorizeReply: async () => true, dispatch, now: () => clock,
+      authorizeChannelBinding: async () => true, authorizeReply: async () => true, dispatch, now: () => clock,
       messaging: { gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: flags } }), routeSettings, replay } });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await strict.replayPending();

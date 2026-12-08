@@ -6,7 +6,7 @@ import type { Kysely } from "kysely";
 import type { Agent } from "undici";
 import type { ClerkAuth } from "./clerk-auth.js";
 import type { ServerFeatureFlags } from "./feature-flags/server-flags.js";
-import { getRunningUserMachineByClerkId, getRunningUserMachineByHandle, getUserMachine, type PlatformDB } from "./db.js";
+import { getRunningUserMachineByClerkId, getUserMachine, type PlatformDB } from "./db.js";
 import { createJourneyUserResolver } from "./journey-routes.js";
 import { buildPlatformSyncVerificationToken, buildPlatformVerificationToken, timingSafeTokenEquals } from "./platform-token.js";
 import type { PlatformCollaborationComposition } from "./collaboration/wiring.js";
@@ -79,13 +79,6 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
       const clientRequestId=`req_slack_${createHash("sha256").update(`${appId}:${teamId}:${eventId}:${approvalId}`).digest("hex").slice(0,48)}`;
       const result=await rpc(home,"approvals",{ownerId,chatId,runId,approvalId,decision,clientRequestId},signal,verifyAuthority);
       return result.decided==="already_decided"?"already_decided":"applied";
-    },
-    authenticateRuntime:async c=>{
-      const handle=c.req.header("x-matrix-handle");
-      if(!handle || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(handle))return null;
-      const machine=await getRunningUserMachineByHandle(options.db,handle);
-      const bearer=c.req.header("authorization")?.replace(/^Bearer /,"");
-      return isSlackMachineAvailable(machine,previewHandle) && timingSafeTokenEquals(bearer,buildPlatformVerificationToken(machine.handle,options.platformSecret))?{ownerId:machine.clerkUserId}:null;
     },
     authenticateScopedRuntime: async c => {
       const handle = MatrixComputerHandleSchema.safeParse(c.req.header("x-matrix-handle"));

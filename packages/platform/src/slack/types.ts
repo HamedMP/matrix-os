@@ -16,6 +16,7 @@ export interface SlackInstallation {
 }
 export interface SlackEmployeeLink { appId: string; teamId: string; slackUserId: string; actorId: string; organizationId: string; generation: string; createdAt: Date }
 export class SlackHomeAuthorityRevoked extends Error {}
+export class SlackHomeRequestUnsent extends Error {}
 export interface SlackChannelBinding { appId: string; teamId: string; channelId: string; organizationId: string; scopeId: string; approvedOutput: boolean; configuredBy: string }
 /** R-X2: `revision` is the channel's revision after the write (null for a write that sent no base revision). */
 export type SlackChannelBindingWrite = { status: "ok"; revision: number } | { status: "conflict"; current: { revision: number; binding: SlackChannelBinding | null } };
@@ -59,8 +60,7 @@ export interface SlackAuthorityDependencies {
   resolveDestination(input: { installation: SlackInstallation; link: SlackEmployeeLink; binding: SlackChannelBinding | null; event: SlackInboundEvent }): Promise<{ ownerId: string; runtimeId: string }>;
   /** After lookups and signing, verify authority immediately before sending. A resolved promise acknowledges durable admission by app/team/eventId. */
   dispatch(input: { installation: SlackInstallation; link: SlackEmployeeLink; binding: SlackChannelBinding | null; event: SlackInboundEvent; destination: SlackReplyDestination; signal: AbortSignal; verifyAuthority: () => Promise<boolean> }): Promise<{ ownerId: string }>;
-  authenticateRuntime?(c: Context): Promise<{ ownerId: string } | null>;
-  /** Progress and spend require the current machine, slot and credential epoch. */
+  /** Runtime callbacks require the current machine, slot and credential epoch. */
   authenticateScopedRuntime?(c: Context): Promise<{ ownerId: string; runtimeId: string } | null>;
   authorizeReply?(input: { installation: SlackInstallation; destination: SlackReplyDestination; ownerId: string; runtimeId?: string; publication?: { textDigest: string } }): Promise<boolean>;
 }

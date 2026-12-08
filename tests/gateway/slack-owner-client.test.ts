@@ -8,25 +8,28 @@ import { encryptSlackToken } from "../../packages/platform/src/slack/security.js
 import {describe,it,expect,vi} from "vitest";
 import {createSlackOwnerClient} from "../../packages/gateway/src/startup/slack-owner-client.js";
 describe("Slack owner client",()=>{
+  const scopedRuntime = { token: "b".repeat(64), machineId: "runtime_original", runtimeSlot: "primary" };
   const envelope={event:{teamId:"T123",eventId:"Ev123"}} as never;
-  it("sends the scoped identity only for progress and spend", async () => {
+  it("sends the scoped identity for every callback", async () => {
     const fetchImpl = vi.fn()
       .mockResolvedValueOnce(Response.json({ status: "posted" }))
       .mockResolvedValueOnce(Response.json({ status: "not_billed", microusd: null, capMicrousd: null }))
-      .mockResolvedValueOnce(Response.json({ reacted: true }));
-    const scopedRuntime = { token: "b".repeat(64), machineId: "runtime_1", runtimeSlot: "primary" };
+      .mockResolvedValueOnce(Response.json({ reacted: true }))
+      .mockResolvedValueOnce(Response.json({ available: true, untrusted: true, partial: false, messages: [] }))
+      .mockResolvedValueOnce(Response.json({ sent: true, messageTs: "123.45" }));
     const client = createSlackOwnerClient({ platformUrl: "https://platform.example", handle: "alice", token: "a".repeat(64), scopedRuntime, fetchImpl });
     await client.progress(envelope, [{ label: "Completed", done: true }]);
     await client.settleSpend(envelope, null);
     await client.react(envelope);
+    await client.readThread(envelope);
+    expect(await client.sendReply({ envelope, text: "answer" })).toEqual({ status: "sent", messageTs: "123.45" });
     const headers = fetchImpl.mock.calls.map(([, request]) => new Headers(request.headers));
-    for (const header of headers.slice(0, 2)) {
+    expect(headers).toHaveLength(5);
+    for (const header of headers) {
       expect(header.get("authorization")).toBe(`Bearer ${scopedRuntime.token}`);
       expect(header.get("x-matrix-machine-id")).toBe(scopedRuntime.machineId);
       expect(header.get("x-matrix-runtime-slot")).toBe(scopedRuntime.runtimeSlot);
     }
-    expect(headers[2]!.get("authorization")).toBe(`Bearer ${"a".repeat(64)}`);
-    expect(headers[2]!.has("x-matrix-machine-id")).toBe(false);
   });
 
   it("keeps scoped operations local when a verified runtime identity is unavailable", async () => {
@@ -34,6 +37,9 @@ describe("Slack owner client",()=>{
     const client = createSlackOwnerClient({ platformUrl: "https://platform.example", handle: "alice", token: "a".repeat(64), fetchImpl });
     await expect(client.progress(envelope, [])).rejects.toThrow("SlackProgressUnavailable");
     await expect(client.settleSpend(envelope, null)).rejects.toThrow("SlackSpendUnavailable");
+    expect(await client.readThread(envelope)).toBeNull();
+    expect(await client.sendReply({ envelope, text: "answer" })).toEqual({ status: "retryable" });
+    await client.react(envelope);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
   it("rejects remote plaintext origins before any bearer token can be sent",()=>{
@@ -48,7 +54,7 @@ describe("Slack owner client",()=>{
   });
   it("never sends a caller-selected Slack destination or credentials in source material",async()=>{
     const fetchImpl=vi.fn().mockResolvedValue(new Response(JSON.stringify({sent:true,messageTs:"123.45"})));
-    const client=createSlackOwnerClient({platformUrl:"https://platform.example",handle:"alice",token:"a".repeat(64),fetchImpl});
+    const client=createSlackOwnerClient({platformUrl:"https://platform.example",handle:"alice",token:"a".repeat(64),scopedRuntime,fetchImpl});
     expect(await client.sendReply({envelope,text:"answer"} as never)).toEqual({status:"sent",messageTs:"123.45"});
     const [url,init]=fetchImpl.mock.calls[0]!;
     expect(url).toBe("https://platform.example/internal/slack/replies");
@@ -57,7 +63,7 @@ describe("Slack owner client",()=>{
   });
   it("reacts only to the original receipt and never accepts a destination or emoji",async()=>{
     const fetchImpl=vi.fn().mockResolvedValue(new Response(JSON.stringify({reacted:true})));
-    const client=createSlackOwnerClient({platformUrl:"https://platform.example",handle:"alice",token:"a".repeat(64),fetchImpl});
+    const client=createSlackOwnerClient({platformUrl:"https://platform.example",handle:"alice",token:"a".repeat(64),scopedRuntime,fetchImpl});
     await client.react(envelope);
     expect(fetchImpl.mock.calls[0]![0]).toBe("https://platform.example/internal/slack/reactions");
     expect(JSON.parse(fetchImpl.mock.calls[0]![1].body)).toEqual({teamId:"T123",eventId:"Ev123"});
@@ -65,7 +71,7 @@ describe("Slack owner client",()=>{
   });
   it("marks network outcomes uncertain and caps fetched thread context",async()=>{
     const fetchImpl=vi.fn().mockRejectedValue(new Error("network"));
-    const client=createSlackOwnerClient({platformUrl:"https://platform.example",handle:"alice",token:"a".repeat(64),fetchImpl});
+    const client=createSlackOwnerClient({platformUrl:"https://platform.example",handle:"alice",token:"a".repeat(64),scopedRuntime,fetchImpl});
     expect(await client.sendReply({envelope,text:"answer"} as never)).toEqual({status:"uncertain"});
     fetchImpl.mockResolvedValue(new Response("x".repeat(20_000)));
     expect(await client.readThread(envelope)).toBeNull();
@@ -84,7 +90,7 @@ describe("Slack owner client",()=>{
     const app = createSlackAppRoutes({ config, repository, api, resolveActor: async () => "user_employee",
       resolveDestination: async () => ({ ownerId: "user_employee", runtimeId: "runtime_original" }),
       requireOrgAdmin: async () => true, isCurrentMember: async () => true, authorizeChannelBinding: async () => true,
-      authenticateRuntime: async () => ({ ownerId: "user_employee" }), authorizeReply,
+      authenticateScopedRuntime: async () => ({ ownerId: "user_employee", runtimeId: scopedRuntime.machineId }), authorizeReply,
       dispatch: async () => ({ ownerId: "user_employee" }), now: () => clock });
     try {
       await repository.saveInstallation({ appId: "A123", teamId: "T123", organizationId: "org_company", installedBy: "user_admin", botUserId: "UBOT",
@@ -100,7 +106,7 @@ describe("Slack owner client",()=>{
       if (phase === "initial_authority") authorizeReply.mockRejectedValueOnce(timeout);
       if (phase === "channel_metadata") api.conversationInfo.mockRejectedValueOnce(timeout);
       if (phase === "final_authority") authorizeReply.mockResolvedValueOnce(true).mockRejectedValueOnce(timeout);
-      const client = createSlackOwnerClient({ platformUrl: config.publicBaseUrl, handle: "alice", token: "a".repeat(64),
+      const client = createSlackOwnerClient({ platformUrl: config.publicBaseUrl, handle: "alice", token: "a".repeat(64), scopedRuntime,
         fetchImpl: vi.fn(async (url, init) => app.request(String(url), init)) });
       const first = await client.sendReply({ envelope, text: "answer" });
       expect({ result: first, sends: api.postMessage.mock.calls.length,
@@ -115,7 +121,7 @@ describe("Slack owner client",()=>{
     [503, { error: "Try again later", code: "reply_not_sent", extra: true }],
     [502, { error: "Try again later", code: "reply_not_sent" }], [503, { sent: true, messageTs: "123.999" }],
   ] as const)("does not retry an unproven no-send response: %s %j", async (status, body) => {
-    const client = createSlackOwnerClient({ platformUrl: "https://platform.example", handle: "alice", token: "a".repeat(64),
+    const client = createSlackOwnerClient({ platformUrl: "https://platform.example", handle: "alice", token: "a".repeat(64), scopedRuntime,
       fetchImpl: vi.fn(async () => new Response(JSON.stringify(body), { status })) });
     expect(await client.sendReply({ envelope, text: "answer" })).toEqual({ status: "uncertain" });
   });

@@ -254,7 +254,8 @@ async function setupSlack(s: Awaited<ReturnType<typeof setup>>, beforeMetadata?:
     history: async () => ({ messages: [], hasMore: false }), addReaction: async () => undefined },
     resolveActor: async () => actors.owner, requireOrgAdmin: async () => true, isCurrentMember: async () => true,
     authorizeChannelBinding: async input => (await homeRpc(home, "authorize", { ownerId: actors.owner, organizationId: ORG, actorId: input.actorId, scopeId: input.scopeId, action: "manage_members" })).allowed === true,
-    authenticateRuntime: async c => c.req.header("authorization") === `Bearer ${TOKEN}` && c.req.header("x-matrix-handle") === "company-owner" ? { ownerId: actors.owner } : null,
+    authenticateScopedRuntime: async c => c.req.header("authorization") === `Bearer ${"b".repeat(64)}` && c.req.header("x-matrix-handle") === "company-owner"
+      && c.req.header("x-matrix-machine-id") === "company-runtime" && c.req.header("x-matrix-runtime-slot") === "primary" ? { ownerId: actors.owner, runtimeId: "company-runtime" } : null,
     authorizeReply: async ({ destination, ownerId, publication }) => ownerId === actors.owner && (await homeRpc(home, "authorize", {
       ownerId, organizationId: ORG, actorId: destination.actorId, scopeId: destination.scopeId,
       ...(publication ? { action: "publish_reply", appId: destination.appId, teamId: destination.teamId, eventId: destination.eventId, textDigest: publication.textDigest } : { action: "discuss" }),
@@ -267,6 +268,7 @@ async function setupSlack(s: Awaited<ReturnType<typeof setup>>, beforeMetadata?:
     } });
   cleanup.push(() => platform.close());
   const client = createSlackOwnerClient({ platformUrl: config.publicBaseUrl, handle: "company-owner", token: TOKEN,
+    scopedRuntime: { token: "b".repeat(64), machineId: "company-runtime", runtimeSlot: "primary" },
     fetchImpl: (async (url, init) => platform.routes.request(new Request(String(url), init))) as typeof fetch });
   const settleSpend = vi.spyOn(client, "settleSpend");
   const company = await startSlackCompany({ ownerId: actors.owner, repository: s.chats, collaboration: s.collaboration, executionRoots: s.roots, bots: s.bots, client });

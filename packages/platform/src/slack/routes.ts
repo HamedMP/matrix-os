@@ -8,7 +8,7 @@ import { createSlackLinkPage } from "./link-page.js";
 import { createSlackReplyRoutes } from "./reply-routes.js";
 import { createSlackReactionRoutes } from "./reaction-routes.js";
 import { SLACK_BOT_SCOPES } from "./api.js";
-import { SlackRepositoryError, type SlackReceiptKey, type SlackRepository } from "./repository.js";
+import { SlackRepositoryError, type SlackReceiptClaim, type SlackReceiptKey, type SlackRepository } from "./repository.js";
 import type { SlackDatabase } from "./database.js";
 import { decryptSlackToken, encryptSlackToken, verifySlackSignature } from "./security.js";
 import { SLACK_AT_CAP_NOTICE, SLACK_CONNECT_DM_TEXT, SLACK_ROUTE_DISABLED_NOTICE, type SlackRoute } from "@matrix-os/contracts";
@@ -23,7 +23,7 @@ import type { MessagingAnalytics, MessagingEvent } from "../messaging-rabbit/ana
 import type { Kysely, Transaction } from "kysely";
 import { createSlackProgressRoutes, type SlackProgressDatabase } from "./progress-routes.js";
 import { createSlackInteractionRoutes, type SlackDecisionRelay } from "./interaction-routes.js";
-import { ActorIdSchema, OrganizationIdSchema, SlackAppIdSchema, SlackChannelIdSchema, SlackHomeAuthorityRevoked, SlackTeamIdSchema, SlackTokenSchema,
+import { ActorIdSchema, OrganizationIdSchema, SlackAppIdSchema, SlackChannelIdSchema, SlackHomeAuthorityRevoked, SlackHomeRequestUnsent, SlackTeamIdSchema, SlackTokenSchema,
   SlackTimestampSchema, SlackUserIdSchema, type SlackApi, type SlackAppConfig, type SlackAuthorityDependencies, type SlackChannelBindingWrite, type SlackInboundEvent } from "./types.js";
 
 const EventSchema = z.object({ type: z.string().max(80), user: SlackUserIdSchema.optional(), channel: SlackChannelIdSchema.optional(),
@@ -193,7 +193,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     const pinned = await options.repository.getEventDestination(key);
     if (pinned && (!pinned.runtimeId || pinned.actorId !== link.actorId || pinned.organizationId !== activeInstallation.organizationId
       || pinned.scopeId !== (binding?.scopeId ?? null) || pinned.installationGeneration !== activeInstallation.generation
-      || (pinned.linkGeneration && pinned.linkGeneration !== link.generation))) return "unavailable";
+      || pinned.linkGeneration !== link.generation)) return "unavailable";
     let destination = pinned;
     if (!destination) {
       const resolved = await options.resolveDestination({ installation: activeInstallation, link, binding, event: inbound });
@@ -224,15 +224,20 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     }
   }
 
-  async function admitV2(installation: ActiveInstallation, inbound: SlackInboundEvent, key: SlackReceiptKey, leaseToken: string,
+  async function admitV2(installation: ActiveInstallation, inbound: SlackInboundEvent, key: SlackReceiptKey, claim: Extract<SlackReceiptClaim, { outcome: "claimed" }>,
     signal: AbortSignal, enabled: boolean, replayed = false) {
+    const { leaseToken } = claim;
+    let confirmedUnsent = false;
     let outcome: "admitted" | RouteDisposition | undefined;
     try {
       const route = await routeV2(installation, inbound, signal, enabled, leaseToken, replayed);
       outcome = route.status === "route" ? await admit(installation, inbound, key, leaseToken, signal, route.authority) : route.status;
       return outcome;
+    } catch (error) {
+      confirmedUnsent = error instanceof SlackHomeRequestUnsent && !claim.dispatchPreviouslyStarted;
+      throw error;
     } finally {
-      if (outcome !== "admitted" && inbound.kind === "mention") await options.messaging?.spend?.releaseUnadmitted(key, leaseToken);
+      if (outcome !== "admitted" && inbound.kind === "mention") await options.messaging?.spend?.releaseUnadmitted(key, leaseToken, confirmedUnsent);
     }
   }
 
@@ -322,7 +327,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
         try {
           const outcome = await deadline(async (signal) => {
             if (!await messaging.gate.isEnabled(SLACK_ROUTES_FLAG, installation.organizationId)) return "unavailable";
-            return admitV2(installation, replayed, key, claim.leaseToken, signal, true, true);
+            return admitV2(installation, replayed, key, claim, signal, true, true);
           });
           // Terminal refusals already recorded their denial notice or spend decision.
           const terminal = outcome === "disabled_route" || outcome === "at_cap";
@@ -437,7 +442,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
         }
         if (options.messaging) {
           const enabled = await options.messaging.gate.isEnabled(SLACK_ROUTES_FLAG, activeInstallation.organizationId);
-          await admitV2(activeInstallation, inbound, key, claim.leaseToken, signal, enabled);
+          await admitV2(activeInstallation, inbound, key, claim, signal, enabled);
           return;
         }
         await admit(activeInstallation, inbound, key, claim.leaseToken, signal);

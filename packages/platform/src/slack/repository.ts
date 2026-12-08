@@ -11,7 +11,7 @@ const RECEIPT_RETENTION_MS = 7 * 24 * 60 * 60_000;
 const STATE_LIFETIME_MS = 10 * 60_000;
 const MAX_INSTALLATIONS_PER_OAUTH_SNAPSHOT = 512;
 export type SlackReceiptKey = { appId: string; teamId: string; eventId: string };
-export type SlackReceiptClaim = { outcome: "claimed"; leaseToken: string } | { outcome: "completed" } | { outcome: "busy" } | { outcome: "conflict" };
+export type SlackReceiptClaim = { outcome: "claimed"; leaseToken: string; dispatchPreviouslyStarted: boolean } | { outcome: "completed" } | { outcome: "busy" } | { outcome: "conflict" };
 function installation(row: SlackDatabase["slack_installations"]): SlackInstallation {
   return { appId: row.app_id, teamId: row.team_id, organizationId: row.organization_id, installedBy: row.installed_by,
     botUserId: row.bot_user_id, encryptedBotToken: row.encrypted_bot_token, generation: row.generation, state: row.state };
@@ -204,7 +204,7 @@ export class SlackRepository {
       await trx.updateTable("slack_event_receipts").set({ state: "pending", lease_token: leaseToken, lease_until: new Date(now.getTime() + 5_000),
         installation_generation: generation ?? row.installation_generation })
         .where("app_id", "=", key.appId).where("team_id", "=", key.teamId).where("event_id", "=", key.eventId).execute();
-      return { outcome: "claimed", leaseToken };
+      return { outcome: "claimed", leaseToken, dispatchPreviouslyStarted: row.dispatch_started };
     });
   }
   /** True only when this lease still owned the receipt and settled it. */
@@ -247,7 +247,7 @@ export class SlackRepository {
         AND r.destination_owner_id = ${d.ownerId} AND r.destination_runtime_id = ${d.runtimeId ?? null}
         AND r.actor_id = ${d.actorId} AND r.slack_user_id = ${d.slackUserId} AND r.organization_id = ${d.organizationId}
         AND r.channel_id = ${d.channelId} AND r.scope_id IS NOT DISTINCT FROM ${d.scopeId}::uuid
-        AND (r.link_generation IS NULL OR r.link_generation = ${linkGeneration}::uuid)
+        AND r.link_generation = ${linkGeneration}::uuid
         AND l.app_id = r.app_id AND l.team_id = r.team_id AND l.slack_user_id = r.slack_user_id
         AND l.actor_id = r.actor_id AND l.organization_id = r.organization_id AND l.generation = ${linkGeneration}::uuid
         AND i.app_id = r.app_id AND i.team_id = r.team_id AND i.organization_id = r.organization_id

@@ -24,9 +24,10 @@ export function createSlackOwnerClient(options:{platformUrl:string;handle:string
     "x-matrix-machine-id": scopedRuntime.data.machineId,
     "x-matrix-runtime-slot": scopedRuntime.data.runtimeSlot,
   } : null;
-  async function rpc(path:string,payload:unknown, credential = { authorization: `Bearer ${options.token}` }){
+  async function rpc(path:string,payload:unknown){
+    if (!scopedHeaders) throw new Error("Slack runtime credential unavailable");
     const response=await fetchImpl(`${origin.origin}${path}`,{method:"POST",body:JSON.stringify(payload),redirect:"error",signal:AbortSignal.timeout(10_000),
-      headers:{"content-type":"application/json","x-matrix-handle":options.handle,...credential}});
+      headers:{"content-type":"application/json","x-matrix-handle":options.handle,...scopedHeaders}});
     if(!response.ok && response.status!==503){
       const header=response.headers.get("retry-after");
       const seconds=header!==null && /^\d{1,6}$/.test(header)?Number(header):60;
@@ -54,7 +55,7 @@ export function createSlackOwnerClient(options:{platformUrl:string;handle:string
     /** Spec 2795 R-S4: post or edit this request's progress checklist. */
     async progress(envelope:SlackBridgeEnvelope,items:Array<{label:string;done:boolean}>,prompt?:{kind:"approval"|"opt_in";chatId:string;runId:string;approvalId:string;summary:string}){
       if (!scopedHeaders) throw new Error("SlackProgressUnavailable");
-      const result=await rpc("/internal/slack/progress",{teamId:envelope.event.teamId,eventId:envelope.event.eventId,items,...(prompt?{prompt}:{})},scopedHeaders);
+      const result=await rpc("/internal/slack/progress",{teamId:envelope.event.teamId,eventId:envelope.event.eventId,items,...(prompt?{prompt}:{})});
       const parsed=SlackProgressResultSchema.safeParse(result.body);
       if(result.status<200 || result.status>=300 || !parsed.success)throw new Error("SlackProgressUnavailable");
       return parsed.data.status;
@@ -62,7 +63,7 @@ export function createSlackOwnerClient(options:{platformUrl:string;handle:string
     /** Spec 2795 R-S11: settle this request's cost against the requester's monthly cap. */
     async settleSpend(envelope:SlackBridgeEnvelope,microusd:number|null){
       if (!scopedHeaders) throw new Error("SlackSpendUnavailable");
-      const result=await rpc("/internal/slack/spend",{teamId:envelope.event.teamId,eventId:envelope.event.eventId,microusd},scopedHeaders);
+      const result=await rpc("/internal/slack/spend",{teamId:envelope.event.teamId,eventId:envelope.event.eventId,microusd});
       const parsed=SlackSpendSettleResultSchema.safeParse(result.body);
       if(result.status<200 || result.status>=300 || !parsed.success)throw new Error("SlackSpendUnavailable");
       return parsed.data;
@@ -75,6 +76,7 @@ export function createSlackOwnerClient(options:{platformUrl:string;handle:string
       }catch(error:unknown){console.warn("[slack-owner] thread context unavailable",error instanceof Error?error.name:"UnknownError");return null;}
     },
     async sendReply(input:{envelope:SlackBridgeEnvelope;text:string}):Promise<{status:"sent";messageTs:string}|{status:"retryable";reason?:"receipt_not_ready";retryAfterMs?:number}|{status:"uncertain"}>{
+      if (!scopedHeaders) return { status: "retryable" };
       try{
         const result=await rpc("/internal/slack/replies",{teamId:input.envelope.event.teamId,eventId:input.envelope.event.eventId,text:input.text});
         const sent=z.object({sent:z.literal(true),messageTs:z.string().regex(/^\d{1,16}\.\d{1,8}$/)}).strict().safeParse(result.body);

@@ -47,10 +47,12 @@ beforeEach(async () => {
     encryptedBotToken: encryptSlackToken("xoxb-secret", config.tokenEncryptionKey, "A123:T123") });
   await repo.createChallenge({ hash: "f".repeat(64), appId: "A123", teamId: "T123", slackUserId: "U123" });
   await repo.completeLink({ hash: "f".repeat(64), actorId: "user_employee", organizationId: "org_1" });
+  const link = await repo.getLink(key.appId, key.teamId, "U123");
+  if (!link) throw new Error("Expected a confirmed employee link");
   const claim = await repo.claimEvent(key, "d".repeat(64));
   if (claim.outcome !== "claimed") throw new Error("claim");
   await repo.recordDestination(key, claim.leaseToken, { ownerId: "user_employee", runtimeId: "runtime_1", actorId: "user_employee", slackUserId: "U123",
-    organizationId: "org_1", channelId: "D123", threadTs: "100.000", eventTs: "100.000", scopeId: null, installationGeneration: 1 });
+    organizationId: "org_1", channelId: "D123", threadTs: "100.000", eventTs: "100.000", scopeId: null, installationGeneration: 1, linkGeneration: link.generation });
   await repo.settleEvent(key, claim.leaseToken, true);
   let ts = 0;
   api.postMessage.mockImplementation(async () => ({ ts: `200.00000${++ts}` }));
@@ -61,7 +63,7 @@ beforeEach(async () => {
   spend = new SlackSpendRepository(db as unknown as Kysely<SlackSpendDatabase>, { now: () => clock });
   app = createSlackAppRoutes({ config, repository: repo, api, resolveActor: async () => null, now: () => clock,
     resolveDestination: async () => ({ ownerId: "user_employee", runtimeId: "runtime_1" }), requireOrgAdmin: async () => false, isCurrentMember: async () => true,
-    authorizeChannelBinding: async () => true, authenticateRuntime: async () => ({ ownerId: "user_employee" }), authorizeReply: async () => true, dispatch: vi.fn(),
+    authorizeChannelBinding: async () => true, authorizeReply: async () => true, dispatch: vi.fn(),
     authenticateScopedRuntime: async () => scopedRuntimeId ? { ownerId: "user_employee", runtimeId: scopedRuntimeId } : null,
     messaging: { spend, gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: "all" } }), routeSettings: new SlackRouteSettingsRepository(v2, { now: () => clock }),
       replay: new SlackReplayStore(v2, loadMessagingPayloadKeys({}, config.tokenEncryptionKey)), db: db as unknown as Kysely<SlackProgressDatabase>, relayDecision: relay } });
@@ -87,7 +89,7 @@ async function postPrompt(approvalId = prompt.approvalId): Promise<string> {
 function worker(extra: { relayCapacity?: number; gate?: ReturnType<typeof createMessagingFeatureGate> } = {}) {
   return createSlackInteractionRoutes({ config, repository: repo, api, resolveActor: async () => null, now: () => clock,
     resolveDestination: async () => ({ ownerId: "user_employee", runtimeId: "runtime_1" }), requireOrgAdmin: async () => false, isCurrentMember: async () => true,
-    authorizeChannelBinding: async () => true, authenticateRuntime: async () => ({ ownerId: "user_employee" }), authorizeReply: async () => true, dispatch: vi.fn(),
+    authorizeChannelBinding: async () => true, authorizeReply: async () => true, dispatch: vi.fn(),
     db: db as unknown as Kysely<SlackProgressDatabase>, relayDecision: relay, gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: "all" } }), ...extra });
 }
 const prompts = () => sql<{ approval_id: string; state: string; decision: string | null }>`SELECT approval_id, state, decision FROM slack_interaction_prompts ORDER BY approval_id`.execute(db).then((result) => result.rows);
@@ -169,7 +171,7 @@ describe("Slack progress checklist (R-S4)", () => {
     const v2 = db as unknown as Kysely<SlackMessagingV2Database>;
     app = createSlackAppRoutes({ config, repository: repo, api, resolveActor: async () => null, now: () => clock,
       resolveDestination: async () => ({ ownerId: "x", runtimeId: "r" }), requireOrgAdmin: async () => false, isCurrentMember: async () => true,
-      authorizeChannelBinding: async () => true, authenticateRuntime: async () => ({ ownerId: "user_other" }), authorizeReply: async () => true, dispatch: vi.fn(),
+      authorizeChannelBinding: async () => true, authorizeReply: async () => true, dispatch: vi.fn(),
       authenticateScopedRuntime: async () => ({ ownerId: "user_other", runtimeId: "runtime_1" }),
       messaging: { gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: "all" } }), routeSettings: new SlackRouteSettingsRepository(v2), replay: new SlackReplayStore(v2, loadMessagingPayloadKeys({}, config.tokenEncryptionKey)),
         db: db as unknown as Kysely<SlackProgressDatabase>, relayDecision: relay } });

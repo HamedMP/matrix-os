@@ -1,5 +1,5 @@
 import { signSlackBridgeRequest } from "@matrix-os/contracts/slack-bridge";
-import { SlackHomeAuthorityRevoked } from "./slack/types.js";
+import { SlackHomeAuthorityRevoked, SlackHomeRequestUnsent } from "./slack/types.js";
 
 export interface SlackHome { ownerId:string;origin:string;token:string }
 export function createSlackHomeTransport(options:{fetchImpl?:typeof fetch}={}) {
@@ -13,7 +13,7 @@ export function createSlackHomeTransport(options:{fetchImpl?:typeof fetch}={}) {
     const signature=await signSlackBridgeRequest({token:home.token,path,body});
     signal?.throwIfAborted();
     if(verifyAuthority && !await verifyAuthority()) throw new SlackHomeAuthorityRevoked();
-    signal?.throwIfAborted();
+    if (signal?.aborted) throw new SlackHomeRequestUnsent();
     const response=await fetchImpl(`${origin.origin}${path}`,{method:"POST",headers:{"content-type":"application/json",...signature},
       body,redirect:"error",signal:signal?AbortSignal.any([signal,AbortSignal.timeout(2000)]):AbortSignal.timeout(2000)});
     if(!response.ok) {await response.body?.cancel();throw new Error("Slack home unavailable");}

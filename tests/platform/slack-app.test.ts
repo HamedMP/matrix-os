@@ -41,7 +41,7 @@ function envelope(event: object, eventId = "Ev123") { return { type: "event_call
 const mention = { type: "app_mention", user: "U123", channel: "C123", text: "<@UBOT> summarize", ts: eventTs };
 function makeApp(overrides:Partial<SlackAppRouteOptions>={}) { return createSlackAppRoutes({ config, repository:repo, api, resolveActor:async()=>actor,
   resolveDestination:async({event})=>({ownerId:event.kind==="direct_message"?"user_employee":"user_admin",runtimeId:"runtime_original"}),
-  requireOrgAdmin:async()=>admin,isCurrentMember:async()=>member,authorizeChannelBinding,authenticateRuntime:async()=>({ownerId:actor!}),authorizeReply,dispatch,now:()=>clock,...overrides }); }
+  requireOrgAdmin:async()=>admin,isCurrentMember:async()=>member,authorizeChannelBinding,authenticateScopedRuntime:async()=>({ownerId:actor!,runtimeId:"runtime_original"}),authorizeReply,dispatch,now:()=>clock,...overrides }); }
 const mutation=(path:string,method="POST",body:unknown={})=>app.request(path,{method,headers:{"content-type":"application/json",origin:config.publicBaseUrl},body:JSON.stringify(body)});
 async function startOAuth(){const response=await mutation("/api/slack/install","POST",{organizationId:org});const url=new URL((await response.json()).url);return `/api/slack/oauth/callback?state=${url.searchParams.get("state")}&code=code`;}
 async function linkEmployee(){await repo.createChallenge({hash:"f".repeat(64),appId:"A123",teamId:"T123",slackUserId:"U123"});await repo.completeLink({hash:"f".repeat(64),actorId:"user_employee",organizationId:org});}
@@ -399,6 +399,31 @@ describe("Slack app ingress", () => {
       expect.objectContaining({ requests: 1, reservedMicrousd: 2_000_000 }),
     ]);
   });
+
+  it.each([false, true])("refunds a confirmed pre-fetch abort only when no earlier send was possible (earlier send=%s)", async (earlierSend) => {
+    const { spend } = await boundRoute();
+    const fetchImpl = vi.fn(async () => { throw new Error("response unavailable"); });
+    const rpc = createSlackHomeTransport({ fetchImpl });
+    const request = signed(envelope(mention));
+    if (earlierSend) {
+      dispatch.mockImplementationOnce(async ({ signal, verifyAuthority }) =>
+        rpc({ ownerId: "user_admin", origin: "https://home.example", token: "a".repeat(64) }, "events", {}, signal, verifyAuthority));
+      expect((await app.request("/webhooks/slack/events", request)).status).toBe(503);
+    }
+    dispatch.mockImplementationOnce(async ({ verifyAuthority }) => {
+      const controller = new AbortController();
+      return rpc({ ownerId: "user_admin", origin: "https://home.example", token: "a".repeat(64) }, "events", {}, controller.signal, async () => {
+        const allowed = await verifyAuthority();
+        controller.abort();
+        return allowed;
+      });
+    });
+    expect((await app.request("/webhooks/slack/events", request)).status).toBe(503);
+    expect(fetchImpl).toHaveBeenCalledTimes(earlierSend ? 1 : 0);
+    expect((await spend.list(org, "2026-09", undefined)).rows[0]).toMatchObject({
+      requests: earlierSend ? 1 : 0, reservedMicrousd: earlierSend ? 2_000_000 : 0,
+    });
+  });
   it("binds links only to signed private-DM sender and authenticated current member", async () => {
     const dm = { type: "message", channel_type: "im", user: "U123", channel: "D123", text: "connect", ts: eventTs };
     expect((await app.request("/webhooks/slack/events", signed(envelope(dm)))).status).toBe(200);
@@ -688,6 +713,23 @@ describe("Slack progress reaction", () => {
 
 
 describe("Slack authority RPC revocation fence", () => {
+  it.each(["other runtime", "missing link generation"])("denies runtime callbacks with %s", async (scenario) => {
+    await boundRoute();
+    await app.request("/webhooks/slack/events", signed(envelope(mention)));
+    if (scenario === "missing link generation") {
+      await db.updateTable("slack_event_receipts").set({ link_generation: null }).where("event_id", "=", "Ev123").execute();
+    }
+    actor = "user_admin";
+    app = makeApp({ authenticateScopedRuntime: async () => ({ ownerId: "user_admin",
+      runtimeId: scenario === "other runtime" ? "another_runtime" : "runtime_original" }) });
+    for (const op of ["replies", "context", "reactions"]) {
+      const response = await mutation(`/internal/slack/${op}`, "POST", { teamId: "T123", eventId: "Ev123", ...(op === "replies" ? { text: "answer" } : {}) });
+      expect(response.status).toBe(403);
+    }
+    expect(api.postMessage).not.toHaveBeenCalled();
+    expect(api.replies).not.toHaveBeenCalled();
+    expect(api.addReaction).not.toHaveBeenCalled();
+  });
   it.each(["context", "replies", "reactions"].flatMap((operation) => ["link", "installation", "binding"].map((change) => ({ operation, change }))))("denies $operation when $change changes during final home authorization", async ({ operation, change }) => {
     await repo.createChallenge({ hash: "8".repeat(64), appId: "A123", teamId: "T123", slackUserId: "U123" });
     await repo.completeLink({ hash: "8".repeat(64), actorId: "user_employee", organizationId: org });

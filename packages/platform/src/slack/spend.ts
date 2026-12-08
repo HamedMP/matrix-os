@@ -132,10 +132,14 @@ export class SlackSpendRepository {
   }
 
   /** Refund only under the current receipt claim, before any home call could have reached its destination. */
-  async releaseUnadmitted(key: Key, leaseToken: string): Promise<void> {
+  async releaseUnadmitted(key: Key, leaseToken: string, confirmedUnsent = false): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       const receipt = await lockReceipt(trx, key, leaseToken);
-      if (!receipt || receipt.dispatch_started) return;
+      if (!receipt || (receipt.dispatch_started && !confirmedUnsent)) return;
+      if (receipt.dispatch_started) {
+        await trx.updateTable("slack_event_receipts").set({ dispatch_started: false })
+          .where("app_id", "=", key.appId).where("team_id", "=", key.teamId).where("event_id", "=", key.eventId).execute();
+      }
       const event = await trx.deleteFrom("slack_spend_events")
         .where("app_id", "=", key.appId).where("team_id", "=", key.teamId).where("event_id", "=", key.eventId)
         .where("state", "=", "reserved").returningAll().executeTakeFirst();
