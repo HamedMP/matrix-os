@@ -95,6 +95,7 @@ import {
   type WebDesktopSettingsSection,
 } from "./desktop/WebDesktopControls";
 import { openShellSupport } from "@/lib/posthog-client";
+import { useShellRabbitsAvailable } from "@/components/rabbits/RabbitsTab";
 import { Reorder } from "framer-motion";
 
 const GATEWAY_URL = getGatewayUrl();
@@ -626,6 +627,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
   }, [vocalActive]);
 
   const toggleMcRef = useRef(() => { setTaskBoardOpen((prev) => !prev); setSettingsOpen(false); });
+  const rabbitsAvailable = useShellRabbitsAvailable();
 
   // react-doctor-disable-next-line react-doctor/no-cascading-set-state -- false positive: the setState calls counted here (setDesktopMode, setSettingsOpen, setTaskBoardOpen) live inside command `execute` handlers that only fire on user invocation; this effect just registers/unregisters command-palette entries and runs no setState synchronously, so there is no render cascade
   useEffect(() => {
@@ -671,6 +673,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
         execute: () => toggleVocal(),
       },
       ...modeCommands,
+      ...(rabbitsAvailable ? [{ id: "action:open-rabbits", label: "Open Rabbits", group: "Actions" as const, keywords: ["rabbits", "agents", "hatch"], execute: () => openWindow("Rabbits", "__rabbits__") }] : []), // swarm-stub: mount via registerStudioCommand from WS-3
       // File menu commands
       {
         id: "file:new-window",
@@ -811,7 +814,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       "view:fullscreen",
       ...visibleModes().map((m) => `mode:${m.id}`),
     ]);
-  }, [register, unregister, visibleModes, setDesktopMode, openWindow, animateMinimize, wmCloseWindow, toggleVocal, wmToggleFullscreen, toggleSettings]);
+  }, [register, unregister, visibleModes, setDesktopMode, openWindow, animateMinimize, wmCloseWindow, toggleVocal, wmToggleFullscreen, toggleSettings, rabbitsAvailable]);
 
   useEffect(() => {
     const appCommands = apps.map((app) => ({

@@ -33,6 +33,7 @@ const SURFACE_ICON: Record<TabKind, LucideIcon> = {
   editor: FilePenLine,
   vscode: Code2,
   notes: Notebook,
+  rabbits: UsersIcon, // swarm-stub: mount via registerRailItem from WS-3
   apps: LayoutGrid,
   app: LayoutGrid,
   settings: Settings,

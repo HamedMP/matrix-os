@@ -34,17 +34,22 @@ describe("GET /api/rabbits (A1 gallery)", () => {
     expect(RabbitListResponseSchema.parse(await other.json()).rabbits.map((rabbit) => rabbit.name)).toEqual(["The rabbit", "Secret"]);
   });
 
-  it("answers 401 without a principal and 503 disabled with the flag off", async () => {
+  it("answers 401 without a principal and 503 unavailable (never 404) with the flag off", async () => {
     harness = await createRabbitHarness();
     expect((await list(harness, "", { user: null })).response.status).toBe(401);
     await harness.close();
     harness = await createRabbitHarness({ env: { MATRIX_FLAGS: "studio_v2" } });
     const off = await list(harness);
     expect(off.response.status).toBe(503);
-    expect(off.body).toEqual({ code: "disabled", message: expect.any(String) });
+    expect(off.body).toEqual({ code: "unavailable", message: expect.any(String) });
+    for (const env of [{ MATRIX_FLAGS: "all", MATRIX_FEATURE_RABBITS: "off" }, { MATRIX_FLAGS: "all,-studio_v2" }, { MATRIX_FLAGS: "studio_v2_rabbits" }]) {
+      await harness.close();
+      harness = await createRabbitHarness({ env });
+      expect((await list(harness)).response.status, JSON.stringify(env)).toBe(503);
+    }
     await harness.close();
-    harness = await createRabbitHarness({ env: { MATRIX_FLAGS: "all", MATRIX_FEATURE_RABBITS: "off" } });
-    expect((await list(harness)).response.status).toBe(503);
+    harness = await createRabbitHarness({ env: { MATRIX_FLAGS: "all,-studio_v2_rabbits_world" } });
+    expect((await list(harness)).response.status).toBe(200);
   });
 
   it("pages with a bounded cursor and keeps every rabbit exactly once", async () => {

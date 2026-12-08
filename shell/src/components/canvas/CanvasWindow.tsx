@@ -10,6 +10,7 @@ import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { CanvasAppViewer } from "./CanvasAppViewer";
 import { TerminalApp } from "../terminal/TerminalApp";
 import { FileBrowser } from "../file-browser/FileBrowser";
+import { ShellRabbitsTab } from "@/components/rabbits/RabbitsTab";
 import { PreviewWindow } from "../preview-window/PreviewWindow";
 import { ChatApp } from "../ChatApp";
 import { ActivityMonitorApp } from "../system-activity/ActivityMonitorApp";
@@ -508,6 +509,8 @@ export function CanvasWindow({ win, iconUrl, hidden = false, deferAppContent = f
         />
       ) : win.path === "__file-browser__" ? (
         <FileBrowser windowId={win.id} mobile={isMobile} />
+      ) : win.path === "__rabbits__" ? (
+        <ShellRabbitsTab /> /* swarm-stub: mount via registerBuiltinSurface from WS-9 */
       ) : win.path === "__preview-window__" ? (
         <PreviewWindow />
       ) : win.path === "__chat__" ? (

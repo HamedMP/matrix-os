@@ -1,28 +1,51 @@
-// swarm-stub: featureGate(flag) from WS-2 (packages/gateway/src/public-api/feature-gate.ts).
-// The integrator replaces this with WS-2's gate; the env order below follows 2773 F1.
+// swarm-stub: featureGate from WS-2 (packages/gateway/src/public-api/feature-gate.ts,
+// createFeatureGate({ env, ... }).isEnabled(flag)). Same flag names, parent chain,
+// MATRIX_FLAGS syntax and kill-switch rule, so the integrator swap is mechanical.
 
-export type RabbitFlag = "studio_v2" | "studio_v2_rabbits" | "studio_v2_rabbits_world" | "studio_v2_rabbits_webhooks"
-  | "studio_v2_rabbits_triggers_poll" | "studio_v2_rabbits_chat_hatch";
-export type RabbitFeatureGate = (flag: RabbitFlag) => boolean | Promise<boolean>;
+const RABBIT_FLAG_PARENTS = {
+  studio_v2: null,
+  studio_v2_rabbits: "studio_v2",
+  studio_v2_rabbits_webhooks: "studio_v2_rabbits",
+  studio_v2_rabbits_triggers_poll: "studio_v2_rabbits",
+  studio_v2_rabbits_world: "studio_v2_rabbits",
+  studio_v2_rabbits_chat_hatch: "studio_v2_rabbits",
+} as const satisfies Record<string, string | null>;
+export type RabbitFlag = keyof typeof RABBIT_FLAG_PARENTS;
+const RABBIT_FLAGS = Object.keys(RABBIT_FLAG_PARENTS) as RabbitFlag[];
 
-const OFF = new Set(["0", "off", "false", "no"]);
-
-/**
- * Host kill switch first (`MATRIX_FEATURE_RABBITS=off` turns every rabbit flag
- * off), then the dev-build list `MATRIX_FLAGS` (comma-separated ids, or `all`).
- * With no platform snapshot yet, anything not listed is off (fail closed).
- */
-export function envRabbitFeatureGate(env: Record<string, string | undefined>): RabbitFeatureGate {
-  return (flag) => {
-    const kill = env.MATRIX_FEATURE_RABBITS?.trim().toLowerCase();
-    if (kill && OFF.has(kill)) return false;
-    const listed = new Set((env.MATRIX_FLAGS ?? "").split(",").map((value) => value.trim()).filter(Boolean));
-    return listed.has("all") || listed.has(flag);
-  };
+/** The subset of WS-2's `FeatureGate` rabbits use. */
+export interface RabbitFeatureGate {
+  isEnabled(flag: RabbitFlag): Promise<boolean>;
 }
 
-/** The workstream gate: `studio_v2` AND `studio_v2_rabbits` (plus a kill-switch sub-flag when given). */
-export async function rabbitsEnabled(gate: RabbitFeatureGate, subFlag?: RabbitFlag): Promise<boolean> {
-  if (!(await gate("studio_v2")) || !(await gate("studio_v2_rabbits"))) return false;
-  return subFlag ? Boolean(await gate(subFlag)) : true;
+/** `MATRIX_FLAGS`: comma list of names, `all` for every flag, `-name` to force one off. Unknown names are ignored. */
+function parseMatrixFlags(value: string | undefined): Partial<Record<RabbitFlag, boolean>> {
+  const values: Partial<Record<RabbitFlag, boolean>> = {};
+  for (const raw of (value ?? "").slice(0, 4096).split(",")) {
+    const item = raw.trim();
+    if (!item) continue;
+    const off = item.startsWith("-");
+    const name = off ? item.slice(1) : item;
+    if (name === "all") for (const flag of RABBIT_FLAGS) values[flag] = !off;
+    else if (name in RABBIT_FLAG_PARENTS) values[name as RabbitFlag] = !off;
+  }
+  return values;
+}
+
+/**
+ * Per flag: host kill switch (`MATRIX_FEATURE_RABBITS=off` for the rabbit chain)
+ * → `MATRIX_FLAGS` → off (no platform snapshot in the stub). A flag is on only
+ * when its whole parent chain is on.
+ */
+export function envRabbitFeatureGate(env: Readonly<Record<string, string | undefined>>): RabbitFeatureGate {
+  const dev = parseMatrixFlags(env.MATRIX_FLAGS);
+  const own = (flag: RabbitFlag): boolean => {
+    if (flag === "studio_v2_rabbits" && env.MATRIX_FEATURE_RABBITS?.trim().toLowerCase() === "off") return false;
+    return dev[flag] ?? false;
+  };
+  const chain = (flag: RabbitFlag): boolean => {
+    const parent: RabbitFlag | null = RABBIT_FLAG_PARENTS[flag];
+    return own(flag) && (parent === null || chain(parent));
+  };
+  return { isEnabled: async (flag) => chain(flag) };
 }

@@ -20,6 +20,7 @@ export type TabKind =
   | "editor"
   | "vscode"
   | "notes"
+  | "rabbits" // swarm-stub: mount via registerTabSurface from WS-3
   | "apps"
   | "app"
   | "settings"

@@ -27,6 +27,8 @@
     "./browser.css": "./src/browser/browser.css",
     "./agents-providers.css": "./src/agents-providers/agents-providers.css",
     "./chat-agents.css": "./src/chat-agents/chat-agents.css",
+    "./rabbits": "./src/rabbits/index.ts",
+    "./rabbits.css": "./src/rabbits/rabbits.css",
     "./appearance": "./src/appearance/index.ts",
     "./shortcuts": "./src/shortcuts/index.ts",
     "./shortcuts.css": "./src/shortcuts/shortcuts.css",

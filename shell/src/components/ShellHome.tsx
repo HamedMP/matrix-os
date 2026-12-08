@@ -37,6 +37,7 @@ const LAUNCHABLE_BUILT_IN_PATHS = new Set([
   "__file-browser__",
   "__preview-window__",
   "__activity-monitor__",
+  "__rabbits__", // swarm-stub: mount via registerBuiltinSurface from WS-9
 ]);
 
 function readLaunchPathFromLocation(): string | null {

@@ -4,7 +4,7 @@ import type { Kysely, Transaction } from "kysely";
 import { lockChatAgentOwner } from "../chat/agent-owner-lock.js";
 import type { ChatDatabase } from "../chat/database.js";
 import type { RequestPrincipal } from "../request-principal.js";
-import { envRabbitFeatureGate, rabbitsEnabled, type RabbitFeatureGate } from "../rabbits/feature-gate.js";
+import { envRabbitFeatureGate, type RabbitFeatureGate } from "../rabbits/feature-gate.js";
 import { runRabbitMigrations } from "../rabbits/migrations.js";
 import { RabbitRepository } from "../rabbits/repository.js";
 import { createRabbitRoutes } from "../rabbits/routes.js";
@@ -43,7 +43,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   });
   let enabled = false;
   try {
-    enabled = await rabbitsEnabled(gate);
+    enabled = await gate.isEnabled("studio_v2_rabbits");
     if (enabled) await runRabbitMigrations(db);
   } catch (error: unknown) {
     console.warn("[rabbits] startup unavailable", error instanceof Error ? error.name : "UnknownError");
@@ -52,7 +52,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   const routes = createRabbitRoutes({
     service,
     // Turning the flag off is live; turning it on needs a restart so the ledger migrates first.
-    gate: enabled ? gate : () => false,
+    gate: enabled ? gate : { isEnabled: async () => false },
     getPrincipal: options.getPrincipal,
   });
   const runtime: RabbitsRuntime = { routes, ...(enabled ? { service } : {}), close: async () => undefined };

@@ -1,0 +1,91 @@
+/* Rabbits (spec 2784, Figma 75 R.1/R.13). Colours come from theme variables and brand
+   tokens passed in as --rabbit-tone; no raw hex here. */
+.matrix-rabbits-gallery { display: flex; flex-direction: column; gap: 20px; padding: 20px; min-height: 0; overflow: auto; color: var(--foreground); }
+.matrix-rabbits-header { display: flex; align-items: baseline; gap: 10px; }
+.matrix-rabbits-header h1 { margin: 0; font-size: 13px; font-weight: 500; line-height: 18px; }
+.matrix-rabbits-count { font-size: 12px; color: var(--muted-foreground); }
+.matrix-rabbits-header-spacer { flex: 1; }
+.matrix-rabbits-primary {
+  height: 26px; padding: 0 10px; border: 0; border-radius: 6px; font-size: 12px; cursor: pointer;
+  background: var(--foreground); color: var(--background);
+}
+.matrix-rabbits-primary:focus-visible, .matrix-rabbit-card-open:focus-visible, .matrix-rabbit-row:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.matrix-rabbits-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 300px)); gap: 12px; }
+.matrix-rabbits-section { margin: 4px 0 0; font-size: 15px; font-weight: 500; }
+.matrix-rabbit-card {
+  position: relative; display: flex; flex-direction: column; gap: 14px; min-height: 156px; padding: 14px;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--card, var(--background));
+}
+.matrix-rabbit-card[data-stale] { opacity: 0.72; }
+.matrix-rabbit-card-skeleton { background: var(--secondary); border-color: transparent; }
+.matrix-rabbit-card-open { position: absolute; inset: 0; border: 0; border-radius: 12px; background: transparent; cursor: pointer; }
+.matrix-rabbit-card-open:hover:not(:disabled) { background: var(--bg-hover, transparent); }
+.matrix-rabbit-card-open:disabled { cursor: default; }
+.matrix-rabbit-card-head { display: flex; align-items: center; gap: 12px; pointer-events: none; }
+.matrix-rabbit-card-title { display: flex; flex: 1; min-width: 0; flex-direction: column; }
+.matrix-rabbit-card-name { font-size: 15px; font-weight: 500; line-height: 20px; }
+.matrix-rabbit-card-role, .matrix-rabbit-row-role {
+  overflow: hidden; color: var(--muted-foreground); font-size: 12px; text-overflow: ellipsis; white-space: nowrap;
+}
+.matrix-rabbit-pill {
+  flex: none; padding: 2px 6px; border-radius: 4px; font-size: 11px; line-height: 14px;
+  background: var(--secondary); color: var(--muted-foreground);
+}
+.matrix-rabbit-pill[style] {
+  background: color-mix(in srgb, var(--rabbit-tone) 16%, transparent);
+  color: color-mix(in srgb, var(--rabbit-tone) 60%, var(--foreground));
+}
+.matrix-rabbit-card-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; pointer-events: none; }
+.matrix-rabbit-chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--border);
+  border-radius: 999px; font-size: 11px; line-height: 16px;
+}
+.matrix-rabbit-chip-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted-foreground); }
+.matrix-rabbit-chip-dot[data-online] { background: var(--success, currentColor); }
+.matrix-rabbit-card-today { font-size: 12px; color: var(--muted-foreground); }
+.matrix-rabbit-needs { display: grid; grid-template-columns: 1fr auto; gap: 6px; font-size: 12px; pointer-events: none; }
+.matrix-rabbit-needs-label { font-weight: 500; }
+.matrix-rabbit-needs-value { color: var(--muted-foreground); }
+.matrix-rabbit-needs-track { grid-column: 1 / -1; height: 6px; border-radius: 999px; background: var(--secondary); }
+.matrix-rabbit-dot { display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--rabbit-tone); vertical-align: middle; }
+.matrix-rabbits-empty {
+  display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 420px; padding: 28px;
+  border: 1px dashed var(--border); border-radius: 12px; text-align: center;
+}
+.matrix-rabbits-empty h2 { margin: 4px 0 0; font-size: 15px; font-weight: 500; }
+.matrix-rabbits-empty p { margin: 0; font-size: 13px; color: var(--muted-foreground); }
+.matrix-rabbits-stale, .matrix-rabbits-error {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 8px;
+  background: var(--secondary); font-size: 12px;
+}
+.matrix-rabbits-error { flex-direction: column; align-items: flex-start; }
+.matrix-rabbits-stale button, .matrix-rabbits-error button {
+  height: 24px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; cursor: pointer;
+}
+.matrix-rabbits-sidebar { display: flex; flex-direction: column; gap: 4px; padding: 8px; color: var(--foreground); }
+.matrix-rabbits-sidebar ul { margin: 0; padding: 0; list-style: none; }
+.matrix-rabbits-sidebar-heading { margin: 12px 8px 4px; font-size: 11px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted-foreground); }
+.matrix-rabbits-new { display: flex; align-items: center; justify-content: space-between; padding: 0 8px; }
+.matrix-rabbits-new button { border: 0; background: transparent; color: inherit; font-size: 13px; cursor: pointer; }
+.matrix-rabbits-new .matrix-rabbits-new-chat { color: var(--muted-foreground); font-size: 11px; }
+.matrix-rabbit-row {
+  display: flex; width: 100%; height: 42px; align-items: center; gap: 8px; padding: 5px 8px; border: 0;
+  border-radius: 8px; background: transparent; color: inherit; text-align: left; cursor: pointer;
+}
+.matrix-rabbit-row:hover:not(:disabled), .matrix-rabbit-row[aria-current="page"] { background: var(--bg-hover, var(--secondary)); }
+.matrix-rabbit-row-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; }
+.matrix-rabbit-row-name { font-size: 13px; line-height: 18px; }
+.matrix-rabbit-row-role { font-size: 11px; line-height: 14px; }
+.matrix-rabbit-row-cost { font-size: 11px; color: var(--muted-foreground); }
+.matrix-rabbit-flat { flex: none; }
+@media (prefers-reduced-motion: reduce) { .matrix-rabbit-card, .matrix-rabbit-row { transition: none; } }
+.matrix-rabbits-host { container-type: inline-size; height: 100%; min-height: 0; }
+.matrix-rabbits-home { display: grid; grid-template-columns: 260px minmax(0, 1fr); height: 100%; min-height: 0; background: var(--background); }
+.matrix-rabbits-home > .matrix-rabbits-sidebar { border-right: 1px solid var(--border); overflow: auto; }
+@container (max-width: 640px) { .matrix-rabbits-home { grid-template-columns: minmax(0, 1fr); } .matrix-rabbits-home > .matrix-rabbits-sidebar { display: none; } }
+.matrix-rabbit-avatar { position: relative; display: inline-block; flex: none; }
+.matrix-rabbit-avatar img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.matrix-rabbit-avatar-dot {
+  position: absolute; right: 0; bottom: 0; border-radius: 50%; background: var(--rabbit-tone);
+  box-shadow: 0 0 0 2px var(--card, var(--background));
+}

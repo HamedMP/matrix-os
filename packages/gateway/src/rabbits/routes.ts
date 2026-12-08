@@ -3,7 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { RabbitIdSchema, RabbitListQuerySchema } from "@matrix-os/contracts/rabbits";
 import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../request-principal.js";
 import { RabbitError, rabbitErrorResponse } from "./errors.js";
-import { rabbitsEnabled, type RabbitFeatureGate } from "./feature-gate.js";
+import type { RabbitFeatureGate } from "./feature-gate.js";
 import { RABBIT_OPERATIONS, type RabbitScope } from "./operations.js";
 import type { RabbitService } from "./service.js";
 
@@ -37,7 +37,8 @@ export function createRabbitRoutes(options: {
   });
 
   const gated = async (context: Context, next: () => Promise<void>) => {
-    if (!(await rabbitsEnabled(options.gate))) return rabbitErrorResponse(context, "disabled");
+    // A disabled gate answers 503 `unavailable`, never 404 (2780 interfaces).
+    if (!(await options.gate.isEnabled("studio_v2_rabbits"))) return rabbitErrorResponse(context, "unavailable");
     await next();
   };
   routes.use("/api/rabbits", gated);
