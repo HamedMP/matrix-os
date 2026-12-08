@@ -1,8 +1,8 @@
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
-  buildCurrentComputer, buildSessionTree, computersToTree, OfflineCard, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout,
+  buildCurrentComputer, buildSessionTree, ComputersPopover, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes,
   type SidebarRow,
 } from "@matrix-os/ui/studio";
@@ -85,10 +85,12 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
   const status = useConnection((s) => s.status);
   const data = useCurrentComputerData();
   const fleet = useFleetRefresh();
+  const refreshFleet = useCallback(() => { void desktopComputersStore.refresh(); }, []);
   const [selection, setSelection] = useState<"all" | string>("all");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [popoverOpen, setPopoverOpen] = useState(false);
   useStudioRootAttributes(true, "system", desktopStudioMaterial());
 
   useEffect(() => {
@@ -145,7 +147,7 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
     const open = useTabs.getState().openTab;
     if (row.type === "session") open({ kind: "terminal", title: row.session.title, sessionName: row.session.id });
     else if (row.type === "project" && row.project.id !== "__loose__") open({ kind: "project", title: row.project.name, projectSlug: row.project.id });
-    else if (row.type === "computer") setSelection(row.computer.id);
+    else if (row.type === "computer") { setSelection(row.computer.id); return; }
     else return;
     const id = useTabs.getState().activeTabId;
     if (id) activateStudioTab(id);
@@ -235,6 +237,7 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
             onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
             onNew={newTerminal}
             selectedKey={null}
+            wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>}
           />
         )}
         main={main}
@@ -247,7 +250,17 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
             onWidthChange={(width) => setLayout({ rightPanel: { ...layout.rightPanel, width } })}
           />
         ) : undefined}
-        statusBar={<StatusBar isFlagOn={isFlagOn} left={<FleetStatus health={health} />} onOpenPalette={() => useUi.getState().setPaletteOpen(true)} />}
+        statusBar={<StatusBar isFlagOn={isFlagOn} left={<FleetStatus health={health} popoverOpen={popoverOpen} wrapHealth={(segment) => (
+          <ComputersPopover
+            open={popoverOpen}
+            onOpenChange={setPopoverOpen}
+            trigger={segment}
+            computers={computers.map((c) => ({ id: c.id, label: c.label, kind: c.kind, connection: c.connection, meta: c.meta ?? "", stale: c.stale, version: fleet.computers[c.id]?.version }))}
+            onRefresh={refreshFleet}
+            onOpenComputer={(id) => openComputer(id, computers.find((c) => c.id === id)?.label)}
+            onReconnect={(id) => desktopComputersStore.reconnect(id)}
+          />
+        )} />} onOpenPalette={() => useUi.getState().setPaletteOpen(true)} />}
       />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} onOpenSettings={() => { setSheetOpen(false); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
     </div>

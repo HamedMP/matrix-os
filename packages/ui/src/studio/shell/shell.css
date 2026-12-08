@@ -271,3 +271,18 @@
 .st-spin { animation: st-spin var(--studio-motion-spinner) linear infinite; }
 @media (prefers-reduced-motion: reduce) { .st-spin { animation: none; } }
 .st-main-card { position: relative; }
+
+/* Computers popover `3046:8521` */
+.st-computers-popover { min-width: 360px; max-width: 440px; }
+.st-computers-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 320px; overflow-y: auto; }
+.st-computers-item { display: flex; align-items: center; gap: 6px; padding: 2px 4px; }
+
+/* Computer / project overview tabs `3090:46188`, `3080:29128` */
+.st-overview { padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; overflow: auto; height: 100%; }
+.st-overview-head { display: flex; align-items: center; gap: 8px; }
+.st-overview-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.st-overview-card { border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); padding: 12px; background: var(--studio-surface-base); display: flex; flex-direction: column; gap: 8px; }
+.st-overview-card-title { margin: 0; display: flex; align-items: center; gap: 6px; font: var(--studio-text-small-medium); color: var(--studio-text-muted); }
+.st-overview-card-title svg { width: 14px; height: 14px; }
+.st-overview-line { margin: 0; font: var(--studio-text-body); color: var(--studio-text-primary); }
+.st-overview-list { list-style: none; margin: 0; padding: 0; }
