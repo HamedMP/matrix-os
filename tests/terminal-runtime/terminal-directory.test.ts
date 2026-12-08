@@ -50,6 +50,33 @@ describe("terminal directory", () => {
     expect((await directory.list()).map((entry) => entry.localAddress)).toEqual(["main/1", "main/2", "main/3"]);
   });
 
+  // Fault detected (integrator, flaky run): tabs or projects created in the same millisecond
+  // were ordered by their random id, so "oldest first" numbering came out either way.
+  it("numbers legacy tabs and names projects in creation order when timestamps tie", async () => {
+    const homePath = await mkdtemp(join(tmpdir(), "mdir-"));
+    roots.push(homePath);
+    await mkdir(join(homePath, "system"), { recursive: true });
+    const frozen = new Date("2026-12-08T10:00:00.000Z");
+    for (let run = 0; run < 8; run += 1) {
+      const s = new TerminalWorkspaceStore({ homePath: join(homePath, `run-${run}`), now: () => frozen });
+      await mkdir(join(homePath, `run-${run}`, "system"), { recursive: true });
+      const workspace = await s.ensureWorkspace();
+      for (const name of ["t1", "t2", "t3", "t4"]) await s.createTab(workspace.id, { name, cwd: "" });
+      await rm(join(homePath, `run-${run}`, "system", "terminal-workspaces", "address-facts.json"), { force: true });
+      const reloaded = new TerminalWorkspaceStore({ homePath: join(homePath, `run-${run}`), now: () => frozen });
+      const directory = createTerminalDirectory({ store: reloaded });
+      expect((await directory.list()).map((entry) => `${entry.name}=${entry.localAddress}`))
+        .toEqual(["t1=main/1", "t2=main/2", "t3=main/3", "t4=main/4"]);
+      const one = await reloaded.ensureWorkspace({ projectId: "proj_one" });
+      const two = await reloaded.ensureWorkspace({ projectId: "proj_two" });
+      await reloaded.createTab(one.id, { name: "x", cwd: "" });
+      await reloaded.createTab(two.id, { name: "y", cwd: "" });
+      const named = createTerminalDirectory({ store: reloaded, projectFolder: async () => "/home/m/projects/site" });
+      const spaces = Object.fromEntries((await named.list()).map((entry) => [entry.name, entry.space]));
+      expect(spaces.x).toBe("site");
+    }
+  });
+
   it("names project spaces after their folder and keeps two same-named projects apart", async () => {
     const { store: s } = await store();
     const one = await s.ensureWorkspace({ projectId: "proj_one" });
