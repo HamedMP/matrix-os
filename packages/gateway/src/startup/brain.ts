@@ -1,5 +1,7 @@
 import { hostname } from "node:os";
 import type { Hono } from "hono";
+import type { StudioV2ModuleHandle, StudioV2StartupContext } from "../server/studio-v2-startup.js";
+import { createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
 import type { Kysely } from "kysely";
 import type { BrainDatabase } from "../brain/database.js";
 import { BrainEventBus } from "../brain/events.js";
@@ -30,7 +32,7 @@ export interface StartBrainOptions {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the owner pool is shared across many schemas
   db: Kysely<any> | null;
   ownerIds: readonly string[];
-  env?: NodeJS.ProcessEnv;
+  env?: Readonly<Record<string, string | undefined>>;
   flags?: BrainFeatureGate;
   /** The model behind Ask; null means Ask answers `no_route` and search still works. */
   answer?: BrainAnswerPort | null;
@@ -172,4 +174,16 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
       await watcher?.close();
     },
   };
+}
+
+/**
+ * WS-7's Studio v2 module (program D18): mounts `/api/brain` from the shared startup context and
+ * answers Ask on the owner's kernel AI access. One line in STUDIO_V2_MODULES; closes in reverse order.
+ */
+export async function startBrainStudio(ctx: StudioV2StartupContext): Promise<StudioV2ModuleHandle> {
+  const brain = await startBrain({
+    app: ctx.app, homePath: ctx.homePath, db: ctx.kysely, ownerIds: ctx.ownerIds, env: ctx.env,
+    answer: createKernelBrainAnswer({ homePath: ctx.homePath, fundedProvider: ctx.fundedCredentialProvider, env: ctx.env as NodeJS.ProcessEnv }),
+  });
+  return { close: () => brain.close() };
 }
