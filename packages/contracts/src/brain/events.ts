@@ -4,6 +4,8 @@ import { BrainEtagSchema, BrainNotePathSchema } from "./vault.js";
 export const BRAIN_EVENT_HEARTBEAT_MS = 15_000;
 export const BRAIN_EVENT_PAYLOAD_MAX_BYTES = 4096;
 
+import { BrainSourceKindSchema, BrainSourceStatusSchema } from "./sources.js";
+
 const seq = z.string().regex(/^\d{1,19}$/);
 
 export const BrainNoteChangedEventSchema = z.object({
@@ -36,7 +38,18 @@ export const BrainEntityChangedEventSchema = z.object({
   }),
 });
 
-export const BrainEventSchema = z.discriminatedUnion("type", [BrainNoteChangedEventSchema, BrainPausedEventSchema, BrainEntityChangedEventSchema]);
+export const BrainSourceStatusEventSchema = z.object({
+  type: z.literal("brain.source.status"),
+  seq,
+  at: z.iso.datetime(),
+  payload: z.object({
+    kind: BrainSourceKindSchema, status: BrainSourceStatusSchema,
+    items: z.number().int().nonnegative(), discovered: z.number().int().nonnegative(),
+    revision: z.number().int().positive(),
+  }),
+});
+
+export const BrainEventSchema = z.discriminatedUnion("type", [BrainNoteChangedEventSchema, BrainPausedEventSchema, BrainEntityChangedEventSchema, BrainSourceStatusEventSchema]);
 export type BrainEvent = z.infer<typeof BrainEventSchema>;
 export type BrainEventType = BrainEvent["type"];
 

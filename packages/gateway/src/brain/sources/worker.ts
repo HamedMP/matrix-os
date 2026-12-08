@@ -1,0 +1,170 @@
+import { createHash } from "node:crypto";
+import { sql, type Kysely, type Selectable } from "kysely";
+import { z } from "zod/v4";
+import { BrainSourceScopesSchema, type BrainSourceErrorSchema } from "@matrix-os/contracts/brain";
+import type { BrainDatabase, BrainSourcesTable } from "../database.js";
+import { BrainEntityRepository } from "../entities/repository.js";
+import { runBrainExtraction } from "../extract/runner.js";
+import { SNIPPET_MAX_CHARS, type SourceDoc } from "../extract/types.js";
+import { calendarStep } from "./calendar-source.js";
+import { frequentContactAddresses, gmailStep, GmailCursorSchema } from "./gmail-source.js";
+import { googleCall, type BrainGoogleConnection, type BrainGoogleSourcesPort, BRAIN_GOOGLE_PURPOSE } from "./google.js";
+import { leaseUntil, releaseSourceJob, SOURCE_PHASE_MS, SOURCE_WATCHDOG_MS, type SourceJob } from "./job-leases.js";
+
+export const SOURCE_MAX_ITEMS = 3_000;
+const EXTRACT_EVERY = 25;
+const DAY = 86_400_000;
+const YEAR = 365 * DAY;
+const Checkpoint = z.object({
+  gmail: GmailCursorSchema.optional(),
+  calendar: z.string().max(1024).optional(),
+  historyId: z.string().regex(/^\d{1,20}$/).optional(),
+  pending: z.number().int().nonnegative().max(100).default(0),
+});
+type Checkpoint = z.infer<typeof Checkpoint>;
+type SourceRow = Selectable<BrainSourcesTable>;
+type Status = "running" | "complete" | "slow" | "partial" | "failed" | "not_connected";
+type Code = z.infer<typeof BrainSourceErrorSchema> | null;
+
+interface Worker {
+  db: Kysely<BrainDatabase>;
+  google: BrainGoogleSourcesPort;
+  source: SourceRow;
+  now(): Date;
+  signal: AbortSignal;
+}
+
+function sourceDoc(row: { id: string; source_doc: unknown }): SourceDoc {
+  return { ...(row.source_doc as SourceDoc), itemId: row.id };
+}
+
+async function writeItems(db: Kysely<BrainDatabase>, source: SourceRow, docs: readonly SourceDoc[]) {
+  if (!docs.length) return;
+  await db.insertInto("brain_items").values(docs.map((doc) => {
+    const body = doc.snippet.slice(0, SNIPPET_MAX_CHARS);
+    const value = JSON.stringify({ ...doc, snippet: body });
+    return {
+      source_id: source.id, scope_id: source.scope_id, external_id: doc.itemId,
+      kind: doc.kind, title: doc.subject, body, occurred_at: doc.date, google_origin: true, source_doc: value,
+      content_hash: createHash("sha256").update(value).digest("hex"),
+    };
+  })).onConflict((conflict) => conflict.columns(["source_id", "external_id"]).doUpdateSet({
+    kind: sql`excluded.kind`, title: sql`excluded.title`, body: sql`excluded.body`, occurred_at: sql`excluded.occurred_at`,
+    google_origin: true, source_doc: sql`excluded.source_doc`, content_hash: sql`excluded.content_hash`, deleted_at: null, updated_at: sql`now()`,
+  }).where(sql<boolean>`brain_items.content_hash IS DISTINCT FROM excluded.content_hash OR brain_items.deleted_at IS NOT NULL`)).execute();
+}
+
+/** The lease revision is bumped in the same commit as the items, discoveries and resume cursor. */
+async function commit(worker: Worker, job: SourceJob, checkpoint: Checkpoint, docs: SourceDoc[], connection: BrainGoogleConnection | null,
+  status: Status, error: Code = null): Promise<SourceJob | undefined> {
+  const { db, now, source, signal } = worker;
+  return db.transaction().execute(async (trx) => {
+    const at = now();
+    const settings = await trx.selectFrom("brain_settings").select("paused_at").where("owner_id", "=", source.scope_id).forShare().executeTakeFirst();
+    if (signal.aborted || settings?.paused_at) return undefined;
+    const current = await trx.selectFrom("brain_sources").select(["status", "revision"]).where("id", "=", source.id).forUpdate().executeTakeFirst();
+    if (current?.revision !== source.revision || !["queued", "running"].includes(current.status)) return undefined;
+    const held = await trx.updateTable("brain_source_jobs").set({
+      revision: sql`revision + 1`, progressed_at: at, lease_until: status === "running" ? leaseUntil(at) : null,
+    }).where("source_id", "=", source.id).where("revision", "=", job.revision).where("lease_until", ">", at).returningAll().executeTakeFirst();
+    if (!held) return undefined;
+    await writeItems(trx, source, docs);
+    const itemCount = Number((await trx.selectFrom("brain_items").select((eb) => eb.fn.countAll().as("count"))
+      .where("source_id", "=", source.id).where("deleted_at", "is", null).executeTakeFirstOrThrow()).count);
+    const finalStatus = status === "running" && itemCount >= SOURCE_MAX_ITEMS ? "partial" : status;
+    let discovered = held.discovered;
+    checkpoint.pending += docs.length;
+    if (finalStatus === "partial" || (connection && (finalStatus !== "running" || checkpoint.pending >= EXTRACT_EVERY))) {
+      const rows = await trx.selectFrom("brain_items").select(["id", "source_doc"])
+        .where("source_id", "=", source.id).where("deleted_at", "is", null).where("source_doc", "is not", null)
+        .orderBy("occurred_at", "desc").limit(SOURCE_MAX_ITEMS).execute();
+      const counts = await runBrainExtraction(new BrainEntityRepository(trx, null), source.scope_id, rows.map(sourceDoc), { ownAddresses: connection?.ownAddresses });
+      discovered = counts.person + counts.subscription + counts.important_date + counts.recurring;
+      checkpoint.pending = 0;
+    }
+    await trx.updateTable("brain_source_jobs").set({
+      checkpoint: JSON.stringify(checkpoint), discovered, ...(finalStatus !== "running" ? { lease_until: null } : {}),
+    }).where("source_id", "=", source.id).where("revision", "=", held.revision).execute();
+    await trx.updateTable("brain_sources").set({
+      status: finalStatus, error_code: error, item_count: itemCount,
+      ...(finalStatus === "complete" ? { last_sync_at: at, cursor: checkpoint.historyId ?? source.cursor } : {}),
+    }).where("id", "=", source.id).where("revision", "=", source.revision).execute();
+    return { ...held, lease_until: finalStatus === "running" ? held.lease_until : null, discovered };
+  });
+}
+
+export async function runSource(worker: Worker, initial: SourceJob): Promise<void> {
+  const { source, google, now, signal, db } = worker;
+  const scopes = BrainSourceScopesSchema.parse(source.consent);
+  const started = initial.started_at.getTime();
+  const since = started - YEAR;
+  let job = initial;
+  let checkpoint = Checkpoint.parse(job.checkpoint);
+  let connection: BrainGoogleConnection | null = null;
+  let status: Status = "running";
+  let error: Code = null;
+  try {
+    const resolve = () => googleCall(signal, (callSignal) => google.resolve({ ownerId: source.scope_id, kind: scopes.kind, purpose: BRAIN_GOOGLE_PURPOSE }, callSignal));
+    // The phase deadline persists across pauses, restarts and lease takeovers.
+    if (now().getTime() >= started + SOURCE_PHASE_MS) {
+      status = "partial";
+      return;
+    }
+    connection = await resolve();
+    if (!connection?.accessGranted || connection.connectionId !== source.connection_id) {
+      connection = null;
+      status = "not_connected";
+      return;
+    }
+    const phaseSignal = AbortSignal.timeout(Math.max(1, started + SOURCE_PHASE_MS - now().getTime()));
+    const preflight = AbortSignal.any([signal, phaseSignal, AbortSignal.timeout(SOURCE_WATCHDOG_MS)]);
+    const read = (request: Parameters<BrainGoogleConnection["read"]>[0], callSignal: AbortSignal) => connection!.read(request, callSignal);
+    const contacts = scopes.kind === "gmail" && scopes.frequentContactBodies
+      ? await frequentContactAddresses(read, preflight, since, connection.ownAddresses, async () => {
+          if (now().getTime() - job.progressed_at.getTime() < 20_000) return;
+          const renewed = await commit(worker, job, checkpoint, [], connection, "running");
+          if (!renewed?.lease_until) throw new Error("Source lease ended");
+          job = renewed;
+        })
+      : [];
+
+    while (!signal.aborted) {
+      if (phaseSignal.aborted || now().getTime() >= started + SOURCE_PHASE_MS) { status = "partial"; break; }
+      const remaining = SOURCE_WATCHDOG_MS - (now().getTime() - job.progressed_at.getTime());
+      if (remaining <= 0) { status = "slow"; break; }
+      const stepSignal = AbortSignal.any([signal, phaseSignal, AbortSignal.timeout(remaining)]);
+      const step = scopes.kind === "gmail"
+        ? await gmailStep({ read, signal: stepSignal, since, scopes, cursor: checkpoint.gmail ?? null, contacts, syncHistoryId: source.cursor })
+        : await calendarStep(read, stepSignal, since, started + 90 * DAY, checkpoint.calendar);
+      let done: boolean;
+      if ("cursor" in step) {
+        done = step.cursor === null;
+        checkpoint = {
+          ...checkpoint, gmail: step.cursor ?? undefined,
+          historyId: step.historyId && (!checkpoint.historyId || BigInt(step.historyId) > BigInt(checkpoint.historyId)) ? step.historyId : checkpoint.historyId,
+        };
+      } else {
+        done = !step.pageToken;
+        checkpoint = { ...checkpoint, calendar: step.pageToken };
+      }
+      const expired = now().getTime() >= started + SOURCE_PHASE_MS;
+      const next = await commit(worker, job, checkpoint, step.docs, connection, expired ? "partial" : done ? "complete" : "running");
+      if (!next) return;
+      job = next;
+      if (!job.lease_until) return;
+    }
+  } catch (caught: unknown) {
+    if (signal.aborted) return;
+    const timedOut = caught instanceof DOMException && caught.name === "TimeoutError";
+    status = now().getTime() >= started + SOURCE_PHASE_MS ? "partial"
+      : now().getTime() - job.progressed_at.getTime() >= SOURCE_WATCHDOG_MS ? "slow" : "failed";
+    error = timedOut ? "timeout" : "unavailable";
+    if (!timedOut) console.warn("[brain] source worker failed:", caught instanceof Error ? caught.name : typeof caught);
+  } finally {
+    try {
+      if (!signal.aborted && status !== "running") await commit(worker, job, checkpoint, [], connection, status, error);
+    } finally {
+      if (job.lease_until) await releaseSourceJob(db, job);
+    }
+  }
+}

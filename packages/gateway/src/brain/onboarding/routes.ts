@@ -12,6 +12,7 @@ import type { BrainSuggestionService } from "./suggestions.js";
 import { HER_BRIEF_ID, type HerVoiceBridge } from "./her-voice.js";
 import type { VaultService } from "../vault-service.js";
 import { writePersonNotes } from "./person-notes.js";
+import type { BrainSourcesService } from "../sources/service.js";
 import type { BrainEntityRepository } from "../entities/repository.js";
 
 export interface BrainOnboardingRuntime {
@@ -20,6 +21,7 @@ export interface BrainOnboardingRuntime {
   suggestions: BrainSuggestionService;
   vault: VaultService;
   entities: BrainEntityRepository | null;
+  sources: BrainSourcesService | null;
 }
 
 const LIMIT = 16 * 1024;
@@ -41,7 +43,14 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
     if (!(await flags.isEnabled("brain_her"))) throw new BrainError("unavailable");
     await next();
   });
-  app.get("/onboarding", async (c) => c.json({ session: await service().get(owner(c)) }));
+  app.get("/onboarding", async (c) => {
+    const ownerId = owner(c);
+    const session = await service().get(ownerId);
+    const sources = runtime().sources;
+    const progress = session?.stage === "analysing" && sources && await flags.isEnabled("brain_personal_apps")
+      ? await sources.progress(ownerId) : null;
+    return c.json({ session, ...(progress ? { progress } : {}) });
+  });
   // Whether Her can be talked to: voice is up and Her's interview brief is registered.
   app.get("/onboarding/voice", (c) => {
     const available = runtime().voice?.ensure() ?? false;

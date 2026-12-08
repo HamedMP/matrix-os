@@ -239,6 +239,21 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
           AND NOT EXISTS (SELECT 1 FROM brain_item_passages p WHERE p.item_id = brain_items.id)`.execute(trx);
     },
   },
+  {
+    id: "0011_personal_source_jobs",
+    async up(trx) {
+      await sql`ALTER TABLE brain_items ADD COLUMN source_doc jsonb`.execute(trx);
+      await sql`CREATE TABLE brain_source_jobs (
+        source_id uuid PRIMARY KEY REFERENCES brain_sources(id) ON DELETE CASCADE,
+        checkpoint jsonb NOT NULL DEFAULT '{}'::jsonb,
+        started_at timestamptz NOT NULL,
+        progressed_at timestamptz NOT NULL,
+        lease_until timestamptz,
+        discovered integer NOT NULL DEFAULT 0 CHECK (discovered >= 0),
+        revision integer NOT NULL DEFAULT 1 CHECK (revision > 0)
+      )`.execute(trx);
+    },
+  },
 ];
 
 /**

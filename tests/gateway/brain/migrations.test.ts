@@ -22,7 +22,7 @@ describe("Brain schema bootstrap", () => {
     const tables = await sql<{ table_name: string }>`SELECT table_name FROM information_schema.tables
       WHERE table_name LIKE 'brain_%' ORDER BY table_name`.execute(store.db);
     expect(tables.rows.map((row) => row.table_name)).toEqual([
-      "brain_app_links", "brain_captures", "brain_entities", "brain_events", "brain_item_passages", "brain_items", "brain_links", "brain_onboarding_sessions", "brain_schema_migrations", "brain_settings", "brain_sources", "brain_suggestions",
+      "brain_app_links", "brain_captures", "brain_entities", "brain_events", "brain_item_passages", "brain_items", "brain_links", "brain_onboarding_sessions", "brain_schema_migrations", "brain_settings", "brain_source_jobs", "brain_sources", "brain_suggestions",
     ]);
   });
 });
