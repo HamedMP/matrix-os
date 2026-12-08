@@ -60,7 +60,10 @@ export class TeamAppAccess {
     return this.db.selectFrom("collaboration_directory as d")
       .leftJoin("organizations as o", "o.organization_id", "d.organization_id")
       .select(["d.scope_id", "d.owner_id", "d.organization_id", "d.app_id", "d.app_name", "d.app_state", "d.updated_at", "o.name as organization_name"])
-      .where("d.scope_id", "=", scopeId).where("d.kind", "=", "app").where("d.audience", "=", "current_membership")
+      .where("d.scope_id", "=", scopeId).where("d.kind", "=", "app")
+      // A stopped share publishes `audience: null` but keeps its organization; it still gets the
+      // removal card and requests. Membership of that organization is checked by the caller.
+      .where((eb) => eb.or([eb("d.audience", "=", "current_membership"), eb("d.app_state", "=", "stopped")]))
       .executeTakeFirst();
   }
 
@@ -113,6 +116,10 @@ export class TeamAppAccess {
     const now = this.now();
     const row = await this.db.transaction().execute(async (trx) => {
       await sql`SELECT pg_advisory_xact_lock(hashtext(${`team-app-requests:${input.scopeId}`}))`.execute(trx);
+      // Overdue requests expire here, not only in the sweeper, so they never block a fresh request.
+      await trx.updateTable("organization_access_requests").set({ state: "expired", revision: sql`revision + 1` })
+        .where("kind", "=", "app_access").where("subject_ref", "=", input.scopeId)
+        .where("state", "=", "pending").where("expires_at", "<=", now).execute();
       const existing = await trx.selectFrom("organization_access_requests").selectAll()
         .where("kind", "=", "app_access").where("subject_ref", "=", input.scopeId)
         .where("requester_actor_id", "=", input.actorId).where("state", "=", "pending")
@@ -135,8 +142,14 @@ export class TeamAppAccess {
         expires_at: new Date(now.getTime() + ACCESS_REQUEST_TTL_MS),
         decided_by: null,
         created_at: now,
-      }).returningAll().executeTakeFirstOrThrow();
-      return { row: inserted, created: true };
+      }).onConflict((conflict) => conflict.doNothing()).returningAll().executeTakeFirst();
+      if (inserted) return { row: inserted, created: true };
+      // The pending-request unique index already holds this requester's request: return it.
+      const winner = await trx.selectFrom("organization_access_requests").selectAll()
+        .where("kind", "=", "app_access").where("subject_ref", "=", input.scopeId)
+        .where("requester_actor_id", "=", input.actorId).where("state", "=", "pending")
+        .executeTakeFirstOrThrow();
+      return { row: winner, created: false };
     });
     if (row.created) {
       await this.deps.notifyAccessRequest?.({ organizationId: app.organization_id, requestId: row.row.request_id, ownerId: app.owner_id }).catch((error: unknown) => {
