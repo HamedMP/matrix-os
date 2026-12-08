@@ -65,6 +65,12 @@ export function expireHeldInput(held: HeldInput, now: number): HeldInput {
   return { frames: [], binary: [], bytes: 0, paused: false, since: null, dropped: held.dropped + held.frames.length, closed: true };
 }
 
+/** This device lost the writer lease: held keys could reach a prompt another device changed, so they are dropped and counted. */
+export function discardHeldInput(held: HeldInput): HeldInput {
+  if (held.frames.length === 0) return held.closed ? { ...held, closed: false } : held;
+  return { ...EMPTY_HELD_INPUT, dropped: held.dropped + held.frames.length };
+}
+
 export function droppedNotice(held: HeldInput): string | null {
   if (held.dropped === 0) return null;
   return held.dropped === 1 ? "1 keystroke was not sent" : `${held.dropped} keystrokes were not sent`;
