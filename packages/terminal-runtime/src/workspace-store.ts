@@ -157,6 +157,8 @@ export class TerminalWorkspaceStore {
    * previous release reads that file with a strict Zellij-only schema after a
    * bundle downgrade and would reject all of it (spec 2772 E2).
    */
+  private readonly bindingsPath: string;
+  private bindingsOnDisk = serializeHerdrWorkspaces({});
   private readonly herdrWorkspacesPath: string;
   private herdrWorkspacesOnDisk = serializeHerdrWorkspaces({});
   /** herdr workspaces a loaded state hides behind a Zellij workspace of the same scope; every save keeps them on disk. */
@@ -172,6 +174,7 @@ export class TerminalWorkspaceStore {
     this.statePath = options.statePath ?? join(options.homePath, "system", "terminal-workspaces.json");
     this.snapshotDirectory = join(dirname(this.statePath), "terminal-workspaces", "scrollback");
     this.launchFactsPath = join(dirname(this.statePath), "terminal-workspaces", "launch-facts.json");
+    this.bindingsPath = join(dirname(this.statePath), "terminal-workspaces", "engine-bindings.json");
     this.herdrWorkspacesPath = join(dirname(this.statePath), "terminal-workspaces", "herdr-workspaces.json");
     this.addressFactsPath = join(dirname(this.statePath), "terminal-workspaces", "address-facts.json");
     this.now = options.now ?? (() => new Date());
@@ -907,6 +910,18 @@ export class TerminalWorkspaceStore {
       const herdr = HerdrWorkspacesSchema.parse(await readStateJson(this.herdrWorkspacesPath, MAX_RECOVERABLE_STATE_BYTES) ?? { version: 1, workspaces: {} });
       this.herdrWorkspacesOnDisk = serializeHerdrWorkspaces(herdr.workspaces);
       const hidden: Record<string, InternalWorkspace> = {};
+      const bindings = HerdrWorkspacesSchema.parse(await readStateJson(this.bindingsPath) ?? { version: 1, workspaces: {} });
+      this.bindingsOnDisk = serializeHerdrWorkspaces(bindings.workspaces);
+      for (const binding of Object.values(bindings.workspaces)) {
+        const projection = state.workspaces[binding.id];
+        if (projection && projection.zellijSessionName === binding.zellijSessionName) {
+          projection.tabs = { ...projection.tabs, ...binding.tabs };
+          projection.revision = Math.max(projection.revision, binding.revision);
+          if (binding.engine) projection.engine = binding.engine;
+        } else if (Object.keys(binding.tabs).length) {
+          herdr.workspaces[binding.id] = binding;
+        }
+      }
       for (const workspace of Object.values(herdr.workspaces)) {
         // A workspace the previous release made for the same scope during a downgrade wins
         // until it is removed; the herdr one stays in its file and comes back then.
@@ -975,12 +990,29 @@ export class TerminalWorkspaceStore {
       herdr[id] = workspace;
       delete parsed.workspaces[id as keyof typeof parsed.workspaces];
     }
+    const bindings: Record<string, InternalWorkspace> = {};
+    for (const workspace of [...Object.values(parsed.workspaces), ...Object.values(herdr)]) {
+      if (isHerdrSessionName(workspace.zellijSessionName)) continue;
+      const overlay = { ...workspace, tabs: {} as InternalWorkspace["tabs"] };
+      for (const tab of Object.values(workspace.tabs)) {
+        if (tab.engine === "herdr" || tab.previousEngine) {
+          overlay.tabs[tab.id] = tab;
+          delete workspace.tabs[tab.id];
+        } else {
+          delete tab.engine;
+        }
+      }
+      if (overlay.engine || Object.keys(overlay.tabs).length) bindings[workspace.id] = overlay;
+      delete workspace.engine;
+      delete herdr[workspace.id];
+    }
+    const bindingsSerialized = serializeHerdrWorkspaces(bindings);
     const stateSerialized = `${JSON.stringify(parsed, null, 2)}\n`;
     const herdrSerialized = serializeHerdrWorkspaces(herdr);
     const herdrChanged = herdrSerialized !== this.herdrWorkspacesOnDisk;
     const herdrBytes = herdrChanged ? Buffer.byteLength(herdrSerialized) : 0;
     if ((herdrBytes > MAX_STATE_BYTES && herdrBytes >= Buffer.byteLength(this.herdrWorkspacesOnDisk))
-      || Buffer.byteLength(stateSerialized) > MAX_STATE_BYTES) {
+      || Buffer.byteLength(stateSerialized) > MAX_STATE_BYTES || Buffer.byteLength(bindingsSerialized) > MAX_STATE_BYTES) {
       throw new TerminalRuntimeError("capacity");
     }
     const serialized = serializeLaunchFacts(facts);
@@ -1007,8 +1039,19 @@ export class TerminalWorkspaceStore {
       await writeTextAtomic(this.statePath, stateSerialized, guard);
       this.writtenState = stateSerialized;
     };
+    const previousBindings = HerdrWorkspacesSchema.parse(JSON.parse(this.bindingsOnDisk)).workspaces;
+    const gainingBinding = Object.values(bindings).some((workspace) => Object.keys(workspace.tabs)
+      .some((id) => !previousBindings[workspace.id]?.tabs[id as keyof InternalWorkspace["tabs"]]));
+    const writeBindings = async () => {
+      if (bindingsSerialized === this.bindingsOnDisk) return;
+      await writeTextAtomic(this.bindingsPath, bindingsSerialized, guard);
+      this.bindingsOnDisk = bindingsSerialized;
+      guard = undefined;
+    };
+    if (gainingBinding) await writeBindings();
     if (herdrGains) { await writeHerdr(); await writeState(); }
     else { await writeState(); await writeHerdr(); }
+    if (!gainingBinding) await writeBindings();
   }
 
   private async persistSnapshot(snapshot: TerminalSnapshot): Promise<void> {

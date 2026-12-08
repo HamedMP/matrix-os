@@ -60,6 +60,21 @@ async function writeWithCurrentRuntime(homePath: string) {
 }
 
 describe("terminal workspace state across a rollback", () => {
+  it("projects only Zellij bindings to the previous runtime during a partial engine move", async () => {
+    const homePath = await home();
+    const { store, workspace, shell, command } = await writeWithCurrentRuntime(homePath);
+    const ref = { workspaceId: workspace.id, tabId: shell.id };
+    const source = (await store.getRuntimeWorkspace(workspace.id))!.tabs[shell.id]!;
+    await store.commitEngineMove(ref, source, { engine: "herdr", tabId: 99, paneId: "terminal_99", cwd: "" }, () => undefined);
+    const previous = new PreStackStore({ homePath });
+    const [projection] = await previous.listWorkspaces();
+    expect(projection!.tabs.map((tab) => tab.id)).toEqual([command.id]);
+    await previous.renameTab({ workspaceId: workspace.id, tabId: command.id }, { name: "still on Zellij", baseRevision: command.revision });
+    const mixed = await new TerminalWorkspaceStore({ homePath }).getRuntimeWorkspace(workspace.id);
+    expect(mixed?.tabs[command.id]?.name).toBe("still on Zellij");
+    expect(mixed?.tabs[shell.id]).toMatchObject({ engine: "herdr", previousEngine: "zellij", zellijPaneId: "terminal_99" });
+  });
+
   it("is read by the pre-stack runtime after the current one activated tabs", async () => {
     const homePath = await home();
     const { workspace, shell, command } = await writeWithCurrentRuntime(homePath);
