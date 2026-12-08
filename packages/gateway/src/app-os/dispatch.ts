@@ -14,6 +14,8 @@ export interface AppOsDispatchDeps {
   terminal: AppOsTerminal | null;
   /** The owner set of the native terminal routes. */
   terminalOwnerIds: readonly string[];
+  /** `system.describe` (spec 2773 F2). Absent until the public API is wired, which answers `unavailable`. */
+  describeSystem?: () => Promise<unknown>;
 }
 type Handler = (principal: RequestPrincipal, authorization: AppOsAuthorization) => Promise<AppOsCallReply>;
 
@@ -34,6 +36,10 @@ export function createAppOsDispatch(deps: AppOsDispatchDeps) {
       if (!release) return appOsFailure("busy");
       release();
       return { ok: true, result: { accepted: true } };
+    },
+    async "system.describe"() {
+      if (!deps.describeSystem) return appOsFailure("unavailable");
+      return { ok: true, result: await deps.describeSystem() };
     },
     async "terminal.tabs.list"(principal) {
       if (!deps.terminal) return appOsFailure("unavailable");

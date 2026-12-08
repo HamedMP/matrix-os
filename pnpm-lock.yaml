@@ -740,6 +740,15 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
+  packages/client:
+    dependencies:
+      '@matrix-os/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      zod:
+        specifier: ^4.6.6
+        version: 4.6.7
+
   packages/contracts:
     dependencies:
       micromark:
@@ -1350,6 +1359,9 @@ importers:
 
   packages/sync-client:
     dependencies:
+      '@matrix-os/client':
+        specifier: workspace:*
+        version: link:../client
       '@matrix-os/contracts':
         specifier: workspace:*
         version: link:../contracts

@@ -1,0 +1,67 @@
+import type { StudioV2Flag } from "@matrix-os/contracts/public-api";
+import type { AppOsOutput } from "@matrix-os/contracts/app-os";
+import { createConnectionMonitor, type ConnectionMonitor } from "./connection.js";
+import { MatrixClientError } from "./errors.js";
+import { createClientFlags, type ClientFlags } from "./flags.js";
+import { buildNamespaces, callOperation, GATEWAY_CALL_NAMES, type GatewayCallName, type GatewayNamespaces } from "./namespaces.js";
+import type { CallOptions, ClientTransport } from "./transport.js";
+import { httpTransport, type ClientAuth } from "./transport-http.js";
+
+/** What the host surface can do. Views read it and hide what is missing (spec 2773 decision 1). */
+export interface ClientCapabilities {
+  localTerminals: boolean;
+  embeds: boolean;
+  routedBrowser: boolean;
+}
+const NO_CAPABILITIES: ClientCapabilities = Object.freeze({ localTerminals: false, embeds: false, routedBrowser: false });
+
+export interface MatrixClientOptions {
+  /** The Matrix platform origin, for platform operations (computers, tokens). */
+  platformUrl: string;
+  auth: ClientAuth;
+  /**
+   * The computer this client talks to by default: `""` for the same-origin
+   * gateway a renderer is served from. Omit for platform-only clients (CLI
+   * before a computer is chosen).
+   */
+  gatewayUrl?: string;
+  fetch?: typeof fetch;
+  WebSocket?: typeof WebSocket;
+  capabilities?: Partial<ClientCapabilities>;
+  /** Injected transport, for bridge transports and tests. Overrides `gatewayUrl`. */
+  gatewayTransport?: ClientTransport;
+}
+
+export type SystemDescription = AppOsOutput<"system.describe">;
+
+export type MatrixClient = GatewayNamespaces & {
+  readonly capabilities: ClientCapabilities;
+  readonly connection: ConnectionMonitor;
+  readonly flags: ClientFlags;
+  describe(options?: CallOptions): Promise<SystemDescription>;
+  call<N extends GatewayCallName>(name: N, input?: unknown, options?: CallOptions): Promise<AppOsOutput<N>>;
+  dispose(): void;
+};
+
+const unavailableTransport: ClientTransport = {
+  async call() { throw new MatrixClientError("unavailable"); },
+};
+
+export function createMatrixClient(options: MatrixClientOptions): MatrixClient {
+  const connection = createConnectionMonitor();
+  const gateway = options.gatewayTransport ?? (options.gatewayUrl === undefined ? unavailableTransport : httpTransport({
+    baseUrl: options.gatewayUrl, auth: options.auth, connection, ...(options.fetch ? { fetch: options.fetch } : {}),
+  }));
+  const describe = (callOptions?: CallOptions) => callOperation(gateway, "system.describe", {}, callOptions);
+  const flags = createClientFlags(async () => (await describe()).flags as Partial<Record<StudioV2Flag, boolean>>);
+  const namespaces = buildNamespaces(GATEWAY_CALL_NAMES, gateway);
+  return Object.assign(namespaces, {
+    capabilities: Object.freeze({ ...NO_CAPABILITIES, ...options.capabilities }),
+    connection,
+    flags,
+    describe,
+    call: <N extends GatewayCallName>(name: N, input?: unknown, callOptions?: CallOptions) =>
+      callOperation(gateway, name, input, callOptions),
+    dispose: () => connection.dispose(),
+  }) as unknown as MatrixClient;
+}
