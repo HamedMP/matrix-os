@@ -1,9 +1,9 @@
 import type { CSSProperties } from "react";
 import type { RaceMetrics } from "@matrix-os/contracts/agents-orchestration";
 import { formatMetric } from "./race-metrics.js";
+import { muted } from "./agent-styles.js";
 
-const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
-const BEST: CSSProperties = { color: "#15803D", fontWeight: 600 };
+const BEST: CSSProperties = { color: "var(--studio-tint-text-done, #15803D)", fontWeight: 600 };
 
 const CELLS: ReadonlyArray<{ key: keyof RaceMetrics | "tests" | "diff"; label: string }> = [
   { key: "timeMs", label: "time" }, { key: "costUsd", label: "cost" }, { key: "tokens", label: "tokens" },

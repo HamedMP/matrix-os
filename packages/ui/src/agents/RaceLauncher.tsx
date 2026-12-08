@@ -1,11 +1,10 @@
-import { useState, type CSSProperties } from "react";
+import { useState } from "react";
 import { CreateRaceRequestSchema, RACE_MAX_ENTRIES, RACE_MIN_ENTRIES, type Race } from "@matrix-os/contracts/agents-orchestration";
 import { StudioDialog } from "../studio/shell/StudioDialog.js";
 import { AgentsClientError, type AgentsClient } from "./agents-client.js";
 import { randomRequestId } from "./request-id.js";
+import { muted, border } from "./agent-styles.js";
 
-const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
-const border: CSSProperties = { borderColor: "var(--border-subtle, var(--border))" };
 const RACERS = [
   { id: "claude", label: "Claude Code" }, { id: "codex", label: "Codex" }, { id: "opencode", label: "OpenCode" },
   { id: "pi", label: "Pi" }, { id: "agy", label: "Antigravity" }, { id: "hermes", label: "Hermes" },
@@ -62,7 +61,7 @@ export function RaceLauncher({ open, onClose, client, defaultProject = "", onSta
       <span style={muted}>Also: matrix agents race</span>
       <button type="button" className="ml-auto rounded-md px-2.5 py-1" onClick={onClose}>Cancel</button>
       <button type="button" disabled={busy} data-testid="race-start" className="rounded-md px-2.5 py-1 font-medium disabled:opacity-60"
-        style={{ background: "var(--text-primary, var(--foreground))", color: "var(--bg-surface, var(--background))" }}
+        style={{ background: "var(--studio-action-primary, var(--text-primary, var(--foreground)))", color: "var(--studio-action-primary-fg, var(--bg-surface, var(--background)))" }}
         onClick={() => { void start(); }}>{busy ? "Starting…" : `Race ${racers.length}`}</button>
     </div>}>
     <form className="flex flex-col gap-3 text-xs" onSubmit={(event) => { event.preventDefault(); void start(); }}>
@@ -77,7 +76,7 @@ export function RaceLauncher({ open, onClose, client, defaultProject = "", onSta
           const chosen = racers.includes(racer.id);
           return <button key={racer.id} type="button" aria-pressed={chosen} disabled={!chosen && racers.length >= RACE_MAX_ENTRIES}
             onClick={() => toggle(racer.id)} className="rounded-full border px-2.5 py-1 disabled:opacity-50"
-            style={{ ...border, ...(chosen ? { background: "var(--bg-sunken, var(--muted))", borderColor: "var(--accent, #2563eb)" } : {}) }}>{racer.label}</button>;
+            style={{ ...border, ...(chosen ? { background: "var(--studio-surface-sunken, var(--bg-sunken, var(--muted)))", borderColor: "var(--studio-ring, var(--accent, #2563eb))" } : {}) }}>{racer.label}</button>;
         })}
       </fieldset>
       <p style={muted}>{racers.length} of 2–4 · each gets its own worktree and branch</p>
@@ -90,7 +89,7 @@ export function RaceLauncher({ open, onClose, client, defaultProject = "", onSta
           <input value={testCommand} onChange={(event) => setTestCommand(event.target.value)} placeholder="pnpm exec vitest run" className="rounded-md border px-2 py-1" style={border} />
         </label>
       </div> : null}
-      {error ? <p role="alert" style={{ color: "#B91C1C" }}>{error}</p> : null}
+      {error ? <p role="alert" style={{ color: "var(--studio-tint-text-failed, #B91C1C)" }}>{error}</p> : null}
     </form>
   </StudioDialog>;
 }

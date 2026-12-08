@@ -1,13 +1,12 @@
-import { useRef, useState, type CSSProperties } from "react";
+import { useRef, useState } from "react";
 import type { AgentNode, SpawnTarget } from "@matrix-os/contracts/agents-orchestration";
 import { StudioDialog } from "../studio/shell/StudioDialog.js";
 import { Switch } from "../studio/primitives/Switch.js";
 import { AgentsClientError, type AgentsClient } from "./agents-client.js";
 import { randomRequestId } from "./request-id.js";
 import { defaultSpawnForm, parseLabel, SPAWN_HARNESSES, SPAWN_TARGETS, spawnRequestFrom, type SpawnFormState } from "./spawn-form.js";
+import { muted, border } from "./agent-styles.js";
 
-const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
-const border: CSSProperties = { borderColor: "var(--border-subtle, var(--border))" };
 const ERROR_COPY: Record<string, string> = {
   rate_limited: "Too many spawns right now · try again in a moment",
   too_deep: "Agents can nest at most 4 levels",
@@ -64,7 +63,7 @@ export function SpawnPicker({ open, onClose, client, parent, initialTarget, onSp
       <span style={muted}>Also in ⌘K · and for agents: matrix spawn / matrix.spawn</span>
       <button type="button" className="ml-auto rounded-md px-2.5 py-1" onClick={onClose}>Cancel</button>
       <button type="button" disabled={busy} data-testid="spawn-submit" className="rounded-md px-2.5 py-1 font-medium disabled:opacity-60"
-        style={{ background: "var(--text-primary, var(--foreground))", color: "var(--bg-surface, var(--background))" }}
+        style={{ background: "var(--studio-action-primary, var(--text-primary, var(--foreground)))", color: "var(--studio-action-primary-fg, var(--bg-surface, var(--background)))" }}
         onClick={() => { void submit(); }}>{busy ? "Spawning…" : "Spawn"} <span aria-hidden="true">⌘↵</span></button>
     </div>}>
     <form className="flex flex-col gap-3 text-xs" onSubmit={(event) => { event.preventDefault(); void submit(); }}
@@ -77,7 +76,7 @@ export function SpawnPicker({ open, onClose, client, parent, initialTarget, onSp
             title={disabled ? "Needs cross-computer link" : undefined}
             onClick={() => set("target", target.id)}
             className="flex flex-col items-center gap-1 rounded-lg border px-2 py-2 disabled:opacity-50"
-            style={{ ...border, ...(form.target === target.id ? { borderColor: "var(--accent, #2563eb)", background: "var(--bg-sunken, var(--muted))" } : {}) }}>
+            style={{ ...border, ...(form.target === target.id ? { borderColor: "var(--studio-ring, var(--accent, #2563eb))", background: "var(--studio-surface-sunken, var(--bg-sunken, var(--muted)))" } : {}) }}>
             <span className="font-medium">{target.label}</span>
             {target.shortcut ? <span style={muted}>{target.shortcut}</span> : null}
           </button>;
@@ -96,7 +95,7 @@ export function SpawnPicker({ open, onClose, client, parent, initialTarget, onSp
       <div className="flex flex-col gap-1">
         <span>Labels</span>
         <div className="flex flex-wrap items-center gap-1 rounded-md border px-2 py-1" style={border}>
-          {form.labels.map((label) => <span key={label} className="rounded px-1.5 py-0.5" style={{ background: "var(--bg-sunken, var(--muted))" }}>
+          {form.labels.map((label) => <span key={label} className="rounded px-1.5 py-0.5" style={{ background: "var(--studio-surface-sunken, var(--bg-sunken, var(--muted)))" }}>
             {label} <button type="button" aria-label={`Remove ${label}`} onClick={() => set("labels", form.labels.filter((entry) => entry !== label))}>×</button>
           </span>)}
           <input value={draftLabel} onChange={(event) => setDraftLabel(event.target.value)} placeholder="Add label" aria-label="Add label"
@@ -129,7 +128,7 @@ export function SpawnPicker({ open, onClose, client, parent, initialTarget, onSp
         <div><p className="font-medium">{label}</p><p style={muted}>{hint}</p></div>
         <Switch checked={form[key]} onCheckedChange={(value) => set(key, value)} label={label} />
       </div>)}
-      {error ? <p role="alert" className="text-xs" style={{ color: "#B91C1C" }}>{error}</p> : null}
+      {error ? <p role="alert" className="text-xs" style={{ color: "var(--studio-tint-text-failed, #B91C1C)" }}>{error}</p> : null}
     </form>
   </StudioDialog>;
 }

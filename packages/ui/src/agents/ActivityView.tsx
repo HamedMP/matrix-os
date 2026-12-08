@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { inboxPill, isNeedsYou } from "@matrix-os/contracts/agents-orchestration";
 import { inboxRows, summarizeInbox, type InboxRowModel } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
@@ -8,9 +8,7 @@ import { DOT, PILL_LABEL, PILL_STYLE, rowSubtitle } from "./inbox-presentation.j
 import { UndoBar } from "./ActivityInbox.js";
 import { approvalFor, useInboxActions, type InboxOpenHandler } from "./inbox-actions.js";
 import { useAgentsInbox, useNow } from "./use-agents-inbox.js";
-
-const muted: CSSProperties = { color: "var(--studio-text-muted, var(--muted-foreground))" };
-const border: CSSProperties = { borderColor: "var(--studio-border-default, var(--border))" };
+import { muted, border } from "./agent-styles.js";
 
 function groups(rows: readonly InboxRowModel[]) {
   const needs = rows.filter((row) => row.item.source !== "rabbit" && isNeedsYou(row.item.kind));

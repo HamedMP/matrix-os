@@ -1,11 +1,11 @@
-import { useState, type CSSProperties } from "react";
+import { useState } from "react";
 import type { AgentNode } from "@matrix-os/contracts/agents-orchestration";
 import { Menu } from "../studio/shell/Menu.js";
 import { StudioDialog } from "../studio/shell/StudioDialog.js";
 import { AgentsClientError, type AgentsClient } from "./agents-client.js";
 import { sessionMenu, type SessionMenuAction } from "./session-menu.js";
+import { border } from "./agent-styles.js";
 
-const border: CSSProperties = { borderColor: "var(--border-subtle, var(--border))" };
 const UNDO_MS = 5_000;
 
 /**
@@ -83,7 +83,7 @@ export function AgentSessionMenu({ node, client, onOpen, onNotice }: {
       description="The agent is still running. Stopping ends its terminal; its worktree and history stay."
       footer={<div className="flex w-full justify-end gap-2 text-xs">
         <button type="button" className="rounded-md px-2.5 py-1" onClick={() => setConfirm(null)}>Cancel</button>
-        <button type="button" className="rounded-md px-2.5 py-1 font-medium" style={{ background: "#B91C1C", color: "white" }} onClick={() => { void confirmed(); }}>
+        <button type="button" className="rounded-md px-2.5 py-1 font-medium" style={{ background: "var(--studio-status-failed, #B91C1C)", color: "var(--studio-action-primary-fg, white)" }} onClick={() => { void confirmed(); }}>
           {confirm === "archive" ? "Stop and archive" : "Stop agent"}
         </button>
       </div>} />

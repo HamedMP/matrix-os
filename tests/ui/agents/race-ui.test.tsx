@@ -47,6 +47,8 @@ describe("race UI (5.3b, 5.3e)", () => {
   it("names why a racer failed and still shows the others", () => {
     render(<RaceView race={race([{ state: "failed", failure: "worktree", workspaceId: null, tabId: null }, {}])} onOpenEntry={vi.fn()} />);
     expect(screen.getByRole("alert")).toHaveTextContent("Failed · worktree could not be created");
+    expect(screen.getByRole("alert").style.color).toContain("--studio-tint-text-failed");
+    expect(screen.getAllByRole("button", { name: "Open pane" })[0]!.style.borderColor).toContain("--studio-border-default");
     expect(screen.getAllByRole("button", { name: "Open pane" })).toHaveLength(1);
   });
 });

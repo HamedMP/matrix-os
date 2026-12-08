@@ -1,11 +1,9 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
 import type { AgentNode } from "@matrix-os/contracts/agents-orchestration";
 import { formatAge } from "./inbox-model.js";
 import { childStrip, finishedChipText, nodeAttention, type NodeAttention } from "./nodes-model.js";
+import { muted, border, attentionDot } from "./agent-styles.js";
 
-const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
-const border: CSSProperties = { borderColor: "var(--border-subtle, var(--border))" };
-const DOT: Record<NodeAttention, string> = { needs_you: "#EA580C", working: "#2563EB", failed: "#DC2626", done: "#16A34A", idle: "#9CA3AF" };
 const STATUS: Record<NodeAttention, string> = { needs_you: "needs you", working: "working", failed: "failed", done: "done", idle: "idle" };
 const UNDO_MS = 5_000;
 /** Status older than this is marked stale (LIV-1). */
@@ -73,9 +71,9 @@ function ChildCard({ child, now, computerName, onOpen, onSend }: { child: AgentN
       setNote("Not sent · Retry");
     }
   }
-  return <div data-testid="child-card" className="flex w-[200px] flex-col gap-1 rounded-lg border p-2 text-xs" style={{ ...border, ...(attention === "needs_you" ? { borderColor: DOT.needs_you } : {}) }}>
+  return <div data-testid="child-card" className="flex w-[200px] flex-col gap-1 rounded-lg border p-2 text-xs" style={{ ...border, ...(attention === "needs_you" ? { borderColor: attentionDot.needs_you } : {}) }}>
     <button type="button" className="flex items-center gap-1.5 text-left" onClick={onOpen}>
-      <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ background: DOT[attention], opacity: stale ? 0.4 : 1 }} />
+      <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ background: attentionDot[attention], opacity: stale ? 0.4 : 1 }} />
       <span className="min-w-0 flex-1 truncate font-medium">{child.name}</span>
       <span style={muted}>{STATUS[attention]} · {formatAge(child.lastProgressAt, now)}{stale ? " · stale" : ""}</span>
     </button>

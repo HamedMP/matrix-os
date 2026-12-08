@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { isNeedsYou } from "@matrix-os/contracts/agents-orchestration";
 import { Button } from "../Button.js";
@@ -11,9 +11,7 @@ import { RunningTab } from "./RunningTab.js";
 import { ActivityView } from "./ActivityView.js";
 import { RacesTab } from "./RacesTab.js";
 import { RaceLauncher } from "./RaceLauncher.js";
-
-const muted: CSSProperties = { color: "var(--studio-text-muted, var(--muted-foreground))" };
-const border: CSSProperties = { borderColor: "var(--studio-border-default, var(--border))" };
+import { muted, border } from "./agent-styles.js";
 
 type AgentsTab = "running" | "races" | "activity";
 

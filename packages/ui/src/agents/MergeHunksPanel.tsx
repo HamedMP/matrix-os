@@ -2,17 +2,16 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { MergeRaceResult, Race, RaceDiff, RaceDiffHunk } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsClient } from "./agents-client.js";
 import { conflictKeys, hunkLabel, hunkLineStyle, keyedLines, pickKey, racerLabels } from "./merge-model.js";
+import { muted, border } from "./agent-styles.js";
 
-const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
-const border: CSSProperties = { borderColor: "var(--border-subtle, var(--border))" };
 const LINE: Record<"add" | "del" | "ctx", CSSProperties> = {
-  add: { background: "rgba(22, 163, 74, 0.10)" }, del: { background: "rgba(220, 38, 38, 0.10)" }, ctx: {},
+  add: { background: "var(--studio-diff-add-bg, rgba(22, 163, 74, 0.10))" }, del: { background: "var(--studio-diff-del-bg, rgba(220, 38, 38, 0.10))" }, ctx: {},
 };
 
 function HunkRow({ label, path, hunk, checked, conflict, onToggle }: {
   label: string; path: string; hunk: RaceDiffHunk; checked: boolean; conflict: boolean; onToggle(): void;
 }) {
-  return <li className="flex flex-col gap-1 rounded-md border p-1.5" style={conflict ? { borderColor: "#DC2626" } : border} data-testid={conflict ? "hunk-conflict" : undefined}>
+  return <li className="flex flex-col gap-1 rounded-md border p-1.5" style={conflict ? { borderColor: "var(--studio-tint-text-failed, #DC2626)" } : border} data-testid={conflict ? "hunk-conflict" : undefined}>
     <label className="flex items-center gap-2">
       <input type="checkbox" aria-label={`${label} · ${path}:${hunk.oldStart}`} checked={checked} onChange={onToggle} />
       <span className="font-medium">{label}</span>
@@ -24,8 +23,8 @@ function HunkRow({ label, path, hunk, checked, conflict, onToggle }: {
 }
 
 function Outcome({ result }: { result: MergeRaceResult }) {
-  if (result.state === "merged") return <p role="status" className="font-medium" style={{ color: "#15803D" }}>Merged into {result.branch}</p>;
-  return <p role="alert" style={{ color: "#B91C1C" }}>These picks overlap in {result.conflicts.map((c) => c.path).join(", ")}. Keep one of each red pair and merge again.</p>;
+  if (result.state === "merged") return <p role="status" className="font-medium" style={{ color: "var(--studio-tint-text-done, #15803D)" }}>Merged into {result.branch}</p>;
+  return <p role="alert" style={{ color: "var(--studio-tint-text-failed, #B91C1C)" }}>These picks overlap in {result.conflicts.map((c) => c.path).join(", ")}. Keep one of each red pair and merge again.</p>;
 }
 
 /**
@@ -78,7 +77,7 @@ export function MergeHunksPanel({ client, race, onClose, onMerged }: {
     <div className="flex items-center gap-2">
       <p className="flex-1 font-medium">Merge the best parts</p>
       <button type="button" disabled={merging || picked.length === 0 || result?.state === "merged"} onClick={() => { void merge(); }}
-        className="rounded-md px-2.5 py-1 font-medium disabled:opacity-50" style={{ background: "var(--text-primary, var(--foreground))", color: "var(--bg-surface, var(--background))" }}>Merge selected</button>
+        className="rounded-md px-2.5 py-1 font-medium disabled:opacity-50" style={{ background: "var(--studio-action-primary, var(--text-primary, var(--foreground)))", color: "var(--studio-action-primary-fg, var(--bg-surface, var(--background)))" }}>Merge selected</button>
       <button type="button" className="underline" style={muted} onClick={onClose}>Close</button>
     </div>
     {result ? <Outcome result={result} /> : null}

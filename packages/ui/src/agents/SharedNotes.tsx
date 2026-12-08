@@ -1,9 +1,7 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
 import type { SpaceNote } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsClient } from "./agents-client.js";
-
-const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
-const border: CSSProperties = { borderColor: "var(--border-subtle, var(--border))" };
+import { muted, border } from "./agent-styles.js";
 
 /** 80.6 shared notes: append-only per space, readable by every child; text renders as text only. */
 export function SharedNotes({ client, nodeId }: { client: AgentsClient; nodeId: string }) {
@@ -52,6 +50,6 @@ export function SharedNotes({ client, nodeId }: { client: AgentsClient; nodeId: 
         className="min-w-0 flex-1 rounded border px-1.5 py-0.5" style={border} />
       <button type="submit" className="rounded border px-1.5" style={border}>Add</button>
     </form>
-    {error ? <p role="alert" style={{ color: "#B91C1C" }}>{error}</p> : null}
+    {error ? <p role="alert" style={{ color: "var(--studio-tint-text-failed, #B91C1C)" }}>{error}</p> : null}
   </section>;
 }

@@ -1,11 +1,11 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
 import type { Race, RaceEntry } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsClient } from "./agents-client.js";
 import { RaceView } from "./RaceView.js";
 import { MergeHunksPanel } from "./MergeHunksPanel.js";
 import { PickWinnerDialog } from "./PickWinnerDialog.js";
+import { muted } from "./agent-styles.js";
 
-const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
 /** Diff stats move without stream events; refresh a running race this often. */
 const RUNNING_REFRESH_MS = 10_000;
 

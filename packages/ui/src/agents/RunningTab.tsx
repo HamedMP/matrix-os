@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from "react";
+import { useMemo, useState } from "react";
 import type { AgentNode } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import { formatAge } from "./inbox-model.js";
@@ -15,9 +15,8 @@ import { SpaceTree } from "./SpaceTree.js";
 import { BroadcastComposer } from "./BroadcastComposer.js";
 import type { BroadcastTarget } from "./broadcast-model.js";
 import type { AgentsClient } from "./agents-client.js";
+import { muted, border } from "./agent-styles.js";
 
-const muted: CSSProperties = { color: "var(--studio-text-muted, var(--muted-foreground))" };
-const border: CSSProperties = { borderColor: "var(--studio-border-default, var(--border))" };
 const LAST_LINE: Record<ReturnType<typeof nodeAttention>, string> = { needs_you: "?", working: "✻", failed: "✗", done: "✓", idle: "·" };
 const ATTENTION_LABEL: Record<NodeAttention, string> = { needs_you: "Needs you", working: "Working", failed: "Failed", done: "Done", idle: "Idle" };
 const BROADCAST_MAX = 20;
