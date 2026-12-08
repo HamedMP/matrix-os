@@ -144,3 +144,20 @@ describe("invalid session names (Greptile #4131)", () => {
     expect(renameTerminal).not.toHaveBeenCalled();
   });
 });
+
+describe("inbox paging (Greptile #4132)", () => {
+  it("follows the cursor so later approvals appear, and reports a list cut at the cap", async () => {
+    const page = (n: number) => Array.from({ length: 100 }, (_, i) => ({ id: `p${n}-${i}`, source: "agents", kind: "approval", state: "done", title: "t", actor: { name: "a" }, createdAt: 1, revision: 1 }));
+    const inboxList = jest.fn(async (_base: string, _token: unknown, cursor: string | null) => {
+      if (cursor === null) return { items: page(0), nextCursor: "c1" };
+      return { items: [{ ...page(1)[0]!, id: "late-approval", state: "needs_you" }], nextCursor: null };
+    });
+    const client = createMobileMatrixClient(deps({ inboxList } as Partial<MobileClientDeps>));
+    await client.computers.list();
+    const result = await client.computer("alice:primary").agents.inbox.list();
+    expect(inboxList).toHaveBeenCalledTimes(2);
+    expect(inboxList.mock.calls[1]?.[2]).toBe("c1");
+    expect(result.items.some((item) => item.id === "late-approval")).toBe(true);
+    expect(result.nextCursor).toBeNull();
+  });
+});

@@ -1,5 +1,5 @@
 import { useRouter } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet } from "react-native-unistyles";
@@ -14,6 +14,7 @@ import { mTokens } from "@/lib/m-tokens";
 import { RECONNECTING_AFTER_MS } from "@/lib/studio/connection-grace";
 import type { StudioSession } from "@/lib/studio/model";
 import { sessionHref } from "@/lib/studio/session-routes";
+import { useAfter } from "@/lib/session/use-after";
 import { useSessionConnection } from "@/lib/session/use-session-connection";
 
 export interface SessionViewProps {
@@ -28,17 +29,6 @@ export interface SessionViewProps {
 
 // The mask is a View that also hides its contents from session replay; typed as one so it takes a style.
 const MaskedView = AnalyticsMask as unknown as typeof View;
-
-/** Shows `on` only after `delayMs`, so short blips never flash (M3.11 grace, M3.13 skeleton). */
-function useAfter(on: boolean, delayMs: number): boolean {
-  const [shown, setShown] = useState(false);
-  useEffect(() => {
-    if (!on) return;
-    const timer = setTimeout(() => setShown(true), delayMs);
-    return () => clearTimeout(timer);
-  }, [on, delayMs]);
-  return on && shown;
-}
 
 /** M3 Session view: observe (M3.1), take control with the key bar (M3.2), tabs (M3.5), reconnect (M3.11), failed (M3.12), attaching (M3.13). */
 export function SessionView({ computerId, computerLabel, session, sessionId, siblings, onRestart }: SessionViewProps) {
@@ -118,7 +108,7 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
           fontScale={1}
           onInput={typed}
           onKeys={connection.send}
-          onBinary={connection.send}
+          onBinary={connection.sendBinary}
           onResize={connection.resize}
         />
         {showAttaching ? (

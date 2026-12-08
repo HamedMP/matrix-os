@@ -7,6 +7,7 @@ import {
   droppedNotice,
   expireHeldInput,
   holdInput,
+  reopenHeldInput,
   replayHeldInput,
   type HeldInput,
 } from "@/lib/session/held-input";
@@ -30,6 +31,8 @@ export interface SessionConnection {
   /** "N keystrokes were not sent" after an outage longer than 5 s. */
   notSentNotice: string | null;
   send(data: string): void;
+  /** Byte-valued xterm reports (legacy mouse): never re-encoded as UTF-8 text. */
+  sendBinary(data: string): void;
   takeControl(): void;
   releaseControl(): void;
   retry(): void;
@@ -136,7 +139,7 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
     if (mode.phase !== "controlling" || held.frames.length === 0) return;
     const current = connection.current;
     if (!current) return;
-    setHeld((value) => replayHeldInput(value, (data) => current.sendInput(data)));
+    setHeld((value) => replayHeldInput(reopenHeldInput(value), (data, binary) => (binary ? current.sendBinary(data) : current.sendInput(data))));
   }, [mode.phase, held.frames.length]);
 
   // Held keys expire with the 5 s outage window and are reported, never sent late.
@@ -147,25 +150,29 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
     return () => clearTimeout(timer);
   }, [heldSince]);
 
-  const send = useCallback((data: string) => {
+  const write = useCallback((data: string, binary: boolean) => {
     if (!data) return;
     const route = inputRoute(mode);
     if (route === "send") {
-      if (connection.current?.sendInput(data)) {
-        setHeld((value) => (value.dropped > 0 ? { ...value, dropped: 0 } : value));
+      const current = connection.current;
+      if (current && (binary ? current.sendBinary(data) : current.sendInput(data))) {
+        setHeld((value) => (value.dropped > 0 || value.closed ? { ...value, dropped: 0, closed: false } : value));
         return;
       }
-      setHeld((value) => holdInput(value, data).held);
+      setHeld((value) => holdInput(value, data, Date.now(), binary).held);
       return;
     }
-    if (route === "hold") setHeld((value) => holdInput(value, data).held);
+    if (route === "hold") setHeld((value) => holdInput(value, data, Date.now(), binary).held);
   }, [mode]);
+  const send = useCallback((data: string) => write(data, false), [write]);
+  const sendBinary = useCallback((data: string) => write(data, true), [write]);
 
   return {
     mode,
     inputPaused: held.paused,
     notSentNotice: droppedNotice(held),
     send,
+    sendBinary,
     takeControl: () => dispatch({ type: "take-control" }),
     releaseControl: () => dispatch({ type: "release-control" }),
     retry: () => {

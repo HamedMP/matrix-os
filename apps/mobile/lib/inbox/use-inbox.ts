@@ -33,7 +33,7 @@ export function useInbox(computers: readonly StudioComputer[], now: number): Inb
   const states: Record<string, ComputerInboxState> = {};
   reachable.forEach((computer, index) => {
     const query = queries[index];
-    if (query?.data) states[computer.id] = { kind: "ok", items: query.data.items, asOf: query.data.asOf };
+    if (query?.data) states[computer.id] = { kind: "ok", items: query.data.items, asOf: query.data.asOf, complete: query.data.nextCursor === null };
     else if (query?.error instanceof FeatureUnsupportedError) states[computer.id] = { kind: "unsupported" };
     else if (query?.isError) states[computer.id] = { kind: "error" };
     else states[computer.id] = { kind: "loading" };
