@@ -1,7 +1,7 @@
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import {
   RABBIT_ERROR_HTTP, RabbitIdSchema, RabbitMemoryEditRequestSchema, RabbitMemoryItemIdSchema, RabbitMemoryPinRequestSchema,
-  RabbitPatchRequestSchema, RabbitPauseRequestSchema, RabbitRevisionRequestSchema, deriveLifeEvents,
+  RabbitAutonomyRequestSchema, RabbitPatchRequestSchema, RabbitPauseRequestSchema, RabbitRevisionRequestSchema, deriveLifeEvents,
 } from "@matrix-os/contracts/rabbits";
 import type { z } from "zod/v4";
 import { RabbitError } from "./errors.js";
@@ -57,6 +57,16 @@ export function registerRabbitProfileRoutes(routes: Hono, options: {
   routes.patch("/api/rabbits/:rabbitId", options.limit, (context) => guard(context, async () => {
     const { userId } = principal(context, "rabbits.write");
     return json(context, { profile: await options.profiles.patch(userId, rabbitId(context), await body(context, RabbitPatchRequestSchema)) });
+  }));
+  /**
+   * FR-16: changing autonomy is human-only. A WS-2 scoped token, MCP client or
+   * another rabbit never may, even with rabbits.admin.
+   */
+  routes.post("/api/rabbits/:rabbitId/autonomy", options.limit, (context) => guard(context, async () => {
+    const value = options.getPrincipal(context);
+    if (value.scopes) throw new RabbitError("forbidden");
+    const request = await body(context, RabbitAutonomyRequestSchema);
+    return json(context, { profile: await options.profiles.setAutonomy(value.userId, rabbitId(context), request) });
   }));
   routes.post("/api/rabbits/:rabbitId/pause", options.limit, (context) => guard(context, async () => {
     const { userId } = principal(context, "rabbits.write");

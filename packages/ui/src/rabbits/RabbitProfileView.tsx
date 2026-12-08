@@ -5,6 +5,7 @@ import {
 } from "@matrix-os/contracts/rabbits";
 import { RabbitAvatar } from "./RabbitAvatar.js";
 import { NeedsMeters } from "./NeedsMeters.js";
+import { AutonomyControl } from "./AutonomyControl.js";
 import { RabbitStatePill } from "./RabbitStatePill.js";
 import { formatRabbitToday } from "./rabbit-format.js";
 import { avatarStatusFor } from "./rabbit-presentation.js";
@@ -153,6 +154,7 @@ export function RabbitProfileView({ client, rabbitId, onBack, onRetire }: {
             <h2 id="rabbit-needs">Needs</h2>
             <NeedsMeters needs={profile.needs} />
           </section>
+          <AutonomyControl profile={profile} onChange={state.setAutonomy} />
         </div>
         <div>
           <section className="matrix-rabbit-section" aria-labelledby="rabbit-skills">

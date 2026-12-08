@@ -8,6 +8,7 @@ export interface RabbitDetailRow {
   trait_chips: string[];
   sliders: RabbitSliders | null;
   autonomy: "ask_all" | "ask_risky" | "act_report" | "full";
+  action_overrides: Record<string, { rule: "allow" | "ask" | "deny"; thresholdMicroUsd?: number }>;
 }
 
 export interface RabbitProfileFields {
@@ -19,6 +20,8 @@ export interface RabbitProfileFields {
   sliders?: RabbitSliders;
   look?: RabbitLook;
   pausedUntil?: string | null;
+  autonomy?: "ask_all" | "ask_risky" | "act_report" | "full";
+  actionOverrides?: Record<string, { rule: "allow" | "ask" | "deny"; thresholdMicroUsd?: number }>;
 }
 
 export interface RabbitMemoryRow {
@@ -40,7 +43,7 @@ export class RabbitProfileRepository {
 
   async detail(ownerId: string, rabbitId: string): Promise<RabbitDetailRow | null> {
     const result = await sql<RabbitDetailRow>`
-      SELECT pronouns, purpose, aspirations, trait_chips, sliders, autonomy FROM rabbit_profiles
+      SELECT pronouns, purpose, aspirations, trait_chips, sliders, autonomy, action_overrides FROM rabbit_profiles
       WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId} AND archived_at IS NULL`.execute(this.db);
     return result.rows[0] ?? null;
   }
@@ -56,6 +59,8 @@ export class RabbitProfileRepository {
       fields.sliders !== undefined ? sql`sliders = ${JSON.stringify(fields.sliders)}::jsonb` : null,
       fields.look !== undefined ? sql`look = ${JSON.stringify(fields.look)}::jsonb` : null,
       fields.pausedUntil !== undefined ? sql`paused_until = ${fields.pausedUntil}` : null,
+      fields.autonomy !== undefined ? sql`autonomy = ${fields.autonomy}` : null,
+      fields.actionOverrides !== undefined ? sql`action_overrides = ${JSON.stringify(fields.actionOverrides)}::jsonb` : null,
     ].filter((value) => value !== null);
     const result = await sql<{ revision: number | string }>`
       UPDATE rabbit_profiles SET ${sql.join(sets)}, revision = revision + 1, updated_at = ${at}

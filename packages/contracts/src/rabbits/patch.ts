@@ -19,6 +19,8 @@ export const RabbitProfileSchema = RabbitSummarySchema.extend({
   traitChips: RabbitTraitChipsSchema,
   sliders: RabbitSlidersSchema,
   autonomy: z.enum(["ask_all", "ask_risky", "act_report", "full"]),
+  /** FR-16 per-action overrides (validated by RabbitActionOverridesSchema on write). */
+  actionOverrides: z.record(z.string(), z.object({ rule: z.enum(["allow", "ask", "deny"]), thresholdMicroUsd: z.number().int().min(0).optional() }).strict()),
   pausedUntil: z.iso.datetime({ offset: true }).nullable(),
 }).strict();
 export type RabbitProfile = z.infer<typeof RabbitProfileSchema>;

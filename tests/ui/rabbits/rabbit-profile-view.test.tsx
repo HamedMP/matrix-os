@@ -12,7 +12,7 @@ const profile = (revision: number, overrides: Partial<RabbitProfile> = {}) => Ra
   rabbitId: "bot_0123456789abcdef", handle: "pixel", name: "Pixel", career: "Frontend engineer", isMatrixRabbit: false, scope: "personal",
   look: { colour: "sky", ears: "up", eyes: "pill", accessory: "headphones" }, status: { state: "working", asOf: at },
   home: { computerId: null, label: "This Mac", kind: "matrix" }, today: { kind: "unknown" }, revision, createdAt: at, updatedAt: at,
-  pronouns: "they/them", purpose: null, aspirations: ["Ship the landing page"], traitChips: ["Tidy"], autonomy: "act_report", pausedUntil: null,
+  pronouns: "they/them", purpose: null, aspirations: ["Ship the landing page"], traitChips: ["Tidy"], autonomy: "act_report", actionOverrides: {}, pausedUntil: null,
   sliders: { careful_bold: 30, concise_thorough: 70, asks_does: 60, formal_casual: 80 }, ...overrides,
 });
 
@@ -67,5 +67,18 @@ describe("RabbitProfileView (R.2)", () => {
     await act(async () => { vi.advanceTimersByTime(PROFILE_SAVE_DEBOUNCE_MS + 10); });
     expect(view.update).toHaveBeenCalledTimes(2);
     expect(view.update.mock.calls[1]![1]).toMatchObject({ baseRevision: 5, sliders: { careful_bold: 90 } });
+  });
+});
+
+describe("AutonomyControl (R.11)", () => {
+  it("sets the level and a merge override through the human-only route", async () => {
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    const setAutonomy = vi.fn(async () => ({ ok: true as const, profile: profile(4, { autonomy: "act_report", actionOverrides: { merge_pr: { rule: "ask" } } }) }));
+    (view as unknown as { setAutonomy: typeof setAutonomy }).setAutonomy = setAutonomy;
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.change(await screen.findByRole("combobox", { name: "Merge a pull request" }), { target: { value: "ask" } });
+    await act(async () => { await Promise.resolve(); });
+    expect(setAutonomy).toHaveBeenCalledWith("bot_0123456789abcdef", { baseRevision: 3, autonomy: "act_report", overrides: { merge_pr: { rule: "ask" } } });
+    expect(await screen.findByText(/Act and report/, { selector: "[role=radio][aria-checked=true]" })).toBeTruthy();
   });
 });

@@ -10,7 +10,7 @@ const server = (revision: number, overrides: Partial<RabbitProfile> = {}): Rabbi
   rabbitId: "bot_0123456789abcdef", handle: "pixel", name: "Pixel", career: "Assistant", isMatrixRabbit: false, scope: "personal",
   look: { colour: "sky", ears: "up", eyes: "pill", accessory: "headphones" }, status: { state: "idle", asOf: at },
   home: { computerId: null, label: "Main", kind: "matrix" }, today: { kind: "unknown" }, revision, createdAt: at, updatedAt: at,
-  pronouns: null, purpose: null, aspirations: [], traitChips: [], autonomy: "ask_risky", pausedUntil: null,
+  pronouns: null, purpose: null, aspirations: [], traitChips: [], autonomy: "ask_risky", actionOverrides: {}, pausedUntil: null,
   sliders: { careful_bold: 50, concise_thorough: 50, asks_does: 50, formal_casual: 50 }, ...overrides,
 });
 const run = (actions: ProfileEditAction[]) => actions.reduce(profileEditReducer, initialProfileEdit);

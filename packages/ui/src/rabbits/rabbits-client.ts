@@ -28,6 +28,8 @@ export interface RabbitsClient {
   profile(rabbitId: string, signal?: AbortSignal): Promise<RabbitProfile>;
   update(rabbitId: string, patch: RabbitPatchRequest): Promise<RabbitMutation>;
   pause(rabbitId: string, baseRevision: number, until?: string): Promise<RabbitMutation>;
+  /** Human-only (FR-16): the gateway refuses tokens. */
+  setAutonomy(rabbitId: string, input: { baseRevision: number; autonomy: RabbitProfile["autonomy"]; overrides?: RabbitProfile["actionOverrides"] }): Promise<RabbitMutation>;
   resume(rabbitId: string, baseRevision: number): Promise<RabbitMutation>;
   archive(rabbitId: string, baseRevision: number): Promise<void>;
   unarchive(rabbitId: string): Promise<RabbitProfile>;
@@ -149,6 +151,7 @@ export function createRabbitsClient(options: {
     },
     update: (rabbitId, patch) => mutate(rabbitId, "PATCH", `/api/rabbits/${id(rabbitId)}`, patch),
     pause: (rabbitId, baseRevision, until) => mutate(rabbitId, "POST", `/api/rabbits/${id(rabbitId)}/pause`, until ? { baseRevision, until } : { baseRevision }),
+    setAutonomy: (rabbitId, input) => mutate(rabbitId, "POST", `/api/rabbits/${id(rabbitId)}/autonomy`, input),
     resume: (rabbitId, baseRevision) => mutate(rabbitId, "POST", `/api/rabbits/${id(rabbitId)}/resume`, { baseRevision }),
     async archive(rabbitId, baseRevision) {
       parse(ArchivedSchema, await send("POST", `/api/rabbits/${id(rabbitId)}/archive`, { baseRevision }));

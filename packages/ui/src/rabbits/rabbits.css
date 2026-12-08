@@ -179,3 +179,6 @@
 @media (prefers-reduced-motion: reduce) { .matrix-hatch-egg-shell { animation: none; } }
 @container (max-width: 760px) { .matrix-hatch-body { grid-template-columns: minmax(0, 1fr); } .matrix-hatch-preview { display: none; } }
 .matrix-rabbit-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.matrix-rabbit-overrides { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.matrix-rabbit-overrides li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.matrix-rabbit-overrides select { padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; }

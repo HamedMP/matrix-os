@@ -60,6 +60,7 @@ export class RabbitProfileService {
       traitChips: detail.trait_chips,
       sliders: sliders.success ? sliders.data : DEFAULT_RABBIT_SLIDERS,
       autonomy: detail.autonomy,
+      actionOverrides: detail.action_overrides && typeof detail.action_overrides === "object" ? detail.action_overrides : {},
       pausedUntil,
     };
   }
@@ -84,6 +85,11 @@ export class RabbitProfileService {
       throw new RabbitError("invalid_request");
     }
     return this.write(ownerId, rabbitId, baseRevision, fields);
+  }
+
+  /** FR-16 human-only: the route rejects every token before this runs. */
+  setAutonomy(ownerId: string, rabbitId: string, request: { baseRevision: number; autonomy: RabbitProfile["autonomy"]; overrides?: RabbitProfile["actionOverrides"] }): Promise<RabbitProfile> {
+    return this.write(ownerId, rabbitId, request.baseRevision, { autonomy: request.autonomy, ...(request.overrides ? { actionOverrides: request.overrides } : {}) });
   }
 
   pause(ownerId: string, rabbitId: string, baseRevision: number, until?: string): Promise<RabbitProfile> {
