@@ -26,7 +26,9 @@ const time = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { hour: 
 
 /** External agent activity (22.3, spec 2773 K5): every call, denied ones included, filterable by token. */
 export function ActivityLog(props: ActivityLogProps) {
-  const label = props.computerLabel ?? ((slot: string) => slot);
+  const hostLabel = props.computerLabel ?? ((slot: string) => slot);
+  // Platform rows (computers.list, routing denials) aren't on a computer.
+  const label = (slot: string) => (slot === "platform" ? "Matrix account" : hostLabel(slot));
   return (
     <div className="flex flex-col gap-2">
       <label className="flex items-center gap-2 text-[12px]" style={{ color: SECONDARY }}>
