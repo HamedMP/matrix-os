@@ -246,6 +246,13 @@ pub fn install(ctx: &Context<'_, '_>, out: &mut dyn Write) -> Result<()> {
         }
     }
     let notes = outcome?;
+    // An already running service keeps the old binary in memory: systemd's
+    // `enable --now` and the supervisor's `start` both leave it alone. A
+    // launchd install has just booted the agent out and in again.
+    let replaced = record.as_ref().is_some_and(|record| record.binary_sha256 != installed.binary_sha256);
+    if replaced && manager != Manager::Launchd && daemon::is_running(&ctx.paths)? {
+        service::restart(&mut service, manager)?;
+    }
 
     let mut text = format!(
         "Installed. \"{}\" now runs as {} from {}.\n",
