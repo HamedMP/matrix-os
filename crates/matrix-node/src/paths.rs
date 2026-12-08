@@ -102,9 +102,11 @@ impl NodePaths {
     }
 
     /// A private (`0700`) directory where an update is downloaded, unpacked
-    /// and self-checked before anything reaches the bin directory.
+    /// and self-checked before it is put in place. It sits inside the bin
+    /// directory so the self-check runs on the same filesystem the binary
+    /// will run from (a state directory may be mounted `noexec`).
     pub fn staging_dir(&self) -> PathBuf {
-        self.state_dir.join("update")
+        self.bin_dir.join(".matrix-node.staging")
     }
 
     /// The update archive while it downloads.

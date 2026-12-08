@@ -243,17 +243,13 @@ pub fn sha256_file(path: &Path) -> Result<String> {
 }
 
 /// Refuses a directory that someone else could swap files in: it must be a
-/// real directory owned by this user, not writable by everyone, and
-/// writable by a group only if that group is this user's own (the
-/// per-user group many Linux systems give `~/.local/bin`).
+/// real directory owned by this user and writable by nobody else. Group
+/// write is refused outright: whether a group is private to one user
+/// cannot be told from the directory, and on machines where users share a
+/// group it would let another user swap a verified program.
 pub fn check_trusted_dir(dir: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(dir).map_err(|err| Error::io("inspect", dir, err))?;
-    // SAFETY: getegid has no preconditions and cannot fail.
-    let own_group = meta.gid() == unsafe { libc::getegid() };
-    let trusted = meta.is_dir()
-        && meta.uid() == crate::privilege::current_uid()
-        && meta.mode() & 0o002 == 0
-        && (meta.mode() & 0o020 == 0 || own_group);
+    let trusted = meta.is_dir() && meta.uid() == crate::privilege::current_uid() && meta.mode() & 0o022 == 0;
     if trusted {
         Ok(())
     } else {
@@ -341,10 +337,13 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("bin");
         fs::create_dir(&dir).unwrap();
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o775)).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
         check_trusted_dir(&dir).unwrap();
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
-        assert!(check_trusted_dir(&dir).unwrap_err().to_string().contains("chmod go-w"));
+        for open_mode in [0o775, 0o757, 0o777] {
+            fs::set_permissions(&dir, fs::Permissions::from_mode(open_mode)).unwrap();
+            assert!(check_trusted_dir(&dir).unwrap_err().to_string().contains("chmod go-w"), "{open_mode:o}");
+        }
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
         let link = root.path().join("link");
         std::os::unix::fs::symlink(&dir, &link).unwrap();
         assert!(check_trusted_dir(&link).is_err());

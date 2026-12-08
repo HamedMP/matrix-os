@@ -18,9 +18,6 @@ pub const LAUNCHD_LABEL: &str = "com.matrixos.node";
 /// Set for the launchd agent, which cannot filter restarts by exit status.
 pub const SERVICE_ENV: &str = "MATRIX_NODE_SERVICE";
 const TOOL_TIMEOUT: Duration = Duration::from_secs(20);
-/// Path overrides that must follow the node into its service environment.
-const PASSED_ENV: [&str; 4] =
-    ["MATRIX_NODE_CONFIG_DIR", "MATRIX_NODE_STATE_DIR", "MATRIX_NODE_BIN_DIR", "MATRIX_NODE_ALLOW_ROOT"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -97,8 +94,21 @@ pub fn launchd_plist_path(env: EnvLookup<'_>) -> Result<PathBuf> {
     Ok(home(env)?.join("Library/LaunchAgents").join(format!("{LAUNCHD_LABEL}.plist")))
 }
 
-fn passed_env(env: EnvLookup<'_>) -> Vec<(&'static str, String)> {
-    PASSED_ENV.iter().filter_map(|name| env(name).map(|value| (*name, value))).collect()
+/// The service gets the directories this command resolved, spelled out.
+/// A service manager does not see the shell's `XDG_*` or `MATRIX_NODE_*`
+/// variables, and a node that resolved different directories would start
+/// unpaired and hold its lock where `status` and `disconnect` never look.
+fn passed_env(paths: &NodePaths, env: EnvLookup<'_>) -> Vec<(&'static str, String)> {
+    let dir = |path: &Path| path.to_string_lossy().into_owned();
+    let mut passed = vec![
+        ("MATRIX_NODE_CONFIG_DIR", dir(&paths.config_dir)),
+        ("MATRIX_NODE_STATE_DIR", dir(&paths.state_dir)),
+        ("MATRIX_NODE_BIN_DIR", dir(&paths.bin_dir)),
+    ];
+    if let Some(value) = env("MATRIX_NODE_ALLOW_ROOT") {
+        passed.push(("MATRIX_NODE_ALLOW_ROOT", value));
+    }
+    passed
 }
 
 /// Unit files have their own quoting rules. Rather than escape, only accept
@@ -110,7 +120,8 @@ fn is_unit_safe(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'_' | b'-' | b'+' | b'@' | b':'))
 }
 
-pub fn systemd_unit(binary: &Path, env: EnvLookup<'_>) -> Result<String> {
+pub fn systemd_unit(paths: &NodePaths, env: EnvLookup<'_>) -> Result<String> {
+    let binary = paths.binary();
     let binary = binary.to_str().filter(|path| is_unit_safe(path)).ok_or_else(|| {
         Error::local(format!(
             "{} has characters a systemd unit cannot hold safely. Install matrix-node under a plain path.",
@@ -118,7 +129,7 @@ pub fn systemd_unit(binary: &Path, env: EnvLookup<'_>) -> Result<String> {
         ))
     })?;
     let mut environment = String::new();
-    for (name, value) in passed_env(env) {
+    for (name, value) in passed_env(paths, env) {
         if !is_unit_safe(&value) {
             return Err(Error::local(format!("{name} has characters a systemd unit cannot hold safely.")));
         }
@@ -155,9 +166,10 @@ fn xml_escape(value: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-pub fn launchd_plist(binary: &Path, log_file: &Path, env: EnvLookup<'_>) -> String {
+pub fn launchd_plist(paths: &NodePaths, env: EnvLookup<'_>) -> String {
+    let (binary, log_file) = (paths.binary(), paths.log_file());
     let mut variables = format!("    <key>{SERVICE_ENV}</key><string>launchd</string>\n");
-    for (name, value) in passed_env(env) {
+    for (name, value) in passed_env(paths, env) {
         variables.push_str(&format!("    <key>{name}</key><string>{}</string>\n", xml_escape(&value)));
     }
     format!(
@@ -215,11 +227,10 @@ fn write_service_file(path: &Path, content: &str) -> Result<()> {
 /// Registers and starts the service. Returns notes for the owner (for
 /// example, that the node will not survive a logout).
 pub fn install(service: &mut ServiceEnv<'_>, manager: Manager) -> Result<Vec<String>> {
-    let binary = service.paths.binary();
     let mut notes = Vec::new();
     match manager {
         Manager::Systemd => {
-            let unit = systemd_unit(&binary, service.env)?;
+            let unit = systemd_unit(service.paths, service.env)?;
             write_service_file(&systemd_unit_path(service.env)?, &unit)?;
             tool_failed("reload systemd", service.runner.run("systemctl", &["--user", "daemon-reload"]))?;
             tool_failed(
@@ -243,7 +254,7 @@ pub fn install(service: &mut ServiceEnv<'_>, manager: Manager) -> Result<Vec<Str
         Manager::Launchd => {
             let plist_path = launchd_plist_path(service.env)?;
             fsutil::ensure_private_dir(&service.paths.state_dir)?;
-            write_service_file(&plist_path, &launchd_plist(&binary, &service.paths.log_file(), service.env))?;
+            write_service_file(&plist_path, &launchd_plist(service.paths, service.env))?;
             let plist = plist_path.to_string_lossy().into_owned();
             // Replace any earlier registration; "not loaded" is the normal case.
             let _ = bootout(service);
@@ -354,11 +365,17 @@ pub fn restart(service: &mut ServiceEnv<'_>, manager: Manager) -> Result<()> {
 
 /// Stops the service and removes its registration. Leaves the binary and
 /// every file under the owner's home alone; the caller decides those.
-pub fn uninstall(service: &mut ServiceEnv<'_>, manager: Manager) -> Result<()> {
+///
+/// `service_file` is the unit file or plist the install record names. That
+/// exact file is the one removed: the path is never worked out again from
+/// the environment, which may have changed since install.
+pub fn uninstall(service: &mut ServiceEnv<'_>, manager: Manager, service_file: Option<&Path>) -> Result<()> {
     match manager {
         Manager::Systemd => {
-            let unit = systemd_unit_path(service.env)?;
-            if fsutil::regular_file_exists(&unit)? {
+            let Some(unit) = service_file else {
+                return Ok(());
+            };
+            if fsutil::regular_file_exists(unit)? {
                 // The unit file is removed only once systemd has let go of
                 // it. Otherwise an enabled service would be left pointing at
                 // a binary that uninstall is about to delete.
@@ -366,7 +383,7 @@ pub fn uninstall(service: &mut ServiceEnv<'_>, manager: Manager) -> Result<()> {
                     "stop the matrix-node service, so nothing was removed",
                     service.runner.run("systemctl", &["--user", "disable", "--now", SYSTEMD_UNIT]),
                 )?;
-                fsutil::remove_file_if_exists(&unit)?;
+                fsutil::remove_file_if_exists(unit)?;
                 // The unit is gone either way; a failed reload only delays
                 // systemd noticing.
                 let _ = service.runner.run("systemctl", &["--user", "daemon-reload"]);
@@ -377,12 +394,16 @@ pub fn uninstall(service: &mut ServiceEnv<'_>, manager: Manager) -> Result<()> {
             // "Not loaded" is the normal answer for a stopped agent, so the
             // bootout result alone proves nothing: ask launchd what it has.
             bootout(service);
-            // Only launchd answering "no such service" for both domains
-            // proves it is gone. A probe that could not run or timed out
+            // Only launchd saying it cannot find the service, for both
+            // domains, proves it is gone. A probe that could not run, timed
+            // out or failed for another reason (permissions, a bad domain)
             // proves nothing, so it counts as still loaded.
             let confirmed_gone = ["gui", "user"].iter().all(|domain| {
                 let target = format!("{domain}/{}/{LAUNCHD_LABEL}", service.uid);
-                matches!(service.runner.run("launchctl", &["print", &target]), Ok(output) if !output.success)
+                matches!(
+                    service.runner.run("launchctl", &["print", &target]),
+                    Ok(output) if !output.success && output.stderr.to_lowercase().contains("could not find service")
+                )
             });
             if !confirmed_gone {
                 return Err(Error::local(
@@ -390,7 +411,10 @@ pub fn uninstall(service: &mut ServiceEnv<'_>, manager: Manager) -> Result<()> {
                      `launchctl bootout gui/$UID/com.matrixos.node`.",
                 ));
             }
-            fsutil::remove_file_if_exists(&launchd_plist_path(service.env)?)
+            match service_file {
+                Some(plist) => fsutil::remove_file_if_exists(plist),
+                None => Ok(()),
+            }
         }
         Manager::Builtin => crate::supervise::stop(service.paths),
     }
@@ -406,7 +430,12 @@ mod tests {
         calls: Vec<String>,
         /// Commands (by prefix) that fail.
         failing: Vec<&'static str>,
+        /// What a failing command prints; a bus error unless set.
+        stderr: &'static str,
     }
+
+    const NOT_FOUND: &str =
+        "Bad request.\nCould not find service \"com.matrixos.node\" in domain for user gui: 501\n";
 
     impl Runner for FakeRunner {
         fn run(&mut self, program: &str, args: &[&str]) -> std::result::Result<ToolOutput, ToolError> {
@@ -416,8 +445,17 @@ mod tests {
             Ok(ToolOutput {
                 success: !fails,
                 stdout: String::new(),
-                stderr: "Failed to connect to bus\n".into(),
+                stderr: if self.stderr.is_empty() { "Failed to connect to bus\n" } else { self.stderr }
+                    .into(),
             })
+        }
+    }
+
+    fn ada() -> NodePaths {
+        NodePaths {
+            config_dir: PathBuf::from("/home/ada/.config/matrix-node"),
+            state_dir: PathBuf::from("/home/ada/.local/state/matrix-node"),
+            bin_dir: PathBuf::from("/home/ada/.local/bin"),
         }
     }
 
@@ -452,10 +490,19 @@ mod tests {
 
     #[test]
     fn the_systemd_unit_restarts_except_after_revocation_and_never_asks_for_root() {
-        let env = env_of(&[("MATRIX_NODE_STATE_DIR", "/home/ada/.local/state/mn")]);
-        let unit = systemd_unit(Path::new("/home/ada/.local/bin/matrix-node"), &env).unwrap();
+        // No overrides in the environment: the unit must still name every
+        // directory, because systemd will not see this shell's variables.
+        let unit = systemd_unit(&ada(), &env_of(&[("XDG_STATE_HOME", "/elsewhere")])).unwrap();
         assert!(unit.contains("ExecStart=/home/ada/.local/bin/matrix-node run\n"), "{unit}");
-        assert!(unit.contains("Environment=MATRIX_NODE_STATE_DIR=/home/ada/.local/state/mn\n"), "{unit}");
+        assert!(
+            unit.contains("Environment=MATRIX_NODE_CONFIG_DIR=/home/ada/.config/matrix-node\n"),
+            "{unit}"
+        );
+        assert!(
+            unit.contains("Environment=MATRIX_NODE_STATE_DIR=/home/ada/.local/state/matrix-node\n"),
+            "{unit}"
+        );
+        assert!(unit.contains("Environment=MATRIX_NODE_BIN_DIR=/home/ada/.local/bin\n"), "{unit}");
         assert!(unit.contains("Restart=always\n"));
         assert!(unit.contains("RestartPreventExitStatus=3\n"));
         assert!(unit.contains("WantedBy=default.target\n"));
@@ -465,23 +512,22 @@ mod tests {
     #[test]
     fn unit_values_that_would_need_quoting_are_refused() {
         let none = env_of(&[]);
-        for path in [
-            "/home/ada lovelace/bin/matrix-node",
-            "/home/a/%h/matrix-node",
-            "/x/$(reboot)/matrix-node",
-            "/x\n/y",
-        ] {
-            assert!(systemd_unit(Path::new(path), &none).is_err(), "{path:?}");
+        for path in ["/home/ada lovelace/bin", "/home/a/%h", "/x/$(reboot)", "/x\n/y"] {
+            let odd = NodePaths { bin_dir: PathBuf::from(path), ..ada() };
+            assert!(systemd_unit(&odd, &none).is_err(), "{path:?}");
         }
-        let env = env_of(&[("MATRIX_NODE_CONFIG_DIR", "/tmp/a b")]);
-        assert!(systemd_unit(Path::new("/bin/matrix-node"), &env).is_err());
+        let spaced = NodePaths { config_dir: PathBuf::from("/tmp/a b"), ..ada() };
+        assert!(systemd_unit(&spaced, &none).is_err());
     }
 
     #[test]
     fn the_launchd_plist_escapes_xml_and_marks_the_service() {
-        let env = env_of(&[("MATRIX_NODE_CONFIG_DIR", "/Users/a&b/cfg")]);
-        let plist =
-            launchd_plist(Path::new("/Users/a&b/<bin>/matrix-node"), Path::new("/Users/a&b/node.log"), &env);
+        let paths = NodePaths {
+            config_dir: PathBuf::from("/Users/a&b/cfg"),
+            state_dir: PathBuf::from("/Users/a&b/state"),
+            bin_dir: PathBuf::from("/Users/a&b/<bin>"),
+        };
+        let plist = launchd_plist(&paths, &env_of(&[]));
         assert!(
             plist.contains("<string>/Users/a&amp;b/&lt;bin&gt;/matrix-node</string><string>run</string>"),
             "{plist}"
@@ -525,6 +571,7 @@ mod tests {
         uninstall(
             &mut ServiceEnv { paths: &paths, env: &env, uid: 1000, runner: &mut runner },
             Manager::Systemd,
+            Some(&unit_path),
         )
         .unwrap();
         assert!(!unit_path.exists());
@@ -537,6 +584,7 @@ mod tests {
         uninstall(
             &mut ServiceEnv { paths: &paths, env: &env, uid: 1000, runner: &mut runner },
             Manager::Systemd,
+            Some(&unit_path),
         )
         .unwrap();
         assert!(runner.calls.is_empty());
@@ -591,15 +639,29 @@ mod tests {
         let err = uninstall(
             &mut ServiceEnv { paths: &paths, env: &env, uid: 501, runner: &mut stuck },
             Manager::Launchd,
+            Some(Path::new(plist)),
         )
         .unwrap_err();
         assert!(err.to_string().contains("nothing was removed"), "{err}");
         assert!(Path::new(plist).exists());
 
-        let mut runner = FakeRunner { failing: vec!["launchctl print"], ..Default::default() };
+        // launchd answers, but not with "no such service" (a permission or
+        // domain error): that proves nothing, so nothing is removed.
+        let mut unclear = FakeRunner { failing: vec!["launchctl"], ..Default::default() };
+        assert!(uninstall(
+            &mut ServiceEnv { paths: &paths, env: &env, uid: 501, runner: &mut unclear },
+            Manager::Launchd,
+            Some(Path::new(plist)),
+        )
+        .is_err());
+        assert!(Path::new(plist).exists());
+
+        let mut runner =
+            FakeRunner { failing: vec!["launchctl print"], stderr: NOT_FOUND, ..Default::default() };
         uninstall(
             &mut ServiceEnv { paths: &paths, env: &env, uid: 501, runner: &mut runner },
             Manager::Launchd,
+            Some(Path::new(plist)),
         )
         .unwrap();
         assert!(!Path::new(plist).exists());
@@ -624,10 +686,12 @@ mod tests {
             Manager::Systemd,
         )
         .unwrap();
+        let unit_path = root.path().join(".config/systemd/user/matrix-node.service");
         let mut no_bus = FakeRunner { failing: vec!["systemctl --user disable"], ..Default::default() };
         let err = uninstall(
             &mut ServiceEnv { paths: &paths, env: &env, uid: 1000, runner: &mut no_bus },
             Manager::Systemd,
+            Some(&unit_path),
         )
         .unwrap_err();
         assert!(err.to_string().contains("nothing was removed"), "{err}");

@@ -204,6 +204,7 @@ fn files_that_only_share_a_name_with_matrix_node_are_left_alone() {
     // in the directory matrix-node would use.
     let bin_dir = home.path().join(".local/bin");
     std::fs::create_dir_all(&bin_dir).expect("bin dir");
+    std::fs::set_permissions(&bin_dir, std::fs::Permissions::from_mode(0o755)).expect("chmod bin dir");
     let other_program = bin_dir.join("matrix-node");
     std::fs::write(&other_program, "#!/bin/sh\necho some other tool\n").expect("other program");
     std::fs::set_permissions(&other_program, std::fs::Permissions::from_mode(0o755)).expect("chmod");

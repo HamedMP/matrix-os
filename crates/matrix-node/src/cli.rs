@@ -260,7 +260,7 @@ fn execute(
             pairing::pair(&ctx, &options, stdout, &mut |duration| std::thread::sleep(duration))
         }
         Command::Disconnect { local } => {
-            install::stop_before_disconnect(&ctx)?;
+            let _no_node_runs = install::stop_before_disconnect(&ctx)?;
             pairing::disconnect(&ctx, local, stdout)
         }
         Command::Capacity { json } => {

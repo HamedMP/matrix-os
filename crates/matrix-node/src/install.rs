@@ -38,9 +38,38 @@ pub struct InstallRecord {
     /// The unit file or plist install wrote, with its SHA-256.
     pub service_file: Option<PathBuf>,
     pub service_sha256: Option<String>,
+    /// A binary an update or rollback is about to put in place. It is
+    /// written here before the files move, so whichever of the two binaries
+    /// a crash or a failed write leaves installed, this record knows it.
+    #[serde(default)]
+    pub pending_sha256: Option<String>,
+    #[serde(default)]
+    pub pending_version: Option<String>,
 }
 
 impl InstallRecord {
+    /// Brings the record in line with the binary that is really installed
+    /// (`installed_sha256`), completing or dropping a pending change.
+    /// `None` when that binary is not one this record knows.
+    pub fn settled(mut self, installed_sha256: &str) -> Option<InstallRecord> {
+        if self.pending_sha256.as_deref() == Some(installed_sha256) && self.binary_sha256 != installed_sha256
+        {
+            // The change went through: what was installed is now the
+            // rollback copy.
+            self.previous_sha256 = Some(std::mem::take(&mut self.binary_sha256));
+            self.previous_version = Some(std::mem::take(&mut self.version));
+            self.binary_sha256 = self.pending_sha256.take()?;
+            self.version = self.pending_version.take()?;
+            return Some(self);
+        }
+        if self.binary_sha256 != installed_sha256 {
+            return None;
+        }
+        self.pending_sha256 = None;
+        self.pending_version = None;
+        Some(self)
+    }
+
     pub fn load(paths: &NodePaths) -> Result<Option<InstallRecord>> {
         let file = paths.install_record_file();
         let Some(bytes) = fsutil::read_private_file(&file, MAX_RECORD_BYTES)? else {
@@ -65,7 +94,9 @@ impl InstallRecord {
 
     /// True when `sha256` is a binary this installation put in place.
     pub fn owns_binary(&self, sha256: &str) -> bool {
-        self.binary_sha256 == sha256 || self.previous_sha256.as_deref() == Some(sha256)
+        self.binary_sha256 == sha256
+            || self.previous_sha256.as_deref() == Some(sha256)
+            || self.pending_sha256.as_deref() == Some(sha256)
     }
 }
 
@@ -86,9 +117,16 @@ fn place_binary(ctx: &Context<'_, '_>, record: Option<&InstallRecord>) -> Result
         .map_err(|err| Error::local(format!("Could not find the running matrix-node binary: {err}")))?;
     let own_sha = fsutil::sha256_file(&current)?;
     // `~/.local/bin` is shared with the owner's other tools: create it if
-    // missing, but never change its permissions.
-    std::fs::create_dir_all(&ctx.paths.bin_dir)
-        .map_err(|err| Error::io("create", &ctx.paths.bin_dir, err))?;
+    // missing (writable by the owner only), but never change the
+    // permissions of one that exists.
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o755)
+            .create(&ctx.paths.bin_dir)
+            .map_err(|err| Error::io("create", &ctx.paths.bin_dir, err))?;
+    }
     fsutil::check_trusted_dir(&ctx.paths.bin_dir)?;
 
     if let Some(installed_sha) = sha_if_present(&destination)? {
@@ -184,6 +222,8 @@ pub fn install(ctx: &Context<'_, '_>, out: &mut dyn Write) -> Result<()> {
         previous_version: record.as_ref().and_then(|record| record.previous_version.clone()),
         service_file: None,
         service_sha256: None,
+        pending_sha256: None,
+        pending_version: None,
     };
     installed.save(&ctx.paths)?;
     let mut service =
@@ -263,19 +303,19 @@ pub fn stop(ctx: &Context<'_, '_>, out: &mut dyn Write) -> Result<()> {
 /// Makes sure no node is running before its pairing is removed. A running
 /// node keeps its key in memory and would go on reporting, and could write
 /// the pairing file back after it was deleted.
-pub fn stop_before_disconnect(ctx: &Context<'_, '_>) -> Result<()> {
-    if !daemon::is_running(&ctx.paths)? {
-        return Ok(());
-    }
-    if let Some(record) = InstallRecord::load(&ctx.paths)? {
-        stop_service(ctx, record.manager)?;
-    }
+///
+/// Returns the node's own run lock, which the caller holds until the
+/// pairing is gone: a node that starts meanwhile waits behind it and then
+/// finds no pairing, instead of slipping in with credentials it read early.
+pub fn stop_before_disconnect(ctx: &Context<'_, '_>) -> Result<daemon::RunLock> {
     if daemon::is_running(&ctx.paths)? {
-        return Err(Error::local(
-            "matrix-node is running in a terminal. Stop it there (Ctrl-C), then disconnect again.",
-        ));
+        if let Some(record) = InstallRecord::load(&ctx.paths)? {
+            stop_service(ctx, record.manager)?;
+        }
     }
-    Ok(())
+    daemon::try_lock(&ctx.paths)?.ok_or_else(|| {
+        Error::local("matrix-node is running in a terminal. Stop it there (Ctrl-C), then disconnect again.")
+    })
 }
 
 /// The files the running node creates under the state directory. Uninstall
@@ -322,7 +362,7 @@ pub fn uninstall(ctx: &Context<'_, '_>, keep_pairing: bool, out: &mut dyn Write)
     let mut runner = SystemRunner;
     let mut service =
         ServiceEnv { paths: &ctx.paths, env: ctx.env, uid: privilege::current_uid(), runner: &mut runner };
-    service::uninstall(&mut service, record.manager)?;
+    service::uninstall(&mut service, record.manager, record.service_file.as_deref())?;
     // A supervisor may be running even where a service manager now exists
     // (it was started before systemd was enabled, say).
     supervise::stop(&ctx.paths)?;
@@ -350,7 +390,11 @@ pub fn uninstall(ctx: &Context<'_, '_>, keep_pairing: bool, out: &mut dyn Write)
     for name in STATE_FILES {
         fsutil::remove_file_if_exists(&ctx.paths.state_dir.join(name))?;
     }
-    // Only removes the directory if nothing else lives there.
+    for scratch in [ctx.paths.download_file(), ctx.paths.unpacked_binary()] {
+        fsutil::remove_file_if_exists(&scratch)?;
+    }
+    // Only removes the directories if nothing else lives there.
+    let _ = std::fs::remove_dir(ctx.paths.staging_dir());
     let _ = std::fs::remove_dir(&ctx.paths.state_dir);
     // Last, so a failure above leaves the record for the next attempt.
     fsutil::remove_file_if_exists(&ctx.paths.install_record_file())?;
@@ -386,7 +430,30 @@ mod tests {
             previous_version: Some("0.0.9".into()),
             service_file: None,
             service_sha256: None,
+            pending_sha256: None,
+            pending_version: None,
         }
+    }
+
+    #[test]
+    fn a_pending_change_settles_to_whichever_binary_is_really_installed() {
+        let pending = InstallRecord {
+            pending_sha256: Some("c".repeat(64)),
+            pending_version: Some("0.2.0".into()),
+            ..record()
+        };
+        // The swap happened: the new binary is current, the old one is the
+        // rollback copy.
+        let done = pending.clone().settled(&"c".repeat(64)).unwrap();
+        assert_eq!((done.binary_sha256.as_str(), done.version.as_str()), ("c".repeat(64).as_str(), "0.2.0"));
+        assert_eq!(done.previous_sha256, Some("a".repeat(64)));
+        assert_eq!(done.previous_version.as_deref(), Some("0.1.0"));
+        assert_eq!(done.pending_sha256, None);
+        // The swap did not happen (or was rolled back): nothing changes.
+        assert_eq!(pending.clone().settled(&"a".repeat(64)).unwrap(), record());
+        // Some other binary is installed: not ours.
+        assert_eq!(pending.settled(&"d".repeat(64)), None);
+        assert_eq!(record().settled(&"b".repeat(64)), None, "the rollback copy is not the installed binary");
     }
 
     #[test]
