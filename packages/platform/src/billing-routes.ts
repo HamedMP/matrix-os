@@ -281,12 +281,13 @@ export function createBillingRoutes(options: {
     const selectedPlan = DEFAULT_BILLING_PLAN_DEFINITIONS.find((plan) => plan.slug === parsed.data.planSlug);
     const serverType = selectedPlan
       ? resolveServerType(loadRuntimeCatalog(env), selectedPlan.defaultCatalogSku, parsed.data.regionSlug)
-        ?? undefined
-      : undefined;
+      : null;
+    // No machine for this plan in this region: refuse before any attempt or Stripe call.
+    if (!serverType) return c.json({ error: 'plan_unavailable_in_region' }, 409);
     const developerToolsWereOmitted = typeof body === 'object'
       && body !== null
       && !Object.hasOwn(body, 'developerTools');
-    const developerTools = developerToolsWereOmitted && serverType
+    const developerTools = developerToolsWereOmitted
       ? defaultDeveloperToolsForServerType(serverType)
       : parsed.data.developerTools;
 
@@ -399,7 +400,7 @@ export function createBillingRoutes(options: {
         && !matrixServerTypesForPlan(parsed.data.planSlug, parsed.data.regionSlug).includes(parsed.data.serverType)) {
         return c.json({ error: 'Invalid request' }, 400);
       }
-      if (serverType && !developerToolsAllowedForServerType(serverType, developerTools)) {
+      if (!developerToolsAllowedForServerType(serverType, developerTools)) {
         return c.json({ error: 'Invalid request' }, 400);
       }
       if (primaryPrebillingRequired && !onMetal && parsed.data.runtimeSlot === 'primary' && !prebilling) {
@@ -413,7 +414,7 @@ export function createBillingRoutes(options: {
         planSlug: parsed.data.planSlug,
         billingInterval: parsed.data.interval,
         regionSlug: parsed.data.regionSlug,
-        ...(serverType ? { serverType } : {}),
+        serverType,
       };
       // Resolved once per request, before the claim transaction (PostHog is never asked inside it).
       const newCardTrials = parsed.data.runtimeSlot === 'primary'
@@ -518,7 +519,7 @@ export function createBillingRoutes(options: {
       }
       const customer = await getBillingCustomerByClerkUserId(options.db, clerkUserId);
       let preparation: { intentId: string; expiresAt: string } | undefined;
-      if (prebilling && serverType && parsed.data.runtimeSlot === 'primary') {
+      if (prebilling && parsed.data.runtimeSlot === 'primary') {
         try {
           preparation = await prebilling.createIntent({
             checkoutAttemptId: attempt.attempt.id,
