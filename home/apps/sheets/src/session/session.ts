@@ -473,7 +473,7 @@ export class SheetSession {
   async saveAs(path: string): Promise<SaveOutcome> {
     const outcome = await this.saver.saveAs(path);
     if (outcome.status !== "saved") return outcome;
-    void this.recents.touch(outcome.path);
+    void this.recents.touch(outcome.path, { edited: true });
     // A local document saved to Matrix is a Matrix document from now on.
     if (this.origin === "local") {
       this.origin = "matrix";
@@ -485,7 +485,7 @@ export class SheetSession {
   /** Saves beside the file as "name (copy).xlsx" and continues there. Resolves a conflict without losing edits. */
   async saveCopy(): Promise<SaveOutcome> {
     const outcome = await this.saver.saveCopy();
-    if (outcome.status === "saved") void this.recents.touch(outcome.path);
+    if (outcome.status === "saved") void this.recents.touch(outcome.path, { edited: true });
     return outcome;
   }
 

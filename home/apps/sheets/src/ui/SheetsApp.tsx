@@ -76,7 +76,7 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
   const officeHome = bridge.officeHome;
   const host = useMemo(() => givenHost ?? new SessionHost({
     files: bridge.files, db: bridge.db ?? null, log: logFailure,
-    ...(officeHome ? { recentsMirror: (path: string) => officeHome.touch({ path, edited: false }) } : {}),
+    ...(officeHome ? { recentsMirror: (path: string, edited: boolean) => officeHome.touch({ path, intent: "open", edited }) } : {}),
     ...sessionDeps,
   }), [givenHost, bridge, sessionDeps, officeHome]);
   // `studio_v2 && studio_v2_office` (spec 2788 HOME-1): only the start view depends on it.

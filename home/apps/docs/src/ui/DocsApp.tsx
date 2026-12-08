@@ -112,7 +112,8 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
   /** Records where the owner leaves the document, for the home's Continue card (spec 2788 HOME-3). */
   const recordAnchor = useCallback((left: { path: string; anchor: ParagraphAnchor }) => {
     if (!officeHomeOn || !officeHome) return;
-    officeHome.touch({ path: left.path, anchor: left.anchor, edited: false }).catch((error: unknown) => {
+    // Only the anchor: leaving a file must not move it above the one being opened (Codex P1).
+    officeHome.touch({ path: left.path, anchor: left.anchor, intent: "anchor" }).catch((error: unknown) => {
       console.warn("docs: could not record where you left off", error instanceof Error ? error.name : error);
     });
   }, [officeHomeOn, officeHome]);
