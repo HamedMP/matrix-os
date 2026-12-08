@@ -157,7 +157,7 @@ describe("indexed history: today, sessions and partial spend", () => {
     expect(short.summary.requests).toBe(0);
   });
 
-  it("shows loading, not the previous range's totals, while a new range loads", async () => {
+  it("keeps the range control focused and loads only results when selecting with the keyboard", async () => {
     let resolveSecond: (value: unknown) => void = () => undefined;
     let calls = 0;
     const load = vi.fn(() => {
@@ -166,11 +166,16 @@ describe("indexed history: today, sessions and partial spend", () => {
     });
     render(<AiUsagePage computers={[computers[0]!]} load={load as never} timeZone="UTC" />);
     expect(await screen.findByText(/sessions · API estimate/)).toBeTruthy();
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "7d" }), { button: 0 });
+    const nextRange = screen.getByRole("tab", { name: "7d" });
+    nextRange.focus();
+    fireEvent.keyDown(nextRange, { key: " " });
     expect(await screen.findByLabelText("Loading AI usage")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "7d" })).toBe(nextRange);
+    expect(document.activeElement).toBe(nextRange);
     expect(screen.queryByText(/sessions · API estimate/)).toBeNull();
     resolveSecond(snapshot([event("b", "claude-opus-5", 2_000_000)]));
     expect(await screen.findByText(/sessions · API estimate/)).toBeTruthy();
+    expect(document.activeElement).toBe(nextRange);
   });
 
   it("takes today from the report's own zone and says which zone that is", async () => {
