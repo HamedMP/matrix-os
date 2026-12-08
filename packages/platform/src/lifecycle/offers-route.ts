@@ -3,10 +3,12 @@ import { BillingOffersSchema, type FreeOfferState } from '@matrix-os/contracts/l
 import { LIFECYCLE_UNAVAILABLE, lifecycleSwitchOpen } from './feature-gate.js';
 import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
 import { selectedMachineCatalog } from '../billing.js';
+import { resolveBuilderAvailability, type BuilderAvailabilityReader } from './builder-availability.js';
 
 /**
- * `GET /billing/offers` (spec 2792 LC-5): which Free card this owner sees.
- * Paid plan cards render from the bundled catalog and never wait on this.
+ * `GET /billing/offers` (spec 2792 LC-5): which Free card this owner sees, and
+ * whether a Builder can be built now (LC-3). Paid plan cards render from the
+ * bundled catalog and never wait on this.
  */
 export interface BillingOffersRouteDeps {
   env: NodeJS.ProcessEnv;
@@ -15,6 +17,8 @@ export interface BillingOffersRouteDeps {
   resolveClerkUserId(c: Context): Promise<string | null>;
   /** Absent when this deployment has no free provisioner: the offer is `unavailable`. */
   freeOfferState?: (clerkUserId: string) => Promise<FreeOfferState>;
+  /** Read-only metal capacity for one Builder; absent means this deployment has no metal. */
+  builderAvailability?: BuilderAvailabilityReader;
   now?: () => Date;
   logError?: (message: string, error: unknown) => void;
 }
@@ -40,7 +44,8 @@ export function createBillingOffersRoutes(deps: BillingOffersRouteDeps): Hono {
         state = 'unavailable';
       }
     }
-    const body = BillingOffersSchema.parse({ free: { state, region: 'eu' }, catalog: selectedMachineCatalog(deps.env), observedAt: now().toISOString() });
+    const availability = await resolveBuilderAvailability({ env: deps.env, read: deps.builderAvailability, logError });
+    const body = BillingOffersSchema.parse({ free: { state, region: 'eu' }, builder: { availability }, catalog: selectedMachineCatalog(deps.env), observedAt: now().toISOString() });
     c.header('Cache-Control', 'private, no-store');
     return c.json(body);
   });

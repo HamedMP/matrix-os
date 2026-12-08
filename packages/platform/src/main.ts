@@ -320,6 +320,8 @@ export function createApp(deps: {
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   substrateRegistry?: SubstrateRegistry;
   freeTier?: FreeTierRuntime;
+  /** Read-only metal capacity for one Studio v2 Builder (spec 2792 LC-3); absent without metal. */
+  builderAvailability?: import('./lifecycle/builder-availability.js').BuilderAvailabilityReader;
   /** Server-side PostHog flags (Studio v2 lifecycle switch, spec 2792). */
   flags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   /** Writes owners' plans to Clerk metadata and PostHog after entitlement writes commit (ENG-520). */
@@ -609,7 +611,7 @@ export function createApp(deps: {
     await next();
   });
   app.route('/billing', createBillingDetailsRoutes({ db, stripe: billingStripe, env: appEnv, flags: deps.flags, resolveClerkUserId: resolveBillingClerkUserId }));
-  app.route('/billing', createBillingOffersRoutes({ env: appEnv, flags: deps.flags, resolveClerkUserId: resolveBillingClerkUserId, freeOfferState: deps.freeTier?.provisioner?.offerState }));
+  app.route('/billing', createBillingOffersRoutes({ env: appEnv, flags: deps.flags, resolveClerkUserId: resolveBillingClerkUserId, freeOfferState: deps.freeTier?.provisioner?.offerState, builderAvailability: deps.builderAvailability }));
   app.route('/billing', createBillingRoutes({
     db,
     stripe:billingStripe,
@@ -620,6 +622,7 @@ export function createApp(deps: {
     ...(deps.ownerPlanSync ? { planSync: deps.ownerPlanSync } : {}),
     redditConversions: createRedditConversionsClient({ env: appEnv }),
     resolveFreePlanEligibility: deps.freeTier?.provisioner?.isEligible,
+    builderAvailability: deps.builderAvailability,
     prebilling,
     fundedAiRepository: deps.fundedAiRepository,
     fundedModelProbes: deps.fundedModelProbes,
