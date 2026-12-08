@@ -442,15 +442,10 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       `device_csrf=${csrf}; Path=/auth/device; Max-Age=900; HttpOnly; SameSite=Strict${secure}`,
     );
     applyNoFrameHeaders(c, scriptNonce, { allowClerkCaptcha: true });
-    // Studio v2 (spec 2792 LC-2): show what is asking, and offer Deny.
-    let details = null;
-    if (await lifecycleSwitchOpen({ env: process.env, flags: config.flags })) {
-      try {
-        details = await flow.getApprovalDetails(userCodeRaw);
-      } catch (err: unknown) {
-        console.error('[auth/device] approval details failed:', err instanceof Error ? err.name : typeof err);
-      }
-    }
+    // Studio v2 (spec 2792 LC-2): room for what is asking, and Deny. The page is
+    // public, so it carries no request metadata and does not look the code up;
+    // its script fetches GET /auth/device/details once the owner has signed in.
+    const requestDetails = await lifecycleSwitchOpen({ env: process.env, flags: config.flags });
     return c.html(approvalPage(
       userCodeRaw,
       csrf,
@@ -458,7 +453,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       scriptNonce,
       nativeRedirectUri,
       nativeRedirectSig,
-      details,
+      requestDetails,
     ));
   });
 
@@ -559,7 +554,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
     },
   );
 
-  registerDeviceDenyRoute(app, { flow, clerkAuth: config.clerkAuth, env: process.env, flags: config.flags, readCsrfCookie, csrfMatches: csrfCookieMatchesForm, allowIp: (c) => rateLimit.check(clientIp(c)) });
+  registerDeviceDenyRoute(app, { flow, clerkAuth: config.clerkAuth, env: process.env, flags: config.flags, readCsrfCookie, csrfMatches: csrfCookieMatchesForm, allowSource: (c) => rateLimit.check(runtimeSelectionSourceKey(c, process.env.EDGE_ROUTER_SECRET)) });
   registerSupportIdentityRoute(app, config);
 
   // GET /api/me -- authed via sync JWT. Returns handle + gatewayUrl.
