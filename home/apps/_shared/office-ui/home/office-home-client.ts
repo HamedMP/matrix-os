@@ -103,6 +103,8 @@ export interface OfficeHomeState {
   /** Whether Recent or Pinned has another page on the server. */
   hasMore: { recent: boolean; pinned: boolean };
   loadMore: (view: "recent" | "pinned") => void;
+  /** The view whose last Show more failed; its rows stay and the button retries that page. */
+  moreFailed: "recent" | "pinned" | null;
   /** Ids with a pin request in flight; their pin button waits. */
   pinPending: string[];
   pinFailures: readonly PinFailure[];
@@ -167,6 +169,7 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
   const [pinFailures, setPinFailures] = useState<PinFailure[]>([]);
   /** Why the last remove or undo failed, shown in the undo bar. */
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [moreFailed, setMoreFailed] = useState<"recent" | "pinned" | null>(null);
   const [generation, setGeneration] = useState(0);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -214,12 +217,17 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     if (!officeHome || !cursor) return;
     const generationAtStart = listGeneration.current;
     const mutationGeneration = homeGeneration(cacheKey);
+    setMoreFailed(null);
     officeHome.list({ view, limit: HOME_PAGE_SIZE, cursor }).then(
       (reply) => {
         if (!live.current || generationAtStart !== listGeneration.current) return;
         if (!cacheHomePage(cacheKey, view, cursor, reply, mutationGeneration)) reload();
       },
-      (error: unknown) => console.warn("[office-home] next page failed", error instanceof Error ? error.name : "UnknownError"),
+      (error: unknown) => {
+        console.warn("[office-home] next page failed", error instanceof Error ? error.name : "UnknownError");
+        // The loaded rows stay; the owner sees the failure and can ask for that page again.
+        if (live.current) setMoreFailed(view);
+      },
     );
   }, [officeHome, cacheKey, cached?.cursors, reload]);
 
@@ -333,7 +341,13 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
         console.warn("[office-home] remove failed", error instanceof Error ? error.name : "UnknownError");
         if (removing.current.get(item.id) === item.revision) removing.current.delete(item.id);
         if (!live.current) return;
-        setRemoveError("Couldn't remove · Your list was refreshed");
+        // `unavailable` may have committed after the answer: a removal moves the revision exactly one on,
+        // so Undo stays offered for that revision, and shows only once the refreshed list no longer has the card.
+        const unconfirmed = (error as { code?: unknown } | null)?.code === "unavailable";
+        if (unconfirmed) {
+          setRemovals((list) => [...list, { item, revision: item.revision + 1, seq, until: Date.now() + UNDO_WINDOW_MS }].sort((x, y) => x.seq - y.seq).slice(-UNDO_MAX));
+        }
+        setRemoveError(unconfirmed ? "Couldn't confirm the removal · Your list was refreshed" : "Couldn't remove · Your list was refreshed");
         reload();
       },
     );
@@ -345,7 +359,8 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     const timer = setTimeout(() => setRemovals((list) => list.filter((entry) => entry.until > Date.now())), Math.max(0, next - Date.now()));
     return () => clearTimeout(timer);
   }, [removals]);
-  const removed = removals.at(-1) ?? null;
+  // A removal is undoable only while its card is gone from the list (an unconfirmed one may not have happened).
+  const removed = removals.filter((entry) => !items.some((item) => item.id === entry.item.id)).at(-1) ?? null;
   // Undo takes back the newest removal; older ones keep their own Undo.
   const undoRemove = useCallback(() => {
     if (!removed || !officeHome) return;
@@ -374,7 +389,7 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     items: visible, pinned, counts: counts && pendingPin ? { ...counts, pinned: null } : counts, asOf: cached?.asOf ?? null,
     conflicts: pending.filter((entry) => entry.conflict).map((entry) => entry.id),
     reload, togglePin, keepMine, useTheirs, remove,
-    hasMore: { recent: !!cached?.cursors.recent, pinned: !!cached?.cursors.pinned }, loadMore,
+    hasMore: { recent: !!cached?.cursors.recent, pinned: !!cached?.cursors.pinned }, loadMore, moreFailed,
     pinPending: pending.filter((entry) => !entry.conflict).map((entry) => entry.id),
     pinFailures, retryPin,
     removed: removed?.item ?? null, removeFailed: removeError, undoRemove, dismissRemoved,
