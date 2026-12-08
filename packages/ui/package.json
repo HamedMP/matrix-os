@@ -28,6 +28,7 @@
     "./mcp-settings": "./src/mcp-settings/index.ts",
     "./studio-commands": "./src/studio-commands/index.ts",
     "./view-host": "./src/view-host/index.ts",
+    "./views/xp-classic": "./src/views/xp-classic/index.ts",
     "./terminal-agents": "./src/terminal-agents/index.ts",
     "./terminal-search": "./src/terminal-search/index.ts",
     "./terminal-search.css": "./src/terminal-search/terminal-search.css",
