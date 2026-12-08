@@ -1,0 +1,59 @@
+import { z } from "zod/v4";
+
+/** Her onboarding stages, in order (Figma C1 … C8). */
+export const BRAIN_ONBOARDING_STAGES = ["hello", "life", "sources", "analysing", "learned", "suggestions", "hatch", "done"] as const;
+export const BrainOnboardingStageSchema = z.enum(BRAIN_ONBOARDING_STAGES);
+export type BrainOnboardingStage = z.infer<typeof BrainOnboardingStageSchema>;
+
+export const BRAIN_ONBOARDING_TURN_MAX_BYTES = 4 * 1024;
+export const BRAIN_NOTED_MAX = 50;
+
+const encoder = new TextEncoder();
+
+export const BrainNotedKindSchema = z.enum(["person", "place", "work", "pet", "interest", "routine", "date"]);
+export type BrainNotedKind = z.infer<typeof BrainNotedKindSchema>;
+
+/** One "Noted" chip: something Matrix heard, which the person can correct or remove. */
+export const BrainNotedChipSchema = z.object({
+  id: z.string().regex(/^[a-z0-9-]{1,40}$/),
+  kind: BrainNotedKindSchema,
+  label: z.string().trim().min(1).max(80),
+  /** e.g. "partner", "daughter", "Lisbon" context. */
+  detail: z.string().max(80).nullable(),
+});
+export type BrainNotedChip = z.infer<typeof BrainNotedChipSchema>;
+
+export const BrainOnboardingTurnSchema = z.object({
+  role: z.enum(["matrix", "person"]),
+  text: z.string().max(BRAIN_ONBOARDING_TURN_MAX_BYTES),
+  at: z.iso.datetime(),
+});
+
+export const BrainOnboardingStateSchema = z.object({
+  id: z.string().uuid(),
+  stage: BrainOnboardingStageSchema,
+  revision: z.number().int().positive(),
+  noted: z.array(BrainNotedChipSchema).max(BRAIN_NOTED_MAX),
+  transcript: z.array(BrainOnboardingTurnSchema).max(40),
+  /** How Noted chips were made: on-computer rules, or the named model route (C9 renders this). */
+  notedBy: z.object({ kind: z.enum(["local_rules", "model"]), label: z.string().max(120) }),
+  startedAt: z.iso.datetime(),
+  expiresAt: z.iso.datetime(),
+});
+export type BrainOnboardingState = z.infer<typeof BrainOnboardingStateSchema>;
+
+/** Typed or transcribed utterance text only: never source content (O-2). */
+export const BrainOnboardingAnswerSchema = z.object({
+  baseRevision: z.number().int().positive(),
+  text: z.string().trim().min(1).refine((value) => encoder.encode(value).byteLength <= BRAIN_ONBOARDING_TURN_MAX_BYTES, "turn too large"),
+});
+
+export const BrainOnboardingNotedUpdateSchema = z.object({
+  baseRevision: z.number().int().positive(),
+  noted: z.array(BrainNotedChipSchema).max(BRAIN_NOTED_MAX),
+});
+
+export const BrainOnboardingAdvanceSchema = z.object({
+  baseRevision: z.number().int().positive(),
+  stage: BrainOnboardingStageSchema,
+});

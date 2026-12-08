@@ -78,7 +78,21 @@ export interface BrainCapturesTable {
   created_at: Generated<Date>;
 }
 
+export interface BrainOnboardingSessionsTable {
+  id: Generated<string>;
+  owner_id: string;
+  stage: string;
+  noted: ColumnType<unknown, string, string>;
+  transcript: ColumnType<unknown, string, string>;
+  noted_by: ColumnType<unknown, string, string>;
+  status: Generated<"active" | "completed" | "expired">;
+  revision: Generated<number>;
+  started_at: Generated<Date>;
+  expires_at: Timestamp;
+}
+
 export interface BrainDatabase {
+  brain_onboarding_sessions: BrainOnboardingSessionsTable;
   brain_captures: BrainCapturesTable;
   brain_schema_migrations: BrainSchemaMigrationsTable;
   brain_settings: BrainSettingsTable;
