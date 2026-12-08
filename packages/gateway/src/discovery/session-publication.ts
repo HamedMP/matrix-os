@@ -76,7 +76,7 @@ export async function listReleasedTranscripts(
     if (waitingFor > 0) return { items: [], nextCursor: null, waitingFor };
 
     const released = shared.where("s.released_at", "is not", null);
-    let query = released.select(["s.id", "s.released_at", "s.released_attribution"]).$narrowType<{
+    let query = released.select(["s.id", "s.show_name", "s.released_at", "s.released_attribution"]).$narrowType<{
       released_at: Date; released_attribution: string;
     }>();
     if (cursor) {
@@ -102,7 +102,11 @@ export async function listReleasedTranscripts(
         sessionId: row.id,
         attribution: row.released_attribution,
         sharedOn: new Date(row.released_at).toISOString().slice(0, 10),
-        segments: (bySession.get(row.id) ?? []).map((s) => ({ seq: s.seq, speaker: s.speaker, text: s.text, topicId: s.topic_id })),
+        // Greetings can contain the organiser's editable title and interviewer name.
+        // Keep these and the session-specific stop lines private in anonymous evidence.
+        segments: (bySession.get(row.id) ?? [])
+          .filter((segment) => row.show_name || segment.speaker === "respondent" || segment.topic_id !== null)
+          .map((segment) => ({ seq: segment.seq, speaker: segment.speaker, text: segment.text, topicId: segment.topic_id })),
       })),
       nextCursor,
       waitingFor,

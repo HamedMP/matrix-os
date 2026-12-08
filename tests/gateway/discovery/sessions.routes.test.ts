@@ -164,6 +164,25 @@ describe("member text interviews: consent, answer, review and share", () => {
     });
   });
 
+  it("keeps personalised greeting and stop lines out of anonymous evidence", async () => {
+    const respondents = ["member:one", "member:two", "member:three"] as const;
+    for (const [index, actor] of respondents.entries()) {
+      const current = await runtime.interviews!.get(pid, iid);
+      const name = `Interviewer ${index + 1}`;
+      await runtime.interviews!.update(pid, iid, current.revision, { ...current.draft, interviewer: { ...current.draft.interviewer, name } });
+      const session = await begin(actor);
+      expect(session.segments[0]!.text).toContain(name);
+      const answered = RespondentSessionSchema.parse(await (await answer(session.id, session.revision, `Evidence ${index + 1}`, actor)).json());
+      const ended = RespondentSessionSchema.parse(await (await control(answered, "end", actor)).json());
+      expect((await share(ended, actor)).status).toBe(200);
+    }
+
+    const { items } = SharedTranscriptListSchema.parse(await (await app.request(req(`${interviewPath()}/transcripts`))).json());
+    expect(items).toHaveLength(3);
+    expect(items.flatMap(({ segments }) => segments).filter(({ speaker }) => speaker === "respondent").map(({ text }) => text).sort()).toEqual(["Evidence 1", "Evidence 2", "Evidence 3"]);
+    expect(items.flatMap(({ segments }) => segments).filter(({ speaker }) => speaker === "interviewer").every(({ topicId }) => topicId !== null)).toBe(true);
+  });
+
   it("declines with one consent row and no session content", async () => {
     await invite("member:tom");
     const { cardHash } = (await mine("member:tom")).consentCard;
