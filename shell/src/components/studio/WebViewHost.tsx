@@ -2,11 +2,15 @@
 
 import type { ComponentProps } from "react";
 import { useEffect } from "react";
+import { StudioViewMenuContext, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import { Desktop } from "@/components/Desktop";
+import { useCommandStore } from "@/stores/commands";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { setWebStudioAvailable } from "@/lib/web-desktop-app-launch";
 import { WebStudio } from "./WebStudio";
 import { useShellStudioFlags } from "./use-shell-studio-flags";
+
+const openStudio = () => useWebStudioShell.getState().setView("studio");
 
 /**
  * Web Desktop / Web Canvas or Studio (R14). `Desktop.tsx` is not edited: when Studio is active this host
@@ -16,10 +20,19 @@ export function WebViewHost(props: ComponentProps<typeof Desktop>) {
   const flags = useShellStudioFlags();
   const active = useWebStudioShell((s) => s.active);
   const setView = useWebStudioShell((s) => s.setView);
+  useStudioRootAttributes(flags.shell === true);
 
   useEffect(() => {
     setWebStudioAvailable(flags.shell === true);
   }, [flags.shell]);
+
+  useEffect(() => {
+    if (flags.shell !== true || active) return;
+    const { register, unregister } = useCommandStore.getState();
+    const commandId = "view:studio";
+    register([{ id: commandId, label: "Switch to Studio", group: "View", keywords: ["studio", "view"], execute: openStudio }]);
+    return () => unregister([commandId]);
+  }, [flags.shell, active]);
 
   useEffect(() => {
     if (flags.shell !== true || active) return;
@@ -46,5 +59,9 @@ export function WebViewHost(props: ComponentProps<typeof Desktop>) {
       />
     );
   }
-  return <Desktop {...props} />;
+  return (
+    <StudioViewMenuContext.Provider value={flags.shell === true ? openStudio : null}>
+      <Desktop {...props} />
+    </StudioViewMenuContext.Provider>
+  );
 }

@@ -1,11 +1,22 @@
-import { Copy, Monitor, PanelsTopLeft, RefreshCw, Server } from "lucide-react";
-import { openComputer, registerSidebarRowMenu, registerTabSurface, sidebarRowMenus, tabSurfaces } from "@matrix-os/ui/studio";
+import { Copy, Layers, Monitor, PanelsTopLeft, RefreshCw, Server } from "lucide-react";
+import { openComputer, registerSidebarRowMenu, registerStudioCommand, registerTabSurface, sidebarRowMenus, studioCommands, tabSurfaces } from "@matrix-os/ui/studio";
 import { desktopComputersStore } from "../../stores/studio/computers";
+import { useStudioShell } from "../../stores/studio/studio-shell";
 import { DesktopComputerTab } from "./DesktopComputerTab";
 import { DesktopComputersPage } from "./DesktopComputersPage";
 
-/** WS-3's own Electron registrations: the computer tab and the computer row menu (L10.4). Idempotent. */
+/** WS-3's Electron commands, computer surfaces and row actions. Idempotent. */
 export function registerDesktopStudioBuiltins(): void {
+  if (!studioCommands.get("studio.view-studio")) {
+    registerStudioCommand({
+      id: "studio.view-studio",
+      title: "Switch to Studio",
+      group: "Views",
+      keywords: ["studio", "view"],
+      icon: Layers,
+      run: () => useStudioShell.getState().setView("studio"),
+    });
+  }
   if (!tabSurfaces.get("computers")) registerTabSurface({ id: "computers", kind: "builtin", path: "__computers__", title: "Computers", icon: Server, component: DesktopComputersPage });
   if (!tabSurfaces.get("computer")) registerTabSurface({ id: "computer", kind: "computer", title: "Computer", icon: Monitor, component: DesktopComputerTab });
   if (!sidebarRowMenus.get("computer.open")) {

@@ -102,8 +102,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       open("Files", "__file-browser__");
     },
     openSettings(pageId) {
-      // WS-15's settings registry maps page ids to sections; until then Billing is the one page mapped here.
-      if (pageId === "billing") openSettings("billing");
+      if (pageId === "billing" || pageId === "organization") openSettings(pageId);
       else openSettings();
     },
   }), [chat, openSettings]);

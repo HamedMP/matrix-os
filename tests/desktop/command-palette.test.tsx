@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../desktop/src/renderer/src/lib/feature-flags", () => ({
@@ -253,6 +253,33 @@ describe("CommandPalette", () => {
       await waitFor(() => expect(document.querySelector("[cmdk-item][data-selected='true']")?.textContent).toContain("Open Agents"));
     } finally {
       studioCommands.clear();
+    }
+  });
+
+  // Fault (bugs/visual-desktop-topbar-view-switcher.md): ⌘K "Studio" found nothing on Electron Desktop.
+  it("lists Switch to Studio while Studio is available, and it opens Studio", async () => {
+    const { registerDesktopStudioBuiltins } = await import("../../desktop/src/renderer/src/features/studio/desktop-studio-builtins");
+    const { useDesktopStudioGate } = await import("../../desktop/src/renderer/src/features/studio/use-desktop-studio-flags");
+    const { useStudioShell } = await import("../../desktop/src/renderer/src/stores/studio/studio-shell");
+    const { studioCommands } = await import("@matrix-os/ui/studio");
+    const previousScrollTo = HTMLElement.prototype.scrollTo;
+    HTMLElement.prototype.scrollTo = vi.fn();
+    useDesktopStudioGate.setState({ shell: true });
+    useStudioShell.setState({ active: false });
+    registerDesktopStudioBuiltins();
+    try {
+      render(<CommandPalette />);
+      fireEvent.change(screen.getByPlaceholderText("Type a command or search…"), { target: { value: "Studio" } });
+      fireEvent.click(await screen.findByText("Switch to Studio"));
+      expect(useStudioShell.getState().active).toBe(true);
+    } finally {
+      act(() => {
+        studioCommands.clear();
+        useDesktopStudioGate.setState({ shell: null });
+        useStudioShell.getState().flush();
+        useStudioShell.setState({ active: false });
+      });
+      HTMLElement.prototype.scrollTo = previousScrollTo;
     }
   });
 

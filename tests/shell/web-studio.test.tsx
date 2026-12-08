@@ -8,6 +8,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, within, cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { CommandPalette } from "../../shell/src/components/CommandPalette";
 
 function render(ui: React.ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -120,6 +121,25 @@ describe("Web Studio", () => {
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     expect(screen.getByRole("button", { name: "apps page" })).toBeInTheDocument();
     expect(screen.getByTestId("surface")).toHaveTextContent("apps/notes/index.html:active");
+  });
+
+  it.each(["desktop", "canvas"] as const)("opens Organization settings from Team with no active org on Web %s", async (mode) => {
+    const { registerRailItem, studioHost } = await import("@matrix-os/ui/studio");
+    const { Users } = await import("lucide-react");
+    const unregister = registerRailItem({
+      id: "team", label: "Team", icon: Users,
+      onSelect: () => studioHost.host.openSettings("organization"),
+    });
+    try {
+      act(() => { useDesktopMode.getState().setMode(mode); });
+      render(<WebViewHost />);
+      fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
+      fireEvent.click(screen.getByRole("button", { name: "Team" }));
+      expect(screen.getByText("section:organization")).toBeVisible();
+    } finally {
+      cleanup();
+      unregister();
+    }
   });
 
   // Faults: Studio's palette loses the built-ins, and their launch links do nothing (Greptile #4105).
@@ -267,6 +287,24 @@ describe("Web Studio", () => {
     act(() => { useWindowManager.getState().closeWindow(useWindowManager.getState().windows[0]!.id); });
     view.rerender(<QueryClientProvider client={new QueryClient()}><WebViewHost /></QueryClientProvider>);
     expect(screen.getByRole("region", { name: "Set up Matrix" })).toHaveTextContent("3 of 5");
+  });
+
+  it("finds and opens Studio from the command palette", async () => {
+    const list = HTMLElement.prototype;
+    const previousScrollTo = list.scrollTo;
+    const previousScrollIntoView = list.scrollIntoView;
+    list.scrollTo = vi.fn();
+    list.scrollIntoView = vi.fn();
+    try {
+      render(<><WebViewHost /><CommandPalette open onOpenChange={vi.fn()} /></>);
+      fireEvent.change(screen.getByPlaceholderText("Type a command or search…"), { target: { value: "Studio" } });
+      fireEvent.click(await screen.findByRole("option", { name: /Switch to Studio/ }));
+      expect(screen.getByTestId("web-studio")).toBeInTheDocument();
+      expect(screen.queryByRole("option", { name: /Switch to Studio/ })).toBeNull();
+    } finally {
+      list.scrollTo = previousScrollTo;
+      list.scrollIntoView = previousScrollIntoView;
+    }
   });
 
   it("a corrupt stored value falls back to defaults", async () => {
