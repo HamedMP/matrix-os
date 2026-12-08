@@ -22,6 +22,9 @@ export interface FleetComputerUsage {
   dayTimeZone?: string;
   /** The report has no session count for this range, so `summary.sessions` is not a measured zero. */
   sessionsUnknown?: boolean;
+  /** Harness totals available at a finer granularity than the model breakdown. */
+  agentTotals?: Array<UsageTotals & { agent: UsageAgent }>;
+  modelsUnknown?: boolean;
   /** No report covers this range on this computer; its summary is empty, not a confirmed zero. */
   rangeUnavailable?: boolean;
 }
@@ -76,6 +79,7 @@ export function mergeFleetUsage(parts: readonly FleetComputerUsage[]): FleetUsag
   const summary: UsageSummary = { ...totals(), sessions: 0, activeDays: 0, daily: [], models: [] };
   const daily = new Map<string, UsageTotals & { day: string }>();
   const models = new Map<string, UsageTotals & { agent: UsageAgent; model: string }>();
+  const byAgent = new Map<UsageAgent, UsageTotals>();
   for (const part of bounded) {
     if (!part.summary) continue;
     addTotals(summary, part.summary);
@@ -97,6 +101,11 @@ export function mergeFleetUsage(parts: readonly FleetComputerUsage[]): FleetUsag
       }
       addTotals(row, model);
     }
+    for (const source of part.agentTotals ?? part.summary.models) {
+      const row = byAgent.get(source.agent) ?? totals();
+      addTotals(row, source);
+      byAgent.set(source.agent, row);
+    }
   }
   summary.daily = [...daily.values()].sort((a, b) => a.day.localeCompare(b.day));
   summary.activeDays = summary.daily.filter((day) => day.requests > 0).length;
@@ -114,14 +123,6 @@ export function mergeFleetUsage(parts: readonly FleetComputerUsage[]): FleetUsag
     requests: part.summary?.requests ?? 0,
   })));
 
-  const byAgent = new Map<UsageAgent, { estimatedUsd: number | null; tokens: number; requests: number }>();
-  for (const model of summary.models) {
-    const row = byAgent.get(model.agent) ?? { estimatedUsd: null, tokens: 0, requests: 0 };
-    if (model.estimatedUsd !== null) row.estimatedUsd = (row.estimatedUsd ?? 0) + model.estimatedUsd;
-    row.tokens += model.tokens;
-    row.requests += model.requests;
-    byAgent.set(model.agent, row);
-  }
   const agents = shares([...byAgent.entries()].map(([agent, row]) => ({ agent, ...row })))
     .sort((a, b) => b.share - a.share);
 
