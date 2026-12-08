@@ -39,8 +39,8 @@ export function createSlackOwnerClient(options:{platformUrl:string;handle:string
       }
     },
     /** Spec 2795 R-S4: post or edit this request's progress checklist. */
-    async progress(envelope:SlackBridgeEnvelope,items:Array<{label:string;done:boolean}>){
-      const result=await rpc("/internal/slack/progress",{teamId:envelope.event.teamId,eventId:envelope.event.eventId,items});
+    async progress(envelope:SlackBridgeEnvelope,items:Array<{label:string;done:boolean}>,prompt?:{kind:"approval"|"opt_in";chatId:string;runId:string;approvalId:string;summary:string}){
+      const result=await rpc("/internal/slack/progress",{teamId:envelope.event.teamId,eventId:envelope.event.eventId,items,...(prompt?{prompt}:{})});
       const parsed=SlackProgressResultSchema.safeParse(result.body);
       if(result.status<200 || result.status>=300 || !parsed.success)throw new Error("SlackProgressUnavailable");
       return parsed.data.status;

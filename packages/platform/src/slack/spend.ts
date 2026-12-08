@@ -92,6 +92,14 @@ export class SlackSpendRepository {
 
   /** Idempotent: a duplicate settle returns the first result and changes nothing. */
   async settle(key: Key, microusd: number | null): Promise<{ status: "settled" | "not_billed"; microusd: number | null; capMicrousd: number | null }> {
+    // Unknown cost is not settlement (R-S11 "billing…"): the reservation keeps counting against the cap
+    // instead of settling as $0, until the 24 h leak sweep releases it.
+    if (microusd === null) {
+      const event = await this.db.selectFrom("slack_spend_events").selectAll().where("app_id", "=", key.appId).where("team_id", "=", key.teamId)
+        .where("event_id", "=", key.eventId).executeTakeFirst();
+      if (!event || event.state === "refused") return { status: "not_billed", microusd: null, capMicrousd: null };
+      return { status: "settled", microusd: event.state === "settled" && event.microusd !== null ? n(event.microusd) : null, capMicrousd: await this.capFor(event.org_id, event.actor_id) };
+    }
     const result = await this.db.transaction().execute(async (trx) => {
       const event = await trx.updateTable("slack_spend_events").set({ state: "settled", microusd, settled_at: this.now() })
         .where("app_id", "=", key.appId).where("team_id", "=", key.teamId).where("event_id", "=", key.eventId).where("state", "=", "reserved").returningAll().executeTakeFirst();
