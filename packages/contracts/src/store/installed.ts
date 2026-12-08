@@ -28,6 +28,25 @@ export const StoreInstalledPageSchema = z.strictObject({
 });
 export type StoreInstalledPage = z.infer<typeof StoreInstalledPageSchema>;
 
+export const STORE_UPDATES_PAGE_MAX = 50;
+
+export const StoreUpdateSchema = z.strictObject({
+  slug: StoreSlugSchema,
+  name: z.string().max(80),
+  fromVersion: z.string().max(16),
+  toVersion: z.string().max(16),
+  edited: z.boolean(),
+  newAccess: z.array(z.string().max(130)).max(128),
+});
+export type StoreUpdate = z.infer<typeof StoreUpdateSchema>;
+
+export const StoreUpdatesPageSchema = z.strictObject({
+  items: z.array(StoreUpdateSchema).max(STORE_UPDATES_PAGE_MAX),
+  /** Present when additional updates exist beyond the response limit. */
+  incomplete: z.literal(true).optional(),
+});
+export type StoreUpdatesPage = z.infer<typeof StoreUpdatesPageSchema>;
+
 /** DELETE body (DELETE is a mutating endpoint: body-limited and validated). Data deletion lands with store_pending_drops. */
 export const StoreUninstallSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("uninstall"), data: z.literal("keep") }),

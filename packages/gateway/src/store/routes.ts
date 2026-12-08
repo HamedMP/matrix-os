@@ -288,7 +288,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   const updateBody = bodyLimit({ maxSize: 32 * 1024, onError: c => c.json({ error: "too_large" }, 413) });
 
   app.get("/api/store/updates", async c => {
-    try { return c.json({ items: await updates.list() }); }
+    try { return c.json(await updates.list()); }
     catch (error) { return mapStoreError(c, error); }
   });
 

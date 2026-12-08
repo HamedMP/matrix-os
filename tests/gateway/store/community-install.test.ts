@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { StoreError, StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema, storeSignaturePayload, type StoreInstallJob, type StoreListing, type StoreSignedArtifact } from "../../../packages/contracts/src/store/index.js";
+import { StoreError, StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema, StoreUpdatesPageSchema, storeSignaturePayload, type StoreInstallJob, type StoreListing, type StoreSignedArtifact } from "../../../packages/contracts/src/store/index.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { createStorePlatformClient, type InstallableListing } from "../../../packages/gateway/src/store/platform-client.js";
 import { AppManifestSchema } from "../../../packages/gateway/src/app-runtime/manifest-schema.js";
@@ -127,6 +127,27 @@ async function install(app: Hono, skipped: string[] = [], listingId = LISTING_ID
   return job;
 }
 
+async function installUpdateFixtures(app: Hono): Promise<void> {
+  expect((await install(app)).state).toBe("installed");
+  const records = join(homePath, "data/store-installs");
+  const original = JSON.parse(await readFile(join(records, "garden.json"), "utf8"));
+  for (let i = 2; i <= 60; i++) {
+    const slug = `garden-${String(i).padStart(2, "0")}`;
+    const listingId = `abc123:${slug}`;
+    const versionId = `11111111-2222-4333-8444-${String(i).padStart(12, "0")}`;
+    const dir = join(homePath, "apps", slug);
+    const manifest = JSON.stringify({ ...JSON.parse(GOOD["matrix.json"]), slug, installed_from: { store: { listingId, versionId, version: "1.0.0" } } });
+    await mkdir(join(dir, "dist"), { recursive: true });
+    await writeFile(join(dir, "matrix.json"), manifest);
+    await writeFile(join(dir, "index.html"), GOOD["index.html"]);
+    await writeFile(join(dir, "dist/index.html"), GOOD["dist/index.html"]);
+    await writeFile(join(records, `${slug}.json`), JSON.stringify({
+      ...original, listingId, versionId,
+      files: { ...original.files, "matrix.json": createHash("sha256").update(manifest).digest("hex") },
+    }));
+  }
+}
+
 describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, R-IN-9b)", () => {
   it("stalls an install with no progress and aborts its in-flight artifact download", async () => {
     const download = Promise.withResolvers<StoreSignedArtifact>();
@@ -152,24 +173,7 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
 
   it("finds the only update after the first 50 of 60 community apps", async () => {
     const app = build(signed(GOOD));
-    expect((await install(app)).state).toBe("installed");
-    const records = join(homePath, "data/store-installs");
-    const original = JSON.parse(await readFile(join(records, "garden.json"), "utf8"));
-    for (let i = 2; i <= 60; i++) {
-      const slug = `garden-${String(i).padStart(2, "0")}`;
-      const listingId = `abc123:${slug}`;
-      const versionId = `11111111-2222-4333-8444-${String(i).padStart(12, "0")}`;
-      const dir = join(homePath, "apps", slug);
-      const manifest = JSON.stringify({ ...JSON.parse(GOOD["matrix.json"]), slug, installed_from: { store: { listingId, versionId, version: "1.0.0" } } });
-      await mkdir(join(dir, "dist"), { recursive: true });
-      await writeFile(join(dir, "matrix.json"), manifest);
-      await writeFile(join(dir, "index.html"), GOOD["index.html"]);
-      await writeFile(join(dir, "dist/index.html"), GOOD["dist/index.html"]);
-      await writeFile(join(records, `${slug}.json`), JSON.stringify({
-        ...original, listingId, versionId,
-        files: { ...original.files, "matrix.json": createHash("sha256").update(manifest).digest("hex") },
-      }));
-    }
+    await installUpdateFixtures(app);
     const lookup = vi.fn(async (path: string) => {
       const id = path.slice(path.lastIndexOf("/") + 1);
       const slug = id.split(":")[1]!;
@@ -182,6 +186,35 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
       items: [{ slug: "garden-55", name: "Garden", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [] }],
     });
     expect(lookup).toHaveBeenCalledTimes(60);
+  });
+
+  it("reports an incomplete update result when all 60 installed apps have updates", async () => {
+    const app = build(signed(GOOD));
+    await installUpdateFixtures(app);
+    let updatesAvailable = 60;
+    const lookup = vi.fn(async (path: string) => {
+      const id = path.slice(path.lastIndexOf("/") + 1);
+      const slug = id.split(":")[1]!;
+      const number = slug === "garden" ? 1 : Number(slug.slice("garden-".length));
+      return Response.json({ ...listing, id, slug, version: number <= updatesAvailable ? "1.1.0" : "1.0.0", worksWith: [] });
+    });
+    lookupListing = lookup;
+    const page = await app.request("/api/store/updates");
+    expect(page.status).toBe(200);
+    const partial = await page.json();
+    expect(partial.items).toHaveLength(50);
+    const parsed = StoreUpdatesPageSchema.parse(partial);
+    expect(parsed.incomplete).toBe(true);
+    expect(parsed.items.map(row => row.slug)).toEqual([
+      "garden", ...Array.from({ length: 49 }, (_, i) => `garden-${String(i + 2).padStart(2, "0")}`),
+    ]);
+    expect(StoreUpdatesPageSchema.safeParse({ items: [...parsed.items, parsed.items[0]] }).success).toBe(false);
+    expect(lookup).toHaveBeenCalledTimes(60);
+
+    updatesAvailable = 50;
+    const complete = await app.request("/api/store/updates");
+    expect(complete.status).toBe(200);
+    expect(await complete.json()).toEqual({ items: partial.items });
   });
 
   it("checks updates with a bounded worker pool and aborts outstanding lookups at the shared deadline", async () => {
