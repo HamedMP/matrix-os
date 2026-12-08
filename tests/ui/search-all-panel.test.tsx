@@ -6,6 +6,11 @@ import type { TerminalSearchResult } from "@matrix-os/contracts/terminal-search"
 import { createFanoutCache, SearchAllPanel, type SearchComputer } from "../../packages/ui/src/terminal-search";
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
+// jsdom lacks what the shared (Radix) Select calls when its menu opens.
+Element.prototype.scrollIntoView ??= () => {};
+Element.prototype.hasPointerCapture ??= () => false;
+Element.prototype.releasePointerCapture ??= () => {};
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as never;
 const NOW = Date.parse("2026-12-08T02:00:00.000Z");
 
 function hit(n: number, line: string, agent?: string) {
@@ -31,8 +36,16 @@ describe("SearchAllPanel", () => {
     const main = vi.fn(async () => result([hit(1, "deploy failed")]));
     const mac = vi.fn(async () => result([]));
     const computers: SearchComputer[] = [{ slug: "main", label: "Main computer", search: main }, { slug: "mac", label: "This Mac", search: mac }];
-    render(<SearchAllPanel computers={computers} onOpen={() => undefined} onClose={() => undefined} now={NOW} />);
-    fireEvent.change(screen.getByLabelText("Computer"), { target: { value: "main" } });
+    const { container } = render(<SearchAllPanel computers={computers} onOpen={() => undefined} onClose={() => undefined} now={NOW} />);
+    // Fault detected (review of #4089): the computer filter was a native select
+    // styled to look like the shared one; it is the shared Select now.
+    expect(container.querySelector("select")).toBeNull();
+    const trigger = screen.getByLabelText("Computer");
+    expect(trigger.getAttribute("data-slot")).toBe("select-trigger");
+    expect(trigger.textContent).toContain("All computers");
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.click(screen.getByRole("option", { name: "Main computer" }));
+    expect(screen.getByLabelText("Computer").textContent).toContain("Main computer");
     fireEvent.click(screen.getByLabelText("Last 24 h"));
     fireEvent.click(screen.getByLabelText("Agents only"));
     await type("deploy");

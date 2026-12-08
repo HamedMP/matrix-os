@@ -109,7 +109,6 @@
 /* ⌘⇧F search all (Figma 3c.5) */
 .matrix-search-all { width: min(880px, calc(100% - 32px)); }
 .matrix-search-all__filters { display: flex; gap: 12px; align-items: center; padding: 6px 14px; font-size: 12px; color: var(--matrix-muted-fg); }
-.matrix-search-all__filters select { padding: 2px 6px; border: 1px solid var(--matrix-input); border-radius: 6px; background: var(--matrix-card); color: var(--matrix-fg); font: inherit; }
 .matrix-search-all__body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; overflow: hidden; }
 .matrix-search-all__results { overflow-y: auto; border-right: 1px solid var(--matrix-border); }
 .matrix-search-all__preview { margin: 0; padding: 10px 14px; overflow: auto; font-size: 12px; line-height: 18px; }
