@@ -28,6 +28,14 @@ describe("compileRruleSubset (FR-21)", () => {
 });
 
 describe("cronFiresOn", () => {
+  it("reads a reversed numeric range the way the scheduler runs it (node-cron swaps the ends)", () => {
+    // Bot routine admission accepts `17-9` (node-cron.validate), and node-cron fires at hours 9..17.
+    expect(parseCron("0 17-9 * * *")?.hour).toEqual(new Set([9, 10, 11, 12, 13, 14, 15, 16, 17]));
+    expect(cronFiresOn("0 17-9 * * *", "2026-12-08", "UTC")).toHaveLength(9);
+    expect(cronFiresOn("0 9 * * 5-1", "2026-12-12", "UTC")).toEqual([]);
+    expect(cronFiresOn("0 9 * * 5-1", "2026-12-08", "UTC")).toHaveLength(1);
+  });
+
   it("lists weekday 08:30 fires in the owner's time zone", () => {
     const fires = cronFiresOn("30 8 * * 1-5", "2026-12-08", "Europe/Stockholm");
     expect(fires.map((at) => at.toISOString())).toEqual(["2026-12-08T07:30:00.000Z"]);

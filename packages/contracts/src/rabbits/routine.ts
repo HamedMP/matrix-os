@@ -45,6 +45,8 @@ function field(spec: string, min: number, max: number): Set<number> | null {
       const [a, b] = range.split("-");
       low = Number(a);
       high = b === undefined ? (stepText === undefined ? low : max) : Number(b);
+      // The scheduler (node-cron) runs a reversed range like `17-9` as `9-17`, so the timeline must too.
+      if (b !== undefined && low > high) [low, high] = [high, low];
     }
     if (!Number.isInteger(low) || !Number.isInteger(high) || low < min || high > max || low > high) return null;
     for (let value = low; value <= high; value += step) values.add(value);
