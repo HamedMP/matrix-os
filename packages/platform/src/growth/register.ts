@@ -14,6 +14,9 @@ import { createMilestoneRuntimeRoutes } from './milestone-runtime-routes.js';
 import { createRuntimeStateRoutes } from './runtime-state-routes.js';
 import { createCreditStateRoutes } from './credit-state.js';
 import { createRunShareRoutes } from './run-shares.js';
+import { createReferralRoutes, settlePendingReferrals } from './referral-routes.js';
+import { settleReferralRewards } from './referrals.js';
+import type { CampaignLedgerGrant } from './campaign-claim.js';
 import { releaseExpiredHolds } from './holds-repository.js';
 import { paceInvites } from './invite-pacer.js';
 import { sendDueInvites } from './outbox-sender.js';
@@ -31,6 +34,8 @@ export interface RegisterGrowthDeps {
   resolveUserId: (c: Context) => Promise<string | null>;
   capture?: (event: MatrixTelemetryEvent, properties: Record<string, string | number | boolean>, options: { distinctId: string }) => void;
   flags?: ServerFeatureFlags;
+  /** The funded AI repository: campaign grants (referrals) go through its ledger. */
+  fundedRepository?: { grantCreditInTransaction: CampaignLedgerGrant };
   log?: (message: string) => void;
 }
 
@@ -58,9 +63,21 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
     ...(maxProvisionAttempts ? { maxProvisionAttempts } : {}),
   }));
   if (deps.env.PLATFORM_SECRET) {
+    const grant = deps.fundedRepository?.grantCreditInTransaction;
     app.route('/', createMilestoneRuntimeRoutes({
       db: deps.db, platformSecret: deps.env.PLATFORM_SECRET, gates,
       ...(deps.capture ? { capture: (event, distinctId, properties) => deps.capture!(event, properties, { distinctId }) } : {}),
+      // R-REF-2: the referrer's reward follows the friend's activation.
+      ...(grant ? { onActivated: (clerkUserId: string) => {
+        void settleReferralRewards(deps.db, { refereeId: clerkUserId, at: new Date(), grant, activated: true }).catch((error: unknown) => {
+          log(`[growth] referral settle failed: ${error instanceof Error ? error.name : 'unknown'}`);
+        });
+      } } : {}),
+    }));
+    app.route('/', createReferralRoutes({
+      db: deps.db, gates, resolveUserId: deps.resolveUserId, emailHmacKey: config.emailHmacKey,
+      ...(config.clerkSecretKey ? { emails: createClerkVerifiedEmailReader({ secretKey: config.clerkSecretKey }) } : {}),
+      ...(grant ? { grant } : {}),
     }));
     app.route('/', createRuntimeStateRoutes({ db: deps.db, platformSecret: deps.env.PLATFORM_SECRET, gates }));
     app.route('/', createCreditStateRoutes({ db: deps.db, platformSecret: deps.env.PLATFORM_SECRET, gates }));
@@ -108,6 +125,7 @@ export function registerGrowthWorkers(input: {
   registerCleanup: (cleanup: () => Promise<void>) => void;
   capture?: RegisterGrowthDeps['capture'];
   mailer?: GrowthMailer;
+  fundedRepository?: RegisterGrowthDeps['fundedRepository'];
 }): void {
   const gates = createGrowthGates({ env: input.env, ...(input.flags ? { flags: input.flags } : {}) });
   if (!input.enabled || !gates.umbrellaOn) return;
@@ -128,6 +146,12 @@ export function registerGrowthWorkers(input: {
       await paceInvites(db, { at, ...(maxProvisionAttempts ? { maxProvisionAttempts } : {}) });
     }) },
   ];
+  const referralGrant = input.fundedRepository?.grantCreditInTransaction;
+  if (referralGrant) {
+    workers.push({ name: 'referral-settle', intervalMs: 5 * 60_000, singleFlight: false, run: async (db, at) => {
+      if (await gates.enabled('referrals', 'matrix-platform')) await settlePendingReferrals(db, { at, grant: referralGrant });
+    } });
+  }
   const appOrigin = input.env.MATRIX_APP_ORIGIN ?? 'https://app.matrix-os.com';
   if (input.mailer && loaded.config.clerkSecretKey) {
     const emails = createClerkVerifiedEmailReader({ secretKey: loaded.config.clerkSecretKey });

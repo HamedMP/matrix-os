@@ -950,6 +950,8 @@ export interface PlatformDatabase {
   growth_free_ai_policy: import('./database/migrations/growth.js').GrowthFreeAiPolicyTable;
   growth_owner_milestones: import('./database/migrations/growth.js').GrowthOwnerMilestonesTable;
   growth_run_shares: import('./database/migrations/growth.js').GrowthRunSharesTable;
+  growth_referral_codes: import('./database/migrations/growth.js').GrowthReferralCodesTable;
+  growth_referrals: import('./database/migrations/growth.js').GrowthReferralsTable;
   host_bundle_releases: HostBundleReleasesTable;
   host_bundle_channels: HostBundleChannelsTable;
   host_bundle_release_channels: HostBundleReleaseChannelsTable;

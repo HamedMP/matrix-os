@@ -9,6 +9,8 @@ import {
   CreditStateSchema,
   RunSharePreviewSchema,
   RunSharePublishedSchema,
+  ReferralSummarySchema,
+  ReferralAttachResponseSchema,
   HoldViewSchema,
   MyWaitlistSchema,
   WaitlistEntrySchema,
@@ -26,6 +28,8 @@ import {
   type RunSharePreview,
   type RunSharePublished,
   type RunSharePublishRequest,
+  type ReferralSummary,
+  type ReferralAttachResponse,
   type MyWaitlist,
   type WaitlistEntry,
   type WaitlistJoinRequest,
@@ -52,6 +56,8 @@ export interface GrowthClient {
   leaveWaitlist(input: { region: string }): Promise<void>;
   getHold(input: { token: string }): Promise<HoldView>;
   claimHold(input: HoldClaimRequest): Promise<HoldClaimResponse>;
+  getReferral(): Promise<ReferralSummary>;
+  attachReferral(input: { code: string }): Promise<ReferralAttachResponse>;
 }
 
 /** Calls served by the owner's computer (gateway, same origin as the shell). */
@@ -172,6 +178,12 @@ export function createGrowthClient(options: GrowthClientOptions = {}): GrowthCli
     },
     async revokeRunShare(input) {
       await request(`/api/run-shares/${encodeURIComponent(input.id)}`, { method: "DELETE" });
+    },
+    async getReferral() {
+      return parsed(await request("/api/growth/referral"), ReferralSummarySchema);
+    },
+    async attachReferral(input) {
+      return parsed(await request("/api/growth/referral/attach", { method: "POST", body: input }), ReferralAttachResponseSchema);
     },
     async getCreditState() {
       return parsed(await request("/api/growth/credit-state"), CreditStateSchema);

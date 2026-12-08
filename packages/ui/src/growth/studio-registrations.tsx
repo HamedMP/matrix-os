@@ -6,7 +6,8 @@ import { ActivationCelebration } from "./ActivationCelebration.js";
 import { FirstAgentCard } from "./FirstAgentCard.js";
 import { CreditNotices } from "./CreditNotices.js";
 import { RunShareDialog } from "./RunShareDialog.js";
-import { createGatewayGrowthClient } from "./growth-client.js";
+import { createGatewayGrowthClient, createGrowthClient } from "./growth-client.js";
+import { attachReferralFromFirstTouch } from "./ReferralRow.js";
 
 /**
  * WS-16 Studio registrations (D8, D12): growth surfaces mount from WS-16's own
@@ -54,6 +55,10 @@ function GrowthFirstAgentBanner() {
 }
 
 export function registerGrowthStudioSurfaces(): () => void {
+  // R-REF-1: a friend who signed up through a referral link attaches it once (platform, same origin).
+  void attachReferralFromFirstTouch(createGrowthClient()).catch((error: unknown) => {
+    console.warn("[growth] referral attach failed", error instanceof Error ? error.name : "unknown");
+  });
   const unregister = [
     registerShellBanner({
       id: "growth-activation-celebration", priority: 10, flag: "studio_v2_growth",
