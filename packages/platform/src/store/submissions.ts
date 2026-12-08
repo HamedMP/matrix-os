@@ -75,6 +75,9 @@ export async function submitStoreVersion(db: PlatformDB, artifacts: StoreArtifac
       scrub_summary: JSON.stringify(s.scrubSummary), release_notes: null, state: 'checks', review_required: reviewRequired,
       auto_update: s.autoUpdate, submitted_at: now, decided_at: null,
     }).execute();
+    // Recency only (no listing details change): the creator's list shows the submitted listing first,
+    // so its timeline is found even with more listings than the list holds.
+    await trx.executor.updateTable('store_listings').set({ updated_at: now }).where('id', '=', listingId).execute();
     return { listingId, versionId, version, reviewRequired };
   });
 }
