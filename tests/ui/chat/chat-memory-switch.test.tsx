@@ -50,3 +50,20 @@ it("reads Memory off with the explanation, and is not offered in shared chats", 
   const { container } = render(<ChatMemorySwitch learning="on" shared onChange={onChange} />);
   expect(container.innerHTML).toBe("");
 });
+
+// Fault: chat A's late PATCH reply overwrites chat B's switch, so B looks off while it still learns.
+it("ignores a late switch reply after another chat opens", async () => {
+  let release!: (value: "on" | "off") => void;
+  const fake = {
+    memoryLearning: async () => ({ learning: "on" as const, shared: false }),
+    setMemoryLearning: () => new Promise<"on" | "off">((resolve) => { release = resolve; }),
+  };
+  const hook = renderHook(({ id }) => useChatMemoryLearning(fake, id), { initialProps: { id: "chat_switch_a" } });
+  await waitFor(() => expect(hook.result.current.learning).toBe("on"));
+  let pending!: Promise<void>;
+  act(() => { pending = hook.result.current.set("off"); });
+  hook.rerender({ id: "chat_switch_b" });
+  await waitFor(() => expect(hook.result.current.learning).toBe("on"));
+  await act(async () => { release("off"); await pending; });
+  expect(hook.result.current.learning).toBe("on");
+});
