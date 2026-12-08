@@ -184,6 +184,8 @@ export function createAppMenuTemplate({
     ...item("agent.toggle", "Matrix Agent"),
     ...item("agent.side-panel", "Matrix Agent Side Panel"),
     ...item("brain.capture", "Quick Capture"),
+    // Carries talk bindings the input matcher leaves to the page (Ctrl-only letter chords).
+    ...item("voice.talk", "Talk to Matrix"),
     { type: "separator" },
     ...item("tabs.new", "New Tab"),
     ...item("tabs.close", "Close Tab"),

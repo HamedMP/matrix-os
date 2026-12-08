@@ -533,6 +533,18 @@ describe("Terminal window menu", () => {
     expect(items.some((item) => item.accelerator === "Cmd+D")).toBe(false);
   });
 
+  // Fault detected: rebinding talk to a Ctrl-only letter chord (left to the page by the
+  // matcher) saved but never started talk, because no menu item carried it.
+  it("carries a rebound talk shortcut the input matcher leaves to the page", () => {
+    const opts = options({ platform: "linux" });
+    opts.shortcuts = { ...opts.shortcuts, "voice.talk": ["Ctrl+G"] };
+    expect(isCarriedByMatcher("voice.talk", "Ctrl+G")).toBe(false);
+    const item = walk(createAppMenuTemplate(opts)).find((candidate) => candidate.accelerator === "Ctrl+G");
+    expect(item).toBeTruthy();
+    click(item);
+    expect(opts.runShortcut).toHaveBeenLastCalledWith("voice.talk");
+  });
+
   // Fault detected: a shortcut shown in Settings that neither the input matcher nor any
   // menu accelerator carries can never fire (agent.side-panel, brain.capture, and
   // agent.toggle's Ctrl+J off macOS were all unreachable).
