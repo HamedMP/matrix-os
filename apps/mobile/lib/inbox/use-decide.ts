@@ -20,7 +20,8 @@ function newClientRequestId(): string {
 /**
  * Approve and deny (MB-I4): the row paints in the same act, a short hitstop
  * plays (skipped under reduced motion), and the decision is sent at once
- * (open question 52). One clientRequestId per item, so a retry applies once.
+ * (open question 52, D16) with Undo until the agent resumes. One
+ * clientRequestId per item, so a retry applies once.
  */
 export function useDecide(onSettled?: () => void) {
   const client = useMobileClient();
@@ -54,6 +55,36 @@ export function useDecide(onSettled?: () => void) {
     }
   }, [client, onSettled, reduceMotion, requestIds]);
 
+  /** Undo an applied approval while the agent has not resumed (D16). A conflict means it already acted. */
+  const undo = useCallback(async (item: MergedInboxItem): Promise<"revoked" | "conflict" | "failed"> => {
+    const key = `${item.computerId}/${item.id}`;
+    const view = views[key];
+    const approvalId = item.approval?.approvalId;
+    if (!view || view.phase !== "applied" || !view.decisionId || view.undo !== "available" || !approvalId) return "failed";
+    const decisionId = view.decisionId;
+    setViews((current) => ({ ...current, [key]: { ...view, undo: "undoing" } }));
+    try {
+      const result = await client.computer(item.computerId).agents.approvals.revoke(approvalId, { decisionId });
+      if (result.outcome === "revoked") {
+        // The approval is pending again; a new decision gets a new clientRequestId.
+        requestIds.delete(key);
+        setViews((current) => {
+          const next = { ...current };
+          delete next[key];
+          return next;
+        });
+        onSettled?.();
+        return "revoked";
+      }
+      setViews((current) => ({ ...current, [key]: { ...view, undo: "gone" } }));
+      return "conflict";
+    } catch (error: unknown) {
+      console.warn("[inbox] undo failed", error instanceof Error ? error.name : typeof error);
+      setViews((current) => ({ ...current, [key]: { ...view, undo: "available" } }));
+      return "failed";
+    }
+  }, [client, onSettled, requestIds, views]);
+
   const viewOf = useCallback((item: MergedInboxItem): DecisionView | undefined => views[`${item.computerId}/${item.id}`], [views]);
-  return { decide, viewOf };
+  return { decide, undo, viewOf };
 }

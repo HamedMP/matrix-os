@@ -25,6 +25,7 @@ function deps(over: Partial<MobileClientDeps> = {}): MobileClientDeps {
     terminalConnector: () => ({ connect: async () => null }),
     inboxList: async () => ({ items: [], nextCursor: null }),
     decideApproval: async () => ({ outcome: "applied" as const }),
+    revokeApproval: async () => ({ outcome: "revoked" as const }),
     now: () => 5_000,
     ...over,
   };
