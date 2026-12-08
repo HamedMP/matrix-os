@@ -69,10 +69,14 @@ describe("DiscoverApp against the real gateway routes", () => {
     for (const name of ["Tully", "Ledger", "Quill"]) expect(screen.getByText(name)).toBeTruthy();
   });
 
-  it("follows a stat link to the filtered view's 78.35 empty state", async () => {
+  it("follows a stat link to its filtered list, then clears the filter to the 78.35 empty state", async () => {
     await runtime.programmes!.create("owner_1", { title: "Ops", teams: ["Ops"], weeks: 4 });
     render(<DiscoverApp client={client()} pollMs={60_000} />);
     fireEvent.click(await screen.findByRole("button", { name: /^Interviews: 0/ }));
+    const filtered = await screen.findByRole("region", { name: "Filtered invitations" });
+    expect(within(filtered).getByText("Done")).toBeTruthy();
+    expect(await within(filtered).findByText("Nobody matches this filter yet.")).toBeTruthy();
+    fireEvent.click(within(filtered).getByRole("button", { name: "Clear filter" }));
     expect(await screen.findByText("No interviews yet")).toBeTruthy();
     expect(screen.getByText("Plan one and Tully will run it with each person.")).toBeTruthy();
   });

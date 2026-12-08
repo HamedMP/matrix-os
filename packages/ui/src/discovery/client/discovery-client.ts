@@ -10,6 +10,8 @@ import {
   InterviewResultsSchema,
   IdeaListSchema,
   PatternListSchema,
+  ProgrammeInvitationListSchema,
+  type InvitationFilter,
   ReportCompareSchema,
   ReportSnapshotSchema,
   ReportVersionListSchema,
@@ -153,6 +155,10 @@ export function createDiscoveryClient(options: DiscoveryClientOptions) {
         call(InterviewSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/archive`, { method: "POST", body: { baseRevision } }),
     },
     invitations: {
+      across: (programmeId: string, filter: InvitationFilter, signal?: AbortSignal) => {
+        const query = new URLSearchParams(Object.entries(filter).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+        return call(ProgrammeInvitationListSchema, `/programmes/${enc(programmeId)}/invitations${query.size ? `?${query}` : ""}`, { signal });
+      },
       list: (programmeId: string, interviewId: string, signal?: AbortSignal) => call(InvitationListSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/invitations`, { signal }),
       send: (programmeId: string, interviewId: string, batch: InvitationBatch) =>
         call(InvitationBatchResultSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/invitations`, { method: "POST", body: batch }),

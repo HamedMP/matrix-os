@@ -194,3 +194,14 @@ export function remindEligibility(row: Pick<InvitationRow, "status" | "remindCou
   const last = Date.parse(row.lastRemindedAt ?? row.invitedAt);
   return now.getTime() - last < INTERVIEW_LIMITS.remindMinGapMs ? "too_soon" : "ok";
 }
+
+/** Home count links (#4210): one programme's invitations filtered by status and/or team. */
+export const InvitationFilterSchema = z.strictObject({
+  status: InvitationStatusSchema.optional(),
+  team: z.string().trim().min(1).max(60).optional(),
+});
+export type InvitationFilter = z.infer<typeof InvitationFilterSchema>;
+export const PROGRAMME_INVITATIONS_PAGE = 500;
+export const ProgrammeInvitationRowSchema = InvitationRowSchema.extend({ interviewId: InterviewIdSchema, interviewTitle: z.string().max(INTERVIEW_LIMITS.titleMax) });
+export const ProgrammeInvitationListSchema = z.strictObject({ items: z.array(ProgrammeInvitationRowSchema).max(PROGRAMME_INVITATIONS_PAGE), total: z.number().int().nonnegative() });
+export type ProgrammeInvitationList = z.infer<typeof ProgrammeInvitationListSchema>;
