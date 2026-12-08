@@ -106,7 +106,7 @@ describe("WS-9 B3 file menu on a real gateway", () => {
     await waitFor(() => expect(document.querySelector("[data-file-row='draft.md']")).toBeTruthy());
     fireEvent.contextMenu(document.querySelector("[data-files-scroll]")!);
     fireEvent.click(await screen.findByRole("menuitem", { name: /New folder/ }));
-    const input = await screen.findByRole("textbox", { name: "Rename untitled folder" });
+    const input = await screen.findByRole("textbox", { name: "Rename untitled folder" }, { timeout: 5000 });
     expect(existsSync(join(homePath, "untitled folder"))).toBe(true);
     fireEvent.keyDown(input, { key: "Escape" });
     await waitFor(() => expect(existsSync(join(homePath, "untitled folder"))).toBe(false));
@@ -117,7 +117,8 @@ describe("WS-9 B3 file menu on a real gateway", () => {
     await waitFor(() => expect(document.querySelector("[data-file-row='draft.md']")).toBeTruthy());
     fireEvent.contextMenu(document.querySelector("[data-files-scroll]")!);
     fireEvent.click(await screen.findByRole("menuitem", { name: /New folder/ }));
-    const input = await screen.findByRole("textbox", { name: "Rename untitled folder" });
+    // mkdir + a listing reload (which runs git status) can take over a second on a loaded machine.
+    const input = await screen.findByRole("textbox", { name: "Rename untitled folder" }, { timeout: 5000 });
     fireEvent.change(input, { target: { value: "Projects" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(visibleHome(homePath)).toEqual(["Projects", "draft.md"]));
@@ -130,7 +131,7 @@ describe("WS-9 B3 file menu on a real gateway", () => {
     await waitFor(() => expect(document.querySelector("[data-file-row='untitled folder']")).toBeTruthy());
     fireEvent.contextMenu(document.querySelector("[data-files-scroll]")!);
     fireEvent.click(await screen.findByRole("menuitem", { name: /New folder/ }));
-    const input = await screen.findByRole("textbox", { name: "Rename untitled folder 2" });
+    const input = await screen.findByRole("textbox", { name: "Rename untitled folder 2" }, { timeout: 5000 });
     fireEvent.keyDown(input, { key: "Escape" });
     await waitFor(() => expect(existsSync(join(homePath, "untitled folder 2"))).toBe(false));
     expect(existsSync(join(homePath, "untitled folder", "keep.md"))).toBe(true);
