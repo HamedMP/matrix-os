@@ -40,3 +40,10 @@ describe("mobile feature gate (PostHog through WS-2's gateway flag reader)", () 
     await expect(createMobileFeatureGate({}).isEnabled("studio_v2_mobile")).resolves.toBe(false);
   });
 });
+
+describe("MATRIX_FLAGS all (coordinator D19)", () => {
+  it("never turns on a kill switch", async () => {
+    const { createMobileFeatureGate: gate } = await import("../../../packages/gateway/src/mobile/feature-gate.js");
+    await expect(gate({ MATRIX_FLAGS: "all" }).isEnabled("ws17_push_actions")).resolves.toBe(true);
+  });
+});
