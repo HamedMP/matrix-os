@@ -128,14 +128,36 @@ export function visibleChatMessageRef(messageIdColumn: string): RawBuilder<boole
     WHERE owning_message.id = ${sql.ref(messageIdColumn)} AND ${visibleChatMessagePredicate("owning_message")})`;
 }
 
-/** A Run, and the activity it recorded, stays hidden while its reply or its Turn's input is rewound. */
+/**
+ * A Run, and the activity it recorded, stays hidden while its reply or its Turn's input is rewound. A Run the rewind
+ * cut between two of its replies stays: its retained reply is visible and `notAfterRewindCut` hides the rest.
+ */
 export function notRewoundRunRef(chatId: string, runIdColumn: string): RawBuilder<boolean> {
   const runId = sql.ref(runIdColumn);
   return sql<boolean>`NOT EXISTS (SELECT 1 FROM chat_messages AS rewound_message
     WHERE rewound_message.chat_id = ${chatId} AND rewound_message.rewound_by IS NOT NULL
-      AND (rewound_message.run_id = ${runId} OR rewound_message.id = (
+      AND ((rewound_message.run_id = ${runId} AND NOT EXISTS (SELECT 1 FROM chat_rewinds AS retaining_rewind
+          WHERE retaining_rewind.id = rewound_message.rewound_by AND retaining_rewind.retained_run_id = ${runId}))
+        OR rewound_message.id = (
         SELECT rewound_turn.input_message_id FROM chat_turns AS rewound_turn
         JOIN chat_runs AS rewound_run ON rewound_run.turn_id = rewound_turn.id WHERE rewound_run.id = ${runId})))`;
+}
+
+/** Attempts of an applied rewind's anchor Turn that ran after its cut (spec 2783 R2). Undo brings them back. */
+export function notRewoundAttempt(runAlias = "chat_runs"): RawBuilder<boolean> {
+  const ref = (column: string) => sql.ref(`${runAlias}.${column}`);
+  return sql<boolean>`NOT EXISTS (SELECT 1 FROM chat_rewinds AS attempt_cut
+    WHERE attempt_cut.chat_id = ${ref("chat_id")} AND attempt_cut.status = 'applied'
+      AND attempt_cut.anchor_turn_id = ${ref("turn_id")}
+      AND ${ref("attempt")} > attempt_cut.hidden_after_attempt AND ${ref("attempt")} <= attempt_cut.hidden_through_attempt)`;
+}
+
+/** Activity a retained Run recorded after the reply an applied rewind cut to. Undo brings it back. */
+export function notAfterRewindCut(eventAlias = "chat_run_events"): RawBuilder<boolean> {
+  const ref = (column: string) => sql.ref(`${eventAlias}.${column}`);
+  return sql<boolean>`NOT EXISTS (SELECT 1 FROM chat_rewinds AS activity_cut
+    WHERE activity_cut.chat_id = ${ref("chat_id")} AND activity_cut.status = 'applied'
+      AND activity_cut.retained_run_id = ${ref("run_id")} AND ${ref("run_seq")} > activity_cut.retained_run_seq)`;
 }
 
 /** Stored server receipts count as incoming; user text/metadata never does. */

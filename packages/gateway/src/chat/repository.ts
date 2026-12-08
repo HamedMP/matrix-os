@@ -82,7 +82,7 @@ import {
   toOutbox,
   toRun,
   toTurn,
-  notRewoundChatMessage, notRewoundRunRef, visibleChatMessagePredicate, visibleChatMessageRef,
+  notAfterRewindCut, notRewoundAttempt, notRewoundChatMessage, notRewoundRunRef, visibleChatMessagePredicate, visibleChatMessageRef,
   withChatFollowUpSuggestion,
   type ChatExport,
   type ChatLegacyImportRecord,
@@ -1766,8 +1766,11 @@ export class ChatRepository {
     const [messages, turns, runs, activities, attachments] = await Promise.all([
       this.kysely.selectFrom("chat_messages").selectAll().where("chat_id", "=", chatId).where(visibleChatMessagePredicate()).orderBy("seq").execute(),
       this.kysely.selectFrom("chat_turns").selectAll().where("chat_id", "=", chatId).where(visibleChatMessageRef("chat_turns.input_message_id")).orderBy("created_at").execute(),
-      this.kysely.selectFrom("chat_runs").selectAll().where("chat_id", "=", chatId).where(notRewoundRunRef(chatId, "chat_runs.id")).orderBy("created_at").execute(),
+      this.kysely.selectFrom("chat_runs").selectAll().where("chat_id", "=", chatId).where(notRewoundRunRef(chatId, "chat_runs.id"))
+        .where(notRewoundAttempt()).orderBy("created_at").execute(),
       this.kysely.selectFrom("chat_run_events").selectAll().where("chat_id", "=", chatId).where(notRewoundRunRef(chatId, "chat_run_events.run_id"))
+        .where(notAfterRewindCut()).where(sql<boolean>`EXISTS (SELECT 1 FROM chat_runs AS event_run
+          WHERE event_run.id = chat_run_events.run_id AND ${notRewoundAttempt("event_run")})`)
         .orderBy("occurred_at").orderBy("run_id").orderBy("run_seq").orderBy("id").execute(),
       this.kysely.selectFrom("chat_attachments").selectAll().where("chat_id", "=", chatId).where(visibleChatMessageRef("chat_attachments.message_id")).orderBy("created_at").execute(),
     ]);
