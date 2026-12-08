@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, mkdir, mkdtemp, open, opendir, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { SAFE_SLUG } from "../app-runtime/manifest-schema.js";
 import { resolveWithinHome } from "../path-security.js";
 
@@ -10,6 +12,7 @@ export const GIT_HOST_ALLOWLIST: ReadonlySet<string> = new Set(["github.com", "g
 /** 45 s, so a preview finishes inside its 55 s API deadline (VIEW_PREVIEW_DEADLINE_MS) instead of outliving the request. */
 export const GIT_FETCH_TIMEOUT_MS = 45_000;
 export const GIT_FETCH_MAX_BYTES = 50 * 1024 * 1024;
+export const MAX_PREBUILT_FILES = 5_000;
 const SIZE_POLL_MS = 250;
 const MAX_WALKED_ENTRIES = 100_000;
 const REPO_PATH = /^\/[A-Za-z0-9_.-]{1,100}(?:\/[A-Za-z0-9_.-]{1,100}){1,3}$/;
@@ -57,6 +60,94 @@ export async function resolveLocalViewSource(homePath: string, appSlug: string):
   }
 }
 
+/** Resolve a directory in a private checkout without accepting directory aliases. */
+export async function resolveGitCheckoutDirectory(root: string, path: string): Promise<string | null> {
+  const resolved = resolveWithinHome(root, path);
+  if (!resolved) throw new GitFetchError("refused");
+  try {
+    let current = root;
+    const rootStat = await lstat(root);
+    if (rootStat.isSymbolicLink()) throw new GitFetchError("refused");
+    if (!rootStat.isDirectory()) return null;
+    for (const component of relative(root, resolved).split(sep).filter(Boolean)) {
+      current = join(current, component);
+      const stat = await lstat(current);
+      if (stat.isSymbolicLink()) throw new GitFetchError("refused");
+      if (!stat.isDirectory()) return null;
+    }
+    const [realRoot, realDir] = await Promise.all([realpath(root), realpath(resolved)]);
+    if (realDir !== join(realRoot, relative(root, resolved))) throw new GitFetchError("refused");
+    return realDir;
+  } catch (error: unknown) {
+    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+    throw error;
+  }
+}
+
+/** Every regular output file, sorted. Git metadata is excluded from static installs. */
+export async function listPrebuiltFiles(checkout: string, output: string): Promise<string[] | null> {
+  const files: string[] = [];
+  const pending = [""];
+  let walked = 0;
+  while (pending.length) {
+    const rel = pending.pop()!;
+    const dir = await resolveGitCheckoutDirectory(checkout, join(output, rel));
+    if (!dir) return null;
+    for await (const entry of await opendir(dir)) {
+      if (++walked > MAX_WALKED_ENTRIES) throw new GitFetchError("too_large");
+      if (!rel && entry.name === ".git") continue;
+      const path = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) pending.push(path);
+      else if (entry.isFile()) {
+        files.push(path);
+        if (files.length > MAX_PREBUILT_FILES) throw new GitFetchError("too_large");
+      } else throw new GitFetchError("refused");
+    }
+  }
+  return files.sort();
+}
+
+/** Digest the same bytes written into staging. Neither the walk nor copy follows file symlinks. */
+export async function digestPrebuiltFiles(checkout: string, output: string, files: readonly string[], staging?: string): Promise<string> {
+  const hash = createHash("sha256");
+  const buffer = Buffer.alloc(64 * 1024);
+  let total = 0;
+  for (const file of files) {
+    const parent = await resolveGitCheckoutDirectory(checkout, join(output, dirname(file)));
+    if (!parent) throw new GitFetchError("refused");
+    const source = await open(join(parent, basename(file)), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((error: unknown) => {
+      if (["ENOENT", "ENOTDIR", "ELOOP"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new GitFetchError("refused");
+      throw error;
+    });
+    let target;
+    try {
+      const stat = await source.stat();
+      if (!stat.isFile()) throw new GitFetchError("refused");
+      if (total + stat.size > GIT_FETCH_MAX_BYTES) throw new GitFetchError("too_large");
+      // The repository manifest is digested but the installer writes its own.
+      if (staging && file !== "matrix.json") {
+        const path = join(staging, file);
+        await mkdir(dirname(path), { recursive: true });
+        target = await open(path, "wx", stat.mode & 0o777);
+      }
+      hash.update(`${file}\0`);
+      while (true) {
+        const { bytesRead } = await source.read(buffer);
+        if (!bytesRead) break;
+        total += bytesRead;
+        if (total > GIT_FETCH_MAX_BYTES) throw new GitFetchError("too_large");
+        const bytes = buffer.subarray(0, bytesRead);
+        hash.update(bytes);
+        await target?.writeFile(bytes);
+      }
+      hash.update("\0");
+    } finally {
+      await Promise.all([source.close(), target?.close()]);
+    }
+  }
+  return hash.digest("hex");
+}
+
 /** The clone command: shallow, no submodules, no hooks, no redirects, https only. */
 export function gitCloneArgs(url: string, ref: string | null, dest: string): string[] {
   return [
@@ -96,7 +187,10 @@ async function treeBytes(dir: string, limit: number): Promise<number> {
   while (stack.length > 0) {
     const current = stack.pop()!;
     let entries;
-    try { entries = await readdir(current, { withFileTypes: true }); }
+    try {
+      if (!(await lstat(current)).isDirectory()) continue;
+      entries = await readdir(current, { withFileTypes: true });
+    }
     catch (error: unknown) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
       throw error;

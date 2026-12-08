@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -83,6 +83,25 @@ describe("installing a prebuilt view (B5)", () => {
     expect(cleanups.every((dir) => !existsSync(dir))).toBe(true);
     expect(existsSync(join(home, "apps"))).toBe(false);
     await noDist.close(); await withLink.close();
+  });
+
+  it("refuses a symlinked build output parent before previewing it", async () => {
+    const home = await temp("view-home-");
+    const repo = await fixtureRepo({ manifest: {
+      build: { command: "pnpm build", output: "alias/dist" },
+      contributes: { views: [{ id: "main", title: "Main", entry: "alias/dist/index.html" }] },
+    } });
+    await rename(join(repo, "dist"), join(repo, "src", "dist"));
+    await symlink("src", join(repo, "alias"));
+    const cleanups: string[] = [];
+    const installer = createViewInstaller({ homePath: home, fetch: fakeFetch(repo, cleanups) });
+    try {
+      await expect(installer.preview(SOURCE)).rejects.toMatchObject({ code: "refused" });
+      expect(cleanups).toHaveLength(1);
+      expect(existsSync(join(home, "apps"))).toBe(false);
+    } finally {
+      await installer.close();
+    }
   });
 
   // Fault: what gets installed differs from what the owner previewed.
