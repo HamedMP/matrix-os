@@ -144,6 +144,21 @@ function RenameInput({ name, commit, cancel }: { name: string; commit: (next: st
   );
 }
 
+const GIT_MARKERS: Readonly<Record<string, { letter: string; label: string; color: string }>> = {
+  modified: { letter: "M", label: "Modified", color: "var(--warning, #d97706)" },
+  added: { letter: "A", label: "Added", color: "var(--success, #16a34a)" },
+  untracked: { letter: "U", label: "Untracked", color: "var(--success, #16a34a)" },
+  renamed: { letter: "R", label: "Renamed", color: "var(--accent, #2563eb)" },
+  deleted: { letter: "D", label: "Deleted", color: "var(--danger, #dc2626)" },
+};
+
+/** F-15: git M/A markers for changed files of the active project. */
+export function GitMarker({ status }: { status: string | null | undefined }) {
+  const marker = status ? GIT_MARKERS[status] : undefined;
+  if (!marker) return null;
+  return <span data-git-marker={marker.letter} aria-label={marker.label} title={marker.label} className="ml-auto shrink-0 font-mono text-[11px] font-semibold" style={{ color: marker.color }}>{marker.letter}</span>;
+}
+
 function FileRow({
   entry,
   selected,
@@ -182,6 +197,7 @@ function FileRow({
           ? <Folder size={15} aria-hidden="true" style={{ color: "var(--accent, #3b82f6)" }} />
           : <FileGlyph size={15} aria-hidden="true" className="opacity-60" />}
         {rename ? <RenameInput name={entry.name} commit={rename.commit} cancel={rename.cancel} /> : <span className="truncate">{entry.name}</span>}
+        <GitMarker status={entry.gitStatus} />
       </span>
       <span role="gridcell" className="truncate opacity-65">{fileKindLabel(entry)}</span>
       <span role="gridcell" className="truncate opacity-65">{formatFileSize(entry.size, entry.type)}</span>

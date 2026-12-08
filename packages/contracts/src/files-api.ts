@@ -144,3 +144,34 @@ export const FilesSearchResultSchema = z.object({
   truncated: z.boolean(),
 });
 export type FilesSearchResult = z.infer<typeof FilesSearchResultSchema>;
+
+/** F-16 project text search (Studio right panel, 3b.14). */
+export const TEXT_SEARCH_MAX_MATCHES = 2_000;
+export const TEXT_SEARCH_DEADLINE_MS = 3_000;
+const BoolFlag = z.enum(["true", "false"]).optional().transform((value) => value === "true");
+export const FilesTextSearchQuerySchema = z.object({
+  q: z.string().min(1).max(500),
+  path: FilesPathSchema.default(""),
+  caseSensitive: BoolFlag,
+  wholeWord: BoolFlag,
+  regex: BoolFlag,
+}).strict();
+export const FilesTextSearchMatchSchema = z.object({
+  line: z.number().int().min(1),
+  text: z.string().max(600),
+  /** [start, end) character offsets of each hit in `text`. */
+  ranges: z.array(z.tuple([z.number().int().min(0), z.number().int().min(0)])).max(50),
+});
+export const FilesTextSearchResultSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("ok"),
+    engine: z.enum(["ripgrep", "basic"]),
+    files: z.array(z.object({ path: z.string(), matches: z.array(FilesTextSearchMatchSchema) })),
+    total: z.number().int().min(0),
+    truncated: z.boolean(),
+    timedOut: z.boolean(),
+  }),
+  z.object({ status: z.literal("unavailable"), reason: z.enum(["regex_needs_ripgrep"]) }),
+]);
+export type FilesTextSearchResult = z.infer<typeof FilesTextSearchResultSchema>;
+export type FilesTextSearchMatch = z.infer<typeof FilesTextSearchMatchSchema>;

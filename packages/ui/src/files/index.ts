@@ -15,3 +15,5 @@ export * from "./SearchAllResults";
 export * from "./transfer-relay";
 export * from "./TransferPanel";
 export * from "./use-transfer";
+export * from "./ProjectSearchPanel";
+export * from "./right-panel-tabs";

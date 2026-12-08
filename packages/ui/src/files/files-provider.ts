@@ -1,6 +1,8 @@
 import {
   FilesSearchResultSchema,
+  FilesTextSearchResultSchema,
   type FilesSearchResult,
+  type FilesTextSearchResult,
   FileVersionsResponseSchema,
   FilesListPageSchema,
   FilesVersionRestoreResponseSchema,
@@ -33,6 +35,8 @@ export interface FilesProvider {
   rawUrl?(path: string): string;
   /** Up to `maxBytes` of a file, for previews and Quick Look. */
   read?(path: string, maxBytes: number, signal?: AbortSignal): Promise<Blob>;
+  /** F-16 project text search (ripgrep on the computer). */
+  textSearch?(query: { q: string; path: string; caseSensitive: boolean; wholeWord: boolean; regex: boolean }, signal: AbortSignal): Promise<FilesTextSearchResult>;
   /** F-7 name/content search on this computer. */
   search?(query: string, options: { content: boolean; signal: AbortSignal }): Promise<FilesSearchResult>;
   /** F-11 changes; a computer without them shows a read-only menu. */
@@ -115,6 +119,23 @@ export function createGatewayFilesProvider(
       });
       if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
       return readBounded(response, maxBytes);
+    },
+    async textSearch(query, signal) {
+      const params = new URLSearchParams({
+        q: query.q, path: query.path,
+        ...(query.caseSensitive ? { caseSensitive: "true" } : {}),
+        ...(query.wholeWord ? { wholeWord: "true" } : {}),
+        ...(query.regex ? { regex: "true" } : {}),
+      });
+      let response: Response;
+      try {
+        response = await fetchFn(`${gatewayUrl}/api/files/text-search?${params}`, { cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]) });
+      } catch (error: unknown) {
+        if (signal.aborted) throw error;
+        throw new FilesProviderError("offline");
+      }
+      if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+      return FilesTextSearchResultSchema.parse(await response.json());
     },
     async search(query, options) {
       const params = new URLSearchParams({ q: query, limit: "100", ...(options.content ? { content: "true" } : {}) });
