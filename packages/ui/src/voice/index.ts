@@ -7,7 +7,7 @@ export { setTalkLevels, useTalkLevels } from "./talk-levels.js";
 export { TalkBar, TalkButton } from "./TalkBar.js";
 export { createBargeInDetector, BARGE_IN_MIN_VOICED_MS } from "./barge-in.js";
 export { PreRollBuffer, floatToPcm16, pcm16ToFloat, rmsLevel } from "./pcm.js";
-export { useTalkHost, useTalkShortcut, useActiveTalkController, getActiveTalkController } from "./use-talk-host.js";
+export { useTalkHost, useTalkShortcut, useActiveTalkController, getActiveTalkController, useTalkAvailability, useTalkNotice, type TalkAvailability } from "./use-talk-host.js";
 export { useTalkPreferences } from "./use-talk-preferences.js";
 export { VoiceHello } from "./VoiceHello.js";
 export { VoiceWaveform } from "./VoiceWaveform.js";

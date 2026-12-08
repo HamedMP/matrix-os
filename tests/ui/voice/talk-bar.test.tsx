@@ -68,6 +68,18 @@ describe("TalkBar", () => {
     expect(control.press).toHaveBeenCalledTimes(2);
   });
 
+  it("starts talk from an assistive-technology click, and a pointer press starts it once", () => {
+    const controller = { press: vi.fn(async () => undefined), release: vi.fn() };
+    render(<TalkButton controller={controller as unknown as TalkController} />);
+    const button = screen.getByRole("button", { name: "Talk to Matrix" });
+    fireEvent.click(button);
+    expect(controller.press).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(button, { button: 0 });
+    fireEvent.pointerUp(button);
+    fireEvent.click(button, { detail: 1 });
+    expect(controller.press).toHaveBeenCalledTimes(2);
+  });
+
   it("ends a held turn when focus leaves the talk button mid-hold", async () => {
     const controller = { press: vi.fn(async () => undefined), release: vi.fn() };
     render(<TalkButton controller={controller as unknown as TalkController} />);

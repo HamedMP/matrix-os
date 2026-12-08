@@ -23,6 +23,8 @@ export interface MatrixAgentBodyProps {
   onConnectApps?: () => void;
   /** The titlebar/composer mic: starts talk (WS-14 B). Hidden until talk is available. */
   onTalk?: () => void;
+  /** Why there is no mic (e.g. "Update your computer to use talk."); typing is unaffected. */
+  talkNotice?: string;
   /** The model's display name; never a provider name. */
   modelLabel?: string;
 }
@@ -94,13 +96,18 @@ function Transcript({ items, working }: { items: readonly MatrixAgentTranscriptI
 }
 
 /** The agent's body, shared by the overlay (18.4) and the Studio side panel (16.1). */
-export function MatrixAgentBody({ port, greetingName, transcript = [], working = false, onChangeModel, onConnectApps, onTalk, modelLabel = "Matrix AI" }: MatrixAgentBodyProps) {
+export function MatrixAgentBody({ port, greetingName, transcript = [], working = false, onChangeModel, onConnectApps, onTalk, talkNotice, modelLabel = "Matrix AI" }: MatrixAgentBodyProps) {
   const store = useMatrixAgentStore();
   const context = useMatrixAgent((snapshot) => snapshot.context);
   const dismissed = useMatrixAgent((snapshot) => snapshot.dismissedContext);
   const openGeneration = useMatrixAgent((snapshot) => snapshot.openGeneration);
   const [focusKey, setFocusKey] = useState(0);
-  const pick = (prompt: string) => { store.setDraft(prompt); setFocusKey((key) => key + 1); };
+  // Like a prefill, a quick start never replaces words the owner already typed.
+  const pick = (prompt: string) => {
+    const current = store.getSnapshot().draft;
+    store.setDraft(current.trim() ? `${current}\n\n${prompt}` : prompt);
+    setFocusKey((key) => key + 1);
+  };
   const hasTranscript = transcript.length > 0 || working;
   return <>
     <div className="matrix-agent-body">
@@ -112,6 +119,7 @@ export function MatrixAgentBody({ port, greetingName, transcript = [], working =
       {hasTranscript ? null : <QuickStarts onPick={pick} />}
       {onConnectApps && !hasTranscript ? <button type="button" className="matrix-agent-link" onClick={onConnectApps}>Connect apps first</button> : null}
       <Composer port={port} onTalk={onTalk} focusKey={openGeneration + focusKey} />
+      {!onTalk && talkNotice ? <p className="matrix-agent-talk-notice" role="note">{talkNotice}</p> : null}
     </div>
     <footer className="matrix-agent-footer">
       <span>{modelLabel}{onChangeModel ? <> · <button type="button" className="matrix-agent-link" onClick={onChangeModel}>Change</button></> : null}</span>
@@ -161,12 +169,27 @@ export function MatrixAgentOverlay({ zIndex, ...props }: MatrixAgentBodyProps & 
     opener.current = null;
     if (target instanceof HTMLElement && target.isConnected) target.focus();
   }, [visible]);
+  // Light dismiss (UX guide): a press outside closes it with the draft kept, and the pressed
+  // window keeps focus. Its own triggers (the rabbit mark) toggle it instead.
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (!visible) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node) || dialog.current?.contains(target)) return;
+      if (target instanceof Element && target.closest("[data-matrix-agent-trigger]")) return;
+      opener.current = null;
+      store.close();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [visible, store]);
   if (!visible) return null;
   const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (event.key === "Escape") { event.stopPropagation(); store.close(); }
   };
   // A non-modal <dialog>: the page behind stays usable, as in 18.4.
-  return <dialog open aria-labelledby="matrix-agent-title" className="matrix-agent-overlay ph-no-capture" style={{ zIndex }}
+  return <dialog ref={dialog} open aria-labelledby="matrix-agent-title" className="matrix-agent-overlay ph-no-capture" style={{ zIndex }}
     onKeyDown={onKeyDown} onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
     <Header onOpenTab={openChatTab} onClose={() => store.close()} />
     <MatrixAgentBody {...props} />

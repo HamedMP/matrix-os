@@ -1,10 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { VOICE_SESSION_LIMITS, type VoicePersonaId } from "@matrix-os/contracts/voice-session";
-import { createGeminiLiveClient, type GeminiEvent, type GeminiLiveClient, type GeminiLiveConnection, type GeminiSetupOverrides } from "../../../onboarding/gemini-live.js";
+import { createGeminiLiveClient, GEMINI_SPEECH_SILENCE_MS, type GeminiEvent, type GeminiLiveClient, type GeminiLiveConnection, type GeminiSetupOverrides } from "../../../onboarding/gemini-live.js";
 import type { VoiceAdapterEmit, VoiceMediaAdapter, VoiceMediaAdapterSession } from "../adapter.js";
+import { isVoicedPcm16 } from "../energy.js";
+import { geminiLanguageInstruction, geminiModelTakesLanguageCode, geminiSpeechLanguage } from "./gemini-language.js";
 
 /** Gemini Live returns 24 kHz PCM16. */
 const OUTPUT_RATE = 24_000;
+const INPUT_TRANSCRIPT_QUIET_MS = 250;
+const INPUT_TRANSCRIPT_MAX_WAIT_MS = 1_000;
 export const DEFAULT_GEMINI_TALK_MODEL = "gemini-3.1-flash-live-preview";
 
 /**
@@ -41,8 +45,17 @@ export function createGeminiVoiceAdapter({ connection, model = DEFAULT_GEMINI_TA
     audioLocality: "cloud",
     supportsSpeed: false,
     outputSampleRateHz: OUTPUT_RATE,
-    async connect({ persona, emit, signal, turnMode }) {
-      const client = createClient(connection, model, { systemInstruction: TALK_SYSTEM_INSTRUCTION, tools: [], voiceName: PERSONA_VOICES[persona], manualActivity: turnMode === "push_to_talk", recordTranscript: false });
+    async connect({ persona, emit, signal, turnMode, locale, interruptBySpeaking }) {
+      // The saved speech language travels in the setup message only: never a URL, a header or a log line.
+      const language = geminiSpeechLanguage(locale);
+      const client = createClient(connection, model, {
+        systemInstruction: language ? `${TALK_SYSTEM_INSTRUCTION}\n${geminiLanguageInstruction(language)}` : TALK_SYSTEM_INSTRUCTION,
+        tools: [], voiceName: PERSONA_VOICES[persona], manualActivity: turnMode === "push_to_talk", recordTranscript: false,
+        // Named every time: the provider's default interrupts a reply on any speech it hears (TK-5).
+        // A push-to-talk hold is the owner's explicit act, so it interrupts whatever the choice.
+        activityHandling: interruptBySpeaking || turnMode === "push_to_talk" ? "START_OF_ACTIVITY_INTERRUPTS" : "NO_INTERRUPTION",
+        ...(language && geminiModelTakesLanguageCode(model) ? { languageCode: language.code } : {}),
+      });
       const session = bindGeminiSession(client, emit, turnMode);
       const onAbort = () => session.close();
       signal.addEventListener("abort", onAbort, { once: true });
@@ -71,21 +84,50 @@ export function bindGeminiSession(client: GeminiLiveClient, emit: VoiceAdapterEm
   let discarding = false;
   let turnId = id("vturn_");
   let heard = "";
+  let transcriptQuietTimer: ReturnType<typeof setTimeout> | undefined;
+  let transcriptDeadline: ReturnType<typeof setTimeout> | undefined;
+  // A provider interruption closed the owner's previous turn; the interrupted reply's own end follows it.
+  let interruptedReplyEnding = false;
   let responseId: string | null = null;
+  let awaitingReply = false;
+  let speechEndTimer: ReturnType<typeof setTimeout> | undefined;
   let spoken = "";
 
+  const clearTranscriptTimers = () => {
+    clearTimeout(transcriptQuietTimer);
+    clearTimeout(transcriptDeadline);
+    transcriptQuietTimer = undefined;
+    transcriptDeadline = undefined;
+  };
   const finishHeard = () => {
+    clearTranscriptTimers();
     const text = heard.trim();
     heard = "";
     if (!text) return;
-    emit({ type: "transcript.final", turnId, text: text.slice(0, VOICE_SESSION_LIMITS.maxTranscriptChars) });
+    const finishedTurnId = turnId;
     turnId = id("vturn_");
+    emit({ type: "transcript.final", turnId: finishedTurnId, text });
+  };
+  const waitForTranscriptQuiet = () => {
+    clearTimeout(transcriptQuietTimer);
+    transcriptQuietTimer = setTimeout(finishHeard, INPUT_TRANSCRIPT_QUIET_MS);
+  };
+  const startThinking = () => {
+    awaitingReply = true;
+    emit({ type: "state", state: "thinking" });
+  };
+  const stopThinking = () => {
+    awaitingReply = false;
+    emit({ type: "state", state: "listening" });
   };
   const ensureResponse = (): string => {
-    if (responseId) return responseId;
-    finishHeard();
-    responseId = id("vresp_");
-    spoken = "";
+    if (responseId && !awaitingReply) return responseId;
+    if (!responseId) {
+      responseId = id("vresp_");
+      spoken = "";
+    }
+    awaitingReply = false;
+    clearTimeout(speechEndTimer);
     emit({ type: "state", state: "speaking" });
     return responseId;
   };
@@ -93,14 +135,17 @@ export function bindGeminiSession(client: GeminiLiveClient, emit: VoiceAdapterEm
     if (!responseId) return;
     emit({ type: "response.segment", responseId, text: "", final: true });
     responseId = null;
-    emit({ type: "state", state: "listening" });
+    // Completing a reply already in progress cannot settle a newer input turn.
+    if (!awaitingReply) stopThinking();
   };
 
   const handlers: Record<string, (event: unknown) => void> = {
     input_transcript: (event) => {
       const text = (event as Extract<GeminiEvent, { type: "input_transcript" }>).text;
-      if (!text) return;
-      heard = `${heard}${text}`.slice(-VOICE_SESSION_LIMITS.maxTranscriptChars);
+      if (typeof text !== "string" || !text) return;
+      const limit = VOICE_SESSION_LIMITS.maxTranscriptChars;
+      heard = (heard + text.slice(-limit)).slice(-limit);
+      if (transcriptDeadline) waitForTranscriptQuiet();
       emit({ type: "transcript.provisional", turnId, text: heard.trim() });
     },
     audio: (event) => {
@@ -116,12 +161,25 @@ export function bindGeminiSession(client: GeminiLiveClient, emit: VoiceAdapterEm
       spoken += text;
       emit({ type: "response.segment", responseId: current, text, final: false });
     },
-    turn_complete: () => { discarding = false; finishHeard(); endResponse(); },
+    turn_complete: () => {
+      discarding = false;
+      // The end of an interrupted reply is not the end of what the owner is saying now.
+      if (interruptedReplyEnding) interruptedReplyEnding = false;
+      else if (!transcriptDeadline) {
+        // Input transcription can arrive even after the whole reply. Wait for
+        // input to settle, with a fixed deadline even if new pieces keep coming.
+        transcriptDeadline = setTimeout(finishHeard, INPUT_TRANSCRIPT_MAX_WAIT_MS);
+        waitForTranscriptQuiet();
+      }
+      endResponse();
+    },
     interrupted: () => {
       discarding = false;
+      finishHeard();
+      interruptedReplyEnding = true;
       if (responseId) emit({ type: "interrupted", responseId });
       responseId = null;
-      emit({ type: "state", state: "listening" });
+      stopThinking();
     },
     error: () => { if (!closed) emit({ type: "error", code: "provider_unavailable", retryable: true }); },
     disconnected: () => { if (!closed) emit({ type: "error", code: "provider_unavailable", retryable: true }); },
@@ -131,24 +189,51 @@ export function bindGeminiSession(client: GeminiLiveClient, emit: VoiceAdapterEm
   const lastError = (error: unknown) => console.warn("[voice] provider socket error after close:", error instanceof Error ? error.name : typeof error);
 
   return {
-    sendAudio(data) { if (!closed && capturing) client.sendAudio(data); },
+    sendAudio(data) {
+      if (closed || !capturing) return;
+      if (turnMode === "hands_free" && isVoicedPcm16(data)) {
+        // Start the watchdog even if the provider sends no events. Gemini still owns
+        // audio turn detection; this local silence window only drives the UI.
+        clearTimeout(speechEndTimer);
+        speechEndTimer = setTimeout(() => {
+          if (!responseId && !awaitingReply) startThinking();
+        }, GEMINI_SPEECH_SILENCE_MS);
+      }
+      client.sendAudio(data);
+    },
     setCapture(state) {
-      if (closed || turnMode !== "push_to_talk") return;
+      if (closed) return;
+      if (turnMode === "hands_free") {
+        if (state === "stopped") {
+          clearTimeout(speechEndTimer);
+          awaitingReply = false;
+        }
+        return;
+      }
       if ((state === "started") === capturing) return;
       capturing = state === "started";
       // Gemini's own turn detection is off in push-to-talk: the hold is the turn, and only the release ends it.
-      if (capturing) client.sendActivityStart?.();
-      else { client.sendActivityEnd?.(); finishHeard(); }
+      // Input transcription can continue after release; a new hold starts a separate turn.
+      if (capturing) { finishHeard(); client.sendActivityStart?.(); }
+      else {
+        startThinking();
+        client.sendActivityEnd?.();
+      }
     },
     sendText(text) {
       if (closed) return;
+      clearTimeout(speechEndTimer);
       emit({ type: "transcript.final", turnId: id("vturn_"), text });
+      startThinking();
       client.sendText(text);
     },
     interrupt() {
+      if (closed) return;
       // The client already stopped playback; drop the rest of this reply until Gemini ends it.
       if (responseId) { emit({ type: "interrupted", responseId }); discarding = true; }
       responseId = null;
+      clearTimeout(speechEndTimer);
+      stopThinking();
     },
     say(text) {
       if (!closed) client.sendText(`Say this to the user, in your own voice and nothing else: ${text}`);
@@ -156,6 +241,8 @@ export function bindGeminiSession(client: GeminiLiveClient, emit: VoiceAdapterEm
     close() {
       if (closed) return;
       closed = true;
+      clearTranscriptTimers();
+      clearTimeout(speechEndTimer);
       for (const [name, handler] of Object.entries(handlers)) client.off(name, handler);
       client.on("error", lastError);
       client.close();

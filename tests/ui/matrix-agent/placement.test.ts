@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_RABBIT_PLACEMENT, EDGE_MARGIN, RABBIT_SIZE, SNAP_COYOTE, SNAP_ZONE,
-  nudgePlacement, parseRabbitPlacement, placePeek, releasePlacement, resolveRabbitPoint, snapEdgeAt,
+  nudgePlacement, parseRabbitPlacement, placeHint, placePeek, releasePlacement, resolveRabbitPoint, snapEdgeAt,
   type RabbitPlacement,
 } from "../../../packages/ui/src/matrix-agent/placement";
 import { forAll } from "./property";
@@ -73,6 +73,33 @@ describe("rabbit placement", () => {
     expect(parseRabbitPlacement({ kind: "free", x: "left", y: "top", dx: -5, dy: 1 })).toEqual(DEFAULT_RABBIT_PLACEMENT);
     expect(parseRabbitPlacement("nope")).toEqual(DEFAULT_RABBIT_PLACEMENT);
     expect(parseRabbitPlacement({ kind: "tucked", edge: "left", along: 0.25 })).toEqual({ kind: "tucked", edge: "left", along: 0.25 });
+  });
+});
+
+describe("placeHint", () => {
+  const viewport = { width: 1440, height: 900 };
+  const hint = { width: 300, height: 32 };
+
+  it("sits below the bubble when there is room", () => {
+    expect(placeHint({ left: 600, top: 300 }, hint, viewport).top).toBe(300 + RABBIT_SIZE + 6);
+  });
+
+  it("moves above the bubble at the bottom edge instead of going off-screen", () => {
+    const point = { left: 1368, top: 900 - RABBIT_SIZE / 2 };
+    const placed = placeHint(point, hint, viewport);
+    expect(placed.top + hint.height).toBeLessThanOrEqual(point.top);
+    expect(placed.top).toBeGreaterThanOrEqual(8);
+  });
+
+  it("always stays inside the viewport", () => {
+    forAll(200, (g) => {
+      const point = { left: g.int(-30, 1470), top: g.int(-30, 930) };
+      const placed = placeHint(point, hint, viewport);
+      expect(placed.left).toBeGreaterThanOrEqual(8);
+      expect(placed.left + hint.width).toBeLessThanOrEqual(viewport.width - 8);
+      expect(placed.top).toBeGreaterThanOrEqual(8);
+      expect(placed.top + hint.height).toBeLessThanOrEqual(viewport.height - 8);
+    });
   });
 });
 

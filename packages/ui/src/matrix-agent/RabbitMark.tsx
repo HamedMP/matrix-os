@@ -19,7 +19,7 @@ export function RabbitMark({ onOpen, onPrefetch }: {
   const attention = useMatrixAgent((snapshot) => snapshot.attention);
   const open = useMatrixAgent((snapshot) => snapshot.open);
   return <button type="button" aria-label={rabbitAriaLabel(attention)} aria-expanded={open} data-state={attention.state}
-    title="Matrix agent (⌘J)"
+    data-matrix-agent-trigger="" title="Matrix agent (⌘J)"
     className="matrix-agent-mark no-drag relative flex size-7 shrink-0 items-center justify-center rounded-md outline-none transition-colors hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-current"
     onPointerEnter={onPrefetch} onFocus={onPrefetch}
     onClick={() => { store.toggle(); onOpen?.(); }}>

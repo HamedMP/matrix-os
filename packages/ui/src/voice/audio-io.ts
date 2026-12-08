@@ -20,11 +20,41 @@ export interface MicCapture {
 export async function startMicCapture({ onChunk, onLevel, onEnded, deviceId }: {
   onChunk(pcm: Uint8Array): void; onLevel(level: number): void; onEnded(): void; deviceId?: string;
 }): Promise<MicCapture> {
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, ...(deviceId ? { deviceId: { exact: deviceId } } : {}) },
-  });
+  const stream = await openMicStream(deviceId);
+  let context: AudioContext | null = null;
+  try {
+    context = new AudioContext();
+    return await captureFrom(stream, context, { onChunk, onLevel, onEnded });
+  } catch (error: unknown) {
+    // Setup failed after the browser granted the mic: never leave the device live.
+    for (const each of stream.getTracks()) each.stop();
+    await context?.close().catch((closeError: unknown) => console.warn("[voice] audio context close failed:", closeError instanceof Error ? closeError.name : typeof closeError));
+    throw error;
+  }
+}
+
+const MIC_CONSTRAINTS = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } as const;
+
+/**
+ * The chosen microphone, or the system default when the saved id does not resolve here
+ * (device ids are per browser and origin, and preferences follow the owner across devices).
+ */
+async function openMicStream(deviceId: string | undefined): Promise<MediaStream> {
+  if (!deviceId) return navigator.mediaDevices.getUserMedia({ audio: { ...MIC_CONSTRAINTS } });
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: { ...MIC_CONSTRAINTS, deviceId: { exact: deviceId } } });
+  } catch (error: unknown) {
+    const name = error instanceof Error ? error.name : "";
+    if (name !== "OverconstrainedError" && name !== "NotFoundError") throw error;
+    console.warn("[voice] saved microphone not found here; using the system default");
+    return navigator.mediaDevices.getUserMedia({ audio: { ...MIC_CONSTRAINTS } });
+  }
+}
+
+async function captureFrom(stream: MediaStream, context: AudioContext, { onChunk, onLevel, onEnded }: {
+  onChunk(pcm: Uint8Array): void; onLevel(level: number): void; onEnded(): void;
+}): Promise<MicCapture> {
   const track = stream.getAudioTracks()[0];
-  const context = new AudioContext();
   const source = context.createMediaStreamSource(stream);
   const pending: Float32Array[] = [];
   let pendingSamples = 0;
@@ -96,7 +126,7 @@ export interface ReplyPlayback {
 /** Bounded at 10 s queued ahead of the play head; older replies never resume after a flush. */
 export const MAX_PLAYBACK_AHEAD_MS = 10_000;
 
-export function createReplyPlayback(onLevel: (level: number) => void): ReplyPlayback {
+export function createReplyPlayback(onLevel: (level: number) => void, onIdle?: () => void): ReplyPlayback {
   const context = new AudioContext();
   const sources = new Set<AudioBufferSourceNode>();
   let playHead = 0;
@@ -113,7 +143,11 @@ export function createReplyPlayback(onLevel: (level: number) => void): ReplyPlay
       const source = context.createBufferSource();
       source.buffer = buffer;
       source.connect(context.destination);
-      source.onended = () => { sources.delete(source); if (sources.size === 0) onLevel(0); };
+      source.onended = () => {
+        if (!sources.delete(source) || sources.size > 0) return;
+        onLevel(0);
+        onIdle?.();
+      };
       source.start(playHead);
       sources.add(source);
       playHead += buffer.duration;

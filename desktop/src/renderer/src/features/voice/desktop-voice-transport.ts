@@ -12,11 +12,12 @@ function mapError(error: unknown): never {
 // auth; the socket goes through the same host and runtime selection as `/ws/terminal/events`.
 export function createDesktopVoiceTransport({ api, platformHost, runtimeSlot }: { api: ApiClient; platformHost: string; runtimeSlot: string }): VoiceTransport {
   return {
-    async capabilities() {
-      try { return VoiceCapabilitiesSchema.parse(await api.get("/api/voice/capabilities")); } catch (error: unknown) { return mapError(error); }
+    // The controller's signal carries its connect deadline and Stop; the request is abandoned with it.
+    async capabilities(signal) {
+      try { return VoiceCapabilitiesSchema.parse(await api.get("/api/voice/capabilities", { signal })); } catch (error: unknown) { return mapError(error); }
     },
-    async createSession(body) {
-      try { return CreateVoiceSessionResponseSchema.parse(await api.post("/api/voice/sessions", body)); } catch (error: unknown) { return mapError(error); }
+    async createSession(body, signal) {
+      try { return CreateVoiceSessionResponseSchema.parse(await api.post("/api/voice/sessions", body, { signal })); } catch (error: unknown) { return mapError(error); }
     },
     openSocket(wsPath, ticket) {
       const url = new URL(`${platformHost.replace(/\/+$/, "").replace(/^http/, "ws")}${wsPath}`);

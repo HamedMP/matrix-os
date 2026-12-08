@@ -255,6 +255,7 @@
   justify-content: center;
   border-radius: 6px;
 }
+.matrix-agent-talk-notice { margin: 0; color: var(--text-secondary, #5c5a4f); font-size: 12px; }
 .matrix-agent-link { align-self: flex-start; color: var(--text-secondary, #5c5a4f); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
 .matrix-agent-composer-wrap { display: flex; flex-direction: column; gap: 6px; }
 .matrix-agent-composer {
@@ -415,16 +416,18 @@
   touch-action: none;
   -webkit-touch-callout: none;
 }
-.matrix-agent-sheet-backdrop { position: fixed; inset: 0; background: rgba(13, 12, 12, 0.24); }
-.matrix-agent-sheet {
-  position: fixed;
-  inset: auto 0 0 0;
+dialog.matrix-dialog-overlay:has(> .matrix-agent-sheet)::backdrop {
+  background: rgba(13, 12, 12, 0.24);
+  backdrop-filter: none;
+}
+.matrix-dialog.matrix-agent-sheet {
   display: flex;
   width: 100%;
   max-width: none;
   height: 50vh;
   height: 50dvh;
   min-height: 320px;
+  max-height: 100dvh;
   margin: 0;
   flex-direction: column;
   overflow: hidden;
@@ -464,3 +467,45 @@
 .matrix-talk-inline { position: static; left: auto; bottom: auto; width: 100%; transform: none; }
 .matrix-talk-ticketed { display: flex; flex-direction: column; gap: 10px; }
 .matrix-talk-question { font-size: 15px; font-weight: 500; }
+.matrix-talk-typed { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
+.matrix-talk-typed .matrix-talk-hint { grid-column: 1 / -1; margin: 0; }
+
+/* Studio shares the applied Appearance palette with its floating and inline surfaces. */
+[data-studio-v2][data-studio-theme] :is(.matrix-agent-overlay, .matrix-agent-panel, .matrix-agent-sheet, .matrix-talk, .matrix-voice-hello, .matrix-voice-noted) {
+  --bg-surface: var(--studio-surface-raised);
+  --border-subtle: var(--studio-border-default);
+  --text-primary: var(--studio-text-primary);
+  --text-secondary: var(--studio-text-muted);
+  --text-tertiary: var(--studio-text-muted);
+  --matrix-agent-working: var(--studio-status-done);
+  --matrix-agent-error: var(--studio-tint-text-failed);
+  color: var(--studio-text-primary);
+}
+[data-studio-v2][data-studio-theme] .matrix-agent-overlay {
+  width: min(420px, calc(100vw - 32px));
+  box-shadow: var(--studio-shadow-dialog);
+}
+[data-studio-v2][data-studio-theme] .matrix-agent-header { min-height: 48px; }
+[data-studio-v2][data-studio-theme] .matrix-agent-footer { border-top: 0; }
+[data-studio-v2][data-studio-theme] .matrix-agent-send { background: transparent; color: var(--studio-text-muted); }
+[data-studio-v2][data-studio-theme] :is(.matrix-agent-pill, .matrix-agent-icon-button, .matrix-agent-quickstart, .matrix-agent-send, .matrix-talk-icon):hover {
+  background: var(--studio-surface-hover);
+}
+[data-studio-v2][data-studio-theme] :is(.matrix-voice-hello-primary, .matrix-talk-confirm-primary) {
+  background: var(--studio-action-primary);
+  color: var(--studio-action-primary-fg);
+}
+[data-studio-v2][data-studio-theme] :is(.matrix-voice-hello-bubble, .matrix-voice-hello-secondary, .matrix-voice-noted li) {
+  background: var(--studio-surface-sunken);
+  color: var(--studio-text-primary);
+}
+[data-studio-v2][data-studio-theme] :is(.matrix-agent-transcript li[data-role="assistant"] .matrix-agent-transcript-who, .matrix-talk-captions li[data-who="matrix"] .matrix-talk-who) {
+  color: var(--studio-tint-text-done);
+}
+[data-studio-v2][data-studio-theme] .matrix-talk-wave:is([data-phase="listening"], [data-phase="speaking"]) > span { background: var(--studio-status-done); }
+[data-studio-v2][data-studio-theme] .matrix-talk-orb:is([data-state="listening"], [data-state="speaking"]) { border-color: var(--studio-status-done); }
+[data-studio-v2][data-studio-theme] .matrix-talk-orb[data-state="thinking"] { border-color: var(--studio-status-working); }
+[data-studio-v2][data-studio-theme] .matrix-talk-orb:is([data-state="error"], [data-state="offline"]) { border-color: var(--studio-status-failed); }
+[data-studio-v2][data-studio-theme] .matrix-talk-chips li[data-status="started"] { background: var(--studio-tint-working); color: var(--studio-tint-text-working); }
+[data-studio-v2][data-studio-theme] .matrix-talk-chips li[data-status="done"] { background: var(--studio-tint-done); color: var(--studio-tint-text-done); }
+[data-studio-v2][data-studio-theme] :is(.matrix-talk-notice, .matrix-talk-chips li[data-status="failed"]) { background: var(--studio-tint-failed); color: var(--studio-tint-text-failed); }

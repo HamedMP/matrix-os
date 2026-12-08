@@ -54,40 +54,56 @@ function useMicTest(deviceId: string | null) {
       if (!test.cancelled) setState({ status: "failed", message: "Matrix can't use your microphone. Allow it in your browser or system settings." });
       return;
     }
-    const context = new AudioContext();
-    const analyser = context.createAnalyser();
-    context.createMediaStreamSource(stream).connect(analyser);
-    const samples = new Float32Array(analyser.fftSize);
-    const recorder = new MediaRecorder(stream);
-    const chunks: Blob[] = [];
+    // Cleanup is installed the moment the mic is granted, so a setup failure can never leave it live.
     let frame = 0;
     let released = false;
-    let audio: HTMLAudioElement | null = null;
-    let url: string | null = null;
+    let context: AudioContext | null = null;
+    let recorder: MediaRecorder | null = null;
+    let stopTimer: ReturnType<typeof setTimeout> | null = null;
+    // Played back through Web Audio: Electron's renderer CSP blocks `blob:` media URLs.
+    let player: { context: AudioContext; source: AudioBufferSourceNode } | null = null;
     const release = () => {
       if (released) return;
       released = true;
       cancelAnimationFrame(frame);
       for (const track of stream.getTracks()) track.stop();
-      void context.close();
+      void context?.close().catch((error: unknown) => console.warn("[voice-settings] mic test context close failed:", error instanceof Error ? error.name : typeof error));
     };
-    const stopTimer = setTimeout(() => { if (recorder.state !== "inactive") recorder.stop(); }, TEST_MS);
     const finish = () => {
-      if (url) URL.revokeObjectURL(url);
-      url = null;
-      audio = null;
+      if (player) {
+        const done = player;
+        player = null;
+        void done.context.close().catch((error: unknown) => console.warn("[voice-settings] playback close failed:", error instanceof Error ? error.name : typeof error));
+      }
       if (active.current === test) active.current = null;
       if (!test.cancelled) setState({ status: "idle" });
     };
     test.cleanup = () => {
       test.cancelled = true;
-      clearTimeout(stopTimer);
-      if (recorder.state !== "inactive") recorder.stop();
+      if (stopTimer) clearTimeout(stopTimer);
+      if (recorder && recorder.state !== "inactive") recorder.stop();
       release();
-      audio?.pause();
+      try { player?.source.stop(); } catch (error: unknown) { console.warn("[voice-settings] playback stop failed:", error instanceof Error ? error.name : typeof error); }
       finish();
     };
     if (test.cancelled) { test.cleanup(); return; }
+    let analyser: AnalyserNode;
+    const chunks: Blob[] = [];
+    try {
+      context = new AudioContext();
+      analyser = context.createAnalyser();
+      context.createMediaStreamSource(stream).connect(analyser);
+      recorder = new MediaRecorder(stream);
+    } catch (error: unknown) {
+      console.warn("[voice-settings] mic test setup failed:", error instanceof Error ? error.name : typeof error);
+      const leftSettings = test.cancelled;
+      test.cleanup();
+      if (!leftSettings) setState({ status: "failed", message: "The microphone test couldn't start. Try again." });
+      return;
+    }
+    const activeRecorder = recorder;
+    const samples = new Float32Array(analyser.fftSize);
+    stopTimer = setTimeout(() => { if (activeRecorder.state !== "inactive") activeRecorder.stop(); }, TEST_MS);
     const meter = () => {
       analyser.getFloatTimeDomainData(samples);
       let sum = 0;
@@ -95,20 +111,33 @@ function useMicTest(deviceId: string | null) {
       setState({ status: "recording", level: Math.min(1, Math.sqrt(sum / samples.length) * 6) });
       frame = requestAnimationFrame(meter);
     };
-    recorder.ondataavailable = (event) => { if (event.data.size > 0) chunks.push(event.data); };
-    recorder.onstop = () => {
+    activeRecorder.ondataavailable = (event) => { if (event.data.size > 0) chunks.push(event.data); };
+    activeRecorder.onstop = () => {
       release();
       if (test.cancelled) return;
-      url = URL.createObjectURL(new Blob(chunks, { type: recorder.mimeType }));
-      audio = new Audio(url);
       setState({ status: "playing" });
-      audio.onended = finish;
-      void audio.play().catch((error: unknown) => {
+      // The playback context is owned from construction, so every failure path closes it.
+      let playback: AudioContext | null = null;
+      void (async () => {
+        playback = new AudioContext();
+        const buffer = await playback.decodeAudioData(await new Blob(chunks, { type: activeRecorder.mimeType }).arrayBuffer());
+        if (test.cancelled) { await playback.close(); return; }
+        const source = playback.createBufferSource();
+        source.buffer = buffer;
+        source.connect(playback.destination);
+        source.onended = finish;
+        player = { context: playback, source };
+        source.start();
+      })().catch((error: unknown) => {
         console.warn("[voice-settings] playback failed:", error instanceof Error ? error.name : typeof error);
+        if (playback && player?.context !== playback) {
+          void playback.close().catch((closeError: unknown) => console.warn("[voice-settings] playback close failed:", closeError instanceof Error ? closeError.name : typeof closeError));
+        }
         finish();
+        if (!test.cancelled) setState({ status: "failed", message: "Matrix couldn't play the test back. Try again." });
       });
     };
-    recorder.start();
+    activeRecorder.start();
     meter();
   };
   return { state, run };

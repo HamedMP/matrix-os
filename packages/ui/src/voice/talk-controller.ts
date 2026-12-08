@@ -21,6 +21,8 @@ export interface VoiceTransport {
 /** The parts of a browser WebSocket the controller uses. */
 export interface VoiceSocketLike {
   readonly readyState: number;
+  /** Bytes queued but not yet sent (browser WebSocket); audio is dropped past MAX_CLIENT_BUFFERED_BYTES. */
+  readonly bufferedAmount?: number;
   send(data: string): void;
   close(code?: number, reason?: string): void;
   onopen: ((event: unknown) => void) | null;
@@ -35,7 +37,7 @@ export class VoiceTransportError extends Error {
 
 export interface TalkAudio {
   startMic(options: { onChunk(pcm: Uint8Array): void; onLevel(level: number): void; onEnded(): void; deviceId?: string }): Promise<MicCapture>;
-  createPlayback(onLevel: (level: number) => void): ReplyPlayback;
+  createPlayback(onLevel: (level: number) => void, onIdle?: () => void): ReplyPlayback;
 }
 
 const OPEN = 1;
@@ -61,6 +63,40 @@ export interface TalkDefaults {
  */
 export type TalkTrack = (event: "voice_session_started" | "voice_session_ended" | "voice_barge_in" | "voice_error", properties: Record<string, string | number | boolean>) => void;
 
+/**
+ * About 6 s of 16 kHz PCM16 as base64 JSON: room for the whole 3 s pre-roll burst at ready plus
+ * live audio; more queued than this means the link is stalled.
+ */
+const MAX_CLIENT_BUFFERED_BYTES = 256 * 1024;
+
+/** Joins PCM chunks, in order, into pieces of at most `limit` bytes (even, so samples never split). */
+function coalesce(chunks: readonly Uint8Array[], limit: number): Uint8Array[] {
+  const max = limit - (limit % 2);
+  const out: Uint8Array[] = [];
+  let parts: Uint8Array[] = [];
+  let size = 0;
+  const flush = () => {
+    if (size === 0) return;
+    const joined = new Uint8Array(size);
+    let offset = 0;
+    for (const part of parts) { joined.set(part, offset); offset += part.length; }
+    out.push(joined);
+    parts = [];
+    size = 0;
+  };
+  for (const chunk of chunks) {
+    for (let start = 0; start < chunk.length;) {
+      const take = Math.min(chunk.length - start, max - size);
+      parts.push(chunk.subarray(start, start + take));
+      size += take;
+      start += take;
+      if (size === max) flush();
+    }
+  }
+  flush();
+  return out;
+}
+
 export function durationBucket(ms: number): string {
   return ms < 30_000 ? "under_30s" : ms < 120_000 ? "under_2m" : ms < 600_000 ? "under_10m" : "10m_plus";
 }
@@ -81,6 +117,18 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   let socket: VoiceSocketLike | null = null;
   let mic: MicCapture | null = null;
   let playback: ReplyPlayback | null = null;
+  let awaitingPlayback = false;
+  const openPlayback = () => {
+    const mine = generation;
+    playback ??= audio.createPlayback(
+      (level) => { levels.output = level; onLevels?.(levels); },
+      () => {
+        if (mine !== generation || !owns() || !awaitingPlayback) return;
+        awaitingPlayback = false;
+        store.dispatch({ type: "playback_idle" });
+      },
+    );
+  };
   let heartbeat: ReturnType<typeof setInterval> | null = null;
   let abort: AbortController | null = null;
   let ready = false;
@@ -147,16 +195,23 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   const bargeIn = createBargeInDetector();
   const preRoll = { buffer: new PreRollBuffer(VOICE_SESSION_LIMITS.preRollMs * INPUT_BYTES_PER_MS) };
 
-  const sendFrame = (frame: object) => {
-    if (socket?.readyState === OPEN) socket.send(JSON.stringify(frame));
+  const sendFrame = (frame: object): boolean => {
+    if (socket?.readyState !== OPEN) return false;
+    socket.send(JSON.stringify(frame));
+    return true;
   };
   const sendAudio = (pcm: Uint8Array) => {
+    // Never queue speech into a stalled connection: drop it while the heartbeat is late or the
+    // socket's own send buffer is already past the cap.
+    if (store.getState().phase === "reconnecting") return;
+    if ((socket?.bufferedAmount ?? 0) > MAX_CLIENT_BUFFERED_BYTES) return;
     seq += 1;
     sendFrame({ type: "audio", seq, data: bytesToBase64(pcm) });
   };
 
   async function teardown(): Promise<void> {
     generation += 1;
+    awaitingPlayback = false;
     abort?.abort();
     abort = null;
     if (heartbeat) timers.clearInterval(heartbeat);
@@ -194,6 +249,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       const responseId = store.getState().responseId;
       const detectedAt = performance.now();
       const playedThroughMs = playback.playedMs();
+      awaitingPlayback = false;
       playback.flush();
       markInterrupted(responseId);
       store.dispatch({ type: "barge-in" });
@@ -227,9 +283,12 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     if (!parsed.success) return;
     const frame = parsed.data;
     const before = store.getState();
-    if (frame.epoch !== before.epoch) return;
+    if (frame.epoch !== before.epoch || frame.seq <= before.lastSeq) return;
     if ((frame.type === "response.audio" || frame.type === "response.segment") && interrupted.includes(frame.responseId)) return;
-    store.dispatch({ type: "frame", frame });
+    const deferListening = frame.type === "state" && (frame.state === "listening" || frame.state === "idle")
+      && before.phase === "speaking" && playback?.isPlaying() === true;
+    if (frame.type === "state" || frame.type === "interrupted") awaitingPlayback = deferListening;
+    store.dispatch({ type: "frame", frame, ...(deferListening ? { deferListening } : {}) });
     lastPong = Date.now();
     switch (frame.type) {
       case "ready": {
@@ -243,8 +302,9 @@ export function createTalkController({ transport, audio, store, surface, onLevel
         const ptt = store.getState().turnMode === "push_to_talk";
         // Push-to-talk held (or released) before ready: replay start, audio, stop in order.
         if (ptt && (holding || (releasedBeforeReady && queued.length > 0))) sendFrame({ type: "capture", state: "started" });
-        // Audio said before `ready` goes once, in order, so the first word is not lost.
-        for (const chunk of queued) sendAudio(chunk);
+        // Audio said before `ready` goes once, in order, so the first word is not lost: coalesced into
+        // frames up to the audio frame limit, so up to 3 s of pre-roll is a handful of frames, not 75.
+        for (const chunk of coalesce(queued, VOICE_SESSION_LIMITS.maxAudioFrameBytes)) sendAudio(chunk);
         if (ptt && releasedBeforeReady && !holding && queued.length > 0) sendFrame({ type: "capture", state: "stopped" });
         releasedBeforeReady = false;
         if (pausedLocal) sendFrame({ type: "pause" });
@@ -252,7 +312,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       }
       case "response.audio":
         // Audio sent before the gateway saw Pause can still arrive: the local flush must stick.
-        if (frame.seq > before.lastSeq && !pausedLocal) playback?.enqueue(base64ToBytes(frame.data), outputRate);
+        if (!pausedLocal) playback?.enqueue(base64ToBytes(frame.data), outputRate);
         return;
       case "interrupted":
         playback?.flush();
@@ -298,21 +358,41 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       if (starts !== myStart || stopped > stoppedAtStart) return;
       const mine = generation;
       abort = new AbortController();
-      const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(VOICE_SESSION_LIMITS.connectTimeoutMs)]);
-      let micOpened: Awaited<ReturnType<typeof openMic>>;
+      // One connect deadline from the gesture through `ready` (TK-2): the permission prompt, the
+      // ticket and the socket upgrade all count against it; nothing restarts it.
+      const deadline = new AbortController();
+      readyDeadline = timers.setTimeout(() => {
+        if (mine !== generation || ready) return;
+        deadline.abort();
+        fail(talkError("timeout"));
+      }, VOICE_SESSION_LIMITS.connectTimeoutMs);
+      const signal = AbortSignal.any([abort.signal, deadline.signal]);
+      let micOpened: Awaited<ReturnType<typeof openMic>> | null = null;
       try {
         micOpened = await openMic(mine);
       } catch (error: unknown) {
         if (mine !== generation) return;
         console.warn("[voice] microphone unavailable:", error instanceof Error ? error.name : typeof error);
-        fail(talkError("microphone_denied", false));
-        return;
+        // An interview another service opened still works by typing; talk needs the mic.
+        if (!options.ticketed) { fail(talkError("microphone_denied", false)); return; }
+        store.dispatch({ type: "mic_unavailable" });
       }
       // A newer start may own `mic` by now: this one only ever stops its own.
-      if (mine !== generation) { await micOpened.stop(); return; }
-      if (pausedLocal) await micOpened.stop();
+      if (mine !== generation) { await micOpened?.stop(); return; }
+      if (pausedLocal) await micOpened?.stop();
       else mic = micOpened;
-      playback = audio.createPlayback((level) => { levels.output = level; onLevels?.(levels); });
+      // Closing a paused mic is async: a Stop in the meantime cancels this start.
+      if (mine !== generation) return;
+      if (!pausedLocal) {
+        try {
+          openPlayback();
+        } catch (error: unknown) {
+          // No speakers (AudioContext refused): release the mic now, not at the connect deadline.
+          console.warn("[voice] reply playback unavailable:", error instanceof Error ? error.name : typeof error);
+          fail(talkError("unavailable"));
+          return;
+        }
+      }
       let session: { sessionId: string; ticket: string; wsPath: string; epoch: number };
       try {
         // A session another service already opened (Discover interviews) comes with its own ticket.
@@ -326,8 +406,6 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       }
       if (mine !== generation) return;
       store.dispatch({ type: "session", sessionId: session.sessionId, epoch: session.epoch });
-      // The connect deadline runs until `ready`, through the socket upgrade (TK-2).
-      readyDeadline = timers.setTimeout(() => { if (mine === generation && !ready) fail(talkError("timeout")); }, VOICE_SESSION_LIMITS.connectTimeoutMs);
       let opened: VoiceSocketLike;
       try {
         opened = await transport.openSocket(session.wsPath, session.ticket);
@@ -339,12 +417,15 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       socket = opened;
       opened.onopen = () => {
         if (mine !== generation) return;
-        sendFrame({ type: "start", turnMode, persona: store.getState().persona, ...(locale ? { locale } : {}), input: { codec: "pcm_s16le", sampleRateHz: 16_000 } });
+        sendFrame({ type: "start", turnMode, persona: store.getState().persona, interruptBySpeaking, ...(locale ? { locale } : {}), input: { codec: "pcm_s16le", sampleRateHz: 16_000 } });
         lastPong = Date.now();
         heartbeat = timers.setInterval(() => {
           sendFrame({ type: "ping", t: Date.now() });
           const silentMs = Date.now() - lastPong;
-          store.dispatch({ type: "heartbeat", status: silentMs >= VOICE_SESSION_LIMITS.heartbeatOfflineMs ? "offline" : silentMs >= VOICE_SESSION_LIMITS.heartbeatIntervalMs + VOICE_SESSION_LIMITS.heartbeatReconnectingMs ? "reconnecting" : "ok" });
+          // A half-open socket still reports OPEN: past the offline mark the session ends (mic released,
+          // Try again offered) instead of queueing speech that would go out after recovery.
+          if (silentMs >= VOICE_SESSION_LIMITS.heartbeatOfflineMs) { fail(talkError("offline")); return; }
+          store.dispatch({ type: "heartbeat", status: silentMs >= VOICE_SESSION_LIMITS.heartbeatIntervalMs + VOICE_SESSION_LIMITS.heartbeatReconnectingMs ? "reconnecting" : "ok" });
         }, VOICE_SESSION_LIMITS.heartbeatIntervalMs);
       };
       opened.onmessage = (event) => onMessage(event.data, mine);
@@ -352,9 +433,11 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       opened.onerror = () => { if (mine === generation) console.warn("[voice] socket error"); };
     },
     /** Typed input; in an interview it is the whole answer (the mic-unavailable fallback). */
-    sendText(text: string): void {
+    /** Typed input; true only when it went out on a ready session (callers keep the text otherwise). */
+    sendText(text: string): boolean {
       const trimmed = text.trim().slice(0, VOICE_SESSION_LIMITS.maxTextInputChars);
-      if (trimmed) sendFrame({ type: "text_input", text: trimmed });
+      if (!trimmed || !ready) return false;
+      return sendFrame({ type: "text_input", text: trimmed });
     },
     /** Push-to-talk boundaries. */
     /** Joins a session a server-side service opened (WS-12 Discover), with its single-use ticket. */
@@ -367,6 +450,9 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     },
     /** Push-to-talk boundaries: held is "started", released is "stopped" (release to send). */
     capture(state: "started" | "stopped"): void {
+      // One queued turn before ready: a second hold waits until the first has been sent, so the
+      // two utterances never merge into a single provider turn.
+      if (!ready && releasedBeforeReady && !holding) return;
       if (state === "stopped" && holding && !ready) releasedBeforeReady = true;
       holding = state === "started";
       if (ready) sendFrame({ type: "capture", state });
@@ -379,6 +465,8 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       const state = store.getState();
       if (state.open && state.phase !== "error" && state.phase !== "ended") {
         if (state.turnMode === "push_to_talk") { api.capture("started"); return; }
+        // An explicit press during a reply cuts it off and keeps talking (End talk is the × button).
+        if (state.phase === "speaking" && state.responseId) { api.interrupt(); return; }
         await api.stop();
         return;
       }
@@ -409,6 +497,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       const responseId = store.getState().responseId;
       if (!responseId || !playback) return;
       const playedThroughMs = playback.playedMs();
+      awaitingPlayback = false;
       playback.flush();
       markInterrupted(responseId);
       store.dispatch({ type: "barge-in" });
@@ -417,15 +506,21 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     /** HR-5: the mic is released at once (the light goes off); the session stays resumable. */
     async pause(): Promise<void> {
       pausedLocal = true;
+      awaitingPlayback = false;
+      // Pause ends any push-to-talk hold: after Resume a new press opens the next turn.
+      holding = false;
+      releasedBeforeReady = false;
       // Speech buffered while connecting is dropped: nothing reaches the provider after the mic shows off.
       preRoll.buffer.drain();
       if (ready) sendFrame({ type: "pause" });
-      playback?.flush();
+      // Paused talk holds no audio devices: the speakers' context closes too and reopens on Resume.
+      const openPlaybackNow = playback;
+      playback = null;
       const open = mic;
       mic = null;
       levels.input = 0;
       onLevels?.(levels);
-      await open?.stop();
+      await Promise.allSettled([open?.stop(), openPlaybackNow?.close()]);
     },
     resume(): Promise<void> {
       pausedLocal = false;
@@ -438,6 +533,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
           const reopened = await openMic(mine);
           if (mine !== generation || pausedLocal) { await reopened.stop(); return; }
           mic = reopened;
+          openPlayback();
           if (ready) sendFrame({ type: "resume" });
         } catch (error: unknown) {
           if (mine !== generation) return;

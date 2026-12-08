@@ -30,6 +30,11 @@ export interface VoiceMediaAdapter {
     persona: VoicePersonaId;
     locale?: string;
     turnMode: "hands_free" | "push_to_talk";
+    /**
+     * The owner's "Interrupt by speaking" choice (TK-5). Off: speech heard during a
+     * reply must not cut it short; `interrupt` (a tap or the shortcut) still does.
+     */
+    interruptBySpeaking: boolean;
     emit: VoiceAdapterEmit;
     signal: AbortSignal;
   }): Promise<VoiceMediaAdapterSession>;

@@ -44,6 +44,26 @@ describe("interview mode (HR-2, HR-3)", () => {
     expect(frames.find((frame) => frame.type === "ready")).toMatchObject({ audioLocality: "on_device" });
   });
 
+  it("runs the closing-phrase grammar on the whole answer, so a phrase split across transcripts still ends it", async () => {
+    const { answers, fake } = await interviewHost();
+    fake.emit({ type: "transcript.final", turnId: "vturn_1", text: "I live with Sam." });
+    fake.emit({ type: "transcript.final", turnId: "vturn_2", text: "And I always forget birthdays, that's" });
+    expect(answers).toEqual([]);
+    fake.emit({ type: "transcript.final", turnId: "vturn_3", text: "it." });
+    expect(answers).toEqual([expect.objectContaining({ answer: "I live with Sam. And I always forget birthdays", source: "voice" })]);
+    // The next answer starts clean.
+    fake.emit({ type: "transcript.final", turnId: "vturn_4", text: "Mum is Farah, that's all" });
+    expect(answers.map((answer) => answer.answer)).toEqual(["I live with Sam. And I always forget birthdays", "Mum is Farah"]);
+  });
+
+  it("does not end an answer on a closing phrase in the middle of a turn", async () => {
+    const { answers, fake } = await interviewHost();
+    fake.emit({ type: "transcript.final", turnId: "vturn_1", text: "That's it for the flat, and I also hate mornings" });
+    expect(answers).toEqual([]);
+    fake.emit({ type: "transcript.final", turnId: "vturn_2", text: "that's it" });
+    expect(answers).toEqual([expect.objectContaining({ answer: "That's it for the flat, and I also hate mornings" })]);
+  });
+
   it("bounds a long answer: reaching the transcript limit ends it", async () => {
     const { answers, fake } = await interviewHost();
     for (let index = 0; index < 4; index += 1) fake.emit({ type: "transcript.final", turnId: `vturn_${index}`, text: "x".repeat(3_000) });
@@ -83,7 +103,15 @@ describe("interview mode (HR-2, HR-3)", () => {
       runtime.registerBrief("brief_life");
       const respondent = runtime.openForRespondent({ principalId: "owner", briefId: "brief_life" });
       expect(respondent).toMatchObject({ wsPath: "/ws/voice/session", epoch: 1 });
-      expect(runtime.tickets.consume(respondent.ticket, "owner")?.request).toMatchObject({ mode: "interview", briefId: "brief_life" });
+      expect(runtime.tickets.consume(respondent.ticket, "owner")).toMatchObject({ respondent: true, request: { mode: "interview", briefId: "brief_life" } });
+      // Only the host-internal port makes a respondent grant; the owner's HTTP route never does.
+      const created = await runtime.routes.request("/sessions", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "interview", turnMode: "hands_free", surface: "web_desktop", briefId: "brief_life" }),
+      });
+      expect(created.status).toBe(201);
+      const { ticket } = await created.json() as { ticket: string };
+      expect(runtime.tickets.consume(ticket, "owner")).not.toHaveProperty("respondent");
     } finally { runtime.shutdown(); }
   });
 });

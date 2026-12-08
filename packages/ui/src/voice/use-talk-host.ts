@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { VoiceSurfaceSchema } from "@matrix-os/contracts/voice-session";
 import type { z } from "zod/v4";
 import { createReplyPlayback, startMicCapture } from "./audio-io.js";
-import { createTalkController, type TalkController, type TalkDefaults, type TalkTrack, type VoiceTransport } from "./talk-controller.js";
+import { createTalkController, VoiceTransportError, type TalkController, type TalkDefaults, type TalkTrack, type VoiceTransport } from "./talk-controller.js";
 import { setTalkLevels } from "./talk-levels.js";
 import { talkStore } from "./talk-store.js";
 import { createListenerSet } from "../matrix-agent/listeners.js";
@@ -27,6 +27,24 @@ export function useActiveTalkController(): TalkController | null {
   return useSyncExternalStore(listeners.add, () => active, () => null);
 }
 
+/** Whether this computer offers talk; `update_required` is an older gateway (say "Update your computer to use talk"). */
+export type TalkAvailability = "unknown" | "available" | "unavailable" | "update_required";
+let availability: TalkAvailability = "unknown";
+function setAvailability(next: TalkAvailability) {
+  if (availability === next) return;
+  availability = next;
+  listeners.notify();
+}
+
+export function useTalkAvailability(): TalkAvailability {
+  return useSyncExternalStore(listeners.add, () => availability, () => "unknown");
+}
+
+/** The overlay's note when there is no mic, or undefined (only an older gateway needs saying). */
+export function useTalkNotice(): string | undefined {
+  return useTalkAvailability() === "update_required" ? "Update your computer to use talk." : undefined;
+}
+
 const browserAudio = {
   startMic: startMicCapture,
   createPlayback: createReplyPlayback,
@@ -38,15 +56,44 @@ const browserAudio = {
  */
 export function useTalkHost({ transport, surface, defaults, track }: { transport: VoiceTransport; surface: z.infer<typeof VoiceSurfaceSchema> | (() => z.infer<typeof VoiceSurfaceSchema>); defaults?: () => TalkDefaults; track?: TalkTrack }): TalkController {
   const [controller] = useState(() => createTalkController({ transport, audio: browserAudio, store: talkStore, surface, onLevels: setTalkLevels, ...(defaults ? { defaults } : {}), ...(track ? { track } : {}) }));
+  // The controller keeps the transport it was created with; the capability check uses the same one.
+  const [initialTransport] = useState(transport);
   useEffect(() => {
-    setActive(controller);
+    // The mic, the overlay's mic and the shortcut follow the active controller, which is published
+    // only once the computer says talk is available (a managed runtime without a provider says no).
+    // A failed check is retried once; until it succeeds there is no mic (fail closed).
+    const abort = new AbortController();
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    const check = (attempt: number) => {
+      Promise.resolve().then(() => initialTransport.capabilities(AbortSignal.any([abort.signal, AbortSignal.timeout(CAPABILITIES_TIMEOUT_MS)]))).then(
+        (capabilities) => {
+          if (abort.signal.aborted) return;
+          const offered = capabilities?.talk?.status === "available";
+          setAvailability(offered ? "available" : "unavailable");
+          if (offered) setActive(controller);
+        },
+        (error: unknown) => {
+          if (abort.signal.aborted) return;
+          if (error instanceof VoiceTransportError && error.code === "update_required") { setAvailability("update_required"); return; }
+          console.warn("[voice] capabilities unavailable:", error instanceof Error ? error.name : typeof error);
+          if (attempt === 0) retry = setTimeout(() => check(1), CAPABILITIES_RETRY_MS);
+        },
+      );
+    };
+    check(0);
     return () => {
-      setActive(null);
+      abort.abort();
+      if (retry) clearTimeout(retry);
+      if (active === controller) setActive(null);
+      setAvailability("unknown");
       void controller.stop().finally(() => controller.dispose());
     };
-  }, [controller]);
+  }, [controller, initialTransport]);
   return controller;
 }
+
+const CAPABILITIES_TIMEOUT_MS = 10_000;
+const CAPABILITIES_RETRY_MS = 30_000;
 
 function isTalkKey(event: KeyboardEvent): boolean {
   return event.code === "Space" && event.shiftKey && (event.metaKey || event.ctrlKey) && !event.altKey;
@@ -64,32 +111,44 @@ function isTalkRelease(event: KeyboardEvent): boolean {
  * push-to-talk, hold to talk and release to send (TK-1). Returns `press` for hosts
  * whose key-down arrives another way.
  */
-export function useTalkShortcut(controller: TalkController | null, enabled = true): () => void {
+export function useTalkShortcut(
+  controller: TalkController | null,
+  enabled = true,
+  subscribeToKeys?: (listener: (phase: "down" | "up", source: object) => void) => () => void,
+): () => void {
   useEffect(() => {
     if (!enabled || !controller) return;
-    let down = false;
+    let heldBy: object | null = null;
+    const onPhase = (phase: "down" | "up", source: object) => {
+      if (phase === "down" && !heldBy) {
+        heldBy = source;
+        void controller.press();
+      } else if (phase === "up" && heldBy === source) {
+        heldBy = null;
+        controller.release();
+      }
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || !isTalkKey(event)) return;
       event.preventDefault();
-      if (event.repeat || down) return;
-      down = true;
-      void controller.press();
+      if (!event.repeat) onPhase("down", window);
     };
     const onKeyUp = (event: KeyboardEvent) => {
-      if (!down || !isTalkRelease(event)) return;
-      down = false;
-      controller.release();
+      if (heldBy === window && isTalkRelease(event)) onPhase("up", window);
     };
-    const onBlur = () => { if (down) { down = false; controller.release(); } };
+    const onBlur = () => { if (heldBy) onPhase("up", heldBy); };
+    const unsubscribe = subscribeToKeys?.(onPhase);
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", onKeyUp, true);
     window.addEventListener("blur", onBlur);
     return () => {
+      unsubscribe?.();
+      onBlur();
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("blur", onBlur);
     };
-  }, [controller, enabled]);
+  }, [controller, enabled, subscribeToKeys]);
   return useCallback(() => {
     if (!controller) return;
     void controller.press();

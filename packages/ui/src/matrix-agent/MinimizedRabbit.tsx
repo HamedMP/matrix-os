@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentInboxTarget } from "../agent-inbox-model.js";
-import { RABBIT_SIZE, resolveRabbitPoint, type MatrixAgentView, type Point, type RabbitEdge, type Size } from "./placement.js";
+import { RABBIT_SIZE, placeHint, resolveRabbitPoint, type MatrixAgentView, type Point, type RabbitEdge, type Size } from "./placement.js";
 import { useRabbitPlacement, type RabbitPlacementStorage } from "./placement-store.js";
 import { useRabbitDrag } from "./use-rabbit-drag.js";
 import { useViewport } from "./use-viewport.js";
@@ -15,6 +15,9 @@ import { AttentionPeek } from "./AttentionPeek.js";
 
 const HOVER_DELAY_MS = 300;
 const EDGE_LABEL = { left: "left", right: "right", top: "top", bottom: "bottom" } as const;
+// Sizes the hints are placed by (one line, nowrap); generous so the clamp keeps them on screen.
+const DRAG_HINT_SIZE = { width: 200, height: 32 };
+const TUCKED_HINT_SIZE = { width: 300, height: 32 };
 
 function statusWord(attention: RabbitAttention): string {
   return attention.state === "needs" ? "needs you" : attention.state === "working" ? "working" : "idle";
@@ -24,7 +27,7 @@ function statusWord(attention: RabbitAttention): string {
 function HoverCard({ attention, left, top, zIndex }: { attention: RabbitAttention; left: number; top: number; zIndex: number }) {
   const activity = attention.topNeed?.title
     ?? (attention.runningCount > 0 ? `${attention.runningCount} agent${attention.runningCount === 1 ? "" : "s"} running` : "Nothing running");
-  return <div role="tooltip" className="matrix-agent-card" data-testid="rabbit-hover-card" style={{ left, top, zIndex }}>
+  return <div role="tooltip" className="matrix-agent-card ph-no-capture" data-testid="rabbit-hover-card" style={{ left, top, zIndex }}>
     <p className="matrix-agent-card-title">the rabbit · <span data-state={attention.state}>{statusWord(attention)}</span></p>
     <p className="matrix-agent-card-line">{activity}</p>
     {attention.needsCount > 0 ? <p className="matrix-agent-card-needs">{attention.needsCount} task{attention.needsCount === 1 ? "" : "s"} need{attention.needsCount === 1 ? "s" : ""} you</p> : null}
@@ -86,12 +89,14 @@ function BubbleAnnotations({ attention, point, dragging, zone, tucked, hover, vi
   attention: RabbitAttention; point: Point; dragging: boolean; zone: RabbitEdge | null; tucked: RabbitEdge | null; hover: boolean;
   viewport: Size; zIndex: number; onOpenTarget?: (target: AgentInboxTarget | undefined) => void;
 }) {
-  const below = point.top + RABBIT_SIZE + 6;
   if (dragging) {
-    return zone ? <div className="matrix-agent-hint" style={{ left: Math.max(8, point.left - 150), top: below, zIndex }}>Release to snap {EDGE_LABEL[zone]}</div> : null;
+    if (!zone) return null;
+    const at = placeHint(point, DRAG_HINT_SIZE, viewport);
+    return <div className="matrix-agent-hint" style={{ left: at.left, top: at.top, zIndex }}>Release to snap {EDGE_LABEL[zone]}</div>;
   }
   if (hover && tucked) {
-    return <div role="tooltip" className="matrix-agent-hint" style={{ left: Math.max(8, Math.min(point.left - 160, viewport.width - 300)), top: below, zIndex }}>Tucked into the edge · click or ⌘J to open</div>;
+    const at = placeHint(point, TUCKED_HINT_SIZE, viewport);
+    return <div role="tooltip" className="matrix-agent-hint" style={{ left: at.left, top: at.top, zIndex }}>Tucked into the edge · click or ⌘J to open</div>;
   }
   if (hover) {
     const left = Math.max(8, Math.min(point.left + RABBIT_SIZE / 2 - 120, viewport.width - 248));

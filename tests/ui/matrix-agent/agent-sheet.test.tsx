@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { readFile } from "node:fs/promises";
@@ -9,6 +9,12 @@ import { AgentSheet } from "../../../packages/ui/src/matrix-agent/AgentSheet";
 import { MobileRabbitFab, HOLD_TO_TALK_MS } from "../../../packages/ui/src/matrix-agent/MobileRabbitFab";
 import { createMatrixAgentStore, MatrixAgentStoreProvider } from "../../../packages/ui/src/matrix-agent/matrix-agent-store";
 
+const showModal = vi.fn(function (this: HTMLDialogElement) { this.open = true; });
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = showModal;
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+  showModal.mockClear();
+});
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 const NOW = Date.parse("2026-12-08T08:00:00Z");
 
@@ -22,6 +28,31 @@ function mount(store = createMatrixAgentStore({ now: () => NOW }), hold = { star
 }
 
 describe("Web Mobile rabbit and agent sheet", () => {
+  it("opens the sheet in the shared modal Dialog, so focus cannot reach the page behind it", () => {
+    const { store } = mount();
+    act(() => store.open());
+    const sheet = screen.getByTestId("agent-sheet");
+    expect(sheet.closest("dialog")).toHaveClass("matrix-dialog-overlay");
+    expect(sheet).toHaveClass("ph-no-capture");
+    expect(showModal).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a hold tied to the finger that started it when a second finger lands", () => {
+    vi.useFakeTimers();
+    const { store, hold } = mount();
+    const rabbit = screen.getByTestId("mobile-rabbit");
+    fireEvent.pointerDown(rabbit, { pointerId: 1 });
+    act(() => { vi.advanceTimersByTime(HOLD_TO_TALK_MS + 10); });
+    expect(hold.start).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(rabbit, { pointerId: 2 });
+    fireEvent.pointerUp(rabbit, { pointerId: 2 });
+    expect(hold.end).not.toHaveBeenCalled();
+    expect(store.getSnapshot().open).toBe(false);
+    fireEvent.pointerUp(rabbit, { pointerId: 1 });
+    expect(hold.end).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot().open).toBe(false);
+  });
+
   it("ends a hold when the pointer is lost outside the rabbit", () => {
     vi.useFakeTimers();
     const { hold } = mount();
@@ -51,7 +82,7 @@ describe("Web Mobile rabbit and agent sheet", () => {
     expect(store.getSnapshot().open).toBe(true);
     expect(screen.getByTestId("agent-sheet")).toBeInTheDocument();
     expect(screen.queryByTestId("mobile-rabbit")).toBeNull();
-    fireEvent.keyDown(screen.getByTestId("agent-sheet"), { key: "Escape" });
+    fireEvent(screen.getByRole("dialog", { name: "Matrix" }), new Event("cancel", { cancelable: true }));
     expect(store.getSnapshot().open).toBe(false);
   });
 

@@ -1,13 +1,29 @@
 import { randomBytes } from "node:crypto";
-import { VOICE_SESSION_LIMITS, type CreateVoiceSessionRequest } from "@matrix-os/contracts/voice-session";
+import { VOICE_SESSION_LIMITS, type CreateVoiceSessionRequest, type VoicePersonaId } from "@matrix-os/contracts/voice-session";
 
 export const MAX_VOICE_TICKETS = 64;
 
 export interface VoiceTicketGrant {
+  /** The principal the ticket was issued to: the computer's owner, or the respondent of a respondent grant. */
   ownerId: string;
   sessionId: string;
   epoch: number;
   request: CreateVoiceSessionRequest;
+  /** The owner's saved "Interrupt by speaking" choice when the ticket was issued; absent when unknown. */
+  interruptBySpeaking?: boolean;
+  /**
+   * Set only by the host-internal `openForRespondent`: the holder is an interview
+   * respondent the caller authorized and need not own the computer. Never set from
+   * an HTTP route.
+   */
+  respondent?: true;
+  /**
+   * What a respondent grant's issuer chose for the session: its voice and its length,
+   * already capped at the general limit. The language is `request.locale`. The
+   * client's start frame cannot change any of them.
+   */
+  persona?: VoicePersonaId;
+  maxSessionMs?: number;
 }
 
 /**

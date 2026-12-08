@@ -44,6 +44,39 @@ describe("MatrixAgentOverlay", () => {
     expect(screen.getByText("Matrix AI")).toBeInTheDocument();
   });
 
+  it("light-dismisses on a press outside, keeping the draft, but not from its own trigger", () => {
+    mount();
+    act(() => store.open());
+    fireEvent.change(screen.getByRole("textbox", { name: "Message Matrix" }), { target: { value: "half a thought" } });
+    const trigger = document.createElement("button");
+    trigger.setAttribute("data-matrix-agent-trigger", "");
+    document.body.appendChild(trigger);
+    try {
+      fireEvent.pointerDown(trigger);
+      expect(store.getSnapshot().open).toBe(true);
+      fireEvent.pointerDown(screen.getByRole("textbox", { name: "Message Matrix" }));
+      expect(store.getSnapshot().open).toBe(true);
+      fireEvent.pointerDown(screen.getByRole("button", { name: "opener" }));
+      expect(store.getSnapshot()).toMatchObject({ open: false, draft: "half a thought" });
+    } finally { trigger.remove(); }
+  });
+
+  it("adds a quick start below an unsent draft instead of replacing it", () => {
+    mount(<MatrixAgentOverlay port={{ ...port, submit: undefined }} zIndex={665} greetingName="Hamed" />);
+    act(() => store.open());
+    fireEvent.change(screen.getByRole("textbox", { name: "Message Matrix" }), { target: { value: "my half-written thought" } });
+    fireEvent.click(screen.getByRole("button", { name: /Plan my week/ }));
+    expect(store.getSnapshot().draft).toMatch(/^my half-written thought\n\n/);
+  });
+
+  it("says why there is no mic when the computer needs an update, and typing still works", () => {
+    mount(<MatrixAgentOverlay port={port} zIndex={665} greetingName="Hamed" talkNotice="Update your computer to use talk." />);
+    act(() => store.open());
+    expect(screen.getByText("Update your computer to use talk.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Talk to Matrix" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Message Matrix" })).toBeEnabled();
+  });
+
   it("leaves a removed chip out of the next turn only", async () => {
     mount();
     act(() => store.open({ context: CONTEXT }));

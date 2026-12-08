@@ -101,6 +101,11 @@ export const VoiceClientFrameSchema = z.discriminatedUnion("type", [
     turnMode: VoiceTurnModeSchema,
     persona: VoicePersonaIdSchema.optional(),
     locale: z.string().regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/).optional(),
+    /**
+     * "Interrupt by speaking" for this session (TK-5). Off: the owner's speech never
+     * cuts a reply short, only the `interrupt` frame does. Absent: the owner's saved choice.
+     */
+    interruptBySpeaking: z.boolean().optional(),
     input: InputPcmFormatSchema,
   }).strict(),
   z.object({ type: z.literal("audio"), seq: VoiceSeqSchema, data: VoiceAudioDataSchema }).strict(),

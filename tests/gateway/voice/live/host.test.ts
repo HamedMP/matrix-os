@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { VoiceServerFrameSchema, type VoiceServerFrame } from "@matrix-os/contracts/voice-session";
+import { VoiceServerFrameSchema, type VoiceServerEvent, type VoiceServerFrame } from "@matrix-os/contracts/voice-session";
 import { createVoiceSessionHost, type VoiceSocket } from "../../../../packages/gateway/src/voice/live/host.js";
 import { createVoiceSessionRegistry } from "../../../../packages/gateway/src/voice/live/registry.js";
 import { createMockVoiceAdapter } from "../../../../packages/gateway/src/voice/live/adapters/mock.js";
-import type { VoiceMediaAdapter } from "../../../../packages/gateway/src/voice/live/adapter.js";
+import type { VoiceAdapterEmit, VoiceMediaAdapter } from "../../../../packages/gateway/src/voice/live/adapter.js";
 
 function socket() {
   const frames: VoiceServerFrame[] = [];
@@ -126,6 +126,40 @@ describe("voice session host", () => {
   });
 });
 
+describe("Interrupt by speaking reaches the adapter (TK-5)", () => {
+  async function connectedWith(start: Record<string, unknown>, sessionDefault?: boolean) {
+    const connects: boolean[] = [];
+    const adapter: VoiceMediaAdapter = {
+      id: "mock", audioLocality: "cloud", supportsSpeed: false, outputSampleRateHz: 16000,
+      connect: async (options) => {
+        connects.push(options.interruptBySpeaking);
+        return { sendAudio: vi.fn(), setCapture: vi.fn(), sendText: vi.fn(), interrupt: vi.fn(), say: vi.fn(), close: vi.fn() };
+      },
+    };
+    const s = socket();
+    const h = createVoiceSessionHost({
+      sessionId: "vs_test", epoch: 1, ownerId: "owner", socket: s, adapter, onEnded: vi.fn(), log: () => undefined,
+      ...(sessionDefault === undefined ? {} : { interruptBySpeaking: sessionDefault }),
+    });
+    h.receive(JSON.stringify({ ...START, ...start }));
+    await vi.waitFor(() => expect(s.frames.some((frame) => frame.type === "ready")).toBe(true));
+    return connects;
+  }
+
+  it("uses the start frame's choice, then the session's saved choice, then on", async () => {
+    expect(await connectedWith({ interruptBySpeaking: false })).toEqual([false]);
+    expect(await connectedWith({ interruptBySpeaking: true }, false)).toEqual([true]);
+    expect(await connectedWith({}, false)).toEqual([false]);
+    expect(await connectedWith({})).toEqual([true]);
+  });
+
+  it("refuses a start frame whose choice is not a boolean", () => {
+    const { s, send } = host();
+    send({ ...START, interruptBySpeaking: "no" });
+    expect(s.frames.find((frame) => frame.type === "error")).toMatchObject({ code: "invalid_frame" });
+  });
+});
+
 describe("voice session registry", () => {
   function admit(registry: ReturnType<typeof createVoiceSessionRegistry>, ownerId: string, sessionId: string, now: () => number = Date.now) {
     const s = socket();
@@ -164,6 +198,205 @@ describe("voice session registry", () => {
     expect(live.s.frames.at(-1)).toMatchObject({ type: "ended", reason: "server_shutdown" });
     expect(registry.size()).toBe(0);
     expect(admit(registry, "c", "vs_c").result).toBe("closing");
+  });
+
+  /** A session that reached `ready` on a clock the test moves; pings never count as activity. */
+  async function readySession(registry: ReturnType<typeof createVoiceSessionRegistry>, now: () => number) {
+    const { s, result } = admit(registry, "owner", "vs_p", now);
+    if (typeof result === "string") throw new Error(result);
+    const send = (frame: unknown) => result.receive(JSON.stringify(frame));
+    send(START);
+    await vi.waitFor(() => expect(s.frames.some((frame) => frame.type === "ready")).toBe(true));
+    const ended = () => s.frames.filter((frame) => frame.type === "ended").map((frame) => frame.type === "ended" && frame.reason);
+    return { s, send, ended };
+  }
+
+  it("keeps a paused session for the 10-minute resume window, then ends it as paused_expired", async () => {
+    let at = 0;
+    const registry = createVoiceSessionRegistry({ now: () => at });
+    const { send, ended } = await readySession(registry, () => at);
+    send({ type: "pause" });
+    // Paused: no microphone frames arrive, and the heartbeat is not activity.
+    for (at = 30_000; at < 10 * 60_000; at += 30_000) {
+      send({ type: "ping", t: at });
+      registry.sweep();
+    }
+    expect(ended()).toEqual([]);
+    expect(registry.size()).toBe(1);
+    at = 10 * 60_000;
+    registry.sweep();
+    expect(ended()).toEqual(["paused_expired"]);
+    expect(registry.size()).toBe(0);
+    registry.shutdown();
+  });
+
+  it("counts the resume window from the first pause and returns to the 90 s idle deadline on resume", async () => {
+    let at = 0;
+    const registry = createVoiceSessionRegistry({ now: () => at });
+    const { send, ended } = await readySession(registry, () => at);
+    send({ type: "pause" });
+    at = 5 * 60_000;
+    // A repeated pause does not start a new window.
+    send({ type: "pause" });
+    send({ type: "resume" });
+    at += 89_000;
+    registry.sweep();
+    expect(ended()).toEqual([]);
+    at += 1_000;
+    registry.sweep();
+    expect(ended()).toEqual(["idle"]);
+    registry.shutdown();
+
+    at = 0;
+    const second = createVoiceSessionRegistry({ now: () => at });
+    const again = await readySession(second, () => at);
+    again.send({ type: "pause" });
+    at = 5 * 60_000;
+    again.send({ type: "pause" });
+    at = 10 * 60_000;
+    second.sweep();
+    expect(again.ended()).toEqual(["paused_expired"]);
+    second.shutdown();
+  });
+
+  it("ends a session at its own shorter length, and never lets one run past the general limit", () => {
+    let at = 0;
+    // No idle deadline here, so only the length can end a session.
+    const registry = createVoiceSessionRegistry({ now: () => at, idleMs: Number.MAX_SAFE_INTEGER });
+    const hostWith = (sessionId: string, maxSessionMs: number) => {
+      const s = socket();
+      const admitted = registry.admit(() => createVoiceSessionHost({
+        sessionId, epoch: 1, ownerId: sessionId, socket: s, adapter: createMockVoiceAdapter({ NODE_ENV: "test" }), now: () => at, maxSessionMs,
+        onEnded: (id) => registry.remove(id), log: () => undefined,
+      }), sessionId);
+      if (typeof admitted === "string") throw new Error(admitted);
+      return { s, admitted };
+    };
+    const short = hostWith("vs_short", 2 * 60_000);
+    const greedy = hostWith("vs_greedy", 24 * 60 * 60_000);
+    expect(greedy.admitted.maxSessionMs).toBe(30 * 60_000);
+    at = 2 * 60_000 - 1;
+    registry.sweep();
+    expect(short.s.frames).toEqual([]);
+    at = 2 * 60_000;
+    registry.sweep();
+    expect(short.s.frames.at(-1)).toMatchObject({ type: "ended", reason: "max_duration" });
+    expect(greedy.s.frames).toEqual([]);
+    at = 30 * 60_000;
+    registry.sweep();
+    expect(greedy.s.frames.at(-1)).toMatchObject({ type: "ended", reason: "max_duration" });
+    registry.shutdown();
+  });
+
+  it("still ends a paused session at the overall session length", async () => {
+    let at = 0;
+    const registry = createVoiceSessionRegistry({ now: () => at });
+    const { send, ended } = await readySession(registry, () => at);
+    at = 25 * 60_000;
+    send({ type: "pause" });
+    at = 30 * 60_000;
+    registry.sweep();
+    expect(ended()).toEqual(["max_duration"]);
+    registry.shutdown();
+  });
+});
+
+describe("the idle deadline counts voice activity, not frames", () => {
+  /** A ready hands-free session on a clock the test moves, with an adapter that says only what the test tells it to. */
+  async function session() {
+    const clock = { at: 0 };
+    let emit: VoiceAdapterEmit = () => undefined;
+    const adapter: VoiceMediaAdapter = {
+      id: "mock", audioLocality: "cloud", supportsSpeed: false, outputSampleRateHz: 16000,
+      connect: async (options) => {
+        emit = options.emit;
+        return { sendAudio: vi.fn(), setCapture: vi.fn(), sendText: vi.fn(), interrupt: vi.fn(), say: vi.fn(), close: vi.fn() };
+      },
+    };
+    const registry = createVoiceSessionRegistry({ now: () => clock.at });
+    const s = socket();
+    const admitted = registry.admit(() => createVoiceSessionHost({
+      sessionId: "vs_idle", epoch: 1, ownerId: "owner", socket: s, adapter, now: () => clock.at, onEnded: (id) => registry.remove(id), log: () => undefined,
+    }), "owner");
+    if (typeof admitted === "string") throw new Error(admitted);
+    const send = (frame: unknown) => admitted.receive(JSON.stringify(frame));
+    send(START);
+    await vi.waitFor(() => expect(s.frames.some((frame) => frame.type === "ready")).toBe(true));
+    let seq = 0;
+    /** One second of the open microphone: a frame of `amplitude` and a heartbeat, then a sweep. */
+    const second = (amplitude: number) => {
+      clock.at += 1_000;
+      send({ type: "audio", seq: seq += 1, data: pcm(20, amplitude) });
+      send({ type: "ping", t: clock.at });
+      registry.sweep();
+    };
+    const ended = () => s.frames.filter((frame) => frame.type === "ended").map((frame) => frame.type === "ended" && frame.reason);
+    return { clock, registry, send, second, ended, provider: (event: VoiceServerEvent) => emit(event) };
+  }
+
+  it("ends a hands-free session whose owner walked away, though the open mic keeps sending silence", async () => {
+    const { clock, registry, second, ended } = await session();
+    for (let index = 0; index < 89; index += 1) second(0);
+    expect(ended()).toEqual([]);
+    second(0);
+    expect(clock.at).toBe(90_000);
+    expect(ended()).toEqual(["idle"]);
+    registry.shutdown();
+  });
+
+  it("does not count room noise under the voice threshold", async () => {
+    const { registry, second, ended } = await session();
+    for (let index = 0; index < 90; index += 1) second(300);
+    expect(ended()).toEqual(["idle"]);
+    registry.shutdown();
+  });
+
+  it("restarts the deadline on speech, on typed input and on a provider turn", async () => {
+    const { clock, registry, send, second, ended, provider } = await session();
+    for (let index = 0; index < 60; index += 1) second(0);
+    second(8_000);
+    for (let index = 0; index < 89; index += 1) second(0);
+    expect(ended()).toEqual([]);
+    send({ type: "text_input", text: "still here" });
+    for (let index = 0; index < 89; index += 1) second(0);
+    expect(ended()).toEqual([]);
+    // The provider heard the owner, even if the frames were too quiet for the gateway's own threshold.
+    provider({ type: "transcript.provisional", turnId: "vturn_1", text: "hello" });
+    for (let index = 0; index < 89; index += 1) second(0);
+    expect(ended()).toEqual([]);
+    second(0);
+    expect(clock.at).toBe((61 + 89 + 89 + 90) * 1_000);
+    expect(ended()).toEqual(["idle"]);
+    registry.shutdown();
+  });
+
+  it("counts from the end of a reply the owner is still hearing, and from an interruption that cut it", async () => {
+    const long = await session();
+    // Two minutes of reply audio, generated at once: it is still playing long after the last frame was sent.
+    for (let index = 0; index < 200; index += 1) long.provider({ type: "response.audio", responseId: "vresp_1", data: pcm(600, 4_000) });
+    for (let index = 0; index < 120 + 89; index += 1) long.second(0);
+    expect(long.ended()).toEqual([]);
+    long.second(0);
+    expect(long.ended()).toEqual(["idle"]);
+    long.registry.shutdown();
+
+    // A tap or shortcut interrupt, a provider interruption, and Pause then Resume each stop the playback.
+    const cuts: Array<(cut: Awaited<ReturnType<typeof session>>) => void> = [
+      (cut) => cut.send({ type: "interrupt", responseId: "vresp_1", playedThroughMs: 10_000 }),
+      (cut) => cut.provider({ type: "interrupted", responseId: "vresp_1" }),
+      (cut) => { cut.send({ type: "pause" }); cut.send({ type: "resume" }); },
+    ];
+    for (const stop of cuts) {
+      const cut = await session();
+      for (let index = 0; index < 200; index += 1) cut.provider({ type: "response.audio", responseId: "vresp_1", data: pcm(600, 4_000) });
+      for (let index = 0; index < 10; index += 1) cut.second(0);
+      stop(cut);
+      for (let index = 0; index < 89; index += 1) cut.second(0);
+      expect(cut.ended()).toEqual([]);
+      cut.second(0);
+      expect(cut.ended()).toEqual(["idle"]);
+      cut.registry.shutdown();
+    }
   });
 });
 
