@@ -307,3 +307,9 @@
 .st-checklist-keys { margin: 0; display: flex; align-items: center; gap: 6px; font: var(--studio-text-small); color: var(--studio-text-faint); }
 .st-empty-with-checklist { display: flex; flex-direction: column; align-items: center; gap: 20px; margin: auto; padding: 24px; }
 .st-page-covered { display: contents; }
+
+/* Computers page `3046:9018` and add chooser `3086:35717` */
+.st-add-computer { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+.st-computer-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font: var(--studio-text-small); }
+.st-computer-facts dt { color: var(--studio-text-faint); }
+.st-computer-facts dd { margin: 0; color: var(--studio-text-primary); }

@@ -2,6 +2,8 @@ import type { ShortcutActionId } from "@matrix-os/contracts/keyboard-shortcuts";
 import { create } from "zustand";
 import { useTabs, type Tab } from "../../stores/tabs";
 import { closeApp, focusApp } from "../desktop-shell/app-switching";
+import type { SidebarRow } from "@matrix-os/ui/studio";
+import { localSessionName } from "../terminal-window/use-local-terminals";
 
 const MAX_HIDDEN = 50;
 
@@ -101,4 +103,21 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
   }
   if (id === "app.show-desktop" || id.startsWith("app.tile-") || id === "app.minimize" || id === "app.toggle-full-size" || id === "app.restore-size") return true;
   return false;
+}
+
+/**
+ * Opens a sidebar row as a Studio tab: This Mac / SSH terminals through the local engine, the current
+ * computer's terminals by address, projects as project tabs. Other computers' sessions open with B4.
+ */
+export function openStudioRow(row: SidebarRow, currentComputerId: string): void {
+  const open = useTabs.getState().openTab;
+  if (row.type === "session" && (row.computerId === "local" || row.computerId.startsWith("ssh:"))) {
+    open({ kind: "terminal", title: row.session.title, sessionName: localSessionName(row.session.id) });
+  } else if (row.type === "session" && row.computerId === currentComputerId) {
+    open({ kind: "terminal", title: row.session.title, sessionName: row.session.id });
+  } else if (row.type === "project" && row.computerId === currentComputerId && row.project.id !== "__loose__") {
+    open({ kind: "project", title: row.project.name, projectSlug: row.project.id });
+  } else return;
+  const id = useTabs.getState().activeTabId;
+  if (id) activateStudioTab(id);
 }
