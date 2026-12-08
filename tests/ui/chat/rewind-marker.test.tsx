@@ -97,3 +97,17 @@ it("rereads the rewind when the transcript changes and ignores a late Undo from 
   await act(async () => { release(); await pending; });
   expect(first.result.current.rewind?.throughMessageId).toBe(otherIds[1]);
 });
+
+// Fault: a timeout during Undo hides the marker although nothing changed on the server, so Undo cannot be retried.
+it("keeps the Undo marker after a temporary Undo failure", async () => {
+  const real = createWs5ChatClient(h.request);
+  let fail = true;
+  const client = { ...real, undoRewind: async (...args: Parameters<typeof real.undoRewind>) => { if (fail) { fail = false; throw Object.assign(new Error("timeout"), { status: 503 }); } return real.undoRewind(...args); } };
+  const { result } = renderHook(() => useChatBranching({ client, chatId }));
+  await act(async () => { await result.current.rewindTo(ids[3]!); });
+  await act(async () => { await result.current.undoRewind(); });
+  expect(result.current.rewind).not.toBeNull();
+  await act(async () => { await result.current.undoRewind(); });
+  expect(result.current.rewind).toBeNull();
+  expect(await visible()).toBe("8");
+});
