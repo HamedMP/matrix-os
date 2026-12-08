@@ -95,3 +95,13 @@ describe("Today home busy time follows the free-time rule", () => {
     expect(next.map((item) => [item.title, item.day])).toEqual([["Offsite", "2026-11-24"]]);
   });
 });
+
+describe("Today home on a day the clocks change", () => {
+  // Fault: elapsed minutes are read as clock minutes, so a 13:00 meeting blocks 12:00 after spring-forward.
+  it("blocks the meeting's clock time on New York's spring-forward day", () => {
+    const now = Date.parse("2027-03-14T14:00:00Z"); // 10:00 EDT
+    const meeting = event({ id: "m", title: "Lunch review", start: "2027-03-14T17:00:00Z", end: "2027-03-14T18:00:00Z" }); // 13:00-14:00 EDT
+    const timeline = todayTimeline({ events: [meeting], proposals: [], timeZone: ZONE, now, allAccountsAnswered: true });
+    expect(timeline.filter((entry) => entry.kind === "free").map((entry) => `${entry.minute}+${(entry as { minutes: number }).minutes}`)).toEqual(["600+180", "840+240"]);
+  });
+});
