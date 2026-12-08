@@ -2,7 +2,6 @@ import type { CSSProperties } from "react";
 import { inboxPill, type InboxActionType } from "@matrix-os/contracts/agents-orchestration";
 import { formatAge, type InboxRowModel } from "./inbox-model.js";
 import { DOT, PILL_LABEL, PILL_STYLE, rowSubtitle } from "./inbox-presentation.js";
-import type { CSSProperties } from "react";
 
 const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
 
