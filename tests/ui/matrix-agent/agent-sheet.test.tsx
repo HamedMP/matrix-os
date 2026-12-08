@@ -22,6 +22,17 @@ function mount(store = createMatrixAgentStore({ now: () => NOW }), hold = { star
 }
 
 describe("Web Mobile rabbit and agent sheet", () => {
+  it("opens from an assistive-technology click, and a pointer tap opens it once", () => {
+    const { store } = mount();
+    fireEvent.click(screen.getByTestId("mobile-rabbit"));
+    expect(store.getSnapshot().open).toBe(true);
+    act(() => store.close());
+    const before = store.getSnapshot().openGeneration;
+    fireEvent.pointerDown(screen.getByTestId("mobile-rabbit"));
+    fireEvent.pointerUp(screen.getByTestId("mobile-rabbit"));
+    expect(store.getSnapshot().openGeneration).toBe(before + 1);
+  });
+
   it("taps the rabbit open into a half-height sheet that closes on Escape", () => {
     const { store } = mount();
     fireEvent.pointerDown(screen.getByTestId("mobile-rabbit"));

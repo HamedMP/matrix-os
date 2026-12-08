@@ -459,3 +459,8 @@
 .matrix-talk-accepted { animation: matrix-talk-accept 400ms ease-out 80ms 1 both; }
 @keyframes matrix-talk-accept { 0% { opacity: 0; transform: scale(0.96); } 40% { opacity: 1; color: #2e7d4f; transform: scale(1.04); } 100% { opacity: 1; transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) { .matrix-talk-accepted { animation: none; } }
+
+/* Inline talk (Discover interviews). */
+.matrix-talk-inline { position: static; left: auto; bottom: auto; width: 100%; transform: none; }
+.matrix-talk-ticketed { display: flex; flex-direction: column; gap: 10px; }
+.matrix-talk-question { font-size: 15px; font-weight: 500; }
