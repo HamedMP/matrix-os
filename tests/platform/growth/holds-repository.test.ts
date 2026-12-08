@@ -110,7 +110,9 @@ describe('waitlist holds', () => {
     await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
     const port = createFreeCapacityPort({ regionId: REGION.id });
     expect(await db.transaction((trx) => port.admit(trx, { clerkUserId: 'user_stranger', at: T0 }))).toBe('busy');
-    expect(await db.transaction((trx) => port.admit(trx, { clerkUserId: 'user_held', at: T0 }))).toBe('ok');
+    expect(await port.reservation(db, { clerkUserId: 'user_held', at: T0 })).toBe('live');
+    expect(await port.peek(db, { clerkUserId: 'user_held', at: T0 })).toBe('ok');
+    expect(await db.transaction((trx) => port.admit(trx, { clerkUserId: 'user_held', at: T0 }))).toBe('busy');
   });
 
   it('gives exactly one success to 20 concurrent claims of one hold', async () => {

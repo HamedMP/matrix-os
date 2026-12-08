@@ -5,6 +5,8 @@ import type { PlatformDB } from '../db.js';
 import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
 import { countsAsFreeOwner, freeOwnerAdmissionExists } from '../free-tier/invites.js';
 import { hasOtherLiveRuntime, paidRightsEnded, storedEntitlementEnded } from '../free-tier/former-paid-owner.js';
+import { MAX_HOLD_REVISION, releaseHold } from './hold-release.js';
+export { releaseStaffInviteHolds } from './hold-release.js';
 import { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS, liveHoldWindow, readRegionOccupancy } from './capacity-port.js';
 
 export { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS };
@@ -19,7 +21,6 @@ export { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS };
 
 export const HOLD_DURATION_MS = 48 * 3_600_000;
 export const MAX_INVITES_PER_ACTION = 1_000;
-const MAX_HOLD_REVISION = 1_000_000;
 const AUTO_TARGET_FRACTION = 0.9;
 
 /** The free-tier capacity lock key (free-tier/provision-free-runtime.ts); every admission and hold takes it. */
@@ -146,7 +147,8 @@ async function inviteOne(
     }
     await trx.executor.insertInto('growth_waitlist_holds').values({
       id: holdId, entry_id: entry.id, region_id: input.regionId, clerk_user_id: entry.clerk_user_id,
-      token_hash: null, expires_at: expiresAt, claimed_at: null, released_at: null, created_at: atIso,
+      token_hash: null, expires_at: expiresAt, claimed_at: null, released_at: null,
+      created_at: inviteId === null ? sql`clock_timestamp()` : atIso,
       growth_invite_id: inviteId,
     }).execute();
     await trx.executor.updateTable('growth_waitlist_entries')
@@ -315,38 +317,6 @@ function releasableHold(db: PlatformDB, input: HoldTime) {
 function ownerHoldIsLive(db: PlatformDB, { at, maxProvisionAttempts }: HoldTime) {
   const admitted = freeOwnerAdmissionExists(db, at, 'growth_waitlist_holds.clerk_user_id', maxProvisionAttempts);
   return sql<boolean>`((${liveHoldWindow(at)}) OR (released_at IS NULL AND claimed_at IS NOT NULL AND ${admitted}))`;
-}
-
-/** The owner and capacity locks are held. Expiring the entry preserves its place for rejoin. */
-async function releaseHold(trx: PlatformDB, eligible: ReturnType<typeof releasableHold>, at: Date) {
-  const atIso = at.toISOString();
-  const hold = await trx.executor.updateTable('growth_waitlist_holds')
-    .set({ released_at: atIso, revision: sql<number>`LEAST(revision + 1, ${MAX_HOLD_REVISION})` })
-    .where(eligible)
-    .returning(['id', 'entry_id', 'clerk_user_id', 'region_id', 'growth_invite_id', 'claimed_at']).executeTakeFirst();
-  if (!hold) return undefined;
-  const entry = await trx.executor.updateTable('growth_waitlist_entries')
-    .set({ status: 'expired', updated_at: atIso })
-    .where('id', '=', hold.entry_id).where('status', '=', hold.claimed_at ? 'claimed' : 'invited')
-    .returning('seq').executeTakeFirst();
-  if (entry) {
-    await trx.executor.insertInto('growth_waitlist_rejoin_positions')
-      .values({ clerk_user_id: hold.clerk_user_id, region_id: hold.region_id, seq: String(entry.seq) })
-      .onConflict((oc) => oc.columns(['clerk_user_id', 'region_id']).doUpdateSet({
-        seq: sql<string>`GREATEST(growth_waitlist_rejoin_positions.seq, excluded.seq)`,
-      })).execute();
-  }
-  if (hold.growth_invite_id) {
-    await trx.executor.deleteFrom('free_tier_invites')
-      .where('clerk_user_id', '=', hold.clerk_user_id)
-      .where('growth_invite_id', '=', hold.growth_invite_id)
-      .where('consumed_at', 'is', null)
-      .where((eb) => eb.not(eb.exists(eb.selectFrom('growth_waitlist_holds').select('id')
-        .whereRef('growth_waitlist_holds.growth_invite_id', '=', 'free_tier_invites.growth_invite_id')
-        .where('released_at', 'is', null))))
-      .execute();
-  }
-  return hold;
 }
 
 /** Installs a new random token when the caller explicitly requests rotation. */
