@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import catalogJson from '../../../home/system/app-gallery.json' with { type: 'json' };
 import { AppGalleryCatalogSchema } from '../../../packages/contracts/src/app-gallery.js';
-import { StoreCatalogPageSchema, StoreListingSchema } from '../../../packages/contracts/src/store/index.js';
+import { STORE_LINK_COOKIE, StoreCatalogPageSchema, StoreListingSchema, storeLinkListingId } from '../../../packages/contracts/src/store/index.js';
 import { insertUserMachine, type PlatformDB } from '../../../packages/platform/src/db.js';
 import { buildPlatformSyncVerificationToken } from '../../../packages/platform/src/platform-token.js';
 import { createStoreMachineRoutes, createStorePermalinkRoutes, createStoreRoutes } from '../../../packages/platform/src/store/routes.js';
@@ -254,6 +254,12 @@ describe('platform store permalinks (Codex P1-14)', () => {
       const opened = await hono.request(new URL(listing.permalink!).pathname);
       expect(opened.status).toBe(302);
       expect(opened.headers.get('location')).toBe(`https://app.matrix-os.com/?store=${encodeURIComponent(listing.id)}`);
+      // Sign-in and choosing a computer drop the query, so the validated id also rides in a
+      // short-lived cookie on the app origin, which the shell reads once it is up (storeLinkListingId).
+      const cookie = opened.headers.get('set-cookie') ?? '';
+      expect(cookie.split(';').map(part => part.trim())).toEqual(expect.arrayContaining([`${STORE_LINK_COOKIE}=${encodeURIComponent(listing.id)}`, 'Max-Age=1800', 'Path=/', 'Secure', 'SameSite=Lax']));
+      expect(cookie).not.toMatch(/httponly/i);
+      expect(storeLinkListingId('', cookie.split(';')[0]!)).toBe(listing.id);
     }
   });
 
@@ -262,6 +268,7 @@ describe('platform store permalinks (Codex P1-14)', () => {
     for (const id of ['org-live', 'link-live', 'draft-one', 'never-published']) {
       const opened = await hono.request(`/store/listing/${id}`);
       expect(opened.status, id).toBe(404);
+      expect(opened.headers.get('set-cookie')).toBeNull();
       expect(await opened.json()).toEqual({ error: 'not_found' });
     }
     expect((await hono.request('/store/listing/..%2Fetc')).status).toBe(400);

@@ -8,6 +8,7 @@ import {
   detectExternalResources,
   detectObfuscation,
   detectRemoteCode,
+  isReservedStoreSlug,
   scanDeterministicSecrets,
   validateStoreArtifact,
   type StoreCheckId,
@@ -123,6 +124,12 @@ export async function runChecksOnce(db: PlatformDB, artifacts: StoreArtifactStor
   });
   if (!claimed) return null;
   const results = await checkStoredArtifact(artifacts, claimed.artifact_sha256, claimed.capabilities);
+  // A name no computer installs (accepted before submission refused it) fails here, with a reason
+  // the publisher sees, instead of going live and failing on every Get.
+  const listing = await db.executor.selectFrom('store_listings').select(['slug', 'first_party']).where('id', '=', claimed.listing_id).executeTakeFirst();
+  if (listing && !listing.first_party && isReservedStoreSlug(listing.slug)) {
+    results.splice(0, results.length, ...results.filter(row => row.checkId !== 'manifest'), { checkId: 'manifest', status: 'failed', detail: 'reserved_slug' });
+  }
   const rows = STORE_REQUIRED_CHECK_IDS.map(checkId => results.find(row => row.checkId === checkId) ?? { checkId, ...NOT_REACHED });
   const at = now().toISOString();
   return db.transaction(async trx => {

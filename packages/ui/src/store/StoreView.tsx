@@ -38,6 +38,8 @@ export interface StoreViewProps {
   port: StorePort;
   /** The view a launch opens (⌘K "My apps", "Publish an app", "Search the Store"). */
   initialView?: StoreInitialView;
+  /** A share link's listing: the Store opens on its detail, and Back leads to `initialView`. */
+  initialListingId?: string;
 }
 
 function Skeleton({ loading }: { loading: boolean }) {
@@ -176,13 +178,14 @@ function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, 
   }
 }
 
-function initialRoute(view: StoreInitialView): Route {
-  return view === "my-apps" ? { kind: "my-apps" } : view === "publishing" ? { kind: "publishing" } : { kind: "discover" };
+function initialRoute(view: StoreInitialView, listingId?: string): Route {
+  const from: Route = view === "my-apps" ? { kind: "my-apps" } : view === "publishing" ? { kind: "publishing" } : { kind: "discover" };
+  return listingId ? { kind: "listing", id: listingId, from } : from;
 }
 
-export function StoreView({ port, initialView = "discover" }: StoreViewProps) {
+export function StoreView({ port, initialView = "discover", initialListingId }: StoreViewProps) {
   const client = useMemo(() => createStoreClient(port), [port]);
-  const [route, setRoute] = useState<Route>(() => initialRoute(initialView));
+  const [route, setRoute] = useState<Route>(() => initialRoute(initialView, initialListingId));
   const [home, retryHome] = useStoreLoad("home", signal => client.home(signal));
   const [inventory, refreshInventory] = useStoreLoad("inventory", signal => client.connections(signal));
   const [installing, setInstalling] = useState<StoreListingView | null>(null);

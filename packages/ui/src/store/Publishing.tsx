@@ -36,6 +36,7 @@ function PickApp({ client, onPick, busy }: { client: StoreClient; onPick(slug: s
                     <strong>{app.name}</strong>
                     <span className="mxst-meta">{app.tables} table{app.tables === 1 ? "" : "s"}{app.updatedAt ? ` · updated ${new Date(app.updatedAt).toLocaleDateString()}` : ""}{app.draftId ? " · Draft" : ""}</span>
                     {app.blockedReason === "needs_server" ? <span className="mxst-inline-error">This app needs a server and can't be published yet.</span> : null}
+                    {app.blockedReason === "reserved_name" ? <span className="mxst-inline-error">Matrix already has an app with this name. Rename this app's folder to publish it.</span> : null}
                   </span>
                   <Button variant="secondary" size="sm" disabled={busy || app.blockedReason !== null} onClick={() => onPick(app.slug)}>{app.draftId ? "Continue" : "Publish"}</Button>
                 </li>
@@ -71,7 +72,6 @@ const canPublishAs = (visibility: StorePublishDraft["visibility"]) => VISIBILITY
 function Visibility({ draft, busy, onSave }: { draft: StorePublishDraft; busy: boolean; onSave(visibility: StorePublishDraft["visibility"], autoUpdate: boolean): void }) {
   // A draft saved with a choice that is not available opens on Public.
   const [visibility, setVisibility] = useState<StorePublishDraft["visibility"]>(canPublishAs(draft.visibility) ? draft.visibility : "public");
-  const [autoUpdate, setAutoUpdate] = useState(draft.autoUpdate);
   return (
     <section aria-labelledby="mxst-visibility" className="mxst-form">
       <h3 id="mxst-visibility" className="mxst-section-title">Who can get it</h3>
@@ -83,9 +83,11 @@ function Visibility({ draft, busy, onSave }: { draft: StorePublishDraft; busy: b
           </label>
         ))}
       </div>
-      <label className="mxst-inline-check"><input type="checkbox" checked={autoUpdate} onChange={e => setAutoUpdate(e.target.checked)} /> Send updates automatically</label>
+      {/* Nothing delivers an update automatically yet, so the choice is shown, off, and saved off. */}
+      <label className="mxst-inline-check" data-disabled="true"><input type="checkbox" checked={false} disabled readOnly aria-describedby="mxst-auto-update-note" /> Send updates automatically</label>
+      <p id="mxst-auto-update-note" className="mxst-muted">Not available yet. People who install your app choose when to update it.</p>
       <p className="mxst-muted">Every listing gets automated checks. Public apps also get a human review on first publish.</p>
-      <div className="mxst-dialog__actions"><Button variant="primary" size="sm" disabled={busy} onClick={() => onSave(visibility, autoUpdate)}>Continue</Button></div>
+      <div className="mxst-dialog__actions"><Button variant="primary" size="sm" disabled={busy} onClick={() => onSave(visibility, false)}>Continue</Button></div>
     </section>
   );
 }

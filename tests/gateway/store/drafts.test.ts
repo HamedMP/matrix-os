@@ -129,6 +129,21 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect((await send(build(), "POST", "/api/store/drafts", { type: "create", appSlug: "server-app" })).status).toBe(409);
   });
 
+  it("refuses an owner-built app whose folder carries a Matrix app's name (Codex r5 P1-3)", async () => {
+    // No computer installs a community app as `agenda` (installCommunityApp), so it is never drafted.
+    await makeApp("agenda", { name: "My Agenda" }, { "index.html": "x" });
+    const items = (await (await build().request("/api/store/publish/apps")).json()).items as { slug: string; blockedReason: string | null }[];
+    expect(items.find(i => i.slug === "agenda")?.blockedReason).toBe("reserved_name");
+    expect(items.find(i => i.slug === "garden")?.blockedReason).toBeNull();
+    expect((await send(build(), "POST", "/api/store/drafts", { type: "create", appSlug: "agenda" })).status).toBe(409);
+  });
+
+  it("a new draft does not promise automatic updates (Codex r5 P2)", async () => {
+    // Nothing delivers an update automatically yet; installers update by hand.
+    const draft = StorePublishDraftSchema.parse(await (await send(build(), "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
+    expect(draft.autoUpdate).toBe(false);
+  });
+
   it("returns not_found for an unknown draft even when the draft slots lock is held", async () => {
     const app = build();
     const held = holdNextDraftSave();

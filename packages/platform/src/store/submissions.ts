@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
-import { STORE_ARTIFACT_JSON_MAX_BYTES, STORE_ARTIFACT_LIMITS, STORE_ARTIFACT_MAX_BYTES, StoreArtifactSchema, StoreError, type StoreArtifact, type StoreCheckId, type StorePublisherListing, type StoreSubmission } from '@matrix-os/contracts/store';
+import { STORE_ARTIFACT_JSON_MAX_BYTES, STORE_ARTIFACT_LIMITS, STORE_ARTIFACT_MAX_BYTES, StoreArtifactSchema, StoreError, isReservedStoreSlug, type StoreArtifact, type StoreCheckId, type StorePublisherListing, type StoreSubmission } from '@matrix-os/contracts/store';
 import type { PlatformDB } from '../db.js';
-import { tryLockStoreArtifact, type StoreArtifactStore } from './artifact-store.js';
+import { readArtifactBody, tryLockStoreArtifact, type StoreArtifactStore } from './artifact-store.js';
 import { resolveOrgRole } from './org-store.js';
 import { recordStoreDelivery } from './ratings-repository.js';
 import type { StoreSigner } from './signing.js';
@@ -79,7 +79,10 @@ export async function submitStoreVersion(db: PlatformDB, artifacts: StoreArtifac
     if (size > STORE_ARTIFACT_LIMITS.maxFileBytes || totalBytes > STORE_ARTIFACT_MAX_BYTES) throw new StoreError('too_large');
   }
   const s = input.submission;
-  const publisherId = `person:${createHash('sha256').update(input.ownerId).digest('hex').slice(0, 24)}`;
+  // No computer would install it (isReservedStoreSlug): refused before anything is stored. The
+  // computer's publish list names the reason, so its owner renames the app first.
+  if (isReservedStoreSlug(s.appSlug)) throw new StoreError('invalid_request');
+  const publisherId =`person:${createHash('sha256').update(input.ownerId).digest('hex').slice(0, 24)}`;
   const listingId = `${publisherId.slice(7, 19)}:${s.appSlug}`;
   const early = await acceptSubmission(db, listingId, s.requestId);
   if (early.replay) return early.replay;
@@ -119,7 +122,10 @@ export async function submitStoreVersion(db: PlatformDB, artifacts: StoreArtifac
       manifest: JSON.stringify({ name: s.listing.name, tagline: s.listing.tagline, description: s.listing.about || s.listing.tagline, category: s.listing.category, visibility: s.visibility, ...(s.requestId ? { requestId: s.requestId } : {}) }),
       min_matrix_version: s.minMatrixVersion ?? null, artifact_sha256: s.artifact.sha256, artifact_bytes: bytes.length, signature: null, signing_key_id: null,
       scrub_summary: JSON.stringify(s.scrubSummary), release_notes: null, state: 'checks', review_required: reviewRequired,
-      auto_update: s.autoUpdate, submitted_at: now, decided_at: null,
+      // Recorded off whatever was sent: nothing delivers an update automatically yet, and a version
+      // on record as opted in would start receiving them when delivery ships. Store `s.autoUpdate`
+      // together with that delivery.
+      auto_update: false, submitted_at: now, decided_at: null,
     }).execute();
     // Recency only (no listing details change): the creator's list shows the submitted listing first,
     // so its timeline is found even with more listings than the list holds.
@@ -203,9 +209,12 @@ export async function decideStoreReview(db: PlatformDB, input: { versionId: stri
 /**
  * Points the listing at its new live version and applies that version's details, capabilities and
  * visibility. A removed listing is never revived (returns false). Older live versions are
- * superseded, never deleted.
+ * superseded, never deleted. A community listing under a reserved name (isReservedStoreSlug,
+ * accepted before submission refused those) is never promoted either: no computer installs it.
  */
 export async function goLive(trx: PlatformDB, listingId: string, versionId: string, now: string): Promise<boolean> {
+  const listing = await trx.executor.selectFrom('store_listings').select(['slug', 'first_party']).where('id', '=', listingId).executeTakeFirst();
+  if (!listing || (!listing.first_party && isReservedStoreSlug(listing.slug))) return false;
   const version = await trx.executor.selectFrom('store_listing_versions').select(['manifest', 'capabilities']).where('id', '=', versionId).executeTakeFirstOrThrow();
   const details = (typeof version.manifest === 'string' ? JSON.parse(version.manifest) : version.manifest) as { name?: string; tagline?: string; description?: string; category?: string; visibility?: 'public' | 'org' | 'link' };
   const caps = (typeof version.capabilities === 'string' ? JSON.parse(version.capabilities) : version.capabilities) as { name: string }[];
@@ -245,24 +254,45 @@ async function mayDownloadArtifact(db: PlatformDB, listing: { visibility: 'publi
  * This is the delivery point: with `delivery` (the computer being served), the delivery is on
  * record before the bytes are returned, which is what lets that computer confirm an install later
  * (recordStoreInstall). An artifact that cannot be recorded as delivered is not served.
+ *
+ * The artifact comes back as a stream (`bytes`), opened and not yet read: the download route
+ * encodes it a chunk at a time, so no caller holds a whole artifact. The caller reads `bytes` to
+ * the end or cancels it. `signal` ends the object store request.
  */
-export async function signedArtifactFor(db: PlatformDB, artifacts: StoreArtifactStore, signer: { keyId: string; sign(input: { listingId: string; versionId: string; artifactSha256: string; reviewState: string }): string }, listingId: string, ownerId: string, delivery?: { machineId: string; now?: Date }) {
+export async function openSignedArtifact(db: PlatformDB, artifacts: StoreArtifactStore, signer: ArtifactSigner, listingId: string, ownerId: string, delivery?: { machineId: string; now?: Date }, signal?: AbortSignal) {
   const row = await db.executor.selectFrom('store_listings as l').innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id').innerJoin('store_publishers as p', 'p.id', 'l.publisher_id')
     .select(['l.id', 'l.slug', 'l.name', 'l.visibility', 'l.org_id', 'p.owner_clerk_id', 'v.id as versionId', 'v.version', 'v.state', 'v.artifact_sha256', 'v.capabilities', 'v.min_matrix_version', 'l.first_party'])
     .where('l.id', '=', listingId).where('l.status', '=', 'live').executeTakeFirst();
   if (!row || row.state !== 'live' || !row.artifact_sha256 || row.first_party) throw new StoreError('not_found');
   if (!await mayDownloadArtifact(db, row, ownerId)) throw new StoreError('not_found');
-  const bytes = await artifacts.get(row.artifact_sha256);
+  const bytes = artifacts.open ? await artifacts.open(row.artifact_sha256, signal) : null;
   if (!bytes) throw new StoreError('unavailable');
-  if (delivery) await recordStoreDelivery(db, { listingId: row.id, versionId: row.versionId, ownerId, machineId: delivery.machineId, ...(delivery.now ? { now: delivery.now } : {}) });
-  return {
+  try {
+    if (delivery) await recordStoreDelivery(db, { listingId: row.id, versionId: row.versionId, ownerId, machineId: delivery.machineId, ...(delivery.now ? { now: delivery.now } : {}) });
+  } catch (error) {
+    await bytes.cancel().catch((cancelError: unknown) => console.warn('[store] artifact stream cleanup failed', cancelError instanceof Error ? cancelError.name : 'UnknownError'));
+    throw error;
+  }
+  const signed = {
     listingId: row.id, versionId: row.versionId, version: row.version, slug: row.slug, name: row.name, reviewState: 'live' as const,
     artifactSha256: row.artifact_sha256,
     signature: signer.sign({ listingId: row.id, versionId: row.versionId, artifactSha256: row.artifact_sha256, reviewState: 'live' }),
     signingKeyId: signer.keyId,
     capabilities: (typeof row.capabilities === 'string' ? JSON.parse(row.capabilities) : row.capabilities) as { id: string; name: string; optional: boolean; actions: string[] }[],
-    artifactBase64: Buffer.from(bytes).toString('base64'),
     // The served release's own minimum: an update is checked against the version it installs.
     ...(row.min_matrix_version === null ? {} : { minMatrixVersion: row.min_matrix_version }),
   };
+  return { signed, bytes };
+}
+
+type ArtifactSigner = { keyId: string; sign(input: { listingId: string; versionId: string; artifactSha256: string; reviewState: string }): string };
+
+/**
+ * The signed artifact as one value, read whole (at most STORE_ARTIFACT_JSON_MAX_BYTES). For callers
+ * that need the bytes in hand; the download route streams instead (openSignedArtifact).
+ */
+export async function signedArtifactFor(db: PlatformDB, artifacts: StoreArtifactStore, signer: ArtifactSigner, listingId: string, ownerId: string, delivery?: { machineId: string; now?: Date }) {
+  const signal = AbortSignal.timeout(30_000);
+  const { signed, bytes } = await openSignedArtifact(db, artifacts, signer, listingId, ownerId, delivery, signal);
+  return { ...signed, artifactBase64: (await readArtifactBody(bytes, signal)).toString('base64') };
 }

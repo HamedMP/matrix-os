@@ -10,6 +10,13 @@ export interface StoreArtifactStore {
   readonly durable: boolean;
   put(sha256: string, bytes: Uint8Array): Promise<void>;
   get(sha256: string): Promise<Uint8Array | null>;
+  /**
+   * The artifact as a stream, for a download: the caller takes it a chunk at a time, so the whole
+   * object is never in memory. Null only when the object does not exist. The signal ends the
+   * request for it; the caller cancels the stream it was given. Absent: this store serves no
+   * downloads (`unavailable`).
+   */
+  open?(sha256: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array> | null>;
   /** One page of stored artifacts with when each was last written. Absent: the store cannot be swept. */
   list?(cursor?: string): Promise<{ objects: StoredArtifact[]; nextCursor: string | null }>;
   delete?(sha256: string): Promise<void>;
@@ -59,6 +66,19 @@ export function objectStoreArtifacts(store: StoreObjectStore): StoreArtifactStor
         throw error;
       }
     },
+    async open(sha256, signal = AbortSignal.timeout(30_000)) {
+      if (!SHA.test(sha256)) throw new StoreError('invalid_request');
+      try {
+        const { body } = await store.getObject(`${PREFIX}${sha256}`, { signal });
+        if (!body) return null;
+        // One chunk buffered ahead at most: the reader's pace is the object store's pace.
+        return (body instanceof Readable ? Readable.toWeb(body, { strategy: { highWaterMark: 1 } }) : body) as ReadableStream<Uint8Array>;
+      } catch (error) {
+        if (signal.aborted) throw new StoreError('unavailable', error);
+        if (isObjectMissing(error)) return null;
+        throw error;
+      }
+    },
     ...(listObjects && deleteObject ? {
       async list(cursor?: string) {
         const page = await listObjects(PREFIX, { ...(cursor ? { cursor } : {}), signal: AbortSignal.timeout(10_000) });
@@ -75,7 +95,8 @@ export function objectStoreArtifacts(store: StoreObjectStore): StoreArtifactStor
   };
 }
 
-async function readArtifactBody(body: Readable | ReadableStream, signal: AbortSignal): Promise<Buffer> {
+/** Reads a whole artifact, at most STORE_ARTIFACT_JSON_MAX_BYTES (`too_large` beyond), until the signal ends it. */
+export async function readArtifactBody(body: Readable | ReadableStream, signal: AbortSignal): Promise<Buffer> {
   const stream = body instanceof Readable ? Readable.toWeb(body, { strategy: { highWaterMark: 1 } }) : body;
   const reader = stream.getReader();
   const cancel = () => {
@@ -119,6 +140,17 @@ export function memoryArtifacts(max = 16, now: () => number = Date.now): StoreAr
       while (items.size > max) { const oldest = items.keys().next().value; if (oldest === undefined) break; items.delete(oldest); }
     },
     async get(sha256) { return items.get(sha256)?.bytes ?? null; },
+    async open(sha256) {
+      const bytes = items.get(sha256)?.bytes;
+      if (!bytes) return null;
+      let offset = 0;
+      return new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (offset >= bytes.length) { controller.close(); return; }
+          controller.enqueue(bytes.subarray(offset, offset += 64 * 1024));
+        },
+      }, { highWaterMark: 0 });
+    },
     async list() { return { objects: [...items].map(([sha256, item]) => ({ sha256, storedAt: new Date(item.storedAt) })), nextCursor: null }; },
     async delete(sha256) { items.delete(sha256); },
   };

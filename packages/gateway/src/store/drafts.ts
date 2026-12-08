@@ -433,7 +433,8 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         analysis: { ok: analysis.ok, filesAnalyzed: analysis.filesAnalyzed, notes: analysis.notes.map(n => n.slice(0, 300)) },
         scrub: idleScrub(files.length),
         state: applyFileHashes(emptyScrubState(), Object.fromEntries(files.map(f => [f.path, f.sha256]))),
-        files, cleanGeneration, visibility: "public", autoUpdate: true, updatedAt: new Date(now()).toISOString(), tables: app.tables,
+        // Off: nothing delivers an update automatically yet (installers update by hand).
+        files, cleanGeneration, visibility: "public", autoUpdate: false, updatedAt: new Date(now()).toISOString(), tables: app.tables,
       };
       try { await persist(draft); }
       catch (error) { await rm(join(root, id), { recursive: true, force: true }); throw error; }
