@@ -4,6 +4,7 @@ import type { Campaign } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
 import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
 import { AiFundedPolicyError } from '../ai-funded-policy-errors.js';
+import { isFreeMetalRuntime } from '../free-tier/free-runtime.js';
 
 /**
  * Campaign claims (spec 2793 R-CR-1, R-CR-2; ENG-275), in the caller's
@@ -109,6 +110,11 @@ export async function claimCampaignInTransaction(
       }
     }
     return { kind: 'already_claimed', ledgerEntryId: existing.ledger_entry_id };
+  }
+  // Billing can change while a claim waits. Check the recipient under the owner
+  // lock after replaying any historical receipt, before reserving new credit.
+  if (campaign.audience === 'free' && !await isFreeMetalRuntime(trx.executor, input.identity.machineId)) {
+    return { kind: 'inactive' };
   }
   let reserve = trx.executor.updateTable('ai_funded_promotion_campaigns').set({
     claimed_count: sql<number>`claimed_count + 1`,

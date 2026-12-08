@@ -34,10 +34,10 @@ it('preserves the legacy grant identity and fixed expiry across campaign backfil
     .where('source_reference', '=', campaignId).execute()).toEqual([{ entry_id: campaignLedgerEntryId(campaignId, identity.ownerId) }]);
 });
 
-it.each(['paused', 'exhausted', 'referral'])('honors the %s campaign restriction at both legacy promotion writers', async (state) => {
+it.each(['paused', 'exhausted', 'referral', 'ineligible'])('honors the %s campaign restriction at both legacy promotion writers', async (state) => {
   await enableGlobalPolicy(db);
-  const identity = await addRuntime(db, 'user_ava', 'customer', clock);
-  await addRuntime(db, 'user_bob', 'customer', clock);
+  const identity = await addRuntime(db, 'user_ava', state === 'ineligible' ? 'customer' : 'free', clock);
+  await addRuntime(db, 'user_bob', 'free', clock);
   const repository = fundedHarness(db, { now: clock }).repo;
   const expiresAt = new Date(clock.getTime() + 86_400_000).toISOString();
   const options = { db, now: () => clock, repository, promotionalGrant: { enabled: true as const, campaignId, amountMicrousd: 600, expiresAt } };
@@ -64,11 +64,12 @@ it.each(['paused', 'exhausted', 'referral'])('honors the %s campaign restriction
   expect.soft(await ledger()).toEqual([]);
   expect.soft((await post('/operator/runtimes/ava/promotional-grant', secret)).status).toBe(403);
   expect(await ledger()).toEqual([]);
+  if (state === 'ineligible') expect(await getCampaign(db, campaignId)).toMatchObject({ claimedCount: 0, claimedMicrousd: 0 });
 });
 
 it('refuses an operator receipt for non-expiring credit before consuming its campaign place', async () => {
   await enableGlobalPolicy(db);
-  await addRuntime(db, 'user_ava', 'customer', clock);
+  await addRuntime(db, 'user_ava', 'free', clock);
   await createCampaign(db, { campaignId, audience: 'free', amountMicrousd: 500, maxClaims: 1,
     budgetMicrousd: 500, at: clock, updatedBy: 'test' });
   const operator = createAiFundedOperatorRoutes({ db, repository: fundedHarness(db, { now: clock }).repo,

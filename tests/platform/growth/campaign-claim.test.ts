@@ -1,4 +1,5 @@
 import { sql } from 'kysely';
+import { lockBillingOwner } from '../../../packages/platform/src/billing/owner-lock.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { backfillCampaignFromLedger, campaignLedgerEntryId, claimCampaign } from '../../../packages/platform/src/growth/campaign-claim.js';
@@ -41,7 +42,7 @@ describe('campaign claims', () => {
 
   it('grants once per owner across runtimes, idempotent on retry', async () => {
     await setup(db);
-    const a = await addRuntime(db, 'user_ava', 'customer', T0);
+    const a = await addRuntime(db, 'user_ava', 'free', T0);
     const b = await addRuntime(db, 'user_ava', 'customer', T0, '2');
     expect(await claimCampaign(db, { campaignId: 'starter-test', identity: a, at: T0, grant })).toMatchObject({ kind: 'claimed', amountMicrousd: 5 * USD });
     expect((await claimCampaign(db, { campaignId: 'starter-test', identity: a, at: T0, grant })).kind).toBe('already_claimed');
@@ -55,7 +56,7 @@ describe('campaign claims', () => {
   it('never exceeds the claim cap or budget under concurrent claims, and refused claims write nothing', async () => {
     await setup(db, { maxClaims: 7, budget: 1_000 * USD });
     const identities = [];
-    for (let index = 0; index < 12; index += 1) identities.push(await addRuntime(db, `user_c${index}`, 'customer', T0));
+    for (let index = 0; index < 12; index += 1) identities.push(await addRuntime(db, `user_c${index}`, 'free', T0));
     const results = await Promise.all(identities.map((identity) =>
       claimCampaign(db, { campaignId: 'starter-test', identity, at: T0, grant })));
     expect(results.filter((result) => result.kind === 'claimed')).toHaveLength(7);
@@ -70,14 +71,14 @@ describe('campaign claims', () => {
     await setup(db, { amount: 10 * USD, budget: 25 * USD, maxClaims: 100 });
     const results = [];
     for (let index = 0; index < 4; index += 1) {
-      results.push(await claimCampaign(db, { campaignId: 'starter-test', identity: await addRuntime(db, `user_b${index}`, 'customer', T0), at: T0, grant }));
+      results.push(await claimCampaign(db, { campaignId: 'starter-test', identity: await addRuntime(db, `user_b${index}`, 'free', T0), at: T0, grant }));
     }
     expect(results.map((result) => result.kind)).toEqual(['claimed', 'claimed', 'exhausted', 'exhausted']);
   });
 
   it('refuses a paused campaign without touching the ledger, then claims after resume', async () => {
     await setup(db);
-    const identity = await addRuntime(db, 'user_p', 'customer', T0);
+    const identity = await addRuntime(db, 'user_p', 'free', T0);
     const paused = await patchCampaign(db, { campaignId: 'starter-test', patch: { baseRevision: 1, state: 'paused' }, updatedBy: 'ops', at: T0 });
     expect(paused.kind).toBe('ok');
     expect((await claimCampaign(db, { campaignId: 'starter-test', identity, at: T0, grant })).kind).toBe('inactive');
@@ -89,7 +90,7 @@ describe('campaign claims', () => {
 
   it('refuses lowering the budget below what is claimed', async () => {
     await setup(db);
-    await claimCampaign(db, { campaignId: 'starter-test', identity: await addRuntime(db, 'user_l', 'customer', T0), at: T0, grant });
+    await claimCampaign(db, { campaignId: 'starter-test', identity: await addRuntime(db, 'user_l', 'free', T0), at: T0, grant });
     expect((await patchCampaign(db, { campaignId: 'starter-test', patch: { baseRevision: 1, budgetMicrousd: 1 }, updatedBy: 'ops', at: T0 })).kind).toBe('invalid');
   });
 
@@ -112,7 +113,7 @@ describe('campaign claims', () => {
       budgetMicrousd: 5 * USD, maxClaims: 1, updatedBy: 'test', at: T0 });
     await db.executor.updateTable('growth_free_ai_policy').set({ starter_campaign_id: 'starter-test' }).execute();
     setFreeAiPolicyGate({ enabled: async () => true });
-    const identity = await addRuntime(db, 'user_free', 'customer', T0);
+    const identity = await addRuntime(db, 'user_free', 'free', T0);
     expect(await db.transaction(async (trx) => {
       const { starterCampaignId } = await getLiveFreeAiPolicy(trx.executor, identity.ownerId);
       return claimFreeStarterIfConfigured(trx, { identity, at: T0, grant, starterCampaignId });
@@ -132,7 +133,7 @@ describe('campaign claims', () => {
     const replay = await claimCampaign(db, { campaignId: 'starter-test', identity, at: T0, grant });
     expect(replay).toEqual({ kind: 'already_claimed', ledgerEntryId: entryId });
     expect(await getCampaign(db, 'starter-test')).toMatchObject({ claimedCount: 1, claimedMicrousd: 2 * USD });
-    const next = await addRuntime(db, 'user_next', 'customer', T0);
+    const next = await addRuntime(db, 'user_next', 'free', T0);
     expect(await claimCampaign(db, { campaignId: 'starter-test', identity: next, at: T0, grant })).toEqual({ kind: 'exhausted' });
     expect(await ledgerFor(db, 'user_legacy')).toHaveLength(1);
   });
@@ -165,7 +166,7 @@ describe.skipIf(!freeTierPostgresUrl)('campaign claims against real Postgres', (
     const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
     await setup(a, { maxClaims: 50, budget: 10_000 * USD });
     const identities = [];
-    for (let index = 0; index < 120; index += 1) identities.push(await addRuntime(a, `user_r${index}`, 'customer', T0));
+    for (let index = 0; index < 120; index += 1) identities.push(await addRuntime(a, `user_r${index}`, 'free', T0));
     const grantA = fundedHarness(a, { now: T0 }).repo.grantCreditInTransaction;
     const grantB = fundedHarness(b, { now: T0 }).repo.grantCreditInTransaction;
     const results = await Promise.all(identities.map((identity, index) =>
@@ -182,13 +183,40 @@ describe.skipIf(!freeTierPostgresUrl)('campaign claims against real Postgres', (
     const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
     await createCampaign(a, { campaignId: 'race-one', audience: 'free', amountMicrousd: 5 * USD, budgetMicrousd: 100 * USD,
       maxClaims: 10, creditTtlDays: null, updatedBy: 'test', at: T0 });
-    const identity = await addRuntime(a, 'user_twice', 'customer', T0);
+    const identity = await addRuntime(a, 'user_twice', 'free', T0);
     const grantA = fundedHarness(a, { now: T0 }).repo.grantCreditInTransaction;
     const grantB = fundedHarness(b, { now: T0 }).repo.grantCreditInTransaction;
     const results = await Promise.all(Array.from({ length: 10 }, (_, index) =>
       claimCampaign(index % 2 ? a : b, { campaignId: 'race-one', identity, at: T0, grant: index % 2 ? grantA : grantB })));
     expect(results.filter((result) => result.kind === 'claimed')).toHaveLength(1);
     expect(await getCampaign(a, 'race-one')).toMatchObject({ claimedCount: 1 });
+  });
+
+  it('rechecks Free eligibility after waiting for a billing change under the owner lock', async () => {
+    const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
+    await enableGlobalPolicy(a);
+    const campaignId = 'free-eligibility-race';
+    await createCampaign(a, { campaignId, audience: 'free', amountMicrousd: USD, budgetMicrousd: USD,
+      maxClaims: 1, updatedBy: 'test', at: T0 });
+    const identity = await addRuntime(a, 'user_upgrade', 'free', T0);
+    const grant = fundedHarness(b, { now: T0 }).repo.grantCreditInTransaction;
+    let claim: ReturnType<typeof claimCampaign> | undefined;
+    await a.transaction(async trx => {
+      await lockBillingOwner(trx, identity.ownerId);
+      await trx.executor.updateTable('billing_entitlements').set({ source: 'stripe' })
+        .where('clerk_user_id', '=', identity.ownerId).execute();
+      claim = claimCampaign(b, { campaignId, identity, at: T0, grant });
+      await vi.waitFor(async () => {
+        await sql`SELECT pg_stat_clear_snapshot()`.execute(trx.executor);
+        const waiting = await sql`SELECT 1 FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))
+          AND application_name = 'growth_campaigns-1'`.execute(trx.executor);
+        expect(waiting.rows).toHaveLength(1);
+      });
+    });
+    expect(await claim).toEqual({ kind: 'inactive' });
+    expect(await getCampaign(a, campaignId)).toMatchObject({ claimedCount: 0, claimedMicrousd: 0 });
+    expect(await a.executor.selectFrom('ai_funded_credit_ledger').select('entry_id')
+      .where('source_reference', '=', campaignId).execute()).toEqual([]);
   });
 
   it('retries backfill when a ledger grant disappears and cascades later claim erasure', async () => {
