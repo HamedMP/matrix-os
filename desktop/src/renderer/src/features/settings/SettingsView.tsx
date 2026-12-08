@@ -142,8 +142,7 @@ export function SettingsSidebar({
           <span className="px-2.5 pt-2 pb-1 text-xs font-normal" style={{ color: "var(--text-tertiary)" }}>
             {group}
           </span>
-          {SECTIONS_BY_GROUP[group]?.filter((s) => (installsAvailable || s.id !== "installed-apps") && (viewsPluginsEnabled || s.id !== "views-plugins")).map((s) => {
-          {SECTIONS_BY_GROUP[group]?.filter((s) => (installsAvailable || s.id !== "installed-apps") && (voiceVisible || s.id !== "voice")).map((s) => {
+          {SECTIONS_BY_GROUP[group]?.filter((s) => (installsAvailable || s.id !== "installed-apps") && (viewsPluginsEnabled || s.id !== "views-plugins") && (voiceVisible || s.id !== "voice")).map((s) => {
             const active = s.id === section;
             return (
               <button
