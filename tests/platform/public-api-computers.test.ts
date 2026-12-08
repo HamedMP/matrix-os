@@ -138,6 +138,23 @@ describe("tokens on platform operations", () => {
     await repo.revoke("user_alice", reader.id, "test");
     expect((await list(reader.jwt)).status).toBe(403);
   });
+
+  // Codex P1: a token limited to one computer could list and look up all of its owner's computers.
+  it("shows a computer-limited token only its own computers", async () => {
+    const { issueApiAccessJwt } = await import("../../packages/platform/src/api-tokens/exchange.js");
+    const { createApiTokenRepository } = await import("../../packages/platform/src/api-tokens/repository.js");
+    process.env.PLATFORM_JWT_SECRET = "j".repeat(40);
+    await machine("primary");
+    await machine("build");
+    const created = await createApiTokenRepository(db).create("user_alice", { name: "t", bundle: "read_only", computers: ["build"], expiresInDays: 30 }, "test");
+    const jwt = (await issueApiAccessJwt({ secret: "j".repeat(40), owner: "user_alice", token: created.token }))!.accessToken;
+    const target = createApp({ db, orchestrator: stubOrchestrator(), platformSecret: SECRET, platformJwtSecret: "j".repeat(40), env: { ...process.env, MATRIX_FLAGS: "studio_v2,studio_v2_api", PLATFORM_JWT_SECRET: "j".repeat(40) } } as never);
+    const callOp = (op: string, body: unknown) => target.request(`/api/v1/${op}`, { method: "POST", headers: { host: "app.matrix-os.com", authorization: `Bearer ${jwt}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+    const listed = await (await callOp("computers.list", {})).json() as { result: { items: { runtimeSlot: string }[] } };
+    expect(listed.result.items.map((item) => item.runtimeSlot)).toEqual(["build"]);
+    expect((await callOp("computers.get", { computer: "primary" })).status).toBe(404);
+    expect((await callOp("computers.get", { computer: "build" })).status).toBe(200);
+  });
 });
 
 describe("platform view kill list (B6)", () => {
