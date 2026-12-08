@@ -111,3 +111,21 @@ it("keeps the Undo marker after a temporary Undo failure", async () => {
   expect(result.current.rewind).toBeNull();
   expect(await visible()).toBe("8");
 });
+
+// Fault (Greptile #4153): a rewind-state read that started before the rewind resolved after it with "no rewind" and
+// cleared the fresh Undo marker.
+it("keeps a fresh rewind's Undo when an older rewind read resolves after it", async () => {
+  const real = createWs5ChatClient(h.request);
+  let releaseRead!: () => void;
+  const readStarted = new Promise<void>((resolve) => { releaseRead = resolve; });
+  let firstRead = true;
+  const client = { ...real, latestRewind: async (id: string) => {
+    if (firstRead) { firstRead = false; const before = await real.latestRewind(id); await readStarted; return before; }
+    return real.latestRewind(id);
+  } };
+  const { result } = renderHook(() => useChatBranching({ client, chatId }));
+  await act(async () => { await result.current.rewindTo(ids[3]!); });
+  expect(result.current.rewind).toMatchObject({ hiddenMessages: 4 });
+  await act(async () => { releaseRead(); await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(result.current.rewind).toMatchObject({ hiddenMessages: 4 });
+});
