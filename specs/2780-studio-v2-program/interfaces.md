@@ -349,3 +349,7 @@ Decisions made while the swarm runs. Each names the request, the contract, and w
   3. An `agents` source adapter, with presence routing as for `coding_agent` and no command text in the preview.
 
   The reserved versions are WS-4 11, WS-17 12 and WS-13 13. On rebase, a branch renumbers to stay in that order above `main`. WS-17's app must accept the new phone-data target, with unknown targets ignored and never crashing.
+- **D25 · The feature gate as a composer port (request `ws17-ws2-feature-gate-port`, from Greptile on #4133).** WS-2 registers a `ws2-public-api` module, first in `STUDIO_V2_MODULES`, that provides port `public-api.featureGate` with the shape `{ isEnabled(flag: string): Promise<boolean> }`, backed by the real gate (platform/PostHog snapshot, then kill switches, then `MATRIX_FLAGS`).
+  - Every other module's flag check reads that port lazily.
+  - Only when the port is null (WS-2 not on `main` yet) does a module fall back to its D5 `MATRIX_FLAGS` stub, which fails closed.
+  - A flag that matters on a VPS therefore works through PostHog as soon as WS-2 lands, with no per-workstream change.
