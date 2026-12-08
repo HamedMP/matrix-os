@@ -304,7 +304,7 @@ Frames: 42.4 3141:88506.
 
 **Failing tests first:**
 
-1. Two concurrent requests at $19.50 with a $2 ceiling admit only one.
+1. With $18 already spent against the $20 monthly cap, two concurrent requests each reserving $2 admit exactly one. With $19.50 already spent, both are refused.
 2. A duplicate settle callback is a no-op.
 3. A leaked reservation is released after 24 h.
 4. An empty month shows the empty state, not "$0 under cap".
