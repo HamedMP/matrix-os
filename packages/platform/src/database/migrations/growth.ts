@@ -247,6 +247,9 @@ async function migrateGrowthCampaigns(db: PlatformMigrationExecutor): Promise<vo
     )
   `.execute(db);
   await sql`
+    ALTER TABLE ai_funded_promotion_campaigns ADD COLUMN IF NOT EXISTS history_backfilled BOOLEAN NOT NULL DEFAULT false
+  `.execute(db);
+  await sql`
     CREATE INDEX IF NOT EXISTS ai_funded_promotion_claims_owner ON ai_funded_promotion_claims (clerk_user_id, claimed_at)
   `.execute(db);
   // Singleton free AI policy. A null cap keeps today's behaviour (Q1): no
@@ -328,6 +331,7 @@ export interface AiFundedPromotionCampaignsTable {
   claimed_count: ColumnType<number, number | undefined, number>;
   claimed_microusd: ColumnType<string, number | undefined, number>;
   state: ColumnType<'active' | 'paused' | 'ended', 'active' | 'paused' | 'ended' | undefined, 'active' | 'paused' | 'ended'>;
+  history_backfilled: ColumnType<boolean, boolean | undefined, boolean>;
   valid_from: ColumnType<string, string | undefined, string>;
   valid_until: string | null;
   credit_ttl_days: number | null;
