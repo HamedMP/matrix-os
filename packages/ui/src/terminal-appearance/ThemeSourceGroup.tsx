@@ -3,15 +3,19 @@
 import type { ReactElement } from "react";
 import type { TerminalAppearance, TerminalAppearancePatch } from "@matrix-os/contracts/terminal-appearance";
 import type { TerminalTheme } from "@matrix-os/contracts/terminal-themes";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select";
 
 function LookSelect(props: { label: string; value: string; themes: readonly TerminalTheme[]; onChange(id: string): void }): ReactElement {
   return (
-    <label className="matrix-terminal-settings-row">
+    <div className="matrix-terminal-settings-row">
       <span className="matrix-terminal-settings-row__label">{props.label}</span>
-      <select value={props.value} onChange={(event) => props.onChange(event.target.value)} aria-label={props.label}>
-        {props.themes.map((theme) => <option key={theme.id} value={theme.id}>{theme.name}</option>)}
-      </select>
-    </label>
+      <Select value={props.value} onValueChange={props.onChange}>
+        <SelectTrigger aria-label={props.label} size="sm" className="matrix-terminal-select"><SelectValue /></SelectTrigger>
+        <SelectContent position="popper">
+          {props.themes.map((theme) => <SelectItem key={theme.id} value={theme.id}>{theme.name}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }
 
