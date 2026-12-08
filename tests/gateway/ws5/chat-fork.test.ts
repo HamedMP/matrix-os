@@ -247,3 +247,13 @@ it("refuses to fork a chat that holds Google context, and creates nothing", asyn
   const leftovers = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chats WHERE title LIKE 'Fork ·%'`.execute(h.fixture.db);
   expect(leftovers.rows[0]?.count).toBe("0");
 });
+
+// Fault: the row menu's Fork (no chosen reply) copies nothing, or copies rewound messages.
+it("forks through the latest visible reply when no message is chosen", async () => {
+  await sql`UPDATE chat_messages SET rewound_by = 'rwd_seedseed1' WHERE chat_id = ${parentId} AND seq > 20`.execute(h.fixture.db);
+  const response = await fork({ clientRequestId: "req_fork_row" });
+  expect(response.status).toBe(201);
+  const body = CanonicalForkChatResponseSchema.parse(await response.json());
+  expect(body.copiedMessages).toBe(20);
+  expect(body.record.chat.forkProvenance).toEqual({ parentChatId: parentId, throughMessageId: ids[19] });
+});

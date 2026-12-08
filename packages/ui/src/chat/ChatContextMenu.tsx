@@ -1,6 +1,6 @@
 "use client";
 
-import { Archive, Copy, Folder, ListFilter, Mail, MailOpen, Pencil, Pin, PinOff, Trash2, type LucideIcon } from "lucide-react";
+import { Archive, Brain, Copy, Folder, GitFork, ListFilter, Mail, MailOpen, Pencil, Pin, PinOff, Share2, Trash2, type LucideIcon } from "lucide-react";
 
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as ContextMenu from "@radix-ui/react-context-menu";
@@ -102,6 +102,8 @@ const actions: Record<string, { icon: LucideIcon; shortcut?: string }> = {
   Rename: { icon: Pencil, shortcut: "⌥⌘R" }, "Move to project": { icon: Folder },
   "Mark as unread": { icon: Mail, shortcut: "⇧⌘U" }, "Mark as read": { icon: MailOpen },
   Archive: { icon: Archive, shortcut: "⇧⌘A" }, Delete: { icon: Trash2 }, "Copy chat ID": { icon: Copy },
+  Fork: { icon: GitFork }, "Share…": { icon: Share2 },
+  "Remember this chat · On": { icon: Brain }, "Remember this chat · Off": { icon: Brain },
 };
 /** Shared row-menu icon and shortcut treatment from Figma 8.1. */
 export function ChatMenuActionLabel({ label }: { label: string }) {
