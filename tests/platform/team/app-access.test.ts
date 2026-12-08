@@ -65,7 +65,8 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
     });
   }
 
-  const stopSharing = () => sql`UPDATE collaboration_directory SET app_state = 'stopped' WHERE scope_id = ${scopeId}`.execute(db);
+  // What the gateway publishes when the owner stops sharing: the audience is cleared, the org stays.
+  const stopSharing = () => sql`UPDATE collaboration_directory SET app_state = 'stopped', audience = NULL WHERE scope_id = ${scopeId}`.execute(db);
 
   it("a member sees the open card for a shared app; the owner sees Owner", async () => {
     const call = await app();
@@ -139,5 +140,17 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
     const call = await app();
     expect((await call("POST", `/api/team/apps/${scopeId}/access-requests`, { message: "x".repeat(281) })).status).toBe(422);
     expect((await call("POST", `/api/team/apps/${scopeId}/access-requests`, { message: "x".repeat(5_000) })).status).toBe(413);
+  });
+
+  it("a fresh request replaces one that expired before the sweep, and the owner query param is validated", async () => {
+    await stopSharing();
+    const call = await app();
+    const first = AccessRequestSchema.parse(await (await call("POST", `/api/team/apps/${scopeId}/access-requests`, {})).json());
+    clock = new Date(clock.getTime() + 15 * 86_400_000);
+    const second = AccessRequestSchema.parse(await (await call("POST", `/api/team/apps/${scopeId}/access-requests`, {})).json());
+    expect(second.requestId).not.toBe(first.requestId);
+    actor = owner;
+    expect((await call("GET", "/api/team/access-requests?appId=bad id")).status).toBe(422);
+    expect((await call("GET", "/api/team/access-requests?appId=expenses&extra=1")).status).toBe(422);
   });
 });

@@ -18,6 +18,7 @@ import {
   CreateAccessRequestInputSchema,
 } from "@matrix-os/contracts";
 import { Hono } from "hono";
+import { z } from "zod/v4";
 import { bodyLimit } from "hono/body-limit";
 import type { ActorResolver } from "../organizations/actor.js";
 import type { TeamAppAccess } from "./app-access.js";
@@ -25,6 +26,7 @@ import type { TeamOrgGate } from "./feature-gate.js";
 import { mapTeamError, noStore, parseTeamJson, requireTeamActor, teamJson } from "./http.js";
 
 const JSON_LIMIT_BYTES = 4 * 1024;
+const OwnerRequestsQuerySchema = z.object({ appId: z.string().regex(/^[A-Za-z0-9_-]{1,256}$/).optional() }).strict();
 
 export function createTeamAppAccessRoutes(options: {
   gate: TeamOrgGate;
@@ -85,8 +87,9 @@ export function createTeamAppAccessRoutes(options: {
     const actorId = await requireTeamActor(c, options);
     if (actorId instanceof Response) return actorId;
     if (options.available === false) return teamJson(c, "Organizations unavailable", 503);
-    const appId = c.req.query("appId");
-    if (appId !== undefined && !/^[A-Za-z0-9_-]{1,256}$/.test(appId)) return teamJson(c, "Invalid request", 422);
+    const query = OwnerRequestsQuerySchema.safeParse(c.req.query());
+    if (!query.success) return teamJson(c, "Invalid request", 422);
+    const appId = query.data.appId;
     try {
       noStore(c);
       return c.json(AccessRequestListSchema.parse({ requests: await options.access.listForOwner(actorId, appId) }));
