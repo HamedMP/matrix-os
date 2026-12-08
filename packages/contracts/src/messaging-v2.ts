@@ -122,7 +122,6 @@ export const RabbitLinkStartSchema = z.object({
 export type RabbitLinkStart = z.infer<typeof RabbitLinkStartSchema>;
 export const WHATSAPP_REGION_NOTE = "WhatsApp is available for EU and EEA phone numbers. Everywhere else, use Telegram.";
 export const TelegramLinkConfirmParamSchema = z.object({ linkId: z.string().uuid() }).strict();
-export const TELEGRAM_BOT_DISPLAY = "@matrix_os_bot";
 
 /** R-S4: the in-place progress checklist (at most 12 items of 120 characters). */
 export const SLACK_CHECKLIST_MAX_ITEMS = 12;
@@ -199,7 +198,10 @@ export const SlackChannelRouteUpdateSchema = z.object({
   whoCanAsk: z.literal("members"),
   baseRevision: z.number().int().min(0),
 }).strict();
-export const SlackChannelGrantUpdateSchema = z.object({ access: z.enum(["read", "write"]) }).strict();
+/** R-X2: `baseRevision` is the channel row's revision the admin holds; one revision covers the route and its grants. */
+export const SlackChannelGrantUpdateSchema = z.object({ access: z.enum(["read", "write"]), baseRevision: z.number().int().min(0) }).strict();
+/** A grant removal carries the same revision as `?baseRevision=`. */
+export const SlackChannelGrantRemoveQuerySchema = z.object({ baseRevision: z.string().regex(/^(0|[1-9]\d{0,8})$/).transform(Number) }).strict();
 export const SLACK_CHANNELS_EMPTY = "Matrix isn't in any channel yet. Invite @Matrix to a channel in Slack first.";
 
 /** R-W7 (Figma 41.3): what the approval page shows. Purchase details stay on this page, never in the chat. */

@@ -17,6 +17,17 @@ export const MESSAGING_FLAGS = {
   messaging_slack_routes: { parent: "studio_v2_messaging", posthog: PLATFORM_FEATURE_FLAGS.messagingSlackRoutes },
 } as const satisfies Record<string, { parent: string | null; posthog: PlatformFeatureFlag }>;
 export type MessagingFlag = keyof typeof MESSAGING_FLAGS;
+/**
+ * The one gate for Slack messaging v2 (spec 2795 Stream B), evaluated for the organization that installed the
+ * workspace: ingress routing, held-message replay, interactions, progress, and the settings, channel and spend
+ * APIs all ask this flag. `isEnabled` walks the parents, so it is off whenever `studio_v2_messaging` or
+ * `studio_v2` is off.
+ * Compatibility policy: this kill switch off behaves exactly like `studio_v2_messaging` off. Ingress falls back
+ * to the pre-v2 dispatch, held messages wait unreplayed until their 24 h expiry, and the settings APIs answer
+ * 503 `unavailable`. Receipt-bound runtime callbacks for requests already admitted (replies, spend settlement)
+ * are not gated, so in-flight runs finish and settle.
+ */
+export const SLACK_ROUTES_FLAG = "messaging_slack_routes" satisfies MessagingFlag;
 const NAMES = Object.keys(MESSAGING_FLAGS) as MessagingFlag[];
 const MAX_ENV_CHARS = 4096;
 

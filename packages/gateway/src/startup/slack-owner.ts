@@ -1,5 +1,6 @@
 import {Hono} from "hono";
 import type {SlackBridgeEnvelope,SlackPublicationIdentity} from "@matrix-os/contracts/slack-bridge";
+import {resolveMessagingPlatformOrigin} from "@matrix-os/contracts";
 import type {CollaborationAuthority} from "../collaboration/authority.js";
 import {createSlackBridgeRoutes} from "./slack-bridge.js";
 
@@ -91,7 +92,8 @@ export async function startOwnerSlack(options:{app:Hono;ownerId?:string;token?:s
         const personalDb=options.repository.kysely as unknown as Kysely<SlackPersonalDatabase>;
         await bootstrapSlackPersonalDatabase(personalDb);
         const botDb=ownerBotExecutor(options.repository.kysely);
-        personal=new SlackPersonalService({db:personalDb,ownerId,
+        const teleportOrigin=resolveMessagingPlatformOrigin(process.env.MATRIX_APP_ORIGIN)??undefined;
+        personal=new SlackPersonalService({db:personalDb,ownerId,...(teleportOrigin?{teleportOrigin}:{}),
           ...createSlackPersonalChatResolver({ownerId,instantiation:options.bots.instantiation}),
           submitPersonal:createSlackPersonalSubmitter({db:botDb,orchestrator:options.orchestrator}),
           readResult:createSlackPersonalResultReader(botDb),sendReply:client.sendReply,onAdmitted:client.react,

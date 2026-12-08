@@ -68,7 +68,8 @@ export function telegramRowDetail(row: Row<RabbitConnectionStatus>): { detail: s
   if (row.value.state === "confirm") return { detail: `Confirm ${row.value.maskedHandle ?? "the account"} to finish linking`, action: "manage" };
   if (row.value.state === "linking") return { detail: "Waiting for you to press Start in Telegram", action: "manage" };
   if (row.value.state === "unavailable") return { detail: "Not available yet", action: null };
-  return { detail: "Talk to Matrix through @matrix_os_bot, from anywhere", action: "connect" };
+  // The bot handle is per deployment, so it appears only in the link the server returns.
+  return { detail: "Talk to Matrix on Telegram, from anywhere", action: "connect" };
 }
 
 export function slackRowDetail(row: Row<SlackWorkspaceSummary[]>): { detail: string; badge?: string; action: "manage" | "retry" | null } {

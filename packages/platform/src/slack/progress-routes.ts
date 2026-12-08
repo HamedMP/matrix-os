@@ -7,7 +7,7 @@ import { authorizeSlackDestination } from "./destination-authority.js";
 import { decryptSlackToken } from "./security.js";
 import { ActorIdSchema, type SlackBlock } from "./types.js";
 import { SlackApiError, SlackApiRateLimitError } from "./api.js";
-import type { MessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
+import { SLACK_ROUTES_FLAG, type MessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
 import type { SlackAppRouteOptions } from "./routes.js";
 
 export interface SlackProgressDatabase {
@@ -16,6 +16,8 @@ export interface SlackProgressDatabase {
   slack_interaction_prompts: { token_hash: string; app_id: string; team_id: string; event_id: string; channel_id: string; message_ts: string | null;
     requester_slack_user: string; owner_id: string; kind: "approval" | "opt_in"; chat_id: string; run_id: string; approval_id: string;
     state: "pending" | "deciding" | "decided"; decision: "approve" | "decline" | "opt_in" | "skip" | null; lease_until: Date | string | null;
+    /** Names the one relay attempt that may settle a `deciding` prompt. */
+    claim_token: string | null;
     expires_at: Date | string; created_at: Date | string };
 }
 
@@ -64,7 +66,7 @@ export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: 
     if (!authorized) return c.json({ error: "forbidden" }, 403);
     const { installed, destination } = authorized;
     // Messaging v2 is per organization; off is 503 (the owner computer keeps working without a checklist).
-    if (options.gate && !await options.gate.isEnabled("studio_v2_messaging", installed.organizationId)) return c.json({ error: "unavailable" }, 503);
+    if (options.gate && !await options.gate.isEnabled(SLACK_ROUTES_FLAG, installed.organizationId)) return c.json({ error: "unavailable" }, 503);
     const token = decryptSlackToken(installed.encryptedBotToken, options.config.tokenEncryptionKey, `${key.appId}:${key.teamId}`);
     const checklist = renderChecklist(parsed.data.items);
     const at = now();
@@ -75,7 +77,7 @@ export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: 
       // One prompt per approval, posted as its own thread message so editing it never touches the checklist.
       const inserted = await options.db.insertInto("slack_interaction_prompts").values({ token_hash: hashSlackActionToken(actionToken), app_id: key.appId, team_id: key.teamId,
         event_id: key.eventId, channel_id: destination.channelId, message_ts: null, requester_slack_user: destination.slackUserId, owner_id: runtime.ownerId, kind: prompt.kind,
-        chat_id: prompt.chatId, run_id: prompt.runId, approval_id: prompt.approvalId, state: "pending", decision: null, lease_until: null,
+        chat_id: prompt.chatId, run_id: prompt.runId, approval_id: prompt.approvalId, state: "pending", decision: null, lease_until: null, claim_token: null,
         expires_at: new Date(at.getTime() + SLACK_PROMPT_TTL_MS), created_at: at })
         .onConflict((oc) => oc.columns(["app_id", "team_id", "event_id", "approval_id"]).doNothing()).returning("token_hash").executeTakeFirst();
       if (inserted) {

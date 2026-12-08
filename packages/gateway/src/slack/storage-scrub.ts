@@ -1,6 +1,7 @@
-import { sql, type Kysely } from "kysely";
+import { sql, type Kysely, type RawBuilder } from "kysely";
 import { SLACK_BRAIN_THREAD_CONTEXT_MARKER, SLACK_THREAD_CONTEXT_MARKER } from "@matrix-os/contracts";
 import type { CompanyBrainService } from "../company-brain/service.js";
+import { SLACK_CHAT_ID_PREFIX } from "./thread-resolver.js";
 
 /**
  * Spec 2795 A2 (R-S8): remove Slack thread context that earlier releases stored.
@@ -59,6 +60,13 @@ export function stripSlackPreview(preview: string): string {
 }
 
 type ScrubDb = Kysely<any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- spans Slack, Chat and Brain tables
+
+/**
+ * Durable Slack provenance: the thread resolver is the only writer of `chat_slack_` Chat IDs (clients cannot pick
+ * a Chat ID), and the ID lives as long as the Chat. Thread mappings (30 idle days) and settled receipts (7 days)
+ * expire first, and a marker in the text proves nothing: any Chat can quote one.
+ */
+const slackChat = (chatId: RawBuilder<unknown>) => sql<boolean>`left(${chatId}, ${SLACK_CHAT_ID_PREFIX.length}) = ${SLACK_CHAT_ID_PREFIX}`;
 
 async function tableExists(db: ScrubDb, table: string): Promise<boolean> {
   const result = await sql<{ present: boolean }>`SELECT to_regclass(${table}) IS NOT NULL AS present`.execute(db);
@@ -151,7 +159,6 @@ export async function runSlackStorageScrub(options: {
     }
   }
 
-  // Slack Chats are found by their Slack-only markers: thread mappings expire after 30 idle days, the Chats stay.
   if (await tableExists(db, "chat_messages")) {
     for (const table of ["chat_messages", "chat_queued_turns"] as const) {
       if (!await tableExists(db, table)) continue;
@@ -159,7 +166,10 @@ export async function runSlackStorageScrub(options: {
       for (;;) {
         if (stopped()) break;
         const rows = await db.selectFrom(table).select(table === "chat_messages" ? ["id", "parts", "byte_count"] : ["id", "parts"])
-          .where("id", ">", after as never).where("created_at", "<=", startedAt as never).where(legacy)
+          .where("id", ">", after as never).where(slackChat(sql.ref("chat_id")))
+          // Only legacy code ever wrote the thread marker, so a marked row is scrubbed whenever it was written (a legacy
+          // queued turn claimed after the cutoff). The cutoff only protects this release's evidence-only requests.
+          .where(sql<boolean>`((created_at <= ${startedAt} AND ${legacy}) OR position(${CHAT_MARKER_PROBE} in parts::text) > 0)`)
           .$if(table === "chat_messages", (query) => query.where("role", "=", "user"))
           .orderBy("id").limit(batch).execute();
         if (!rows.length) break;
@@ -184,13 +194,15 @@ export async function runSlackStorageScrub(options: {
     }
   }
 
-  // A claimed turn copies its first 280 characters into the Chat preview: cut previews at either marker.
-  if (await tableExists(db, "chats")) {
+  // A claimed turn copies its first 280 characters into the Chat preview: cut legacy Slack previews at either marker.
+  // The preview follows the Chat's latest message, so a Chat with a message after the cutoff shows this release's text.
+  if (await tableExists(db, "chats") && await tableExists(db, "chat_messages")) {
     let after = "";
     for (;;) {
       if (stopped()) break;
-      const rows = await db.selectFrom("chats").select(["id", "last_message_preview"]).where("id", ">", after as never)
+      const rows = await db.selectFrom("chats").select(["id", "last_message_preview"]).where("id", ">", after as never).where(slackChat(sql.ref("chats.id")))
         .where(sql<boolean>`(position(${PREVIEW_THREAD_PROBE} in last_message_preview) > 0 OR position(${PREVIEW_EVIDENCE_PROBE} in last_message_preview) > 0)`)
+        .where(sql<boolean>`NOT EXISTS (SELECT 1 FROM chat_messages newer WHERE newer.chat_id = chats.id AND newer.created_at > ${startedAt})`)
         .orderBy("id").limit(batch).execute() as Array<{ id: string; last_message_preview: string }>;
       if (!rows.length) break;
       for (const row of rows) {
@@ -220,13 +232,15 @@ export async function auditSlackStoredContext(input: Kysely<unknown>): Promise<S
   const brain = await tableExists(db, "company_brain_documents")
     ? await count(sql<{ count: string }>`SELECT count(*)::text AS count FROM company_brain_documents
         WHERE provenance = 'slack_thread' AND deleted_at IS NULL AND position(${SLACK_BRAIN_THREAD_CONTEXT_MARKER} in text) > 0`) : 0;
-  // Every Chat, not only mapped threads: mappings expire while Chats stay.
+  // Every Slack Chat, not only mapped threads: mappings expire while Chats stay.
   const chatMessages = await tableExists(db, "chat_messages")
-    ? await count(sql<{ count: string }>`SELECT count(*)::text AS count FROM chat_messages WHERE role = 'user'
+    ? await count(sql<{ count: string }>`SELECT count(*)::text AS count FROM chat_messages WHERE role = 'user' AND ${slackChat(sql.ref("chat_id"))}
         AND position(${CHAT_MARKER_PROBE} in parts::text) > 0`) : 0;
   const queuedTurns = await tableExists(db, "chat_queued_turns")
-    ? await count(sql<{ count: string }>`SELECT count(*)::text AS count FROM chat_queued_turns WHERE position(${CHAT_MARKER_PROBE} in parts::text) > 0`) : 0;
+    ? await count(sql<{ count: string }>`SELECT count(*)::text AS count FROM chat_queued_turns WHERE ${slackChat(sql.ref("chat_id"))}
+        AND position(${CHAT_MARKER_PROBE} in parts::text) > 0`) : 0;
   const previews = await tableExists(db, "chats")
-    ? await count(sql<{ count: string }>`SELECT count(*)::text AS count FROM chats WHERE position(${PREVIEW_THREAD_PROBE} in last_message_preview) > 0`) : 0;
+    ? await count(sql<{ count: string }>`SELECT count(*)::text AS count FROM chats WHERE ${slackChat(sql.ref("id"))}
+        AND position(${PREVIEW_THREAD_PROBE} in last_message_preview) > 0`) : 0;
   return { inbox, brain, chatMessages, queuedTurns, previews, total: inbox + brain + chatMessages + queuedTurns + previews };
 }
