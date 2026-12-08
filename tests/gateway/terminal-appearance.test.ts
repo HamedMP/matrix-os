@@ -145,6 +145,17 @@ const patch = (hono: Hono, body: unknown) => hono.request("/api/terminal/appeara
 });
 
 describe("terminal appearance routes", () => {
+  // Detects a flag check that is not awaited: a pending Promise is truthy and would leave the routes on.
+  it("GET and PATCH answer 503 when the async feature gate says off", async () => {
+    const hono = new Hono();
+    hono.route("/api/terminal/appearance", createTerminalAppearanceRoutes({
+      repository, getPrincipal: () => ({ userId: "owner", source: "jwt" }), terminalOwnerIds: ["owner"],
+      enabled: async () => false, notifyOwner: vi.fn(),
+    }));
+    expect((await hono.request("/api/terminal/appearance")).status).toBe(503);
+    expect((await patch(hono, { baseRevision: 1, mutationId: mutation(9), patch: { padding: 1 } })).status).toBe(503);
+  });
+
   it("GET then PATCH; a stale write → 409 with latestRevision", async () => {
     const { hono, notifyOwner } = app();
     expect((await (await hono.request("/api/terminal/appearance")).json() as { revision: number }).revision).toBe(1);
