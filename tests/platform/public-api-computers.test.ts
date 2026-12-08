@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClerkAuth } from "../../packages/platform/src/clerk-auth.js";
 import { insertUserMachine, type PlatformDB } from "../../packages/platform/src/db.js";
 import { createApp } from "../../packages/platform/src/main.js";
-import { buildPlatformVerificationToken } from "../../packages/platform/src/platform-token.js";
+import { buildOwnedMachineVerificationToken, buildPlatformVerificationToken } from "../../packages/platform/src/platform-token.js";
 import { createPlatformFeatureGate } from "../../packages/platform/src/public-api/feature-gate.js";
 import type { ServerFeatureFlags } from "../../packages/platform/src/feature-flags/server-flags.js";
 import { cleanupProxyRoutingTest, setupProxyRoutingTest, stubOrchestrator } from "./proxy-routing-test-utils.js";
@@ -188,6 +188,22 @@ describe("tokens on platform operations", () => {
 });
 
 describe("platform view kill list (B6)", () => {
+  it("serves the kill list to the current owned-machine epoch", async () => {
+    const owned = { machineId: "alice-owned", handle: "alice", runtimeSlot: "owned-12345678" };
+    await insertUserMachine(db, {
+      ...owned, clerkUserId: "user_alice", status: "running", provisioningClass: "owned", substrate: "owned",
+      runtimeTokenEpoch: 3, provisionedAt: "2026-12-01T00:00:00Z",
+    });
+    const target = app();
+    const fetchList = (epoch: number) => target.request("/internal/containers/alice/view-kill-list", {
+      headers: { authorization: `Bearer ${buildOwnedMachineVerificationToken(owned, SECRET, epoch)}` },
+    });
+    expect((await fetchList(2)).status).toBe(401);
+    const current = await fetchList(3);
+    expect(current.status).toBe(200);
+    expect(await current.json()).toEqual({ version: 1, views: [] });
+  });
+
   // Fault: anyone can read or a computer can't read the kill list.
   it("serves the list only with the computer's machine proof", async () => {
     const target = app();
