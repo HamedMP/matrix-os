@@ -1,4 +1,5 @@
 import type { AppOsOutput } from "@matrix-os/contracts/app-os";
+import { MatrixClientError } from "./errors.js";
 import { callOperation } from "./namespaces.js";
 import type { CallOptions, ClientTransport } from "./transport.js";
 
@@ -14,6 +15,10 @@ export interface ComputersNamespace {
 export function createComputersNamespace(platform: ClientTransport): ComputersNamespace {
   return {
     list: (input = {}, options) => callOperation(platform, "computers.list", input, options),
-    get: (computer, options) => callOperation(platform, "computers.get", { computer }, options),
+    async get(computer, options) {
+      const record = await callOperation(platform, "computers.get", { computer }, options);
+      if (record.runtimeSlot !== computer) throw new MatrixClientError("unavailable");
+      return record;
+    },
   };
 }
