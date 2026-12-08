@@ -47,8 +47,6 @@ import OrganizationSection from "../organization/OrganizationSection";
 import NotificationsSection from "./sections/NotificationsSection";
 import { SettingsFrame as StudioSettingsFrame, SettingsPageArea, SettingsRegistryNav, resolveSettingsSectionId as resolveStudioSectionId, settingsPages } from "@matrix-os/ui/settings";
 import { studioLifecycleEnabledNow, useStudioLifecycleEnabled } from "./studio-lifecycle-flag";
-import DesktopVoiceSettings, { VoiceSettingsIcon, useVoiceSettingsVisible } from "../voice/DesktopVoiceSettings";
-import { lifecycleFlagsOn } from "@matrix-os/ui/billing";
 import "@matrix-os/ui/settings.css";
 import { ensureDesktopSettingsPages } from "./studio-settings-pages";
 import { useDesktopSettingsFlagOn } from "./desktop-settings-flags";
@@ -153,7 +151,8 @@ export function SettingsSidebar({
   // Installed apps is listed only where this computer can install them.
   const installsAvailable = useInstalledApps()?.available === true;
   const viewsPluginsEnabled = useDesktopStudioFlag("studio_v2_api");
-  const voiceVisible = useVoiceSettingsVisible();
+  // Connect your agent stays listed for Studio v2 owners while the API is off, to show why (E14).
+  const studioEnabled = useDesktopStudioFlag("studio_v2");
   const studio = useStudioLifecycleEnabled();
   const flagOn = useDesktopSettingsFlagOn();
   if (studio) {
@@ -170,8 +169,6 @@ export function SettingsSidebar({
     );
   }
   const current = legacySettingsSectionId(section);
-  // Connect your agent stays listed for Studio v2 owners while the API is off, to show why (E14).
-  const studioEnabled = useDesktopStudioFlag("studio_v2");
   return (
     <nav
       aria-label="Settings sections"
@@ -183,9 +180,8 @@ export function SettingsSidebar({
           <span className="px-2.5 pt-2 pb-1 text-xs font-normal" style={{ color: "var(--text-tertiary)" }}>
             {group}
           </span>
-          {SECTIONS_BY_GROUP[group]?.filter((s) => (installsAvailable || s.id !== "installed-apps") && (viewsPluginsEnabled || (s.id !== "views-plugins" && s.id !== "connect-agent")) && (voiceVisible || s.id !== "voice")).map((s) => {
+          {SECTIONS_BY_GROUP[group]?.filter((s) => (installsAvailable || s.id !== "installed-apps") && (viewsPluginsEnabled || (s.id !== "views-plugins" && (s.id !== "connect-agent" || studioEnabled)))).map((s) => {
             const active = s.id === current;
-            const active = s.id === section;
             return (
               <button
                 key={s.id}
@@ -278,31 +274,12 @@ export default function SettingsView({
       ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="w-full px-5 py-4">
-          {section === "account" ? <AccountSection /> : null}
-          {section === "billing" ? <BillingSection /> : null}
-          {section === "notifications" ? <NotificationsSection /> : null}
-          {section === "appearance" ? <AppearanceSection /> : null}
-          {section === "views-plugins" ? <ViewsPluginsSection /> : null}
-          {section === "connect-agent" ? <ConnectAgentGate /> : null}
-          {section === "shortcuts" ? <ShortcutsSection /> : null}
-          {section === "installed-apps" ? <InstalledAppsSection /> : null}
-          {section === "organization" ? <OrganizationSection /> : null}
-          {section === "runtime" ? <RuntimeSection /> : null}
-          {section === "agents-providers" ? <AgentsProvidersAdapter automaticCreditRefreshEnabled={automaticCreditRefreshEnabled} /> : null}
-          {section === "identity-personality" ? <IdentityPersonalitySection /> : null}
-          {section === "messaging" ? <MessagingSection /> : null}
-          {section === "services" ? <IntegrationsSettingsSection active={active} /> : null}
-          {section === "mcps" ? <><McpStatusPanel /><McpServersSection /><ExternalMcpApprovalsSection /></> : null}
-          {section === "skills" ? <SkillsSection /> : null}
-          {section === "ai-usage" ? <AiUsageSection /> : null}
-          {section === "chat-import" ? <ChatImportSection /> : null}
-          {section === "cli" ? <CliSection /> : null}
-          {section === "cron" ? <CronSection /> : null}
-          {section === "system" ? <SystemSection /> : null}
           {legacySection === "account" ? <AccountSection /> : null}
           {legacySection === "billing" ? <BillingSection /> : null}
           {legacySection === "notifications" ? <NotificationsSection /> : null}
           {legacySection === "appearance" ? <AppearanceSection /> : null}
+          {legacySection === "views-plugins" ? <ViewsPluginsSection /> : null}
+          {legacySection === "connect-agent" ? <ConnectAgentGate /> : null}
           {legacySection === "shortcuts" ? <ShortcutsSection /> : null}
           {legacySection === "installed-apps" ? <InstalledAppsSection /> : null}
           {legacySection === "organization" ? <OrganizationSection /> : null}

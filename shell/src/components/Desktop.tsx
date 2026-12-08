@@ -12,7 +12,6 @@ import { useCommandStore } from "@/stores/commands";
 import { useBrainCommand } from "@/components/brain/useBrainCommand";
 import { useDesktopMode } from "@/stores/desktop-mode";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
-import { useVocalStore } from "@/stores/vocal";
 import { useCanvasTransform } from "@/hooks/useCanvasTransform";
 import { useDesktopConfigStore } from "@/stores/desktop-config";
 import { parseDesktopFirstRunStatus, type DesktopFirstRunStatus } from "@/lib/desktop-first-run";
@@ -628,13 +627,6 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
         group: "Actions",
         keywords: ["agents", "inbox", "activity", "needs you"],
         execute: () => openWindow("Agents", "__agents__"),
-      },
-      {
-        id: "action:toggle-vocal",
-        label: "Toggle Aoede",
-        group: "Actions",
-        keywords: ["aoede", "vocal", "voice", "mic", "talk"],
-        execute: () => toggleVocal(),
       },
       ...modeCommands,
       // File menu commands

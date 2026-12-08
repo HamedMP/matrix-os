@@ -11,6 +11,7 @@ import { createShellApiCommandHost } from "@/lib/api-command-host"; // WS-2
 import { registerDiscoveryVoiceSurface } from "@matrix-os/ui/discovery"; // WS-12 registry (D23)
 import { ShellDiscoveryVoiceSurface } from "@/components/voice/ShellDiscoveryVoiceSurface"; // WS-14
 import { registerSettingsPage } from "@matrix-os/ui/settings";
+import { shellVoiceSettingsPage } from "@/components/voice/voice-settings-page"; // WS-14 Settings · Voice (LC-11)
 import { registerTerminalSettings } from "@matrix-os/ui/terminal-appearance"; // WS-1 Settings → Terminal (request ws1-settings-terminal-page)
 import { getGatewayUrl } from "@/lib/gateway";
 import { registerAgentsStudio } from "@/components/agents/studio-registrations";

@@ -35,7 +35,6 @@ import { SystemSection } from "./settings/sections/SystemSection";
 import { AiUsageSection } from "./settings/sections/AiUsageSection";
 import { ChatImportSection } from "./settings/sections/ChatImportSection";
 import { BillingSection } from "./settings/sections/BillingSection";
-import { ComputersSection } from "./settings/sections/ComputersSection";
 import type { ComputerSetupSelection } from "./settings/sections/BillingPanel";
 import { useMatrixBillingAccess } from "@/hooks/useMatrixBillingAccess";
 import { UserButton as AccountButton } from "./UserButton";
@@ -54,12 +53,6 @@ import type { DeveloperToolId } from "./onboarding/developer-tools";
 import type { TerminalLaunchAction } from "@/lib/terminal-launch";
 import OrganizationSection from "./settings/sections/OrganizationSection";
 import { NotificationsSection } from "./settings/sections/NotificationsSection";
-import { ViewsPluginsSection } from "./settings/sections/ViewsPluginsSection";
-import { ConnectAgentSettingsSection } from "./settings/sections/ConnectAgentSettingsSection";
-import { CliSettings, ConnectAgentDisabled } from "@matrix-os/ui/connect-agent";
-import { useStudioFlag } from "@/lib/matrix-client";
-import { ShellVoiceSettings } from "./voice/ShellVoiceSettings";
-import { useShellMatrixAgentEnabled } from "./matrix-agent/use-shell-matrix-agent-enabled";
 import { SettingsFrame as StudioSettingsFrame, useSettingsFlagReader } from "@matrix-os/ui/settings";
 import { ensureShellSettingsPages, HOSTED_ONLY_FLAG } from "./settings/studio-settings-pages";
 import { ensureShellUsageSegment } from "./settings/studio-status-usage";
@@ -68,6 +61,10 @@ import { shellSettingsFlagSource, useStudioLifecycleEnabled } from "@/lib/billin
 // Studio v2 (spec 2792 LC-11): pages for the shared frame; listed only when the flags are on.
 ensureShellSettingsPages();
 ensureShellUsageSegment();
+import { ViewsPluginsSection } from "./settings/sections/ViewsPluginsSection";
+import { ConnectAgentSettingsSection } from "./settings/sections/ConnectAgentSettingsSection";
+import { CliSettings, ConnectAgentDisabled } from "@matrix-os/ui/connect-agent";
+import { useStudioFlag } from "@/lib/matrix-client";
 
 
 const sections = [
@@ -88,7 +85,6 @@ const sections = [
   { id: "identity-personality", label: "Identity & personality", icon: UserIcon },
   { id: "security", label: "Security", icon: ShieldIcon },
   { id: "billing", label: "Billing", icon: CreditCardIcon },
-  { id: "computers", label: "Computers", icon: MonitorIcon },
   { id: "cron", label: "Cron", icon: ClockIcon },
   { id: "system", label: "System", icon: MonitorIcon },
 ] as const;
@@ -270,13 +266,14 @@ function SettingsFrame({
   const showMobileAccountFooter = mobile && mobileDetail
     && (Boolean(resolvedLockedSection) || onboardingMode || closeDisabled);
   const viewsPluginsEnabled = useStudioFlag("studio_v2_api");
-      const flaggedSections = viewsPluginsEnabled ? visibleSections : visibleSections.filter((section) => section.id !== "views-plugins" && section.id !== "connect-agent");
-      const voiceSettingsVisible = useShellMatrixAgentEnabled();
-      const standardFrameSections: SettingsSection[] = (showBillingSection
-        ? flaggedSections
-        : flaggedSections.filter((section) => section.id !== "billing" && section.id !== "organization"))
-        .filter((section) => voiceSettingsVisible || section.id !== "voice");
-      const frameVisibleSections: SettingsSection[] = onboardingMode
+  // Connect your agent stays listed for Studio v2 owners while the API is off, to show why (E14).
+  const studioEnabled = useStudioFlag("studio_v2");
+  const flaggedSections = viewsPluginsEnabled ? visibleSections : visibleSections.filter((section) =>
+    section.id !== "views-plugins" && section.id !== "cli" && (section.id !== "connect-agent" || studioEnabled));
+  const standardFrameSections: SettingsSection[] = showBillingSection
+    ? flaggedSections
+    : flaggedSections.filter((section) => section.id !== "billing" && section.id !== "organization");
+  const frameVisibleSections: SettingsSection[] = onboardingMode
     ? standardFrameSections.reduce<SettingsSection[]>((result, section) => {
         result.push(section);
         if (section.id === "billing") {
@@ -302,7 +299,7 @@ function SettingsFrame({
   const [previousNavigation, setPreviousNavigation] = useState({ open, requestId: navigationRequestId });
   // Delayed unmount so the exit animation has time to play. `visible`
   // flips one frame after mount so the enter transition has a distinct
-  // "from" state to animate out of.
+  // "from" state to animate out of. Same pattern as VocalPanel.
   // react-doctor-disable-next-line react-doctor/no-derived-useState -- not a mirror of `open`: `mounted` stays true through the ~320ms exit window after `open` flips to false so the close animation can play, then unmounts via the timer below
   const [mounted, setMounted] = useState(open);
   const [visible, setVisible] = useState(false);
@@ -487,7 +484,6 @@ function SettingsFrame({
                 <DefaultInstallsStep {...onboardingDefaultInstalls} />
               ) : null}
               {activeSection === "plugins" && <PluginsSection />}
-              {activeSection === "computers" && <ComputersSection />}
               {activeSection === "system" && <SystemSection billingActive={billingActive !== false} />}
             </main>
             {showMobileAccountFooter && <SettingsAccountFooter />}
