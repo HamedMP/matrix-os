@@ -8,11 +8,13 @@ import {
   expireHeldInput,
   discardHeldInput,
   holdInput,
+  lapseHeldInput,
   reopenHeldInput,
   replayHeldInput,
+  startOutage,
   type HeldInput,
 } from "@/lib/session/held-input";
-import { INITIAL_SESSION_MODE, inputRoute, reduceSessionMode, type SessionMode } from "@/lib/session/session-mode";
+import { INITIAL_SESSION_MODE, inputRoute, leaseTakenOver, reduceSessionMode, type SessionMode } from "@/lib/session/session-mode";
 import type { MobileTerminalConnection, TerminalServerFrame } from "@/lib/terminal-client";
 
 const HANDSHAKE_TIMEOUT_MS = 15_000;
@@ -51,25 +53,43 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
   const [attempt, setAttempt] = useState(0);
   const connection = useRef<MobileTerminalConnection | null>(null);
   const grid = useRef({ cols: 80, rows: 24 });
+  /** The lease number this connection last wrote under; a reconnect is checked against it. */
+  const writerLease = useRef<number | null>(null);
   const wantsControl = mode.wantsControl;
 
   const onFrame = useCallback((frame: TerminalServerFrame) => {
     const view = surface.current;
     switch (frame.type) {
-      case "attached":
+      case "attached": {
         view?.clear();
         view?.resize(frame.canonicalSize.cols, frame.canonicalSize.rows);
-        dispatch({ type: "attached", ownership: frame.ownership === "observer" ? "observer" : "writer" });
-        if (frame.ownership !== "observer") {
-          view?.focus();
-          // Writing again ends the outage: the next one gets its own window, even with nothing left to send.
-          setHeld((value) => reopenHeldInput(value));
-        } else {
+        if (frame.ownership === "observer") {
+          writerLease.current = null;
+          dispatch({ type: "attached", ownership: "observer" });
           // Back as a watcher: another device writes now, so held keys are never sent.
           setHeld((value) => discardHeldInput(value));
+          return;
         }
+        const lease = frame.leaseEpoch ?? null;
+        if (leaseTakenOver(writerLease.current, lease)) {
+          // The reconnect took the lease back from a device that claimed it during the outage.
+          // The terminal is no longer as this device left it: drop the held keys and let go,
+          // exactly as if the `lease-revoked` frame it missed had arrived.
+          writerLease.current = null;
+          view?.blur();
+          setHeld((value) => discardHeldInput(value));
+          dispatch({ type: "lease-revoked" });
+          return;
+        }
+        writerLease.current = lease;
+        dispatch({ type: "attached", ownership: "writer" });
+        view?.focus();
+        // Writing again ends the outage: the next one gets its own window, even with nothing left to send.
+        setHeld((value) => reopenHeldInput(value, Date.now()));
         return;
+      }
       case "lease-revoked":
+        writerLease.current = null;
         view?.blur();
         setHeld((value) => discardHeldInput(value));
         dispatch({ type: "lease-revoked" });
@@ -102,6 +122,12 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
     const timeout = setTimeout(() => {
       if (active) dispatch({ type: "socket-failed" });
     }, HANDSHAKE_TIMEOUT_MS);
+    // Runs from the first drop of an outage until this device is attached again.
+    let lapse: ReturnType<typeof setTimeout> | null = null;
+    const stopLapse = () => {
+      if (lapse) clearTimeout(lapse);
+      lapse = null;
+    };
     void (async () => {
       try {
         const next = await client.computer(computerId).terminals.connect({
@@ -112,11 +138,23 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
           onMessage: (frame) => {
             if (!active) return;
             if (frame.type === "attached" || frame.type === "exit" || frame.type === "error") clearTimeout(timeout);
+            if (frame.type === "attached") stopLapse();
             onFrame(frame);
           },
           onStatus: (status) => {
-            if (!active) return;
-            if (status === "closed") dispatch({ type: "socket-closed" });
+            if (!active || status !== "closed") return;
+            dispatch({ type: "socket-closed" });
+            // The 5 s window runs from this drop, not from the first held key, and failed retries do not restart it.
+            setHeld((value) => startOutage(value, Date.now()));
+            lapse ??= setTimeout(() => {
+              lapse = null;
+              if (!active) return;
+              // Away too long: held keys are dropped, and the reconnect stops asking for the
+              // writer lease (the effect reattaches as an observer), so it cannot take control
+              // back from a device that took over meanwhile.
+              setHeld((value) => lapseHeldInput(value));
+              dispatch({ type: "control-lapsed" });
+            }, HELD_INPUT_WINDOW_MS);
           },
         });
         if (!active) {
@@ -138,8 +176,10 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
     return () => {
       active = false;
       clearTimeout(timeout);
+      stopLapse();
       connection.current?.detach();
       connection.current = null;
+      writerLease.current = null;
     };
   }, [client, computerId, sessionId, wantsControl, attempt, onFrame]);
 

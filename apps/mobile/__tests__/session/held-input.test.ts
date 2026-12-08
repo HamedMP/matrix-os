@@ -55,7 +55,7 @@ describe("held terminal input while reconnecting (MB-V7)", () => {
   });
 });
 
-import { HELD_INPUT_WINDOW_MS, droppedNotice, expireHeldInput } from "../../lib/session/held-input";
+import { HELD_INPUT_WINDOW_MS, discardHeldInput, droppedNotice, expireHeldInput, lapseHeldInput, startOutage } from "../../lib/session/held-input";
 
 describe("held input outage window", () => {
   it("drops keys held through an outage longer than 5 s and never sends them late", () => {
@@ -90,6 +90,58 @@ describe("held input outage window", () => {
     expect(sent).toEqual([]);
     // The next outage starts fresh once this device writes again.
     expect(holdInput(reopenHeldInput(late.held), "c", 8_000).accepted).toBe(true);
+  });
+
+  it("the window starts when the socket drops: a key typed 6 s into the outage is never sent (Codex P0-3)", () => {
+    const dropped = startOutage(EMPTY_HELD_INPUT, 0);
+    const late = holdInput(dropped, "x", 6_000);
+    expect(late.accepted).toBe(false);
+    expect(late.held.frames).toEqual([]);
+    expect(droppedNotice(late.held)).toBe("1 keystroke was not sent");
+    const sent: string[] = [];
+    replayHeldInput(late.held, (data) => { sent.push(data); return true; }, 6_500);
+    expect(sent).toEqual([]);
+  });
+
+  it("a key typed late in an outage does not get its own five seconds (Codex P0-3)", () => {
+    const held = holdInput(startOutage(EMPTY_HELD_INPUT, 0), "x", 4_000).held;
+    expect(held.frames).toEqual(["x"]);
+    const sent: string[] = [];
+    const after = replayHeldInput(held, (data) => { sent.push(data); return true; }, 6_000);
+    expect(sent).toEqual([]);
+    expect(after.dropped).toBe(1);
+  });
+
+  it("a second drop in the same outage does not restart the window (Codex P0-3)", () => {
+    const first = startOutage(EMPTY_HELD_INPUT, 0);
+    expect(startOutage(first, 3_000)).toBe(first);
+    const lapsed = lapseHeldInput(holdInput(first, "a", 1_000).held);
+    expect(lapsed).toMatchObject({ frames: [], dropped: 1, closed: true });
+    // Still the same outage: a later drop must not reopen it for new keys.
+    expect(holdInput(startOutage(lapsed, 7_000), "b", 7_500).accepted).toBe(false);
+  });
+
+  it("writing again ends the outage, so the next one gets a full window (Codex P0-3)", () => {
+    const back = reopenHeldInput(startOutage(EMPTY_HELD_INPUT, 0), 2_000);
+    expect(back.since).toBeNull();
+    const next = holdInput(startOutage(back, 60_000), "x", 62_000);
+    expect(next.accepted).toBe(true);
+    const sent: string[] = [];
+    replayHeldInput(next.held, (data) => { sent.push(data); return true; }, 63_000);
+    expect(sent).toEqual(["x"]);
+  });
+
+  it("coming back as the writer after the window has passed sends nothing (Codex P0-3)", () => {
+    const held = holdInput(startOutage(EMPTY_HELD_INPUT, 0), "x", 1_000).held;
+    const back = reopenHeldInput(held, 5_500);
+    expect(back).toMatchObject({ frames: [], dropped: 1, closed: false, since: null });
+  });
+
+  it("losing control ends the outage and counts what was held (Codex P0-3)", () => {
+    const held = holdInput(startOutage(EMPTY_HELD_INPUT, 0), "x", 1_000).held;
+    expect(discardHeldInput(held)).toEqual({ ...EMPTY_HELD_INPUT, dropped: 1 });
+    expect(discardHeldInput(startOutage(EMPTY_HELD_INPUT, 0))).toEqual(EMPTY_HELD_INPUT);
+    expect(discardHeldInput(EMPTY_HELD_INPUT)).toBe(EMPTY_HELD_INPUT);
   });
 
   it("keeps binary frames binary when they replay (Greptile #4132)", () => {

@@ -7,7 +7,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../shell/src/components/terminal/TerminalApp.js", () => ({
-  TerminalApp: ({ initialSessionId, persistence }: { initialSessionId?: string; persistence?: string }) => <div data-testid="terminal-app" data-persistence={persistence}>{initialSessionId}</div>,
+  TerminalApp: ({ initialSessionId, persistence, layoutId }: { initialSessionId?: string; persistence?: string; layoutId?: string }) => (
+    <div data-testid="terminal-app" data-persistence={persistence ?? "durable"} data-layout-id={layoutId}>{initialSessionId}</div>
+  ),
 }));
 vi.mock("../../shell/src/components/mobile/MobileShell.js", () => ({ MobileShell: () => <div data-testid="classic-mobile-shell" /> }));
 let mockFlag: boolean | null = true;
@@ -106,8 +108,10 @@ describe("Web Mobile Studio (spec 2794 A6)", () => {
     expect(await screen.findByText("This computer only")).toBeInTheDocument();
     fireEvent.click(await screen.findByText("fix-ci · claude"));
     expect(screen.getByTestId("terminal-app")).toHaveTextContent("tws_1:tt_1");
-    // The phone view never saves over the user's terminal layout (Greptile #4134).
-    expect(screen.getByTestId("terminal-app")).toHaveAttribute("data-persistence", "ephemeral");
+    // The phone view keeps its own layout (never the user's, Greptile #4134) and is durable:
+    // ephemeral terminals delete their tabs on close, which would end the session (Codex run 2 P0).
+    expect(screen.getByTestId("terminal-app").getAttribute("data-layout-id")).toMatch(/^term-layout_[0-9a-f]{32}$/);
+    expect(screen.getByTestId("terminal-app")).toHaveAttribute("data-persistence", "durable");
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.queryByTestId("terminal-app")).toBeNull();
   });
@@ -161,13 +165,14 @@ describe("Web Push opt-in (83.10, 83.11)", () => {
     Object.defineProperty(navigator, "serviceWorker", { value: original.sw, configurable: true });
   });
 
-  it("explains first, asks the browser only after Allow, and confirms with a first notification", async () => {
+  it("explains first, asks the browser only after Allow, and never claims delivery it does not have (Codex P2)", async () => {
     const notification = browser("default");
     render(<WebPushPrePrompt agentStarted needsYouNow={false} />);
     expect(notification.requestPermission).not.toHaveBeenCalled();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Allow notifications" })); });
     expect(notification.requestPermission).toHaveBeenCalledTimes(1);
-    expect(notification).toHaveBeenCalledWith("Matrix", { body: "Notifications are on for this browser." });
+    // Permission is not delivery: no "notifications are on" notification until a subscription exists.
+    expect(notification).not.toHaveBeenCalled();
   });
 
   it("Not now does not re-ask for 14 days", () => {
@@ -441,6 +446,85 @@ describe("Web Mobile read limit (Greptile #4134)", () => {
     const computers = Array.from({ length: 9 }, (_, i) => ({ id: `c${i}:primary`, handle: `c${i}`, slot: "primary", label: `C${i}`, kind: "customer", availability: "available", baseUrl: `https://app.matrix-os.com/vm/c${i}` }));
     await Promise.all(computers.map((computer) => readComputerSummary(computer as never, fetchImpl as unknown as typeof fetch)));
     expect(fetchImpl).toHaveBeenCalledTimes(9);
+    expect(peak).toBeLessThanOrEqual(6);
+  });
+});
+
+describe("Web Mobile arrival from another computer (Codex P0)", () => {
+  beforeEach(() => {
+    mockFlag = true;
+    useMobileShellStore.setState({ tab: "studio", selection: "all", filter: "all", openSession: null, openItem: null, classic: false });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("opens the session named in ?mobileSession and drops the parameter", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes());
+    window.history.replaceState(null, "", "/?mobileSession=tws_1%3Att_2");
+    renderSwitch();
+    expect(await screen.findByTestId("terminal-app")).toHaveTextContent("tws_1:tt_2");
+    expect(window.location.search).toBe("");
+  });
+
+  it("ignores a malformed ?mobileSession", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes());
+    window.history.replaceState(null, "", "/?mobileSession=..%2Fetc");
+    renderSwitch();
+    await screen.findByTestId("web-mobile-studio");
+    expect(screen.queryByTestId("terminal-app")).toBeNull();
+  });
+});
+
+describe("Web Mobile approvals during an outage (Codex P1)", () => {
+  afterEach(() => cleanup());
+
+  it("disables Approve and Deny with Reconnect to approve while the computer is unreachable", async () => {
+    const { InboxTab } = await import("../../shell/src/components/mobile/studio/InboxTab");
+    const item = {
+      id: "inb_1", source: "agents", kind: "approval", state: "needs_you", title: "Approve 3 file changes", actor: { name: "codex" },
+      createdAt: NOW - 1_000, revision: 1, computerId: "alice:primary", computerLabel: "Main Computer",
+      approval: { approvalId: "apr_1", revision: 1, actionDigest: "a".repeat(64), sessionGeneration: "2", actionSummary: "Edit 3 files", options: ["allow_once", "deny"], expiresAt: NOW + 60_000 },
+    };
+    const data = {
+      computers: [], thisComputerOnly: false, states: {}, totals: { running: 0, needsYou: 1, known: 1 },
+      inbox: { needsYou: [item], earlier: [], answered: 1, unreachable: [], unsupported: [], partial: [] },
+      connection: {}, updatedAt: {}, unreachable: ["alice:primary"], loading: false, failed: false, refresh: async () => undefined,
+    };
+    const decisions = { decide: vi.fn(), undo: vi.fn(), viewOf: () => undefined, decidedItem: () => undefined };
+    useMobileShellStore.setState({ openItem: "alice:primary/inb_1" });
+    render(<InboxTab data={data as never} decisions={decisions as never} now={NOW} onOpenSession={() => undefined} />);
+    expect(screen.getByText("Reconnect to approve")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
+    useMobileShellStore.setState({ openItem: null });
+  });
+});
+
+describe("Web Mobile approval detail reads share the limit (Codex P1)", () => {
+  it("keeps the inbox page and every approval read within 6 in flight", async () => {
+    const { readInbox } = await import("../../shell/src/components/mobile/studio/web-mobile-data");
+    let active = 0;
+    let peak = 0;
+    const approvalItem = (n: number) => ({
+      id: `item-${n}`, source: "approval", sourceRef: "x", kind: "approval", state: "open", revision: 1, title: `t${n}`, preview: null, harness: "codex", computerId: null,
+      target: { kind: "approval", approvalId: `apr-${n}`, workspaceId: "w", tabId: "t" }, actions: [], suggestedReplies: [], readAt: null, readDevice: null, snoozedUntil: null,
+      createdAt: new Date(NOW).toISOString(), updatedAt: new Date(NOW).toISOString(), seq: n,
+    });
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise((resolve) => setTimeout(resolve, 3));
+      active -= 1;
+      return String(input).includes("/approvals/")
+        ? json({ approval: wireApproval() })
+        : json({ nextCursor: null, counts: {}, items: Array.from({ length: 4 }, (_, i) => approvalItem(i)) });
+    });
+    const computers = Array.from({ length: 4 }, (_, i) => ({ id: `c${i}:primary`, handle: `c${i}`, slot: "primary", label: `C${i}`, kind: "customer", availability: "available", baseUrl: `https://app.matrix-os.com/vm/c${i}` }));
+    await Promise.all(computers.map((computer) => readInbox(computer as never, fetchImpl as unknown as typeof fetch)));
+    expect(fetchImpl).toHaveBeenCalledTimes(20);
     expect(peak).toBeLessThanOrEqual(6);
   });
 });

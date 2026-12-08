@@ -105,6 +105,11 @@ export function registerMobileRoutes(app: Hono, deps: MobileRouteDeps): void {
       const row = await deps.tokens.lookup(tokenHash);
       if (!row) return fail(c, 401, "unauthorized");
       if (!deps.perOwner.hit(row.ownerId)) return fail(c, 429, "rate_limited");
+      // A removed push device answers nothing, although its capability row lasts until the hourly sweep.
+      if (!await deps.devices.isRegistered({ ownerId: row.ownerId, tokenHash: row.deviceTokenHash })) {
+        await deps.tokens.revokeUnregisteredDevice({ ownerId: row.ownerId, deviceTokenHash: row.deviceTokenHash });
+        return fail(c, 401, "unauthorized");
+      }
       const device = await deps.devices.get(row.deviceTokenHash);
       if (!device || device.ownerId !== row.ownerId || !device.capabilities.includes("actions_v1")
         || !verifyDeviceProof(device.deviceSecret, request.proof, tokenHash, request.decision, request.clientRequestId, request.issuedAt)) {

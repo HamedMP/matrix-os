@@ -10,6 +10,7 @@ describe("inbox and decision HTTP (real request code, fake fetch)", () => {
   const original = global.fetch;
   afterEach(() => { global.fetch = original; });
   const deps = defaultMobileClientDeps(async () => "clerk-token");
+  const direct = <T,>(task: () => Promise<T>) => task();
   const request = { decision: "allow_once" as const, actionDigest: "a".repeat(64), sessionGeneration: "gen-1", revision: 1, clientRequestId: "00000000-0000-4000-8000-000000000001", device: "iPhone" };
   const approval = (over: Record<string, unknown> = {}) => ({
     id: "11111111-1111-4111-8111-111111111111", nodeId: "n", workspaceId: "tws_1", tabId: "tt_1", harness: "codex", requestId: "r",
@@ -31,7 +32,7 @@ describe("inbox and decision HTTP (real request code, fake fetch)", () => {
       ? new Response(JSON.stringify({ approval: approval() }), { status: 200 })
       : new Response(JSON.stringify({ items: [item, { ...item, id: "33333333-3333-4333-8333-333333333333", state: "resolved" }], nextCursor: null, counts: {} }), { status: 200 }));
     global.fetch = fetchMock as unknown as typeof fetch;
-    const result = await deps.inboxList("https://app.matrix-os.com/vm/alice", async () => "t");
+    const result = await deps.inboxList("https://app.matrix-os.com/vm/alice", async () => "t", null, direct);
     expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toBe("https://app.matrix-os.com/vm/alice/api/agents/inbox?limit=100");
     expect(result.items).toHaveLength(1);
     expect(result.items[0]).toMatchObject({ kind: "approval", state: "needs_you", sessionRef: "tws_1:tt_1", actor: { harness: "codex" }, approval: { approvalId: approval().id, sessionGeneration: "gen-1", options: ["allow_once", "deny"] } });
@@ -39,7 +40,7 @@ describe("inbox and decision HTTP (real request code, fake fetch)", () => {
 
   it("treats 404 as a computer without the agents inbox", async () => {
     global.fetch = respond(404, { error: "not_found" }) as unknown as typeof fetch;
-    await expect(deps.inboxList("https://app.matrix-os.com/vm/alice", async () => "t")).rejects.toBeInstanceOf(FeatureUnsupportedError);
+    await expect(deps.inboxList("https://app.matrix-os.com/vm/alice", async () => "t", null, direct)).rejects.toBeInstanceOf(FeatureUnsupportedError);
   });
 
   it("maps 409 stale_approval to the outcome that won", async () => {
