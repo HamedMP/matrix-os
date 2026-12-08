@@ -1,6 +1,6 @@
 "use client";
 
-import { AgentToastCard, approvalFor, useAgentToasts } from "@matrix-os/ui/agents";
+import { AgentToastCard, approvalFor, resolveOpenTarget, useAgentToasts } from "@matrix-os/ui/agents";
 import { studioHost } from "@matrix-os/ui/studio";
 import { openTerminalSession } from "@/lib/terminal-session-open";
 import { ShellNotificationPortal } from "../ShellNotificationPortal";
@@ -15,7 +15,7 @@ export function AgentNotificationHost() {
     {toasts.map((row) => <AgentToastCard key={row.item.id} row={row} needsYou={needsYou}
       approval={approvalFor(store, row, "web")}
       onOpen={() => {
-        const target = row.item.target;
+        const target = resolveOpenTarget(store, row.computerId, row.item.target);
         if (target.kind === "terminal" || target.kind === "approval") openTerminalSession(`${target.workspaceId}:${target.tabId}`);
         dismiss(row.item.id);
       }}
