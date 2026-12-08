@@ -16,9 +16,12 @@ export function useOverlayLease(open: boolean): void {
   }, [open]);
 }
 
-/** A tab hidden by ⌘W shows again only on a new focus action (⌘⇧T, palette, link), never right after closing. */
+/**
+ * A tab hidden by ⌘W shows again on a new focus action (⌘⇧T, palette, link), never right after closing.
+ * On mount the active tab always shows: it may have been reopened while Desktop or Canvas was on screen.
+ */
 export function useShowReopenedHiddenTab(activeTabId: string | null): void {
-  const previousActive = useRef(activeTabId);
+  const previousActive = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     if (activeTabId !== previousActive.current && activeTabId && useStudioTabsView.getState().hidden.includes(activeTabId)) {
       useStudioTabsView.getState().show(activeTabId);
