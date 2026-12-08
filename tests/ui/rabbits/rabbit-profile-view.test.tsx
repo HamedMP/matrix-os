@@ -108,6 +108,20 @@ describe("RabbitProfileView (R.2)", () => {
     expect(view.update.mock.calls[1]![1]).toMatchObject({ baseRevision: 4, sliders: { careful_bold: 10 } });
   });
 
+  it("does not replay an acknowledged save on leave when another window wrote after it (Codex r6 P1-1)", async () => {
+    let finish: () => void = () => undefined;
+    // The server applies ours (rev 4), then another window writes careful_bold 40 (rev 5) before our readback.
+    const view = client(() => new Promise((resolve) => {
+      finish = () => resolve({ ok: true, profile: profile(5, { sliders: { careful_bold: 40, concise_thorough: 70, asks_does: 60, formal_casual: 80 } }) });
+    }));
+    const { unmount } = render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.change(await screen.findByRole("slider", { name: "Careful to Bold" }), { target: { value: "90" } });
+    await act(async () => { vi.advanceTimersByTime(PROFILE_SAVE_DEBOUNCE_MS + 10); });
+    unmount();
+    await act(async () => { finish(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+    expect(view.update).toHaveBeenCalledTimes(1);
+  });
+
   it("queues Pause behind a save and retries it on the fresher revision", async () => {
     const view = client(async (patch) => ({ ok: true, profile: profile(4, { sliders: patch.sliders! }) }));
     const pause = vi.fn(async (_id: string, revision: number) => revision === 4
