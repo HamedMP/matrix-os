@@ -61,7 +61,6 @@ function shortcutLabel(): string {
 
 export function DocsAskAbout({ session, editor, assistantSlot, onOpenAssistant, generate }: DocsAskAboutProps) {
   const selection = useSyncExternalStore(editor?.subscribe ?? noSubscription, () => editor?.getSnapshot().selection ?? null);
-  const range = selection !== null && !selection.collapsed ? { start: selection.start, end: selection.end } : null;
   const [chipShown, setChipShown] = useState<TextRange | null>(null);
   const [card, setCard] = useState<CardState | null>(null);
   const controller = useRef<AbortController | null>(null);
@@ -83,13 +82,14 @@ export function DocsAskAbout({ session, editor, assistantSlot, onOpenAssistant, 
   }, [editor]);
 
   const open = useCallback(() => {
-    const target = range ?? chipShown;
+    const live = editor?.getSnapshot().selection ?? null;
+    const target = live !== null && !live.collapsed ? { start: live.start, end: live.end } : chipShown;
     if (!editor || !target) return;
     const quote = editor.getSelectedText().replace(/\s+/g, " ").trim().slice(0, 4_000);
     const at = anchorOf(target);
     if (!at || quote === "") return;
     setCard({ selection: target, quote, label: askContextLabel({ kind: "text", text: quote, anchor: { label: "", ref: "" } }), at, status: "idle", question: "", result: null, failure: null });
-  }, [range, chipShown, editor, anchorOf]);
+  }, [chipShown, editor, anchorOf]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

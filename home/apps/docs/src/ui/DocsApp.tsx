@@ -90,13 +90,11 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
   const [markdownOpen, setMarkdownOpen] = useState(false);
   // Resume from the home's Continue card belongs to the document it opened.
   const [resume, setResume] = useDocumentBound<ResumeRequest>(session);
-  const caret = useRef<string | null>(null);
-  const onCaret = useCallback((blockId: string | null) => { caret.current = blockId; }, []);
   /** Records where the owner leaves the document, for the home's Continue card (spec 2788 HOME-3). */
-  const recordAnchor = useCallback(() => {
+  const recordAnchor = useCallback((caretBlockId: string | null) => {
     const document = session.document;
-    if (!officeHomeOn || !officeHome || state.path === null || document === null || caret.current === null) return;
-    const anchor = paragraphAnchor(document, caret.current);
+    if (!officeHomeOn || !officeHome || state.path === null || document === null || caretBlockId === null) return;
+    const anchor = paragraphAnchor(document, caretBlockId);
     if (anchor === null) return;
     officeHome.touch({ path: state.path, anchor, edited: false }).catch((error: unknown) => {
       console.warn("docs: could not record where you left off", error instanceof Error ? error.name : error);
@@ -168,10 +166,7 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
   useOpenRequests(files, (path) => void openPath(path));
 
   const commands: WorkspaceFileCommands = {
-    home: () => {
-      recordAnchor();
-      void actions.closeDocument();
-    },
+    home: () => void actions.closeDocument(),
     newBlank: () => void actions.newBlank(),
     newFromMarkdown: () => setMarkdownOpen(true),
     openFromMatrix: () => void openWithPicker(),
@@ -184,7 +179,7 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
   return (
     <>
       {hasDocument ? (
-        <DocsWorkspace session={session} state={state} file={commands} pickDocument={pickDocument} resume={resume} onCaret={onCaret} askAbout={officeHomeOn} />
+        <DocsWorkspace session={session} state={state} file={commands} pickDocument={pickDocument} resume={resume} onLeave={recordAnchor} askAbout={officeHomeOn} />
       ) : officeHomeOn && officeHome ? (
         <DocsHomeScreen
           officeHome={officeHome}
