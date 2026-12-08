@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { strToU8, zipSync } from "fflate";
@@ -18,6 +18,26 @@ vi.mock("fflate", async (importOriginal) => {
     }
   }
   return { ...actual, Unzip: RecordingUnzip };
+});
+
+// Another process takes a name right after Extract looked it up and found it free.
+const afterCheck: { target: string | null; created: number | null } = { target: null, created: null };
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    lstat: async (...args: Parameters<typeof actual.lstat>) => {
+      try {
+        return await actual.lstat(...args);
+      } catch (error: unknown) {
+        if (args[0] === afterCheck.target && afterCheck.created === null && (error as NodeJS.ErrnoException).code === "ENOENT") {
+          mkdirSync(afterCheck.target as string);
+          afterCheck.created = statSync(afterCheck.target as string).ino;
+        }
+        throw error;
+      }
+    },
+  };
 });
 
 const { extractArchive, EXTRACT_INPUT_CHUNK_BYTES } = await import("../../packages/gateway/src/file-jobs/archive.js");
@@ -75,5 +95,72 @@ describe("WS-9 B3 extract inflates in bounded steps", () => {
     // Nothing is still writing into a folder that was removed: no staging folder comes back.
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(readdirSync(home)).toEqual(["slow.zip"]);
+  });
+});
+
+// Detects: Extract publishing a folder that is missing entries the archive lists, or whose bytes
+// are not the ones the archive declares, and publishing over a folder made in the meantime.
+describe("WS-9 B3 extract publishes only a complete, verified result, without replacing", () => {
+  let home: string;
+  beforeEach(() => { home = mkdtempSync(join(tmpdir(), "ws9-extract-verify-")); });
+  afterEach(() => {
+    afterCheck.created = null;
+    afterCheck.target = null;
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  const good = () => zipSync({ "a.txt": strToU8("alpha"), "sub/b.txt": strToU8("bravo bravo") });
+  /** Offsets of every record with this signature. */
+  const records = (data: Uint8Array, signature: number) => {
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const found: number[] = [];
+    for (let offset = 0; offset + 4 <= data.byteLength; offset += 1) if (view.getUint32(offset, true) === signature) found.push(offset);
+    return found;
+  };
+  const refused = async (data: Uint8Array) => {
+    writeFileSync(join(home, "pack.zip"), data);
+    await expect(extractArchive(home, "pack.zip")).rejects.toMatchObject({ code: "unsafe_archive" });
+    expect(readdirSync(home)).toEqual(["pack.zip"]);
+  };
+
+  it("extracts an intact archive", async () => {
+    writeFileSync(join(home, "pack.zip"), good());
+    expect(await extractArchive(home, "pack.zip")).toBe("pack");
+    expect(readFileSync(join(home, "pack/sub/b.txt"), "utf8")).toBe("bravo bravo");
+  });
+
+  it("refuses an archive whose listed entry never arrives", async () => {
+    const data = good();
+    // The second entry's local header is destroyed: the directory still lists it, the stream never yields it.
+    new DataView(data.buffer, data.byteOffset).setUint32(records(data, 0x04034b50)[1]!, 0, true);
+    await refused(data);
+  });
+
+  it("refuses an entry whose bytes do not match the checksum the archive declares", async () => {
+    const data = good();
+    const view = new DataView(data.buffer, data.byteOffset);
+    const entry = records(data, 0x02014b50)[0]!;
+    view.setUint32(entry + 16, view.getUint32(entry + 16, true) ^ 0xffff, true);
+    await refused(data);
+  });
+
+  it("refuses an entry whose length is not the one the archive declares", async () => {
+    const data = good();
+    const view = new DataView(data.buffer, data.byteOffset);
+    const entry = records(data, 0x02014b50)[1]!;
+    view.setUint32(entry + 24, view.getUint32(entry + 24, true) + 3, true);
+    await refused(data);
+  });
+
+  it("never publishes over a folder created after the free name was chosen", async () => {
+    writeFileSync(join(home, "pack.zip"), good());
+    afterCheck.target = join(home, "pack");
+    const published = await extractArchive(home, "pack.zip");
+    // Someone made `pack` (empty) right after Extract saw the name was free: it is still theirs.
+    expect(afterCheck.created).not.toBeNull();
+    expect(statSync(join(home, "pack")).ino).toBe(afterCheck.created);
+    expect(readdirSync(join(home, "pack"))).toEqual([]);
+    expect(published).toBe("pack 2");
+    expect(readFileSync(join(home, "pack 2/a.txt"), "utf8")).toBe("alpha");
   });
 });
