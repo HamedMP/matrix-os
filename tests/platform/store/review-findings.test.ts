@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
-import { scanDeterministicSecrets, StoreSearchPageSchema, type StoreSubmission } from '../../../packages/contracts/src/store/index.js';
+import { STORE_ARTIFACT_JSON_MAX_BYTES, scanDeterministicSecrets, StoreSearchPageSchema, type StoreSubmission } from '../../../packages/contracts/src/store/index.js';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { memoryArtifacts, objectStoreArtifacts, sweepOrphanArtifacts } from '../../../packages/platform/src/store/artifact-store.js';
 import { createStoreChecksWorker, runChecksOnce, runStoreChecks } from '../../../packages/platform/src/store/checks-worker.js';
@@ -435,7 +435,7 @@ describe('object store artifact reads', () => {
   });
 
   it('stops a Node stream when its chunks exceed the byte cap', async () => {
-    const body = Readable.from([Buffer.alloc(8 * 1024 * 1024), bytes]);
+    const body = Readable.from([Buffer.alloc(STORE_ARTIFACT_JSON_MAX_BYTES), bytes]);
     await expect(getFrom(body)).rejects.toMatchObject({ code: 'too_large' });
     expect(body.destroyed).toBe(true);
   });

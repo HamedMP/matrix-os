@@ -3,13 +3,24 @@ import { CollaborativeAppManifestDeclarationSchema } from "../collaboration-capa
 import { SitePublishingSchema } from "../sites.js";
 import { StoreCategoryIdSchema, StoreListingIdSchema, StoreServiceIdSchema, StoreSlugSchema } from "./listing.js";
 
-export const STORE_ARTIFACT_MAX_BYTES = 8 * 1024 * 1024;
+/** The 25 MB budget applies to the sum of decoded file bytes. */
+export const STORE_ARTIFACT_MAX_BYTES = 25_000_000;
 export const STORE_ARTIFACT_MAX_FILES = 2000;
+const STORE_ARTIFACT_MAX_PATH_LENGTH = 512;
+
+const base64Length = (bytes: number) => 4 * Math.ceil(bytes / 3);
+// Per-file base64 can round up independently. Allow six JSON bytes per UTF-16 path unit,
+// plus the object keys, delimiters and the envelope.
+export const STORE_ARTIFACT_JSON_MAX_BYTES = base64Length(STORE_ARTIFACT_MAX_BYTES)
+  + STORE_ARTIFACT_MAX_FILES * (4 + 6 * STORE_ARTIFACT_MAX_PATH_LENGTH + 32) + 128;
+const STORE_ARTIFACT_BASE64_MAX_BYTES = base64Length(STORE_ARTIFACT_JSON_MAX_BYTES);
+/** Submit and download wrap the JSON artifact in base64 alongside bounded listing metadata. */
+export const STORE_ARTIFACT_HTTP_MAX_BYTES = STORE_ARTIFACT_BASE64_MAX_BYTES + 64 * 1024;
 
 /** The artifact: the clean copy minus left-out files, as a canonical JSON bundle addressed by sha256. */
 export const StoreArtifactSchema = z.strictObject({
   format: z.literal("matrix-store-artifact/1"),
-  files: z.array(z.strictObject({ path: z.string().min(1).max(512).regex(/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\0]+$/), base64: z.string().max(7_000_000) })).min(1).max(STORE_ARTIFACT_MAX_FILES),
+  files: z.array(z.strictObject({ path: z.string().min(1).max(STORE_ARTIFACT_MAX_PATH_LENGTH).regex(/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\0]+$/), base64: z.string().max(7_000_000) })).min(1).max(STORE_ARTIFACT_MAX_FILES),
 });
 export type StoreArtifact = z.infer<typeof StoreArtifactSchema>;
 
@@ -19,7 +30,7 @@ export const STORE_ARTIFACT_LIMITS = { maxFiles: STORE_ARTIFACT_MAX_FILES, maxFi
 export type StoreArtifactProblem =
   | { check: "manifest"; detail: "unsafe_path" | "duplicate_path" | "nested_manifest" | "invalid_manifest" | "invalid_build" | "missing_built_entry" | "missing_index_html" }
   | { check: "runtime"; detail: "needs_server" }
-  | { check: "size"; detail: "too_many_files" | "file_too_large" };
+  | { check: "size"; detail: "too_many_files" | "file_too_large" | "too_large" };
 
 export type StoreArtifactValidation =
   | { ok: true; manifest: Record<string, unknown>; runtime: "static" | "vite"; entry: string }
@@ -78,6 +89,7 @@ const CommunityRuntimeManifestSchema = z.object({
 export function validateStoreArtifact(files: readonly { path: string; bytes: Uint8Array }[]): StoreArtifactValidation {
   if (files.length > STORE_ARTIFACT_LIMITS.maxFiles) return { ok: false, check: "size", detail: "too_many_files" };
   const paths = new Set<string>();
+  let totalBytes = 0;
   for (const file of files) {
     const parts = file.path.split("/");
     if (file.path.includes("\\") || file.path.includes("\0") || parts.length > STORE_ARTIFACT_LIMITS.maxDepth || parts.some(p => p === "" || p.startsWith("."))) {
@@ -86,6 +98,8 @@ export function validateStoreArtifact(files: readonly { path: string; bytes: Uin
     if (paths.has(file.path)) return { ok: false, check: "manifest", detail: "duplicate_path" };
     if (parts.length > 1 && parts[parts.length - 1]!.toLowerCase() === "matrix.json") return { ok: false, check: "manifest", detail: "nested_manifest" };
     if (file.bytes.length > STORE_ARTIFACT_LIMITS.maxFileBytes) return { ok: false, check: "size", detail: "file_too_large" };
+    totalBytes += file.bytes.length;
+    if (totalBytes > STORE_ARTIFACT_MAX_BYTES) return { ok: false, check: "size", detail: "too_large" };
     paths.add(file.path);
   }
   let manifest: Record<string, unknown> = {};
@@ -130,7 +144,7 @@ export const StoreSubmissionSchema = z.strictObject({
   visibility: z.enum(["public", "org", "link"]),
   autoUpdate: z.boolean(),
   scrubSummary: z.strictObject({ removed: z.number().int().min(0), kept: z.number().int().min(0), filesChecked: z.number().int().min(1), findingHashes: z.array(z.string().regex(/^[a-f0-9]{24}$/)).max(1000) }),
-  artifact: z.strictObject({ sha256: z.string().regex(/^[a-f0-9]{64}$/), base64: z.string().min(1).max(Math.ceil(STORE_ARTIFACT_MAX_BYTES / 3) * 4) }),
+  artifact: z.strictObject({ sha256: z.string().regex(/^[a-f0-9]{64}$/), base64: z.string().min(1).max(STORE_ARTIFACT_BASE64_MAX_BYTES) }),
   /** One id per submit attempt, reused on retry: a lost reply recovers the version already accepted. */
   requestId: z.uuid().optional(),
 });
@@ -215,7 +229,7 @@ export const StoreSignedArtifactSchema = z.strictObject({
   signature: z.string().regex(/^[A-Za-z0-9_-]{40,200}$/),
   signingKeyId: z.string().regex(/^[a-z0-9-]{1,40}$/),
   capabilities: z.array(z.strictObject({ id: StoreServiceIdSchema, name: z.string().max(60), optional: z.boolean(), actions: z.array(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/)).max(16) })).max(8),
-  artifactBase64: z.string().min(1).max(Math.ceil(STORE_ARTIFACT_MAX_BYTES / 3) * 4),
+  artifactBase64: z.string().min(1).max(STORE_ARTIFACT_BASE64_MAX_BYTES),
 });
 export type StoreSignedArtifact = z.infer<typeof StoreSignedArtifactSchema>;
 

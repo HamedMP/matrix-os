@@ -1,6 +1,6 @@
 import { sql } from 'kysely';
 import {
-  STORE_ARTIFACT_MAX_BYTES,
+  STORE_ARTIFACT_JSON_MAX_BYTES,
   analyzeAppCapabilities,
   detectExternalResources,
   detectRemoteCode,
@@ -60,7 +60,7 @@ export function runStoreChecks(files: { path: string; bytes: Buffer }[], declare
   rows.push(texts.some(t => detectRemoteCode(t.text)) ? { checkId: 'remote_code', status: 'failed', detail: 'remote_code' } : { checkId: 'remote_code', status: 'passed', detail: 'none' });
   rows.push(texts.some(detectExternalResources) ? { checkId: 'external_resources', status: 'failed', detail: 'external_resource' }
     : { checkId: 'external_resources', status: 'passed', detail: 'none' });
-  rows.push(totalBytes > STORE_ARTIFACT_MAX_BYTES ? { checkId: 'size', status: 'failed', detail: 'too_large' }
+  rows.push(totalBytes > STORE_ARTIFACT_JSON_MAX_BYTES ? { checkId: 'size', status: 'failed', detail: 'too_large' }
     : !shape.ok && shape.check === 'size' ? { checkId: 'size', status: 'failed', detail: shape.detail } : { checkId: 'size', status: 'passed', detail: 'within_limit' });
   return rows;
 }

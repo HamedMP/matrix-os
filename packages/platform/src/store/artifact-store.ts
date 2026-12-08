@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream';
-import { StoreError } from '@matrix-os/contracts/store';
+import { STORE_ARTIFACT_JSON_MAX_BYTES, StoreError } from '@matrix-os/contracts/store';
 import type { CustomerVpsObjectStore } from '../customer-vps-r2.js';
 import type { PlatformDB } from '../db.js';
 
@@ -22,7 +22,6 @@ export type StoreObjectStore = Omit<CustomerVpsObjectStore, 'getObject'> & {
 };
 
 const SHA = /^[a-f0-9]{64}$/;
-const MAX_ARTIFACT_BYTES = 8 * 1024 * 1024;
 const PREFIX = 'store/v1/';
 
 /** Artifacts live at `store/v1/<sha256>` in the object store, with 30 s puts and gets. */
@@ -64,7 +63,7 @@ export function objectStoreArtifacts(store: StoreObjectStore): StoreArtifactStor
 }
 
 async function readArtifactBody(body: Readable | ReadableStream, signal: AbortSignal): Promise<Buffer> {
-  const stream = body instanceof Readable ? Readable.toWeb(body) : body;
+  const stream = body instanceof Readable ? Readable.toWeb(body, { strategy: { highWaterMark: 1 } }) : body;
   const reader = stream.getReader();
   const cancel = () => {
     // Cancel resolves pending reads immediately. The source's cleanup can finish independently.
@@ -81,7 +80,7 @@ async function readArtifactBody(body: Readable | ReadableStream, signal: AbortSi
       signal.throwIfAborted();
       if (part.done) return Buffer.concat(chunks, size);
       size += part.value.byteLength;
-      if (size > MAX_ARTIFACT_BYTES) {
+      if (size > STORE_ARTIFACT_JSON_MAX_BYTES) {
         cancel();
         throw new StoreError('too_large');
       }

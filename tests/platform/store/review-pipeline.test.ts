@@ -2,13 +2,15 @@ import { createHash, generateKeyPairSync } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
-import { StoreCatalogPageSchema, type StoreSubmission } from '../../../packages/contracts/src/store/index.js';
-import type { PlatformDB } from '../../../packages/platform/src/db.js';
+import { StoreCatalogPageSchema, validateStoreArtifact, type StoreSubmission } from '../../../packages/contracts/src/store/index.js';
+import { insertUserMachine, type PlatformDB } from '../../../packages/platform/src/db.js';
+import { buildPlatformSyncVerificationToken } from '../../../packages/platform/src/platform-token.js';
 import { memoryArtifacts, objectStoreArtifacts, type StoreObjectStore } from '../../../packages/platform/src/store/artifact-store.js';
 import { runChecksOnce } from '../../../packages/platform/src/store/checks-worker.js';
-import { createStoreAdminRoutes, createStoreRoutes } from '../../../packages/platform/src/store/routes.js';
+import { createStoreAdminRoutes, createStoreMachineRoutes, createStoreRoutes } from '../../../packages/platform/src/store/routes.js';
 import { decideStoreReview, listPublisherListings, signedArtifactFor, submitStoreVersion } from '../../../packages/platform/src/store/submissions.js';
 import { resolveStoreSigner } from '../../../packages/platform/src/store/signing.js';
+import { createStorePlatformClient } from '../../../packages/gateway/src/store/platform-client.js';
 import { verifySignedArtifact } from '../../../packages/gateway/src/store/artifact-verify.js';
 import { StoreSignedArtifactSchema } from '../../../packages/contracts/src/store/index.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
@@ -195,5 +197,63 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
     const other = resolveStoreSigner({ NODE_ENV: 'test' })!;
     expect(() => verifySignedArtifact(served, new Map([[signer.keyId, other.publicKeyPem]]))).toThrow();
     expect(resolveStoreSigner({ NODE_ENV: 'production' })).toBeNull();
+  });
+});
+
+describe('25 MB Store artifact limits', () => {
+  const rawLimit = 25_000_000;
+  function filesAtSize(total: number) {
+    const files = { 'index.html': '<html>Large app</html>' };
+    const entries = Object.entries(files);
+    let remaining = total - Buffer.byteLength(files['index.html']);
+    while (remaining > 0) {
+      const size = Math.min(5_000_000, remaining);
+      entries.push([`asset-${entries.length}.bin`, '\0'.repeat(size)]);
+      remaining -= size;
+    }
+    return Object.fromEntries(entries);
+  }
+
+  it('rejects one byte over the raw aggregate budget while accepting the exact limit', () => {
+    const files = Object.entries(filesAtSize(rawLimit)).map(([path, value]) => ({ path, bytes: Buffer.from(value) }));
+    expect(validateStoreArtifact(files)).toMatchObject({ ok: true });
+    files.push({ path: 'extra.bin', bytes: Buffer.alloc(1) });
+    expect(validateStoreArtifact(files)).toMatchObject({ ok: false, check: 'size', detail: 'too_large' });
+  });
+
+  it('submits and downloads an artifact at the raw limit through the real HTTP handlers and client', async () => {
+    const ownerId = 'user_large_artifact';
+    const machine = { handle: 'large-artifact', machineId: '4bad2c15-4f4a-4bfc-9815-e6f039965501', runtimeSlot: 'primary' };
+    const platformSecret = 'store-artifact-size-test-secret'.repeat(2);
+    await insertUserMachine(db, { ...machine, clerkUserId: ownerId, status: 'running', provisionedAt: new Date().toISOString() });
+    const token = buildPlatformSyncVerificationToken(machine, platformSecret, 1);
+    let stored: { key: string; bytes: Uint8Array } | undefined;
+    const backed = objectStoreArtifacts({
+      async putObject(key, bytes) {
+        expect(bytes).toBeInstanceOf(Uint8Array);
+        stored = { key, bytes: bytes as Uint8Array };
+        return {};
+      },
+      async getObject(key) {
+        return { body: stored?.key === key ? Readable.from([stored.bytes]) : null };
+      },
+    });
+    const hono = new Hono();
+    hono.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db, platformSecret, artifacts: backed, signer: testSigner }));
+    const client = createStorePlatformClient({
+      url: 'https://platform.example', machine: { ...machine, token },
+      fetchImpl: async (target, init) => hono.request(new Request(target, init)),
+    });
+    const submitted = submission('large-artifact', filesAtSize(rawLimit), { visibility: 'link' });
+    submitted.listing.integrations = [];
+    const result = await client.submit!(submitted);
+    expect(await runChecksOnce(db, backed, testSigner)).toBe(result.versionId);
+    const delivered = await client.artifact!(result.listingId);
+    const verified = verifySignedArtifact(delivered, new Map([[testSigner.keyId, testSigner.publicKeyPem]]));
+    expect(verified.files.reduce((size, file) => size + file.bytes.length, 0)).toBe(rawLimit);
+
+    const over = submission('oversize-artifact', filesAtSize(rawLimit + 1), { visibility: 'link' });
+    await expect(client.submit!(over)).rejects.toMatchObject({ code: 'too_large' });
+    expect(stored?.key).toBe(`store/v1/${submitted.artifact.sha256}`);
   });
 });

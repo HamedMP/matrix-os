@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open as openFile, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  STORE_ARTIFACT_MAX_BYTES,
+  STORE_ARTIFACT_JSON_MAX_BYTES, STORE_ARTIFACT_MAX_BYTES,
   STORE_SCRUB_CHUNK_BYTES,
   StoreError,
   STORE_BINARY_UNCHECKED_RULE,
@@ -424,7 +424,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
           files.push({ path: file.path, base64: out.toString("base64") });
         }
         const artifact = Buffer.from(JSON.stringify({ format: "matrix-store-artifact/1", files }));
-        if (artifact.length > STORE_ARTIFACT_MAX_BYTES) throw new StoreError("too_large");
+        if (artifact.length > STORE_ARTIFACT_JSON_MAX_BYTES) throw new StoreError("too_large");
         const findings = draft.state.findings.filter(f => !excluded.has(f.file));
         const submission: StoreSubmission = {
           appSlug: draft.appSlug,

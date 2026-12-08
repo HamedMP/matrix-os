@@ -37,7 +37,7 @@ function pausedWhenClosed<E extends Env>(open: () => Promise<boolean>): Middlewa
 /**
  * Mounts the public catalog and machine routes, starts the checks worker and seeds the bundled
  * catalog. Mount before session routing: both route groups authenticate themselves and keep their
- * own body limits (a submission carries an 8 MB artifact). Returns the shutdown for the worker.
+ * own body limits (submissions carry encoded artifacts). Returns the shutdown for the worker.
  */
 export function mountMatrixStore<E extends Env>(app: Hono<E>, deps: {
   db: PlatformDB; edgeSecret?: string; platformSecret: string; sitesObjectStore?: CustomerVpsObjectStore;

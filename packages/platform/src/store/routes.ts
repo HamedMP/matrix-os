@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/v4';
-import { StorePlatformCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreInstallRecordSchema, StoreKillActionSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
+import { STORE_ARTIFACT_HTTP_MAX_BYTES, StorePlatformCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreInstallRecordSchema, StoreKillActionSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
 import { authenticateStoreMachine } from './machine-auth.js';
 import { listStoreReviews, recordStoreInstall, recordStoreUninstall, setStoreRating } from './ratings-repository.js';
 import type { StoreArtifactStore } from './artifact-store.js';
@@ -119,8 +119,8 @@ async function readJson(c: Context): Promise<unknown> {
 export function createStoreMachineRoutes(options: { db: PlatformDB | null; platformSecret: string | undefined; artifacts?: StoreArtifactStore | null; signer?: StoreSigner | null }): Hono {
   const app = new Hono();
   const small = bodyLimit({ maxSize: 32 * 1024, onError: c => c.json({ error: 'too_large' }, 413) });
-  const submission = bodyLimit({ maxSize: 12 * 1024 * 1024, onError: c => c.json({ error: 'too_large' }, 413) });
-  // Submissions carry the artifact (8 MB as base64); every other machine route stays at 32 KB.
+  const submission = bodyLimit({ maxSize: STORE_ARTIFACT_HTTP_MAX_BYTES, onError: c => c.json({ error: 'too_large' }, 413) });
+  // Submissions carry the encoded artifact. Every other machine route stays at 32 KB.
   app.use('*', (c, next) => (c.req.path.endsWith('/submissions') ? submission : small)(c, next));
   app.use('*', async (c, next) => { c.header('Cache-Control', 'no-store'); await next(); });
 
