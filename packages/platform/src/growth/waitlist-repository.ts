@@ -65,8 +65,8 @@ export async function joinWaitlist(db: PlatformDB, input: {
     // Joins in one region are serialised, so the 10,000-entry cap is exact and
     // every stored position stays inside the contract.
     await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`growth-waitlist:${input.regionId}`}, 0))`.execute(trx.executor);
-    const waiting = await countWaiting(trx, input.regionId);
-    if (waiting >= WAITLIST_MAX_ENTRIES_PER_REGION) return { kind: 'waitlist_full' };
+    const { active } = await countWaitlistEntries(trx, input.regionId);
+    if (active >= WAITLIST_MAX_ENTRIES_PER_REGION) return { kind: 'waitlist_full' };
     const at = input.now.toISOString();
     // R-WL-7 "Join again": an owner whose hold expired keeps their old place.
     const previous = await trx.executor.selectFrom('growth_waitlist_entries').select('seq')
@@ -135,12 +135,12 @@ export async function leaveWaitlist(db: PlatformDB, input: { clerkUserId: string
   return result.length > 0;
 }
 
-export async function countWaiting(db: PlatformDB, regionId: string): Promise<number> {
+export async function countWaitlistEntries(db: PlatformDB, regionId: string): Promise<{ active: number; waiting: number }> {
   const row = await db.executor.selectFrom('growth_waitlist_entries')
-    .select(sql<string>`count(*)`.as('count'))
-    .where('region_id', '=', regionId).where('status', '=', 'waiting')
+    .select([sql<string>`count(*)`.as('active'), sql<string>`count(*) FILTER (WHERE status = 'waiting')`.as('waiting')])
+    .where('region_id', '=', regionId).where('status', 'in', ACTIVE)
     .executeTakeFirstOrThrow();
-  return Number(row.count);
+  return { active: Number(row.active), waiting: Number(row.waiting) };
 }
 
 /** 1-based position among waiting entries; dense because it counts, never stores. */
