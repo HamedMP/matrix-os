@@ -3,6 +3,8 @@ import type { RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitGallery } from "./RabbitGallery.js";
 import { HatchFlow } from "./hatch/HatchFlow.js";
 import { TemplateGallery } from "./templates/TemplateGallery.js";
+import { WarrenView } from "./warren/WarrenView.js";
+import { useWarrens } from "./use-warrens.js";
 import { RabbitProfileView } from "./RabbitProfileView.js";
 import { RabbitSidebar } from "./RabbitSidebar.js";
 import { RabbitsClientError } from "./rabbits-client.js";
@@ -49,14 +51,16 @@ export function RabbitsHome({ computers, initialView = "gallery", onOpenChat }: 
   const [selected, setSelected] = useState<{ computerId: string; rabbitId: string } | null>(null);
   const [creating, setCreating] = useState(initialView === "hatch");
   const recordComputer = computers[0];
-  const onNewRabbit = recordComputer ? () => { setSelected(null); setCreating(true); } : undefined;
+  const warrens = useWarrens(recordComputer?.client);
+  const [warrenId, setWarrenId] = useState<string | null>(null);
+  const onNewRabbit = recordComputer ? () => { setSelected(null); setWarrenId(null); setCreating(true); } : undefined;
   const [actionError, setActionError] = useState<string | null>(null);
   const retire = useRetireUndo(refresh);
   const clientFor = useCallback((computerId: string) => computers.find((computer) => computer.id === computerId)?.client, [computers]);
   const visible = useMemo(() => rabbits.filter((rabbit) => !retire.hidden.includes(`${rabbit.computerId}:${rabbit.rabbitId}`)), [rabbits, retire.hidden]);
   const computerOf = (rabbit: RabbitSummary) => (rabbit as RabbitSummary & { computerId?: string }).computerId ?? computers[0]?.id ?? "";
 
-  const onOpen = (rabbit: RabbitSummary) => setSelected({ computerId: computerOf(rabbit), rabbitId: rabbit.rabbitId });
+  const onOpen = (rabbit: RabbitSummary) => { setWarrenId(null); setCreating(false); setSelected({ computerId: computerOf(rabbit), rabbitId: rabbit.rabbitId }); };
   const onRetire = (rabbit: RabbitSummary) => {
     const computerId = computerOf(rabbit);
     const client = clientFor(computerId);
@@ -82,7 +86,9 @@ export function RabbitsHome({ computers, initialView = "gallery", onOpenChat }: 
   return (
     <div className="matrix-rabbits-host">
       <div className="matrix-rabbits-home">
-        <RabbitSidebar rabbits={visible} currentId={selected?.rabbitId} onOpen={onOpen} onNewRabbit={onNewRabbit} />
+        <RabbitSidebar rabbits={visible} currentId={selected?.rabbitId} onOpen={onOpen} onNewRabbit={onNewRabbit}
+          warrens={warrens.list} onOpenWarren={(id) => { setSelected(null); setCreating(false); setWarrenId(id); }}
+          onNewWarren={recordComputer ? (name) => void warrens.create(name).then((created) => { if (created) setWarrenId(created); }) : undefined} />
         <div className="matrix-rabbits-main">
           {creating && recordComputer ? (
             <NewRabbitFlow computer={recordComputer} onClose={() => setCreating(false)} onHatched={(rabbitId) => {
@@ -90,6 +96,8 @@ export function RabbitsHome({ computers, initialView = "gallery", onOpenChat }: 
               setSelected({ computerId: recordComputer.id, rabbitId });
               refresh();
             }} />
+          ) : warrenId && recordComputer ? (
+            <WarrenView key={warrenId} client={recordComputer.client} warrenId={warrenId} rabbits={visible} onBack={() => { setWarrenId(null); warrens.refresh(); }} />
           ) : selected && selectedClient ? (
             <RabbitProfileView key={`${selected.computerId}:${selected.rabbitId}`} client={selectedClient} rabbitId={selected.rabbitId}
               onBack={() => { setSelected(null); refresh(); }} onRetire={onRetire} onOpenChat={onOpenChat} />

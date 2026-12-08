@@ -21,6 +21,7 @@ function fakeClient(archive: RabbitsClient["archive"]) {
   return {
     list: vi.fn(async () => ({ rabbits: [theRabbit, pixel], nextCursor: null, asOf: now })),
     archive: vi.fn(archive),
+    warrens: { list: vi.fn(async () => []) },
   } as unknown as RabbitsClient & { archive: ReturnType<typeof vi.fn> };
 }
 
