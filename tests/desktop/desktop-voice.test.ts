@@ -1,7 +1,8 @@
 // Electron Desktop voice: product analytics and the announced talk shortcut.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DesktopAnalyticsDetailSchema, desktopVoiceEvent, voiceAnalyticsProperties } from "@desktop/shared/desktop-analytics";
 import { announcedTalkAction } from "@desktop/renderer/src/features/voice/announced-talk";
+import { createDesktopVoiceTransport } from "@desktop/renderer/src/features/voice/desktop-voice-transport";
 
 describe("Electron voice analytics (spec 2791)", () => {
   it("accepts the four voice events with enums, booleans and bounded numbers", () => {
@@ -25,6 +26,19 @@ describe("Electron voice analytics (spec 2791)", () => {
     expect(voiceAnalyticsProperties(detail!)).toEqual({ reason: "idle", duration_bucket: "under_30s" });
     expect(desktopVoiceEvent("voice_session_ended", { reason: "idle", transcript: "hi" })).toBeNull();
     expect(desktopVoiceEvent("chat_sent", {})).toBeNull();
+  });
+});
+
+describe("Electron voice transport", () => {
+  it("passes the controller's abort signal to the ticket and capability requests", async () => {
+    const post = vi.fn(async () => { throw new Error("aborted"); });
+    const get = vi.fn(async () => { throw new Error("aborted"); });
+    const transport = createDesktopVoiceTransport({ api: { post, get } as never, platformHost: "https://app.example", runtimeSlot: "primary" });
+    const signal = new AbortController().signal;
+    await transport.createSession({ mode: "talk", turnMode: "hands_free", surface: "electron_desktop" }, signal).catch(() => undefined);
+    await transport.capabilities(signal).catch(() => undefined);
+    expect(post).toHaveBeenCalledWith("/api/voice/sessions", expect.anything(), expect.objectContaining({ signal }));
+    expect(get).toHaveBeenCalledWith("/api/voice/capabilities", expect.objectContaining({ signal }));
   });
 });
 

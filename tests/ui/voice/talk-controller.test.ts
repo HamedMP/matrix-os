@@ -473,6 +473,34 @@ describe("talk liveness (TK-9)", () => {
     expect(audio.createPlayback).not.toHaveBeenCalled();
   });
 
+  it("gives the whole connect one deadline from the gesture, a slow permission prompt included", async () => {
+    vi.useFakeTimers();
+    const { controller, store, audio, mic } = setup();
+    let grantMic: () => void = () => undefined;
+    vi.mocked(audio.startMic).mockImplementationOnce(() => new Promise((resolve) => { grantMic = () => resolve(mic); }));
+    void controller.start("hands_free");
+    await vi.advanceTimersByTimeAsync(8_100);
+    expect(store.getState()).toMatchObject({ phase: "error", error: { code: "timeout" } });
+    // A mic granted after the deadline is released at once, never left live.
+    grantMic();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(mic.stop).toHaveBeenCalled();
+  });
+
+  it("does not restart the deadline after the ticket: socket time counts against the same 8 s", async () => {
+    vi.useFakeTimers();
+    const { controller, store, transport } = setup();
+    vi.mocked(transport.createSession).mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 6_000));
+      return { sessionId: "vs_one", ticket: "t".repeat(43), wsPath: "/ws/voice/session" as const, epoch: 4, limits: { maxSessionMs: 1, idleTimeoutMs: 1, maxFrameBytes: 1, preRollMs: 3000 } };
+    });
+    void controller.start("hands_free");
+    await vi.advanceTimersByTimeAsync(6_100);
+    expect(store.getState().phase).toBe("connecting");
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(store.getState()).toMatchObject({ phase: "error", error: { code: "timeout" } });
+  });
+
   it("does not start talk while offline", async () => {
     const original = Object.getOwnPropertyDescriptor(Navigator.prototype, "onLine") ?? Object.getOwnPropertyDescriptor(globalThis.navigator ?? {}, "onLine");
     const nav = (globalThis.navigator ?? ((globalThis as { navigator?: object }).navigator = {})) as object;

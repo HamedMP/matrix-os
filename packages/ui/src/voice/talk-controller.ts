@@ -332,7 +332,15 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       if (starts !== myStart || stopped > stoppedAtStart) return;
       const mine = generation;
       abort = new AbortController();
-      const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(VOICE_SESSION_LIMITS.connectTimeoutMs)]);
+      // One connect deadline from the gesture through `ready` (TK-2): the permission prompt, the
+      // ticket and the socket upgrade all count against it; nothing restarts it.
+      const deadline = new AbortController();
+      readyDeadline = timers.setTimeout(() => {
+        if (mine !== generation || ready) return;
+        deadline.abort();
+        fail(talkError("timeout"));
+      }, VOICE_SESSION_LIMITS.connectTimeoutMs);
+      const signal = AbortSignal.any([abort.signal, deadline.signal]);
       let micOpened: Awaited<ReturnType<typeof openMic>> | null = null;
       try {
         micOpened = await openMic(mine);
@@ -363,8 +371,6 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       }
       if (mine !== generation) return;
       store.dispatch({ type: "session", sessionId: session.sessionId, epoch: session.epoch });
-      // The connect deadline runs until `ready`, through the socket upgrade (TK-2).
-      readyDeadline = timers.setTimeout(() => { if (mine === generation && !ready) fail(talkError("timeout")); }, VOICE_SESSION_LIMITS.connectTimeoutMs);
       let opened: VoiceSocketLike;
       try {
         opened = await transport.openSocket(session.wsPath, session.ticket);
