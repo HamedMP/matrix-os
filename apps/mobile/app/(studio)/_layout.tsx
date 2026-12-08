@@ -14,6 +14,7 @@ export default function StudioLayout() {
       <Stack.Screen name="(tabs)" options={{ animation: "fade" }} />
       <Stack.Screen name="session/[computer]/[ref]" />
       <Stack.Screen name="inbox-item/[computer]/[item]" />
+      <Stack.Screen name="rabbit/[computer]/[id]" />
     </Stack>
     </InboxProvider>
     </MobileClientProvider>

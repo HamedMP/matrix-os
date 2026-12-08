@@ -9,10 +9,7 @@ import type { MatrixComputerList } from "@matrix-os/contracts";
 import { GatewayClient } from "@/lib/gateway-client";
 import {
   ApprovalDecisionRequestSchema,
-  ApprovalDecisionResultSchema,
   ApprovalRevokeRequestSchema,
-  ApprovalRevokeResultSchema,
-  InboxListResponseSchema,
   type ApprovalDecisionRequest,
   type ApprovalDecisionResult,
   type ApprovalRevokeRequest,
@@ -20,11 +17,23 @@ import {
   type InboxListResponse,
 } from "@/lib/inbox/contract";
 import {
-  NodeChildrenResponseSchema,
+  Ws4ApprovalSchema,
+  Ws4InboxItemSchema,
+  Ws4InboxListSchema,
+  decisionResultFromWs4,
+  inboxItemFromWs4,
+  mapWithConcurrency,
+  revokeResultFromWs4,
   NodeSendRequestSchema,
   SpawnRequestSchema,
   SpawnResultSchema,
-  type NodeChildrenResponse,
+  Ws4NodesListSchema,
+  Ws6RabbitListSchema,
+  Ws6RabbitSchema,
+  rabbitRowFromWs6,
+  sessionNodes,
+  type RabbitRow,
+  type AgentNode,
   type NodeSendRequest,
   type SpawnRequest,
   type SpawnResult,
@@ -87,13 +96,21 @@ export class FeatureUnsupportedError extends Error {
 }
 
 export interface ComputerClient {
+  // swarm-stub: WS-6 client.computer(slot).rabbits.{list,pause,resume,archive} (REST on hamed/ws6-rabbits)
+  rabbits: {
+    list(): Promise<RabbitRow[]>;
+    pause(rabbitId: string, baseRevision: number): Promise<void>;
+    resume(rabbitId: string, baseRevision: number): Promise<void>;
+    archive(rabbitId: string, baseRevision: number): Promise<void>;
+  };
   // swarm-stub: agents.inbox.list and agents.approvals.decide from WS-4 (spec 2782 INB-1, APR-2/3)
   agents: {
     inbox: { list(): Promise<InboxListResponse> };
     // swarm-stub: WS-4 agents.spawn and agents.nodes.{children,send} (spec 2782 SPN-1, SPN-6, BRD-1 send verb)
     spawn(request: SpawnRequest): Promise<SpawnResult>;
     nodes: {
-      children(nodeId: string): Promise<NodeChildrenResponse>;
+      /** This session's agent node and its children (WS-4 `GET /api/agents/nodes`). */
+      forSession(sessionId: string, labelOf: (computerId: string | null) => string): Promise<{ nodeId: string | null; children: AgentNode[] }>;
       send(nodeId: string, request: NodeSendRequest): Promise<void>;
     };
     approvals: {
@@ -122,6 +139,15 @@ export interface MobileMatrixClient {
 
 const COMPUTER_UNAVAILABLE = "Computer unavailable.";
 const UNSUPPORTED = Symbol("unsupported");
+
+async function readBody(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch (error: unknown) {
+    console.warn("[mobile-client] reply body unreadable", error instanceof Error ? error.name : typeof error);
+    return null;
+  }
+}
 const AGENTS_UNAVAILABLE = "Agents unavailable. Try again.";
 const INBOX_UNAVAILABLE = "Inbox unavailable. Try again.";
 const DECISION_UNAVAILABLE = "Couldn't send your answer. Try again.";
@@ -204,16 +230,31 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
       if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
       return entry;
     };
+    const rabbitAction = (verb: "pause" | "resume" | "archive") => async (rabbitId: string, baseRevision: number) => {
+      const entry = entryOf();
+      await deps.agentsJson(entry.computer.baseUrl, entry.token, `/api/rabbits/${encodeURIComponent(rabbitId)}/${verb}`, { method: "POST", body: { baseRevision } }, () => undefined);
+    };
     return {
+      rabbits: {
+        list: () => limit(async () => {
+          const entry = entryOf();
+          const body = await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/rabbits", { method: "GET" }, (value) => Ws6RabbitListSchema.parse(value));
+          return body.rabbits.map((raw) => Ws6RabbitSchema.safeParse(raw)).flatMap((parsed) => (parsed.success ? [rabbitRowFromWs6(computerId, parsed.data)] : []));
+        }),
+        pause: rabbitAction("pause"),
+        resume: rabbitAction("resume"),
+        archive: rabbitAction("archive"),
+      },
       agents: {
         spawn: async (request) => {
           const entry = entryOf();
           return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/agents/spawn", { method: "POST", body: SpawnRequestSchema.parse(request) }, (value) => SpawnResultSchema.parse(value));
         },
         nodes: {
-          children: async (nodeId) => {
+          forSession: async (sessionId, labelOf) => {
             const entry = entryOf();
-            return deps.agentsJson(entry.computer.baseUrl, entry.token, `/api/agents/nodes/${encodeURIComponent(nodeId)}/children`, { method: "GET" }, (value) => NodeChildrenResponseSchema.parse(value));
+            const list = await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/agents/nodes", { method: "GET" }, (value) => Ws4NodesListSchema.parse(value));
+            return sessionNodes(list.nodes, sessionId, labelOf);
           },
           send: async (nodeId, request) => {
             const entry = entryOf();
@@ -295,10 +336,43 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>):
     createTerminal: (baseUrl, token, name) => createTerminalSession(token, baseUrl, name),
     terminalConnector: (baseUrl, token) => new MobileTerminalClient(new GatewayClient(baseUrl, token)),
     inboxList: async (baseUrl, token) => {
-      // The request helper wraps errors thrown while reading, so "unsupported" travels as a value.
+      const read = async <T,>(path: string, parse: (value: unknown) => T, query?: Record<string, string>): Promise<T | typeof UNSUPPORTED> => fetchAuthenticatedResponse(
+        { url: buildGatewayRequestUrl(baseUrl, path, query), token, errorMessage: INBOX_UNAVAILABLE, timeoutMs: 10_000, expectedStatuses: [404] },
+        async (response) => (response.status === 404 ? UNSUPPORTED : parse(await response.json())),
+      );
+      const list = await read("/api/agents/inbox", (value) => Ws4InboxListSchema.parse(value), { limit: "100" });
+      if (list === UNSUPPORTED) throw new FeatureUnsupportedError();
+      const wires = list.items.map((item) => Ws4InboxItemSchema.safeParse(item)).flatMap((parsed) => (parsed.success && parsed.data.state === "open" ? [parsed.data] : []));
+      // The card needs the approval itself (digest, generation, hold); at most 4 reads at a time.
+      const approvals = await mapWithConcurrency(wires, 4, async (wire) => {
+        const id = wire.target.kind === "approval" ? wire.target.approvalId : undefined;
+        if (!id) return null;
+        const approval = await read(`/api/agents/approvals/${encodeURIComponent(id)}`, (value) => Ws4ApprovalSchema.parse((value as { approval?: unknown }).approval));
+        return approval === UNSUPPORTED ? null : approval;
+      });
+      const items = wires.flatMap((wire, index) => {
+        const approval = approvals[index];
+        const mapped = inboxItemFromWs4(wire, approval?.status === "fulfilled" ? approval.value : null);
+        return mapped ? [mapped] : [];
+      });
+      return { items, nextCursor: list.nextCursor };
+    },
+    decideApproval: async (baseUrl, token, approvalId, request) => {
       const result = await fetchAuthenticatedResponse(
-        { url: buildGatewayRequestUrl(baseUrl, "/api/agents/inbox", { limit: "100" }), token, errorMessage: INBOX_UNAVAILABLE, timeoutMs: 10_000, expectedStatuses: [404] },
-        async (response) => (response.status === 404 ? UNSUPPORTED : InboxListResponseSchema.parse(await response.json())),
+        {
+          url: buildGatewayRequestUrl(baseUrl, `/api/agents/approvals/${encodeURIComponent(approvalId)}/decision`),
+          token,
+          errorMessage: DECISION_UNAVAILABLE,
+          timeoutMs: 10_000,
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(request),
+          expectedStatuses: [404, 409],
+        },
+        async (response): Promise<ApprovalDecisionResult | typeof UNSUPPORTED> => {
+          if (response.status === 404) return UNSUPPORTED;
+          return decisionResultFromWs4(response.status, await readBody(response), request.decision);
+        },
       );
       if (result === UNSUPPORTED) throw new FeatureUnsupportedError();
       return result;
@@ -333,40 +407,8 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>):
         },
         async (response): Promise<ApprovalRevokeResult | typeof UNSUPPORTED> => {
           if (response.status === 404) return UNSUPPORTED;
-          if (response.status === 409) return { outcome: "conflict" };
-          return ApprovalRevokeResultSchema.parse(await response.json());
+          return revokeResultFromWs4(response.status, await readBody(response));
         },
-      );
-      if (result === UNSUPPORTED) throw new FeatureUnsupportedError();
-      return result;
-    },
-    decideApproval: async (baseUrl, token, approvalId, request) => {
-      const result = await fetchAuthenticatedResponse(
-      {
-        url: buildGatewayRequestUrl(baseUrl, `/api/agents/approvals/${encodeURIComponent(approvalId)}/decision`),
-        token,
-        errorMessage: DECISION_UNAVAILABLE,
-        timeoutMs: 10_000,
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(request),
-        expectedStatuses: [404, 409],
-      },
-      async (response): Promise<ApprovalDecisionResult | typeof UNSUPPORTED> => {
-        if (response.status === 404) return UNSUPPORTED;
-        if (response.status === 409) {
-          // A stale_approval reply carries the outcome that won, when the gateway knows it.
-          let body: unknown = null;
-          try {
-            body = await response.json();
-          } catch (error: unknown) {
-            console.warn("[mobile-client] stale decision body unreadable", error instanceof Error ? error.name : typeof error);
-          }
-          const parsed = ApprovalDecisionResultSchema.safeParse(body);
-          return parsed.success ? parsed.data : { outcome: "stale" as const };
-        }
-        return ApprovalDecisionResultSchema.parse(await response.json());
-      },
       );
       if (result === UNSUPPORTED) throw new FeatureUnsupportedError();
       return result;

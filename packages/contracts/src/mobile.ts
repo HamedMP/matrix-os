@@ -445,7 +445,7 @@ export const InboxApprovalSchema = z.object({
   approvalId: z.string().min(1).max(128),
   revision: z.number().int().min(0),
   actionDigest: z.string().regex(/^[0-9a-f]{64}$/),
-  sessionGeneration: z.number().int().min(0),
+  sessionGeneration: z.string().min(1).max(64),
   actionSummary: z.string().max(500),
   options: z.array(z.enum(APPROVAL_OPTIONS)).min(1).max(3),
   expiresAt: z.number().int(),
@@ -476,14 +476,16 @@ export const InboxListResponseSchema = z.object({
 });
 export type InboxListResponse = z.infer<typeof InboxListResponseSchema>;
 
-/** REST body of `POST /api/agents/approvals/:id/decision` (2782 APR-2, APR-8). */
+/** REST body of `POST /api/agents/approvals/:id/decision`, as WS-4 DecideApprovalRequestSchema (APR-2, APR-8). */
 export const ApprovalDecisionRequestSchema = z.object({
-  /** The base revision this surface saw. */
-  revision: z.number().int().min(0),
   decision: z.enum(APPROVAL_OPTIONS),
   actionDigest: z.string().regex(/^[0-9a-f]{64}$/),
-  sessionGeneration: z.number().int().min(0),
-  clientRequestId: z.string().uuid(),
+  sessionGeneration: z.string().min(1).max(64),
+  /** The base revision this surface saw. */
+  revision: z.number().int().min(1),
+  clientRequestId: z.string().min(8).max(64).regex(/^[A-Za-z0-9_-]+$/),
+  /** Shown to other surfaces: "Already answered on iPhone". */
+  device: z.string().min(1).max(64),
 }).strict();
 export type ApprovalDecisionRequest = z.infer<typeof ApprovalDecisionRequestSchema>;
 
@@ -502,7 +504,11 @@ export const ApprovalDecisionResultSchema = z.object({
 });
 export type ApprovalDecisionResult = z.infer<typeof ApprovalDecisionResultSchema>;
 
-export const ApprovalRevokeRequestSchema = z.object({ decisionId: z.string().min(1).max(128) }).strict();
+export const ApprovalRevokeRequestSchema = z.object({
+  decisionId: z.string().min(8).max(64).regex(/^[A-Za-z0-9_-]+$/),
+  revision: z.number().int().min(1),
+  device: z.string().min(1).max(64),
+}).strict();
 export type ApprovalRevokeRequest = z.infer<typeof ApprovalRevokeRequestSchema>;
 /** `conflict`: the agent already acted on it, so it cannot be undone ("Already applied"). */
 export const ApprovalRevokeResultSchema = z.object({ outcome: z.enum(["revoked", "conflict"]) });
@@ -624,28 +630,29 @@ export const HITSTOP_MS = 70;
 
 export type DecisionView =
   | { phase: "sending"; option: ApprovalOption }
-  | { phase: "applied"; option: ApprovalOption; decisionId: string | null; undo: "available" | "undoing" | "gone" }
+  | { phase: "applied"; option: ApprovalOption; decisionId: string | null; revision: number | null; undo: "available" | "undoing" | "gone" }
   /** Another surface answered first (M4.9): calm notice with the real outcome. */
   | { phase: "elsewhere"; option: ApprovalOption | null; via: string | null }
   | { phase: "expired" }
   | { phase: "failed"; option: ApprovalOption };
 
-export function decisionRequest(item: InboxItem, option: ApprovalOption, clientRequestId: string) {
+export function decisionRequest(item: InboxItem, option: ApprovalOption, clientRequestId: string, device = "phone"): ApprovalDecisionRequest {
   const approval = item.approval;
   if (!approval) throw new Error("Not an approval");
   return {
-    revision: approval.revision,
     decision: option,
     actionDigest: approval.actionDigest,
     sessionGeneration: approval.sessionGeneration,
+    revision: approval.revision,
     clientRequestId,
+    device,
   };
 }
 
 export function viewForResult(option: ApprovalOption, result: ApprovalDecisionResult): DecisionView {
   switch (result.outcome) {
     case "applied":
-      return { phase: "applied", option, decisionId: result.decisionId ?? null, undo: result.decisionId ? "available" : "gone" };
+      return { phase: "applied", option, decisionId: result.decisionId ?? null, revision: result.revision ?? null, undo: result.decisionId && result.revision ? "available" : "gone" };
     case "expired":
       return { phase: "expired" };
     case "stale":
@@ -691,7 +698,8 @@ export function parseMobileFlagOverrides(raw: string | undefined): Record<string
     if (!item) continue;
     const off = item.startsWith("-");
     const name = off ? item.slice(1) : item;
-    if (name === "all") for (const flag of MOBILE_FLAG_NAMES) values[flag] = !off;
+    // D19: `all` never turns on a kill switch (`*_kill`); those need their explicit name.
+    if (name === "all") for (const flag of MOBILE_FLAG_NAMES) { if (!flag.endsWith("_kill")) values[flag] = !off; }
     else if (Object.hasOwn(MOBILE_FLAG_PARENTS, name)) values[name] = !off;
   }
   return values;
@@ -821,28 +829,26 @@ export const AgentNodeSchema = z.object({
 });
 export type AgentNode = z.infer<typeof AgentNodeSchema>;
 
-export const NodeChildrenResponseSchema = z.object({ children: z.array(AgentNodeSchema).max(200) });
-export type NodeChildrenResponse = z.infer<typeof NodeChildrenResponseSchema>;
 
+/** WS-4 SpawnRequestSchema subset the phone sends (SPN-1). */
 export const SpawnRequestSchema = z.object({
   target: SpawnTargetSchema,
-  computerId: z.string().max(130).optional(),
+  computerId: z.string().max(64).optional(),
   harness: z.enum(SPAWN_HARNESSES),
-  task: z.string().max(4_000).optional(),
-  name: z.string().min(1).max(120),
-  parentNodeId: z.string().max(128).optional(),
+  task: z.string().min(1).max(8_000).optional(),
+  name: z.string().min(1).max(64),
+  parentNodeId: z.string().max(400).optional(),
   background: z.literal(true),
-  clientRequestId: z.string().uuid(),
+  clientRequestId: z.string().min(8).max(64).regex(/^[A-Za-z0-9_-]+$/),
 }).strict();
 export type SpawnRequest = z.infer<typeof SpawnRequestSchema>;
-export const SpawnResultSchema = z.object({ nodeId: z.string().min(1).max(128), sessionRef: z.string().max(260).optional() });
+/** WS-4 SpawnResponse `{ node, replayed }`, read leniently. */
+export const SpawnResultSchema = z.object({ node: z.object({ id: z.string().min(1).max(400) }).passthrough(), replayed: z.boolean() }).passthrough();
 export type SpawnResult = z.infer<typeof SpawnResultSchema>;
 
-/** Steer: "now" is read at the next step, "queue" after the current tool call; never kills the run. */
+/** Steer a terminal agent: WS-4 `POST /api/agents/nodes/:id/send` takes the text only (queue/steer modes are WS-5 chat). */
 export const NodeSendRequestSchema = z.object({
   text: z.string().min(1).max(4_000),
-  mode: z.enum(["now", "queue"]),
-  clientRequestId: z.string().uuid(),
 }).strict();
 export type NodeSendRequest = z.infer<typeof NodeSendRequestSchema>;
 
@@ -870,3 +876,254 @@ export function spawnTargets(onlineComputers: number): { target: SpawnTarget; la
     { target: "computer", label: "Another computer", disabled: onlineComputers < 2, reason: onlineComputers < 2 ? "No other computer is online" : undefined },
   ];
 }
+
+// ---------------------------------------------------------------------------
+// WS-4 wire shapes (hamed/ws4-agents @ 0be8a03e35) and their mapping onto the
+// mobile view model. swarm-stub: replace the replicas with imports from
+// @matrix-os/contracts/agents-orchestration when it reaches main.
+// ---------------------------------------------------------------------------
+
+const Ws4TargetSchema = z.object({
+  kind: z.string().max(32),
+  approvalId: z.string().max(64).optional(),
+  workspaceId: z.string().max(128).optional(),
+  tabId: z.string().max(128).optional(),
+}).passthrough();
+
+export const Ws4InboxItemSchema = z.object({
+  id: z.string().min(1).max(128),
+  source: z.string().min(1).max(32),
+  kind: z.string().min(1).max(80),
+  state: z.string().max(16),
+  revision: z.number().int().min(1),
+  title: z.string().min(1).max(200),
+  preview: z.string().max(180).nullable(),
+  harness: z.string().max(32).nullable(),
+  computerId: z.string().max(128).nullable(),
+  target: Ws4TargetSchema,
+  createdAt: z.string().max(64),
+}).passthrough();
+export type Ws4InboxItem = z.infer<typeof Ws4InboxItemSchema>;
+
+export const Ws4InboxListSchema = z.object({
+  items: z.array(z.unknown()).max(100),
+  nextCursor: z.string().max(256).nullable(),
+}).passthrough();
+
+export const Ws4ApprovalSchema = z.object({
+  id: z.string().min(1).max(64),
+  workspaceId: z.string().max(128),
+  tabId: z.string().max(128),
+  harness: z.string().max(32),
+  sessionGeneration: z.string().min(1).max(64),
+  actionSummary: z.string().min(1).max(240),
+  actionDigest: z.string().regex(/^[0-9a-f]{64}$/),
+  options: z.array(z.object({ decision: z.enum(APPROVAL_OPTIONS), label: z.string().max(60) }).passthrough()).min(1).max(3),
+  state: z.string().max(32),
+  decision: z.enum(APPROVAL_OPTIONS).nullable(),
+  decidedVia: z.string().max(64).nullable(),
+  decisionId: z.string().max(64).nullable(),
+  revision: z.number().int().min(1),
+  holdUntil: z.string().max(64),
+}).passthrough();
+export type Ws4Approval = z.infer<typeof Ws4ApprovalSchema>;
+
+const NEEDS_YOU_KINDS = new Set(["approval", "question", "decision", "deadlock"]);
+
+/** WS-4 `inboxPill` onto the mobile row state. */
+export function ws4ItemState(kind: string): InboxItem["state"] {
+  if (NEEDS_YOU_KINDS.has(kind)) return "needs_you";
+  if (kind === "failed") return "failed";
+  if (kind === "stalled") return "stalled";
+  if (kind === "done" || kind === "info") return "done";
+  return kind.includes(".") ? "needs_you" : "done";
+}
+
+/** Open WS-4 items become rows; an approval target brings its approval for the card (null when unreadable). */
+export function inboxItemFromWs4(wire: Ws4InboxItem, approval: Ws4Approval | null): InboxItem | null {
+  if (wire.state !== "open") return null;
+  const createdAt = Date.parse(wire.createdAt);
+  const target = wire.target;
+  const sessionRef = target.workspaceId && target.tabId ? `${target.workspaceId}:${target.tabId}` : undefined;
+  const kind = target.kind === "approval" ? "approval" : wire.kind;
+  return {
+    id: wire.id,
+    source: wire.source,
+    kind,
+    state: ws4ItemState(kind),
+    title: wire.title,
+    ...(wire.preview ? { preview: wire.preview } : {}),
+    actor: { name: wire.source, ...(wire.harness ? { harness: wire.harness } : {}) },
+    ...(sessionRef ? { sessionRef } : {}),
+    createdAt: Number.isFinite(createdAt) ? createdAt : 0,
+    revision: wire.revision,
+    ...(approval && approval.state === "pending" ? {
+      approval: {
+        approvalId: approval.id,
+        revision: approval.revision,
+        actionDigest: approval.actionDigest,
+        sessionGeneration: approval.sessionGeneration,
+        actionSummary: approval.actionSummary,
+        options: approval.options.map((option) => option.decision),
+        expiresAt: Date.parse(approval.holdUntil) || 0,
+      },
+    } : {}),
+  };
+}
+
+/** `POST …/decision` reply onto the mobile result: 200 `{approval, replayed}` or 409 `{error:"stale_approval", approval}`. */
+export function decisionResultFromWs4(status: number, body: unknown, requested: ApprovalOption): ApprovalDecisionResult {
+  const record = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  const approval = Ws4ApprovalSchema.safeParse(record.approval);
+  if (status === 409) {
+    return {
+      outcome: approval.success && approval.data.state === "expired" ? "expired" : "stale",
+      ...(approval.success && approval.data.decision ? { decision: approval.data.decision } : {}),
+      ...(approval.success && approval.data.decidedVia ? { decidedVia: approval.data.decidedVia } : {}),
+    };
+  }
+  if (!approval.success) throw new Error("Unreadable decision reply");
+  if (approval.data.decision && approval.data.decision !== requested) {
+    return { outcome: "resolved_elsewhere", decision: approval.data.decision, ...(approval.data.decidedVia ? { decidedVia: approval.data.decidedVia } : {}) };
+  }
+  return {
+    outcome: "applied",
+    revision: approval.data.revision,
+    replayed: record.replayed === true,
+    ...(approval.data.decisionId ? { decisionId: approval.data.decisionId } : {}),
+  };
+}
+
+/** `POST …/revoke`: 200 with a pending approval is revoked; 409 or a moved-on approval is a conflict. */
+export function revokeResultFromWs4(status: number, body: unknown): ApprovalRevokeResult {
+  if (status === 409) return { outcome: "conflict" };
+  const record = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  const approval = Ws4ApprovalSchema.safeParse(record.approval);
+  return approval.success && approval.data.state === "pending" ? { outcome: "revoked" } : { outcome: "conflict" };
+}
+
+/** WS-4 AgentNode, read leniently (GET /api/agents/nodes). */
+export const Ws4AgentNodeSchema = z.object({
+  id: z.string().min(1).max(400),
+  computerId: z.string().max(64).nullable(),
+  workspaceId: z.string().min(1).max(128),
+  tabId: z.string().min(1).max(128),
+  parentNodeId: z.string().max(400).nullable(),
+  name: z.string().min(1).max(64),
+  harness: z.string().max(32).nullable(),
+  state: z.string().max(16),
+  exitCode: z.number().int().nullable(),
+  agentStatus: z.string().max(16).nullable(),
+  statusMessage: z.string().max(180).nullable(),
+  createdAt: z.string().max(64),
+}).passthrough();
+export type Ws4AgentNode = z.infer<typeof Ws4AgentNodeSchema>;
+export const Ws4NodesListSchema = z.object({ nodes: z.array(z.unknown()).max(1_000) }).passthrough();
+
+function nodeStatus(node: Ws4AgentNode): AgentNode["status"] {
+  if (node.state === "failed" || (node.state === "finished" && node.exitCode !== null && node.exitCode !== 0)) return "failed";
+  if (node.state === "finished" || node.state === "removed") return "done";
+  const status = (node.agentStatus ?? "").toLowerCase();
+  if (["needs_you", "blocked", "waiting", "question", "approval"].includes(status)) return "needs_you";
+  if (["working", "running", "busy"].includes(status) || node.state === "starting") return "working";
+  return "idle";
+}
+
+/** This session's agent node (by its tab) and its children, from the owner's node list. */
+export function sessionNodes(wireNodes: readonly unknown[], sessionId: string, labelOf: (computerId: string | null) => string): { nodeId: string | null; children: AgentNode[] } {
+  const nodes = wireNodes.map((raw) => Ws4AgentNodeSchema.safeParse(raw)).flatMap((parsed) => (parsed.success ? [parsed.data] : []));
+  const self = nodes.find((node) => `${node.workspaceId}:${node.tabId}` === sessionId) ?? null;
+  if (!self) return { nodeId: null, children: [] };
+  const children = nodes.filter((node) => node.parentNodeId === self.id && node.state !== "removed").map((node): AgentNode => ({
+    id: node.id,
+    name: node.name,
+    status: nodeStatus(node),
+    ...(node.harness ? { harness: node.harness } : {}),
+    where: { ...(node.computerId ? { computerId: node.computerId } : {}), label: labelOf(node.computerId) },
+    sessionRef: `${node.workspaceId}:${node.tabId}`,
+    ...(node.statusMessage ? { lastLine: node.statusMessage } : {}),
+    startedAt: Date.parse(node.createdAt) || 0,
+  }));
+  return { nodeId: self.id, children };
+}
+
+// ---------------------------------------------------------------------------
+// Rabbits on the phone (MB-R1..R3, M6). swarm-stub: lenient replicas of WS-6
+// RabbitSummary / RabbitListResponse (hamed/ws6-rabbits) until they reach main.
+// ---------------------------------------------------------------------------
+
+const Ws6NeedMeterSchema = z.object({ value: z.number().nullable(), blocking: z.boolean() }).passthrough();
+export const Ws6RabbitSchema = z.object({
+  rabbitId: z.string().min(1).max(128),
+  handle: z.string().min(1).max(80),
+  name: z.string().min(1).max(320),
+  career: z.string().max(160),
+  status: z.object({ state: z.string().max(16), asOf: z.string().max(64), asleep: z.boolean().optional() }).passthrough(),
+  home: z.object({ computerId: z.string().max(128).nullable(), label: z.string().max(320) }).passthrough(),
+  today: z.object({ kind: z.string().max(16), microUsd: z.number().optional(), account: z.string().max(320).optional() }).passthrough(),
+  needs: z.object({ information: Ws6NeedMeterSchema, permissions: Ws6NeedMeterSchema, budget: Ws6NeedMeterSchema, access: Ws6NeedMeterSchema }).passthrough().optional(),
+  revision: z.number().int().min(1),
+}).passthrough();
+export type Ws6Rabbit = z.infer<typeof Ws6RabbitSchema>;
+export const Ws6RabbitListSchema = z.object({ rabbits: z.array(z.unknown()).max(100), nextCursor: z.string().max(512).nullable() }).passthrough();
+
+export type RabbitRowState = "working" | "needs_you" | "paused" | "offline" | "asleep" | "idle" | "error" | "hatching";
+export type RabbitNeedKind = "information" | "permissions" | "budget" | "access";
+
+export interface RabbitRow {
+  id: string;
+  computerId: string;
+  name: string;
+  career: string;
+  state: RabbitRowState;
+  /** Always a word beside the ring (MB-F6). */
+  stateWord: string;
+  where: string;
+  /** "$0.42 today", "Paid through Claude Max", or an em dash when unknown. */
+  today: string;
+  /** The blocking need, if any (M6.5 one-tap fix). */
+  blockingNeed: RabbitNeedKind | null;
+  revision: number;
+  asOf: number;
+}
+
+const RABBIT_WORD: Record<RabbitRowState, string> = {
+  working: "Working", needs_you: "Needs you", paused: "Paused", offline: "Offline", asleep: "Asleep", idle: "Idle", error: "Failed", hatching: "Hatching",
+};
+const RABBIT_STATES: readonly RabbitRowState[] = ["working", "needs_you", "paused", "offline", "idle", "error", "hatching"];
+
+export function rabbitRowFromWs6(computerId: string, wire: Ws6Rabbit): RabbitRow {
+  const raw = wire.status.state;
+  const state: RabbitRowState = raw === "offline" && wire.status.asleep ? "asleep" : RABBIT_STATES.find((value) => value === raw) ?? "idle";
+  const usd = wire.today.kind === "usd" && typeof wire.today.microUsd === "number" ? `$${(wire.today.microUsd / 1_000_000).toFixed(2)} today` : null;
+  const paid = wire.today.kind === "paid_through" && wire.today.account ? `Paid through ${wire.today.account}` : null;
+  const needs = wire.needs;
+  const order: readonly RabbitNeedKind[] = ["permissions", "budget", "access", "information"];
+  const blockingNeed = needs ? order.find((kind) => needs[kind].blocking) ?? null : null;
+  return {
+    id: wire.rabbitId,
+    computerId,
+    name: wire.name,
+    career: wire.career,
+    state,
+    stateWord: RABBIT_WORD[state],
+    where: wire.home.label,
+    today: usd ?? paid ?? "—",
+    blockingNeed,
+    revision: wire.revision,
+    asOf: Date.parse(wire.status.asOf) || 0,
+  };
+}
+
+/** Needs-you first, then failed and working, then the rest by name (M6.1). */
+export function sortRabbits(rows: readonly RabbitRow[]): RabbitRow[] {
+  const rank: Record<RabbitRowState, number> = { needs_you: 0, error: 1, working: 2, hatching: 3, idle: 4, paused: 5, asleep: 6, offline: 7 };
+  return [...rows].sort((a, b) => rank[a.state] - rank[b.state] || a.name.localeCompare(b.name));
+}
+
+export const NEED_COPY: Record<RabbitNeedKind, { title: string; fix: string }> = {
+  permissions: { title: "Needs a permission", fix: "Review the grant" },
+  budget: { title: "Out of today's budget", fix: "Raise today's budget" },
+  access: { title: "Can't reach a tool or computer", fix: "Check access" },
+  information: { title: "Has a question", fix: "Answer" },
+};

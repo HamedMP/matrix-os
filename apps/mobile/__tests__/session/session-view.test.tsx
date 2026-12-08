@@ -25,10 +25,10 @@ const mockConnect = jest.fn(async (options: MobileTerminalConnectOptions) => {
     detach: () => { socket.open = false; return true; },
   };
 });
-const mockChildren = jest.fn(async () => ({ children: [] as unknown[] }));
+const mockChildren = jest.fn(async (_sessionId: string, _labelOf: unknown) => ({ nodeId: null as string | null, children: [] as unknown[] }));
 const mockSend = jest.fn(async () => undefined);
-const mockSpawn = jest.fn(async () => ({ nodeId: "n2" }));
-const mockClient = { computer: () => ({ terminals: { connect: mockConnect }, agents: { nodes: { children: mockChildren, send: mockSend }, spawn: mockSpawn } }) };
+const mockSpawn = jest.fn(async () => ({ node: { id: "n2" }, replayed: false }));
+const mockClient = { computer: () => ({ terminals: { connect: mockConnect }, agents: { nodes: { forSession: mockChildren, send: mockSend }, spawn: mockSpawn } }) };
 jest.mock("../../lib/client", () => ({ useMobileClient: () => mockClient, FeatureUnsupportedError: class FeatureUnsupportedError extends Error {} }));
 jest.mock("../../components/ui/Sheet", () => {
   const { View } = require("react-native");
@@ -165,7 +165,7 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
   });
 
   it("shows children, steers without stopping the run, and spawns in the background", async () => {
-    mockChildren.mockImplementation(async () => ({ children: [
+    mockChildren.mockImplementation(async () => ({ nodeId: "node-1", children: [
       { id: "c1", name: "lint", status: "needs_you", where: { label: "Main computer" }, sessionRef: `tws_${"c".repeat(32)}:tt_${"d".repeat(32)}`, startedAt: 1 },
       { id: "c2", name: "docs", status: "done", where: { label: "This Mac" }, startedAt: 2 },
     ] }));
@@ -174,14 +174,13 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     expect(screen.getByText("1 finished · docs done")).toBeTruthy();
     fireEvent.press(screen.getByTestId("session-steer"));
     fireEvent.changeText(screen.getByTestId("steer-input"), "use the staging db");
-    fireEvent.press(screen.getByTestId("steer-queue"));
     await act(async () => { fireEvent.press(screen.getByTestId("steer-send")); });
-    expect(mockSend).toHaveBeenCalledWith(`terminal:${REF}`, expect.objectContaining({ text: "use the staging db", mode: "queue" }));
-    expect(screen.getByText("Queued. The agent reads it after the current tool call.")).toBeTruthy();
+    expect(mockSend).toHaveBeenCalledWith("node-1", { text: "use the staging db" });
+    expect(screen.getByText("Sent. The agent reads it at its next step.")).toBeTruthy();
     fireEvent.press(screen.getByTestId("session-spawn"));
     fireEvent.press(screen.getByTestId("spawn-harness-codex"));
     await act(async () => { fireEvent.press(screen.getByTestId("spawn-start")); });
-    expect(mockSpawn).toHaveBeenCalledWith(expect.objectContaining({ target: "tab", harness: "codex", parentNodeId: `terminal:${REF}`, background: true }));
+    expect(mockSpawn).toHaveBeenCalledWith(expect.objectContaining({ target: "tab", harness: "codex", parentNodeId: "node-1", background: true }));
     expect(mockReplace).not.toHaveBeenCalled();
   });
 });

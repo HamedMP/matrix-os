@@ -133,3 +133,78 @@ describe("steer, spawn and children (MB-V4..V6)", () => {
     expect(SpawnRequestSchema.safeParse({ ...ok, target: "split_right" }).success).toBe(false);
   });
 });
+
+import { decisionResultFromWs4, inboxItemFromWs4, revokeResultFromWs4, Ws4ApprovalSchema, Ws4InboxItemSchema } from "../../packages/contracts/src/mobile.js";
+
+describe("WS-4 wire mapping (hamed/ws4-agents)", () => {
+  const approval = {
+    id: "11111111-1111-4111-8111-111111111111", nodeId: "n", workspaceId: "tws_1", tabId: "tt_1", harness: "codex", requestId: "r",
+    sessionGeneration: "7", actionSummary: "Edit 3 files", actionDigest: "a".repeat(64),
+    options: [{ decision: "allow_once", label: "Approve" }, { decision: "deny", label: "Deny" }],
+    state: "pending", decision: null, decidedVia: null, decisionId: null, revision: 3,
+    holdUntil: "2026-12-08T03:00:00.000Z", expiresAt: "2026-12-08T03:00:00.000Z", createdAt: "x", decidedAt: null, appliedAt: null,
+  };
+  const item = {
+    id: "22222222-2222-4222-8222-222222222222", source: "approval", sourceRef: "x", kind: "approval", state: "open", revision: 1,
+    title: "Approve 3 file changes", preview: null, harness: "codex", computerId: null,
+    target: { kind: "approval", approvalId: approval.id, workspaceId: "tws_1", tabId: "tt_1" },
+    actions: [], suggestedReplies: [], readAt: null, readDevice: null, snoozedUntil: null, createdAt: "2026-12-08T02:00:00.000Z", updatedAt: "x", seq: 1,
+  };
+  it("maps an open approval item with its approval onto a decidable row", () => {
+    const row = inboxItemFromWs4(Ws4InboxItemSchema.parse(item), Ws4ApprovalSchema.parse(approval));
+    expect(row).toMatchObject({ state: "needs_you", sessionRef: "tws_1:tt_1", approval: { approvalId: approval.id, revision: 3, sessionGeneration: "7", options: ["allow_once", "deny"], expiresAt: Date.parse(approval.holdUntil) } });
+    expect(inboxItemFromWs4(Ws4InboxItemSchema.parse({ ...item, state: "resolved" }), null)).toBeNull();
+    expect(inboxItemFromWs4(Ws4InboxItemSchema.parse(item), Ws4ApprovalSchema.parse({ ...approval, state: "applied" }))?.approval).toBeUndefined();
+  });
+  it("maps decision and revoke replies", () => {
+    expect(decisionResultFromWs4(200, { approval: { ...approval, state: "decided", decision: "allow_once", decisionId: "dec_12345", revision: 4 }, replayed: true }, "allow_once")).toEqual({ outcome: "applied", revision: 4, replayed: true, decisionId: "dec_12345" });
+    expect(decisionResultFromWs4(409, { error: "stale_approval", approval: { ...approval, state: "applied", decision: "deny", decidedVia: "Mac" } }, "allow_once")).toEqual({ outcome: "stale", decision: "deny", decidedVia: "Mac" });
+    expect(revokeResultFromWs4(200, { approval })).toEqual({ outcome: "revoked" });
+    expect(revokeResultFromWs4(409, { error: "conflict" })).toEqual({ outcome: "conflict" });
+  });
+});
+
+import { sessionNodes } from "../../packages/contracts/src/mobile.js";
+
+describe("session nodes from WS-4 GET /api/agents/nodes", () => {
+  const wire = (id: string, over: Record<string, unknown>) => ({
+    id, computerId: null, workspaceId: "tws_1", tabId: id, parentNodeId: null, spaceId: null, name: id, labels: {}, harness: "claude", template: null,
+    placement: "tab", focus: false, lifetime: "outlive", state: "live", createdBy: "user", depth: 0, exitCode: null, agentStatus: null, statusMessage: null,
+    revision: 1, createdAt: "2026-12-08T02:00:00.000Z", lastProgressAt: "x", ...over,
+  });
+  it("finds this tab's node and maps its children", () => {
+    const result = sessionNodes([
+      wire("parent", { tabId: "tt_p" }),
+      wire("kid1", { parentNodeId: "parent", agentStatus: "blocked", statusMessage: "? approve push" }),
+      wire("kid2", { parentNodeId: "parent", state: "finished", exitCode: 1 }),
+      wire("other", { parentNodeId: "someone" }),
+      "junk",
+    ], "tws_1:tt_p", () => "Main computer");
+    expect(result.nodeId).toBe("parent");
+    expect(result.children.map((c) => [c.id, c.status, c.lastLine])).toEqual([["kid1", "needs_you", "? approve push"], ["kid2", "failed", undefined]]);
+    expect(sessionNodes([], "tws_1:tt_p", () => "x")).toEqual({ nodeId: null, children: [] });
+  });
+});
+
+import { rabbitRowFromWs6, sortRabbits, Ws6RabbitSchema } from "../../packages/contracts/src/mobile.js";
+
+describe("rabbits on the phone (WS-6 wire)", () => {
+  const meter = (blocking: boolean) => ({ value: blocking ? 0 : 80, blocking, asOf: "2026-12-08T02:00:00.000Z" });
+  const wire = (over: Record<string, unknown> = {}) => Ws6RabbitSchema.parse({
+    rabbitId: "rb_1", handle: "pixel", name: "Pixel", career: "Designer", isMatrixRabbit: false, scope: "personal", look: {},
+    status: { state: "working", asOf: "2026-12-08T02:00:00.000Z" },
+    home: { computerId: "alice:primary", label: "Main computer", kind: "matrix" },
+    today: { kind: "usd", microUsd: 420_000, day: "2026-12-08" },
+    needs: { information: meter(false), permissions: meter(true), budget: meter(false), access: meter(false) },
+    revision: 3, createdAt: "x", updatedAt: "x", ...over,
+  });
+  it("maps status, cost and the blocking need", () => {
+    expect(rabbitRowFromWs6("alice:primary", wire())).toMatchObject({ state: "working", stateWord: "Working", today: "$0.42 today", blockingNeed: "permissions", where: "Main computer" });
+    expect(rabbitRowFromWs6("c", wire({ status: { state: "offline", asOf: "x", asleep: true }, today: { kind: "unknown" } }))).toMatchObject({ state: "asleep", stateWord: "Asleep", today: "—" });
+    expect(rabbitRowFromWs6("c", wire({ today: { kind: "paid_through", account: "Claude Max" } })).today).toBe("Paid through Claude Max");
+  });
+  it("sorts needs-you first", () => {
+    const rows = [rabbitRowFromWs6("c", wire({ name: "B" })), rabbitRowFromWs6("c", wire({ name: "A", status: { state: "needs_you", asOf: "x" } }))];
+    expect(sortRabbits(rows).map((r) => r.name)).toEqual(["A", "B"]);
+  });
+});

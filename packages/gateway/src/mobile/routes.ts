@@ -16,7 +16,7 @@ import {
   requireRequestPrincipal,
 } from "../request-principal.js";
 import type { ActionTokenStore, DeviceStore } from "./action-tokens.js";
-import type { ApprovalDecisionPort } from "./approval-port.js";
+import { staleDecisionOf, type ApprovalDecisionPort } from "./approval-port.js";
 import { base64UrlToBuffer, clientRequestIdForToken, sha256Hex, verifyDeviceProof } from "./device-proof.js";
 import type { MobileFeatureGate } from "./feature-gate.js";
 import type { RateLimiter } from "./rate-limit.js";
@@ -118,25 +118,31 @@ export function registerMobileRoutes(app: Hono, deps: MobileRouteDeps): void {
       if (claim.kind === "not_allowed") return fail(c, 400, "invalid_request");
       if (claim.kind === "expired") return c.json({ result: "expired" } satisfies MobileActionResult);
       if (claim.kind === "already_decided") return c.json({ result: "already_decided", decision: claim.decision } satisfies MobileActionResult);
-      // Step 2, outside any transaction. WS-4 dedupes on clientRequestId, so a retry after a crash applies once.
-      const decided = await port.decide({
-        approvalId: row.approval.approvalId,
-        revision: row.approval.revision,
-        decision: request.decision === "approve" ? "allow_once" : "deny",
-        actionDigest: row.approval.actionDigest,
-        sessionGeneration: row.approval.sessionGeneration,
-        clientRequestId: clientRequestIdForToken(tokenHash),
-        actor: { kind: "human", via: "mobile_action" },
-      });
-      if (decided.outcome === "expired") {
+      // Step 2, outside any transaction. WS-4 replays the same clientRequestId, so a retry after a crash applies once.
+      let standing: "approve" | "deny" | null = null;
+      try {
+        const decided = await port.decide({
+          approvalId: row.approval.approvalId,
+          revision: row.approval.revision,
+          decision: request.decision === "approve" ? "allow_once" : "deny",
+          actionDigest: row.approval.actionDigest,
+          sessionGeneration: row.approval.sessionGeneration,
+          clientRequestId: clientRequestIdForToken(tokenHash),
+          actor: { kind: "human", via: "mobile_action", device: "phone" },
+        });
+        standing = decided.outcome === "deny" ? "deny" : "approve";
+      } catch (error: unknown) {
+        const stale = staleDecisionOf(error);
+        if (!stale.stale) throw error;
+        // Another surface answered first: the token is used up and the phone hears what won.
         await deps.tokens.consume(tokenHash);
-        return c.json({ result: "expired" } satisfies MobileActionResult);
+        if (stale.expired) return c.json({ result: "expired" } satisfies MobileActionResult);
+        const won = stale.decision === null ? undefined : stale.decision === "deny" ? "deny" as const : "approve" as const;
+        return c.json((won ? { result: "already_decided", decision: won } : { result: "already_decided" }) satisfies MobileActionResult);
       }
       await deps.tokens.consume(tokenHash);
-      if (decided.outcome === "applied") return c.json({ result: "applied" } satisfies MobileActionResult);
-      // Another surface decided first: report what actually won, when the port says.
-      const won = decided.decision === undefined ? undefined : decided.decision === "deny" ? "deny" as const : "approve" as const;
-      return c.json((won ? { result: "already_decided", decision: won } : { result: "already_decided" }) satisfies MobileActionResult);
+      if (standing === request.decision) return c.json({ result: "applied" } satisfies MobileActionResult);
+      return c.json({ result: "already_decided", decision: standing } satisfies MobileActionResult);
     } catch (error: unknown) {
       console.error("[mobile] action failed", error instanceof Error ? error.name : typeof error);
       return fail(c, 503, "unavailable");

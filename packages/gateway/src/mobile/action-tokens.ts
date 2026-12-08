@@ -15,7 +15,7 @@ export interface ApprovalBinding {
   approvalId: string;
   revision: number;
   actionDigest: string;
-  sessionGeneration: number;
+  sessionGeneration: string;
 }
 
 export interface MintInput {

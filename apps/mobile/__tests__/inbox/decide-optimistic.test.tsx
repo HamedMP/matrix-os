@@ -18,7 +18,7 @@ jest.mock("../../lib/use-reduce-motion", () => ({ useReduceMotion: () => mockRed
 const item: MergedInboxItem = {
   id: "inb_1", source: "agents", kind: "approval", state: "needs_you", title: "Approve 3 file changes",
   actor: { name: "ux-pass", harness: "codex" }, createdAt: 0, revision: 4, computerId: "a:primary", computerLabel: "Main computer",
-  approval: { approvalId: "apr_1", revision: 7, actionDigest: "c".repeat(64), sessionGeneration: 3, actionSummary: "edit", options: ["allow_once", "deny"], expiresAt: Date.now() + 60_000 },
+  approval: { approvalId: "apr_1", revision: 7, actionDigest: "c".repeat(64), sessionGeneration: "gen-3", actionSummary: "edit", options: ["allow_once", "deny"], expiresAt: Date.now() + 60_000 },
 };
 
 describe("deciding an approval (MB-I4, APR-8)", () => {
@@ -38,7 +38,7 @@ describe("deciding an approval (MB-I4, APR-8)", () => {
     expect(result.current.viewOf(item)).toEqual({ phase: "sending", option: "allow_once" });
     const [approvalId, body] = mockDecide.mock.calls[0]!;
     expect(approvalId).toBe("apr_1");
-    expect(body).toMatchObject({ revision: 7, decision: "allow_once", actionDigest: "c".repeat(64), sessionGeneration: 3 });
+    expect(body).toMatchObject({ revision: 7, decision: "allow_once", actionDigest: "c".repeat(64), sessionGeneration: "gen-3", device: expect.any(String) });
     expect(body.clientRequestId).toMatch(/^[0-9a-f-]{36}$/);
     await act(async () => { release({ outcome: "applied" }); await pending; });
     expect(result.current.viewOf(item)).toMatchObject({ phase: "applied", option: "allow_once" });
@@ -75,7 +75,7 @@ describe("deciding an approval (MB-I4, APR-8)", () => {
   });
 
   it("offers Undo after an applied decision and revokes it (D16)", async () => {
-    mockResult = async () => ({ outcome: "applied", decisionId: "dec_1" });
+    mockResult = async () => ({ outcome: "applied", decisionId: "dec_1", revision: 8 });
     mockRevokeOutcome = "revoked";
     const { result } = renderHook(() => useDecide());
     await act(async () => { await result.current.decide({ ...item, id: "u1" }, "allow_once"); });
@@ -83,12 +83,12 @@ describe("deciding an approval (MB-I4, APR-8)", () => {
     let outcome = "";
     await act(async () => { outcome = await result.current.undo({ ...item, id: "u1" }); });
     expect(outcome).toBe("revoked");
-    expect(mockRevoke).toHaveBeenCalledWith("apr_1", { decisionId: "dec_1" });
+    expect(mockRevoke).toHaveBeenCalledWith("apr_1", expect.objectContaining({ decisionId: "dec_1", revision: 8 }));
     expect(result.current.viewOf({ ...item, id: "u1" })).toBeUndefined();
   });
 
   it("says Already applied when the agent acted before Undo", async () => {
-    mockResult = async () => ({ outcome: "applied", decisionId: "dec_2" });
+    mockResult = async () => ({ outcome: "applied", decisionId: "dec_2", revision: 9 });
     mockRevokeOutcome = "conflict";
     const { result } = renderHook(() => useDecide());
     await act(async () => { await result.current.decide({ ...item, id: "u2" }, "allow_once"); });

@@ -17,6 +17,17 @@ import { MobileShellSwitch } from "../../shell/src/components/mobile/studio/Mobi
 import { useMobileShellStore } from "../../shell/src/stores/mobile-shell-store.js";
 
 const NOW = Date.now();
+const APPROVAL_ID = "11111111-1111-4111-8111-111111111111";
+function wireApproval(over: Record<string, unknown> = {}) {
+  return {
+    id: APPROVAL_ID, nodeId: "n", workspaceId: "tws_1", tabId: "tt_1", harness: "codex", requestId: "r",
+    sessionGeneration: "2", actionSummary: "Edit 3 files", actionDigest: "a".repeat(64),
+    options: [{ decision: "allow_once", label: "Approve" }, { decision: "deny", label: "Deny" }],
+    state: "pending", decision: null, decidedVia: null, decisionId: null, revision: 4,
+    holdUntil: new Date(NOW + 120_000).toISOString(), expiresAt: new Date(NOW + 120_000).toISOString(), createdAt: new Date(NOW).toISOString(), decidedAt: null, appliedAt: null,
+    ...over,
+  };
+}
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -35,14 +46,20 @@ function routes(overrides: Record<string, () => Response> = {}) {
         { id: "tt_2", name: "dev server", status: "idle", revision: 1 },
       ] }] });
     }
-    if (url.includes("/api/agents/inbox")) {
-      return json({ nextCursor: null, items: [{
-        id: "inb_1", source: "agents", kind: "approval", state: "needs_you", title: "Approve 3 file changes",
-        actor: { name: "ux-pass", harness: "codex" }, createdAt: NOW - 60_000, revision: 1,
-        approval: { approvalId: "apr_1", revision: 4, actionDigest: "a".repeat(64), sessionGeneration: 2, actionSummary: "Edit 3 files", options: ["allow_once", "deny"], expiresAt: NOW + 120_000 },
+    if (url.includes("/api/agents/inbox?limit=100")) {
+      return json({ nextCursor: null, counts: {}, items: [{
+        id: "22222222-2222-4222-8222-222222222222", source: "approval", sourceRef: "x", kind: "approval", state: "open", revision: 1,
+        title: "Approve 3 file changes", preview: null, harness: "codex", computerId: null,
+        target: { kind: "approval", approvalId: APPROVAL_ID, workspaceId: "tws_1", tabId: "tt_1" },
+        actions: [], suggestedReplies: [], readAt: null, readDevice: null, snoozedUntil: null,
+        createdAt: new Date(NOW - 60_000).toISOString(), updatedAt: new Date(NOW).toISOString(), seq: 1,
       }] });
     }
-    if (url.includes("/decision")) return json({ outcome: "applied", decisionId: "dec_1", body: JSON.parse(String(init?.body)) });
+    if (url.includes("/decision")) {
+      const body = JSON.parse(String(init?.body));
+      return json({ approval: wireApproval({ state: "decided", decision: body.decision, decisionId: body.clientRequestId, revision: 5 }), replayed: false });
+    }
+    if (url.includes(`/api/agents/approvals/${APPROVAL_ID}`)) return json({ approval: wireApproval() });
     return json({}, 404);
   });
 }
@@ -100,9 +117,9 @@ describe("Web Mobile Studio (spec 2794 A6)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Review" }));
     expect(screen.getByTestId("web-approval-card")).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Approve" })); });
-    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/api/agents/approvals/apr_1/decision"))).toBe(true));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes(`/api/agents/approvals/${APPROVAL_ID}/decision`))).toBe(true));
     const call = fetchMock.mock.calls.find(([url]) => String(url).includes("/decision"))!;
-    expect(JSON.parse(String(call[1]?.body))).toMatchObject({ revision: 4, decision: "allow_once", actionDigest: "a".repeat(64), sessionGeneration: 2 });
+    expect(JSON.parse(String(call[1]?.body))).toMatchObject({ revision: 4, decision: "allow_once", actionDigest: "a".repeat(64), sessionGeneration: "2", device: "phone browser" });
     expect(await screen.findByText("Approved. The agent continues.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
   });

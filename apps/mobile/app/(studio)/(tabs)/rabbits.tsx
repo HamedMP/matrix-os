@@ -1,12 +1,9 @@
-import { ComingSoonTab } from "@/components/studio/ComingSoonTab";
+import { RabbitsScreen } from "@/components/rabbits/RabbitsScreen";
+import { useRabbits } from "@/lib/rabbits/use-rabbits";
+import { useStudioComputers } from "@/lib/studio/use-studio-computers";
 
 export default function RabbitsTab() {
-  return (
-    <ComingSoonTab
-      title="Rabbits"
-      description="Your rabbits, their needs and hatching will live here."
-      fallbackLabel="Open Agents"
-      fallbackHref="/agents"
-    />
-  );
+  const { computers } = useStudioComputers();
+  const data = useRabbits(computers);
+  return <RabbitsScreen data={data} />;
 }
