@@ -165,11 +165,20 @@ export class TeamInvites {
 
   /** Revokes at once. Returns the new revision for Undo. A second revoke is a no-op. */
   async revoke(input: { organizationId: string; inviteId: string }): Promise<{ revision: number }> {
-    const row = await this.deps.db.updateTable("organization_invites")
-      .set({ state: "revoked", revoked_at: this.now(), revision: sql`revision + 1` })
-      .where("invite_id", "=", input.inviteId).where("organization_id", "=", input.organizationId).where("state", "=", "pending")
-      .returning(["revision", "clerk_invitation_id"])
-      .executeTakeFirst();
+    const row = await this.deps.db.transaction().execute(async (trx) => {
+      const revoked = await trx.updateTable("organization_invites")
+        .set({ state: "revoked", revoked_at: this.now(), revision: sql`revision + 1` })
+        .where("invite_id", "=", input.inviteId).where("organization_id", "=", input.organizationId).where("state", "in", ["pending", "exhausted"])
+        .returning(["revision", "clerk_invitation_id"])
+        .executeTakeFirst();
+      // Joins still waiting on an admin end with the invite; joins waiting on Clerk are failed by the
+      // sweeper once no claim can still be in flight (join.ts claims refuse a revoked invite).
+      if (revoked) {
+        await trx.updateTable("organization_invite_redemptions").set({ state: "denied", updated_at: this.now() })
+          .where("invite_id", "=", input.inviteId).where("state", "=", "awaiting_approval").execute();
+      }
+      return revoked;
+    });
     if (!row) {
       const existing = await this.get(input.organizationId, input.inviteId);
       if (!existing) throw new TeamOrgError("not_found", "Invite not found");

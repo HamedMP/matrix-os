@@ -128,6 +128,15 @@ describe.skipIf(!connectionString)("team groups and invites on real PostgreSQL (
     expect(row).toEqual({ use_count: 1, state: "exhausted" });
   });
 
+  it("concurrent new-invite requests for one code never store more than three in an hour", async () => {
+    const { url } = await invites().createLink({ organizationId: org, organizationSlug: "race", actorId: admin, role: "org:member", groupIds: [], expiresInDays: 7, maxUses: 5, requireApproval: false });
+    const code = url.split("/").pop()!;
+    const join = new TeamJoin({ db });
+    await Promise.all(Array.from({ length: 8 }, (_, index) => join.requestNew(code, `asker${index}@race.test`)));
+    const rows = await db.selectFrom("organization_access_requests").select("request_id").where("kind", "=", "new_invite").execute();
+    expect(rows).toHaveLength(3);
+  });
+
   it("access requests: concurrent duplicates collapse to one, and approve vs deny has one winner", async () => {
     await bootstrapPlatformCollaborationDatabase(db as never);
     const scopeId = randomUUID();
