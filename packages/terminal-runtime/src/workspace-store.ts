@@ -305,9 +305,10 @@ export class TerminalWorkspaceStore {
     await this.mutate((current) => {
       let changed = false;
       for (const workspace of Object.values(current.workspaces)) {
+        // Stable sort: tabs created in the same millisecond keep their creation (insertion) order.
         const unnumbered = Object.values(workspace.tabs)
           .filter((tab) => tab.addressNumber === undefined)
-          .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+          .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.order - right.order);
         for (const tab of unnumbered) {
           const assigned = nextAddress(workspace);
           if (assigned.addressNumber === undefined) break;
@@ -326,8 +327,9 @@ export class TerminalWorkspaceStore {
    */
   async assignAddressSpaces(names: ReadonlyMap<string, string>): Promise<void> {
     await this.mutate((state) => {
+      // Stable sort: workspaces created in the same millisecond keep their creation (insertion) order.
       const workspaces = Object.values(state.workspaces)
-        .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+        .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
       const taken = new Set<string>([MAIN_ADDRESS_SPACE, ...(state.retiredAddressSpaces ?? [])]);
       for (const workspace of workspaces) if (workspace.addressSpace) taken.add(workspace.addressSpace);
       let changed = false;
