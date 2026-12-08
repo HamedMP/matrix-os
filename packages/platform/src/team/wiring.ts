@@ -18,6 +18,8 @@ import { createTeamOrgGate, type TeamOrgGate } from "./feature-gate.js";
 import { TeamGroups } from "./groups.js";
 import { createTeamInviteRoutes } from "./invite-routes.js";
 import { TeamInvites, type TeamInviteUpstream } from "./invites.js";
+import { TeamAppAccess } from "./app-access.js";
+import { createTeamAppAccessRoutes } from "./app-access-routes.js";
 import { createTeamJoinRoutes } from "./join-routes.js";
 import { TeamJoin, type JoinUpstream } from "./join.js";
 import { createTeamRosterRoutes } from "./roster-routes.js";
@@ -35,6 +37,7 @@ export interface TeamOrgComposition {
   invites: TeamInvites | null;
   groups: TeamGroups | null;
   join: TeamJoin | null;
+  appAccess: TeamAppAccess | null;
   shutdown(): Promise<void>;
 }
 
@@ -79,6 +82,7 @@ export async function createTeamOrg(options: {
   let groups: TeamGroups | null = null;
   let invites: TeamInvites | null = null;
   let join: TeamJoin | null = null;
+  let appAccess: TeamAppAccess | null = null;
   if (options.db) {
     await bootstrapTeamOrgDatabase(options.db);
     const now = options.now ?? (() => new Date());
@@ -95,6 +99,14 @@ export async function createTeamOrg(options: {
       ...(resolveProfiles ? { resolveInviterName: async (actorId: string) => (await resolveProfiles([actorId])).get(actorId)?.displayName ?? null } : {}),
       ...(organizations ? { reconcileOrganization: async (organizationId: string) => { await organizations.projection.reconcile(organizationId); } } : {}),
     });
+    appAccess = new TeamAppAccess({
+      db: options.db,
+      now,
+      isCurrentMember: (input) => access.projection.isCurrentMember(input),
+      ...(resolveProfiles ? { resolveNames: async (actorIds: readonly string[]) => new Map([...(await resolveProfiles(actorIds)).entries()]
+        .flatMap(([actorId, profile]) => (profile.displayName ? [[actorId, profile.displayName] as const] : []))) } : {}),
+    });
+    routes.route("/", createTeamAppAccessRoutes({ gate, resolveActor: options.resolveActor, available: Boolean(organizations), access: appAccess }));
     routes.route("/", createTeamJoinRoutes({
       gate,
       resolveActor: options.resolveActor,
@@ -115,12 +127,13 @@ export async function createTeamOrg(options: {
 
   let sweepTimer: ReturnType<typeof setInterval> | undefined;
   let sweeping: Promise<unknown> | undefined;
-  if (options.startTimers && invites && join) {
+  if (options.startTimers && invites && join && appAccess) {
     const sweeper = invites;
     const joiner = join;
+    const requests = appAccess;
     sweepTimer = setInterval(() => {
       if (sweeping) return;
-      sweeping = Promise.all([sweeper.expireDue(), joiner.retryAwaitingUpstream()])
+      sweeping = Promise.all([sweeper.expireDue(), joiner.retryAwaitingUpstream(), requests.expireDue()])
         .catch((error: unknown) => console.warn("[team] invite expiry sweep failed", error instanceof Error ? error.name : "UnknownError"))
         .finally(() => { sweeping = undefined; });
     }, INVITE_SWEEP_INTERVAL_MS);
@@ -134,6 +147,7 @@ export async function createTeamOrg(options: {
     invites,
     groups,
     join,
+    appAccess,
     async shutdown() {
       if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = undefined;

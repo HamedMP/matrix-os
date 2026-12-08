@@ -8,6 +8,8 @@ import { TeamGroups } from "../../../packages/platform/src/team/groups.js";
 import { TeamOrgError } from "../../../packages/platform/src/team/http.js";
 import { TeamInvites } from "../../../packages/platform/src/team/invites.js";
 import { TeamJoin } from "../../../packages/platform/src/team/join.js";
+import { TeamAppAccess } from "../../../packages/platform/src/team/app-access.js";
+import { bootstrapPlatformCollaborationDatabase } from "../../../packages/platform/src/collaboration/database.js";
 
 const { Pool } = pg;
 const connectionString = process.env.MATRIX_TEST_POSTGRES_URL;
@@ -124,5 +126,28 @@ describe.skipIf(!connectionString)("team groups and invites on real PostgreSQL (
     expect(joined).toHaveLength(1);
     const row = await db.selectFrom("organization_invites").select(["use_count", "state"]).where("invite_id", "=", invite.inviteId).executeTakeFirstOrThrow();
     expect(row).toEqual({ use_count: 1, state: "exhausted" });
+  });
+
+  it("access requests: concurrent duplicates collapse to one, and approve vs deny has one winner", async () => {
+    await bootstrapPlatformCollaborationDatabase(db as never);
+    const scopeId = randomUUID();
+    const requester = "user_requester000000000000";
+    await db.insertInto("organization_memberships").values({
+      organization_id: org, actor_id: requester, membership_id: "orgmem_req", role: "org:member", state: "active", membership_epoch: 1, source_updated_at: new Date(),
+    }).execute();
+    await sql`INSERT INTO collaboration_directory (scope_id, runtime_id, owner_id, kind, organization_id, audience, authority_generation, metadata_revision, last_event_id, updated_at, app_id, app_name, app_state)
+      VALUES (${scopeId}, 'vps:owner', ${admin}, 'app', ${org}, 'current_membership', 1, 1, ${randomUUID()}, now(), 'expenses', 'Expenses', 'stopped')`.execute(db);
+    const access = new TeamAppAccess({ db, isCurrentMember: async () => true });
+    const created = await Promise.all(Array.from({ length: 6 }, () => access.createRequest({ actorId: requester, scopeId, level: "use" })));
+    expect(new Set(created.map((request) => request.requestId)).size).toBe(1);
+    const request = created[0]!;
+    const decisions = await Promise.allSettled([
+      access.decide({ actorId: admin, requestId: request.requestId, decision: "approve", revision: request.revision }),
+      access.decide({ actorId: admin, requestId: request.requestId, decision: "deny", revision: request.revision }),
+    ]);
+    expect(decisions.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    const row = await db.selectFrom("organization_access_requests").select(["state", "revision"]).where("request_id", "=", request.requestId).executeTakeFirstOrThrow();
+    expect(["approved", "denied"]).toContain(row.state);
+    expect(row.revision).toBe(request.revision + 1);
   });
 });
