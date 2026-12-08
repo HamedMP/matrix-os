@@ -1,0 +1,124 @@
+import { StoreError } from '@matrix-os/contracts/store';
+import type { CustomerVpsObjectStore } from '../customer-vps-r2.js';
+import type { PlatformDB } from '../db.js';
+
+export interface StoredArtifact { sha256: string; storedAt: Date | null }
+
+export interface StoreArtifactStore {
+  readonly durable: boolean;
+  put(sha256: string, bytes: Uint8Array): Promise<void>;
+  get(sha256: string): Promise<Uint8Array | null>;
+  /** One page of stored artifacts with when each was last written. Absent: the store cannot be swept. */
+  list?(cursor?: string): Promise<{ objects: StoredArtifact[]; nextCursor: string | null }>;
+  delete?(sha256: string): Promise<void>;
+}
+
+/** What the artifact store needs from the object store; listing and deleting are used by the orphan sweep only. */
+export type StoreObjectStore = CustomerVpsObjectStore & {
+  listObjects?(prefix: string, options?: { cursor?: string; signal?: AbortSignal }): Promise<{ objects: { key: string; lastModified: Date | null }[]; nextCursor: string | null }>;
+  deleteObject?(key: string, options?: { signal?: AbortSignal }): Promise<void>;
+};
+
+const SHA = /^[a-f0-9]{64}$/;
+const MAX_ARTIFACT_BYTES = 8 * 1024 * 1024;
+const PREFIX = 'store/v1/';
+
+/** Artifacts live at `store/v1/<sha256>` in the object store, with 30 s puts and gets. */
+export function objectStoreArtifacts(store: StoreObjectStore): StoreArtifactStore {
+  const listObjects = store.listObjects?.bind(store);
+  const deleteObject = store.deleteObject?.bind(store);
+  return {
+    durable: true,
+    async put(sha256, bytes) {
+      if (!SHA.test(sha256)) throw new StoreError('invalid_request');
+      await store.putObject(`${PREFIX}${sha256}`, bytes, { signal: AbortSignal.timeout(30_000) });
+    },
+    async get(sha256) {
+      if (!SHA.test(sha256)) throw new StoreError('invalid_request');
+      const object = await store.getObject(`${PREFIX}${sha256}`, { signal: AbortSignal.timeout(30_000) });
+      if (!object.body) return null;
+      const reader = (object.body as ReadableStream<Uint8Array>).getReader();
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      for (;;) {
+        const part = await reader.read();
+        if (part.done) break;
+        size += part.value.length;
+        if (size > MAX_ARTIFACT_BYTES) { await reader.cancel(); throw new StoreError('too_large'); }
+        chunks.push(part.value);
+      }
+      return Buffer.concat(chunks);
+    },
+    ...(listObjects && deleteObject ? {
+      async list(cursor?: string) {
+        const page = await listObjects(PREFIX, { ...(cursor ? { cursor } : {}), signal: AbortSignal.timeout(10_000) });
+        // Only keys this store wrote (`store/v1/<sha256>`); anything else under the prefix is not ours to judge.
+        const objects = page.objects.filter(o => o.key.startsWith(PREFIX) && SHA.test(o.key.slice(PREFIX.length)))
+          .map(o => ({ sha256: o.key.slice(PREFIX.length), storedAt: o.lastModified }));
+        return { objects, nextCursor: page.nextCursor };
+      },
+      async delete(sha256: string) {
+        if (!SHA.test(sha256)) throw new StoreError('invalid_request');
+        await deleteObject(`${PREFIX}${sha256}`, { signal: AbortSignal.timeout(30_000) });
+      },
+    } : {}),
+  };
+}
+
+/**
+ * Local development and self-hosted platforms without an object store: a bounded in-memory store
+ * (16 artifacts, LRU) that is lost on restart. Never used when NODE_ENV is production.
+ */
+export function memoryArtifacts(max = 16, now: () => number = Date.now): StoreArtifactStore {
+  const items = new Map<string, { bytes: Uint8Array; storedAt: number }>();
+  return {
+    durable: false,
+    async put(sha256, bytes) {
+      items.delete(sha256);
+      items.set(sha256, { bytes, storedAt: now() });
+      while (items.size > max) { const oldest = items.keys().next().value; if (oldest === undefined) break; items.delete(oldest); }
+    },
+    async get(sha256) { return items.get(sha256)?.bytes ?? null; },
+    async list() { return { objects: [...items].map(([sha256, item]) => ({ sha256, storedAt: new Date(item.storedAt) })), nextCursor: null }; },
+    async delete(sha256) { items.delete(sha256); },
+  };
+}
+
+export function resolveStoreArtifacts(objectStore: StoreObjectStore | undefined, env: { NODE_ENV?: string }): StoreArtifactStore | null {
+  if (objectStore) return objectStoreArtifacts(objectStore);
+  return env.NODE_ENV === 'production' ? null : memoryArtifacts();
+}
+
+/** An upload is referenced by its version row within the same request; a day is far past that. */
+export const ORPHAN_ARTIFACT_AGE_MS = 24 * 60 * 60_000;
+
+/**
+ * Removes stored artifacts that no `store_listing_versions.artifact_sha256` refers to and that
+ * were written more than 24 hours ago: uploads whose submission then lost a race or failed.
+ * - Reference-aware: a version in any state (rejected and withdrawn included) keeps its object.
+ * - An object whose age is unknown, or younger than 24 hours, is never deleted.
+ * - Bounded: one page of the store per run (at most 500 objects) and at most `maxDeletes`
+ *   deletions; `nextCursor` is where the next run continues (null: start over).
+ * Residual race: an upload of the very bytes being deleted here, whose version row commits after
+ * the reference read, loses its object. The checks worker then fails that version with
+ * `artifact_missing` (it never goes live) and the creator submits again.
+ */
+export async function sweepOrphanArtifacts(db: PlatformDB, artifacts: StoreArtifactStore, options: { now?: () => number; cursor?: string | null; maxDeletes?: number } = {}): Promise<{ deleted: number; nextCursor: string | null }> {
+  if (!artifacts.list || !artifacts.delete) return { deleted: 0, nextCursor: null };
+  const cutoff = (options.now ?? Date.now)() - ORPHAN_ARTIFACT_AGE_MS;
+  const maxDeletes = options.maxDeletes ?? 100;
+  const page = await artifacts.list(options.cursor ?? undefined);
+  const old = page.objects.filter(o => o.storedAt !== null && o.storedAt.getTime() < cutoff);
+  if (old.length === 0) return { deleted: 0, nextCursor: page.nextCursor };
+  const referenced = new Set((await db.executor.selectFrom('store_listing_versions').select('artifact_sha256').distinct()
+    .where('artifact_sha256', 'in', old.map(o => o.sha256)).execute()).map(row => row.artifact_sha256));
+  let deleted = 0;
+  for (const object of old) {
+    if (referenced.has(object.sha256)) continue;
+    // More orphans than one run deletes: the same page is read again next time.
+    if (deleted >= maxDeletes) return { deleted, nextCursor: options.cursor ?? null };
+    await artifacts.delete(object.sha256);
+    deleted += 1;
+  }
+  return { deleted, nextCursor: page.nextCursor };
+}
