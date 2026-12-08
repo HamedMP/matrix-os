@@ -3,7 +3,8 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import {
   BrainEventsQuerySchema, BrainNotePathSchema, BrainRestoreNoteRequestSchema, BrainTreeQuerySchema,
-  BrainWriteNoteRequestSchema, type BrainEvent, type BrainIndexState, type BrainStatus,
+  BrainPauseRequestSchema, BrainWriteNoteRequestSchema, type BrainEvent, type BrainPrivacyFacts,
+  BRAIN_ASK_MAX_SNIPPETS, BRAIN_ASK_SNIPPET_MAX_CHARS, type BrainIndexState, type BrainStatus,
 } from "@matrix-os/contracts/brain";
 import {
   isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal, type PrincipalRuntimeConfig,
@@ -16,6 +17,8 @@ import { BrainNoteConflict, type VaultService } from "./vault-service.js";
 import { createBrainIndexRoutes, type BrainIndexRuntime } from "./search/routes.js";
 import { createBrainCaptureRoutes, type BrainCaptureRuntime } from "./capture-routes.js";
 import { createBrainAskRoutes } from "./ask/routes.js";
+import { BrainSettingsConflict, type BrainSettingsService } from "./settings-service.js";
+import type { BrainAnswerPort } from "./ask/service.js";
 
 /** The started Brain services. Null when startup failed: every route then answers 503 `unavailable`. */
 export interface BrainRuntime {
@@ -24,6 +27,9 @@ export interface BrainRuntime {
   /** Null when the index could not start; vault routes still work and search answers 503. */
   index: (BrainIndexRuntime & { state(): BrainIndexState }) | null;
   capture: BrainCaptureRuntime;
+  /** Null when there is no owner id (misconfigured computer); pause and privacy then answer 503. */
+  settings: BrainSettingsService | null;
+  answer: BrainAnswerPort | null;
 }
 
 export interface BrainRouteOptions {
@@ -54,6 +60,9 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
       const mapped = mapRequestPrincipalError(error, "Brain unavailable");
       if (mapped.log) console.warn("[brain] principal initialization failed");
       return c.json(mapped.body, mapped.status);
+    }
+    if (error instanceof BrainSettingsConflict) {
+      return c.json({ ...brainErrorResponse("conflict").body, current: error.current }, 409);
     }
     if (error instanceof BrainNoteConflict) {
       return c.json({ ...brainErrorResponse("conflict").body, current: error.current }, 409);
@@ -130,6 +139,31 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
     if (!index) throw new BrainError("unavailable");
     return index.ask;
   }, owner));
+
+  const settings = () => {
+    const service = runtime().settings;
+    if (!service) throw new BrainError("unavailable");
+    return service;
+  };
+  app.get("/settings", async (c) => c.json(await settings().get()));
+  for (const [path, paused] of [["/pause", true], ["/resume", false]] as const) {
+    app.post(path, bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
+      const input = BrainPauseRequestSchema.parse(await c.req.json());
+      return c.json(await settings().setPaused(paused, input.baseRevision));
+    });
+  }
+  app.get("/privacy", async (c) => {
+    const started = runtime();
+    const route = started.answer ? await started.answer.describe(AbortSignal.timeout(5_000)) : null;
+    const facts: BrainPrivacyFacts = {
+      computerName: options.computerName().slice(0, 120), vaultPath: "~/brain", indexLocation: "owner_database",
+      askRoute: route?.available ? { label: route.label, maxSnippets: BRAIN_ASK_MAX_SNIPPETS, snippetChars: BRAIN_ASK_SNIPPET_MAX_CHARS } : null,
+      googleDataToAskRoute: Boolean(route?.available && route.allowsGoogleData),
+      onboardingSendsSourceContent: false,
+      paused: (await settings().get()).paused,
+    };
+    return c.json(facts);
+  });
 
   app.get("/index", (c) => {
     const index = runtime().index;

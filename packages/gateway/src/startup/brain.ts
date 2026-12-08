@@ -15,6 +15,7 @@ import { BrainLinksService } from "../brain/links-service.js";
 import { BrainGraphService } from "../brain/graph-service.js";
 import { vaultRoot } from "../brain/path-policy.js";
 import { BrainCaptureService, type BrainCapturePort } from "../brain/capture-service.js";
+import { BrainSettingsService } from "../brain/settings-service.js";
 import { BrainDailyService } from "../brain/daily-service.js";
 import { BrainAskService, type BrainAnswerPort } from "../brain/ask/service.js";
 import { createBrainSearchPort, type BrainSearchPort } from "../brain/search-port.js";
@@ -74,7 +75,16 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     const swept = await vault.sweepTemps();
     if (swept > 0) console.info(`[brain] removed ${swept} stray note temp files`);
     const captures = new BrainCaptureService({ db, vault });
-    runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault } };
+    const settings = ownerId ? new BrainSettingsService(db, ownerId) : null;
+    if (settings) {
+      await settings.get();
+      settings.onChange((paused) => {
+        void settings.get().then((current) => events.append(ownerId!, { type: "brain.paused", payload: { paused, revision: current.revision } }))
+          .catch((error: unknown) => console.warn("[brain] pause event failed:", error instanceof Error ? error.name : typeof error));
+        if (!paused) watcher?.requestRescan();
+      });
+    }
+    runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null };
     if (ownerId) {
       try {
         const index = new VaultIndex(db, ownerId);
@@ -97,7 +107,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         let mode: VaultWatchMode | "off" = "off";
         let limitReached = false;
         const reconcile = async () => {
-          if (isBrainIngestKilled(env)) return;
+          if (isBrainIngestKilled(env) || settings?.isPausedCached()) return;
           limitReached = (await reconcileVault(options.homePath, vault, index)).truncated;
         };
         // The watcher starts with the vault (at boot, or on the first save); its ready event reconciles.
@@ -106,8 +116,9 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
           watcher = new VaultWatcher({
             root: vaultRoot(options.homePath),
             onPaths: async (paths) => {
+              // Paused: nothing new is learned; resume rescans, so nothing is missed either.
               for (const path of paths) {
-                if (isBrainIngestKilled(env)) return;
+                if (isBrainIngestKilled(env) || settings?.isPausedCached()) return;
                 await indexPath(path);
               }
             },
