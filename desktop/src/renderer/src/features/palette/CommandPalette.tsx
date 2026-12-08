@@ -1,6 +1,7 @@
 import { useGettingStartedBlocker } from "@matrix-os/ui";
 import { Command } from "cmdk";
 import { Notebook } from "@renderer/lib/hugeicons";
+import { DiscoverWhenAvailable } from "../discovery/DiscoverWhenAvailable";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { AgentThreadSummary, ReviewSummary, RuntimeSummary, TerminalSessionSummary } from "@matrix-os/contracts";
 import { ClipboardCheck, GitBranch, Globe2, Kanban, LayoutGrid, MessageSquarePlus, PanelsTopLeft, Search, Settings, Sparkles, SquareTerminal } from "@renderer/lib/hugeicons";
@@ -350,6 +351,7 @@ export default function CommandPalette() {
             <PaletteItem icon={<SquareTerminal size={14} />} label="Open Terminal" onSelect={() => run(() => openTab({ kind: "terminals", title: "Terminal" }))} />
             <PaletteItem icon={<Notebook size={14} />} label="Open Notes" onSelect={() => run(() => openTab({ kind: "notes", title: "Notes" }))} />
             {brainAvailable && <PaletteItem icon={<Notebook size={14} />} label="Open Brain" onSelect={() => run(() => openTab({ kind: "brain", title: "Brain" }))} />}
+            <DiscoverWhenAvailable><PaletteItem icon={<Sparkles size={14} />} label="Open Discover" onSelect={() => run(() => openTab({ kind: "discover", title: "Discover" }))} /></DiscoverWhenAvailable>
             <PaletteItem
               icon={<LayoutGrid size={14} />}
               label="Open Apps"

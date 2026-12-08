@@ -14,6 +14,7 @@ import WorkTab from "../work/WorkTab";
 import BrowserTab from "../browser/BrowserTab";
 import DesktopEditorWorkspace from "../editor/DesktopEditorWorkspace";
 import NotesWorkspace from "../notes/NotesWorkspace";
+import DiscoveryRoute from "../discovery/DiscoveryRoute";
 import DesktopChatCollaboration from "../chat/DesktopChatCollaboration";
 import { DesktopSharedTerminal } from "../terminal/DesktopSharedTerminal";
 const BrainView = lazy(() => import("../brain/BrainView"));
@@ -97,6 +98,8 @@ export function TabPane({
       return <NotesWorkspace active={active} />;
     case "brain":
       return <Suspense fallback={null}><BrainView /></Suspense>;
+    case "discover":
+      return <DiscoveryRoute />;
     case "apps":
       return <AppLauncher />;
     case "projects":

@@ -99,6 +99,7 @@ import {
 } from "./desktop/WebDesktopControls";
 import { openShellSupport } from "@/lib/posthog-client";
 import { Reorder } from "framer-motion";
+import { useDiscoverCommand } from "@/components/discovery/use-discover-command";
 
 const GATEWAY_URL = getGatewayUrl();
 
@@ -565,6 +566,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
 
 
   const register = useCommandStore((s) => s.register);
+  useDiscoverCommand(openAppOrFocus);
   const unregister = useCommandStore((s) => s.unregister);
   const desktopMode = useDesktopMode((s) => s.mode);
   const previousMode = useDesktopMode((s) => s.previousMode);
