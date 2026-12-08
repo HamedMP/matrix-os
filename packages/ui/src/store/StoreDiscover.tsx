@@ -25,6 +25,16 @@ const CATEGORY_ICONS: Record<StoreCategoryId, ReactNode> = {
   games: <Gamepad2 size={26} />,
 };
 
+/** The home sections that have a "See all" page (79.1). */
+export type StoreHomeSectionKey = "forYou" | "topApps" | "newThisWeek" | "madeByMatrix";
+const STORE_SECTION_TITLES: Record<StoreHomeSectionKey, string> = {
+  forYou: "Made for you", topApps: "Top apps", newThisWeek: "New this week", madeByMatrix: "Made by Matrix",
+};
+/** Discover shows this many rows per column and tiles in Made for you; See all shows the rest. */
+const DISCOVER_PREVIEW = 4;
+/** R-BR-2: at most 6 ready apps in Made for you. */
+const MADE_FOR_YOU_MAX = 6;
+
 export interface StoreDiscoverProps {
   home: StoreHome & { offline?: boolean };
   onRetry?(): void;
@@ -32,8 +42,49 @@ export interface StoreDiscoverProps {
   iconUrl(listing: StoreListingView): string;
   onSelect(listing: StoreListingView): void;
   onCategory(category: StoreCategoryId): void;
+  /** "All categories": every app, across categories. */
+  onAllCategories?(): void;
+  onSeeAll?(section: StoreHomeSectionKey): void;
   onGet: StoreActionProps["onGet"];
   onOpen: StoreActionProps["onOpen"];
+}
+
+function SectionHead({ id, title, action, onAction, children }: { id?: string; title: string; action: string; onAction?: () => void; children?: ReactNode }) {
+  return (
+    <div className="mxs-section-head">
+      <div>
+        <h2 id={id} className="mxs-section-title">{title}</h2>
+        {children}
+      </div>
+      {onAction ? <Button variant="ghost" size="sm" aria-label={action === "See all" ? `See all ${title}` : action} onClick={onAction}>{action}</Button> : null}
+    </div>
+  );
+}
+
+/** Items for a section's See all page; null when the section can't be shown (hidden, failed or unknown inventory). */
+function sectionItems(home: StoreHome, inventory: StoreInventory | undefined, section: StoreHomeSectionKey): StoreListingView[] | null {
+  if (section === "forYou") return inventory === undefined ? null : storeMadeForYou(home.forYouCandidates, inventory, MADE_FOR_YOU_MAX);
+  const value = home.sections[section];
+  return value.status === "ok" ? value.items : null;
+}
+
+/** A home section's See all page: every item the home payload carries for it. */
+export function StoreSectionPage({ home, inventory, section, iconUrl, onSelect, onGet, onOpen }: {
+  home: StoreHome; inventory: StoreInventory | undefined; section: StoreHomeSectionKey; iconUrl(listing: StoreListingView): string;
+  onSelect(listing: StoreListingView): void;
+} & Omit<StoreActionProps, "listing">) {
+  const title = STORE_SECTION_TITLES[section];
+  const items = sectionItems(home, inventory, section);
+  return (
+    <section className="mxs-section-page" aria-label={title}>
+      <h2 className="mxs-page-title">{title}</h2>
+      {items === null ? <SectionError /> : items.length === 0 ? <p className="mxs-muted">Nothing here yet.</p> : (
+        <ul className="mxs-rows mxs-rows--grid">
+          {items.map(listing => <StoreAppRow key={listing.id} listing={listing} iconUrl={iconUrl(listing)} onSelect={onSelect} onGet={onGet} onOpen={onOpen} />)}
+        </ul>
+      )}
+    </section>
+  );
 }
 
 /** "Gmail", "Gmail and GitHub", "Gmail, Calendar, and GitHub" (the Figma copy pass uses the serial comma). */
@@ -73,14 +124,16 @@ function SectionError() {
   return <p className="mxs-inline-error" role="status">{storeErrorCopy("unavailable")} This section will be back soon.</p>;
 }
 
-function RowSection({ title, section, props }: { title: string; section: StoreHomeSection; props: StoreDiscoverProps }) {
+function RowSection({ sectionKey, section, props }: { sectionKey: Exclude<StoreHomeSectionKey, "forYou">; section: StoreHomeSection; props: StoreDiscoverProps }) {
   if (section.status === "hidden") return null;
+  const title = STORE_SECTION_TITLES[sectionKey];
+  const seeAll = props.onSeeAll && section.status === "ok" && section.items.length > 0 ? () => props.onSeeAll?.(sectionKey) : undefined;
   return (
     <section className="mxs-column" aria-label={title}>
-      <h2 className="mxs-section-title">{title}</h2>
+      <SectionHead title={title} action="See all" onAction={seeAll} />
       {section.status === "error" ? <SectionError /> : section.items.length === 0 ? <p className="mxs-muted">Nothing here yet.</p> : (
         <ul className="mxs-rows">
-          {section.items.slice(0, 4).map(listing => (
+          {section.items.slice(0, DISCOVER_PREVIEW).map(listing => (
             <StoreAppRow key={listing.id} listing={listing} iconUrl={props.iconUrl(listing)} onSelect={props.onSelect} onGet={props.onGet} onOpen={props.onOpen} />
           ))}
         </ul>
@@ -91,7 +144,7 @@ function RowSection({ title, section, props }: { title: string; section: StoreHo
 
 export function StoreDiscover(props: StoreDiscoverProps) {
   const { home, inventory } = props;
-  const madeForYou = useMemo(() => inventory === undefined ? null : storeMadeForYou(home.forYouCandidates, inventory, 4), [home.forYouCandidates, inventory]);
+  const madeForYou = useMemo(() => inventory === undefined ? null : storeMadeForYou(home.forYouCandidates, inventory, DISCOVER_PREVIEW), [home.forYouCandidates, inventory]);
   const usedNames = useMemo(() => {
     if (!inventory) return [];
     const active = new Set(inventory.filter(c => c.status === "active").map(c => c.service));
@@ -111,7 +164,7 @@ export function StoreDiscover(props: StoreDiscoverProps) {
       {home.featured ? <Featured listing={home.featured} {...props} /> : null}
 
       <section aria-labelledby="mxs-categories">
-        <h2 id="mxs-categories" className="mxs-section-title">Categories</h2>
+        <SectionHead id="mxs-categories" title="Categories" action="All categories" onAction={props.onAllCategories} />
         <ul className="mxs-categories">
           {STORE_CATEGORIES.map(category => (
             <li key={category.id}>
@@ -127,8 +180,9 @@ export function StoreDiscover(props: StoreDiscoverProps) {
       {/* R-BR-2: hidden, not empty, when the inventory is unknown or nothing is ready. */}
       {madeForYou && madeForYou.length > 0 ? (
         <section aria-labelledby="mxs-for-you">
-          <h2 id="mxs-for-you" className="mxs-section-title">Made for you</h2>
-          {usedNames.length > 0 ? <p className="mxs-section-subtitle">Ready with {joinNames(usedNames)}</p> : null}
+          <SectionHead id="mxs-for-you" title="Made for you" action="See all" onAction={props.onSeeAll ? () => props.onSeeAll?.("forYou") : undefined}>
+            {usedNames.length > 0 ? <p className="mxs-section-subtitle">Ready with {joinNames(usedNames)}</p> : null}
+          </SectionHead>
           <div className="mxs-tiles">
             {madeForYou.map(listing => (
               <StoreAppTile key={listing.id} listing={listing} iconUrl={props.iconUrl(listing)} onSelect={props.onSelect} onGet={props.onGet} onOpen={props.onOpen} />
@@ -138,9 +192,9 @@ export function StoreDiscover(props: StoreDiscoverProps) {
       ) : null}
 
       <div className="mxs-columns">
-        <RowSection title="Top apps" section={home.sections.topApps} props={props} />
-        <RowSection title="New this week" section={home.sections.newThisWeek} props={props} />
-        <RowSection title="Made by Matrix" section={home.sections.madeByMatrix} props={props} />
+        <RowSection sectionKey="topApps" section={home.sections.topApps} props={props} />
+        <RowSection sectionKey="newThisWeek" section={home.sections.newThisWeek} props={props} />
+        <RowSection sectionKey="madeByMatrix" section={home.sections.madeByMatrix} props={props} />
       </div>
     </div>
   );
