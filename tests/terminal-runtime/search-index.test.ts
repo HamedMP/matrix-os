@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TerminalDirectoryEntry } from "@matrix-os/contracts/terminal-search";
-import { SEARCH_LINES_PER_TERMINAL, TerminalSearchIndex } from "../../packages/terminal-runtime/src/search-index.js";
+import {
+  SEARCH_LINES_PER_TERMINAL,
+  SEARCH_ROW_OVERHEAD_BYTES,
+  SEARCH_TERMINAL_OVERHEAD_BYTES,
+  TerminalSearchIndex,
+} from "../../packages/terminal-runtime/src/search-index.js";
 import { createTerminalSearch } from "../../packages/terminal-runtime/src/terminal-search.js";
 import { createTerminalDirectory } from "../../packages/terminal-runtime/src/terminal-directory.js";
 import { TerminalWorkspaceStore } from "../../packages/terminal-runtime/src/workspace-store.js";
@@ -42,11 +47,12 @@ describe("terminal search index", () => {
     expect(index.search("x", [entry(1)]).every((hit) => hit.line.length <= 512)).toBe(true);
     expect(index.search("<499>", [entry(1)])).toHaveLength(0);
     expect(index.search("<500>", [entry(1)])).toHaveLength(1);
-    expect(index.size.bytes).toBeLessThanOrEqual(SEARCH_LINES_PER_TERMINAL * 512 * 2);
+    // Each row is charged its characters plus its overhead, and the terminal its own.
+    expect(index.size.bytes).toBe(SEARCH_LINES_PER_TERMINAL * (512 * 2 + SEARCH_ROW_OVERHEAD_BYTES) + SEARCH_TERMINAL_OVERHEAD_BYTES);
   });
 
   it("evicts least-recent terminal past the byte cap", async () => {
-    const index = new TerminalSearchIndex({ capture: async () => ["y".repeat(500)], maxBytes: 2_500 });
+    const index = new TerminalSearchIndex({ capture: async () => ["y".repeat(500)], maxBytes: 3_000 });
     await index.refresh([entry(1)]);
     await index.refresh([entry(2)]);
     index.search("y", [entry(1)]); // touch 1, so 2 is least recent
@@ -96,7 +102,7 @@ describe("terminal search index", () => {
   // screen read failed) counted as searched.
   it("counts an unreadable terminal as failed", async () => {
     const index = new TerminalSearchIndex({ capture: async (e) => (e.number === 2 ? null : ["text"]) });
-    expect(await index.refresh([entry(1), entry(2)])).toEqual({ failed: 1 });
+    expect(await index.refresh([entry(1), entry(2)])).toMatchObject({ failed: 1 });
   });
 
   // Fault detected (review of #4089): name and address matches needed captured text.
@@ -165,5 +171,59 @@ describe("terminal search service", () => {
     expect(future.searchedTerminals).toBe(0);
     expect(readdirSync(join(homePath, "system"), { recursive: true }).length).toBe(before);
     expect(existsSync(join(homePath, "system", "terminal-search"))).toBe(false);
+  });
+});
+
+describe("terminal search paging and coverage", () => {
+  // Fault detected (review of #4089): terminals evicted past the byte cap
+  // before the scan lost their text matches but still counted as searched.
+  it("counts terminals evicted before the scan as not searched", async () => {
+    const entries = [entry(1), entry(2), entry(3)];
+    const search = createTerminalSearch({
+      directory: { list: async () => entries },
+      capture: async () => [`needle ${"x".repeat(93)}`],
+      // Room for two terminals' 480 bytes each (200 of text, 280 of overhead), not three.
+      indexMaxBytes: 1_000,
+    });
+    const result = await search.search({ q: "needle", limit: 20 });
+    expect(result.hits).toHaveLength(2);
+    expect(result.searchedTerminals).toBe(2);
+    expect(result.partial).toBe(true);
+  });
+
+  // Fault detected (review of #4089): each page re-sorted live hits and sliced
+  // by offset, so output arriving between pages repeated some hits and skipped others.
+  it("keeps later pages in the first page's order while output arrives", async () => {
+    let clock = Date.parse("2026-12-08T02:00:00.000Z");
+    const entries = [entry(1, { updatedAt: "2026-12-08T01:00:01.000Z" }), entry(2, { updatedAt: "2026-12-08T01:00:02.000Z" })];
+    const text = new Map([[1, ["needle a1", "needle a2"]], [2, ["needle b1", "needle b2"]]]);
+    const search = createTerminalSearch({
+      directory: { list: async () => entries },
+      capture: async (ref) => text.get(entries.findIndex((e) => e.ref.tabId === ref.tabId) + 1)!,
+      now: () => clock,
+    });
+    const first = await search.search({ q: "needle", limit: 2 });
+    expect(first.hits.map((hit) => hit.line)).toEqual(["needle b2", "needle b1"]);
+    // Terminal 1 prints a new match and becomes the most recently active.
+    entries[0] = { ...entries[0]!, updatedAt: "2026-12-08T01:00:09.000Z" };
+    text.set(1, ["needle a1", "needle a2", "needle a3"]);
+    clock += 6_000;
+    const second = await search.search({ q: "needle", limit: 2, cursor: first.nextCursor! });
+    expect(second.hits.map((hit) => hit.line)).toEqual(["needle a2", "needle a1"]);
+    expect(second.nextCursor).toBeNull();
+    expect(second.partial).toBe(false);
+  });
+
+  it("answers an expired or mismatched cursor with no hits, marked incomplete", async () => {
+    let clock = Date.parse("2026-12-08T02:00:00.000Z");
+    const entries = [entry(1), entry(2), entry(3)];
+    const search = createTerminalSearch({ directory: { list: async () => entries }, capture: async () => ["needle"], now: () => clock });
+    const first = await search.search({ q: "needle", limit: 1 });
+    expect(first.nextCursor).not.toBeNull();
+    const otherQuery = await search.search({ q: "need", limit: 1, cursor: first.nextCursor! });
+    expect(otherQuery).toMatchObject({ hits: [], nextCursor: null, partial: true });
+    clock += 5 * 60_000;
+    const expired = await search.search({ q: "needle", limit: 1, cursor: first.nextCursor! });
+    expect(expired).toMatchObject({ hits: [], nextCursor: null, partial: true });
   });
 });

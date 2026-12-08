@@ -47,16 +47,20 @@ export function screenCaptureFromDumps(viewportDump: string, fullDump: string | 
  * closed fails the dump, and the caller falls back to the snapshot on null.
  */
 export async function captureTabScreen(input: {
-  workspace: { zellijSessionName: string; tabs: Record<string, { zellijPaneId?: string | null }> } | undefined;
+  workspace: { zellijSessionName: string; tabs: Record<string, { zellijPaneId?: string | null; zellijTabName?: string }> } | undefined;
   tabId: string;
   lines: number;
-  dump: (sessionName: string, paneId: string, full: boolean) => Promise<string>;
+  dump: (sessionName: string, paneId: string, full: boolean, internalName?: string) => Promise<string>;
+  /** Aborts when the caller no longer wants the screen: no further engine read starts. */
+  signal?: AbortSignal;
 }): Promise<TerminalScreenCapture | null> {
-  const paneId = input.workspace?.tabs[input.tabId]?.zellijPaneId;
-  if (!input.workspace || !paneId) return null;
+  const tab = input.workspace?.tabs[input.tabId];
+  const paneId = tab?.zellijPaneId;
+  if (!input.workspace || !paneId || input.signal?.aborted) return null;
   try {
-    const viewport = await input.dump(input.workspace.zellijSessionName, paneId, false);
-    const full = input.lines > 0 ? await input.dump(input.workspace.zellijSessionName, paneId, true) : undefined;
+    const viewport = await input.dump(input.workspace.zellijSessionName, paneId, false, tab.zellijTabName);
+    if (input.signal?.aborted) return null;
+    const full = input.lines > 0 ? await input.dump(input.workspace.zellijSessionName, paneId, true, tab.zellijTabName) : undefined;
     return screenCaptureFromDumps(viewport, full, input.lines);
   } catch (error) {
     console.warn("[terminal-runtime] screen capture unavailable", error instanceof Error ? error.name : "unknown_error");

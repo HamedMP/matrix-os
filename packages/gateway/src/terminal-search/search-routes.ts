@@ -23,7 +23,7 @@ export interface TerminalSearchRouteDeps {
   runtime: TerminalSearchRuntime;
   getPrincipal(context: Context): RequestPrincipal;
   terminalOwnerIds: readonly string[];
-  enabled?: () => boolean;
+  enabled?: () => boolean | Promise<boolean>;
   rateLimiter?: RateLimiter;
 }
 
@@ -41,7 +41,7 @@ export function createTerminalSearchRoutes(deps: TerminalSearchRouteDeps): Hono 
   const inFlight = new Map<string, number>();
 
   app.get("/", async (c) => {
-    if (!enabled()) return c.json({ error: "unavailable" }, 503);
+    if (!(await enabled())) return c.json({ error: "unavailable" }, 503);
     let principal: RequestPrincipal;
     try {
       principal = deps.getPrincipal(c);

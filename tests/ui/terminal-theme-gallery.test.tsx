@@ -58,6 +58,20 @@ describe("TerminalThemeGallery", () => {
     expect(document.activeElement).toBe(screen.getByRole("option", { name: "Matrix Night, dark, selected" }));
   });
 
+  it("ArrowDown and ArrowUp move one rendered row, however many columns fit", () => {
+    render(<TerminalThemeGallery themes={themes} selectedId="matrix-night" onSelect={() => undefined} />);
+    const cards = screen.getAllByRole("option");
+    // The narrow footer panel fits two columns.
+    cards.forEach((card, index) => Object.defineProperty(card, "offsetTop", { configurable: true, value: Math.floor(index / 2) * 120 }));
+    cards[0]!.focus();
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "ArrowDown" });
+    expect(document.activeElement).toBe(cards[2]);
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "ArrowDown" });
+    expect(document.activeElement).toBe(cards[4]);
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "ArrowUp" });
+    expect(document.activeElement).toBe(cards[2]);
+  });
+
   it('"Get more" is hidden until the plugin gallery is available', () => {
     render(<TerminalThemeGallery themes={themes} selectedId="matrix-night" onSelect={() => undefined} />);
     expect(screen.queryByText("Get more")).toBeNull();
@@ -162,6 +176,25 @@ describe("useTerminalAppearance", () => {
     act(() => result.current.update({ bell: "off" }));
     await waitFor(() => expect(result.current.state).toMatchObject({ error: false, saving: false }));
     expect(sent.at(-1)).toEqual({ padding: 20, bell: "off" });
+  });
+
+  it("use theirs keeps the conflict and the user's edits when the other device's settings cannot be read", async () => {
+    let readFails = false;
+    const request = vi.fn(async (_path: string, init?: { method?: string }) => {
+      if (init?.method === "PATCH") return new Response(JSON.stringify({ error: "terminal_appearance_conflict", latestRevision: 3 }), { status: 409 });
+      if (readFails) throw new TypeError("network down");
+      return new Response(JSON.stringify(doc(request.mock.calls.length > 2 ? 3 : 1, 4)), { status: 200 });
+    });
+    const { result } = renderHook(() => useTerminalAppearance(request));
+    await waitFor(() => expect(result.current.state.status).toBe("ready"));
+    act(() => result.current.update({ padding: 20 }));
+    await waitFor(() => expect(result.current.state).toMatchObject({ conflict: true }));
+    readFails = true;
+    await act(async () => { await result.current.acceptTheirs(); });
+    expect(result.current.state).toMatchObject({ conflict: true, error: true, appearance: { padding: 20 } });
+    readFails = false;
+    await act(async () => { await result.current.acceptTheirs(); });
+    expect(result.current.state).toMatchObject({ conflict: false, error: false, revision: 3, appearance: { padding: 4 } });
   });
 
   it("is unavailable while the flag is off (503), so the legacy picker stays", async () => {

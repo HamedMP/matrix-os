@@ -4,6 +4,7 @@
 // preview shows ±3 lines with line numbers. Enter attaches and scrolls there.
 import { useMemo, useState, type KeyboardEvent, type ReactElement } from "react";
 import type { TerminalSearchHit } from "@matrix-os/contracts/terminal-search";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select";
 import { compactAge, isStatusStale, terminalStatusLabel } from "./address-status";
 import { createFanoutCache, useFanoutSearch, type FanoutCache, type SearchComputer } from "./use-fanout-search";
 
@@ -129,10 +130,15 @@ export function SearchAllPanel(props: {
         onKeyDown={onKeyDown}
       />
       <div className="matrix-search-all__filters" role="group" aria-label="Filters">
-        <select aria-label="Computer" value={computer} onChange={(event) => setComputer(event.target.value)}>
-          <option value="all">All computers</option>
-          {props.computers.map((entry) => <option key={entry.slug} value={entry.slug}>{entry.label}</option>)}
-        </select>
+        <Select value={computer} onValueChange={setComputer}>
+          <SelectTrigger aria-label="Computer" size="sm">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="ph-no-capture" position="popper" align="start" sideOffset={4}>
+            <SelectItem value="all">All computers</SelectItem>
+            {props.computers.map((entry) => <SelectItem key={entry.slug} value={entry.slug}>{entry.label}</SelectItem>)}
+          </SelectContent>
+        </Select>
         <label><input type="checkbox" checked={lastDay} onChange={(event) => setLastDay(event.target.checked)} /> Last 24 h</label>
         <label><input type="checkbox" checked={agentsOnly} onChange={(event) => setAgentsOnly(event.target.checked)} /> Agents only</label>
       </div>

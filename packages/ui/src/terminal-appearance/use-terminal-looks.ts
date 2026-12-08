@@ -10,7 +10,7 @@ import type { AppearanceRequest } from "./appearance-client";
 import type { ImportOutcome } from "./ImportThemesDialog";
 import type { PaletteSave } from "./PaletteEditor";
 import { createTerminalThemes, listTerminalThemes, updateTerminalTheme } from "./themes-client";
-import { useTerminalAppearance, type TerminalAppearanceState } from "./use-terminal-appearance";
+import { useTerminalAppearance, type TerminalAppearanceSession, type TerminalAppearanceState } from "./use-terminal-appearance";
 
 export interface TerminalLooks {
   state: TerminalAppearanceState;
@@ -27,8 +27,17 @@ export interface TerminalLooks {
 
 const IMPORT_BATCH = 50;
 
-export function useTerminalLooks(request: AppearanceRequest, mode: AppColorMode): TerminalLooks {
-  const appearance = useTerminalAppearance(request, { refreshOnFocus: true });
+/** Pass `session` when several windows take turns owning the look, so unsaved edits survive a change of owner. */
+export function useTerminalLooks(
+  request: AppearanceRequest,
+  mode: AppColorMode,
+  options: { session?: TerminalAppearanceSession; changes?: (onChange: (revision: number) => void) => () => void } = {},
+): TerminalLooks {
+  const appearance = useTerminalAppearance(request, {
+    refreshOnFocus: true,
+    ...(options.session ? { session: options.session } : {}),
+    ...(options.changes ? { changes: options.changes } : {}),
+  });
   const { state } = appearance;
   const [userThemes, setUserThemes] = useState<readonly TerminalTheme[]>([]);
   const ready = state.status === "ready";

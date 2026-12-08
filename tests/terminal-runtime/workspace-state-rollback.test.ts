@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,7 +8,7 @@ import {
   type ZellijObserver,
   type ZellijRuntimeAdapter,
 } from "../../packages/terminal-runtime/src/runtime.js";
-import { TerminalWorkspaceStore } from "../../packages/terminal-runtime/src/workspace-store.js";
+import { TerminalStateCorruptError, TerminalWorkspaceStore } from "../../packages/terminal-runtime/src/workspace-store.js";
 import { TerminalExitRecorder } from "../../packages/terminal-runtime/src/exit-recorder.js";
 import { TerminalWorkspaceStore as PreStackStore } from "./fixtures/pre-2706-workspace-store.js";
 import { createTerminalDirectory } from "../../packages/terminal-runtime/src/terminal-directory.js";
@@ -106,6 +106,39 @@ describe("terminal workspace state across a rollback", () => {
     expect(await readFile(statePath(homePath), "utf8")).not.toMatch(/heldOnExit/);
     await expect(new PreStackStore({ homePath }).listWorkspaces()).resolves.toBeTruthy();
     expect((await store.getRuntimeWorkspace(workspace.id))!.tabs[shell.id]!.heldOnExit).toBe(false);
+  });
+
+  // Fault detected (Codex review of stack #4094, P0-1): a herdr workspace in the
+  // shared state file made the previous release reject every Zellij workspace.
+  it("keeps Zellij workspaces readable by the previous release once a herdr workspace exists", async () => {
+    const homePath = await home();
+    const { workspace } = await writeWithCurrentRuntime(homePath);
+    const store = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine: "herdr" });
+    const onHerdr = await store.ensureWorkspace({ projectId: "next" });
+    const ref = { workspaceId: onHerdr.id, tabId: (await store.createTab(onHerdr.id, { name: "shell", cwd: "" })).id };
+    await store.activateTab(ref, { tabId: 7, paneId: "terminal_7" });
+    expect(await readFile(statePath(homePath), "utf8")).not.toMatch(/matrix-h-|"engine"/);
+
+    // The rolled-back release reads and rewrites the state; it never sees the herdr workspace.
+    const previous = new PreStackStore({ homePath });
+    expect((await previous.listWorkspaces()).map((entry) => entry.id)).toEqual([workspace.id]);
+    await previous.ensureWorkspace({ projectId: "other" });
+
+    const current = new TerminalWorkspaceStore({ homePath });
+    expect(await current.listWorkspaces()).toHaveLength(3);
+    const restored = await current.getRuntimeWorkspace(onHerdr.id);
+    expect(restored).toMatchObject({ engine: "herdr", zellijSessionName: expect.stringMatching(/^matrix-h-/) });
+    expect(restored!.tabs[ref.tabId]).toMatchObject({ zellijPaneId: "terminal_7", heldOnExit: false });
+  });
+
+  it("fails closed on an unreadable herdr workspace file instead of forgetting herdr workspaces", async () => {
+    const homePath = await home();
+    const store = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine: "herdr" });
+    await store.ensureWorkspace({ projectId: "next" });
+    const sidecar = join(homePath, "system", "terminal-workspaces", "herdr-workspaces.json");
+    await rm(sidecar);
+    await symlink(statePath(homePath), sidecar);
+    await expect(new TerminalWorkspaceStore({ homePath }).listWorkspaces()).rejects.toThrow(TerminalStateCorruptError);
   });
 
   // Fault detected (review of #4088): spec 2772's address numbers and spaces

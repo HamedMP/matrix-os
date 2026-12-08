@@ -34,6 +34,7 @@ import { createViewerOutput } from "./viewer-output.js";
 import { sweepHeldPaneExits, type HeldPaneExitSweepResult } from "./held-pane-exit-sweep.js";
 import type { TerminalExitRecorder } from "./exit-recorder.js";
 import type { HeldPaneExit } from "./terminal-command-state.js";
+import { TabCreateRateLimiter, type TabCreateRate } from "./tab-create-rate.js";
 import {
   captureTabScreen,
   TerminalScreenCaptureRequestSchema,
@@ -54,8 +55,12 @@ export interface ZellijRuntimeAdapter {
   findTabByInternalNameReadOnly?(sessionName: string, internalName: string,
     expected?: { tabId: number | null; paneId: string | null }): Promise<{ tabId: number; paneId: string } | undefined>;
   getCommandState?(sessionName: string, tabId: number, paneId: string): Promise<TerminalCommandState>;
-  /** Plain text of a pane's viewport, or its whole scrollback when `full`. */
-  dumpPaneText?(sessionName: string, paneId: string, full: boolean): Promise<string>;
+  /**
+   * Plain text of a pane's viewport, or its whole scrollback when `full`.
+   * `internalName` (here, `openAttachment` and `writeToPane`) is the tab the
+   * caller means; herdr refuses a pane id that no longer names that tab.
+   */
+  dumpPaneText?(sessionName: string, paneId: string, full: boolean, internalName?: string): Promise<string>;
   getCommandResult?(sessionName: string, tabId: number, paneId: string): Promise<TerminalCommandResult>;
   listHeldPaneExits?(sessionName: string): Promise<HeldPaneExit[]>;
   ensureSession(
@@ -71,6 +76,7 @@ export interface ZellijRuntimeAdapter {
   }, options?: ZellijOperationOptions): Promise<{ tabId: number; paneId: string }>;
   openAttachment(sessionName: string, input: {
     paneId: string;
+    internalName?: string;
     size: { cols: number; rows: number };
     onData: (data: Uint8Array) => void;
     onExit: (exitCode: number | null) => void;
@@ -95,7 +101,7 @@ export interface ZellijRuntimeAdapter {
   deleteSession?(sessionName: string): Promise<void>;
   scrollState?(sessionName: string, paneId: string, line?: number): Promise<TerminalScrollState>;
   resizeSession?(sessionName: string, size: { cols: number; rows: number }): Promise<void>;
-  writeToPane?(sessionName: string, paneId: string, data: Uint8Array): Promise<void>;
+  writeToPane?(sessionName: string, paneId: string, data: Uint8Array, internalName?: string): Promise<void>;
   paneAction?(
     sessionName: string,
     tabId: number,
@@ -111,7 +117,8 @@ export interface ZellijAttachment {
 }
 export type ZellijObserverEvent =
   | { type: "pane-update"; paneId: string; ansi: string; viewport: string[]; scrollback: string[] }
-  | { type: "pane-closed"; paneId: string };
+  /** `exitCode`: the program's own exit code where the engine reports it with the event (herdr). */
+  | { type: "pane-closed"; paneId: string; exitCode?: number | null };
 export interface ZellijObserverCloseOptions {
   /** Cancel screen dumps while still delivering pane-close events already received. */
   discardPendingSnapshots?: boolean;
@@ -129,6 +136,8 @@ export interface TerminalRuntimeOptions {
   nativeHosts?: NativeTerminalHosts;
   maxTabsPerWorkspace?: number;
   maxTabsTotal?: number;
+  /** New herdr tabs per window, runtime-wide (spec 2772 E4); default 120 per minute. */
+  herdrTabCreateRate?: TabCreateRate;
   maxAttachments?: number;
   maxObservers?: number;
   maxViewersPerTab?: number;
@@ -195,6 +204,7 @@ export class TerminalRuntime {
   private readonly zellij: ZellijRuntimeAdapter;
   private readonly maxTabsPerWorkspace: number;
   private readonly maxTabsTotal: number;
+  private readonly herdrTabCreates: TabCreateRateLimiter;
   private readonly attachments = new Map<string, AttachmentState>();
   private readonly observers = new Map<string, ObserverState>();
   private readonly observerReservations = new Map<string, number>();
@@ -235,6 +245,7 @@ export class TerminalRuntime {
     this.maxTabsPerWorkspace = z.number().int().min(1).max(10_000).parse(options.maxTabsPerWorkspace ?? 64);
     this.maxTabsTotal = z.number().int().min(this.maxTabsPerWorkspace).max(10_000)
       .parse(options.maxTabsTotal ?? 256);
+    this.herdrTabCreates = new TabCreateRateLimiter(options.herdrTabCreateRate);
     this.maxAttachments = options.maxAttachments ?? 128;
     this.maxObservers = z.number().int().min(1).max(1_024).parse(options.maxObservers ?? 128);
     this.maxViewersPerTab = options.maxViewersPerTab ?? 8;
@@ -324,8 +335,8 @@ export class TerminalRuntime {
       const workspaces = await this.listWorkspaces();
       const workspace = workspaces.find((candidate) => candidate.id === workspaceId);
       if (!workspace) throw new TerminalRuntimeError("not_found");
-      // herdr-core tabs are rate-limited at the route, never count-capped (spec 2772 E4);
-      // the legacy counts bound Zellij tabs only.
+      // herdr-core tabs are rate-limited, never count-capped (spec 2772 E4); the legacy
+      // counts bound Zellij tabs only.
       const runtimeWorkspaces = await this.store.listRuntimeWorkspaces();
       const zellijWorkspaceIds = new Set(runtimeWorkspaces.filter((candidate) => candidate.engine !== "herdr").map((candidate) => candidate.id));
       const countsTowardCaps = zellijWorkspaceIds.has(workspaceId);
@@ -336,6 +347,9 @@ export class TerminalRuntime {
         (count, candidate) => count + candidate.tabs.filter(tabOccupiesAdmission).length,
         0,
       ) >= this.maxTabsTotal) {
+        throw new TerminalRuntimeError("capacity");
+      }
+      if (!existing && !countsTowardCaps && !this.herdrTabCreates.tryAcquire(this.store.currentTime().getTime())) {
         throw new TerminalRuntimeError("capacity");
       }
       const releaseObserverReservation = this.reserveObserverSlot(workspaceId);
@@ -414,13 +428,13 @@ export class TerminalRuntime {
   }
 
   /** A tab's screen from zellij now (see `captureTabScreen`); null means use the snapshot. */
-  async captureScreen(input: { workspaceId: string; tabId: string; lines: number }): Promise<TerminalScreenCapture | null> {
+  async captureScreen(input: { workspaceId: string; tabId: string; lines: number }, signal?: AbortSignal): Promise<TerminalScreenCapture | null> {
     const request = TerminalScreenCaptureRequestSchema.parse(input);
     const dump = this.zellij.dumpPaneText?.bind(this.zellij);
-    if (!dump) return null;
+    if (!dump || signal?.aborted) return null;
     // Read-only, so it does not join the workspace mutation queue.
     const workspace = await this.store.getRuntimeWorkspace(request.workspaceId);
-    return captureTabScreen({ workspace, tabId: request.tabId, lines: request.lines, dump });
+    return captureTabScreen({ workspace, tabId: request.tabId, lines: request.lines, dump, ...(signal ? { signal } : {}) });
   }
 
   async getCommandState(refInput: TerminalRef, expectedIncarnation?: string): Promise<TerminalCommandState> {
@@ -675,7 +689,7 @@ export class TerminalRuntime {
         && this.inputQueues.get(refKey(ref))?.nativeDrainIncarnation === terminalTabIncarnation(tab);
       if ((!draining && tab.status !== "running" && tab.status !== "idle") || !this.zellij.writeToPane)
         throw new TerminalRuntimeError("unavailable");
-      await this.zellij.writeToPane(workspace.zellijSessionName, tab.zellijPaneId, data);
+      await this.zellij.writeToPane(workspace.zellijSessionName, tab.zellijPaneId, data, tab.zellijTabName);
     });
   }
 
@@ -829,6 +843,7 @@ export class TerminalRuntime {
       try {
         bootstrap = await openBufferedAttachment((onData) => this.zellij.openAttachment(workspace.zellijSessionName, {
           paneId,
+          internalName: tab.zellijTabName,
           size: workspace.canonicalSize,
           onData: (data) => {
             next.mouseModes.observe(data);
@@ -1127,7 +1142,7 @@ export class TerminalRuntime {
           this.checkpointChain = this.checkpointChain.then(async () => {
             try {
               await this.drainTabInput(key);
-              await this.retryPaneClosureCheckpoint(() => this.reconcileObservedPaneClose(ref));
+              await this.retryPaneClosureCheckpoint(() => this.reconcileObservedPaneClose(ref, event.exitCode ?? null));
             } finally {
               releasePaneClosure();
             }
@@ -1228,7 +1243,7 @@ export class TerminalRuntime {
     }
   }
 
-  private async reconcileObservedPaneClose(ref: TerminalRef): Promise<void> {
+  private async reconcileObservedPaneClose(ref: TerminalRef, exitCode: number | null): Promise<void> {
     await this.runWorkspaceMutation(async () => {
       const workspace = await this.requireRuntimeWorkspace(ref.workspaceId);
       const tab = workspace.tabs[ref.tabId];
@@ -1241,8 +1256,8 @@ export class TerminalRuntime {
         await this.store.activateTab(ref, replacement);
       } else {
         const key = refKey(ref);
-        if (this.attachments.has(key)) await this.handleAttachmentExit(key, null);
-        else await this.store.markTabExited(ref);
+        if (this.attachments.has(key)) await this.handleAttachmentExit(key, exitCode);
+        else await this.store.markTabExited(ref, exitCode);
       }
       await this.restartObserver(ref.workspaceId);
     });

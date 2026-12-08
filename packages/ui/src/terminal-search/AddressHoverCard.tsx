@@ -26,7 +26,7 @@ export function AddressHoverCard(props: {
   return (
     <div
       role="tooltip"
-      className="matrix-terminal-address-card"
+      className="matrix-terminal-address-card ph-no-capture"
       onPointerEnter={props.onPointerEnter}
       onPointerLeave={props.onPointerLeave}
     >

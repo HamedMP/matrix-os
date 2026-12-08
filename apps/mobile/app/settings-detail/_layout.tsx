@@ -48,6 +48,7 @@ export default function SettingsDetailLayout() {
     >
       {[
         ["system", "System"],
+        ["computers", "Computers"],
         ["account", "Account"],
         ["app-settings", "App settings"],
         ["connect-apps", "Connect Apps"],

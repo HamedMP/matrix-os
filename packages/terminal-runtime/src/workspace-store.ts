@@ -21,6 +21,7 @@ import {
   applyAddressFacts, extractAddressFacts, MAX_RETIRED_ADDRESS_SPACES, readAddressFacts, retireAddressSpace,
 } from "./address-facts.js";
 import { TerminalRuntimeError } from "./errors.js";
+import { isHerdrSessionName } from "./herdr-labels.js";
 import {
   LAUNCH_FACT_KEYS, launchFactsKey, readLaunchFacts, serializeLaunchFacts, type LaunchFacts,
 } from "./launch-facts.js";
@@ -99,6 +100,11 @@ const SnapshotSchema = z.object({
   updatedAt: z.string().datetime({ offset: true }),
 }).strict();
 
+const HerdrWorkspacesSchema = z.object({
+  version: z.literal(1),
+  workspaces: z.record(TerminalWorkspaceIdSchema, InternalWorkspaceSchema),
+}).strict();
+
 type State = z.infer<typeof StateSchema>;
 type InternalWorkspace = z.infer<typeof InternalWorkspaceSchema>;
 type InternalTab = z.infer<typeof InternalTabSchema>;
@@ -130,6 +136,13 @@ export class TerminalWorkspaceStore {
   private writes: Promise<void> = Promise.resolve();
   /** The launch facts file as last written, so unchanged facts are not rewritten. */
   private writtenLaunchFacts: string | null = null;
+  /**
+   * herdr workspaces live in their own file, never in the state file: the
+   * previous release reads that file with a strict Zellij-only schema after a
+   * bundle downgrade and would reject all of it (spec 2772 E2).
+   */
+  private readonly herdrWorkspacesPath: string;
+  private herdrWorkspacesOnDisk = serializeHerdrWorkspaces({});
   private readonly addressFactsPath: string;
   /** The address facts file as last written. */
   private writtenAddressFacts: string | null = null;
@@ -138,6 +151,7 @@ export class TerminalWorkspaceStore {
     this.statePath = options.statePath ?? join(options.homePath, "system", "terminal-workspaces.json");
     this.snapshotDirectory = join(dirname(this.statePath), "terminal-workspaces", "scrollback");
     this.launchFactsPath = join(dirname(this.statePath), "terminal-workspaces", "launch-facts.json");
+    this.herdrWorkspacesPath = join(dirname(this.statePath), "terminal-workspaces", "herdr-workspaces.json");
     this.addressFactsPath = join(dirname(this.statePath), "terminal-workspaces", "address-facts.json");
     this.now = options.now ?? (() => new Date());
     this.newWorkspaceEngine = options.newWorkspaceEngine ?? "zellij";
@@ -291,9 +305,10 @@ export class TerminalWorkspaceStore {
     await this.mutate((current) => {
       let changed = false;
       for (const workspace of Object.values(current.workspaces)) {
+        // Stable sort: tabs created in the same millisecond keep their creation (insertion) order.
         const unnumbered = Object.values(workspace.tabs)
           .filter((tab) => tab.addressNumber === undefined)
-          .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+          .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.order - right.order);
         for (const tab of unnumbered) {
           const assigned = nextAddress(workspace);
           if (assigned.addressNumber === undefined) break;
@@ -312,8 +327,9 @@ export class TerminalWorkspaceStore {
    */
   async assignAddressSpaces(names: ReadonlyMap<string, string>): Promise<void> {
     await this.mutate((state) => {
+      // Stable sort: workspaces created in the same millisecond keep their creation (insertion) order.
       const workspaces = Object.values(state.workspaces)
-        .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+        .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
       const taken = new Set<string>([MAIN_ADDRESS_SPACE, ...(state.retiredAddressSpaces ?? [])]);
       for (const workspace of workspaces) if (workspace.addressSpace) taken.add(workspace.addressSpace);
       let changed = false;
@@ -759,16 +775,20 @@ export class TerminalWorkspaceStore {
 
   private async load(): Promise<State> {
     try {
-      const entry = await lstat(this.statePath);
-      if (!entry.isFile() || entry.isSymbolicLink() || entry.size > MAX_STATE_BYTES) {
-        throw new TerminalStateCorruptError();
+      const state = StateSchema.parse(await readStateJson(this.statePath) ?? { schemaVersion: 2, revision: 0, workspaces: {} });
+      const herdr = HerdrWorkspacesSchema.parse(await readStateJson(this.herdrWorkspacesPath) ?? { version: 1, workspaces: {} });
+      this.herdrWorkspacesOnDisk = serializeHerdrWorkspaces(herdr.workspaces);
+      for (const workspace of Object.values(herdr.workspaces)) {
+        // A workspace the previous release made for the same scope during a downgrade wins.
+        const taken = Object.values(state.workspaces).some((other) => other.id === workspace.id || (other.scope === workspace.scope
+          && (other.scope === "main" || (workspace.scope === "project" && other.projectId === workspace.projectId))));
+        if (taken) console.warn("[terminal-runtime] herdr workspace superseded by a zellij workspace of the same scope");
+        else state.workspaces[workspace.id] = workspace;
       }
-      const state = StateSchema.parse(JSON.parse(await readFile(this.statePath, "utf8")));
       await this.applyLaunchFacts(state);
       applyAddressFacts(state, await readAddressFacts(this.addressFactsPath));
       return state;
     } catch (error) {
-      if (isMissing(error)) return { schemaVersion: 2, revision: 0, workspaces: {} };
       if (error instanceof TerminalStateCorruptError) throw error;
       throw new TerminalStateCorruptError();
     }
@@ -812,10 +832,23 @@ export class TerminalWorkspaceStore {
       await writeTextAtomic(this.launchFactsPath, serialized);
       this.writtenLaunchFacts = serialized;
     }
+    // Address facts for every workspace (herdr ones included), as load applies them to all.
     const addressFacts = extractAddressFacts(parsed);
     if (addressFacts !== this.writtenAddressFacts) {
       await writeTextAtomic(this.addressFactsPath, addressFacts);
       this.writtenAddressFacts = addressFacts;
+    }
+    // herdr workspaces next: a crash before the state write never loses one.
+    const herdr: Record<string, InternalWorkspace> = {};
+    for (const [id, workspace] of Object.entries(parsed.workspaces)) {
+      if (workspace.engine !== "herdr" && !isHerdrSessionName(workspace.zellijSessionName)) continue;
+      herdr[id] = workspace;
+      delete parsed.workspaces[id as keyof typeof parsed.workspaces];
+    }
+    const herdrSerialized = serializeHerdrWorkspaces(herdr);
+    if (herdrSerialized !== this.herdrWorkspacesOnDisk) {
+      await writeTextAtomic(this.herdrWorkspacesPath, herdrSerialized);
+      this.herdrWorkspacesOnDisk = herdrSerialized;
     }
     await writeTextAtomic(this.statePath, `${JSON.stringify(parsed, null, 2)}\n`);
   }
@@ -865,6 +898,22 @@ export class TerminalWorkspaceStore {
       ...publicTab
     } = tab;
     return TerminalTabSchema.parse({ ...publicTab, incarnation: terminalTabIncarnation(tab) });
+  }
+}
+
+function serializeHerdrWorkspaces(workspaces: Record<string, InternalWorkspace>): string {
+  return `${JSON.stringify({ version: 1, workspaces })}\n`;
+}
+
+/** A state file's JSON; undefined when missing. A symlink, non-file or oversized file is corrupt, never followed. */
+async function readStateJson(path: string): Promise<unknown> {
+  try {
+    const entry = await lstat(path);
+    if (!entry.isFile() || entry.isSymbolicLink() || entry.size > MAX_STATE_BYTES) throw new TerminalStateCorruptError();
+    return JSON.parse(await readFile(path, "utf8"));
+  } catch (error) {
+    if (isMissing(error)) return undefined;
+    throw error;
   }
 }
 

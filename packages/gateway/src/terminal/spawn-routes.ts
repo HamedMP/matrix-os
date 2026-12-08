@@ -1,18 +1,18 @@
 // Spawn primitives for other workstreams (spec 2772 X1–X3; WS-4 builds 80.1–80.7
-// and the 39.5 verbs on them). Owner-only, studio_v2_terminals gated:
+// and the 39.5 verbs on them). Owner-only, studio_v2_terminals gated; a caller that is
+// not the owner in person (an agent's credential) stays in its own space (agent-space.ts):
 //   POST /api/terminal/spawn  start a labelled child with a lifetime and a placement
 //   POST /api/terminal/wait   wait on children or targets, refused if it closes a cycle
 //   POST /api/terminal/send   send to one terminal or up to 16 by label, tagged with the sender
 import { setTimeout as delay } from "node:timers/promises";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import type { TerminalRef } from "@matrix-os/contracts";
+import type { TerminalRef, TerminalWorkspace } from "@matrix-os/contracts";
 import {
   TERMINAL_SPAWN_MAX_LABELS,
   TerminalSendRequestSchema,
   TerminalSpawnRequestSchema,
   TerminalWaitRequestSchema,
-  type TerminalWaitRequest,
 } from "@matrix-os/contracts/terminal-engine";
 import { TerminalRuntimeError } from "@matrix-os/terminal-runtime";
 import { ProjectFenceError } from "../collaboration/project-fence.js";
@@ -27,26 +27,21 @@ import {
   type TerminalRunResult,
 } from "../terminal-agent/agents.js";
 import type { TerminalAgentRecord } from "../terminal-agent/registry.js";
+import { reportPredatesSend, type TerminalAgentStatusSource } from "../terminal-agent/status-source.js";
 import { TERMINAL_SEND_TEXT_MAX_CHARS, TerminalAgentVerbError, type TerminalAgentStatus } from "../terminal-agent/verbs.js";
 import { TERMINAL_WAIT_MAX_MS as WAIT_CHECK_IN_MAX_MS, TerminalWaitCapacityError, type TerminalWaitResult } from "../terminal-agent/wait.js";
+import { agentSpace, isOwnerSession, type AgentSpace } from "./agent-space.js";
+import { advanceChildBaseline, ChildWaitCursors, statusEvents, type ChildFact, type WaitUntil } from "./child-wait.js";
 import { studioV2TerminalsEnabled } from "./studio-v2-flag.js";
 import { WaitCapacityError, WaitCycleError, WaitGraph, type OpenWaitHandle } from "./wait-graph.js";
 
 const SPAWN_BODY_LIMIT = 16 * 1024;
-const WAIT_BODY_LIMIT = 1024;
+// Fits the largest valid wait: a waiter, 16 targets (~90 bytes each), `until` and `timeoutMs`.
+const WAIT_BODY_LIMIT = 4 * 1024;
 const SEND_BODY_LIMIT = 64 * 1024;
 const MAX_SEND_TARGETS = 16;
 // A target that stopped in a state the caller did not ask for is checked again this often.
 const RECHECK_MS = 1_000;
-
-type WaitUntil = TerminalWaitRequest["until"][number];
-
-/** The `until` events an agent status means: idle is a finished turn; error, like blocked, needs a person. */
-function statusEvents(status: TerminalAgentStatus | undefined): WaitUntil[] {
-  if (status === "done" || status === "idle") return ["done"];
-  if (status === "blocked" || status === "error") return ["blocked", "needs-you"];
-  return [];
-}
 
 function targetEvents(result: TerminalWaitResult): WaitUntil[] {
   if (result.reason === "exited") return ["exit"];
@@ -54,17 +49,18 @@ function targetEvents(result: TerminalWaitResult): WaitUntil[] {
   return [];
 }
 
-type TerminalChildChange = Extract<TerminalChildrenWaitResult, { reason: "changed" }>;
-
 /** A children wait checks in this often, so the edges follow children added during the wait. */
 const CHILD_WAIT_CHUNK_MS = 5_000;
+// A report is the child telling its parent it is done or stuck; it does not say which.
+const REPORT_EVENTS: readonly WaitUntil[] = ["done", "blocked", "needs-you"];
+// The agent waits' grace: a status reported before the child's latest task is the previous turn's.
+const SEND_TURN_GRACE_MS = 15_000;
 
-function childEvents(change: TerminalChildChange): WaitUntil[] {
-  if (change.exited) return ["exit"];
-  // A report is the child telling its parent it is done or stuck.
-  if (change.reported) return ["done", "blocked", "needs-you"];
-  return statusEvents(change.status);
-}
+type ChildrenWaitResult =
+  | { reason: "changed"; child: TerminalRef; status?: TerminalAgentStatus; exited?: true; reported?: true }
+  | { reason: "timeout" | "none" | "idle" };
+/** `cursor`: pass it to the next wait, so events this one did not return are still news. */
+interface ChildrenWaitOutcome { result: ChildrenWaitResult; cursor?: string }
 
 interface TargetOutcome { target: TerminalRef; result: TerminalWaitResult; matched: boolean }
 
@@ -80,11 +76,15 @@ export interface TerminalSpawnDeps {
   waiter: { wait(ref: TerminalRef, input: { timeoutMs?: number; signal?: AbortSignal }): Promise<TerminalWaitResult> };
   /** Read-only view of the agent registry: labels and parents. */
   registry: { list(): Promise<TerminalAgentRecord[]>; children(parent: TerminalRef): Promise<TerminalAgentRecord[]> };
+  /** Read-only facts a children wait compares: which terminals run, and each agent's status. */
+  workspaces: { list(): Promise<TerminalWorkspace[]> };
+  status: Pick<TerminalAgentStatusSource, "list" | "sentAt">;
+  cursors?: ChildWaitCursors;
   /** The same project fences as the agent routes: launches by project, sends by workspace. */
   projectAdmission: TerminalWorkspaceProjectAdmission;
   getPrincipal(context: Context): RequestPrincipal;
   terminalOwnerIds: readonly string[];
-  enabled?: () => boolean;
+  enabled?: () => boolean | Promise<boolean>;
   rateLimiter?: RateLimiter;
   graph?: WaitGraph;
   now?: () => number;
@@ -113,6 +113,7 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
   const limiter = deps.rateLimiter ?? createRateLimiter({ maxAttempts: 120, windowMs: 60_000, lockoutMs: 10_000, maxKeys: 1_000 });
   const graph = deps.graph ?? new WaitGraph();
   const now = deps.now ?? Date.now;
+  const cursors = deps.cursors ?? new ChildWaitCursors(now);
   const sleep = deps.sleep ?? ((ms: number, signal: AbortSignal) => delay(ms, undefined, { signal }).then(
     () => undefined,
     (error: unknown) => {
@@ -123,7 +124,7 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: "invalid_request" }, 413) });
 
   async function admit(c: Context, schema: { safeParse(value: unknown): { success: true; data: unknown } | { success: false } }) {
-    if (!enabled()) return { response: c.json({ error: "unavailable" }, 503) };
+    if (!(await enabled())) return { response: c.json({ error: "unavailable" }, 503) };
     let principal: RequestPrincipal;
     try {
       principal = deps.getPrincipal(c);
@@ -146,7 +147,17 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     }
     const parsed = schema.safeParse(body);
     if (!parsed.success) return { response: c.json({ error: "invalid_request" }, 400) };
-    return { data: parsed.data, principal };
+    return { data: parsed.data, principal, agent: !isOwnerSession(c, principal) };
+  }
+
+  /**
+   * The space the caller is confined to. An owner session has none (undefined). An
+   * agent caller acts as `self`, the terminal it names as parent, waiter or sender,
+   * and stays in that terminal's workspace; null when `self` is missing or not running.
+   */
+  async function callerSpace(admitted: { agent: boolean }, self: TerminalRef | undefined): Promise<AgentSpace | null | undefined> {
+    if (!admitted.agent) return undefined;
+    return agentSpace(await deps.workspaces.list(), self);
   }
 
   function failure(c: Context, error: unknown, label: string) {
@@ -184,13 +195,18 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     // after the terminal exists must never start a command.
     if (!TerminalLabelsSchema.safeParse(labels).success) return c.json({ error: "invalid_request" }, 400);
     try {
-      const result = await deps.projectAdmission.withProject(admitted.principal.userId, request.projectId, "run", () => deps.agents.run({
+      // An agent's child starts in the agent's own space: the parent's workspace.
+      const space = await callerSpace(admitted, request.parent);
+      if (space === null) return c.json({ error: "forbidden" }, 403);
+      if (space && request.projectId !== undefined && request.projectId !== space.projectId) return c.json({ error: "forbidden" }, 403);
+      const projectId = space ? space.projectId : request.projectId;
+      const result = await deps.projectAdmission.withProject(admitted.principal.userId, projectId, "run", () => deps.agents.run({
         name: request.name,
         cwd: request.cwd,
         ...(request.argv ? { argv: request.argv } : {}),
         ...(request.template ? { template: request.template } : {}),
         ...(request.task ? { task: request.task } : {}),
-        ...(request.projectId ? { projectId: request.projectId } : {}),
+        ...(projectId ? { projectId } : {}),
         ...(request.parent ? { parent: request.parent } : { noParent: true }),
         outliveParent: request.lifetime === "outlives-parent",
         labels,
@@ -214,10 +230,16 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     const request = TerminalWaitRequestSchema.parse(admitted.data);
     const waiter = refKey(request.waiter);
     let targets: string[];
+    // What this caller may watch: everything for the owner, its own space for an agent.
+    let watched = (_ref: TerminalRef): boolean => true;
     try {
+      const space = await callerSpace(admitted, request.waiter);
+      if (space === null) return c.json({ error: "forbidden" }, 403);
+      if (space) watched = (ref) => ref.workspaceId === space.workspaceId;
+      if (request.targets?.some((target) => !watched(target))) return c.json({ error: "forbidden" }, 403);
       targets = request.targets
         ? request.targets.map(refKey)
-        : (await deps.registry.children(request.waiter)).map((record) => refKey(record.ref));
+        : (await deps.registry.children(request.waiter)).filter((record) => watched(record.ref)).map((record) => refKey(record.ref));
     } catch (error: unknown) {
       return failure(c, error, "wait lookup");
     }
@@ -235,8 +257,8 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     c.req.raw.signal?.addEventListener("abort", () => controller.abort(), { once: true });
     try {
       if (!request.targets) {
-        const result = await waitForChildren(request.waiter, until, deadline, controller.signal, open);
-        return c.json({ kind: "children", result });
+        const outcome = await waitForChildren(request.waiter, until, deadline, controller.signal, open, request.cursor, watched);
+        return c.json({ kind: "children", ...outcome });
       }
       const outcome = await waitForTargets(request.targets, until, deadline, controller.signal);
       return c.json({ kind: "target", target: outcome.target, result: outcome.result });
@@ -250,27 +272,75 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     }
   });
 
+  /** Each child's current facts: whether its terminal runs and what its agent last reported. */
+  async function childFacts(children: readonly TerminalAgentRecord[]): Promise<Map<string, ChildFact>> {
+    const [workspaces, statuses] = await Promise.all([deps.workspaces.list(), deps.status.list()]);
+    const live = new Set(workspaces.flatMap((workspace) => workspace.tabs
+      .filter((tab) => tab.accessScope === "owner" && tab.status !== "exited" && tab.status !== "failed")
+      .map((tab) => refKey({ workspaceId: workspace.id, tabId: tab.id }))));
+    const facts = new Map<string, ChildFact>();
+    for (const child of children) {
+      const key = refKey(child.ref);
+      const entry = statuses.get(key);
+      const sentAt = deps.status.sentAt?.(child.ref);
+      const previousTurn = entry !== undefined && sentAt !== undefined
+        && reportPredatesSend(entry, sentAt) && now() - sentAt < SEND_TURN_GRACE_MS;
+      const status = previousTurn ? "working" : entry?.status;
+      facts.set(key, { ref: child.ref, live: live.has(key), ...(status ? { status } : {}) });
+    }
+    return facts;
+  }
+
   /**
-   * Children until one reaches a requested event. Checks in every CHILD_WAIT_CHUNK_MS with
-   * the wait's cursor, so no change between check-ins is lost; at each check-in the edges
-   * follow the current children, so a child added during the wait that waits on this
-   * parent is a cycle (WaitCycleError → 409). A change the caller did not ask for becomes
-   * the new baseline: the next check-in starts without a cursor.
+   * Children until one reaches a requested event. Exits and status changes are read
+   * from the facts and compared child by child (child-wait.ts), so a change the caller
+   * did not ask for never hides one it did, and an event not returned yet stays news
+   * for the next check-in or, through the cursor, the caller's next wait. The agent
+   * service's own wait only wakes this one early and carries child reports. At each
+   * check-in (CHILD_WAIT_CHUNK_MS at most) the edges follow the current children, so a
+   * child added during the wait that waits on this parent is a cycle (WaitCycleError → 409).
    */
   async function waitForChildren(
     parent: TerminalRef, until: ReadonlySet<WaitUntil>, deadline: number, signal: AbortSignal, open: OpenWaitHandle,
-  ): Promise<TerminalChildrenWaitResult> {
-    let cursor: string | undefined;
+    cursor: string | undefined, watched: (ref: TerminalRef) => boolean,
+  ): Promise<ChildrenWaitOutcome> {
+    const waiter = refKey(parent);
+    let baseline = cursors.read(cursor, waiter);
+    let serviceCursor: string | undefined;
+    const end = (result: ChildrenWaitResult): ChildrenWaitOutcome => (
+      { result, cursor: cursors.save(cursor, waiter, baseline ?? new Map()) }
+    );
     for (;;) {
-      open.update((await deps.registry.children(parent)).map((record) => refKey(record.ref)));
+      const children = (await deps.registry.children(parent)).filter((record) => watched(record.ref));
+      open.update(children.map((record) => refKey(record.ref)));
+      const current = await childFacts(children);
+      const step = advanceChildBaseline(baseline ?? current, current, until);
+      baseline = step.next;
+      if (step.match) {
+        const { child, exited, status } = step.match;
+        return end({ reason: "changed", child, ...(exited ? { exited } : {}), ...(status ? { status } : {}) });
+      }
+      if (children.length === 0) return { result: { reason: "none" } };
       const remaining = deadline - now();
-      if (remaining <= 0 || signal.aborted) return { reason: "timeout", ...(cursor ? { cursor } : {}) };
+      if (remaining <= 0 || signal.aborted) return end({ reason: "timeout" });
+      const chunkMs = Math.min(remaining, CHILD_WAIT_CHUNK_MS);
+      const chunkDeadline = now() + chunkMs;
       const result = await deps.agents.waitChildren(parent, {
-        mode: "any", timeoutMs: Math.min(remaining, CHILD_WAIT_CHUNK_MS), signal, ...(cursor ? { cursor } : {}),
+        mode: "any", timeoutMs: chunkMs, signal, ...(serviceCursor ? { cursor: serviceCursor } : {}),
       });
-      if (result.reason === "timeout") { cursor = result.cursor; continue; }
-      if (result.reason === "changed" && !childEvents(result).some((event) => until.has(event))) { cursor = undefined; continue; }
-      return result;
+      if (result.reason === "timeout") {
+        // A check-in times out only at its deadline; an earlier timeout means the agent
+        // service ended the wait (shutdown or cancel), so this wait ends too.
+        if (now() < chunkDeadline) return end({ reason: "timeout" });
+        serviceCursor = result.cursor;
+        continue;
+      }
+      if (result.reason !== "changed") return { result: { reason: result.reason } };
+      if (result.reported && baseline.has(refKey(result.child)) && REPORT_EVENTS.some((event) => until.has(event))) {
+        return end({ reason: "changed", child: result.child, reported: true });
+      }
+      // An exit or a status change: the next pass reads it from the facts.
+      serviceCursor = undefined;
     }
   }
 
@@ -331,14 +401,19 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     let recipients: TerminalRef[];
     let senderName = "agent";
     try {
+      // An agent sends as itself (`sender`) and reaches only terminals in its own space.
+      const space = await callerSpace(admitted, request.sender);
+      if (space === null) return c.json({ error: "forbidden" }, 403);
+      const reachable = (ref: TerminalRef) => !space || ref.workspaceId === space.workspaceId;
       const records = await deps.registry.list();
       if ("ref" in request.to) {
+        if (!reachable(request.to.ref)) return c.json({ error: "forbidden" }, 403);
         recipients = [request.to.ref];
       } else {
         const wanted = Object.entries(request.to.labels);
         if (wanted.length === 0 || wanted.length > TERMINAL_SPAWN_MAX_LABELS) return c.json({ error: "invalid_request" }, 400);
         recipients = records
-          .filter((record) => wanted.every(([key, value]) => record.labels[key] === value))
+          .filter((record) => reachable(record.ref) && wanted.every(([key, value]) => record.labels[key] === value))
           .map((record) => record.ref);
         if (recipients.length > MAX_SEND_TARGETS) return c.json({ error: "invalid_request", reason: "too_many_targets" }, 400);
         if (recipients.length === 0) return c.json({ error: "not_found" }, 404);

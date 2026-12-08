@@ -96,6 +96,11 @@ export const TerminalWaitRequestSchema = z.object({
   children: z.boolean().optional(),
   until: z.array(TerminalWaitUntilSchema).min(1).max(4).default(["done", "blocked", "exit"]),
   timeoutMs: z.number().int().min(1).max(TERMINAL_WAIT_MAX_MS),
+  /**
+   * Children waits only: the `cursor` the previous wait returned. The wait continues
+   * from there, so a child event the previous wait did not return is still returned.
+   */
+  cursor: z.string().regex(/^wc_[a-f0-9]{32}$/).optional(),
 }).strict().refine((value) => (value.targets === undefined) !== (value.children !== true), {
   message: "Give either targets or children",
 });

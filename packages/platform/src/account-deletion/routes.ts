@@ -7,6 +7,7 @@ import { getAccountDeletionPage } from './page.js';
 import { AccountDeletionConflictError } from './repository.js';
 import { AccountOwnerIdSchema as Owner } from './owner-id.js';
 import { AccountDeletionOwnershipError, type AccountDeletionService } from './types.js';
+import { errorNameOf, logEvent } from '../structured-log.js';
 
 const Confirm = z.object({ confirm: z.literal(true) }).strict();
 const DeletedEvent = z.object({type:z.literal('user.deleted'),data:z.object({id:Owner,deleted:z.literal(true)})});
@@ -121,8 +122,8 @@ export function createAccountDeletionRoutes(options: {
       const session=SessionEvent.safeParse(payload);
       if (!session.success) return c.json({error:'Invalid webhook'},422);
       try { await options.recordSessionTermination?.(session.data.data.id); return c.json({received:true}); }
-      catch(error:unknown) { console.error('[account-deletion] session webhook failed',
-        error instanceof Error ? error.name:'UnknownError'); return c.json(unavailable(),503); }
+      catch(error:unknown) { logEvent('ERROR','clerk.session_webhook_failed',{clerkUserId:session.data.data.user_id,
+        errorName:errorNameOf(error)}); return c.json(unavailable(),503); }
     }
     if (kind.data.type==='user.created') {
       const created=CreatedEvent.safeParse(payload);
@@ -130,8 +131,8 @@ export function createAccountDeletionRoutes(options: {
       // Svix retries can arrive days late; the window starts at Clerk's signup time when it is earlier.
       const now=Date.now(),signedUpAt=Math.min(now,created.data.data.created_at??now);
       try { await options.onUserCreated?.(created.data.data.id,new Date(signedUpAt)); return c.json({received:true}); }
-      catch(error:unknown) { console.error('[account-deletion] user.created webhook failed',
-        error instanceof Error ? error.name:'UnknownError'); return c.json(unavailable(),503); }
+      catch(error:unknown) { logEvent('ERROR','clerk.user_created_webhook_failed',{clerkUserId:created.data.data.id,
+        errorName:errorNameOf(error)}); return c.json(unavailable(),503); }
     }
     if (kind.data.type!=='user.deleted' && kind.data.type!=='user.updated') return c.json({received:true});
     if (!service) return c.json(unavailable(),503);
@@ -154,7 +155,7 @@ export function createAccountDeletionRoutes(options: {
       if (kind.data.type==='user.deleted') await service.schedule(event.data.data.id,true);
       return c.json({received:true});
     }
-    catch(error:unknown) { console.error('[account-deletion] webhook schedule failed',error instanceof Error ? error.name:'UnknownError'); return c.json(unavailable(),503); }
+    catch(error:unknown) { logEvent('ERROR','clerk.user_lifecycle_webhook_failed',{clerkUserId:event.data.data.id,clerkEventType:kind.data.type,errorName:errorNameOf(error)}); return c.json(unavailable(),503); }
   });
   return app;
 }

@@ -1,5 +1,7 @@
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { describe, expect, it, vi } from "vitest";
+import { authMiddleware } from "../../packages/gateway/src/auth.js";
+import { markDelegatedRunPrincipal, requireRequestPrincipal, type RequestPrincipal } from "../../packages/gateway/src/request-principal.js";
 import { createTerminalSpawnRoutes, type TerminalSpawnDeps } from "../../packages/gateway/src/terminal/spawn-routes.js";
 import { WaitGraph } from "../../packages/gateway/src/terminal/wait-graph.js";
 import { ProjectFenceError } from "../../packages/gateway/src/collaboration/project-fence.js";
@@ -11,9 +13,36 @@ const record = (n: number, labels: Record<string, string>, parent?: number) => (
   ref: ref(n), labels, outliveParent: false, createdAt: "2026-12-08T01:00:00.000Z", ...(parent ? { parent: ref(parent) } : {}),
 });
 
-function setup(overrides: Partial<TerminalSpawnDeps> = {}, userId = "owner") {
+// A second space: a project workspace with one terminal (tab 50) and a labelled worker (tab 51).
+const OTHER = `tws_${"1".repeat(32)}`;
+const otherRef = (n: number) => ({ workspaceId: OTHER, tabId: ref(n).tabId });
+const otherKey = (n: number) => `${OTHER}:${ref(n).tabId}`;
+
+interface SetupOptions {
+  /** How the caller authenticated: an owner session (jwt) or a local agent credential (configured-container). */
+  source?: RequestPrincipal["source"];
+  use?: MiddlewareHandler;
+  getPrincipal?: TerminalSpawnDeps["getPrincipal"];
+  env?: unknown;
+}
+
+function setup(overrides: Partial<TerminalSpawnDeps> = {}, userId = "owner", options: SetupOptions = {}) {
   const graph = new WaitGraph();
+  // The terminals that exist and what each agent last reported; tests change them mid-wait.
+  const world = {
+    tabs: new Map<string, "running" | "exited">([[key(1), "running"], [key(2), "running"], [key(3), "running"], [otherKey(50), "running"], [otherKey(51), "running"]]),
+    statuses: new Map<string, string>(),
+  };
+  const tabsOf = (workspaceId: string) => [...world.tabs].filter(([tabKey]) => tabKey.startsWith(workspaceId))
+    .map(([tabKey, status]) => ({ id: tabKey.split(":")[1], workspaceId, status, accessScope: "owner" }));
   const deps: TerminalSpawnDeps = {
+    workspaces: { list: vi.fn(async () => [
+      { id: ref(1).workspaceId, scope: "main", tabs: tabsOf(ref(1).workspaceId) },
+      { id: OTHER, scope: "project", projectId: "proj-b", tabs: tabsOf(OTHER) },
+    ] as never) },
+    status: { list: vi.fn(async () => new Map([...world.statuses].map(([tabKey, status]) => [tabKey, {
+      ref: { workspaceId: tabKey.split(":")[0]!, tabId: tabKey.split(":")[1]! }, status, reportedAt: "2026-12-08T01:00:00.000Z", source: "hook",
+    }])) as never) },
     agents: {
       run: vi.fn(async (input) => ({ ref: ref(9), tab: { id: ref(9).tabId } as never, ...(input.parent ? { parent: input.parent } : {}) })),
       waitChildren: vi.fn(async () => ({ reason: "idle" as const })),
@@ -28,21 +57,32 @@ function setup(overrides: Partial<TerminalSpawnDeps> = {}, userId = "owner") {
       withProject: vi.fn(async (_owner, _project, _kind, operation) => operation()),
       withWorkspace: vi.fn(async (_owner, _workspace, _kind, operation) => operation()),
     },
-    getPrincipal: () => ({ userId, source: "jwt" }),
+    getPrincipal: options.getPrincipal ?? (() => ({ userId, source: options.source ?? "jwt" })),
     terminalOwnerIds: ["owner"],
     enabled: () => true,
     graph,
     sleep: async () => undefined,
     ...overrides,
   };
-  const app = new Hono().route("/api/terminal", createTerminalSpawnRoutes(deps));
-  const post = (path: string, body: unknown) => app.request(`/api/terminal/${path}`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-  });
-  return { deps, post, graph };
+  const app = new Hono();
+  if (options.use) app.use("*", options.use);
+  app.route("/api/terminal", createTerminalSpawnRoutes(deps));
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}) => app.request(`/api/terminal/${path}`, {
+    method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body),
+  }, options.env as never);
+  return { deps, post, graph, world };
 }
 
 describe("terminal spawn primitives", () => {
+  // Detects a flag check that is not awaited: a pending Promise is truthy and would leave the routes on.
+  it("spawn, wait and send answer 503 when the async feature gate says off", async () => {
+    const { deps, post } = setup({ enabled: async () => false });
+    expect((await post("spawn", { name: "worker", parent: ref(1) })).status).toBe(503);
+    expect((await post("wait", { waiter: ref(1), targets: [ref(2)], timeoutMs: 1_000 })).status).toBe(503);
+    expect((await post("send", { to: { ref: ref(2) }, text: "hi" })).status).toBe(503);
+    expect(deps.agents.run).not.toHaveBeenCalled();
+  });
+
   it("child carries matrix.parent and lifetime labels; focus and placement ride along without stealing focus", async () => {
     const { deps, post } = setup();
     const res = await post("spawn", { name: "worker", parent: ref(1), lifetime: "dies-with-parent", placement: "split-right", labels: { role: "worker" } });
@@ -165,31 +205,84 @@ describe("terminal spawn primitives", () => {
       .toEqual({ kind: "target", target: ref(3), result: { reason: "stopped", status: "done" } });
   });
 
-  it("a children wait skips child changes the caller did not ask for and starts a new baseline", async () => {
-    const results = [
-      { reason: "changed" as const, child: ref(2), status: "idle" as const },
-      { reason: "changed" as const, child: ref(2), reported: true },
-      { reason: "changed" as const, child: ref(2), exited: true },
-    ];
-    const waitChildren = vi.fn(async () => results.shift()!);
-    const { post } = setup({ agents: { run: vi.fn(), waitChildren } });
-    const res = await post("wait", { waiter: ref(1), children: true, until: ["exit"], timeoutMs: 1_000 });
-    expect(await res.json()).toEqual({ kind: "children", result: { reason: "changed", child: ref(2), exited: true } });
+  it("a children wait skips child changes the caller did not ask for", async () => {
+    const waitChildren = vi.fn(async () => {
+      // The agent service wakes the wait for each change; the facts say what changed.
+      const call = waitChildren.mock.calls.length;
+      if (call === 1) { ctx.world.statuses.set(key(2), "idle"); return { reason: "changed" as const, child: ref(2), status: "idle" as const }; }
+      if (call === 2) return { reason: "changed" as const, child: ref(2), reported: true };
+      ctx.world.tabs.set(key(2), "exited");
+      return { reason: "changed" as const, child: ref(2), exited: true };
+    });
+    const ctx = setup({ agents: { run: vi.fn(), waitChildren } });
+    const res = await ctx.post("wait", { waiter: ref(1), children: true, until: ["exit"], timeoutMs: 1_000 });
+    expect(await res.json()).toEqual({ kind: "children", result: { reason: "changed", child: ref(2), exited: true }, cursor: expect.stringMatching(/^wc_[a-f0-9]{32}$/) });
     expect(waitChildren).toHaveBeenCalledTimes(3);
-    expect(waitChildren.mock.calls.every(([, input]) => !("cursor" in (input as object)))).toBe(true);
   });
 
-  it("a children wait checks in with its cursor so no change between check-ins is lost", async () => {
+  // Fault detected (Codex review of #4094, P1-6): child A's exit and child B's block in
+  // the same poll; the wait consumed A's exit, dropped its cursor and took B's block as
+  // its new baseline, so an until:["blocked"] wait never returned B.
+  it("a children wait returns a requested block though another child's exit came first in the same poll", async () => {
     let clock = 0;
-    const waitChildren = vi.fn(async (_parent, input: { timeoutMs: number; cursor?: string }) => {
+    const waitChildren = vi.fn(async (_parent: unknown, input: { timeoutMs: number }) => {
+      if (waitChildren.mock.calls.length === 1) {
+        ctx.world.tabs.set(key(2), "exited");
+        ctx.world.statuses.set(key(3), "blocked");
+        return { reason: "changed" as const, child: ref(2), exited: true };
+      }
       clock += input.timeoutMs;
-      return input.cursor === "wc_1" ? { reason: "changed" as const, child: ref(2), exited: true } : { reason: "timeout" as const, cursor: "wc_1" };
+      return { reason: "timeout" as const, cursor: "wc_service" };
     });
-    const { post } = setup({ agents: { run: vi.fn(), waitChildren }, now: () => clock });
-    const res = await post("wait", { waiter: ref(1), children: true, until: ["exit"], timeoutMs: 60_000 });
+    const ctx = setup({ now: () => clock, agents: { run: vi.fn(), waitChildren } });
+    const res = await ctx.post("wait", { waiter: ref(1), children: true, until: ["blocked"], timeoutMs: 60_000 });
+    expect(await res.json()).toMatchObject({ kind: "children", result: { reason: "changed", child: ref(3), status: "blocked" } });
+    expect(waitChildren).toHaveBeenCalledTimes(1);
+  });
+
+  it("two children that block in one poll are returned one per wait when the caller passes the cursor back", async () => {
+    const waitChildren = vi.fn(async () => {
+      ctx.world.statuses.set(key(2), "blocked");
+      ctx.world.statuses.set(key(3), "error");
+      return { reason: "changed" as const, child: ref(2), status: "blocked" as const };
+    });
+    const ctx = setup({ agents: { run: vi.fn(), waitChildren } });
+    const first = await (await ctx.post("wait", { waiter: ref(1), children: true, until: ["needs-you"], timeoutMs: 1_000 })).json() as { result: unknown; cursor: string };
+    expect(first.result).toEqual({ reason: "changed", child: ref(2), status: "blocked" });
+    const second = await (await ctx.post("wait", { waiter: ref(1), children: true, until: ["needs-you"], timeoutMs: 1_000, cursor: first.cursor })).json() as { result: unknown };
+    expect(second.result).toEqual({ reason: "changed", child: ref(3), status: "error" });
+    // The second wait found its event in the kept baseline, before asking the agent service again.
+    expect(waitChildren).toHaveBeenCalledTimes(1);
+  });
+
+  it("a child's report ends a wait for done, blocked or needs-you, never a wait for exit only", async () => {
+    let clock = 0;
+    const waitChildren = vi.fn(async (_parent: unknown, input: { timeoutMs: number }) => {
+      if (waitChildren.mock.calls.length === 1) return { reason: "changed" as const, child: ref(3), reported: true };
+      clock += input.timeoutMs;
+      return { reason: "timeout" as const };
+    });
+    const ctx = setup({ agents: { run: vi.fn(), waitChildren }, now: () => clock });
+    expect(await (await ctx.post("wait", { waiter: ref(1), children: true, until: ["done"], timeoutMs: 1_000 })).json())
+      .toMatchObject({ result: { reason: "changed", child: ref(3), reported: true } });
+    waitChildren.mockClear();
+    expect(await (await ctx.post("wait", { waiter: ref(1), children: true, until: ["exit"], timeoutMs: 1_000 })).json())
+      .toMatchObject({ result: { reason: "timeout" } });
+  });
+
+  it("a children wait checks in every 5 s or less and keeps the agent service's cursor between check-ins", async () => {
+    let clock = 0;
+    const waitChildren = vi.fn(async (_parent: unknown, input: { timeoutMs: number; cursor?: string }) => {
+      clock += input.timeoutMs;
+      if (input.cursor !== "wc_1") return { reason: "timeout" as const, cursor: "wc_1" };
+      ctx.world.tabs.delete(key(2));
+      return { reason: "changed" as const, child: ref(2), exited: true };
+    });
+    const ctx = setup({ now: () => clock, agents: { run: vi.fn(), waitChildren } });
+    const res = await ctx.post("wait", { waiter: ref(1), children: true, until: ["exit"], timeoutMs: 60_000 });
     expect((await res.json()).result).toEqual({ reason: "changed", child: ref(2), exited: true });
-    expect(waitChildren.mock.calls.map(([, input]) => (input as { cursor?: string }).cursor)).toEqual([undefined, "wc_1"]);
-    expect(Math.max(...waitChildren.mock.calls.map(([, input]) => (input as { timeoutMs: number }).timeoutMs))).toBeLessThanOrEqual(5_000);
+    expect(waitChildren.mock.calls.map(([, input]) => input.cursor)).toEqual([undefined, "wc_1"]);
+    expect(Math.max(...waitChildren.mock.calls.map(([, input]) => input.timeoutMs))).toBeLessThanOrEqual(5_000);
   });
 
   // Fault detected (review of #4093): the waiter refuses check-ins over 90 s, so every
@@ -210,6 +303,15 @@ describe("terminal spawn primitives", () => {
     expect(graph.size.waits).toBe(0);
   });
 
+  // Fault detected (review of #4093): 16 targets, the schema maximum, exceeded the 1 KiB body limit (413).
+  it("accepts a wait on the maximum 16 targets", async () => {
+    const wait = vi.fn(async () => ({ reason: "stopped", status: "done" }) as never);
+    const { post } = setup({ waiter: { wait } });
+    const targets = Array.from({ length: 16 }, (_, i) => ref(i + 2));
+    const res = await post("wait", { waiter: ref(1), targets, until: ["done", "blocked", "needs-you", "exit"], timeoutMs: 86_400_000 });
+    expect(res.status).toBe(200);
+  });
+
   it("a long wait ends at once when the waiter shuts down", async () => {
     const wait = vi.fn(async () => ({ reason: "shutdown" }) as never);
     const { post } = setup({ waiter: { wait } });
@@ -220,16 +322,32 @@ describe("terminal spawn primitives", () => {
 
   // Fault detected (review of #4093): a children wait kept its first edges while it
   // watched a child added later, so that child could wait on its parent with no wait_cycle.
+  // Fault detected (review of #4093): when the agent service closed, its child wait returned
+  // early as a timeout and the route kept calling the closed service until the deadline.
+  it("a children wait ends when the agent service ends it early (shutdown)", async () => {
+    let clock = 0;
+    const waitChildren = vi.fn(async () => {
+      clock += 10; // returned long before its 5 s check-in: the service ended it
+      return { reason: "timeout" as const };
+    });
+    const { post } = setup({ agents: { run: vi.fn(), waitChildren }, now: () => clock });
+    const res = await post("wait", { waiter: ref(1), children: true, timeoutMs: 3_600_000 });
+    expect(await res.json()).toMatchObject({ kind: "children", result: { reason: "timeout" } });
+    expect(waitChildren).toHaveBeenCalledTimes(1);
+  });
+
   it("a child added during a children wait that waits on the parent ends the parent's wait with wait_cycle", async () => {
     let graphRef: WaitGraph | undefined;
     const children = [[ref(2), ref(3)], [ref(2), ref(3)], [ref(2), ref(3), ref(4)]];
     const registry = { list: vi.fn(async () => []), children: vi.fn(async () => (children.shift() ?? []).map((r) => ({ ref: r }) as never)) };
-    const waitChildren = vi.fn(async () => {
+    let clock = 0;
+    const waitChildren = vi.fn(async (_parent: unknown, input: { timeoutMs: number }) => {
+      clock += input.timeoutMs; // a real check-in returns at its deadline
       // Child 4 appears and, before the next check-in, waits on its parent.
       if (waitChildren.mock.calls.length === 1) graphRef!.begin(key(4), [key(1)]);
       return { reason: "timeout" as const, cursor: "wc_1" };
     });
-    const { post, graph } = setup({ agents: { run: vi.fn(), waitChildren }, registry });
+    const { post, graph } = setup({ agents: { run: vi.fn(), waitChildren }, registry, now: () => clock });
     graphRef = graph;
     const res = await post("wait", { waiter: ref(1), children: true, timeoutMs: 60_000 });
     expect(res.status).toBe(409);
@@ -263,5 +381,147 @@ describe("terminal spawn primitives", () => {
   it("collaborators are refused; the flag off answers 503", async () => {
     expect((await setup({}, "guest").post("spawn", { name: "x" })).status).toBe(403);
     expect((await setup({ enabled: () => false }).post("spawn", { name: "x" })).status).toBe(503);
+  });
+});
+
+// Fault detected (Codex review of #4094, P1-7): the routes checked the owner id only, so
+// any credential that resolves to the owner (an agent's local token, a run bearer) could
+// spawn, wait on and type into every space. Spec 2772: "owner; delegated agent
+// principals only for their own space".
+describe("terminal spawn primitives: an agent caller stays in its own space", () => {
+  const agent = (overrides: Partial<TerminalSpawnDeps> = {}) => setup(overrides, "owner", { source: "configured-container" });
+  const forbidden = async (res: Response) => {
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "forbidden" });
+  };
+
+  it("an agent spawn needs a running parent and starts the child in the parent's space", async () => {
+    const { deps, post, world } = agent();
+    await forbidden(await post("spawn", { name: "w" }));
+    await forbidden(await post("spawn", { name: "w", parent: ref(99) }));
+    await forbidden(await post("spawn", { name: "w", parent: ref(1), projectId: "proj-b" }));
+    await forbidden(await post("spawn", { name: "w", parent: otherRef(50), projectId: "proj-a" }));
+    expect(deps.agents.run).not.toHaveBeenCalled();
+
+    expect((await post("spawn", { name: "w", parent: otherRef(50) })).status).toBe(201);
+    expect(deps.projectAdmission.withProject).toHaveBeenLastCalledWith("owner", "proj-b", "run", expect.any(Function));
+    expect(deps.agents.run).toHaveBeenLastCalledWith(expect.objectContaining({ parent: otherRef(50), projectId: "proj-b" }));
+    expect((await post("spawn", { name: "w", parent: ref(1) })).status).toBe(201);
+    expect(deps.agents.run).toHaveBeenLastCalledWith(expect.not.objectContaining({ projectId: expect.anything() }));
+
+    world.tabs.set(key(1), "exited");
+    await forbidden(await post("spawn", { name: "w", parent: ref(1) }));
+    expect(deps.agents.run).toHaveBeenCalledTimes(2);
+  });
+
+  it("an agent wait is refused for a waiter that is not running or a target in another space", async () => {
+    const { deps, post, graph } = agent();
+    await forbidden(await post("wait", { waiter: ref(99), children: true, timeoutMs: 1_000 }));
+    await forbidden(await post("wait", { waiter: ref(1), targets: [ref(2), otherRef(50)], timeoutMs: 1_000 }));
+    expect(deps.waiter.wait).not.toHaveBeenCalled();
+    expect(deps.agents.waitChildren).not.toHaveBeenCalled();
+    expect(graph.size.waits).toBe(0);
+    const wait = vi.fn(async () => ({ reason: "stopped", status: "done" }) as never);
+    expect((await agent({ waiter: { wait } }).post("wait", { waiter: ref(1), targets: [ref(2)], timeoutMs: 1_000 })).status).toBe(200);
+  });
+
+  it("an agent's children wait watches only the children in its space", async () => {
+    let edges = -1;
+    let clock = 0;
+    const waitChildren = vi.fn(async (_parent: unknown, input: { timeoutMs: number }) => {
+      edges = ctx.graph.size.edges;
+      // A child in another space reports and blocks: neither is this agent's news.
+      ctx.world.statuses.set(otherKey(51), "blocked");
+      if (waitChildren.mock.calls.length === 1) return { reason: "changed" as const, child: otherRef(51), reported: true };
+      clock += input.timeoutMs;
+      return { reason: "timeout" as const };
+    });
+    const registry = {
+      list: vi.fn(async () => []),
+      children: vi.fn(async () => [record(2, {}, 1), { ...record(51, {}, 1), ref: otherRef(51) }] as never),
+    };
+    const ctx = agent({ agents: { run: vi.fn(), waitChildren }, registry, now: () => clock });
+    const res = await ctx.post("wait", { waiter: ref(1), children: true, timeoutMs: 1_000 });
+    expect(await res.json()).toMatchObject({ kind: "children", result: { reason: "timeout" } });
+    expect(edges).toBe(1);
+  });
+
+  it("an agent send names its sender, refuses a terminal in another space and selects by label within its space", async () => {
+    const registry = {
+      list: vi.fn(async () => [record(1, { name: "lead" }), record(2, { role: "worker" }, 1), { ...record(51, { role: "worker" }), ref: otherRef(51) }] as never),
+      children: vi.fn(async () => []),
+    };
+    const { deps, post } = agent({ registry });
+    await forbidden(await post("send", { text: "hi", to: { ref: ref(2) } }));
+    await forbidden(await post("send", { text: "hi", to: { ref: ref(2) }, sender: ref(99) }));
+    await forbidden(await post("send", { text: "hi", to: { ref: otherRef(51) }, sender: ref(1) }));
+    expect(deps.verbs.send).not.toHaveBeenCalled();
+
+    const res = await post("send", { text: "hi", to: { labels: { role: "worker" } }, sender: ref(1) });
+    expect(await res.json()).toEqual({ sent: [ref(2)] });
+    expect(deps.verbs.send).toHaveBeenCalledTimes(1);
+    // Only its own space holds a match: nothing in another space is reached or revealed.
+    expect((await agent({ registry }).post("send", { text: "hi", to: { labels: { role: "worker" } }, sender: otherRef(50) })).status).toBe(200);
+    expect((await agent({ registry: { ...registry, list: vi.fn(async () => [record(2, { role: "worker" }, 1)] as never) } })
+      .post("send", { text: "hi", to: { labels: { role: "worker" } }, sender: otherRef(50) })).status).toBe(404);
+  });
+
+  it("an owner session is not confined to one space", async () => {
+    const { deps, post } = setup();
+    expect((await post("send", { text: "hi", to: { ref: otherRef(51) } })).status).toBe(200);
+    expect((await post("wait", { waiter: ref(1), targets: [otherRef(50)], timeoutMs: 1 })).status).toBe(200);
+    expect(deps.verbs.send).toHaveBeenCalledWith(otherRef(51), expect.anything());
+    // Local development without auth has one caller, the developer.
+    expect((await setup({}, "owner", { source: "dev-default" }).post("spawn", { name: "w" })).status).toBe(201);
+  });
+
+  it("a run bearer that projects the owner (Matrix MCP, Hermes) is an agent caller", async () => {
+    const delegated = setup({}, "owner", { source: "platform-verified", use: async (c, next) => { markDelegatedRunPrincipal(c); await next(); } });
+    await forbidden(await delegated.post("spawn", { name: "w" }));
+    expect((await setup({}, "owner", { source: "platform-verified" }).post("spawn", { name: "w" })).status).toBe(201);
+  });
+
+  describe("behind the gateway's auth middleware", () => {
+    const RUNTIME = "owner-runtime-token-that-is-long";
+    const LOCAL = "c".repeat(64);
+    const real = () => setup({}, "owner", {
+      use: authMiddleware(RUNTIME, { localTerminalAgentToken: () => LOCAL }),
+      getPrincipal: (c) => requireRequestPrincipal(c, { configuredUserId: "owner", isTrustedSingleUserGateway: true, authEnabled: true }),
+      env: { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
+    });
+    const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+    it("no credential is refused before the routes run", async () => {
+      const { deps, post } = real();
+      expect((await post("spawn", { name: "w" })).status).toBe(401);
+      expect(deps.agents.run).not.toHaveBeenCalled();
+    });
+
+    it("a bearer without an owner session is confined to its space", async () => {
+      const { deps, post } = real();
+      await forbidden(await post("spawn", { name: "w" }, bearer(RUNTIME)));
+      await forbidden(await post("send", { text: "hi", to: { ref: otherRef(51) }, sender: ref(1) }, bearer(RUNTIME)));
+      await forbidden(await post("wait", { waiter: ref(1), targets: [otherRef(50)], timeoutMs: 1_000 }, bearer(RUNTIME)));
+      expect((await post("spawn", { name: "w", parent: ref(1) }, bearer(RUNTIME))).status).toBe(201);
+      expect((await post("send", { text: "hi", to: { ref: ref(2) }, sender: ref(1) }, bearer(RUNTIME))).status).toBe(200);
+      expect(deps.verbs.send).toHaveBeenCalledTimes(1);
+    });
+
+    // Holds before and after the terminal-agent token is admitted on these routes
+    // (the allowlist is in terminal-agent/local-token.ts): it never acts outside a space.
+    it("the local terminal-agent token never spawns without a parent or reaches another space", async () => {
+      const { deps, post } = real();
+      const attempts = [
+        await post("spawn", { name: "w" }, bearer(LOCAL)),
+        await post("spawn", { name: "w", parent: ref(1), projectId: "proj-b" }, bearer(LOCAL)),
+        await post("send", { text: "hi", to: { ref: otherRef(51) }, sender: ref(1) }, bearer(LOCAL)),
+        await post("send", { text: "hi", to: { ref: ref(2) } }, bearer(LOCAL)),
+        await post("wait", { waiter: ref(1), targets: [otherRef(50)], timeoutMs: 1_000 }, bearer(LOCAL)),
+      ];
+      for (const res of attempts) expect([401, 403]).toContain(res.status);
+      expect(deps.agents.run).not.toHaveBeenCalled();
+      expect(deps.verbs.send).not.toHaveBeenCalled();
+      expect(deps.waiter.wait).not.toHaveBeenCalled();
+    });
   });
 });

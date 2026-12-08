@@ -70,14 +70,23 @@ export const GuardianMuteRequestSchema = z.strictObject({
 
 export const GuardianWindowResponseSchema = z.object({ windowEndsAt: IsoSchema.nullable() });
 
+/**
+ * A phase as the users page reports it. Readers accept phases they do not know
+ * yet, so one new platform phase cannot reject a whole page; they skip such users.
+ */
+export const GuardianReportedPhaseSchema = z.union([GuardianJourneyPhaseSchema, z.string().regex(/^[a-z0-9_]{1,64}$/)]);
+
 export const GuardianUserSummarySchema = z.object({
   clerkUserId: GuardianOwnerIdSchema,
   handle: GuardianHandleSchema.nullable(),
-  journey: z.object({ phase: GuardianJourneyPhaseSchema }).passthrough(),
+  journey: z.object({ phase: GuardianReportedPhaseSchema }).passthrough(),
   phaseEnteredAt: IsoSchema,
   stalledSince: IsoSchema.nullable(),
   muted: z.boolean(),
   messagesToday: z.number().int().min(0),
+  /** Null until the first chat succeeds; absent from platforms that predate it. */
+  firstChatOkAt: IsoSchema.nullable().optional(),
+  windowEndsAt: IsoSchema.optional(),
 });
 
 export const GuardianUsersResponseSchema = z.object({
@@ -89,6 +98,28 @@ export const GuardianStallRuleSchema = z.object({
   phase: z.string().min(1).max(64),
   maxDurationSeconds: z.number().int().positive(),
   severity: z.string().min(1).max(32),
+});
+
+export const GuardianStallRulesResponseSchema = z.object({ rules: z.array(GuardianStallRuleSchema) });
+
+/** An incident as the platform's `GET /internal/guardian/incidents` returns it. */
+export const GuardianIncidentRecordSchema = z.object({
+  id: z.string().regex(/^ginc_[a-f0-9]{32}$/),
+  clerkUserId: GuardianOwnerIdSchema,
+  handle: GuardianHandleSchema.nullable(),
+  source: z.string().min(1).max(32).regex(/^[a-z0-9_-]+$/),
+  ruleId: SlugSchema,
+  errorClass: z.string().min(1).max(160).regex(/^[A-Za-z0-9_.:-]+$/),
+  phase: z.string().min(1).max(64).nullable(),
+  payload: z.record(z.string(), z.unknown()),
+  dedupKey: z.string().min(1).max(512),
+  receivedAt: IsoSchema,
+});
+export type GuardianIncidentRecord = z.infer<typeof GuardianIncidentRecordSchema>;
+
+export const GuardianIncidentsResponseSchema = z.object({
+  incidents: z.array(GuardianIncidentRecordSchema),
+  nextCursor: GuardianIncidentCursorSchema.nullable(),
 });
 
 /** Central-chosen incident key; one user message per incident. */
@@ -104,6 +135,7 @@ export const GuardianMessageRequestSchema = z.strictObject({
   text: GuardianTextSchema,
 });
 
+/** `vps_asleep`/`vps_unreachable` are answered before reserving, so no slot is spent. */
 export const GUARDIAN_MESSAGE_STATUSES = [
   "delivered",
   "stored",
@@ -114,6 +146,8 @@ export const GUARDIAN_MESSAGE_STATUSES = [
   "vps_refused",
   "vps_unreachable",
   "vps_asleep",
+  /** Reserved (slot spent) but the VPS did not take it; final, never retried. */
+  "vps_delivery_failed",
 ] as const;
 export type GuardianMessageStatus = (typeof GUARDIAN_MESSAGE_STATUSES)[number];
 export const GuardianMessageResponseSchema = z.object({ status: z.enum(GUARDIAN_MESSAGE_STATUSES) });

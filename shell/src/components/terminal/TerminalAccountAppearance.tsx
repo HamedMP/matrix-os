@@ -5,10 +5,18 @@
 // open terminal follows the account look; the footer shows the theme gallery.
 // With the flag off the route answers 503: nothing changes and the legacy
 // picker stays (spec C2).
-import { useEffect, useId, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import { xtermTheme } from "@matrix-os/terminal-themes";
-import { TerminalLooksPanel, useTerminalLooks, type AppearanceRequest, type TerminalLooks } from "@matrix-os/ui/terminal-appearance";
+import {
+  createTerminalAppearanceSession,
+  resetTerminalAppearanceSession,
+  TerminalLooksPanel,
+  useTerminalLooks,
+  type AppearanceRequest,
+  type TerminalLooks,
+} from "@matrix-os/ui/terminal-appearance";
+import { useSocket } from "@/hooks/useSocket";
 import { useTheme } from "@/hooks/useTheme";
 import { getGatewayUrl } from "@/lib/gateway";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
@@ -36,6 +44,9 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+// The look's unsaved edits and open conflict outlive any one owner window.
+const session = createTerminalAppearanceSession();
+
 // Mounted Terminal apps in mount order; one entry per open Terminal window.
 const instances: string[] = [];
 const ownerListeners = new Set<() => void>();
@@ -62,6 +73,7 @@ export function TerminalAccountAppearanceSync(): ReactElement | null {
       if (instances.length === 0) {
         setAccount(null);
         publish(null);
+        resetTerminalAppearanceSession(session);
       }
       notifyOwners();
     };
@@ -73,7 +85,14 @@ export function TerminalAccountAppearanceSync(): ReactElement | null {
 function AccountAppearanceOwner(): null {
   const theme = useTheme();
   const mode = theme.mode ?? (document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark");
-  const looks = useTerminalLooks(shellAppearanceRequest, mode);
+  const { subscribe } = useSocket();
+  // The gateway announces saves from other windows and devices on the owner's /ws.
+  // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- stable identity: the hook resubscribes when this changes
+  const changes = useCallback((onChange: (revision: number) => void) => subscribe((message) => {
+    const event = message as { type?: unknown; revision?: unknown };
+    if (event.type === "terminal-appearance:changed" && typeof event.revision === "number") onChange(event.revision);
+  }), [subscribe]);
+  const looks = useTerminalLooks(shellAppearanceRequest, mode, { session, changes });
   const setAccount = useTerminalSettings((s) => s.setAccount);
   const { state, look } = looks;
 
