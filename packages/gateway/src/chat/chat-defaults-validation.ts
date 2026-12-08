@@ -12,9 +12,11 @@ export function chatDefaultRouteOffered(catalog: CanonicalProviderCatalog, selec
   for (const option of selection.options ?? []) {
     const descriptor = instance.options.find((candidate) => candidate.id === option.id);
     if (!descriptor) return false;
+    // Same representation the composers run (canonicalComposerSelectionIsRunnable): native booleans for boolean
+    // options, declared string values for enums.
     const allowed = descriptor.kind === "boolean"
-      ? option.value === "true" || option.value === "false"
-      : (descriptor.values ?? []).some((value) => value.value === option.value);
+      ? typeof option.value === "boolean"
+      : typeof option.value === "string" && (descriptor.values ?? []).some((value) => value.value === option.value);
     if (!allowed) return false;
   }
   if (selection.interactionMode !== undefined && !instance.supports.interactionModes.includes(selection.interactionMode)) return false;
