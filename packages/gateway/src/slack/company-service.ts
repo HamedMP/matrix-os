@@ -110,12 +110,12 @@ export class SlackCompanyService {
     const {binding}=await this.binding(inbox);
     const result=await this.options.readResult({ownerId:envelope.ownerId,scopeId:binding.scopeId,chatId:binding.chatId,queuedTurnId:inbox.queued_turn_id!});
     if(result.status!=="completed" || result.requestingActorId!==input.actorId || result.runId!==outbox.run_id
-      || (result.text===undefined?undefined:this.composeReply(result.text,binding.chatId))!==outbox.text) throw new SlackCompanyError("forbidden");
+      || !this.matchesReply(outbox.text,result.text,binding.chatId)) throw new SlackCompanyError("forbidden");
     // Source reads are last among external authorization callbacks, closing the metadata-lookup window.
     await this.verifySources(inbox,envelope,async()=>{
       const finalResult=await this.options.readResult({ownerId:envelope.ownerId,scopeId:binding.scopeId,chatId:binding.chatId,queuedTurnId:inbox.queued_turn_id!});
       if(finalResult.status!=="completed" || finalResult.requestingActorId!==input.actorId || finalResult.runId!==outbox.run_id
-        || (finalResult.text===undefined?undefined:this.composeReply(finalResult.text,binding.chatId))!==outbox.text) throw new SlackCompanyError("forbidden");
+        || !this.matchesReply(outbox.text,finalResult.text,binding.chatId)) throw new SlackCompanyError("forbidden");
       const live=await this.repository.publicationReceipt(input.appId,input.teamId,input.eventId);
       if(this.stopping || !live || live.outbox.lease!==outbox.lease || live.outbox.run_id!==outbox.run_id || live.outbox.text!==outbox.text
         || live.inbox.queued_turn_id!==inbox.queued_turn_id || live.inbox.chat_id!==inbox.chat_id || live.inbox.scope_id!==inbox.scope_id
@@ -241,6 +241,12 @@ export class SlackCompanyService {
     if (!this.options.teleportOrigin) return truncateSlackText(text, 12_000);
     const footer = `\n\n${SLACK_TELEPORT_LABEL}: ${matrixChatHandoffUrl(this.options.teleportOrigin, chatId)}`;
     return truncateSlackText(text, 12_000 - footer.length) + footer;
+  }
+
+  /** The outbox holds the composed reply; replies saved before the teleport footer existed still match. */
+  private matchesReply(outbox: string, text: string | undefined, chatId: string): boolean {
+    if (text === undefined) return false;
+    return outbox === this.composeReply(text, chatId) || outbox === truncateSlackText(text, 12_000);
   }
 
   private report(envelope: SlackHomeEnvelope, items: SlackChecklistItem[]) {

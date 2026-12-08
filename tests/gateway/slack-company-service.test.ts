@@ -597,6 +597,25 @@ describe("durable Slack company requests use canonical shared Chat admission", (
     expect(report).toHaveBeenCalledWith(envelope, expect.arrayContaining([{ label: "Answer ready", done: true }]));
   });
 
+  it("still publishes a reply saved before the teleport footer existed (Greptile #4147)", async () => {
+    // Before the upgrade: the reply is saved without a footer, and its first send is not confirmed.
+    sendReply.mockResolvedValueOnce({ status: "retryable" });
+    await service.receive(envelope); await service.drain();
+    completed = true; await service.drain();
+    await service.close();
+    // After the upgrade the service adds footers to new replies, but the saved one is still authorized.
+    service = new SlackCompanyService({ ...options, teleportOrigin: "https://app.matrix-os.com" });
+    const published: Array<{ text: string; authorized: boolean }> = [];
+    sendReply.mockImplementation(async (reply) => {
+      const authorized = await service.authorizePublication({ organizationId: "org_team", actorId: actors.owner, scopeId: ids.scope, appId: "A123", teamId: "T123",
+        eventId: "Ev123", textDigest: createHash("sha256").update(reply.text, "utf8").digest("hex") });
+      published.push({ text: reply.text, authorized });
+      return authorized ? { status: "sent", messageTs: "1790766001.000001" } : { status: "uncertain" };
+    });
+    for (let i = 0; i < 4 && !published.length; i++) { currentTime = new Date(currentTime.getTime() + 31_000); await service.drain(); }
+    expect(published).toEqual([{ text: "Ship <@U123> & <!channel>", authorized: true }]);
+  });
+
   it("shows Still working after 10 minutes of silence (R-X1 local timer)", async () => {
     const report = vi.fn();
     service = new SlackCompanyService({ ...options, progress: { report } });
