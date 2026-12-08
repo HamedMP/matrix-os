@@ -145,7 +145,9 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     const teamId = SlackTeamIdSchema.safeParse(c.req.param("teamId")); if (!teamId.success) return fail(c, "Invalid request", 422);
     const installed = await options.repository.getInstallation(options.config.appId, teamId.data);
     if (!installed || !await options.requireOrgAdmin({ actorId, organizationId: installed.organizationId })) return fail(c, "Forbidden", 403);
-    await options.repository.revokeInstallation(options.config.appId, teamId.data, { source: "administrator", inTransaction: purgeIn(options.config.appId, teamId.data) });
+    await options.repository.revokeInstallation(options.config.appId, teamId.data, {
+      source: "administrator", expectedGeneration: installed.generation, inTransaction: purgeIn(options.config.appId, teamId.data),
+    });
     return c.body(null, 204);
   });
   app.put("/api/slack/workspaces/:teamId/channels/:channelId", limit, async (c) => {
@@ -408,7 +410,18 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     if (claim.outcome === "completed") return c.json({ received: true });
     try {
       await (async () => {
-        if (revocation) { await options.repository.revokeInstallation(appId, teamId, { inTransaction: purgeIn(appId, teamId) }); return; }
+        if (revocation) {
+          if (installed?.state === "active") {
+            if (!options.api.isTokenRevoked) throw new Error("Slack credential verification unavailable");
+            const token = decryptSlackToken(installed.encryptedBotToken, options.config.tokenEncryptionKey, `${appId}:${teamId}`);
+            // The webhook identifies the workspace. A credential check identifies the installation that can be removed.
+            if (!await options.api.isTokenRevoked({ token, signal })) return;
+          }
+          await options.repository.revokeInstallation(appId, teamId, {
+            expectedGeneration: installed?.generation ?? null, inTransaction: purgeIn(appId, teamId),
+          });
+          return;
+        }
         const activeInstallation = installed!; // Non-revocation events passed the active-installation guard above.
         const inbound: SlackInboundEvent = { eventId, appId, teamId, userId: event.user!, channelId: event.channel!, ts: event.ts!,
           ...(event.thread_ts ? { threadTs: event.thread_ts } : {}), text: event.text!, kind: event.type === "app_mention" ? "mention" : "direct_message" };

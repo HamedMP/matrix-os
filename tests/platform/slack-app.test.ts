@@ -29,7 +29,7 @@ let admin: boolean;
 const dispatch = vi.fn();
 const authorizeChannelBinding = vi.fn();
 const authorizeReply = vi.fn();
-const api = { exchangeCode: vi.fn(), postMessage: vi.fn(), replies: vi.fn(), history: vi.fn(), addReaction: vi.fn(), conversationInfo: vi.fn() };
+const api = { exchangeCode: vi.fn(), isTokenRevoked: vi.fn(), postMessage: vi.fn(), replies: vi.fn(), history: vi.fn(), addReaction: vi.fn(), conversationInfo: vi.fn() };
 function signed(payload: unknown) {
   return signedBody(JSON.stringify(payload));
 }
@@ -83,6 +83,7 @@ beforeEach(async () => {
     return member;
   });
   api.conversationInfo.mockResolvedValue({ isExternalShared: false, canAccess: true });
+  api.isTokenRevoked.mockResolvedValue(true);
   api.replies.mockResolvedValue({ messages: [{ user: "U123", ts: eventTs, text: "original thread" }], hasMore: false });
   api.postMessage.mockResolvedValue({ ts: "123.999" });
   api.exchangeCode.mockResolvedValue({ appId: "A123", teamId: "T123", botUserId: "UBOT", botToken: "xoxb-secret" });
@@ -430,6 +431,33 @@ describe("Slack app ingress", () => {
     expect((await app.request("/webhooks/slack/events",request)).status).toBe(200);
     expect(dispatch).not.toHaveBeenCalled();expect(api.postMessage).not.toHaveBeenCalled();
   });
+
+  it("preserves a replacement Slack installation when its credential is still active", async () => {
+    api.isTokenRevoked.mockResolvedValue(false);
+    await linkEmployee();
+    const response = await app.request("/webhooks/slack/events", signed(envelope({ type: "app_uninstalled" }, "EvOldUninstall")));
+
+    expect(response.status).toBe(200);
+    expect((await repo.getInstallation("A123", "T123"))?.state).toBe("active");
+    expect(await repo.getLink("A123", "T123", "U123")).not.toBeNull();
+    expect(api.isTokenRevoked).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a reinstall that commits while Slack checks the previous credential", async () => {
+    const before = await repo.getInstallation("A123", "T123");
+    api.isTokenRevoked.mockImplementationOnce(async () => {
+      await repo.saveInstallation({ appId: "A123", teamId: "T123", organizationId: org, installedBy: "user_admin",
+        botUserId: "UBOT", encryptedBotToken: encryptSlackToken("xoxb-fresh", config.tokenEncryptionKey, "A123:T123") });
+      return true;
+    });
+    const response = await app.request("/webhooks/slack/events", signed(envelope({ type: "tokens_revoked" }, "EvRevoked")));
+
+    expect(response.status).toBe(200);
+    const after = await repo.getInstallation("A123", "T123");
+    expect(after).toMatchObject({ state: "active", generation: before!.generation + 1 });
+    expect(after?.encryptedBotToken).not.toBe(before?.encryptedBotToken);
+  });
+
   it.each(["pending","exchanging"])("revokes %s OAuth installation permits and permits a new explicit reinstall",async(phase)=>{
     const begin=async()=>{
       const response=await app.request("/api/slack/install",{method:"POST",headers:{"content-type":"application/json",origin:config.publicBaseUrl},body:JSON.stringify({organizationId:org})});

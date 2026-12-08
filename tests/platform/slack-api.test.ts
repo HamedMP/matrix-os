@@ -3,6 +3,17 @@ import { createSlackApi, SLACK_BOT_SCOPES, SlackApiRateLimitError } from "../../
 import { loadSlackAppConfig } from "../../packages/platform/src/slack/wiring.js";
 
 describe("Slack API boundary", () => {
+  it("distinguishes confirmed credential revocation from generic authentication failure", async () => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(Response.json({ ok: true, team_id: "T123" }))
+      .mockResolvedValueOnce(Response.json({ ok: false, error: "token_revoked" }))
+      .mockResolvedValueOnce(Response.json({ ok: false, error: "invalid_auth" }));
+    const api = createSlackApi({ clientId: "123.456", clientSecret: "secret", fetchImpl });
+    await expect(api.isTokenRevoked!({ token: "xoxb-fixture" })).resolves.toBe(false);
+    await expect(api.isTokenRevoked!({ token: "xoxb-fixture" })).resolves.toBe(true);
+    await expect(api.isTokenRevoked!({ token: "xoxb-fixture" })).rejects.toThrow("Slack unavailable");
+    expect(fetchImpl).toHaveBeenCalledWith("https://slack.com/api/auth.test", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+  });
+
   it("posts bounded plain text with mentions, broadcast and unfurls disabled and a deadline", async () => {
     const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, ts: "123.456" })));
     const api = createSlackApi({ clientId: "123.456", clientSecret: "secret", fetchImpl });

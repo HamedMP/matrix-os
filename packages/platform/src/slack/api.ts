@@ -9,6 +9,7 @@ const ActionBlocksSchema = z.array(z.object({
   elements: z.array(z.object({ action_id: z.string().max(120).optional() }).passthrough()).max(25).optional(),
 }).passthrough()).max(50);
 const MAX_RESPONSE_BYTES = 256 * 1024;
+const RevokedCredentialSchema = z.object({ ok: z.literal(false), error: z.enum(["token_revoked", "account_inactive"]) }).passthrough();
 
 export class SlackApiError extends Error {
   /** True only when Slack answered and refused (ok:false or a 4xx): nothing was posted. */
@@ -50,6 +51,7 @@ export function createSlackApi(options: { clientId: string; clientSecret: string
         }
       } finally { await reader.cancel(); reader.releaseLock(); }
       const data = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+      if (method === "auth.test" && RevokedCredentialSchema.safeParse(data).success) return data;
       // Slack defines this as the same item/user/reaction combination already existing, so this effect is complete.
       if (method === "reactions.add" && z.object({ ok: z.literal(false), error: z.literal("already_reacted") }).passthrough().safeParse(data).success) return data;
       if (!z.object({ ok: z.literal(true) }).passthrough().safeParse(data).success) throw new SlackApiError(true);
@@ -72,6 +74,9 @@ export function createSlackApi(options: { clientId: string; clientSecret: string
     }), hasMore: parsed.has_more ?? false, ...(parsed.response_metadata?.next_cursor ? { nextCursor: parsed.response_metadata.next_cursor } : {}) };
   }
   return {
+    async isTokenRevoked(input) {
+      return RevokedCredentialSchema.safeParse(await call("auth.test", {}, input.token, input.signal)).success;
+    },
     async exchangeCode(input) {
       const result = z.object({ app_id: SlackAppIdSchema, team: z.object({ id: SlackTeamIdSchema }), bot_user_id: SlackUserIdSchema,
         access_token: z.string().min(10).max(4_096), token_type: z.literal("bot"), scope: z.string().max(4_096),

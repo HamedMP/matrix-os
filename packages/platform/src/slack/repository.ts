@@ -60,10 +60,12 @@ export class SlackRepository {
     });
   }
   /** `inTransaction` runs inside the revocation's transaction, so dependent cleanup commits (or fails) with it. */
-  async revokeInstallation(appId: string, teamId: string, options: { source?: "webhook" | "administrator"; inTransaction?: (trx: Transaction<SlackDatabase>) => Promise<void> } = {}): Promise<void> {
+  async revokeInstallation(appId: string, teamId: string, options: { source?: "webhook" | "administrator"; expectedGeneration?: number | null;
+    inTransaction?: (trx: Transaction<SlackDatabase>) => Promise<void> } = {}): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       await sql`SELECT pg_advisory_xact_lock(hashtext(${`slack-install:${appId}`}))`.execute(trx);
-      const installed = await trx.selectFrom("slack_installations").select(["organization_id", "state"]).where("app_id", "=", appId).where("team_id", "=", teamId).executeTakeFirst();
+      const installed = await trx.selectFrom("slack_installations").select(["generation", "state"]).where("app_id", "=", appId).where("team_id", "=", teamId).executeTakeFirst();
+      if (options.expectedGeneration !== undefined && options.expectedGeneration !== (installed?.generation ?? null)) return;
       if (!installed) {
         // Without a recorded team/org, cancellation conservatively closes every pending app permit.
         await trx.deleteFrom("slack_oauth_states").where("app_id", "=", appId).execute();

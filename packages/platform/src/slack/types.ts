@@ -34,6 +34,7 @@ export type SlackBlock =
   | { type: "actions"; elements: Array<{ type: "button"; action_id: string; text: { type: "plain_text"; text: string }; style?: "primary" | "danger"; url?: string }> };
 export interface SlackApi {
   exchangeCode(input: { code: string; redirectUri: string }): Promise<{ appId: string; teamId: string; botUserId: string; botToken: string }>;
+  isTokenRevoked?(input: { token: string; signal?: AbortSignal }): Promise<boolean>;
   postMessage(input: { token: string; channelId: string; text: string; threadTs?: string; blocks?: SlackBlock[]; signal?: AbortSignal }): Promise<{ ts: string }>;
   /** Spec 2795 R-S4: edit the progress checklist or an approval prompt in place (`chat.update`). */
   updateMessage?(input: { token: string; channelId: string; ts: string; text: string; blocks?: SlackBlock[]; signal?: AbortSignal }): Promise<void>;
