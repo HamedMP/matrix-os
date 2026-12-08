@@ -24,6 +24,12 @@ export interface CompanyBrainDocumentsTable {
   byte_count: number;
   provenance: "manually_published" | "slack_thread";
   deleted_at: ColumnType<Date | string | null, Date | string | null, Date | string | null>;
+  /**
+   * Set on a captured Slack message: the verified Matrix principal who sent it (or whom Matrix
+   * answered). While set, only that actor may read the row (spec 2785 C-11 sender-only fallback).
+   * Null means the scope's own audience (manual publications).
+   */
+  audience_actor_id: ColumnType<string | null, string | null | undefined, never>;
 }
 export interface CompanyBrainDatabase extends CollaborationDatabase {
   company_brain_scopes: CompanyBrainScopesTable;
@@ -66,6 +72,8 @@ export async function bootstrapCompanyBrainDatabase(db: Kysely<CompanyBrainDatab
     await sql`ALTER TABLE company_brain_documents ALTER COLUMN incarnation SET NOT NULL`.execute(trx);
     await sql`ALTER TABLE company_brain_documents DROP CONSTRAINT IF EXISTS company_brain_documents_provenance_check`.execute(trx);
     await sql`ALTER TABLE company_brain_documents ADD CONSTRAINT company_brain_documents_provenance_check CHECK (provenance IN ('manually_published', 'slack_thread'))`.execute(trx);
+    // Additive and nullable, so older bundles keep reading and writing the table.
+    await sql`ALTER TABLE company_brain_documents ADD COLUMN IF NOT EXISTS audience_actor_id text`.execute(trx);
     // No scope FK: deleting the dataset must not re-enable automatic replay of erased events.
     await sql`CREATE TABLE IF NOT EXISTS company_brain_erased_captures (
       capture_hash text PRIMARY KEY CHECK (capture_hash ~ '^[a-f0-9]{64}$')
