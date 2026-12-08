@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { SlackStorageNotice, useMessagingV2, WhatsAppSettingsPanel } from "@matrix-os/ui";
+import { useMemo, useState } from "react";
+import { createMessagingClient, MessagingRequestError, SlackStorageNotice, SlackWorkspacePanel, useMessagingV2, WhatsAppSettingsPanel, type MessagingTransport } from "@matrix-os/ui";
+import { AppError } from "../../../../../shared/app-error";
 import { createDesktopFeatureFlagSource } from "../../support/desktop-feature-flags";
 import { WHATSAPP_SETTINGS_PATH } from "@matrix-os/contracts";
 import { useConnection } from "../../../stores/connection";
@@ -13,6 +14,7 @@ export default function MessagingSection() {
   const allowDevelopmentOrigin = import.meta.env.DEV;
   const [flagSource] = useState(createDesktopFeatureFlagSource);
   const messagingV2 = useMessagingV2(flagSource);
+  const messagingClient = useMemo(() => createMessagingClient(desktopMessagingTransport(api)), [api]);
   const open = async (url: string) => {
     await invoke("shell:open-external", { url });
   };
@@ -33,7 +35,23 @@ export default function MessagingSection() {
         }}
         onOpen={open}
       />
+      {messagingV2 ? <SlackWorkspacePanel key={scope} client={messagingClient} /> : null}
       {messagingV2 ? <SlackStorageNotice /> : null}
     </>
   );
+}
+
+/** Maps the signed-in desktop API client onto the messaging transport; HTTP status codes survive as MessagingRequestError. */
+function desktopMessagingTransport(api: ReturnType<typeof useConnection.getState>["api"]): MessagingTransport {
+  const call = async (run: () => Promise<unknown>) => {
+    if (!api) throw new MessagingRequestError(503);
+    try { return await run(); } catch (error: unknown) {
+      if (error instanceof AppError && typeof error.httpStatus === "number") throw new MessagingRequestError(error.httpStatus);
+      throw error;
+    }
+  };
+  return {
+    get: (path) => call(() => api!.get(path, { maxBytes: 64 * 1024 })),
+    put: (path, body) => call(() => api!.put(path, body, { maxBytes: 64 * 1024 })),
+  };
 }

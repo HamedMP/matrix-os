@@ -5,6 +5,10 @@ import { bootstrapSlackDatabase, type SlackDatabase } from "./database.js";
 import { SlackRepository, type SlackLinkTransaction } from "./repository.js";
 import { createSlackAppRoutes } from "./routes.js";
 import { encryptSlackToken } from "./security.js";
+import { SlackRouteSettingsRepository, type SlackMessagingV2Database } from "./route-settings.js";
+import { loadMessagingPayloadKeys, SlackReplayStore } from "./replay.js";
+import { createMessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
+import type { ServerFeatureFlags } from "../feature-flags/server-flags.js";
 import { SlackAppIdSchema, type SlackApi, type SlackAppConfig, type SlackAuthorityDependencies } from "./types.js";
 
 export function loadSlackAppConfig(env: Record<string, string | undefined>): SlackAppConfig | null {
@@ -22,16 +26,22 @@ export function loadSlackAppConfig(env: Record<string, string | undefined>): Sla
 /** The caller owns the shared database. close() drains this component only, never destroys the pool. */
 export async function createSlackApp(options: SlackAuthorityDependencies & {
   db: Kysely<SlackDatabase>; config: SlackAppConfig; api?: SlackApi; fetchImpl?: typeof fetch; now?: () => Date; startCleanup?: boolean; linkTransaction?: SlackLinkTransaction;
+  /** Spec 2795: env (MATRIX_FLAGS, MESSAGING_PAYLOAD_KEY) and PostHog flags for messaging v2. */
+  env?: Readonly<Record<string, string | undefined>>; featureFlags?: ServerFeatureFlags;
 }) {
   await bootstrapSlackDatabase(options.db);
   const repository = new SlackRepository(options.db, { now: options.now, linkTransaction: options.linkTransaction });
   const api = options.api ?? createSlackApi({ clientId: options.config.clientId, clientSecret: options.config.clientSecret, fetchImpl: options.fetchImpl });
-  const routes = createSlackAppRoutes({ ...options, repository, api });
+  const v2db = options.db as unknown as Kysely<SlackMessagingV2Database>;
+  const routeSettings = new SlackRouteSettingsRepository(v2db, { now: options.now });
+  const replay = new SlackReplayStore(v2db, loadMessagingPayloadKeys(options.env ?? {}, options.config.tokenEncryptionKey), { now: options.now });
+  const gate = createMessagingFeatureGate({ env: options.env ?? {}, flags: options.featureFlags });
+  const routes = createSlackAppRoutes({ ...options, repository, api, messaging: { gate, routeSettings, replay } });
   let closed = false;
   let sweeping: Promise<void> | undefined;
   const cleanup = () => {
     if (closed || sweeping) return;
-    sweeping = repository.cleanup().catch((error: unknown) => console.warn("[slack] cleanup failed", error instanceof Error ? error.name : "UnknownError"))
+    sweeping = Promise.all([repository.cleanup(), replay.sweep(), routeSettings.sweepNotices()]).then(() => undefined).catch((error: unknown) => console.warn("[slack] cleanup failed", error instanceof Error ? error.name : "UnknownError"))
       .finally(() => { sweeping = undefined; });
   };
   cleanup();
