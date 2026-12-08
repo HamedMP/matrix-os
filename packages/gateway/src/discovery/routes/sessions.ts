@@ -13,7 +13,7 @@ import {
   StartSessionRequestSchema, TranscriptCursorSchema
 } from "@matrix-os/contracts/discovery";
 import { DiscoveryError } from "../errors.js";
-import { requireAdmin, type DiscoveryPrincipalResolver } from "../principal.js";
+import { requireAdmin, type DiscoveryPrincipalResolver, type DiscoveryRole } from "../principal.js";
 import type { ProgrammeService } from "../programme-service.js";
 import type { SessionService } from "../session-service.js";
 
@@ -53,21 +53,27 @@ export function registerSessionRoutes(app: Hono, deps: SessionRouteDeps): void {
     const actor = deps.resolveActor(c);
     return { actorId: actor.actorId, role: actor.role, displayName: (await deps.displayName?.(actor.actorId)) ?? "Member" };
   };
-  const interviewIds = async (c: Context) => {
+  const interviewIds = async (c: Context, role: DiscoveryRole) => {
     const pid = parse(ProgrammeIdSchema, c.req.param("pid"));
-    await deps.programmes.getRow(pid);
-    return { pid, iid: parse(InterviewIdSchema, c.req.param("iid")) };
+    const iid = parse(InterviewIdSchema, c.req.param("iid"));
+    try {
+      await deps.programmes.getRow(pid);
+    } catch (error: unknown) {
+      if (role === "member" && error instanceof DiscoveryError && error.code === "not_found") throw new DiscoveryError("forbidden");
+      throw error;
+    }
+    return { pid, iid };
   };
 
   app.get("/programmes/:pid/interviews/:iid/mine", async (c) => {
     const actor = await member(c);
-    const { pid, iid } = await interviewIds(c);
-    return c.json(await deps.sessions.mine(pid, iid, actor.actorId));
+    const { pid, iid } = await interviewIds(c, actor.role);
+    return c.json(await deps.sessions.mine(pid, iid, actor.actorId, { allowUninvited: actor.role === "admin" }));
   });
 
   app.post("/programmes/:pid/interviews/:iid/sessions", deps.jsonLimit, async (c) => {
     const actor = await member(c);
-    const { pid, iid } = await interviewIds(c);
+    const { pid, iid } = await interviewIds(c, actor.role);
     const request = parse(StartSessionRequestSchema, await body(c));
     // Members answer only interviews they were invited to. An admin may start their own
     // ("Start my own interview"); the public-link path will pass allowCreate for its participants.
@@ -76,15 +82,15 @@ export function registerSessionRoutes(app: Hono, deps: SessionRouteDeps): void {
 
   app.post("/programmes/:pid/interviews/:iid/decline", deps.jsonLimit, async (c) => {
     const actor = await member(c);
-    const { pid, iid } = await interviewIds(c);
+    const { pid, iid } = await interviewIds(c, actor.role);
     const request = parse(DeclineRequestSchema, await body(c));
     await deps.sessions.decline(pid, iid, actor, request.cardHash);
     return c.json({ ok: true });
   });
 
   app.get("/programmes/:pid/interviews/:iid/transcripts", async (c) => {
-    requireAdmin(deps.resolveActor(c));
-    const { pid, iid } = await interviewIds(c);
+    const actor = requireAdmin(deps.resolveActor(c));
+    const { pid, iid } = await interviewIds(c, actor.role);
     const cursor = c.req.query("cursor");
     return c.json(await deps.sessions.sharedTranscripts(pid, iid, cursor === undefined ? null : parse(TranscriptCursorSchema, cursor)));
   });

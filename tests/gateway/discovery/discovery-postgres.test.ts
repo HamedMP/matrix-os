@@ -259,6 +259,43 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and sessi
     const mine = await (await call(`/interviews/${iid}/mine`, { actor })).json();
     return { mode: "text", consent: { decision: "agreed", policyVersion: CONSENT_POLICY_VERSION, cardHash: mine.consentCard.cardHash } };
   };
+  const endSession = async (actor: `member:${string}`) => {
+    const started = await call(`/interviews/${iid}/sessions`, { method: "POST", actor, body: await agree(actor) });
+    expect(started.status).toBe(201);
+    const session = await started.json();
+    const ended = await app.request(req(`/api/discovery/sessions/${session.id}/end`, { method: "POST", actor, body: { baseRevision: session.revision } }));
+    expect(ended.status).toBe(200);
+    return await ended.json() as { id: string; revision: number };
+  };
+  const shareSession = (session: { id: string; revision: number }, actor: `member:${string}`, showName = false) =>
+    app.request(req(`/api/discovery/sessions/${session.id}/share`, { method: "POST", actor, body: { baseRevision: session.revision, showName, keepAudio: false } }));
+
+  it("releases a full anonymous cohort exactly once when four members share concurrently", async () => {
+    const actors = ["member:cohort_a", "member:cohort_b", "member:cohort_c", "member:cohort_d"] as const;
+    const sessions = await Promise.all(actors.map(endSession));
+    const results = await Promise.all(sessions.map((session, index) => shareSession(session, actors[index]!)));
+    expect(results.map(({ status }) => status)).toEqual([200, 200, 200, 200]);
+    const evidence = await (await call(`/interviews/${iid}/transcripts`)).json();
+    expect(evidence.items).toHaveLength(3);
+    const invitations = await (await call(`/interviews/${iid}/invitations`)).json();
+    expect(invitations.counts).toMatchObject({ done: 3, in_progress: 1 });
+    const events = await (await call("/events")).json();
+    expect(events.items.filter(({ type }: { type: string }) => type === "session.shared")).toHaveLength(1);
+  });
+
+  it("rolls back Share when the consent audit insert fails", async () => {
+    const actor = "member:audit_rollback";
+    const session = await endSession(actor);
+    await sql`ALTER TABLE discovery_consents ADD CHECK (decision <> 'shared')`.execute(db);
+    const shared = await shareSession(session, actor, true);
+    expect(shared.status).toBe(500);
+    expect(await shared.json()).toEqual({ error: "server_error" });
+    const own = await (await app.request(req(`/api/discovery/sessions/${session.id}`, { actor }))).json();
+    expect(own).toMatchObject({ state: "ended", revision: session.revision });
+    const invitations = await (await call(`/interviews/${iid}/invitations`)).json();
+    expect(invitations.counts).toMatchObject({ done: 0, in_progress: 1 });
+    expect(await db.selectFrom("discovery_consents").select("decision").execute()).toEqual([{ decision: "agreed" }]);
+  });
 
   it("refuses invitations that wait behind an archive which commits first", async () => {
     let release!: () => void;

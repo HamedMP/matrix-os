@@ -120,6 +120,8 @@ export interface DiscoverySessionsTable {
   last_active_at: Timestamp | null;
   ended_at: Timestamp | null;
   shared_at: Timestamp | null;
+  released_at: Timestamp | null;
+  released_attribution: string | null;
   resume_expires_at: Timestamp | null;
   created_at: Timestamp;
   updated_at: Timestamp;
@@ -140,10 +142,12 @@ export interface DiscoveryConsentsTable {
   programme_id: string;
   participant_id: string;
   subject: string;
-  decision: "agreed" | "declined" | "withdrawn";
+  decision: "agreed" | "declined" | "withdrawn" | "shared";
   policy_version: string;
   text_sha256: string;
   channel: "matrix" | "public_link" | "email";
+  show_name: boolean | null;
+  keep_audio: boolean | null;
   at: Timestamp;
 }
 

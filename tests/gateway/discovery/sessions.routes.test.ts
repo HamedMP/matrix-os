@@ -53,6 +53,10 @@ describe("member text interviews: consent, answer, review and share", () => {
   };
   const invitationRows = async () => InvitationListSchema.parse(await (await app.request(req(`${interviewPath()}/invitations`))).json()).items;
   const answer = (sid: string, rev: number, text: string, actor: `member:${string}` = "member:jonas") => app.request(req(`/api/discovery/sessions/${sid}/answers`, { method: "POST", actor, body: { baseRevision: rev, text } }));
+  const control = (session: { id: string; revision: number }, action: "pause" | "resume" | "end", actor: `member:${string}` = "member:jonas") =>
+    app.request(req(`/api/discovery/sessions/${session.id}/${action}`, { method: "POST", actor, body: { baseRevision: session.revision } }));
+  const share = (session: { id: string; revision: number }, actor: `member:${string}`, showName = false, keepAudio = false) =>
+    app.request(req(`/api/discovery/sessions/${session.id}/share`, { method: "POST", actor, body: { baseRevision: session.revision, showName, keepAudio } }));
 
   it("asks required topics first and ends after the last question", async () => {
     expect(interviewScript(draft).map((q) => q.topicId)).toEqual(["receiving", "receiving", "exceptions"]);
@@ -113,9 +117,51 @@ describe("member text interviews: consent, answer, review and share", () => {
     const withCursor = await (await app.request(req(`${interviewPath()}/transcripts?cursor=${session.id}`))).json();
     expect(withCursor).toEqual(transcripts);
     const invitations = await (await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/invitations`))).json();
-    expect(invitations.items[0].status).toBe("done");
+    expect(invitations.items[0]).toMatchObject({ status: "in_progress", progress: "Finished · reviewing" });
     const overview = await (await app.request(req(`/api/discovery/programmes/${pid}/overview`))).json();
-    expect(overview.stats[0]).toMatchObject({ value: 1, detail: "of 1 invited" });
+    expect(overview.stats[0]).toMatchObject({ value: 0, detail: "of 1 invited" });
+  });
+
+  it("releases anonymous transcripts and named done statuses in groups of three excluding named shares", async () => {
+    const respondents = ["named-a", "named-b", "hidden-a", "hidden-b", "hidden-c", "later-a", "later-b", "later-c"];
+    const transcripts = async () => SharedTranscriptListSchema.parse(await (await app.request(req(`${interviewPath()}/transcripts`))).json()).items;
+    const completed = async () => (await invitationRows()).filter(({ status }) => status === "done").map(({ participant }) => participant.displayName).sort();
+    for (const [index, person] of respondents.entries()) {
+      clock = new Date(Date.UTC(2026, 11, 8 + index, 9));
+      const actor = `member:${person}` as const;
+      const session = await begin(actor);
+      const answered = RespondentSessionSchema.parse(await (await answer(session.id, session.revision, `Private evidence from entry ${index}`, actor)).json());
+      const ended = RespondentSessionSchema.parse(await (await control(answered, "end", actor)).json());
+      const own = RespondentSessionSchema.parse(await (await share(ended, actor, index < 2)).json());
+      expect(own.state).toBe("shared");
+      const released = await transcripts();
+      expect(released).toHaveLength(index < 2 ? 0 : index < 4 ? 2 : index < 7 ? 5 : 8);
+      expect(await completed()).toEqual(respondents.slice(0, released.length).map((name) => `Person ${name}`).sort());
+      if (index >= 2 && released.length <= index) {
+        expect(released.some(({ sessionId }) => sessionId === own.id)).toBe(false);
+        if (released.length) expect((await app.request(req(`${interviewPath()}/transcripts?cursor=${own.id}`))).status).toBe(400);
+      }
+    }
+    const hidden = (await transcripts()).filter(({ attribution }) => attribution === "a participant");
+    expect(hidden.map(({ sharedOn }) => sharedOn).sort()).toEqual([
+      "2026-12-12", "2026-12-12", "2026-12-12", "2026-12-15", "2026-12-15", "2026-12-15",
+    ]);
+  });
+
+  it("appends the share consent choices once and leaves the start consent intact", async () => {
+    const actor = "member:jonas";
+    const session = await begin(actor);
+    const before = await handle.db.selectFrom("discovery_consents").selectAll().executeTakeFirstOrThrow();
+    const ended = RespondentSessionSchema.parse(await (await control(session, "end", actor)).json());
+    expect((await share(ended, actor, true, false)).status).toBe(200);
+    expect((await share(ended, actor, false, true)).status).toBe(409);
+    const consents = await handle.db.selectFrom("discovery_consents").selectAll().orderBy("id", "asc").execute();
+    expect(consents).toHaveLength(2);
+    expect(consents[0]).toEqual(before);
+    expect(consents[1]).toMatchObject({
+      programme_id: pid, participant_id: before.participant_id, subject: session.id, decision: "shared",
+      policy_version: CONSENT_POLICY_VERSION, show_name: true, keep_audio: false, channel: "matrix", at: clock,
+    });
   });
 
   it("declines with one consent row and no session content", async () => {
@@ -246,16 +292,15 @@ describe("member text interviews: consent, answer, review and share", () => {
   });
 
   it("refuses start and decline from someone who was not invited, and lets an admin start their own interview", async () => {
-    const stranger = await postStart("member:stranger");
+    const { cardHash } = (await mine("admin")).consentCard;
+    const stranger = await postStart("member:stranger", { mode: "text", consent: { decision: "agreed", policyVersion: CONSENT_POLICY_VERSION, cardHash } });
     expect(stranger.status).toBe(403);
-    const { cardHash } = (await mine("member:stranger")).consentCard;
     const declined = await app.request(req(`${interviewPath()}/decline`, { method: "POST", actor: "member:stranger", body: { policyVersion: CONSENT_POLICY_VERSION, cardHash } }));
     expect(declined.status).toBe(403);
     // Nothing was created for them: no participant, invitation, consent or session.
     for (const table of ["discovery_participants", "discovery_invitations", "discovery_consents", "discovery_interview_sessions"]) {
       expect(await handle.db.selectFrom(table).selectAll().execute()).toEqual([]);
     }
-    expect((await mine("member:stranger")).invited).toBe(false);
     // "Start my own interview": the admin enrols themselves.
     const own = await postStart("admin");
     expect(own.status).toBe(201);
@@ -263,6 +308,16 @@ describe("member text interviews: consent, answer, review and share", () => {
     // An admin who has not started cannot decline an invitation that does not exist.
     const service = new SessionService({ db: handle.db as never, interviews: runtime.interviews!, now: () => clock });
     await expect(service.decline(pid, iid, { actorId: "owner_2", displayName: "Other admin" }, cardHash)).rejects.toMatchObject({ code: "forbidden" });
+  });
+
+  it("only returns a member's consent card and session for their own invitation", async () => {
+    await invite("member:jonas");
+    const uninvited = await app.request(req(`${interviewPath()}/mine`, { actor: "member:stranger" }));
+    expect(uninvited.status).toBe(403);
+    expect(await uninvited.json()).toEqual({ error: "forbidden" });
+    expect(await mine("member:jonas")).toMatchObject({ invited: true, session: null });
+    const own = await begin("member:jonas");
+    expect((await mine("member:jonas")).session?.id).toBe(own.id);
   });
 
   it("publishes only interview IDs and day-level timestamps for session state and share events", async () => {
@@ -278,13 +333,13 @@ describe("member text interviews: consent, answer, review and share", () => {
     clock = new Date("2026-12-08T09:19:30.000Z");
     await app.request(req(`/api/discovery/sessions/${session.id}/share`, { method: "POST", actor: "member:jonas", body: { baseRevision: session.revision, showName: false, keepAudio: false } }));
     progress.push((await invitationRows())[0]!.progress);
-    expect(progress).toEqual(["Started", "Answering", "Paused", "Finished · reviewing", "Done"]);
+    expect(progress).toEqual(["Started", "Answering", "Paused", "Finished · reviewing", "Finished · reviewing"]);
 
     // Older builds stored the session ID and revision on the event itself.
     await handle.db.transaction().execute((trx) => appendDiscoveryEvent(trx, pid, "session.shared", { sessionId: session.id, interviewId: iid, revision: session.revision }, clock));
     const events = DiscoveryEventPageSchema.parse(await (await app.request(req(`/api/discovery/programmes/${pid}/events`))).json());
     const sessionEvents = events.items.filter((event) => event.type.startsWith("session."));
-    expect(sessionEvents.map((event) => event.type)).toEqual(["session.state", "session.state", "session.state", "session.state", "session.shared", "session.shared"]);
+    expect(sessionEvents.map((event) => event.type)).toEqual(["session.state", "session.state", "session.state", "session.shared"]);
     for (const event of sessionEvents) {
       expect(event.payload).toEqual({ interviewId: iid });
       expect(event.at).toBe("2026-12-08T00:00:00.000Z");
@@ -324,7 +379,7 @@ describe("member text interviews: consent, answer, review and share", () => {
     clock = new Date(Date.parse(session.startedAt!) + (session.maxMinutes + 1) * 60_000);
     session = RespondentSessionSchema.parse(await (await answer(session.id, session.revision, "The AP clerk")).json());
     expect(session.state).toBe("active");
-    clock = new Date(Date.parse(session.startedAt!) + (session.maxMinutes + 2) * 60_000 + 1);
+    clock = new Date(Date.parse(session.startedAt!) + (session.maxMinutes + 2) * 60_000);
     const late = await answer(session.id, session.revision, "A late answer");
     expect(late.status).toBe(200);
     session = RespondentSessionSchema.parse(await late.json());
@@ -334,6 +389,22 @@ describe("member text interviews: consent, answer, review and share", () => {
     expect(JSON.stringify(await handle.db.selectFrom("discovery_transcript_segments").select("text").execute())).not.toContain("A late answer");
     // The topic whose question was never answered is not done.
     expect(Object.fromEntries(session.topics.map((t) => [t.id, t.state]))).toEqual({ receiving: "done", exceptions: "pending" });
+  });
+
+  it("ends a paused interview on resume at its accepted deadline even after the draft is extended", async () => {
+    const interview = await runtime.interviews!.get(pid, iid);
+    const short = await runtime.interviews!.update(pid, iid, interview.revision, { ...interview.draft, interviewer: { ...interview.draft.interviewer, maxMinutes: 5 } });
+    let session = await begin();
+    session = RespondentSessionSchema.parse(await (await answer(session.id, session.revision, "Saved earlier")).json());
+    session = RespondentSessionSchema.parse(await (await control(session, "pause")).json());
+    expect(session.state).toBe("paused");
+    await runtime.interviews!.update(pid, iid, short.revision, { ...short.draft, interviewer: { ...short.draft.interviewer, maxMinutes: 30 } });
+    clock = new Date(Date.parse(session.startedAt!) + 7 * 60_000);
+    const ended = RespondentSessionSchema.parse(await (await control(session, "resume")).json());
+    expect(ended).toMatchObject({ state: "ended", maxMinutes: 5 });
+    expect(ended.segments.filter(({ speaker }) => speaker === "respondent").map(({ text }) => text)).toEqual(["Saved earlier"]);
+    expect(ended.segments.at(-1)?.text).toMatch(/time limit/);
+    expect((await invitationRows())[0]?.progress).toBe("Finished · reviewing");
   });
 
   it("requires the displayed card on decline and leaves a stale request unrecorded", async () => {
