@@ -106,7 +106,10 @@ export class HatchDraftRepository {
     throw new RabbitError(current.hatchedRabbitId ? "invalid_request" : "conflict");
   }
 
-  /** A claim older than any hatch call (2 minutes) is no longer a hatch in progress. */
+  /**
+   * A claim older than any hatch call (2 minutes) is no longer treated as a hatch in progress. A hatch slower than
+   * that is still safe: it re-reads its claim (`holdsClaim`) when it reserves its rabbit.
+   */
   private staleClaim(): string {
     return new Date(this.now().getTime() - 2 * 60_000).toISOString();
   }
@@ -125,9 +128,9 @@ export class HatchDraftRepository {
   }
 
   /**
-   * Deletes one unhatched draft unless a hatch still depends on it. The row is locked first, so a hatch retry (which
-   * re-claims the draft before it touches its operation) waits and then finds the draft gone, or has already
-   * refreshed the claim and keeps the draft. `baseRevision` is checked in the same locked read.
+   * Deletes one unhatched draft unless a hatch still depends on it. The row is locked first, and a hatch reserves its
+   * rabbit under the same row lock (`holdsClaim`): it either reserved already and keeps the draft, or waits, finds
+   * the draft gone and reserves nothing. `baseRevision` is checked in the same locked read.
    */
   private async removeUnheld(ownerId: string, draftId: string, baseRevision?: number, expiredAt?: string): Promise<boolean> {
     return this.db.transaction().execute(async (trx) => {
@@ -195,6 +198,17 @@ export class HatchDraftRepository {
     if (!current) return { kind: "conflict" };
     if (current.hatchedRabbitId && current.hatchRequestId === hatchRequestId) return { kind: "replayed", rabbitId: current.hatchedRabbitId };
     return current.hatchRequestId && current.hatchRequestId !== hatchRequestId ? { kind: "taken" } : { kind: "conflict" };
+  }
+
+  /**
+   * Whether this hatch request still holds the draft, read under the draft's row lock in the transaction that
+   * reserves its rabbit. Cleanup takes the same lock before it looks for a reserved rabbit, so it either removed the
+   * draft first (false here: nothing is reserved) or waits and then finds the reservation.
+   */
+  async holdsClaim(trx: Transaction<unknown>, ownerId: string, draftId: string, hatchRequestId: string): Promise<boolean> {
+    const result = await sql`SELECT 1 FROM rabbit_hatch_drafts
+      WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND hatch_request_id = ${hatchRequestId} FOR UPDATE`.execute(trx);
+    return result.rows.length > 0;
   }
 
   /** Records the hatch once, revision-checked. Returns false when another commit won. */

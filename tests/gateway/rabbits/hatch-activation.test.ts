@@ -34,7 +34,8 @@ async function setup() {
   const chats = new ChatRepository(db);
   cleanups.push(() => rm(home, { recursive: true, force: true }), () => database.destroy(), () => agents.close());
   await agents.bootstrap();
-  const faults = { afterActivation: undefined as (() => Promise<void>) | undefined, abortActivation: false };
+  const faults = { afterActivation: undefined as (() => Promise<void>) | undefined, abortActivation: false,
+    beforeReservation: undefined as (() => Promise<void>) | undefined };
   const instantiation = createBotInstantiation({
     db: database.db,
     chats: {
@@ -45,7 +46,8 @@ async function setup() {
       }),
     },
     agents, recipes: createBotRecipeCatalog(),
-    validateSelection: async () => undefined,
+    // The last await of a creation before it reserves its operation.
+    validateSelection: async () => { await faults.beforeReservation?.(); },
     ensureWorkspace: (botId) => ensureBotWorkspace(home, botId),
   });
   const observeCreation = new Proxy(instantiation, { get(target, key, receiver) {
@@ -190,6 +192,47 @@ describe("Hatch activation", () => {
     await sql`UPDATE rabbit_hatch_drafts SET hatch_request_id = 'req_hatch_lost2', updated_at = now() - interval '3 minutes' WHERE draft_id = ${second.draftId}`.execute(h.db);
     expect((await h.request(`/api/rabbits/drafts/${second.draftId}`, "DELETE", { baseRevision: second.revision })).status).toBe(200);
     expect(await h.agents.list(owner)).toEqual([]);
+  });
+
+  it("reserves no rabbit when the draft was discarded while a slow Hatch had claimed it but not yet reserved (Codex r6 P1-3)", async () => {
+    const h = await setup();
+    const draft = await h.createDraft();
+    const path = `/api/rabbits/drafts/${draft.draftId}`;
+    let discarded = 0;
+    // The Hatch stalls after its claim. Two minutes on, the claim has no operation, so Start over removes the draft.
+    h.faults.beforeReservation = async () => {
+      h.faults.beforeReservation = undefined;
+      await sql`UPDATE rabbit_hatch_drafts SET updated_at = now() - interval '3 minutes' WHERE draft_id = ${draft.draftId}`.execute(h.db);
+      discarded = (await h.request(path, "DELETE", { baseRevision: draft.revision })).status;
+    };
+    const hatched = await h.request(`${path}/hatch`, "POST", { baseRevision: draft.revision, clientRequestId: "req_hatch_slow" });
+    expect(discarded).toBe(200);
+    expect([hatched.status, await hatched.json()]).toEqual([409, { code: "conflict", message: expect.any(String) }]);
+    // Nothing is left behind: no agent file counting toward the owner's cap, and no operation only this draft could finish.
+    expect(await h.agents.list(owner)).toEqual([]);
+    const { rows } = await sql<{ count: number }>`SELECT count(*)::integer AS count FROM bot_operations WHERE owner_id = ${OWNER}`.execute(h.db);
+    expect(rows[0]?.count).toBe(0);
+    expect((await h.request(path)).status).toBe(404);
+  });
+
+  it("holds a claimed draft against Start over from the moment its Hatch reserves a rabbit", async () => {
+    const h = await setup();
+    const draft = await h.createDraft();
+    const path = `/api/rabbits/drafts/${draft.draftId}`;
+    const request = { baseRevision: draft.revision, clientRequestId: "req_hatch_reserved_first" };
+    h.faults.abortActivation = true;
+    expect((await h.request(`${path}/hatch`, "POST", request)).status).toBe(503);
+    h.faults.abortActivation = false;
+    // The retry re-reads the claim under the draft's row lock before it touches the operation it already reserved.
+    await sql`UPDATE rabbit_hatch_drafts SET updated_at = now() - interval '3 minutes' WHERE draft_id = ${draft.draftId}`.execute(h.db);
+    let startOver = 0;
+    h.faults.beforeReservation = async () => {
+      h.faults.beforeReservation = undefined;
+      startOver = (await h.request(path, "DELETE", { baseRevision: draft.revision })).status;
+    };
+    expect((await h.request(`${path}/hatch`, "POST", request)).status).toBe(200);
+    expect(startOver).toBe(409);
+    expect(await h.agents.list(owner)).toHaveLength(1);
   });
 
   it("uses safe defaults when the owner hatches a token-written draft without confirming the settings", async () => {
