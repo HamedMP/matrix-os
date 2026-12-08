@@ -1,4 +1,5 @@
 import { readCustomerChargeRelease } from "../ai-funded-customer-charge-release.js";
+import { cleanupStoreAccountData } from '../store/account-deletion.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { eraseOwnerSiteRegistry, recordSiteRecipientLifecycle } from '../sites/account-lifecycle.js';
 import { sql } from 'kysely';
@@ -146,6 +147,7 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
     }
     await sql`UPDATE apps_registry SET author_id = ${anonymous}, source_url = NULL
       WHERE author_id IN (${ids}) AND is_public = true`.execute(trx.executor);
+    await cleanupStoreAccountData(trx, owner, ids);
     if (await hasTable(trx,'collaboration_directory')) {
       await sql`DELETE FROM collaboration_connection_tickets WHERE actor_id = ${owner}`.execute(trx.executor);
       await sql`DELETE FROM collaboration_user_index WHERE actor_id = ${owner}`.execute(trx.executor);

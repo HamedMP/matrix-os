@@ -883,7 +883,9 @@ export interface AccountDeletionJobsTable {
 
 import type { GooglePurchaseTable, GoogleCheckoutAttributionTable } from './billing/google-tracking-migration.js';
 
-export interface PlatformDatabase {
+import type { StoreTables } from './store/tables.js';
+
+export interface PlatformDatabase extends StoreTables {
   preview_pairs: import('./preview-pair/types.js').PreviewPairsTable;
   preview_pair_fixtures: import('./preview-pair/types.js').PreviewPairFixturesTable;
   preview_pair_generations: import('./preview-pair/types.js').PreviewPairGenerationsTable;
