@@ -1,13 +1,21 @@
+import { randomUUID } from "node:crypto";
+import { createStoreStateFile } from "./staging.js";
 import { z } from "zod/v4";
-import { StoreCatalogPageSchema, StoreError, StoreListingSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreListing, type StoreSearchPage, type StoreSearchQuery } from "@matrix-os/contracts/store";
+import { STORE_ARTIFACT_HTTP_MAX_BYTES, StoreCatalogPageSchema, StoreError, StoreListingSchema, StoreListingIdSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreSearchPage, type StoreSearchQuery } from "@matrix-os/contracts/store";
 
 export const STORE_PLATFORM_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 512 * 1024;
-const MAX_ARTIFACT_RESPONSE_BYTES = 12 * 1024 * 1024;
+const MAX_ARTIFACT_RESPONSE_BYTES = STORE_ARTIFACT_HTTP_MAX_BYTES;
+
+// Older platform versions omit this field. The minimum applies to the live listing version.
+const InstallableListingSchema = StoreListingSchema.extend({
+  minMatrixVersion: z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/).nullish(),
+});
+export type InstallableListing = z.infer<typeof InstallableListingSchema>;
 
 export interface StorePlatformClient {
   catalog(query: StoreCatalogQuery): Promise<StoreCatalogPage>;
-  listing(id: string): Promise<StoreListing | null>;
+  listing(id: string): Promise<InstallableListing | null>;
   search?(query: StoreSearchQuery): Promise<StoreSearchPage>;
   reviews?(id: string, cursor?: string): Promise<StoreReviewPage>;
   /** Machine-bound calls: need the computer's runtime credential; absent credentials are `unavailable`. */
@@ -151,9 +159,117 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
     async listing(id) {
       const body = await get(`/api/store/v2/listings/${encodeURIComponent(id)}`, {}, true);
       if (body === null) return null;
-      const parsed = StoreListingSchema.safeParse(body);
+      const parsed = InstallableListingSchema.safeParse(body);
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
       return parsed.data;
+    },
+  };
+}
+
+const MAX_PENDING_REPORTS = 512;
+const REPORT_RETRY_MS = 1000;
+const ReportSchema = z.strictObject({
+  id: z.uuid(),
+  listingId: StoreListingIdSchema,
+  installed: z.boolean(),
+  attempts: z.number().int().min(0).max(10),
+  nextAt: z.number().int().nonnegative(),
+});
+type InstallReport = z.infer<typeof ReportSchema>;
+
+/** At-least-once delivery. A failed report only delays later reports for that same listing. */
+export function createStoreInstallReports(homePath: string, platform: StorePlatformClient) {
+  const file = createStoreStateFile(homePath, null, "reports.json", z.array(ReportSchema).max(MAX_PENDING_REPORTS), 128 * 1024);
+  let entries: InstallReport[] | undefined;
+  let writes = Promise.resolve();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let active = false;
+  let closed = false;
+
+  function change(update: (current: InstallReport[]) => InstallReport[]): Promise<void> {
+    const write = writes.then(async () => {
+      entries ??= await file.read() ?? [];
+      const next = update(entries);
+      await file.write(next);
+      entries = next;
+    });
+    writes = write.catch((error: unknown) => {
+      console.warn("[store] install reports could not be saved", error instanceof Error ? error.name : "UnknownError");
+    });
+    return write;
+  }
+
+  function schedule(delay = 0): void {
+    if (closed || active) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = undefined;
+      active = true;
+      void deliver().then(
+        next => { active = false; if (next !== undefined) schedule(next); },
+        (error: unknown) => {
+          console.warn("[store] install report queue unavailable", error instanceof Error ? error.name : "UnknownError");
+          active = false;
+          schedule(REPORT_RETRY_MS);
+        },
+      );
+    }, delay);
+    timer.unref();
+  }
+
+  async function deliver(): Promise<number | undefined> {
+    await writes;
+    // Load through the same chain as updates to avoid racing the first enqueue after startup.
+    if (!entries) {
+      const loading = writes.then(async () => { entries ??= await file.read() ?? []; });
+      writes = loading.catch((error: unknown) => console.warn("[store] install reports could not be loaded", error instanceof Error ? error.name : "UnknownError"));
+      await loading;
+    }
+    const now = Date.now();
+    const seen = new Set<string>(); // At most MAX_PENDING_REPORTS entries for this delivery.
+    let nextAt = Infinity;
+    for (const item of entries ?? []) {
+      if (closed) return;
+      if (seen.has(item.listingId)) continue;
+      seen.add(item.listingId);
+      nextAt = Math.min(nextAt, item.nextAt);
+      if (item.nextAt > now) continue;
+      let sent = false;
+      try {
+        if (item.installed && platform.recordInstall) await platform.recordInstall(item.listingId, "other");
+        else if (!item.installed && platform.recordUninstall) await platform.recordUninstall(item.listingId);
+        else throw new StoreError("unavailable");
+        sent = true;
+      } catch (error) {
+        console.warn("[store] install report will retry", error instanceof StoreError ? error.code : "UnknownError");
+      }
+      if (closed) return;
+      await change(current => sent
+        ? current.filter(report => report.id !== item.id)
+        : current.map(report => report.id === item.id ? {
+          ...report, attempts: Math.min(item.attempts + 1, 10),
+          nextAt: Date.now() + Math.min(REPORT_RETRY_MS * 2 ** item.attempts, 60_000),
+        } : report));
+      return 0;
+    }
+    return Number.isFinite(nextAt) ? Math.max(0, nextAt - now) : undefined;
+  }
+
+  schedule();
+  return {
+    async enqueue(listingId: string, installed: boolean): Promise<void> {
+      if (closed) throw new StoreError("unavailable");
+      await change(current => {
+        if (current.length >= MAX_PENDING_REPORTS) throw new StoreError("busy");
+        return [...current, { id: randomUUID(), listingId, installed, attempts: 0, nextAt: Date.now() }];
+      });
+      schedule();
+    },
+    close(): Promise<void> {
+      closed = true;
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+      return writes;
     },
   };
 }

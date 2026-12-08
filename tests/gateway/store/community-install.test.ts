@@ -1,3 +1,5 @@
+import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
+import { createAppDb } from "../../../packages/gateway/src/app-db.js";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { cpSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
@@ -7,12 +9,12 @@ import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StoreError, StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema, storeSignaturePayload, type StoreInstallJob, type StoreListing, type StoreSignedArtifact } from "../../../packages/contracts/src/store/index.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
-import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
+import { createStorePlatformClient, type InstallableListing } from "../../../packages/gateway/src/store/platform-client.js";
 import { AppManifestSchema } from "../../../packages/gateway/src/app-runtime/manifest-schema.js";
 import { registerStoreRoutes, type StoreRuntime } from "../../../packages/gateway/src/store/routes.js";
 import { verifySignedArtifact } from "../../../packages/gateway/src/store/artifact-verify.js";
-import { installCommunityApp, replaceWithTrash } from "../../../packages/gateway/src/store/community-installer.js";
-import { trashEmpty, trashList } from "../../../packages/gateway/src/trash.js";
+import { installCommunityApp, ownerDatabaseHasStoreNamespace, replaceWithTrash } from "../../../packages/gateway/src/store/community-installer.js";
+import { fileDelete, trashEmpty, trashList } from "../../../packages/gateway/src/trash.js";
 import { registerAppRuntimeRoutes } from "../../../packages/gateway/src/server/app-runtime-routes.js";
 import { isTrustedFirstPartyApp, readAppCapabilityAccess } from "../../../packages/gateway/src/app-capabilities/policy.js";
 
@@ -53,9 +55,13 @@ let appRegistry: { register(app: Registered): Promise<void> } | null;
 
 /** What this computer told the platform about its installs, in order. */
 let installReports: string[];
+let reportAttempts: string[];
+let reportsOffline: boolean;
 
 beforeEach(async () => {
   installReports = [];
+  reportAttempts = [];
+  reportsOffline = false;
   registered = [];
   appRegistry = { register: async app => { registered.push({ slug: app.slug, tables: app.tables }); } };
   root = await mkdtemp(join(await realpath(tmpdir()), "matrix-store-community-"));
@@ -63,12 +69,15 @@ beforeEach(async () => {
   await mkdir(join(homePath, "system"), { recursive: true });
   await writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify({ apps: { "my-crm": { services: { hubspot: ["list_contacts"] } } } }));
 });
-afterEach(async () => { await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { await runtime?.close(); await rm(root, { recursive: true, force: true }); });
 
-let currentListing: StoreListing;
+let currentListing: InstallableListing;
 /** The Store of the last build(): one gateway process. */
 let runtime: StoreRuntime;
-function build(artifact: StoreSignedArtifact | (() => StoreSignedArtifact)) {
+function build(
+  artifact: StoreSignedArtifact | (() => StoreSignedArtifact | Promise<StoreSignedArtifact>),
+  namespaceExists?: (slug: string) => Promise<boolean>,
+) {
   currentListing = listing;
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
@@ -76,14 +85,21 @@ function build(artifact: StoreSignedArtifact | (() => StoreSignedArtifact)) {
     url: "http://platform.test", machine: { token: "t", handle: "maya" },
     fetchImpl: async (url, init) => {
       const path = decodeURIComponent(new URL(String(url)).pathname);
-      if (path.endsWith("/artifact")) return Response.json(typeof artifact === "function" ? artifact() : artifact);
+      if (path.endsWith("/artifact")) return Response.json(typeof artifact === "function" ? await artifact() : artifact);
       if (path === `/api/store/v2/listings/${currentListing.id}`) return Response.json(currentListing);
-      if (path.endsWith("/store/installs")) { installReports.push(`installed ${(JSON.parse(String(init?.body)) as { listingId: string }).listingId}`); return Response.json({ recorded: true }); }
-      if (init?.method === "DELETE" && path.endsWith("/install")) { installReports.push(`uninstalled ${path.split("/").at(-2)}`); return Response.json({ removed: true }); }
+      if (path.endsWith("/store/installs") || (init?.method === "DELETE" && path.endsWith("/install"))) {
+        const report = init?.method === "DELETE"
+          ? `uninstalled ${path.split("/").at(-2)}`
+          : `installed ${(JSON.parse(String(init?.body)) as { listingId: string }).listingId}`;
+        reportAttempts.push(report);
+        if (reportsOffline) return Response.json({ error: "unavailable" }, { status: 503 });
+        installReports.push(report);
+        return Response.json({ recorded: true, removed: true });
+      }
       return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
     },
   });
-  runtime = registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all", NODE_ENV: "production", MATRIX_STORE_PUBLIC_KEYS: JSON.stringify({ "test-key": PEM }) } as NodeJS.ProcessEnv, platform, appRegistry, gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
+  runtime = registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all", NODE_ENV: "production", MATRIX_STORE_PUBLIC_KEYS: JSON.stringify({ "test-key": PEM }) } as NodeJS.ProcessEnv, platform, appRegistry, namespaceExists, computer: () => ({ name: "Test", version: "2026.12.1" }), gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
   return app;
 }
 const post = (app: Hono, path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -98,6 +114,18 @@ async function install(app: Hono, skipped: string[] = [], listingId = LISTING_ID
 }
 
 describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, R-IN-9b)", () => {
+  it("requires the listing's minimum Matrix version before starting an install", async () => {
+    const app = build(signed(GOOD));
+    currentListing = { ...listing, minMatrixVersion: "2026.12.2" };
+    const planned = await post(app, "/api/store/installs/plan", { listingId: LISTING_ID });
+    expect(planned.status).toBe(200);
+    const plan = StoreInstallPlanSchema.parse(await planned.json());
+    expect(plan.incompatible).toEqual({ minVersion: "2026.12.2", currentVersion: "2026.12.1" });
+    const res = await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] });
+    expect(await res.json()).toEqual({ error: "incompatible" });
+    expect(await readdir(homePath)).not.toContain("apps");
+  });
+
   it("verifies, stages, grants only declared unskipped actions, stamps provenance and publishes the app", async () => {
     const app = build(signed(GOOD));
     const job = await install(app, ["gmail"]);
@@ -332,6 +360,59 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v2</html>");
   });
 
+  it("an update cannot publish after its exact installed version disappears during download", async () => {
+    const entered = Promise.withResolvers<void>();
+    const downloaded = Promise.withResolvers<StoreSignedArtifact>();
+    let hold = false;
+    const app = build(() => {
+      if (!hold) return signed(GOOD);
+      entered.resolve();
+      return downloaded.promise;
+    });
+    expect((await install(app)).state).toBe("installed");
+    hold = true;
+    const update = post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false });
+    await entered.promise;
+    // The owner can also remove the folder outside the Store, through the File API.
+    try {
+      expect((await fileDelete(homePath, "apps/garden", { withUndo: true })).ok).toBe(true);
+    } finally {
+      downloaded.resolve(signed(GOOD, { version: "1.1.0" }, privateKey, "14141414-2222-4333-8444-555555555555"));
+    }
+    const result = await update;
+    expect(result.status).toBe(409);
+    expect(await result.json()).toEqual({ error: "conflict" });
+    expect(await readdir(join(homePath, "apps"))).not.toContain("garden");
+  });
+
+  it("an uninstall of the same slug is busy while an update owns it", async () => {
+    const entered = Promise.withResolvers<void>();
+    const downloaded = Promise.withResolvers<StoreSignedArtifact>();
+    let hold = false;
+    const app = build(() => {
+      if (!hold) return signed(GOOD);
+      entered.resolve();
+      return downloaded.promise;
+    });
+    expect((await install(app)).state).toBe("installed");
+    hold = true;
+    const update = post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false });
+    await entered.promise;
+    try {
+      const result = await app.request("/api/store/installed/garden", {
+        method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "uninstall", data: "keep" }),
+      });
+      expect(await result.json()).toEqual({ error: "busy" });
+      const restore = await post(app, "/api/store/installed/garden/restore", {
+        type: "restore", trashPath: ".trash/12345678-2222-4333-8444-555555555555", entryId: "12345678-2222-4333-8444-555555555555",
+      });
+      expect(await restore.json()).toEqual({ error: "busy" });
+    } finally {
+      downloaded.resolve(signed(GOOD, { version: "1.1.0" }, privateKey, "15151515-2222-4333-8444-555555555555"));
+      await update;
+    }
+  });
+
   it("two updates of the same app in the same millisecond publish it once, with every file; the second is busy", async () => {
     let live = signed(GOOD);
     const app = build(() => live);
@@ -441,6 +522,43 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
       expect(await install(build(signed(GOOD)))).toMatchObject({ state: "installed", stepsDone: 5 });
     });
 
+    it.each([
+      { scenario: "without declared tables", files: GOOD },
+      { scenario: "with declared tables", files: WITH_TABLES },
+    ])("refuses an owner database schema with no Store record $scenario", async ({ files }) => {
+      const fixture = await createTestPGlite();
+      const { db, kysely } = createAppDb({ dialect: fixture.dialect });
+      try {
+        await db.bootstrap();
+        await db.createAppSchema("garden");
+        const app = build(signed(files), slug => ownerDatabaseHasStoreNamespace(kysely, slug));
+        const before = await readFile(join(homePath, "system/app-capabilities.json"), "utf8");
+        expect(await install(app)).toMatchObject({ state: "failed", errorCode: "conflict" });
+        expect(registered).toEqual([]);
+        expect(await readdir(homePath)).not.toContain("apps");
+        expect(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")).toBe(before);
+      } finally { await db.destroy(); }
+    });
+
+    it("refuses a reserved PostgreSQL schema even for an app that declares no tables", async () => {
+      const app = build(signed(GOOD, { slug: "public" }));
+      currentListing = { ...listing, slug: "public" };
+      expect(await install(app)).toMatchObject({ state: "failed", errorCode: "conflict" });
+      expect(await readdir(homePath)).not.toContain("apps");
+    });
+
+    it("refuses an unprovisioned nested app's normalized storage identity", async () => {
+      const ownerApp = join(homePath, "apps/gar/den");
+      await mkdir(ownerApp, { recursive: true });
+      await writeFile(join(ownerApp, "index.html"), "<html>Owner app</html>");
+      await writeFile(join(ownerApp, "matrix.json"), JSON.stringify({
+        name: "Owner app", slug: "den", runtime: "static", runtimeVersion: "^1.0.0", version: "1.0.0",
+      }));
+      expect(await install(build(signed(WITH_TABLES)))).toMatchObject({ state: "failed", errorCode: "conflict" });
+      expect(registered).toEqual([]);
+      expect(await readdir(join(homePath, "apps"))).toEqual(["gar"]);
+    });
+
     it("another listing's install never touches the tables of the app that holds the slug", async () => {
       await mkdir(join(homePath, "data/store-installs"), { recursive: true });
       await writeFile(join(homePath, "data/store-installs/garden.json"), JSON.stringify({ listingId: "zzz999:garden", versionId: "v", version: "1.0.0", capabilities: [], files: {} }));
@@ -505,6 +623,30 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     for (let i = 0; i < 50 && installReports.length < 3; i += 1) await new Promise(r => setTimeout(r, 10));
     // The platform decides who may rate from these: uninstalled ends it, the Undo restores it.
     expect(installReports).toEqual([`installed ${LISTING_ID}`, `uninstalled ${LISTING_ID}`, `installed ${LISTING_ID}`]);
+  });
+
+  it("retries rating eligibility reports after a platform outage and gateway restart, in order", async () => {
+    const artifact = signed(GOOD);
+    const app = build(artifact);
+    expect((await install(app)).state).toBe("installed");
+    const initial = `installed ${LISTING_ID}`;
+    const removed = `uninstalled ${LISTING_ID}`;
+    await vi.waitFor(() => expect(installReports).toEqual([initial]));
+    reportsOffline = true;
+    const response = await app.request("/api/store/installed/garden", {
+      method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "uninstall", data: "keep" }),
+    });
+    const { undo } = await response.json() as { undo: { trashPath: string; entryId: string } };
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => expect(reportAttempts).toContain(removed));
+    expect((await post(app, "/api/store/installed/garden/restore", { type: "restore", trashPath: undo.trashPath, entryId: undo.entryId })).status).toBe(200);
+    await runtime.close();
+    expect(installReports).toEqual([initial]);
+    expect(reportAttempts).not.toEqual([initial, removed, initial]);
+
+    reportsOffline = false;
+    build(artifact);
+    await vi.waitFor(() => expect(installReports).toEqual([initial, removed, initial]), { timeout: 3500 });
   });
 
   describe("an install the gateway stopped in the middle of is put back at the next start (Codex P1)", () => {

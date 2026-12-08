@@ -5,7 +5,7 @@ import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type RuntimeSwitch, type 
 import { resolveStoreArtifacts } from './artifact-store.js';
 import { createStoreChecksWorker } from './checks-worker.js';
 import { createStoreMachineRoutes, createStoreRoutes } from './routes.js';
-import { resolveStoreSigner } from './signing.js';
+import type { StoreSigner } from './signing.js';
 import { seedStoreFromBundledGallery } from './startup.js';
 
 /**
@@ -35,14 +35,14 @@ function pausedWhenClosed<E extends Env>(open: () => Promise<boolean>): Middlewa
 /**
  * Mounts the public catalog and machine routes, starts the checks worker and seeds the bundled
  * catalog. Mount before session routing: both route groups authenticate themselves and keep their
- * own body limits (a submission carries an 8 MB artifact). Returns the shutdown for the worker.
+ * own body limits (submissions carry encoded artifacts). Returns the shutdown for the worker.
  */
 export function mountMatrixStore<E extends Env>(app: Hono<E>, deps: {
   db: PlatformDB; edgeSecret?: string; platformSecret: string; sitesObjectStore?: CustomerVpsObjectStore;
-  env: NodeJS.ProcessEnv; featureFlags?: ServerFeatureFlags;
+  env: NodeJS.ProcessEnv; signer: StoreSigner | null; featureFlags?: ServerFeatureFlags;
 }): () => Promise<void> {
   const open = createStoreSwitch(deps.featureFlags);
-  const signer = resolveStoreSigner(deps.env);
+  const { signer } = deps;
   const keyring = signer ? [{ id: signer.keyId, publicKeyPem: signer.publicKeyPem }] : [];
   const artifacts = resolveStoreArtifacts(deps.sitesObjectStore, deps.env);
   app.use('/api/store/v2/*', pausedWhenClosed<E>(open));
@@ -52,6 +52,6 @@ export function mountMatrixStore<E extends Env>(app: Hono<E>, deps: {
   void deps.db.ready.then(() => seedStoreFromBundledGallery(deps.db))
     .catch((error: unknown) => console.warn('[store] first-party seed failed', error instanceof Error ? error.name : 'UnknownError'));
   if (!artifacts) return async () => undefined;
-  const worker = createStoreChecksWorker({ db: deps.db, artifacts, enabled: open });
+  const worker = createStoreChecksWorker({ db: deps.db, artifacts, signer, enabled: open });
   return () => worker.stop();
 }

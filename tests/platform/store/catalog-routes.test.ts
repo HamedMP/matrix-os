@@ -14,9 +14,9 @@ const apps = AppGalleryCatalogSchema.parse(catalogJson).apps;
 let db: PlatformDB;
 const NOW = '2026-12-07T00:00:00.000Z';
 
-function app(options: { db?: PlatformDB | null; rate?: number } = {}) {
+function app(options: { db?: PlatformDB | null; rate?: number; cursorSecret?: string } = {}) {
   const hono = new Hono();
-  hono.route('/api/store/v2', createStoreRoutes({ db: options.db === undefined ? db : options.db, sourceKey: () => 'test', ratePerMinute: options.rate ?? 1000 }));
+  hono.route('/api/store/v2', createStoreRoutes({ db: options.db === undefined ? db : options.db, sourceKey: () => 'test', ratePerMinute: options.rate ?? 1000, cursorSecret: options.cursorSecret }));
   hono.route('/api/store', createStoreApi(db));
   return hono;
 }
@@ -85,6 +85,49 @@ describe('platform store catalog (public)', () => {
   it('rejects bad query values and tampered cursors at the boundary', async () => {
     expect((await app().request('/api/store/v2/catalog?category=crypto')).status).toBe(400);
     expect((await app().request('/api/store/v2/catalog?cursor=eyJzIjoibmV3In0')).status).toBe(400);
+  });
+
+  it('rejects a fabricated browse bookmark shaped like a real catalog cursor', async () => {
+    const unsigned = Buffer.from(JSON.stringify({ s: 'top', k: 50, id: 'pub-live' })).toString('base64url');
+    const res = await app().request(`/api/store/v2/catalog?cursor=${unsigned}`);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'invalid_request' });
+  });
+
+  it('accepts a signed browse cursor on another instance of the same normalized query', async () => {
+    const cursorSecret = 'catalog-cursor-test-secret'.repeat(2);
+    const base = '/api/store/v2/catalog';
+    const query = 'category=money&kind=app&limit=1';
+    await insertListing('cursor-test-app', { installs: 5 });
+    try {
+      const first = await app({ cursorSecret }).request(`${base}?${query}`);
+      expect(first.status).toBe(200);
+      const page = StoreCatalogPageSchema.parse(await first.json());
+      expect(page.items.map(row => row.id)).toEqual(['pub-live']);
+      expect(page.nextCursor).toBeTruthy();
+      const cursor = page.nextCursor!;
+      const other = app({ cursorSecret });
+      const second = await other.request(`${base}?sort=top&${query}&cursor=${cursor}`);
+      expect(second.status).toBe(200);
+      expect(StoreCatalogPageSchema.parse(await second.json()).items.map(row => row.id)).toEqual(['cursor-test-app']);
+
+      const edited = (cursor.startsWith('e') ? 'a' : 'e') + cursor.slice(1);
+      for (const [filters, token] of [
+        [query, edited], [query, `${cursor}.extra`], ['kind=app&limit=1', cursor],
+        ['category=money&limit=1', cursor], ['category=money&kind=app&limit=2', cursor], [`${query}&sort=new`, cursor],
+      ]) {
+        const denied = await other.request(`${base}?${filters}&cursor=${token}`);
+        expect(denied.status, filters).toBe(400);
+        expect(await denied.json()).toEqual({ error: 'invalid_request' });
+      }
+      expect((await app({ cursorSecret: 'other-instance-secret' }).request(`${base}?${query}&cursor=${cursor}`)).status).toBe(400);
+    } finally {
+      await db.transaction(async trx => {
+        await trx.executor.deleteFrom('store_listing_versions').where('listing_id', '=', 'cursor-test-app').execute();
+        await trx.executor.deleteFrom('store_listings').where('id', '=', 'cursor-test-app').execute();
+        await trx.executor.deleteFrom('store_publishers').where('id', '=', 'pub-cursor-test-app').execute();
+      });
+    }
   });
 
   it('rate-limits per source', async () => {
