@@ -1,0 +1,103 @@
+import { useCallback, useEffect, useMemo } from "react";
+import { BrowserApp, newBrowserTabId, type BrowserAppPersistence, type BrowserComputer } from "@matrix-os/ui/browser-app";
+import { useWs9Flags } from "@matrix-os/ui/desktop";
+import { normalizeBrowserUrl, type BrowserTabsState } from "@matrix-os/contracts";
+import EmbedHost from "../embeds/EmbedHost";
+import BrowserTab from "./BrowserTab";
+import { useConnection } from "../../stores/connection";
+import { useRuntimeComputers } from "../../stores/runtime-computers";
+
+const TABS_KEY = "matrix.ws9.browser.tabs.v1:native";
+const LEGACY_SESSION_KEY = "matrix.desktop.browser.session.v1";
+const THIS_MAC = "local";
+
+/** The old Browser's tabs (max 8, This Mac) move into the new store once; the old key is then removed. */
+export function migrateLegacyBrowserSession(storage: Pick<Storage, "getItem" | "removeItem">): BrowserTabsState | null {
+  let raw: string | null;
+  try {
+    raw = storage.getItem(LEGACY_SESSION_KEY);
+  } catch (error: unknown) {
+    console.warn("[browser] Old tabs unreadable:", error instanceof Error ? error.name : "UnknownError");
+    return null;
+  }
+  if (!raw) return null;
+  storage.removeItem(LEGACY_SESSION_KEY);
+  try {
+    const parsed = JSON.parse(raw) as { tabs?: Array<{ url?: unknown }> };
+    const tabs = (Array.isArray(parsed.tabs) ? parsed.tabs : []).slice(0, 8).flatMap((tab) => {
+      const url = typeof tab?.url === "string" ? normalizeBrowserUrl(tab.url) : null;
+      return url ? [{ tabId: newBrowserTabId(), computerId: THIS_MAC, mode: "this_mac" as const, url }] : [];
+    });
+    return { version: 1, tabs, activeTabId: tabs.at(-1)?.tabId ?? null, lastComputerId: THIS_MAC };
+  } catch (error: unknown) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return null;
+  }
+}
+
+const persistence: BrowserAppPersistence = {
+  load() {
+    try {
+      const raw = window.localStorage.getItem(TABS_KEY);
+      if (raw) return JSON.parse(raw);
+      return migrateLegacyBrowserSession(window.localStorage);
+    } catch (error: unknown) {
+      console.warn("[browser] Saved tabs unreadable:", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    }
+  },
+  save(state) {
+    try {
+      window.localStorage.setItem(TABS_KEY, JSON.stringify(state));
+    } catch (error: unknown) {
+      console.warn("[browser] Tabs not saved:", error instanceof Error ? error.name : "UnknownError");
+    }
+  },
+};
+
+function Ws9NativeBrowser({ active, layoutRevision, visualScale }: { active: boolean; layoutRevision?: string; visualScale?: number }) {
+  const activeSlot = useConnection((state) => state.runtimeSlot);
+  const runtimeComputers = useRuntimeComputers((state) => state.computers);
+  const refresh = useRuntimeComputers((state) => state.refresh);
+  useEffect(() => { void refresh(); }, [refresh]);
+  const computers = useMemo<BrowserComputer[]>(() => {
+    const matrix = runtimeComputers.length > 0
+      ? runtimeComputers.slice(0, 16).map((computer) => ({
+        id: `computer:${computer.runtimeSlot}`,
+        name: computer.label,
+        kind: "cloud" as const,
+        status: computer.availability === "available" ? "online" as const : computer.availability === "starting" ? "connecting" as const : "offline" as const,
+        streamed: true,
+      }))
+      : [{ id: `computer:${activeSlot}`, name: "Main computer", kind: "cloud" as const, status: "online" as const, streamed: true }];
+    // The selected computer routes new tabs by default; This Mac browses directly.
+    matrix.sort((left, right) => (left.id === `computer:${activeSlot}` ? -1 : 0) - (right.id === `computer:${activeSlot}` ? -1 : 0));
+    return [...matrix, { id: THIS_MAC, name: "This Mac", kind: "this_mac", status: "online", streamed: false }];
+  }, [activeSlot, runtimeComputers]);
+
+  return (
+    <BrowserApp
+      platform="electron"
+      computers={computers}
+      persistence={persistence}
+      active={active}
+      renderStreamed={() => null}
+      renderPage={(tab, computer, pageActive) => computer?.kind === "this_mac"
+        ? <EmbedHost kind="browser" url={tab.url} active={pageActive} layoutRevision={layoutRevision} visualScale={visualScale} />
+        : <EmbedHost kind="browser" url={tab.url} route={tab.computerId.slice("computer:".length)} active={pageActive} layoutRevision={layoutRevision} visualScale={visualScale} />}
+    />
+  );
+}
+
+/** WS-9 C1/C2: the routed Browser app while `studio_v2_ws9` is on (and routing is not killed); otherwise today's Browser. */
+export default function NativeBrowserGate(props: { active: boolean; layoutRevision?: string; visualScale?: number }) {
+  const api = useConnection((state) => state.api);
+  const runtimeSlot = useConnection((state) => state.runtimeSlot);
+  const loadFlags = useCallback(async () => {
+    if (!api) throw new Error("not connected");
+    return api.get<unknown>("/api/ws9/flags");
+  }, [api]);
+  const flags = useWs9Flags(api ? `native:${runtimeSlot}` : null, api ? loadFlags : null);
+  if (flags?.studio_v2_ws9 && !flags.ws9_routed_browser_kill) return <Ws9NativeBrowser {...props} />;
+  return <BrowserTab {...props} />;
+}

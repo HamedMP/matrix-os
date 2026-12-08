@@ -45,6 +45,8 @@ interface EmbedServiceDeps {
   browserLabViewerAuth?: BrowserLabViewerAuth;
   renewBrowserProductSession?: () => Promise<unknown>;
   startPortForward?: (options: StartPortForwardOptions) => Promise<PortForwardHandle>;
+  /** WS-9 routed browser: the partition whose traffic goes through a computer (spec 2787 C2). */
+  routedBrowser?: { partitionFor(runtimeSlot: string): Promise<string> };
 }
 
 interface OpenRequest {
@@ -53,6 +55,8 @@ interface OpenRequest {
   appIdentity?: string;
   target?: CollaborativeAppDirectoryItem;
   url?: string;
+  /** Browser only: the runtime slot of the computer that routes this tab. */
+  route?: string;
   bounds: Bounds;
   active?: boolean;
 }
@@ -170,6 +174,9 @@ export class EmbedService {
     }
     if (request.kind === "code-editor") {
       return this.openCodeEditor(gatewayOrigin, request.bounds, request.active ?? true);
+    }
+    if (request.kind === "browser" && request.route) {
+      return this.openRoutedBrowser(request.route, request.url ?? "", request.bounds, request.active ?? true);
     }
     if (request.kind === "browser") {
       return this.openBrowser(
@@ -475,6 +482,34 @@ export class EmbedService {
       || this.pendingCodeEditors.has(embedId)
       || this.pendingApps.has(embedId)
       || this.pendingBrowsers.has(embedId);
+  }
+
+  /** A routed tab: every request goes through the computer's route; it can fail, never go direct. */
+  private async openRoutedBrowser(route: string, rawUrl: string, bounds: Bounds, active: boolean): Promise<OpenResult> {
+    const embedId = randomUUID();
+    let url: URL;
+    try {
+      url = new URL(rawUrl);
+    } catch (err: unknown) {
+      if (!(err instanceof TypeError)) throw err;
+      return { embedId, state: "failed" };
+    }
+    if ((url.protocol !== "http:" && url.protocol !== "https:") || !this.deps.routedBrowser) return { embedId, state: "failed" };
+    try {
+      const partition = await this.deps.routedBrowser.partitionFor(route);
+      this.manager.open("browser", null, bounds, url.toString(), {
+        id: embedId,
+        active,
+        partition,
+        allowedOrigins: [url.origin],
+        allowPublicNavigation: true,
+        onState: (state) => this.deps.emitState(embedId, state),
+      });
+      return { embedId, state: "loading" };
+    } catch (err: unknown) {
+      console.warn("[embed-service] routed browser open failed:", err instanceof Error ? err.name : "UnknownError");
+      return { embedId, state: "failed" };
+    }
   }
 
   private async openBrowser(

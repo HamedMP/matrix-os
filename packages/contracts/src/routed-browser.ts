@@ -41,7 +41,9 @@ export type BrowserTabsState = z.infer<typeof BrowserTabsStateSchema>;
 export function normalizeBrowserUrl(input: string): string | null {
   const trimmed = input.trim();
   if (!trimmed || trimmed.length > BROWSER_URL_MAX) return null;
-  const candidate = /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  // `localhost:5173/x` is a host and port, not a scheme; only `scheme://` or a known scheme is taken as written.
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) || /^(javascript|data|file|about|mailto|blob|vbscript|chrome|view-source):/i.test(trimmed);
+  const candidate = hasScheme ? trimmed : `https://${trimmed}`;
   try {
     const url = new URL(candidate);
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
