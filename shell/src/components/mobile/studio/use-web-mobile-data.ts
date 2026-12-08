@@ -2,12 +2,15 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import {
   HITSTOP_MS,
+  MAX_DECISION_VIEWS,
   connectionView,
   decisionRequest,
+  keepNewest,
   mergeInbox,
   studioTotals,
   summaryFailingSince,
   viewForResult,
+  withDecisionView,
   type ApprovalOption,
   type ComputerInboxState,
   type ConnectionView,
@@ -116,6 +119,9 @@ function newClientRequestId(): string {
 /** Approve/deny at once with a short hitstop, Undo until the agent resumes (MB-I4, D16). */
 export function useWebDecide(computers: readonly StudioComputer[], onSettled: () => void) {
   const [views, setViews] = useState<Record<string, DecisionView>>({});
+  // The item as it was when its decision applied: the refresh strips its approval or drops the row,
+  // and Undo still needs both (D16, same as Native Mobile).
+  const [decided, setDecided] = useState<Record<string, MergedInboxItem>>({});
   const [requestIds] = useState(() => new Map<string, string>());
   const find = (id: string) => computers.find((computer) => computer.id === id);
 
@@ -123,7 +129,7 @@ export function useWebDecide(computers: readonly StudioComputer[], onSettled: ()
     const key = `${item.computerId}/${item.id}`;
     const computer = find(item.computerId);
     if (!computer || !item.approval) return;
-    setViews((current) => ({ ...current, [key]: { phase: "sending", option } }));
+    setViews((current) => withDecisionView(current, key, { phase: "sending", option }));
     let requestId = requestIds.get(key);
     if (!requestId) {
       if (requestIds.size >= 512) requestIds.clear();
@@ -136,11 +142,15 @@ export function useWebDecide(computers: readonly StudioComputer[], onSettled: ()
         decideOnWeb(computer, item.approval.approvalId, decisionRequest(item, option, requestId, "phone browser")),
         reduceMotion ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, HITSTOP_MS)),
       ]);
-      setViews((current) => ({ ...current, [key]: viewForResult(option, result) }));
+      const view = viewForResult(option, result);
+      setViews((current) => withDecisionView(current, key, view));
+      if (view.phase === "applied" && view.undo === "available") {
+        setDecided((current) => ({ ...keepNewest(current, MAX_DECISION_VIEWS - 1), [key]: item }));
+      }
       onSettled();
     } catch (error: unknown) {
       console.warn("[web-mobile] decision failed", error instanceof Error ? error.name : typeof error);
-      setViews((current) => ({ ...current, [key]: { phase: "failed", option } }));
+      setViews((current) => withDecisionView(current, key, { phase: "failed", option }));
     }
   };
 
@@ -148,26 +158,37 @@ export function useWebDecide(computers: readonly StudioComputer[], onSettled: ()
     const key = `${item.computerId}/${item.id}`;
     const view = views[key];
     const computer = find(item.computerId);
-    if (!computer || !item.approval || view?.phase !== "applied" || !view.decisionId || !view.revision || view.undo !== "available") return;
+    const approvalId = decided[key]?.approval?.approvalId ?? item.approval?.approvalId;
+    if (!computer || !approvalId || view?.phase !== "applied" || !view.decisionId || !view.revision || view.undo !== "available") return "failed" as const;
     setViews((current) => ({ ...current, [key]: { ...view, undo: "undoing" } }));
     try {
-      const result = await revokeOnWeb(computer, item.approval.approvalId, { decisionId: view.decisionId, revision: view.revision, device: "phone browser" });
+      const result = await revokeOnWeb(computer, approvalId, { decisionId: view.decisionId, revision: view.revision, device: "phone browser" });
       if (result.outcome === "revoked") {
         requestIds.delete(key);
-        setViews((current) => {
-          const next = { ...current };
+        const drop = <T,>(record: Record<string, T>) => {
+          const next = { ...record };
           delete next[key];
           return next;
-        });
+        };
+        setViews(drop);
+        setDecided(drop);
         onSettled();
-      } else {
-        setViews((current) => ({ ...current, [key]: { ...view, undo: "gone" } }));
+        return "revoked" as const;
       }
+      setViews((current) => ({ ...current, [key]: { ...view, undo: "gone" } }));
+      return "conflict" as const;
     } catch (error: unknown) {
       console.warn("[web-mobile] undo failed", error instanceof Error ? error.name : typeof error);
       setViews((current) => ({ ...current, [key]: { ...view, undo: "available" } }));
+      return "failed" as const;
     }
   };
 
-  return { decide, undo, viewOf: (item: MergedInboxItem) => views[`${item.computerId}/${item.id}`] };
+  return {
+    decide,
+    undo,
+    viewOf: (item: MergedInboxItem) => views[`${item.computerId}/${item.id}`],
+    /** The item a decision applied to, while it can still be undone (the list may no longer have it). */
+    decidedItem: (key: string): MergedInboxItem | undefined => decided[key],
+  };
 }

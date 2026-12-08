@@ -39,7 +39,8 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
   const count = needsYouCount(inbox);
   const empty = inboxEmptyMessage(inbox);
   const items = segment === "needs_you" ? inbox.needsYou : inbox.earlier;
-  const open = openItem ? [...inbox.needsYou, ...inbox.earlier].find((item) => `${item.computerId}/${item.id}` === openItem) : undefined;
+  // After a decision the refresh may drop the row; keep it while Undo is possible.
+  const open = openItem ? [...inbox.needsYou, ...inbox.earlier].find((item) => `${item.computerId}/${item.id}` === openItem) ?? decisions.decidedItem(openItem) : undefined;
 
   if (openItem) return <InboxItemView item={open} view={open ? decisions.viewOf(open) : undefined} now={now} onBack={() => openInboxItem(null)} decisions={decisions} onOpenSession={onOpenSession} />;
 
@@ -85,12 +86,18 @@ function InboxItemView({ item, view, now, onBack, decisions, onOpenSession }: {
   decisions: ReturnType<typeof useWebDecide>;
   onOpenSession: (computerId: string, sessionRef: string) => void;
 }) {
+  const [undoFailed, setUndoFailed] = useState(false);
+  const undoWithNotice = async (target: MergedInboxItem) => {
+    setUndoFailed(false);
+    if ((await decisions.undo(target)) === "failed") setUndoFailed(true);
+  };
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pt-[max(env(safe-area-inset-top),12px)]">
       <button type="button" onClick={onBack} className="min-h-11 self-start text-sm font-medium">Back</button>
       {!item ? <p data-testid="web-inbox-item-gone">This item is no longer waiting. It was answered or cleared on another device.</p> : (
         <>
-          <DecisionNotice view={view} onUndo={() => void decisions.undo(item)} />
+          <DecisionNotice view={view} onUndo={() => void undoWithNotice(item)} />
+          {undoFailed ? <p role="alert" className="text-sm">Couldn&apos;t undo. Your answer still stands; try again.</p> : null}
           <h1 className="text-lg font-semibold">{item.title}</h1>
           <p className="text-xs text-muted-foreground">{[item.actor.name, item.actor.harness, item.computerLabel].filter(Boolean).join(" · ")}</p>
           {item.approval && view?.phase !== "applied" && view?.phase !== "elsewhere" ? (

@@ -37,7 +37,7 @@ function routes(overrides: Record<string, () => Response> = {}) {
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     for (const [prefix, respond] of Object.entries(overrides)) if (url.includes(prefix)) return respond();
-    if (url.endsWith("/api/auth/computers")) {
+    if (url.includes("/api/auth/computers")) {
       return json({ items: [{ handle: "alice", runtimeSlot: "primary", label: "Main Computer", availability: "available", kind: "customer", gatewayPath: "/vm/alice", capabilities: [] }], hasMore: false, limit: 20, selectedSlot: "primary" });
     }
     if (url.includes("/api/terminal/workspaces")) {
@@ -101,7 +101,7 @@ describe("Web Mobile Studio (spec 2794 A6)", () => {
   });
 
   it("opens a session of this computer in the terminal, and says when it only knows this computer", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(routes({ "/api/auth/computers": () => json({}, 500) }));
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes({ "/api/auth/computers": () => json({}, 404) }));
     renderSwitch();
     expect(await screen.findByText("This computer only")).toBeInTheDocument();
     fireEvent.click(await screen.findByText("fix-ci · claude"));
@@ -223,7 +223,7 @@ describe("Web Mobile honesty and reach (Greptile #4134)", () => {
 
   it("offers the session for an inbox item that is not an approval", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(routes({
-      "/api/auth/computers": () => json({}, 500),
+      "/api/auth/computers": () => json({}, 404),
       "/api/agents/inbox": () => json({ nextCursor: null, counts: {}, items: [{
         id: "33333333-3333-4333-8333-333333333333", source: "agent", sourceRef: "x", kind: "question", state: "open", revision: 1,
         title: "Which branch?", preview: "main or dev?", harness: "codex", computerId: null,
@@ -268,5 +268,57 @@ describe("Web Mobile stale summaries (Greptile #4134)", () => {
     render(<StudioTab data={data as never} now={NOW} onOpen={() => undefined} />);
     expect(screen.getByText("build")).toBeInTheDocument();
     expect(screen.getByText("Offline · last updated 2m ago")).toBeInTheDocument();
+  });
+});
+
+describe("Web Mobile computers and Undo (Greptile #4134 round 2)", () => {
+  beforeEach(() => {
+    mockFlag = true;
+    useMobileShellStore.setState({ tab: "studio", selection: "all", filter: "all", openSession: null, openItem: null, classic: false });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("asks for paired computers too, and a failing list is an error, never this-computer-only", async () => {
+    const { listWebComputers } = await import("../../shell/src/components/mobile/studio/web-mobile-data");
+    const ok = vi.fn(async () => json({ items: [], hasMore: false, limit: 20, selectedSlot: null }));
+    await listWebComputers("https://app.matrix-os.com", "https://app.matrix-os.com/vm/alice", ok as unknown as typeof fetch);
+    expect(String((ok.mock.calls[0] as unknown[])[0])).toBe("https://app.matrix-os.com/api/auth/computers?include=owned");
+    const failing = vi.fn(async () => json({}, 503));
+    await expect(listWebComputers("https://app.matrix-os.com", "https://app.matrix-os.com/vm/alice", failing as unknown as typeof fetch)).rejects.toThrow();
+    const absent = vi.fn(async () => json({}, 404));
+    await expect(listWebComputers("https://box.example", "https://box.example", absent as unknown as typeof fetch)).resolves.toMatchObject({ thisComputerOnly: true });
+  });
+
+  it("recognises this page's own computer in either runtime URL form", async () => {
+    const { isThisComputer } = await import("../../shell/src/components/mobile/studio/web-mobile-data");
+    const mac = { baseUrl: "https://app.matrix-os.com/vm/alice?runtime=mac", kind: "owned" } as never;
+    expect(isThisComputer(mac, "https://app.matrix-os.com/vm/alice/~runtime/mac")).toBe(true);
+    expect(isThisComputer(mac, "https://app.matrix-os.com/vm/alice")).toBe(false);
+    const primary = { baseUrl: "https://app.matrix-os.com/vm/alice", kind: "customer" } as never;
+    expect(isThisComputer(primary, "https://app.matrix-os.com/vm/alice/")).toBe(true);
+  });
+
+  it("keeps Undo after the refresh drops the approval from the item", async () => {
+    let decided = false;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/decision")) decided = true;
+      if (decided && url.includes("/api/agents/inbox")) return json({ nextCursor: null, counts: {}, items: [] });
+      if (url.includes("/revoke")) return json({ approval: wireApproval({ state: "pending", revision: 6 }), revoked: true });
+      return routes()(input, init);
+    });
+    renderSwitch();
+    await screen.findByText("fix-ci · claude");
+    fireEvent.click(screen.getByRole("tab", { name: /^Inbox/ }));
+    const row = await screen.findByTestId(/web-inbox-row-/);
+    fireEvent.click(within(row).getAllByRole("button")[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    await waitFor(() => expect(decided).toBe(true));
+    await act(async () => { fireEvent.click(undo); });
+    await waitFor(() => expect(vi.mocked(globalThis.fetch).mock.calls.some(([u]) => String(u).includes("/revoke"))).toBe(true));
   });
 });
