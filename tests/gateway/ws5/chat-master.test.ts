@@ -33,6 +33,7 @@ it("keeps exactly one master chat per owner and scope across repeated and interl
   expect(a.record.chat.id).toBe(b.record.chat.id);
   expect(c.record.chat.id).toBe(a.record.chat.id);
   const project = await masters.ensure(owner, "project:matrix-os");
+  expect(project.record.projectId).toBe("matrix-os");
   expect(project.record.chat.id).not.toBe(a.record.chat.id);
   const rows = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chats WHERE master_scope IS NOT NULL`.execute(fixture.db);
   expect(rows.rows[0]?.count).toBe("2");
