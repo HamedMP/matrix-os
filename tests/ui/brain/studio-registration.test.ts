@@ -29,3 +29,20 @@ describe("Brain Studio registration", () => {
     expect(host.openTab.mock.calls[0]![0]).toMatchObject({ computerId: "local" });
   });
 });
+
+describe("Settings → Brain (WS-15 registry)", () => {
+  it("lists one Brain page in the AI group behind the Brain flag, loading the host's panel", async () => {
+    const { settingsPages, visibleSettingsPages } = await import("../../../packages/ui/src/settings/registry.js");
+    const { registerBrainSettingsPage, BRAIN_STUDIO_FLAG } = await import("../../../packages/ui/src/brain/studio-registration.js");
+    settingsPages.clear();
+    const Panel = () => null;
+    const remove = registerBrainSettingsPage(async () => Panel);
+    const page = settingsPages.get("brain");
+    expect(page).toMatchObject({ id: "brain", group: "ai", label: "Brain", flag: BRAIN_STUDIO_FLAG });
+    expect(await page!.load()).toBe(Panel);
+    expect(visibleSettingsPages(settingsPages.list(), (flag) => flag !== BRAIN_STUDIO_FLAG)).toEqual([]);
+    expect(() => registerBrainSettingsPage(async () => Panel)).not.toThrow();
+    remove();
+    expect(settingsPages.get("brain")).toBeUndefined();
+  });
+});

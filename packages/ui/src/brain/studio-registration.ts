@@ -2,6 +2,7 @@ import { Brain, NotebookPen } from "lucide-react";
 import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import { registerRailItem, registerStudioCommand } from "../studio/registry/registries.js";
 import type { StudioHost } from "../studio/registry/studio-host.js";
+import { registerSettingsPage, settingsPages, type SettingsPage } from "../settings/registry.js";
 
 /** Brain's own flag; the Studio host hides every entry whose flag resolves off (R7). */
 export const BRAIN_STUDIO_FLAG = "studio_v2_brain";
@@ -35,4 +36,17 @@ export function registerBrainStudio(host: StudioHost, options: BrainStudioOption
     }),
   ];
   return () => { for (const remove of undo.reverse()) remove(); };
+}
+
+/**
+ * Settings → Brain (spec S-4/S-5, WS-15 registry). The page entry is shared; each host supplies the
+ * panel bound to its own Brain client. Registering twice (HMR, two host entry points) is a no-op.
+ */
+export function registerBrainSettingsPage(load: SettingsPage["load"]): () => void {
+  if (settingsPages.get("brain")) return () => undefined;
+  return registerSettingsPage({
+    id: "brain", group: "ai", order: 40, label: "Brain", icon: Brain, flag: BRAIN_STUDIO_FLAG,
+    keywords: ["memory", "notes", "pause", "privacy", "learning"],
+    load,
+  });
 }

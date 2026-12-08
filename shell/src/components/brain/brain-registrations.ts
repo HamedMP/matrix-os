@@ -4,8 +4,10 @@
  * itself mounts through WS-9's registerBuiltinSurface (register-brain-surface.tsx).
  */
 import type { StudioHost } from "@matrix-os/ui/studio";
-import { registerBrainStudio as registerBrainEntries } from "@matrix-os/ui/brain-studio";
+import { registerBrainSettingsPage, registerBrainStudio as registerBrainEntries } from "@matrix-os/ui/brain-studio";
 
 export function registerBrainStudio(host: StudioHost): () => void {
-  return registerBrainEntries(host);
+  const removeEntries = registerBrainEntries(host);
+  const removeSettings = registerBrainSettingsPage(async () => (await import("./BrainSettingsPage")).default);
+  return () => { removeSettings(); removeEntries(); };
 }
