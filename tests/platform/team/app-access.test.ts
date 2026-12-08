@@ -23,6 +23,7 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
   let clock: Date;
   let actor: string;
   let scopeId: string;
+  let adminRole = "org:admin";
 
   beforeEach(async () => {
     fixture = await createTestPlatformDb();
@@ -37,10 +38,11 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
         listOrganizationsForActor: async (actorId) => ([owner, admin, member].includes(actorId) ? [org] : []),
         listMembers: async () => ({
           organization: { organizationId: org, name: "Northwind", slug: "northwind", aiSubmission: "members", sourceUpdatedAt: new Date(1_000) },
-          members: [owner, admin, member].map((actorId) => ({ membershipId: `orgmem_${actorId}`, actorId, role: actorId === admin ? "org:admin" : "org:member", sourceUpdatedAt: new Date(1_000) })),
+          members: [owner, admin, member].map((actorId) => ({ membershipId: `orgmem_${actorId}`, actorId, role: actorId === admin ? adminRole : "org:member", sourceUpdatedAt: new Date(1_000) })),
         }),
       },
     });
+    adminRole = "org:admin";
     await projection.reconcile(org);
     scopeId = randomUUID();
     await sql`INSERT INTO collaboration_directory (scope_id, runtime_id, owner_id, kind, organization_id, audience, authority_generation, metadata_revision, last_event_id, updated_at, app_id, app_name, app_state)
@@ -159,5 +161,16 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
     const call = await app();
     actor = owner;
     expect(await (await call("GET", `/api/team/apps/${scopeId}/viewer`)).json()).toEqual({ state: "owner", scopeId, appName: "Expense approvals", organizationName: "Northwind" });
+  });
+
+  it("a just-demoted admin can no longer read or decide requests (#4127: refreshes the role first)", async () => {
+    await stopSharing();
+    const call = await app();
+    const request = AccessRequestSchema.parse(await (await call("POST", `/api/team/apps/${scopeId}/access-requests`, { message: "please" })).json());
+    actor = admin;
+    expect((await call("GET", `/api/team/apps/${scopeId}/access-requests`)).status).toBe(200);
+    adminRole = "org:member"; // Clerk demotes Rosa; the local evidence is seconds old.
+    expect((await call("GET", `/api/team/apps/${scopeId}/access-requests`)).status).toBe(403);
+    expect((await call("POST", `/api/team/access-requests/${request.requestId}/decide`, { decision: "approve", revision: request.revision })).status).toBe(403);
   });
 });
