@@ -8,14 +8,14 @@ import type { Kysely } from 'kysely';
 import { matrixChatHandoffUrl } from '@matrix-os/contracts';
 import { createApprovalLinkIssuer, createApprovalLinks, type ApprovalLinkDatabase } from '../messaging-rabbit/approval-links.js';
 import { createApprovalRoutes } from '../messaging-rabbit/approval-routes.js';
-import { createRabbitOutbox, OUTBOX_PREVIOUS_KEYS, type DeliveryOutcome, type OutboxItem, type RabbitOutboxDatabase } from '../messaging-rabbit/outbox.js';
+import { createRabbitOutbox, type DeliveryOutcome, type OutboxItem, type RabbitOutboxDatabase } from '../messaging-rabbit/outbox.js';
+import { resolveMessagingPayloadKeys } from '../messaging-rabbit/payload-keys.js';
 import { createMessagingAnalytics } from '../messaging-rabbit/analytics.js';
 import { createNotifyRoutes, createRabbitNotifier } from '../messaging-rabbit/notify-routes.js';
 import { TelegramSendError } from '../telegram/bot-api.js';
 import { sendWhatsAppText, WhatsAppSendError } from './cloud-api.js';
 import { getRunningUserMachineByHandle } from '../db.js';
 import { buildPlatformVerificationToken, timingSafeTokenEquals } from '../platform-token.js';
-import { hkdfSync } from 'node:crypto';
 import { sql } from 'kysely';
 import { createPrimaryAgentTargetResolver } from './primary-target.js';
 import { createWhatsAppService } from './service.js';
@@ -155,13 +155,7 @@ export function createConfiguredWhatsAppRuntime(deps: {
  * (comma-separated base64 keys) and the derived key that an explicit key takes over from.
  */
 export function payloadKeyFor(env: NodeJS.ProcessEnv, secret: string): { current: Buffer; previous: Buffer[] } | null {
-  const decode = (value: string | undefined) => { const key = value ? Buffer.from(value.trim(), 'base64') : null; return key?.length === 32 ? key : null; };
-  const explicit = decode(env.MESSAGING_PAYLOAD_KEY);
-  const derived = secret.length >= 32 ? Buffer.from(hkdfSync('sha256', Buffer.from(secret), Buffer.alloc(0), 'matrix-rabbit-outbox-v1', 32)) : null;
-  const current = explicit ?? derived;
-  if (!current) return null;
-  const listed = (env.MESSAGING_PAYLOAD_KEY_PREVIOUS ?? '').split(',').slice(0, OUTBOX_PREVIOUS_KEYS).flatMap((value) => decode(value) ?? []);
-  return { current, previous: [...listed, ...(derived ? [derived] : [])].filter((key) => !key.equals(current)).slice(0, OUTBOX_PREVIOUS_KEYS) };
+  return resolveMessagingPayloadKeys(env, secret, 'matrix-rabbit-outbox-v1');
 }
 
 /** R-W6: WhatsApp allows free-form messages for 24 h after the user's last message; treated as closed at 23 h 50 min. */
