@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useMatrixAgent, useMatrixAgentStore } from "./matrix-agent-store.js";
 import { rabbitAriaLabel } from "./rabbit-attention.js";
@@ -14,16 +14,33 @@ export const HOLD_TO_TALK_MS = 350;
  * Web Mobile rabbit (spec surface matrix, Q10): a fixed bottom-right button above the
  * dock and the home indicator. Tap opens the agent sheet; press and hold talks.
  */
-export function MobileRabbitFab({ zIndex, onHoldStart, onHoldEnd }: { zIndex: number; onHoldStart?: () => void; onHoldEnd?: () => void }) {
+export function MobileRabbitFab({ zIndex, onHoldStart, onHoldEnd, bottomClearancePx }: {
+  zIndex: number; onHoldStart?: () => void; onHoldEnd?: () => void;
+  /** Height of a bottom tab bar to stay above (before the safe area); the default clears the classic dock. */
+  bottomClearancePx?: number;
+}) {
   const store = useMatrixAgentStore();
   const attention = useMatrixAgent((snapshot) => snapshot.attention);
   const open = useMatrixAgent((snapshot) => snapshot.open);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holding = useRef(false);
+  const holdEnd = useRef(onHoldEnd);
+  useEffect(() => { holdEnd.current = onHoldEnd; }, [onHoldEnd]);
+  // Leaving (unmount or the sheet opening) cancels a pending hold and ends an active one.
+  useEffect(() => {
+    if (!open) return;
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    if (holding.current) { holding.current = false; holdEnd.current?.(); }
+  }, [open]);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+    if (holding.current) { holding.current = false; holdEnd.current?.(); }
+  }, []);
   if (open || typeof document === "undefined") return null;
   const clear = () => { if (timer.current) clearTimeout(timer.current); timer.current = null; };
   return createPortal(<button type="button" aria-label={rabbitAriaLabel(attention)} data-state={attention.state} data-testid="mobile-rabbit"
-    className="matrix-agent-bubble matrix-agent-fab" style={{ zIndex }}
+    className="matrix-agent-bubble matrix-agent-fab"
+    style={{ zIndex, ...(bottomClearancePx !== undefined ? { bottom: `calc(env(safe-area-inset-bottom, 0px) + ${Math.max(0, Math.round(bottomClearancePx)) + 16}px)` } : {}) }}
     onContextMenu={(event) => event.preventDefault()}
     onPointerDown={() => {
       clear();

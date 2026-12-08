@@ -100,3 +100,51 @@ export function useVoiceFlag(flag: VoiceFlag, source: FeatureFlagSource | undefi
 export function useStudioV2VoiceEnabled(source: FeatureFlagSource | undefined, devFlags?: string): boolean {
   return useVoiceFlag(STUDIO_V2_VOICE_FLAG, source, devFlags);
 }
+
+/**
+ * One flag subscription per renderer: three PostHog listeners in total however many
+ * components ask (the source caps pending listeners). Hosts create it once at module
+ * scope and read it with `useVoiceFlagStore`.
+ */
+export function createVoiceFlagStore(source: FeatureFlagSource | undefined, devFlags?: string) {
+  const posthog: VoiceFlagValues = {};
+  const listeners = new Set<() => void>();
+  let unsubscribe: Array<() => void> = [];
+  let snapshot = { voice: false, localStt: false };
+  const compute = () => {
+    const overrides = [parseMatrixFlags(readStoredFlags()), parseMatrixFlags(devFlags)];
+    const platform = source ? posthog : {};
+    const next = { voice: resolveVoiceFlag(STUDIO_V2_VOICE_FLAG, overrides, platform), localStt: resolveVoiceFlag(STUDIO_V2_VOICE_LOCAL_STT_FLAG, overrides, platform) };
+    if (next.voice !== snapshot.voice || next.localStt !== snapshot.localStt) {
+      snapshot = next;
+      for (const listener of [...listeners]) listener();
+    }
+  };
+  const start = () => {
+    if (source) {
+      for (const flag of VOICE_FLAGS) {
+        unsubscribe.push(source.subscribe(flag, (enabled) => { posthog[flag] = enabled === true ? true : undefined; compute(); }));
+      }
+    }
+    const offStorage = subscribeStorage(compute);
+    unsubscribe.push(offStorage);
+    compute();
+  };
+  return {
+    subscribe(listener: () => void): () => void {
+      if (listeners.size === 0) start();
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) { for (const off of unsubscribe) off(); unsubscribe = []; }
+      };
+    },
+    getSnapshot: () => snapshot,
+  };
+}
+export type VoiceFlagStore = ReturnType<typeof createVoiceFlagStore>;
+
+const OFF = { voice: false, localStt: false };
+export function useVoiceFlagStore(store: VoiceFlagStore): { voice: boolean; localStt: boolean } {
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, () => OFF);
+}
