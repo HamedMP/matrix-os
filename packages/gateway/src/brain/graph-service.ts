@@ -10,6 +10,8 @@ import type { VaultIndex } from "./indexer/vault-index.js";
 
 const MAX_ITEMS = 50_000;
 const MAX_LINK_ROWS = 200_000;
+/** Edges kept while resolving links (one link may name several same-named notes). */
+const MAX_EXPANDED_EDGES = 200_000;
 
 export function graphNodeType(path: string): BrainGraphNodeType {
   if (path.startsWith("People/")) return "person";
@@ -30,7 +32,7 @@ export interface GraphQuery {
  * or title). Capped at 2,000 nodes and 8,000 edges, best-connected first, with an honest hidden count.
  */
 export class BrainGraphService {
-  constructor(private readonly db: Kysely<BrainDatabase>, private readonly index: VaultIndex) {}
+  constructor(private readonly db: Kysely<BrainDatabase>, private readonly index: VaultIndex, private readonly maxExpandedEdges = MAX_EXPANDED_EDGES) {}
 
   async graph(query: GraphQuery): Promise<BrainGraph> {
     const sourceId = await this.index.sourceId();
@@ -60,8 +62,13 @@ export class BrainGraphService {
     const adjacency = new Map<string, Set<string>>();
     const edgeKeys = new Set<string>();
     const allEdges: Array<{ source: string; target: string }> = [];
+    // Same-name expansion is bounded while building, so many notes sharing one name cannot blow up
+    // memory before the display caps apply; past the bound the graph reports linksTruncated.
+    let expansionTruncated = false;
     for (const link of links) {
+      if (expansionTruncated) break;
       for (const target of byName.get(link.to_target) ?? []) {
+        if (allEdges.length >= this.maxExpandedEdges) { expansionTruncated = true; break; }
         if (target === link.from_item_id) continue;
         const key = `${link.from_item_id}>${target}`;
         if (edgeKeys.has(key)) continue;
@@ -108,6 +115,6 @@ export class BrainGraphService {
     const nodes = candidates.slice(0, BRAIN_GRAPH_MAX_NODES);
     const included = new Set(nodes.map((node) => node.id));
     const edges = allEdges.filter((edge) => included.has(edge.source) && included.has(edge.target)).slice(0, BRAIN_GRAPH_MAX_EDGES);
-    return { nodes, edges, hiddenCount: candidates.length - nodes.length, typeCounts, focus: query.focus ?? null, linksTruncated };
+    return { nodes, edges, hiddenCount: candidates.length - nodes.length, typeCounts, focus: query.focus ?? null, linksTruncated: linksTruncated || expansionTruncated };
   }
 }
