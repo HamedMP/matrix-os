@@ -66,12 +66,15 @@ describe("offline action queue (MB-S7)", () => {
     const storage = { getItem: jest.fn(() => new Promise<string | null>((resolve) => { release = resolve; })), setItem: jest.fn(async () => undefined) };
     let n = 0;
     const queue = createOfflineActionQueue({ storage, ownerId: "u", newId: () => `00000000-0000-4000-8000-00000000000${n++}` });
-    const replaying = queue.replay(async () => undefined);
+    const sent: unknown[] = [];
+    const replaying = queue.replay(async (entry) => { sent.push(entry.action); });
     const enqueued = queue.enqueue({ kind: "pin", computerId: "a:primary", sessionId: "s1", pinned: true });
     release(null);
     await replaying;
     await enqueued;
-    expect((await queue.list()).map((entry) => entry.action)).toEqual([{ kind: "pin", computerId: "a:primary", sessionId: "s1", pinned: true }]);
+    // Sent by the replay or still queued, exactly once: never lost.
+    const queued = (await queue.list()).map((entry) => entry.action);
+    expect([...sent, ...queued]).toEqual([{ kind: "pin", computerId: "a:primary", sessionId: "s1", pinned: true }]);
   });
 
   it("keeps one rename per session, with the latest name and the original base revision (Greptile #4131)", async () => {
@@ -108,5 +111,45 @@ describe("offline action queue (MB-S7)", () => {
     });
     expect(sent).toEqual(["a:primary"]);
     expect((await queue.list()).map((entry) => entry.action.computerId)).toEqual(["a:mac"]);
+  });
+
+  it("serializes overlapping replays so no entry is sent twice or removed unsent (Greptile #4131)", async () => {
+    let n = 0;
+    const queue = createOfflineActionQueue({ storage: { getItem: async () => null, setItem: async () => undefined }, ownerId: "u", newId: () => `00000000-0000-4000-8000-00000000000${n++}` });
+    await queue.enqueue({ kind: "pin", computerId: "a:primary", sessionId: "s1", pinned: true });
+    await queue.enqueue({ kind: "pin", computerId: "a:primary", sessionId: "s2", pinned: true });
+    const sent: string[] = [];
+    const send = async (entry: { action: { sessionId: string } }) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      sent.push(entry.action.sessionId);
+    };
+    await Promise.all([queue.replay(send), queue.replay(send)]);
+    expect(sent).toEqual(["s1", "s2"]);
+    expect(await queue.list()).toEqual([]);
+  });
+
+  it("keeps a rename made while that session's rename is being sent (Greptile #4131)", async () => {
+    let n = 0;
+    const queue = createOfflineActionQueue({ storage: { getItem: async () => null, setItem: async () => undefined }, ownerId: "u", newId: () => `00000000-0000-4000-8000-00000000000${n++}` });
+    await queue.enqueue({ kind: "rename", computerId: "a:primary", sessionId: "s1", name: "one", baseRevision: 3 });
+    let first = true;
+    await queue.replay(async () => {
+      if (!first) throw new KeepQueuedEntry();
+      first = false;
+      await queue.enqueue({ kind: "rename", computerId: "a:primary", sessionId: "s1", name: "two", baseRevision: 4 });
+    });
+    expect((await queue.list()).map((entry) => entry.action)).toEqual([{ kind: "rename", computerId: "a:primary", sessionId: "s1", name: "two", baseRevision: 4 }]);
+  });
+});
+
+describe("rename refusals (Greptile #4131)", () => {
+  it("treats only a definite refusal as permanent", () => {
+    const { isPermanentRefusal } = require("../../lib/client");
+    const { AuthenticatedRequestError } = require("../../lib/requests/http");
+    expect(isPermanentRefusal(new AuthenticatedRequestError("x", 409))).toBe(true);
+    expect(isPermanentRefusal(new AuthenticatedRequestError("x", 404))).toBe(true);
+    expect(isPermanentRefusal(new AuthenticatedRequestError("x", 503))).toBe(false);
+    expect(isPermanentRefusal(new AuthenticatedRequestError("x"))).toBe(false);
+    expect(isPermanentRefusal(new TypeError("Network request failed"))).toBe(false);
   });
 });
