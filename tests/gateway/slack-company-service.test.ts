@@ -579,6 +579,32 @@ describe("durable Slack company requests use canonical shared Chat admission", (
   });
 
 
+  it("adds the teleport line to the stored and published reply and still authorizes publication (R-S6)", async () => {
+    const report = vi.fn();
+    service = new SlackCompanyService({ ...options, progress: { report }, teleportOrigin: "https://app.matrix-os.com" });
+    const published: string[] = [];
+    sendReply.mockImplementation(async (reply) => {
+      published.push(reply.text);
+      expect(await service.authorizePublication({ organizationId: "org_team", actorId: actors.owner, scopeId: ids.scope, appId: "A123", teamId: "T123",
+        eventId: "Ev123", textDigest: createHash("sha256").update(reply.text, "utf8").digest("hex") })).toBe(true);
+      return { status: "sent", messageTs: "1790766001.000001" };
+    });
+    await service.receive(envelope); await service.drain();
+    expect(report).toHaveBeenLastCalledWith(envelope, [{ label: "Read your request", done: true }, { label: "Working on it", done: false }]);
+    completed = true; await service.drain();
+    expect(published).toHaveLength(1);
+    expect(published[0]).toMatch(/^Ship <@U123> & <!channel>\n\nOpen the live session in Matrix: https:\/\/app\.matrix-os\.com\/open\?chat=/);
+    expect(report).toHaveBeenCalledWith(envelope, expect.arrayContaining([{ label: "Answer ready", done: true }]));
+  });
+
+  it("shows Still working after 10 minutes of silence (R-X1 local timer)", async () => {
+    const report = vi.fn();
+    service = new SlackCompanyService({ ...options, progress: { report } });
+    await service.receive(envelope); await service.drain();
+    currentTime = new Date(now.getTime() + 10 * 60_000 + 1); await service.drain();
+    expect(report).toHaveBeenLastCalledWith(envelope, expect.arrayContaining([{ label: "Still working…", done: false }]));
+  });
+
   // Formal-verification counterpart (quality bar 9, spec 2795 models/slack-storage.als): over arbitrary
   // mentions, threads, context failures and Brain approval, nothing fetched from the thread is persisted.
   it("never persists fetched thread text on any ingest path (property)", async () => {

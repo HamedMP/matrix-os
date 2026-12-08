@@ -1,5 +1,6 @@
 import { truncateSlackText } from "./text-boundary.js";
-import { SLACK_CONTEXT_TRANSIENT_NOTE, SLACK_CONTEXT_UNAVAILABLE_NOTE, SLACK_EPHEMERAL_CONTEXT_MAX_BYTES } from "@matrix-os/contracts";
+import { matrixChatHandoffUrl, SLACK_CONTEXT_TRANSIENT_NOTE, SLACK_CONTEXT_UNAVAILABLE_NOTE, SLACK_EPHEMERAL_CONTEXT_MAX_BYTES, SLACK_TELEPORT_LABEL } from "@matrix-os/contracts";
+import type { SlackChecklistItem } from "./progress-reporter.js";
 import { SlackEphemeralContext } from "./ephemeral-context.js";
 import { z } from "zod/v4";
 import { createHash } from "node:crypto";
@@ -35,6 +36,10 @@ export interface SlackCompanyOptions {
   brain?: Pick<CompanyBrainService, "retrieveForRun" | "captureSlackMention" | "verifyEvidence">;
   /** R-S8: fetched thread context reaches the run only through this in-memory holder. */
   ephemeral?: SlackEphemeralContext;
+  /** R-S4: the in-place progress checklist (throttled by the reporter and the platform). */
+  progress?: { report(envelope: SlackHomeEnvelope, items: SlackChecklistItem[]): void };
+  /** R-S6: the platform origin for "Open the live session in Matrix"; the URL grants no access on its own. */
+  teleportOrigin?: string;
   now?: () => Date;
 }
 
@@ -105,12 +110,12 @@ export class SlackCompanyService {
     const {binding}=await this.binding(inbox);
     const result=await this.options.readResult({ownerId:envelope.ownerId,scopeId:binding.scopeId,chatId:binding.chatId,queuedTurnId:inbox.queued_turn_id!});
     if(result.status!=="completed" || result.requestingActorId!==input.actorId || result.runId!==outbox.run_id
-      || (result.text===undefined?undefined:truncateSlackText(result.text,12_000))!==outbox.text) throw new SlackCompanyError("forbidden");
+      || (result.text===undefined?undefined:this.composeReply(result.text,binding.chatId))!==outbox.text) throw new SlackCompanyError("forbidden");
     // Source reads are last among external authorization callbacks, closing the metadata-lookup window.
     await this.verifySources(inbox,envelope,async()=>{
       const finalResult=await this.options.readResult({ownerId:envelope.ownerId,scopeId:binding.scopeId,chatId:binding.chatId,queuedTurnId:inbox.queued_turn_id!});
       if(finalResult.status!=="completed" || finalResult.requestingActorId!==input.actorId || finalResult.runId!==outbox.run_id
-        || (finalResult.text===undefined?undefined:truncateSlackText(finalResult.text,12_000))!==outbox.text) throw new SlackCompanyError("forbidden");
+        || (finalResult.text===undefined?undefined:this.composeReply(finalResult.text,binding.chatId))!==outbox.text) throw new SlackCompanyError("forbidden");
       const live=await this.repository.publicationReceipt(input.appId,input.teamId,input.eventId);
       if(this.stopping || !live || live.outbox.lease!==outbox.lease || live.outbox.run_id!==outbox.run_id || live.outbox.text!==outbox.text
         || live.inbox.queued_turn_id!==inbox.queued_turn_id || live.inbox.chat_id!==inbox.chat_id || live.inbox.scope_id!==inbox.scope_id
@@ -222,12 +227,24 @@ export class SlackCompanyService {
         throw new SlackCompanyError("unavailable");
       }
     }
+    this.report(envelope, [{ label: "Read your request", done: true }, { label: "Working on it", done: false }]);
     if (this.options.onAdmitted) {
       try { await this.options.onAdmitted(envelope); }
       catch (error: unknown) {
         console.warn("[slack-company] admission reaction unavailable", error instanceof Error ? error.name : "UnknownError");
       }
     }
+  }
+
+  /** The stored and published reply: the answer, then the teleport line (R-S6). */
+  private composeReply(text: string, chatId: string): string {
+    if (!this.options.teleportOrigin) return truncateSlackText(text, 12_000);
+    const footer = `\n\n${SLACK_TELEPORT_LABEL}: ${matrixChatHandoffUrl(this.options.teleportOrigin, chatId)}`;
+    return truncateSlackText(text, 12_000 - footer.length) + footer;
+  }
+
+  private report(envelope: SlackHomeEnvelope, items: SlackChecklistItem[]) {
+    this.options.progress?.report(envelope, items);
   }
 
   /** Read the thread for this attempt and hold it in memory only. Returns whether the run can see it. */
@@ -271,11 +288,21 @@ export class SlackCompanyService {
     const { envelope, binding } = await this.binding(row);
     const result = await this.options.readResult({ ownerId: envelope.ownerId, scopeId: binding.scopeId, chatId: binding.chatId, queuedTurnId: row.queued_turn_id! });
     if (result.requestingActorId !== envelope.actorId) throw new SlackCompanyError("forbidden");
-    if (result.status === "pending") { await this.repository.deferResult(row); return; }
+    if (result.status === "pending") {
+      // R-X1 (local timer until the WS-4 watchdog lands): show "Still working…" after 10 minutes of silence.
+      const silentFor = this.now().getTime() - new Date(row.created_at).getTime();
+      this.report(envelope, [{ label: "Read your request", done: true }, { label: "Working on it", done: false },
+        ...(silentFor >= 10 * 60_000 ? [{ label: "Still working…", done: false }] : [])]);
+      await this.repository.deferResult(row); return;
+    }
     this.ephemeral.release(row.id);
-    if (result.status === "failed" || !result.runId || !result.text) { await this.repository.finish(row, null); return; }
+    if (result.status === "failed" || !result.runId || !result.text) {
+      this.report(envelope, [{ label: "Read your request", done: true }, { label: "Couldn't finish this request", done: false }]);
+      await this.repository.finish(row, null); return;
+    }
     await this.chat(envelope, binding);
-    await this.repository.finish(row, { runId: result.runId, text: truncateSlackText(result.text,12_000) });
+    this.report(envelope, [{ label: "Read your request", done: true }, { label: "Working on it", done: true }, { label: "Answer ready", done: true }]);
+    await this.repository.finish(row, { runId: result.runId, text: this.composeReply(result.text, binding.chatId) });
   }
   private async deliver({ inbox, outbox }: NonNullable<Awaited<ReturnType<SlackCompanyRepository["claimReply"]>>>) {
     try {
