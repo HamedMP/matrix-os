@@ -78,13 +78,18 @@ export const TerminalDirectoryEntrySchema = z.object({
 }).strict();
 export type TerminalDirectoryEntry = z.infer<typeof TerminalDirectoryEntrySchema>;
 
+/** The most terminals one computer's directory lists. */
+export const TERMINAL_DIRECTORY_MAX_ENTRIES = 10_000;
+/** The most entries one directory page carries. */
+export const TERMINAL_DIRECTORY_PAGE_MAX = 200;
+
 export const TerminalDirectoryQuerySchema = z.object({
   cursor: z.string().regex(/^[0-9]{1,6}$/).optional(),
-  limit: z.coerce.number().int().min(1).max(200).default(100),
+  limit: z.coerce.number().int().min(1).max(TERMINAL_DIRECTORY_PAGE_MAX).default(100),
 }).strict();
 
 export const TerminalDirectoryPageSchema = z.object({
-  entries: z.array(TerminalDirectoryEntrySchema).max(200),
+  entries: z.array(TerminalDirectoryEntrySchema).max(TERMINAL_DIRECTORY_PAGE_MAX),
   nextCursor: z.string().regex(/^[0-9]{1,6}$/).nullable(),
   observedAt: z.string().datetime(),
 }).strict();

@@ -2,19 +2,19 @@
 // The client prefixes `<computer>:`; this runtime never names other computers.
 import { basename } from "node:path";
 import {
+  TERMINAL_DIRECTORY_MAX_ENTRIES,
   TerminalDirectoryEntrySchema,
-  terminalSpaceSlug,
   type TerminalDirectoryEntry,
   type TerminalDirectoryStatus,
 } from "@matrix-os/contracts/terminal-search";
 import type { TerminalAgentStatusEntry } from "./agent-status.js";
-import type { TerminalRuntimeWorkspaceState } from "./workspace-store.js";
+import { MAIN_ADDRESS_SPACE, type TerminalRuntimeWorkspaceState } from "./workspace-store.js";
 
-export const TERMINAL_DIRECTORY_MAX_ENTRIES = 10_000;
-const MAIN_SPACE = "main";
+export { TERMINAL_DIRECTORY_MAX_ENTRIES };
 
 interface DirectoryStore {
   assignAddressNumbers(): Promise<void>;
+  assignAddressSpaces(names: ReadonlyMap<string, string>): Promise<void>;
   listRuntimeWorkspaces(): Promise<TerminalRuntimeWorkspaceState[]>;
 }
 
@@ -30,25 +30,38 @@ function tabStatus(status: string): TerminalDirectoryStatus {
 }
 
 export function createTerminalDirectory(options: TerminalDirectoryOptions) {
-  async function spaceFor(workspace: TerminalRuntimeWorkspaceState, taken: Map<string, string>): Promise<string> {
-    if (workspace.scope === "main") return MAIN_SPACE;
-    const folder = await options.projectFolder?.(workspace.projectId).catch((error: unknown) => {
+  /** The folder name; the project id when it has none; null when the lookup failed (try again later). */
+  async function spaceName(projectId: string): Promise<string | null> {
+    try {
+      const folder = await options.projectFolder?.(projectId);
+      return folder ? basename(folder) : projectId;
+    } catch (error: unknown) {
       console.warn("[terminal-runtime] project folder unavailable", error instanceof Error ? error.name : "unknown_error");
-      return undefined;
-    });
-    let slug = terminalSpaceSlug(folder ? basename(folder) : workspace.projectId);
-    if (slug === MAIN_SPACE) slug = `${MAIN_SPACE}-project`;
-    // Two projects with the same folder name keep distinct spaces, decided by creation order.
-    const owner = taken.get(slug);
-    if (owner && owner !== workspace.id) slug = terminalSpaceSlug(`${slug.slice(0, 56)}-${workspace.id.slice(-6)}`);
-    taken.set(slug, workspace.id);
-    return slug;
+      return null;
+    }
+  }
+
+  /**
+   * Gives new project workspaces their space once; it never changes after (spec 2772 S1).
+   * A workspace whose folder could not be read waits for a later listing, unlisted.
+   */
+  async function workspacesWithSpaces(): Promise<TerminalRuntimeWorkspaceState[]> {
+    const workspaces = await options.store.listRuntimeWorkspaces();
+    const names = new Map<string, string>();
+    for (const workspace of workspaces) {
+      if (workspace.scope !== "project" || workspace.addressSpace) continue;
+      const name = await spaceName(workspace.projectId);
+      if (name !== null) names.set(workspace.id, name);
+    }
+    if (names.size === 0) return workspaces;
+    await options.store.assignAddressSpaces(names);
+    return options.store.listRuntimeWorkspaces();
   }
 
   return {
     async list(): Promise<TerminalDirectoryEntry[]> {
       await options.store.assignAddressNumbers();
-      const workspaces = await options.store.listRuntimeWorkspaces();
+      const workspaces = await workspacesWithSpaces();
       let statuses = new Map<string, TerminalAgentStatusEntry>();
       try {
         statuses = new Map((await options.agentStatus?.list() ?? []).map((entry) => [`${entry.ref.workspaceId}:${entry.ref.tabId}`, entry]));
@@ -56,10 +69,10 @@ export function createTerminalDirectory(options: TerminalDirectoryOptions) {
         // Status is advisory: the directory still lists every terminal.
         console.warn("[terminal-runtime] directory status unavailable", error instanceof Error ? error.name : "unknown_error");
       }
-      const taken = new Map<string, string>();
       const entries: TerminalDirectoryEntry[] = [];
       for (const workspace of workspaces) {
-        const space = await spaceFor(workspace, taken);
+        const space = workspace.scope === "main" ? MAIN_ADDRESS_SPACE : workspace.addressSpace;
+        if (space === undefined) continue;
         const tabs = Object.values(workspace.tabs).sort((left, right) => left.order - right.order);
         for (const tab of tabs) {
           if (entries.length >= TERMINAL_DIRECTORY_MAX_ENTRIES) return entries;
