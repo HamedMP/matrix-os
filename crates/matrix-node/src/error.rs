@@ -2,6 +2,9 @@
 
 use std::fmt;
 
+/// Exit status of `matrix-node run` when the machine was removed by its owner.
+pub const EXIT_REVOKED: u8 = 3;
+
 #[derive(Debug)]
 pub enum Error {
     /// The command line was wrong. Exit code 2.
@@ -12,6 +15,9 @@ pub enum Error {
     Network(String),
     /// The platform answered, but refused or sent something unusable.
     Remote(String),
+    /// The owner removed this machine. Exit code [`EXIT_REVOKED`], which
+    /// tells the service manager not to start the node again.
+    Revoked(String),
     /// A file operation failed. Keeps the path and the OS reason.
     Io { action: &'static str, path: std::path::PathBuf, source: std::io::Error },
 }
@@ -40,6 +46,7 @@ impl Error {
     pub fn exit_code(&self) -> u8 {
         match self {
             Error::Usage(_) => 2,
+            Error::Revoked(_) => EXIT_REVOKED,
             Error::Local(_) | Error::Network(_) | Error::Remote(_) | Error::Io { .. } => 1,
         }
     }
@@ -51,7 +58,8 @@ impl fmt::Display for Error {
             Error::Usage(message)
             | Error::Local(message)
             | Error::Network(message)
-            | Error::Remote(message) => f.write_str(message),
+            | Error::Remote(message)
+            | Error::Revoked(message) => f.write_str(message),
             Error::Io { action, path, source } => {
                 write!(f, "Could not {action} {}: {source}", path.display())
             }

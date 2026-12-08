@@ -163,6 +163,8 @@ pub fn approving_platform() -> FakePlatform {
         "/api/compute-nodes/enroll/poll" if nth == 0 => (200, r#"{"status":"pending"}"#.to_string()),
         "/api/compute-nodes/enroll/poll" => (200, ready_body()),
         "/api/compute-nodes/self" => (200, r#"{"status":"revoked"}"#.to_string()),
+        "/api/compute-nodes/heartbeat" => (200, r#"{"status":"ok"}"#.to_string()),
+        "/" => (200, "{}".to_string()),
         _ => (404, r#"{"error":"Not found"}"#.to_string()),
     });
     *url_cell.lock().expect("lock") = platform.url.clone();
