@@ -271,6 +271,9 @@ describe("Requester-only approvals (R-S5, R-X3)", () => {
     await click("U123", actionId);
     await vi.waitFor(() => expect(api.postEphemeral).toHaveBeenCalledWith(expect.objectContaining({ userId: "U123", text: SLACK_PROMPT_COPY.relayFailed })));
     expect(api.updateMessage).not.toHaveBeenCalled();
+    expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "deciding", decision: "approve" }]);
+    await click("U123", actionId.replace("mx:approve:", "mx:decline:"));
+    expect(relay).toHaveBeenCalledTimes(1);
     await click("U123", actionId);
     await app.shutdownSlack();
     expect(relay).toHaveBeenCalledTimes(2);
@@ -278,18 +281,13 @@ describe("Requester-only approvals (R-S5, R-X3)", () => {
   });
 
   // Codex P0-4. Fault: an old button authorizing an action after the requester disconnected Slack.
-  it("does not relay a click after the requester unlinked, and works again once they relink", async () => {
+  it("preserves the recorded choice when an unlinked requester click cannot relay", async () => {
     const actionId = await postPrompt();
     await repo.removeLink("A123", "T123", "user_employee");
     expect((await click("U123", actionId)).status).toBe(200);
     await vi.waitFor(() => expect(api.postEphemeral).toHaveBeenCalledWith(expect.objectContaining({ userId: "U123", text: SLACK_PROMPT_COPY.denied })));
     expect(relay).not.toHaveBeenCalled();
-    await vi.waitFor(async () => expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "pending", decision: null }]));
-    await linkAs("user_employee", "e");
-    relay.mockResolvedValue("applied");
-    await click("U123", actionId);
-    await vi.waitFor(async () => expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "decided", decision: "approve" }]));
-    expect(relay).toHaveBeenCalledTimes(1);
+    expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "deciding", decision: "approve" }]);
   });
 
   it("denies an approval when the requester unlinks during the Slack working notice", async () => {
@@ -301,7 +299,7 @@ describe("Requester-only approvals (R-S5, R-X3)", () => {
     expect((await click("U123", actionId)).status).toBe(200);
     await app.shutdownSlack();
     expect(relay).not.toHaveBeenCalled();
-    expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "pending", decision: null }]);
+    expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "deciding", decision: "approve" }]);
   });
 
   it("does not relay when the Slack user is now linked to a different Matrix account", async () => {
@@ -349,26 +347,35 @@ describe("Requester-only approvals (R-S5, R-X3)", () => {
   });
 
   // Codex P1-4. Fault: an expired relay releasing or settling the claim a newer click now holds.
-  it("does not let an expired relay settle a newer claim", async () => {
+  it("preserves the first choice through relay expiry and rejects settlement by the old claim", async () => {
     const actionId = await postPrompt();
-    let failFirst!: (error: Error) => void;
-    let finishSecond!: (value: "applied") => void;
-    relay.mockImplementationOnce(() => new Promise((_, reject) => { failFirst = reject; }))
-      .mockImplementationOnce(() => new Promise((resolve) => { finishSecond = resolve; }));
-    await click("U123", actionId);
-    await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(1));
-    clock = new Date(clock.getTime() + 31_000);
-    await click("U123", actionId.replace("mx:approve:", "mx:decline:"));
-    await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(2));
-    const edits = api.updateMessage.mock.calls.length;
-    failFirst(new Error("late failure"));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "deciding", decision: "decline" }]);
-    expect(api.updateMessage.mock.calls.length).toBe(edits);
-    finishSecond("applied");
-    await app.shutdownSlack();
-    expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "decided", decision: "decline" }]);
-    expect(api.updateMessage).toHaveBeenLastCalledWith(expect.objectContaining({ text: SLACK_PROMPT_COPY.declined }));
+    const first = Promise.withResolvers<"applied">();
+    const second = Promise.withResolvers<"applied">();
+    const restarted = worker();
+    relay.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise);
+    try {
+      await click("U123", actionId);
+      await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(1));
+      clock = new Date(clock.getTime() + 31_000);
+      await click("U123", actionId.replace("mx:approve:", "mx:decline:"));
+      expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "deciding", decision: "approve" }]);
+
+      const recovery = restarted.recoverInteractions();
+      await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(2));
+      expect(relay.mock.calls[1]![0]).toMatchObject({ approvalId: "approval_1", decision: "approve" });
+      first.reject(new Error("late failure"));
+      await app.shutdownSlack();
+      expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "deciding", decision: "approve" }]);
+      expect(api.updateMessage).not.toHaveBeenCalled();
+      second.resolve("applied");
+      await recovery;
+      expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "decided", decision: "approve" }]);
+      expect(api.updateMessage).toHaveBeenLastCalledWith(expect.objectContaining({ text: SLACK_PROMPT_COPY.approved }));
+    } finally {
+      first.resolve("applied");
+      second.resolve("applied");
+      await restarted.shutdown();
+    }
   });
 
   // Codex P1-4. Fault: a click that is claimed and answered 200 while every in-memory relay slot is busy.
@@ -404,7 +411,7 @@ describe("Requester-only approvals (R-S5, R-X3)", () => {
     relay.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce("applied");
     const restarted = worker();
     await restarted.recoverInteractions();
-    expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "pending", decision: null }]);
+    expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "deciding", decision: "approve" }]);
     const provisionalEdits = api.updateMessage.mock.calls.length;
     expect((await click("U123", actionId, restarted)).status).toBe(200);
     await restarted.shutdown();

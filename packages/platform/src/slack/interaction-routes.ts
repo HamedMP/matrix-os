@@ -78,10 +78,12 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
     void task.finally(() => inFlight.delete(task));
   }
 
-  /** Settle one claim. The claim token is in the write, so an attempt whose lease was taken over changes nothing. */
-  async function settle(prompt: Prompt, claimToken: string, values: Partial<Pick<Prompt, "state" | "decision">>): Promise<boolean> {
-    const settled = await options.db.updateTable("slack_interaction_prompts").set({ ...values, lease_until: null, claim_token: null })
+  /** Resolve or release only the claim that relayed this exact choice. */
+  async function settle(prompt: Prompt, claimToken: string, decision: SlackDecision, outcome: "decided" | "retry"): Promise<boolean> {
+    const values = outcome === "decided" ? { state: "decided" as const, lease_until: null } : { lease_until: now() };
+    const settled = await options.db.updateTable("slack_interaction_prompts").set({ ...values, claim_token: null })
       .where("token_hash", "=", prompt.token_hash).where("state", "=", "deciding").where("claim_token", "=", claimToken)
+      .where("decision", "=", decision)
       .returning("token_hash").executeTakeFirst();
     return Boolean(settled);
   }
@@ -124,7 +126,7 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
             JOIN slack_installations i ON i.app_id = p.app_id AND i.team_id = p.team_id
             JOIN slack_event_receipts r ON r.app_id = p.app_id AND r.team_id = p.team_id AND r.event_id = p.event_id
             WHERE p.token_hash = ${prompt.token_hash} AND p.state = 'deciding' AND p.claim_token = ${claimToken}
-              AND p.lease_until > ${at} AND p.expires_at > ${at}
+              AND p.decision = ${decision} AND p.lease_until > ${at} AND p.expires_at > ${at}
               AND l.actor_id = ${destination.actorId} AND l.organization_id = ${destination.organizationId} AND l.generation = ${linkGeneration}::uuid
               AND i.state = 'active' AND i.generation = ${destination.installationGeneration} AND i.organization_id = l.organization_id
               AND r.state = 'completed' AND r.expires_at > ${at} AND r.destination_owner_id = ${prompt.owner_id}
@@ -147,14 +149,14 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
       if (outcome === "failed") console.warn("[slack] decision relay failed", error instanceof Error ? error.name : "UnknownError");
     }
     if (outcome === "applied" || outcome === "already_decided") {
-      if (!await settle(prompt, claimToken, { state: "decided" }) || !token) return;
+      if (!await settle(prompt, claimToken, decision, "decided") || !token) return;
       const label = outcome === "already_decided" ? SLACK_PROMPT_COPY.alreadyDecided
         : { approve: SLACK_PROMPT_COPY.approved, decline: SLACK_PROMPT_COPY.declined, opt_in: SLACK_PROMPT_COPY.optedIn, skip: SLACK_PROMPT_COPY.skipped }[decision];
       await editDecidedPrompt({ token, channelId: prompt.channel_id, ts: prompt.message_ts, text: label });
       return;
     }
-    // Nothing was decided. Reopen the original prompt before sending optional requester feedback.
-    if (!await settle(prompt, claimToken, { state: "pending", decision: null }) || !token) return;
+    // The relay may have applied the choice before its response was lost. Keep the same choice for retry.
+    if (!await settle(prompt, claimToken, decision, "retry") || !token) return;
     const copy = outcome === "denied" ? SLACK_PROMPT_COPY.denied : SLACK_PROMPT_COPY.relayFailed;
     await ephemeral(token, prompt.channel_id, prompt.requester_slack_user, copy);
   }
@@ -168,7 +170,8 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
     if (closed) return Promise.resolve();
     recovering ??= (async () => {
       const at = now();
-      const due = await options.db.selectFrom("slack_interaction_prompts").selectAll().where("state", "=", "deciding").where("lease_until", "<", at)
+      const due = await options.db.selectFrom("slack_interaction_prompts").selectAll().where("state", "=", "deciding")
+        .where("lease_until", "<=", at).where("expires_at", ">", at)
         .orderBy("lease_until").limit(RECOVERY_BATCH).execute();
       for (const prompt of due) {
         if (closed) return;
@@ -177,12 +180,14 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
         if (installed?.state === "active" && options.gate && !await options.gate.isEnabled(SLACK_ROUTES_FLAG, installed.organizationId)) {
           // Pause this claim without dropping it or letting a page of paused claims block other workspaces.
           await options.db.updateTable("slack_interaction_prompts").set({ lease_until: new Date(at.getTime() + LEASE_MS) })
-            .where("token_hash", "=", prompt.token_hash).where("state", "=", "deciding").where("lease_until", "<", at).execute();
+            .where("token_hash", "=", prompt.token_hash).where("state", "=", "deciding").where("lease_until", "<=", at).execute();
           continue;
         }
         const claimToken = randomUUID();
-        const taken = await options.db.updateTable("slack_interaction_prompts").set({ claim_token: claimToken, lease_until: new Date(now().getTime() + LEASE_MS) })
-          .where("token_hash", "=", prompt.token_hash).where("state", "=", "deciding").where("lease_until", "<", at).returning("token_hash").executeTakeFirst();
+        const claimedAt = now();
+        const taken = await options.db.updateTable("slack_interaction_prompts").set({ claim_token: claimToken, lease_until: new Date(claimedAt.getTime() + LEASE_MS) })
+          .where("token_hash", "=", prompt.token_hash).where("state", "=", "deciding").where("lease_until", "<=", at)
+          .where("expires_at", ">", claimedAt).where("decision", "=", prompt.decision).returning("token_hash").executeTakeFirst();
         if (!taken) continue;
         try { await relayClaim(prompt, claimToken, prompt.decision); }
         catch (error: unknown) { console.warn("[slack] decision recovery failed", error instanceof Error ? error.name : "UnknownError"); }
@@ -217,13 +222,15 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
       return c.body(null, 200);
     }
     if ((prompt.kind === "approval") !== (decision === "approve" || decision === "decline")) return c.body(null, 200);
-    // Exactly once: the first click (or a click after an expired relay lease) moves pending to deciding.
-    // This write is the durable work record; nothing after it can lose the decision.
+    // The first click fixes the choice. Only a retry of the same choice can take over an expired claim.
     const at = now();
     const claimToken = randomUUID();
     const claimed = await options.db.updateTable("slack_interaction_prompts").set({ state: "deciding", decision, claim_token: claimToken, lease_until: new Date(at.getTime() + LEASE_MS) })
-      .where("token_hash", "=", prompt.token_hash)
-      .where((eb) => eb.or([eb("state", "=", "pending"), eb.and([eb("state", "=", "deciding"), eb("lease_until", "<", at)])]))
+      .where("token_hash", "=", prompt.token_hash).where("expires_at", ">", at)
+      .where((eb) => eb.or([
+        eb.and([eb("state", "=", "pending"), eb("decision", "is", null)]),
+        eb.and([eb("state", "=", "deciding"), eb("decision", "=", decision), eb("lease_until", "<=", at)]),
+      ]))
       .returning("token_hash").executeTakeFirst();
     if (!claimed) {
       later(() => ephemeral(token, prompt.channel_id, payload.data.user.id, SLACK_PROMPT_COPY.alreadyDecided));
