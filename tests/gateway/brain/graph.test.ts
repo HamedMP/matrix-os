@@ -23,7 +23,8 @@ describe("Brain graph", () => {
     expect(byPath.get("Daily/2026-12-08.md")?.type).toBe("daily");
     expect(byPath.get("Projects/Launch.md")?.linkCount).toBe(2);
     expect(result.edges).toHaveLength(3);
-    expect(result.typeCounts).toEqual({ note: 4, person: 1, daily: 1 }); // + two templates
+    expect(byPath.get("Projects/Launch.md")?.type).toBe("project");
+    expect(result.typeCounts).toEqual({ note: 3, person: 1, project: 1, daily: 1 }); // + two templates
     expect(result.hiddenCount).toBe(0);
     const noOrphans = await graph("?orphans=false");
     expect(noOrphans.nodes.map((node) => node.path).sort()).toEqual(["Areas/Pricing.md", "People/Sara Kim.md", "Projects/Launch.md"]);
