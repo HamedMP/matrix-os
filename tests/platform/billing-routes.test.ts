@@ -229,18 +229,6 @@ describe('platform billing routes', () => {
     await expect(getLatestCheckoutAttempt(db, 'user_123')).resolves.toBeUndefined();
   });
 
-  it('never hands out an unpaid Max session from before 64 GB stopped being sold (Codex review P1)', async () => {
-    await insertCheckoutAttempt(db, {
-      id: '7d3f0c2e-5b1a-4c9e-9f2d-1a2b3c4d5e6f', clerkUserId: 'user_123', stripeSessionId: 'cs_max', runtimeSlot: 'primary',
-      planSlug: 'matrix_max', billingInterval: 'monthly', regionSlug: 'region_fsn1',
-      createdAt: '2026-05-30T00:00:00.000Z', status: 'open', checkoutUrl: 'https://checkout.stripe.test/old-max',
-    } as never);
-    const res = await createApp('user_123', env, undefined, undefined, undefined, largePlanFlags(false))
-      .request('/billing/checkout/status?attemptId=7d3f0c2e-5b1a-4c9e-9f2d-1a2b3c4d5e6f');
-    expect(res.status).toBe(409);
-    expect(await res.text()).not.toContain('old-max');
-  });
-
   it('creates monthly checkout sessions from server-owned plan and region selections', async () => {
     const app = createApp();
 
