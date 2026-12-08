@@ -1,7 +1,7 @@
 import { readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod/v4";
-import type { StorePublishableApp } from "@matrix-os/contracts/store";
+import { isReservedStoreSlug, type StorePublishableApp } from "@matrix-os/contracts/store";
 
 import { isGalleryManifest } from "./gallery-provenance.js";
 
@@ -46,7 +46,8 @@ export async function listPublishableApps(homePath: string, drafts: ReadonlyMap<
       slug: name,
       name: manifest.data.name ?? name,
       runtime,
-      blockedReason: runtime === "static" || runtime === "vite" ? null : "needs_server",
+      // The platform refuses a reserved name too; saying so here spares the owner the whole draft.
+      blockedReason: isReservedStoreSlug(name) ? "reserved_name" : runtime === "static" || runtime === "vite" ? null : "needs_server",
       tables: Math.min(64, Object.keys(manifest.data.storage?.tables ?? {}).length),
       updatedAt: updated,
       draftId: drafts.get(name) ?? null,

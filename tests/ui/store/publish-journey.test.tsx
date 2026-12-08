@@ -137,6 +137,18 @@ describe.skipIf(process.platform !== "linux")("Publishing journey (79.12 → 79.
     expect((screen.getByRole("button", { name: "Submit for review" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("an app named like a Matrix app cannot be picked, and says to rename it (Codex r5 P1-3)", async () => {
+    // Owner-built, in a folder that carries a bundled starter's name: no computer would install it.
+    const app = join(homePath, "apps/agenda");
+    await mkdir(app, { recursive: true });
+    await writeFile(join(app, "matrix.json"), JSON.stringify({ name: "My Agenda", runtime: "static" }));
+    await writeFile(join(app, "index.html"), "<html>Agenda</html>");
+    render(<Publishing client={client()} />);
+    const row = (await screen.findByText("My Agenda")).closest("li")!;
+    expect(within(row).getByText("Matrix already has an app with this name. Rename this app's folder to publish it.")).toBeTruthy();
+    expect((within(row).getByRole("button", { name: "Publish" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("a failed progress poll says so and keeps polling until the check finishes (Greptile #4111)", async () => {
     const real = client();
     let failures = 1;

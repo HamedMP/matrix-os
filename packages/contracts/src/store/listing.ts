@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { isReservedAppBridgeIdentity } from "../app-gallery-bridge-policy.js";
 
 /** Spec 2786 R-BR-1: the eight Store categories, in display order. */
 export const STORE_CATEGORIES = [
@@ -26,6 +27,16 @@ export type StoreListingKind = z.infer<typeof StoreListingKindSchema>;
 
 export const StoreListingIdSchema = z.string().regex(/^[a-z0-9][a-z0-9:_-]{0,95}$/);
 export const StoreSlugSchema = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
+/**
+ * Slugs no computer installs a community app under, so no listing is published with one:
+ * - a bundled starter's or a system app's name (the app bridges give those names more access);
+ * - PostgreSQL's own schema names (an app's slug names its storage).
+ * One rule for the publish list on the computer, submission and promotion on the platform, and
+ * the installer.
+ */
+export function isReservedStoreSlug(slug: string): boolean {
+  return slug === "public" || slug === "information_schema" || slug.startsWith("pg_") || isReservedAppBridgeIdentity(slug);
+}
 export const StoreServiceIdSchema = z.string().regex(/^[a-z][a-z0-9_]{0,47}$/);
 export const StoreVersionNumberSchema = z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/);
 

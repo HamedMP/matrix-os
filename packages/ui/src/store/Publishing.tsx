@@ -36,6 +36,7 @@ function PickApp({ client, onPick, busy }: { client: StoreClient; onPick(slug: s
                     <strong>{app.name}</strong>
                     <span className="mxst-meta">{app.tables} table{app.tables === 1 ? "" : "s"}{app.updatedAt ? ` · updated ${new Date(app.updatedAt).toLocaleDateString()}` : ""}{app.draftId ? " · Draft" : ""}</span>
                     {app.blockedReason === "needs_server" ? <span className="mxst-inline-error">This app needs a server and can't be published yet.</span> : null}
+                    {app.blockedReason === "reserved_name" ? <span className="mxst-inline-error">Matrix already has an app with this name. Rename this app's folder to publish it.</span> : null}
                   </span>
                   <Button variant="secondary" size="sm" disabled={busy || app.blockedReason !== null} onClick={() => onPick(app.slug)}>{app.draftId ? "Continue" : "Publish"}</Button>
                 </li>

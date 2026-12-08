@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
-import { STORE_ARTIFACT_JSON_MAX_BYTES, STORE_ARTIFACT_LIMITS, STORE_ARTIFACT_MAX_BYTES, StoreArtifactSchema, StoreError, type StoreArtifact, type StoreCheckId, type StorePublisherListing, type StoreSubmission } from '@matrix-os/contracts/store';
+import { STORE_ARTIFACT_JSON_MAX_BYTES, STORE_ARTIFACT_LIMITS, STORE_ARTIFACT_MAX_BYTES, StoreArtifactSchema, StoreError, isReservedStoreSlug, type StoreArtifact, type StoreCheckId, type StorePublisherListing, type StoreSubmission } from '@matrix-os/contracts/store';
 import type { PlatformDB } from '../db.js';
 import { tryLockStoreArtifact, type StoreArtifactStore } from './artifact-store.js';
 import { resolveOrgRole } from './org-store.js';
@@ -79,7 +79,10 @@ export async function submitStoreVersion(db: PlatformDB, artifacts: StoreArtifac
     if (size > STORE_ARTIFACT_LIMITS.maxFileBytes || totalBytes > STORE_ARTIFACT_MAX_BYTES) throw new StoreError('too_large');
   }
   const s = input.submission;
-  const publisherId = `person:${createHash('sha256').update(input.ownerId).digest('hex').slice(0, 24)}`;
+  // No computer would install it (isReservedStoreSlug): refused before anything is stored. The
+  // computer's publish list names the reason, so its owner renames the app first.
+  if (isReservedStoreSlug(s.appSlug)) throw new StoreError('invalid_request');
+  const publisherId =`person:${createHash('sha256').update(input.ownerId).digest('hex').slice(0, 24)}`;
   const listingId = `${publisherId.slice(7, 19)}:${s.appSlug}`;
   const early = await acceptSubmission(db, listingId, s.requestId);
   if (early.replay) return early.replay;
@@ -203,9 +206,12 @@ export async function decideStoreReview(db: PlatformDB, input: { versionId: stri
 /**
  * Points the listing at its new live version and applies that version's details, capabilities and
  * visibility. A removed listing is never revived (returns false). Older live versions are
- * superseded, never deleted.
+ * superseded, never deleted. A community listing under a reserved name (isReservedStoreSlug,
+ * accepted before submission refused those) is never promoted either: no computer installs it.
  */
 export async function goLive(trx: PlatformDB, listingId: string, versionId: string, now: string): Promise<boolean> {
+  const listing = await trx.executor.selectFrom('store_listings').select(['slug', 'first_party']).where('id', '=', listingId).executeTakeFirst();
+  if (!listing || (!listing.first_party && isReservedStoreSlug(listing.slug))) return false;
   const version = await trx.executor.selectFrom('store_listing_versions').select(['manifest', 'capabilities']).where('id', '=', versionId).executeTakeFirstOrThrow();
   const details = (typeof version.manifest === 'string' ? JSON.parse(version.manifest) : version.manifest) as { name?: string; tagline?: string; description?: string; category?: string; visibility?: 'public' | 'org' | 'link' };
   const caps = (typeof version.capabilities === 'string' ? JSON.parse(version.capabilities) : version.capabilities) as { name: string }[];
