@@ -366,6 +366,41 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and sessi
     expect((await db.selectFrom("discovery_interview_sessions").select("state").where("id", "=", session.id).executeTakeFirstOrThrow()).state).toBe("active");
   });
 
+  it("keeps a reminder unspent while the adapter is pending and dispatches a double click once", async () => {
+    await agree("member:reminder");
+    const [invitation] = (await runtime.interviews!.invitations(pid, iid)).items;
+    const other = pg.connect(1);
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let deliveries = 0;
+    const options = {
+      now: () => new Date(Date.now() + 2 * 86_400_000),
+      hostKey: async () => hostKeyFromBytes(randomBytes(32)),
+      inbox: { push: async () => {
+        deliveries += 1;
+        if (deliveries === 1) {
+          entered.resolve();
+          await release.promise;
+        }
+      } },
+    };
+    const organizer = new InterviewService({ ...options, db: db as never });
+    const duplicate = new InterviewService({ ...options, db: other as never });
+    const first = organizer.remind(pid, iid, [invitation!.id]);
+    try {
+      await Promise.race([entered.promise, first.then(() => { throw new Error("expected a pending delivery"); })]);
+      expect((await duplicate.invitations(pid, iid)).items[0]).toMatchObject({ remindCount: 0, lastRemindedAt: null });
+      expect(await duplicate.remind(pid, iid, [invitation!.id])).toMatchObject({ reminded: [], delivered: 0 });
+      expect(deliveries).toBe(1);
+    } finally {
+      release.resolve();
+      await first;
+      await other.destroy();
+    }
+    expect(await first).toMatchObject({ reminded: [invitation!.id], delivered: 1 });
+    expect((await organizer.invitations(pid, iid)).items[0]!.remindCount).toBe(1);
+  });
+
   it("never leaves a started interview with a declined invitation", async () => {
     const actors = ["member:a1", "member:a2", "member:a3", "member:a4"] as const;
     await Promise.all(actors.map(async (actor) => {
