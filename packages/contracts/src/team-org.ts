@@ -213,12 +213,39 @@ export const AcceptInviteResultSchema = z.discriminatedUnion("status", [
 export const JoinRequestNewInputSchema = z.object({ code: InviteCodeSchema, email: z.email().max(320) }).strict();
 export const JoinRequestNewResultSchema = z.object({ accepted: z.literal(true) }).strict();
 
-/** Admin decision on a link join that needs approval. */
+/** Admin decision on a link join that needs approval. `revision` is the one the join-request list returned. */
 export const InviteRedemptionDecisionInputSchema = z.discriminatedUnion("decision", [
-  z.object({ decision: z.literal("approve"), actorId: TeamActorIdSchema }).strict(),
-  z.object({ decision: z.literal("deny"), actorId: TeamActorIdSchema }).strict(),
+  z.object({ decision: z.literal("approve"), actorId: TeamActorIdSchema, revision: z.number().int().positive() }).strict(),
+  z.object({ decision: z.literal("deny"), actorId: TeamActorIdSchema, revision: z.number().int().positive() }).strict(),
 ]);
 
+export const TEAM_JOIN_REQUESTS_PAGE_LIMIT = 100;
+
+/** One person waiting for an admin on an approval link. Listed until decided, whatever the link's state. */
+export const JoinRequestSchema = z.object({
+  inviteId: TeamInviteIdSchema,
+  actorId: TeamActorIdSchema,
+  displayName: z.string().trim().min(1).max(200).optional(),
+  emailAddress: z.email().max(320).optional(),
+  /** The link they used ("Link nw-7Hq2") and the role it gives. */
+  label: z.string().min(1).max(32),
+  role: OrganizationManagementRoleSchema,
+  requestedAt: z.iso.datetime(),
+  revision: z.number().int().positive(),
+}).strict();
+
+export const JoinRequestPageSchema = z.object({
+  requests: z.array(JoinRequestSchema).max(TEAM_JOIN_REQUESTS_PAGE_LIMIT),
+  nextCursor: TeamRosterCursorSchema.optional(),
+}).strict();
+
+export const JoinRequestQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(TEAM_JOIN_REQUESTS_PAGE_LIMIT).default(50),
+  cursor: TeamRosterCursorSchema.optional(),
+}).strict();
+
+export type JoinRequest = z.infer<typeof JoinRequestSchema>;
+export type JoinRequestPage = z.infer<typeof JoinRequestPageSchema>;
 export type InviteLanding = z.infer<typeof InviteLandingSchema>;
 export type AcceptInviteResult = z.infer<typeof AcceptInviteResultSchema>;
 export type InviteRedemptionDecisionInput = z.infer<typeof InviteRedemptionDecisionInputSchema>;

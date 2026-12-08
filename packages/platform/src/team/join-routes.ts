@@ -4,7 +4,11 @@
  * - `POST /api/join/landing`: public; 30/min per source and 10/min per code.
  * - `POST /api/join/accept`: signed-in actor.
  * - `POST /api/join/request`: public; always 202, Postgres-counted hourly caps.
- * - `POST /api/organizations/:orgId/invites/:inviteId/decide`: org admins.
+ * - `GET /api/organizations/:orgId/join-requests`: org admins; who is waiting on approval links.
+ * - `POST /api/organizations/:orgId/invites/:inviteId/decide`: org admins; revision-checked.
+ *
+ * Link invites need `team_invite_links`. The public and accept routes learn the
+ * invite's kind from the code, so `TeamJoin` applies that gate (503) once it has.
  */
 import {
   AcceptInviteResultSchema,
@@ -13,6 +17,8 @@ import {
   JoinCodeInputSchema,
   JoinRequestNewInputSchema,
   JoinRequestNewResultSchema,
+  JoinRequestPageSchema,
+  JoinRequestQuerySchema,
   TeamInviteIdSchema,
 } from "@matrix-os/contracts";
 import { Hono, type Context } from "hono";
@@ -100,6 +106,23 @@ export function createTeamJoinRoutes(options: OrgAccessDeps & {
     return c.json(JoinRequestNewResultSchema.parse({ accepted: true }), 202);
   });
 
+  app.get("/api/organizations/:orgId/join-requests", async (c) => {
+    const actorId = await requireTeamActor(c, { ...options, flag: "team_invite_links" });
+    if (actorId instanceof Response) return actorId;
+    if (options.available === false) return teamJson(c, "Organizations unavailable", 503);
+    const organizationId = parseOrganizationId(c);
+    const query = JoinRequestQuerySchema.safeParse(c.req.query());
+    if (!organizationId || !query.success) return teamJson(c, "Invalid request", 422);
+    try {
+      const access = await requireOrgAdmin(options, { organizationId, actorId });
+      const page = await options.join.joinRequests({ organizationId, organizationSlug: access.organizationSlug, limit: query.data.limit, ...(query.data.cursor ? { cursor: query.data.cursor } : {}) });
+      noStore(c);
+      return c.json(JoinRequestPageSchema.parse(page));
+    } catch (error: unknown) {
+      return mapTeamError(c, "join request listing", error);
+    }
+  });
+
   app.post("/api/organizations/:orgId/invites/:inviteId/decide", jsonLimit, async (c) => {
     const actorId = await requireTeamActor(c, { ...options, flag: "team_invite_links" });
     if (actorId instanceof Response) return actorId;
@@ -110,7 +133,7 @@ export function createTeamJoinRoutes(options: OrgAccessDeps & {
     if (!organizationId || !inviteId.success || !input) return teamJson(c, "Invalid request", 422);
     try {
       await requireOrgAdmin(options, { organizationId, actorId });
-      const result = await options.join.decide({ organizationId, inviteId: inviteId.data, actorId: input.actorId, decision: input.decision, decidedBy: actorId });
+      const result = await options.join.decide({ organizationId, inviteId: inviteId.data, actorId: input.actorId, revision: input.revision, decision: input.decision, decidedBy: actorId });
       noStore(c);
       return c.json(AcceptInviteResultSchema.parse(result));
     } catch (error: unknown) {

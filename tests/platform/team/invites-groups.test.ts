@@ -209,6 +209,25 @@ describe("Team groups and invites (spec 2789 A2)", () => {
       expect((await call("POST", `/api/organizations/${org}/invites/${invite!.inviteId}/undo-revoke`, { revision: revoked.revision })).status).toBe(409);
     });
 
+    it("keeps a Clerk invitation revoke that failed and retries it, on a repeated revoke and in the sweeper (#4128 P0-2)", async () => {
+      const { call, composition } = await app();
+      const invites = CreateEmailInvitesResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test", "leo@northwind.test"], role: "org:member" })).json()).invites;
+      const pending = () => db.selectFrom("organization_clerk_cleanups").select(["kind", "target_id", "attempts"]).where("state", "=", "pending").orderBy("target_id").execute();
+      upstream.revokeInvitation.mockRejectedValue(new Error("Clerk upstream responded 503"));
+      for (const invite of invites) expect((await call("DELETE", `/api/organizations/${org}/invites/${invite.inviteId}`)).status).toBe(200);
+      expect(await pending()).toEqual([
+        { kind: "revoke_invitation", target_id: "orginv_1", attempts: 1 },
+        { kind: "revoke_invitation", target_id: "orginv_2", attempts: 1 },
+      ]);
+      upstream.revokeInvitation.mockResolvedValue(undefined);
+      // Still inside the 15 s claim lease of the last attempts: nothing is sent twice at once.
+      expect(await composition.cleanups!.run()).toEqual({ done: 0, failed: 0 });
+      clock = new Date(clock.getTime() + 16_000);
+      expect((await call("DELETE", `/api/organizations/${org}/invites/${invites[0]!.inviteId}`)).status).toBe(200);
+      expect(await pending()).toEqual([]);
+      expect(upstream.revokeInvitation).toHaveBeenLastCalledWith(org, expect.stringMatching(/^orginv_[12]$/));
+    });
+
     it("refuses Undo after the window", async () => {
       const { call } = await app();
       const [invite] = CreateEmailInvitesResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test"], role: "org:member" })).json()).invites;

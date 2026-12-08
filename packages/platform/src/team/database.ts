@@ -62,6 +62,23 @@ export interface OrganizationInviteRedemptionsTable {
   decided_by: string | null;
   created_at: Timestamp;
   updated_at: Timestamp;
+  /** Bumped on every state change; an admin decision applies only at the revision it read. */
+  revision: Generated<number>;
+}
+
+export type ClerkCleanupKind = "revoke_invitation" | "remove_membership";
+
+/** Clerk work that must still happen after a Matrix change committed (retried until done). */
+export interface OrganizationClerkCleanupsTable {
+  cleanup_id: Generated<string>;
+  organization_id: string;
+  kind: ClerkCleanupKind;
+  /** The Clerk invitation id, or the actor whose membership is removed. */
+  target_id: string;
+  state: Generated<"pending" | "failed">;
+  attempts: Generated<number>;
+  created_at: Timestamp;
+  updated_at: Timestamp;
 }
 
 export interface OrganizationSettingsTable {
@@ -104,6 +121,7 @@ export interface OrganizationAccessRequestsTable {
 export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
   organization_access_requests: OrganizationAccessRequestsTable;
   organization_audit: OrganizationAuditTable;
+  organization_clerk_cleanups: OrganizationClerkCleanupsTable;
   organization_groups: OrganizationGroupsTable;
   organization_group_members: OrganizationGroupMembersTable;
   organization_invites: OrganizationInvitesTable;
@@ -112,8 +130,8 @@ export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
 }
 
 export const TEAM_ORG_SCHEMA_REVISION = {
-  generation: 2,
-  fingerprint: "ws11-team-org-a3-access-requests-audit-v2",
+  generation: 3,
+  fingerprint: "ws11-team-org-a3-redemption-revision-clerk-cleanups-v3",
 } as const;
 
 export async function bootstrapTeamOrgDatabase(db: Kysely<TeamOrgDatabase>): Promise<void> {
@@ -195,6 +213,28 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (invite_id, actor_id)
     )
+  `.execute(db);
+  await sql`ALTER TABLE organization_invite_redemptions ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 1
+    CHECK (revision > 0)`.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS organization_clerk_cleanups (
+      cleanup_id BIGSERIAL PRIMARY KEY,
+      organization_id TEXT NOT NULL CHECK (char_length(organization_id) BETWEEN 1 AND 128),
+      kind TEXT NOT NULL CHECK (kind IN ('revoke_invitation', 'remove_membership')),
+      target_id TEXT NOT NULL CHECK (char_length(target_id) BETWEEN 1 AND 128),
+      state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'failed')),
+      attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `.execute(db);
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_organization_clerk_cleanups_pending
+      ON organization_clerk_cleanups(organization_id, kind, target_id) WHERE state = 'pending'
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_organization_clerk_cleanups_due
+      ON organization_clerk_cleanups(updated_at) WHERE state = 'pending'
   `.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS organization_audit (
