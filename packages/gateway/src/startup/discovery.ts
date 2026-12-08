@@ -16,6 +16,7 @@ import { DiscoveryError } from "../discovery/errors.js";
 import { SessionService } from "../discovery/session-service.js";
 import { PrivacyService } from "../discovery/privacy-service.js";
 import { QuestionnaireService } from "../discovery/questionnaire-service.js";
+import { IdeaService } from "../discovery/idea-service.js";
 import { createRespondentRelayRoutes } from "../discovery/routes/respondent.js";
 import { createPlatformPublicLinks, type DiscoveryPublicLinksPort } from "../discovery/public-links.js";
 import { discoveryEnabled as relayGateOpen } from "../discovery/feature-gate.js";
@@ -125,15 +126,17 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
   const sessions = new SessionService({ db, interviews, now });
   const analysis = new AnalysisService({ db, interviews, analysis: options.analysis ?? null, now, warn });
   const questionnaires = new QuestionnaireService(db, now);
+  const ideas = new IdeaService(db, now);
   const privacy = new PrivacyService({ db, ownerId: options.ownerId, analysis, dataLocation: `On ${options.hostLabel}, in its Matrix database`, now });
   analysis.setRevealedNames((interviewId) => privacy.revealed(interviewId));
   if (options.workerIntervalMs !== 0) await analysis.start(options.workerIntervalMs ?? 5_000);
   const overview = new OverviewService(programmes, {
     interviews: (pid) => interviews.coverage(pid),
     responses: (pid) => questionnaires.responseCounts(pid),
+    opportunities: (pid) => ideas.overview(pid),
     counts: async () => {
       const active = await programmes.activeIds();
-      return { interviews: await interviews.countAll(active), questionnaires: await questionnaires.countAll(active) };
+      return { interviews: await interviews.countAll(active), questionnaires: await questionnaires.countAll(active), opportunities: await ideas.countAll(active) };
     },
     ...options.sources,
   }, now);
@@ -152,6 +155,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     analysis,
     privacy,
     questionnaires,
+    ideas,
     links: options.links !== undefined ? options.links : options.platform?.url && options.platform.handle && options.relaySecret
       ? createPlatformPublicLinks({ platformUrl: options.platform.url, token: options.relaySecret, handle: options.platform.handle, ...(options.platform.runtimeSlot ? { runtimeSlot: options.platform.runtimeSlot } : {}) })
       : null,

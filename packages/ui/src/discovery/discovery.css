@@ -264,3 +264,24 @@
 .mdisc-question-editor { display: flex; flex-direction: column; gap: 8px; }
 .mdisc-summaries { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
 .mdisc-summaries li { display: flex; flex-direction: column; gap: 2px; padding-bottom: 10px; border-bottom: 1px solid var(--mdisc-border); }
+
+/* D1: opportunities (78.19) and idea detail (78.20) */
+.mdisc-matrix { width: 100%; height: auto; }
+.mdisc-matrix-quick { fill: color-mix(in srgb, var(--mdisc-success) 8%, transparent); }
+.mdisc-matrix-label { font-size: 11px; fill: var(--mdisc-muted); }
+.mdisc-dot { fill: color-mix(in srgb, var(--mdisc-fg) 55%, transparent); stroke: var(--mdisc-card); stroke-width: 2; cursor: pointer; }
+.mdisc-dot-quick { fill: var(--mdisc-success); }
+.mdisc-dot-selected { stroke: var(--matrix-ring, #2563eb); stroke-width: 3; }
+.mdisc-dot:focus-visible { outline: none; stroke: var(--matrix-ring, #2563eb); stroke-width: 3; }
+.mdisc-ranked { list-style: none; margin: 0; padding: 0; }
+.mdisc-ranked li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--mdisc-border); }
+.mdisc-ranked li:first-child { border-top: 0; }
+.mdisc-ranked .mdisc-opp-title { flex: 1; display: grid; grid-template-columns: 20px 1fr; gap: 2px 8px; }
+.mdisc-ranked .mdisc-opp-title > span:last-child { grid-column: 2; }
+.mdisc-ranked .mdisc-opp-title[aria-current="true"] strong { text-decoration: underline; }
+.mdisc-idea { display: flex; flex-direction: column; gap: 10px; }
+.mdisc-return { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 0; }
+.mdisc-return div { padding: 8px; border-radius: 6px; background: var(--mdisc-soft); }
+.mdisc-return dt { font-size: 11px; color: var(--mdisc-muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.mdisc-return dd { margin: 4px 0 0; font-weight: 600; }
+.mdisc-risks { margin: 0; padding-left: 18px; }

@@ -14,25 +14,9 @@ import {
 import { DiscoveryClientError, type DiscoveryClient } from "../client/discovery-client.js";
 import { moveItem } from "../interviews/draft-editing.js";
 import { QuestionnaireForm } from "./QuestionnaireForm.js";
+import { blankQuestion, cleanDraft } from "./questionnaire-draft.js";
 
 const TYPES = Object.keys(QUESTION_TYPE_LABELS) as QuestionType[];
-
-/** Drops empty and repeated options typed in the editor, so the saved draft is what people see. */
-export function cleanDraft(draft: QuestionnaireDraft): QuestionnaireDraft {
-  return {
-    ...draft,
-    questions: draft.questions.map((q) => (q.type === "single" || q.type === "multi" ? { ...q, options: [...new Set(q.options.map((o) => o.trim()).filter(Boolean))] } : q)),
-  };
-}
-
-export function blankQuestion(type: QuestionType, existing: readonly Question[]): Question {
-  const used = new Set(existing.map((q) => q.id));
-  let n = existing.length + 1;
-  while (used.has(`q${n}`)) n += 1;
-  const base = { id: `q${n}`, prompt: "New question", required: false };
-  if (type === "single" || type === "multi") return { ...base, type, options: ["Option 1", "Option 2"], allowOther: false };
-  return { ...base, type } as Question;
-}
 
 /** 78.9 builder: questions with types, Required and Allow “Other”; Preview (78.10) makes no writes. */
 export function QuestionnaireBuilder({ client, programmeId, questionnaire, onSaved, onClose }: { client: DiscoveryClient; programmeId: string; questionnaire: Questionnaire; onSaved: (q: Questionnaire) => void; onClose: () => void }) {

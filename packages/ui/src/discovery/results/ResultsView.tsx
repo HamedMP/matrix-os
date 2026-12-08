@@ -64,6 +64,15 @@ export function ResultsView({ client, programmeId, interviewId }: { client: Disc
     }
   };
 
+  const makeIdea = async (finding: Finding) => {
+    try {
+      await client.ideas.fromFinding(programmeId, finding.id);
+      setNotice("Added to Opportunities");
+    } catch (cause: unknown) {
+      setError(cause instanceof DiscoveryClientError ? cause.message : "Something went wrong. Try again.");
+    }
+  };
+
   if (error && !results) return <p className="mdisc-error" role="alert">{error}</p>;
   if (!results) return null;
   if (results.shared === 0) {
@@ -86,7 +95,7 @@ export function ResultsView({ client, programmeId, interviewId }: { client: Disc
       {notice ? <p className="mdisc-muted" role="status">{notice}</p> : null}
       <ResultStats results={results} />
       <div className="mdisc-row">
-        <KeyFindings findings={visible} shared={results.shared} names={names} onAskName={setAsking} />
+        <KeyFindings findings={visible} shared={results.shared} names={names} onAskName={setAsking} onMakeIdea={(finding) => void makeIdea(finding)} />
         <TopicCoverage results={results} />
       </div>
       {asking ? <AskNameDialog statement={asking.statement} busy={busy} onCancel={() => setAsking(null)} onAsk={(reason) => void askName(asking, reason)} /> : null}
@@ -116,7 +125,7 @@ function ResultStats({ results }: { results: InterviewResults }) {
   );
 }
 
-function KeyFindings({ findings, shared, names, onAskName }: { findings: Finding[]; shared: number; names: Map<string, { asked: number; revealed: number; declined: number }>; onAskName: (finding: Finding) => void }) {
+function KeyFindings({ findings, shared, names, onAskName, onMakeIdea }: { findings: Finding[]; shared: number; names: Map<string, { asked: number; revealed: number; declined: number }>; onAskName: (finding: Finding) => void; onMakeIdea: (finding: Finding) => void }) {
   return (
     <section className="mdisc-card" aria-labelledby="mdisc-key-findings">
       <header className="mdisc-card-head"><h3 id="mdisc-key-findings">Key findings</h3><span className="mdisc-muted">sorted by how many people said it</span></header>
@@ -132,6 +141,7 @@ function KeyFindings({ findings, shared, names, onAskName }: { findings: Finding
               <div className="mdisc-chips">
                 {evidenceLabels(finding).map((label) => <span key={label} className="mdisc-chip" title={finding.evidence.find((e) => e.attribution === label)?.quote}><MessageSquareQuote size={13} aria-hidden="true" />Quote · {label}</span>)}
                 <NameRequestState state={names.get(finding.id)} onAsk={() => onAskName(finding)} />
+                <button type="button" className="mdisc-link mdisc-small" onClick={() => onMakeIdea(finding)}>Make it an idea</button>
               </div>
             </li>
           ))}
