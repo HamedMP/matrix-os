@@ -83,7 +83,15 @@ describe("interview mode (HR-2, HR-3)", () => {
       runtime.registerBrief("brief_life");
       const respondent = runtime.openForRespondent({ principalId: "owner", briefId: "brief_life" });
       expect(respondent).toMatchObject({ wsPath: "/ws/voice/session", epoch: 1 });
-      expect(runtime.tickets.consume(respondent.ticket, "owner")?.request).toMatchObject({ mode: "interview", briefId: "brief_life" });
+      expect(runtime.tickets.consume(respondent.ticket, "owner")).toMatchObject({ respondent: true, request: { mode: "interview", briefId: "brief_life" } });
+      // Only the host-internal port makes a respondent grant; the owner's HTTP route never does.
+      const created = await runtime.routes.request("/sessions", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "interview", turnMode: "hands_free", surface: "web_desktop", briefId: "brief_life" }),
+      });
+      expect(created.status).toBe(201);
+      const { ticket } = await created.json() as { ticket: string };
+      expect(runtime.tickets.consume(ticket, "owner")).not.toHaveProperty("respondent");
     } finally { runtime.shutdown(); }
   });
 });

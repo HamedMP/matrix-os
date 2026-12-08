@@ -101,6 +101,8 @@ export interface GeminiSetupOverrides {
   // disable tools entirely.
   tools?: Array<Record<string, unknown>>;
   voiceName?: string;
+  /** BCP-47 code for `speechConfig.languageCode`; omitted, the provider chooses the language itself. */
+  languageCode?: string;
   /** Push-to-talk: the client marks each turn with activityStart/activityEnd; Gemini never ends one itself. */
   manualActivity?: boolean;
   /** Keep `transcript` (onboarding reads it at the end). Live talk sessions bound their own copies and turn it off. */
@@ -130,6 +132,7 @@ export function buildSetupMessage(model: string, overrides?: GeminiSetupOverride
           voiceConfig: {
             prebuiltVoiceConfig: { voiceName: overrides?.voiceName ?? "Aoede" },
           },
+          ...(overrides?.languageCode ? { languageCode: overrides.languageCode } : {}),
         },
       },
       systemInstruction: {

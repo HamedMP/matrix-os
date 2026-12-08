@@ -165,6 +165,77 @@ describe("voice session registry", () => {
     expect(registry.size()).toBe(0);
     expect(admit(registry, "c", "vs_c").result).toBe("closing");
   });
+
+  /** A session that reached `ready` on a clock the test moves; pings never count as activity. */
+  async function readySession(registry: ReturnType<typeof createVoiceSessionRegistry>, now: () => number) {
+    const { s, result } = admit(registry, "owner", "vs_p", now);
+    if (typeof result === "string") throw new Error(result);
+    const send = (frame: unknown) => result.receive(JSON.stringify(frame));
+    send(START);
+    await vi.waitFor(() => expect(s.frames.some((frame) => frame.type === "ready")).toBe(true));
+    const ended = () => s.frames.filter((frame) => frame.type === "ended").map((frame) => frame.type === "ended" && frame.reason);
+    return { s, send, ended };
+  }
+
+  it("keeps a paused session for the 10-minute resume window, then ends it as paused_expired", async () => {
+    let at = 0;
+    const registry = createVoiceSessionRegistry({ now: () => at });
+    const { send, ended } = await readySession(registry, () => at);
+    send({ type: "pause" });
+    // Paused: no microphone frames arrive, and the heartbeat is not activity.
+    for (at = 30_000; at < 10 * 60_000; at += 30_000) {
+      send({ type: "ping", t: at });
+      registry.sweep();
+    }
+    expect(ended()).toEqual([]);
+    expect(registry.size()).toBe(1);
+    at = 10 * 60_000;
+    registry.sweep();
+    expect(ended()).toEqual(["paused_expired"]);
+    expect(registry.size()).toBe(0);
+    registry.shutdown();
+  });
+
+  it("counts the resume window from the first pause and returns to the 90 s idle deadline on resume", async () => {
+    let at = 0;
+    const registry = createVoiceSessionRegistry({ now: () => at });
+    const { send, ended } = await readySession(registry, () => at);
+    send({ type: "pause" });
+    at = 5 * 60_000;
+    // A repeated pause does not start a new window.
+    send({ type: "pause" });
+    send({ type: "resume" });
+    at += 89_000;
+    registry.sweep();
+    expect(ended()).toEqual([]);
+    at += 1_000;
+    registry.sweep();
+    expect(ended()).toEqual(["idle"]);
+    registry.shutdown();
+
+    at = 0;
+    const second = createVoiceSessionRegistry({ now: () => at });
+    const again = await readySession(second, () => at);
+    again.send({ type: "pause" });
+    at = 5 * 60_000;
+    again.send({ type: "pause" });
+    at = 10 * 60_000;
+    second.sweep();
+    expect(again.ended()).toEqual(["paused_expired"]);
+    second.shutdown();
+  });
+
+  it("still ends a paused session at the overall session length", async () => {
+    let at = 0;
+    const registry = createVoiceSessionRegistry({ now: () => at });
+    const { send, ended } = await readySession(registry, () => at);
+    at = 25 * 60_000;
+    send({ type: "pause" });
+    at = 30 * 60_000;
+    registry.sweep();
+    expect(ended()).toEqual(["max_duration"]);
+    registry.shutdown();
+  });
 });
 
 describe("mock adapter utterance cap", () => {

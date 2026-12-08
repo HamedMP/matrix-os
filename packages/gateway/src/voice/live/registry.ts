@@ -6,11 +6,12 @@ export const VOICE_SWEEP_INTERVAL_MS = 30_000;
 
 /**
  * Live sessions on this gateway: at most 8, one talk session per owner (a new one
- * supersedes the old), swept every 30 s for idle (90 s) and over-long (30 min)
- * sessions, and drained on shutdown. Ending a host removes it through `remove`.
+ * supersedes the old), swept every 30 s for idle (90 s), paused past the resume
+ * window (10 min) and over-long (30 min) sessions, and drained on shutdown. Ending
+ * a host removes it through `remove`.
  */
-export function createVoiceSessionRegistry({ max = MAX_GATEWAY_VOICE_SESSIONS, idleMs = VOICE_SESSION_LIMITS.idleTimeoutMs, maxSessionMs = VOICE_SESSION_LIMITS.maxSessionMs, now = Date.now, sweepEveryMs = VOICE_SWEEP_INTERVAL_MS }: {
-  max?: number; idleMs?: number; maxSessionMs?: number; now?: () => number; sweepEveryMs?: number;
+export function createVoiceSessionRegistry({ max = MAX_GATEWAY_VOICE_SESSIONS, idleMs = VOICE_SESSION_LIMITS.idleTimeoutMs, pausedMs = VOICE_SESSION_LIMITS.pauseResumableMs, maxSessionMs = VOICE_SESSION_LIMITS.maxSessionMs, now = Date.now, sweepEveryMs = VOICE_SWEEP_INTERVAL_MS }: {
+  max?: number; idleMs?: number; pausedMs?: number; maxSessionMs?: number; now?: () => number; sweepEveryMs?: number;
 } = {}) {
   const sessions = new Map<string, VoiceSessionHost>();
   const byOwner = new Map<string, string>();
@@ -19,7 +20,10 @@ export function createVoiceSessionRegistry({ max = MAX_GATEWAY_VOICE_SESSIONS, i
   const sweep = () => {
     const at = now();
     for (const host of [...sessions.values()]) {
+      const pausedAt = host.pausedAt();
       if (at - host.startedAt >= maxSessionMs) host.end("max_duration");
+      // Paused (HR-5): no microphone frames arrive, so the resume window replaces the idle deadline.
+      else if (pausedAt !== null) { if (at - pausedAt >= pausedMs) host.end("paused_expired"); }
       else if (at - host.lastActivity() >= idleMs) host.end("idle");
     }
   };
