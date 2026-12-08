@@ -3,6 +3,7 @@ import {
   summarizeUsage,
   usageDay,
   type FleetComputerUsage,
+  type UsageAgent,
   type UsageSummary,
 } from "@matrix-os/contracts/ai-usage";
 import { MAX_FLEET_COMPUTERS } from "@matrix-os/contracts/ai-usage";
@@ -23,6 +24,8 @@ export interface RangeUsage {
   /** Day buckets follow this zone (an indexed report's own zone). */
   dayTimeZone?: string;
   sessionsUnknown?: boolean;
+  agentTotals?: FleetComputerUsage["agentTotals"];
+  modelsUnknown?: boolean;
   /** The computer has no report covering this range; the summary is empty, not a confirmed zero. */
   rangeUnavailable?: boolean;
   /** Last report day in its own zone when the current window is missing. */
@@ -62,10 +65,11 @@ export function rangeUsage(snapshot: UsageSnapshot, range: UsageRange, timeZone:
   if (snapshot.history && !snapshot.events.length) {
     const reportZone = snapshot.history.timeZone ?? "UTC";
     const endDay = usageDay(now.toISOString(), reportZone);
-    const reports = snapshot.history.reports.filter((report) => report.agent === "");
-    const current = reports.filter((report) => report.endDay === endDay);
+    const reports = snapshot.history.reports;
+    const combined = reports.filter((report) => report.agent === "");
+    const current = combined.filter((report) => report.endDay === endDay);
     const unavailable = (): RangeUsage => {
-      const lastReportDay = reports.reduce((latest, report) => report.endDay > latest ? report.endDay : latest, "");
+      const lastReportDay = combined.reduce((latest, report) => report.endDay > latest ? report.endDay : latest, "");
       return {
         summary: summarizeUsage([], { timeZone: reportZone, endDay, days }),
         dayTimeZone: reportZone,
@@ -78,7 +82,15 @@ export function rangeUsage(snapshot: UsageSnapshot, range: UsageRange, timeZone:
       const today = current.map((report) => report.summary.daily.find((day) => day.day === endDay)).find(Boolean);
       if (!today) return unavailable();
       const summary = { ...today, sessions: 0, activeDays: today.requests > 0 ? 1 : 0, daily: [today], models: [] };
-      return { summary, dayTimeZone: reportZone, sessionsUnknown: today.requests > 0 };
+      // Rolling reports overlap. Use today's bucket once per harness.
+      const byAgent = new Map<UsageAgent, DailyRow>();
+      for (const report of reports) {
+        if (!report.agent || report.endDay !== endDay || byAgent.has(report.agent)) continue;
+        const bucket = report.summary.daily.find((day) => day.day === endDay);
+        if (bucket) byAgent.set(report.agent, bucket);
+      }
+      const agentTotals = [...byAgent].flatMap(([agent, bucket]) => bucket.requests > 0 ? [{ ...bucket, agent }] : []);
+      return { summary, dayTimeZone: reportZone, sessionsUnknown: today.requests > 0, modelsUnknown: today.requests > 0, agentTotals };
     }
     // Only an exact report, or one long enough to derive the window from its daily rows; never all-time for 30d.
     const exact = current.find((report) => report.id === range);
@@ -88,7 +100,7 @@ export function rangeUsage(snapshot: UsageSnapshot, range: UsageRange, timeZone:
       .sort((a, b) => a.days - b.days)[0];
     if (longer) {
       const summary = summaryFromDaily(longer.summary.daily, endDay, days, reportZone);
-      return { summary, dayTimeZone: reportZone, ...(summary.requests > 0 ? { sessionsUnknown: true } : {}) };
+      return { summary, dayTimeZone: reportZone, ...(summary.requests > 0 ? { sessionsUnknown: true, modelsUnknown: true } : {}) };
     }
     return unavailable();
   }
@@ -105,19 +117,22 @@ function rangeFields(snapshot: UsageSnapshot, range: UsageRange, timeZone: strin
     summary: result.summary,
     ...(result.dayTimeZone ? { dayTimeZone: result.dayTimeZone } : {}),
     ...(result.sessionsUnknown ? { sessionsUnknown: true } : {}),
+    ...(result.modelsUnknown ? { modelsUnknown: true } : {}),
+    ...(result.agentTotals ? { agentTotals: result.agentTotals } : {}),
     ...(result.rangeUnavailable ? { rangeUnavailable: true } : {}),
     ...(result.staleReportDay ? { stale: true, observedAt: result.staleReportDay } : {}),
   };
 }
 
 /** Honesty notes for the shown computers: sessions a report cannot count, and day buckets in another zone. */
-export function usageNotes(parts: readonly FleetComputerUsage[], computer: string | null, timeZone: string): { sessionsUnknown: boolean; dayZoneNote: string | null; rangeNote: string | null } {
+export function usageNotes(parts: readonly FleetComputerUsage[], computer: string | null, timeZone: string) {
   const shown = parts.filter((part) => part.summary && (computer === null || part.computerId === computer));
   const zones = [...new Set(shown.map((part) => part.dayTimeZone).filter((zone): zone is string => Boolean(zone) && zone !== timeZone))];
   const where = zones.length === 1 && shown.length === 1 ? "this computer" : "some computers";
   const unavailable = shown.filter((part) => part.rangeUnavailable).map((part) => part.label);
   return {
     sessionsUnknown: shown.some((part) => part.sessionsUnknown),
+    modelsUnknown: shown.some((part) => part.modelsUnknown),
     dayZoneNote: zones.length ? `Days follow ${zones.join(", ")} time on ${where}.` : null,
     rangeNote: unavailable.length ? `This range isn't available for ${unavailable.join(", ")} yet, so it's left out.` : null,
   };
