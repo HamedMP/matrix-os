@@ -89,3 +89,31 @@ export const SLACK_ROUTE_DISABLED_NOTICE: Record<SlackRoute, string> = {
   rabbit: "Asking a rabbit by name isn't turned on in this workspace yet.",
 };
 export const SLACK_CONNECT_DM_TEXT = "To use Matrix here, connect your Matrix account first. This link works once, for 10 minutes. Your message will run after you connect:";
+
+/** Rabbit channels (spec 2795 R-W*, R-T*): talk to your rabbit from WhatsApp or Telegram. */
+export const RABBIT_CHANNELS = ["whatsapp", "telegram"] as const;
+export const RabbitChannelSchema = z.enum(RABBIT_CHANNELS);
+export type RabbitChannel = z.infer<typeof RabbitChannelSchema>;
+/** "Connected" requires a verified link; "linking" means a live code is waiting for the user's first message. */
+export const RabbitConnectionStatusSchema = z.object({
+  channel: RabbitChannelSchema,
+  state: z.enum(["unavailable", "not_linked", "linking", "linked"]),
+  maskedHandle: z.string().max(40).nullable(),
+  expiresAt: z.string().datetime().nullable(),
+  /** WhatsApp is EU/EEA numbers only (R-W2). */
+  region: z.enum(["eea_only", "everywhere"]),
+  checkedAt: z.string().datetime(),
+}).strict();
+export type RabbitConnectionStatus = z.infer<typeof RabbitConnectionStatusSchema>;
+export const RabbitLinkStartRequestSchema = z.object({
+  phone: z.string().max(24).transform((value) => value.replace(/[\s().-]/g, "").replace(/^\+/, "")).pipe(z.string().regex(/^[1-9]\d{6,14}$/)),
+}).strict();
+export const RabbitLinkStartSchema = z.object({
+  channel: RabbitChannelSchema,
+  code: z.string().regex(/^[A-Z2-9]{3}-[A-Z2-9]{3}$/),
+  expiresAt: z.string().datetime(),
+  /** `https://wa.me/<matrix-number>?text=<code>` so the user sends first (R-W3). */
+  deepLink: z.string().max(200).nullable(),
+}).strict();
+export type RabbitLinkStart = z.infer<typeof RabbitLinkStartSchema>;
+export const WHATSAPP_REGION_NOTE = "WhatsApp is available for EU and EEA phone numbers. Everywhere else, use Telegram.";

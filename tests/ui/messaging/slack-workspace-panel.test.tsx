@@ -17,7 +17,8 @@ const settings = (overrides: Partial<SlackRouteSettings> = {}): SlackRouteSettin
   routes: { dm: false, bound: false, unbound: false, rabbit: false }, connectDm: true, revision: 1, updatedAt: null, guests: "denied", canEdit: true, ...overrides });
 
 function transport(routes: () => unknown, put: (body: unknown) => Promise<unknown>, list: unknown = { workspaces: [workspace] }): MessagingTransport {
-  return { get: vi.fn(async (path: string) => path.endsWith("/routes") ? routes() : list), put: vi.fn(async (_path: string, body: unknown) => put(body)) };
+  return { get: vi.fn(async (path: string) => path.endsWith("/routes") ? routes() : list), put: vi.fn(async (_path: string, body: unknown) => put(body)),
+    post: vi.fn(), delete: vi.fn() };
 }
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
@@ -75,12 +76,12 @@ describe("SlackWorkspacePanel (42.2)", () => {
     await flush();
     expect(screen.getByText(/Slack isn't installed for your organization yet/)).toBeTruthy();
     unmount();
-    const failing: MessagingTransport = { get: async () => { throw new MessagingRequestError(500); }, put: async () => ({}) };
+    const failing: MessagingTransport = { get: async () => { throw new MessagingRequestError(500); }, put: async () => ({}), post: async () => ({}), delete: async () => undefined };
     const second = render(<SlackWorkspacePanel client={createMessagingClient(failing)} />);
     await flush();
     expect(screen.getByRole("alert").textContent).toContain("unavailable");
     second.unmount();
-    const off: MessagingTransport = { get: async () => { throw new MessagingRequestError(503); }, put: async () => ({}) };
+    const off: MessagingTransport = { get: async () => { throw new MessagingRequestError(503); }, put: async () => ({}), post: async () => ({}), delete: async () => undefined };
     const { container } = render(<SlackWorkspacePanel client={createMessagingClient(off)} />);
     await flush();
     expect(container.textContent).toBe("");

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { createMessagingClient, MessagingRequestError, SlackStorageNotice, SlackWorkspacePanel, useMessagingV2, WhatsAppSettingsPanel, type MessagingTransport } from "@matrix-os/ui";
+import { createMessagingClient, MessagingOverviewList, MessagingRequestError, SlackStorageNotice, useMessagingV2, WhatsAppSettingsPanel, type MessagingTransport } from "@matrix-os/ui";
 import { AppError } from "../../../../../shared/app-error";
 import { createDesktopFeatureFlagSource } from "../../support/desktop-feature-flags";
 import { WHATSAPP_SETTINGS_PATH } from "@matrix-os/contracts";
@@ -24,19 +24,24 @@ export default function MessagingSection() {
       <p className="mb-6 mt-2 text-sm text-muted-foreground">
         Your own Matrix, in the apps you already use.
       </p>
-      <WhatsAppSettingsPanel
-        platformOrigin={platformOrigin}
-        allowDevelopmentOrigin={allowDevelopmentOrigin}
-        key={String(Boolean(api))}
-        scope={scope}
-        load={async () => {
-          if (!api) throw new Error("Connection unavailable");
-          return api.get(WHATSAPP_SETTINGS_PATH, { maxBytes: 4096 });
-        }}
-        onOpen={open}
-      />
-      {messagingV2 ? <SlackWorkspacePanel key={scope} client={messagingClient} /> : null}
-      {messagingV2 ? <SlackStorageNotice /> : null}
+      {messagingV2 === null ? <p className="text-sm">Checking connection…</p> : messagingV2 ? (
+        <>
+          <MessagingOverviewList key={scope} client={messagingClient} onOpen={(url) => { void open(url); }} />
+          <SlackStorageNotice />
+        </>
+      ) : (
+        <WhatsAppSettingsPanel
+          platformOrigin={platformOrigin}
+          allowDevelopmentOrigin={allowDevelopmentOrigin}
+          key={String(Boolean(api))}
+          scope={scope}
+          load={async () => {
+            if (!api) throw new Error("Connection unavailable");
+            return api.get(WHATSAPP_SETTINGS_PATH, { maxBytes: 4096 });
+          }}
+          onOpen={open}
+        />
+      )}
     </>
   );
 }
@@ -53,5 +58,7 @@ function desktopMessagingTransport(api: ReturnType<typeof useConnection.getState
   return {
     get: (path) => call(() => api!.get(path, { maxBytes: 64 * 1024 })),
     put: (path, body) => call(() => api!.put(path, body, { maxBytes: 64 * 1024 })),
+    post: (path, body) => call(() => api!.post(path, body, { maxBytes: 64 * 1024 })),
+    delete: async (path) => { await call(() => api!.delete(path)); },
   };
 }
