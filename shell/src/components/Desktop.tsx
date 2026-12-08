@@ -1380,7 +1380,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       <ShellGetStartedGate>
         <DesktopOnboardingWidget accountId={cacheScope?.userId ?? null} chat={chat} openApp={openAppOrFocus} onOpenSettings={openWebSettings} />
       </ShellGetStartedGate>
-      <ShellMatrixAgentHost />
+      <ShellMatrixAgentHost view={desktopMode === "canvas" ? "canvas" : "desktop"} />
       <Settings
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
