@@ -1,4 +1,4 @@
-import { DesktopForkProvenance, useDesktopChatBranching, useDesktopChatMemorySwitch } from "./use-desktop-chat-branching";
+import { DesktopForkProvenance, useDesktopChatBranching, useDesktopChatMemorySwitch } from "./use-desktop-chat-branching"; import { useDesktopRowFork } from "./use-desktop-row-fork";
 import { useDesktopNotificationView } from "../../lib/notification-view";
 import { PROJECT_SETUP_COMPOSER_CLASS, projectSetupDetailPresentation, projectSetupControlsMessageId } from "@matrix-os/ui";
 import { useDesktopProjectSetup } from "../project/use-desktop-project-setup";
@@ -578,6 +578,11 @@ function CanonicalChatWorkspaceContent({
   const submitApproval = controller.submitApproval;
   const modelPickerAvailable = botPresentation?.kind !== "recipe";
   const recoverInNewChatRef = useRef<() => void>(() => undefined);
+  // "Fork with another model" (spec 2783 R1) keeps a provider-locked conversation; null when the flags are off.
+  const recoverInForkRef = useRef<(chatId: string, title: string) => void>(() => undefined);
+  const recoveryFork = useDesktopRowFork(api, (record) => recoverInForkRef.current(record.chat.id, record.chat.title));
+  const recoveryForkRef = useRef(recoveryFork.fork);
+  recoveryForkRef.current = recoveryFork.fork;
   const performTranscriptAction = useCallback(async (action: ConversationActionPresentation) => {
     if (action.kind === "retry") {
       const admitted = await retryTurn(action.turnId);
@@ -587,6 +592,7 @@ function CanonicalChatWorkspaceContent({
     if (action.kind === "recovery") {
       if (action.recovery === "open_setup_terminal") openProviderSettings();
       else if (action.recovery === "select_provider") setModelPickerRequest((request) => request + 1);
+      else if (action.recovery === "fork_chat" && recoveryForkRef.current && controller.detail) recoveryForkRef.current(controller.detail.record);
       else recoverInNewChatRef.current();
       return;
     }
@@ -599,8 +605,9 @@ function CanonicalChatWorkspaceContent({
   }, [retryTurn, submitApproval]);
   const canPerformTranscriptAction = useCallback((action: ConversationActionPresentation) => (
     action.kind === "retry" || action.kind === "approval"
-    || (action.kind === "recovery" && (action.recovery !== "select_provider" || modelPickerAvailable))
-  ), [modelPickerAvailable]);
+    || (action.kind === "recovery" && (action.recovery !== "select_provider" || modelPickerAvailable)
+      && (action.recovery !== "fork_chat" || recoveryFork.fork !== null))
+  ), [modelPickerAvailable, recoveryFork.fork]);
   const activeProjectSlug = projects.find((project) => (
     project.id === composerProjectId || project.slug === composerProjectId
   ))?.slug;
@@ -1019,6 +1026,7 @@ function CanonicalChatWorkspaceContent({
   // Failure recovery continues the failed Chat's project, even when it was opened from global Chat.
   useLayoutEffect(() => {
     recoverInNewChatRef.current = () => openNewChatDraft({ projectId: controller.detail?.record.projectId ?? projectId });
+    recoverInForkRef.current = (chatId, title) => selectChat(chatId, title);
   });
 
   const selectChat = (chatId: string, fallbackTitle?: string) => {
