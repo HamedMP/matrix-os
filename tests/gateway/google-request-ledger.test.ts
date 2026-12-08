@@ -83,6 +83,31 @@ describe('durable verified Google request consumption', () => {
     await expect(capped.consume(verified({}, clock.getTime()))).resolves.toBeUndefined();
     expect((await rows()).rows).toHaveLength(1); await capped.close();
   });
+  const grant = { ownerId: 'owner-one', appId: 'mail', grantSource: '77777777-7777-4777-8777-777777777777', grantRevision: 1 };
+  const lockKey = (n: number) => String(n).repeat(64);
+  it('drops expired draft leases and idle grant revisions in the recurring cleanup, with no later lease or claim', async () => {
+    await ledger.appGrantCurrent(grant); await ledger.appGrantCurrent({ ...grant, ownerId: 'owner-two' });
+    await ledger.acquireDraftLock(lockKey(1), grant.grantSource, 1000); await ledger.acquireDraftLock(lockKey(2), grant.grantSource, 60000);
+    await sql`UPDATE google_app_grant_revisions SET updated_at=now()-interval '2 hours' WHERE owner_id='owner-one'`.execute(db.sql);
+    await sql`UPDATE gmail_draft_locks SET expires_at=now()-interval '2 hours' WHERE lock_key=${lockKey(1)}`.execute(db.sql);
+    await ledger.cleanup();
+    expect((await sql`SELECT owner_id FROM google_app_grant_revisions`.execute(db.sql)).rows).toEqual([{ owner_id: 'owner-two' }]);
+    expect((await sql`SELECT lock_key FROM gmail_draft_locks`.execute(db.sql)).rows).toEqual([{ lock_key: lockKey(2) }]);
+    const indexes = (await sql<{ indexdef: string }>`SELECT indexdef FROM pg_indexes WHERE tablename IN ('gmail_draft_locks','google_app_grant_revisions')`.execute(db.sql)).rows.map(row => row.indexdef).join();
+    expect(indexes).toContain('(expires_at)'); expect(indexes).toContain('(updated_at)');
+  });
+  it('caps lease and grant rows and still records a withdrawal for a row that exists', async () => {
+    const small = createGoogleRequestLedger(db.sql, { maxSideRows: 2 });
+    for (const n of [1, 2]) {
+      expect(await small.acquireDraftLock(lockKey(n), grant.grantSource, 60000)).toBe(true);
+      expect(await small.appGrantCurrent({ ...grant, appId: `app${n}` })).toBe(true);
+    }
+    expect(await small.acquireDraftLock(lockKey(3), grant.grantSource, 60000)).toBe(false);
+    expect(await small.appGrantCurrent({ ...grant, appId: 'app3' })).toBe(false);
+    expect(await small.appGrantCurrent({ ...grant, appId: 'app1', grantRevision: 2 })).toBe(true);
+    expect(await small.appGrantCurrent({ ...grant, appId: 'app1' })).toBe(false);
+    await small.close();
+  });
   it('drains only its recurring cleanup and leaves its injected database open', async () => {
     vi.useFakeTimers(); const intervals = vi.spyOn(globalThis, 'setInterval'), clear = vi.spyOn(globalThis, 'clearInterval');
     ledger.startCleanup(); ledger.startCleanup(); expect(intervals).toHaveBeenCalledTimes(1);

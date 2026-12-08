@@ -48,7 +48,7 @@ Gmail has no conditional write and can replace a draft's message under the same 
 - **Update** saves the content as a new draft with `drafts.create` (same thread), then re-reads the old draft the same way. The reply is the new draft (`id`, `message.id`) plus `competingDraft`. Mail continues with the new draft ID and message ID.
 - **Discard** calls `messages.trash` on the observed message ID. A draft edited in Gmail has a new message ID, so the request finds nothing and the newer draft is untouched.
 
-`draftKept` and `competingDraft` are also `true` when the re-read or the trash request fails: the content is already sent or saved, so the call still succeeds and the old draft stays in Drafts. Every trashed version stays recoverable from Trash. [Gmail draft API](https://developers.google.com/workspace/gmail/api/guides/drafts)
+`draftKept` and `competingDraft` are also `true` when the re-read or the trash request fails: the content is already sent or saved, so the call still succeeds and the old draft stays in Drafts. Every trashed version stays recoverable from Trash. The lease table (`gmail_draft_locks`) and the grant-revision table (`google_app_grant_revisions`) are bounded on an idle deployment: the request ledger's recurring cleanup removes rows stale for an hour by an indexed age, at most 1,000 of each per pass; each table holds at most 10,000 rows and one owner at most 256 grant revisions; at a cap a new row is refused while existing rows still update. Owner deletion erases the owner's grant revisions with the other Google metadata. Lease rows carry only a hash. [Gmail draft API](https://developers.google.com/workspace/gmail/api/guides/drafts)
 
 ### P3 — Provenance, retention, resume and deletion
 

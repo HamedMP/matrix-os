@@ -9,6 +9,8 @@ const AppGrant = z.object(GmailAppGrantSchema.pick({ ownerId: true, appId: true,
 const CLOCK_SKEW_MS = 5000;
 const LIFETIME_MS = 30000;
 const MAX_IN_FLIGHT = 64;
+const SIDE_ROWS = 10000;
+const STALE = sql`interval '1 hour'`;
 export class GoogleRequestLedgerError extends Error {
   constructor(readonly code: 'unavailable' | 'replay' | 'capacity' = 'unavailable') { super('Google data request unavailable'); this.name = 'GoogleRequestLedgerError'; }
 }
@@ -25,11 +27,15 @@ async function guarded<T>(work: () => Promise<T>): Promise<T> {
  * consumption do not provide any of those authorities or approve collection.
  * Signers must generate fresh UUIDs. Expired receipts are retained through skew;
  * their original envelopes remain invalid after bounded metadata deletion. */
-export function createGoogleRequestLedger<DB>(db: Kysely<DB>, options: { now?: () => Date; maxRows?: number; maxRowsPerOwner?: number } = {}) {
-  const budget = z.object({ total: z.number().int().min(1).max(100000), owner: z.number().int().min(1).max(1000) }).safeParse({
+export function createGoogleRequestLedger<DB>(db: Kysely<DB>, options: { now?: () => Date; maxRows?: number; maxRowsPerOwner?: number; maxSideRows?: number } = {}) {
+  const budget = z.object({ total: z.number().int().min(1).max(100000), owner: z.number().int().min(1).max(1000),
+    side: z.number().int().min(1).max(100000) }).safeParse({
     total: options.maxRows ?? 100000, owner: options.maxRowsPerOwner ?? Math.min(options.maxRows ?? 100000, 1000),
+    side: options.maxSideRows ?? SIDE_ROWS,
   });
   if (!budget.success) throw new GoogleRequestLedgerError();
+  // Draft leases and grant revisions: a row cap per table, and for grants per owner, since a runtime names its own sources.
+  const sideRows = budget.data.side, ownerGrants = Math.min(sideRows, 256);
   const now = options.now ?? (() => new Date());
   let timer: ReturnType<typeof setInterval> | undefined;
   let sweeping: Promise<unknown> | undefined;
@@ -56,6 +62,12 @@ export function createGoogleRequestLedger<DB>(db: Kysely<DB>, options: { now?: (
   };
   const cleanup = () => guarded(() => locked(async tx => {
     const result = await sql`DELETE FROM google_processing_requests WHERE retained_until<=${new Date(clock())} RETURNING request_id`.execute(tx);
+    // A lease or grant revision matters for about a minute. An idle deployment drops the stale ones here by
+    // their indexed age, at most 1000 of each a pass, in this same transaction.
+    await sql`DELETE FROM gmail_draft_locks WHERE lock_key IN (
+      SELECT lock_key FROM gmail_draft_locks WHERE expires_at<now()-${STALE} ORDER BY expires_at LIMIT 1000)`.execute(tx);
+    await sql`DELETE FROM google_app_grant_revisions WHERE (owner_id,app_id,source) IN (
+      SELECT owner_id,app_id,source FROM google_app_grant_revisions WHERE updated_at<now()-${STALE} ORDER BY updated_at LIMIT 1000)`.execute(tx);
     return result.rows.length;
   }));
   return {
@@ -71,14 +83,17 @@ export function createGoogleRequestLedger<DB>(db: Kysely<DB>, options: { now?: (
         await sql`CREATE TABLE IF NOT EXISTS google_app_grant_revisions (
           owner_id TEXT NOT NULL,app_id TEXT NOT NULL,source UUID NOT NULL,revision BIGINT NOT NULL CHECK(revision>0),
           updated_at TIMESTAMPTZ NOT NULL,PRIMARY KEY(owner_id,app_id,source))`.execute(tx);
+        await sql`CREATE INDEX IF NOT EXISTS gmail_draft_lock_expiry ON gmail_draft_locks(expires_at)`.execute(tx);
+        await sql`CREATE INDEX IF NOT EXISTS google_app_grant_revision_age ON google_app_grant_revisions(updated_at)`.execute(tx);
       }));
       await cleanup();
     },
     /** One atomic statement on the database clock: take a free or expired lease. A crashed holder's lease
-     * expires by itself, and each attempt sweeps leases that expired over an hour ago, so the table stays small. */
+     * expires by itself and the recurring cleanup removes it. At the row cap only an existing lease can be taken. */
     async acquireDraftLock(key: string, holder: string, leaseMs: number): Promise<boolean> {
-      return guarded(async () => (await sql`WITH swept AS (DELETE FROM gmail_draft_locks WHERE expires_at<now()-interval '1 hour' AND lock_key<>${key})
-        INSERT INTO gmail_draft_locks(lock_key,holder,expires_at) VALUES(${key},${holder},now()+${leaseMs}*interval '1 millisecond')
+      return guarded(async () => (await sql`INSERT INTO gmail_draft_locks(lock_key,holder,expires_at)
+        SELECT ${key}::text,${holder}::uuid,now()+${leaseMs}*interval '1 millisecond'
+        WHERE EXISTS(SELECT 1 FROM gmail_draft_locks WHERE lock_key=${key}) OR (SELECT count(*) FROM gmail_draft_locks)<${sideRows}
         ON CONFLICT(lock_key) DO UPDATE SET holder=EXCLUDED.holder,expires_at=EXCLUDED.expires_at
         WHERE gmail_draft_locks.expires_at<=now() RETURNING holder`.execute(db)).rows.length === 1);
     },
@@ -86,15 +101,17 @@ export function createGoogleRequestLedger<DB>(db: Kysely<DB>, options: { now?: (
       await guarded(() => sql`DELETE FROM gmail_draft_locks WHERE lock_key=${key} AND holder=${holder}`.execute(db));
     },
     /** Records the newest app-grant revision a runtime has signed or reported, and says whether `grantRevision`
-     * is still it. One atomic statement. A row matters only while a 30 s claim and its call live, so rows idle
-     * for an hour are swept and the table stays bounded by recently active runtimes. */
+     * is still it. One atomic statement. A row matters only while a 30 s claim and its call live; the recurring
+     * cleanup removes rows idle for an hour. At a row cap a new row is refused, so its claim is too, while a
+     * row that exists still takes a newer revision: a withdrawal for a call in flight is always recorded. */
     async appGrantCurrent(value: unknown): Promise<boolean> {
       return guarded(async () => {
         const { ownerId, appId, grantSource, grantRevision } = AppGrant.parse(value);
-        const row = (await sql<{ revision: string }>`WITH swept AS (DELETE FROM google_app_grant_revisions
-            WHERE updated_at<now()-interval '1 hour' AND source<>${grantSource})
-          INSERT INTO google_app_grant_revisions(owner_id,app_id,source,revision,updated_at)
-          VALUES(${ownerId},${appId},${grantSource},${grantRevision},now())
+        const row = (await sql<{ revision: string }>`INSERT INTO google_app_grant_revisions(owner_id,app_id,source,revision,updated_at)
+          SELECT ${ownerId}::text,${appId}::text,${grantSource}::uuid,${grantRevision}::bigint,now()
+          WHERE EXISTS(SELECT 1 FROM google_app_grant_revisions WHERE owner_id=${ownerId} AND app_id=${appId} AND source=${grantSource})
+            OR (SELECT count(*) FROM google_app_grant_revisions)<${sideRows}
+              AND (SELECT count(*) FROM google_app_grant_revisions WHERE owner_id=${ownerId})<${ownerGrants}
           ON CONFLICT(owner_id,app_id,source) DO UPDATE
             SET revision=GREATEST(google_app_grant_revisions.revision,EXCLUDED.revision),updated_at=now()
           RETURNING revision`.execute(db)).rows[0];
