@@ -45,7 +45,7 @@ describe("computer requests", () => {
       selectedSlot: "primary",
     });
     expect(fetchMock).toHaveBeenCalledWith(
-      "https://app.matrix-os.com/api/auth/computers",
+      "https://app.matrix-os.com/api/auth/computers?include=owned",
       expect.objectContaining({
         headers: { Authorization: "Bearer clerk-token" },
         signal: expect.any(AbortSignal),
@@ -65,6 +65,29 @@ describe("computer requests", () => {
     } as unknown as Response);
 
     await expect(fetchActiveComputer("clerk-token")).resolves.toEqual(computer);
+  });
+
+  it("finds the selected owned computer so a phone can stay on a connected server (spec 2707 G3)", async () => {
+    const ownedComputer = {
+      ...computer,
+      runtimeSlot: "owned-0a1b2c3d",
+      label: "Home lab",
+      kind: "owned" as const,
+      gatewayPath: "/vm/studio-mac?runtime=owned-0a1b2c3d",
+    };
+    jest.mocked(getSelectedGatewayConnection).mockResolvedValue({
+      id: "matrix-os-hosted:owned-0a1b2c3d:studio-mac",
+      url: "https://app.matrix-os.com/vm/studio-mac?runtime=owned-0a1b2c3d",
+      runtimeSlot: "owned-0a1b2c3d",
+      name: "Home lab",
+      addedAt: 1,
+    });
+    jest.spyOn(global, "fetch").mockResolvedValue({
+      ok: true,
+      json: jest.fn().mockResolvedValue({ items: [computer, ownedComputer], selectedSlot: null, hasMore: false, limit: 20 }),
+    } as unknown as Response);
+
+    await expect(fetchActiveComputer("clerk-token")).resolves.toEqual(ownedComputer);
   });
 
   it("rejects malformed server responses with a safe error", async () => {
