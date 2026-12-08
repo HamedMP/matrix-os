@@ -30,6 +30,8 @@ const SESSION_PARAM = "mobileSession";
  * the gateway accepts `term-layout_<32 hex>` ids. Fixed, so the phone view reuses one record.
  */
 export const WEB_MOBILE_TERMINAL_LAYOUT = "term-layout_7765622d6d6f62696c652d7374756469";
+/** A terminal session ref: `<workspaceId>:<tabId>`, ids of letters, digits, `_` and `-`. */
+const SESSION_REF = /^[A-Za-z0-9_-]{1,128}:[A-Za-z0-9_-]{1,128}$/;
 
 const MORE_LINKS = [
   { id: "classic", label: "Classic launcher", detail: "Apps, Chat, Files and Settings as before" },
@@ -48,6 +50,17 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
   const openSession = useMobileShellStore((state) => state.openSession);
   const openSessionView = useMobileShellStore((state) => state.openSessionView);
   const gateway = getGatewayUrl();
+
+  // A session tapped in another computer's Studio arrives as ?mobileSession=<workspace:tab>
+  // on this computer's page: open it here, then drop the parameter so a reload does not reopen it.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const ref = url.searchParams.get(SESSION_PARAM);
+    if (ref === null) return;
+    url.searchParams.delete(SESSION_PARAM);
+    window.history.replaceState(window.history.state, "", url.toString());
+    if (SESSION_REF.test(ref)) openSessionView(`here/${ref}`);
+  }, [openSessionView]);
 
   const open = (session: StudioSession) => {
     const computer = data.computers.find((candidate) => candidate.id === session.computerId);
