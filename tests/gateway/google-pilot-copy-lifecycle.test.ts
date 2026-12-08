@@ -544,6 +544,32 @@ describe('durable exact-owner pilot copy cleanup', () => {
         expect((await sql`SELECT 1 FROM google_pilot_purge_commands`.execute(f.repository.kysely)).rows).toEqual([]);
         expect(f.stop).toHaveBeenCalledOnce();
     });
+    it('expires a Chat copy while leaving Brain copies and pending receipts to Brain', async () => {
+        const f = await fixture(true);
+        const storage = f.history.googleCopies!;
+        const deadline = new Date(Date.now() + 60_000).toISOString();
+        const brainRefs = ['brain-item-new', 'brain-note-queued'];
+        const record = (entityRef: string) => storage.provenance.record({
+            ownerId: owner.ownerId, kind: 'derived', entityRef, contentHash: 'a'.repeat(64),
+            origins: [{ connectionId: 'brain-origin', profileId: 'brain-local', profileRevision: 1, purpose: 'brain_personal_index' }],
+            retention: { choice: 'until', deadline, decisionId: 'brain-consent' },
+        });
+        await record(brainRefs[0]!);
+        const queued = await record(brainRefs[1]!);
+        await storage.provenance.queueCopies(owner.ownerId, [queued.id]);
+        await sql`UPDATE google_copy_registry SET retention_deadline=now()-interval '1 second'
+            WHERE owner_id=${owner.ownerId}`.execute(f.repository.kysely);
+
+        const swept = vi.spyOn(storage.provenance, 'cleanupDeleted');
+        lifecycle!.start();
+        await vi.waitFor(() => expect(swept).toHaveBeenCalled());
+            expect(await storage.provenance.inspect(owner.ownerId, 'derived', 'cm_msg_assistant_one'))
+            .toMatchObject({ state: 'deleted' });
+        expect((await sql`SELECT state,reason FROM google_copy_purge_jobs WHERE copy_id=${queued.id}::uuid`
+            .execute(f.repository.kysely)).rows).toEqual([{ state: 'pending', reason: null }]);
+        expect(await storage.provenance.inspect(owner.ownerId, 'derived', brainRefs[0]!))
+            .toMatchObject({ state: 'active' });
+    });
     it('accepts a new command ID revision one for the same account without repurging completed data', async () => {
         const f = await fixture(true);
         await lifecycle!.purgeAccount(command);

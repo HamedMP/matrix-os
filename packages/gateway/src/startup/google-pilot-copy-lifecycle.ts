@@ -233,12 +233,14 @@ export async function createGooglePilotCopyLifecycle(options: {
     const dueForProof = sql`(j.state='pending' AND j.next_attempt<=clock_timestamp())
         OR (j.state='leased' AND j.lease_until<=clock_timestamp())
         OR ((${recoverable}) AND j.next_attempt<=clock_timestamp())`;
-    const copyDue = sql`(c.state='active' OR (c.state='purging' AND (${dueForProof})))`;
+    // Brain deletes the source data before settling its own copy receipts.
+    const sharedCopy = sql`NOT (c.kind='derived' AND c.entity_ref LIKE 'brain-%')`;
+    const copyDue = sql`${sharedCopy} AND (c.state='active' OR (c.state='purging' AND (${dueForProof})))`;
     async function processCopies(scope: RawBuilder<unknown>, queueActive = false) {
         if (queueActive) {
             const rows = await boundedProvenanceTransaction(db, tx => sql<{ id: string }>`
                 SELECT c.id FROM google_copy_registry c WHERE c.owner_id=${options.ownerId}
-                AND c.state='active' AND (${scope}) ORDER BY c.retention_deadline,c.id LIMIT 500`.execute(tx));
+                AND c.state='active' AND ${sharedCopy} AND (${scope}) ORDER BY c.retention_deadline,c.id LIMIT 500`.execute(tx));
             admitted();
             if (rows.rows.length) await options.storage.provenance.queueCopies(options.ownerId, rows.rows.map(row => row.id));
             admitted();
@@ -251,6 +253,7 @@ export async function createGooglePilotCopyLifecycle(options: {
         }>`SELECT c.id,c.kind,c.entity_ref,j.state='unresolved' AS recovering
             FROM google_copy_registry c JOIN google_copy_purge_jobs j ON j.copy_id=c.id AND j.owner_id=c.owner_id
             WHERE c.owner_id=${options.ownerId} AND c.state='purging'
+            AND ${sharedCopy}
             AND (${scope})
             AND (${dueForProof})
             ORDER BY j.next_attempt,c.id LIMIT 500`.execute(tx));
@@ -434,7 +437,7 @@ export async function createGooglePilotCopyLifecycle(options: {
             JOIN google_copy_registry c ON c.id=j.copy_id AND c.owner_id=j.owner_id
             WHERE p.result->'requestIds' ? l.request_id::text`;
         const latestIncomplete = sql`p.owner_id=${options.ownerId} AND NOT p.complete
-          AND (p.result IS NULL OR EXISTS(SELECT 1 ${linked} AND (${dueForProof}))
+          AND (p.result IS NULL OR EXISTS(SELECT 1 ${linked} AND ${sharedCopy} AND (${dueForProof}))
             OR NOT EXISTS(SELECT 1 ${linked} AND j.state<>'deleted'))
           AND NOT EXISTS (
             SELECT 1 FROM google_pilot_purge_commands newer WHERE newer.owner_id=p.owner_id
