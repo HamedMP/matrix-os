@@ -1,5 +1,5 @@
 /* Studio v2 Settings frame (spec 2792 LC-11; Figma 3g.1 3048:9886). Tokens only. */
-.mx-settings-frame { display: flex; height: 100%; min-height: 0; color: var(--foreground, #1a1a1a); font-size: 14px; }
+.mx-settings-frame { display: flex; flex: 1; min-width: 0; height: 100%; min-height: 0; color: var(--foreground, #1a1a1a); font-size: 14px; }
 .mx-settings-frame--empty { flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
 .mx-settings-nav {
   display: flex; flex-direction: column; gap: 2px; width: 240px; flex-shrink: 0; padding: 12px 8px;
@@ -32,7 +32,8 @@
   border-bottom: 1px solid var(--border, #e4e4e4);
 }
 .mx-settings-breadcrumb__current { color: var(--foreground, #1a1a1a); }
-.mx-settings-column { width: 100%; max-width: 720px; margin: 0 auto; padding: 28px 20px 48px; overflow-y: auto; flex: 1; min-height: 0; }
+.mx-settings-scroll { overflow-y: auto; flex: 1; min-height: 0; padding: 28px 20px 48px; }
+.mx-settings-column { width: 100%; max-width: 720px; margin: 0 auto; }
 .mx-settings-card { border: 1px solid var(--border, #e4e4e4); border-radius: 12px; background: var(--card, #fff); margin-bottom: 24px; }
 .mx-settings-card__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 16px 16px 8px; }
 .mx-settings-card > .mx-settings-card__title { padding: 16px 16px 0; }
@@ -56,7 +57,7 @@
 @media (max-width: 640px) {
   .mx-settings-frame { flex-direction: column; }
   .mx-settings-nav { width: 100%; border-right: 0; border-bottom: 1px solid var(--border, #e4e4e4); max-height: 40vh; }
-  .mx-settings-column { padding: 16px 12px 32px; }
+  .mx-settings-scroll { padding: 16px 12px 32px; }
 }
 @media (prefers-reduced-motion: reduce) { .mx-settings-nav__item { transition: none; } }
 /* AI usage page (3g.2) */

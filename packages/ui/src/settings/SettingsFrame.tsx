@@ -66,8 +66,10 @@ export function SettingsPageArea({ activeId, context, ...registry }: RegistryPro
         <span aria-hidden="true"> / </span>
         <span className="mx-settings-breadcrumb__current">{active.label}</span>
       </header>
-      <div className="mx-settings-column">
-        <SettingsPageView key={active.id} page={active} context={context} tab={deepLinkTab(active, activeId)} />
+      <div className="mx-settings-scroll">
+        <div className="mx-settings-column">
+          <SettingsPageView key={active.id} page={active} context={context} tab={deepLinkTab(active, activeId)} />
+        </div>
       </div>
     </div>
   );
