@@ -26,7 +26,7 @@ import { AppearanceSection } from "./settings/sections/AppearanceSection";
 import { AgentSection } from "./settings/sections/AgentSection";
 import { IdentityPersonalitySection } from "./settings/sections/IdentityPersonalitySection";
 import { ChannelsSection } from "./settings/sections/ChannelsSection";
-import { IntegrationsSection } from "./settings/sections/IntegrationsSection";
+import { ConnectAppsSection } from "./settings/sections/ConnectAppsSection";
 import { SkillsSection } from "./settings/sections/SkillsSection";
 import { CronSection } from "./settings/sections/CronSection";
 import { SecuritySection } from "./settings/sections/SecuritySection";
@@ -464,7 +464,7 @@ function SettingsFrame({
               {activeSection === "messaging" && <MessagingSection />}
               {activeSection === "channels" && <ChannelsSection />}
               {activeSection === "integrations" && (
-                <IntegrationsSection active={open} onOpenGithubDisconnectTerminal={onOpenGithubDisconnectTerminal} />
+                <ConnectAppsSection active={open} onOpenGithubDisconnectTerminal={onOpenGithubDisconnectTerminal} />
               )}
               {activeSection === "skills" && <SkillsSection />}
               {activeSection === "ai-usage" && <AiUsageSection />}

@@ -87,6 +87,9 @@
     "./studio.css": "./src/studio/studio.css",
     "./brain": "./src/brain/index.ts",
     "./desktop": "./src/desktop/index.ts",
+    "./files-explorer": "./src/files/index.ts",
+    "./files/right-panel-tabs": "./src/files/right-panel-tabs.tsx",
+    "./browser-app": "./src/browser-app/index.ts",
     "./billing": "./src/billing/index.ts",
     "./billing.css": "./src/billing/billing.css",
     "./discovery": "./src/discovery/index.ts",
@@ -95,10 +98,7 @@
     "./settings": "./src/settings/index.ts",
     "./ai-accounts": "./src/ai-accounts/index.ts",
     "./settings.css": "./src/settings/settings.css",
-    "./files-explorer": "./src/files/index.ts",
     "./brain-studio": "./src/brain/studio-registration.ts",
-    "./files/right-panel-tabs": "./src/files/right-panel-tabs.tsx",
-    "./browser-app": "./src/browser-app/index.ts",
     "./owned-computers": "./src/owned-computers/index.ts"
   },
   "dependencies": {

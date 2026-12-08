@@ -27,7 +27,7 @@ import RuntimeSection from "./sections/RuntimeSection";
 import AgentsProvidersAdapter from "./AgentsProvidersAdapter";
 import IdentityPersonalitySection from "./sections/IdentityPersonalitySection";
 import BillingSection from "./sections/BillingSection";
-import IntegrationsSettingsSection from "../integrations/IntegrationsSettingsSection";
+import ConnectAppsSection from "../integrations/ConnectAppsSection";
 import CliSection from "../plugins/CliSection";
 import McpServersSection from "../plugins/McpServersSection";
 import { McpStatusPanel } from "../plugins/McpStatusPanel";
@@ -287,7 +287,7 @@ export default function SettingsView({
           {legacySection === "agents-providers" ? <AgentsProvidersAdapter automaticCreditRefreshEnabled={automaticCreditRefreshEnabled} /> : null}
           {legacySection === "identity-personality" ? <IdentityPersonalitySection /> : null}
           {legacySection === "messaging" ? <MessagingSection /> : null}
-          {legacySection === "services" ? <IntegrationsSettingsSection active={active} /> : null}
+          {legacySection === "services" ? <ConnectAppsSection active={active} /> : null}
           {legacySection === "mcps" ? <><McpServersSection /><ExternalMcpApprovalsSection /></> : null}
           {legacySection === "skills" ? <SkillsSection /> : null}
           {legacySection === "ai-usage" ? <AiUsageSection /> : null}
